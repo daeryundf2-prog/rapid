@@ -124,7 +124,9 @@ class VssOfAnImageTests(unittest.TestCase):
         self.assertEqual([c["store_information_status"] for c in copies], ["parsed", "parsed"])
         self.assertEqual({c["operating_machine"] for c in copies}, {"PC-1"})
         self.assertEqual([c["shadow_copy_identifier"] for c in copies], [fx.STORE_A, fx.STORE_B])
-        self.assertEqual(notes, [])
+        # These stores have a header but no block list, so the files inside the copies are named as unread.
+        self.assertEqual({c["block_remap_status"] for c in copies}, {"not-read"})
+        self.assertTrue(notes and all("안의 파일" in note and "못했습니다" in note or "Sleuth Kit" in note for note in notes))
         for copy in copies:
             source = Path(copy["source_path"]).read_bytes()
             entry = source[copy["source_offset"] : copy["source_offset"] + 32]

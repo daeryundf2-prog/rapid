@@ -10,6 +10,7 @@ from __future__ import annotations
 
 import json
 import os
+import re
 from collections.abc import Mapping
 from dataclasses import dataclass
 from functools import cached_property, lru_cache
@@ -26,11 +27,13 @@ from .extraction_failures.stage_files import (
     normalize_relative_key,
 )
 from .run_summary_file import recorded_path_here
+from .vss_store import SHADOW_FILES_DIR, vss_copy_folder
 from .zip_members import ARCHIVED_SOURCE_SEPARATOR
 
 EVIDENCE_SEPARATOR = " › "
 UNKNOWN_FOLDER = "(삭제 전 위치 기록 없음)"
 _DELETED_PREFIX = f"{DELETED_SWEEP_DIR}/"
+_SHADOW_COPY_FOLDER = re.compile(r"(\d{4})(\d\d)(\d\d)T(\d\d)(\d\d)(\d\d)Z-")
 _STAGE_DIRS = ("_e01", "_disk_image", "_archive_image", "_virtual_disk")
 _EXTRACT_DIRS = (E01_EXTRACT_DIR_NAME, *E01_LEGACY_EXTRACT_DIR_NAMES)
 
@@ -87,6 +90,9 @@ class EvidenceDisplay:
     def locate(self, stored: str) -> EvidencePath | None:
         """Where ``stored`` is in the evidence; ``None`` for a path outside the evidence of the run."""
         container, _, member = stored.partition(ARCHIVED_SOURCE_SEPARATOR)
+        old = self._in_shadow_copy(container)
+        if old is not None:
+            return EvidencePath(f"{self.evidence}{EVIDENCE_SEPARATOR}{old[0]}", old[1], member, False)
         inside = self._inside(container)
         if inside is None:
             return None
@@ -97,6 +103,20 @@ class EvidenceDisplay:
         separator = "\\" if "\\" in container or container.startswith("/") and self.windows else "/"
         path = separator + inside.replace("/", separator) if inside else ""
         return EvidencePath(self.evidence, path, member, recovered)
+
+    @cached_property
+    def _shadow_files(self) -> str:
+        """The folder of the old files taken from shadow copies, one folder per copy (``e01_native.shadow_files``)."""
+        folder = vss_copy_folder(Path(self.stage) / E01_EXTRACT_DIR_NAME) / SHADOW_FILES_DIR if self.stage else None
+        return folder.as_posix() + "/" if folder is not None and folder.is_dir() else ""
+
+    def _in_shadow_copy(self, container: str) -> tuple[str, str] | None:
+        """``(name of the shadow copy, path inside it)`` of an old file."""
+        text = container.replace("\\", "/")
+        if not self._shadow_files or text[: len(self._shadow_files)].casefold() != self._shadow_files.casefold():
+            return None
+        copy, _, path = text[len(self._shadow_files) :].partition("/")
+        return shadow_copy_name(copy), "\\" + path.replace("/", "\\")
 
     def show(self, stored: str) -> str:
         """``stored`` as a person reads it; a path outside the evidence is returned as it is."""
@@ -123,6 +143,7 @@ class EvidenceDisplay:
             "extracted": bool(self.stage),
             "windows": self.windows,
             "recovered": folders,
+            **({"shadow_files": self._shadow_files} if self._shadow_files else {}),
         }
 
     @cached_property
@@ -153,6 +174,12 @@ class EvidenceDisplay:
             return known[1]
         number, dash, name = leaf.partition("-")
         return f"{UNKNOWN_FOLDER}/{name if dash and name and number.isdigit() else leaf}"
+
+
+def shadow_copy_name(folder: str) -> str:
+    """``20150325T145727Z-9b365826`` as ``쉐도 복사본 2015-03-25 14:57:27 UTC``."""
+    found = _SHADOW_COPY_FOLDER.match(folder)
+    return "쉐도 복사본 {}-{}-{} {}:{}:{} UTC".format(*found.groups()) if found else f"쉐도 복사본 {folder}"
 
 
 def _last_name(path: str) -> str:

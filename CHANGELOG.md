@@ -4,6 +4,14 @@
 
 ### Added
 
+- The files inside the volume shadow copies of an NTFS image are read (쉐도 복사본의 옛 파일). An extraction compares every shadow
+  copy with the volume as it is now and lists the files that are gone or have other content now, with their path, size, times
+  and SHA-256 of that moment, the time the shadow copy was made, and the present file beside it. The old content is copied to a
+  folder of its own (`_system/vss/files`), never into the tree of present files, and its path is shown with the shadow copy it
+  comes from. Its times are not put on the timeline. Content is given only where it is certain that it is the old one: a block
+  that Windows did not keep, or whose place another file uses now, is listed with the reason and without content. A damaged
+  block list leaves that shadow copy and every older one unread, and the run says so. Limits: the newest 64 shadow copies,
+  20,000 listed files, 1 GiB per file, 4 GiB together. Images extracted by an earlier version need a new output folder.
 - Packet captures (`pcap`, `pcapng`) are recognized by their content, whatever the file name, and read without another tool
   (`network-capture`, 네트워크 캡처): period, who talked to whom (address, port, size), DNS queries with their answers, and
   unencrypted HTTP requests with server, address, browser or device (User-Agent) and whether a cookie was sent. Cookie values

@@ -347,6 +347,8 @@ TIMELINE_FIELD_MAP: dict[str, tuple[TimelineField, ...]] = {
     # 오르므로 여기 적지 않는다. 여기 빈 튜플로 적는 것은 "시각이 없는 것이 맞다" 는 선언이고,
     # 보고서의 '타임라인 미반영' 집계에서 '매핑 없음' 이 아니라 '설계상 제외' 로 세어진다.
     "vss-store-catalog": (),
+    # 쉐도 복사본 속 옛 파일의 시각은 지금 파일의 시각과 섞이면 안 된다. 행의 old_*_at 으로만 보인다.
+    "vss-file": (),
     # 썸네일 캐시 항목에는 자체 시각이 없다(thumbcache-entry-has-no-embedded-timestamp).
     # 캐시 파일 mtime 을 항목 시각처럼 올리면 거짓 사건이 된다.
     "thumbcache-entry": (),

@@ -50,6 +50,23 @@ describe("evidence path rule", () => {
     expect(recoveredName(`${ROOT}\\Users\\30-계획.docx`, image)).toBeNull();
   });
 
+  it("names the shadow copy an old file was taken from", () => {
+    const files = "D:/out/_disk_image/_system/vss/files/";
+    const view = evidenceView({
+      evidence: "kim.dd",
+      roots: [ROOT],
+      extracted: true,
+      recovered: {},
+      shadow_files: files,
+    });
+    const stored =
+      "D:\\out\\_disk_image\\_system\\vss\\files\\20240301T093015Z-11111111\\Users\\kim\\a.zip::b/c.docx";
+    const shown = evidencePath(stored, view);
+    expect(shown).toBe("kim.dd › 쉐도 복사본 2024-03-01 09:30:15 UTC › \\Users\\kim\\a.zip › b/c.docx");
+    expect(stored).toContain(storedPathText(shown, view));
+    expect(evidencePath(`${ROOT}\\Users\\kim\\a.zip`, view)).toBe("kim.dd › \\Users\\kim\\a.zip");
+  });
+
   it("finds the stored rows by the text it shows", () => {
     const stored = `${ROOT}\\Users\\kim\\a.zip::b/c.docx`;
     expect(stored).toContain(storedPathText(evidencePath(stored, image), image));

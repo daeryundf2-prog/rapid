@@ -596,7 +596,10 @@ families:
   - key: shadow_copy_contents_status
     label: 내용 읽기
     value_labels:
-      discovery-only: 발견만(과거 시점 파일 내용은 복원하지 않음)
+      compared: 읽음(지금 볼륨과 비교해 다른 파일을 목록에 넣음)
+      not-read: 읽지 못함(이유는 블록 재매핑 설명)
+      limit: 상한에 걸려 읽지 않음
+      discovery-only: 발견만(안의 파일은 읽지 않음)
   - key: operating_machine
     label: 생성 시스템
   - key: snapshot_context_name
@@ -702,12 +705,106 @@ families:
     semantic: path
     label: VSS 메타데이터 폴더
     format: path
+  - key: shadow_deleted_file_count
+    label: 지금은 없는 파일 수
+    format: number
+  - key: shadow_changed_file_count
+    label: 내용이 달라진 파일 수
+    format: number
+  - key: shadow_moved_file_count
+    label: 이름·위치만 바뀐 파일 수(목록에 없음)
+    format: number
   - key: block_remap_status
     label: 블록 재매핑
     value_labels:
-      block-remap-not-implemented: 구현하지 않음(발견·생성 시각까지만)
+      decoded: 블록 목록을 읽음
+      not-read: 읽지 않음
   - key: block_remap_note
     label: 블록 재매핑 설명
+  - key: evidence_note
+    label: 참고
+  rules: []
+- id: vss-file
+  label: 쉐도 복사본의 옛 파일
+  types:
+  - vss-file
+  core_columns:
+  - key: shadow_copy_created_at
+    label: 쉐도 복사본 생성 시각
+    format: time
+    ts_kind: created
+  - key: shadow_file_status
+    label: 지금 볼륨과 비교
+    value_labels:
+      deleted: 지금은 없음
+      changed: 내용이 다름
+  - key: original_path
+    semantic: path
+    label: 그때의 경로
+    format: path
+  - key: size_bytes
+    label: 그때의 크기
+    format: bytes
+  - key: old_modified_at
+    label: 그때의 수정 시각
+    format: time
+    ts_kind: modified
+  - key: shadow_content_status
+    label: 옛 내용
+    value_labels:
+      copied: 꺼냄
+      not-kept: Windows가 보관하지 않음
+      clusters-reused: 다른 파일이 쓰는 자리
+      not-proven: 옛 내용인지 확인 불가
+      stored-elsewhere: 내용이 다른 곳에 있음
+      image-damaged: 이미지 손상
+      unreadable: 읽지 못함
+      too-large: 크기 상한 초과
+      limit: 전체 크기 상한
+      no-space: 여유 공간 부족
+  - key: current_modified_at
+    label: 지금 파일의 수정 시각
+    format: time
+    ts_kind: modified
+  - key: current_size_bytes
+    label: 지금 파일의 크기
+    format: bytes
+  aux_columns:
+  - key: file_name
+    label: 파일 이름
+  - key: old_created_at
+    label: 그때의 생성 시각
+    format: time
+    ts_kind: created
+  - key: old_changed_at
+    label: 그때의 MFT 수정 시각
+    format: time
+    ts_kind: si-mft-modified
+  - key: old_accessed_at
+    label: 그때의 접근 시각
+    format: time
+    ts_kind: accessed
+  - key: current_path
+    semantic: path
+    label: 지금 경로
+    format: path
+  - key: also_in_shadow_copies
+    label: 같은 파일이 든 더 오래된 복사본
+  - key: shadow_content_note
+    label: 꺼내지 않은 이유
+  - key: extracted_path
+    semantic: path
+    label: 꺼낸 사본
+    format: path
+  - key: store_identifier
+    label: 쉐도 복사본 식별자(스토어 GUID)
+    format: mono
+  - key: mft_record_number
+    label: MFT 레코드 번호
+    format: number
+  - key: mft_sequence_number
+    label: MFT 순번
+    format: number
   - key: evidence_note
     label: 참고
   rules: []
@@ -810,10 +907,6 @@ families:
     semantic: path
     label: VSS 볼륨 헤더 원본($Boot)
     format: path
-  - key: block_remap_status
-    label: 블록 재매핑
-    value_labels:
-      block-remap-not-implemented: 구현하지 않음(발견·생성 시각까지만)
   - key: evidence_note
     label: 참고
   rules: []

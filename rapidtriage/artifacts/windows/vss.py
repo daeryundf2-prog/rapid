@@ -3,9 +3,9 @@
 An NTFS volume keeps its persistent shadow copies in ``\\System Volume Information``;
 the catalog metadata file lists every shadow copy and **when it was taken**. Finding
 them is what tells the analyst that an image carries past points in time (deleted
-files, older registry hives and browser databases) before any of it is extracted.
+files, older registry hives and browser databases).
 
-Two row types:
+Three row types:
 
 * ``vss-store-catalog`` -- one row per VSS metadata folder: what was found, how the
   catalog parsed, how many shadow copies it lists, and the VSS volume header when the
@@ -17,27 +17,32 @@ Two row types:
   the volume, which is the E01 case where nothing else here can be read.
 * ``vss-shadow-copy`` -- one row per catalog entry: creation time, store identifier,
   volume size and the store metadata file that holds its data. Never written without
-  a catalog entry behind it.
+  a catalog entry behind it. ``shadow_copy_contents_status`` says whether the files in it were read.
+* ``vss-file`` -- one row per file of a shadow copy that is gone or different on the volume now, with the
+  copy an image extraction kept of it (``core.e01_native.shadow_files``) or the reason why there is none.
 
-The diff area (store block list) is not decoded: every shadow copy row carries
-``block_remap_status`` and says the previous file contents are not reconstructed
-here. ``core.vss_store`` holds the format decoding and the references to it.
+``core.vss_store`` and ``core.vss_snapshot`` hold the format decoding and the references to it.
 """
 
 from __future__ import annotations
 
-from collections.abc import Iterable
+import json
+from collections import Counter
+from collections.abc import Iterable, Mapping
 from dataclasses import replace
 from pathlib import Path
 
 from ...core.files import iter_evidence_paths
 from ...core.models import ArtifactRecord
 from ...core.vss_store import (
+    BLOCK_REMAP_DECODED,
+    BLOCK_REMAP_NOT_READ,
     BLOCK_REMAP_NOTE,
-    BLOCK_REMAP_STATUS,
     CONTENT_ZERO_STATUS,
     MAX_CATALOG_BYTES,
     MAX_VSS_DIRECTORIES,
+    SHADOW_FILE_LOG_NAME,
+    SHADOW_FILE_LOG_VERSION,
     SYSTEM_VOLUME_INFORMATION,
     VOLUME_HEADER_OFFSET,
     CatalogEntry,
@@ -50,16 +55,19 @@ from ...core.vss_store import (
     read_catalog,
     read_store_information,
     read_vss_volume_header,
+    vss_copy_folder,
 )
 from .system_extras import analysis_ntfs_folders, make_record, sha256_of
 
 PARSER = "windows-vss"
-PARSER_VERSION = "vss-discovery-v1"
+PARSER_VERSION = "vss-discovery-v2"
 CATALOG_TYPE = "vss-store-catalog"
 SHADOW_COPY_TYPE = "vss-shadow-copy"
+SHADOW_FILE_TYPE = "vss-file"
 SOURCE_FORMAT = "vss-metadata"
 CATALOG_LABEL = "볼륨 쉐도 카탈로그"
 SHADOW_COPY_LABEL = "볼륨 쉐도 복사본"
+SHADOW_FILE_LABEL = "쉐도 복사본의 옛 파일"
 CATALOG_NOTE = (
     "Windows는 볼륨의 \\System Volume Information 안에 쉐도 복사본을 보관합니다. "
     "이 행은 그 카탈로그 메타데이터 파일({3808876b-c176-4e48-b7ae-04046e6cc752})을 읽은 결과이며, "
@@ -81,8 +89,20 @@ CONTENT_ZERO_NOTE = (
 )
 CONTENT_FROM_FILE = "file"
 CONTENT_FROM_VOLUME = "volume-clusters"
-# Why a shadow copy's contents are not readable from this row.
 READ_STATUS_DISCOVERY_ONLY = "discovery-only"
+READ_STATUS_COMPARED = "compared"
+
+CONTENT_REASONS = {
+    "not-kept": "Windows가 이 자리의 옛 내용을 보관하지 않았습니다",
+    "clusters-reused": "파일이 있던 자리를 지금은 다른 파일이 쓰고 있어 옛 내용이라고 할 수 없습니다",
+    "not-proven": "옛 내용인지 확인할 수 없습니다(Windows 8 이후의 복사본이거나 옮긴 기록이 분명하지 않은 블록)",
+    "stored-elsewhere": "내용이 다른 곳에 있는 파일입니다(연결, 클라우드 파일, 시스템 압축 파일)",
+    "image-damaged": "이미지에서 이 자리가 손상되어 있습니다",
+    "unreadable": "MFT 기록이나 내용을 끝까지 읽지 못했습니다",
+    "too-large": "파일 하나의 크기 상한(1 GiB)을 넘습니다",
+    "limit": "꺼내는 전체 크기의 상한(4 GiB)에 닿았습니다",
+    "no-space": "출력 드라이브의 여유 공간이 모자랍니다",
+}
 
 
 def _base_details(path: Path, *, hashes: bool) -> dict[str, object]:
@@ -136,6 +156,9 @@ def collect_vss_shadow_copies(root: Path, provider: str, notes: list[str] | None
         seen.update(key for key in (_volume_key(volume_header),) if key)
         kept = volume_copy if group.volume_root == root else None
         yield from _rows_for_directory(group, provider, groups_truncated, volume_header, kept, notes)
+    if volume_copy is not None:
+        notes.extend(_shadow_file_notes(volume_copy))
+        yield from _shadow_file_rows(root, provider)
     for record in _header_only_rows(boot_files, seen, provider):
         if record.details["catalog_parse_status"] != "vss-enabled-no-catalog":
             notes.append(f"볼륨 쉐도 복사본(VSS): {record.path}: {record.details['evidence_note']}")
@@ -202,7 +225,6 @@ def _header_only_row(boot_path: Path, header: dict[str, object], provider: str) 
             "missing_store_file_count": 0,
             "missing_store_identifiers": [],
             "in_system_volume_information": False,
-            "block_remap_status": BLOCK_REMAP_STATUS,
             **header,
             "source_offset": VOLUME_HEADER_OFFSET,
             "label": CATALOG_LABEL,
@@ -251,6 +273,8 @@ def _rows_for_directory(
     for index, entry in enumerate(result.shadow_copies, start=1):
         store_content = volume_copy.store_paths.get(entry.store_identifier) if volume_copy else None
         copy_row = _shadow_copy_row(group, provider, entry, index, len(result.shadow_copies), content_path, store_content)
+        state = _contents_state(volume_copy, entry.store_identifier)
+        copy_row = replace(copy_row, details={**copy_row.details, **state})
         if copy_row.details["store_information_status"] == CONTENT_ZERO_STATUS:
             notes.append(f"볼륨 쉐도 복사본(VSS) 스토어 {entry.store_identifier}: {CONTENT_ZERO_NOTE}")
         yield replace(copy_row, details={**copy_row.details, **content})
@@ -320,7 +344,6 @@ def _catalog_row(
             "orphan_store_identifiers": orphans,
             "missing_store_file_count": len(missing),
             "missing_store_identifiers": missing,
-            "block_remap_status": BLOCK_REMAP_STATUS,
             **volume_header,
             "source_offset": 0,
             "label": CATALOG_LABEL,
@@ -378,9 +401,6 @@ def _shadow_copy_row(
             "catalog_path": str(group.catalog_path.resolve()) if group.catalog_path else "",
             "vss_directory": str(group.directory.resolve()),
             "volume_root_path": str(group.volume_root.resolve()),
-            "shadow_copy_contents_status": READ_STATUS_DISCOVERY_ONLY,
-            "block_remap_status": BLOCK_REMAP_STATUS,
-            "block_remap_note": BLOCK_REMAP_NOTE,
             "timestamp": created,
             "timestamp_kind": "created" if created else "",
             "timestamp_timezone": "UTC",
@@ -394,6 +414,114 @@ def _shadow_copy_row(
         }
     )
     return make_record(provider, SHADOW_COPY_TYPE, primary, details)
+
+
+def _contents_state(volume_copy: VssVolumeCopy | None, store_identifier: str) -> dict[str, object]:
+    """Whether the files inside the shadow copy were read, and what came of it."""
+    found = volume_copy.shadow_files if volume_copy else None
+    copies = found.get("copies") if found else None
+    state = next((item for item in copies or () if item["store_identifier"] == store_identifier), None)
+    if state is None or state["status"] != "compared":
+        reason = str((state or {}).get("reason") or (found or {}).get("error") or "")
+        return {
+            "shadow_copy_contents_status": state["status"] if state else READ_STATUS_DISCOVERY_ONLY,
+            "block_remap_status": BLOCK_REMAP_NOT_READ,
+            "block_remap_note": f"복사본 안의 파일을 읽지 못했습니다: {reason}" if reason else BLOCK_REMAP_NOTE,
+        }
+    counts = Counter(state["counts"])
+    return {
+        "shadow_copy_contents_status": READ_STATUS_COMPARED,
+        "block_remap_status": BLOCK_REMAP_DECODED,
+        "block_remap_note": (
+            f"지금 볼륨과 비교해 없어진 파일 {counts['deleted']:,}개와 내용이 달라진 파일 {counts['changed']:,}개를 찾았습니다. "
+            "이름이나 위치만 바뀐 파일은 넣지 않았습니다."
+        ),
+        "shadow_deleted_file_count": counts["deleted"],
+        "shadow_changed_file_count": counts["changed"],
+        "shadow_moved_file_count": counts["moved"],
+    }
+
+
+def _shadow_file_notes(volume_copy: VssVolumeCopy) -> list[str]:
+    """What of the files inside the shadow copies is missing from the rows, in Korean."""
+    prefix = "볼륨 쉐도 복사본(VSS) 안의 파일"
+    found = volume_copy.shadow_files
+    if found is None:
+        return [f"{prefix}: 이전 버전에서 추출한 결과라 읽지 않았습니다. 새 출력 폴더로 다시 분석하면 읽습니다."] if volume_copy.catalog_path else []
+    if found.get("error"):
+        return [f"{prefix}: 읽지 못했습니다. {found['error']}."]
+    notes = []
+    counts: Counter[str] = Counter()
+    for state in found.get("copies") or ():
+        when = state["shadow_copy_created_at"] or state["store_identifier"]
+        if state["status"] != "compared":
+            notes.append(f"{prefix}: {when}에 만든 복사본은 읽지 못했습니다. {state['reason']}.")
+            continue
+        counts.update(state["counts"])
+        if state["unreadable_records"]:
+            notes.append(f"{prefix}: {when}에 만든 복사본에서 MFT 기록 {state['unreadable_records']:,}개를 읽지 못해 빠진 파일이 있을 수 있습니다.")
+        if not state["whole_volume"]:
+            notes.append(
+                f"{prefix}: {when}에 만든 복사본은 볼륨 전체를 담지 않았을 수 있는 형식(Windows 8 이후 등)입니다. "
+                "보관된 블록만으로 내용이 확인되는 파일만 꺼냈습니다."
+            )
+    for reason, text in CONTENT_REASONS.items():
+        if count := counts[f"content-{reason}"]:
+            notes.append(f"{prefix}: {count:,}개는 목록에만 있고 내용은 꺼내지 않았습니다. {text}.")
+    if counts["not-listed"]:
+        notes.append(f"{prefix}: 목록 상한을 넘은 {counts['not-listed']:,}개는 목록에도 없습니다. 사용자 파일을 먼저 넣었습니다.")
+    return notes
+
+
+def _shadow_file_rows(root: Path, provider: str) -> Iterable[ArtifactRecord]:
+    folder = vss_copy_folder(root)
+    log = folder / SHADOW_FILE_LOG_NAME
+    if not log.is_file():
+        return
+    with log.open(encoding="utf-8") as lines:
+        if json.loads(next(lines, "{}")).get("log") != SHADOW_FILE_LOG_VERSION:
+            return
+        for number, line in enumerate(lines, start=2):
+            yield _shadow_file_row(folder, log, number, json.loads(line), provider)
+
+
+def _shadow_file_row(folder: Path, log: Path, line: int, row: Mapping[str, object], provider: str) -> ArtifactRecord:
+    copied = row["content"] == "copied"
+    path = folder / str(row["output_path"]) if copied else log
+    original = "\\" + str(row["path"]).replace("/", "\\")
+    now = row["current"] if isinstance(row["current"], Mapping) else {}
+    created = str(row["shadow_copy_created_at"])
+    gone = row["status"] == "deleted"
+    state = "지금 볼륨에는 없습니다" if gone else "지금 볼륨에는 다른 내용으로 있습니다"
+    reason = "" if copied else CONTENT_REASONS[str(row["content"])]
+    details = _base_details(path, hashes=False)
+    details.update(
+        {
+            "source_format": "vss-file",
+            "source_hashes": {"sha256": row["sha256"]} if copied else {},
+            "source_record_index": line,
+            "shadow_copy_created_at": created,
+            "store_identifier": row["store_identifier"],
+            "shadow_file_status": row["status"],
+            "original_path": original,
+            "file_name": original.rpartition("\\")[2],
+            "size_bytes": row["size"],
+            **{f"old_{name}_at": row[name] for name in ("created", "modified", "changed", "accessed")},
+            "shadow_content_status": row["content"],
+            "shadow_content_note": reason,
+            "extracted_path": str(path) if copied else "",
+            "also_in_shadow_copies": row["also_in"],
+            "mft_record_number": row["record"],
+            "mft_sequence_number": row["sequence"],
+            "current_path": "\\" + str(now["path"]).replace("/", "\\") if now else "",
+            "current_size_bytes": now.get("size"),
+            "current_modified_at": now.get("modified"),
+            "label": SHADOW_FILE_LABEL,
+            "evidence_note": f"{created}에 만든 쉐도 복사본에 있던 그때의 파일이며 지금의 파일이 아닙니다. {state}.",
+            "raw_preview": f"{'삭제됨' if gone else '내용 다름'} · {original} · 쉐도 복사본 {created}",
+        }
+    )
+    return make_record(provider, SHADOW_FILE_TYPE, path, details)
 
 
 def _shadow_copy_preview(entry: CatalogEntry, payload: dict[str, object], created: str) -> str:
@@ -410,4 +538,4 @@ def _file_size(path: Path | None) -> int:
         return 0
 
 
-__all__ = ["CATALOG_TYPE", "SHADOW_COPY_TYPE", "collect_vss_shadow_copies"]
+__all__ = ["CATALOG_TYPE", "SHADOW_COPY_TYPE", "SHADOW_FILE_TYPE", "collect_vss_shadow_copies"]

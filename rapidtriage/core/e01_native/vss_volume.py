@@ -5,7 +5,8 @@ records of both files keep an initialized size of 0, so every file view of them 
 recovered tree) holds zeros. The volume header at 0x1E00 states where the catalog is and each catalog
 entry where its store header is, both as volume offsets (libvshadow, "Volume Shadow Snapshot (VSS)
 format", "Volume header", "Catalog", "Catalog entry type 0x03"). An extraction keeps those blocks next to
-the recovered tree in ``_system/vss``; the collector reads them from there.
+the recovered tree in ``_system/vss``; the collector reads them from there. ``shadow_files`` adds the files of
+the shadow copies that are gone or different now.
 """
 
 from __future__ import annotations
@@ -42,6 +43,7 @@ from ..vss_store import (
 )
 from .media import EwfSectorReader, NativeImageError, open_image_media
 from .ntfs_streams import NtfsMetadataStreams, _file_names
+from .shadow_files import write_shadow_files
 
 METHOD_VOLUME_OFFSET = "volume-offset"
 METHOD_FILE_CLUSTERS = "file-clusters"
@@ -57,6 +59,8 @@ class _VolumeMetadata:
     catalog_offset: int = 0
     stores: dict[str, bytes] = field(default_factory=dict)
     method: str = METHOD_VOLUME_OFFSET
+    version: int = 0
+    """Of the VSS volume header; 0 when that is damaged."""
     reason: str = ""
 
 
@@ -81,7 +85,7 @@ def _by_volume_offsets(read: ReadAt) -> _VolumeMetadata:
     start = int(str(header.get("vss_catalog_offset") or 0))
     if not start:
         return _VolumeMetadata(reason="VSS 볼륨 헤더에 카탈로그 위치가 없습니다(저장된 쉐도 복사본 없음)")
-    found = _VolumeMetadata(catalog_offset=start)
+    found = _VolumeMetadata(catalog_offset=start, version=int(str(header["vss_version"])))
     blocks: list[bytes] = []
     seen: set[int] = set()
     offset = start
@@ -184,6 +188,19 @@ def blkcat_volume(command: list[str], stream_runner: Callable[..., Any]) -> Iter
         yield _BlkcatReader(command, stream_runner, Path(scratch))
 
 
+def _shadow_files(folder: Path, reader: Any, found: _VolumeMetadata) -> dict[str, object]:
+    catalog = parse_vss_catalog(found.catalog)
+    if not catalog.shadow_copies:
+        return {}
+    if isinstance(reader, _BlkcatReader):
+        # WHY: a process per read; the comparison needs hundreds of thousands of them.
+        return {"error": "Sleuth Kit만으로는 쉐도 복사본 안의 파일을 읽지 않습니다. pyewf(libewf-python)를 설치하고 새 출력 폴더로 다시 실행하세요"}
+    whole = catalog.status == "parsed" and not catalog.truncated
+    return write_shadow_files(
+        folder, reader, _read_at(reader), catalog.shadow_copies, version=found.version, catalog_whole=whole
+    )
+
+
 def write_vss_volume_copy(extract_dir: Path, open_volume: Callable[[], AbstractContextManager[Any]]) -> None:
     """Keep the VSS blocks of the recovered volume next to ``extract_dir``.
 
@@ -193,6 +210,7 @@ def write_vss_volume_copy(extract_dir: Path, open_volume: Callable[[], AbstractC
     # WHY: a rerun into the same stage must not give the evidence of an earlier image to this one.
     shutil.rmtree(folder, ignore_errors=True)
     listed = _tree_has_catalog(extract_dir)
+    shadow_files: dict[str, object] = {}
     try:
         with open_volume() as reader:
             found = _by_volume_offsets(_read_at(reader))
@@ -202,6 +220,7 @@ def write_vss_volume_copy(extract_dir: Path, open_volume: Callable[[], AbstractC
                     found = by_clusters
                 else:
                     found.reason = f"{found.reason}. {by_clusters.reason}"
+            shadow_files = _shadow_files(folder, reader, found)
     except (NativeImageError, OSError, ValueError) as exc:
         found = _VolumeMetadata(reason=f"이미지에서 VSS 영역을 읽지 못했습니다: {exc}")
     if not found.catalog and not found.catalog_offset and not listed:
@@ -220,6 +239,7 @@ def write_vss_volume_copy(extract_dir: Path, open_volume: Callable[[], AbstractC
         "stores": stores,
         "method": found.method,
         "reason": found.reason,
+        "shadow_files": shadow_files,
     }
     (folder / VSS_COPY_INDEX_NAME).write_text(json.dumps(index, ensure_ascii=False, indent=1), encoding="utf-8")
 

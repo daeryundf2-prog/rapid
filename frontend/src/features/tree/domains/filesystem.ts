@@ -78,12 +78,18 @@ export const FILESYSTEM_DOMAIN: DomainDef = {
       target: carved([...CARVED_KINDS.databases]),
     },
     { id: "fs-vsc", label: "볼륨 섀도우", target: run("vsc") },
-    // \System Volume Information의 VSS 카탈로그에서 찾은 쉐도 복사본(발견·생성 시각까지).
+    // \System Volume Information의 VSS 카탈로그에서 찾은 쉐도 복사본과 그 안의 옛 파일.
     {
       id: "fs-vss-shadow-copy",
-      label: "볼륨 쉐도 복사본(발견)",
+      label: "볼륨 쉐도 복사본",
       target: a("windows-filesystem", ["vss-shadow-copy"]),
-      note: "이미지 안 \\System Volume Information의 VSS 카탈로그가 알려주는 과거 시점 목록: 생성 시각·식별자·스토어 파일까지이고 과거 시점 파일 내용은 복원하지 않습니다",
+      note: "이미지 안 \\System Volume Information의 VSS 카탈로그가 알려주는 과거 시점 목록: 생성 시각·식별자·스토어 파일과, 안의 파일을 읽었는지를 보여 줍니다",
+    },
+    {
+      id: "fs-vss-file",
+      label: "쉐도 복사본의 옛 파일",
+      target: a("windows-filesystem", ["vss-file"]),
+      note: "쉐도 복사본을 만든 때에는 있었는데 지금 볼륨에서는 지워졌거나 내용이 달라진 파일입니다. 지금의 파일이 아니라 그때의 내용이며, 옛 내용이라고 확인되지 않은 파일은 목록에만 있습니다",
     },
     {
       id: "fs-vss-catalog",

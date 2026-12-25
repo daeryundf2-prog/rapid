@@ -5,6 +5,8 @@
 
 export const EVIDENCE_SEPARATOR = " › ";
 export const UNKNOWN_FOLDER = "(삭제 전 위치 기록 없음)";
+const SHADOW_COPY_FOLDER = /^(\d{4})(\d\d)(\d\d)T(\d\d)(\d\d)(\d\d)Z-/;
+const SHADOW_COPY = "쉐도 복사본 ";
 const DELETED_DIR = "_deleted_mft/";
 const MEMBER = "::";
 
@@ -14,6 +16,7 @@ export interface EvidencePaths {
   extracted: boolean;
   windows?: boolean;
   recovered: Record<string, Array<string | [string, string]>>;
+  shadow_files?: string;
 }
 
 export interface EvidenceView {
@@ -22,12 +25,15 @@ export interface EvidenceView {
   windows: boolean;
   roots: string[];
   originals: ReadonlyMap<string, string>;
+  shadowFiles?: string;
 }
 
 export interface EvidencePlace {
   path: string;
   member: string;
   recovered: boolean;
+  /** The shadow copy an old file was taken from; it is not the file of the volume now. */
+  shadowCopy?: string;
 }
 
 const slashed = (path: string) => path.replace(/\\/g, "/");
@@ -46,6 +52,7 @@ export function evidenceView(paths: EvidencePaths): EvidenceView {
     windows: paths.windows ?? false,
     roots: paths.roots.map((root) => slashed(root).replace(/\/+$/, "").toLowerCase()),
     originals,
+    shadowFiles: slashed(paths.shadow_files ?? "").toLowerCase(),
   };
 }
 
@@ -62,6 +69,15 @@ function insideEvidence(container: string, view: EvidenceView, location: boolean
   return location && /^\\(?!\\)/.test(container) ? slashed(container).replace(/^\/+/, "") : null;
 }
 
+function inShadowCopy(container: string, view: EvidenceView): { copy: string; path: string } | null {
+  const folder = view.shadowFiles;
+  if (!folder || slashed(container.slice(0, folder.length)).toLowerCase() !== folder) return null;
+  const [copy = "", ...path] = slashed(container.slice(folder.length)).split("/");
+  const [, year, month, day, hour, minute, second] = SHADOW_COPY_FOLDER.exec(copy) ?? [];
+  const name = year ? `${year}-${month}-${day} ${hour}:${minute}:${second} UTC` : copy;
+  return { copy: SHADOW_COPY + name, path: `\\${path.join("\\")}` };
+}
+
 function beforeDeletion(leaf: string, view: EvidenceView): string {
   const known = view.originals.get(leaf.normalize("NFC").toLowerCase());
   return known ?? `${UNKNOWN_FOLDER}/${/^\d+-./.test(leaf) ? leaf.slice(leaf.indexOf("-") + 1) : leaf}`;
@@ -75,6 +91,11 @@ export function locateInEvidence(
   if (!view) return null;
   const cut = stored.indexOf(MEMBER);
   const container = cut < 0 ? stored : stored.slice(0, cut);
+  const old = inShadowCopy(container, view);
+  if (old) {
+    const member = cut < 0 ? "" : stored.slice(cut + MEMBER.length);
+    return { path: old.path, member, recovered: false, shadowCopy: old.copy };
+  }
   let inside = insideEvidence(container, view, location);
   if (inside === null) return null;
   const recovered = inside.startsWith(DELETED_DIR);
@@ -96,7 +117,9 @@ export function locateInEvidence(
 
 export function evidencePath(stored: string, view: EvidenceView | undefined, location = true): string {
   const place = locateInEvidence(stored, view, location);
-  return place ? [view?.evidence, place.path, place.member].filter(Boolean).join(EVIDENCE_SEPARATOR) : stored;
+  return place
+    ? [view?.evidence, place.shadowCopy, place.path, place.member].filter(Boolean).join(EVIDENCE_SEPARATOR)
+    : stored;
 }
 
 export function recoveredName(stored: string, view: EvidenceView | undefined): string | null {
@@ -107,9 +130,12 @@ export function recoveredName(stored: string, view: EvidenceView | undefined): s
 
 export function storedPathText(shown: string, view: EvidenceView | undefined): string {
   if (!view || !shown.startsWith(view.evidence + EVIDENCE_SEPARATOR)) return shown;
-  const [path = "", ...member] = shown
-    .slice((view.evidence + EVIDENCE_SEPARATOR).length)
-    .split(EVIDENCE_SEPARATOR);
+  const parts = shown.slice((view.evidence + EVIDENCE_SEPARATOR).length).split(EVIDENCE_SEPARATOR);
+  if (parts[0]?.startsWith(SHADOW_COPY)) {
+    // WHY: the stored path of this old evidence copy names its shadow copy in another way, so its file name finds it.
+    return [parts[1]?.split("\\").pop() ?? "", ...parts.slice(2)].join(MEMBER);
+  }
+  const [path = "", ...member] = parts;
   const inside = slashed(path).replace(/^\/+/, "");
   // WHY: a recovered evidence copy is stored under another folder, so only its name can be found in the stored path.
   const recovered = [...view.originals.values()].includes(inside);

@@ -19,9 +19,8 @@ learns *that an image carries past points in time* and *when they were taken*:
 * store information of a store metadata file: shadow copy / shadow copy set
   identifier, snapshot context, attribute flags, operating and service machine.
 
-What it does **not** do: the store block list (diff area table) is not decoded,
-so no previous version of a file is reconstructed here. Every row says so in
-``block_remap_status`` -- an empty value is always explained, never guessed.
+The store block list (diff area table) and the old state of the volume are read in
+``core.vss_snapshot``, from the disk image only.
 
 Format reference: libyal libvshadow, "Volume Shadow Snapshot (VSS) format"
 0.0.17 (sections "Volume header", "Catalog", "Catalog entry type 0x02/0x03",
@@ -85,6 +84,9 @@ CONTENT_ZERO_STATUS = "content-all-zero"
 _VSS_COPY_FOLDER = ("_system", "vss")
 VSS_COPY_INDEX_NAME = "vss-metadata.json"
 CATALOG_COPY_NAME = "catalog.bin"
+SHADOW_FILE_LOG_NAME = "shadow_files.jsonl"
+SHADOW_FILE_LOG_VERSION = "shadow-files-v1"
+SHADOW_FILES_DIR = "files"
 
 CATALOG_FILE_NAME_RE = re.compile(r"^\{?3808876b-c176-4e48-b7ae-04046e6cc752\}?$", re.IGNORECASE)
 STORE_FILE_NAME_RE = re.compile(
@@ -128,11 +130,11 @@ ATTRIBUTE_FLAGS = (
     (0x02000000, "VSS_VOLSNAP_ATTR_TXF_RECOVERY"),
 )
 
-# The block list (diff area table) is not decoded: discovery only.
-BLOCK_REMAP_STATUS = "block-remap-not-implemented"
+BLOCK_REMAP_NOT_READ = "not-read"
+BLOCK_REMAP_DECODED = "decoded"
 BLOCK_REMAP_NOTE = (
     "이 행은 쉐도 복사본의 존재와 생성 시각만 확인한 것입니다. "
-    "스토어 블록 목록(diff area table) 디코딩은 구현하지 않았으므로 과거 시점 파일 내용은 복원되지 않습니다."
+    "복사본 안의 파일은 원본 디스크 이미지를 새 출력 폴더로 분석할 때만 읽습니다."
 )
 
 _MIN_PLAUSIBLE_FILETIME = datetime_to_filetime(MIN_PLAUSIBLE)
@@ -605,6 +607,8 @@ class VssVolumeCopy:
     store_paths: Mapping[str, Path]
     method: str
     reason: str
+    shadow_files: Mapping[str, object] | None
+    """What came of reading the files inside the shadow copies; None in the output of an earlier version."""
 
 
 def load_vss_volume_copy(root: Path) -> VssVolumeCopy | None:
@@ -620,4 +624,5 @@ def load_vss_volume_copy(root: Path) -> VssVolumeCopy | None:
         store_paths={identifier: folder / name for identifier, name in index["stores"].items()},
         method=index["method"],
         reason=index["reason"],
+        shadow_files=index.get("shadow_files"),
     )

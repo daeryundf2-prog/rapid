@@ -139,9 +139,8 @@ export const ZONE_CORE: FieldDef[] = [
 ];
 
 /**
- * 볼륨 쉐도 복사본(VSS) 발견: \System Volume Information의 카탈로그가 알려주는 과거 시점 목록.
- * 블록 재매핑(diff area)은 구현하지 않아 과거 파일 내용은 복원되지 않으며, 그 사실이
- * `block_remap_status` / `shadow_copy_contents_status`로 레코드에 남는다.
+ * 볼륨 쉐도 복사본(VSS): \System Volume Information의 카탈로그가 알려주는 과거 시점 목록.
+ * 안의 파일을 읽었는지는 `shadow_copy_contents_status`와 `block_remap_note`에 남는다.
  */
 export const VSS_SHADOW_COPY_CORE: FieldDef[] = [
   t(["shadow_copy_created_at"], "쉐도 복사본 생성", "created"),
@@ -160,9 +159,29 @@ export const VSS_SHADOW_COPY_CORE: FieldDef[] = [
   { key: ["creation_time_status"], label: "생성 시각 해석 상태" },
   { key: ["store_information_status"], label: "스토어 정보 해석 상태" },
   { key: ["shadow_copy_contents_status"], label: "내용 읽기" },
+  { key: ["shadow_deleted_file_count"], label: "지금은 없는 파일 수", format: "number" },
+  { key: ["shadow_changed_file_count"], label: "내용이 달라진 파일 수", format: "number" },
   { key: ["block_remap_status"], label: "블록 재매핑" },
   { key: ["block_remap_note"], label: "블록 재매핑 설명" },
   { key: ["catalog_path"], label: "카탈로그 파일", format: "path" },
+];
+
+/** 쉐도 복사본에만 있는 옛 파일: 지금 파일과 섞이지 않게 그때와 지금의 값을 따로 적는다. */
+export const VSS_FILE_CORE: FieldDef[] = [
+  t(["shadow_copy_created_at"], "쉐도 복사본 생성", "created"),
+  { key: ["shadow_file_status"], label: "지금 볼륨과 비교" },
+  { key: ["original_path"], label: "그때의 경로", format: "path" },
+  { key: ["size_bytes"], label: "그때의 크기", format: "bytes" },
+  t(["old_modified_at"], "그때의 수정", "modified"),
+  t(["old_created_at"], "그때의 생성", "created"),
+  t(["old_accessed_at"], "그때의 접근", "accessed"),
+  { key: ["shadow_content_status"], label: "옛 내용" },
+  { key: ["shadow_content_note"], label: "꺼내지 않은 이유" },
+  { key: ["extracted_path"], label: "꺼낸 사본", format: "path" },
+  { key: ["also_in_shadow_copies"], label: "같은 파일이 든 더 오래된 복사본" },
+  { key: ["current_path"], label: "지금 경로", format: "path" },
+  { key: ["current_size_bytes"], label: "지금 크기", format: "bytes" },
+  t(["current_modified_at"], "지금 파일의 수정", "modified"),
 ];
 
 export const VSS_CATALOG_CORE: FieldDef[] = [

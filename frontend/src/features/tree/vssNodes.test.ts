@@ -9,7 +9,7 @@ import { sheetForType } from "../viewer/fieldSheets";
 import { DOMAINS, flattenDomainNodes } from "./domains";
 import type { DomainNodeDef } from "./domains/targets";
 
-const VSS_TYPES = ["vss-shadow-copy", "vss-store-catalog"] as const;
+const VSS_TYPES = ["vss-shadow-copy", "vss-store-catalog", "vss-file"] as const;
 
 function nodesFor(type: string): Array<DomainNodeDef & { domain: string }> {
   return DOMAINS.flatMap((domain) =>

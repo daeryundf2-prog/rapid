@@ -90,6 +90,17 @@ class NtfsMetadataStreams(NtfsVolumeFacts):
             raise NativeImageError(f"MFT 레코드 #{number}가 올바른 FILE 레코드가 아닙니다")
         return list(record_attributes(record))
 
+    def whole_record(self, number: int) -> list[_Attribute]:
+        """The attributes of MFT record ``number`` and of all its extension records."""
+        attributes = self.record(number)
+        listing = next((a for a in attributes if a.type_code == _ATTR_ATTRIBUTE_LIST), None)
+        if listing is not None:
+            size = min(listing.data_size(), _MAX_ATTRIBUTE_LIST_BYTES)
+            content = listing.value() if listing.resident else self._read_runs(listing.runs(), 0, size)
+            for extension in sorted(self._extension_records(content) - {number}):
+                attributes += self.record(extension)
+        return attributes
+
     def _data_parts(self, number: int, name: str) -> list[_Attribute]:
         """The ``$DATA`` attributes of the stream ``name`` in MFT record ``number`` and its extension records."""
         attributes = self.record(number)
@@ -141,7 +152,8 @@ class NtfsMetadataStreams(NtfsVolumeFacts):
         return stream.content[:size] if stream.content is not None else self._read_runs(list(stream.runs), 0, size)
 
     @staticmethod
-    def _extension_records(listing: bytes, name: str) -> set[int]:
+    def _extension_records(listing: bytes, name: str | None = None) -> set[int]:
+        """The records ``listing`` names for the ``$DATA`` stream ``name``, or for every attribute."""
         found: set[int] = set()
         offset = 0
         while offset + 26 <= len(listing):
@@ -149,7 +161,7 @@ class NtfsMetadataStreams(NtfsVolumeFacts):
             if length < 26:
                 break
             entry_name = listing[offset + name_offset : offset + name_offset + 2 * name_length]
-            if type_code == _ATTR_DATA and ntfs_name(entry_name) == name:
+            if name is None or (type_code == _ATTR_DATA and ntfs_name(entry_name) == name):
                 found.add(int.from_bytes(listing[offset + 16 : offset + 22], "little"))
             offset += length
         return found

@@ -266,7 +266,7 @@ describe("RDP direction · EXIF state · auto logon", () => {
       // + 메모리 분석 행·페이지파일을 크래시 덤프에서 떼어낸 것 (3: memory-row, disk-memory-file, kakaotalk-memory)
       // + Windows XP (2: network-card, msiecf)
       // + network captures (4).
-      expect(FALLBACK_CATALOG.families).toHaveLength(186);
+      expect(FALLBACK_CATALOG.families).toHaveLength(187);
       // 메모리 행은 프로세스·PID·명령줄·연결 주소를 열로 갖고, 덤프 전용 예외 키는 갖지 않는다.
       const memoryCore = familyById("memory-row")?.core_columns.map((c) => c.key) ?? [];
       expect(memoryCore).toContain("process_name");
@@ -306,7 +306,7 @@ describe("RDP direction · EXIF state · auto logon", () => {
       //   windows-privilege-assignment, windows-account-lifecycle, uwp-package, print-spooler-job,
       //   windows-recall, windows-search-index-entry, ntfs-journal-file, webcachev01-ese,
       //   desktop-cloud-sync, webshell-source, browser-error).
-      // + R6 S2 lane A (1: av-product-presence) + VSS 발견 (2: vss-shadow-copy, vss-store-catalog).
+      // + R6 S2 lane A (1: av-product-presence) + VSS (3: vss-shadow-copy, vss-store-catalog, vss-file).
       expect(familyById("sam-account")?.core_columns.find((c) => c.key === "user_name")?.semantic).toBe(
         "account",
       );

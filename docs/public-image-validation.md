@@ -754,7 +754,8 @@ NIST publishes 60 questions on this case with possible answers ([revision 1.32](
 | 42 | Windows Search switched on | Right |
 | 43, 44, 45, 46 | Windows Search index content | Right |
 | 47 | Volume shadow copy and its time | Right |
-| 48, 49 | Files inside the shadow copy | Stated |
+| 48 | Google Drive files inside the shadow copy | Stated |
+| 49 | Deleted rows of a database inside the shadow copy | Stated |
 | 50 | Files excluded from shadow copies | Right |
 | 51 | Emptied Recycle Bin | Right |
 | 52 | Anti-forensic activity | Stated |
@@ -775,7 +776,18 @@ Another part of the product answers these questions now. Each has its own compar
 
 The rows for 34, 36 and 52 come from a run of the PC image with the file system and web groups on. Programs and libraries were listed but not written out.
 
-Questions 48 and 49 still need another tool: the run gives the creation time and the store of a shadow copy, not its content.
+- **48:** the run lists the files of the shadow copy that are gone or different now. `snapshot.db` (20,480 bytes) and `sync_config.db` (11,264 bytes) are only in the copy, and its `sync_log.log` ends at 2015-03-23 20:47:56 UTC with 349,702 bytes; the present one has 408,238. See "Files inside a volume shadow copy".
+
+Question 49 is answered in part: the old `snapshot.db` is taken out and can be opened, but its `cloud_entry` table is empty but for the root folder. The two deleted rows are in the free space of a page (file offsets 0x702 and 0x77A), which no reader of Rapid turns into rows.
+
+## Files inside a volume shadow copy
+
+Checked on 2026-12-25 with the NIST data leakage PC image, which has one shadow copy (2015-03-25 14:57:27 UTC, Windows 7), against libvshadow 20260714 and libfsntfs 20260827, installed outside the product:
+
+- **Volume:** all 21,367,881,728 bytes of the old volume are the same in both readers. 111,349,760 of them come from the store, 13,891,121,152 are still on the volume, and 7,365,410,816 were not in use and read as zeros.
+- **Files:** 887 files are gone (751) or different (136). The SHA-256 of every copy equals that of the same file read with the two libraries, and none equals the present file.
+- **Nothing left out:** both libraries walked all 80,725 files of the old volume and 80,101 of the present one. Every file that is gone or has another size, time or record is in the list, except the store of an older shadow copy, two files that only changed their name or place, and ten whose content is the same.
+- **Several shadow copies and moved blocks:** this image has neither. 4,500 generated volumes with one to three stores and random block lists were given to both. Rapid refuses 2,508 of them because a list contradicts itself. In the other 1,992 no sector differs where Rapid gives content. Rapid is stricter in two cases, where it gives no content and libvshadow does: blocks that no shadow copy had to keep, when read through a newer store, and blocks that moved away and came back.
 
 ## Hash, malware and network capture (NIST Hacking Case)
 
