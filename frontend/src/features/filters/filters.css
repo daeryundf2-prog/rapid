@@ -358,6 +358,10 @@
   white-space: nowrap;
 }
 
+.filter-type-option:has(.is-note) {
+  align-items: flex-start;
+}
+
 .filter-type-text:has(> .is-note) {
   flex-direction: column;
   gap: 0;
