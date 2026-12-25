@@ -22,7 +22,9 @@ MAX_BYTES = 128 << 20
 # WHY: evidence size: a shared cache string file of macOS 11 to 26 has 80 to 190 MB; it is mapped, not read.
 MAX_CACHE_FILE_BYTES = 1 << 30
 MAX_ROWS = 50_000
-MAX_DIRECTORY_ENTRIES = 65536
+# WHY: evidence size: a Windows 10 disk has 180,707 entries; the search ended inside its Windows folder and said that a
+# Unified Log was partly read.
+MAX_DIRECTORY_ENTRIES = 5_000_000
 RAW_TREE = ("private", "var", "db", "diagnostics")
 HEX_UUID = re.compile(r"[0-9a-fA-F]{32}")
 

@@ -161,7 +161,7 @@ class EseDefaultValueTests(unittest.TestCase):
         summary = payload["summary"]
         self.assertEqual(summary["collection_status"], "completed", payload.get("parser_errors"))
         schema_rows = [
-            artifact for artifact in payload["artifacts"] if artifact.get("artifact_type") == "srum-schema-row"
+            artifact for artifact in payload["artifacts"] if "row_fields" in artifact["details"]
         ]
         self.assertEqual(len(schema_rows), 5)
         fields = [row["details"]["row_fields"] for row in schema_rows]
@@ -211,7 +211,7 @@ class EseRecordContainmentTests(unittest.TestCase):
         self.assertEqual(validation["validation_status"], "ese-partial-decode-records-undecodable")
         self.assertEqual(validation["ese_undecodable_record_count"], 2)
         self.assertEqual(info["coverage_status"], "ese-partial-decode-records-undecodable")
-        schema = [record.details for record in records if record.artifact_type == "srum-schema-row"]
+        schema = [record.details for record in records if "row_fields" in record.details]
         self.assertEqual([row["row_fields"].get("AutoIncId") for row in schema], [1, 2, None, None, 3])
         self.assertTrue(all(row["table_walk_status"] == "partial" for row in schema))
 
@@ -315,7 +315,7 @@ class EseCatalogCorruptionTests(unittest.TestCase):
         self.assertEqual(catalog["tables"][0]["walk_status"], "catalog-incomplete")
         self.assertEqual(info["native_srudb_validation"]["validation_status"], "ese-partial-decode-catalog-incomplete")
         self.assertEqual(info["coverage_status"], "ese-partial-decode-catalog-incomplete")
-        [row] = [record.details for record in records if record.artifact_type == "srum-schema-row"]
+        [row] = [record.details for record in records if "row_fields" in record.details]
         self.assertEqual(row["row_fields"], {"AutoIncId": 111})  # UserId never takes AppId's 222
         self.assertFalse(row["row_level_decoding_available"])
         self.assertEqual(row["coverage_status"], "native-ese-row-decode-catalog-incomplete")
@@ -390,7 +390,7 @@ class EseCatalogCorruptionTests(unittest.TestCase):
         self.assertEqual((catalog["decode_status"], catalog["catalog_anomaly_count"]), ("partial", 2))
         self.assertEqual(catalog["tables"][0]["walk_status"], "catalog-incomplete")
         self.assertEqual(info["coverage_status"], "ese-partial-decode-catalog-incomplete")
-        [row] = [record.details for record in records if record.artifact_type == "srum-schema-row"]
+        [row] = [record.details for record in records if "row_fields" in record.details]
         self.assertEqual(row["row_fields"], {"AutoIncId": 1})  # UserId never takes AppId's 222
         self.assertFalse(row["row_level_decoding_available"])
         self.assertNotIn("UserId", row["row_fields"])

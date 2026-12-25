@@ -13,7 +13,7 @@ from functools import lru_cache
 from pathlib import Path
 
 from ..evidence_text import json_text
-from ..sqlite_files import copy_database, sqlite_file_uri
+from ..sqlite_files import copy_database, sidecar, sqlite_file_uri
 from ..textnorm import normalize_nfc
 from .base import (
     CaseDatabaseError,
@@ -406,6 +406,41 @@ def insert_document_trigram_row(connection: sqlite3.Connection, rowid: int, titl
         )
 
 
+def _names_a_case_database(path: Path) -> bool:
+    """Whether the stored bytes, read past the journal, are those of a case DB.
+
+    WHY: a user can name an evidence database here; undoing its unfinished write would change the evidence file."""
+    try:
+        with closing(sqlite3.connect(sqlite_file_uri(path, "mode=ro&immutable=1"), uri=True)) as connection:
+            return get_schema_version(connection) > 0
+    except (sqlite3.DatabaseError, CaseDatabaseError):
+        return False
+
+
+def _open_existing(path: Path) -> sqlite3.Connection:
+    """A read-only connection to a DB of this program, after SQLite has undone a write that was cut short."""
+    for options in ("mode=ro", "mode=rw", "mode=ro"):
+        connection = sqlite3.connect(sqlite_file_uri(path, options), uri=True)
+        try:
+            connection.execute("SELECT count(*) FROM sqlite_master").fetchone()
+        except sqlite3.OperationalError as exc:
+            connection.close()
+            # WHY: SQLite file format: a power failure or an ended process during a write leaves a rollback journal, and a
+            # read-only connection must not apply it. Every later run in the folder then failed to build its case DB.
+            if options != "mode=ro" or "readonly" not in str(exc) or not sidecar(path, "-journal").is_file():
+                raise
+            if not _names_a_case_database(path):
+                raise sqlite3.OperationalError("another program left an unfinished write in this file") from exc
+            continue
+        except sqlite3.DatabaseError:
+            connection.close()
+            raise
+        if options == "mode=ro":
+            return connection
+        connection.close()
+    raise sqlite3.OperationalError("the rollback journal could not be applied")
+
+
 def assert_supported_existing_schema_version(path: Path) -> None:
     """Refuse a file that is no case DB, or one a newer Rapid wrote, without writing to it."""
     if not path.exists():
@@ -414,7 +449,7 @@ def assert_supported_existing_schema_version(path: Path) -> None:
         # sqlite3.Connection's context manager commits instead of closing;
         # use closing() so the read-only handle does not keep case.db locked
         # (which breaks temp-dir cleanup on Windows).
-        with closing(sqlite3.connect(sqlite_file_uri(path), uri=True)) as connection:
+        with closing(_open_existing(path)) as connection:
             if not connection.execute("SELECT count(*) FROM sqlite_master WHERE type = 'table'").fetchone()[0]:
                 return
             has_schema_info = connection.execute(
@@ -433,7 +468,7 @@ def refuse_newer_case_database(path: Path) -> None:
     if not path.is_file():
         return
     try:
-        with closing(sqlite3.connect(sqlite_file_uri(path), uri=True)) as connection:
+        with closing(_open_existing(path)) as connection:
             version = get_schema_version(connection)
     except sqlite3.DatabaseError:
         return

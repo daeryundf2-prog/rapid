@@ -16,6 +16,7 @@ import { useAppStore } from "../../state/store";
 import { notifyReviewApplied, rememberWrite, reviewTargetOf } from "../grid/reviewActions";
 import { targetAsGridRow } from "../viewer/reviewTarget";
 import { currentReviewer } from "./author";
+import { trackReviewWrite } from "./markVersions";
 import { currentRowSource } from "./rowSource";
 import { loadCaseTags, tagHandle, useCaseTagStore } from "./tagStore";
 
@@ -104,10 +105,13 @@ export async function toggleCaseTagOnContextRow(
   try {
     const has = row.tags.some((name) => name.toLocaleLowerCase() === tag.name.toLocaleLowerCase());
     const handle = await tagHandle(target.runId);
-    const result = await postTagBatch(handle, target.runId, [reviewTarget], {
-      ...(has ? { remove_tag_ids: [tag.id] } : { tag_ids: [tag.id] }),
-      reviewer: currentReviewer(),
-    });
+    const result = await trackReviewWrite(
+      target.runId,
+      postTagBatch(handle, target.runId, [reviewTarget], {
+        ...(has ? { remove_tag_ids: [tag.id] } : { tag_ids: [tag.id] }),
+        reviewer: currentReviewer(),
+      }),
+    );
     // The version this write stored: a decision right after it (before the review map reloads)
     // must not conflict with this console's own tag (review P3-2).
     rememberWrite(target.runId, { marks: result.marks });
@@ -123,10 +127,11 @@ export async function toggleCaseTagOnContextRow(
     const text = has ? `태그 '${tag.name}' 해제: 1건 처리했습니다` : `태그 '${tag.name}': 1건 처리했습니다`;
     announce(text);
     useAppStore.getState().showNotice(text);
-    await queryClient?.invalidateQueries({ predicate: (query) => query.queryKey.includes(target.runId) });
   } finally {
     inflight.delete(flightKey);
   }
+  // WHY: evidence: the row shows the stored tag by now, so a press during the reload takes it back instead of being lost.
+  await queryClient?.invalidateQueries({ predicate: (query) => query.queryKey.includes(target.runId) });
 }
 
 /** Tests. */

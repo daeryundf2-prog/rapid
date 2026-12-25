@@ -220,7 +220,7 @@ class SqliteSnapshotTests(unittest.TestCase):
                 self.path.write_bytes(original)
                 self.assertEqual([], list(self.working.iterdir()))
 
-    def test_hot_journal_rejected_and_empty_journal_preserved(self) -> None:
+    def test_unfit_journal_is_left_out_and_empty_journal_preserved(self) -> None:
         self.make_database(wal=False)
         journal = Path(str(self.path) + "-journal")
         # Hot = journal magic and a page-record count (nRec, big-endian) > 0;
@@ -235,11 +235,10 @@ class SqliteSnapshotTests(unittest.TestCase):
         )
         journal.write_bytes(header + bytes(1024 - len(header)) + bytes(4096 + 8))
         before = self.inventory()
-        with mock.patch.object(sqlite_snapshot.sqlite3, "connect") as connect:
-            with self.assertRaisesRegex(sqlite_snapshot.SqliteSnapshotError, "hot journal"):
-                with open_sqlite_snapshot(self.path):
-                    self.fail("snapshot yielded")
-            connect.assert_not_called()
+        provenance: dict[str, object] = {}
+        with open_sqlite_snapshot(self.path, provenance=provenance) as connection:
+            self.assertEqual(1, connection.execute("SELECT COUNT(*) FROM urls").fetchone()[0])
+        self.assertNotEqual("applied", provenance["journal_outcome"])
         self.assert_clean(before)
         journal.write_bytes(b"")
         before = self.inventory()

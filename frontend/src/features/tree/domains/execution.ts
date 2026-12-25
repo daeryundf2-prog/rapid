@@ -24,7 +24,7 @@ export const EXECUTION_DOMAIN: DomainDef = {
     },
     {
       id: "exec-prefetch-invalid",
-      label: "손상/비정상 Prefetch",
+      label: "읽지 못한 Prefetch",
       target: a("windows-prefetch", ["prefetch-invalid-content"]),
     },
     {
@@ -203,7 +203,12 @@ export const EXECUTION_DOMAIN: DomainDef = {
     {
       id: "exec-srum",
       label: "SRUM",
-      target: a("windows-execution", ["srum-row-candidate", "srum-database-file"]),
+      target: a("windows-execution", [
+        "srum-network-usage",
+        "srum-app-resource-usage",
+        "srum-row-candidate",
+        "srum-database-file",
+      ]),
       typeLabels: {
         "srum-row-candidate": "SRUM 행 후보",
         "srum-database-file": "SRUM 데이터베이스 파일",

@@ -20,11 +20,20 @@ from ..srum_ese import (
 )
 from .constants import MAX_NATIVE_SRUM_SCHEMA_ROWS, PARSER_VERSION, PROVIDER_NAME
 from .srum_evidence import srum_candidate_risk_flags
+from .srum_export import SRUM_APP_RESOURCE_COUNTERS
 from .validation import execution_report_grade_assessment, execution_validation_matrix
+from .values import looks_like_executable_path, numeric_total
+
+# WHY: evidence format: SRUDB.dat (libyal esedb-kb, SRUM): network data usage and application resource usage. Their
+# rows have the types of the rows that a source tool exports from the same tables.
+USAGE_TABLE_TYPES = {
+    "{973F5D5C-1D90-4944-BE8E-24B94231A174}": "srum-network-usage",
+    "{D10CA2FE-6FCF-4F6D-848E-B2E99266FA89}": "srum-app-resource-usage",
+}
 
 
 def srum_schema_row_coverage(catalog: Mapping[str, object]) -> dict[str, object]:
-    """How many decoded table rows become ``srum-schema-row`` records, and which tables the row limit cuts."""
+    """How many decoded table rows become records, and which tables the row limit cuts."""
     limits = _table_row_limits(catalog)
     total = 0
     cut: list[dict[str, object]] = []
@@ -155,10 +164,12 @@ def build_srum_schema_row_record(
         "requires_correlation": True,
         "requires_second_parser_validation": True,
     }
+    in_use = record_decoded and not entry.get("deleted")
+    artifact_type = USAGE_TABLE_TYPES.get(table_name.upper(), "srum-schema-row") if in_use else "srum-schema-row"
     validation_matrix, report_grade = _row_assessment(tuple(validation_checks.items()))
     return ArtifactRecord(
         provider=PROVIDER_NAME,
-        artifact_type="srum-schema-row",
+        artifact_type=artifact_type,
         path=source_path,
         supported=record_decoded,
         details={
@@ -184,6 +195,7 @@ def build_srum_schema_row_record(
                 if srum_id_map_row_is_user_sid(row)
                 else ("app-identifier" if app_identity else "")
             ),
+            **_usage_fields(artifact_type, row, app_identity, user_sid),
             "timestamp": timestamp,
             "timestamp_source": "native-ese-row-field" if timestamp else "not-decoded",
             "row_fields": _json_safe_row_fields(row),
@@ -217,11 +229,38 @@ def build_srum_schema_row_record(
             ),
             "commercial_grade_ready": False,
             "commercial_grade_blockers": report_grade["blockers"],
-            "risk_flags": srum_candidate_risk_flags("srum-schema-row", app_identity),
+            "risk_flags": srum_candidate_risk_flags(artifact_type, app_identity),
             "risk_score": 30,
             "raw_preview": repr(row)[:2000],
         },
     )
+
+
+def _usage_fields(artifact_type: str, row: Mapping[str, object], app: str, user_sid: str) -> dict[str, object]:
+    """The columns of a usage table under the field names of an imported SRUM export; empty for any other row."""
+    if artifact_type == "srum-schema-row":
+        return {}
+    fields: dict[str, object] = {
+        "app_id": app, "executable_path": app if looks_like_executable_path(app) else "", "user": user_sid,
+    }
+    if artifact_type == "srum-network-usage":
+        sent, received = row.get("BytesSent"), row.get("BytesRecvd")
+        return {
+            **fields,
+            "srum_table_family": "network-usage",
+            "bytes_sent": sent,
+            "bytes_received": received,
+            "bytes_total": numeric_total(sent, received),
+            "interface_luid": str(row.get("InterfaceLuid") or ""),
+            "network_profile": str(row.get("L2ProfileId") or ""),
+        }
+    counters = {
+        name: {"value": row[column], "unit": unit, "source_column": column}
+        for column in row
+        if (known := SRUM_APP_RESOURCE_COUNTERS.get(str(column).lower())) is not None and row[column] is not None
+        for name, unit in (known,)
+    }
+    return {**fields, "srum_table_family": "app-resource", "srum_app_resource_counters": counters}
 
 
 SRUM_ROW_FIELD_UTF16_PREVIEW_CHARS = 120

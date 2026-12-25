@@ -175,6 +175,28 @@ class TimelineDedupeTests(unittest.TestCase):
         )
         self.assertEqual(extract_artifact_events(sessions, Path("e.json"), stats=stats), [])
 
+    def test_a_browser_profile_without_own_rows_keeps_its_summary_times(self) -> None:
+        """The summary of a profile comes before its rows; rows of another profile do not carry its visits."""
+        visit = "2025-02-25T23:59:15+00:00"
+
+        def summary(path: str) -> dict[str, object]:
+            return {"artifact_type": "browser-history-downloads", "path": path, "details": {"history": [{"url": "https://a.example/", "last_visited_at": visit}]}}
+
+        def row(path: str) -> dict[str, object]:
+            return {"artifact_type": "browser-history", "path": path, "details": {"url": "https://a.example/", "timestamp": visit, "timestamp_kind": "last-visited"}}
+
+        chrome, firefox = "C:/e/Default/History", "C:/e/x.default/places.sqlite"
+        for rows in ([summary(chrome), row(chrome), summary(firefox)], [summary(firefox), row(chrome), summary(chrome)]):
+            with self.subTest(first=rows[0]["path"]):
+                payload = artifacts_payload("browser", rows, type_counts=dict(Counter(str(item["artifact_type"]) for item in rows)))
+                stats = TimelineStats()
+                events = extract_artifact_events(payload, Path("b.json"), stats=stats)
+                self.assertEqual(
+                    sorted((event["path"], event["details"]["artifact_type"]) for event in events),
+                    [(chrome, "browser-history"), (firefox, "browser-history-downloads")],
+                )
+                self.assertEqual(stats.aggregate_types_skipped["browser-history-downloads"], 1)
+
     def test_reference_time_range_dos_zero_and_timezones(self) -> None:
         reference = dt.datetime(2025, 6, 1, tzinfo=dt.timezone.utc)
         rows = [
