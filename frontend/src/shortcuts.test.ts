@@ -130,7 +130,7 @@ describe("dispatchShortcut", () => {
       expect(dispatchShortcut(keydown({ key: "ArrowLeft", altKey: true }))).toBe(true);
       expect(popout).toHaveBeenCalledTimes(1);
       expect(back).toHaveBeenCalledTimes(1);
-      // Windows/Linux Alt+← has no editing meaning; left alone it would be browser back.
+      // WHY: Windows/Linux Alt+← has no editing meaning; left alone it would be browser back, off the evidence view.
       platform.mockReturnValue("Win32");
       const winBack = keydown({ key: "ArrowLeft", altKey: true }, search);
       expect(dispatchShortcut(winBack)).toBe(true);

@@ -278,7 +278,7 @@ function carveNotes(summary: Record<string, unknown>): string[] {
     const found = count(summary.candidate_count);
     const sources = count(summary.source_file_count);
     const scanned = count(summary.scanned_file_count);
-    // The cap can land on the last file: only files the walk never reached are "not scanned".
+    // WHY: the cap can land on the last evidence file: only files the walk never reached are "not scanned".
     const rest =
       sources !== null && scanned !== null && sources - scanned - (skipped ?? 0) > 0
         ? `: 소스 파일 ${sources.toLocaleString("ko-KR")}개 중 ${scanned.toLocaleString("ko-KR")}개만 스캔`

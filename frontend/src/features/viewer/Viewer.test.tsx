@@ -644,7 +644,7 @@ describe("Viewer: history and navigation", () => {
     try {
       expect(fireEvent.keyDown(note, { key: "ArrowLeft", altKey: true })).toBe(true);
       expect(getViewerTarget()?.ref.locator).toBe("/candidates/2");
-      // Windows/Linux Alt+← has no editing meaning: it stays viewer history.
+      // WHY: Windows/Linux Alt+← has no editing meaning: it stays evidence viewer history.
       platform.mockReturnValue("Win32");
       fireEvent.keyDown(note, { key: "ArrowLeft", altKey: true });
       expect(getViewerTarget()?.ref.locator).toBe("/candidates/1");
