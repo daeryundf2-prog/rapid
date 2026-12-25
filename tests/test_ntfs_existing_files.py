@@ -126,6 +126,9 @@ class ExistingFileTests(unittest.TestCase):
                     created, modified, changed, accessed = map(iso, entry.times)
                     self.assertEqual([row[key] for key in TIME_KEYS], [created, modified, changed, accessed], name)
                     self.assertEqual((row["modified_at"], row["source_file_mtime"]), (modified, modified), name)
+                    fn_times = [row[key] for key in ("fn_created_at", "fn_modified_at", "fn_mft_modified_at", "fn_accessed_at")]
+                    self.assertEqual(fn_times, [iso(ticks + 11) for ticks in entry.times], name)
+                    self.assertEqual(row["fn_times_differ_ko"], "만든 시각, 수정 시각, 파일 정보 변경 시각, 접근 시각")
                     if entry.layout in ("auto", "fragmented") and entry.record >= gen.FIRST_USER_RECORD:
                         self.assertEqual((result.extract_dir / name).read_bytes(), entry.data, name)
 
@@ -260,6 +263,14 @@ class ExistingFileTests(unittest.TestCase):
         self.assertFalse((result.extract_dir / "$Extend/$UsnJrnl/$J").exists())
         self.assertTrue(any("$UsnJrnl" in text and "여유 공간" in text for text in result.warnings), result.warnings)
 
+    def test_a_verdict_follows_to_a_row_with_file_name_times(self) -> None:
+        new = run_files_scan(self.root)
+        old = json.loads(json.dumps(new))
+        for row in old["candidates"]:
+            for key in [key for key in row if key.startswith("fn_")]:
+                del row[key]
+        self.assert_verdict_carried(old, new, "names")
+
     def test_a_verdict_on_a_file_listed_by_its_copy_follows_to_the_new_row(self) -> None:
         new = run_files_scan(self.root)
         self.log.replace(self.log.with_suffix(".kept"))
@@ -267,7 +278,10 @@ class ExistingFileTests(unittest.TestCase):
             old = run_files_scan(self.root)
         finally:
             self.log.with_suffix(".kept").replace(self.log)
-        folders = [self.base / name for name in ("original", "replay")]
+        self.assert_verdict_carried(old, new, "copy")
+
+    def assert_verdict_carried(self, old: dict[str, object], new: dict[str, object], name: str) -> None:
+        folders = [self.base / folder for folder in (f"{name}-original", f"{name}-replay")]
         for folder, payload in zip(folders, (old, new)):
             folder.mkdir()
             payload["candidates"].reverse()

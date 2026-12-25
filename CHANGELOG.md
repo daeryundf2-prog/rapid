@@ -4,6 +4,10 @@
 
 ### Added
 
+- Every file of an NTFS image shows the four times beside its name in the `$MFT` (`$FILE_NAME`: `fn_created_at`,
+  `fn_modified_at`, `fn_mft_modified_at`, `fn_accessed_at`), existing and deleted, without the separate NTFS analysis, and which of
+  them differ from its other four times. The file view and the report say that a difference is common and no proof that times were
+  changed. Verdicts made before this release stay with their files.
 - The change journal (`$UsnJrnl`) is searched to its end for created and deleted files, not only for renamed ones: everything in
   the folders of users and the folder for burning discs, and documents, pictures and programs in application data. Rows show the
   full path the file had at that moment, also in folders that were renamed or deleted later. Up to 5,000 creations and deletions

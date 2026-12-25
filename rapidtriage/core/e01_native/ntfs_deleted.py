@@ -122,9 +122,7 @@ def _times(attributes: list[_Attribute], names: list[_Name]) -> dict[str, object
         "time_source": source,
         "attributes": int.from_bytes(standard[32:36], "little"),
     }
-    written = [ticks for index in (0, 1, 3) if (ticks := int.from_bytes(standard[8 * index : 8 * index + 8], "little"))]
-    if names and any(ticks < FILETIME_UNIX_OFFSET_TICKS for ticks in written):
-        # WHY: cleaners set the $STANDARD_INFORMATION timestamps to 1601 before deleting; the name keeps older ones.
+    if names and raw[:32] != names[0].times:
         facts["name_times"] = iso_times(names[0].times)
     return facts
 

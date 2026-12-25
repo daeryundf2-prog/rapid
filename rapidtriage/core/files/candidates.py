@@ -129,6 +129,7 @@ def file_inventory_record(candidate: FileCandidate, *, reason: str) -> dict[str,
         record["mft_ref"] = mft_ref
     if candidate.fs_timezone:
         record["fs_timezone"] = candidate.fs_timezone
+    record.update(candidate.file_name_times)
     if candidate.recovery.get("source_id") in DELETED_FILE_SOURCE_IDS or "content_status" in candidate.recovery:
         record["recovery"] = candidate.recovery
     return flagged(record, candidate.path)
@@ -431,10 +432,29 @@ def _logged_times(row: Mapping[str, object]) -> dict[str, object]:
     return {**times, "timezone": row.get("timezone"), "attributes": [name for bit, name in WINDOWS_FILE_ATTRIBUTE_NAMES if bits & bit]}
 
 
+_NAME_TIME_KEYS = (("created", "만든 시각"), ("modified", "수정 시각"), ("changed", "파일 정보 변경 시각"), ("accessed", "접근 시각"))
+
+
+def _file_name_times(row: Mapping[str, object]) -> dict[str, str | None]:
+    """The ``fn_*`` fields of a log row: the $FILE_NAME times and which of them differ from $STANDARD_INFORMATION.
+
+    The log holds only what differs, so a time that it leaves out is the one of $STANDARD_INFORMATION."""
+    if row.get("time_source") != "$STANDARD_INFORMATION":
+        return {}
+    recorded = row.get("name_times")
+    recorded = recorded if isinstance(recorded, Mapping) else {}
+    times = {name: recorded.get(name, row.get(name)) for name, _label in _NAME_TIME_KEYS}
+    return {
+        **{f"fn_{'mft_modified' if name == 'changed' else name}_at": value if isinstance(value, str) else None for name, value in times.items()},
+        "fn_times_differ_ko": ", ".join(label for name, label in _NAME_TIME_KEYS if times[name] != row.get(name)),
+    }
+
+
 def apply_existing_file(candidate: FileCandidate, row: Mapping[str, object]) -> None:
     """Fill the times, attributes and MFT record of a file that exists on the volume from its log."""
     apply_listing_times(candidate, {**_logged_times(row), "deleted": False})
     candidate.recovery["mft_ref"] = row["record"]
+    candidate.file_name_times = _file_name_times(row)
 
 
 _DELETED_CONTENT_NOTES = {
@@ -460,8 +480,10 @@ _DELETED_PATH_NOTES = {
 _DELETED_CONFIDENCE = {CONTENT_RESIDENT: "high", CONTENT_EMPTY: "high", CONTENT_FREE: "medium"}
 
 
-def _name_times_note(times: object) -> str:
-    if not isinstance(times, Mapping):
+def _reset_times_note(row: Mapping[str, object]) -> str:
+    times = row.get("name_times")
+    # WHY: cleaners set the $STANDARD_INFORMATION times to 1601 before deleting; the name keeps older ones.
+    if not isinstance(times, Mapping) or not any("" < str(row.get(name) or "") < "1970" for name in ("created", "modified", "accessed")):
         return ""
     return (
         "기록된 시각이 1970년보다 앞서 지우는 과정에서 초기화된 값으로 보입니다. "
@@ -474,6 +496,7 @@ def apply_deleted_file(candidate: FileCandidate, row: Mapping[str, object], sour
 
     ``written``: the candidate is an extracted copy, not only a name from the log."""
     apply_listing_times(candidate, {**_logged_times(row), "deleted": True})
+    candidate.file_name_times = _file_name_times(row)
     content, path_state = str(row["content"]), str(row["path_state"])
     notes = _DELETED_CONTENT_NOTES if source == SOURCE_MFT else {**_DELETED_CONTENT_NOTES, **_FLS_CONTENT_NOTES}
     valid = row.get("valid_size")
@@ -500,7 +523,7 @@ def apply_deleted_file(candidate: FileCandidate, row: Mapping[str, object], sour
             else "",
             _DELETED_PATH_NOTES.get(path_state, ""),
             "시각은 $STANDARD_INFORMATION이 없어 $FILE_NAME에 적힌 값입니다." if row.get("time_source") == "$FILE_NAME" else "",
-            _name_times_note(row.get("name_times")),
+            _reset_times_note(row),
             "폴더 목록에 항목이 남아 기존 파일 위치에도 추출했지만 MFT에는 삭제로 기록되어 있습니다."
             if row.get("still_indexed")
             else "",

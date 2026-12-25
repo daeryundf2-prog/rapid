@@ -575,6 +575,33 @@
           "fs_timezone": {
             "type": "string"
           },
+          "fn_created_at": {
+            "type": [
+              "string",
+              "null"
+            ]
+          },
+          "fn_modified_at": {
+            "type": [
+              "string",
+              "null"
+            ]
+          },
+          "fn_mft_modified_at": {
+            "type": [
+              "string",
+              "null"
+            ]
+          },
+          "fn_accessed_at": {
+            "type": [
+              "string",
+              "null"
+            ]
+          },
+          "fn_times_differ_ko": {
+            "type": "string"
+          },
           "attributes": {
             "type": "array"
           },

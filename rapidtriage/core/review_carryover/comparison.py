@@ -55,6 +55,8 @@ def _location_bound(key: str, copy_times: bool) -> bool:
 
 
 _FILE_ATTRIBUTE_KEYS = ("attributes", "attributes_origin")
+# WHY: runs before 2026-12-25 left the $FILE_NAME times of a file out of its row.
+_NAME_TIME_KEYS = frozenset({"fn_created_at", "fn_modified_at", "fn_mft_modified_at", "fn_accessed_at", "fn_times_differ_ko"})
 
 
 def _copy_time_form(row: object) -> dict[str, object] | None:
@@ -62,7 +64,7 @@ def _copy_time_form(row: object) -> dict[str, object] | None:
     # WHY: the built-in NTFS reader wrote no log of existing files at first; the verdict was on the same evidence file.
     if not isinstance(row, Mapping) or row.get("modified_at_origin") != "listing" or row.get("time_origin") != "acquisition-copy":
         return None
-    form = {key: None if key.startswith("fs_") else value for key, value in row.items() if key != "mft_ref"}
+    form = {key: None if key.startswith("fs_") else value for key, value in row.items() if key != "mft_ref" and key not in _NAME_TIME_KEYS}
     form["modified_at_origin"] = "acquisition-copy"
     if isinstance(form.get("recovery"), Mapping):
         form["recovery"] = {key: value for key, value in form["recovery"].items() if key != "mft_ref"}
@@ -77,6 +79,8 @@ def _without_keys_added_since(row: object, original: object) -> object:
         form = _copy_time_form(row)
         if form is not None:
             return {**form, **{key: original[key] for key in _FILE_ATTRIBUTE_KEYS if key in original}}
+    if isinstance(original, Mapping) and not _NAME_TIME_KEYS.isdisjoint(row) and _NAME_TIME_KEYS.isdisjoint(original):
+        row = {key: value for key, value in row.items() if key not in _NAME_TIME_KEYS}
     details = row.get("details")
     if not isinstance(details, Mapping):
         return row

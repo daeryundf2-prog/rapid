@@ -55,6 +55,11 @@ _TIME_KINDS = {
 }
 _HOST_FILE_TIME = ("host_timestamps.mtime", "대상 파일의 수정 시각")
 _FILE_TIMES = (("fs_created_at", "만든 시각"), ("fs_accessed_at", "마지막 접근 시각"), ("fs_changed_at", "파일 정보 변경 시각"))
+_NAME_TIMES = (("fn_created_at", "만든 시각"), ("fn_modified_at", "수정 시각"), ("fn_accessed_at", "접근 시각"), ("fn_mft_modified_at", "정보 변경 시각"))
+_NAME_TIMES_NOTE = (
+    "파일의 기본 시각과 다른 것: {}. 이 시각은 이름을 만들거나 바꾸거나 옮길 때만 새로 적히므로 다른 경우가 많고, "
+    "다르다는 것만으로 시각을 조작했다고 볼 수 없습니다."
+)
 _INDICATOR_KINDS = {"url": "URL", "domain": "도메인", "ip": "IP 주소", "ipv4": "IP 주소", "ipv6": "IP 주소", "email": "이메일 주소"}
 _MODIFIED_BASIS = {"filesystem": "증거의 파일시스템에 기록된 값", "listing": "증거 이미지의 파일 목록에 기록된 값"}
 _COPY_TIME = "분석한 사본의 수정 시각"
@@ -210,6 +215,10 @@ def _fill_file(item: ReportItem, row: Mapping[str, object], evidence: Mapping[st
     _fill_file_time(item, row, evidence)
     zone = row.get("fs_timezone") or evidence.get("original_modified_at_timezone")
     item.details += [(name, time_cell(row[key], zone)) for key, name in _FILE_TIMES if row.get(key)]
+    if row.get("fn_times_differ_ko"):
+        lines = [f"{label} {time_cell(row[key])}" for key, label in _NAME_TIMES if row.get(key)]
+        lines.append(markdown_text(_NAME_TIMES_NOTE.format(row["fn_times_differ_ko"])))
+        item.details.append(("NTFS 파일 이름 기록($FILE_NAME)의 시각", LINE_BREAK.join(lines)))
     if row.get("matched_keywords"):
         item.details.append(("일치한 검색어", markdown_text(", ".join(map(str, row["matched_keywords"])))))  # type: ignore[call-overload]
     item.excerpt = _excerpt(row)
