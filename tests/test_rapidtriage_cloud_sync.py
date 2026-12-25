@@ -217,6 +217,31 @@ class CloudSyncOtherClientTests(unittest.TestCase):
         self.assertEqual(inventory["encrypted_store_count"], 2)
         self.assertTrue(any("암호화된 Dropbox" in reason for reason in inventory["inventory_reasons"]))
 
+    def test_sharing_that_ended_is_its_own_onedrive_and_dropbox_event(self) -> None:
+        with tempfile.TemporaryDirectory() as tmp:
+            root = Path(tmp)
+            logs = appdata_local(root) / "Microsoft" / "OneDrive" / "logs" / "Personal"
+            logs.mkdir(parents=True)
+            item = "C:\\Users\\kim\\OneDrive\\a.txt"
+            records = [odl_record(BASE_MS + index, "SharingClient.cpp", name, [item]) for index, name in enumerate(("ShareItem", "UnshareItem"))]
+            (logs / "SyncEngine-1.odl").write_bytes(odl_file(records, compressed=False))
+            store = appdata_local(root) / "Dropbox" / "instance1"
+            store.mkdir(parents=True)
+            with sqlite3.connect(store / "sync_history.db") as connection:
+                connection.execute("CREATE TABLE sync_history (file_event_type, direction, local_path, timestamp)")
+                connection.executemany(
+                    "INSERT INTO sync_history VALUES (?, 'local', 'C:\\a', 1705282200)",
+                    [("share",), ("unshare",), ("remove_share_link",), ("remove_shared_folder",)],
+                )
+            connection.close()
+            rows, _provider = collect(root)
+        shared = ("share", "공유", "cloud-share")
+        ended = ("unshare", "공유 해제", "cloud-unshare")
+        for client, expected in (("onedrive", [shared, ended]), ("dropbox", [shared, ended, ended, ("delete", "삭제", "cloud-delete")])):
+            events = [row.details for row in of(rows, "cloud-sync-event", client)]
+            self.assertEqual([(row["operation"], row["operation_label"], row["timestamp_kind"]) for row in events], expected)
+            self.assertFalse(any("linked_line" in row or "completed_at" in row for row in events))
+
     def test_dropbox_host_db_alone_gives_the_sync_root(self) -> None:
         with tempfile.TemporaryDirectory() as tmp:
             root = Path(tmp)
@@ -820,6 +845,14 @@ class CloudSyncReviewRegressionTests(unittest.TestCase):
             "MovementTracker": None,
             "RemoveFromCache": None,
             "OnSharingStateChanged": "share",
+            "CreateSharingLink": "share",
+            "UnshareItem": "unshare",
+            "OnItemUnshared": "unshare",
+            "SharingClient.cpp StopSharing": "unshare",
+            "RemoveSharingLink": "unshare",
+            "RemoveSharingFromCache": None,
+            "RemoveSharedFolder": "delete",
+            "SharingClient.cpp RemoveTempFile": "share",
             "SharedItemUpload": "upload",
             "SharedFolderRefresh": None,
             "DeleteUploadedFile": "delete",

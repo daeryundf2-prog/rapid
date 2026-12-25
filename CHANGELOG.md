@@ -1156,6 +1156,8 @@
   and the number is kept as text. The same goes for an infinite number, and for such a number in a CSV cell.
 - A cut or damaged AI chat export (`conversations.json`, `.jsonl`) was left out without a word. The messages before the
   break are kept, and a `collection-error` row names the file. A cut `$MFT` or `$UsnJrnl` JSON export keeps its rows too.
+- OneDrive log and Dropbox history events that end sharing were listed as 공유, or as 삭제 for a removed Dropbox
+  share. They are listed as 공유 해제.
 - Dropbox history events whose name RapidTriage does not know were left out. They are listed as 알 수 없는 동작 with
   their path and time, and the client's inventory row counts them by name.
 - The volume label of an exFAT or FAT card and `$BadBlockFile` of a Mac volume were listed as empty files.
