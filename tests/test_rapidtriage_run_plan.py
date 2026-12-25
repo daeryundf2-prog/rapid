@@ -510,7 +510,7 @@ class RunControlPipelineTests(unittest.TestCase):
             progress = read_run_progress(self.output_dir) or {}
             return bool(progress["plan"]["control"].get("finish_at"))
 
-        # The provider ends by itself after the run took the request, however slow the computer is.
+        # WHY: evidence fixture: The provider ends by itself after the run took the request, however slow the computer is.
         with slow_provider(until=finish_applied):
             thread = control_when_running(self.output_dir, "eventlog", "finish", actor="web")
             summary = run_triage_mode(self.root, mode="hacking", output_dir=self.output_dir)

@@ -785,7 +785,7 @@ class RunProgress:
             return
         tmp_path = self.path.with_name(self.path.name + ".tmp")
         try:
-            # Written about 120 times in a small run: indenting took a quarter of its CPU time.
+            # WHY: evidence run time: Written about 120 times in a small run: indenting took a quarter of its CPU time.
             text = json.dumps(self._payload, ensure_ascii=False, default=json_default)
             tmp_path.write_text(text + "\n", encoding="utf-8", errors="backslashreplace")
             for attempt in range(REPLACE_ATTEMPTS):

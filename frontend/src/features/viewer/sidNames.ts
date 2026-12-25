@@ -38,7 +38,7 @@ const WELL_KNOWN_RID: Record<string, string> = {
 export interface SidName {
   name: string;
   /**
-   * "well-known" · "sam" (this run's SAM rows) · "sam-rid" (a SAM row that names only the RID) ·
+   * WHY: evidence identity: "well-known" · "sam" (this run's SAM rows) · "sam-rid" (a SAM row that names only the RID) ·
    * "rid" (built-in RID); the last two leave the machine SID unverified.
    */
   source: "well-known" | "sam" | "sam-rid" | "rid";

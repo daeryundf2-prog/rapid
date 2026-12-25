@@ -19,7 +19,7 @@ from ..._coverage import unreadable_path_record
 from .constants import PROVIDER_NAME
 
 IMPORT_MEMORY_LIMIT = 1024 * 1024
-# WHY: the collection index notes a file that was changed or removed during the collection, and the run reports it from there.
+# WHY: evidence completeness: the collection index notes a file that was changed or removed during the collection, and the run reports it from there.
 CHANGED_SOURCE_ERRORS = (collection_index.ChangedDuringCollectionError, FileNotFoundError)
 
 
@@ -130,7 +130,7 @@ def read_hashed_prefix(path: Path, limit: int, *, wanted: Callable[[bytes], bool
     """
     try:
         if collection_index.index_for(path) is not None:
-            # WHY: the index holds the start and often the hashes of the version it checked, and needs no other open for them.
+            # WHY: evidence completeness: the index holds the start and often the hashes of the version it checked, and needs no other open for them.
             data = collection_index.read_current_head(path, limit) if limit <= collection_index.HEAD_BYTES else None
             if data is not None and wanted is not None and not wanted(data):
                 return HashedPrefix(data, {}, [])

@@ -54,7 +54,7 @@ function Highlighted({ text, terms }: { text: string; terms: readonly string[] }
   );
 }
 
-/** Who a bubble is from: a sent message without a sender name is the device owner's, not unknown. */
+/** WHY: evidence conversation: Who a bubble is from: a sent message without a sender name is the device owner's, not unknown. */
 function senderText(message: ChatMessage): string {
   return message.sender || (message.outgoing ? "기기 사용자(발신)" : "발신자 미상");
 }
@@ -350,7 +350,7 @@ export function ChatView() {
   const [focusRequest, setFocusRequest] = useState(0);
   const layoutRef = useRef<HTMLDivElement | null>(null);
   const conversation = conversations.find((c) => c.id === selectedId) ?? conversations[0];
-  // Newest first, so a later page can bring a newer conversation: the one on screen stays open.
+  // WHY: evidence conversation: Newest first, so a later page can bring a newer conversation: the one on screen stays open.
   const shownId = conversation?.id ?? null;
   useEffect(() => {
     if (shownId !== null) setSelectedId(shownId);

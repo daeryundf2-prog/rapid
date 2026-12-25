@@ -94,7 +94,7 @@ export function useTreeData(runId: string | null) {
   }, [refetchTree, refetchSummary]);
   return {
     live,
-    // An unread list says nothing: the server tree's own states stand in.
+    // WHY: evidence tree: An unread list says nothing: the server tree's own states stand in.
     analyses:
       analyses.unavailable || analyses.loading || (analyses.error && analyses.analyses.length === 0)
         ? undefined
@@ -147,7 +147,7 @@ export function useTreeState(runId: string | null): {
         onOpenSavedSearch: (search) => {
           if (!runId) return;
           applySavedSearch(search, runId);
-          // The routed `q` is what the search list runs; the draft alone shows an empty list.
+          // WHY: evidence tree: The routed `q` is what the search list runs; the draft alone shows an empty list.
           useAppStore.getState().openCollection("search", {
             runId,
             q: formatSearchQuery((search.keywords ?? []).map(String)) || undefined,

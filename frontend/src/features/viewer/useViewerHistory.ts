@@ -13,7 +13,7 @@ export function useViewerHistory(target: ViewerTarget | null, row: GridRow | nul
   const [, bumpHistory] = useReducer((value: number) => value + 1, 0);
   const routedRun = useAppStore((s) => s.route.runId);
   const runId = routedRun ?? target?.runId ?? null;
-  // Declared before the visit below: a new case drops the old case's targets, then records its own.
+  // WHY: evidence view: Declared before the visit below: a new case drops the old case's targets, then records its own.
   useEffect(() => {
     if (!runId) return;
     const session = viewerSession();

@@ -85,7 +85,7 @@ export function TimelineStrip({ runId }: { runId: string }) {
   const changeNote = useMemo(() => clockChangeNote(buckets, tz), [buckets, tz]);
   const max = Math.max(1, ...buckets.map((b) => b.count));
   const [drag, setDrag] = useState<{ anchor: number; focus: number } | null>(null);
-  // Released outside the thin bars, a drag still ends (a stuck one followed the pointer).
+  // WHY: evidence view: Released outside the thin bars, a drag still ends (a stuck one followed the pointer).
   const dragging = useRef(false);
   const finishDrag = useRef<(() => void) | null>(null);
   finishDrag.current = null;

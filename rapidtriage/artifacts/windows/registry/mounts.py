@@ -163,7 +163,7 @@ class RegistryCollectionContext:
         return (sid, "software-profilelist") if sid else ("", "")
 
 
-# WHY: UsrClass.dat path layouts of Windows Vista and later, and of Windows XP.
+# WHY: format: UsrClass.dat path layouts of Windows Vista and later, and of Windows XP.
 USRCLASS_FOLDERS = (
     ("windows", "microsoft", "local", "appdata"),
     ("windows", "microsoft", "application data", "local settings"),

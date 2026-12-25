@@ -129,7 +129,7 @@ export function viewerActions({
         const result = await applyMark(target, action, row);
         onMarked(targetKey(target), MARK_LABELS[action]);
         announce(`표시됨: ${MARK_LABELS[action]}${storeNotice(result)}`);
-        // The main window refreshes its lists; the viewer window (U-F2) asks the main window to.
+        // WHY: evidence view: The main window refreshes its lists; the viewer window (U-F2) asks the main window to.
         announceViewerMark(target.runId);
       } catch (error) {
         announce(`표시 실패: ${errorText(error)}`);

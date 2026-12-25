@@ -424,7 +424,7 @@ class NativeEvtxStreamingTests(unittest.TestCase):
         self.assertGreater(stats["chunk_count"], 1)
 
     def test_memory_is_bounded_by_one_chunk_not_by_the_record_count(self) -> None:
-        # Measured apart from the 10,250 records above, because tracemalloc makes decoding over four times slower.
+        # WHY: evidence size: Measured apart from the 10,250 records above, because tracemalloc makes decoding over four times slower.
         # Peak: 0.4 MiB; 58 MiB when every row of these 10 chunks is kept.
         with tempfile.TemporaryDirectory() as tmp:
             path = self.write_numbered_events(tmp, 2_200)

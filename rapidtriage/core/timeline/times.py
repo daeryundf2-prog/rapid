@@ -70,7 +70,7 @@ def parse_event_timestamp(value: object, *, month_first: bool = False) -> dt.dat
         except ValueError:
             continue
         return moment.replace(tzinfo=dt.timezone.utc)
-    # WHY: 03/05/2024 is 5 March or 3 May; an export of another tool does not say which it writes.
+    # WHY: evidence time: 03/05/2024 is 5 March or 3 May; an export of another tool does not say which it writes.
     readings: set[dt.datetime] = set()
     for pattern in _SLASH_FORMATS[:1] if month_first else _SLASH_FORMATS:
         try:
@@ -227,7 +227,7 @@ def event_sort_key(event: Mapping[str, object]) -> tuple[int, int, str, str, str
     details = event.get("details")
     timestamp = str(event.get("timestamp", ""))
     if isinstance(details, Mapping) and details.get("time_precision") == "date":
-        # A recorded day comes before the times of that day, also before its midnight.
+        # WHY: evidence time: A recorded day comes before the times of that day, also before its midnight.
         timestamp = timestamp[:10]
     ticks = event_utc_ticks(event)
     if ticks is None and _is_zone_undetermined(event):

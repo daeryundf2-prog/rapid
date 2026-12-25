@@ -19,7 +19,7 @@ export interface DerivedSelection {
   runId: string;
   table: DerivedTableId;
   row: DerivedRow;
-  /** The derived set `row` was read from: a rebuilt set counts again. */
+  /** WHY: evidence set: The derived set `row` was read from: a rebuilt set counts again. */
   analysisId: string;
 }
 
@@ -42,7 +42,7 @@ interface DerivedState {
   loadMore: (() => Promise<void>) | null;
   /** Focus the original-rows panel (set by the mounted pane). */
   focusRows: (() => void) | null;
-  /** Per run: `analysis_id` of a rebuild this console started and has not seen finish. */
+  /** WHY: evidence set: Per run: `analysis_id` of a rebuild this console started and has not seen finish. */
   rebuilding: Readonly<Record<string, string>>;
   /** The row opened from the pane while the viewer still shows it on the path it was opened by. */
   active: ActiveDerivedOrigin | null;

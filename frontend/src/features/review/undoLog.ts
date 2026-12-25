@@ -1,5 +1,5 @@
 /**
- * The one ordered line every review mark goes through, and what Z takes back from it.
+ * WHY: verdict undo: The one ordered line every review mark goes through, and what Z takes back from it.
  *
  * A mark takes its place (an `Item`) when its key is pressed, whichever screen it came from, and
  * keeps it while it is saved. Z pairs, at its own key press, with the newest item no other Z has, and
@@ -20,17 +20,17 @@ export interface UndoEntry {
   runId: string;
   action: BatchAction;
   label: string;
-  /** The rows as they were stored before the mark, and as it left them. */
+  /** WHY: verdict undo: The rows as they were stored before the mark, and as it left them. */
   before: GridRow[];
   after: GridRow[];
   /**
-   * Per row of `before`, the version the mark stored (`ApplyResult.versions`): Z expects it, so a
+   * WHY: verdict undo: Per row of `before`, the version the mark stored (`ApplyResult.versions`): Z expects it, so a
    * row someone else changed since conflicts instead of being overwritten (review P1-1).
    */
   written?: ExpectedVersions;
-  /** The list's focused row when the mark was given (Z returns there). */
+  /** WHY: verdict undo: The list's focused row when the mark was given (Z returns there). */
   focusKey: string | null;
-  /** Why Z cannot put this mark back; it also never reaches past it (review P2-2). */
+  /** WHY: verdict undo: Why Z cannot put this mark back; it also never reaches past it (review P2-2). */
   blocked?: string;
 }
 
@@ -44,21 +44,18 @@ export const ANSWER_LOST_UNDO_REASON =
   "뷰어 창이 닫혀 마지막 표시가 저장됐는지 알 수 없습니다. 그 행을 확인하세요";
 export const NEWER_UNDO_FAILED_REASON = "더 나중 판정을 되돌리지 못해 이전 판정은 그대로 두었습니다";
 
-/** Saved marks kept, newest last. */
 export const UNDO_LIMIT = 20;
 
-/** `undefined`: being saved · `null`: not saved · `blocked`: saved or unknown, Z cannot put it back. */
+/** WHY: verdict undo: `undefined`: being saved · `null`: not saved · `blocked`: saved or unknown, Z cannot put it back. */
 type Outcome = UndoEntry | null | undefined;
 
 interface Item {
   runId: string;
   outcome: Outcome;
-  /** Resolves when `outcome` is known. */
   answered: Promise<void>;
   answer: (outcome: UndoEntry | null) => void;
-  /** Row keys the mark touches (empty while another window has not said). */
+  /** WHY: verdict undo: Row keys the mark touches (empty while another window has not said). */
   keys: readonly string[];
-  /** A Z is paired with it. */
   claimed: boolean;
 }
 
@@ -94,17 +91,16 @@ function newestOf(runId: string): Item | undefined {
   return items.filter((item) => item.runId === runId && !item.claimed).at(-1);
 }
 
-/** Why Z cannot run: no mark of the open run is saved or being saved. */
+/** WHY: verdict undo: Why Z cannot run: no mark of the open run is saved or being saved. */
 export function undoReason(runId: string): string | undefined {
   return newestOf(runId) ? undefined : NOTHING_TO_UNDO_REASON;
 }
 
-/** Tests: the marks Z can still reach, oldest first (`undefined`: being saved). */
+/** WHY: verdict undo: Tests: the marks Z can still reach, oldest first (`undefined`: being saved). */
 export function undoEntries(): Outcome[] {
   return items.map((item) => item.outcome);
 }
 
-/** Tests. */
 export function resetUndoLog(): void {
   items = [];
   tail = null;
@@ -112,18 +108,16 @@ export function resetUndoLog(): void {
   rowStates.clear();
 }
 
-// --- turns ----------------------------------------------------------------------
-
 /**
- * Marks and undos go out one at a time: each pins the versions it expects when it is sent, so a key
+ * WHY: verdict undo: Marks and undos go out one at a time: each pins the versions it expects when it is sent, so a key
  * pressed before the previous write answered (R, K, X on one row) expects the version that write
  * stored, not the one before it (a 409 against the examiner's own verdict otherwise). The list
  * moves at once; only the requests wait for their turn.
  */
 interface Turn {
-  /** Null: nothing is ahead, start at once (what the write says first is not delayed). */
+  /** WHY: verdict undo: Null: nothing is ahead, start at once (what the write says first is not delayed). */
   ahead: Promise<void> | null;
-  /** Rows a write or undo ahead still touches: what the screen shows for them may never be stored. */
+  /** WHY: verdict undo: Rows a write or undo ahead still touches: what the screen shows for them may never be stored. */
   unsettled: ReadonlySet<string>;
   leave: () => void;
 }
@@ -142,7 +136,7 @@ function takeTurn(runId: string, rowKeys: readonly string[]): Turn {
     open = resolve;
   });
   tail = mine;
-  // The list of stored marks is not read until the marks and undos in the line are answered.
+  // WHY: verdict undo: The list of stored marks is not read until the marks and undos in the line are answered.
   void trackReviewWrite(runId, mine);
   let left = false;
   const leave = () => {
@@ -159,24 +153,21 @@ function takeTurn(runId: string, rowKeys: readonly string[]): Turn {
   return { ahead, unsettled, leave };
 }
 
-// --- the viewer window -------------------------------------------------------------
-
-/** Opens a place in the main window's line; the returned function answers it (null = not saved). */
+/** WHY: verdict undo: Opens a place in the main window's line; the returned function answers it (null = not saved). */
 export type MarkRelay = (runId: string) => (entry: UndoEntry | null) => void;
 let relay: MarkRelay | null = null;
 
-/** The viewer window hands its marks to the main window's line. */
+/** WHY: verdict undo: The viewer window hands its marks to the main window's line. */
 export function setMarkRelay(next: MarkRelay | null): void {
   relay = next;
 }
 
-/** An item Z stops at. */
 function barrier(runId: string, action: BatchAction, label: string, blocked: string): UndoEntry {
   return { runId, action, label, before: [], after: [], focusKey: null, blocked };
 }
 
 /**
- * A mark the viewer window is saving takes its place here. The returned function answers it:
+ * WHY: verdict undo: A mark the viewer window is saving takes its place here. The returned function answers it:
  * its entry, null when it was not saved, nothing when the window went away without saying.
  */
 export function recordRemoteMark(runId: string): (entry?: UndoEntry | null) => void {
@@ -192,25 +183,23 @@ export function recordRemoteMark(runId: string): (entry?: UndoEntry | null) => v
   };
 }
 
-// --- what a row was before -----------------------------------------------------
-
 /**
- * The stored state this console last knew of a row it marked. A row on screen can differ: older (the
+ * WHY: verdict undo: The stored state this console last knew of a row it marked. A row on screen can differ: older (the
  * list reloads after the answer), or ahead of the store (a mark drawn at once and then not saved).
  * Taking it as "before" would make Z write a state the row never had, or had two marks ago.
  */
 interface RowState {
   now: GridRow;
-  /** The version of `now`: a row on screen that stands for the same version has the same state. */
+  /** WHY: verdict undo: The version of `now`: a row on screen that stands for the same version has the same state. */
   version: number | undefined;
-  /** Without versions (case.json): what this console's marks replaced. A row still showing one is old. */
+  /** WHY: verdict undo: Without versions (case.json): what this console's marks replaced. A row still showing one is old. */
   replaced: Set<string>;
 }
 const rowStates = new Map<string, RowState>();
 const shownState = (row: GridRow) =>
   JSON.stringify([row.reviewStatus, row.fields.includeInReport === true, row.tags]);
 
-/** The version the row on screen stands for, after this console's own writes since. */
+/** WHY: verdict undo: The version the row on screen stands for, after this console's own writes since. */
 function drawnVersion(runId: string, row: GridRow): number | undefined {
   const target = reviewTargetOf(row);
   if (!target) return undefined;
@@ -220,7 +209,7 @@ function drawnVersion(runId: string, row: GridRow): number | undefined {
     : currentVersion(runId, markAddress(target));
 }
 
-/** `row` with its stored verdict, report flag and tags. */
+/** WHY: verdict undo: `row` with its stored verdict, report flag and tags. */
 function storedRow(runId: string, row: GridRow, unsettled: boolean): GridRow {
   const copy = { ...row, tags: [...row.tags], fields: { ...row.fields } };
   const state = rowStates.get(stateKey(runId, row.rowKey));
@@ -248,19 +237,17 @@ function forgetStates(runId: string, rows: readonly GridRow[]): void {
   for (const row of rows) rowStates.delete(stateKey(runId, row.rowKey));
 }
 
-// --- marking and undoing ---------------------------------------------------------
-
-/** A mark's place in the line, taken at the key press. */
+/** WHY: verdict undo: A mark's place in the line, taken at the key press. */
 export interface MarkPlace {
   readonly item: Item;
   readonly turn: Turn;
-  /** `recordMark` has it: it answers the item. */
+  /** WHY: verdict undo: `recordMark` has it: it answers the item. */
   taken: boolean;
-  /** Nothing was written (no effect once taken). */
+  /** WHY: verdict undo: Nothing was written (no effect once taken). */
   cancel: () => void;
 }
 
-/** For a mark that has to look something up before it can be written: take the place first. */
+/** WHY: verdict undo: For a mark that has to look something up before it can be written: take the place first. */
 export function reserveMark(runId: string, rows: readonly GridRow[]): MarkPlace {
   const keys = rows.map((row) => row.rowKey);
   const item = addItem(runId, keys);
@@ -283,16 +270,16 @@ interface MarkRecord {
   rows: readonly GridRow[];
   action: BatchAction;
   label: string;
-  /** What the mark does to a row (default: the action's own patch). */
+  /** WHY: verdict undo: What the mark does to a row (default: the action's own patch). */
   patch?: (row: GridRow) => GridRow;
   focusKey?: string | null;
-  /** Set when Z cannot put the mark back. */
+  /** WHY: verdict undo: Set when Z cannot put the mark back. */
   blocked?: string;
-  /** Taken earlier with `reserveMark` for the same rows. */
+  /** WHY: verdict undo: Taken earlier with `reserveMark` for the same rows. */
   place?: MarkPlace;
 }
 
-/** Run one write that marks rows and record it for Z. Every such write goes through here. */
+/** WHY: verdict undo: Run one write that marks rows and record it for Z. Every such write goes through here. */
 export async function recordMark<T extends object>(
   mark: MarkRecord,
   write: () => Promise<T & { versions?: ExpectedVersions }>,
@@ -307,7 +294,7 @@ export async function recordMark<T extends object>(
   try {
     if (turn.ahead) await turn.ahead;
     const before = rows.map((row) => storedRow(runId, row, turn.unsettled.has(stateKey(runId, row.rowKey))));
-    // Marks pressed while this one is being saved start from here when it is not saved.
+    // WHY: verdict undo: Marks pressed while this one is being saved start from here when it is not saved.
     if (!blocked) for (const row of before) rememberState(runId, row, row);
     const result = await write();
     if (blocked) {
@@ -332,8 +319,7 @@ export async function recordMark<T extends object>(
     return result;
   } catch (error) {
     if (error instanceof ReviewConflictError) {
-      // Refused (409): the examiner now chooses in the conflict prompt. What it writes ("내 판정으로
-      // 바꾸기", or the rows that did not conflict) is outside this mark; the item keeps its place.
+      // WHY: verdict undo: Refused (409): the examiner now chooses in the conflict prompt. What it writes ("내 판정으로 바꾸기", or the rows that did not conflict) is outside this mark; the item keeps its place.
       const conflicted = error.conflicts.length;
       void error.choice.then((choice) => {
         forgetStates(runId, rows);
@@ -348,7 +334,7 @@ export async function recordMark<T extends object>(
 }
 
 /**
- * Take back the newest mark of `runId` as of this call, once it is answered. `restore` writes it (a
+ * WHY: verdict undo: Take back the newest mark of `runId` as of this call, once it is answered. `restore` writes it (a
  * blocked entry is handed over too, to say why); when that fails the mark stays for another Z, and a
  * Z already waiting for an older mark does not go past it.
  */
@@ -378,7 +364,7 @@ export async function undoLastMark(
       });
     return text;
   } finally {
-    // Put back: the item is gone. Not put back: another Z may take it.
+    // WHY: verdict undo: Put back: the item is gone. Not put back: another Z may take it.
     item.claimed = false;
     turn.leave();
   }

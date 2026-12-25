@@ -712,7 +712,7 @@ class RowConditions:
             last = self.time_until - dt.timedelta(microseconds=1) if self.time_until is not None else None
             return clock_in_window(moment, self.time_from, last, day_only=day_only)
         try:
-            # WHY: a recorded day is in every range that overlaps it, from its midnight to the next.
+            # WHY: evidence time: a recorded day is in every range that overlaps it, from its midnight to the next.
             if self.time_from is not None and (self.time_from - moment >= DAY if day_only else moment < self.time_from):
                 return False
             if self.time_until is not None and moment >= self.time_until:

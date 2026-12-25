@@ -30,7 +30,7 @@ export function AnalysisCard({
   runId: string;
   node: AnalysisNodeDef;
   jobs: AnalysisState[];
-  /** Why `jobs` is empty although the analysis may have run (list loading, or unread). */
+  /** WHY: evidence completeness: Why `jobs` is empty although the analysis may have run (list loading, or unread). */
   jobsUnread?: string;
   selected: boolean;
 }) {

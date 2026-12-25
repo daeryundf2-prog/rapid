@@ -29,7 +29,7 @@ def chromium_history(db: Database) -> Iterator[ArtifactRecord]:
     for record in collect_chromium_profile_rows(
         provider=PARSER, user=str(db.base.get("android_user") or ""), browser=browser, profile=profile.name, profile_dir=profile
     ):
-        # WHY: the hashes of ``base`` are those of History; rows of the profile's other files name their own file.
+        # WHY: provenance: the hashes of ``base`` are those of History; rows of the profile's other files name their own file.
         own = record.details.get("source_path") == str(db.source.path.resolve())
         extra = db.base if own else {key: db.base[key] for key in ("platform", "mobile_acquisition_root", "mobile_acquisition_root_kind")}
         record.details = {**extra, **record.details}
@@ -57,7 +57,7 @@ def safari_history(db: Database) -> Iterator[ArtifactRecord]:
                 "load_successful": None if row["load_successful"] is None else bool(row["load_successful"]),
                 "redirect_source": row["redirect_source"],
                 "redirect_destination": row["redirect_destination"],
-                # WHY: Apple publishes no meaning of this code; it may tell visits of another device apart.
+                # WHY: provenance: Apple publishes no meaning of this code; it may tell visits of another device apart.
                 "visit_origin_code": row["origin"],
             }),
             ("browser-search", "visited", {"term": search_term(url), "term_basis_ko": "방문한 주소의 검색어 칸에서 꺼냈습니다."}),

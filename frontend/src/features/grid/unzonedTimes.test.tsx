@@ -101,7 +101,7 @@ it("a search hit without a UTC instant shows the text the index kept", () => {
   };
   expect(shown("2025-05-28T14:00:00")).toBe("2025-05-28 14:00:00 현지(미확정)");
   expect(shown("2025-05-28")).toBe("2025-05-28 (날짜만 기록됨)");
-  // A day of a known zone is in the ranges that overlap it, as in the search itself.
+  // WHY: evidence time: A day of a known zone is in the ranges that overlap it, as in the search itself.
   const range = { ...EMPTY_FILTERS, from: "2025-05-28T04:00:00Z", to: "2025-05-28T06:00:00Z" };
   expect(rowMatchesFilters(hit("2025-05-28", "UTC"), range, KST)).toBe(true);
   expect(rowMatchesFilters(hit("2025-05-28"), range, KST)).toBe(false);

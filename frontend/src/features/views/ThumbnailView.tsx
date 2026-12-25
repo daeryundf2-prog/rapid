@@ -127,8 +127,7 @@ export function ThumbnailView() {
   const lastVisibleRow = virtualRows.at(-1)?.index ?? 0;
   const [activeIndex, setActive] = useItemCursor(sorted, rowKeyOf);
   const pendingFocus = useRef<number | null>(null);
-  // A page that sorts in before the focused tile re-creates it in another grid row: focus follows it.
-  // A tile scrolled out of the window is gone too, but there the examiner left it: nothing follows.
+  // WHY: evidence view: A page that sorts in before the focused tile re-creates it in another grid row: focus follows it. A tile scrolled out of the window is gone too, but there the examiner left it: nothing follows.
   const focusInside = scrollRef.current?.contains(document.activeElement) ?? false;
   const drawn = useRef(sorted);
   const followsTile = useRef(false);
@@ -151,7 +150,7 @@ export function ThumbnailView() {
   // Move DOM focus onto the target tile once it is rendered (tiles are virtualized).
   useEffect(() => {
     if (pendingFocus.current === null) return;
-    // Focus went elsewhere before the tile came back: it is never pulled out of there.
+    // WHY: evidence view: Focus went elsewhere before the tile came back: it is never pulled out of there.
     if (followsTile.current && document.activeElement !== document.body) {
       followsTile.current = false;
       pendingFocus.current = null;
@@ -236,7 +235,7 @@ export function ThumbnailView() {
     () => sorted.filter((r) => selectedKeys.has(r.rowKey)),
     [sorted, selectedKeys],
   );
-  // Tiles of the files listing come from two queries; each patches the rows it holds.
+  // WHY: evidence view: Tiles of the files listing come from two queries; each patches the rows it holds.
   const patchRows: typeof cq.patchRows = (keys, patch) => {
     const undo = [cq.patchRows(keys, patch), ...(withArtifacts ? [media.patchRows(keys, patch)] : [])];
     return () => {

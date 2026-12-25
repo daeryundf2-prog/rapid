@@ -83,7 +83,7 @@ export function captureContextRow(): ContextRow | null {
   return { target, row: state.viewerRow ?? targetAsGridRow(target) };
 }
 
-/** (run, row, digit) presses in flight. */
+/** WHY: verdict marks: (run, row, digit) presses in flight. */
 const inflight = new Set<string>();
 
 /** The tags of `row` after adding / removing `name` (case-insensitive, order kept). */
@@ -94,7 +94,7 @@ export function toggledTags(tags: readonly string[], name: string, add: boolean)
 }
 
 /**
- * Digit `digit` on `context` (captured when the key was pressed): toggles the case tag bound to it, or
+ * WHY: verdict marks: Digit `digit` on `context` (captured when the key was pressed): toggles the case tag bound to it, or
  * adds 우선순위 n by name before the case has tags; says and shows the result once. The mark takes its
  * place in the undo line before the bindings load. A press of the same digit on the same row while one
  * is in flight is ignored.
@@ -128,7 +128,7 @@ export async function pressTagKey(
 }
 
 /**
- * Add or remove (by id) is decided from the tags on screen at the key press; after the POST those tags
+ * WHY: verdict marks: Add or remove (by id) is decided from the tags on screen at the key press; after the POST those tags
  * are patched at once (viewer row and the list's cached row), so a second press before the refetch
  * lands toggles back correctly.
  */
@@ -153,7 +153,7 @@ async function toggleCaseTag(tag: CaseTag, runId: string, row: GridRow, place: M
     return written ? { versions: [written.version] } : {};
   });
   const now = useAppStore.getState();
-  // Another case opened meanwhile can show a row with the same key.
+  // WHY: verdict marks: Another case opened meanwhile can show a row with the same key.
   if (now.route.runId === runId) {
     if (now.viewerRow && now.viewerRow.rowKey === row.rowKey)
       useAppStore.setState({ viewerRow: patch(now.viewerRow) });

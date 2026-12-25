@@ -1,4 +1,4 @@
-// @vitest-environment node
+// WHY: evidence time: @vitest-environment node
 import { readFileSync } from "node:fs";
 import { join } from "node:path";
 import { afterEach, describe, expect, it } from "vitest";
@@ -51,7 +51,7 @@ describe("the zone of a document's own times", () => {
     expect(rowMatchesConditions(document, { hours: "19-20" }, KST)).toBe(false);
     const range = { ...EMPTY_FILTERS, from: "2024-05-01T09:00:00Z", to: "2024-05-01T11:00:00Z" };
     expect(rowMatchesFilters(document, range, KST)).toBe(false);
-    // A row of an output written before setupapi rows had a zone label.
+    // WHY: evidence time: A row of an output written before setupapi rows had a zone label.
     const usb = artifact("usb-setupapi-device", {
       timestamp: "2024-03-05T08:00:00",
       first_install_at: "2024-03-05T08:00:00",
@@ -94,7 +94,7 @@ it("a recorded day is in every range that overlaps it", () => {
 });
 
 it("the console and the server read the same zone from a record", () => {
-  // Shared with tests/test_time_readings.py ZoneParityTests.
+  // WHY: evidence time: Shared with tests/test_time_readings.py ZoneParityTests.
   const cases = JSON.parse(
     readFileSync(join(process.cwd(), "..", "tests", "fixtures", "evidence-zone-parity.json"), "utf8"),
   ) as {

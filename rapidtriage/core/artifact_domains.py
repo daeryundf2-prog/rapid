@@ -113,7 +113,7 @@ ARTIFACT_DOMAIN_TABLE: tuple[tuple[str, str, tuple[str, ...] | None], ...] = (
     ("web", "macos-system", ("macos-browser-history-downloads",)),
     # --- R5 L1: communication and media apps --------------------------------
     ("messaging", "email-clients", None),
-    # Outlook Express keeps its accounts in the user registry hive.
+    # WHY: format: Outlook Express keeps its accounts in the user registry hive.
     ("messaging", "windows-registry", ("email-client-account",)),
     ("media", "media-player", None),
     ("messaging", "windows-search-index", ("email-message", "email-attachment")),

@@ -29,7 +29,7 @@ from tests.search_index_fixture import build_fixture_run, write_kind
 QUESTIONS = {"exec", "usb", "logon", "hidden", "photo", "docs", "mail", "browser", "download", "time"}
 
 
-# WHY: with Sleuth Kit on the computer a raw image is read by it, which has other limits and lists empty files apart.
+# WHY: evidence fixture: with Sleuth Kit on the computer a raw image is read by it, which has other limits and lists empty files apart.
 BUILT_IN_READER = patch("rapidtriage.core.disk_image.extraction.missing_raw_image_tools", return_value=["tsk_recover"])
 
 

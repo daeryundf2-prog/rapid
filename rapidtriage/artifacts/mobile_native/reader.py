@@ -29,7 +29,7 @@ class SourceFile:
 
     def __init__(self, source: NativeSource, walk_root: Path, shared: dict[tuple[str, Path], object] | None = None) -> None:
         self.source = source
-        # What an earlier source of the same phone told: its installed packages, the names of its WhatsApp contacts.
+        # WHY: evidence completeness: What an earlier source of the same phone told: its installed packages, the names of its WhatsApp contacts.
         self.shared: dict[tuple[str, Path], object] = {} if shared is None else shared
         self._data: bytes | None = None
         self.counts: Counter[str] = Counter()
@@ -39,7 +39,7 @@ class SourceFile:
         self.truncated: dict[str, int] = {}
         self.unread_tables: dict[str, int] = {}
         self.skipped: Counter[str] = Counter()
-        # Columns a reader cannot do without that this database lacks, by table.
+        # WHY: evidence completeness: Columns a reader cannot do without that this database lacks, by table.
         self.missing_columns: dict[str, list[str]] = {}
         self.wal_problem = ""
         try:

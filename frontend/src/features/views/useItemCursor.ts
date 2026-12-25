@@ -1,7 +1,7 @@
 import { useMemo, useState } from "react";
 
 /**
- * The list position the analyst is on, kept by the item itself: a page that sorts in before it moves
+ * WHY: evidence view: The list position the analyst is on, kept by the item itself: a page that sorts in before it moves
  * its number, not the cursor. An item that leaves the list hands its place to the one now there.
  */
 export function useItemCursor<T>(

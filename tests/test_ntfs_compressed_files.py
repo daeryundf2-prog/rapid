@@ -100,7 +100,7 @@ class CompressedFileTests(unittest.TestCase):
 
     def test_damage_costs_only_the_part_it_hits_and_is_named(self) -> None:
         builder = VolumeBuilder()
-        builder.alloc(300)  # two-byte cluster numbers
+        builder.alloc(300)  # WHY: format: two-byte cluster numbers
         data = text(2 * UNIT + 9_000)
         numbers = {name: builder.add_file(builder.root, name, data, layout="compressed") for name in ("chunk.txt", "cut.txt", "fine.txt")}
         gone = builder.add_file(builder.root, "gone.txt", data, layout="compressed", deleted=True)
@@ -108,10 +108,10 @@ class CompressedFileTests(unittest.TestCase):
         first_unit = lznt1_compress(data[:UNIT])
         starts = [at for at in range(0, len(volume), CLUSTER) if volume.startswith(first_unit, at)]
         self.assertEqual(len(starts), 4)
-        # chunk.txt: the second chunk of the first unit starts with a reference to bytes before the chunk.
+        # WHY: format: chunk.txt: the second chunk of the first unit starts with a reference to bytes before the chunk.
         second = starts[0] + int.from_bytes(first_unit[:2], "little") % 4096 + 3
         volume[second + 2 : second + 5] = b"\x01\xff\xff"
-        # cut.txt: its first unit lies past the end of the volume.
+        # WHY: format: cut.txt: its first unit lies past the end of the volume.
         used = [-(-len(lznt1_compress(data[at : at + UNIT].ljust(UNIT, b"\x00"))) // CLUSTER) for at in range(0, len(data), UNIT)]
         lcn = starts[1] // CLUSTER
         places = [lcn, lcn + used[0], lcn + used[0] + used[1]]
@@ -120,9 +120,9 @@ class CompressedFileTests(unittest.TestCase):
             for at in (places, [len(volume) // CLUSTER + 5, *places[1:]])
         )
         position = volume.index(mapping)
-        self.assertFalse(any(volume[position + len(mapping) : position + len(moved)]))  # room behind the runs
+        self.assertFalse(any(volume[position + len(mapping) : position + len(moved)]))  # WHY: format: room behind the runs
         volume[position : position + len(moved)] = moved
-        # gone.txt: other data was written over its first unit.
+        # WHY: format: gone.txt: other data was written over its first unit.
         volume[starts[3] : starts[3] + CLUSTER] = b"\x00\x01" * (CLUSTER // 2)
         self.image.write_bytes(bytes(volume))
 

@@ -46,7 +46,7 @@ export const FORWARDED_COMMANDS: ReadonlySet<string> = new Set([
   "review.mark.needs-review",
   "review.mark.bookmark",
   "review.mark.include-in-report",
-  // A pressed verdict button pressed again (판정 해제).
+  // WHY: verdict windows: A pressed verdict button pressed again (판정 해제).
   "review.clear",
   // "같은 출처의 다른 행" from the window's toolbar: the main grid filters.
   "navigate.rows-for-source",
@@ -66,7 +66,7 @@ export interface PopoutState {
   runId: string | null;
 }
 
-/** Mark versions one window wrote: without them the other takes its next write for a conflict. */
+/** WHY: verdict windows: Mark versions one window wrote: without them the other takes its next write for a conflict. */
 export interface WrittenMessage {
   type: "written";
   runId: string;
@@ -89,7 +89,7 @@ export type PopoutToMain =
   | { type: "command"; id: string }
   | { type: "invalidate"; runId: string }
   | WrittenMessage
-  /** A mark the window is saving, then its undo entry (null = not saved): one Z line for both windows. */
+  /** WHY: verdict windows: A mark the window is saving, then its undo entry (null = not saved): one Z line for both windows. */
   | { type: "marking"; seq: number; runId: string }
   | { type: "marked"; seq: number; entry: UndoEntry | null }
   /** A route link clicked inside the window (`#/case/…`): the main window opens it. */

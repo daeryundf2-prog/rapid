@@ -93,8 +93,7 @@ export function useTreeView(runId: string, fullModel: TreeModelNode[]) {
   );
 
   // Open the domain (and group, e.g. 실행 흔적 › Amcache) that holds the selected node (deep links, 결과 보기 →).
-  // Once per selection: a live run rebuilds the model every few seconds, and that must not reopen a
-  // domain the analyst closed.
+  // WHY: evidence tree: Once per selection: a live run rebuilds the model every few seconds, and that must not reopen a domain the analyst closed.
   const selectedPath = useMemo(
     () => (selectedId ? JSON.stringify(pathTo(model, selectedId)?.slice(0, -1) ?? []) : "[]"),
     [model, selectedId],

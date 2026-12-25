@@ -550,7 +550,7 @@ export function firstAnalysisError(errors: AnalysisFormErrors): string | undefin
   return Object.values(errors).find(Boolean);
 }
 
-/** ".bin, dat" → [".bin", ".dat"] (lower-case, leading dot, de-duplicated) + the parts that are none. */
+/** WHY: evidence scope: ".bin, dat" → [".bin", ".dat"] (lower-case, leading dot, de-duplicated) + the parts that are none. */
 function splitExtensions(text: string): { list: string[]; rejected: string[] } {
   const list: string[] = [];
   const rejected: string[] = [];

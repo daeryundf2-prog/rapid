@@ -56,7 +56,7 @@ ARTIFACT_TARGET_RULES: tuple[ArtifactTargetRule, ...] = (
         "browser",
         (
             "history", "places.sqlite", "cookies", "web data", "login data",
-            # WHY: Office has an index.dat in its Recent folder too.
+            # WHY: format: Office has an index.dat in its Recent folder too.
             "*/temporary internet files/*index.dat",
         ),
         "브라우저 저장소(Internet Explorer의 index.dat 포함)가 있는데 읽은 기록이 없습니다.",

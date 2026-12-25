@@ -31,7 +31,7 @@ export const MOBILE_DOMAIN: DomainDef = {
       typeLabels: { "android-backup": "adb 백업 파일", "android-backup-member": "adb 백업 항목" },
     },
     { id: "mobile-all", label: "통합 뷰", target: a("mobile-export") },
-    // Phone databases read directly (mobile_native): messages live in 메신저·메일 › 휴대폰 원본 메시지.
+    // WHY: evidence tree: Phone databases read directly (mobile_native): messages live in 메신저·메일 › 휴대폰 원본 메시지.
     {
       id: "mobile-native",
       label: "휴대폰 원본 데이터베이스",

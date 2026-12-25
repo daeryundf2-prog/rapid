@@ -236,7 +236,7 @@ export function Viewer({ drawer = false }: { drawer?: boolean } = {}) {
           modes.some((m) => m.mode === "sqlite" && m.available),
         )
       : null;
-  // Counts the openings, so opening the location already open comes back to it.
+  // WHY: evidence view: Counts the openings, so opening the location already open comes back to it.
   const [openSeq, setOpenSeq] = useState(0);
   const openRecordLocation = (open: RecordOpen) => {
     if (!target) return;

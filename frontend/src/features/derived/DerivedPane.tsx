@@ -36,7 +36,7 @@ const SEARCH_DEBOUNCE_MS = 250;
 const collator = new Intl.Collator("ko");
 
 /**
- * One pane per (run, table): switching tables remounts it, so the search box, its pending text
+ * WHY: evidence set: One pane per (run, table): switching tables remounts it, so the search box, its pending text
  * and the kind chip never carry the previous table's search into the new table's URL (`q=`).
  */
 export function DerivedPane() {
@@ -54,14 +54,14 @@ function DerivedTablePane() {
   const headingId = useId();
   const rowsHeadingId = useId();
 
-  // The URL's `q` is the search (refresh / copied link keep it); the box writes it once typing settles.
+  // WHY: evidence set: The URL's `q` is the search (refresh / copied link keep it); the box writes it once typing settles.
   const q = route.q ?? "";
   const [search, setSearch] = useState(q);
   const [kind, setKind] = useState<string | undefined>(undefined);
   const [shownQ, setShownQ] = useState(q);
   if (shownQ !== q) {
     setShownQ(q);
-    // Another search opened this table (a graph value, back / forward): the box follows it.
+    // WHY: evidence set: Another search opened this table (a graph value, back / forward): the box follows it.
     if (q !== search.trim()) {
       setSearch(q);
       setKind(undefined);
@@ -109,8 +109,7 @@ function DerivedTablePane() {
   });
   const clampedFocus = rows.length ? Math.min(focusIdx, rows.length - 1) : -1;
 
-  // A rebuilt set counts again: the chosen value (panel, citation) takes the new set's row, and is
-  // dropped when the new list does not show it — never cited with the old set's count.
+  // WHY: evidence set: A rebuilt set counts again: the chosen value (panel, citation) takes the new set's row, and is dropped when the new list does not show it — never cited with the old set's count.
   const analysisId = source?.analysis_id;
   const listed = pages.isSuccess;
   useEffect(() => {

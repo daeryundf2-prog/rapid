@@ -1107,6 +1107,8 @@
   sides stay open is marked `direction-unrecorded` instead of guessed. The XLSX reports of Cellebrite are read sheet by
   sheet (`sheet_name`, `sheet_row`) and known by their columns, also without a `.ufd` or a metadata file beside them;
   sheets that are not read are named. Korean column names with one clear meaning (`발신자`, `전화번호`, `통화 시간`) are read.
+- A table named after messages that has only a text and a messaging service (`SMS`, `iMessage`, `WhatsApp`) is read as
+  messages; a JSON named after messages, calls or contacts whose rows give no kind is named in the notes with its columns.
 - MD-RED workbooks are recognized. Only the account sheet has columns known from public material; the other sheets are
   named with their columns in the notes and are not guessed at.
 - ALEAPP and iLEAPP reports (`_TSV Exports`) are read, with their `Message Timestamp`, `Message Date`, `Call Date`,

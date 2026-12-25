@@ -9,7 +9,7 @@ from .times import _is_wall_clock, _is_zone_undetermined
 
 # --- timezone disclosure -----------------------------------------------------
 
-# Bump when source text is read as another time, zone or event: an older timeline then says it needs a new run.
+# WHY: evidence time: Bump when source text is read as another time, zone or event: an older timeline then says it needs a new run.
 TIME_READING_VERSION = "timeline-times-v2"
 
 

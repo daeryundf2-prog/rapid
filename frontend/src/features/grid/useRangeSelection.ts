@@ -47,7 +47,7 @@ export function useRangeSelection({
   publishNow,
   virtualizer,
 }: {
-  /** Identity of the list and its order: row numbers mean other rows once it changes. */
+  /** WHY: evidence order: Identity of the list and its order: row numbers mean other rows once it changes. */
   listing: string;
   cq: CollectionQueryResult;
   selectRaw: (keys: string[]) => void;
@@ -153,8 +153,7 @@ export function useRangeSelection({
     if (pendingRange.current && pendingRange.current.applied !== selectedKeys) cancelRange();
   }, [selectedKeys, cancelRange, pendingRange]);
 
-  // Before the re-apply below: a range drawn on one list never selects the rows another filter or
-  // sort put at the same numbers, and the next Shift range starts from a row of the new list.
+  // WHY: evidence order: Before the re-apply below: a range drawn on one list never selects the rows another filter or sort put at the same numbers, and the next Shift range starts from a row of the new list.
   const drawnOn = useRef(listing);
   useEffect(() => {
     if (drawnOn.current === listing) return;

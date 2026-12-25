@@ -609,7 +609,7 @@ export function DataGrid(props: DataGridProps = {}) {
 
   // One polite sentence per result of a query the analyst asked for (collection, filters, sort).
   // Background refetches (job polling, review overlays) that only change the count stay silent,
-  // and the elapsed time is not part of the key (`querySig`).
+  // and the elapsed time is not part of the key.
   const { sortOf, sortReason, cycleSort } = headerSorting({
     cq,
     runId,

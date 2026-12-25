@@ -10,7 +10,7 @@ function text(value: unknown): string | null {
   return null;
 }
 
-/** Earlier texts of an edited or unsent message (`previous_versions`), oldest first. */
+/** WHY: evidence view: Earlier texts of an edited or unsent message (`previous_versions`), oldest first. */
 function earlierTexts(value: unknown): { key: string; label: string; body: string }[] {
   if (!Array.isArray(value)) return [];
   return value.filter(isRecord).map((item, index) => {

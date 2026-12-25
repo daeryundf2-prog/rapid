@@ -62,9 +62,9 @@ let channel: ChannelLike | null = null;
 let pollTimer: ReturnType<typeof setInterval> | null = null;
 let offStore: (() => void) | null = null;
 let offWrites: (() => void) | null = null;
-/** Refetch the review data of a run's lists (set while the main app is mounted). */
+/** WHY: verdict windows: Refetch the review data of a run's lists (set while the main app is mounted). */
 let refreshRun: ((runId: string) => void) | null = null;
-/** Marks the window is saving, by its sequence number. */
+/** WHY: verdict windows: Marks the window is saving, by its sequence number. */
 const remoteMarks = new Map<number, ReturnType<typeof recordRemoteMark>>();
 let lastSentKey = "";
 /** This page load's host id (see protocol HOST_PARAM). */
@@ -126,7 +126,7 @@ function sendToken(): void {
   popup.postMessage({ type: TOKEN_MESSAGE, token }, window.location.origin);
 }
 
-/** The window went away: a mark whose answer it did not pass on is not known to be saved. */
+/** WHY: verdict windows: The window went away: a mark whose answer it did not pass on is not known to be saved. */
 function dropRemoteMarks(): void {
   for (const settle of remoteMarks.values()) settle();
   remoteMarks.clear();
@@ -184,7 +184,7 @@ function onMessage(data: unknown): void {
       if (app.route.row && app.route.mode !== message.mode) app.setViewerMode(message.mode);
       return;
     case "command":
-      // The window shows one row and names no selection: rows checked in this list are not its scope.
+      // WHY: verdict windows: The window shows one row and names no selection: rows checked in this list are not its scope.
       void runCommand(message.id, { ctx: { ...getCommandContext(), selectedRowKeys: [] } });
       return;
     case "invalidate":

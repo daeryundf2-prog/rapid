@@ -34,7 +34,7 @@ def _has_encoded_option(text: str, position: int) -> bool:
         option = _OPTION.fullmatch(argument[1])
         if option is None:
             if not after_option:
-                return False  # the script or command that the other arguments belong to
+                return False  # WHY: evidence semantics: the script or command that the other arguments belong to
             after_option = False
             continue
         name = option[1].lower()
@@ -51,7 +51,7 @@ def _is_encoded_text(argument: str) -> bool:
     value = _BASE64.match(argument)
     if value is None:
         return False
-    # WHY: a log can cut a long command: what is whole of it is decoded.
+    # WHY: evidence semantics: a log can cut a long command: what is whole of it is decoded.
     digits = value[1]
     padded = digits + "=" * (-len(digits) % 4) if len(digits) % 4 != 1 else digits[:-1]
     data = base64.b64decode(padded)

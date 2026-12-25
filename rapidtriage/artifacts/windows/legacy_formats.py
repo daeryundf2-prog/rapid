@@ -63,7 +63,7 @@ def unread_legacy_notes(root: Path, family: str) -> list[str]:
     """One Korean note per old format of ``family`` that is in the evidence and that nothing reads."""
     formats = [legacy for legacy in LEGACY_FORMATS if legacy.family == family]
     notes = [unread_note(root, legacy.label, legacy.missing, found) for legacy in formats if (found := legacy_files(root, legacy))]
-    # WHY: other programs use these names too (a Windows 10 app package has a User.dat), and only the content tells them apart.
+    # WHY: evidence identity: other programs use these names too (a Windows 10 app package has a User.dat), and only the content tells them apart.
     locked = [
         path
         for path in sorted_evidence_files(root)
@@ -97,7 +97,7 @@ def _is_folder(path: Path) -> bool:
     try:
         return path.is_dir()
     except OSError:
-        # WHY: a profile that refuses access has its own row from the collector.
+        # WHY: evidence identity: a profile that refuses access has its own row from the collector.
         return False
 
 

@@ -36,7 +36,7 @@ from .exports import collect_mobile_export
 from .ios_sources import collect_ios_backup_metadata, collect_ios_keychain_inventory
 from .records import PROVIDER_NAME
 
-# WHY: the packages of the vendor tools; only their own programs open them, or an unpacking comes first.
+# WHY: evidence completeness: the packages of the vendor tools; only their own programs open them, or an unpacking comes first.
 _VENDOR_PACKAGE_SUFFIXES = frozenset({".ufdr", ".xry", ".xrep", ".mfdb", ".ofb", ".ofbr", ".clbe"})
 _DUMP_SUFFIXES = frozenset({".zip", ".tar", ".bin", ".dar"})
 
@@ -53,7 +53,7 @@ class MobileExportProvider:
     def __init__(self, *, inner_dir: Path | str | None = None) -> None:
         self.collection_notes: list[str] = []
         self.acquisition_roots: list[dict[str, object]] = []
-        # What a phone holds and what stayed closed, for the check at the end of the run (``core.phone_sources``).
+        # WHY: evidence completeness: What a phone holds and what stayed closed, for the check at the end of the run (``core.phone_sources``).
         self.phone_sources: list[str] = []
         self.unread_containers: list[str] = []
         # R6 S2: where adb backup inner databases are copied (run output ``mobile-inner/``);
@@ -207,7 +207,7 @@ class MobileExportProvider:
         elif is_chat_app_database_candidate(hint, device_path=device_file):
             yield collect_chat_app_database_inventory(path, hint=hint)
         elif path.suffix.lower() == ".xlsx" and not acquisition_root.single_file and path.parent != acquisition_root.path:
-            # WHY: a report folder also holds the documents copied from the phone; a report below it is known by its sheets.
+            # WHY: evidence completeness: a report folder also holds the documents copied from the phone; a report below it is known by its sheets.
             return
         elif path.suffix.lower() in MOBILE_EXPORT_SUFFIXES:
             yield from collect_mobile_export(

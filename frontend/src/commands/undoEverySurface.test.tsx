@@ -1,4 +1,4 @@
-/** Z takes back the last mark, wherever it was made: a mark Z did not know made it undo an older one. */
+/** WHY: verdict undo: Z takes back the last mark, wherever it was made: a mark Z did not know made it undo an older one. */
 import type { QueryClient } from "@tanstack/react-query";
 import { cleanup, fireEvent, render, renderHook, screen, waitFor } from "@testing-library/react";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
@@ -53,7 +53,7 @@ const targetOf = (row: GridRow) => ({
 
 type Body = Record<string, unknown> & { targets: Array<{ locator?: string; target_id?: string }> };
 let bodies: Body[];
-/** Set: the review write waits for it before it answers. */
+/** WHY: verdict undo: Set: the review write waits for it before it answers. */
 let gate: Promise<unknown> | null;
 let failing: boolean;
 let tagsExist: boolean;
@@ -179,7 +179,7 @@ it.each(blockedMarks)(
     await runCommand("review.undo");
     expect(bodies).toHaveLength(2);
     expect(useAppStore.getState().notice?.text).toBe(reason);
-    // The next Z goes on to the verdict before it.
+    // WHY: verdict undo: The next Z goes on to the verdict before it.
     await runCommand("review.undo");
     expect(bodies[2]?.targets).toEqual(bodies[0]?.targets);
   },
@@ -258,7 +258,7 @@ it("Z after two marks on a row the list has not reloaded puts back the first mar
   expect(bodies[5]).toMatchObject({ include_in_report: false });
 });
 
-/** Requests held until the test answers them, oldest first. */
+/** WHY: verdict undo: Requests held until the test answers them, oldest first. */
 function hold() {
   const held: Array<(ok: boolean) => void> = [];
   installFetch({
@@ -272,7 +272,7 @@ function hold() {
       });
     },
   });
-  /** Answer request `n` (0-based, in the order they were sent). */
+  /** WHY: verdict undo: Answer request `n` (0-based, in the order they were sent). */
   return async (n: number, ok = true) => {
     await waitFor(() => expect(held.length).toBeGreaterThan(n));
     held[n]?.(ok);

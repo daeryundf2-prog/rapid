@@ -183,7 +183,7 @@ def _event_node(row: Mapping[str, object]) -> dict[str, object]:
     }
     timestamp = _iso_literal(row["timestamp"])
     if timestamp:
-        # WHY: the case database keeps a recorded day as its midnight; only the timeline's note tells it from a recorded 00:00.
+        # WHY: evidence time: the case database keeps a recorded day as its midnight; only the timeline's note tells it from a recorded 00:00.
         if DATE_ONLY_NOTE.strip() in str(row["description"] or "") and timestamp["@value"][10:19] == "T00:00:00":
             node["rapidtriage:startDate"] = {"@type": "xsd:date", "@value": timestamp["@value"][:10]}
         else:

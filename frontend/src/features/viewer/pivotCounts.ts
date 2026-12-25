@@ -1,5 +1,5 @@
 /**
- * Counts of the viewer's 함께 볼 것 pivots (design-viewer-keys F19): how many rows each of
+ * WHY: evidence counts: Counts of the viewer's 함께 볼 것 pivots (design-viewer-keys F19): how many rows each of
  * ±5분 · 같은 대상 · 같은 원본 파일 opens, read from the same listing APIs the destination
  * grid uses. Lazy (only for the row on screen, after it settles), cancellable (an AbortSignal per
  * row) and cached per run, so J / K back and forth costs nothing.
@@ -56,7 +56,7 @@ async function timelineWindowCount(runId: string, route: Route, signal: AbortSig
 export const SEARCH_LIST_LIMIT = 1000;
 
 /**
- * 같은 대상: what the search grid runs when the pivot opens it (`searchSpec(q)`: the routed keywords
+ * WHY: evidence counts: 같은 대상: what the search grid runs when the pivot opens it (`searchSpec(q)`: the routed keywords
  * with the analyst's search options) — the run's index when it has one, else the scan of up to
  * 1,000 rows — so the count is the number of rows the list will show. (`summary.match_count` is capped by the request's `limit`.)
  */

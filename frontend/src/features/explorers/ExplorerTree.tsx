@@ -64,7 +64,7 @@ export function ExplorerTree({
     if (!branch || branch.status === "loading") return;
     pendingMoreFocus.current = null;
     const first = branch.items[pending.from];
-    // Nothing new: the more row (also after a failure, where it asks again) or the parent.
+    // WHY: evidence completeness: Nothing new: the more row (also after a failure, where it asks again) or the parent.
     const target =
       first?.id ??
       (branch.status === "error" || branch.nextAfter

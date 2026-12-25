@@ -239,7 +239,7 @@ describe("main window host (U-F2)", () => {
     expect(undoReason("r1")).toBeUndefined();
     other.postMessage({ type: "marked", seq: 1, entry });
     await waitFor(() => expect(undoEntries()).toEqual([entry]));
-    // A window closed in the middle of a save: whether it was saved is not known, and Z says so.
+    // WHY: verdict windows: A window closed in the middle of a save: whether it was saved is not known, and Z says so.
     other.postMessage({ type: "marking", seq: 2, runId: "r1" });
     other.postMessage({ type: "return" });
     expect(undoEntries()).toMatchObject([entry, { blocked: ANSWER_LOST_UNDO_REASON }]);
@@ -263,7 +263,7 @@ describe("main window host (U-F2)", () => {
     ];
     other.postMessage({ type: "written", runId: "r1", marks: step(0) });
     expect(resolvePin("r1", { target: "file:1" }, 0)).toBe(1);
-    // Only its own writes go back.
+    // WHY: verdict windows: Only its own writes go back.
     expect(received).toEqual([]);
     noteOwnWrite("r1", step(1));
     expect(received).toMatchObject([{ type: "written", runId: "r1", marks: step(1) }]);

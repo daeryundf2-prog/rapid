@@ -93,7 +93,7 @@ def sqlite_utc_default_columns(connection: sqlite3.Connection, table_name: str) 
 def created_at_zone(created_at: str, *, utc_default: bool) -> dict[str, str]:
     """Zone fields of an offset-free ``created_at``: UTC when the column's default writes UTC in this notation, else unknown."""
     labels = open_zone_labels({"created_at": created_at}, ("created_at",))
-    # WHY: an app can also write the column itself, so the row names what the zone rests on.
+    # WHY: provenance: an app can also write the column itself, so the row names what the zone rests on.
     if labels and utc_default and re.fullmatch(r"\d{4}-\d{2}-\d{2} \d{2}:\d{2}:\d{2}", created_at):
         return {"created_at_timezone": "UTC", "created_at_timezone_basis": "sqlite-column-default-current-timestamp"}
     return labels

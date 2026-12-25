@@ -1,4 +1,4 @@
-/** A Shift range belongs to the list it was drawn on: another filter or sort never moves it to other rows. */
+/** WHY: evidence order: A Shift range belongs to the list it was drawn on: another filter or sort never moves it to other rows. */
 import { act, cleanup, fireEvent, waitFor } from "@testing-library/react";
 import { afterEach, beforeEach, expect, it, vi } from "vitest";
 import { useFilterStore } from "../filters/filterStore";
@@ -34,7 +34,7 @@ const at = (index: number) =>
     return row;
   }, WAIT_FOR);
 
-/** 600 .txt files; with `extension=log` another 400-row list. */
+/** WHY: evidence order: 600 .txt files; with `extension=log` another 400-row list. */
 function twoLists(gate?: Promise<void>) {
   const txt = filesHandler(600);
   return async (url: URL, init?: RequestInit) => {

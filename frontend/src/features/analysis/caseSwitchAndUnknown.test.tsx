@@ -1,4 +1,4 @@
-/** Analysis screens: a dialog belongs to its case, an unread job list is unknown, nothing is dropped silently. */
+/** WHY: evidence scope: Analysis screens: a dialog belongs to its case, an unread job list is unknown, nothing is dropped silently. */
 import { act, cleanup, fireEvent, screen, waitFor } from "@testing-library/react";
 import { afterEach, beforeEach, expect, it, vi } from "vitest";
 import { resetCommandRegistry } from "../../commands/registry";

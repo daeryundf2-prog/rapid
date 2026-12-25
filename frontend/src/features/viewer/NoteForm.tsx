@@ -8,7 +8,7 @@ export function NoteForm({
   onCancel,
 }: {
   initial: string;
-  /** Every change of the text (the unsaved draft). */
+  /** WHY: verdict notes: Every change of the text (the unsaved draft). */
   onEdit: (text: string) => void;
   onSave: (text: string) => void;
   onCancel: () => void;

@@ -1,4 +1,4 @@
-/** A list the server could not give is said, never read as "none" or "not run". */
+/** WHY: evidence completeness: A list the server could not give is said, never read as "none" or "not run". */
 import { cleanup, render, screen, waitFor } from "@testing-library/react";
 import { afterEach, beforeEach, expect, it, vi } from "vitest";
 import { useAppStore } from "../../state/store";

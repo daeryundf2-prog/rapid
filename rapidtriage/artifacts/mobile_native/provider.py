@@ -168,7 +168,7 @@ class MobileNativeProvider:
         duplicates.add_exports(root, files)
         run = _Run(duplicates, found.sources)
         repeated = 0
-        # WHY: a copy read later can contradict a row of the telephony provider, which then needs a note itself; its rows wait.
+        # WHY: evidence identity: a copy read later can contradict a row of the telephony provider, which then needs a note itself; its rows wait.
         last_link = {store_of(source): index for index, source in enumerate(found.sources) if source.role in LINKING_ROLES}
         held: dict[tuple[object, ...], list[ArtifactRecord]] = {}
         for index, source in enumerate(found.sources):

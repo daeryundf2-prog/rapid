@@ -8,13 +8,13 @@ from ...core.models import ArtifactRecord
 from .reader import Database, UnknownSchemaError, filled, integer, text_of
 from .times import apple_time
 
-# https://developer.apple.com/documentation/photokit/phassetmediatype minus one
+# WHY: format: https://developer.apple.com/documentation/photokit/phassetmediatype minus one
 KINDS = {0: "image", 1: "video", 2: "audio"}
 NO_LOCATION = -180.0
 
 
 def ios_photos(db: Database) -> Iterator[ArtifactRecord]:
-    # iOS 14 renamed the table.
+    # WHY: format: iOS 14 renamed the table.
     table = "ZASSET" if db.has("ZASSET") else "ZGENERICASSET"
     if not db.has(table):
         raise UnknownSchemaError("ZASSET, ZGENERICASSET")

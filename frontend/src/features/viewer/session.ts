@@ -11,7 +11,7 @@ import type { WholeFileFind } from "./wholeFileFind";
  */
 export interface ViewerSession {
   history: TargetHistory;
-  /** The case `history` belongs to: another case starts its own. */
+  /** WHY: evidence view: The case `history` belongs to: another case starts its own. */
   runId: string | null;
   /** Grid rows of history entries (record fields for the 메타 tab when navigating back). */
   rows: Map<string, GridRow | null>;

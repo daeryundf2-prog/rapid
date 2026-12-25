@@ -1,5 +1,5 @@
 /**
- * Marks, Z, answers (saved / refused), reloads, case switches and the viewer window in any order,
+ * WHY: verdict undo: Marks, Z, answers (saved / refused), reloads, case switches and the viewer window in any order,
  * against a plain model: one queue of presses, one stack per case, and what the server stores.
  */
 import * as fc from "fast-check";
@@ -68,8 +68,6 @@ const step = fc.oneof(
 );
 type Step = typeof step extends fc.Arbitrary<infer S> ? S : never;
 
-// --- the model -----------------------------------------------------------------
-
 function marked(cell: Stored, action: Action): Stored {
   if (action === "bookmark") return { ...cell, tags: [...new Set([...cell.tags, "북마크"])] };
   if (action === "include-in-report") return { ...cell, report: true };
@@ -103,7 +101,7 @@ class Model {
       .filter((m) => m.run === run && !m.claimed && m.state !== "not saved" && m.state !== "undone")
       .at(-1);
   }
-  /** Jobs that end without a request leave the queue; the first that sends one stays at its head. */
+  /** WHY: verdict undo: Jobs that end without a request leave the queue; the first that sends one stays at its head. */
   settle(): void {
     for (let job = this.queue[0]; job; job = this.queue[0]) {
       if ("mark" in job) return;
@@ -134,8 +132,6 @@ class Model {
     this.settle();
   }
 }
-
-// --- the console ------------------------------------------------------------------
 
 const flush = async () => {
   for (let i = 0; i < 4; i += 1) await new Promise((resolve) => setTimeout(resolve, 0));
@@ -207,7 +203,7 @@ async function check(steps: Step[]): Promise<void> {
     },
   });
 
-  // The list on screen: rows as last loaded, plus what was drawn on them since.
+  // WHY: verdict undo: The list on screen: rows as last loaded, plus what was drawn on them since.
   let open: Run = "case-a";
   let drawnUndos = 0;
   let base: GridRow[] = [];
@@ -263,7 +259,7 @@ async function check(steps: Step[]): Promise<void> {
   let expectedDrawn = 0;
   let expectedSent = 0;
   let counted: Job | undefined;
-  /** A job reaches the head of the queue: its request goes out, and an undo is drawn on its own case only. */
+  /** WHY: verdict undo: A job reaches the head of the queue: its request goes out, and an undo is drawn on its own case only. */
   const headSent = () => {
     const head = model.queue[0];
     if (!head || head === counted) return;
@@ -308,7 +304,7 @@ async function check(steps: Step[]): Promise<void> {
     } else if (current.kind === "reload") {
       load();
     } else if (model.queue.length === 0) {
-      // The viewer window marks row 0 and answers, or goes away; nothing else is in flight here.
+      // WHY: verdict undo: The viewer window marks row 0 and answers, or goes away; nothing else is in flight here.
       const row = shownRow(0);
       const settle = recordRemoteMark(open);
       const mark: Mark = {
@@ -375,7 +371,7 @@ async function check(steps: Step[]): Promise<void> {
   expect(sent).toBe(expectedSent);
   expect(server).toEqual(model.cells);
   expect(stale).toEqual([]);
-  // Then Z until nothing is left: every mark that can be put back is.
+  // WHY: verdict undo: Then Z until nothing is left: every mark that can be put back is.
   for (const id of RUNS) {
     show(id);
     while (model.reachable(id)) {

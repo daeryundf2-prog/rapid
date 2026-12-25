@@ -208,7 +208,7 @@ def prepare_run_input_root(
         return InputRoot(source_path=str(root_path), root_path=result.extract_dir, kind="disk-image-derived"), result
     try:
         prepared = resolve_input_root(root_path, kind=input_kind)
-        # WHY: the stages walk folders; a report table or a database given by itself was read as an empty folder.
+        # WHY: evidence completeness: the stages walk folders; a report table or a database given by itself was read as an empty folder.
         if root_path.is_file():
             raise SingleFileInputError(f"증거 경로가 파일 하나입니다: {root_path.name}. 이 파일이 든 폴더를 지정하세요.")
         return prepared, None

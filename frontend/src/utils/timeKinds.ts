@@ -140,7 +140,7 @@ export const TIMESTAMP_KIND_LABELS: Readonly<Record<string, string>> = {
   received: "수신",
   message: "메시지",
   call: "통화",
-  // Phone databases read directly (artifacts/mobile_native).
+  // WHY: artifact kinds: Phone databases read directly (artifacts/mobile_native).
   recorded: "기록",
   downloaded: "내려받음",
   uninstalled: "앱 삭제",

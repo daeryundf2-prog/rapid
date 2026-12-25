@@ -202,7 +202,7 @@ def heif_structure(buf: bytes) -> dict[str, object]:
         end_offset = int(last["offset"]) + int(last["size"])
     exif_range = heif_exif_range(buf, boxes)
     strategy = "heif-signature-scan" if exif_range is None else "heif-exif-item"
-    # WHY: a damaged file can have lost its item list; its Exif block mostly starts with "Exif\0\0" and a TIFF header.
+    # WHY: format: a damaged file can have lost its item list; its Exif block mostly starts with "Exif\0\0" and a TIFF header.
     limit = min(size, HEIF_EXIF_SCAN_BYTES)
     index = -1 if exif_range else find_bytes(buf, b"Exif\x00\x00", 0, limit)
     while index >= 0:

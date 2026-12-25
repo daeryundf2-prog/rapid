@@ -38,7 +38,7 @@ export function EmptyState({
   );
 }
 
-/** A later page failed: what is on screen stays, and the view says it is not everything. */
+/** WHY: evidence view: A later page failed: what is on screen stays, and the view says it is not everything. */
 export function PartialLoadError({ message, onRetry }: { message: string; onRetry: () => void }) {
   useEffect(() => {
     announce(`일부를 불러오지 못했습니다: ${message}`, { politeness: "assertive" });

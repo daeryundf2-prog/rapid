@@ -32,7 +32,7 @@ export function useSessionNote(key: string): string | undefined {
   return notes.get(key);
 }
 
-/** A note being written when its row left the viewer, with the mark version its form had pinned. */
+/** WHY: verdict notes: A note being written when its row left the viewer, with the mark version its form had pinned. */
 interface NoteDraft {
   text: string;
   pin: ExpectedVersions;
