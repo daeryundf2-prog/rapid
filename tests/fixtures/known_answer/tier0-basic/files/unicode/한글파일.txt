@@ -1,4 +1,0 @@
-RapidForensic Tier 0 known-answer fixture
-case=tier0-basic
-item=unicode-korean-filename
-version=1

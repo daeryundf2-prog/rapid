@@ -125,18 +125,17 @@ class ApiReviewerAttributionTests(unittest.TestCase):
 
     def _post_review(self, client, db_path: Path, target_id: str, **extra) -> dict[str, object]:
         response = client.post(
-            "/api/case-db/review",
+            "/api/case-db/review-batch",
             json={
                 "database": str(db_path),
                 "case_id": "CASE-REVIEWER",
-                "target_type": "artifact",
-                "target_id": target_id,
+                "targets": [{"target_type": "artifact", "target_id": target_id}],
                 "status": "relevant",
                 **extra,
             },
         )
         assert response.status_code == 200, response.text
-        return response.json()
+        return response.json()["marks"][0]
 
     def test_api_mark_carries_explicit_reviewer(self) -> None:
         with tempfile.TemporaryDirectory() as tmp_dir:

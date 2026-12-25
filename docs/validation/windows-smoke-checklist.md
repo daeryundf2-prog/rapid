@@ -8,7 +8,7 @@ This checklist is not execution evidence. It defines the records required before
 
 ## Purpose
 
-Verify Rapid engineering validation tooling and future E01/Ex01 workflows on a Windows host without using customer data or committing evidence binaries to Git.
+Verify Rapid and future E01/Ex01 workflows on a Windows host without using customer data or committing evidence binaries to Git.
 
 ## Pre-Flight
 
@@ -35,7 +35,6 @@ Record:
 ```powershell
 python --version
 python -m pip show rapidtriage
-python -m pip show jsonschema
 python -m pip show ruff
 python -m pip show vulture
 python -m pip show pip-audit
@@ -44,11 +43,7 @@ python -m pip show pip-audit
 ## Engineering Checks
 
 ```powershell
-python scripts/known-answer-qc.py --manifest tests/fixtures/known_answer/tier0-basic/manifest.json
-python scripts/known-answer-qc.py --manifest tests/fixtures/known_answer/tier0-basic/manifest.json --check-files --fixture-root tests/fixtures/known_answer/tier0-basic/files --json
-python scripts/trusted-diff.py --manifest tests/fixtures/known_answer/tier0-basic/manifest.json --rapid-results tests/fixtures/known_answer/tier0-basic/rapid-results.json --trusted-results tests/fixtures/known_answer/tier0-basic/trusted-results.json --json
-python scripts/normalize-trusted-export.py --tool synthetic-tsv --input tests/fixtures/known_answer/tier0-basic/synthetic-trusted-export.tsv --json
-python scripts/build-evidence-bundle.py --root tests/fixtures/known_answer/tier0-basic --json
+.\scripts\windows\smoke-test-rapidtriage.ps1
 ```
 
 ## Future T1 E01/Ex01 Run
@@ -62,10 +57,10 @@ python scripts/build-evidence-bundle.py --root tests/fixtures/known_answer/tier0
 - Include deleted-file semantics only when the source procedure records the delete operation.
 - Acquire E01 and Ex01 outside Git.
 - Record chain-of-custody, hashes, tool versions, and commands.
-- Normalize trusted/reference exports.
-- Run Rapid and collect normalized results.
-- Run `trusted-diff`.
-- Build the release evidence bundle manifest.
+- Collect the trusted/reference exports.
+- Run Rapid and collect its outputs.
+- Run `rapidtriage cross-tool-validate`.
+- Record the SHA-256 of every file in the release evidence bundle.
 
 ## NTFS-Specific Checks
 
@@ -81,10 +76,9 @@ python scripts/build-evidence-bundle.py --root tests/fixtures/known_answer/tier0
 ## Artifacts To Collect
 
 - `known-answer-qc` JSON.
-- Rapid observed results JSON.
-- Trusted/reference observed results JSON.
-- `trusted-diff` JSON and summary.
-- Bundle manifest JSON and summary.
+- Rapid output JSON.
+- Trusted/reference exports.
+- `cross-tool-validate` JSON.
 - SHA-256 checksum manifest.
 - Windows host info.
 - Tool version records.
@@ -99,8 +93,8 @@ python scripts/build-evidence-bundle.py --root tests/fixtures/known_answer/tier0
 
 | Gate | PASS | FAIL |
 | --- | --- | --- |
-| Tier 0 plumbing | All engineering commands exit 0 and schemas validate. | Any engineering command fails. |
-| T1 manifest | Schema-valid and chain-of-custody populated. | Missing required metadata or dummy values remain. |
+| Engineering smoke | The smoke script exits 0. | The smoke script fails. |
+| T1 manifest | Every required field and chain-of-custody populated. | Missing required metadata or dummy values remain. |
 | Trusted diff | No critical unapproved mismatch. | Critical mismatch without approved exception. |
 | Reviews | All required review records complete. | Any required review missing. |
 

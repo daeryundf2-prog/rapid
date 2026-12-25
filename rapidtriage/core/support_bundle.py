@@ -20,7 +20,7 @@ from typing import IO
 from .. import __version__
 from .app_log import read_log_tail
 from .case_db.intake import CASES_DB_ENV, CASES_DB_NAME
-from .crash import list_crash_reports, read_crash_report, scrub_crash_report
+from .crash import crash_reports, scrub_crash_report
 from .doctor import run_doctor
 from .redaction import Scrubber
 from .run_summary_file import read_run_summary_bytes
@@ -193,12 +193,7 @@ def _json(payload: object) -> str:
 
 
 def _crash_reports(scrubber: Scrubber) -> Iterator[tuple[str, str]]:
-    for item in list_crash_reports(limit=MAX_CRASH_REPORTS)["reports"]:
-        crash_id = str(item["crash_id"])
-        try:
-            payload = read_crash_report(crash_id)["payload"]
-        except FileNotFoundError:
-            continue
+    for crash_id, payload in crash_reports(limit=MAX_CRASH_REPORTS):
         yield f"crash-reports/{crash_id}.json", _json(scrub_crash_report(_picked(payload, _CRASH_FIELDS), scrubber))
 
 

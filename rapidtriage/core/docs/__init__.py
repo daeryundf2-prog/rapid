@@ -1,4 +1,4 @@
-"""Document discovery, text extraction, keyword search and the docs index."""
+"""Document discovery, text extraction, and keyword search."""
 
 from __future__ import annotations
 
@@ -19,14 +19,6 @@ from .formats import (
     TEXT_EXTS,
     TextExtractionTooLarge,
 )
-from .inverted_index import (
-    DOCS_INDEX_HOW_TO_CREATE,
-    DocsIndexBuilder,
-    normalize_index_query_terms,
-    query_docs_index,
-    search_docs_index_payload,
-    tokenize_index_terms,
-)
 from .manifest import (
     MANIFEST_COLLECT_MAX_WORKERS,
     build_manifest,
@@ -38,7 +30,6 @@ from .redaction import redact_document_text
 from .result_writer import write_result
 
 __all__ = [
-    "DOCS_INDEX_HOW_TO_CREATE",
     "MANIFEST_COLLECT_MAX_WORKERS",
     "MAX_EXTRACT_TEXT_BYTES",
     "MAX_ZIP_TEXT_MEMBER_COUNT",
@@ -46,7 +37,6 @@ __all__ = [
     "OFFICE_SEARCH_TEXT_VERSION",
     "SUPPORTED_DOC_EXTS",
     "TEXT_EXTS",
-    "DocsIndexBuilder",
     "TextExtractionTooLarge",
     "build_docs_size_cap_disclosure",
     "build_manifest",
@@ -57,13 +47,9 @@ __all__ = [
     "extract_text",
     "json_default",
     "manifest_collect_workers",
-    "normalize_index_query_terms",
     "provider_progress_key",
-    "query_docs_index",
     "redact_document_text",
     "run_docs_search",
     "scan_document_candidates",
-    "search_docs_index_payload",
-    "tokenize_index_terms",
     "write_result",
 ]

@@ -3,7 +3,6 @@
 from __future__ import annotations
 
 import argparse
-import json
 from pathlib import Path
 
 from ..artifacts.email_external import (
@@ -14,12 +13,12 @@ from ..artifacts.media import MediaImageProvider
 from ..core.artifacts import media_hash_audit_files
 from ..core.audit import audit_path_for, write_audit_record
 from ..core.compare import CompareError, compare_many_paths, compare_paths
-from ..core.docs import build_manifest, query_docs_index, run_docs_search, write_result
+from ..core.docs import build_manifest, run_docs_search, write_result
 from ..core.extract import DEFAULT_EXTRACT_MANIFEST_NAME, ExtractError, run_extract
 from ..core.files import FileScanError, build_known_good_index_payload, run_files_scan
 from ..core.input_root import resolve_input_root
 from ..core.textnorm import normalize_search_text
-from .helpers import optional_path, print_json, resolved_path
+from .helpers import print_json, resolved_path
 
 
 def _manifest_media_audit(manifest):
@@ -33,7 +32,6 @@ def handle_docs(args: argparse.Namespace, parser: argparse.ArgumentParser, rule_
         root = resolved_path(args.root)
         input_root = resolve_input_root(root, kind=getattr(args, "input_kind", None))
         output = resolved_path(args.output)
-        index_output = optional_path(args.index_output)
         profile = args.media_hash_profile or "evidence"
         manifest = build_manifest(input_root, [normalize_search_text(k) for k in args.keyword], media_hash_profile=profile)
         payload = run_docs_search(
@@ -42,7 +40,6 @@ def handle_docs(args: argparse.Namespace, parser: argparse.ArgumentParser, rule_
             limit=args.limit,
             input_kind=args.input_kind,
             rule_set=rule_set,
-            index_output=index_output,
             manifest=manifest,
         )
         write_result(payload, output)
@@ -56,59 +53,15 @@ def handle_docs(args: argparse.Namespace, parser: argparse.ArgumentParser, rule_
                 "keywords": args.keyword,
                 "limit": args.limit,
                 "output": str(output),
-                "index_output": str(index_output) if index_output else None,
                 "input_kind": args.input_kind,
                 "rules": args.rules,
             },
             input_root=input_root,
-            output_files=[("docs-json", output)] + ([("docs-index", index_output)] if index_output else []),
+            output_files=[("docs-json", output)],
         )
         print(f"Saved docs search JSON: {output}")
-        if index_output is not None:
-            print(f"Saved docs index JSON: {index_output}")
         print(f"Saved audit JSON: {audit_output}")
         print(f"Candidates: {payload['summary']['candidate_count']}  Matches: {payload['summary']['match_count']}")
-        return 0
-
-
-
-def handle_docs_index_search(args: argparse.Namespace, parser: argparse.ArgumentParser, rule_set) -> int:
-        keywords = list(args.keyword or []) + list(args.terms or [])
-        if not keywords:
-            parser.error("docs-index-search requires at least one -k/--keyword or positional term")
-        index_path = resolved_path(args.index)
-        output = resolved_path(args.output)
-        try:
-            payload = query_docs_index(index_path, keywords, limit=args.limit)
-        except (FileNotFoundError, OSError, json.JSONDecodeError, ValueError) as exc:
-            parser.error(str(exc))
-        write_result(payload, output)
-        audit_output = audit_path_for(output)
-        write_audit_record(
-            audit_output,
-            command="docs-index-search",
-            options={
-                "keywords": keywords,
-                "limit": args.limit,
-                "output": str(output),
-            },
-            input_files=[("docs-index", index_path)],
-            output_files=[("docs-index-search-json", output)],
-            notes=[
-                "docs-index-search does not store or return full extracted text; verify hits with the source viewer before reporting.",
-            ],
-        )
-        if args.json:
-            print_json(payload)
-        else:
-            summary = payload["summary"]
-            print(f"Saved docs index search JSON: {output}")
-            print(f"Saved audit JSON: {audit_output}")
-            print(
-                f"Matched documents: {summary['matched_document_count']}  "
-                f"Returned: {summary['returned_result_count']}  "
-                f"Truncated: {summary['truncated']}"
-            )
         return 0
 
 
@@ -379,7 +332,6 @@ __all__ = ["HANDLERS"]
 
 HANDLERS = {
     "docs": handle_docs,
-    "docs-index-search": handle_docs_index_search,
     "manifest": handle_manifest,
     "files": handle_files,
     "extract": handle_extract,

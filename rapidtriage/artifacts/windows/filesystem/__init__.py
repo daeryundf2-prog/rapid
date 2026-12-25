@@ -1,4 +1,4 @@
-"""NTFS file-system artifacts: $MFT, $UsnJrnl, $LogFile, $I30, Recycle Bin, alternate streams and file signatures."""
+"""NTFS file-system artifacts: $MFT, $UsnJrnl, $I30, Recycle Bin, alternate streams and file signatures."""
 
 from __future__ import annotations
 

@@ -6,7 +6,6 @@ import datetime as dt
 from collections.abc import Mapping, Sequence
 from pathlib import Path
 
-from ..analysis import build_search_analysis
 from ..search_backend import build_search_backend_contract
 from ..search_budget import SearchBudget, resolve_scan_budget_seconds
 from ..search_sources import (
@@ -68,7 +67,6 @@ def run_unified_search(
     sources: Sequence[str] | None = None,
     extensions: Sequence[str] | None = None,
     path_contains: str | None = None,
-    include_analysis: bool = True,
     search_mode: str = "exact",
     fuzzy_distance: int = 1,
     proximity_window: int = 0,
@@ -200,12 +198,9 @@ def run_unified_search(
             query_hit_manifest=query_hit_manifest,
             known_good_search_profile=known_good_search_profile,
             include_ocr=include_ocr,
-            include_analysis=include_analysis,
             limit=limit,
         ),
     }
-    if include_analysis:
-        payload["analysis"] = build_search_analysis(matches, normalized)
     payload["backend"] = backend
     payload["truncated"] = budget.truncated or limit_cut
     payload["truncated_reasons"] = [reason for reason, cut in (("budget", budget.truncated), ("limit", limit_cut)) if cut]
@@ -324,7 +319,6 @@ def _review_sections(
     query_hit_manifest: Mapping[str, object],
     known_good_search_profile: Mapping[str, object],
     include_ocr: bool,
-    include_analysis: bool,
     limit: int,
 ) -> dict[str, object]:
     """The payload's manifests, validation plan, accuracy gates and reportability evidence."""
@@ -334,7 +328,6 @@ def _review_sections(
         matches=matches,
         options=search_options,
         include_ocr=include_ocr,
-        include_analysis=include_analysis,
         limit=limit,
         query_hit_manifest=query_hit_manifest,
     )
@@ -379,7 +372,6 @@ def _review_sections(
             matches=matches,
             source_counts=source_counts,
             include_ocr=include_ocr,
-            include_analysis=include_analysis,
             limit=limit,
             options=search_options,
             known_good_search_profile=known_good_search_profile,

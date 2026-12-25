@@ -17,7 +17,6 @@ from .ads import collect_ads_stream_artifacts, collect_recovered_ads_artifacts
 from .constants import NATIVE_SCAN_LIMIT, PROVIDER_NAME
 from .imports import SUPPORTED_SUFFIXES, _collect_import_records, artifact_family
 from .indx import collect_ntfs_indx_artifacts
-from .logfile import collect_ntfs_logfile_artifacts
 from .mft_paths import build_mft_bounded_path_cache
 from .mft_records import parse_mft_record_headers
 from .mft_rows import build_mft_inventory_record, build_native_mft_record
@@ -52,8 +51,6 @@ class WindowsFilesystemProvider:
             table_read = table_read or record.artifact_type == "mft-file"
             journal_read = journal_read or record.artifact_type == "usn-record"
             yield record
-        report_provider_progress("$LogFile 검사 중")
-        yield from collect_ntfs_logfile_artifacts(root)
         report_provider_progress("디렉터리 인덱스($I30) 검사 중")
         yield from collect_ntfs_indx_artifacts(root)
         report_provider_progress("휴지통($Recycle.Bin) 검사 중")

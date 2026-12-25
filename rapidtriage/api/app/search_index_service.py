@@ -4,9 +4,6 @@
   ``/search/index``, ``/runs``, ``/tree``;
 * auto builds: full on run completion (``RunJobStore`` completion hook) and
   incremental after another analysis saves its terminal checkpoint;
-* saved searches (case DB ``saved_search``, ``filters_json.search_v = 2``; their
-  creation, edits and deletion are also ``audit_event`` rows ``search.saved.create`` /
-  ``.update`` / ``.delete`` naming the server's actor);
 * history: ``<run>/search/history.sqlite`` table ``search_history`` (last
   ``HISTORY_KEEP`` searches, each with the server's actor), written off the event loop
   by one writer thread;
@@ -32,7 +29,6 @@ from typing import Any
 from fastapi import HTTPException
 
 from ...core.case_db.base import now_iso
-from ...core.case_db.database import CaseDatabase, next_citation_id_for_connection
 from ...core.evidence_text import EvidenceConnection, json_text
 from ...core.jobs import RunJob, RunJobStore
 from ...core.search_index.build import (
@@ -62,12 +58,8 @@ LOGGER = logging.getLogger(__name__)
 
 AUTO_INDEX_ENV = "RAPIDTRIAGE_SEARCH_AUTO_INDEX"
 MAX_CONCURRENT_QUERIES = 4
-SAVED_SEARCH_ACTION = "search.saved.create"
-SAVED_SEARCH_UPDATE_ACTION = "search.saved.update"
-SAVED_SEARCH_DELETE_ACTION = "search.saved.delete"
 #: Actor recorded when the server names nobody (single token, no ``RAPIDTRIAGE_REVIEWER``).
 UNNAMED_ACTOR = "local-user"
-SAVED_SEARCH_VERSION = 2
 REVIEW_MARK_LIMIT = 50_000
 HISTORY_KEEP = 500
 HISTORY_DIR = "search"
@@ -77,9 +69,6 @@ NOT_COMPLETED = "완료된 처리 작업이 아닙니다"
 NO_INDEX = "검색 색인이 없습니다. 처리 단계에서 색인을 만드세요"
 INDEX_BUSY = "이미 색인을 만드는 중입니다"
 TOO_MANY = "검색이 너무 많이 실행 중입니다"
-NO_CASE_DB = "케이스 DB가 없습니다. 먼저 케이스 DB를 만드세요(POST /api/runs/{run}/case-db/ensure)"
-DUPLICATE_SAVED = "같은 이름의 저장 검색이 있습니다"
-SAVED_NOT_FOUND = "저장 검색을 찾을 수 없습니다"
 
 
 def auto_index_enabled() -> bool:
@@ -317,11 +306,6 @@ class QueryLimiter:
 QUERY_LIMITER = QueryLimiter()
 
 
-# ---------------------------------------------------------------------------
-# case DB: review marks, saved searches, history
-# ---------------------------------------------------------------------------
-
-
 def run_case(job: RunJob, run_id: str) -> tuple[Path, str]:
     from ...core.case_db.run_locator import canonical_run_case
 
@@ -553,7 +537,6 @@ class SearchHistory:
                     "total_exact": params.get("total_exact"),
                     "elapsed_ms": params.get("elapsed_ms"),
                     "build_id": params.get("build_id"),
-                    "saved_id": params.get("saved_id"),
                     "result": result,
                 }
             )
@@ -571,216 +554,13 @@ def search_history(job: RunJob, limit: int) -> list[dict[str, object]]:
     return SEARCH_HISTORY.read(output_dir, limit)
 
 
-def _saved_payload(row: sqlite3.Row) -> dict[str, object] | None:
-    try:
-        filters = json.loads(row["filters_json"] or "{}")
-    except ValueError:
-        return None
-    if not isinstance(filters, dict) or filters.get("search_v") != SAVED_SEARCH_VERSION:
-        return None
-    return {
-        "id": int(row["id"]),
-        "citation_id": row["citation_id"],
-        "name": row["name"],
-        "q": filters.get("q") or "",
-        "options": filters.get("options") or {},
-        "sort": filters.get("sort") or "relevance",
-        "view": filters.get("view") or "rows",
-        "last_count": filters.get("last_count"),
-        "last_count_exact": filters.get("last_count_exact"),
-        "created_at": row["created_at"],
-        "updated_at": row["updated_at"],
-        "last_run_at": row["last_run_at"] or None,
-    }
-
-
-@contextmanager
-def _case_connection(job: RunJob, run_id: str, *, write: bool) -> Iterator[tuple[sqlite3.Connection, str] | None]:
-    database, case_id = run_case(job, run_id)
-    if not run_case_exists(database, case_id):
-        if write:
-            raise HTTPException(status_code=409, detail=NO_CASE_DB)
-        yield None
-        return
-    if write:
-        with CaseDatabase(database).connect() as connection:
-            yield connection, case_id
-        return
-    connection = sqlite3.connect(f"{database.resolve().as_uri()}?mode=ro", uri=True)
-    connection.row_factory = sqlite3.Row
-    try:
-        yield connection, case_id
-    finally:
-        connection.close()
-
-
-def list_saved(job: RunJob, run_id: str) -> list[dict[str, object]]:
-    with _case_connection(job, run_id, write=False) as handle:
-        if handle is None:
-            return []
-        connection, case_id = handle
-        try:
-            rows = connection.execute("SELECT * FROM saved_search WHERE case_id = ? ORDER BY updated_at DESC, id DESC", (case_id,)).fetchall()
-        except sqlite3.Error:
-            return []
-    return [payload for payload in (_saved_payload(row) for row in rows) if payload is not None]
-
-
-def get_saved(job: RunJob, run_id: str, saved_id: int) -> dict[str, object]:
-    with _case_connection(job, run_id, write=False) as handle:
-        row = None
-        if handle is not None:
-            connection, case_id = handle
-            row = connection.execute("SELECT * FROM saved_search WHERE case_id = ? AND id = ?", (case_id, saved_id)).fetchone()
-    payload = _saved_payload(row) if row is not None else None
-    if payload is None:
-        raise HTTPException(status_code=404, detail=SAVED_NOT_FOUND)
-    return payload
-
-
-def _filters(body: Mapping[str, object], previous: Mapping[str, object] | None = None) -> dict[str, object]:
-    filters = {
-        "q": body.get("q"),
-        "options": body.get("options") or {},
-        "sort": body.get("sort") or "relevance",
-        "view": body.get("view") or "rows",
-        "search_v": SAVED_SEARCH_VERSION,
-    }
-    if previous:
-        for key in ("last_count", "last_count_exact"):
-            if key in previous:
-                filters[key] = previous[key]
-    return filters
-
-
-def create_saved(job: RunJob, run_id: str, body: Mapping[str, object]) -> dict[str, object]:
-    name = str(body.get("name") or "").strip()
-    with _case_connection(job, run_id, write=True) as handle:
-        assert handle is not None
-        connection, case_id = handle
-        if connection.execute("SELECT 1 FROM saved_search WHERE case_id = ? AND name = ?", (case_id, name)).fetchone() is not None:
-            raise HTTPException(status_code=400, detail=DUPLICATE_SAVED)
-        timestamp = now_iso()
-        # The server's actor (per-user token / RAPIDTRIAGE_REVIEWER); the body names nobody.
-        author = resolve_request_reviewer(None)
-        citation_id = next_citation_id_for_connection(connection, case_id, "search")
-        cursor = connection.execute(
-            "INSERT INTO saved_search (citation_id, case_id, name, keywords_json, filters_json, created_by, created_at, updated_at, last_run_at) "
-            "VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?)",
-            (
-                citation_id,
-                case_id,
-                name,
-                json_text([body.get("q")]),
-                json_text(_filters(body), sort_keys=True),
-                author or "web-ui",
-                timestamp,
-                timestamp,
-                "",
-            ),
-        )
-        saved_id = int(cursor.lastrowid or 0)
-    _audit_saved(job, run_id, case_id, SAVED_SEARCH_ACTION, citation_id, author, _filters(body))
-    return get_saved(job, run_id, saved_id)
-
-
-def _audit_saved(
-    job: RunJob, run_id: str, case_id: str, action: str, citation_id: str, author: str | None, params: Mapping[str, object]
-) -> None:
-    """``audit_event`` of a saved-search change (best effort: a failed audit never fails the change)."""
-    try:
-        CaseDatabase(database_path(job, run_id)).add_audit_event(
-            case_id=case_id,
-            action=action,
-            target_type="saved_search",
-            target_id=citation_id,
-            actor=author or UNNAMED_ACTOR,
-            tool_name="rapidtriage-search",
-            params_json=json_text(dict(params), sort_keys=True, default=str),
-            result="ok",
-        )
-    except (sqlite3.Error, OSError) as exc:
-        LOGGER.warning("%s audit not recorded for %s: %s", action, run_id, exc)
-
-
-def database_path(job: RunJob, run_id: str) -> Path:
-    database, _case_id = run_case(job, run_id)
-    return database
-
-
-def update_saved(job: RunJob, run_id: str, saved_id: int, body: Mapping[str, object]) -> dict[str, object]:
-    current = get_saved(job, run_id, saved_id)
-    name = str(body.get("name") or current["name"]).strip()
-    with _case_connection(job, run_id, write=True) as handle:
-        assert handle is not None
-        connection, case_id = handle
-        clash = connection.execute("SELECT id FROM saved_search WHERE case_id = ? AND name = ? AND id != ?", (case_id, name, saved_id)).fetchone()
-        if clash is not None:
-            raise HTTPException(status_code=400, detail=DUPLICATE_SAVED)
-        merged = {"q": body.get("q") or current["q"], "options": body.get("options") if body.get("options") is not None else current["options"],
-                  "sort": body.get("sort") or current["sort"], "view": body.get("view") or current["view"]}
-        connection.execute(
-            "UPDATE saved_search SET name = ?, keywords_json = ?, filters_json = ?, updated_at = ? WHERE case_id = ? AND id = ?",
-            (
-                name,
-                json_text([merged["q"]]),
-                json_text(_filters(merged, current), sort_keys=True),
-                now_iso(),
-                case_id,
-                saved_id,
-            ),
-        )
-    updated = get_saved(job, run_id, saved_id)
-    _audit_saved(job, run_id, case_id, SAVED_SEARCH_UPDATE_ACTION, str(current["citation_id"]), resolve_request_reviewer(None),
-                 {"before": current, "after": updated})
-    return updated
-
-
-def delete_saved(job: RunJob, run_id: str, saved_id: int) -> None:
-    """Delete the saved search; the audit event keeps the removed row (name, query, author)."""
-    get_saved(job, run_id, saved_id)
-    with _case_connection(job, run_id, write=True) as handle:
-        assert handle is not None
-        connection, case_id = handle
-        row = connection.execute("SELECT * FROM saved_search WHERE case_id = ? AND id = ?", (case_id, saved_id)).fetchone()
-        connection.execute("DELETE FROM saved_search WHERE case_id = ? AND id = ?", (case_id, saved_id))
-    if row is not None:
-        removed = {key: row[key] for key in row.keys()}
-        _audit_saved(job, run_id, case_id, SAVED_SEARCH_DELETE_ACTION, str(removed.get("citation_id") or ""),
-                     resolve_request_reviewer(None), removed)
-
-
-def record_saved_count(job: RunJob, run_id: str, saved_id: int, total: int, exact: bool) -> None:
-    """After a query run from a saved search: remember its count (tree badge)."""
-    try:
-        current = get_saved(job, run_id, saved_id)
-    except HTTPException:
-        return
-    try:
-        with _case_connection(job, run_id, write=True) as handle:
-            assert handle is not None
-            connection, case_id = handle
-            filters = _filters(current, {"last_count": total, "last_count_exact": exact})
-            connection.execute(
-                "UPDATE saved_search SET filters_json = ?, last_run_at = ? WHERE case_id = ? AND id = ?",
-                (json_text(filters, sort_keys=True), now_iso(), case_id, saved_id),
-            )
-    except (HTTPException, sqlite3.Error) as exc:
-        LOGGER.warning("saved search count not recorded: %s", exc)
-
-
-def tree_search_node(job: RunJob, run_id: str) -> dict[str, Any]:
-    """``/tree`` "검색 결과" node: index status + saved searches (with their last counts)."""
+def tree_search_node(job: RunJob) -> dict[str, Any]:
+    """``/tree`` "검색 결과" node: index status."""
     status = index_status(job)
-    SEARCH_HISTORY.flush()  # saved-search counts written by the background writer
-    try:
-        saved = list_saved(job, run_id)
-    except HTTPException:
-        saved = []
     return {
         "id": "search",
         "label": "검색 결과",
-        "count": len(saved),
+        "count": 0,
         "collection": "search",
         "index_status": {
             "status": status["status"],
@@ -788,5 +568,4 @@ def tree_search_node(job: RunJob, run_id: str) -> dict[str, Any]:
             "doc_count": status["doc_count"],
             "stale_reason": status.get("stale_reason"),
         },
-        "saved_searches": [{"id": item["id"], "name": item["name"], "q": item["q"], "last_count": item.get("last_count")} for item in saved],
     }

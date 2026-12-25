@@ -19,7 +19,7 @@ class RapidTriageColumnarStoreTests(unittest.TestCase):
         capabilities = columnar_capabilities()
 
         self.assertIn("pyarrow_available", capabilities)
-        self.assertIn("duckdb_available", capabilities)
+        self.assertEqual(capabilities["parquet_write_available"], capabilities["pyarrow_available"])
         self.assertEqual(capabilities["optional_dependency_group"], "columnar")
         self.assertIn("columnar", capabilities["install_hint"])
 

@@ -13,7 +13,6 @@ from pathlib import Path
 from .. import __version__
 from ..core.app_log import configured_log_file, uvicorn_log_config
 from ..core.case_access_policy import CASE_ACCESS_ENV, load_case_access_policy
-from ..core.case_catalog import default_case_catalog_path
 from ..core.local_paths import (
     ANALYSIS_OUTPUT_ROOTS_ENV,
     ANALYSIS_ROOTS_ENV,
@@ -119,8 +118,7 @@ def require_server_roots(reason: str) -> None:
     through source-file and writes output anywhere (R1, R10), and the picker lists
     the whole server file system (R2). An output root (or a case-DB root) that is,
     contains, or lies in an evidence root puts run output (case databases) inside
-    the evidence; so does a default case catalog (the server account's
-    ``~/.rapidtriage/case-catalog.json``, used when a request names none) inside one.
+    the evidence.
     """
     entries = {env: configured_root_entries(env) for env in (ANALYSIS_ROOTS_ENV, ANALYSIS_OUTPUT_ROOTS_ENV)}
     missing = [env for env, values in entries.items() if not values]
@@ -137,13 +135,6 @@ def require_server_roots(reason: str) -> None:
                 f"{reason}: {env} must not be, contain, or lie inside a "
                 f"{ANALYSIS_ROOTS_ENV} folder ({wanted} would land in evidence): {listed}"
             )
-    default_catalog = str(default_case_catalog_path())
-    inside = [evidence for evidence in entries[ANALYSIS_ROOTS_ENV] if path_within(default_catalog, evidence)]
-    if inside:
-        raise RuntimeError(
-            f"{reason}: the default case catalog {default_catalog} lies inside a "
-            f"{ANALYSIS_ROOTS_ENV} folder (case catalogs would land in evidence): {'; '.join(inside)}"
-        )
 
 
 def _use_per_user_tokens(tokens_path: Path, auth_token: str | None, *, auth_off: bool) -> None:

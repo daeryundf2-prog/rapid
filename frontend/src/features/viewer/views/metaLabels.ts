@@ -505,7 +505,6 @@ export const META_VALUE_LABELS: Record<string, string> = {
   "native-pst-reader": "내장 PST 판독기",
   "recycle-bin-i-file": "휴지통 정보 파일($I)",
   "ntfs-mft": "NTFS $MFT",
-  "ntfs-logfile": "NTFS $LogFile",
   "by-value": "파일 내용 첨부",
   "file-content": "파일 내용",
   "registry-hive": "레지스트리 하이브",

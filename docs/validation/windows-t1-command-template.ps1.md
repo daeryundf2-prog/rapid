@@ -12,11 +12,9 @@ $ExternalCorpusRoot = "<external_corpus_root>"
 $CaseId = "<case_id>"
 $RepoRoot = "<rapid_repo_root>"
 $Python = "python"
-$ManifestPath = Join-Path $ExternalCorpusRoot "manifests\\t1-minimal-e01.manifest.json"
-$RapidResultsPath = Join-Path $ExternalCorpusRoot "rapid-results\\rapid-observed-results.json"
-$TrustedResultsPath = Join-Path $ExternalCorpusRoot "trusted-exports\\trusted-observed-results.json"
-$DiffPath = Join-Path $ExternalCorpusRoot "diffs\\trusted-diff.json"
-$DiffSummaryPath = Join-Path $ExternalCorpusRoot "diffs\\trusted-diff-summary.md"
+$RapidResultsPath = Join-Path $ExternalCorpusRoot "rapid-results\\<rapid_output>.json"
+$TrustedResultsPath = Join-Path $ExternalCorpusRoot "trusted-exports\\<trusted_export>.csv"
+$DiffPath = Join-Path $ExternalCorpusRoot "diffs\\cross-tool-validate.json"
 ```
 
 ## Preflight
@@ -27,16 +25,6 @@ git rev-parse HEAD
 git status --short
 $Python --version
 $Python -m pip show rapidtriage
-$Python -m pip show jsonschema
-```
-
-## Engineering Sanity Check
-
-```powershell
-$Python scripts/known-answer-qc.py --manifest tests/fixtures/known_answer/tier0-basic/manifest.json --check-files --fixture-root tests/fixtures/known_answer/tier0-basic/files --json
-$Python scripts/trusted-diff.py --manifest tests/fixtures/known_answer/tier0-basic/manifest.json --rapid-results tests/fixtures/known_answer/tier0-basic/rapid-results.json --trusted-results tests/fixtures/known_answer/tier0-basic/trusted-results.json --json
-$Python scripts/normalize-trusted-export.py --tool synthetic-tsv --input tests/fixtures/known_answer/tier0-basic/synthetic-trusted-export.tsv --json
-$Python scripts/build-evidence-bundle.py --root tests/fixtures/known_answer/tier0-basic --json
 ```
 
 ## Source Tree Creation
@@ -85,35 +73,17 @@ Get-FileHash -Algorithm SHA256 <path> | Tee-Object -Append (Join-Path $ExternalC
 # Do not store license-restricted raw vendor output in public Git.
 ```
 
-## Normalize Trusted Output
-
-```powershell
-$Python scripts/normalize-trusted-export.py --tool <approved_tool_normalizer> --input <trusted_export_path> --out $TrustedResultsPath
-```
-
 ## Rapid Actual Run
 
 ```powershell
 # Operator approval required.
-# Replace with the approved RapidForensic command that emits normalized observed results.
-```
-
-## Known-Answer QC
-
-```powershell
-$Python scripts/known-answer-qc.py --manifest $ManifestPath
+# Replace with the approved Rapid command.
 ```
 
 ## Trusted Diff
 
 ```powershell
-$Python scripts/trusted-diff.py --manifest $ManifestPath --rapid-results $RapidResultsPath --trusted-results $TrustedResultsPath --out $DiffPath --summary $DiffSummaryPath
-```
-
-## Evidence Bundle
-
-```powershell
-$Python scripts/build-evidence-bundle.py --root (Join-Path $ExternalCorpusRoot "bundle") --out (Join-Path $ExternalCorpusRoot "bundle\\bundle-manifest.json") --summary (Join-Path $ExternalCorpusRoot "bundle\\bundle-summary.md")
+$Python -m rapidtriage cross-tool-validate --rapid-output $RapidResultsPath --reference-output "<tool>=$TrustedResultsPath" --output $DiffPath --json
 ```
 
 ## Not Completed By This Template

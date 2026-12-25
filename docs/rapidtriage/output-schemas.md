@@ -80,12 +80,9 @@ Top-level object:
 | `summary.candidate_count` | integer | Number of supported document files discovered before keyword filtering. |
 | `summary.match_count` | integer | Number of result rows that matched at least one keyword. |
 | `summary.supported_extensions` | array of strings | Sorted list of supported suffixes, including text/config/log/data files, HTML/RTF, PDF, Office OpenXML, and OpenDocument formats. |
-| `index` | object | Optional sidecar metadata when a processed-text inverted index is written. |
 | `manifest` | object | Full manifest object with the same schema as `rapidtriage manifest`. |
 | `candidates` | array of objects | All supported document candidates. |
 | `results` | array of objects | Keyword hits only. |
-
-When indexing is enabled, the sidecar command is `docs-index` and uses a `processed-text-inverted-index` strategy. It stores per-document text hashes/lengths and lower-cased token postings, but not full extracted text.
 
 Candidate row:
 

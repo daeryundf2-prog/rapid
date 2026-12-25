@@ -1,8 +1,6 @@
 from __future__ import annotations
 
-import hashlib
 import json
-import os
 import struct
 import tempfile
 import unittest
@@ -20,21 +18,19 @@ from rapidtriage.cli import main
 from rapidtriage.core.docs import (
     MAX_EXTRACT_TEXT_BYTES,
     MAX_ZIP_TEXT_MEMBER_COUNT,
-    DocsIndexBuilder,
     TextExtractionTooLarge,
+    document_search,
     extract_document_text,
     extract_redacted_text,
     extract_text,
     json_default,
-    query_docs_index,
     redact_document_text,
     run_docs_search,
     scan_document_candidates,
-    search_docs_index_payload,
-    tokenize_index_terms,
     write_result,
 )
 from rapidtriage.core.models import DocumentCandidate
+from rapidtriage.core.rules import load_rule_set
 from rapidtriage.core.safe_xml import UnsafeXmlError
 
 
@@ -261,7 +257,6 @@ class RapidTriageDocsTests(unittest.TestCase):
         with tempfile.TemporaryDirectory() as temp:
             root = Path(temp).resolve()
             path = root / "review.docx"
-            index = root / "docs-index.json"
             with zipfile.ZipFile(path, "w") as archive:
                 archive.writestr(
                     "word/document.xml",
@@ -275,18 +270,15 @@ class RapidTriageDocsTests(unittest.TestCase):
             expected = ["invoice", "obsolete", "archived"]
             fused = ["invobsolete", "obsoletearchived", "archivedoice"]
             keywords = expected + fused
-            result = run_docs_search(root, keywords, index_output=index)
-            indexed = query_docs_index(index, keywords)
+            result = run_docs_search(root, keywords)
 
         self.assertEqual([hit["matched_keywords"] for hit in result["results"]], [expected])
-        self.assertEqual([hit["path"] for hit in indexed["results"]], [str(path)])
-        self.assertEqual(indexed["summary"]["missing_terms"], fused)
+        self.assertEqual([hit["path"] for hit in result["results"]], [str(path)])
 
     def test_docx_field_instructions_are_searchable_but_not_preview_text(self) -> None:
         with tempfile.TemporaryDirectory() as temp:
             root = Path(temp)
             source = root / "field.docx"
-            index = root / "docs-index.json"
             with zipfile.ZipFile(source, "w") as archive:
                 archive.writestr(
                     "word/document.xml",
@@ -302,13 +294,11 @@ class RapidTriageDocsTests(unittest.TestCase):
                     '</w:p></w:body></w:document>',
                 )
             keywords = ["FieldNeedle", "RetiredNeedle"]
-            result = run_docs_search(root, keywords, index_output=index)
-            indexed = query_docs_index(index, keywords)
+            result = run_docs_search(root, keywords)
             preview, _ = extract_redacted_text(source, "docx", include_layout=True)
 
         self.assertEqual([hit["matched_keywords"] for hit in result["results"]], [["fieldneedle", "retiredneedle"]])
-        self.assertEqual([Path(hit["path"]).name for hit in indexed["results"]], ["field.docx"])
-        self.assertEqual(indexed["summary"]["missing_terms"], [])
+        self.assertEqual([Path(hit["path"]).name for hit in result["results"]], ["field.docx"])
         self.assertEqual(preview, "Visible policy")
 
     def test_xlsx_extraction_resolves_cell_references_and_keeps_unused_strings_searchable(self) -> None:
@@ -691,20 +681,17 @@ class RapidTriageDocsTests(unittest.TestCase):
         self.assertIn("A2001: TailNeedle", preview)
 
     def assert_flat_and_masked(self, path: Path, kind: str, hidden: Sequence[str]) -> None:
-        """Preview, search text, document text and index terms are the redacted pre-layout text without any of ``hidden``."""
+        """Preview, search text and document text are the redacted pre-layout text without any of ``hidden``."""
         preview, preview_redacted = extract_redacted_text(path, kind, include_layout=True)
         text, text_redacted = extract_redacted_text(path, kind)
         document = extract_document_text(path, kind).text
-        index = path.parent / f"{path.name}.index.json"
-        run_docs_search(path.parent, ["key"], index_output=index)
-        terms = " ".join(json.loads(index.read_text(encoding="utf-8"))["terms"])
         self.assertTrue(preview_redacted)
         self.assertTrue(text_redacted)
         self.assertEqual(preview, f"{SECRET_NOTICE}\n\n{text}")
         self.assertEqual(text, redact_document_text(path, pre_layout_text(path, kind)))
         self.assertEqual(document, text)
         self.assertNotIn("[추적 삭제:", preview)
-        for name, output in {"preview": preview, "search text": text, "document text": document, "index terms": terms}.items():
+        for name, output in {"preview": preview, "search text": text, "document text": document}.items():
             for value in hidden:
                 self.assertNotIn(value, output, f"{name}: {output!r}")
 
@@ -894,10 +881,9 @@ class RapidTriageDocsTests(unittest.TestCase):
             self.assertEqual(error["reason"], "input-too-large")
             self.assertEqual(error["effect"], "document-skipped-search-continues")
 
-    def test_docx_read_errors_do_not_abort_search_or_indexing_of_other_documents(self) -> None:
+    def test_docx_read_errors_do_not_abort_the_search_of_other_documents(self) -> None:
         with tempfile.TemporaryDirectory() as tmp_dir:
             root = Path(tmp_dir).resolve()
-            index = root / "docs-index.json"
             member = "word/document.xml"
             for name, method in (("a.docx", zipfile.ZIP_DEFLATED), ("b.docx", zipfile.ZIP_LZMA)):
                 write_minimal_docx(root / name, "unreadable")
@@ -908,14 +894,12 @@ class RapidTriageDocsTests(unittest.TestCase):
             damage_zip_member(root / "d.docx", member, flags=1)
             (root / "later.txt").write_text("quarterly forecast", encoding="utf-8")
 
-            result = run_docs_search(root, ["forecast"], index_output=index)
-            indexed = query_docs_index(index, ["forecast"])
+            result = run_docs_search(root, ["forecast"])
 
         self.assertEqual(result["summary"]["text_status_counts"], {"error": 4, "ok": 1})
         self.assertEqual({Path(error["path"]).name for error in result["extraction_errors"]}, {"a.docx", "b.docx", "c.docx", "d.docx"})
         self.assertTrue(all(error["effect"] == "document-skipped-search-continues" for error in result["extraction_errors"]))
-        for payload in (result, indexed):
-            self.assertEqual([Path(hit["path"]).name for hit in payload["results"]], ["later.txt"])
+        self.assertEqual([Path(hit["path"]).name for hit in result["results"]], ["later.txt"])
 
     def test_office_extraction_rejects_too_many_text_members(self) -> None:
         with tempfile.TemporaryDirectory() as tmp_dir:
@@ -933,7 +917,6 @@ class RapidTriageDocsTests(unittest.TestCase):
     def test_unknown_mail_charset_keeps_body_and_later_messages_searchable(self) -> None:
         with tempfile.TemporaryDirectory() as tmp_dir:
             root = Path(tmp_dir)
-            index = root / "docs-index.json"
             message = b"Content-Type: text/plain; charset=unknown-8bit\n\n" + "이체내역\n".encode("cp949")
             (root / "notice.eml").write_bytes(message)
             separator = b"From sender@example.test Mon Apr 01 00:00:00 2024\n"
@@ -941,14 +924,12 @@ class RapidTriageDocsTests(unittest.TestCase):
                 separator + message + separator + b"Content-Type: text/plain; charset=utf-8\n\nFollowUp\n"
             )
             keywords = ["이체내역", "followup"]
-            result = run_docs_search(root, keywords, index_output=index)
-            indexed = query_docs_index(index, ["이체내역"])
+            result = run_docs_search(root, keywords)
 
         self.assertEqual(
             {Path(hit["path"]).name: hit["matched_keywords"] for hit in result["results"]},
             {"notice.eml": ["이체내역"], "mailbox.mbox": keywords},
         )
-        self.assertCountEqual([Path(hit["path"]).name for hit in indexed["results"]], ["notice.eml", "mailbox.mbox"])
 
     def test_docs_command_scans_supported_document_extensions_and_writes_json(self) -> None:
         with tempfile.TemporaryDirectory() as tmp_dir:
@@ -1041,168 +1022,34 @@ class RapidTriageDocsTests(unittest.TestCase):
         candidate.matched_keywords.clear()
         self.assertEqual(row["matched_keywords"], ["계약", "서류"])
 
-    def test_index_keeps_token_order_counts_and_boundaries_after_casefold(self) -> None:
-        prefix = "A" * 255
-        text = f"Straße STRASSE Cafe\u0301 İK ß {prefix}ßz {prefix}St"
-        capped = "a" * 255 + "s"
-        self.assertEqual(tokenize_index_terms(text), ["strasse", "strasse", "café", "i\u0307k", capped, capped])
-        candidates = [DocumentCandidate(name, "txt", 0, "") for name in ("mixed.txt", "empty.txt", "short.txt")]
-        builder = DocsIndexBuilder()
-        for candidate, content in zip(candidates, (text, "", "x"), strict=True):
-            builder.add(candidate, content)
-        index = builder.payload(Path.cwd())
-        self.assertEqual(list(index["terms"]), [capped, "café", "i\u0307k", "strasse"])
-        self.assertEqual(list(index["terms"][capped]), [{"document_id": 0, "count": 2}])
-        self.assertEqual([row["token_count"] for row in index["documents"]], [6, 0, 0])
-        self.assertEqual(index["summary"]["indexed_document_count"], 2)
-        self.assertEqual(index["summary"]["token_occurrence_count"], 6)
-
-    def test_docs_command_can_write_processed_text_index_sidecar(self) -> None:
+    def test_only_the_texts_a_rule_reads_are_kept(self) -> None:
         with tempfile.TemporaryDirectory() as tmp_dir:
-            root = Path(tmp_dir)
-            (root / "note.txt").write_text("Incident alpha alpha https://example.test/login", encoding="utf-8")
-            output = root / "results.json"
-            index_output = root / "docs-index.json"
+            root = Path(tmp_dir) / "evidence"
+            root.mkdir()
+            for index in range(4):
+                (root / f"memo{index}.txt").write_text(f"invoice memo{index} 근로계약서를 검토", encoding="utf-8")
+            rules = Path(tmp_dir) / "rules.json"
+            rules.write_text(json.dumps({"rules": [{"id": "contract", "keywords": ["근로계약서"]}]}), encoding="utf-8")
+            held: list[set[str]] = []
+            annotate = document_search.annotate_docs_payload
 
-            exit_code = main(
-                [
-                    "docs",
-                    str(root),
-                    "-k",
-                    "alpha",
-                    "--output",
-                    str(output),
-                    "--index-output",
-                    str(index_output),
-                ]
-            )
+            def record(payload: dict, rule_set: object, *, text_by_path: dict[str, str]) -> object:
+                held.append({Path(path).name for path in text_by_path})
+                return annotate(payload, rule_set, text_by_path=text_by_path)
 
-            self.assertEqual(exit_code, 0)
-            payload = json.loads(output.read_text(encoding="utf-8"))
-            index_payload = json.loads(index_output.read_text(encoding="utf-8"))
-            self.assertEqual(payload["index"]["command"], "docs-index")
-            self.assertEqual(Path(payload["index"]["path"]), index_output.resolve())
-            self.assertEqual(index_payload["command"], "docs-index")
-            self.assertEqual(index_payload["strategy"], "processed-text-inverted-index")
-            self.assertFalse(index_payload["analyzer"]["stores_full_text"])
-            self.assertEqual(index_payload["summary"]["indexed_document_count"], 1)
-            self.assertGreaterEqual(index_payload["summary"]["term_count"], 3)
-            self.assertEqual(index_payload["terms"]["alpha"][0]["count"], 2)
-            self.assertIn("https://example.test/login", index_payload["terms"])
-
-    def test_docs_index_search_queries_sidecar_without_storing_full_text(self) -> None:
-        with tempfile.TemporaryDirectory() as tmp_dir:
-            root = Path(tmp_dir)
-            (root / "alpha.txt").write_text("incident credential credential", encoding="utf-8")
-            (root / "beta.txt").write_text("incident timeline only", encoding="utf-8")
-            docs_output = root / "docs.json"
-            index_output = root / "docs-index.json"
-            search_output = root / "docs-index-search.json"
-
-            self.assertEqual(
-                main(
-                    [
-                        "docs",
-                        str(root),
-                        "-k",
-                        "incident",
-                        "--output",
-                        str(docs_output),
-                        "--index-output",
-                        str(index_output),
-                    ]
-                ),
-                0,
-            )
-
-            exit_code = main(
-                [
-                    "docs-index-search",
-                    str(index_output),
-                    "-k",
-                    "credential",
-                    "--limit",
-                    "1",
-                    "--output",
-                    str(search_output),
-                ]
-            )
-
-            self.assertEqual(exit_code, 0)
-            payload = json.loads(search_output.read_text(encoding="utf-8"))
-            self.assertEqual(payload["command"], "docs-index-search")
-            self.assertEqual(payload["profile_version"], "docs-index-query-v1")
-            self.assertEqual(payload["query"]["terms"], ["credential"])
-            self.assertEqual(payload["summary"]["matched_document_count"], 1)
-            self.assertEqual(payload["summary"]["returned_result_count"], 1)
-            self.assertFalse(payload["summary"]["stores_full_text"])
-            self.assertFalse(payload["results"][0]["preview_available"])
-            self.assertEqual(Path(payload["results"][0]["path"]).name, "alpha.txt")
-            self.assertEqual(payload["results"][0]["matched_terms"][0]["count"], 2)
-            self.assertTrue(payload["results"][0]["source_locator"].startswith("docs-index://document/"))
-            self.assertIn("source-viewer-hit-context-validation-required", payload["commercial_blockers"])
-            self.assertEqual(payload["index_file"]["path"], str(index_output.resolve()))
-            self.assertTrue((root / "docs-index-search.audit.json").exists())
-
-    def test_compact_index_keeps_exact_bytes_across_batch_boundaries(self) -> None:
-        with tempfile.TemporaryDirectory() as tmp_dir:
-            target = Path(tmp_dir) / "index.json"
-            for count in (0, 1024, 1025, 2050):
-                with self.subTest(count=count):
-                    rows = [{"document_id": i, "count": 2} for i in range(count)]
-                    payload = {
-                        "command": "docs-index",
-                        "strategy": "processed-text-inverted-index",
-                        "documents": [{"id": i, "path": f'자료/"{i}".txt'} for i in range(count)],
-                        "terms": {'한글"\\': [], "common": rows, "last": rows[-1:]} if count else {},
-                    }
-                    write_result(payload, target, indent=None)
-                    expected = (json.dumps(payload, ensure_ascii=False) + os.linesep).encode("utf-8")
-                    self.assertEqual(target.read_bytes(), expected)
-                    result = query_docs_index(target, ["common"], limit=1)
-                    self.assertEqual(result["index_file"]["sha256"], hashlib.sha256(expected).hexdigest())
-                    self.assertEqual(result["summary"]["matched_document_count"], count)
-
-    def test_compact_index_keeps_json_key_coercion_and_value_fallback(self) -> None:
-        payload = {"command": "docs-index", "terms": {42: []}, "root": Path("synthetic")}
-        with tempfile.TemporaryDirectory() as tmp_dir:
-            target = Path(tmp_dir) / "index.json"
-            write_result(payload, target, indent=None)
-            self.assertEqual(target.read_text(encoding="utf-8"), json.dumps(payload, default=json_default) + "\n")
-
-    def test_limited_index_ranking_keeps_counts_ties_and_hashes(self) -> None:
-        payload = {
-            "documents": [{"id": i, "path": path} for i, path in enumerate(("z", "a", "a", "x", "y"))],
-            "terms": {
-                "계약": [{"document_id": i, "count": 1} for i in (0, 2, 1)],
-                "계약서": [{"document_id": i, "count": "2"} for i in (2, 1, 0)],
-                "alpha": [None, {"document_id": 99}, {"document_id": 3, "count": -2},
-                          {"document_id": 1, "count": 0}, {"document_id": 4, "count": 4}],
-            },
-        }
-        keywords = ["계약", "ALPHA", "alpha", "missing"]
-        full = search_docs_index_payload(payload, keywords)
-        limited = search_docs_index_payload(payload, keywords, limit=2)
-        self.assertEqual([item["document_id"] for item in full["results"]], [4, 1, 2, 0, 3])
-        self.assertEqual([item["score"] for item in full["results"]], [4, 3, 3, 3, 0])
-        self.assertEqual(limited["results"], full["results"][:2])
-        self.assertEqual(limited["result_hashes"], full["result_hashes"][:2])
-        self.assertEqual(limited["results"][1]["matched_terms"],
-                         [{"term": "계약", "count": 3}, {"term": "alpha", "count": 0}])
-        self.assertEqual(limited["summary"]["matched_document_count"], 5)
-        self.assertTrue(limited["summary"]["truncated"])
-        self.assertEqual(limited["summary"]["missing_terms"], ["missing"])
-        # WHY: a term of the evidence that only rows behind the limit hold was found, so it is not missing.
-        self.assertEqual(search_docs_index_payload(payload, keywords, limit=1)["summary"]["missing_terms"], ["missing"])
+            with patch.object(document_search, "annotate_docs_payload", record):
+                payload = run_docs_search(root, ["memo1", "memo2"], rule_set=load_rule_set(rules), manifest={})
+        self.assertEqual(held, [{"memo1.txt", "memo2.txt"}])
+        self.assertEqual([row["matched_rules"] for row in payload["results"]], [["contract"], ["contract"]])
 
     def test_write_result_streams_json_without_single_dumps_call(self) -> None:
         payload = {
-            "command": "docs-index",
-            "documents": [{"id": 0, "path": "a.txt", "text_length": 4}],
-            "terms": {"alpha": [{"document_id": 0, "count": 2}]},
+            "command": "docs",
+            "candidates": [{"id": 0, "path": "a.txt", "text_length": 4}],
+            "summary": {"alpha": [{"document_id": 0, "count": 2}]},
         }
         with tempfile.TemporaryDirectory() as tmp_dir:
-            target = Path(tmp_dir) / "nested" / "index.json"
+            target = Path(tmp_dir) / "nested" / "docs.json"
             with patch("rapidtriage.core.docs.result_writer.json.dumps", side_effect=AssertionError("monolithic dumps")):
                 write_result(payload, target)
             self.assertEqual(

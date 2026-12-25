@@ -66,7 +66,7 @@ class CaseCatalog:
     def add_run(
         self,
         *,
-        run_output: Path | Mapping[str, object],
+        run_output: Path,
         case_id: str,
         name: str | None = None,
         description: str = "",

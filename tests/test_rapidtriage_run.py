@@ -201,14 +201,13 @@ class RapidTriageRunTests(unittest.TestCase):
                 read_only=True,
                 max_file_count=2,
                 overwrite=True,
-                docs_index=True,
             )
 
             docs_payload = json.loads((output_dir / "rapidtriage-docs.json").read_text(encoding="utf-8"))
             files_payload = json.loads((output_dir / "rapidtriage-files.json").read_text(encoding="utf-8"))
 
             self.assertEqual(docs_payload["summary"]["candidate_count"], 2)
-            self.assertEqual(docs_payload["index"]["document_count"], 2)
+            self.assertEqual(docs_payload["summary"]["indexed_with_text_count"], 2)
             self.assertEqual(files_payload["filters"]["limit"], 2)
             self.assertLessEqual(files_payload["summary"]["raw_candidate_count"], 2)
 
@@ -1914,7 +1913,7 @@ class RapidTriageRunTests(unittest.TestCase):
             build_run_fixture(root)
 
             exit_code = main(
-                ["run", str(root), "--mode", mode, "--output-dir", str(output_dir), "--extract", "--docs-index"]
+                ["run", str(root), "--mode", mode, "--output-dir", str(output_dir), "--extract"]
             )
 
             self.assertEqual(exit_code, 0)
@@ -1922,7 +1921,6 @@ class RapidTriageRunTests(unittest.TestCase):
 
             manifest_path = output_dir / "rapidtriage-manifest.json"
             docs_path = output_dir / "rapidtriage-docs.json"
-            docs_index_path = output_dir / "rapidtriage-docs-index.json"
             files_path = output_dir / "rapidtriage-files.json"
             docs_extract_manifest_path = output_dir / "docs-extract" / "rapidtriage-extract-manifest.json"
             files_extract_manifest_path = output_dir / "files-extract" / "rapidtriage-extract-manifest.json"
@@ -1939,7 +1937,6 @@ class RapidTriageRunTests(unittest.TestCase):
             expected_output_paths = [
                 manifest_path,
                 docs_path,
-                docs_index_path,
                 files_path,
                 docs_extract_manifest_path,
                 files_extract_manifest_path,
@@ -1958,7 +1955,6 @@ class RapidTriageRunTests(unittest.TestCase):
             self.assertIn("windows-recent-files", provider_names)
 
             docs_payload = json.loads(docs_path.read_text(encoding="utf-8"))
-            docs_index_payload = json.loads(docs_index_path.read_text(encoding="utf-8"))
             files_payload = json.loads(files_path.read_text(encoding="utf-8"))
             docs_extract_payload = json.loads(docs_extract_manifest_path.read_text(encoding="utf-8"))
             files_extract_payload = json.loads(files_extract_manifest_path.read_text(encoding="utf-8"))
@@ -1972,12 +1968,6 @@ class RapidTriageRunTests(unittest.TestCase):
             self.assertGreaterEqual(files_payload["summary"]["candidate_count"], min_file_candidates)
             self.assertGreaterEqual(docs_payload["summary"]["candidate_count"], 1)
             self.assertGreaterEqual(docs_payload["summary"]["match_count"], min_doc_matches)
-            self.assertEqual(docs_payload["index"]["command"], "docs-index")
-            self.assertEqual(Path(docs_payload["index"]["path"]).resolve(), docs_index_path.resolve())
-            self.assertEqual(docs_index_payload["command"], "docs-index")
-            self.assertEqual(docs_index_payload["strategy"], "processed-text-inverted-index")
-            self.assertGreaterEqual(docs_index_payload["summary"]["indexed_document_count"], 1)
-
             self.assertGreaterEqual(docs_extract_payload["summary"]["selected_count"], 1)
             self.assertGreaterEqual(docs_extract_payload["summary"]["extracted_count"], 1)
             self.assertGreaterEqual(files_extract_payload["summary"]["selected_count"], 1)
@@ -1991,7 +1981,6 @@ class RapidTriageRunTests(unittest.TestCase):
             self.assertEqual(summary_payload["command"], "run")
             self.assertEqual(Path(summary_payload["outputs"]["manifest"]).resolve(), manifest_path.resolve())
             self.assertEqual(Path(summary_payload["outputs"]["docs"]).resolve(), docs_path.resolve())
-            self.assertEqual(Path(summary_payload["outputs"]["docs_index"]).resolve(), docs_index_path.resolve())
             self.assertEqual(Path(summary_payload["outputs"]["files"]).resolve(), files_path.resolve())
             self.assertEqual(
                 Path(summary_payload["outputs"]["docs_extract_manifest"]).resolve(),

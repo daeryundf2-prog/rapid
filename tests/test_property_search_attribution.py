@@ -35,7 +35,7 @@ class SearchAttributionProperties(unittest.TestCase):
                 expected = [(f"{acquisition}/{index}.txt", f"/artifacts/{index}") for index in range(row_counts[acquisition])]
                 for indexed in (False, True):
                     result = run_unified_search(summary, ["sharedword"], sources=["artifacts"],
-                                                include_analysis=False, include_ocr=False, use_case_db=indexed)
+                                                include_ocr=False, use_case_db=indexed)
                     self.assertEqual(result["backend"], "fts" if indexed else "scan")
                     self.assertCountEqual([(row["path"], row["pointer"]) for row in result["matches"]], expected)
 

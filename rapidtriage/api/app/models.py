@@ -27,7 +27,6 @@ class RunCreateRequest(BaseModel):
     overwrite: bool = False
     resume: bool = False
     extract: bool = False
-    docs_index: bool = False
     known_good_hash_feeds: list[str] = Field(default_factory=list)
     media_hash_profile: Literal["evidence", "full"] | None = None
     hide_known_good: bool = False
@@ -138,53 +137,10 @@ class ReviewerBundleCreateRequest(BaseModel):
     max_items: int = Field(REPORT_MAX_ITEMS, ge=1, le=REPORT_MAX_ITEMS)
 
 
-class CaseDbImportRunRequest(BaseModel):
-    database: str = Field(..., min_length=1)
-    run_output: str = Field(..., min_length=1)
-    case_id: str = Field(..., min_length=1)
-    name: str | None = None
-
-
 class RunCaseDbEnsureRequest(BaseModel):
     database: str | None = None
     case_id: str | None = None
     name: str | None = None
-
-
-class CaseDbSearchRequest(BaseModel):
-    database: str = Field(..., min_length=1)
-    case_id: str = Field(..., min_length=1)
-    keywords: list[str] = Field(..., min_length=1)
-    limit: int = Field(100, ge=1, le=1000)
-    cursor: str | None = None
-    sources: list[str] | None = None
-    metadata_filters: list[str] | None = None
-    review_status: str | None = None
-    verification_status: str | None = None
-    save_as: str | None = None
-    keyword_packs: list[str] | None = None
-
-
-class CaseDbReviewRequest(BaseModel):
-    database: str = Field(..., min_length=1)
-    case_id: str = Field(..., min_length=1)
-    target_type: str = Field(..., min_length=1)
-    target_id: str = Field(..., min_length=1)
-    status: str | None = None
-    verification_status: str | None = None
-    tags: list[str] | None = None
-    note: str | None = None
-    reviewer: str | None = None
-    assignee: str | None = None
-    priority: str | None = None
-    due_at: str | None = None
-    include_in_report: bool | None = None
-    # Optimistic concurrency (F14): the mark's version token as last read (``version`` of the
-    # review map / a write answer; 0 = no mark); a stored mark that changed since is a 409 with
-    # the current mark. ``expected_updated_at`` (its ``updated_at`` text, "" = no mark) is the
-    # older form, still honoured. Omitted = no check.
-    expected_version: int | None = Field(None, ge=0)
-    expected_updated_at: str | None = None
 
 
 class CaseDbReviewBatchRequest(BaseModel):
@@ -243,20 +199,6 @@ class CaseDbSavedSearchRequest(BaseModel):
 class CaseDbSavedSearchListRequest(BaseModel):
     database: str = Field(..., min_length=1)
     case_id: str = Field(..., min_length=1)
-
-
-class CaseCatalogAddRunRequest(BaseModel):
-    catalog: str | None = None
-    run_output: str = Field(..., min_length=1)
-    case_id: str = Field(..., min_length=1)
-    name: str | None = None
-    description: str = ""
-    examiner: str = ""
-    organization: str = ""
-
-
-class EvidenceIdentifyRequest(BaseModel):
-    path: EvidencePath = Field(..., min_length=1)
 
 
 class RunCaseNotesRequest(BaseModel):
