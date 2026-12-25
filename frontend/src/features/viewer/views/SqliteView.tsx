@@ -138,11 +138,11 @@ const DELETED_ROW_STATES = {
   deleted: "지금 없는 행",
   "older-version": "같은 번호의 행이 지금 다른 값으로 있음",
   "deleted-or-changed": "지워졌거나 값이 바뀐 행(번호가 덮어써짐)",
+  "unknown-origin": "어느 표의 행인지 확인할 수 없음. 앱이 표를 없애거나 다시 만들 때 남은 사본일 수 있음",
 };
 
 function deletedRowNotes(row: SqliteDeletedRows["rows"][number]) {
   const notes = [DELETED_ROW_STATES[row.deleted_row_state]];
-  if (row.table_basis === "structure") notes.push("표 이름은 열 구성으로 추정");
   if (row.same_content_rowid !== null) notes.push(`같은 내용이 지금 rowid ${row.same_content_rowid}에 있음`);
   return notes.join(" · ");
 }
@@ -178,7 +178,8 @@ function DeletedRows({ runId, path }: { runId: string; path: string }) {
         <div className="sqlite-wal-frames">
           <p className="viewer-note">
             DB 파일의 빈 자리에 남은 행 {data.rows.length.toLocaleString("ko-KR")}개를 찾았습니다. 표의 행이
-            아닙니다. 이미 덮어써진 행은 찾을 수 없습니다.
+            아닙니다. 다른 행의 조각이 섞였을 수 있으니 중요한 행은 파일 위치에서 헥스로 확인하세요.
+            비밀번호·토큰·카드 번호로 보이는 값은 가립니다.
             {data.unclear_count
               ? ` 행인지 분명하지 않은 흔적 ${data.unclear_count.toLocaleString("ko-KR")}개는 넣지 않았습니다.`
               : ""}
@@ -203,10 +204,21 @@ function DeletedRows({ runId, path }: { runId: string; path: string }) {
                 <tbody>
                   {data.rows.map((row) => (
                     <tr key={row.source_offset}>
-                      <td>{row.table_name || row.possible_tables.join(" 또는 ")}</td>
+                      <td>
+                        {row.table_name || (
+                          <>
+                            <strong>모름</strong>
+                            <br />
+                            모양이 맞는 표: {row.fitting_tables.join(", ")}
+                            {row.columns_if_table.length
+                              ? ` (이 표라면 열 순서: ${row.columns_if_table.join(", ")})`
+                              : ""}
+                          </>
+                        )}
+                      </td>
                       <td>{row.rowid === null ? "확인 불가" : String(row.rowid)}</td>
                       <td>
-                        {row.row_complete ? "" : <strong>일부만 </strong>}
+                        {row.lost_columns.length ? <strong>일부만 </strong> : ""}
                         {deletedRowNotes(row)}
                       </td>
                       <td>

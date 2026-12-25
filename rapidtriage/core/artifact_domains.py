@@ -43,6 +43,7 @@ ARTIFACT_DOMAIN_TABLE: tuple[tuple[str, str, tuple[str, ...] | None], ...] = (
     ("execution", "recent-files", None),
     *(("execution", kind, None) for kind in AI_AGENT_LABELS),
     ("filesystem", "windows-filesystem", None),
+    ("filesystem", "deleted-db-rows", None),
     ("filesystem", "shadow-copy-records", None),
     ("registry", "windows-registry", None),
     ("registry", "windows-shellbags", None),

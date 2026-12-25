@@ -197,6 +197,7 @@ const REACHABLE: Record<string, string[]> = {
   ],
   "windows-system": ["thumbnail-cache-media-candidate", "notification-row-candidate", "print-spooler-job"],
   "windows-filesystem": ["mft-file", "usn-journal-file"],
+  "deleted-db-rows": ["sqlite-deleted-record"],
   "shadow-copy-records": ["shadow-copy-record"],
   "synthetic-media": ["synthetic-media-image", "synthetic-media-scan-error"],
   "kakaotalk-windows": [
@@ -804,7 +805,6 @@ describe("R2 M4 cloud sync nodes", () => {
       "cloud-sync-inventory",
       "cloud-sync-files",
       "cloud-sync-browser",
-      "cloud-sync-deleted-rows",
       "cloud-export",
     ]);
     // m10: the browser-side sync DB rows and the sync-client rows point at each other.

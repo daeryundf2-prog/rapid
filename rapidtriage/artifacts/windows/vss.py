@@ -454,7 +454,7 @@ def _contents_state(volume_copy: VssVolumeCopy | None, store_identifier: str) ->
 OLD_FILES_READ_NOTE = (
     "꺼낸 옛 파일 가운데 브라우저, 클라우드 동기화, LNK·점프 목록, 프리페치, 이벤트 로그, 레지스트리, ShellBags, 실행 흔적 파일은 "
     "'쉐도 복사본에만 있는 기록' 분석이 읽어 지금 파일에 없는 기록만 따로 냅니다. 메신저, 메일, 문서 검색 등 다른 분석에는 넘기지 않으며, "
-    "옛 DB의 지워진 행은 브라우저와 클라우드 동기화 DB에서만 찾습니다"
+    "옛 DB의 지워진 행은 브라우저 방문 기록과 구글 드라이브 DB에서만 찾습니다"
 )
 
 

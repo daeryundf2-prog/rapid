@@ -10,13 +10,12 @@ from pathlib import Path
 
 from ..core.ai_agent_kinds import AI_AGENT_LABELS
 from ..core.sqlite_salvage import source_damage_sink
-from ..core.sqlite_snapshot import opened_database_sink
 from ._coverage import failed_source_record
-from ._deleted_rows import DELETED_ROW_KINDS, deleted_row_records
 from .ai_agents import AiAgentProvider
 from .android import AndroidApkProvider
 from .cloud import CloudExportProvider
 from .cloud_sync import CloudSyncClientsProvider
+from .deleted_db_rows import DeletedDatabaseRowsProvider
 from .email import EmailArtifactsProvider
 from .email_clients import EmailClientsProvider
 from .generic import GenericDocumentArtifactProvider
@@ -74,20 +73,16 @@ PARTIAL_ROWS_ATTR = "rapidtriage_partial_rows"
 
 
 def collect_rows(provider: object, root_path: Path) -> Iterator[object]:
-    """``provider.collect(root_path)``, plus one ``collection-error`` row per SQLite file that was read only in part, and the
-    deleted rows of the databases of :data:`DELETED_ROW_KINDS`."""
+    """``provider.collect(root_path)``, plus one ``collection-error`` row per SQLite file that was read only in part."""
     notes: dict[tuple[Path, str], None] = {}
-    databases: dict[Path, None] = {}
     failure: Exception | None = None
-    with source_damage_sink(lambda source, reason_ko: notes.setdefault((source, reason_ko))), opened_database_sink(databases.setdefault):
+    with source_damage_sink(lambda source, reason_ko: notes.setdefault((source, reason_ko))):
         try:
             yield from provider.collect(root_path)  # type: ignore[attr-defined]
         except Exception as exc:
             failure = exc
     for source, reason_ko in notes:
         yield failed_source_record(str(getattr(provider, "name", "")), source, reason_ko, reason="sqlite-read-in-part")
-    if getattr(provider, "collector_kind", "") in DELETED_ROW_KINDS:
-        yield from deleted_row_records(str(getattr(provider, "name", "")), root_path, databases)
     if failure is not None:
         raise failure
 
@@ -165,6 +160,7 @@ def _builtin_providers() -> list[object]:
         WindowsOsAccountProvider(),
         WindowsExecutionProvider(),
         WindowsFilesystemProvider(),
+        DeletedDatabaseRowsProvider(),
         ShadowCopyRecordsProvider(),
         WindowsEventLogProvider(),
         WindowsRegistryProvider(),

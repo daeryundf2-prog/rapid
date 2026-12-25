@@ -195,13 +195,13 @@ export const SHADOW_COPY_RECORD_CORE: FieldDef[] = [
 ];
 
 export const SQLITE_DELETED_RECORD_CORE: FieldDef[] = [
-  { key: ["table_name", "possible_tables"], label: "표" },
-  { key: ["rowid"], label: "rowid", format: "number" },
+  { key: ["table_label"], label: "표" },
+  { key: ["rowid"], label: "행 번호(rowid)", format: "number" },
   { key: ["deleted_row_state"], label: "상태" },
-  { key: ["row_complete"], label: "모든 값이 남음" },
   { key: ["lost_columns"], label: "확인할 수 없는 값" },
   { key: ["recovered_values"], label: "되살린 값" },
-  { key: ["same_content_rowid"], label: "내용이 같은 지금 행의 rowid", format: "number" },
+  { key: ["columns_if_table"], label: "모양이 맞는 표의 열 순서(확인되지 않음)" },
+  { key: ["same_content_rowid"], label: "내용이 같은 지금 행의 번호", format: "number" },
   { key: ["source_path"], label: "DB 파일", format: "path" },
   { key: ["source_offset"], label: "파일 안 위치", format: "number" },
   { key: ["evidence_note"], label: "참고" },

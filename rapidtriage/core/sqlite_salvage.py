@@ -53,8 +53,9 @@ _state = threading.local()
 
 
 @contextmanager
-def source_damage_sink(sink: DamageSink) -> Iterator[None]:
-    """Route the damage notes of the databases this thread opens to ``sink`` as ``(source, Korean reason)``."""
+def source_damage_sink(sink: DamageSink | None) -> Iterator[None]:
+    """Route the damage notes of the databases this thread opens to ``sink`` as ``(source, Korean reason)``; ``None``: no notes
+    and no copy of the readable rows."""
     previous = current_damage_sink()
     _state.sink = sink
     try:

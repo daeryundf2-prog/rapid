@@ -31,12 +31,6 @@ export const WEB_DOMAIN: DomainDef = {
       target: a("macos-system", ["macos-browser-history-downloads"]),
     },
     { id: "web-search", label: "검색어", target: a("browser", ["browser-search"]) },
-    {
-      id: "web-deleted-rows",
-      label: "지워진 DB 행",
-      target: a("browser", ["sqlite-deleted-record"]),
-      note: "DB에서 지워졌지만 파일의 빈 자리에 남아 있던 행입니다. 지금의 기록이 아니며, 일부 값이 덮어써진 행은 확인할 수 없는 값을 따로 적습니다",
-    },
     { id: "web-cookies", label: "쿠키", target: a("browser", ["browser-cookie"]) },
     { id: "web-logins", label: "저장된 로그인", target: a("browser", ["browser-login"]) },
     {

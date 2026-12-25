@@ -32,6 +32,7 @@ from ..core.vss_store import (
 )
 from ._coverage import COLLECTION_ERROR_TYPE, isolated_rows, truncated_source_record
 from .cloud_sync import CloudSyncClientsProvider
+from .deleted_db_rows import DeletedDatabaseRowsProvider
 from .windows.browser import WindowsBrowserArtifactsProvider
 from .windows.eventlog import WindowsEventLogProvider
 from .windows.execution import WindowsExecutionProvider
@@ -43,10 +44,11 @@ from .windows.shellbags import WindowsShellbagsProvider
 KIND = "shadow-copy-records"
 RECORD_TYPE = "shadow-copy-record"
 PARSER = "rapidtriage-shadow-copy-records"
-PARSER_VERSION = "shadow-copy-records-v1"
+PARSER_VERSION = "shadow-copy-records-v2"
 COLLECTORS: tuple[Callable[[], object], ...] = (
     WindowsBrowserArtifactsProvider,
     CloudSyncClientsProvider,
+    DeletedDatabaseRowsProvider,
     WindowsRecentFilesProvider,
     WindowsPrefetchProvider,
     WindowsEventLogProvider,
@@ -90,7 +92,7 @@ _SAID = (
     "destlist_last_modified_filetime", "entry_name", "target_created_at_filetime", "target_accessed_at_filetime", "target_modified_at_filetime",
     "header_executable_name", "header_prefetch_hash", "run_count", "last_run_filetimes", "provider_name", "channel", "event_id", "record_id",
     "timestamp_filetime", "key_path", "value_name", "activity_value", "share_path", "file_path", "last_opened_at", "command",
-    "executable_path", "path", "decoded_name", "run_counter", "focus_count", "table_name", "rowid", "recovered_values", "lost_columns",
+    "executable_path", "path", "decoded_name", "run_counter", "focus_count", "table_label", "rowid", "recovered_values", "lost_columns",
     "deleted_row_state",
 )
 

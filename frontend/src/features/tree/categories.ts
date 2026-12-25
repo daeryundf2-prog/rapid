@@ -91,6 +91,7 @@ export const KIND_CATEGORY: Readonly<Record<string, KindMeta>> = {
   "recent-files": { category: "operating-system", icon: "clock" },
   "windows-search-index": { category: "operating-system", icon: "search" },
   "windows-filesystem": { category: "operating-system", icon: "hard-drive" },
+  "deleted-db-rows": { category: "operating-system", icon: "hard-drive" },
   "shadow-copy-records": { category: "operating-system", icon: "hard-drive" },
   "windows-system": { category: "operating-system", icon: "settings" },
   "linux-system": { category: "operating-system", icon: "cpu" },

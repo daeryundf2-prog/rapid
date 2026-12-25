@@ -18,28 +18,33 @@ import mmap
 import re
 import sqlite3
 import struct
+import time
 import unicodedata
+from bisect import bisect_left, insort
 from collections import Counter
 from collections.abc import Iterable, Iterator, Mapping, Sequence
 from dataclasses import dataclass, field, replace
 from functools import cache
 from pathlib import Path
 
+from ..sqlite_salvage import find_damage, source_damage_sink
 from ..sqlite_snapshot import DatabaseCopy, open_sqlite_snapshot
 from .btree import read_sqlite_varint, sqlite_local_payload_size, sqlite_signed_rowid
 from .schema import sqlite_header_fields, sqlite_header_text_encoding
 
-DELETED_ROWS_PARSER_VERSION = "sqlite-deleted-rows-v1"
+DELETED_ROWS_PARSER_VERSION = "sqlite-deleted-rows-v2"
 
-MAX_DATABASE_BYTES = 1 << 30
-MAX_ROWS = 20_000
-MAX_COMPARED_ROWS = 2_000_000
-"""Rows of one table read to tell whether the content of a deleted row still exists under another number."""
+MAX_DATABASE_BYTES = 256 << 20
+MAX_ROWS = 2_000
+MAX_FOUND_ROWS = 20_000
+MAX_FOUND_BYTES = 32 << 20
+"""Both bound what is kept in memory: remains are found first and then compared with the present rows."""
+MAX_SECONDS = 30.0
 MAX_COLUMNS = 100
 MAX_SHOWN_TEXT = 2_000
 _TYPE_SAMPLE_ROWS = 5_000
 
-DELETED, OLDER_VERSION, DELETED_OR_CHANGED = "deleted", "older-version", "deleted-or-changed"
+DELETED, OLDER_VERSION, DELETED_OR_CHANGED, UNKNOWN_ORIGIN = "deleted", "older-version", "deleted-or-changed", "unknown-origin"
 IN_FREEBLOCK, IN_UNALLOCATED, ON_FREE_PAGE = "freeblock", "unallocated", "free-page"
 ROWID = "rowid"
 
@@ -67,12 +72,15 @@ Value = None | int | float | str | bytes
 class DeletedRow:
     """One row, or what is left of it."""
 
-    tables: tuple[str, ...]
-    """The table it is of; several when the row fits more than one and nothing tells which."""
-    by_page: bool
-    """The page still belongs to the table; else the table is the one whose columns fit."""
+    table: str
+    """The table it is of; empty when that is not certain."""
+    fitting_tables: tuple[str, ...]
+    """The present tables whose columns can hold the values."""
+    fitting_columns: tuple[str, ...]
+    """The columns of the first of them, in the order of ``values``."""
     rowid: int | None
     values: Mapping[str, Value]
+    """By column name, or by position (:func:`position_name`) when the table is not certain."""
     lost: tuple[str, ...]
     """Columns, or ``rowid``, whose value is overwritten or on a page that cannot be tied to the row."""
     page: int
@@ -90,11 +98,12 @@ class DeletedRow:
     def facts(self) -> dict[str, object]:
         """Everything but the values, for a result row."""
         return {
-            "table_name": self.tables[0] if len(self.tables) == 1 else "",
-            "possible_tables": list(self.tables) if len(self.tables) > 1 else [],
-            "table_basis": "page-owner" if self.by_page else "structure",
+            "table_name": self.table,
+            "fitting_tables": list(self.fitting_tables),
+            "table_certain": bool(self.table),
+            "columns_if_table": [] if self.table or len(self.fitting_tables) != 1 else list(self.fitting_columns),
             "deleted_row_state": self.state,
-            "row_complete": not self.lost,
+            "values_missing": bool(self.lost),
             "lost_columns": list(self.lost),
             "rowid": self.rowid,
             "same_content_rowid": self.same_content_rowid,
@@ -145,6 +154,8 @@ class _Cell:
     rowid: int | None
     payload: int
     values: tuple[Value, ...]
+    values_at: int
+    """Where the header of the record ends."""
     lost: tuple[int, ...] = ()
     """Indexes of lost values; -1 for the row number."""
     partial_header: bool = False
@@ -254,6 +265,9 @@ class _Decoder:
         kind = _serial_class(serial)
         if kind == _NULL:
             return True, None
+        # WHY: evidence: eight or six printable characters in the place of a number are a piece of a text, read at a wrong place.
+        if kind in (_REAL, _INTEGER) and len(raw) >= 6 and all(0x20 <= byte < 0x7F for byte in raw):
+            return False, None
         if kind == _REAL:
             number = struct.unpack(">d", raw)[0]
             # WHY: format: a NaN is stored as NULL, and a whole number of a column with REAL affinity as an integer.
@@ -336,10 +350,10 @@ class _CellReader:
         if overflow and not 1 < int.from_bytes(page[body + local : body + local + 4], "big") <= self._file.pages:
             return None
         values = self._values(page, body + header, body + local, serials)
-        if values is None:
+        if values is None or any(isinstance(value, str) and _BINARY.search(value) for value in values[0]):
             return None
         found, lost = values
-        return _Cell(start, end, rowid, payload, found, lost)
+        return _Cell(start, end, rowid, payload, found, body + header, lost)
 
     def _values(self, page: bytes, at: int, end: int, serials: Sequence[int]) -> tuple[tuple[Value, ...], tuple[int, ...]] | None:
         values: list[Value] = []
@@ -356,7 +370,27 @@ class _CellReader:
                     return None
                 values.append(value)
             at += size
+        doubted = self._doubted(page, end, serials) if not lost else None
+        if doubted is not None:
+            values[doubted] = None
+            lost.append(doubted)
         return tuple(values), tuple(lost)
+
+    def _doubted(self, page: bytes, end: int, serials: Sequence[int]) -> int | None:
+        """The last number of a row of numbers when its end can be the start of a later cell.
+
+        WHY: evidence: rows of a table of numbers have few sizes, so a later cell can start one to four bytes before the end
+        of an old one, and its length and row number are then the end of the old number. In a table with texts, whose rows
+        have all sizes, the rest of that cell does not end where the old one did."""
+        columns = self.table.columns
+        stored = [index for index, serial in enumerate(serials) if _serial_bytes(serial)]
+        if not stored or any(kind in column.classes for column in columns for kind in (_TEXT, _BLOB)):
+            return None
+        shortest, longest = len(columns) + 1, len(columns) + 1 + 8 * len(columns)
+        for back in (1, 2, 3, 4):
+            if shortest <= page[end - back] <= longest and all(byte >= 0x80 for byte in page[end - back + 1 : end - 1]):
+                return stored[-1]
+        return None
 
     def scan(self, page: bytes, low: int, high: int) -> list[_Cell]:
         """Everything in ``low``..``high`` that reads as a whole cell, also when two overlap."""
@@ -380,8 +414,44 @@ class _CellReader:
         if body - 10 >= low and all(byte >= 0x80 for byte in page[body - 9 : body - 1]):
             yield from (body - 9 - size for size in (1, 2, 3) if body - 9 - size >= low)
 
+    def holds_another_start(self, page: bytes, cell: _Cell) -> bool:
+        """Whether the start of a later cell of the table lies in the values of ``cell``, whole or cut by its end.
+
+        WHY: evidence: a new cell takes the end of the free space and so the end of an old one. When it is freed too and in
+        part overwritten, it cannot be read itself any more, but the types of its columns still stand in the old row, whose
+        last numbers are then those of the other one."""
+        count = len(self.table.columns)
+        longest = count + 1 + sum(_TEXT in column.classes or _BLOB in column.classes for column in self.table.columns)
+        for at in range(cell.values_at, cell.end):
+            size = page[at]
+            if count < size <= longest and self._types_to(page, at + 1, at + size, cell.end, 0):
+                return True
+            # WHY: format: a freed cell with a length and a row number of one byte each loses the first type as well.
+            if count >= 5 and self._types_to(page, at, None, cell.end, 1):
+                return True
+        return False
+
+    def _types_to(self, page: bytes, start: int, end: int | None, limit: int, first: int) -> bool:
+        """Whether the types of the columns from ``first`` on stand at ``start`` and end at ``end``, or are cut at ``limit``."""
+        at = start
+        for column in self.table.columns[first:]:
+            if at >= limit:
+                return end is not None
+            try:
+                serial = read_sqlite_varint(page, at, limit)
+            except ValueError:
+                return end is not None
+            if serial.value in (10, 11) or _serial_class(serial.value) not in column.classes:
+                return False
+            at = serial.next_offset
+        # WHY: format: types of numbers are control characters; without them it is a text.
+        return at == end if end is not None else sum(byte < 0x20 for byte in page[start:at]) >= 2
+
     def without_start(self, page: bytes, start: int, end: int) -> _Cell | None:
         """The cell ``start``..``end`` whose first four bytes the header of a freeblock replaced; ``None`` unless one reading fits."""
+        # WHY: evidence: numbers fit almost any bytes, so without a text nothing shows that they are read at the right place.
+        if not any(_TEXT in column.classes for column in self.table.columns):
+            return None
         found: dict[tuple[object, ...], _Cell] = {}
         for length in self.table.lengths:
             for before_body in range(2, 13):
@@ -432,7 +502,7 @@ class _CellReader:
         values = self._values(page, at, end, serials)
         if values is None or any(isinstance(value, str) and _BINARY.search(value) for value in values[0]):
             return None
-        return _Cell(start, end, None, payload, values[0], (-1, *values[1]), partial_header=True)
+        return _Cell(start, end, None, payload, values[0], at, (-1, *values[1]), partial_header=True)
 
     def _first_type_lost(self, page: bytes, start: int, end: int, body: int, length: int, size: int) -> _Cell | None:
         """The cell when the type of the first value, ``size`` bytes long, starts in the last overwritten byte."""
@@ -467,7 +537,7 @@ class _CellReader:
             return None
         known, value = first
         lost = (-1,) if known else (-1, 0)
-        return _Cell(start, end, None, end - body, (value, *values), lost, partial_header=True, first_size=None if columns[0].alias else first_bytes)
+        return _Cell(start, end, None, end - body, (value, *values), at, lost, partial_header=True, first_size=None if columns[0].alias else first_bytes)
 
     def _shifted_values(self, page: bytes, at: int, end: int, serials: Sequence[int]) -> tuple[Value, ...] | None:
         values: list[Value] = []
@@ -522,20 +592,52 @@ def _freeblock_headers(most: int) -> re.Pattern[bytes]:
     return re.compile(rb"(?=" + first + rb"." + first + rb".)", re.DOTALL)
 
 
+class _Limit(Exception):
+    """The search stops here; what was found so far is given with the reason."""
+
+
+class _Watch:
+    """The time and memory one search may take."""
+
+    def __init__(self, seconds: float) -> None:
+        self._seconds, self._end = seconds, time.monotonic() + seconds
+        self._rows = self._bytes = 0
+
+    def expired(self) -> bool:
+        return time.monotonic() > self._end
+
+    def check(self) -> None:
+        if self.expired():
+            raise _Limit(f"시간 상한({self._seconds:g}초)에 닿아 나머지는 찾지 않았습니다")
+
+    def keep(self, values: Iterable[Value]) -> None:
+        self._rows += 1
+        self._bytes += sum(len(value) for value in values if isinstance(value, (str, bytes)))
+        if self._rows > MAX_FOUND_ROWS or self._bytes > MAX_FOUND_BYTES:
+            raise _Limit(f"흔적이 많아 파일 앞쪽 {self._rows - 1:,}개에서 멈췄습니다")
+
+
+def position_name(index: int) -> str:
+    return f"{index + 1}번째 값"
+
+
 class _DeletedRowReader:
-    def __init__(self, file: _File, tables: Mapping[str, _Table], result: DeletedRows) -> None:
-        self._file, self._tables, self._result = file, tables, result
+    def __init__(self, file: _File, tables: Mapping[str, _Table], result: DeletedRows, watch: _Watch, *, altered: bool) -> None:
+        """``altered``: tables of the database were dropped, rebuilt or changed, so remains can be of a table that is gone."""
+        self._file, self._tables, self._result, self._watch, self._altered = file, tables, result, watch, altered
         self._readers = {name: _CellReader(file, table) for name, table in tables.items()}
-        self._found: list[tuple[DeletedRow, int | None]] = []
+        self._found: list[tuple[DeletedRow, tuple[str, ...], int | None]] = []
 
     def table_page(self, number: int, name: str) -> None:
         """The free space of a page that belongs to the table ``name``."""
+        self._watch.check()
         page = self._file.page(number)
         for region in self._free_space(page, number, None):
             self._keep(number, page, region, [name], by_page=True)
 
     def free_page(self, number: int) -> None:
         """A page of the freelist that keeps the cells it had when it was freed."""
+        self._watch.check()
         page = self._file.page(number)
         if page[0] != _LEAF:
             return
@@ -552,6 +654,9 @@ class _DeletedRowReader:
         if cells:
             names = list(fitting)
             for position in range(len(cells)):
+                if not all(self._says_enough(fitting[name][position]) for name in names):  # type: ignore[arg-type]
+                    self._result.unclear += 1
+                    continue
                 self._add(number, names, [fitting[name][position] for name in names], ON_FREE_PAGE, by_page=False)  # type: ignore[misc]
         for region in self._free_space(page, number, ON_FREE_PAGE):
             self._keep(number, page, region, names, by_page=False)
@@ -601,10 +706,15 @@ class _DeletedRowReader:
                 self._result.unclear += 1
                 continue
             found = readings[start, end]
-            if not by_page and not all(map(self._says_enough, found.values())):
-                self._result.unclear += 1
-                continue
+            if by_page:
+                found |= {name: cell for name in self._readers if name not in found and (cell := self._reading(page, start, end, name)) is not None}
             self._add(number, list(found), list(found.values()), region.place, by_page=by_page)
+
+    def _reading(self, page: bytes, start: int, end: int, name: str) -> _Cell | None:
+        """``start``..``end`` read as a row of the table ``name``."""
+        reader = self._readers[name]
+        cell = reader.at(page, start, end)
+        return cell if cell is not None and cell.end == end else reader.without_start(page, start, end)
 
     def _region_cells(self, page: bytes, region: _Region, reader: _CellReader, *, pairs_only: bool) -> list[_Cell]:
         whole = reader.scan(page, region.low, region.high)
@@ -612,29 +722,22 @@ class _DeletedRowReader:
         cells = sorted([*whole, *beheaded], key=lambda cell: (cell.start, cell.end))
         starts, ends = {cell.start for cell in cells}, {cell.end for cell in cells}
         kept = []
+        reach = 0
         for index, cell in enumerate(cells):
+            # WHY: format: SQLite stores a new cell at the end of the free space, so of two that overlap the later start is
+            # newer; one that ends inside another is a part of its values.
+            overwritten = (index + 1 < len(cells) and cells[index + 1].start < cell.end) or cell.end < reach
+            reach = max(reach, cell.end)
             anchored = cell.end in starts or (cell.end == region.high and (not pairs_only or cell.start in ends))
             anchored = anchored or self._freeblock_at(page, cell.end, region, starts)
             # WHY: format: an index record read one byte too early gives a cell whose row number equals its length.
             if reader.table.index_like and cell.rowid == cell.payload:
                 anchored = anchored and cell.start in ends
-            # WHY: evidence: a few bytes read as a row of small numbers by chance, so its start needs a neighbour as well.
-            if not self._says_enough(cell):
-                anchored = anchored and cell.start in ends
-            if anchored and not self._overwritten(cell, cells, index):
+            if anchored and not overwritten and self._says_enough(cell) and not reader.holds_another_start(page, cell):
                 kept.append(cell)
             else:
                 self._result.unclear += 1
         return kept
-
-    @staticmethod
-    def _overwritten(cell: _Cell, cells: Sequence[_Cell], index: int) -> bool:
-        """Whether another cell was written over the end of ``cell``, or ``cell`` is a part of the value of another one.
-
-        WHY: format: SQLite stores a new cell at the end of the free space, so of two that overlap the later start is newer."""
-        if any(other.start < cell.end for other in cells[index + 1 :]):
-            return True
-        return any(cell.end < other.end for other in cells[:index])
 
     def _freeblock_at(self, page: bytes, at: int, region: _Region, starts: set[int]) -> bool:
         """Whether the header of a former freeblock is at ``at``: the cell there cannot be read, but it starts there."""
@@ -649,18 +752,21 @@ class _DeletedRowReader:
 
         From the last to the first: a freeblock takes in the free one behind it, and its length then covers both cells."""
         cells: list[_Cell] = []
-        starts = set(whole_starts)
+        starts = sorted(whole_starts)
         places = [match.start() for match in _freeblock_headers(self._file.usable >> 8).finditer(page, region.low, region.high - 2)]
         for at in reversed(places):
             following, size = struct.unpack_from(">HH", page, at)
             end = at + size
             if size < 6 or end > region.high or not (following == 0 or end + 3 < following < self._file.usable):
                 continue
-            ends = {end, *(start for start in starts if at + 6 <= start < end)}
+            self._watch.check()
+            # WHY: format: the cell ends where the next one starts; further ones only when that start is a chance reading.
+            next_start = bisect_left(starts, at + 6)
+            ends = {end, *(start for start in starts[next_start : next_start + 4] if start < end)}
             found = [cell for stop in ends if (cell := reader.without_start(page, at, stop)) is not None and self._says_enough(cell)]
             if len(found) == 1:
                 cells.append(found[0])
-                starts.add(at)
+                insort(starts, at)
             else:
                 self._result.unclear += len(found)
         return cells
@@ -674,20 +780,25 @@ class _DeletedRowReader:
 
     def _add(self, number: int, names: Sequence[str], cells: Sequence[_Cell], place: str, *, by_page: bool) -> None:
         cell = cells[0]
-        columns = [[column.name for column in self._tables[name].columns[: len(cell.values)]] for name in names]
-        shared = columns[0] if all(item == columns[0] for item in columns) else [f"열 {index + 1}" for index in range(len(cell.values))]
-        alias = {index for name in names for index, column in enumerate(self._tables[name].columns) if column.alias}
-        values: dict[str, Value] = {}
-        for index, (name, value) in enumerate(zip(shared, cell.values)):
-            values[name] = cell.rowid if index in alias and len(names) == 1 else value
-        lost = [ROWID if index < 0 else shared[index] for index in cell.lost]
-        if cell.rowid is None and len(names) == 1:
-            lost += [shared[index] for index in sorted(alias) if index < len(shared) and shared[index] not in lost]
+        # WHY: provenance: a page can have been of another table before. Only when no table was ever dropped or changed and
+        # no other one can hold the row does the page tell the table; the columns are named only then.
+        certain = by_page and len(names) == 1 and not self._altered
+        table = self._tables[names[0]]
+        columns = [column.name if certain else position_name(index) for index, column in enumerate(table.columns[: len(cell.values)])]
+        values = dict(zip(columns, cell.values))
+        lost = [ROWID if index < 0 else columns[index] for index in cell.lost]
+        for name, column in zip(columns, table.columns):
+            if certain and column.alias:
+                values[name] = cell.rowid
+                if cell.rowid is None and name not in lost:
+                    lost.append(name)
+        self._watch.keep(values.values())
         row = DeletedRow(
-            tables=tuple(names), by_page=by_page, rowid=cell.rowid, values=values, lost=tuple(lost), page=number,
-            offset=(number - 1) * self._file.page_size + cell.start, place=place,
+            table=names[0] if certain else "", fitting_tables=tuple(names),
+            fitting_columns=tuple(column.name for column in table.columns[: len(cell.values)]), rowid=cell.rowid, values=values, lost=tuple(lost), page=number,
+            offset=(number - 1) * self._file.page_size + cell.start, place=place, state=DELETED if certain else UNKNOWN_ORIGIN,
         )
-        self._found.append((row, cell.first_size))
+        self._found.append((row, tuple(names), cell.first_size))
 
     def found(self) -> list[DeletedRow]:
         """The rows of all pages read.
@@ -696,12 +807,12 @@ class _DeletedRowReader:
         its first type fits any length, with all values shifted. It is accepted only where the first value has the size
         that at least half of the whole rows have, such as an identifier of fixed length."""
         sizes = {name: Counter(table.first_sizes) for name, table in self._tables.items()}
-        for row, _size in self._found:
-            if len(row.tables) == 1 and not row.lost:
-                sizes[row.tables[0]][_value_size(next(iter(row.values.values())), self._file.encoding)] += 1
+        for row, names, _size in self._found:
+            if len(names) == 1 and not row.lost:
+                sizes[names[0]][_value_size(next(iter(row.values.values())), self._file.encoding)] += 1
         kept = []
-        for row, size in self._found:
-            if size is None or all(2 * sizes[name][size] >= sizes[name].total() > 0 for name in row.tables):
+        for row, names, size in self._found:
+            if size is None or all(2 * sizes[name][size] >= sizes[name].total() > 0 for name in names):
                 kept.append(row)
             else:
                 self._result.unclear += 1
@@ -714,13 +825,14 @@ def _child_pages(page: bytes, header: int) -> list[int]:
     return [int.from_bytes(page[at : at + 4], "big") for at in (*starts, header + 8) if at + 4 <= len(page)]
 
 
-def _table_pages(file: _File, root: int, seen: set[int]) -> tuple[list[int], set[int]] | None:
+def _table_pages(file: _File, root: int, seen: set[int], watch: _Watch) -> tuple[list[int], set[int]] | None:
     """The leaf pages of the table b-tree at ``root`` and the column counts of its stored rows; ``None`` for another kind of tree."""
     pages: list[int] = []
     lengths: set[int] = set()
     stack = [root]
     while stack:
         number = stack.pop()
+        watch.check()
         if not 0 < number <= file.pages or number in seen:
             continue
         page = file.page(number)
@@ -843,81 +955,100 @@ def _rowid_name(table: _Table) -> str | None:
     return next((name for name in ("rowid", "_rowid_", "oid") if name not in names), None)
 
 
+def _exact(value: Value) -> tuple[str, Value]:
+    return type(value).__name__, value
+
+
+def _content(values: Iterable[Value], *, ordered: bool) -> tuple[object, ...]:
+    """What ``values`` say; not ``ordered``: whatever the columns, for a table rebuilt with its columns in another order."""
+    if ordered:
+        return tuple(map(_exact, values))
+    return tuple(sorted((type(value).__name__, repr(value)) for value in values if value is not None))
+
+
 class _PresentRows:
     """What the database holds now, its write-ahead log included."""
 
-    def __init__(self, connection: sqlite3.Connection, tables: Mapping[str, _Table], limits: list[str]) -> None:
-        self._connection, self._tables, self._limits = connection, tables, limits
-        self._content: dict[str, dict[int, int]] = {}
+    def __init__(self, connection: sqlite3.Connection, tables: Mapping[str, _Table], watch: _Watch) -> None:
+        self._connection, self._tables, self._watch = connection, tables, watch
 
-    @staticmethod
-    def _key(values: Iterable[Value]) -> int:
-        return hash(tuple((isinstance(value, (str, bytes)) and type(value).__name__, value) for value in values))
-
-    def _columns(self, table: _Table) -> str:
-        return ", ".join(_quoted(column.name) for column in table.columns)
+    def _select(self, table: _Table) -> str:
+        return f"SELECT {_rowid_name(table) or 'NULL'}, {', '.join(_quoted(column.name) for column in table.columns)} FROM {_quoted(table.name)}"
 
     def row(self, name: str, rowid: int) -> tuple[Value, ...] | None:
         table = self._tables[name]
         number = _rowid_name(table)
         if number is None:
             return None
-        query = f"SELECT {self._columns(table)} FROM {_quoted(name)} WHERE {number} = ?"
-        return self._connection.execute(query, (rowid,)).fetchone()
+        found = self._connection.execute(f"{self._select(table)} WHERE {number} = ?", (rowid,)).fetchone()
+        return tuple(found)[1:] if found is not None else None
 
-    def lacks_key(self, name: str, row: DeletedRow) -> bool:
+    def lacks_key(self, row: DeletedRow) -> bool:
         """Whether no present row has the primary key of ``row``, so that it was deleted and not changed."""
-        table = self._tables[name]
+        table = self._tables[row.table]
         keys = {table.columns[index].name: row.values.get(table.columns[index].name) for index in table.keys}
         if not keys or None in keys.values() or any(key in row.lost for key in keys):
             return False
         where = " AND ".join(f"{_quoted(key)} = ?" for key in keys)
-        return self._connection.execute(f"SELECT 1 FROM {_quoted(name)} WHERE {where} LIMIT 1", tuple(keys.values())).fetchone() is None
+        return self._connection.execute(f"SELECT 1 FROM {_quoted(table.name)} WHERE {where} LIMIT 1", tuple(keys.values())).fetchone() is None
 
-    def same_content(self, name: str, row: DeletedRow) -> int | None:
-        """The number of a present row with the same values, the row number and lost columns left out."""
-        table = self._tables[name]
-        kept = [i for i, column in enumerate(table.columns) if not column.alias and column.name not in row.lost]
-        if not kept or len(row.values) != len(table.columns):
-            return None
-        cache = f"{name}\0{kept}"
-        if cache not in self._content:
-            number = _rowid_name(table) or "NULL"
-            present: dict[int, int] = {}
-            rows = self._connection.execute(f"SELECT {number}, {self._columns(table)} FROM {_quoted(name)} LIMIT {MAX_COMPARED_ROWS + 1}")
-            for count, item in enumerate(rows):
-                if count == MAX_COMPARED_ROWS:
-                    self._limits.append(f"표 {name}은 행이 많아 앞 {MAX_COMPARED_ROWS:,}개와만 내용을 비교했습니다")
-                    break
-                present.setdefault(self._key(item[1 + index] for index in kept), item[0] or 0)
-            self._content[cache] = present
-        values = list(row.values.values())
-        return self._content[cache].get(self._key(values[index] for index in kept))
+    def _kept(self, table: _Table, row: DeletedRow) -> tuple[int, ...]:
+        """The columns to compare: those with a value that is not the row number."""
+        names = list(row.values)
+        return tuple(i for i, column in enumerate(table.columns[: len(names)]) if not column.alias and names[i] not in row.lost)
+
+    def same_content(self, rows: Sequence[DeletedRow]) -> dict[int, int]:
+        """By position in ``rows``: the number of a present row with the same content.
+
+        Every table is read once and only looked up in what was found, so the memory does not grow with the table."""
+        found: dict[int, int] = {}
+        for name, table in self._tables.items():
+            wanted: dict[tuple[tuple[int, ...], bool], dict[tuple[object, ...], list[int]]] = {}
+            for position, row in enumerate(rows):
+                kept = self._kept(table, row)
+                if name in row.fitting_tables and kept:
+                    values = list(row.values.values())
+                    ordered = bool(row.table)
+                    wanted.setdefault((kept, ordered), {}).setdefault(_content((values[i] for i in kept), ordered=ordered), []).append(position)
+            if not wanted:
+                continue
+            for count, item in enumerate(self._connection.execute(self._select(table))):
+                if count % 1_000 == 0:
+                    self._watch.check()
+                for (kept, ordered), contents in wanted.items():
+                    for position in contents.get(_content((item[1 + i] for i in kept), ordered=ordered), ()):
+                        found.setdefault(position, item[0] or 0)
+        return found
+
+    def is_unchanged(self, row: DeletedRow) -> tuple[bool, bool]:
+        """``(a present row with the number says the same, there is a present row with the number)``."""
+        there = False
+        for name in row.fitting_tables if row.rowid is not None else ():
+            now = self.row(name, row.rowid)  # type: ignore[arg-type]
+            if now is None:
+                continue
+            there = True
+            kept, values = self._kept(self._tables[name], row), list(row.values.values())
+            ordered = bool(row.table)
+            if _content((values[i] for i in kept), ordered=ordered) == _content((now[i] for i in kept), ordered=ordered):
+                return True, True
+        return False, there
 
 
-def _compared(row: DeletedRow, present: _PresentRows, tables: Mapping[str, _Table]) -> DeletedRow | None:
-    """``row`` with what became of it; ``None`` when it still exists as it is."""
-    for name in row.tables:
-        table = tables[name]
-        values = list(row.values.values())
-        if row.rowid is not None and (now := present.row(name, row.rowid)) is not None:
-            lost = {index for index, key in enumerate(row.values) if key in row.lost}
-            pairs = [(old, new) for i, (old, new) in enumerate(zip(values, now)) if i not in lost and not table.columns[i].alias]
-            if all(old == new and isinstance(old, (str, bytes)) == isinstance(new, (str, bytes)) for old, new in pairs):
-                return None
-            if len(row.tables) == 1:
-                row = replace(row, state=OLDER_VERSION)
-    if len(row.tables) == 1:
-        elsewhere = present.same_content(row.tables[0], row)
-        if elsewhere is not None:
-            if row.rowid is None:
-                return None
-            row = replace(row, same_content_rowid=elsewhere)
-        if row.rowid is None and not present.lacks_key(row.tables[0], row):
-            row = replace(row, state=DELETED_OR_CHANGED)
-    elif row.rowid is None and any(present.same_content(name, row) is not None for name in row.tables):
-        return None
-    return row
+def _compared(rows: Sequence[DeletedRow], present: _PresentRows, result: DeletedRows) -> Iterator[DeletedRow]:
+    """``rows`` without those that still exist, each with what became of it."""
+    elsewhere = present.same_content(rows)
+    for position, row in enumerate(rows):
+        unchanged, there = present.is_unchanged(row)
+        copy = elsewhere.get(position)
+        # WHY: evidence: without a number, or without a known table, a present row with the same content is taken to be the row.
+        if unchanged or (copy is not None and (row.rowid is None or not row.table)):
+            result.still_present += 1
+            continue
+        state = row.state
+        if row.table:
+            state = OLDER_VERSION if there else DELETED if row.rowid is not None or present.lacks_key(row) else DELETED_OR_CHANGED
+        yield replace(row, state=state, same_content_rowid=copy)
 
 
 def shown_value(value: Value) -> object:
@@ -929,8 +1060,8 @@ def shown_value(value: Value) -> object:
     return value
 
 
-def read_deleted_rows(path: Path, *, max_rows: int = MAX_ROWS) -> DeletedRows:
-    """The deleted rows of the database at ``path`` and the earlier versions of changed ones, in the order of the file."""
+def read_deleted_rows(path: Path, *, max_rows: int = MAX_ROWS, seconds: float = MAX_SECONDS) -> DeletedRows:
+    """The remains of deleted rows and of earlier versions of changed ones, in the order of the file."""
     result = DeletedRows()
     try:
         size = path.stat().st_size
@@ -941,67 +1072,117 @@ def read_deleted_rows(path: Path, *, max_rows: int = MAX_ROWS) -> DeletedRows:
     if header["status"] != "parsed":
         return DeletedRows(status="not-sqlite")
     if size > MAX_DATABASE_BYTES:
-        return DeletedRows(status="too-large", limits_ko=[f"크기 상한({MAX_DATABASE_BYTES >> 30} GiB)을 넘어 지운 행을 찾지 않았습니다"])
+        return DeletedRows(status="too-large", limits_ko=[f"크기 상한({MAX_DATABASE_BYTES >> 20} MiB)을 넘어 지운 행을 찾지 않았습니다"])
     copy = DatabaseCopy()
+    watch = _Watch(seconds)
     try:
-        with open_sqlite_snapshot(path, database_copy=copy) as connection:
+        # WHY: provenance: the raw pages and the present rows are compared, so the present ones must not come from a repaired copy.
+        with source_damage_sink(None), open_sqlite_snapshot(path, database_copy=copy) as connection:
+            connection.set_progress_handler(watch.expired, 10_000)
+            damage = find_damage(connection)
+            watch.check()
+            if damage:
+                # WHY: evidence: a present row on a damaged page cannot be read and would look like a deleted one.
+                reason = "DB가 손상되어, 지워진 행과 손상으로 읽지 못한 행을 구별할 수 없습니다. 지운 행을 찾지 않았습니다"
+                return DeletedRows(status="damaged", limits_ko=[reason])
             assert copy.path is not None
             with copy.path.open("rb") as handle, mmap.mmap(handle.fileno(), 0, access=mmap.ACCESS_READ) as data:
-                _read(copy.path, data, connection, result, max_rows)
+                _read(copy.path, data, connection, result, max_rows, watch)
+    except _Limit as limit:
+        return DeletedRows(status="unreadable", limits_ko=[str(limit)])
     except (OSError, ValueError, sqlite3.Error) as exc:
-        return DeletedRows(status="unreadable", limits_ko=[f"데이터베이스를 열지 못해 지운 행을 찾지 못했습니다({exc})"])
+        reason = f"시간 상한({seconds:g}초)에 닿아 지운 행을 찾지 못했습니다" if watch.expired() else f"데이터베이스를 열지 못해 지운 행을 찾지 못했습니다({exc})"
+        return DeletedRows(status="unreadable", limits_ko=[reason])
     return result
 
 
-def _read(path: Path, data: mmap.mmap, connection: sqlite3.Connection, result: DeletedRows, max_rows: int) -> None:
+def _read(path: Path, data: mmap.mmap, connection: sqlite3.Connection, result: DeletedRows, max_rows: int, watch: _Watch) -> None:
     header = sqlite_header_fields(data[:100])
     page_size = int(str(header["page_size"]))
     file = _File(
         data, page_size, page_size - int(str(header["reserved_space_bytes"])), len(data) // page_size,
         sqlite_header_text_encoding(header), int(str(header["schema_format_number"])) >= 4,
     )
+    schema = "SELECT name, type, rootpage, sql FROM sqlite_master"
     stored = sqlite3.connect(f"{path.as_uri()}?mode=ro&immutable=1", uri=True)
     try:
         # WHY: provenance: page numbers of the file itself; a write-ahead log can have moved a table.
-        roots = dict(stored.execute("SELECT name, rootpage FROM sqlite_master WHERE type = 'table' AND rootpage > 0").fetchall())
+        objects = stored.execute(schema).fetchall()
+        hidden = _hidden_by_log(stored, connection, objects, watch) if path.with_name(f"{path.name}-wal").exists() else 0
     finally:
         stored.close()
+    if hidden:
+        result.limits_ko.append(
+            f"WAL에만 적힌 삭제로 지금은 보이지 않는 행 {hidden:,}개가 DB 본 파일에는 온전히 있습니다. 이 목록에는 넣지 않았습니다. "
+            "DB 본 파일만 따로 복사해 열면 볼 수 있습니다"
+        )
     used: set[int] = set()
     pages: dict[str, list[int]] = {}
     lengths: dict[str, set[int]] = {}
-    for name, root in roots.items():
-        tree = _table_pages(file, root, used)
-        if tree is not None:
+    for name, kind, root, _sql in objects:
+        if kind == "table" and root and (tree := _table_pages(file, root, used, watch)) is not None:
             pages[name], lengths[name] = tree
+    # WHY: format: the schema cookie (file offset 40) counts every statement that made, changed or dropped a table, an index,
+    # a view or a trigger. When it equals their number, none was ever dropped or changed.
+    made = sum(not str(name).startswith("sqlite_") for name, *_rest in objects)
+    altered = int.from_bytes(data[40:44], "big") != made or [tuple(row) for row in connection.execute(schema)] != objects
     tables = _load_tables(connection, lengths, file.encoding)
     if file.encoding != "utf-8":
         file = replace(file, scripts=_present_scripts(connection, tables))
-    reader = _DeletedRowReader(file, tables, result)
-    for name in tables:
-        for number in pages[name]:
-            reader.table_page(number, name)
-    for number, list_bytes in _free_pages(file, int(str(header["first_freelist_trunk_page"])), used, result.limits_ko):
-        if list_bytes:
-            reader.trunk_page(number, list_bytes)
-        else:
-            reader.free_page(number)
-    present = _PresentRows(connection, tables, result.limits_ko)
-    kept: dict[tuple[object, ...], DeletedRow] = {}
+    reader = _DeletedRowReader(file, tables, result, watch, altered=altered)
+    try:
+        for name in tables:
+            for number in pages[name]:
+                reader.table_page(number, name)
+        for number, list_bytes in _free_pages(file, int(str(header["first_freelist_trunk_page"])), used, result.limits_ko):
+            if list_bytes:
+                reader.trunk_page(number, list_bytes)
+            else:
+                reader.free_page(number)
+    except _Limit as limit:
+        result.limits_ko.append(str(limit))
+    found: dict[tuple[object, ...], DeletedRow] = {}
     whole = _Whole()
     for row in sorted(reader.found(), key=lambda item: (item.partial, item.offset)):
-        key = (row.tables, row.rowid, tuple((name, repr(value)) for name, value in row.values.items()))
-        if key in kept:
-            continue
-        compared = _compared(row, present, tables)
-        if compared is None:
-            result.still_present += 1
-        elif not (row.partial and whole.covers(row)):
-            kept[key] = compared
-            whole.add(compared)
-    rows = sorted(kept.values(), key=lambda item: item.offset)
+        key = (row.fitting_tables, row.rowid, _content(row.values.values(), ordered=True))
+        if key not in found and not (row.partial and whole.covers(row)):
+            found[key] = row
+            whole.add(row)
+    try:
+        rows = sorted(_compared(list(found.values()), _PresentRows(connection, tables, watch), result), key=lambda item: item.offset)
+    except (_Limit, sqlite3.OperationalError) as exc:
+        if not watch.expired():
+            raise
+        # WHY: evidence: a row that was not compared may still exist, so none is given.
+        result.limits_ko.append(f"지금 행과 비교하기 전에 시간 상한에 닿아 찾은 흔적 {len(found):,}개를 내지 않았습니다({exc})")
+        return
     if len(rows) > max_rows:
         result.limits_ko.append(f"지운 행 {len(rows):,}개 가운데 파일 앞쪽 {max_rows:,}개만 냈습니다")
     result.rows = rows[:max_rows]
+
+
+def _hidden_by_log(
+    stored: sqlite3.Connection, connection: sqlite3.Connection, objects: Sequence[tuple[object, ...]], watch: _Watch
+) -> int:
+    """Rows of the database file that the write-ahead log deletes, by their numbers."""
+    stored.set_progress_handler(watch.expired, 10_000)
+    hidden = 0
+    for name, kind, root, sql in objects:
+        if kind != "table" or not root or "WITHOUT ROWID" in str(sql).upper():
+            continue
+        query = f"SELECT rowid FROM {_quoted(str(name))} ORDER BY rowid"
+        try:
+            present = (number for (number,) in connection.execute(query))
+        except sqlite3.OperationalError:
+            # WHY: format: the log drops the table with all its rows.
+            hidden += int(stored.execute(f"SELECT count(*) FROM {_quoted(str(name))}").fetchone()[0])
+            continue
+        now = next(present, None)
+        for (number,) in stored.execute(query):
+            while now is not None and now < number:
+                now = next(present, None)
+            hidden += now != number
+    return hidden
 
 
 class _Whole:
@@ -1012,7 +1193,7 @@ class _Whole:
 
     @staticmethod
     def _keys(row: DeletedRow) -> list[tuple[object, ...]]:
-        return [(row.tables, name, repr(value)) for name, value in row.values.items() if name not in row.lost]
+        return [(row.fitting_tables, name, repr(value)) for name, value in row.values.items() if name not in row.lost]
 
     def add(self, row: DeletedRow) -> None:
         for key in self._keys(row):

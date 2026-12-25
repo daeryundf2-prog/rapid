@@ -8,9 +8,8 @@ import sqlite3
 import stat
 import sys
 import tempfile
-import threading
 import warnings
-from collections.abc import Callable, Iterator, Mapping
+from collections.abc import Iterator, Mapping
 from contextlib import contextmanager
 from dataclasses import dataclass, field
 from pathlib import Path
@@ -56,20 +55,6 @@ class DatabaseCopy:
     def citation(self) -> dict[str, object]:
         """``source_snapshot`` naming every file that was read when a WAL or a journal was one of them, else empty."""
         return {"source_snapshot": self.wal_reference} if self.wal_reference else {}
-
-
-_state = threading.local()
-
-
-@contextmanager
-def opened_database_sink(sink: Callable[[Path], None]) -> Iterator[None]:
-    """Give ``sink`` the path of every database this thread opens with :func:`open_sqlite_snapshot`."""
-    previous = getattr(_state, "opened", None)
-    _state.opened = sink
-    try:
-        yield
-    finally:
-        _state.opened = previous
 
 
 _JOURNAL_HEADER_BYTES = 28
@@ -387,8 +372,6 @@ def open_sqlite_snapshot(
                 connection = _without_damage(connection, path, working, options, provenance, recursive_views=recursive_views)
                 if computed is not None:
                     computed.leave_out_of(connection)
-                if (opened := getattr(_state, "opened", None)) is not None:
-                    opened(path)
                 yield connection
             finally:
                 connection.close()

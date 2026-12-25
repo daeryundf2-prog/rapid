@@ -146,6 +146,7 @@ RUN_PROFILES: dict[str, RunProfile] = {
             "windows-shellbags",
             "windows-prefetch",
             "windows-filesystem",
+            "deleted-db-rows",
             "shadow-copy-records",
             *CROSS_PLATFORM_SYSTEM_ARTIFACT_KINDS,
         ),

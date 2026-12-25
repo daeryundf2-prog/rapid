@@ -4,18 +4,28 @@ from __future__ import annotations
 
 import json
 import random
+import sqlite3
 import struct
 import tempfile
+import time
 import tracemalloc
 import unittest
-from collections import defaultdict
+from collections import Counter, defaultdict
+from collections.abc import Callable
 from pathlib import Path
+from unittest.mock import patch
 
 from rapidtriage.api.app.sqlite import build_sqlite_deleted_rows
 from rapidtriage.artifacts import collect_rows
-from rapidtriage.artifacts.cloud_sync import CloudSyncClientsProvider
+from rapidtriage.artifacts.deleted_db_rows import DeletedDatabaseRowsProvider
+from rapidtriage.artifacts.secret_values import looks_secret
 from rapidtriage.artifacts.windows.browser import WindowsBrowserArtifactsProvider
-from rapidtriage.core.sqlite_wal import DeletedRows, read_deleted_rows
+from rapidtriage.core.sqlite_wal import (
+    DeletedRow,
+    DeletedRows,
+    deleted_rows,
+    read_deleted_rows,
+)
 from tests.sqlite_deleted_support import build_history_db, open_database
 
 CLOUD_ENTRY = (
@@ -114,9 +124,9 @@ class History:
         """The rows, now or before, that ``row`` can be."""
         found = set()
         known = [(index, typed(value)) for index, (name, value) in enumerate(row.values.items()) if name not in row.lost]  # type: ignore[attr-defined]
-        for table in row.tables:  # type: ignore[attr-defined]
+        for table in row.fitting_tables:  # type: ignore[attr-defined]
             for rowid, versions in self.versions[table].items():
-                if row.rowid in (None, rowid) and any(all(version[index] == value for index, value in known) for version in versions):  # type: ignore[attr-defined]
+                if row.rowid in (None, rowid) and any(all(version[index] == value or (value[1] is None and version[index][1] == rowid) for index, value in known) for version in versions):  # type: ignore[attr-defined]
                     found.add((table, rowid))
         return found
 
@@ -143,12 +153,12 @@ class DeletedRowTests(unittest.TestCase):
                 for row in rows:
                     with self.subTest(changes=changes, seed=seed, row=row):
                         self.assertTrue(history.matches(row))
-                        if row.rowid is not None and len(row.tables) == 1 and not row.lost:
-                            self.assertNotEqual(tuple(map(typed, row.values.values())), history.present[row.tables[0]].get(row.rowid))
+                        if row.rowid is not None and row.table and not row.lost:
+                            self.assertNotEqual(tuple(map(typed, row.values.values())), history.present[row.table].get(row.rowid))
                 if not changes:
                     deleted += len(history.deleted)
                     given += len(set().union(*(history.matches(row) for row in rows)) & history.deleted)
-        self.assertGreater(given, deleted * 0.4)
+        self.assertGreater(given, deleted * 0.35)
 
     def test_a_deleted_row_that_lost_its_start_is_partial(self) -> None:
         """The two deleted files of the sync database of the NIST Data Leakage case: the row number of one is overwritten."""
@@ -212,8 +222,9 @@ class DeletedRowTests(unittest.TestCase):
         rows = [row for row in self.read().rows if row.rowid is not None]
         self.assertGreater(len(rows), 200)
         for row in rows:
-            self.assertEqual(row.values["url"], f"https://example.test/{row.rowid}")
-            self.assertEqual(row.lost, ("body",) if row.rowid % 3 else ())
+            url, body = list(row.values)[1:]
+            self.assertEqual(row.values[url], f"https://example.test/{row.rowid}")
+            self.assertEqual(row.lost, (body,) if row.rowid % 3 else ())
         limited = self.read(max_rows=7)
         self.assertEqual(len(limited.rows), 7)
         self.assertTrue(limited.limits_ko)
@@ -230,7 +241,8 @@ class DeletedRowTests(unittest.TestCase):
                 found = self.read()
                 self.assertTrue(any("손상" in limit for limit in found.limits_ko))
                 for row in found.rows:
-                    self.assertEqual(str(row.values["url"]).rpartition("-")[2], str(row.values["title"]).rpartition(" ")[2])
+                    url, title = list(row.values.values())[1:]
+                    self.assertEqual(str(url).rpartition("-")[2], str(title).rpartition(" ")[2])
 
     def test_the_file_is_not_held_in_memory(self) -> None:
         build_history_db(self.path)
@@ -248,55 +260,254 @@ class DeletedRowTests(unittest.TestCase):
         self.path.write_bytes(b"not a database at all")
         self.assertEqual(read_deleted_rows(self.path).status, "not-sqlite")
         self.path.write_bytes(b"SQLite format 3\x00" + bytes([16, 0, 1, 1, 0, 64, 32, 32]) + bytes(4072))
-        self.assertIn(read_deleted_rows(self.path).status, ("not-sqlite", "unreadable", "read"))
+        self.assertIn(read_deleted_rows(self.path).status, ("not-sqlite", "unreadable", "damaged"))
+
+
+MESSAGES = "(id INTEGER PRIMARY KEY, sender TEXT, receiver TEXT, sent_at INTEGER, read_at INTEGER, body TEXT)"
+
+
+class UncertainTableTests(unittest.TestCase):
+    """A page may have been of another table before; then the row is not said to be of the present one."""
+
+    def setUp(self) -> None:
+        folder = tempfile.TemporaryDirectory()
+        self.addCleanup(folder.cleanup)
+        self.path = Path(folder.name).resolve() / "main.db"
+        self.connection = open_database(self.path, 1024)
+        self.addCleanup(self.connection.close)
+
+    def fill(self, table: str, tag: str, count: int = 300) -> None:
+        rows = [(i, f"{tag}-from-{i}", f"{tag}-to-{i}", 1_400_000_000 + i, 1_500_000_000 + i, f"{tag} text {i}") for i in range(1, count + 1)]
+        self.connection.execute("BEGIN")
+        self.connection.executemany(f"INSERT INTO {table} VALUES(?, ?, ?, ?, ?, ?)", rows)
+        self.connection.execute("COMMIT")
+
+    def assert_unnamed(self, rows: list[DeletedRow]) -> None:
+        for row in rows:
+            self.assertEqual((row.table, row.state), ("", "unknown-origin"))
+            self.assertEqual(list(row.values), [f"{i}번째 값" for i in range(1, len(row.values) + 1)])
+
+    def test_a_rebuilt_table_gives_no_deleted_messages(self) -> None:
+        """An update of the program copies the rows to a table with its columns in another order and drops the old one."""
+        self.connection.execute("CREATE TABLE messages(id INTEGER PRIMARY KEY, receiver TEXT, sender TEXT, read_at INTEGER, sent_at INTEGER, body TEXT)")
+        self.fill("messages", "a")
+        self.connection.execute(f"CREATE TABLE rebuilt{MESSAGES}")
+        self.connection.execute("INSERT INTO rebuilt SELECT id, sender, receiver, sent_at, read_at, body FROM messages")
+        self.connection.execute("DROP TABLE messages")
+        self.connection.execute("ALTER TABLE rebuilt RENAME TO messages")
+        found = read_deleted_rows(self.path)
+        self.assertEqual(found.rows, [])
+        self.assertGreater(found.still_present, 100)
+
+    def test_rows_of_a_dropped_table_are_not_given_to_a_table_like_it(self) -> None:
+        self.connection.execute(f"CREATE TABLE messages{MESSAGES}")
+        self.connection.execute(f"CREATE TABLE drafts{MESSAGES}")
+        self.fill("messages", "sent", 50)
+        self.fill("drafts", "draft")
+        self.connection.execute("DROP TABLE drafts")
+        on_free_pages = read_deleted_rows(self.path).rows
+        self.assertGreater(len(on_free_pages), 100)
+        self.assert_unnamed(on_free_pages)
+        # WHY: format: the table takes over the pages, and some of the old rows stay in what it does not use of them.
+        self.connection.execute("BEGIN")
+        for number in range(1_000, 1_200):
+            self.connection.execute("INSERT INTO messages VALUES(?, 'x', 'y', 1, 2, 'z')", (number,))
+        self.connection.execute("DELETE FROM messages WHERE id >= 1000 AND id % 9")
+        self.connection.execute("COMMIT")
+        self.assert_unnamed([row for row in read_deleted_rows(self.path).rows if "draft" in str(row.values)])
+
+    def test_rows_that_fit_two_tables_name_neither(self) -> None:
+        self.connection.execute(f"CREATE TABLE messages{MESSAGES}")
+        self.connection.execute(f"CREATE TABLE archive{MESSAGES}")
+        self.fill("messages", "sent", 40)
+        self.fill("archive", "kept", 40)
+        self.connection.execute("DELETE FROM messages WHERE id > 35")
+        rows = read_deleted_rows(self.path).rows
+        self.assertTrue(rows)
+        self.assert_unnamed(rows)
+        self.assertEqual(rows[0].fitting_tables, ("messages", "archive"))
+
+    def test_minus_one_and_minus_two_are_two_values(self) -> None:
+        self.connection.execute("CREATE TABLE t(id INTEGER PRIMARY KEY, name TEXT, n INTEGER)")
+        self.connection.executemany("INSERT INTO t VALUES(?, ?, ?)", [(i, f"same name {i % 2}", -2 if i <= 2 else -1) for i in range(1, 6)])
+        self.connection.execute("DELETE FROM t WHERE id > 2")
+        rows = read_deleted_rows(self.path).rows
+        self.assertTrue(rows)
+        for row in rows:
+            self.assertEqual((row.values["n"], row.same_content_rowid), (-1, None))
+
+    def test_a_row_with_the_start_of_another_one_in_it_is_not_given(self) -> None:
+        self.connection.execute("CREATE TABLE visits(id INTEGER PRIMARY KEY, url INTEGER, at INTEGER, source INTEGER, kind INTEGER, segment INTEGER, spent INTEGER)")
+        self.connection.executemany(
+            "INSERT INTO visits VALUES(?, ?, ?, ?, ?, 0, ?)", [(i, 200 + i, 13_071_000_000_000_000 + i, 300 + i, 805_306_368, 70_000 + i) for i in range(1, 9)]
+        )
+        self.connection.execute("DELETE FROM visits WHERE id = 8")
+        self.connection.close()
+        [row] = read_deleted_rows(self.path).rows
+        data = bytearray(self.path.read_bytes())
+        body = data.index((13_071_000_000_000_008).to_bytes(8, "big"), row.offset)
+        for part in (bytes([0x1A, 0x8D, 0x74, 8, 0, 2, 6, 2, 4, 8, 3]), bytes([0x1A, 0x8D, 0x74, 8, 0, 2, 6])):
+            with self.subTest(part=part.hex()):
+                end = row.offset + data[row.offset] + 2
+                at = body if len(part) == 11 else end - len(part)
+                self.path.write_bytes(data[:at] + part + data[at + len(part) :])
+                found = read_deleted_rows(self.path)
+                self.assertEqual(found.rows, [])
+        self.path.write_bytes(data[: end - 1] + bytes([0x17]) + data[end:])
+        [row] = read_deleted_rows(self.path).rows
+        self.assertEqual((row.values["spent"], row.lost), (None, ("spent",)))
+
+    def test_rows_only_the_log_deletes_are_said(self) -> None:
+        self.connection.execute(f"CREATE TABLE messages{MESSAGES}")
+        self.fill("messages", "sent", 150)
+        if self.connection.execute("PRAGMA journal_mode = WAL").fetchone()[0] != "wal":
+            self.skipTest("no WAL support on this file system")
+        self.connection.execute("PRAGMA wal_autocheckpoint = 0")
+        self.connection.execute("DELETE FROM messages WHERE id <= 90")
+        found = read_deleted_rows(self.path)
+        self.assertTrue(any("WAL에만 적힌 삭제" in limit and " 90개" in limit for limit in found.limits_ko), found.limits_ko)
+
+    def test_a_damaged_database_is_not_searched(self) -> None:
+        self.connection.execute(f"CREATE TABLE messages{MESSAGES}")
+        self.fill("messages", "sent", 100)
+        self.connection.close()
+        data = bytearray(self.path.read_bytes())
+        data[3 * 1024 : 4 * 1024] = b"\xff" * 1024
+        self.path.write_bytes(data)
+        found = read_deleted_rows(self.path)
+        self.assertEqual((found.status, found.rows), ("damaged", []))
+        self.assertIn("손상", found.limits_ko[0])
+
+
+class LimitTests(unittest.TestCase):
+    def setUp(self) -> None:
+        folder = tempfile.TemporaryDirectory()
+        self.addCleanup(folder.cleanup)
+        self.path = Path(folder.name).resolve() / "big.db"
+
+    def fill(self, page_size: int, rows: int, text: int) -> None:
+        connection = open_database(self.path, page_size)
+        connection.execute("CREATE TABLE t(id INTEGER PRIMARY KEY, name TEXT)")
+        connection.execute("BEGIN")
+        connection.executemany("INSERT INTO t VALUES(?, ?)", ((i, f"{i:06}" + "x" * text) for i in range(rows)))
+        connection.execute("COMMIT")
+        connection.execute("DELETE FROM t WHERE id % 5 = 0")
+        connection.close()
+
+    def test_the_memory_does_not_grow_with_the_database(self) -> None:
+        self.fill(4096, 20_000, 200)
+        with patch.object(deleted_rows, "MAX_FOUND_ROWS", 1_000):
+            tracemalloc.start()
+            try:
+                found = read_deleted_rows(self.path, max_rows=100, seconds=300)
+                peak = tracemalloc.get_traced_memory()[1]
+            finally:
+                tracemalloc.stop()
+        self.assertEqual(len(found.rows), 100)
+        self.assertTrue(any("멈췄습니다" in limit for limit in found.limits_ko))
+        self.assertLess(peak, 12 << 20)
+
+    def test_large_pages_of_small_rows_are_read_in_time(self) -> None:
+        self.fill(65536, 60_000, 0)
+        started = time.monotonic()
+        self.assertTrue(read_deleted_rows(self.path, seconds=60).rows)
+        self.assertLess(time.monotonic() - started, 45)
+
+    def test_no_time_left_is_said(self) -> None:
+        self.fill(4096, 3_000, 50)
+        found = read_deleted_rows(self.path, seconds=0)
+        self.assertEqual(found.rows, [])
+        self.assertIn("시간 상한", found.limits_ko[0])
+
+
+class SecretTests(unittest.TestCase):
+    TABLES = (
+        ("CREATE TABLE autofill(name VARCHAR, value VARCHAR, count INTEGER)", ("card", "4111 1111 1111 1111", 3)),
+        ("CREATE TABLE moz_formhistory(id INTEGER PRIMARY KEY, fieldname TEXT, value TEXT)", (None, "address", "Seoul Gangnam 12")),
+        ("CREATE TABLE webappsstore2(scope TEXT, key TEXT, value TEXT)", ("a.test", "note", "my private text")),
+        ("CREATE TABLE ItemTable(key TEXT, value BLOB)", ("note", b"private")),
+        ("CREATE TABLE kv(key TEXT, value TEXT, at INTEGER)", ("greeting", "a plain private text", 500)),
+    )
+
+    def shown(self, schema: str, row: tuple[object, ...], *, drop: bool) -> str:
+        with tempfile.TemporaryDirectory() as folder:
+            path = Path(folder) / "t.db"
+            connection = open_database(path)
+            connection.execute(schema)
+            table = schema.split()[2].partition("(")[0]
+            if drop:
+                connection.execute("CREATE TABLE gone(x)")
+                connection.execute("DROP TABLE gone")
+            for _ in range(4):
+                connection.execute(f"INSERT INTO {table} VALUES({','.join('?' * len(row))})", row)
+            connection.execute(f"UPDATE {table} SET rowid = rowid + 10 WHERE rowid < 3") if row[0] is not None else None
+            connection.execute(f"DELETE FROM {table}")
+            connection.close()
+            payload = build_sqlite_deleted_rows(path)
+            self.assertTrue(payload["rows"], payload)
+            return json.dumps(payload["rows"], ensure_ascii=False)
+
+    def test_values_of_forms_and_settings_are_withheld(self) -> None:
+        for schema, row in self.TABLES:
+            for drop in (False, True):
+                with self.subTest(schema=schema, drop=drop):
+                    text = self.shown(schema, row, drop=drop)
+                    secret = next(value for value in reversed(row) if isinstance(value, (str, bytes)))
+                    self.assertNotIn(secret if isinstance(secret, str) else secret.hex(), text)
+                    self.assertIn("[가림]", text)
+
+    def test_an_unnamed_value_is_judged_by_its_form(self) -> None:
+        for text in (
+            "4111 1111 1111 1111", "5500005555555559", "hunter2x", "P@ssw0rd!", "ya29.a0AfH6SMBx-abc_DEF123", "eyJhbGciOi.eyJzdWIi.c2ln",
+            "0123456789abcdef0123456789abcdef", "010-1234-5678", "900101-1234567",
+        ):
+            self.assertTrue(looks_secret(text), text)
+        for text in ("happy_holiday.jpg", "https://a.test/page1", "C:\\Users\\kim\\a.txt", "안녕하세요 내일 3시", "13071000000000000", "hello world 2", "root", "file"):
+            self.assertFalse(looks_secret(text), text)
 
 
 class CollectedDeletedRowTests(unittest.TestCase):
-    def rows(self, provider: object, place: str, build: object) -> list[object]:
-        with tempfile.TemporaryDirectory() as folder:
-            path = Path(folder).resolve() / place
-            path.parent.mkdir(parents=True)
-            build(path)  # type: ignore[operator]
-            return [row for row in collect_rows(provider, Path(folder).resolve()) if row.artifact_type == "sqlite-deleted-record"]  # type: ignore[attr-defined]
+    PLACE = "Users/kim/AppData/Local/Google/Chrome/User Data/Default/History"
 
-    def test_browser_history_gives_deleted_rows(self) -> None:
-        def build(path: Path) -> None:
+    def rows(self, build: Callable[[sqlite3.Connection], object]) -> tuple[list[dict[str, object]], Counter[str]]:
+        with tempfile.TemporaryDirectory() as folder:
+            root = Path(folder).resolve()
+            path = root / self.PLACE
+            path.parent.mkdir(parents=True)
             connection = open_database(path)
             connection.execute("CREATE TABLE urls(id INTEGER PRIMARY KEY, url LONGVARCHAR, title LONGVARCHAR, visit_count INTEGER, last_visit_time INTEGER)")
             for number in range(1, 5):
                 connection.execute("INSERT INTO urls VALUES(?, ?, 't', 1, 13071000000000000)", (number, f"https://a.test/{number}?token=secret{number}"))
             connection.execute("DELETE FROM urls WHERE id = 4")
+            build(connection)
             connection.close()
+            live = Counter(row.artifact_type for row in collect_rows(WindowsBrowserArtifactsProvider(), root))
+            return [row.details for row in collect_rows(DeletedDatabaseRowsProvider(), root)], live
 
-        [row] = self.rows(WindowsBrowserArtifactsProvider(), "Users/kim/AppData/Local/Google/Chrome/User Data/Default/History", build)
-        details = row.details  # type: ignore[attr-defined]
-        self.assertEqual((details["table_name"], details["rowid"], details["deleted_row_state"]), ("urls", 4, "deleted"))
-        self.assertEqual(details["recovered_values"]["url"], "https://a.test/4?token=[가림]")
+    def test_deleted_rows_are_a_list_of_their_own(self) -> None:
+        [row], live = self.rows(lambda connection: None)
+        self.assertEqual((row["table_name"], row["rowid"], row["deleted_row_state"]), ("urls", 4, "deleted"))
+        self.assertEqual(row["recovered_values"]["url"], "https://a.test/4?token=[가림]")  # type: ignore[index]
+        self.assertEqual((live["browser-history"], live["sqlite-deleted-record"]), (3, 0))
 
-    def test_the_viewer_gets_plain_values(self) -> None:
-        with tempfile.TemporaryDirectory() as folder:
-            path = Path(folder) / "t.db"
-            connection = open_database(path)
-            connection.execute("CREATE TABLE t(id INTEGER PRIMARY KEY, name TEXT, data BLOB)")
-            connection.executemany("INSERT INTO t VALUES(?, ?, ?)", [(i, f"name {i}", bytes(100)) for i in range(1, 4)])
-            connection.execute("DELETE FROM t WHERE id = 3")
-            connection.close()
-            payload = json.loads(json.dumps(build_sqlite_deleted_rows(path)))
-        [row] = payload["rows"]
-        self.assertEqual(row["values"], {"id": 3, "name": "name 3", "data": {"blob_bytes": 100, "hex": "00" * 32}})
-        self.assertEqual((payload["status"], row["table_name"], row["row_complete"], payload["limits_ko"]), ("read", "t", True, []))
+    def test_a_row_of_an_unknown_table_has_no_column_names(self) -> None:
+        def rebuild(connection: sqlite3.Connection) -> None:
+            connection.execute("CREATE TABLE gone(x)")
+            connection.execute("DROP TABLE gone")
 
-    def test_secret_tables_are_left_out(self) -> None:
-        def build(path: Path) -> None:
-            connection = open_database(path)
-            connection.execute(CLOUD_ENTRY)
-            connection.execute("CREATE TABLE auth_tokens(id INTEGER PRIMARY KEY, value TEXT)")
-            connection.executemany("INSERT INTO auth_tokens VALUES(?, ?)", [(i, f"ya29.secret-{i}") for i in range(5)])
-            connection.execute("DELETE FROM auth_tokens WHERE id > 2")
-            connection.close()
-            self.assertTrue(read_deleted_rows(path).rows)
+        [row], _live = self.rows(rebuild)
+        self.assertEqual((row["table_name"], row["table_label"]), ("", "모름(모양이 맞는 표: urls)"))
+        self.assertEqual(list(row["recovered_values"]), [f"{i}번째 값" for i in range(1, 6)])  # type: ignore[call-overload]
+        self.assertIn("확인할 수 없어", str(row["evidence_note"]))
 
-        self.assertEqual(self.rows(CloudSyncClientsProvider(), "Users/kim/AppData/Local/Google/Drive/user_default/snapshot.db", build), [])
+    def test_other_tables_are_only_counted(self) -> None:
+        def add(connection: sqlite3.Connection) -> None:
+            connection.execute("CREATE TABLE notes(id INTEGER PRIMARY KEY, value TEXT)")
+            connection.executemany("INSERT INTO notes VALUES(?, ?)", [(i, f"private text {i}") for i in range(5)])
+            connection.execute("DELETE FROM notes WHERE id > 2")
+
+        rows, _live = self.rows(add)
+        self.assertNotIn("private text", json.dumps(rows, ensure_ascii=False, default=str))
 
 
 if __name__ == "__main__":

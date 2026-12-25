@@ -345,6 +345,13 @@
         "artifact_count": 0
       },
       {
+        "name": "deleted-db-rows",
+        "description": "Rows deleted from browser histories and Google Drive databases, still in the free space of the file",
+        "target_platform": "any",
+        "supported": true,
+        "artifact_count": 0
+      },
+      {
         "name": "shadow-copy-records",
         "description": "Records that only the old files of volume shadow copies hold",
         "target_platform": "windows",

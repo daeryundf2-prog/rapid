@@ -1,5 +1,5 @@
 {
- "version": "edf430d987a80818",
+ "version": "e1584053aa067742",
  "families": [
   {
    "id": "sam-account",
@@ -12814,15 +12814,12 @@
      "label": "DB 파일"
     },
     {
-     "key": "table_name",
-     "label": "표",
-     "aliases": [
-      "possible_tables"
-     ]
+     "key": "table_label",
+     "label": "표"
     },
     {
      "key": "rowid",
-     "label": "rowid",
+     "label": "행 번호(rowid)",
      "format": "number"
     },
     {
@@ -12831,15 +12828,8 @@
      "value_labels": {
       "deleted": "지금 없는 행",
       "older-version": "같은 번호의 행이 지금 다른 값",
-      "deleted-or-changed": "지워졌거나 값이 바뀐 행"
-     }
-    },
-    {
-     "key": "row_complete",
-     "label": "모든 값이 남음",
-     "value_labels": {
-      "true": "예",
-      "false": "일부만"
+      "deleted-or-changed": "지워졌거나 값이 바뀐 행",
+      "unknown-origin": "어느 표의 행인지 모름"
      }
     },
     {
@@ -12854,17 +12844,17 @@
    ],
    "aux_columns": [
     {
-     "key": "same_content_rowid",
-     "label": "내용이 같은 지금 행의 rowid",
-     "format": "number"
+     "key": "columns_if_table",
+     "label": "모양이 맞는 표의 열 순서(확인되지 않음)"
     },
     {
-     "key": "table_basis",
-     "label": "표를 안 근거",
-     "value_labels": {
-      "page-owner": "그 표의 페이지에 있음",
-      "structure": "열 구성이 맞음"
-     }
+     "key": "fitting_tables",
+     "label": "모양이 맞는 표"
+    },
+    {
+     "key": "same_content_rowid",
+     "label": "내용이 같은 지금 행의 번호",
+     "format": "number"
     },
     {
      "key": "found_in",
@@ -12887,7 +12877,7 @@
     },
     {
      "key": "recovered_values",
-     "label": "열별 값"
+     "label": "되살린 값(하나씩)"
     },
     {
      "key": "source_path",

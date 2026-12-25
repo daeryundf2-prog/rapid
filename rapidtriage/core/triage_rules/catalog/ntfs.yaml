@@ -875,12 +875,10 @@ families:
   core_columns:
   - key: source_file_name
     label: DB 파일
-  - key: table_name
+  - key: table_label
     label: 표
-    aliases:
-    - possible_tables
   - key: rowid
-    label: rowid
+    label: 행 번호(rowid)
     format: number
   - key: deleted_row_state
     label: 상태
@@ -888,25 +886,20 @@ families:
       deleted: 지금 없는 행
       older-version: 같은 번호의 행이 지금 다른 값
       deleted-or-changed: 지워졌거나 값이 바뀐 행
-  - key: row_complete
-    label: 모든 값이 남음
-    value_labels:
-      'true': 예
-      'false': 일부만
+      unknown-origin: 어느 표의 행인지 모름
   - key: recovered_text
     label: 되살린 값
     width: 420
   - key: lost_columns
     label: 확인할 수 없는 값
   aux_columns:
+  - key: columns_if_table
+    label: 모양이 맞는 표의 열 순서(확인되지 않음)
+  - key: fitting_tables
+    label: 모양이 맞는 표
   - key: same_content_rowid
-    label: 내용이 같은 지금 행의 rowid
+    label: 내용이 같은 지금 행의 번호
     format: number
-  - key: table_basis
-    label: 표를 안 근거
-    value_labels:
-      page-owner: 그 표의 페이지에 있음
-      structure: 열 구성이 맞음
   - key: found_in
     label: 있던 자리
     value_labels:
@@ -920,7 +913,7 @@ families:
     label: 파일 안 위치
     format: number
   - key: recovered_values
-    label: 열별 값
+    label: 되살린 값(하나씩)
   - key: source_path
     semantic: path
     label: DB 경로

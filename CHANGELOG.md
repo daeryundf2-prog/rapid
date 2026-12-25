@@ -20,12 +20,15 @@
   row has the time of the shadow copy, its own time, the old file and whether it could be compared with the present one. The rows
   are a list of their own, apart from the present records, and give no timeline event. A database or hive is read with the log it
   had at that time; if that log is not known, the notes say so. Limits: 512 MiB per file, 2 GiB per shadow copy, 20,000 rows per reader.
-- Rows deleted from SQLite databases are recovered (지워진 DB 행), from pages on the free list and from the free space inside pages:
-  for browsers, sync clients, messengers, mail programs, phone databases, Phone Link and macOS databases, and for any database with
-  지워진 행 찾기 in the SQLite view. Before, only up to 20 rows of whole free pages of a Chromium history were shown. A row appears only
-  if its bytes read as exactly one record of the table; anything that leaves a choice is counted and not shown, and a row that still
-  exists is left out. Rows whose first bytes were overwritten are marked 일부만 with the values that are lost. A row that has another
-  value now is shown as an earlier version. Tables of passwords, cookies, tokens and cards are not written to the results.
+- Remains of deleted rows are found in SQLite databases, on pages of the free list and in the free space inside pages: for browser
+  histories (`History`, `places.sqlite`) and the databases of Google Drive as a list of its own (지워진 DB 행, `deleted-db-rows`), and for
+  any database up to 256 MiB with 지워진 행 찾기 in the SQLite view. Before, up to 20 rows of whole free pages of a Chromium history were
+  shown among the present records. The table and the columns are named only where the file proves them: the page is still in the table,
+  no other table can hold the row, and no table was ever dropped or changed. Every other row has its values in order, without names,
+  and says that it can be a copy a program left, not something the user deleted. Remains of rows that still exist are left out, and
+  what leaves a choice is only counted. Passwords, tokens, card numbers and form or settings values are withheld, also in rows of
+  unknown tables, by the form of the value. Damaged databases are not searched. Limits of time, memory and rows are said when reached,
+  and so are rows that only the write-ahead log deletes.
 - Packet captures (`pcap`, `pcapng`) are recognized by their content, whatever the file name, and read without another tool
   (`network-capture`, 네트워크 캡처): period, who talked to whom (address, port, size), DNS queries with their answers, and
   unencrypted HTTP requests with server, address, browser or device (User-Agent) and whether a cookie was sent. Cookie values

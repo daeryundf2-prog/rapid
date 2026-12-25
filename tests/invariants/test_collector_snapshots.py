@@ -435,7 +435,7 @@ class SnapshotRun:
 NO_FILE_DIGEST = {
     "linux-journald", "macos-unified-log", "p2p", "media-player",
     "claude-code", "codex-cli", "gemini-cli", "agent-mcp",
-    "dori-state", "herdr-sessions", "shadow-copy-records",
+    "dori-state", "herdr-sessions", "shadow-copy-records", "deleted-db-rows",
 }
 
 

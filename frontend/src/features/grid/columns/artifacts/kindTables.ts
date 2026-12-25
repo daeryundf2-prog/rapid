@@ -228,6 +228,7 @@ export const KIND_COLUMNS: Record<string, KindColumnDef[]> = {
     // 파일 단위 행($MFT · $J · $LogFile · 휴지통)만 쓰는 키: 열 선택 메뉴로.
     { header: "수정", keys: ["modified_at"], width: 170, presets: [] },
   ],
+  "deleted-db-rows": [{ header: "되살린 값", keys: ["recovered_text"], width: 420 }],
   "shadow-copy-records": [
     { header: "옛 기록", keys: ["record_summary"], width: 360 },
     { header: "그때의 파일", keys: ["original_path"], width: 280 },

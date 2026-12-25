@@ -27,6 +27,7 @@ TASK_LABELS: dict[str, str] = {
     "recent-files": "최근 파일·LNK",
     "eventlog": "이벤트 로그",
     "windows-filesystem": "파일시스템 기록",
+    "deleted-db-rows": "지워진 DB 행",
     "shadow-copy-records": "쉐도 복사본에만 있는 기록",
     "windows-search-index": "Windows 검색 색인",
     "browser": "브라우저(캐시·WebCache 포함)",

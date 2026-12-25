@@ -343,6 +343,9 @@
     "/api/runs/{run_id}/source-search": {
       "get": "search_source_file_api_runs__run_id__source_search_get"
     },
+    "/api/runs/{run_id}/source-sqlite-deleted-rows": {
+      "get": "source_sqlite_deleted_rows_api_runs__run_id__source_sqlite_deleted_rows_get"
+    },
     "/api/runs/{run_id}/source-sqlite-table": {
       "get": "source_sqlite_table_api_runs__run_id__source_sqlite_table_get"
     },

@@ -156,16 +156,27 @@ describe("SqliteView", () => {
         rows: [
           {
             table_name: "cloud_entry",
-            possible_tables: [],
-            table_basis: "page-owner",
+            fitting_tables: ["cloud_entry"],
+            columns_if_table: [],
             deleted_row_state: "deleted-or-changed",
-            row_complete: false,
             lost_columns: ["rowid", "id"],
             rowid: null,
             same_content_rowid: null,
             page_number: 2,
             source_offset: 1914,
             values: { id: null, filename: "happy_holiday.jpg" },
+          },
+          {
+            table_name: "",
+            fitting_tables: ["messages"],
+            columns_if_table: ["id", "sender", "receiver"],
+            deleted_row_state: "unknown-origin",
+            lost_columns: [],
+            rowid: 7,
+            same_content_rowid: null,
+            page_number: 3,
+            source_offset: 2914,
+            values: { "1번째 값": null, "2번째 값": "가나", "3번째 값": "다라" },
           },
         ],
         still_present_count: 0,
@@ -180,6 +191,8 @@ describe("SqliteView", () => {
     expect(text).toContain("일부만");
     expect(text).toContain("지워졌거나 값이 바뀐 행");
     expect(text).toContain("확인 불가(덮어써짐)");
+    expect(text).toContain("모름모양이 맞는 표: messages (이 표라면 열 순서: id, sender, receiver)");
+    expect(text).toContain("2번째 값가나");
     expect(text).toContain("흔적 3개는 넣지 않았습니다");
     expect(text).toContain("지운 행 상한");
   });

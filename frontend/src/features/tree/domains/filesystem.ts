@@ -91,6 +91,12 @@ export const FILESYSTEM_DOMAIN: DomainDef = {
       note: "쉐도 복사본을 만든 때에는 있었는데 지금 볼륨에서는 지워졌거나 내용이 달라진 파일입니다. 지금의 파일이 아니라 그때의 내용이며, 옛 내용이라고 확인되지 않은 파일은 목록에만 있습니다",
     },
     {
+      id: "fs-deleted-rows",
+      label: "지워진 DB 행",
+      target: a("deleted-db-rows"),
+      note: "브라우저 방문 기록과 구글 드라이브 DB의 빈 자리에 남은 행입니다. 지금의 기록이 아니며 다른 목록의 건수에 들어가지 않습니다. 표를 확인할 수 없는 행은 열 이름 없이 값의 순서만 보여 줍니다",
+    },
+    {
       id: "fs-vss-record",
       label: "쉐도 복사본에만 있는 기록",
       target: a("shadow-copy-records"),

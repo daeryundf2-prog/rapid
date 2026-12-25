@@ -90,6 +90,7 @@ WINDOWS_FORENSIC_ARTIFACT_KINDS = (
     "windows-shellbags",
     "windows-prefetch",
     "windows-filesystem",
+    "deleted-db-rows",
     "shadow-copy-records",
     "windows-system",
 )

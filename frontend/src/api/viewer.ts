@@ -326,14 +326,13 @@ export interface SqliteWalPreview {
 
 /** WHY: evidence: rows no longer in the database; `GET /api/runs/{run}/source-sqlite-deleted-rows`. */
 export interface SqliteDeletedRows {
-  status: "read" | "unreadable" | "too-large" | "not-sqlite";
+  status: "read" | "unreadable" | "damaged" | "too-large" | "not-sqlite";
   rows: Array<{
-    /** WHY: provenance: empty when the row fits several tables, which `possible_tables` names. */
+    /** WHY: provenance: empty when nothing proves the table; the values are then keyed by position, not by column. */
     table_name: string;
-    possible_tables: string[];
-    table_basis: "page-owner" | "structure";
-    deleted_row_state: "deleted" | "older-version" | "deleted-or-changed";
-    row_complete: boolean;
+    fitting_tables: string[];
+    columns_if_table: string[];
+    deleted_row_state: "deleted" | "older-version" | "deleted-or-changed" | "unknown-origin";
     lost_columns: string[];
     rowid: number | null;
     same_content_rowid: number | null;
