@@ -2,6 +2,7 @@ import { useMutation, useQueryClient } from "@tanstack/react-query";
 import { useState } from "react";
 import { resetArtifactCountsCache } from "../../api/collections";
 import { importRun } from "../../api/runs";
+import { resetEvidenceView } from "../../state/evidenceView";
 import { navigate } from "../tree/adapter";
 import { resetArtifactRecords } from "../viewer/artifactRecordCache";
 import { resetPivotCounts } from "../viewer/pivotCounts";
@@ -30,6 +31,7 @@ export function ImportDialog({
       resetArtifactRecords(job.run_id);
       resetPivotCounts(job.run_id);
       resetSidNames(job.run_id);
+      resetEvidenceView(job.run_id);
       void queryClient.resetQueries({ queryKey: ["collection", job.run_id] });
       void queryClient.invalidateQueries({ queryKey: ["runs"] });
       onNotice?.("완료된 처리 작업을 불러왔습니다.");
