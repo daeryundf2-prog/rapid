@@ -2,7 +2,8 @@
 // per-user tokens it is the token's owner, else RAPIDTRIAGE_REVIEWER. The reviewer/author
 // inputs are only a display value when the server names someone, so the console shows it.
 
-import { useEffect, useId, useRef, useState } from "react";
+import { useQuery } from "@tanstack/react-query";
+import { useId, useRef, useState } from "react";
 import { fetchWhoami, type Whoami } from "../api/support";
 import { Popover } from "../components/Popover";
 import { useReviewerName } from "../features/review/author";
@@ -36,26 +37,15 @@ export function serverActorText(
 
 /**
  * WHY: the name every verdict mark, note and report records (its provenance) must stay findable at
- * every width. Asked once per mount; a failed request (401, offline) shows nothing. Wide bars show
+ * every width. A failed request (401, offline) shows nothing. Wide bars show
  * the text (it yields with an ellipsis, the tooltip keeps the whole name); on phones (≤720 px, F22)
  * it folds into a person button named "검토자 …" whose popover shows the name and what it means.
  */
 export function ServerActor() {
-  const [who, setWho] = useState<Whoami>();
+  const who = useQuery({ queryKey: ["whoami"], queryFn: fetchWhoami, retry: false }).data;
   const [open, setOpen] = useState(false);
   const triggerRef = useRef<HTMLButtonElement>(null);
   const popoverId = useId();
-  useEffect(() => {
-    let live = true;
-    fetchWhoami()
-      .then((value) => {
-        if (live) setWho(value);
-      })
-      .catch(() => undefined);
-    return () => {
-      live = false;
-    };
-  }, []);
   const reviewer = useReviewerName((s) => s.name);
   const label = serverActorText(who, reviewer);
   if (!label) return null;

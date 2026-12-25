@@ -1,9 +1,9 @@
 // Status-bar recorded name (#92 P3): `GET /api/whoami` names who the server records; never a token.
 
-import { cleanup, fireEvent, render, screen } from "@testing-library/react";
+import { cleanup, fireEvent, screen } from "@testing-library/react";
 import { afterEach, describe, expect, it, vi } from "vitest";
 import type { Whoami } from "../api/support";
-import { WAIT_FOR } from "../features/grid/testSupport";
+import { renderWithClient, WAIT_FOR } from "../features/grid/testSupport";
 import { ServerActor, serverActorText } from "./ServerActor";
 
 function renderWith(body: Whoami | null, status = 200) {
@@ -15,7 +15,7 @@ function renderWith(body: Whoami | null, status = 200) {
       }),
   );
   vi.stubGlobal("fetch", fetchMock);
-  render(<ServerActor />);
+  renderWithClient(<ServerActor />);
   return fetchMock;
 }
 
