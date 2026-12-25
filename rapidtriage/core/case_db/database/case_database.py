@@ -33,6 +33,7 @@ from ..fts import (
     case_db_search_index_health,
     rebuild_case_db_search_indexes,
 )
+from ..given_case_id import record_given_case_id
 from ..helpers import (
     count_rows,
 )
@@ -297,6 +298,7 @@ class CaseDatabase(RunImports):
                 )
             except sqlite3.IntegrityError as exc:
                 raise CaseDatabaseError(f"case already exists: {record.case_id}") from exc
+            record_given_case_id(connection, record.case_id, case_id)
         return record
 
     def get_case(self, case_id: str) -> CaseRecord:

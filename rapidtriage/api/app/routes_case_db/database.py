@@ -13,6 +13,7 @@ from pathlib import Path
 from fastapi import APIRouter, HTTPException
 
 from ....core.case_db import ACTIVE_MARK_SQL, CaseDatabase, CaseDatabaseError
+from ....core.case_db.given_case_id import stored_case_id
 from ....core.case_db.run_attribution import run_is_imported
 from ....core.case_db.run_case import find_run_case
 from ....core.case_db.run_locator import canonical_run_case
@@ -153,18 +154,21 @@ def ensure_case_database(
     output_dir = served_run_output_dir(job)
     default_database, default_case_id = canonical_run_case(job.summary, run_id)
     database_path = Path(request.database).expanduser().resolve() if request.database else default_database
-    case_id = request.case_id or (default_case_id if not request.database else f"run-{run_id}")
+    given_name = request.name if request.case_id else None
+    given_case_id = request.case_id or (default_case_id if not request.database else f"run-{run_id}")
     case_name = request.name or f"rapidtriage run {run_id}"
     try:
         # WHY: two requests at once would both import the run and hold every evidence row twice.
         with _import_lock(database_path):
             database = open_request_case_database(database_path)
             with database.connect() as connection:
+                # WHY: the import files the evidence rows under the stored case ID, so the check for an earlier import asks for it.
+                case_id = stored_case_id(connection, given_case_id, given_name)
                 already_imported = run_is_imported(connection, case_id, job.summary, api_run_id=run_id)
             import_result = None
             if not already_imported:
                 import_result = database.import_run_output(
-                    job.summary, case_id=case_id, case_name=case_name, api_run_id=run_id,
+                    job.summary, case_id=given_case_id, case_name=given_name, new_case_name=case_name, api_run_id=run_id,
                     source_allowed=run_source_filter(job.summary),
                     actor=resolve_request_reviewer(None) or "local-user",
                     only_once=True,

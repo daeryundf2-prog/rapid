@@ -18,7 +18,7 @@ import re
 import uuid
 from collections import Counter
 from collections.abc import Callable, Iterable, Iterator, Mapping, Sequence
-from pathlib import Path
+from pathlib import Path, PureWindowsPath
 from typing import TYPE_CHECKING
 
 from openpyxl import Workbook
@@ -27,7 +27,12 @@ from openpyxl.cell.cell import ERROR_CODES, ILLEGAL_CHARACTERS_RE
 
 from .. import __version__
 from .evidence_display import EVIDENCE_SEPARATOR, EvidenceDisplay
-from .evidence_text import INVALID_UNICODE_FIELD, PLAIN_ERRORS, plain_text
+from .evidence_text import (
+    INVALID_UNICODE_FIELD,
+    PLAIN_ERRORS,
+    json_text,
+    plain_text,
+)
 from .hash_cache import compute_hashes_fresh
 from .task_labels import TASK_LABELS
 
@@ -47,6 +52,7 @@ __all__ = [
     "build_artifact_export_workbook",
     "build_cover_fields",
     "infer_header_pairs",
+    "rows_with_detail_columns",
     "rows_with_evidence_paths",
     "unique_sheet_title",
     "with_evidence_paths",
@@ -63,6 +69,9 @@ MAX_SHEET_DATA_ROWS = MAX_SHEET_ROWS - 2
 EXCEL_SHEET_NAME_MAX = 31
 # WHY: a spreadsheet number holds 15 decimal digits, so a longer evidence ID (file reference, SteamID, FILETIME ticks) is written as text.
 EXCEL_EXACT_INTEGER_MAX = 999_999_999_999_999
+# WHY: format: a sheet has 16,384 columns, and an event log names its own fields (thousands of names over a whole log), so
+# the details most rows have get a column each and the others stay together in one cell.
+MAX_DETAIL_COLUMNS = 256
 _INVALID_SHEET_CHARS = frozenset("[]:*?/\\")
 CONTROL_CHARS_COVER_KEY = "제어 문자 제거"
 CUT_TEXT_COVER_KEY = "긴 글자 잘림"
@@ -164,6 +173,9 @@ def xlsx_cell_value(
     if value is None or isinstance(value, bool) or (isinstance(value, (int, float)) and _is_exact_xlsx_number(value)):
         return value
     text = value if isinstance(value, str) else str(value)
+    if text.isprintable() and len(text) <= EXCEL_CELL_TEXT_MAX // 2 and "_x" not in text:
+        # WHY: format: printable text without "_x" holds nothing the .xlsx format cannot store; almost every evidence value is such a text.
+        return text if not text.startswith("=") and text not in ERROR_CODES else _inert_cell(sheet, text)
     # WHY: openpyxl raises IllegalCharacterError on control characters a forensic parser can legitimately recover (e.g. a NUL-padded registry string); each altered cell is counted so the cover discloses the changed evidence text.
     text, removed = ILLEGAL_CHARACTERS_RE.subn("", text)
     if removed:
@@ -171,8 +183,10 @@ def xlsx_cell_value(
     text, was_cut = _cell_text(text)
     if was_cut:
         cut[sheet.title] += 1
-    if not text.startswith("=") and text not in ERROR_CODES:
-        return text
+    return text if not text.startswith("=") and text not in ERROR_CODES else _inert_cell(sheet, text)
+
+
+def _inert_cell(sheet: WriteOnlyWorksheet | Worksheet, text: str) -> WriteOnlyCell:
     # WHY: openpyxl stores evidence text starting with "=" as a live formula (=HYPERLINK, =WEBSERVICE) and "#N/A"-like text as an error; an inline-string cell keeps the exact characters inert.
     cell = WriteOnlyCell(sheet, text)
     cell.data_type = "s"
@@ -284,7 +298,7 @@ def build_artifact_export_workbook(
     for source in type_sources:
         label = artifact_type_label(source.type_id)
         fields = [key for key, _ in source.header_pairs]
-        headers = [header for _, header in source.header_pairs]
+        headers = _distinct_headers(source.header_pairs)
         row_iter = iter(source.rows)
         remaining = source.row_count
         part = 1
@@ -296,7 +310,7 @@ def build_artifact_export_workbook(
             sheet.append([xlsx_cell_value(sheet, header, altered, cut) for header in headers])
             written = 0
             for row in row_iter:
-                cells = [xlsx_cell_value(sheet, row.get(field), altered, cut) for field in fields]
+                cells = [None if (value := row.get(field)) is None else xlsx_cell_value(sheet, value, altered, cut) for field in fields]
                 if row.get(INVALID_UNICODE_FIELD) and INVALID_UNICODE_FIELD not in fields:
                     cells.append(INVALID_UNICODE_FIELD)
                 sheet.append(cells)
@@ -350,6 +364,8 @@ def build_artifact_export_workbook(
 
 
 EVIDENCE_PATH_KEY = "_evidence_path"
+DETAILS_KEY = "details"
+_DETAIL_PREFIX = f"{DETAILS_KEY}."
 # WHY: an unlisted artifact field keeps its raw key as its header (never dropped) so a provider-specific field still shows in the sheet.
 FIELD_LABELS: Mapping[str, str] = {
     "timestamp_utc": "시각(UTC)",
@@ -363,17 +379,54 @@ FIELD_LABELS: Mapping[str, str] = {
     "hash_sha256": "SHA-256",
     "type": "유형",
     "source": "출처",
+    DETAILS_KEY: "그 밖의 세부 항목",
 }
 
 
-def infer_header_pairs(sample_row: Mapping[str, object]) -> list[tuple[str, str]]:
+def infer_header_pairs(sample_row: Mapping[str, object], detail_rows: Mapping[str, int] | None = None) -> list[tuple[str, str]]:
     """Header columns (field key, Korean header) from one sample row's keys: no per-type Korean
     column catalog exists server-side yet, so a field missing from FIELD_LABELS keeps its raw key.
+
+    ``detail_rows``: how many rows have each key of ``details``. The :data:`MAX_DETAIL_COLUMNS` most frequent get a
+    column (field key ``details.<key>``, for :func:`rows_with_detail_columns`), the others share the ``details`` one.
     """
     keys = [key for key in sample_row.keys() if not key.startswith("_")]
+    split = [key for key, _ in Counter(detail_rows or {}).most_common(MAX_DETAIL_COLUMNS)]
+    if len(split) < len(detail_rows or {}) and DETAILS_KEY not in keys:
+        keys.append(DETAILS_KEY)
+    # WHY: format: a detail can have the name of a field of the row itself ("path", "artifact_type"); its header then says which it is.
+    headers = {f"{_DETAIL_PREFIX}{key}": FIELD_LABELS.get(key, key) for key in split if key not in sample_row}
+    keys += [f"{_DETAIL_PREFIX}{key}" for key in split]
     # WHY: a timestamp column is the report's time basis and reads left-most by forensic report convention.
     keys.sort(key=lambda key: (0 if "timestamp" in key or key.endswith("_utc") else 1, key))
-    return [(key, FIELD_LABELS.get(key, key)) for key in keys]
+    return [(key, headers.get(key) or FIELD_LABELS.get(key, key)) for key in keys]
+
+
+def rows_with_detail_columns(rows: Iterable[Mapping[str, object]], pairs: Sequence[tuple[str, str]]) -> Iterator[Mapping[str, object]]:
+    """Each row with the ``details`` that have a column in ``pairs`` moved to it; the others stay in ``details``."""
+    columns = {key.removeprefix(_DETAIL_PREFIX): key for key, _ in pairs if key.startswith(_DETAIL_PREFIX)}
+    for row in rows:
+        details = row.get(DETAILS_KEY)
+        if not isinstance(details, Mapping):
+            yield row
+            continue
+        split = {key: value for key, value in row.items() if key != DETAILS_KEY}
+        rest = {}
+        for key, value in details.items():
+            if key in columns:
+                split[columns[key]] = value
+            else:
+                rest[key] = value
+        if rest:
+            split[DETAILS_KEY] = rest
+        yield split
+
+
+def _distinct_headers(pairs: Sequence[tuple[str, str]]) -> list[str]:
+    """The headers of ``pairs``; one that several fields have names its field too."""
+    # WHY: format: a detail "name" is labelled "이름", which another detail of the record can be named itself.
+    used = Counter(header for _, header in pairs)
+    return [f"{header} ({key})" if used[header] > 1 and key != EVIDENCE_PATH_KEY else header for key, header in pairs]
 
 
 def with_evidence_paths(pairs: Sequence[tuple[str, str]], *, extracted: bool) -> list[tuple[str, str]]:
@@ -385,23 +438,101 @@ def with_evidence_paths(pairs: Sequence[tuple[str, str]], *, extracted: bool) ->
 
 
 def rows_with_evidence_paths(rows: Iterable[Mapping[str, object]], display: EvidenceDisplay) -> Iterator[Mapping[str, object]]:
-    """Each row with :data:`EVIDENCE_PATH_KEY`; paths in its other values start at the evidence too, ``path`` stays."""
-    # WHY: a nested value is written as its Python text, in which a backslash of the evidence path is doubled.
-    prefixes = [(str([root])[2:-2], f"{display.evidence}{EVIDENCE_SEPARATOR}") for root in display.roots]
-    if display.stage:
-        # WHY: a hidden stream is extracted next to the file system, at a place that is not in the evidence.
-        prefixes.append((str([display.stage])[2:-2], "추출 사본"))
+    """Each row with :data:`EVIDENCE_PATH_KEY`; the other values that are paths start at the evidence too, ``path`` stays."""
+    places = _Places(display)
     for row in rows:
         shown = dict(row)
         for key, value in row.items():
-            if key == "path" or not isinstance(value, (str, dict, list)):
+            if key == "path":
                 continue
-            text = display.show(value) if isinstance(value, str) else str(value)
-            for prefix, place in prefixes:
-                text = text.replace(prefix, place)
-            shown[key] = text
+            if isinstance(value, str):
+                shown[key] = places.shown(key, value)
+            elif isinstance(value, (dict, list)):
+                shown[key] = places.nested_text(key, value)
         shown[EVIDENCE_PATH_KEY] = display.show(str(row["path"])) if row.get("path") else ""
         yield shown
+
+
+# WHY: provenance: the names under which the readers store the place of a file; "evidence_refs" holds "source_path:<path>".
+_PATH_FIELD = re.compile(r"(?:^|[._])(?:path|file|folder|dir|root|source|database|location)s?$")
+_PATH_REFERENCE = re.compile(r"[a-z_]*path:")
+# WHY: format: no Windows file name holds these characters, and what follows a space can be the switches of a command line.
+_MORE_THAN_A_PATH = re.compile(r'["<>|*?\x00-\x1f]|\s|://')
+
+
+class _Places:
+    """The folders of this computer the evidence was read from, and what the workbook writes for them.
+
+    A folder this tool extracted to is replaced wherever it stands, the folder of evidence read in place only at the
+    start of a path; every other character stays as recorded."""
+
+    def __init__(self, display: EvidenceDisplay) -> None:
+        # WHY: provenance: a whole drive ("C:\\") or "/" is no working folder of this computer; the paths a record quotes there are its evidence.
+        roots = [root.rstrip("\\/") for root in display.roots if PureWindowsPath(root).name]
+        stage = PureWindowsPath(display.stage)
+        # WHY: provenance: a moved run names the extraction folder at its old place too, as the folder its old root is in.
+        stages = dict.fromkeys(PureWindowsPath(root).parent for root in roots if stage.name and PureWindowsPath(root).parent.name == stage.name)
+        if stage.name:
+            stages[stage] = None
+        extracted = [root for root in roots if any(PureWindowsPath(root).is_relative_to(folder) for folder in stages)]
+        self._evidence = display.evidence
+        # WHY: provenance: no recorded text of the evidence names a folder this tool made. A hidden stream is extracted next
+        # to the file system, at a place that is not in the evidence.
+        self._extracted = [
+            *((_folder_pattern(root), True) for root in extracted),
+            *((_folder_pattern(str(folder)), False) for folder in stages),
+        ]
+        self._in_place = [(len(root), _path_key(root)) for root in roots if root not in extracted]
+        self._stage_name = stage.name.casefold()
+        self._names = {json_text(name)[1:-1].casefold() for name in (stage.name, *(PureWindowsPath(root).name for root in roots)) if name}
+
+    def shown(self, name: str, value: str) -> str:
+        """The text ``value`` of the field ``name``, from the evidence on when it is a path on this computer."""
+        if self._stage_name and self._stage_name in value.casefold():
+            for pattern, in_evidence in self._extracted:
+                value = pattern.sub(self._root_text if in_evidence else "추출 사본", value)
+        for length, folder in self._in_place:
+            if len(value) < length or value[length : length + 1] not in ("", "\\", "/") or _path_key(value[:length]) != folder:
+                continue
+            rest = value[length:]
+            if not _PATH_FIELD.search(name) and _MORE_THAN_A_PATH.search(rest):
+                return value
+            return f"{self._evidence}{EVIDENCE_SEPARATOR}{rest}" if rest else self._evidence
+        if name.endswith("_refs") and (label := _PATH_REFERENCE.match(value)):
+            return label[0] + self.shown(label[0][:-1], value[label.end() :])
+        return value
+
+    def _root_text(self, folder: re.Match[str]) -> str:
+        inside = folder.string[folder.end() : folder.end() + 1] in ("\\", "/")
+        return self._evidence + EVIDENCE_SEPARATOR if inside else self._evidence
+
+    def nested_text(self, name: str, value: object) -> str:
+        text = json_text(value)
+        folded = text.casefold()
+        return json_text(self._nested(name, value)) if any(folder in folded for folder in self._names) else text
+
+    def _nested(self, name: str, value: object) -> object:
+        if isinstance(value, str):
+            return self.shown(name, value)
+        if isinstance(value, dict):
+            shown: dict[str, object] = {}
+            for key, item in value.items():
+                label = self.shown("", key)
+                # WHY: format: Windows paths that differ in case only name one folder; both entries of the record stay.
+                shown[key if label in shown else label] = self._nested(key, item)
+            return shown
+        return [self._nested(name, item) for item in value] if isinstance(value, list) else value
+
+
+def _folder_pattern(folder: str) -> re.Pattern[str]:
+    """``folder`` in any text, with either slash and in any case, but not as a part of a longer folder name."""
+    # WHY: format: the message of a read error writes each backslash of the path twice.
+    written = r"[\\/]+".join(map(re.escape, re.split(r"[\\/]", folder)))
+    return re.compile(rf"(?<![A-Za-z0-9._-]){written}(?![A-Za-z0-9_]|[.-]\w)", re.IGNORECASE)
+
+
+def _path_key(path: str) -> str:
+    return path.replace("\\", "/").casefold()
 
 
 def artifact_export_is_whole(output_path: Path, manifest_path: Path) -> bool:

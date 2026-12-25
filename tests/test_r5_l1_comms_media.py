@@ -317,6 +317,14 @@ class EmailClientTests(unittest.TestCase):
         self.assertEqual(prefs, {"mail.identity.id1.useremail": "a@b.c"})
         self.assertEqual(prtime_iso(1_714_979_289_000_000), "2024-05-06T07:08:09Z")
 
+    def test_a_message_cut_by_the_read_limit_says_so(self) -> None:
+        first = b"From a@x Mon Jan  1 00:00:00 2024\nSubject: one\n\nbody one\n\n"
+        head = b"From b@x Mon Jan  1 00:00:00 2024\nSubject: two\n\n"
+        path = fx.write(self.root / "Inbox", first + head + b"line 1\nline 2\n")
+        for limit, expected in ((len(first), [False]), (len(first + head), [False, True]), (path.stat().st_size, [False, False])):
+            with self.subTest(limit=limit):
+                self.assertEqual([truncated for _offset, _raw, truncated in iter_mbox_messages(path, read_limit=limit)], expected)
+
     def test_thunderbird_profile(self) -> None:
         fx.thunderbird(self.home)
         rows = rows_of(EmailClientsProvider(), self.root)

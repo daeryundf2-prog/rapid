@@ -1,6 +1,6 @@
 import { useCallback, useEffect, useMemo, useRef, useState } from "react";
 import type { CollectionId, GridRow } from "../../contracts/collection";
-import type { ReviewMap } from "./reviewMap";
+import { mayMissFirstVerdicts, type ReviewMap } from "./reviewMap";
 
 interface OverlayEntry {
   id: symbol;
@@ -22,7 +22,8 @@ function stillApplies(
 ): boolean {
   return (
     entry.runId === runId &&
-    entry.baseReviewMap === reviewMap &&
+    (entry.baseReviewMap === reviewMap ||
+      (entry.baseReviewMap === undefined && mayMissFirstVerdicts(reviewMap))) &&
     !(collectionId === "review" && entry.baseSignature !== signature)
   );
 }

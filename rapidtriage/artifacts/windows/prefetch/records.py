@@ -11,6 +11,7 @@ from ..._shared import hashed_source_or_refusal, mapping_field
 from ..common import build_forensic_review, isoformat_from_timestamp
 from ..filesystem import CONTENT_KIND_LABELS_KO, sniff_content_kind
 from .constants import (
+    MAM_RUN_OUTPUT_BUDGET,
     MAX_PREFETCH_FILE_BYTES,
     PARSER_VERSION,
     PREFETCH_COMMERCIAL_BLOCKERS,
@@ -29,6 +30,26 @@ from .scca import prefetch_volume_device_path
 from .values import executable_hint, prefetch_hash_hint, resolved_path_text
 
 
+def run_budget_fields(header: Mapping[str, object]) -> dict[str, object]:
+    """Status of a MAM file the run's decompression limit left compressed; empty for every other file."""
+    # WHY: evidence: the limit of the run stopped the decoding, so the file is neither read nor known to be damaged.
+    if mapping_field(header, "prefetch_decompression").get("status") != "run-budget-exhausted":
+        return {}
+    label = f"MAM 압축 해제 생략(실행당 해제 상한 {MAM_RUN_OUTPUT_BUDGET // (1024 * 1024)} MiB, 손상 여부 확인 안 함)"
+    return {
+        "detected_content_kind": "mam-not-decoded-run-budget",
+        "detected_content_label": label,
+        "coverage_status": "not-decoded-run-budget",
+        "prefetch_parse_status": "run-budget-exhausted",
+        "risk_flags": ["prefetch-run-budget-exhausted"],
+        "note": (
+            f"MAM 압축 Prefetch이지만 이번 실행의 압축 해제 상한 때문에 풀지 않았습니다({label}). "
+            "실행 파일명·실행 횟수·실행 시각을 읽지 않았으므로 실행 근거로 쓰지 않으며, 파일명에서 실행 파일명을 추정하지 않습니다. "
+            "Prefetch 폴더를 나누어 다시 수집하면 압축 해제를 다시 시도합니다."
+        ),
+    }
+
+
 def build_prefetch_invalid_content_record(
     path: Path,
     header: Mapping[str, object],
@@ -42,7 +63,8 @@ def build_prefetch_invalid_content_record(
     Typical on acquired images where the Prefetch directory entry survives but
     its clusters were reallocated (JPEG, PE, JSON, zeros ...), or where an SCCA
     stream is cut before its header and file information end (incomplete input,
-    flagged ``parser_error`` so the collection counts it). The row is kept for
+    flagged ``parser_error`` so the collection counts it). A MAM file the run's
+    decompression limit left compressed gets this row too. The row is kept for
     provenance but carries no executable hint, run count or run time and is
     excluded from execution summaries. ``prefix`` and ``source_hashes`` come from
     one read; without them that read happens here and an unreadable or changed file yields its
@@ -60,6 +82,7 @@ def build_prefetch_invalid_content_record(
     content_kind = str(content["kind"])
     size_exceeded = bool(header.get("prefetch_size_exceeded"))
     incomplete = header.get("prefetch_incomplete_input") if isinstance(header.get("prefetch_incomplete_input"), Mapping) else None
+    undecoded = run_budget_fields(header)
     if size_exceeded:
         content_kind = "size-exceeded"
         content_label = f"크기 상한 초과({MAX_PREFETCH_FILE_BYTES // (1024 * 1024)} MiB, 구조 해석 생략)"
@@ -69,6 +92,8 @@ def build_prefetch_invalid_content_record(
             f"불완전 Prefetch(v{incomplete['prefetch_version']} 필수 구조 {incomplete['required_bytes']}바이트 중 "
             f"{incomplete['available_bytes']}바이트만 존재)"
         )
+    elif undecoded:
+        content_kind, content_label = undecoded["detected_content_kind"], undecoded["detected_content_label"]
     elif content_kind == "windows-prefetch-mam":
         content_kind = "mam-decompression-failed"
         content_label = "MAM 압축 해제 실패(손상)"
@@ -94,6 +119,8 @@ def build_prefetch_invalid_content_record(
                 "실행 근거로 쓰지 않으며, 파일명에서 실행 파일명을 추정하지 않습니다. 원본 Prefetch를 다시 확보하거나 MFT/USN으로 확인하십시오."
             ),
         }
+    elif undecoded:
+        status_fields = undecoded
     else:
         status_fields = {
             "coverage_status": "invalid-content",

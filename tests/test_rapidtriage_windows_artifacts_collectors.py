@@ -5321,7 +5321,7 @@ class RapidTriageWindowsArtifactsCollectorTests(unittest.TestCase):
             self.assertEqual(len(browser_provider["artifacts"]), 10)
             self.assertEqual(
                 Counter(artifact["artifact_type"] for artifact in browser_provider["artifacts"]),
-                Counter({"browser-history": 5, "browser-history-downloads": 2, "browser-download": 2, "browser-visit": 1}),
+                Counter({"browser-history": 4, "browser-history-downloads": 3, "browser-download": 2, "browser-visit": 1}),
             )
             browser_keys = {
                 (artifact["details"]["browser"], artifact["details"]["profile"]): artifact
@@ -5400,7 +5400,7 @@ class RapidTriageWindowsArtifactsCollectorTests(unittest.TestCase):
             )
 
             firefox = browser_keys[("firefox", "default-release")]
-            self.assertEqual(firefox["artifact_type"], "browser-history")
+            self.assertEqual(firefox["artifact_type"], "browser-history-downloads")
             self.assertEqual(firefox["details"]["history"][0]["url"], "https://support.mozilla.org/kb/download-firefox")
             self.assertEqual(firefox["details"]["download_count"], 0)
 

@@ -13,6 +13,7 @@ from .constants import (
 )
 from .mam import MAM_RUN_BUDGET, MamRunBudget, decompress_mam_prefetch
 from .provider import WindowsPrefetchProvider
+from .records import run_budget_fields
 from .review import prefetch_core_accuracy_gates
 from .scca import decode_scca_structure, prefetch_header_hints
 from .trusted_diff import build_prefetch_trusted_diff
@@ -35,4 +36,5 @@ __all__ = [
     "prefetch_executable_entry",
     "prefetch_header_hints",
     "python_xpress_huffman_decompress",
+    "run_budget_fields",
 ]

@@ -10,6 +10,7 @@ import json
 import sqlite3
 import tempfile
 import unittest
+from collections import Counter
 from pathlib import Path
 
 from rapidtriage.artifacts.windows.browser import (
@@ -25,6 +26,7 @@ from rapidtriage.artifacts.windows.browser import (
     collect_firefox_profile_rows,
     firefox_file_uri_to_path,
 )
+from rapidtriage.core.timeline import TimelineStats, extract_artifact_events
 
 UNIX_EPOCH = dt.datetime(1970, 1, 1, tzinfo=dt.timezone.utc)
 WEBKIT_EPOCH = dt.datetime(1601, 1, 1, tzinfo=dt.timezone.utc)
@@ -412,6 +414,27 @@ class FirefoxProviderEndToEndTests(unittest.TestCase):
         self.assertEqual({row["user"] for row in cookies}, {"kim"})
         self.assertEqual({row["profile"] for row in cookies}, {"abc.default-release"})
         self.assertNotIn(SESSION_VALUE, json.dumps([record.details for record in records], ensure_ascii=False, default=str))
+
+
+    def test_profile_summary_has_the_downloads_and_the_timeline_has_each_time_once(self) -> None:
+        with tempfile.TemporaryDirectory() as temp:
+            root = Path(temp)
+            write_firefox_profile(root / "Users/kim/AppData/Roaming/Mozilla/Firefox/Profiles/abc.default-release")
+            rows = [record.to_dict() for record in WindowsBrowserArtifactsProvider().collect(root)]
+        (summary,) = [row for row in rows if "history_count" in row["details"]]
+        (row,) = [row["details"] for row in rows if row["artifact_type"] == "browser-download"]
+        (download,) = summary["details"]["downloads"]
+        self.assertEqual((summary["artifact_type"], summary["details"]["download_count"]), ("browser-history-downloads", 1))
+        self.assertEqual({key: row[key] for key in download if key != "sqlite_snapshot"}, {key: value for key, value in download.items() if key != "sqlite_snapshot"})
+        payload = {
+            "command": "artifacts", "kind": "browser", "artifacts": rows,
+            "summary": {"artifact_type_counts": Counter(row["artifact_type"] for row in rows)},
+        }
+        events = Counter(event["event_type"] for event in extract_artifact_events(payload, Path("browser.json"), stats=TimelineStats()))
+        self.assertEqual(
+            {name: events[f"artifact-browser-{name}"] for name in ("history-last-visited", "visit-visited", "download-started", "download-ended")},
+            {"history-last-visited": 2, "visit-visited": 2, "download-started": 1, "download-ended": 1},
+        )
 
 
 class FirefoxChromiumKeyParityTests(unittest.TestCase):
