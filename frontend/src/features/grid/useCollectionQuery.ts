@@ -220,10 +220,7 @@ export function useCollectionQuery(
   // The run's known artifact types (`/tree`): a 유형 column text selects those containing it.
   const serverTypes = options.typeOptions ?? NO_TYPES;
   // Server-capable filters (path_contains, kind=, extension) fold into the query; the rest stay client-side.
-  const query = useMemo(
-    () => applyFiltersToQuery(rawQuery, filters, serverTypes, timezone),
-    [rawQuery, filters, serverTypes, timezone],
-  );
+  const query = applyFiltersToQuery(rawQuery, filters, serverTypes, timezone);
   const plan = useMemo(
     () => partitionFilters(rawQuery.ref, filters, serverTypes, timezone),
     [rawQuery.ref, filters, serverTypes, timezone],
