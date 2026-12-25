@@ -30,7 +30,6 @@ export function viewerSession(): ViewerSession {
   return session;
 }
 
-/** Forget the records and find results of a run whose result was replaced; the history drops their entries. */
 export function forgetViewedRecords(runId: string): void {
   for (const key of session.rows.keys()) if (key.startsWith(`${runId}|`)) session.rows.delete(key);
   if (session.find?.key.startsWith(`${runId}|`)) session.find = null;

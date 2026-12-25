@@ -47,7 +47,6 @@ const CaseDashboard = lazyFeature(() =>
   import("../features/dashboard/CaseDashboard").then((m) => m.CaseDashboard),
 );
 
-/** S4 tree for the routed case. Without a case the shell shows the landing, not the panes. */
 function TreeSlot() {
   const { route } = useRoute();
   if (!route.runId) return null;

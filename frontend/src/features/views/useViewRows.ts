@@ -77,7 +77,6 @@ export function useAutoLoad(cq: CollectionQueryResult, wanted: boolean, maxRows:
   return capped && cq.canLoadMore;
 }
 
-/** Content width of an element, measured whenever it (re)appears; `fallback` before that / in jsdom. */
 export function useElementWidth(element: HTMLElement | null, fallback: number): number {
   const [width, setWidth] = useState(fallback);
   useEffect(() => {

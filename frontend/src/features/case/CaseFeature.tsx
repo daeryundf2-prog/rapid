@@ -23,11 +23,6 @@ const RunDialog = lazyFeature(() => import("./RunDialog").then((m) => m.RunDialo
 const ReportDialog = lazyFeature(() => import("./ReportDialog").then((m) => m.ReportDialog));
 const HashListsDialog = lazyFeature(() => import("../search/HashListsDialog").then((m) => m.HashListsDialog));
 
-/**
- * Mount ONCE inside the shell (S1 Layout): registers every case.* / search.* /
- * export.* / tree.* command and hosts the dialogs.
- * `runId` is the run of the current route (null when no case is open).
- */
 export function CaseFeature({ runId }: { runId: string | null }) {
   const live = useRunLive(runId);
   const open = useCaseDialogs((s) => s.open);
