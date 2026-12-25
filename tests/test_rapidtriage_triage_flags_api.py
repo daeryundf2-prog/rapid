@@ -313,10 +313,6 @@ class TriageFlagsApiTests(unittest.TestCase):
         response = self.client.get(f"/api/runs/{self.run_id}/files", params={"limit": 10, "sort": "name"})
         self.assertEqual(response.status_code, 200, response.text)
         self.assertEqual([row["record_index"] for row in response.json()["candidates"]], [0, 1, 2])
-        for record_index in ("-5", "abc", "", "1.5"):
-            response = self.client.get(f"/api/runs/{self.run_id}/flags/row", params={"kind": "eventlog", "record_index": record_index})
-            self.assertEqual(response.status_code, 422, record_index)
-            self.assertIn("record_index는 0 이상의 정수", response.json()["detail"])
 
     def test_files_join_filter_and_sort(self) -> None:
         self.standard_flags()
@@ -349,8 +345,6 @@ class TriageFlagsApiTests(unittest.TestCase):
         self.assertEqual([row["record_index"] for row in page["rows"]], [2])
         page = self.get("/analyses/carve-1/rows", limit=10, sort="flags")
         self.assertEqual([row["record_index"] for row in page["rows"]], [2, 0, 1])
-
-    # -- tree / meta / citations --------------------------------------------------------
 
     def test_tree_flags_section_and_counts(self) -> None:
         self.standard_flags()
@@ -399,28 +393,6 @@ class TriageFlagsApiTests(unittest.TestCase):
         self.assertEqual(served["families"], fallback["families"])
         self.assertEqual(served["version"], fallback["version"])
 
-    def test_row_citations_and_no_path_escape(self) -> None:
-        self.standard_flags()
-        payload = self.get("/flags/row", kind="eventlog", record_index=1)
-        citation = payload["citations"][0]
-        self.assertEqual(citation["citation"], f"{CLEARED}@3")
-        self.assertEqual(
-            citation["text"], f"{CLEARED}@3 (event_id=1102) [carved, windows-eventlog-evtx-native@eventlog-normalized-v21, #1]"
-        )
-        self.assertEqual(citation["provenance"]["recovery_method"], "carved")
-        self.assertEqual(citation["provenance"]["record_index"], 1)
-        files_citation = self.get("/flags/row", kind="files:candidates", record_index=2)["citations"][0]
-        self.assertEqual(files_citation["provenance"]["recovery_method"], "parsed")
-        self.assertEqual(self.get("/flags/row", kind="eventlog", record_index=0)["citations"], [])
-        for kind in ("../../x", "../../etc/passwd", "..\\analyses\\flags-1", "files:../x", "analysis:../flags-1", "nope", ""):
-            response = self.client.get(f"/api/runs/{self.run_id}/flags/row", params={"kind": kind, "record_index": 1})
-            self.assertEqual(response.status_code, 422, kind)
-            self.assertIn("이 처리 작업에 없는 행 종류", response.json()["detail"])
-            self.assertNotIn("..", response.json()["detail"])  # the request value is not echoed
-        self.assertEqual(self.get("/flags/row", kind="analysis:flags-1", record_index=0)["citations"], [])
-        summary = self.get("/flags")
-        self.assertEqual(summary["flags"]["total"], 3)
-
     # -- the triage-flags analysis kind ----------------------------------------------------
 
     def test_analysis_kind_runs_engine_and_joins(self) -> None:
@@ -435,6 +407,10 @@ class TriageFlagsApiTests(unittest.TestCase):
         self.assertTrue(directory.resolve().is_relative_to(self.run_dir.resolve()))
         page = self.get("/artifacts", kind="eventlog", limit=10, flag_grade="A")["artifacts"]["eventlog"]
         self.assertEqual([row["record_index"] for row in page["artifacts"]], [1])  # Kernel-Cache 104 is not a log clear
+
+    def flag_ids_of_row(self, record_index: int) -> set[str]:
+        rows = self.get("/artifacts", kind="eventlog", limit=10)["artifacts"]["eventlog"]["artifacts"]
+        return {flag["id"] for flag in rows[record_index]["flags"]}
 
     def test_saved_flags_are_visible_when_the_submitting_app_shuts_down_mid_save(self) -> None:
         producer = create_app(self.store, auth_token=TOKEN)
@@ -467,7 +443,7 @@ class TriageFlagsApiTests(unittest.TestCase):
                 self.assertEqual(queued.status_code, 202, queued.text)
                 analysis_id = queued.json()["analysis_id"]
                 self.assertTrue(started.wait(5))
-                self.assertEqual(self.get("/flags/row", kind="eventlog", record_index=1)["citations"], [])
+                self.assertEqual(self.flag_ids_of_row(1), set())
                 scan.set()
                 self.assertTrue(saving.wait(5))
                 analyses.ANALYSIS_RUNNER.shutdown(owner=producer.state.analysis_owner)
@@ -479,8 +455,7 @@ class TriageFlagsApiTests(unittest.TestCase):
             while analyses.ANALYSIS_RUNNER._context(self.run_dir, analysis_id) is not None:
                 self.assertLess(time.monotonic(), deadline, "triage worker did not finish")
                 time.sleep(0.02)
-            citations = self.get("/flags/row", kind="eventlog", record_index=1)["citations"]
-            self.assertIn(CLEARED, {citation["id"] for citation in citations})
+            self.assertIn(CLEARED, self.flag_ids_of_row(1))
 
     def test_analysis_kind_bad_options_are_korean_422(self) -> None:
         response = self.client.post(

@@ -48,7 +48,7 @@ class IndexScanParityTests(unittest.TestCase):
         cls.summary = {"root": "C:/", "outputs": {**outputs, "case_db": str(cls.output_dir / CASE_DB_FILE_NAME)}}
 
     def search(self, keyword: str, *, index: bool, limit: int = 500) -> dict[str, object]:
-        payload = run_unified_search(self.summary, [keyword], include_ocr=False, include_analysis=False, use_case_db=index, limit=limit)
+        payload = run_unified_search(self.summary, [keyword], include_ocr=False, use_case_db=index, limit=limit)
         self.assertEqual(payload["backend"], "fts" if index else "scan")
         return payload
 

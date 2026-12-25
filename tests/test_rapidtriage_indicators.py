@@ -9,11 +9,9 @@ from unittest import mock
 
 from rapidtriage.cli import build_parser, main
 from rapidtriage.core import indicator_kernel
-from rapidtriage.core.analysis.entities import ENTITY_PATTERNS
 from rapidtriage.core.case_db import open_case_database
 from rapidtriage.core.indicators import (
     build_indicator_summary,
-    build_indicator_ti_enrichment_package,
     ioc_ti_core_accuracy_gates,
     tokens,
 )
@@ -53,7 +51,7 @@ class RapidTriageIndicatorsTests(unittest.TestCase):
             ("< https://a.example/1|2>", ["https://a.example/1|2"]),
             ("<https://|x>", []),
         ):
-            for name, pattern in (("indicators", tokens.URL_RE), ("rules", values.URL_RE), ("entities", dict(ENTITY_PATTERNS)["url"]), ("messenger", messenger._URL)):
+            for name, pattern in (("indicators", tokens.URL_RE), ("rules", values.URL_RE), ("messenger", messenger._URL)):
                 with self.subTest(text=text, reader=name):
                     self.assertEqual(pattern.findall(text), expected)
 
@@ -239,46 +237,6 @@ class RapidTriageIndicatorsTests(unittest.TestCase):
                 enriched_indicator["ioc_ti_indicator_manifest"]["manifest_hash"],
             )
             self.assertEqual(enriched_indicator["indicator_row_hash"], enriched_indicator["ioc_ti_indicator_manifest"]["indicator_row_hash"])
-            enrichment_package = build_indicator_ti_enrichment_package(
-                manual_payload,
-                ti_feeds=[ti_feed],
-                include_unmatched=False,
-                limit=10,
-            )
-            self.assertEqual(enrichment_package["command"], "indicator-ti-enrichment")
-            self.assertEqual(enrichment_package["profile_version"], "ioc-ti-enrichment-review-package-v1")
-            self.assertTrue(enrichment_package["local_only"])
-            self.assertTrue(enrichment_package["no_external_calls"])
-            self.assertEqual(enrichment_package["summary"]["ti_feed_count"], 1)
-            self.assertGreaterEqual(enrichment_package["summary"]["matched_indicator_count"], 1)
-            self.assertEqual(enrichment_package["core_accuracy_gates"][0]["gap_id"], "#63")
-            self.assertIn("offline feed provenance", enrichment_package["core_accuracy_gates"][0]["satisfied_checks"])
-            self.assertIn("ioc-ti enrichment manifest", enrichment_package["core_accuracy_gates"][0]["satisfied_checks"])
-            self.assertEqual(
-                enrichment_package["ioc_ti_enrichment_manifest_hash"],
-                enrichment_package["ioc_ti_enrichment_manifest"]["manifest_hash"],
-            )
-            package_plan = enrichment_package["ioc_ti_report_grade_validation_plan"]
-            self.assertEqual(package_plan["profile_version"], "ioc-ti-report-grade-validation-plan-v1")
-            self.assertEqual(package_plan["plan_context"], "api-review-package")
-            self.assertEqual(package_plan["ioc_ti_enrichment_manifest_sha256"], enrichment_package["ioc_ti_enrichment_manifest_hash"])
-            self.assertEqual(
-                enrichment_package["ioc_ti_report_grade_validation_plan_hash"],
-                package_plan["validation_plan_sha256"],
-            )
-            self.assertEqual(enrichment_package["report_grade_ready_slot_count"], 6)
-            self.assertEqual(enrichment_package["report_grade_blocking_slot_count"], 6)
-            self.assertEqual(
-                enrichment_package["reportability_decision"]["allowed_use"],
-                "offline-ioc-ti-triage-pivot",
-            )
-            self.assertEqual(
-                enrichment_package["reportability_decision"]["ioc_ti_report_grade_validation_plan_hash"],
-                package_plan["validation_plan_sha256"],
-            )
-            self.assertTrue(
-                any(item.get("ti_review_status") == "feed-match-review-required" for item in enrichment_package["indicators"])
-            )
             trusted_gates = ioc_ti_core_accuracy_gates(
                 indicators=manual_payload["indicators"],
                 ti_feed_sources=manual_payload["ti_feed_sources"],

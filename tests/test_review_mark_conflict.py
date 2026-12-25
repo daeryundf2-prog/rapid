@@ -97,7 +97,10 @@ class ReviewConflictCoreTests(unittest.TestCase):
         self.temp.cleanup()
 
     def _mark(self, target_id: str, **fields: object) -> dict[str, object]:
-        return self.database.mark_review(case_id=CASE_ID, target_type="file_record", target_id=target_id, **fields)
+        """One mark; its expectation goes with the target."""
+        target = {"target_type": "file_record", "target_id": target_id}
+        target |= {key: fields.pop(key) for key in ("expected_version", "expected_updated_at") if key in fields}
+        return self.database.mark_reviews_batch(case_id=CASE_ID, targets=[target], keep_tags=True, **fields)["marks"][0]
 
     def test_matching_expectation_writes_and_returns_the_new_version(self) -> None:
         first = self._mark("1", status="relevant", reviewer="kim", expected_updated_at="")
@@ -326,10 +329,13 @@ class ReviewConflictApiTests(unittest.TestCase):
         self.temp.cleanup()
 
     def _review(self, target_id: str, **body: object):
-        return self.client.post(
-            "/api/case-db/review",
-            json={"database": str(self.path), "case_id": CASE_ID, "target_type": "file_record", "target_id": target_id, **body},
-        )
+        """One mark; its expectation goes with the target."""
+        target = {"target_type": "file_record", "target_id": target_id}
+        target |= {key: body.pop(key) for key in ("expected_version", "expected_updated_at") if key in body}
+        return self._batch([target], **body)
+
+    def _mark(self, target_id: str, **body: object) -> dict[str, object]:
+        return self._review(target_id, **body).json()["marks"][0]
 
     def _batch(self, targets: list[dict[str, str]], **body: object):
         return self.client.post(
@@ -337,10 +343,10 @@ class ReviewConflictApiTests(unittest.TestCase):
             json={"database": str(self.path), "case_id": CASE_ID, "targets": targets, **body},
         )
 
-    def test_single_review_200_then_409_with_the_current_mark(self) -> None:
+    def test_review_200_then_409_with_the_current_mark(self) -> None:
         created = self._review("1", status="relevant", reviewer="kim", expected_updated_at="")
         self.assertEqual(created.status_code, 200, created.text)
-        version = created.json()["updated_at"]
+        version = created.json()["marks"][0]["updated_at"]
         changed = self._review("1", status="needs-review", reviewer="lee", expected_updated_at=version)
         self.assertEqual(changed.status_code, 200, changed.text)
         stale = self._review("1", status="excluded", reviewer="park", expected_updated_at=version)
@@ -351,7 +357,7 @@ class ReviewConflictApiTests(unittest.TestCase):
         current = detail["conflicts"][0]["current"]
         self.assertEqual(
             (current["status"], current["reviewer"], current["updated_at"]),
-            ("needs-review", "lee", changed.json()["updated_at"]),
+            ("needs-review", "lee", changed.json()["marks"][0]["updated_at"]),
         )
         self.assertEqual(_row(self.path, "1")["status"], "needs-review")
 
@@ -364,9 +370,9 @@ class ReviewConflictApiTests(unittest.TestCase):
         self.assertEqual(_row(self.path, "2")["status"], "needs-review")
 
     def test_batch_409_writes_nothing_then_succeeds_with_the_current_versions(self) -> None:
-        one = self._review("1", status="relevant", reviewer="kim").json()
-        two = self._review("2", status="relevant", reviewer="kim").json()
-        newer = self._review("2", status="needs-review", reviewer="lee").json()
+        one = self._mark("1", status="relevant", reviewer="kim")
+        two = self._mark("2", status="relevant", reviewer="kim")
+        newer = self._mark("2", status="needs-review", reviewer="lee")
         targets = [
             {"target_type": "file_record", "target_id": "1", "expected_updated_at": one["updated_at"]},
             {"target_type": "file_record", "target_id": "2", "expected_updated_at": two["updated_at"]},
@@ -389,7 +395,7 @@ class ReviewConflictApiTests(unittest.TestCase):
         self.assertEqual(_row(self.path, "2")["reviewer"], "park")
 
     def test_tag_id_batch_checks_expectations_too(self) -> None:
-        mark = self._review("3", status="relevant", reviewer="kim").json()
+        mark = self._mark("3", status="relevant", reviewer="kim")
         self._review("3", note="바뀐 메모", reviewer="lee")
         with CaseDatabase(self.path).connect() as connection:
             apply_schema(connection)
@@ -401,10 +407,11 @@ class ReviewConflictApiTests(unittest.TestCase):
         self.assertEqual(refused.status_code, 409, refused.text)
         self.assertNotIn("충돌 태그", _row(self.path, "3")["tags_json"])
 
-    def test_expected_version_over_http_single_and_batch(self) -> None:
+    def test_expected_version_over_http(self) -> None:
         created = self._review("1", status="relevant", reviewer="kim", expected_version=0)
         self.assertEqual(created.status_code, 200, created.text)
-        self.assertEqual((created.json()["previous_version"], created.json()["version"]), (0, 1))
+        mark = created.json()["marks"][0]
+        self.assertEqual((mark["previous_version"], mark["version"]), (0, 1))
         moved = self._batch(
             [{"target_type": "file_record", "target_id": "1", "expected_version": 1}], status="excluded", reviewer="lee"
         )
@@ -418,10 +425,10 @@ class ReviewConflictApiTests(unittest.TestCase):
             (conflict["current"]["version"], conflict["current"]["status_by"], conflict["current"]["changes"][0]["fields"]),
             (2, "lee", ["status"]),
         )
-        self.assertEqual(self._review("1", status="relevant", expected_version=-1).status_code, 422)
+        self.assertEqual(self._review("1", status="relevant", expected_version=-1).status_code, 400)
 
     def test_tag_id_batch_answers_the_versions_it_stored(self) -> None:
-        mark = self._review("2", status="relevant", reviewer="kim").json()
+        mark = self._mark("2", status="relevant", reviewer="kim")
         with CaseDatabase(self.path).connect() as connection:
             apply_schema(connection)
             tag_id = int(create_case_tag(connection, CASE_ID, name="버전 태그", actor="kim")["id"])

@@ -1,4 +1,4 @@
-"""Case-database, case-catalog, and sample-case API routes."""
+"""Case-database and sample-case API routes."""
 
 from __future__ import annotations
 

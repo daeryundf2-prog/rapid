@@ -4,7 +4,7 @@ Everything is generated in code: hives use the minimal regf writer of
 ``tests.test_parser_quality_registry``, Shell Links the builder of
 ``tests.test_parser_quality_prefetch_lnk``. No real evidence, no real keys:
 every secret below is a marker string that the tests assert never reaches any
-output (row, run output file, docs index).
+output (row, run output file, case DB).
 """
 
 from __future__ import annotations

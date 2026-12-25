@@ -6,7 +6,7 @@ import datetime as dt
 import re
 from collections.abc import Iterable, Mapping
 
-from ....core.text_runs import ascii_runs, utf16le_runs
+from ....core.text_runs import utf16le_runs
 from ..._shared import normalize_key
 from ..row_values import first_value
 
@@ -91,31 +91,9 @@ def int_from(blob: bytes, offset: int, size: int) -> int:
     return int.from_bytes(blob[offset : offset + size], "little", signed=False)
 
 
-def extract_mixed_strings(blob: bytes, *, limit: int = 250) -> list[str]:
-    strings: list[str] = []
-    seen: set[str] = set()
-    for value in [*extract_ascii_strings(blob), *extract_utf16_strings(blob)]:
-        cleaned = " ".join(value.split()).strip()
-        if not cleaned or cleaned in seen:
-            continue
-        seen.add(cleaned)
-        strings.append(cleaned)
-        if len(strings) >= limit:
-            break
-    return strings
-
-
-def extract_ascii_strings(blob: bytes, *, min_chars: int = 5, limit: int = 250) -> list[str]:
-    return _distinct_strings((text for _offset, text in ascii_runs(blob, min_chars=min_chars)), limit)
-
-
 def extract_utf16_strings(blob: bytes, *, min_chars: int = 4, limit: int = 250) -> list[str]:
-    return _distinct_strings((text for _offset, text in utf16le_runs(blob, min_chars=min_chars)), limit)
-
-
-def _distinct_strings(texts: Iterable[str], limit: int) -> list[str]:
     strings: dict[str, None] = {}
-    for text in texts:
+    for _offset, text in utf16le_runs(blob, min_chars=min_chars):
         cleaned = text.strip()
         if cleaned:
             strings.setdefault(cleaned)

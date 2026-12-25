@@ -12,7 +12,6 @@ from collections.abc import Iterable
 from contextlib import closing
 from pathlib import Path
 from types import SimpleNamespace
-from typing import ClassVar
 
 from rapidtriage.artifacts.cloud.activity import normalize_google_location
 from rapidtriage.artifacts.cloud.messages import normalize_cloud_message
@@ -38,7 +37,6 @@ from rapidtriage.artifacts.windows.phone_link import decode_phone_time
 from rapidtriage.artifacts.windows.system.sqlite_inventory import (
     normalize_sqlite_time_value,
 )
-from rapidtriage.core.analysis.correlated_timeline import build_correlated_timeline
 from rapidtriage.core.archive_entry import list_archive_entries
 from rapidtriage.core.case_db.time_analysis import (
     build_clock_skew_analysis,
@@ -327,20 +325,6 @@ class ZipEntryTimeTests(TempCase):
 
 class ZoneClaimTests(TempCase):
     """ISO 8601-1 4.3.13: a local time without a UTC offset designates no instant."""
-
-    WALL: ClassVar = {"timestamp": "2024-05-06T07:08:10", "timezone": "local-unknown"}
-
-    def test_search_timeline_does_not_call_a_wall_clock_utc(self) -> None:
-        matches = [
-            {"source": "timeline", "path": "a.jpg", "metadata": self.WALL},
-            {"source": "timeline", "path": "b", "metadata": {"timestamp": "2024-05-06T08:00:00+09:00"}},
-            {"source": "artifacts", "path": "c", "metadata": {"timestamp": "2024-05-06T09:00:00", "timestamp_timezone": "UTC"}},
-        ]
-        timeline = build_correlated_timeline(matches, max_events=10)
-        times = ["2024-05-05T23:00:00+00:00", "2024-05-06T09:00:00+00:00", "2024-05-06T07:08:10"]
-        self.assertEqual([event["timestamp"] for event in timeline["events"]], times)
-        summary = timeline["summary"]
-        self.assertEqual((summary["earliest_event_at"], summary["latest_event_at"], summary["missing_timezone_count"]), (*times[:2], 1))
 
     def test_case_report_does_not_convert_a_wall_clock(self) -> None:
         with closing(sqlite3.connect(":memory:")) as db:

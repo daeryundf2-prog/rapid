@@ -22,7 +22,6 @@ from ..helpers import resolve_request_reviewer, run_output_dir_or_none
 from ..models import (
     CaseDbReportExportRequest,
     CaseDbReviewBatchRequest,
-    CaseDbReviewRequest,
 )
 from ..present_outputs import OUTPUTS_CHANGED, refuse_other_outputs, run_outputs_id
 from ..routes_review_tools import apply_review_tag_batch
@@ -211,32 +210,6 @@ def mark_review_batch(
 
 def register_review_routes(router: APIRouter, store: RunJobStore, open_request_case_database: Callable[[str | Path], CaseDatabase]) -> None:
     """Review marks of a case DB and their export."""
-
-    @router.post("/api/case-db/review")
-    def mark_case_db_review(request: CaseDbReviewRequest) -> dict[str, object]:
-        try:
-            database = open_request_case_database(request.database)
-            return database.mark_review(
-                case_id=request.case_id,
-                target_type=request.target_type,
-                target_id=request.target_id,
-                status=request.status,
-                verification_status=request.verification_status,
-                tags=request.tags,
-                note=request.note,
-                reviewer=resolve_request_reviewer(request.reviewer),
-                assignee=request.assignee,
-                priority=request.priority,
-                due_at=request.due_at,
-                include_in_report=request.include_in_report,
-                expected_updated_at=request.expected_updated_at,
-                expected_version=request.expected_version,
-            )
-        except ReviewConflictError as exc:
-            raise review_conflict_http_error(exc) from exc
-        except CaseDatabaseError as exc:
-            raise HTTPException(status_code=400, detail=str(exc))
-
 
     @router.get("/api/runs/{run_id}/review-map")
     def run_review_map(run_id: str, limit: int = Query(5000, ge=1, le=50000), report: bool = False) -> dict[str, object]:

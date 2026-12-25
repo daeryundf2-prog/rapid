@@ -558,7 +558,7 @@ class DocumentTextTests(unittest.TestCase):
 
 class StepWarningTests(unittest.TestCase):
     def test_caps_and_silent_failures_raise_step_warnings(self) -> None:
-        outputs = {name: Path(name) for name in ("manifest", "docs", "docs_index", "files", "docs_extract_manifest",
+        outputs = {name: Path(name) for name in ("manifest", "docs", "files", "docs_extract_manifest",
                                                    "files_extract_manifest", "timeline", "timeline_report", "indicators")}
         outputs["artifacts_eventlog"] = Path("e.json")
         outputs["artifacts_synthetic-media"] = Path("s.json")

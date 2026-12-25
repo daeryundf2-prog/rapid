@@ -139,7 +139,7 @@ def test_the_text_report_needs_the_export_grant(fixture):
     report = job.output_dir() / "report.txt"
     report.write_text("synthetic report", encoding="utf-8")
     job.summary = {**job.summary, "outputs": {**job.summary["outputs"], "report": str(report)}}
-    url = f"/api/runs/{runs[OWN]}/report"
+    url = f"/api/runs/{runs[OWN]}/outputs/report/file"
     assert client_for(app, "reader").get(url).status_code == 403
     answer = client_for(app, "exporter").get(url)
     assert (answer.status_code, answer.text) == (200, "synthetic report")
@@ -347,7 +347,7 @@ def test_an_artifact_output_never_serves_the_rows_of_another_case(fixture):
         assert response.status_code == 200 and "other-case-row" not in response.text, query
         found = response.json()["cross_kind"]
         assert (found["matched"], found["unreadable_rows"], found["truncated"]) == (None, 1, True), query
-    for view in ("tree", "dashboard", "briefing", "columnar-artifacts", "capabilities", "report"):
+    for view in ("tree", "dashboard", "briefing", "capabilities"):
         response = TestClient(app, headers=reader.headers, raise_server_exceptions=False).get(f"/api/runs/{runs[OWN]}/{view}")
         assert response.status_code < 500 and "other-case-row" not in response.text, view
     problems = reader.get(f"/api/runs/{runs[OWN]}/problems").json()

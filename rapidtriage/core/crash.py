@@ -2,7 +2,6 @@ from __future__ import annotations
 
 import datetime as dt
 import errno
-import hashlib
 import json
 import logging
 import os
@@ -11,7 +10,6 @@ import re
 import stat
 import traceback
 import uuid
-import zipfile
 from collections.abc import Mapping
 from pathlib import Path
 
@@ -25,8 +23,8 @@ from .telemetry.derive import crash_component
 _LOG = logging.getLogger(__name__)
 
 DEFAULT_CRASH_DIR = Path.home() / ".rapidtriage" / "crash-reports"
-# WHY: the dashboard lists 50 reports per page; 200 keeps four pages of history and a
-# burst of repeated failures while bounding the directory to a few megabytes.
+# WHY: 200 reports keep the history and a burst of repeated failures while bounding the
+# directory to a few megabytes.
 MAX_CRASH_REPORTS = 200
 _CRASH_REPORT_NAME = re.compile(r"^crash-[0-9TZ]+-[a-f0-9]{8}\.json$")
 CRASH_REPORTING_GAP_ID = "#105"
@@ -41,13 +39,12 @@ CRASH_REPORT_GRADE_BLOCKERS = [
     "release-host-crash-export-smoke-required",
     "independent-redaction-review-required",
     "signed-release-build-evidence-required",
-    "crash-dashboard-release-smoke-required",
 ]
 FUNCTIONAL_OPS_BATCH_ID = "commercial-uplift-061-065"
 SENSITIVE_CONTEXT_TOKENS = ("token", "secret", "password", "credential", "cookie")
 LOCAL_REPORT_NOTE = (
     "이 PC에만 저장되는 오류 보고서입니다. 오류 메시지와 추적 기록을 원문 그대로 담아 파일 경로나 이름이 들어 있을 수 있습니다. "
-    "자동으로 전송하지 않습니다. 외부에 보낼 때는 이 파일 대신 내보내기나 지원 묶음을 사용하세요."
+    "자동으로 전송하지 않습니다. 외부에 보낼 때는 이 파일 대신 지원 묶음을 사용하세요."
 )
 EXPORTED_REPORT_NOTE = (
     "내보내기용 사본입니다. 파일 경로, 사용자 이름, 이메일 주소, 토큰, IP 주소를 자동으로 지웠습니다. "
@@ -59,36 +56,26 @@ def crash_log_dir() -> Path:
     return Path(os.environ.get("RAPIDTRIAGE_CRASH_LOG_DIR") or DEFAULT_CRASH_DIR).expanduser().resolve()
 
 
-def list_crash_reports(*, output_dir: Path | None = None, limit: int = 50) -> dict[str, object]:
+def crash_reports(*, output_dir: Path | None = None, limit: int = MAX_CRASH_REPORTS) -> list[tuple[str, dict[str, object]]]:
+    """``(crash id, report)`` of the newest ``limit`` reports that can be read."""
     directory = (output_dir or crash_log_dir()).expanduser().resolve()
-    reports = []
+    reports: list[tuple[str, dict[str, object]]] = []
     for _mtime, path in sorted(_existing_reports_by_mtime(directory), key=lambda item: item[0], reverse=True):
         if len(reports) >= limit:
             break
         try:
-            payload = json.loads(path.read_text(encoding="utf-8"))
-            reports.append(summarize_crash_report(path, payload))
+            reports.append((path.stem, json.loads(path.read_text(encoding="utf-8"))))
         except (OSError, json.JSONDecodeError):
             continue
-    dashboard = build_crash_trend_dashboard(reports, directory=directory)
-    return {
-        "command": "crash-reports",
-        "commercial_gap_ids": [CRASH_REPORTING_GAP_ID],
-        "report_dir": str(directory),
-        "limit": limit,
-        "reports": reports,
-        "summary": dashboard,
-        "crash_trend_dashboard": dashboard,
-        "local_only": True,
-        "upload_enabled": False,
-        "export_endpoint": "/api/crash-reports/{crash_id}/export",
-    }
+    return reports
 
 
 def _existing_reports_by_mtime(directory: Path) -> list[tuple[float, Path]]:
     """``(mtime, path)`` per report; one pruned between glob() and stat() is skipped, not an error."""
     found: list[tuple[float, Path]] = []
     for path in directory.glob("crash-*.json"):
+        if not _CRASH_REPORT_NAME.match(path.name):
+            continue
         try:
             found.append((path.stat().st_mtime, path))
         except OSError:
@@ -96,122 +83,9 @@ def _existing_reports_by_mtime(directory: Path) -> list[tuple[float, Path]]:
     return found
 
 
-def read_crash_report(crash_id: str, *, output_dir: Path | None = None) -> dict[str, object]:
-    path = resolve_crash_report_path(crash_id, output_dir=output_dir)
-    try:
-        payload = json.loads(path.read_text(encoding="utf-8"))
-    except (OSError, json.JSONDecodeError) as exc:
-        raise FileNotFoundError(f"failed to read crash report {crash_id}") from exc
-    return {"path": str(path), "summary": summarize_crash_report(path, payload), "payload": payload}
-
-
-def export_crash_report_bundle(
-    crash_id: str,
-    *,
-    output_dir: Path | None = None,
-    export_dir: Path | None = None,
-) -> dict[str, object]:
-    report = read_crash_report(crash_id, output_dir=output_dir)
-    report_path = Path(str(report["path"]))
-    payload = report["payload"] if isinstance(report["payload"], Mapping) else {}
-    destination_dir = (export_dir or report_path.parent / "exports").expanduser().resolve()
-    destination_dir.mkdir(parents=True, exist_ok=True)
-    bundle_path = destination_dir / f"{crash_id}-export.zip"
-    manifest = {
-        "profile_version": "crash-export-ui-bundle-manifest-v1",
-        "item_number": 105,
-        "commercial_gap_ids": [CRASH_REPORTING_GAP_ID],
-        "commercial_claim_allowed": False,
-        "crash_id": crash_id,
-        "source_report": report_path.name,
-        "source_report_sha256": hashlib.sha256(report_path.read_bytes()).hexdigest(),
-        "local_only": True,
-        "automatic_upload_enabled": False,
-        "included_files": [
-            {"name": report_path.name, "role": "scrubbed-crash-report-copy"},
-            {"name": "crash-export-manifest.json", "role": "export-manifest"},
-        ],
-        "redaction_matrix_hash": payload.get("crash_redaction_matrix_hash", ""),
-        "no_upload_manifest_hash": payload.get("crash_no_upload_manifest_hash", ""),
-        "crash_report_grade_validation_plan_hash": payload.get("crash_report_grade_validation_plan_hash", ""),
-        "crash_report_grade_ready_slot_count": payload.get("crash_report_grade_ready_slot_count", 0),
-        "crash_report_grade_blocking_slot_count": payload.get("crash_report_grade_blocking_slot_count", 0),
-        "operator_review_required": True,
-        "blockers": sorted({CRASH_REPORT_TRUSTED_DIFF_BLOCKER_105, *CRASH_REPORT_GRADE_BLOCKERS}),
-    }
-    manifest["manifest_hash"] = json_sha256(manifest)
-    with zipfile.ZipFile(bundle_path, "w", compression=zipfile.ZIP_DEFLATED) as archive:
-        archive.writestr(report_path.name, json.dumps(scrub_crash_report(payload), ensure_ascii=False, indent=2) + "\n")
-        archive.writestr("crash-export-manifest.json", json.dumps(manifest, ensure_ascii=False, indent=2) + "\n")
-    manifest["bundle_path"] = str(bundle_path)
-    manifest["bundle_sha256"] = hashlib.sha256(bundle_path.read_bytes()).hexdigest()
-    return manifest
-
-
-def scrub_crash_report(payload: Mapping[str, object], scrubber: Scrubber | None = None) -> dict[str, object]:
+def scrub_crash_report(payload: Mapping[str, object], scrubber: Scrubber) -> dict[str, object]:
     """The copy of a crash report that may leave this PC."""
-    scrubbed = (scrubber or Scrubber()).payload(payload)
-    return {**scrubbed, "privacy_note": EXPORTED_REPORT_NOTE, "contains_original_text": False}
-
-
-def resolve_crash_report_path(crash_id: str, *, output_dir: Path | None = None) -> Path:
-    if not re.match(r"^crash-[0-9TZ]+-[a-f0-9]{8}$", crash_id):
-        raise FileNotFoundError(f"invalid crash id: {crash_id}")
-    directory = (output_dir or crash_log_dir()).expanduser().resolve()
-    path = (directory / f"{crash_id}.json").resolve()
-    if path.parent != directory or not path.is_file():
-        raise FileNotFoundError(f"crash report not found: {crash_id}")
-    return path
-
-
-def summarize_crash_report(path: Path, payload: Mapping[str, object]) -> dict[str, object]:
-    exception = payload.get("exception") if isinstance(payload.get("exception"), Mapping) else {}
-    context = payload.get("context") if isinstance(payload.get("context"), Mapping) else {}
-    redaction_matrix = payload.get("crash_redaction_matrix") if isinstance(payload.get("crash_redaction_matrix"), Mapping) else {}
-    return {
-        "crash_id": str(payload.get("crash_id") or path.stem),
-        "generated_at": payload.get("generated_at", ""),
-        "path": str(path),
-        "exception_type": exception.get("type", ""),
-        "exception_message": exception.get("message", ""),
-        "api_path": context.get("path", ""),
-        "component": context.get("component", ""),
-        "local_only": bool(payload.get("local_only")),
-        "redacted_key_count": int(redaction_matrix.get("redacted_key_count") or 0),
-        "crash_export_evidence_manifest_hash": payload.get("crash_export_evidence_manifest_hash", ""),
-        "crash_no_upload_manifest_hash": payload.get("crash_no_upload_manifest_hash", ""),
-        "crash_redaction_matrix_hash": payload.get("crash_redaction_matrix_hash", ""),
-        "crash_report_grade_validation_plan_hash": payload.get("crash_report_grade_validation_plan_hash", ""),
-        "crash_report_grade_ready_slot_count": int(payload.get("crash_report_grade_ready_slot_count") or 0),
-        "crash_report_grade_blocking_slot_count": int(payload.get("crash_report_grade_blocking_slot_count") or 0),
-        "size_bytes": path.stat().st_size,
-    }
-
-
-def build_crash_trend_dashboard(reports: list[dict[str, object]], *, directory: Path) -> dict[str, object]:
-    exception_counts: dict[str, int] = {}
-    api_path_counts: dict[str, int] = {}
-    for report in reports:
-        exception_type = str(report.get("exception_type") or "unknown")
-        api_path = str(report.get("api_path") or "unknown")
-        exception_counts[exception_type] = exception_counts.get(exception_type, 0) + 1
-        api_path_counts[api_path] = api_path_counts.get(api_path, 0) + 1
-    dashboard: dict[str, object] = {
-        "profile_version": "crash-trend-dashboard-v1",
-        "item_number": 105,
-        "report_dir": str(directory),
-        "report_count": len(reports),
-        "local_only_count": sum(1 for report in reports if report.get("local_only")),
-        "redacted_key_total": sum(int(report.get("redacted_key_count") or 0) for report in reports),
-        "exception_type_counts": dict(sorted(exception_counts.items())),
-        "api_path_counts": dict(sorted(api_path_counts.items())),
-        "latest_generated_at": reports[0].get("generated_at", "") if reports else "",
-        "export_ui_available": True,
-        "automatic_upload_enabled": False,
-        "commercial_claim_allowed": False,
-    }
-    dashboard["dashboard_hash"] = json_sha256(dashboard)
-    return dashboard
+    return {**scrubber.payload(payload), "privacy_note": EXPORTED_REPORT_NOTE, "contains_original_text": False}
 
 
 def new_crash_id() -> str:
@@ -568,11 +442,6 @@ def build_crash_export_evidence_manifest(
                 "expected_material": "Enterprise policy review proving RapidTriage does not auto-upload crash reports",
                 "required_before_commercial_claim": True,
             },
-            "trend_dashboard_review": {
-                "status": "not-attached",
-                "expected_material": "Crash trend dashboard/export review if centralized reporting is enabled later",
-                "required_before_commercial_claim": True,
-            },
         },
         "trusted_diff_status": trusted_diff.get("status"),
         "trusted_diff_blocker": trusted_diff.get("blocker"),
@@ -681,10 +550,10 @@ def build_crash_report_grade_validation_plan(
             "evidence_hash": str(no_upload_manifest.get("manifest_hash") or ""),
         },
         {
-            "slot_id": "local-dashboard-and-api",
+            "slot_id": "support-bundle",
             "status": "ready",
-            "evidence_ref": "/api/crash-reports + /api/crash-reports/{crash_id}/export",
-            "evidence_hash": json_sha256("local crash dashboard/list/detail/export API"),
+            "evidence_ref": "/api/support-bundle",
+            "evidence_hash": json_sha256("crash reports in the support bundle"),
         },
         {
             "slot_id": "trusted-diff-boundary",
@@ -733,11 +602,6 @@ def build_crash_report_grade_validation_plan(
             "signed-release-build-evidence",
             "signed-release-build-evidence-required",
             "signed release artifact set and hashes used for the crash smoke/review run",
-        ),
-        (
-            "crash-dashboard-release-smoke",
-            "crash-dashboard-release-smoke-required",
-            "release-host dashboard/list/detail/export smoke transcript for crash reports",
         ),
     ):
         slot = export_slots.get(slot_id.replace("operator-crash-export-ui-smoke", "operator_export_ui_smoke"))

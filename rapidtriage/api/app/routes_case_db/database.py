@@ -1,4 +1,4 @@
-"""Routes that import, count, search and save searches of a case database."""
+"""Routes that import and count a case database and save its searches."""
 
 from __future__ import annotations
 
@@ -6,7 +6,7 @@ import json
 import sqlite3
 import threading
 import weakref
-from collections.abc import Callable, Mapping
+from collections.abc import Callable
 from dataclasses import asdict
 from pathlib import Path
 
@@ -18,50 +18,20 @@ from ....core.case_db.run_attribution import run_is_imported
 from ....core.case_db.run_case import find_run_case
 from ....core.case_db.run_locator import canonical_run_case
 from ....core.jobs import RunJobStore
-from ....core.keyword_packs import KeywordPackError, resolve_keyword_packs
-from ....core.local_paths import ANALYSIS_OUTPUT_ROOTS_ENV
-from ....core.search import SearchError, load_run_summary
+from ....core.search import SearchError
 from ....core.submission import bookmark_in_report
-from ..case_workspace import checked_run_summary_path
 from ..finished_runs import get_finished_job
 from ..helpers import (
     resolve_request_reviewer,
     run_source_filter,
     served_run_output_dir,
-    summary_with_allowed_outputs,
 )
 from ..models import (
-    CaseDbImportRunRequest,
     CaseDbSavedSearchListRequest,
     CaseDbSavedSearchRequest,
-    CaseDbSearchRequest,
     RunCaseDbEnsureRequest,
 )
 from ..present_outputs import run_outputs_id
-
-RUN_OUTPUT_REFUSED = (
-    f"run_output 경로를 쓸 수 없습니다: 출력 루트({ANALYSIS_OUTPUT_ROOTS_ENV}) 안, 증거 루트 밖에 있는 "
-    "처리 작업 출력 폴더(rapidtriage-run-summary.json)를 지정하세요"
-)
-
-
-def confined_run_summary(raw: str) -> tuple[dict[str, object], Callable[[str], bool] | None]:
-    """The run summary named by an import's ``run_output`` and the filter for the paths it names.
-
-    ``run_output`` (a run output folder or its summary file) is an output path:
-    under the output roots, never in evidence (``checked_output_path``), the
-    summary a regular JSON file of bounded size. A run made before the roots were
-    set (output elsewhere) cannot be re-imported. Every refusal is the same 422,
-    so the answer never tells whether a server path exists.
-    """
-    try:
-        summary = load_run_summary(checked_run_summary_path(raw, label="처리 작업 출력(run_output)"))
-        if not isinstance(summary, Mapping):
-            raise ValueError("run summary is not a JSON object")
-        allowed = run_source_filter(summary)
-    except (HTTPException, SearchError, OSError, ValueError, RuntimeError):
-        raise HTTPException(status_code=422, detail=RUN_OUTPUT_REFUSED) from None
-    return summary_with_allowed_outputs(summary, allowed), allowed
 
 
 def _mark_counts(database_path: Path, case_id: str) -> tuple[dict[str, int], int, int]:
@@ -200,42 +170,8 @@ def ensure_case_database(
         ) from exc
 
 
-def search_case_database(
-    open_request_case_database: Callable[[str | Path], CaseDatabase], request: CaseDbSearchRequest
-) -> dict[str, object]:
-    """Keyword search of a case DB, optionally saved under ``save_as``."""
-    try:
-        keywords = resolve_keyword_packs(request.keywords, pack_names=request.keyword_packs)
-        database = open_request_case_database(request.database)
-        payload = database.search_case(
-            case_id=request.case_id,
-            keywords=keywords,
-            limit=request.limit,
-            cursor=request.cursor or "",
-            sources=request.sources,
-            metadata_filters=request.metadata_filters,
-            review_status=request.review_status,
-            verification_status=request.verification_status,
-        )
-        if request.save_as:
-            payload["saved_search"] = database.save_search(
-                case_id=request.case_id,
-                name=request.save_as,
-                keywords=keywords,
-                limit=request.limit,
-                sources=request.sources,
-                metadata_filters=request.metadata_filters,
-                review_status=request.review_status,
-                verification_status=request.verification_status,
-                created_by=resolve_request_reviewer(None) or "web-ui",
-            )
-        return payload
-    except (CaseDatabaseError, KeywordPackError) as exc:
-        raise HTTPException(status_code=400, detail=str(exc))
-
-
 def register_database_routes(router: APIRouter, store: RunJobStore, open_request_case_database: Callable[[str | Path], CaseDatabase]) -> None:
-    """Review counts, import and search of a case DB."""
+    """Review counts and import of a case DB."""
 
     @router.get("/api/runs/{run_id}/review-counts")
     def run_review_counts(run_id: str) -> dict[str, object]:
@@ -248,27 +184,9 @@ def register_database_routes(router: APIRouter, store: RunJobStore, open_request
         return review_counts(store, run_id)
 
 
-    @router.post("/api/case-db/import-run")
-    def import_run_to_case_db(request: CaseDbImportRunRequest) -> dict[str, object]:
-        summary, allowed = confined_run_summary(request.run_output)
-        try:
-            database = open_request_case_database(request.database)
-            return database.import_run_output(
-                summary, case_id=request.case_id, case_name=request.name, source_allowed=allowed,
-                actor=resolve_request_reviewer(None) or "local-user",
-            )
-        except (CaseDatabaseError, SearchError, OSError, json.JSONDecodeError) as exc:
-            raise HTTPException(status_code=400, detail=str(exc))
-
-
     @router.post("/api/runs/{run_id}/case-db/ensure")
     def ensure_run_case_db(run_id: str, request: RunCaseDbEnsureRequest) -> dict[str, object]:
         return ensure_case_database(store, open_request_case_database, run_id, request)
-
-
-    @router.post("/api/case-db/search")
-    def search_case_db(request: CaseDbSearchRequest) -> dict[str, object]:
-        return search_case_database(open_request_case_database, request)
 
 
 def register_saved_search_routes(router: APIRouter, open_request_case_database: Callable[[str | Path], CaseDatabase]) -> None:

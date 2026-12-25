@@ -19,7 +19,7 @@
   disk, not its first 20,000 files.
 - `--resume` keeps the results of an E01 or raw image with more than 5,000 files, and a case DB left by a
   power failure is repaired instead of blocking every later run in that folder. Large disks start fewer
-  collector processes, and `--docs-index` no longer holds the text of all documents in memory.
+  collector processes.
 - An E01 whose disk could not be hashed at intake is reported as not hashed. A damaged start of an
   exported event log is told, and documents of the user come before installed ones in the first look.
 - `scripts/public-image-eval.py` compares a Rapid run of a public disk image with Sleuth Kit
@@ -613,10 +613,7 @@
   unknown run ids of `GET /api/ioc/cross-device`. They were dropped before, and every row was shown as if it had matched.
   Unknown search sources, review statuses and verification statuses are refused; they gave 0 hits. `docs` is accepted
   for `documents`.
-- A run writes `rapidtriage-docs-index.json` only with `rapidtriage run --docs-index`
-  (API `docs_index: true`). It was built in memory on every run although only
-  `docs-index-search` reads it; console and unified search use the case DB. Scripts that
-  read this file must add the option. The fingerprint, docs, files and timeline stages can
+- The fingerprint, docs, files and timeline stages can
   now be cancelled while they run: they keep what they had (`plan_status: partial`),
   `--resume` rebuilds them, and progress shows file counts. Binary checks, SQLite header and
   freelist reads, browser AI storage and large JSON/JSONL event log exports no longer load
@@ -1001,6 +998,22 @@
 
 ### Removed
 
+- The document index file: `rapidtriage run --docs-index`, `docs --index-output`, `docs-index-search`, the API option
+  `docs_index` and its search route. The commands name the case search (`rapidtriage case-search` or the console) and end
+  with exit code 2. Earlier results with `rapidtriage-docs-index.json` still open, resume and verify; a resume that reads
+  the documents again removes the file.
+- The `analysis` block of search results (groups, entities, graph, timestamp list, workbook, review queue, duplicate
+  groups), `rapidtriage search --no-analysis` and the `analysis` query parameter. Hits, filters, warnings and coverage
+  notes are unchanged.
+- API routes without a caller: `case-catalog`, `case-catalog/add-run`, `case-db/import-run`, `case-db/review`,
+  `case-db/search`, `crash-reports` (3), `evidence/formats`, `evidence/identify`, and under `runs/{id}`
+  `columnar-artifacts`, `flags`, `flags/row`, `indicators/ti-enrichment`, `outputs/{name}`, `outputs/{name}/preview`,
+  `report` and `search/saved`. Use `case-db/review-batch`, `case-db/ensure`, `outputs/{name}/file`, `support-bundle`, or
+  the commands `case-search`, `case-catalog` and `indicators --ti-feed`.
+- The string inventory of `$LogFile` in `windows-filesystem` (parser v11); the `ntfs-meta` analysis decodes `$LogFile`. The
+  `columnar` extra no longer installs `duckdb`.
+- The developer package `rapidtriage/validation` with its four scripts and their CI step. The commands `known-answer-qc`,
+  `cross-tool-validate` and `image-workflow-validate` are unchanged.
 - `rapidtriage-portable.zip`: it held no program. The Windows bundle replaces it.
 - Everything that only described or graded the product itself: 27 commands
   (`commercial-readiness`, `forensic-validation-*`, `confidence-dashboard`,

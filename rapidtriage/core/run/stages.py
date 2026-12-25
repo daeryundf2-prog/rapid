@@ -150,7 +150,6 @@ def _run_triage_stages(
     stage_outputs = {
         "manifest": paths.manifest,
         "docs": paths.docs,
-        **({"docs_index": paths.docs_index} if docs_payload.get("index") else {}),
         "files": paths.files,
         "docs_extract_manifest": paths.docs_extract_manifest,
         "files_extract_manifest": paths.files_extract_manifest,
@@ -385,23 +384,18 @@ def _run_docs_stage(
     def report_docs(documents: int, message: str) -> None:
         progress.task_progress("docs", rows=documents, message=message)
 
-    index_output = paths.docs_index if options.docs_index else None
-
     def search(**sink: Callable[..., None]) -> dict[str, object]:
         return run_docs_search(
             scan_input_root,
             options.profile.keywords,
             limit=options.scan_limit,
             rule_set=options.rule_set,
-            index_output=index_output,
             manifest=manifest_payload,
             on_progress=report_docs,
             **sink,
         )
 
     def produce() -> dict[str, object]:
-        # WHY: an index left by an earlier run in this folder would pass as evidence of the documents read now.
-        paths.docs_index.unlink(missing_ok=True)
         if not options.case_db:
             return search()
         with DocumentTextSpool(paths.docs_text_spool) as spool:
@@ -409,11 +403,9 @@ def _run_docs_stage(
 
     planned = state.planned_out("docs")
     if planned is not None:
-        paths.docs_index.unlink(missing_ok=True)
         payload = planned_out_docs_payload(
             scan_input_root,
             options.profile.keywords,
-            index_output=index_output,
             manifest=manifest_payload,
             status=planned[0],
             reason=planned[1],
@@ -422,7 +414,7 @@ def _run_docs_stage(
     else:
         payload, reused = load_or_build_json(
             paths.docs,
-            resume=reuse.resume and (index_output is None or index_output.is_file()),
+            resume=reuse.resume,
             expected_command="docs",
             required_keys=("summary", "results"),
             reuse_binding=reuse.bindings["docs"],
@@ -430,9 +422,10 @@ def _run_docs_stage(
         )
         planned = _plan_status(payload)
     if reused:
-        if not paths.docs_index.is_file():
-            payload.pop("index", None)
-        state.reused_outputs.update({"docs", "docs-index"} if payload.get("index") else {"docs"})
+        state.reused_outputs.add("docs")
+    else:
+        # WHY: runs up to 2026-12-25 could write this word index; one left in the folder would pass as evidence of the documents read now.
+        (paths.output_dir / "rapidtriage-docs-index.json").unlink(missing_ok=True)
     state.checkpoint("docs", paths.docs, reused=reused, planned=planned)
     payload["manifest"] = manifest_summary
     payload["scan_scope_root"] = str(scan_input_root.root_path)

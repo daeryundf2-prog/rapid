@@ -7,7 +7,7 @@ from collections.abc import Mapping, Sequence
 from pathlib import Path
 
 ANALYSIS_OUTPUT_KEYS = frozenset(
-    {"manifest", "docs", "docs_index", "files", "timeline", "timeline_report", "indicators"}
+    {"manifest", "docs", "files", "timeline", "timeline_report", "indicators"}
 )
 REPORT_OUTPUT_KEYS = frozenset({"summary", "report"})
 
@@ -106,7 +106,6 @@ def search_indexing_stage(output_status: Mapping[str, object], analysis_outputs:
         "status": "complete" if {"docs", "files"}.issubset(output_status) else ("ready-after-analysis" if analysis_outputs else "blocked"),
         "evidence": {
             "docs_output": "docs" in output_status,
-            "docs_index_output": "docs_index" in output_status,
             "files_output": "files" in output_status,
         },
     }

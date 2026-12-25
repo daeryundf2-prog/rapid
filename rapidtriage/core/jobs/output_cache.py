@@ -50,8 +50,7 @@ class OutputJsonCache:
 
     Cached payloads are returned as the same object across hits: callers must
     treat the result as read-only. All current consumers were audited and copy
-    before mutating (``paginate_payload`` copies into a new page dict,
-    ``build_indicator_ti_enrichment_package`` copies each indicator row, the
+    before mutating (``paginate_payload`` copies into a new page dict, the
     remaining callers only read).
     """
 

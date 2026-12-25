@@ -583,26 +583,6 @@ class LogFilePageTests(unittest.TestCase):
         self.assertEqual((rows, scan.corrupt_pages), ([("two.txt", None), ("three.txt", None)], 1))
 
 
-class LogFileInventoryTests(unittest.TestCase):
-    def inventory(self, blob: bytes) -> dict[str, object]:
-        with tempfile.TemporaryDirectory() as tmp:
-            Path(tmp, "$LogFile").write_bytes(blob)
-            return next(iter(filesystem.logfile.collect_ntfs_logfile_artifacts(Path(tmp)))).details
-
-    def test_scan_of_a_part_is_not_completed_and_counts_every_page(self) -> None:
-        """A $LogFile is 64 MiB on most volumes; the inventory reads the first 8 MiB."""
-        details = self.inventory(log.rstr_page(1) * 2 + (b"RCRD" + bytes(4092)) * 2_100)
-        self.assertEqual((details["scan_bytes"], details["scan_truncated"]), (8 * 1024 * 1024, True))
-        self.assertFalse(details["validation_checks"]["bounded_scan_completed"])
-        self.assertEqual(details["signature_counts"], [{"value": "log_record_page", "count": 2_046}, {"value": "restart_page", "count": 2}])
-        self.assertTrue(self.inventory(log.logfile())["validation_checks"]["bounded_scan_completed"])
-
-    def test_word_in_a_file_name_is_not_an_operation(self) -> None:
-        name = "C:\\Users\\kim\\Deleted items\\Removed clients.docx"
-        (hint,) = self.inventory(b"RCRD" + bytes(60) + name.encode("utf-16le") + bytes(64))["transaction_operation_hints"]
-        self.assertEqual((hint["operation_candidate"], hint["operation_keyword_hits"], hint["confidence"]), ("unknown", [], "low"))
-
-
 def live_streams(listing) -> unittest.mock._patch:
     """A live NTFS volume whose streams are ``listing(path)``."""
     return unittest.mock.patch.multiple(filesystem.ads, _streams_supported=lambda root: True, named_streams=listing)

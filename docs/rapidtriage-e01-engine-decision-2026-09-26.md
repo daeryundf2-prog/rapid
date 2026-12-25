@@ -72,9 +72,7 @@ pip install "rapidtriage[native-e01-reference]"   # optional dissect.ntfs (AGPL-
   `scripts/mft-reference-diff.py`.
 - Recovered tree feeds the normal run → `rapidtriage-files.json` →
   `scripts/fls-coverage-diff.py` vs `fls -rp`.
-- Tier-0 known-answer fixtures (`known-answer-qc`, `trusted-diff`) remain
-  engineering checks only — real-image + trusted-tool output still required
-  for release evidence.
+- Release evidence still requires a real image and trusted-tool output.
 
 ## Consequences / open limits
 

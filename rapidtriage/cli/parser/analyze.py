@@ -52,7 +52,6 @@ def register_search_commands(sub: argparse._SubParsersAction) -> None:
     search.add_argument("--output", default="rapidtriage-search.json", help="JSON output path")
     search.add_argument("--limit", type=int, default=500, help="Maximum number of combined matches")
     search.add_argument("--no-ocr", action="store_true", help="Skip OCR over image candidates")
-    search.add_argument("--no-analysis", action="store_true", help="Skip clustering/entity/graph/workbook analysis pivots")
     search.add_argument("--search-mode", choices=["exact", "fuzzy", "regex"], default="exact", help="Keyword matching mode")
     search.add_argument("--fuzzy-distance", type=int, default=1, help="Maximum edit distance for --search-mode fuzzy (0-2)")
     search.add_argument("--proximity-window", type=int, default=0, help="Annotate hits where multiple keywords occur within N word tokens")
