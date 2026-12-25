@@ -223,13 +223,10 @@ export function DataGrid(props: DataGridProps = {}) {
   const patchFilters = useFilterStore((s) => s.patchFilters);
   const [filterRowOpen, setFilterRowOpen] = useState(() => (columnFilters?.length ?? 0) > 0);
   const filterRowShown = !reporting && filterRowOpen && ref.id !== "intake";
-  const onColumnFilter = useCallback(
-    (col: string, op: "<" | ">" | ":", value: string) => {
-      const current = useFilterStore.getState().filters.columns ?? [];
-      patchFilters({ columns: setColumnFilter(current, col, op, value) });
-    },
-    [patchFilters],
-  );
+  const onColumnFilter = (col: string, op: "<" | ">" | ":", value: string) => {
+    const current = useFilterStore.getState().filters.columns ?? [];
+    patchFilters({ columns: setColumnFilter(current, col, op, value) });
+  };
   const [columnSizing, setColumnSizing] = useState<ColumnSizingState>({});
   /** Default columns the user showed explicitly: never hidden for width / missing values. */
   const [pinnedColumns, setPinnedColumns] = useState<ReadonlySet<string>>(() => new Set());
@@ -350,7 +347,7 @@ export function DataGrid(props: DataGridProps = {}) {
     preset === "axiom" ? DENSITY_ROW_HEIGHT.comfortable : 0,
     stackedShown ? STACKED_ROW_HEIGHT : 0,
   );
-  const toggleColumn = useCallback((id: string, visible: boolean) => {
+  const toggleColumn = (id: string, visible: boolean) => {
     // Showing a column is explicit: it stays on screen however narrow the grid gets.
     setPinnedColumns((prev) => {
       if (prev.has(id) === visible) return prev;
@@ -360,7 +357,7 @@ export function DataGrid(props: DataGridProps = {}) {
       return next;
     });
     setVisibility((prev) => ({ ...prev, [id]: visible }));
-  }, []);
+  };
 
   const { table, visibleColumns, specById, headerNotes, specs, widths, totalWidth, lefts, stickyWidth } =
     useGridTable({
@@ -393,17 +390,16 @@ export function DataGrid(props: DataGridProps = {}) {
     [compactMode, displayRows, cq.getRow],
   );
 
-  const { followRef, clampedFocus, focusIdxRef, virtualizer, virtualItems, firstVisible, lastVisible } =
-    useGridWindow({
-      cq,
-      compactMode,
-      displayCount,
-      getDisplayRow,
-      focusIdx,
-      setFocusIdx,
-      rowHeight,
-      scrollRef,
-    });
+  const { followRef, clampedFocus, virtualizer, virtualItems, firstVisible, lastVisible } = useGridWindow({
+    cq,
+    compactMode,
+    displayCount,
+    getDisplayRow,
+    focusIdx,
+    setFocusIdx,
+    rowHeight,
+    scrollRef,
+  });
   const { loadMore } = cq;
 
   const focusedRow = clampedFocus >= 0 ? getDisplayRow(clampedFocus) : undefined;
@@ -463,7 +459,7 @@ export function DataGrid(props: DataGridProps = {}) {
     pendingRange,
     cancelRange,
     anchorRef,
-    focusIdxRef,
+    clampedFocus,
     userNavigated,
     wantDomFocus,
     displayCount,
@@ -474,15 +470,12 @@ export function DataGrid(props: DataGridProps = {}) {
     virtualizer,
   });
 
-  const openRow = useCallback(
-    (row: GridRow, mode?: import("../../contracts/viewer").ViewerMode) => {
-      if (!runId) return;
-      publish(buildViewerTarget(runId, row, mode));
-      setRow(row.ref);
-      viewer.requestFocus();
-    },
-    [runId, publish, setRow, viewer],
-  );
+  const openRow = (row: GridRow, mode?: import("../../contracts/viewer").ViewerMode) => {
+    if (!runId) return;
+    publish(buildViewerTarget(runId, row, mode));
+    setRow(row.ref);
+    viewer.requestFocus();
+  };
 
   const pageRows = Math.max(1, virtualItems.length > 4 ? lastVisible - firstVisible - 12 : 10);
 
@@ -505,17 +498,10 @@ export function DataGrid(props: DataGridProps = {}) {
     openMenu,
   });
 
-  const onToggleCheckbox = useCallback(
-    (index: number, checked: boolean) => toggleAt(index, checked),
-    [toggleAt],
-  );
-
   useSlashFocus(filterRef);
 
-  const selectedRows = useCallback(
-    () => [...selectedKeys].map((key) => rowsByKey.get(key)).filter((r): r is GridRow => !!r),
-    [selectedKeys, rowsByKey],
-  );
+  const selectedRows = () =>
+    [...selectedKeys].map((key) => rowsByKey.get(key)).filter((r): r is GridRow => !!r);
   // Rows on screen: the filtered/sorted rows (compact mode) or every loaded page.
   const displayKeys = useMemo(
     () => (compactMode ? new Set(displayRows.map((r) => r.rowKey)) : null),
@@ -595,10 +581,10 @@ export function DataGrid(props: DataGridProps = {}) {
     runIsActive: false,
   };
 
-  const returnToGrid = useCallback(() => {
+  const returnToGrid = () => {
     const el = scrollRef.current?.querySelector<HTMLElement>("[data-index][tabindex='0']");
     el?.focus();
-  }, []);
+  };
 
   // One polite sentence per result of a query the analyst asked for (collection, filters, sort).
   // Background refetches (job polling, review overlays) that only change the count stay silent,
@@ -711,10 +697,8 @@ export function DataGrid(props: DataGridProps = {}) {
   // 종류 choices come from the UNFILTERED rows (useCollectionQuery → filter store typeOptions):
   // picking one kind must not make the others disappear from the menu (review B2-4).
   const typeOptions = useFilterStore((s) => s.typeOptions);
-  const kindOptions = useMemo(
-    () => (ref.id === "outputs" ? [...typeOptions].sort((a, b) => a.localeCompare(b, "ko")) : undefined),
-    [ref.id, typeOptions],
-  );
+  const kindOptions =
+    ref.id === "outputs" ? [...typeOptions].sort((a, b) => a.localeCompare(b, "ko")) : undefined;
 
   const { flagNotices, channelGroupLabels } = useRunTreeNotices(ref, runTree.data);
 
@@ -942,7 +926,7 @@ export function DataGrid(props: DataGridProps = {}) {
                     onMenuButton={onMenuButton}
                     menuOpen={menuAnchor !== null && menuRow === item.index}
                     menuId={menuId}
-                    onToggle={onToggleCheckbox}
+                    onToggle={toggleAt}
                     ariaRowOffset={headRows + 1}
                     headerZone={timeHeaderZone}
                   />
