@@ -14,7 +14,6 @@ export function useViewerHistory(target: ViewerTarget | null, row: GridRow | nul
   // Alt+←/→ history survives a remount of the viewer (review B2-3): it lives in the session.
   const [, bumpHistory] = useReducer((value: number) => value + 1, 0);
   const revision = useArtifactRunRevision(target?.runId ?? null);
-  // WHY: after a re-import another record can sit at the locator an entry names.
   // biome-ignore lint/correctness/useExhaustiveDependencies: `revision` says when entries went stale
   useEffect(() => {
     const { history, rows } = viewerSession();

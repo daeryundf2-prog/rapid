@@ -13,7 +13,6 @@ export const importedJob = (hash: string) => ({
   transition_log_profile: { head_hash: hash },
 });
 
-/** The run's results were replaced: imported here (same head hash), or seen by the runs poll (new one). */
 export async function replaceRun(
   change: (typeof REIMPORTS)[number],
   wrapper: (props: { children: ReactNode }) => ReactNode,

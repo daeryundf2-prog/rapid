@@ -161,6 +161,21 @@ class MovedRunSearchTests(MovedRunCase):
             marks = self.client.get(f"{self.open(folder)}/review-map").json()["marks"]
             self.assertEqual([mark["locator"] for mark in marks], ["/candidates/1"], finish)
 
+    def test_a_case_id_with_a_space_is_imported_once(self) -> None:
+        url = self.open(self.output)
+        answers = [self.client.post(f"{url}/case-db/ensure", json={"case_id": "CASE 01"}).json() for _ in range(2)]
+        self.assertEqual([(answer["case_id"], answer["imported"]) for answer in answers], [("CASE-01", True), ("CASE-01", False)])
+
+    def test_a_case_id_stored_like_that_of_another_case_is_refused(self) -> None:
+        url = self.open(self.output)
+        self.client.post(f"{url}/case-db/ensure", json={"case_id": "CASE 01"})
+
+        refused = self.client.post(f"{url}/case-db/ensure", json={"case_id": "CASE#01"})
+
+        self.assertEqual(refused.status_code, 400, refused.text)
+        self.assertIn("이미 있는 사건 'CASE 01'", refused.json()["detail"])
+        self.assertFalse(self.client.post(f"{url}/case-db/ensure", json={"case_id": "CASE-01"}).json()["imported"])
+
     def test_a_search_without_index_and_evidence_says_what_it_did_not_read(self) -> None:
         for path in self.output.glob("rapidtriage-case.db*"):
             path.unlink()

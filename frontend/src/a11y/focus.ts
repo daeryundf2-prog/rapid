@@ -16,7 +16,6 @@ function resolveInitial(root: HTMLElement, spec: FocusTrapOptions["initialFocus"
   return spec.current;
 }
 
-/** Keep Tab / Shift+Tab inside `root`: past the last control it goes to the first, and back. */
 export function cycleTab(
   event: Pick<KeyboardEvent, "key" | "shiftKey" | "preventDefault">,
   root: HTMLElement,
@@ -25,7 +24,6 @@ export function cycleTab(
   const tabbables = getTabbables(root);
   const active = document.activeElement;
   const outside = !root.contains(active);
-  // Focus may start on the root or on a heading: with no control before it, Shift+Tab wraps too.
   const isBefore = (el: HTMLElement) =>
     active !== null && Boolean(el.compareDocumentPosition(active) & Node.DOCUMENT_POSITION_FOLLOWING);
   let next: HTMLElement | undefined;

@@ -1,7 +1,6 @@
 import { type KeyboardEvent, type RefObject, useRef, useState } from "react";
 import { isTextEntry } from "./focusable";
 
-/** Items moved by PageUp/PageDown. */
 const PAGE_STEP = 10;
 
 export interface RovingOptions {

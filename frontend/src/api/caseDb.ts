@@ -1,4 +1,5 @@
 import { api } from "./client";
+import { outputsReader } from "./outputsId";
 
 /** `GET /api/runs/{id}/review-counts` (read-only; never creates the case DB). */
 export interface ReviewCounts {
@@ -20,15 +21,20 @@ export function getReviewCounts(runId: string): Promise<ReviewCounts> {
 export interface EnsureCaseDbResult {
   database: string;
   case_id: string;
-  imported: boolean;
+  imported?: boolean;
+  outputs_id?: string;
+  import_result?: { review_marks?: { linked: number; not_linked: unknown[] } };
 }
 
 /** `POST /api/runs/{id}/case-db/ensure` — imports the run into its default case DB once. */
-export function ensureCaseDb(runId: string): Promise<EnsureCaseDbResult> {
-  return api<EnsureCaseDbResult>(`/api/runs/${encodeURIComponent(runId)}/case-db/ensure`, {
+export async function ensureCaseDb(runId: string): Promise<EnsureCaseDbResult> {
+  const read = outputsReader(runId);
+  const result = await api<EnsureCaseDbResult>(`/api/runs/${encodeURIComponent(runId)}/case-db/ensure`, {
     method: "POST",
     body: JSON.stringify({}),
   });
+  read(result);
+  return result;
 }
 
 export interface SavedSearch {
@@ -125,6 +131,9 @@ export interface ReviewMapPayload {
    * write advanced them, so a write to such a row still expects the version it saw (audit #6/#8). */
   hidden?: MarkVersionEntry[];
   hidden_truncated?: boolean;
+  outputs_id?: string;
+  /** WHY: `false` means the case DB may hold other evidence records than the result files; `case-db/ensure` settles it. */
+  outputs_confirmed?: boolean;
 }
 
 /** Read-only; never creates the case DB. */
@@ -133,12 +142,14 @@ export async function getReviewMap(
   signal?: AbortSignal,
   report = false,
 ): Promise<ReviewMapPayload> {
+  const read = outputsReader(runId);
   const query = report ? "limit=50000&report=1" : "limit=50000";
   const map = await api<ReviewMapPayload & { error?: string }>(
     `/api/runs/${encodeURIComponent(runId)}/review-map?${query}`,
     { signal },
   );
   if (map.error || (map.run_id && map.run_id !== runId)) throw new Error("검토 목록을 확인할 수 없습니다.");
+  read(map);
   return map;
 }
 
