@@ -114,7 +114,6 @@ def build_srum_table_candidate_record(
     table_family = str(candidate.get("table_family") or "unknown")
     matched = [str(value) for value in candidate.get("matched_markers") or []]
     source_offsets = [int(value) for value in candidate.get("source_offsets") or []]
-    source_offsets[0] if source_offsets else 0
     execution_caveat = srum_execution_caveat("table-candidate")
     validation_checks = {
         "table_family_marker_count": len(matched),

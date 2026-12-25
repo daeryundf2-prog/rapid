@@ -1,35 +1,24 @@
-/**
- * "처리 그룹" checklist of the quick-run dialog and the case wizard step 3 (R4 V1 U-P2-3): the
- * groups `GET /api/run-plan/preview` plans for the chosen mode / options, checked by the mode
- * defaults (`default_on`). Required groups (준비 · 지문 · 보고서) stay checked and disabled with the
- * reason. Option-gated groups (추출(선택), 카빙(선택)) only run when their run option is on: while
- * it is off they show unchecked and disabled with the reason and never count as running. Unchecked
- * skippable groups go out as `skip_groups`; changing the mode re-applies the defaults, and so does a
- * group whose `default_on` changed between previews (turning 파일 추출 on); other option changes keep
- * the examiner's choice.
- */
-
 import { useQuery } from "@tanstack/react-query";
 import { type RefObject, useEffect, useId, useRef } from "react";
 import { type PreviewGroup, previewRunPlan, type RunPlanPreview } from "../../api/runPlan";
+import { WaitPanel } from "../../components/WaitPanel";
 import type { RunForm } from "./runForm";
 
 export const REQUIRED_GROUP_REASON = "필수 그룹은 뺄 수 없습니다.";
 export const EXTRACT_GATED_REASON = "고급 옵션의 '파일 추출'을 켜면 실행됩니다";
-export const CARVE_GATED_REASON = "카빙은 이 실행에서 켤 수 없습니다 · 처리 단계의 추가 분석에서 실행하세요";
 
 /** Run form options that gate a group: off → the server never runs it, whatever the checklist says. */
 type GateForm = Pick<RunForm, "extract">;
 
-/**
- * Why an option-gated group cannot run with these options (undefined = it can). The run form has
- * no carve option (carving is an analysis job), so the run is planned with `carve=false`.
- */
 export function gatedGroupReason(groupId: string, form: GateForm): string | undefined {
   if (groupId === "extract") return form.extract ? undefined : EXTRACT_GATED_REASON;
-  if (groupId === "carve") return CARVE_GATED_REASON;
   return undefined;
 }
+
+const withoutCarve = (preview: RunPlanPreview): RunPlanPreview => ({
+  ...preview,
+  groups: preview.groups.filter((group) => group.id !== "carve"),
+});
 
 /** Skippable groups the mode does not run by default (the initial `skip_groups`), gated-off ones left out. */
 export function defaultSkipGroups(preview: RunPlanPreview, form: GateForm = { extract: true }): string[] {
@@ -68,10 +57,10 @@ export function RunPlanGroupsField({
       previewRunPlan({
         mode: form.mode,
         extract: form.extract,
-        // No carve option on the run form (see gatedGroupReason): the run plans carve off.
         carve: false,
         ...(form.inputKind ? { input_kind: form.inputKind } : {}),
       }),
+    select: withoutCarve,
     retry: false,
     staleTime: 60_000,
   });
@@ -132,7 +121,7 @@ export function RunPlanGroupsField({
   return (
     <fieldset className="case-field run-plan-groups" data-testid="run-plan-groups">
       <legend>처리 그룹</legend>
-      {preview.isPending ? <p className="case-reason">처리 그룹을 불러오는 중…</p> : null}
+      {preview.isPending ? <WaitPanel label="처리 그룹을 불러오는 중…" /> : null}
       {preview.isError ? (
         <p className="case-reason" data-testid="run-plan-groups-error">
           처리 그룹 목록을 불러오지 못했습니다. 모드 기본값으로 실행합니다.

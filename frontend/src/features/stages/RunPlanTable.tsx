@@ -1,4 +1,4 @@
-import { type KeyboardEvent, useMemo, useRef, useState } from "react";
+import { type KeyboardEvent, useRef, useState } from "react";
 import { isPlanPolling, type RunPlan } from "../../api/runPlan";
 import { normalizeRunStatus } from "../../api/runs";
 import { PlanGroupRow, type PlanRowProps, PlanTaskRow } from "./RunPlanRows";
@@ -18,15 +18,12 @@ export function RunPlanTable({ runId, plan }: { runId: string; plan: RunPlan }) 
   const rowRefs = useRef(new Map<string, HTMLTableRowElement>());
   useRunPlanTransitions(runId, plan);
 
-  const rows = useMemo(() => {
-    const out: RowRef[] = [];
-    for (const group of plan.groups) {
-      out.push({ kind: "group", group });
-      if (expanded.has(group.id))
-        for (const task of groupedTasks(group.tasks)) out.push({ kind: "task", group, task });
-    }
-    return out;
-  }, [plan.groups, expanded]);
+  const rows: RowRef[] = [];
+  for (const group of plan.groups) {
+    rows.push({ kind: "group", group });
+    if (expanded.has(group.id))
+      for (const task of groupedTasks(group.tasks)) rows.push({ kind: "task", group, task });
+  }
   const tabStop = rows.some((row) => rowKey(row) === focusedKey)
     ? focusedKey
     : rows[0]
@@ -145,11 +142,11 @@ export function RunPlanTable({ runId, plan }: { runId: string; plan: RunPlan }) 
           응답 없음 · 처리 작업 프로세스의 신호가 90초 넘게 없습니다
         </p>
       ) : null}
-      <div className="process-plan-wrap">
+      <div className="table-scroll">
         <table
           // biome-ignore lint/a11y/noNoninteractiveElementToInteractiveRole: a table is the treegrid container (rows expand)
           role="treegrid"
-          className="analysis-history process-plan-table run-plan-table"
+          className="data-table is-dense run-plan-table"
           aria-label="처리 계획표"
           onKeyDown={onKeyDown}
         >
@@ -158,16 +155,18 @@ export function RunPlanTable({ runId, plan }: { runId: string; plan: RunPlan }) 
               <th scope="col">처리 항목</th>
               <th scope="col">상태</th>
               <th scope="col">진행</th>
-              <th scope="col" className="is-right">
+              <th scope="col" className="num">
                 건수
               </th>
-              <th scope="col" className="is-right">
+              <th scope="col" className="num">
                 소요
               </th>
               <th scope="col">비고</th>
-              <th scope="col">
-                <span className="visually-hidden">동작</span>
-              </th>
+              {runActive ? (
+                <th scope="col">
+                  <span className="visually-hidden">동작</span>
+                </th>
+              ) : null}
             </tr>
           </thead>
           <tbody>

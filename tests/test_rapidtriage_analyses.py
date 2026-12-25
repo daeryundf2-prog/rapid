@@ -2776,6 +2776,44 @@ class AnalysisApiTests(unittest.TestCase):
             self.assertEqual(occurrence["case_id"], run_id)
             self.assertEqual(occurrence["target"], {"collection": "files", "kind": "", "locator": "/candidates/0"})
 
+    def test_cross_case_contact_rows_name_the_kind_and_open_both_records(self) -> None:
+        other_dir = write_run(self.base, "phone-run", self.evidence)
+        other_id = self.store.import_completed_run(other_dir).run_id
+        for run_dir, run_id, kind, artifact_type, number in (
+            (self.run_dir, self.run_id, "windows-phone-link", "phone-link-contact", "+82 10-1234-5678"),
+            (other_dir, other_id, "mobile-export", "mobile-contact", "010-1234-5678"),
+        ):
+            case_id = f"run-{run_id}"
+            build_case_db(run_dir / "rapidtriage-case.db", case_id, "ab" * 32, with_source=True)
+            data = {"details": {"phone_number": number, "phone": number}, "source_locator": {"output_name": f"artifacts_{kind}", "row_index": 4}}
+            with open_case_database(run_dir / "rapidtriage-case.db").connect() as connection:
+                connection.execute(
+                    "INSERT INTO artifact (citation_id, case_id, evidence_source_id, artifact_type, parser_name, data_json, created_at)"
+                    " VALUES (?, ?, (SELECT id FROM evidence_source), ?, 'fixture', ?, '')",
+                    (f"{case_id}-A1", case_id, artifact_type, json.dumps(data)),
+                )
+        state = self.wait(str(self.submit("cross-case", {"case_ids": [other_id]})["analysis_id"]))
+        self.assertEqual(state["status"], "completed", state)
+        self.assertEqual(state["summary"]["indicator_counts"]["phone"], 1)
+        self.assertEqual(state["summary"]["shared_contacts_coverage"]["shared_value_total"], 1)
+        page = self.rows(state["analysis_id"], indicator_kind="phone,mail")
+        self.assertEqual((len(page["rows"]), page["pagination"]["details_filter"]), (1, {"kind": ["mail", "phone"]}))
+        row = page["rows"][0]
+        details = row["details"]
+        self.assertEqual((details["indicator"], details["kind"], details["common"]), ("+821012345678", "phone", False))
+        self.assertIn("같은 사람이라는 뜻은 아닙니다", details["meaning"])
+        by_run = {occurrence["run_id"]: occurrence for occurrence in details["occurrences"]}
+        self.assertEqual(
+            {run_id: (item["target"], item["stored_value"], item["evidence"]) for run_id, item in by_run.items()},
+            {
+                self.run_id: ({"collection": "artifacts", "kind": "windows-phone-link", "locator": "/artifacts/4"}, "+82 10-1234-5678", "disk"),
+                other_id: ({"collection": "artifacts", "kind": "mobile-export", "locator": "/artifacts/4"}, "010-1234-5678", "disk"),
+            },
+        )
+        self.assertEqual(analysis_kinds.analysis_row_title("cross-case", row, 0), "같은 전화번호 · +821012345678")
+        response = self.client.get(f"/api/runs/{self.run_id}/analyses/{state['analysis_id']}/rows", params={"indicator_kind": "person"})
+        self.assertEqual(response.status_code, 422)
+
     def test_directory_rows_get_metadata_without_preview(self) -> None:
         params = {"path": str(self.evidence / "Users")}
         metadata = self.client.get(f"/api/runs/{self.run_id}/source-metadata", params={**params, "hash": "true"})

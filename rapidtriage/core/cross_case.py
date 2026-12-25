@@ -1,7 +1,8 @@
 """Cross-case correlation across multiple case databases (R-8a).
 
 Given N case database paths, find shared entities across case scopes:
-file content hashes, file paths, and artifact identifiers. Emits a stable,
+file content hashes, file paths, artifact identifiers, and the phone numbers,
+mail addresses and postal addresses of :mod:`.shared_contacts`. Emits a stable,
 deterministically-ordered JSON correlation report.
 """
 from __future__ import annotations
@@ -10,16 +11,19 @@ import datetime as dt
 import hashlib
 import json
 import sqlite3
+from ast import literal_eval
 from collections import Counter
-from collections.abc import Callable, Iterable, Mapping, Sequence
+from collections.abc import Callable, Iterable, Iterator, Mapping, Sequence
 from contextlib import closing
-from itertools import chain, combinations
+from itertools import chain, combinations, groupby
+from operator import itemgetter
 from pathlib import Path
 
 from .case_db.base import normalize_identifier
 from .case_db.schema import assert_supported_existing_schema_version, list_tables
 from .docs import write_result
 from .evidence_text import path_key, stored_path
+from .shared_contacts import CONTACT_KINDS, ContactComparison, open_temporary_store
 from .sqlite_files import sqlite_file_uri
 
 __all__ = [
@@ -79,92 +83,124 @@ def _normalized_path(raw_path: object, normalized: object) -> str:
     return str(normalized or "").strip() or path_key(str(raw_path or "").strip())
 
 
-def _index_case(
-    connection: sqlite3.Connection,
-    scope: Mapping[str, str],
-    hash_index: dict[tuple[str, str], list[dict[str, object]]],
-    path_index: dict[str, list[dict[str, object]]],
-    artifact_index: dict[tuple[str, str], list[dict[str, object]]],
-) -> dict[str, object]:
-    """Add one case's files and artifacts to the indexes; returns its scope row."""
-    case_id = scope["case_id"]
-    file_rows = connection.execute(
-        """
-        SELECT citation_id, path, normalized_path,
-               hash_md5, hash_sha1, hash_sha256
-        FROM file_record WHERE case_id = ? ORDER BY id ASC
-        """,
-        (case_id,),
-    ).fetchall()
-    artifact_rows = connection.execute(
-        """
-        SELECT citation_id, artifact_type, title
-        FROM artifact WHERE case_id = ? ORDER BY id ASC
-        """,
-        (case_id,),
-    ).fetchall()
-    for row in file_rows:
-        citation_id = str(row["citation_id"])
-        path = stored_path(str(row["path"] or ""), str(row["normalized_path"] or ""))
-        for algorithm, column in _HASH_COLUMNS:
-            value = str(row[column] or "").strip().lower()
-            if not value:
-                continue
-            hash_index.setdefault((algorithm, value), []).append(
-                _occurrence(scope, citation_id, path=path)
-            )
-        normalized = _normalized_path(path, row["normalized_path"])
-        if normalized:
-            path_index.setdefault(normalized, []).append(
-                _occurrence(scope, citation_id, path=path)
-            )
-    for row in artifact_rows:
-        identifier = (
-            str(row["artifact_type"] or ""),
-            str(row["title"] or ""),
-        )
-        if not identifier[0]:
-            continue
-        artifact_index.setdefault(identifier, []).append(
-            _occurrence(
-                scope,
-                str(row["citation_id"]),
-                artifact_type=identifier[0],
-                title=identifier[1],
-            )
-        )
-    return {
-        **scope,
-        "file_record_count": len(file_rows),
-        "artifact_count": len(artifact_rows),
-    }
+class _SharedIndex:
+    """Hashes, paths and artifact identifiers of every case in a temporary file, so memory does not grow with the rows."""
 
+    def __init__(self) -> None:
+        columns = "(key BLOB, scope INTEGER, citation BLOB, path BLOB)"
+        self._store = open_temporary_store(
+            f"CREATE TABLE hashes {columns}; CREATE TABLE paths {columns}; CREATE TABLE artifacts {columns};"
+        )
+        self._scopes: dict[str, tuple[int, Mapping[str, str]]] = {}
 
-def _shared_groups(
-    index: Mapping[object, list[dict[str, object]]],
-    limit: int,
-    key_fields: Callable[[object], dict[str, object]],
-) -> tuple[list[dict[str, object]], bool]:
-    """Entities seen in at least two scopes, and whether ``limit`` cut the list."""
-    shared = [
-        (key, occurrences, scope_count)
-        for key, occurrences in index.items()
-        if (scope_count := len({entry["scope"] for entry in occurrences})) >= 2
-    ]
-    shared.sort(key=lambda item: (str(item[0]), str(item[1][0].get("citation_id") or "")))
-    groups = [
-        {
-            **key_fields(key),
-            "occurrences": sorted(
-                occurrences,
-                key=lambda entry: (str(entry["scope"]), str(entry["citation_id"])),
-            )[:CROSS_CASE_MAX_OCCURRENCES],
-            "occurrence_count": len(occurrences),
-            "scope_count": scope_count,
+    def close(self) -> None:
+        self._store.close()
+
+    def _insert(self, table: str, rows: Iterable[tuple[str, int, str, str]]) -> None:
+        # WHY: an evidence path can hold a lone surrogate, which SQLite text cannot; the bytes sort like the text.
+        self._store.execute("BEGIN")
+        self._store.executemany(
+            f"INSERT INTO {table} VALUES (?, ?, ?, ?)",
+            ((_stored(key), scope, _stored(citation), _stored(path)) for key, scope, citation, path in rows),
+        )
+        self._store.execute("COMMIT")
+
+    def add_case(self, connection: sqlite3.Connection, scope: Mapping[str, str]) -> dict[str, object]:
+        """Add one case's files and artifacts; returns its scope row."""
+        case_id = scope["case_id"]
+        number, _scope = self._scopes.setdefault(scope["scope"], (len(self._scopes), scope))
+        file_query = """
+            SELECT citation_id, path, normalized_path, hash_md5, hash_sha1, hash_sha256
+            FROM file_record WHERE case_id = ? ORDER BY id ASC
+        """
+
+        def hashes() -> Iterator[tuple[str, int, str, str]]:
+            for row in connection.execute(file_query, (case_id,)):
+                for algorithm, column in _HASH_COLUMNS:
+                    value = str(row[column] or "").strip().lower()
+                    if value:
+                        path = stored_path(str(row["path"] or ""), str(row["normalized_path"] or ""))
+                        yield repr((algorithm, value)), number, str(row["citation_id"]), path
+
+        def paths() -> Iterator[tuple[str, int, str, str]]:
+            for row in connection.execute(file_query, (case_id,)):
+                path = stored_path(str(row["path"] or ""), str(row["normalized_path"] or ""))
+                normalized = _normalized_path(path, row["normalized_path"])
+                if normalized:
+                    yield normalized, number, str(row["citation_id"]), path
+
+        def artifacts() -> Iterator[tuple[str, int, str, str]]:
+            for row in connection.execute(
+                "SELECT citation_id, artifact_type, title FROM artifact WHERE case_id = ? ORDER BY id ASC", (case_id,)
+            ):
+                kind, title = str(row["artifact_type"] or ""), str(row["title"] or "").strip()
+                # WHY: a row titled by its own type (a scan status) names no evidence, and every case has it.
+                if kind and title and title != kind:
+                    yield repr((kind, str(row["title"]))), number, str(row["citation_id"]), ""
+
+        self._insert("hashes", hashes())
+        self._insert("paths", paths())
+        self._insert("artifacts", artifacts())
+        counts = {
+            table: connection.execute(f"SELECT COUNT(*) FROM {table} WHERE case_id = ?", (case_id,)).fetchone()[0]
+            for table in ("file_record", "artifact")
         }
-        for key, occurrences, scope_count in shared[:limit]
-    ]
-    return groups, len(shared) > limit
+        return {**scope, "file_record_count": counts["file_record"], "artifact_count": counts["artifact"]}
+
+    def shared(self, table: str, limit: int, key_fields: Callable[[str], dict[str, object]]) -> tuple[list[dict[str, object]], bool]:
+        """Entities seen in at least two scopes, and whether ``limit`` cut the list."""
+        self._store.executescript(
+            """
+            DROP TABLE IF EXISTS picked;
+            DROP TABLE IF EXISTS scope_order;
+            CREATE TABLE picked (key BLOB PRIMARY KEY, records INTEGER, scopes INTEGER) WITHOUT ROWID;
+            CREATE TABLE scope_order (scope INTEGER PRIMARY KEY, place INTEGER);
+            """
+        )
+        by_number = [scope for _number, scope in self._scopes.values()]
+        self._store.executemany(
+            "INSERT INTO scope_order VALUES (?, ?)",
+            ((self._scopes[name][0], place) for place, name in enumerate(sorted(self._scopes))),
+        )
+        self._store.execute(
+            f"INSERT INTO picked SELECT key, COUNT(*), COUNT(DISTINCT scope) FROM {table} "
+            "GROUP BY key HAVING COUNT(DISTINCT scope) >= 2 ORDER BY key LIMIT ?",
+            (limit + 1,),
+        )
+        rows = self._store.execute(
+            f"""
+            SELECT key, records, scopes, scope, citation, path FROM (
+                SELECT s.key, s.scope, s.citation, s.path, p.records, p.scopes,
+                       ROW_NUMBER() OVER (PARTITION BY s.key ORDER BY o.place, s.citation, s.rowid) AS nth
+                FROM {table} s CROSS JOIN picked p ON p.key = s.key JOIN scope_order o ON o.scope = s.scope
+            ) WHERE nth <= ? ORDER BY key, nth
+            """,
+            (CROSS_CASE_MAX_OCCURRENCES,),
+        )
+        groups: list[dict[str, object]] = []
+        for key, entries in groupby(rows, key=itemgetter(0)):
+            if len(groups) == limit:
+                return groups, True
+            fields = key_fields(_text(key))
+            named = fields if table == "artifacts" else {}
+            occurrences: list[dict[str, object]] = []
+            records = scopes = 0
+            for _key, records, scopes, number, citation, path in entries:
+                occurrences.append(_occurrence(by_number[number], _text(citation), path=_text(path), **named))
+            groups.append({**fields, "occurrences": occurrences, "occurrence_count": records, "scope_count": scopes})
+        return groups, False
+
+
+def _stored(text: str) -> bytes:
+    return text.encode("utf-8", "surrogatepass")
+
+
+def _text(stored: bytes) -> str:
+    return stored.decode("utf-8", "surrogatepass")
+
+
+def _pair_fields(first: str, second: str) -> Callable[[str], dict[str, object]]:
+    return lambda key: dict(zip((first, second), literal_eval(key), strict=True))
 
 
 def _correlated_pairs(groups: Iterable[Mapping[str, object]]) -> list[dict[str, object]]:
@@ -183,8 +219,9 @@ def correlate_case_databases(
     *,
     case_ids: Sequence[str] | None = None,
     max_shared: int = CROSS_CASE_MAX_SHARED,
+    check_cancel: Callable[[], None] = lambda: None,
 ) -> dict[str, object]:
-    """Correlate shared hashes, paths, and artifact identifiers across case DBs."""
+    """Correlate shared hashes, paths, artifact identifiers and contact values across case DBs."""
     resolved_paths = [Path(path).expanduser().resolve() for path in database_paths]
     if len(resolved_paths) < 2:
         raise CrossCaseError("cross-case correlation requires at least two case databases")
@@ -193,45 +230,42 @@ def correlate_case_databases(
     }
     wanted_cases.discard("")
 
-    hash_index: dict[tuple[str, str], list[dict[str, object]]] = {}
-    path_index: dict[str, list[dict[str, object]]] = {}
-    artifact_index: dict[tuple[str, str], list[dict[str, object]]] = {}
     scopes: list[dict[str, object]] = []
 
     # WHY: pc/run and usb/run can share both a database name and case ID.
     # A basename-only label hides shared hashes and artifacts across those runs.
     name_counts = Counter(path.name for path in set(resolved_paths))
-    for database_path in resolved_paths:
-        label = str(database_path) if name_counts[database_path.name] > 1 else database_path.name
-        with closing(_open_readonly(database_path)) as connection:
-            case_rows = connection.execute(
-                "SELECT case_id, name FROM case_record ORDER BY case_id ASC"
-            ).fetchall()
-            for case_row in case_rows:
-                case_id = str(case_row["case_id"])
-                if wanted_cases and case_id not in wanted_cases:
-                    continue
-                scope = {
-                    "database": str(database_path),
-                    "case_id": case_id,
-                    "scope": f"{label}:{case_id}",
-                }
-                scopes.append(_index_case(connection, scope, hash_index, path_index, artifact_index))
-
-    if len(scopes) < 2:
-        raise CrossCaseError(
-            "cross-case correlation requires at least two case scopes"
-            + (" matching --case-id" if wanted_cases else "")
-        )
-
     limit = max(1, int(max_shared))
-    shared_hashes, hashes_truncated = _shared_groups(
-        hash_index, limit, lambda key: {"algorithm": key[0], "value": key[1]}
-    )
-    shared_paths, paths_truncated = _shared_groups(path_index, limit, lambda key: {"normalized_path": key})
-    shared_artifacts, artifacts_truncated = _shared_groups(
-        artifact_index, limit, lambda key: {"artifact_type": key[0], "title": key[1]}
-    )
+    with closing(_SharedIndex()) as index, closing(ContactComparison(check_cancel)) as contacts:
+        for database_path in resolved_paths:
+            label = str(database_path) if name_counts[database_path.name] > 1 else database_path.name
+            with closing(_open_readonly(database_path)) as connection:
+                case_rows = connection.execute(
+                    "SELECT case_id, name FROM case_record ORDER BY case_id ASC"
+                ).fetchall()
+                for case_row in case_rows:
+                    case_id = str(case_row["case_id"])
+                    if wanted_cases and case_id not in wanted_cases:
+                        continue
+                    scope = {
+                        "database": str(database_path),
+                        "case_id": case_id,
+                        "scope": f"{label}:{case_id}",
+                    }
+                    scopes.append(index.add_case(connection, scope))
+                    check_cancel()
+                    contacts.read_case(connection, scope)
+
+        if len(scopes) < 2:
+            raise CrossCaseError(
+                "cross-case correlation requires at least two case scopes"
+                + (" matching --case-id" if wanted_cases else "")
+            )
+        shared_contacts, contacts_truncated, contacts_coverage = contacts.result(limit)
+        shared_hashes, hashes_truncated = index.shared("hashes", limit, _pair_fields("algorithm", "value"))
+        shared_paths, paths_truncated = index.shared("paths", limit, lambda key: {"normalized_path": key})
+        shared_artifacts, artifacts_truncated = index.shared("artifacts", limit, _pair_fields("artifact_type", "title"))
+
     correlated_pairs = _correlated_pairs(chain(shared_hashes, shared_paths, shared_artifacts))
 
     report = {
@@ -247,12 +281,17 @@ def correlate_case_databases(
             "shared_path_count": len(shared_paths),
             "shared_artifact_identifier_count": len(shared_artifacts),
             "correlated_scope_pair_count": len(correlated_pairs),
-            "truncated": hashes_truncated or paths_truncated or artifacts_truncated,
+            "truncated": hashes_truncated or paths_truncated or artifacts_truncated or contacts_truncated,
+            "shared_contact_count": len(shared_contacts),
+            "shared_contact_counts": {kind: sum(entry["kind"] == kind for entry in shared_contacts) for kind in CONTACT_KINDS},
+            "shared_contacts_truncated": contacts_truncated,
         },
         "shared_hashes": shared_hashes,
         "shared_paths": shared_paths,
         "shared_artifact_identifiers": shared_artifacts,
         "correlated_scope_pairs": correlated_pairs,
+        "shared_contacts": shared_contacts,
+        "shared_contacts_coverage": contacts_coverage,
     }
     report["report_hash"] = hashlib.sha256(
         json.dumps(
@@ -265,6 +304,9 @@ def correlate_case_databases(
             },
             sort_keys=True,
         ).encode("utf-8", "backslashreplace")
+    ).hexdigest()
+    report["shared_contacts_sha256"] = hashlib.sha256(
+        json.dumps(shared_contacts, sort_keys=True).encode("utf-8", "backslashreplace")
     ).hexdigest()
     return report
 

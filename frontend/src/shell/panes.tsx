@@ -10,6 +10,7 @@ import { useEscape } from "../a11y";
 import { CommandButton } from "../commands/CommandButton";
 import { focusMain, MAIN_ID, VIEWER_ID } from "../commands/paneFocus";
 import { runCommand, useCommandState } from "../commands/registry";
+import { WaitPanel } from "../components/WaitPanel";
 import { usePopoutHost } from "../features/viewer/popout/host";
 import { Icon } from "../icons";
 import { usePanelLayout } from "../state/hooks";
@@ -27,13 +28,13 @@ export const VIEWER_RAIL = "36px";
 export function GridPane() {
   return (
     <main id={MAIN_ID} tabIndex={-1} className="pane-frame" aria-label="목록" data-testid="grid-region">
-      <Slot name="grid" fallback={<p className="pane-empty">목록을 불러오는 중…</p>} />
+      <Slot name="grid" fallback={<WaitPanel className="view-state" label="목록을 불러오는 중…" />} />
     </main>
   );
 }
 
 /** The stage's left panel and the page: side by side, or (`drawer`) the page alone under the panel drawer. */
-function TreeAndGrid({ id, treeSize, drawer }: { id: string; treeSize: string; drawer: boolean }) {
+export function TreeAndGrid({ id, treeSize, drawer }: { id: string; treeSize: string; drawer: boolean }) {
   if (drawer) {
     return (
       <>
@@ -62,12 +63,6 @@ function InlineTreeAndGrid({ id, treeSize }: { id: string; treeSize: string }) {
         <GridPane />
       </Panel>
     </Group>
-  );
-}
-
-export function TwoPanes({ narrow, treeDrawer }: { narrow: boolean; treeDrawer: boolean }) {
-  return (
-    <TreeAndGrid id="rapidtriage-console-2col" treeSize={narrow ? "28%" : TREE_DEFAULT} drawer={treeDrawer} />
   );
 }
 

@@ -1,13 +1,11 @@
-import { useQuery } from "@tanstack/react-query";
 import { useEffect } from "react";
-import { announce } from "../../a11y";
-import { getReviewCounts } from "../../api/caseDb";
-import { useRunWithoutResults } from "../../state/hooks";
+import { useReviewCounts } from "../stages/useReviewCounts";
 import { useRunLive } from "../tree/adapter";
 import { useTreeCommands } from "../tree/commands";
 import { useCaseLinks, useRunCaseLink } from "./caseLink";
 import { registerCaseCommands } from "./commands";
 import { useCaseDialogs } from "./dialogs";
+import { useReplacedRuns } from "./forgetRun";
 import "./case.css";
 import { lazyFeature } from "../../components/lazyFeature";
 
@@ -23,28 +21,16 @@ const CaseWizard = lazyFeature(() => import("./CaseWizard").then((m) => m.CaseWi
 const ImportDialog = lazyFeature(() => import("./ImportDialog").then((m) => m.ImportDialog));
 const RunDialog = lazyFeature(() => import("./RunDialog").then((m) => m.RunDialog));
 const ReportDialog = lazyFeature(() => import("./ReportDialog").then((m) => m.ReportDialog));
+const HashListsDialog = lazyFeature(() => import("../search/HashListsDialog").then((m) => m.HashListsDialog));
 
-/**
- * Mount ONCE inside the shell (S1 Layout): registers every case.* / search.* /
- * export.* / tree.* command and hosts the dialogs and the notice toast.
- * `runId` is the run of the current route (null when no case is open).
- */
 export function CaseFeature({ runId }: { runId: string | null }) {
   const live = useRunLive(runId);
   const open = useCaseDialogs((s) => s.open);
   const deleteRunId = useCaseDialogs((s) => s.deleteRunId);
-  const notice = useCaseDialogs((s) => s.notice);
   const close = useCaseDialogs((s) => s.close);
   const setNotice = useCaseDialogs((s) => s.setNotice);
 
-  const noResults = useRunWithoutResults(runId);
-  const review = useQuery({
-    queryKey: ["review-counts", runId],
-    queryFn: () => getReviewCounts(runId as string),
-    enabled: Boolean(runId) && !noResults,
-    retry: false,
-  });
-  const reportCandidates = review.data?.report_candidates;
+  const reportCandidates = useReviewCounts(runId).data?.report_candidates;
 
   // Case / evidence of the open run (commands' disabled reasons, citation prefix).
   useRunCaseLink(runId);
@@ -53,14 +39,8 @@ export function CaseFeature({ runId }: { runId: string | null }) {
   // biome-ignore lint/correctness/useExhaustiveDependencies: `link` only triggers the re-register
   useEffect(() => registerCaseCommands({ reportCandidates }), [reportCandidates, link]);
   useTreeCommands(runId);
+  useReplacedRuns();
   const target = useCaseDialogs((s) => s.target);
-
-  useEffect(() => {
-    if (!notice) return;
-    announce(notice, { politeness: useCaseDialogs.getState().noticeAssertive ? "assertive" : "polite" });
-    const timer = window.setTimeout(() => setNotice(""), 6000);
-    return () => window.clearTimeout(timer);
-  }, [notice, setNotice]);
 
   return (
     <>
@@ -99,6 +79,7 @@ export function CaseFeature({ runId }: { runId: string | null }) {
           onClose={close}
         />
       )}
+      {open === "hash-lists" && <HashListsDialog runId={runId} onClose={close} />}
       {open === "delete" && deleteRunId && (
         <DeleteCaseDialog runId={deleteRunId} currentRunId={runId} onClose={close} onNotice={setNotice} />
       )}

@@ -11,10 +11,10 @@ import { getRunTree } from "../../api/runs";
 import { WaitPanel } from "../../components/WaitPanel";
 import { type CollectionRef, type GridRow, sortsAcrossKinds } from "../../contracts/collection";
 import type { CommandContext } from "../../contracts/command";
-import { Icon } from "../../icons";
 import { storedText } from "../../state/evidenceView";
 import { useRoute as useShellRoute, useTimezone } from "../../state/hooks";
-import { headerZone, zoneName } from "../../utils/time";
+import { readStored, writeStored } from "../../state/storage";
+import { zoneName, zoneShort } from "../../utils/time";
 import { setColumnFilter } from "../filters/columnFilters";
 import type { FilterBarVariant } from "../filters/FilterBar";
 import { hasActiveFilters } from "../filters/filterModel";
@@ -22,7 +22,8 @@ import { useFilterStore } from "../filters/filterStore";
 import { hasClock } from "../filters/rowConditions";
 import { noteKindTypeCounts, useCatalog } from "../flags/catalog";
 import { mergedKindNode } from "../tree/model";
-import { useDensity, useGridLocalStore, useRoute, useSelection, useToast, useViewerTarget } from "./adapter";
+import { ErrorState } from "../views/ViewState";
+import { toast, useDensity, useGridLocalStore, useRoute, useSelection, useViewerTarget } from "./adapter";
 import { BatchBar, batchBarState } from "./BatchBar";
 import { ColumnFilterRow } from "./ColumnFilterRow";
 import { ColumnNote, columnNoteScope } from "./ColumnNote";
@@ -78,6 +79,7 @@ import "./gridStates.css";
 import "./gridColumns.css";
 
 const EMPTY_ROWS: GridRow[] = [];
+const PRESET_KEY = "rapidtriage.grid.preset";
 const PRESETS: readonly GridPreset[] = ["analysis", "compact", "source", "axiom"];
 
 export interface DataGridProps {
@@ -90,13 +92,12 @@ export interface DataGridProps {
 }
 
 function readPreset(fallback: GridPreset): GridPreset {
-  try {
-    const stored = window.localStorage.getItem("rapidtriage.grid.preset");
-    if (stored && (PRESETS as readonly string[]).includes(stored)) return stored as GridPreset;
-  } catch {
-    // Storage may be unavailable; the default preset applies.
-  }
-  return fallback;
+  return PRESETS.find((preset) => preset === readStored(PRESET_KEY)) ?? fallback;
+}
+
+function extractSentence({ summary }: RunExtractResult): string {
+  const skipped = summary.skipped_count > 0 ? ` · 건너뜀 ${formatCount(summary.skipped_count)}건` : "";
+  return `추출 ${formatCount(summary.extracted_count)}건 / 선택 ${formatCount(summary.selected_count)}건${skipped}`;
 }
 
 function visibilityFor(columns: ColumnSpec[], preset: GridPreset): VisibilityState {
@@ -110,7 +111,7 @@ export function DataGrid(props: DataGridProps = {}) {
   const runId = props.runId !== undefined ? props.runId : route.runId;
   // Time headers name the display zone once ("시각 (KST)"); a zone change renames them.
   const { timezone } = useTimezone();
-  const timeHeaderZone = headerZone(timezone);
+  const timeHeaderZone = zoneShort(timezone, new Date());
   const ref = props.collection ?? route.collection;
   const def = collectionDef(ref.id);
   // A 유형 filter of one artifact-type family (다운로드 · USB · SAM …) picks that family's columns.
@@ -154,7 +155,7 @@ export function DataGrid(props: DataGridProps = {}) {
   }, [ref.id, ref.kind, kindTypeCounts]);
   // Analysis rows (R3 §3.3): the node's `f:source` server filter (타임스탬프 불일치, $LogFile), the
   // carve job, or the loaded rows' one artifact-type family picks catalogue columns too.
-  const routeColumnFilters = useFilterStore((s) => s.filters.columns);
+  const columnFilters = useFilterStore((s) => s.filters.columns);
   // Artifacts (and analysis job rows) are sorted by the server (whole kind / whole job), never
   // client-side over the loaded pages.
   const isAnalysis = ref.id === "analysis";
@@ -205,32 +206,26 @@ export function DataGrid(props: DataGridProps = {}) {
     typeFamily,
     catalogVersion: catalog.version,
     kindCountsRev,
-    routeColumnFilters,
+    routeColumnFilters: columnFilters,
     loadedRows,
     promotedKeys,
   });
   const { density, setDensity } = useDensity();
   const selection = useSelection();
   const viewer = useViewerTarget();
-  const toast = useToast();
 
   const [preset, setPreset] = useState<GridPreset>(() => readPreset(props.initialPreset ?? "analysis"));
   const [visibility, setVisibility] = useState<VisibilityState>(() => visibilityFor(baseColumns, preset));
   const [sorting, setSorting] = useState<SortingState>([]);
-  const columnFilters = useFilterStore((s) => s.filters.columns);
-  const storeTypes = useFilterStore((s) => s.filters.types);
   const storePath = useFilterStore((s) => s.filters.path);
   const filtersActive = useFilterStore((s) => hasActiveFilters(s.filters));
   const patchFilters = useFilterStore((s) => s.patchFilters);
   const [filterRowOpen, setFilterRowOpen] = useState(() => (columnFilters?.length ?? 0) > 0);
   const filterRowShown = !reporting && filterRowOpen && ref.id !== "intake";
-  const onColumnFilter = useCallback(
-    (col: string, op: "<" | ">" | ":", value: string) => {
-      const current = useFilterStore.getState().filters.columns ?? [];
-      patchFilters({ columns: setColumnFilter(current, col, op, value) });
-    },
-    [patchFilters],
-  );
+  const onColumnFilter = (col: string, op: "<" | ">" | ":", value: string) => {
+    const current = useFilterStore.getState().filters.columns ?? [];
+    patchFilters({ columns: setColumnFilter(current, col, op, value) });
+  };
   const [columnSizing, setColumnSizing] = useState<ColumnSizingState>({});
   /** Default columns the user showed explicitly: never hidden for width / missing values. */
   const [pinnedColumns, setPinnedColumns] = useState<ReadonlySet<string>>(() => new Set());
@@ -238,7 +233,9 @@ export function DataGrid(props: DataGridProps = {}) {
   const { menuAnchor, menuRow, menuId, openMenu, closeMenu, onMenuButton } = useRowMenuState(setFocusIdx);
   const [tagPromptOpen, setTagPromptOpen] = useState(false);
   const [extractResult, setExtractResult] = useState<RunExtractResult | null>(null);
-  /** Last server-sort refusal ("unsupported"), shown in the sort status line until the next sort. */
+  useEffect(() => {
+    if (extractResult) announce(extractSentence(extractResult));
+  }, [extractResult]);
 
   const scrollRef = useRef<HTMLDivElement>(null);
   // Visible grid width (for fitColumnWidths); 0 until measured (and in jsdom).
@@ -351,7 +348,7 @@ export function DataGrid(props: DataGridProps = {}) {
     preset === "axiom" ? DENSITY_ROW_HEIGHT.comfortable : 0,
     stackedShown ? STACKED_ROW_HEIGHT : 0,
   );
-  const toggleColumn = useCallback((id: string, visible: boolean) => {
+  const toggleColumn = (id: string, visible: boolean) => {
     // Showing a column is explicit: it stays on screen however narrow the grid gets.
     setPinnedColumns((prev) => {
       if (prev.has(id) === visible) return prev;
@@ -361,7 +358,7 @@ export function DataGrid(props: DataGridProps = {}) {
       return next;
     });
     setVisibility((prev) => ({ ...prev, [id]: visible }));
-  }, []);
+  };
 
   const { table, visibleColumns, specById, headerNotes, specs, widths, totalWidth, lefts, stickyWidth } =
     useGridTable({
@@ -394,18 +391,16 @@ export function DataGrid(props: DataGridProps = {}) {
     [compactMode, displayRows, cq.getRow],
   );
 
-  const { followRef, clampedFocus, focusIdxRef, virtualizer, virtualItems, firstVisible, lastVisible } =
-    useGridWindow({
-      cq,
-      compactMode,
-      displayCount,
-      getDisplayRow,
-      focusIdx,
-      setFocusIdx,
-      rowHeight,
-      scrollRef,
-    });
-  const { loadMore } = cq;
+  const { followRef, clampedFocus, virtualizer, virtualItems, firstVisible, lastVisible } = useGridWindow({
+    cq,
+    compactMode,
+    displayCount,
+    getDisplayRow,
+    focusIdx,
+    setFocusIdx,
+    rowHeight,
+    scrollRef,
+  });
 
   const focusedRow = clampedFocus >= 0 ? getDisplayRow(clampedFocus) : undefined;
   const selectedKeys = selection.selectedKeys;
@@ -464,7 +459,7 @@ export function DataGrid(props: DataGridProps = {}) {
     pendingRange,
     cancelRange,
     anchorRef,
-    focusIdxRef,
+    clampedFocus,
     userNavigated,
     wantDomFocus,
     displayCount,
@@ -475,15 +470,12 @@ export function DataGrid(props: DataGridProps = {}) {
     virtualizer,
   });
 
-  const openRow = useCallback(
-    (row: GridRow, mode?: import("../../contracts/viewer").ViewerMode) => {
-      if (!runId) return;
-      publish(buildViewerTarget(runId, row, mode));
-      setRow(row.ref);
-      viewer.requestFocus();
-    },
-    [runId, publish, setRow, viewer],
-  );
+  const openRow = (row: GridRow, mode?: import("../../contracts/viewer").ViewerMode) => {
+    if (!runId) return;
+    publish(buildViewerTarget(runId, row, mode));
+    setRow(row.ref);
+    viewer.requestFocus();
+  };
 
   const pageRows = Math.max(1, virtualItems.length > 4 ? lastVisible - firstVisible - 12 : 10);
 
@@ -506,17 +498,10 @@ export function DataGrid(props: DataGridProps = {}) {
     openMenu,
   });
 
-  const onToggleCheckbox = useCallback(
-    (index: number, checked: boolean) => toggleAt(index, checked),
-    [toggleAt],
-  );
-
   useSlashFocus(filterRef);
 
-  const selectedRows = useCallback(
-    () => [...selectedKeys].map((key) => rowsByKey.get(key)).filter((r): r is GridRow => !!r),
-    [selectedKeys, rowsByKey],
-  );
+  const selectedRows = () =>
+    [...selectedKeys].map((key) => rowsByKey.get(key)).filter((r): r is GridRow => !!r);
   // Rows on screen: the filtered/sorted rows (compact mode) or every loaded page.
   const displayKeys = useMemo(
     () => (compactMode ? new Set(displayRows.map((r) => r.rowKey)) : null),
@@ -556,7 +541,6 @@ export function DataGrid(props: DataGridProps = {}) {
     refetch: cq.refetch,
     showExtract: setExtractResult,
     openTagPrompt: () => setTagPromptOpen(true),
-    runIsActive: false,
     // Uniform / empty columns hidden on screen still go to the CSV (review P2-1).
     getExportColumns: () =>
       exportColumnSpecs(
@@ -596,10 +580,10 @@ export function DataGrid(props: DataGridProps = {}) {
     runIsActive: false,
   };
 
-  const returnToGrid = useCallback(() => {
+  const returnToGrid = () => {
     const el = scrollRef.current?.querySelector<HTMLElement>("[data-index][tabindex='0']");
     el?.focus();
-  }, []);
+  };
 
   // One polite sentence per result of a query the analyst asked for (collection, filters, sort).
   // Background refetches (job polling, review overlays) that only change the count stay silent,
@@ -662,12 +646,6 @@ export function DataGrid(props: DataGridProps = {}) {
   // WHY: past the server's scan cap this is the number of evidence rows loaded; "250건" would read as the whole result.
   const countIsLoadedRows = !compactMode && cq.result.count === null && cq.truncated;
 
-  const lastToast = toast.toasts.at(-1);
-  useEffect(() => {
-    if (lastToast)
-      announce(lastToast.message, { politeness: lastToast.tone === "error" ? "assertive" : "polite" });
-  }, [lastToast]);
-
   // 유형(정확히) suggestions: the run's artifact types (`/tree` artifact_type_counts) + loaded rows.
   const typeSuggestions = useMemo(() => {
     if (ref.id !== "artifacts" || !filterRowShown) return [];
@@ -688,7 +666,7 @@ export function DataGrid(props: DataGridProps = {}) {
     ? [...columnNotes.map((note) => specById.get(note.id)), ...specs].find((spec) => spec?.emptyHint)
         ?.emptyHint
     : undefined;
-  const statusLines = gridStatusLines(cq, ntfsJoin);
+  const statusLines = gridStatusLines(cq, ntfsJoin, exactResultCount);
   const emptyState = gridEmptyState({
     runId,
     ref,
@@ -704,13 +682,11 @@ export function DataGrid(props: DataGridProps = {}) {
     clientTextFilter,
     compactMode,
     emptyText: def.emptyText,
+    folderOnly: ref.id === "files" && shell.route.dir !== undefined && !shell.route.rec,
   });
 
   const serverFiltering =
-    cq.serverColumnFilters || storeTypes.length > 0 || Boolean(storePath) || serverTextFilter;
-  const loadingMessage = serverFiltering
-    ? "서버에서 조건에 맞는 행을 찾는 중입니다 … (큰 유형은 수 초 걸릴 수 있습니다)"
-    : "목록을 불러오는 중입니다 …";
+    cq.serverColumnFilters || filterTypes.length > 0 || Boolean(storePath) || serverTextFilter;
 
   // Stage toolbar (visual-polish S2): 검토 = review status + tag, 보고 = output kind; 탐색 = filter popover.
   const toolbarVariant: FilterBarVariant =
@@ -718,10 +694,8 @@ export function DataGrid(props: DataGridProps = {}) {
   // 종류 choices come from the UNFILTERED rows (useCollectionQuery → filter store typeOptions):
   // picking one kind must not make the others disappear from the menu (review B2-4).
   const typeOptions = useFilterStore((s) => s.typeOptions);
-  const kindOptions = useMemo(
-    () => (ref.id === "outputs" ? [...typeOptions].sort((a, b) => a.localeCompare(b, "ko")) : undefined),
-    [ref.id, typeOptions],
-  );
+  const kindOptions =
+    ref.id === "outputs" ? [...typeOptions].sort((a, b) => a.localeCompare(b, "ko")) : undefined;
 
   const { flagNotices, channelGroupLabels } = useRunTreeNotices(ref, runTree.data);
 
@@ -788,11 +762,7 @@ export function DataGrid(props: DataGridProps = {}) {
   );
   const choosePreset = (next: GridPreset) => {
     setPreset(next);
-    try {
-      window.localStorage.setItem("rapidtriage.grid.preset", next);
-    } catch {
-      // Preset simply does not persist.
-    }
+    writeStored(PRESET_KEY, next);
   };
 
   return (
@@ -809,12 +779,6 @@ export function DataGrid(props: DataGridProps = {}) {
           : undefined
       }
     >
-      {ref.id === "review" && (
-        <div className="grid-colnote">
-          원본 추출은 파일 전체를 복사합니다. 태그하지 않은 기록도 포함될 수 있습니다. 선택 행만 필요하면
-          CSV를 사용하세요.
-        </div>
-      )}
       {reporting && (
         <ReportStrip
           columns={reportColumns}
@@ -845,7 +809,13 @@ export function DataGrid(props: DataGridProps = {}) {
         display={reporting ? undefined : { preset, onPreset: choosePreset, density, onDensity: setDensity }}
         resultCount={
           runId
-            ? { count: cq.isLoading ? null : resultCount, loading: cq.isLoading, atLeast: countIsLoadedRows }
+            ? {
+                // WHY: a list that failed to load has no count; "0건" would read as no such evidence.
+                count: cq.isLoading || (cq.error && displayCount === 0) ? null : resultCount,
+                loading: cq.isLoading,
+                loadingMore: cq.isFetching && !cq.fetchingFirstPage,
+                atLeast: countIsLoadedRows,
+              }
             : undefined
         }
         trailing={reporting ? undefined : columnMenu}
@@ -860,6 +830,12 @@ export function DataGrid(props: DataGridProps = {}) {
         }
       />
 
+      {ref.id === "review" && (
+        <div className="grid-colnote">
+          원본 추출은 파일 전체를 복사합니다. 태그하지 않은 기록도 포함될 수 있습니다. 선택 행만 필요하면
+          CSV를 사용하세요.
+        </div>
+      )}
       <GridNotices
         sortStatus={
           serverSorted
@@ -873,12 +849,7 @@ export function DataGrid(props: DataGridProps = {}) {
       />
 
       {cq.error && displayCount > 0 ? (
-        <div className="grid-error" role="alert">
-          <span>목록을 불러오지 못했습니다. {cq.error.message}</span>
-          <button type="button" className="grid-btn" onClick={cq.refetch}>
-            다시 시도
-          </button>
-        </div>
+        <ErrorState banner message={`목록을 불러오지 못했습니다. ${cq.error.message}`} onRetry={cq.refetch} />
       ) : null}
 
       <div className="grid-frame" style={{ "--grid-head-height": `${gridHeadHeight}px` } as CSSProperties}>
@@ -949,7 +920,7 @@ export function DataGrid(props: DataGridProps = {}) {
                     onMenuButton={onMenuButton}
                     menuOpen={menuAnchor !== null && menuRow === item.index}
                     menuId={menuId}
-                    onToggle={onToggleCheckbox}
+                    onToggle={toggleAt}
                     ariaRowOffset={headRows + 1}
                     headerZone={timeHeaderZone}
                   />
@@ -961,14 +932,8 @@ export function DataGrid(props: DataGridProps = {}) {
             ) : null}
           </div>
           {cq.error && displayCount === 0 ? (
-            <div className="grid-error-card" role="alert">
-              <span className="grid-empty-icon" aria-hidden="true">
-                <Icon name="alert" />
-              </span>
-              <p className="grid-empty-text">목록을 불러오지 못했습니다. {cq.error.message}</p>
-              <button type="button" className="button" onClick={cq.refetch}>
-                다시 시도
-              </button>
+            <div className="grid-failed">
+              <ErrorState message={`목록을 불러오지 못했습니다. ${cq.error.message}`} onRetry={cq.refetch} />
             </div>
           ) : null}
         </div>
@@ -1020,20 +985,14 @@ export function DataGrid(props: DataGridProps = {}) {
         loadedCount={cq.loadedCount}
         canLoadMore={compactMode && cq.canLoadMore}
         scanned={cq.scanned}
-        onLoadMore={loadMore}
+        onLoadMore={cq.loadMore}
         loading={cq.isFetching}
-        loadingText={displayCount === 0 && cq.isLoading ? loadingMessage : undefined}
+        failed={Boolean(cq.error) && displayCount === 0}
         scope={cq.category ? categoryScopeText(cq.category) : undefined}
       />
       {extractResult ? (
-        <section className="grid-extract" role="status" aria-label="추출 결과">
-          <strong>
-            추출 {formatCount(extractResult.summary.extracted_count)}건 / 선택{" "}
-            {formatCount(extractResult.summary.selected_count)}건
-            {extractResult.summary.skipped_count > 0
-              ? ` · 건너뜀 ${formatCount(extractResult.summary.skipped_count)}건`
-              : ""}
-          </strong>
+        <section className="grid-extract" aria-label="추출 결과">
+          <strong>{extractSentence(extractResult)}</strong>
           {extractResult.skipped.slice(0, 3).map((item) => (
             <span key={item.original_path} className="grid-note">
               {item.original_path}: {item.reason}
@@ -1041,7 +1000,7 @@ export function DataGrid(props: DataGridProps = {}) {
           ))}
           <button
             type="button"
-            className="grid-btn"
+            className="button"
             disabled={extractResult.summary.extracted_count === 0}
             onClick={() => {
               downloadFile(extractResult.download_url, `${extractResult.name}.zip`).catch((error: unknown) =>
@@ -1054,7 +1013,7 @@ export function DataGrid(props: DataGridProps = {}) {
           >
             ZIP 내려받기
           </button>
-          <button type="button" className="grid-btn grid-btn-quiet" onClick={() => setExtractResult(null)}>
+          <button type="button" className="button ghost push-end" onClick={() => setExtractResult(null)}>
             닫기
           </button>
         </section>

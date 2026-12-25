@@ -48,7 +48,8 @@ describe("reviewer name prompt", () => {
     mockFetch(nobody);
     render(<Prompt />);
     const written = firstVerdict();
-    await screen.findByRole("dialog");
+    const input = await screen.findByRole("textbox", { name: "검토자 이름" });
+    await waitFor(() => expect(document.activeElement).toBe(input));
     fireEvent.keyDown(document, { key: "Escape" });
     await waitFor(() => expect(written).toHaveBeenCalledWith(author.DEFAULT_REVIEWER));
     const second = firstVerdict();

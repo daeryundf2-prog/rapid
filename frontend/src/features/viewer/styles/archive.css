@@ -9,11 +9,6 @@
   margin-bottom: var(--space-2);
 }
 
-.archive-kinds .viewer-button[aria-pressed="true"] {
-  background: var(--bg-selected);
-  border-color: var(--focus);
-}
-
 .archive-encrypted-count {
   font-size: var(--fs-table-aux);
   color: var(--text-muted);
@@ -28,24 +23,13 @@
   color: var(--text-muted);
 }
 
-/* Fill the pane: the name column wraps so sizes and times stay in view. */
-.viewer-table.archive-table {
-  width: 100%;
-}
-
 .archive-table .archive-name {
   min-width: 9em;
   overflow-wrap: break-word;
 }
 
-.archive-table .archive-num,
 .archive-table .archive-time {
-  font-variant-numeric: tabular-nums;
   white-space: nowrap;
-}
-
-.archive-table .archive-num {
-  text-align: right;
 }
 
 .archive-open {

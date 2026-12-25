@@ -70,7 +70,7 @@ export function RunOptionsFields({
 
       <button
         type="button"
-        className="button"
+        className="button case-more"
         aria-expanded={advanced}
         aria-controls={id("advanced")}
         onClick={() => onAdvancedChange(!advanced)}
@@ -78,8 +78,7 @@ export function RunOptionsFields({
         고급 옵션 {advanced ? "접기" : "펼치기"}
       </button>
       {advanced && (
-        <fieldset id={id("advanced")} className="case-field">
-          <legend>고급 옵션</legend>
+        <fieldset id={id("advanced")} className="case-pairs" aria-label="고급 옵션">
           <div className="case-field">
             <label htmlFor={id("input-kind")}>입력 종류</label>
             <select
@@ -94,40 +93,48 @@ export function RunOptionsFields({
               ))}
             </select>
           </div>
-          <label htmlFor={id("max-mb")}>최대 추출 크기 (MB, 0 = 제한 없음)</label>
-          <input
-            id={id("max-mb")}
-            type="number"
-            min={0}
-            value={form.maxExtractMb}
-            onChange={(e) => onChange("maxExtractMb", e.target.value)}
-          />
-          {errors.maxExtractMb && <p className="case-error">{errors.maxExtractMb}</p>}
-          <label htmlFor={id("max-files")}>최대 파일 수 (0 = 제한 없음)</label>
-          <input
-            id={id("max-files")}
-            type="number"
-            min={0}
-            value={form.maxFileCount}
-            onChange={(e) => onChange("maxFileCount", e.target.value)}
-          />
-          {errors.maxFileCount && <p className="case-error">{errors.maxFileCount}</p>}
-          <label htmlFor={id("partition")}>E01 파티션 시작 섹터 (비우면 자동)</label>
-          <input
-            id={id("partition")}
-            type="number"
-            min={0}
-            value={form.partitionSector}
-            onChange={(e) => onChange("partitionSector", e.target.value)}
-          />
-          {errors.partitionSector && <p className="case-error">{errors.partitionSector}</p>}
-          <label htmlFor={id("feeds")}>알려진 정상(known-good) 해시 목록 경로 (한 줄에 하나)</label>
-          <textarea
-            id={id("feeds")}
-            rows={2}
-            value={form.knownGoodFeeds}
-            onChange={(e) => onChange("knownGoodFeeds", e.target.value)}
-          />
+          <div className="case-field">
+            <label htmlFor={id("partition")}>E01 파티션 시작 섹터 (비우면 자동)</label>
+            <input
+              id={id("partition")}
+              type="number"
+              min={0}
+              value={form.partitionSector}
+              onChange={(e) => onChange("partitionSector", e.target.value)}
+            />
+            {errors.partitionSector && <p className="error-text">{errors.partitionSector}</p>}
+          </div>
+          <div className="case-field">
+            <label htmlFor={id("max-mb")}>최대 추출 크기 (MB, 0 = 제한 없음)</label>
+            <input
+              id={id("max-mb")}
+              type="number"
+              min={0}
+              value={form.maxExtractMb}
+              onChange={(e) => onChange("maxExtractMb", e.target.value)}
+            />
+            {errors.maxExtractMb && <p className="error-text">{errors.maxExtractMb}</p>}
+          </div>
+          <div className="case-field">
+            <label htmlFor={id("max-files")}>최대 파일 수 (0 = 제한 없음)</label>
+            <input
+              id={id("max-files")}
+              type="number"
+              min={0}
+              value={form.maxFileCount}
+              onChange={(e) => onChange("maxFileCount", e.target.value)}
+            />
+            {errors.maxFileCount && <p className="error-text">{errors.maxFileCount}</p>}
+          </div>
+          <div className="case-field is-wide">
+            <label htmlFor={id("feeds")}>알려진 정상 해시 목록 경로 (한 줄에 하나)</label>
+            <textarea
+              id={id("feeds")}
+              rows={2}
+              value={form.knownGoodFeeds}
+              onChange={(e) => onChange("knownGoodFeeds", e.target.value)}
+            />
+          </div>
           <label htmlFor={id("hide-known-good")}>
             <input
               id={id("hide-known-good")}
@@ -137,7 +144,7 @@ export function RunOptionsFields({
             />{" "}
             알려진 정상 항목 숨기기
           </label>
-          {errors.hideKnownGood && <p className="case-error">{errors.hideKnownGood}</p>}
+          {errors.hideKnownGood && <p className="error-text">{errors.hideKnownGood}</p>}
           <label htmlFor={id("dry-run")}>
             <input
               id={id("dry-run")}
@@ -165,7 +172,7 @@ export function RunOptionsFields({
             />{" "}
             파일 추출
           </label>
-          {errors.extract && <p className="case-error">{errors.extract}</p>}
+          {errors.extract && <p className="error-text">{errors.extract}</p>}
         </fieldset>
       )}
       <div hidden={!advanced}>{children}</div>

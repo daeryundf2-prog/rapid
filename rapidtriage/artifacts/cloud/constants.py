@@ -6,6 +6,9 @@ import re
 
 PROVIDER_NAME = "cloud-export-artifacts"
 PARSER_VERSION = "cloud-export-v5"
+EXPORT_NOT_CHECKED = (
+    "Deleted state, retention or eDiscovery holds and the completeness of the provider's export were not checked."
+)
 CLOUD_JSON_SUFFIXES = {".json"}
 CLOUD_CSV_SUFFIXES = {".csv"}
 CLOUD_ARCHIVE_SUFFIXES = {".zip"}

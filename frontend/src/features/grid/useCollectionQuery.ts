@@ -86,8 +86,6 @@ export interface CollectionQueryResult {
   artifactKindStarts: ReadonlyMap<string, number> | undefined;
   /** Every loaded row in collection order (client filter/sort run over this). */
   loadedRows: GridRow[];
-  // WHY: rows before client column filters, so a default-hidden group of evidence rows can still be counted.
-  unfilteredRows: GridRow[];
   /** Ask for the pages covering [start, end] (+ the next page, prefetched). */
   ensureRange: (start: number, end: number) => void;
   /** Ask for the first not-yet-loaded page after the loaded ones (compact/filter mode scrolling). */
@@ -220,10 +218,7 @@ export function useCollectionQuery(
   // The run's known artifact types (`/tree`): a 유형 column text selects those containing it.
   const serverTypes = options.typeOptions ?? NO_TYPES;
   // Server-capable filters (path_contains, kind=, extension) fold into the query; the rest stay client-side.
-  const query = useMemo(
-    () => applyFiltersToQuery(rawQuery, filters, serverTypes, timezone),
-    [rawQuery, filters, serverTypes, timezone],
-  );
+  const query = applyFiltersToQuery(rawQuery, filters, serverTypes, timezone);
   const plan = useMemo(
     () => partitionFilters(rawQuery.ref, filters, serverTypes, timezone),
     [rawQuery.ref, filters, serverTypes, timezone],
@@ -234,7 +229,10 @@ export function useCollectionQuery(
   const queryClient = useQueryClient();
   const def = collectionDef(query.ref.id);
   const pageSize = query.limit > 0 ? query.limit : PAGE_SIZE;
-  const revision = useArtifactRunRevision(query.ref.id === "artifacts" ? runId : null);
+  // WHY: timeline events name their artifact by record index, so both listings follow the imported revision.
+  const revision = useArtifactRunRevision(
+    query.ref.id === "artifacts" || query.ref.id === "timeline" ? runId : null,
+  );
   const baseKey = collectionQueryKey(runId, query, pageSize, revision);
   const keyString = JSON.stringify(baseKey);
 
@@ -483,7 +481,6 @@ export function useCollectionQuery(
       clientLabels: plan.clientLabels,
       loaded: unfilteredRows.length,
       shown: loadedRows.length,
-      serverTotal,
       capped,
       truncated: truncatedFlag,
       ...(serverMatched !== undefined ? { matched: serverMatched } : {}),
@@ -495,7 +492,6 @@ export function useCollectionQuery(
     plan,
     unfilteredRows.length,
     loadedRows.length,
-    serverTotal,
     capped,
     truncatedFlag,
     serverMatched,
@@ -517,7 +513,6 @@ export function useCollectionQuery(
     loadedCount: unfilteredRows.length,
     getRow,
     loadedRows,
-    unfilteredRows,
     ensureRange,
     loadMore,
     isLoading: results[0]?.isLoading ?? false,

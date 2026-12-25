@@ -46,6 +46,7 @@ MAX_BROWSER_INVENTORY_SAMPLE_FILES = 6
 MAX_BROWSER_INVENTORY_HASH_BYTES = 16 * 1024 * 1024
 MAX_BROWSER_STORAGE_CONTEXT_FILES = 16
 MAX_BROWSER_STORAGE_CONTEXT_BYTES = 256 * 1024
+BROWSER_STORAGE_HEADER_BYTES = 4096
 MAX_BROWSER_DEEP_FILE_HASH_BYTES = 64 * 1024 * 1024
 WEBCACHE_NAMES = {"webcachev01.dat"}
 WEBCACHE_TABLE_MARKERS = {
@@ -162,4 +163,12 @@ BROWSER_SECRET_HANDLING_WARNING = (
 AI_TRANSCRIPT_LIMITATIONS = (
     "Questions and answers are paired by their order in browser storage, not by a conversation id.",
     "Deleted fragments were not recovered and the service's own export was not compared.",
+)
+AI_STORAGE_READ_LIMITATION = (
+    f"Per profile at most {MAX_AI_STORAGE_FILES} storage files, {MAX_AI_STORAGE_FILE_BYTES:,} bytes of each file and "
+    f"{MAX_AI_CONVERSATION_ROWS} messages are read."
+)
+AI_EXPORT_READ_LIMITATION = (
+    f"Of an export at most {MAX_AI_STORAGE_FILE_BYTES:,} characters, {MAX_AI_CONVERSATION_ROWS} messages (of a JSONL file "
+    f"{MAX_AI_CONVERSATION_ROWS} lines) and, in a ZIP file, {MAX_AI_EXPORT_ARCHIVE_ENTRIES} entries are read."
 )

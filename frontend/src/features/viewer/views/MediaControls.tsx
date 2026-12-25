@@ -55,7 +55,7 @@ export function MediaControls({ playerRef, isVideo, rate, onRate, disabled }: Me
       </label>
       <button
         type="button"
-        className="viewer-button"
+        className="button"
         data-testid="media-seek-back"
         disabled={disabled}
         onClick={() => seek(-SEEK_STEP_SECONDS)}
@@ -64,7 +64,7 @@ export function MediaControls({ playerRef, isVideo, rate, onRate, disabled }: Me
       </button>
       <button
         type="button"
-        className="viewer-button"
+        className="button"
         data-testid="media-seek-forward"
         disabled={disabled}
         onClick={() => seek(SEEK_STEP_SECONDS)}
@@ -75,7 +75,7 @@ export function MediaControls({ playerRef, isVideo, rate, onRate, disabled }: Me
         <>
           <button
             type="button"
-            className="viewer-button"
+            className="button"
             data-testid="media-frame-back"
             disabled={disabled}
             onClick={() => frame(-1)}
@@ -85,7 +85,7 @@ export function MediaControls({ playerRef, isVideo, rate, onRate, disabled }: Me
           </button>
           <button
             type="button"
-            className="viewer-button"
+            className="button"
             data-testid="media-frame-forward"
             disabled={disabled}
             onClick={() => frame(1)}

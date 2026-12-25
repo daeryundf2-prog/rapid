@@ -8,6 +8,7 @@ export {
   familyChipLabel,
   HIDDEN_FILTER_COLUMNS,
   hiddenFilterLabel,
+  INDICATOR_KIND_LABELS,
   RECOVERY_METHOD_LABELS,
   removeChip,
   timeRangeText,

@@ -5,7 +5,6 @@ import { artifactTypeLabel, typeOptionsFor } from "../filters/typeLabels";
 import { BATCH_BAR_MIN, batchBarState } from "./BatchBar";
 import { makeRef, makeRow } from "./columns/common";
 import { outputDisplayName } from "./columns/outputs";
-import { OTHER_TYPE_COLOUR, typeColourIndex } from "./columns/StatusCells";
 import { emptyColumnIds } from "./gridUtils";
 import { rowMenuShortcut } from "./RowMenu";
 import type { ColumnSpec } from "./types";
@@ -92,19 +91,6 @@ describe("status chip mapping (review #11 / #24)", () => {
     expect(chipToneOf("RUNNING")).toBe("info");
     expect(chipToneOf(null)).toBe("");
     expect(chipToneOf("whatever")).toBe("");
-  });
-});
-
-describe("type dot colours (review #9)", () => {
-  it("spreads real types over tag-1…7 and reserves tag-8 for catch-all types", () => {
-    for (const type of ["browser-history", "windows-prefetch", "media-image", "a", "zzzz-long-type-name"]) {
-      const n = typeColourIndex(type);
-      expect(n).toBeGreaterThanOrEqual(1);
-      expect(n).toBeLessThanOrEqual(7);
-      expect(typeColourIndex(type)).toBe(n);
-    }
-    expect(OTHER_TYPE_COLOUR).toBe(8);
-    for (const other of ["other", "Unknown", "기타"]) expect(typeColourIndex(other)).toBe(8);
   });
 });
 

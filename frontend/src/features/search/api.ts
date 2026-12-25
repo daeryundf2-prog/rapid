@@ -86,6 +86,11 @@ export async function buildSearchIndex(runId: string): Promise<AnalysisState | n
   return normalizeAnalysis(raw);
 }
 
+/** WHY: the search body's schema (SearchOptionsBody) takes the hidden lists as `options.hide_hashsets`. */
+function hideOptions(hideHashLists: readonly string[] | undefined) {
+  return hideHashLists?.length ? { options: { hide_hashsets: hideHashLists } } : {};
+}
+
 function indexBuild(payload: unknown): string | undefined {
   const index = isRecord(payload) && isRecord(payload.index) ? payload.index : null;
   const build = index?.build_id;
@@ -114,13 +119,19 @@ export interface SearchIndexPage {
  */
 export async function querySearchIndex(
   runId: string,
-  request: { readonly q: string; readonly limit: number; readonly cursor?: string },
+  request: {
+    readonly q: string;
+    readonly limit: number;
+    readonly cursor?: string;
+    readonly hideHashLists?: readonly string[];
+  },
   signal?: AbortSignal,
 ): Promise<SearchIndexPage> {
   const raw = await queryApi<unknown>(
     `/api/runs/${enc(runId)}/search/query`,
     {
       q: request.q,
+      ...hideOptions(request.hideHashLists),
       aggregates: false,
       page: { limit: request.limit, ...(request.cursor ? { cursor: request.cursor } : {}) },
     },
@@ -158,8 +169,17 @@ export interface SearchCount {
 }
 
 /** `POST /search/count` for one search. */
-export async function countSearch(runId: string, q: string, signal?: AbortSignal): Promise<SearchCount> {
-  const raw = await queryApi<unknown>(`/api/runs/${enc(runId)}/search/count`, { terms: [{ q }] }, signal);
+export async function countSearch(
+  runId: string,
+  q: string,
+  hideHashLists: readonly string[],
+  signal?: AbortSignal,
+): Promise<SearchCount> {
+  const raw = await queryApi<unknown>(
+    `/api/runs/${enc(runId)}/search/count`,
+    { terms: [{ q }], ...hideOptions(hideHashLists) },
+    signal,
+  );
   const items = isRecord(raw) && Array.isArray(raw.items) ? raw.items : [];
   const item = isRecord(items[0]) ? items[0] : {};
   const domains = isRecord(item.by_domain) ? item.by_domain : {};

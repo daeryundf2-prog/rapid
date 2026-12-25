@@ -28,6 +28,7 @@ import {
   type MatchContext,
   searchHitTexts,
   searchMatch,
+  snippetContext,
 } from "./searchMatch";
 import { targetCell } from "./TargetCell";
 import { eventTypeLabel, TIMELINE_SOURCE_LABELS } from "./timeline";
@@ -137,7 +138,7 @@ function indexTypeLabel(raw: RawRow): string {
   return (
     mailItemLabel(fields.item_kind) ??
     artifactTypeLabel(type) ??
-    (documentKind ? `${documentKind.toUpperCase()} 문서` : "")
+    (documentKind ? `${documentKind.toUpperCase()} 문서` : raw.collection === "files" ? "파일" : "")
   );
 }
 
@@ -161,6 +162,7 @@ function indexRow(raw: RawRow): GridRow {
     source: collection,
     keywords: matched.filter(Boolean).join(", "),
     preview: isRecord(raw.snippet) ? str(raw.snippet.text) : "",
+    matchContext: snippetContext(raw.snippet),
     parentMail: parentMail(raw),
     namedMail: Boolean(isRecord(raw.fields) && raw.fields.item_kind) || isMailRow(raw.artifact_type),
     typeLabel: indexTypeLabel(raw),
@@ -288,7 +290,7 @@ export const searchCollection: CollectionDef = {
       render: matchContextCell,
       tooltip: (r) => {
         const context = r.fields.matchContext as MatchContext | null | undefined;
-        return context
+        return context?.field
           ? `${MATCH_FIELD_LABELS[context.field]}: ${contextText(context)}`
           : fieldStr(r, "preview");
       },

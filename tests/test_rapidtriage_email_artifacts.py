@@ -10,6 +10,7 @@ from pathlib import Path
 from rapidtriage.artifacts.email import (
     is_maildir_message,
 )
+from rapidtriage.artifacts.email.sources import collect_eml, collect_mail_container
 from rapidtriage.cli import build_parser, main
 
 
@@ -175,6 +176,27 @@ def write_email_fixture(root: Path) -> None:
             + b"IPM.Note\x00invoice.pdf\x00Inbox\x00Deleted Items\x00"
             + "secret mailbox keyword".encode("utf-16le")
         )
+
+    def test_an_unreadable_msg_says_how_many_strings_were_left_out(self) -> None:
+        with tempfile.TemporaryDirectory() as tmp:
+            path = Path(tmp) / "broken.msg"
+            path.write_bytes(b"\x00".join(b"candidate text %04d" % number for number in range(321)))
+            details = collect_mail_container(path).details
+            path.write_bytes(b"one short text")
+            whole = collect_mail_container(path).details
+        self.assertEqual((details["string_candidates_found"], len(details["string_candidates"])), (321, 200))
+        self.assertEqual((details["container_candidate_limit"], details["container_candidates_truncated"]), (200, True))
+        self.assertIn("Only 200 of the 321 string candidates found are listed.", details["legal_limitations"])
+        self.assertEqual((whole["string_candidates_found"], whole["container_candidates_truncated"]), (1, False))
+        self.assertFalse(any("candidates found" in text for text in whole["legal_limitations"]))
+
+    def test_a_message_says_that_its_signature_results_were_not_verified(self) -> None:
+        with tempfile.TemporaryDirectory() as tmp:
+            path = Path(tmp) / "signed.eml"
+            path.write_bytes(b"From: a@example.test\r\nSubject: s\r\nAuthentication-Results: mx; dkim=pass\r\n\r\nbody\r\n")
+            (row,) = collect_eml(path)
+        self.assertIn("DKIM", row.details["legal_limitations"][0])
+        self.assertIn("no signature was verified", row.details["legal_limitations"][0])
 
 
 class MaildirDetectionTests(unittest.TestCase):

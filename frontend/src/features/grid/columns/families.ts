@@ -43,78 +43,25 @@ import {
 import { folderName, MAIL_TIME_HINT, mailTimeMeaning, mailTimeZone, peopleText } from "./mail";
 import { shownPathCell } from "./PathCell";
 
-/** Korean reading of a timestamp kind (chip tooltip / accessible text). */
-export const TS_KIND_LABELS: Record<string, string> = {
-  // backend catalogue (rapidtriage/core/triage_rules/catalog/*.yaml)
+const TS_KIND_LABELS: Record<string, string> = {
   logged: "기록 시각",
-  "account-expires": "계정 만료",
-  "download-start": "다운로드 시작",
-  "download-end": "다운로드 완료",
-  "cache-response": "캐시 응답",
-  "cache-request": "캐시 요청",
-  "first-install": "최초 설치",
-  "last-accessed": "마지막 접근",
-  "last-connected": "마지막 연결",
-  "last-failed-logon": "마지막 로그온 실패",
-  "last-logon": "마지막 로그온",
-  "last-removal": "마지막 분리",
-  "last-updated": "마지막 갱신",
-  "last-used": "마지막 사용",
-  "last-visited": "마지막 방문",
-  "last-written": "키 마지막 기록",
-  "logon-start": "로그온 시작",
-  "logon-end": "로그오프",
-  "mft-modified": "MFT 변경",
   "password-last-set": "암호 변경",
-  "target-accessed": "대상 접근",
-  "target-created": "대상 생성",
-  "target-modified": "대상 수정",
   event: "이벤트 시각",
-  created: "생성",
-  modified: "수정",
-  accessed: "접근",
   mft: "MFT 변경",
   last: "마지막",
   first: "최초",
-  run: "실행",
-  installed: "설치",
-  registered: "등록",
-  logon: "로그온",
   password: "암호 변경",
   account: "계정 생성",
-  sent: "발신",
   server: "서버 시각",
-  visited: "방문",
-  download: "다운로드",
-  upload: "업로드",
-  expires: "만료",
-  captured: "촬영",
-  taken: "촬영",
-  digitized: "디지털화",
-  edited: "편집",
-  gps: "GPS 시각",
   target: "대상 파일 시각",
-  // r2 M2: calendar-event start / end
-  start: "시작",
-  end: "종료",
-  // R5 L2: StartupApproved disabled time
-  disabled: "사용 안 함 설정",
   // older spellings (families mock / earlier servers)
   first_seen: "최초 확인",
   last_run: "최근 실행",
-  mft_changed: "MFT 변경",
-  deleted: "삭제",
   key_lastwrite: "키 마지막 기록",
-  received: "수신",
   read: "읽음",
-  visit: "방문",
   capture: "촬영",
   printed: "인쇄",
-  last_logon: "마지막 로그온",
   last_connect: "마지막 연결",
-  first_install: "최초 설치",
-  last_removal: "마지막 분리",
-  download_end: "다운로드 완료",
 };
 
 /** Korean name of a timestamp kind; an unknown id reads "시각 종류: <id>" rather than bare English. */
@@ -286,6 +233,9 @@ export function prefetchVolumesText(value: unknown): string {
     .join("; ");
 }
 
+/** WHY: the EXIF format writes a date with colons and no zone ("2026:04:24 09:30:00"). */
+const EXIF_TIME = /^(\d{4}):(\d{2}):(\d{2})(?= \d{2}:\d{2}:\d{2}$)/;
+
 /** WHY: outputs made before mail records named the source zone of their timestamps carry no label; an offset-free mail time is still a wall clock. */
 function columnTimeZone(
   def: CatalogColumn,
@@ -293,7 +243,9 @@ function columnTimeZone(
   hit: { value: unknown; from: string },
 ): string | null {
   return (
-    detailTimeZone(details, hit.from, hit.value) ?? (def.key === "sent_at" ? mailTimeZone(hit.value) : null)
+    detailTimeZone(details, hit.from, hit.value) ??
+    (def.key === "sent_at" ? mailTimeZone(hit.value) : null) ??
+    (typeof hit.value === "string" && EXIF_TIME.test(hit.value) ? "exif-local" : null)
   );
 }
 
@@ -307,7 +259,8 @@ function displayValue(
   const reading = catalogValueReading(def, value);
   if (reading) return reading;
   if (def.format === "time" && (typeof value === "string" || typeof value === "number")) {
-    return formatGridTime(value, currentTimezone(), sourceZone);
+    const written = typeof value === "string" ? value.replace(EXIF_TIME, "$1-$2-$3") : value;
+    return formatGridTime(written, currentTimezone(), sourceZone);
   }
   // A list of times (Prefetch's 8 run times): each in the display timezone, never raw UTC.
   if (def.format === "time" && Array.isArray(value)) {
@@ -334,7 +287,10 @@ function displayValue(
     const names = value
       .map((item) =>
         isRecord(item)
-          ? flatValue(item.name ?? item.filename ?? item.file_name ?? item.path ?? item.url ?? "")
+          ? flatValue(item.name ?? item.filename ?? item.file_name ?? item.path ?? item.url ?? "") ||
+            (item.value !== undefined && item.count !== undefined
+              ? `${flatValue(item.value)} ${flatValue(item.count)}`
+              : "")
           : flatValue(item),
       )
       .filter(Boolean);
@@ -690,6 +646,8 @@ export function auxColumnIds(family: CatalogFamily): string[] {
 export interface SummaryEntry {
   label: string;
   value: string;
+  /** WHY: a timestamp without a source zone needs the room for its 현지(미확정) mark. */
+  zone?: string | null;
 }
 
 /** Up to three non-time catalogue facts of the row's own family, in catalogue order. */
@@ -707,14 +665,16 @@ function rowFacts(row: GridRow): { facts: SummaryEntry[]; time: SummaryEntry | n
     }
     const hit = readColumn(details, def);
     if (!hit) continue;
-    const value = displayValue(def, hit.value, columnTimeZone(def, details, hit)).trim();
+    const zone = columnTimeZone(def, details, hit);
+    const value = displayValue(def, hit.value, zone).trim();
     if (!value) continue;
     if (def.format === "time") {
-      if (!time) time = { label: def.ts_kind ? tsKindLabel(def.ts_kind) : def.label, value };
+      if (!time) time = { label: def.ts_kind ? tsKindLabel(def.ts_kind) : def.label, value, zone };
     } else if (facts.length < 3) facts.push({ label: def.label, value });
   }
   if (!time && row.timestamp) {
-    time = { label: "시각", value: formatGridTime(row.timestamp, currentTimezone(), rowTimeZone(row)) };
+    const zone = rowTimeZone(row);
+    time = { label: "시각", value: formatGridTime(row.timestamp, currentTimezone(), zone), zone };
   }
   return { facts, time };
 }
@@ -751,28 +711,24 @@ function summaryColumn(
   width: number,
   options: { time?: boolean } = {},
 ): ColumnSpec {
+  const text = (row: GridRow) => {
+    const entry = pick(row);
+    return entry ? `${entry.label}: ${entry.value}` : "";
+  };
   return {
     id,
     header,
     width,
-    minWidth: 120,
+    // WHY: a time cut before its seconds ("2024-04-01 10:…") is not the evidence's time.
+    minWidth: options.time ? 148 : 120,
     presets: ["analysis", "compact", "axiom"],
     filterKind: "text",
     stacked: true,
-    ...(options.time ? { zoneInHeader: true } : {}),
+    ...(options.time ? { zoneInHeader: true, sourceZone: (row: GridRow) => pick(row)?.zone ?? null } : {}),
     value: (row) => pick(row)?.value ?? null,
-    format: (row) => {
-      const entry = pick(row);
-      return entry ? `${entry.label}: ${entry.value}` : "";
-    },
-    tooltip: (row) => {
-      const entry = pick(row);
-      return entry ? `${entry.label}: ${entry.value}` : "";
-    },
-    render: (row) => {
-      const entry = pick(row);
-      return twoLine(entry, options.time);
-    },
+    format: text,
+    tooltip: text,
+    render: (row) => twoLine(pick(row), options.time),
   };
 }
 

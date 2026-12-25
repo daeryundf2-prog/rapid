@@ -8,9 +8,11 @@
  */
 
 import { type KeyboardEvent, useEffect, useId, useRef, useState } from "react";
+import { cycleTab } from "../../a11y/focus";
 import type { ReviewConflict } from "../../api/caseDb";
 import { useTimezone } from "../../state/hooks";
 import type { TimezoneChoice } from "../../utils/time";
+import { ErrorText } from "../case/ErrorText";
 import { reviewerLabel } from "./author";
 import {
   type ConflictChoice,
@@ -22,8 +24,6 @@ import {
 } from "./reviewConflict";
 import "../case/case.css";
 import "./review.css";
-
-const FOCUSABLE = "button:not([disabled])";
 
 /** The one conflicting mark as stored now, and the examiner's own note beside the stored one. */
 function CurrentMark({
@@ -120,18 +120,7 @@ export function ReviewConflictDialog({ prompt }: { prompt: ConflictPrompt }) {
       void choose("keep");
       return;
     }
-    if (event.key !== "Tab" || !ref.current) return;
-    const items = [...ref.current.querySelectorAll<HTMLElement>(FOCUSABLE)];
-    const first = items[0];
-    const last = items[items.length - 1];
-    if (!first || !last) return;
-    if (event.shiftKey && document.activeElement === first) {
-      event.preventDefault();
-      last.focus();
-    } else if (!event.shiftKey && document.activeElement === last) {
-      event.preventDefault();
-      first.focus();
-    }
+    if (ref.current) cycleTab(event, ref.current);
   };
 
   return (
@@ -152,6 +141,9 @@ export function ReviewConflictDialog({ prompt }: { prompt: ConflictPrompt }) {
         </header>
         <div className="case-modal-body">
           <div id={descriptionId} className="review-conflict-text">
+            {count === 1 && prompt.titles[0] ? (
+              <p className="review-conflict-title">{prompt.titles[0]}</p>
+            ) : null}
             <p className="review-conflict-sentence">
               {count === 1
                 ? `${conflictSentence(prompt.conflicts[0] as ReviewConflict, timezone)}.`
@@ -186,25 +178,10 @@ export function ReviewConflictDialog({ prompt }: { prompt: ConflictPrompt }) {
                 </li>
               ))}
             </ul>
-          ) : prompt.titles[0] ? (
-            <p className="review-conflict-title">{prompt.titles[0]}</p>
           ) : null}
-          {error ? (
-            <p className="review-conflict-error" role="alert">
-              {error}
-            </p>
-          ) : null}
+          {error ? <ErrorText>{error}</ErrorText> : null}
         </div>
         <footer className="case-modal-footer">
-          <button
-            type="button"
-            className="button primary roomy"
-            disabled={busy}
-            data-testid="review-conflict-mine"
-            onClick={() => void choose("mine")}
-          >
-            내 판정으로 바꾸기
-          </button>
           <button
             ref={keepRef}
             type="button"
@@ -214,6 +191,15 @@ export function ReviewConflictDialog({ prompt }: { prompt: ConflictPrompt }) {
             onClick={() => void choose("keep")}
           >
             그대로 두기
+          </button>
+          <button
+            type="button"
+            className="button primary roomy"
+            disabled={busy}
+            data-testid="review-conflict-mine"
+            onClick={() => void choose("mine")}
+          >
+            내 판정으로 바꾸기
           </button>
         </footer>
       </div>

@@ -81,6 +81,17 @@ export const RECOVERY_METHOD_LABELS: Readonly<Record<string, string>> = {
   rejected: "거부됨(오탐)",
 };
 
+export const INDICATOR_KIND_LABELS: Readonly<Record<string, string>> = {
+  phone: "전화번호",
+  mail: "메일 주소",
+  address: "우편 주소",
+  md5: "MD5",
+  sha1: "SHA-1",
+  sha256: "SHA-256",
+  path: "파일 경로",
+  artifact: "아티팩트 이름",
+};
+
 /**
  * Server filters that have no grid column (tree-node views: 이벤트 로그 채널, 타임스탬프 불일치,
  * 복구됨(카빙)): shown as removable chips, else they would narrow the rows invisibly.
@@ -93,6 +104,7 @@ export const HIDDEN_FILTER_COLUMNS: readonly string[] = [
   "f:in_use",
   "f:signature_kind",
   "f:recovery_method",
+  "f:indicator_kind",
 ];
 
 export interface ChipLabelOptions {
@@ -166,6 +178,8 @@ export function hiddenFilterLabel(filter: ColumnFilter, options: ChipLabelOption
       )}`;
     case "f:recovery_method":
       return `복구 방법 ${commaValues.map((value) => RECOVERY_METHOD_LABELS[value] ?? value).join("·")}`;
+    case "f:indicator_kind":
+      return `지표 종류 ${commaValues.map((value) => INDICATOR_KIND_LABELS[value] ?? value).join("·")}`;
     default:
       return null;
   }

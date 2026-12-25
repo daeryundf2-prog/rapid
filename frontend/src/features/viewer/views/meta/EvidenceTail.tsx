@@ -158,7 +158,7 @@ export function EvidenceTail({
           {target.sourcePath ? (
             <button
               type="button"
-              className="viewer-button mono"
+              className="button mono"
               title="이 원본에서 나온 행을 그리드에 표시합니다."
               onClick={() => void dispatchCommand(ROWS_FOR_SOURCE_COMMAND, ctx)}
             >
@@ -197,7 +197,7 @@ export function EvidenceTail({
         ) : (
           <button
             type="button"
-            className="viewer-button mono"
+            className="button mono"
             title="헥스 보기에서 이 오프셋을 강조해 엽니다."
             onClick={() => onOpenHex(info.offset as number)}
           >
@@ -225,7 +225,7 @@ export function EvidenceTail({
       term: "원본 행",
       missing: origin ? null : TAIL_REASONS.origin,
       value: origin ? (
-        <a className="viewer-button" href={serializeRoute(origin)}>
+        <a className="button" href={serializeRoute(origin)}>
           원본 아티팩트 행으로 이동
         </a>
       ) : null,

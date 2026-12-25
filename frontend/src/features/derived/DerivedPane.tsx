@@ -10,13 +10,16 @@
  * results are announced in the app's one polite live region.
  */
 
-import { useCallback, useEffect, useId, useMemo, useRef, useState } from "react";
+import { useEffect, useId, useRef, useState } from "react";
 import { CommandButton } from "../../commands/CommandButton";
+import { WaitPanel } from "../../components/WaitPanel";
 import { ZoneTime } from "../../components/ZoneTime";
 import type { Route } from "../../router";
 import { useRoute, useTimezone } from "../../state/hooks";
-import { formatGridTime, headerZone } from "../../utils/time";
-import { DERIVED_TABLE_IDS, type DerivedSort, type DerivedTableId, errorText, isDerivedTable } from "./api";
+import { formatGridTime, zoneShort } from "../../utils/time";
+import { errorText } from "../viewer/useAsync";
+import { EmptyNote, ErrorState } from "../views/ViewState";
+import { DERIVED_TABLE_IDS, type DerivedSort, type DerivedTableId, isDerivedTable } from "./api";
 import { OriginalRows } from "./OriginalRows";
 import { useDerivedStore } from "./store";
 import {
@@ -107,15 +110,16 @@ function DerivedTablePane() {
   const clampedFocus = rows.length ? Math.min(focusIdx, rows.length - 1) : -1;
 
   const setFocusRows = useDerivedStore((s) => s.setFocusRows);
-  const focusRows = useCallback(() => {
-    rowsPanelRef.current
-      ?.querySelector<HTMLElement>("button.derived-sample, .derived-graph-node[tabindex='0'], [tabindex='0']")
-      ?.focus();
-  }, []);
   useEffect(() => {
-    setFocusRows(focusRows);
+    setFocusRows(() =>
+      rowsPanelRef.current
+        ?.querySelector<HTMLElement>(
+          "button.derived-sample, .derived-graph-node[tabindex='0'], [tabindex='0']",
+        )
+        ?.focus(),
+    );
     return () => setFocusRows(null);
-  }, [focusRows, setFocusRows]);
+  }, [setFocusRows]);
 
   // Infinite scroll: the sentinel under the last row asks for the next page.
   const sentinelRef = useRef<HTMLDivElement>(null);
@@ -129,15 +133,12 @@ function DerivedTablePane() {
     return () => observer.disconnect();
   }, [loadMore]);
 
-  const chooseRow = useCallback(
-    (index: number) => {
-      const row = rows[index];
-      if (!row) return;
-      setFocusIdx(index);
-      select({ runId, table, row });
-    },
-    [rows, runId, table, select],
-  );
+  const chooseRow = (index: number) => {
+    const row = rows[index];
+    if (!row) return;
+    setFocusIdx(index);
+    select({ runId, table, row });
+  };
 
   const { virtualizer, virtualItems, onRowKey } = useDerivedCursor({
     rowCount: rows.length,
@@ -150,12 +151,9 @@ function DerivedTablePane() {
     loadMore,
   });
 
-  const kindChips = useMemo(() => {
-    const byKind = summary?.by_kind ?? {};
-    return Object.entries(byKind)
-      .map(([id, n]) => ({ id, label: kindLabel(id), count: n }))
-      .sort((a, b) => collator.compare(a.label, b.label));
-  }, [summary]);
+  const kindChips = Object.entries(summary?.by_kind ?? {})
+    .map(([id, n]) => ({ id, label: kindLabel(id), count: n }))
+    .sort((a, b) => collator.compare(a.label, b.label));
 
   const openOrigin = (target: Route) => {
     if (target.row && selectedHere) {
@@ -183,7 +181,7 @@ function DerivedTablePane() {
         <h2 id={headingId} className="derived-title">
           통합 보기 · {label}
         </h2>
-        <p className="derived-hint">통합 보기를 불러오는 중…</p>
+        <WaitPanel className="derived-hint" label="통합 보기를 불러오는 중…" />
       </section>
     );
   }
@@ -339,7 +337,9 @@ function DerivedTablePane() {
             <div role="row" aria-rowindex={1} className="derived-row derived-row-head">
               {columns.map((column) => (
                 <div key={column.id} role="columnheader" className="derived-cell derived-head-cell">
-                  {column.zoneInHeader ? `${column.header} (${headerZone(timezone)})` : column.header}
+                  {column.zoneInHeader
+                    ? `${column.header} (${zoneShort(timezone, new Date())})`
+                    : column.header}
                 </div>
               ))}
             </div>
@@ -378,7 +378,7 @@ function DerivedTablePane() {
                         >
                           {text ? (
                             column.zoneInHeader ? (
-                              <ZoneTime text={text} zone={headerZone(timezone)} />
+                              <ZoneTime text={text} zone={zoneShort(timezone, new Date())} />
                             ) : (
                               text
                             )
@@ -393,16 +393,12 @@ function DerivedTablePane() {
               })}
             </div>
           </div>
-          {pages.isPending ? <p className="derived-hint">값을 불러오는 중…</p> : null}
+          {pages.isPending ? <WaitPanel className="derived-hint" label="값을 불러오는 중…" /> : null}
           {pages.isError ? (
-            <p className="derived-notice" role="alert">
-              {errorText(pages.error)}
-            </p>
+            <ErrorState banner message={errorText(pages.error)} onRetry={() => void pages.refetch()} />
           ) : null}
           {!pages.isPending && !pages.isError && rows.length === 0 ? (
-            <p className="derived-hint">
-              {q || kind ? "조건에 맞는 값이 없습니다." : "이 표에는 값이 없습니다."}
-            </p>
+            <EmptyNote text={q || kind ? "조건에 맞는 값이 없습니다." : "이 표에는 값이 없습니다."} />
           ) : null}
           <div ref={sentinelRef} className="derived-sentinel" aria-hidden="true" />
           {pages.hasNextPage ? (

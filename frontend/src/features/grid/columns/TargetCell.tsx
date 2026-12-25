@@ -10,5 +10,5 @@ import { pathCell } from "./PathCell";
  */
 export function targetCell(row: GridRow): ReactNode {
   if (str(row.fields.targetKind) === "path") return pathCell(row.title);
-  return str(row.fields.targetDisplay) || row.title;
+  return <span className="grid-cell-text">{str(row.fields.targetDisplay) || row.title}</span>;
 }

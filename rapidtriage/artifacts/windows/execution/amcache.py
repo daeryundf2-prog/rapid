@@ -34,6 +34,7 @@ from .constants import (
 from .hives import collect_hive_records
 from .string_scan import (
     cluster_texts,
+    hive_string_scan_limitations,
     iter_registry_like_string_occurrences,
     string_candidate_fields,
 )
@@ -100,6 +101,10 @@ def build_amcache_schema_row_record(
             "native_schema_decoding_available": True,
             "validation_checks": validation_checks,
             "validation_required": True,
+            "execution_caveat": (
+                "The values are read from the structure of the hive; confirm the meaning of the fields and of the time with a "
+                "second tool. An Amcache row does not show that the program ran."
+            ),
             "risk_flags": risk_flags,
             "risk_score": min(100, len(risk_flags) * 25),
             "raw_preview": f"{row.get('section', '')}\\{row.get('key_name', '')}",
@@ -302,6 +307,7 @@ def build_amcache_hive_record(
             "amcache_schema_version_profile": schema_version,
             "parser_confidence": 0.46,
             "evidence_strength": "amcache-native-string-pivot",
+            "legal_limitations": hive_string_scan_limitations(),
             "validation_required": True,
             "validation_checks": validation_checks,
             "validation_guidance": "Native Amcache.hve string pivots identify program/hash candidates only; validate install/execution timestamps with a dedicated Amcache parser.",

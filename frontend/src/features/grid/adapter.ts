@@ -1,28 +1,7 @@
-/**
- * Adapter between the grid and the S1 shell (app/state/router/commands).
- *
- * The grid only imports hooks from THIS file. It currently ships a local
- * zustand-backed implementation so the grid and its tests run standalone; to
- * wire S1, re-implement these exports on top of `src/state/hooks.ts`:
- *
- *   useRoute()        -> { runId, collection: CollectionRef, q, search?, rowRef,
- *                          setQuery(q), setRow(ref|null), navigate(ref, q?) }
- *                        from S1 useRoute(): route.{runId,collection,kind,status,q,row};
- *                        setQuery = patchRoute({q}, {replace}), setRow = patchRoute({row}),
- *                        navigate = openCollection(id, {kind,status,q}).
- *   useSelection()    -> { selectedKeys: ReadonlySet<string>, focusedRowKey, select(keys), setFocused(key) }
- *                        from S1 useSelection(): selectedRowKeys / setSelectedRows / focusRow.
- *   useViewerTarget() -> { target, publish(t), requestFocus() }
- *                        from S1 useViewerTarget().setTarget; requestFocus = S1/S2 viewer-focus action.
- *   useDensity()      -> { density: "compact"|"default"|"comfortable", setDensity(d) } (same as S1).
- *   registerCommand(cmd) -> unregister()   (S1 commands/registry registerCommand; throws on duplicate ids)
- *   getRegisteredCommand(id) -> Command|undefined   (S1 getCommandsSnapshot().find)
- *   useToast()        -> { toasts, show(message, tone?), dismiss(id) }  (S1 toast slot, if any)
- */
-
 import { create } from "zustand";
+import { announce } from "../../a11y";
 import { registerCommand as registerShellCommand } from "../../commands/registry";
-import { pushToast as pushGlobalToast, TOAST_MAX } from "../../components/toastStore";
+import { pushToast } from "../../components/toastStore";
 import type { CollectionQuery, CollectionRef, GridRow, ServerSort } from "../../contracts/collection";
 import type { Command } from "../../contracts/command";
 import type { RowRef } from "../../contracts/rowRef";
@@ -41,12 +20,6 @@ export interface RouteState {
   sort?: ServerSort;
   /** Promoted record-field columns (artifacts of one kind; URL `cols=details.<key>,…`). */
   cols?: string[];
-}
-
-export interface Toast {
-  id: number;
-  message: string;
-  tone: "error" | "info";
 }
 
 /**
@@ -70,7 +43,6 @@ interface LocalState {
   focusedRow: GridRow | null;
   viewerFocusRequests: number;
   density: Density;
-  toasts: Toast[];
   /** `run|collection` the current selection belongs to (a different grid clears it). */
   selectionScope: string | null;
   /** Clear the selection when `scope` differs from the selection's scope (review B2-1). */
@@ -88,11 +60,7 @@ interface LocalState {
   publishFocusedRow: (row: GridRow | null, target: ViewerTarget | null) => void;
   requestViewerFocus: () => void;
   setDensity: (density: Density) => void;
-  pushToast: (message: string, tone: Toast["tone"]) => void;
-  dismissToast: (id: number) => void;
 }
-
-let toastSeq = 0;
 
 export const useGridLocalStore = create<LocalState>((set) => ({
   route: { runId: null, collection: { id: "artifacts" }, q: "", rowRef: null },
@@ -102,7 +70,6 @@ export const useGridLocalStore = create<LocalState>((set) => ({
   focusedRow: null,
   viewerFocusRequests: 0,
   density: "default",
-  toasts: [],
   selectionScope: null,
   enterSelectionScope: (scope) =>
     set((s) =>
@@ -135,16 +102,17 @@ export const useGridLocalStore = create<LocalState>((set) => ({
   publishFocusedRow: (row, target) => set({ focusedRow: row, target, focusedRowKey: row?.rowKey ?? null }),
   requestViewerFocus: () => set((s) => ({ viewerFocusRequests: s.viewerFocusRequests + 1 })),
   setDensity: (density) => set({ density }),
-  // Grid feedback shows in the shell's one toast stack (U-V7); the local list keeps the last few
-  // for the grid's own announce() and tests.
-  pushToast: (message, tone) => {
-    pushGlobalToast(message, tone);
-    set((s) => ({ toasts: [...s.toasts, { id: ++toastSeq, message, tone }].slice(-TOAST_MAX) }));
-  },
-  dismissToast: (id) => set((s) => ({ toasts: s.toasts.filter((t) => t.id !== id) })),
 }));
 
 /** Stable setters (usable in effect deps). */
+function setRouteQuery(q: string): void {
+  useGridLocalStore.getState().setRoute({ q });
+}
+
+function setRouteRow(rowRef: RowRef | null): void {
+  useGridLocalStore.getState().setRoute({ rowRef });
+}
+
 function setRouteSort(sort: ServerSort | undefined): void {
   useGridLocalStore.getState().setRoute({ sort });
 }
@@ -158,8 +126,8 @@ export function useRoute() {
   const setRoute = useGridLocalStore((s) => s.setRoute);
   return {
     ...route,
-    setQuery: (q: string) => setRoute({ q }),
-    setRow: (rowRef: RowRef | null) => setRoute({ rowRef }),
+    setQuery: setRouteQuery,
+    setRow: setRouteRow,
     setSort: setRouteSort,
     setCols: setRouteCols,
     navigate: (collection: CollectionRef, q = "") =>
@@ -169,19 +137,17 @@ export function useRoute() {
 
 export function useSelection() {
   const selectedKeys = useGridLocalStore((s) => s.selectedKeys);
-  const focusedRowKey = useGridLocalStore((s) => s.focusedRowKey);
   const select = useGridLocalStore((s) => s.select);
   const setFocused = useGridLocalStore((s) => s.setFocused);
-  return { selectedKeys, focusedRowKey, select, setFocused };
+  return { selectedKeys, select, setFocused };
 }
 
 export function useViewerTarget() {
   const target = useGridLocalStore((s) => s.target);
   const publish = useGridLocalStore((s) => s.publish);
   const publishFocusedRow = useGridLocalStore((s) => s.publishFocusedRow);
-  const focusedRow = useGridLocalStore((s) => s.focusedRow);
   const requestFocus = useGridLocalStore((s) => s.requestViewerFocus);
-  return { target, publish, publishFocusedRow, focusedRow, requestFocus };
+  return { target, publish, publishFocusedRow, requestFocus };
 }
 
 export function useDensity() {
@@ -190,16 +156,12 @@ export function useDensity() {
   return { density, setDensity };
 }
 
-export function useToast() {
-  const toasts = useGridLocalStore((s) => s.toasts);
-  const pushToast = useGridLocalStore((s) => s.pushToast);
-  const dismiss = useGridLocalStore((s) => s.dismissToast);
-  return {
-    toasts,
-    show: (message: string, tone: Toast["tone"] = "error") => pushToast(message, tone),
-    dismiss,
-  };
-}
+export const toast = {
+  show(message: string, tone: "error" | "info" = "error"): void {
+    pushToast(message, tone);
+    announce(message, { politeness: tone === "error" ? "assertive" : "polite" });
+  },
+};
 
 /**
  * Register a command locally (RowMenu/BatchBar lookups, tests) AND in the S1

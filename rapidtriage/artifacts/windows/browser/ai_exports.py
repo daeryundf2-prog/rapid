@@ -22,6 +22,7 @@ from .ai_transcript import ai_transcript_fields, build_ai_transcript_summary
 from .constants import (
     AI_EXPORT_ENTRY_SUFFIXES,
     AI_EXPORT_PATH_TERMS,
+    AI_EXPORT_READ_LIMITATION,
     AI_EXPORT_SUFFIXES,
     BROWSER_PRIVACY_WARNING,
     MAX_AI_CONVERSATION_ROWS,
@@ -29,6 +30,7 @@ from .constants import (
     MAX_AI_EXPORT_ARCHIVE_ENTRY_BYTES,
     MAX_AI_EXPORT_FILE_BYTES,
     MAX_AI_EXPORT_FILES,
+    MAX_AI_STORAGE_FILE_BYTES,
     PARSER_VERSION,
     PROVIDER_NAME,
 )
@@ -89,8 +91,8 @@ def collect_ai_service_export_archive_artifacts(
                 and Path(info.filename).suffix.lower() in AI_EXPORT_ENTRY_SUFFIXES
                 and info.file_size <= MAX_AI_EXPORT_ARCHIVE_ENTRY_BYTES
                 and is_ai_export_candidate_name(f"{archive_path}::{info.filename}")
-            ][:MAX_AI_EXPORT_ARCHIVE_ENTRIES]
-            for archive_index, info in enumerate(entries):
+            ]
+            for archive_index, info in enumerate(entries[:MAX_AI_EXPORT_ARCHIVE_ENTRIES]):
                 try:
                     data = archive.read(info)
                 except (RuntimeError, OSError, zipfile.BadZipFile):
@@ -113,6 +115,7 @@ def collect_ai_service_export_archive_artifacts(
                         "archive_entry_modified_at": entry_modified_at,
                         "archive_entry_modified_at_timezone": "local-unknown" if entry_modified_at else "",
                     },
+                    archive_entry_total=len(entries),
                 )
     except (OSError, *ZIP_DIRECTORY_ERRORS):
         return
@@ -179,6 +182,7 @@ def ai_service_export_records(
     source_size: int,
     modified_at: str | None,
     archive_context: Mapping[str, object] | None = None,
+    archive_entry_total: int = 0,
     source_hashes: Mapping[str, str] | None = None,
 ) -> Iterable[ArtifactRecord]:
     """The conversation record of one export, and a row that names what could not be read of it."""
@@ -212,6 +216,9 @@ def ai_service_export_records(
         rows.extend(payload_rows)
         if len(rows) >= MAX_AI_CONVERSATION_ROWS:
             break
+    limit_reached = (
+        max(len(rows), len(payloads)) >= MAX_AI_CONVERSATION_ROWS or len(text) >= MAX_AI_STORAGE_FILE_BYTES
+    )
     rows = deduplicate_conversation_rows(rows)[:MAX_AI_CONVERSATION_ROWS]
     name = archive_entry_name or path.name
     if problems and (rows or TOO_DEEP in problems[0] or _may_hold_conversations(name, text)):
@@ -235,8 +242,10 @@ def ai_service_export_records(
         parser_version=parser_version,
         source_size=source_size,
         modified_at=modified_at,
+        conversation_limit_reached=limit_reached,
         source_format_override="zip-json-entry" if archive_context else None,
         archive_context=archive_context,
+        archive_entry_total=archive_entry_total,
         source_hashes=source_hashes,
     )
 
@@ -281,8 +290,10 @@ def build_ai_service_export_record(
     parser_version: str,
     source_size: int,
     modified_at: str | None,
+    conversation_limit_reached: bool,
     source_format_override: str | None = None,
     archive_context: Mapping[str, object] | None = None,
+    archive_entry_total: int = 0,
     source_hashes: Mapping[str, str] | None = None,
 ) -> ArtifactRecord:
     profile = windows_browser_user_profile(source, root=root)
@@ -320,6 +331,8 @@ def build_ai_service_export_record(
         "profile": service,
         **ai_transcript_fields(conversation_rows, transcript, validation_checks),
         "privacy_legal_warning": BROWSER_PRIVACY_WARNING,
+        "legal_limitations": [BROWSER_PRIVACY_WARNING, AI_EXPORT_READ_LIMITATION],
+        "conversation_limit_reached": conversation_limit_reached,
         "validation_required": True,
         "validation_guidance": (
             "Service export rows are parsed from JSON/JSONL and preserve source hashes/citations. "
@@ -328,6 +341,8 @@ def build_ai_service_export_record(
     }
     if archive_context:
         details["archive_context"] = dict(archive_context)
+        details["archive_entry_total"] = archive_entry_total
+        details["archive_entries_truncated"] = archive_entry_total > MAX_AI_EXPORT_ARCHIVE_ENTRIES
         details["archive_entry_name"] = str(archive_context.get("archive_entry_name") or "")
         details["archive_entry_index"] = archive_context.get("archive_entry_index")
         details["archive_entry_crc32"] = str(archive_context.get("archive_entry_crc32") or "")

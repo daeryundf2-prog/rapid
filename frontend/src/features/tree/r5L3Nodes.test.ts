@@ -15,16 +15,7 @@ import { artifactTypeLabel } from "../filters/typeLabels";
 import { ANALYSIS_COLUMNS, ANALYSIS_KIND_FAMILIES } from "../grid/columns/analysis";
 import { viewDisabledReason } from "../views/availability";
 import { categoryOf } from "./categories";
-import { DOMAINS, flattenDomainNodes } from "./domains";
-import type { DomainNodeDef } from "./domains/targets";
-
-function node(domain: string, id: string): DomainNodeDef {
-  const found = flattenDomainNodes(DOMAINS.find((d) => d.id === domain)?.nodes ?? []).find(
-    (n) => n.id === id,
-  );
-  if (!found) throw new Error(`${domain}/${id} missing`);
-  return found;
-}
+import { domainNode as node } from "./testSupport";
 
 describe("R5 L3 nodes", () => {
   it("map-URL location candidates live in 통합 보기 and open in the map view", () => {

@@ -258,7 +258,7 @@ class DisclosureTests(unittest.TestCase):
                 self.assertEqual(report.count("행으로 만들지 않았습니다"), 1)
                 self.assertEqual(report.count(no_volume), 1)
                 self.assertIn("다음 1개 항목은 확인했으나 증거에서 해당 기록을 찾지 못했습니다: 이메일(PST·ICS 포함).", report)
-                self.assertIn("그 밖에 1개 항목은 확인했으나 해당 기록이 없었습니다.", report)
+                self.assertEqual(report.count("개 항목은 확인했으나"), 1)
                 self.assertRegex(report, r"\| 클라우드[^|]* \| 완료 \| 0 \| - \|")
 
 

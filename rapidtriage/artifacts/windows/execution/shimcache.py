@@ -16,6 +16,7 @@ from .constants import (
     PROVIDER_NAME,
     SHIMCACHE_ENTRY_META_LEN,
     SHIMCACHE_MAX_ENTRIES,
+    SHIMCACHE_ROW_CLUSTER_WINDOW_BYTES,
     SHIMCACHE_WIN8_STATS_SIZE,
     SHIMCACHE_WIN10_STATS_SIZE,
     STRING_CANDIDATE_LIMIT,
@@ -28,6 +29,7 @@ from .shimcache_evidence import (
     shimcache_layout_profile,
 )
 from .string_scan import (
+    cluster_neighbourhood,
     cluster_texts,
     iter_registry_like_string_occurrences,
     string_candidate_fields,
@@ -134,6 +136,7 @@ def build_shimcache_string_candidate_record(
             "executable_path": executable_path,
             "nearby_timestamp_candidates": cluster_texts(cluster, "timestamp_candidates"),
             "nearby_metadata_candidates": metadata_candidates,
+            **cluster_neighbourhood(cluster, SHIMCACHE_ROW_CLUSTER_WINDOW_BYTES),
             "shimcache_evidence": shimcache_entry_evidence(
                 key=source_key,
                 executable_path=executable_path,
@@ -518,6 +521,10 @@ def build_shimcache_schema_entry_record(
             "evidence_strength": "program-presence-not-proof-of-execution",
             "validation_required": True,
             "validation_checks": validation_checks,
+            "execution_caveat": (
+                "A ShimCache entry shows that Windows checked the file for compatibility, not that it ran; confirm the order "
+                "of the entries and the meaning of the last-modified time with a second tool."
+            ),
             "risk_flags": [
                 *execution_risk_flags("shimcache-entry", executable_path, {}),
                 *(["shimcache-header-damaged"] if header_damaged else []),

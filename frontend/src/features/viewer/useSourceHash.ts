@@ -1,4 +1,4 @@
-import { useCallback, useEffect, useRef, useState } from "react";
+import { useEffect, useRef, useState } from "react";
 import { fetchSourceMetadata, type SourceMetadata, type SourcePreview } from "../../api/viewer";
 import { errorText } from "./useAsync";
 
@@ -41,7 +41,7 @@ export function useSourceHash({
     };
   }, [fileKey]);
 
-  const ensureSha256 = useCallback(async (): Promise<string | null> => {
+  const ensureSha256 = async (): Promise<string | null> => {
     if (!fileKey || !path) return null;
     if (freeSha && !preview?.container_path) return freeSha;
     if (hashedForFile?.data?.hashes?.sha256) return hashedForFile.data.hashes.sha256;
@@ -72,7 +72,7 @@ export function useSourceHash({
     );
     hashPromise.current = { key: reqKey, promise };
     return promise;
-  }, [fileKey, path, runId, freeSha, preview?.container_path, hashedForFile]);
+  };
 
   return {
     metadata,

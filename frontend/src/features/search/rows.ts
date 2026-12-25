@@ -9,10 +9,11 @@ import type { RawPage, RawRow } from "../../api/collections";
 import type { CollectionQuery } from "../../contracts/collection";
 import { useSearchActivity } from "./activity";
 import { querySearchIndex } from "./api";
-import { scanLimitation, searchPlan } from "./queryModel";
+import { type SearchPlan, scanLimitation, searchPlan } from "./queryModel";
 
 type SearchPageQuery = Pick<CollectionQuery, "search" | "extension" | "offset" | "limit">;
 type SearchSpec = NonNullable<CollectionQuery["search"]>;
+type IndexPlan = Extract<SearchPlan, { kind: "index" }>;
 
 const enc = encodeURIComponent;
 /** Rows one scan response may hold (API limit). */
@@ -45,12 +46,12 @@ export function resetSearchCursors(): void {
 /** One index page and the server's notes on the query. */
 async function cursorPage(
   runId: string,
-  q: string,
+  { q, hideHashLists }: IndexPlan,
   query: SearchPageQuery,
   signal: AbortSignal | undefined,
 ): Promise<{ readonly page: RawPage; readonly warnings: readonly string[] }> {
   const indexRequestedAt = Date.now();
-  const key = `${runId}\u0000${q}`;
+  const key = JSON.stringify([runId, q, hideHashLists ?? []]);
   // WHY: only a first page restarts the search; until then a refused cursor offset stays refused.
   const trail = cursors.get(key) ?? { build: undefined, offsets: new Map<number, string>() };
   if (!cursors.has(key)) cursors.set(key, trail);
@@ -67,7 +68,7 @@ async function cursorPage(
   while (position < query.offset) {
     const skipped = await querySearchIndex(
       runId,
-      { q, limit: Math.min(INDEX_LIMIT, query.offset - position), cursor },
+      { q, limit: Math.min(INDEX_LIMIT, query.offset - position), cursor, hideHashLists },
       signal,
     );
     if (!skipped.nextCursor || skipped.rows.length === 0) {
@@ -93,7 +94,7 @@ async function cursorPage(
     cursor = skipped.nextCursor;
     known.set(position, cursor);
   }
-  const page = await querySearchIndex(runId, { q, limit: query.limit, cursor }, signal);
+  const page = await querySearchIndex(runId, { q, limit: query.limit, cursor, hideHashLists }, signal);
   if (query.offset === 0) {
     // WHY: a refetched first page of the same build keeps the offset cursors; the pages below would walk up again.
     if (page.indexBuild === undefined || page.indexBuild !== trail.build) known.clear();
@@ -125,12 +126,12 @@ const INDEX_CHANGED = "검색 색인이 바뀌었습니다. 처음부터 다시 
 
 async function indexPage(
   runId: string,
-  q: string,
+  plan: IndexPlan,
   query: SearchPageQuery,
   signal: AbortSignal | undefined,
 ): Promise<{ readonly page: RawPage; readonly warnings: readonly string[] }> {
   try {
-    return await cursorPage(runId, q, query, signal);
+    return await cursorPage(runId, plan, query, signal);
   } catch (error) {
     const refused =
       error instanceof ApiError &&
@@ -231,18 +232,18 @@ async function searchPage(
   signal: AbortSignal | undefined,
 ): Promise<{ readonly page: RawPage; readonly backend: Backend }> {
   const plan = searchPlan(spec, query.extension);
-  const indexQuery = plan.kind === "index" && first !== "scan" ? plan.q : null;
+  const indexPlan = plan.kind === "index" && first !== "scan" ? plan : null;
   const activity = query.offset === 0 ? useSearchActivity.getState() : null;
   const search =
     activity?.begin(
       runId,
-      indexQuery === null ? "scan" : "index",
+      indexPlan === null ? "scan" : "index",
       plan.kind === "scan" ? plan.reason : null,
     ) ?? 0;
   try {
-    if (indexQuery !== null) {
+    if (indexPlan !== null) {
       try {
-        const { page, warnings } = await indexPage(runId, indexQuery, query, signal);
+        const { page, warnings } = await indexPage(runId, indexPlan, query, signal);
         activity?.arrive(search, "index", warnings);
         return { page, backend: "index" };
       } catch (error) {

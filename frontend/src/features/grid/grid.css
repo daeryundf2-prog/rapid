@@ -13,18 +13,6 @@
   position: relative;
 }
 
-.sr-only {
-  position: absolute;
-  width: 1px;
-  height: 1px;
-  padding: 0;
-  margin: -1px;
-  overflow: hidden;
-  clip-path: inset(50%);
-  white-space: nowrap;
-  border: 0;
-}
-
 /* Grid frame: header tools + scroll area + floating batch bar ---------- */
 
 .grid-frame {
@@ -37,28 +25,8 @@
   container: grid-frame / inline-size;
 }
 
-.grid-colmenu-button {
+.grid-colmenu > .icon-btn {
   position: relative;
-  display: inline-flex;
-  align-items: center;
-  justify-content: center;
-  gap: var(--space-1);
-  width: var(--control-h);
-  height: var(--control-h);
-  padding: 0;
-  border: 0;
-  border-radius: var(--radius);
-  background: transparent;
-  color: var(--text-muted);
-  font: inherit;
-  font-size: var(--fs-table-aux);
-  cursor: pointer;
-}
-
-.grid-colmenu-button:hover,
-.grid-colmenu-button[aria-expanded="true"] {
-  background: var(--bg-raised);
-  color: var(--text);
 }
 
 .grid-colmenu-popover {
@@ -66,15 +34,7 @@
 }
 
 .grid-colfilter-toggle {
-  display: inline-flex;
-  align-items: center;
-  gap: var(--space-1);
   align-self: flex-start;
-}
-
-.grid-colfilter-toggle[aria-pressed="true"] {
-  border-color: var(--accent);
-  color: var(--accent);
 }
 
 /* Floating batch bar (visual-polish §0, review #2): overlays the grid bottom instead of
@@ -139,6 +99,14 @@
 }
 
 @container grid-frame (max-width: 900px) {
+  .grid-batch-clear > span {
+    position: absolute;
+    width: 1px;
+    height: 1px;
+    overflow: hidden;
+    clip-path: inset(50%);
+  }
+
   .grid-batch-tools {
     display: none;
   }
@@ -184,57 +152,12 @@
   font-size: var(--fs-table-aux);
 }
 
-/* Toolbar buttons keep their label on one line: "조건" split into 조/건 at 390 (fe-audit A4).
-   Zero specificity: grid.css loads lazily (after controls.css), so `.icon-btn` and other
-   single-class modifiers must win regardless of stylesheet order. */
-:where(.grid-btn) {
-  display: inline-flex;
-  align-items: center;
-  justify-content: center;
-  gap: var(--space-1);
-  flex: none;
-  height: var(--control-h);
-  padding: 0 var(--space-3);
-  background: var(--bg-raised);
-  color: var(--text);
-  border: 1px solid var(--line);
-  border-radius: var(--radius);
-  font: inherit;
-  white-space: nowrap;
-  cursor: pointer;
-}
-
-.grid-btn:hover:not(:disabled) {
-  border-color: var(--accent);
-}
-
-/* Icon buttons keep controls.css's disabled outline, whichever stylesheet loads last. */
-.grid-btn:disabled:where(:not(.icon-btn)) {
-  background: var(--disabled-bg);
-  color: var(--disabled-text);
-  cursor: not-allowed;
-}
-
-.grid-btn[aria-disabled="true"] {
-  cursor: not-allowed;
-  opacity: 0.7;
-}
-
-.grid-btn[aria-disabled="true"]:where(:not(.icon-btn)) {
-  color: var(--text-muted);
-}
-
-.grid-btn-quiet {
-  background: transparent;
-  margin-left: auto;
-}
-
 /* "표시할 열": checkbox list inside the column menu popover. */
 .grid-popover {
   display: flex;
   flex-direction: column;
   gap: 2px;
-  max-height: 220px;
+  max-height: min(420px, 45vh);
   overflow: auto;
 }
 
@@ -333,29 +256,38 @@
    - Selected (checkbox) = the ticked box and the light accent tint (--bg-selected, shared with
      the tree). Only the checkbox, Space, Ctrl-click and Shift-click select; a click moves the
      cursor.
-   - Cursor (the J/K row the viewer shows) = a 2px inset accent ring drawn above the sticky
-     cells (::after), visible on a selected row too. Hover = a 4% text tint.
+   - Cursor (the J/K row the viewer shows) = the tint and a 3px bar at the row's start, drawn above
+     the sticky cells (::after); under keyboard focus the bar becomes a ring. Hover = a 4% text tint.
    - Verdict = the glyph in the select column (no row tint, F2). */
-.grid-row.is-selected {
+.grid-row:is(.is-selected, .is-focused) {
   background: var(--bg-selected);
 }
 
 /* Cells inherit the row background; the tint is painted on the row and the sticky cells
    repeat it over an opaque base so scrolled cells never show through. */
-.grid-body .grid-row:hover:not(.is-selected) {
+.grid-body .grid-row:hover:not(.is-selected, .is-focused) {
   background: linear-gradient(var(--bg-hover), var(--bg-hover)), var(--bg);
 }
 
 /* The row's transform makes it a stacking context, so z-index 3 lifts the ring over the sticky
    select / first cells (z-index 2). The keyboard focus ring is the same mark. */
+/* WHY: the tint of a ticked row says which evidence rows a verdict will touch; the cursor row keeps its bar only. */
+.grid-root[data-batch] .grid-row.is-focused:not(.is-selected) {
+  background: var(--bg);
+}
+
 .grid-row.is-focused::after,
 .grid-row:focus-visible::after {
   content: "";
   position: absolute;
   inset: 0;
   z-index: 3;
-  box-shadow: inset 0 0 0 var(--focus-width) var(--focus);
+  border-left: 3px solid var(--focus);
   pointer-events: none;
+}
+
+.grid-row:focus-visible::after {
+  border: var(--focus-width) solid var(--focus);
 }
 
 .grid-row:focus-visible {
@@ -410,7 +342,10 @@
   position: sticky;
   z-index: 2;
   background: inherit;
-  border-right: 1px solid var(--line-subtle);
+}
+
+.grid-body .grid-cell-first[data-col="title"] {
+  font-weight: 500;
 }
 
 /* Plain text cells ellipsize (a bare text node in the flex cell would just clip). */
@@ -475,7 +410,6 @@
 
 .grid-sort:focus-visible,
 .grid-rowmenu-btn:focus-visible,
-.grid-btn:focus-visible,
 .grid-menu-item:focus-visible {
   outline: 2px solid var(--accent);
   outline-offset: 1px;

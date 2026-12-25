@@ -66,6 +66,7 @@ class RapidTriageCloudCollectTests(unittest.TestCase):
                 payload_path = output_dir / "rapidtriage-cloud-collect.json"
                 payload = json.loads(payload_path.read_text(encoding="utf-8"))
                 self.assertEqual(payload["summary"]["collected_count"], 1)
+                self.assertIn("listed requests only", payload["limitations"][0])
                 scope_profile = payload["cloud_api_provider_scope_profile"]
                 self.assertEqual(scope_profile["profile_version"], "cloud-api-provider-scope-v1")
                 self.assertEqual(scope_profile["provider"], "google")

@@ -5,6 +5,7 @@ import { resetAnnouncer } from "../../a11y/announcer";
 import type { GridRow } from "../../contracts/collection";
 import type { CommandContext } from "../../contracts/command";
 import { makeRow } from "../grid/columns/common";
+import { resetCaseDbHandles } from "../grid/reviewActions";
 import {
   getCommand,
   getViewerTarget,
@@ -15,7 +16,6 @@ import {
   setViewerTarget,
   useViewerRouteMode,
 } from "./adapter";
-import { clearCaseDbCache } from "./citation";
 import { PARTIAL_COPY_REASON } from "./fullRecord";
 import { type Handler, installFetch, jsonResponse, metadata, preview, target } from "./testSupport";
 import { Viewer } from "./Viewer";
@@ -28,7 +28,7 @@ beforeEach(() => {
   URL.createObjectURL = vi.fn(() => "blob:mock");
   URL.revokeObjectURL = vi.fn();
   resetViewerAdapter();
-  clearCaseDbCache();
+  resetCaseDbHandles();
   clipboard = [];
   Object.defineProperty(navigator, "clipboard", {
     configurable: true,
@@ -65,7 +65,6 @@ const tab = (name: string) => screen.getByRole("tab", { name });
 const live = () => (screen.getByTestId("live-polite").textContent ?? "").trim();
 /** Menu holding each viewer command (review #6): one "⋯" 더보기 menu. */
 const MENU_OF: Record<string, string> = {
-  "viewer.open-original": "더보기",
   "viewer.hash": "더보기",
   "viewer.copy-path": "더보기",
   "viewer.cite": "더보기",
@@ -100,18 +99,22 @@ const tool = (id: string) => {
   return document.querySelector(selector) as HTMLButtonElement;
 };
 
-async function show(
-  previewBody: Record<string, unknown>,
-  overrides = {},
-  extra: Record<string, Handler> = {},
-) {
-  const calls = routes(preview(previewBody), extra);
+function renderViewer() {
   render(
     <>
       <Viewer />
       <LiveRegion />
     </>,
   );
+}
+
+async function show(
+  previewBody: Record<string, unknown>,
+  overrides = {},
+  extra: Record<string, Handler> = {},
+) {
+  const calls = routes(preview(previewBody), extra);
+  renderViewer();
   act(() => setViewerTarget(target(overrides)));
   await waitFor(() => expect(live()).toContain("원본 로드됨"));
   return calls;
@@ -119,12 +122,7 @@ async function show(
 
 describe("Viewer: empty state and toolbar", () => {
   it("shows one sentence with the Enter hint and disables every toolbar command with a reason", () => {
-    render(
-      <>
-        <Viewer />
-        <LiveRegion />
-      </>,
-    );
+    renderViewer();
     expect(screen.getByText(/행을 선택하면 원본이 여기에 표시됩니다/).textContent).toContain("Enter");
     for (const id of ["viewer.open-original", "viewer.hash", "viewer.copy-path", "viewer.cite"]) {
       expect(tool(id).getAttribute("aria-disabled")).toBe("true");
@@ -137,12 +135,7 @@ describe("Viewer: empty state and toolbar", () => {
 
   it("registers the toolbar actions as commands that report disabledReason", async () => {
     routes(preview({ preview_type: "text", extension: ".txt", text: "hello" }));
-    render(
-      <>
-        <Viewer />
-        <LiveRegion />
-      </>,
-    );
+    renderViewer();
     for (const id of [
       "viewer.open-original",
       "viewer.hash",
@@ -170,12 +163,7 @@ describe("Viewer: empty state and toolbar", () => {
   });
 
   it("a disabled command exposes its reason only through the tooltip (aria-describedby)", () => {
-    render(
-      <>
-        <Viewer />
-        <LiveRegion />
-      </>,
-    );
+    renderViewer();
     const button = tool("viewer.copy-path");
     fireEvent.click(button);
     expect(clipboard).toEqual([]);
@@ -201,12 +189,7 @@ describe("Viewer: loading, modes, focus", () => {
       },
       "source-metadata": () => metadata("C:/evidence/file.bin", 64),
     });
-    render(
-      <>
-        <Viewer />
-        <LiveRegion />
-      </>,
-    );
+    renderViewer();
     act(() => setViewerTarget(target()));
     expect(region().getAttribute("aria-busy")).toBe("true");
     expect(screen.getByText("원본을 불러오는 중…")).toBeTruthy();
@@ -324,12 +307,7 @@ describe("Viewer: loading, modes, focus", () => {
 
   it("moves focus to the selected mode tab when opened with Enter (requestViewerFocus)", async () => {
     routes(preview({ preview_type: "sqlite", extension: ".db", sqlite: { tables: [] } }));
-    render(
-      <>
-        <Viewer />
-        <LiveRegion />
-      </>,
-    );
+    renderViewer();
     act(() => {
       setViewerTarget(target());
       requestViewerFocus();
@@ -354,7 +332,7 @@ describe("Viewer: loading, modes, focus", () => {
     routes(preview({ preview_type: "text", extension: ".txt", text: "hi" }));
     let routeMode: string | undefined;
     function Probe() {
-      routeMode = useViewerRouteMode().mode;
+      routeMode = useViewerRouteMode();
       return null;
     }
     act(() => {
@@ -393,12 +371,7 @@ describe("Viewer: loading, modes, focus", () => {
 
   it("rows without a source file show metadata only", async () => {
     routes(preview({}));
-    render(
-      <>
-        <Viewer />
-        <LiveRegion />
-      </>,
-    );
+    renderViewer();
     act(() =>
       setViewerTarget(
         target({ sourcePath: null, ref: { collection: "indicators", locator: "/indicators/2" } }),
@@ -427,7 +400,7 @@ describe("Viewer: toolbar actions", () => {
       { "source-file": () => jsonResponse({ detail: "denied" }, 403) },
     );
     fireEvent.click(screen.getByRole("button", { name: "원본 받기" }));
-    await waitFor(() => expect(live()).toContain("원본 열기 실패"));
+    await waitFor(() => expect(live()).toContain("원본 받기 실패"));
     const requests = calls.filter(({ url }) => url.pathname.endsWith("/source-file"));
     expect(requests).toHaveLength(1);
     expect(requests[0]?.url.pathname).toBe("/api/runs/run-1/source-file");
@@ -616,12 +589,7 @@ describe("Viewer: toolbar actions", () => {
 describe("Viewer: history and navigation", () => {
   it("Alt+← / Alt+→ walk previously shown targets", async () => {
     routes(preview({ preview_type: "text", extension: ".txt", text: "hi" }));
-    render(
-      <>
-        <Viewer />
-        <LiveRegion />
-      </>,
-    );
+    renderViewer();
     act(() => setViewerTarget(target({ ref: { collection: "files", locator: "/candidates/1" } })));
     act(() => setViewerTarget(target({ ref: { collection: "files", locator: "/candidates/2" } })));
     fireEvent.keyDown(region(), { key: "ArrowLeft", altKey: true });
@@ -650,15 +618,13 @@ describe("Viewer: history and navigation", () => {
     expect(getViewerTarget()?.ref.locator).toBe("/candidates/1");
   });
 
-  it("'같은 출처의 다른 행' emits navigate.rows-for-source when a handler is registered", async () => {
+  it("'같은 출처의 다른 행' runs navigate.rows-for-source when a handler is registered", async () => {
     await show({ preview_type: "text", extension: ".txt", text: "hi" });
     // It lives in the one "⋯" 더보기 menu (review #6).
     fireEvent.click(screen.getByRole("button", { name: "더보기" }));
     const button = screen.getByRole("menuitem", { name: "같은 출처의 다른 행" });
     expect(button.getAttribute("aria-disabled")).toBe("true");
     const run = vi.fn();
-    const events: unknown[] = [];
-    window.addEventListener("rapidtriage:command", (event) => events.push((event as CustomEvent).detail));
     act(() => {
       registerCommand({ id: "navigate.rows-for-source", label: "같은 출처 행", group: "navigate", run });
     });
@@ -666,7 +632,6 @@ describe("Viewer: history and navigation", () => {
     expect(enabled.getAttribute("aria-disabled")).toBeNull();
     fireEvent.click(enabled);
     await waitFor(() => expect(run).toHaveBeenCalledTimes(1));
-    expect(events).toEqual([{ id: "navigate.rows-for-source", target: getViewerTarget() }]);
   });
 });
 
@@ -707,12 +672,7 @@ describe("Viewer: decoded artifact rows (F2)", () => {
 
   it("prefers 메타 and renders the decoded record first, grouped", async () => {
     routes(preview({ preview_type: "hex", extension: ".evtx", size: 13_000_000, name: "Application.evtx" }));
-    render(
-      <>
-        <Viewer />
-        <LiveRegion />
-      </>,
-    );
+    renderViewer();
     act(() => setViewerTarget(artifactTarget(), EVTX_ROW));
     expect(tab("메타").getAttribute("aria-selected")).toBe("true");
     await waitFor(() => expect(live()).toContain("원본 로드됨"));
@@ -761,12 +721,7 @@ describe("Viewer: decoded artifact rows (F2)", () => {
         },
       },
     );
-    render(
-      <>
-        <Viewer />
-        <LiveRegion />
-      </>,
-    );
+    renderViewer();
     act(() => setViewerTarget(artifactTarget(), EVTX_ROW));
     await waitFor(() => expect(live()).toContain("원본 로드됨"));
     fireEvent.click(tab("헥스"));
@@ -788,12 +743,7 @@ describe("Viewer: decoded artifact rows (F2)", () => {
 
   it("cites the record byte range", async () => {
     routes(preview({ preview_type: "hex", extension: ".evtx", size: 13_000_000, name: "Application.evtx" }));
-    render(
-      <>
-        <Viewer />
-        <LiveRegion />
-      </>,
-    );
+    renderViewer();
     act(() => setViewerTarget(artifactTarget(), EVTX_ROW));
     await waitFor(() => expect(live()).toContain("원본 로드됨"));
     fireEvent.click(tool("viewer.cite"));
@@ -806,12 +756,7 @@ describe("Viewer: decoded artifact rows (F2)", () => {
     routes(preview({}));
     act(() => setViewerTarget(artifactTarget(), EVTX_ROW));
     act(() => setViewerTarget({ ...artifactTarget() }));
-    render(
-      <>
-        <Viewer />
-        <LiveRegion />
-      </>,
-    );
+    renderViewer();
     expect(screen.getByRole("region", { name: "레코드 핵심" })).toBeTruthy();
   });
 });
@@ -903,12 +848,7 @@ describe("Viewer: ensureSha256 stale response guard", () => {
       },
     });
 
-    render(
-      <>
-        <Viewer />
-        <LiveRegion />
-      </>,
-    );
+    renderViewer();
 
     act(() =>
       setViewerTarget(

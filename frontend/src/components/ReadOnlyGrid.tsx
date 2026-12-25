@@ -1,16 +1,45 @@
 // biome-ignore-all lint/a11y/useSemanticElements: ARIA grid of CSS-grid rows (like DerivedPane), not a <table>
 // biome-ignore-all lint/a11y/useFocusableInteractive: roving tabindex not needed for this read-only summary grid
 import { useVirtualizer } from "@tanstack/react-virtual";
-import { type ReactNode, useRef } from "react";
+import { type ReactNode, useMemo, useRef } from "react";
 import { observeScrollRect } from "../features/derived/virtualRect";
+import { zoneShort } from "../utils/time";
+import { ZoneTime } from "./ZoneTime";
 
 const ROW_HEIGHT = 28;
 
-export function ReadOnlyGrid<Row, Column extends { id: string; header: string; mono?: boolean }>({
+interface ReadOnlyColumn {
+  id: string;
+  header: string;
+  width: number;
+  minWidth?: number;
+  zoneInHeader?: boolean;
+  mono?: boolean;
+}
+
+const MIN_WIDTH = 84;
+const CELL_PADDING = 18;
+const DIGIT_PX = 7;
+const HANGUL_PX = 13;
+
+function timeWidth(texts: readonly string[], zone: string): number {
+  const longest = Math.max(
+    ...texts.map((text) =>
+      [...text.replace(` ${zone}`, "")].reduce(
+        (width, glyph) => width + (glyph >= "\u1100" ? HANGUL_PX : DIGIT_PX),
+        0,
+      ),
+    ),
+  );
+  return Math.ceil(longest) + CELL_PADDING;
+}
+
+export function ReadOnlyGrid<Row, Column extends ReadOnlyColumn>({
   "aria-label": label,
   testId,
   columns,
   rows,
+  timezone,
   total = rows.length,
   rowKey,
   cellText,
@@ -22,6 +51,7 @@ export function ReadOnlyGrid<Row, Column extends { id: string; header: string; m
   testId: string;
   columns: readonly Column[];
   rows: readonly Row[];
+  timezone: string;
   total?: number;
   rowKey: (row: Row) => string;
   cellText: (column: Column, row: Row) => string;
@@ -38,7 +68,20 @@ export function ReadOnlyGrid<Row, Column extends { id: string; header: string; m
     observeElementRect: observeScrollRect,
     initialRect: { width: 1000, height: 600 },
   });
-  const gridTemplateColumns = columns.map(() => "1fr").join(" ");
+  const zone = zoneShort(timezone, new Date());
+  const headers = columns.map((col) => (col.zoneInHeader ? `${col.header} (${zone})` : col.header));
+  // biome-ignore lint/correctness/useExhaustiveDependencies: cellText reads only the row and the zone
+  const gridTemplateColumns = useMemo(
+    () =>
+      columns
+        .map((col, index) => {
+          if (!col.zoneInHeader) return `minmax(${col.minWidth ?? MIN_WIDTH}px, ${col.width}fr)`;
+          const texts = [headers[index] ?? "", ...rows.map((row) => cellText(col, row))];
+          return `${timeWidth(texts, zone)}px`;
+        })
+        .join(" "),
+    [columns, rows, zone, timezone],
+  );
   return (
     <div ref={scrollRef} className="derived-grid-wrap">
       <div
@@ -52,9 +95,9 @@ export function ReadOnlyGrid<Row, Column extends { id: string; header: string; m
         style={{ gridTemplateColumns }}
       >
         <div role="row" aria-rowindex={1} className="derived-row derived-row-head">
-          {columns.map((col) => (
+          {columns.map((col, index) => (
             <div key={col.id} role="columnheader" className="derived-cell derived-head-cell">
-              {col.header}
+              {headers[index]}
             </div>
           ))}
         </div>
@@ -74,16 +117,25 @@ export function ReadOnlyGrid<Row, Column extends { id: string; header: string; m
                   transform: `translateY(${item.start}px)`,
                 }}
               >
-                {columns.map((col) => (
-                  <div
-                    key={col.id}
-                    role="cell"
-                    className={`derived-cell${col.mono ? " derived-mono" : ""}`}
-                    title={cellTitle(col, row)}
-                  >
-                    {cellText(col, row) || <span className="grid-cell-empty">—</span>}
-                  </div>
-                ))}
+                {columns.map((col) => {
+                  const text = cellText(col, row);
+                  return (
+                    <div
+                      key={col.id}
+                      role="cell"
+                      className={`derived-cell${col.mono ? " derived-mono" : ""}`}
+                      title={cellTitle(col, row)}
+                    >
+                      {!text ? (
+                        <span className="grid-cell-empty">—</span>
+                      ) : col.zoneInHeader ? (
+                        <ZoneTime text={text} zone={zone} />
+                      ) : (
+                        text
+                      )}
+                    </div>
+                  );
+                })}
               </div>
             );
           })}

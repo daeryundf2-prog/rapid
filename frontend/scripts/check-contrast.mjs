@@ -65,7 +65,7 @@ const PAIRS = [
   ...ROWS.map((b) => ["subtle text (placeholders, hints)", "--text-subtle", b, "text"]),
   ...SURFACES.map((b) => ["accent (links)", "--accent", b, "text"]),
   ...ROWS.map((b) => ["focus ring / selected-row bar", "--focus", b, "line"]),
-  ...["--accent", "--accent-hover", "--accent-active", "--danger"].map((b) => [
+  ...["--accent", "--accent-hover", "--key", "--key-hover", "--danger"].map((b) => [
     "on-accent text",
     "--on-accent",
     b,
@@ -80,7 +80,7 @@ const PAIRS = [
   ...SURFACES.map((b) => ["border/line (controls)", "--line", b, "line"]),
   // Input / select / textarea edges (tokens.css --field-edge, F5).
   ...SURFACES.map((b) => ["input edge", "--field-edge", b, "line"]),
-  ...["--ok", "--warn", "--danger", "--info", "--deleted"].flatMap((f) =>
+  ...["--ok", "--warn", "--danger", "--info"].flatMap((f) =>
     ROWS.map((b) => [`status ${f.slice(2)}`, f, b, "text"]),
   ),
   ...STATUSES.flatMap((n) => [
@@ -93,8 +93,13 @@ const PAIRS = [
   // (review #109 follow-up: a transparent tint over a hovered row fell under the text minimum);
   // text selection can be on any surface; the viewer's search hit and highlights sit on its pane
   // (surface-1).
-  ...["ok", "warn", "danger", "info"].flatMap((n) =>
-    [...SURFACES, "--bg-selected"].map((b) => [`badge ${n} text`, `--${n}`, `--badge-${n}-bg@${b}`, "text"]),
+  ...["info", "warn", "danger"].flatMap((tone) =>
+    [...SURFACES, "--bg-selected"].map((b) => [
+      `badge ${tone} text`,
+      `--${tone}`,
+      `--badge-${tone}-bg@${b}`,
+      "text",
+    ]),
   ),
   ...SURFACES.map((b) => ["selected text (::selection)", "--text", `--selection-bg@${b}`, "text"]),
   ["search hit text (.viewer-hit)", "--text", "--hit-bg@--surface-1", "text"],

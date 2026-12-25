@@ -3,6 +3,7 @@ import * as announcer from "../../a11y/announcer";
 import { NO_LOCATION_REASON, NO_ROW_REASON } from "../../commands/verdict";
 import type { GridRow } from "../../contracts/collection";
 import { useAppStore } from "../../state/store";
+import { commandContext } from "../case/testUtils";
 import { registerRowSource } from "../review/rowSource";
 import { COLLECTIONS } from "./columns";
 import { makeRef, makeRow } from "./columns/common";
@@ -16,7 +17,7 @@ import {
   resetCaseDbHandles,
   storeNotice,
 } from "./reviewActions";
-import { installFetch, jsonResponse } from "./testSupport";
+import { deferred, installFetch, jsonResponse } from "./testSupport";
 
 afterEach(() => {
   vi.unstubAllGlobals();
@@ -237,10 +238,7 @@ describe("optimisticPatch", () => {
 describe("case DB still being prepared (slow first import)", () => {
   it("announces + shows the notice immediately, queues marks and applies them all when ensure resolves", async () => {
     const announce = vi.spyOn(announcer, "announce");
-    let release: (r: Response) => void = () => {};
-    const ensure = new Promise<Response>((resolve) => {
-      release = resolve;
-    });
+    const { promise: ensure, resolve: release } = deferred<Response>();
     const calls = installFetch({
       "/case-db/ensure": () => ensure,
       "/review-batch": () => jsonResponse({ updated_count: 1 }),
@@ -290,18 +288,10 @@ describe("row-menu review commands", () => {
       refetch: () => {},
       showExtract: () => {},
       openTagPrompt: () => {},
-      runIsActive: false,
       ...over,
     },
   });
-  const ctx = {
-    runId: "r1",
-    collection: "files" as const,
-    selectedRowKeys: [],
-    focusedRowKey: null,
-    viewerHasTarget: false,
-    runIsActive: false,
-  };
+  const ctx = commandContext({ collection: "files" });
 
   it("always exist (관련/재검토/제외/보고서/북마크) and explain why they cannot run", () => {
     // The menu acts on the verdict scope (F17): the list's focused row when nothing is selected.

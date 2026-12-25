@@ -249,6 +249,18 @@ test("first Tab stop is the skip link and it lands focus on main", async ({ page
   await expect(page).toHaveURL(/#\/case\//); // hash routing untouched
 });
 
+test("the shortcut window scrolls to its last line with the keyboard", async ({ page }) => {
+  await page.setViewportSize({ width: 1440, height: 900 });
+  await openRoute(page, "explore/files");
+  await page.keyboard.press("?");
+  const help = page.getByTestId("help-overlay");
+  const close = help.getByRole("button", { name: "닫기" });
+  await expect(close).toBeFocused();
+  await page.keyboard.press("End");
+  await expect(help.locator(".help-foot")).toBeInViewport({ ratio: 0.9 });
+  await expect(close).toBeInViewport({ ratio: 0.9 });
+});
+
 test("prefers-reduced-motion removes animation and transitions", async ({ page }) => {
   await page.emulateMedia({ reducedMotion: "reduce" });
   await openRoute(page, "files");

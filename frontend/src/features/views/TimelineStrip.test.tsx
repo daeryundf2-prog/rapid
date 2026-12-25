@@ -1,6 +1,7 @@
 // biome-ignore-all lint/a11y: the strip is an ARIA widget driven through its buttons
 import { cleanup, fireEvent, render, screen, waitFor } from "@testing-library/react";
-import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
+import { afterEach, beforeEach, describe, expect, it, onTestFinished, vi } from "vitest";
+import { subscribeCommands } from "../../commands/registry";
 import { resetAppStore } from "../../state/store";
 import { useFilterStore } from "../filters/filterStore";
 import { installFetch, jsonResponse, queryWrapper } from "../grid/testSupport";
@@ -87,6 +88,21 @@ describe("TimelineStrip", () => {
     await waitFor(() => expect(useFilterStore.getState().filters.from).toBe("2026-10-01T10:00:00.000Z"));
     expect(useFilterStore.getState().filters.to).toBe("2026-10-01T12:59:59.999Z");
     expect(cols[0]?.getAttribute("data-anchor")).toBeNull();
+  });
+
+  it("publishes the range commands when a range appears, not at every bar of a drag", async () => {
+    installFetch({ "/timeline-histogram": () => jsonResponse(THREE_HOURS) });
+    renderStrip();
+    const cols = await bars();
+    const published = vi.fn();
+    onTestFinished(subscribeCommands(published));
+    fireEvent.mouseDown(cols[0] as HTMLElement, { button: 0 });
+    fireEvent.mouseEnter(cols[1] as HTMLElement);
+    fireEvent.mouseEnter(cols[2] as HTMLElement);
+    expect(cols[2]?.hasAttribute("data-selected")).toBe(true);
+    expect(published).not.toHaveBeenCalled();
+    fireEvent.mouseUp(cols[2] as HTMLElement);
+    await waitFor(() => expect(published).toHaveBeenCalled());
   });
 
   it("keeps the anchored time, not its bar position, when the bars change before the second Enter", async () => {
@@ -194,6 +210,6 @@ describe("TimelineStrip", () => {
     installFetch({ "/timeline-histogram": () => jsonResponse({ detail: "boom" }, 500) });
     renderStrip();
     expect(await screen.findByText(/시간 개요를 불러오지 못했습니다/)).toBeTruthy();
-    expect(screen.getByRole("button", { name: "다시 시도" })).toBeTruthy();
+    expect(screen.getByRole("button", { name: "다시 불러오기" })).toBeTruthy();
   });
 });

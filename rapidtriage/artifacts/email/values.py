@@ -3,9 +3,11 @@
 from __future__ import annotations
 
 import re
+from collections.abc import Mapping
 from email.message import EmailMessage
 
 from .._markup import strip_html_tags
+from .constants import MAX_CONTAINER_CANDIDATES
 
 
 def bounded_strings(blob: bytes) -> list[str]:
@@ -52,9 +54,15 @@ def email_risk_flags(subject: str, body: str, attachments: list[dict[str, object
     return flags
 
 
-def container_limitations(source_format: str) -> list[str]:
+def container_limitations(source_format: str, found_counts: Mapping[str, int]) -> list[str]:
     """What the row of a PST, OST or MSG file that could not be decoded leaves unread."""
+    cuts = [
+        f"Only {MAX_CONTAINER_CANDIDATES:,} of the {count:,} {kind} candidates found are listed."
+        for kind, count in found_counts.items()
+        if count > MAX_CONTAINER_CANDIDATES
+    ]
     return [
         f"The messages of this {source_format.upper()} file could not be read; the row holds only strings found in its first bytes.",
         "Repair a copy of the file, or open it in Outlook and export the mail, before relying on its content.",
+        *cuts,
     ]

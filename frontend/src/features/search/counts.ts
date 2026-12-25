@@ -15,6 +15,7 @@ import { searchPlan } from "./queryModel";
 const MAX_COUNTS = 2;
 let running = 0;
 const waiting: Array<() => void> = [];
+const NOTHING_HIDDEN: readonly string[] = [];
 
 async function limited<T>(work: () => Promise<T>): Promise<T> {
   if (running < MAX_COUNTS) running += 1;
@@ -57,11 +58,11 @@ function useCountableRun(runId: string | null): string | null {
   return answers ? runId : null;
 }
 
-function countQuery(runId: string | null, q: string | null) {
+function countQuery(runId: string | null, q: string | null, hideHashLists: readonly string[]) {
   return {
-    queryKey: [SEARCH_COUNT_KEY, runId, q ?? ""] as const,
+    queryKey: [SEARCH_COUNT_KEY, runId, q ?? "", hideHashLists] as const,
     queryFn: ({ signal }: { signal: AbortSignal }) =>
-      limited(() => countSearch(runId ?? "", q ?? "", signal)),
+      limited(() => countSearch(runId ?? "", q ?? "", hideHashLists, signal)),
     enabled: runId !== null && q !== null && q !== "",
     staleTime: 60_000,
     // A run without an index answers 404; asking again changes nothing.
@@ -76,10 +77,14 @@ export interface SearchCountState {
 }
 
 /** Counts of several index queries, in the given order. */
-export function useSearchCounts(runId: string | null, queries: readonly string[]): SearchCountState[] {
+export function useSearchCounts(
+  runId: string | null,
+  queries: readonly string[],
+  hideHashLists: readonly string[],
+): SearchCountState[] {
   const countable = useCountableRun(runId);
   return useQueries({
-    queries: queries.map((q) => countQuery(countable, q)),
+    queries: queries.map((q) => countQuery(countable, q, hideHashLists)),
     combine: (results) => results.map((r) => ({ result: r.data, counting: r.isFetching })),
   });
 }
@@ -93,7 +98,11 @@ export function useSearchTotal(
   const spec = query.ref.id === "search" && query.search?.keywords.length ? query.search : undefined;
   const plan = spec ? searchPlan(spec, query.extension) : null;
   const countable = useCountableRun(plan?.kind === "index" ? runId : null);
-  const counted = useQuery(countQuery(countable, plan?.kind === "index" ? plan.q : null));
+  const counted = useQuery(
+    plan?.kind === "index"
+      ? countQuery(countable, plan.q, plan.hideHashLists ?? NOTHING_HIDDEN)
+      : countQuery(null, null, NOTHING_HIDDEN),
+  );
   const requested = useRef<RawPage | undefined>(undefined);
   const current =
     firstPage?.backend === "index" &&

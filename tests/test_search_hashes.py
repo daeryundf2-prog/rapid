@@ -136,6 +136,13 @@ class HashSearchTests(unittest.TestCase):
             read_hash_set(summary["id"])
         self.assertEqual(caught.exception.status, 404)
 
+    def test_csv_without_a_hash_column_counts_the_lines_it_could_not_read(self) -> None:
+        first, second = self.file_hashes[0]["md5"], self.file_hashes[1]["sha256"]
+        data = f"a.exe,{first}\nb.exe,{second}\nc.exe,zz\n".encode()
+        summary = create_hash_set(name="제목 줄 없음", label="custom", data=data, filename="list.csv")
+        self.assertEqual((summary["format"], summary["count_by_algorithm"]), ("csv", {"md5": 1, "sha256": 1}))
+        self.assertEqual((summary["rejected_count"], [row["line"] for row in summary["rejected_lines"]]), (1, [3]))
+
     def test_nsrl_malicious_records_are_not_known_good(self) -> None:
         # WHY: NSRL RDS format, table 2: SpecialCode "M" marks a malicious file; the same hash can also be listed as normal.
         lines = ["SHA-1,MD5,CRC32,FileName,FileSize,ProductCode,OpSystemCode,SpecialCode"]

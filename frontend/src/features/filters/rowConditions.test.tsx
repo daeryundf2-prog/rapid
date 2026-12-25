@@ -2,11 +2,11 @@
 import { cleanup, fireEvent, render, screen, within } from "@testing-library/react";
 import { afterEach, beforeEach, describe, expect, it } from "vitest";
 import { artifactsQueryString } from "../../api/runs";
-import type { GridRow } from "../../contracts/collection";
 import { parseHash, serializeRoute } from "../../router";
 import { resetAppStore, useAppStore } from "../../state/store";
 import { useAnalysisStore } from "../analysis/store";
 import { collectionQueryKey } from "../grid/collectionQueryKey";
+import { gridRow as row } from "../grid/testSupport";
 import { ClockSection, IncidentRange, ResultSection } from "./ConditionSections";
 import { normalizeFilters, saveCondition, savedConditions } from "./conditionMemory";
 import { pathExtension, rowContentTypes } from "./contentTypes";
@@ -38,22 +38,6 @@ import {
 } from "./rowConditions";
 
 const f = (patch: Partial<FilterState>): FilterState => ({ ...EMPTY_FILTERS, ...patch });
-
-function row(partial: Partial<GridRow> & { rowKey: string }): GridRow {
-  return {
-    ref: { collection: "artifacts", locator: partial.rowKey },
-    title: partial.rowKey,
-    sourcePath: null,
-    timestamp: null,
-    artifactType: null,
-    provider: null,
-    sha256: null,
-    reviewStatus: null,
-    tags: [],
-    fields: {},
-    ...partial,
-  };
-}
 
 beforeEach(() => {
   resetAppStore();

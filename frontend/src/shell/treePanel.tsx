@@ -10,6 +10,7 @@ import {
   TREE_EXPAND_ID,
 } from "../commands/paneFocus";
 import { useCommandState } from "../commands/registry";
+import { WaitPanel } from "../components/WaitPanel";
 import { KEY_MAP } from "../contracts/command";
 import { STAGE_DEFS, STAGE_HEADING_ID } from "../features/stages/stages";
 import { useTreePrefs } from "../features/tree/treePrefs";
@@ -70,7 +71,7 @@ function TreePane({ foldable = false, hidden = false }: { foldable?: boolean; hi
       </div>
       {/* The panel body scrolls (the frame clipped a long tree at 768px: 결과 없는 계열 vanished). */}
       <div className="pane-scroll">
-        <Slot name="tree" fallback={<p className="pane-empty">탐색 트리를 불러오는 중…</p>} />
+        <Slot name="tree" fallback={<WaitPanel className="view-state" label="탐색 트리를 불러오는 중…" />} />
       </div>
     </nav>
   );
@@ -140,10 +141,10 @@ export function useTreeFold(size: string): TreeFold {
   }, [size]);
   // biome-ignore lint/correctness/useExhaustiveDependencies: re-sync whenever the fold changes
   useEffect(() => sync(), [hidden, sync]);
-  const onUserLayout = useCallback(() => {
+  const onUserLayout = () => {
     const shut = ref.current?.isCollapsed() ?? false;
     if (shut !== hiddenRef.current) useAppStore.getState().setTreePanelHidden(shut);
-  }, []);
+  };
   return { ref, hidden, initiallyHidden, sync, onUserLayout };
 }
 

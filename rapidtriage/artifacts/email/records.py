@@ -13,7 +13,12 @@ from .citations import (
     build_email_expansion_citation_manifest,
     email_attachment_locator_profile,
 )
-from .constants import ATTACHMENT_HASH_BASIS, PARSER_VERSION, PROVIDER_NAME
+from .constants import (
+    ATTACHMENT_HASH_BASIS,
+    PARSER_VERSION,
+    PROVIDER_NAME,
+    SIGNATURE_LIMITATION,
+)
 from .message_parts import (
     attachment_limit_fields,
     attachment_summaries,
@@ -129,6 +134,7 @@ def build_message_record(
         "email_thread_profile": thread_profile,
         "validation_checks": validation_checks,
         **_citation_fields(facts, path=path, source_format=source_format, source_hashes=source_hashes),
+        "legal_limitations": [SIGNATURE_LIMITATION],
         "risk_flags": risk_flags,
         **(extra_details or {}),
     }

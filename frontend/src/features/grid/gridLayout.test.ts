@@ -7,13 +7,17 @@ describe("fitColumnWidths (항목 flexes; shrink columns give back width)", () =
   const base = [140, 130, 220, 200, 88]; // 시각 · 유형 · 항목 · 경로 · 선별
 
   it("gives the slack to the flexing column", () => {
-    const out = fitColumnWidths(base, { grow: 2, available: 1000 });
+    const out = fitColumnWidths(base, { grow: [2], available: 1000 });
     expect(out).toEqual([140, 130, 442, 200, 88]);
     expect(out.reduce((a, b) => a + b, 0)).toBe(1000);
   });
 
+  it("splits the slack between 항목 and 경로, so a wide list cuts neither", () => {
+    expect(fitColumnWidths(base, { grow: [2, 3], available: 1001 })).toEqual([140, 130, 332, 311, 88]);
+  });
+
   it("never shrinks a column it was not given when the pane is narrower (the grid scrolls instead)", () => {
-    expect(fitColumnWidths(base, { grow: 2, available: 500 })).toEqual(base);
+    expect(fitColumnWidths(base, { grow: [2], available: 500 })).toEqual(base);
   });
 
   it("takes the excess from the shrink columns in order, each down to its minimum", () => {
@@ -22,13 +26,13 @@ describe("fitColumnWidths (항목 flexes; shrink columns give back width)", () =
       { index: 3, min: 150 },
       { index: 1, min: 100 },
     ];
-    expect(fitColumnWidths(base, { grow: 2, available: 700, shrink })).toEqual([140, 102, 220, 150, 88]);
+    expect(fitColumnWidths(base, { grow: [2], available: 700, shrink })).toEqual([140, 102, 220, 150, 88]);
     // Past every minimum the rest still overflows (scrolls); nothing goes below its minimum.
-    expect(fitColumnWidths(base, { grow: 2, available: 500, shrink })).toEqual([140, 100, 220, 150, 88]);
+    expect(fitColumnWidths(base, { grow: [2], available: 500, shrink })).toEqual([140, 100, 220, 150, 88]);
     // A column already at or below its minimum, or an unknown index, is skipped.
     expect(
       fitColumnWidths(base, {
-        grow: 2,
+        grow: [2],
         available: 770,
         shrink: [
           { index: 4, min: 88 },
@@ -40,8 +44,8 @@ describe("fitColumnWidths (항목 flexes; shrink columns give back width)", () =
   });
 
   it("leaves widths alone before the pane is measured or when 항목 was resized", () => {
-    expect(fitColumnWidths(base, { grow: 2, available: 0 })).toEqual(base);
-    expect(fitColumnWidths(base, { grow: -1, available: 1000 })).toEqual(base);
+    expect(fitColumnWidths(base, { grow: [2], available: 0 })).toEqual(base);
+    expect(fitColumnWidths(base, { grow: [], available: 1000 })).toEqual(base);
   });
 });
 

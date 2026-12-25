@@ -9,6 +9,7 @@ from ....core.appid import appid_candidates, appid_folder_matches
 from ..._shared import file_hashes
 from .cfb import CFB_SIGNATURE, parse_ole_compound_streams
 from .constants import (
+    LINK_USER_LIMITATION,
     MAX_JUMPLIST_INLINE_DESTINATIONS,
     MAX_OLE_STREAMS,
 )
@@ -139,6 +140,7 @@ def jump_list_metadata(
             "Validate OS-version-specific DestList field semantics, deleted entries, and account context with a dedicated Jump List parser before final testimony."
         ),
         **destlist_metadata,
+        "legal_limitations": [LINK_USER_LIMITATION],
         "note": "OLE Jump List streams are traversed when recoverable; DestList rows are exposed as metadata candidates and embedded Shell Link/path extraction is provided for triage search.",
     }
     details["_jumplist_entries"] = jumplist_entry_payloads(artifact_type, destlist_entries_all, destinations)

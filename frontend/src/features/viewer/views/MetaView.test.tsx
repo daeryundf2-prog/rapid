@@ -3,38 +3,27 @@ import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import type { GridRow } from "../../../contracts/collection";
 import { EMPTY_CATALOG_FOR_TESTS, setCatalog } from "../../flags/catalog";
 import { useGridLocalStore } from "../../grid/adapter";
-import { evidenceInfo, timelineWindowHash } from "../evidenceInfo";
+import { makeRow } from "../../grid/columns/common";
+import { evidenceInfo } from "../evidenceInfo";
 import { recordPivots } from "../pivots";
+import { EMPTY_META } from "../testSupport";
 import { MetaView } from "./MetaView";
 
 afterEach(cleanup);
 
-const row = (fields: Record<string, unknown>): GridRow => ({
-  rowKey: "artifacts:artifacts_browser:row:1",
-  ref: { collection: "artifacts", kind: "browser", locator: "artifacts_browser:row:1" },
-  title: "history",
-  sourcePath: "C:/e/History",
-  timestamp: null,
-  artifactType: "browser_history",
-  provider: null,
-  sha256: null,
-  reviewStatus: null,
-  tags: [],
-  fields,
-});
+const row = (fields: Record<string, unknown>) =>
+  makeRow(
+    { collection: "artifacts", kind: "browser", locator: "artifacts_browser:row:1" },
+    { title: "history", sourcePath: "C:/e/History", artifactType: "browser_history" },
+    fields,
+  );
 
 function show(fields: Record<string, unknown>) {
   return render(
     <MetaView
+      {...EMPTY_META}
       target={{ ref: row(fields).ref, runId: "r1", sourcePath: "C:/e/History" }}
-      preview={null}
-      metadata={null}
-      metadataError={null}
-      hashBusy={false}
       row={row(fields)}
-      sessionMarks={[]}
-      onComputeHash={() => {}}
-      onOpenHex={() => undefined}
     />,
   );
 }
@@ -99,7 +88,6 @@ describe("MetaView file section", () => {
         metadataError={null}
         hashBusy={false}
         row={folder}
-        sessionMarks={[]}
         onComputeHash={() => {}}
         onOpenHex={() => undefined}
       />,
@@ -163,15 +151,9 @@ describe("MetaView output rows (review nit)", () => {
     };
     render(
       <MetaView
+        {...EMPTY_META}
         target={{ ref: out.ref, runId: "r1", sourcePath: "C:/o/report.md" }}
-        preview={null}
-        metadata={null}
-        metadataError={null}
-        hashBusy={false}
         row={out}
-        sessionMarks={[]}
-        onComputeHash={() => {}}
-        onOpenHex={() => undefined}
       />,
     );
     const text = document.body.textContent ?? "";
@@ -218,15 +200,10 @@ describe("MetaView 증거 정보", () => {
   it("shows the yellow notice when the source is missing", () => {
     render(
       <MetaView
-        target={{ ref: row({}).ref, runId: "r1", sourcePath: "C:/e/History" }}
-        preview={null}
-        metadata={null}
+        {...EMPTY_META}
         metadataError="404 not found"
-        hashBusy={false}
+        target={{ ref: row({}).ref, runId: "r1", sourcePath: "C:/e/History" }}
         row={row({})}
-        sessionMarks={[]}
-        onComputeHash={() => {}}
-        onOpenHex={() => undefined}
       />,
     );
     expect(screen.getByTestId("source-missing").textContent).toContain(
@@ -234,46 +211,22 @@ describe("MetaView 증거 정보", () => {
     );
     expect(screen.getByTestId("source-missing").textContent).toContain("C:/e/History");
   });
-
-  it("builds the ±1h timeline window", () => {
-    const hash = timelineWindowHash("r1", "2026-03-01T12:00:00Z") ?? "";
-    expect(hash).toContain("#/case/r1/explore/timeline?");
-    expect(decodeURIComponent(hash)).toContain("from=2026-03-01T11:00:00.000Z");
-    expect(decodeURIComponent(hash)).toContain("to=2026-03-01T13:00:00.000Z");
-  });
 });
 
 describe("MetaView long values and 열로 표시 (artifact-columns U-C1/U-C3)", () => {
   // KIND_COLUMNS layouts: a catalogue that does not claim these kinds (the fallback path);
   // catalogue family layouts are covered by families.test.ts.
   beforeEach(() => setCatalog(EMPTY_CATALOG_FOR_TESTS, "server"));
-  const artifactRow = (details: Record<string, unknown>): GridRow => ({
-    rowKey: "artifacts:eventlog:/artifacts/3",
-    ref: { collection: "artifacts", kind: "eventlog", locator: "/artifacts/3" },
-    title: "4624",
-    sourcePath: "C:/e/Security.evtx",
-    timestamp: null,
-    artifactType: "eventlog-event",
-    provider: null,
-    sha256: null,
-    reviewStatus: null,
-    tags: [],
-    fields: { detail: "summary", details },
-  });
+  const artifactRow = (details: Record<string, unknown>) =>
+    makeRow(
+      { collection: "artifacts", kind: "eventlog", locator: "/artifacts/3" },
+      { title: "4624", sourcePath: "C:/e/Security.evtx", artifactType: "eventlog-event" },
+      { detail: "summary", details },
+    );
   const showArtifact = (details: Record<string, unknown>) => {
     const r = artifactRow(details);
     return render(
-      <MetaView
-        target={{ ref: r.ref, runId: "r1", sourcePath: r.sourcePath }}
-        preview={null}
-        metadata={null}
-        metadataError={null}
-        hashBusy={false}
-        row={r}
-        sessionMarks={[]}
-        onComputeHash={() => {}}
-        onOpenHex={() => undefined}
-      />,
+      <MetaView {...EMPTY_META} target={{ ref: r.ref, runId: "r1", sourcePath: r.sourcePath }} row={r} />,
     );
   };
 
@@ -382,15 +335,9 @@ describe("MetaView NTFS provenance (plan analysis-workbench-p1 U-P1-3)", () => {
   const showFile = (fields: Record<string, unknown>) =>
     render(
       <MetaView
+        {...EMPTY_META}
         target={{ ref: fileRow(fields).ref, runId: "r1", sourcePath: "C:/e/a.txt" }}
-        preview={null}
-        metadata={null}
-        metadataError={null}
-        hashBusy={false}
         row={fileRow(fields)}
-        sessionMarks={[]}
-        onComputeHash={() => {}}
-        onOpenHex={() => undefined}
       />,
     );
 
@@ -425,32 +372,25 @@ describe("MetaView NTFS provenance (plan analysis-workbench-p1 U-P1-3)", () => {
 });
 
 describe("MetaView evidence-first record (viewer redesign)", () => {
-  const evtx = (details: Record<string, unknown>, type = "eventlog-event"): GridRow => ({
-    rowKey: "artifacts:eventlog:/artifacts/0",
-    ref: { collection: "artifacts", kind: "eventlog", locator: "/artifacts/0" },
-    title: "4624",
-    sourcePath: "C:/e/Security.evtx",
-    timestamp: "2024-04-01T12:34:56.000000+00:00",
-    artifactType: type,
-    provider: "windows-eventlog",
-    sha256: null,
-    reviewStatus: null,
-    tags: [],
-    fields: { details, artifact_record: { confidence: 0.9 } },
-  });
+  const evtx = (details: Record<string, unknown>, type = "eventlog-event") =>
+    makeRow(
+      { collection: "artifacts", kind: "eventlog", locator: "/artifacts/0" },
+      {
+        title: "4624",
+        sourcePath: "C:/e/Security.evtx",
+        timestamp: "2024-04-01T12:34:56.000000+00:00",
+        artifactType: type,
+        provider: "windows-eventlog",
+      },
+      { details, artifact_record: { confidence: 0.9 } },
+    );
   const render4624 = (details: Record<string, unknown>, type?: string) => {
     const row = evtx(details, type);
     return render(
       <MetaView
+        {...EMPTY_META}
         target={{ ref: row.ref, runId: "r1", sourcePath: row.sourcePath }}
-        preview={null}
-        metadata={null}
-        metadataError={null}
-        hashBusy={false}
         row={row}
-        sessionMarks={[]}
-        onComputeHash={() => {}}
-        onOpenHex={() => undefined}
       />,
     );
   };
@@ -643,15 +583,9 @@ describe("MetaView evidence-first record (viewer redesign)", () => {
     };
     render(
       <MetaView
+        {...EMPTY_META}
         target={{ ref: row.ref, runId: "r1", sourcePath: row.sourcePath }}
-        preview={null}
-        metadata={null}
-        metadataError={null}
-        hashBusy={false}
         row={row}
-        sessionMarks={[]}
-        onComputeHash={() => {}}
-        onOpenHex={() => undefined}
       />,
     );
     const panel = screen.getByTestId("binary-panel");
@@ -668,16 +602,43 @@ describe("값 없는 줄은 그리지 않는다 (440px chrome)", () => {
     const file = screen.getByRole("region", { name: "파일 정보" });
     expect(Array.from(file.querySelectorAll("dt")).map((dt) => dt.textContent)).toEqual(["경로"]);
     expect(file.textContent).not.toContain("—");
-    const checked = screen.getByTestId("viewer-validation");
-    expect(checked.hasAttribute("open")).toBe(false);
-    expect(Array.from(checked.querySelectorAll("dt")).map((dt) => dt.textContent)).toEqual(["해시 상태"]);
-    const review = screen.getByRole("region", { name: "리뷰 상태" });
-    expect(Array.from(review.querySelectorAll("dt")).map((dt) => dt.textContent)).toEqual(["상태"]);
+    expect(screen.getByRole("region", { name: "컨테이너 파일 해시" }).textContent).toContain(
+      "아직 해시를 계산하지 않았습니다",
+    );
+    expect(screen.queryByTestId("viewer-validation")).toBeNull();
+    expect(screen.queryByRole("region", { name: "리뷰 상태" })).toBeNull();
   });
 
-  it("컨테이너 파일 해시: 제목이 고지문을 대신한다", () => {
-    show({});
-    const hash = screen.getByRole("region", { name: "컨테이너 파일 해시" });
-    expect(hash.textContent).not.toContain("레코드가 들어 있는 원본 파일 전체의 해시입니다");
+  it("원본 경로가 없는 기록은 해시 상태를 검증 상태에 남긴다", () => {
+    const row: GridRow = {
+      rowKey: "artifacts:derived:/artifacts/9",
+      ref: { collection: "artifacts", kind: "derived", locator: "/artifacts/9" },
+      title: "파생 기록",
+      timestamp: null,
+      artifactType: null,
+      provider: null,
+      sha256: null,
+      sourcePath: "",
+      reviewStatus: "relevant",
+      tags: ["북마크"],
+      fields: {},
+    };
+    render(
+      <MetaView
+        target={{ ref: row.ref, runId: "r1", sourcePath: "" }}
+        preview={null}
+        metadata={null}
+        metadataError={null}
+        hashBusy={false}
+        row={row}
+        onComputeHash={() => {}}
+        onOpenHex={() => undefined}
+      />,
+    );
+    const checked = screen.getByTestId("viewer-validation");
+    expect(checked.hasAttribute("open")).toBe(false);
+    expect(checked.querySelector("dl")?.textContent).toBe("해시 상태미계산");
+    const review = screen.getByRole("region", { name: "리뷰 상태" });
+    expect(Array.from(review.querySelectorAll("dt")).map((dt) => dt.textContent)).toEqual(["태그"]);
   });
 });

@@ -371,6 +371,10 @@ def collect_firewall_logs(root: Path) -> Iterable[ArtifactRecord]:
                 "entry_count": entry_count,
                 "blocked_count": blocked_count,
                 "sample_entries": samples,
+                "legal_limitations": [
+                    "The log does not show which firewall rule applied or what the rule was meant to do.",
+                    "An entry does not name the program or the person behind a connection, and the log need not hold the whole connection.",
+                ],
                 "coverage_status": "firewall-w3c-log-normalized",
                 "reportability": "triage",
                 "parser_confidence": "medium" if entry_count else "low",

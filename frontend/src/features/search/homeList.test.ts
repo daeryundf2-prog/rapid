@@ -1,19 +1,12 @@
 import { beforeEach, describe, expect, it } from "vitest";
-import type { CommandContext } from "../../contracts/command";
 import { resetAppStore, useAppStore } from "../../state/store";
+import { commandContext } from "../case/testUtils";
 import { useGridLocalStore } from "../grid/adapter";
 import { COLLECTIONS } from "../grid/columns";
 import { indexFromRef } from "../grid/gridUtils";
 import { homeListCommand } from "./homeList";
 
-const context: CommandContext = {
-  runId: "r1",
-  collection: "search",
-  selectedRowKeys: [],
-  focusedRowKey: null,
-  viewerHasTarget: false,
-  runIsActive: false,
-};
+const context = commandContext({ collection: "search" });
 
 const searchRow = (raw: Record<string, unknown>) =>
   COLLECTIONS.search.mapRow(raw, 0, { ref: { id: "search" } });

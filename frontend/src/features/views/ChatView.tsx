@@ -14,6 +14,8 @@ import { useRovingTabindex } from "../../a11y";
 import { VerdictGlyph } from "../../components/VerdictGlyph";
 import type { GridRow } from "../../contracts/collection";
 import { encodeRowRef } from "../../contracts/rowRef";
+import { useTimezone } from "../../state/hooks";
+import { formatTimestamp } from "../../utils/time";
 import { useViewerTarget } from "../grid/adapter";
 import { rowMark } from "../grid/columns/common";
 import { buildViewerTarget } from "../grid/gridCommands";
@@ -53,8 +55,14 @@ function Highlighted({ text, terms }: { text: string; terms: readonly string[] }
   );
 }
 
-function bubbleLabel(message: ChatMessage): string {
-  const parts = [message.sender || "발신자 미상", message.timestamp ?? "시각 없음", message.text];
+/** WHY: only a time that carries its own offset ("Z", "+00:00") is an instant; a written wall clock stays as the app wrote it. */
+function chatTime(timestamp: string | null, timezone: string): string {
+  if (!timestamp) return "시각 없음";
+  return /(?:Z|[+-]\d{2}:?\d{2})$/i.test(timestamp) ? formatTimestamp(timestamp, timezone) : timestamp;
+}
+
+function bubbleLabel(message: ChatMessage, timezone: string): string {
+  const parts = [message.sender || "발신자 미상", chatTime(message.timestamp, timezone), message.text];
   if (message.attachments.length) parts.push(`첨부 ${message.attachments.length}개`);
   const mark = rowMark(message.row);
   if (mark) parts.push(mark.label);
@@ -72,13 +80,13 @@ function ConversationList({
   onSelect: (id: string) => void;
   onEnterMessages: () => void;
 }) {
+  const { timezone } = useTimezone();
   const listRef = useRef<HTMLDivElement | null>(null);
   const selectedIndex = Math.max(
     0,
     conversations.findIndex((c) => c.id === selectedId),
   );
   const roving = useRovingTabindex(listRef, {
-    orientation: "vertical",
     itemSelector: '[role="option"]',
     initialIndex: selectedIndex,
     typeAhead: true,
@@ -123,7 +131,9 @@ function ConversationList({
               .join(" · ")}
           </span>
           {conversation.lastTimestamp ? (
-            <span className="chat-list-meta">{conversation.lastTimestamp}</span>
+            <span className="chat-list-meta" title={conversation.lastTimestamp}>
+              {chatTime(conversation.lastTimestamp, timezone)}
+            </span>
           ) : null}
         </div>
       ))}
@@ -145,6 +155,7 @@ function MessageList({
   onLeave: () => void;
 }) {
   const { target, publishFocusedRow, requestFocus } = useViewerTarget();
+  const { timezone } = useTimezone();
   const scrollRef = useRef<HTMLDivElement | null>(null);
   const messages = conversation.messages;
   const [active, setActive] = useState(0);
@@ -277,7 +288,7 @@ function MessageList({
                 data-chat-index={item.index}
                 role="listitem"
                 tabIndex={item.index === activeIndex ? 0 : -1}
-                aria-label={bubbleLabel(message)}
+                aria-label={bubbleLabel(message, timezone)}
                 className={`chat-row${message.outgoing ? " is-out" : ""}${messageMatches(message, terms) ? " has-hit" : ""}`}
                 data-review={message.row.reviewStatus ?? undefined}
                 style={{ transform: `translateY(${item.start}px)` }}
@@ -323,7 +334,9 @@ function MessageList({
                       <VerdictGlyph status={mark.id} withLabel />
                     </span>
                   ) : null}
-                  <time className="chat-time">{message.timestamp ?? "시각 없음"}</time>
+                  <time className="chat-time" title={message.timestamp ?? undefined}>
+                    {chatTime(message.timestamp, timezone)}
+                  </time>
                 </div>
               </div>
             );

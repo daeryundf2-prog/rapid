@@ -83,7 +83,7 @@ export function ArchiveView({ runId, preview, onOpenPath }: ArchiveViewProps) {
       <div className="archive-view">
         {toolbar()}
         {page.status === "error" ? (
-          <p className="viewer-error">압축 목록을 읽지 못했습니다: {page.error}</p>
+          <p className="error-text">압축 목록을 읽지 못했습니다: {page.error}</p>
         ) : (
           <ViewerSkeleton label="압축 목록 불러오는 중…" shape="table" />
         )}
@@ -103,7 +103,7 @@ export function ArchiveView({ runId, preview, onOpenPath }: ArchiveViewProps) {
         <button
           data-testid="archive-view.button.narrow"
           type="button"
-          className="viewer-button"
+          className="button"
           aria-pressed={kind === ""}
           onClick={() => narrow({ kind: "" })}
         >
@@ -116,7 +116,7 @@ export function ArchiveView({ runId, preview, onOpenPath }: ArchiveViewProps) {
               data-testid="archive-view.button.narrow-2"
               key={id}
               type="button"
-              className="viewer-button"
+              className="button"
               aria-pressed={kind === id}
               onClick={() => narrow({ kind: kind === id ? "" : id })}
             >
@@ -142,7 +142,7 @@ export function ArchiveView({ runId, preview, onOpenPath }: ArchiveViewProps) {
               <button
                 data-testid="archive-view.button.set-offset"
                 type="button"
-                className="viewer-button"
+                className="button"
                 disabled={offset === 0}
                 onClick={() => setOffset(Math.max(0, offset - ARCHIVE_PAGE))}
               >
@@ -151,7 +151,7 @@ export function ArchiveView({ runId, preview, onOpenPath }: ArchiveViewProps) {
               <button
                 data-testid="archive-view.button.set-offset-2"
                 type="button"
-                className="viewer-button"
+                className="button"
                 disabled={!hasNext}
                 onClick={() => setOffset(offset + ARCHIVE_PAGE)}
               >
@@ -167,14 +167,14 @@ export function ArchiveView({ runId, preview, onOpenPath }: ArchiveViewProps) {
         </p>
       ) : null}
       <div className="viewer-table-wrap">
-        <table className="viewer-table archive-table">
+        <table className="data-table archive-table">
           <thead>
             <tr>
               <th scope="col">이름</th>
-              <th scope="col" className="archive-num">
+              <th scope="col" className="num">
                 크기(바이트)
               </th>
-              <th scope="col" className="archive-num">
+              <th scope="col" className="num">
                 압축(바이트)
               </th>
               <th scope="col">수정 시각(ZIP 기록)</th>
@@ -198,10 +198,8 @@ export function ArchiveView({ runId, preview, onOpenPath }: ArchiveViewProps) {
                   )}
                   {entryState(entry) ? <span className="archive-state">{entryState(entry)}</span> : null}
                 </td>
-                <td className="archive-num">
-                  {entry.is_directory ? "—" : entry.size.toLocaleString("ko-KR")}
-                </td>
-                <td className="archive-num">
+                <td className="num">{entry.is_directory ? "—" : entry.size.toLocaleString("ko-KR")}</td>
+                <td className="num">
                   {entry.is_directory ? "—" : entry.compressed_size.toLocaleString("ko-KR")}
                 </td>
                 <td className="archive-time">{zipTimeLabel(entry.modified_at)}</td>

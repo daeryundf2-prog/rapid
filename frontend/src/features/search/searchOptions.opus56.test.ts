@@ -35,6 +35,8 @@ describe("search options reach the request (B1)", () => {
     await page("급여대장", {
       mode: "fuzzy",
       fuzzyDistance: 2,
+      sources: ["documents"],
+      hideKnownGood: true,
       extensions: ["pdf"],
       pathContains: "Users/a",
       proximityWindow: 5,
@@ -42,7 +44,11 @@ describe("search options reach the request (B1)", () => {
       keywordPacks: ["pii", "exfiltration"],
     });
     const params = paramsOf(calls[0]?.url);
+    expect(params.getAll("keyword")).toEqual(["급여대장"]);
+    expect(params.get("search_mode")).toBe("fuzzy");
     expect(params.get("fuzzy_distance")).toBe("2");
+    expect(params.getAll("source")).toEqual(["documents"]);
+    expect(params.get("hide_known_good")).toBe("true");
     expect(params.getAll("extension")).toEqual(["pdf"]);
     expect(params.get("path_contains")).toBe("Users/a");
     expect(params.get("proximity_window")).toBe("5");
@@ -106,6 +112,36 @@ describe("searches the scan cannot express (B3)", () => {
   ] as const)("%s %j fails with a reason instead of listing any-match rows", async (text, options) => {
     const calls = installFetch({ "/search/query": noIndex, "/search": scanOf(3) });
     await expect(page(text, { ...options })).rejects.toThrow("원본 스캔에서는");
+    expect(calls.some((call) => call.url.startsWith("/api/runs/r1/search?"))).toBe(false);
+  });
+});
+
+describe("hidden hash lists", () => {
+  const hideHashLists = ["hs-000000000001"];
+
+  it("reach every page of the index search", async () => {
+    const calls = installFetch({ "/search/query": indexOf(600) });
+    await page("급여대장", { hideHashLists });
+    await page("급여대장", { hideHashLists }, PAGE);
+    expect(calls.map((call) => (call.body as { options?: unknown }).options)).toEqual([
+      { hide_hashsets: hideHashLists },
+      { hide_hashsets: hideHashLists },
+    ]);
+  });
+
+  it("a search without them starts from its own first row", async () => {
+    const calls = installFetch({ "/search/query": indexOf(600) });
+    await page("급여대장", { hideHashLists });
+    await page("급여대장", {}, PAGE);
+    expect(calls.slice(1).map((call) => (call.body as { page: { cursor?: string } }).page.cursor)).toEqual([
+      undefined,
+      String(PAGE),
+    ]);
+  });
+
+  it("fail with a reason on a run without an index instead of showing the files", async () => {
+    const calls = installFetch({ "/search/query": noIndex, "/search": scanOf(3) });
+    await expect(page("급여대장", { hideHashLists })).rejects.toThrow("해시 목록으로 숨기기를");
     expect(calls.some((call) => call.url.startsWith("/api/runs/r1/search?"))).toBe(false);
   });
 });

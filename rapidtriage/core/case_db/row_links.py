@@ -80,7 +80,7 @@ def _artifact_keys(row: sqlite3.Row, *, same_evidence: bool) -> list[object]:
     whole_row = data.get("indexed_row_sha256") or stable_payload_sha256(data)
     keys: list[object] = [[*named, whole_row], [*named, _without_engine_provenance({"details": details})]]
     # WHY: imports of older versions stored only the varying evidence values of a row, not those its type shares.
-    return [*keys, [*named, data.get("details")]] if same_evidence else keys
+    return [*keys, [*named, _without_engine_provenance({"details": data.get("details")})]] if same_evidence else keys
 
 
 def _file_keys(row: sqlite3.Row, *, same_evidence: bool) -> list[object]:

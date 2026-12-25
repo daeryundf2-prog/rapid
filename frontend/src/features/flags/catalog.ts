@@ -251,10 +251,6 @@ export function getCatalog(): FamilyCatalog {
   return active;
 }
 
-export function getCatalogSource(): CatalogSource {
-  return source;
-}
-
 /** Install a catalogue (null = back to the bundled fallback). */
 export function setCatalog(next: FamilyCatalog | null, from: CatalogSource = "server"): void {
   active = next ?? fallback;

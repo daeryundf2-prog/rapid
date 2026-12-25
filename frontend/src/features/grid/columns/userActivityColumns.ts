@@ -23,6 +23,7 @@ export interface UserActivityColumn {
   id: string;
   header: string;
   width: number;
+  minWidth?: number;
   mono?: boolean;
   zoneInHeader?: boolean;
   text: (row: UserActivityRow, timezone: string) => string;
@@ -46,12 +47,14 @@ export const USER_ACTIVITY_COLUMNS: readonly UserActivityColumn[] = [
     id: "action",
     header: "행위",
     width: 120,
+    minWidth: 104,
     text: (row) => row.action_label,
   },
   {
     id: "target",
     header: "대상",
     width: 260,
+    minWidth: 140,
     mono: true,
     text: (row) => row.target || "",
   },
@@ -79,6 +82,7 @@ export const USER_ACTIVITY_COLUMNS: readonly UserActivityColumn[] = [
     id: "other_time",
     header: "참고 시각",
     width: 320,
+    zoneInHeader: true,
     text: (row, timezone) =>
       row.other_time
         ? `${row.other_time_label ?? ""} ${formatGridTime(row.other_time, timezone, row.other_time_zone)}`.trim()

@@ -26,11 +26,6 @@ afterEach(() => {
 });
 
 describe("index.html theme boot", () => {
-  it("reads the same storage key and the same mode list as prefs.ts", () => {
-    expect(bootScript()).toContain(`"${THEME_KEY}"`);
-    expect(bootScript()).toContain(JSON.stringify(THEMES).replaceAll(",", ", "));
-  });
-
   it("applies every stored mode before the app runs, whatever the OS", () => {
     for (const mode of THEMES) {
       window.localStorage.setItem(THEME_KEY, mode);

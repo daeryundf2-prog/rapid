@@ -1,13 +1,13 @@
 import { shownRunStatus } from "../../api/runs";
 import { runDisplayName } from "../../app/collections";
 import { RunFailureNote } from "../../components/RunFailure";
+import { WaitPanel } from "../../components/WaitPanel";
 import type { CollectionId, ReviewStatus } from "../../contracts/collection";
 import { useRoute } from "../../state/hooks";
 import { emit, intakeCardOpened } from "../../telemetry/telemetry";
 import { openList } from "../filters/filterStore";
 import { useCardLayout } from "./Card";
 import { DEFAULT_COLLAPSED_CARDS } from "./cardCatalog";
-import { DashboardSkeleton } from "./DashboardSkeleton";
 import { IntakeCards } from "./IntakeCards";
 import { OtherVerdictsNote } from "./OtherVerdictsNote";
 import { Briefing, DashStatus, OverviewFigures, TodoList } from "./Overview";
@@ -35,11 +35,17 @@ export function CaseDashboard({ runId }: { runId: string }) {
     cards,
   } = overview;
 
-  if (detail.isPending) return <DashboardSkeleton />;
+  if (detail.isPending) {
+    return (
+      <div className="dash" data-testid="intake-pane" aria-busy="true">
+        <WaitPanel className="floating dash-wait" label="케이스 여는 중…" testId="dash-wait" />
+      </div>
+    );
+  }
   if (detail.isError || !detail.data) {
     return (
       <div className="dash" data-testid="intake-pane">
-        <p className="error-banner">접수 정보를 불러오지 못했습니다: {String(detail.error?.message ?? "")}</p>
+        <p className="error-text">접수 정보를 불러오지 못했습니다: {String(detail.error?.message ?? "")}</p>
       </div>
     );
   }
@@ -71,15 +77,13 @@ export function CaseDashboard({ runId }: { runId: string }) {
   };
 
   const evidenceLines = evidenceBriefing(briefing.data?.lines ?? []);
-  const briefingPending = !runFinished
-    ? "처리가 끝나면 브리핑이 표시됩니다."
+  const briefingNotice = briefing.data
+    ? null
     : !completed
-      ? "처리가 끝까지 완료되지 않아 브리핑을 만들지 않았습니다."
-      : briefing.data !== undefined
-        ? null
-        : briefing.isError
-          ? `브리핑을 불러오지 못했습니다. ${briefing.error.message}`
-          : "브리핑을 불러오는 중입니다…";
+      ? "끝까지 처리되지 않아 브리핑이 없습니다."
+      : briefing.isError
+        ? `브리핑을 불러오지 못했습니다: ${briefing.error.message}`
+        : "브리핑을 불러오는 중입니다…";
   return (
     <div className="dash" data-testid="intake-pane">
       <div className="dash-head">
@@ -109,41 +113,45 @@ export function CaseDashboard({ runId }: { runId: string }) {
         }}
       />
 
-      <Briefing
-        lines={evidenceLines}
-        processLines={(briefing.data?.lines.length ?? 0) - evidenceLines.length}
-        pending={briefingPending}
-        onOpen={(route) => {
-          emit(intakeCardOpened(runId, "briefing"));
-          navigate({
-            runId,
-            collection: route.collection as CollectionId,
-            kind: route.kind,
-            flags: route.flags,
-          });
-        }}
-      />
+      {runFinished ? (
+        <>
+          <Briefing
+            lines={evidenceLines}
+            processLines={(briefing.data?.lines.length ?? 0) - evidenceLines.length}
+            notice={briefingNotice}
+            onOpen={(route) => {
+              emit(intakeCardOpened(runId, "briefing"));
+              navigate({
+                runId,
+                collection: route.collection as CollectionId,
+                kind: route.kind,
+                flags: route.flags,
+              });
+            }}
+          />
 
-      <OverviewFigures
-        run={run}
-        cards={completed ? cards : undefined}
-        events={counts?.timeline_events}
-        empty={completed && isEmptyRun(counts)}
-        review={review.data}
-        error={summary.isError ? String(summary.error?.message ?? "") : null}
-        onOpenNode={(node) => {
-          emit(intakeCardOpened(runId, "overview"));
-          openList({ runId, ...(node.target ?? node.route) });
-        }}
-        onOpenReview={(status) => {
-          emit(intakeCardOpened(runId, "overview"));
-          go("review", status ? { status } : {});
-        }}
-        onOpenProcess={() => {
-          emit(intakeCardOpened(runId, "overview"));
-          go("process");
-        }}
-      />
+          <OverviewFigures
+            run={run}
+            cards={completed ? cards : undefined}
+            events={counts?.timeline_events}
+            empty={completed && isEmptyRun(counts)}
+            review={review.data}
+            error={summary.isError ? String(summary.error?.message ?? "") : null}
+            onOpenNode={(node) => {
+              emit(intakeCardOpened(runId, "overview"));
+              openList({ runId, ...(node.target ?? node.route) });
+            }}
+            onOpenReview={(status) => {
+              emit(intakeCardOpened(runId, "overview"));
+              go("review", status ? { status } : {});
+            }}
+            onOpenProcess={() => {
+              emit(intakeCardOpened(runId, "overview"));
+              go("process");
+            }}
+          />
+        </>
+      ) : null}
 
       <IntakeCards runId={runId} overview={overview} cardLayout={cardLayout} go={go} />
     </div>

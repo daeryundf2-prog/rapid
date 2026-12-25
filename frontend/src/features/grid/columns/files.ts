@@ -401,7 +401,7 @@ export const filesCollection: CollectionDef = {
   columns: [
     {
       ...col.title("이름", 220),
-      minWidth: 220,
+      minWidth: 180,
       render: fileNameCell,
     },
     // 특이사항 (U-F4): hidden while no loaded row carries a flag (FILES_PRIORITY empty-column rule).

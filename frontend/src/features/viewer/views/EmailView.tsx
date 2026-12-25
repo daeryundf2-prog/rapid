@@ -14,6 +14,7 @@ import { formatGridTime } from "../../../utils/time";
 import { mailTimeZone, UNTITLED_MAIL } from "../../grid/columns/mail";
 import { errorText } from "../useAsync";
 import { highlight, keywordPattern } from "./Highlight";
+import { Fact } from "./meta/Fact";
 import { RedactionNote } from "./RedactionNote";
 
 function formatBytes(value: number | undefined): string {
@@ -129,7 +130,7 @@ export function EmailView({ runId, preview, terms, onCopy, selection }: EmailVie
           {"reason" in selection
             ? `${selection.reason} 메일함의 다른 메시지는 대신 표시하지 않습니다. 레코드는 메타 탭에서 확인하세요.`
             : `선택한 레코드의 메시지(${selection.message.index}번째)만 표시합니다.`}{" "}
-          <button type="button" className="viewer-button" onClick={() => setShowAll(true)}>
+          <button type="button" className="button" onClick={() => setShowAll(true)}>
             메일함 전체 보기
           </button>
         </p>
@@ -171,44 +172,29 @@ export function EmailView({ runId, preview, terms, onCopy, selection }: EmailVie
             <h3 className="viewer-subtitle">{highlight(message.subject || UNTITLED_MAIL, pattern)}</h3>
           ) : null}
           <dl className="viewer-dl">
-            <dt>보낸 사람</dt>
-            <dd>{message.from || "—"}</dd>
-            <dt>받는 사람</dt>
-            <dd>{message.to || "—"}</dd>
-            {message.cc ? (
-              <>
-                <dt>참조</dt>
-                <dd>{message.cc}</dd>
-              </>
-            ) : null}
+            <Fact term="보낸 사람">{message.from || "—"}</Fact>
+            <Fact term="받는 사람">{message.to || "—"}</Fact>
+            {message.cc ? <Fact term="참조">{message.cc}</Fact> : null}
             {/* 숨은 참조: who else got it, the first question of a leak case. */}
-            {message.bcc ? (
-              <>
-                <dt>숨은 참조</dt>
-                <dd>{message.bcc}</dd>
-              </>
-            ) : null}
-            <dt>날짜</dt>
-            <dd>
+            {message.bcc ? <Fact term="숨은 참조">{message.bcc}</Fact> : null}
+            <Fact term="날짜">
               {shownDate(message.date_iso) || message.date || "—"}{" "}
               {message.date_iso && message.date ? (
                 <small className="email-raw-date" title="Date 헤더 원문">
                   {message.date}
                 </small>
               ) : null}
-            </dd>
+            </Fact>
             {message.message_id ? (
-              <>
-                <dt>Message-ID</dt>
-                <dd className="mono">{message.message_id}</dd>
-              </>
+              <Fact term="Message-ID" className="mono">
+                {message.message_id}
+              </Fact>
             ) : null}
             {/* 어떻게 오갔는지: this message answers the one it names. */}
             {message.in_reply_to ? (
-              <>
-                <dt>답장 대상</dt>
-                <dd className="mono">{message.in_reply_to}</dd>
-              </>
+              <Fact term="답장 대상" className="mono">
+                {message.in_reply_to}
+              </Fact>
             ) : null}
           </dl>
           <pre className="viewer-pre email-body">
@@ -226,7 +212,7 @@ export function EmailView({ runId, preview, terms, onCopy, selection }: EmailVie
                     <span className="mono email-share-url">{link.url}</span>
                     <button
                       type="button"
-                      className="viewer-button"
+                      className="button"
                       onClick={() =>
                         onCopy(
                           // Every recipient, labelled: a To-only line reads as if no one else got it.
@@ -270,7 +256,7 @@ export function EmailView({ runId, preview, terms, onCopy, selection }: EmailVie
                       </small>
                       <button
                         type="button"
-                        className="viewer-button"
+                        className="button"
                         disabled={saving !== null}
                         aria-label={`${attachment.filename || `첨부 ${attachment.index}`} 저장`}
                         onClick={() => saveAttachment(message.index, attachment)}
@@ -279,12 +265,12 @@ export function EmailView({ runId, preview, terms, onCopy, selection }: EmailVie
                       </button>
                       <button
                         type="button"
-                        className="viewer-button"
+                        className="button"
                         onClick={() => loadPackage(message.index, attachment.index)}
                       >
                         첨부 인용 복사
                       </button>
-                      {typeof pkg === "string" ? <small className="viewer-error">실패: {pkg}</small> : null}
+                      {typeof pkg === "string" ? <small className="error-text">실패: {pkg}</small> : null}
                       {shownHash ? <small className="mono viewer-break">sha256 {shownHash}</small> : null}
                       {(attachment.enclosed_attachments || []).length ? (
                         <ul
@@ -304,7 +290,7 @@ export function EmailView({ runId, preview, terms, onCopy, selection }: EmailVie
                                 </small>
                                 <button
                                   type="button"
-                                  className="viewer-button"
+                                  className="button"
                                   data-testid="email-view.button.save-enclosed-attachment"
                                   disabled={saving !== null}
                                   aria-label={`${name} 저장`}
@@ -313,7 +299,7 @@ export function EmailView({ runId, preview, terms, onCopy, selection }: EmailVie
                                   {saving === innerKey ? "저장 중" : "저장"}
                                 </button>
                                 {typeof innerPkg === "string" ? (
-                                  <small className="viewer-error">실패: {innerPkg}</small>
+                                  <small className="error-text">실패: {innerPkg}</small>
                                 ) : innerPkg?.hashes?.sha256 ? (
                                   <small className="mono viewer-break">sha256 {innerPkg.hashes.sha256}</small>
                                 ) : null}

@@ -68,7 +68,7 @@ export function ExportHistory({ runId }: { runId: string }) {
         entries.find((entry) => entry.type === last.kind))
       : undefined;
   return (
-    <table className="data-table" aria-label="내보내기 이력">
+    <table className="data-table is-dense" aria-label="내보내기 이력">
       <thead>
         <tr>
           <th scope="col">종류</th>

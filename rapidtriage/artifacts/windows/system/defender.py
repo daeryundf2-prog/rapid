@@ -275,6 +275,10 @@ def collect_defender_support(root: Path) -> Iterable[ArtifactRecord]:
                 "interesting_entries": interesting,
                 "interesting_entries_limit": DEFENDER_INTERESTING_EXCERPT_LIMIT,
                 "interesting_entries_truncated": len(all_interesting) > len(interesting),
+                "legal_limitations": [
+                    "A line of the log is not a final verdict that a file is malicious.",
+                    "Whether a file is still in quarantine needs the Defender events and policy; the log alone does not show it.",
+                ],
                 "coverage_status": "defender-mplog-triage",
                 "reportability": "triage",
                 "parser_confidence": "medium",

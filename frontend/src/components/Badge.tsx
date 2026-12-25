@@ -1,4 +1,3 @@
-import type { ReactNode } from "react";
 import { normalizeRunStatus } from "../api/runs";
 import { chipToneOf, ToneChip } from "./ToneChip";
 
@@ -33,10 +32,6 @@ export function statusTone(status: string): BadgeTone {
 
 export function statusLabel(status: string): string {
   return STATUS_LABEL[normalizeRunStatus(status)] ?? status;
-}
-
-export function Badge({ tone, children }: { tone: BadgeTone; children: ReactNode }) {
-  return <span className={`badge ${tone}`}>{children}</span>;
 }
 
 /** A run's state as the shared dot + text chip (review #24), the same one tables and cards use. */

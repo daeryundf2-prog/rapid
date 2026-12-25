@@ -19,7 +19,8 @@ import {
   renderWithClient,
   resetGridStore,
 } from "../grid/testSupport";
-import { DetailContext, positionText, verdictLine } from "./DetailContext";
+import { noteWrittenMarks, resetMarkVersions } from "../review/markVersions";
+import { DetailContext, verdictLine } from "./DetailContext";
 import { layoutFields } from "./fieldSheets";
 
 const KST = "Asia/Seoul";
@@ -161,11 +162,6 @@ describe("verdictLine", () => {
     expect(row.fields.reviewMark).toMatchObject({ status_by: "kim" });
     expect(Object.keys(layoutFields(row))).not.toContain("reviewMark");
   });
-
-  it("positionText: 1-based, a lower bound marked +", () => {
-    expect(positionText({ runId: "run-1", rowKey: "k", index: 2, count: 720, more: false })).toBe("3 / 720");
-    expect(positionText({ runId: "run-1", rowKey: "k", index: 0, count: 250, more: true })).toBe("1 / 250+");
-  });
 });
 
 describe("DetailContext", () => {
@@ -238,6 +234,75 @@ describe("DetailContext", () => {
     expect(calls[0]?.url).toBe(
       "/api/runs/run-1/review-history?collection=artifacts&locator=%2Fartifacts%2F3&kind=browser",
     );
+  });
+
+  it("hides 판정 이력 only for a row a complete review map says was never judged", async () => {
+    resetMarkVersions();
+    const button = () =>
+      within(screen.getByTestId("detail-context")).queryByRole("button", { name: /판정 이력/ });
+    const never = overlayReview(baseRow(), buildReviewMap([], true));
+    const view = render(<DetailContext row={never} runId="run-1" />);
+    expect(button()).toBeNull();
+    view.rerender(<DetailContext row={overlayReview(baseRow(), buildReviewMap([], false))} runId="run-1" />);
+    expect(button()).toBeTruthy();
+    view.rerender(<DetailContext row={baseRow()} runId="run-1" />);
+    expect(button()).toBeTruthy();
+
+    const written = { target_type: "artifact", target_id: "7", locatorKey: "artifacts|browser|/artifacts/3" };
+    noteWrittenMarks("run-1", [{ ...written, previous_version: 0, version: 1 }]);
+    view.rerender(<DetailContext row={{ ...never }} runId="run-1" />);
+    expect(button()).toBeTruthy();
+    view.rerender(<DetailContext row={marked(mark({ version: 1 }))} runId="run-1" />);
+    expect(button()).toBeTruthy();
+    const cleared = {
+      target_type: "artifact",
+      target_id: "7",
+      version: 2,
+      collection: "artifacts",
+      kind: "browser",
+      locator: "/artifacts/3",
+    };
+    view.rerender(
+      <DetailContext row={overlayReview(baseRow(), buildReviewMap([], true, [cleared]))} runId="run-1" />,
+    );
+    expect(button()).toBeTruthy();
+    installFetch({
+      "/review-history": () =>
+        jsonResponse({
+          entries: [
+            ["unreviewed", "relevant"],
+            ["relevant", "unreviewed"],
+            ["unreviewed", "excluded"],
+          ].map(([before, after], i) => ({
+            version: i + 1,
+            changed_at: "2026-11-27T03:28:00Z",
+            author: `examiner-${i + 1}`,
+            changed_fields: ["status"],
+            note_before: "",
+            note_after: "",
+            tags_before: [],
+            tags_after: [],
+            status_before: before,
+            status_after: after,
+          })),
+        }),
+    });
+    view.rerender(<DetailContext row={marked(mark({ status: "excluded", version: 3 }))} runId="run-1" />);
+    fireEvent.click(button() as HTMLElement);
+    const list = await screen.findByRole("list", { name: "판정 이력 (최근 것부터)" });
+    for (const author of ["examiner-1", "examiner-2", "examiner-3"])
+      expect(list.textContent).toContain(author);
+    resetMarkVersions();
+  });
+
+  it("names a verdict and 보고서 포함 together", () => {
+    render(<DetailContext row={marked(mark({ include_in_report: true }))} runId="run-1" />);
+    expect(screen.getByTestId("detail-context").textContent).toContain("관련 있음 · 보고서 포함");
+    cleanup();
+    render(
+      <DetailContext row={marked(mark({ status: "unreviewed", include_in_report: true }))} runId="run-1" />,
+    );
+    expect(screen.getByTestId("detail-context").textContent?.match(/보고서 포함/g)).toHaveLength(1);
   });
 
   it("an open history reloads when an assignment-only (hidden) mark's version changes", async () => {

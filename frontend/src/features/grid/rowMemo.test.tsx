@@ -31,18 +31,18 @@ function rowTexts(): string[] {
 }
 
 describe("DataGrid RowView memoization", () => {
-  it("does not re-render visible rows on an unrelated toast update and keeps text identical", async () => {
+  it("does not re-render visible rows on an unrelated list update and keeps text identical", async () => {
     installFetch({ "/files": filesHandler(20) });
     const rowMarkSpy = vi.spyOn(common, "rowMark");
 
     renderWithClient(<DataGrid />);
-    await waitFor(() => expect(screen.getByTestId("grid-footer-total").textContent).toBe("총 20건"));
+    await waitFor(() => expect(screen.getByTestId("filter-result-count").textContent).toBe("20건"));
     const beforeTexts = rowTexts();
     expect(beforeTexts.length).toBeGreaterThanOrEqual(10);
 
     rowMarkSpy.mockClear();
     act(() => {
-      useGridLocalStore.getState().pushToast("무관한 알림", "info");
+      useGridLocalStore.getState().setRoute({});
     });
 
     expect(rowMarkSpy).toHaveBeenCalledTimes(0);
@@ -54,7 +54,7 @@ describe("DataGrid RowView memoization", () => {
     const rowMarkSpy = vi.spyOn(common, "rowMark");
 
     renderWithClient(<DataGrid />);
-    await waitFor(() => expect(screen.getByTestId("grid-footer-total").textContent).toBe("총 20건"));
+    await waitFor(() => expect(screen.getByTestId("filter-result-count").textContent).toBe("20건"));
     const beforeTexts = rowTexts();
     expect(beforeTexts.length).toBeGreaterThanOrEqual(10);
 
@@ -71,12 +71,12 @@ describe("DataGrid RowView memoization", () => {
     expect(rowTexts()).toEqual(beforeTexts);
   });
 
-  it("keeps compact-mode rows memoized on an unrelated toast update", async () => {
+  it("keeps compact-mode rows memoized on an unrelated list update", async () => {
     installFetch({ "/files": filesHandler(20) });
     const rowMarkSpy = vi.spyOn(common, "rowMark");
 
     renderWithClient(<DataGrid />);
-    await waitFor(() => expect(screen.getByTestId("grid-footer-total").textContent).toBe("총 20건"));
+    await waitFor(() => expect(screen.getByTestId("filter-result-count").textContent).toBe("20건"));
 
     const sizeBtn = screen.getByRole("button", { name: /^크기/ });
     fireEvent.click(sizeBtn);
@@ -85,7 +85,7 @@ describe("DataGrid RowView memoization", () => {
 
     rowMarkSpy.mockClear();
     act(() => {
-      useGridLocalStore.getState().pushToast("정렬 중 알림", "info");
+      useGridLocalStore.getState().setRoute({});
     });
 
     expect(rowMarkSpy).toHaveBeenCalledTimes(0);

@@ -168,21 +168,9 @@ describe("landing card (visual-polish S10)", () => {
 
     useAppStore.setState({ runs: [], runsStatus: "error" });
     renderWithQuery(<Landing />);
-    expect(screen.getByRole("alert").textContent).toContain("불러오지 못했습니다");
+    expect(screen.getByTestId("error-state").textContent).toContain("불러오지 못했습니다");
     expect(screen.getByRole("button", { name: "다시 불러오기" })).toBeTruthy();
     expect(screen.queryByText(/아직 케이스가 없습니다/)).toBeNull();
-  });
-
-  it("start actions carry their icons: open = folder, run = play, sample = package (B2 #6)", () => {
-    const unregister = registerCaseCommands({ reportCandidates: undefined });
-    renderWithQuery(<Landing />);
-    const icon = (testId: string) =>
-      screen.getByTestId(testId).querySelector("svg")?.getAttribute("data-icon");
-    expect(icon("landing-create")).toBe("inbox");
-    expect(icon("landing-open")).toBe("folder");
-    expect(icon("landing-run")).toBe("play");
-    expect(icon("landing-sample")).toBe("package");
-    unregister();
   });
 
   it("each recent case can be removed from the list without opening it", () => {

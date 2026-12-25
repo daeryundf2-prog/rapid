@@ -2,8 +2,6 @@
 .stage-rail {
   flex: none;
   width: 60px;
-  background: var(--bg-panel);
-  border-right: 1px solid var(--line-subtle);
   overflow-y: auto;
 }
 
@@ -41,10 +39,11 @@
   background: var(--bg-raised);
 }
 
-/* The current stage is a tonal wash with the icon in the accent ink (no side stripe). */
+/* The current stage is a sheet on the ground with a heavier label. */
 .stage-rail-item.is-current {
+  box-shadow: inset 0 0 0 1px var(--quiet-edge);
   color: var(--text);
-  background: var(--bg-selected);
+  background: var(--surface-1);
   font-weight: 600;
 }
 
@@ -131,7 +130,8 @@
 }
 
 .stage-link[aria-current="page"] {
-  background: var(--bg-raised);
+  box-shadow: inset 0 0 0 1px var(--quiet-edge);
+  background: var(--surface-1);
   font-weight: 600;
 }
 
@@ -144,7 +144,7 @@
   margin-left: auto;
 }
 
-.stage-link .badge ~ .badge {
+.stage-link :is(.badge, .status-chip) ~ .badge {
   margin-left: 0;
 }
 
@@ -178,16 +178,10 @@
   display: none;
 }
 
-/* 처리 panel: the state of an analysis that never ran is plain text (a chip once it has run). */
-.stage-link > .status-chip,
-.stage-link-state {
+/* Run list: the state sits at the right end of the row. */
+.stage-link > .status-chip {
   flex: none;
   margin-left: auto;
-}
-
-.stage-link-state {
-  color: var(--text-muted);
-  font-weight: 400;
 }
 
 /* 특이사항 grade links: one line saying what the grade means. */
@@ -234,24 +228,6 @@ summary.process-plan-head {
 }
 
 /* 공개 사항 digest under the plan heading (parser-quality r1). */
-.process-plan-wrap {
-  overflow-x: auto;
-}
-
-.process-plan-table td.is-right,
-.process-plan-table th.is-right {
-  text-align: right;
-  font-variant-numeric: tabular-nums;
-}
-
-.process-plan-table tr[data-status="warning"] td:nth-child(2) {
-  color: var(--warn);
-}
-
-.process-plan-table tr[data-status="failed"] td:nth-child(2) {
-  color: var(--danger);
-}
-
 .process-plan-note {
   color: var(--text-muted);
   white-space: normal;
@@ -292,6 +268,10 @@ summary.process-plan-head {
   letter-spacing: var(--tracking-heading);
 }
 
+.stage-page.is-report h2 {
+  font-size: var(--fs-panel-title);
+}
+
 .stage-page h3 {
   margin: 0 0 var(--space-2);
   font-size: var(--fs-panel-title);
@@ -300,10 +280,16 @@ summary.process-plan-head {
 
 /* Sections are told apart by space; the page's one framed block is the run / the next step. */
 .stage-section.is-lead {
+  display: grid;
+  gap: var(--space-2);
   padding: var(--space-4);
-  border: 1px solid var(--line);
-  border-radius: var(--radius);
-  background: var(--bg-panel);
+  border: 1px solid var(--quiet-edge);
+  border-radius: var(--radius-lg);
+  background: var(--surface-0);
+}
+
+.stage-section.is-lead .button:not(.primary, :disabled, [aria-disabled="true"]) {
+  background-color: var(--surface-1);
 }
 
 .stage-dl {
@@ -322,52 +308,88 @@ summary.process-plan-head {
   margin: 0;
 }
 
-.analysis-cards {
-  display: grid;
-  grid-template-columns: repeat(auto-fill, minmax(320px, 1fr));
-  gap: var(--space-4) var(--space-5);
-}
-
-.analysis-card {
-  display: flex;
-  flex-direction: column;
-  gap: var(--space-1);
-}
-
-.analysis-card.is-selected {
-  padding: var(--space-3);
-  border-radius: var(--radius);
-  background: var(--bg-selected);
-  /* The selected card shows its history table: give it the whole row. */
-  grid-column: 1 / -1;
-}
-
-/* Grid items default to min-width:auto and grew past the page; the history table then
-   lost 소요/건수 on the right. Keep the card in its track and scroll the table instead. */
-.analysis-card {
-  min-width: 0;
-}
-
-.analysis-result-links {
-  list-style: none;
-  margin: 0;
-  padding: 0;
+/* The run's name, state and start on one line. */
+.process-run-head,
+.process-run-head > .stage-dl {
   display: flex;
   flex-wrap: wrap;
-  gap: 2px var(--space-2);
+  align-items: baseline;
+  gap: var(--space-1) var(--space-3);
 }
 
-.analysis-card .analysis-history-wrap {
-  max-width: 100%;
-  overflow-x: auto;
-}
-
-.analysis-card h3 {
+.process-run-head > h2 {
   margin: 0;
-  font-size: var(--fs-body);
+}
+
+/* 추가 분석: one line per step that can run; an opened row has its explanation and history below. */
+.analysis-list > tbody > tr > * {
+  vertical-align: baseline;
+}
+
+.analysis-list > tbody > tr > td:last-child:not(.analysis-detail) {
+  width: 1%;
+  white-space: nowrap;
+}
+
+/* Names and phrases break between words; a wide page keeps them on one line. */
+.analysis-list > tbody > tr > :is(th, .process-plan-note) {
+  word-break: keep-all;
+}
+
+@media (min-width: 1200px) {
+  .analysis-list > tbody > tr > :is(th, .process-plan-note) {
+    white-space: nowrap;
+  }
+}
+
+/* Phones: the opened row still explains the analysis. */
+@media (max-width: 599.98px) {
+  .analysis-list > thead th:nth-child(2),
+  .analysis-list > tbody > tr > .process-plan-note {
+    display: none;
+  }
+}
+
+.analysis-list > tbody.is-selected {
+  background: var(--bg-selected);
+}
+
+.analysis-name {
+  color: var(--text);
+  text-decoration: none;
+}
+
+.analysis-name > svg {
+  margin-right: var(--space-1);
+  vertical-align: middle;
+}
+
+.analysis-result-link {
+  color: var(--accent);
+}
+
+.analysis-name:focus-visible,
+.analysis-result-link:focus-visible {
+  outline: 2px solid var(--accent);
+  outline-offset: 2px;
+}
+
+.analysis-state {
   display: flex;
-  align-items: center;
-  gap: var(--space-1);
+  flex-wrap: wrap;
+  align-items: baseline;
+  gap: 2px var(--space-3);
+}
+
+/* Limits and failure reasons read on their own line. */
+.analysis-state > p {
+  flex-basis: 100%;
+  margin: 0;
+}
+
+/* max-width: a long history scrolls inside its cell instead of widening the table. */
+.analysis-list .analysis-detail {
+  max-width: 0;
 }
 
 /* 보고 page (design review F16): checklist → items in the report → exports → the run's files
@@ -403,7 +425,7 @@ summary.process-plan-head {
   font-size: var(--fs-body);
 }
 
-.report-checklist > li:first-child {
+.report-checklist:first-of-type > li:first-child {
   border-top: 0;
 }
 
@@ -412,6 +434,7 @@ summary.process-plan-head {
 }
 
 .report-check-count {
+  min-width: 3em;
   font-size: var(--fs-panel-title);
   font-variant-numeric: tabular-nums;
 }
@@ -426,13 +449,15 @@ summary.process-plan-head {
 }
 
 .report-check-help {
-  flex-basis: 100%;
   color: var(--text-muted);
   font-size: var(--fs-table-aux);
 }
 
+.report-checklist > li > :is(.report-check-actions, .report-check-link) {
+  margin-inline-start: auto;
+}
+
 .report-check-actions {
-  flex-basis: 100%;
   display: flex;
   flex-wrap: wrap;
   align-items: center;
@@ -452,31 +477,6 @@ summary.process-plan-head {
 .report-check-message {
   margin: var(--space-2) 0 0;
   font-size: var(--fs-table-aux);
-}
-
-.report-check-message.is-error {
-  color: var(--danger);
-}
-
-.report-preview {
-  width: 100%;
-  border-collapse: collapse;
-  font-size: var(--fs-table-aux);
-}
-
-.report-preview th {
-  text-align: left;
-  font-weight: 600;
-  color: var(--text-muted);
-  padding: var(--space-1) var(--space-2);
-  border-bottom: 1px solid var(--line-subtle);
-}
-
-.report-preview td {
-  padding: var(--space-1) var(--space-2);
-  border-bottom: 1px solid var(--line-subtle);
-  vertical-align: top;
-  overflow-wrap: anywhere;
 }
 
 .report-preview-target {
@@ -526,7 +526,7 @@ summary.process-plan-head {
   gap: var(--space-1);
 }
 
-.report-export-audience {
+.report-export-note {
   margin: 0;
   color: var(--text-muted);
   font-size: var(--fs-table-aux);
@@ -557,19 +557,13 @@ summary.process-plan-head {
   font-weight: 600;
 }
 
-.report-export-list {
-  list-style: none;
-  margin: 0;
-  padding: 0;
-  display: grid;
-  gap: var(--space-2);
+.report-formats td:last-child {
+  width: 1%;
+  text-align: end;
 }
 
-.report-export-list > li {
-  display: flex;
-  flex-direction: column;
-  align-items: flex-start;
-  gap: 2px;
+.report-formats + .report-export-note {
+  margin-top: var(--space-2);
 }
 
 .stage-page .report-outputs > summary {
@@ -602,7 +596,7 @@ summary.process-plan-head {
 .stage-heading {
   margin: 0;
   padding: var(--space-2) var(--space-2) 0;
-  font-size: var(--fs-screen-title);
+  font-size: var(--fs-panel-title);
   font-weight: 600;
   line-height: 1.25;
   letter-spacing: var(--tracking-heading);
@@ -663,11 +657,6 @@ summary.process-plan-head {
   padding-left: calc(var(--space-3) + 16px);
 }
 
-.run-plan-progress {
-  white-space: nowrap;
-  font-variant-numeric: tabular-nums;
-}
-
 .run-plan-progress progress {
   width: 72px;
   margin-right: var(--space-2);
@@ -679,7 +668,21 @@ summary.process-plan-head {
   color: var(--text-muted);
 }
 
-.run-plan-x {
-  width: 24px;
-  height: 24px;
+@media (max-width: 1100px) {
+  .run-plan-table .run-plan-task-label {
+    white-space: normal;
+  }
+
+  .run-plan-progress progress {
+    display: none;
+  }
+}
+
+/* A finished step's full bar is not the news of the table; the running one is. */
+.run-plan-table tr:not([data-status="running"]) progress {
+  color: var(--line);
+}
+
+.run-plan-table tr:not([data-status="running"]) progress::-webkit-progress-value {
+  background: var(--line);
 }

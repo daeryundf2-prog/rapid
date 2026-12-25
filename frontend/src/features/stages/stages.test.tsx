@@ -188,7 +188,7 @@ describe("stage rail (Q-IA-1)", () => {
 });
 
 describe("처리 stage (Q-IA-3)", () => {
-  it("lists runs and 추가 분석 in the panel; cards run, show progress and link 결과 보기 → to 탐색", async () => {
+  it("lists runs in the panel; an analysis row shows progress, stops its job and links its result to 탐색", async () => {
     setRoute(`#/case/${RUN}/process/carve`);
     installFetch({
       "/summary": () => jsonResponse({ steps: [{ step: "files", status: "completed", record_count: 30 }] }),
@@ -212,12 +212,6 @@ describe("처리 stage (Q-IA-3)", () => {
     expect(within(runs).getAllByRole("link")).toHaveLength(2);
     expect(within(runs).getByRole("link", { current: "page" }).textContent).toContain("case1");
     expect(within(runs).getAllByRole("link")[1]?.textContent).toContain("오류 2");
-    const extra = within(panel).getByRole("list", { name: "추가 분석" });
-    expect(
-      within(extra)
-        .getAllByRole("link")
-        .map((a) => a.textContent?.split("미실행")[0]),
-    ).toHaveLength(7);
 
     const card = await screen.findByTestId("analysis-card-carve");
     await waitFor(() => expect(card.className).toContain("is-selected"));
@@ -225,7 +219,7 @@ describe("처리 stage (Q-IA-3)", () => {
     const results = within(card).getByTestId("analysis-results-link");
     expect(results.getAttribute("href")).toBe(`#/case/${RUN}/explore/analysis/carve?id=c1`);
     expect(results.textContent).toContain("7건");
-    expect(within(card).getByRole("button", { name: "카빙 실행…" })).toBeTruthy();
+    expect(within(card).queryByRole("button", { name: "카빙 실행…" })).toBeNull();
     expect(within(card).getByRole("button", { name: "분석 취소" }).getAttribute("aria-disabled")).toBeNull();
     expect(within(card).getByRole("progressbar", { name: "카빙 진행률" })).toBeTruthy();
     expect(within(card).getByRole("table", { name: "실행 이력" })).toBeTruthy();
@@ -240,11 +234,10 @@ describe("처리 stage (Q-IA-3)", () => {
     );
     // Step ids read in Korean (files → 파일 목록).
     expect(screen.getByTestId("process-quiet-steps").textContent).toContain("파일 목록");
-    // Every analysis kind has its card.
     expect(screen.getAllByTestId(/^analysis-card-/)).toHaveLength(7);
   });
 
-  it("the panel lists each analysis with its state; the page has the last run; the plan table reads counts and notes (S8)", async () => {
+  it("the analysis table has each state and its run button; the plan table reads counts and notes (S8)", async () => {
     setRoute(`#/case/${RUN}/process`);
     installFetch({
       "/summary": () =>
@@ -280,24 +273,11 @@ describe("처리 stage (Q-IA-3)", () => {
         }),
     });
     off.push(registerAnalysisCommands(new QueryClient()));
-    renderWithClient(
-      <>
-        <ProcessPanel />
-        <ProcessPage />
-      </>,
-    );
-    const panel = screen.getByTestId("process-panel");
-    const line = await within(panel).findByTestId("process-analysis-carve");
-    await waitFor(() => expect(within(line).getByRole("link").getAttribute("aria-label")).toBe("카빙, 완료"));
-    expect(
-      within(screen.getByTestId("analysis-card-carve")).getByTestId("analysis-last").textContent,
-    ).toContain("35건");
-    const idle = within(panel).getByTestId("process-analysis-ocr-batch");
-    expect(idle.textContent).toContain("미실행");
-    const order = within(panel)
-      .getAllByRole("heading")
-      .map((h) => h.textContent);
-    expect(order).toEqual(["추가 분석", "처리 작업"]);
+    renderWithClient(<ProcessPage />);
+    const state = within(screen.getByTestId("analysis-card-carve")).getByTestId("analysis-last");
+    await waitFor(() => expect(state.textContent).toMatch(/^완료결과 35건 보기/));
+    const idle = within(screen.getByTestId("analysis-card-ocr-batch")).getByTestId("analysis-last");
+    expect(idle.textContent).toBe("미실행");
     fireEvent.click(
       within(screen.getByTestId("analysis-card-carve")).getByRole("button", { name: "카빙 실행…" }),
     );
@@ -486,7 +466,9 @@ describe("검토 / 보고 stages (Q-IA-5)", () => {
     expect(preview.textContent).toContain("송금 직전");
     // ONE primary export; the other formats say who they are for.
     expect(screen.getAllByRole("button", { name: /^보고서 내보내기/ })).toHaveLength(1);
-    expect(screen.getByText(/다른 검수자용/)).toBeTruthy();
+    const formats = screen.getByRole("table", { name: "다른 형식" });
+    expect(within(formats).getByRole("button", { name: "리뷰어 번들 내보내기" })).toBeTruthy();
+    expect(screen.getByText(/만든 사람은 증명하지 않습니다/)).toBeTruthy();
     const history = await screen.findByRole("table", { name: "내보내기 이력" });
     expect(within(history).getAllByRole("row")).toHaveLength(3);
     expect(history.textContent).toContain("zip 미생성 · 3건");
@@ -648,13 +630,13 @@ describe("ProcessPage run load states", () => {
 
     useAppStore.setState({ runs: [], runsStatus: "loading" });
     renderWithClient(<ProcessPage />);
-    expect(screen.getByText("처리 작업 정보를 불러오는 중…")).toBeTruthy();
+    expect(await screen.findByText("처리 작업 정보를 불러오는 중…")).toBeTruthy();
     cleanup();
 
     useAppStore.setState({ runs: [], runsStatus: "error" });
     renderWithClient(<ProcessPage />);
     const errorBox = screen.getByTestId("process-run-error");
-    expect(within(errorBox).getByRole("alert").textContent).toContain("불러오지 못했습니다");
+    expect(within(errorBox).getByTestId("error-state").textContent).toContain("불러오지 못했습니다");
     expect(within(errorBox).getByRole("button", { name: "다시 불러오기" })).toBeTruthy();
     expect(screen.queryByText("처리 작업 정보를 불러오는 중…")).toBeNull();
     cleanup();
@@ -662,7 +644,7 @@ describe("ProcessPage run load states", () => {
     useAppStore.setState({ runs: [], runsStatus: "ok" });
     renderWithClient(<ProcessPage />);
     const missingBox = await screen.findByTestId("process-run-missing");
-    expect(within(missingBox).getByRole("alert").textContent).toContain("찾을 수 없습니다");
+    expect(within(missingBox).getByTestId("error-state").textContent).toContain("찾을 수 없습니다");
     expect(screen.queryByText("처리 작업 정보를 불러오는 중…")).toBeNull();
   });
 });

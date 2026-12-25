@@ -6,16 +6,15 @@
  * applies them on the server where it can (artifacts · files · timeline).
  */
 
-import { useId, useMemo, useState } from "react";
+import { useId, useState } from "react";
 import { useTimezone } from "../../state/hooks";
 import { useAppStore } from "../../state/store";
-import { emit, filterApplied } from "../../telemetry/telemetry";
 import { zoneLabel } from "../../utils/time";
 import { useAnalysisStore } from "../analysis/store";
 import { WEEKDAY_IDS } from "./conditionValues";
 import { CONTENT_TYPE_IDS, CONTENT_TYPES } from "./contentTypes";
 import { FilterDateTime } from "./FilterDateTime";
-import { filterReportCount, filterReportScope, useFilterStore } from "./filterStore";
+import { emitFilterApplied, useFilterStore } from "./filterStore";
 import {
   DEFAULT_OFFHOURS,
   hoursAfterPick,
@@ -39,7 +38,7 @@ export function IncidentRange() {
   const { timezone } = useTimezone();
   // The analysis jobs the shell already polls (status-bar chip / tree): no request of our own.
   const analyses = useAnalysisStore((s) => (s.runId === runId ? s.analyses : null));
-  const incident = useMemo(() => incidentFromAnalyses(analyses ?? []), [analyses]);
+  const incident = incidentFromAnalyses(analyses ?? []);
   const [manual, setManual] = useState<string | null>(null);
   const [valid, setValid] = useState(true);
   const [span, setSpan] = useState(6);
@@ -59,7 +58,7 @@ export function IncidentRange() {
         onChange={(bound) => setManual(bound ?? "")}
         onValidityChange={setValid}
       />
-      <label className="sr-only" htmlFor={spanId}>
+      <label className="visually-hidden" htmlFor={spanId}>
         앞뒤 시간
       </label>
       <select id={spanId} value={span} onChange={(event) => setSpan(Number(event.target.value))}>
@@ -71,7 +70,7 @@ export function IncidentRange() {
       </select>
       <button
         type="button"
-        className="grid-btn grid-btn-quiet"
+        className="button ghost push-end"
         disabled={!range}
         aria-label={range ? `사건 시각 ±${span}시간 적용` : "사건 시각을 먼저 입력하세요"}
         onClick={() => range && patch(range)}
@@ -89,10 +88,7 @@ export function IncidentRange() {
 export function ClockSection() {
   const filters = useFilterStore((s) => s.filters);
   const patch = useFilterStore((s) => s.patchFilters);
-  const report = useFilterStore((s) => s.report);
   const { timezone } = useTimezone();
-  const onClockApplied = () =>
-    emit(filterApplied("clock", filterReportScope(report), filterReportCount(report)));
   const weekdays = filters.weekdays ?? [];
   const window = parseHours(filters.hours);
   const [start, end] =
@@ -100,7 +96,7 @@ export function ClockSection() {
   // A pick that would empty the window moves the other bound (hoursAfterPick); it never clears it.
   const pickHour = (bound: "start" | "end", hour: number) => {
     patch({ hours: hoursAfterPick([start, end], bound, hour) });
-    onClockApplied();
+    emitFilterApplied("clock");
   };
   const startId = useId();
   const endId = useId();
@@ -113,12 +109,14 @@ export function ClockSection() {
           checked={Boolean(filters.offhours)}
           onChange={(event) => {
             patch({ offhours: event.target.checked || undefined });
-            onClockApplied();
+            emitFilterApplied("clock");
           }}
         />
         <span className="filter-type-text">
           <span className="filter-type-label">업무 외 시간</span>
-          <span className="filter-type-id">시간대 또는 요일 중 하나라도 맞으면 (기본 18–09시·토·일)</span>
+          <span className="filter-type-id is-note">
+            시간대 또는 요일 중 하나라도 맞으면 (기본 18–09시·토·일)
+          </span>
         </span>
       </label>
       <div className="segmented filter-weekdays" role="group" aria-label="요일">
@@ -131,7 +129,7 @@ export function ClockSection() {
             onClick={() => {
               const next = toggle(weekdays, day);
               patch({ weekdays: next.length ? WEEKDAY_IDS.filter((id) => next.includes(id)) : undefined });
-              onClockApplied();
+              emitFilterApplied("clock");
             }}
           >
             {WEEKDAY_LABELS[day]}
@@ -158,7 +156,7 @@ export function ClockSection() {
           ))}
         </select>
         <span aria-hidden="true">–</span>
-        <label htmlFor={endId} className="sr-only">
+        <label htmlFor={endId} className="visually-hidden">
           끝 시
         </label>
         <select
@@ -216,7 +214,7 @@ export function ResultSection() {
         />
         <span className="filter-type-text">
           <span className="filter-type-label">부분 결과만</span>
-          <span className="filter-type-id">파서 오류·잘림·복호 실패·부분 범위 행</span>
+          <span className="filter-type-id is-note">파서 오류·잘림·복호 실패·부분 범위 행</span>
         </span>
       </label>
     </fieldset>

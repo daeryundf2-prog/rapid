@@ -42,6 +42,10 @@ USERASSIST_GUID_PATH_MAPPINGS = {
 }
 USERASSIST_METADATA_NAMES = {"UEME_CTLSESSION", "UEME_CTLCUACOUNT:CTOR"}
 BAM_DAM_ROW_CLUSTER_WINDOW_BYTES = 4096
+USERASSIST_EXECUTION_CAVEAT = (
+    "UserAssist records GUI launches through Explorer, not other ways a program starts; confirm its run and focus counters "
+    "and its time with a second tool, and correlate with another artifact before stating an execution."
+)
 POWERSHELL_HISTORY = ("AppData", "Roaming", "Microsoft", "Windows", "PowerShell", "PSReadLine", "ConsoleHost_history.txt")
 
 EXECUTION_KEYWORDS = {

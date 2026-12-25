@@ -12,10 +12,17 @@ import sqlite3
 from collections.abc import Mapping
 from pathlib import Path
 
+from ..artifact_profiles import PROFILE_REF_KEY
 from ..case import (
+    ARTIFACT_KEYS,
+    HASH_KEYS,
+    PATH_KEYS,
+    TIMESTAMP_KEYS,
     CaseBookmarkError,
+    build_bookmark_summary,
     build_review_history_entry,
     case_json_lock,
+    find_first_string,
     load_case_payload,
     load_source_payload,
     now_iso,
@@ -26,8 +33,10 @@ from ..case import (
     split_json_pointer,
     upsert_bookmark,
 )
+from ..case_db.helpers import SHARED_DETAILS_KEY
 from ..case_db.row_links import _artifact_details, follow_rows
 from ..case_db.run_locator import RunLocatorIndex, location_source, parse_ordinal
+from ..case_db.run_search_rows import _time, import_revision
 from ..case_db.schema import artifact_data_select_sql, artifact_row_data_json
 from ..evidence_text import stored_path
 from .comparison import _without_engine_provenance
@@ -67,6 +76,7 @@ def relink_case_bookmarks(
     index.evidence_source_id = current
     payloads: dict[str, dict[str, object]] = {}
     left_behind = _left_behind(connection, case_id)
+    unshared = import_revision(connection, previous) == 1
     with case_json_lock(case_path):
         payload = load_case_payload(case_path)
         for bookmark in payload["bookmarks"]:  # type: ignore[union-attr]
@@ -93,7 +103,7 @@ def relink_case_bookmarks(
                     raise _NotFollowed(_LEFT_BEHIND)
                 rows: tuple[int, int] | None = None
                 if nested:
-                    moved, rows = _follow_nested(connection, index, source, name, pointer, previous, current, same_evidence=same_evidence)
+                    moved, rows = _follow_nested(connection, index, source, name, pointer, bookmark, previous, current, same_evidence=same_evidence)
                 else:
                     moved = _follow_pointer(connection, index, name, pointer, bookmark, previous, current, same_evidence=same_evidence)
                 if moved is None:
@@ -105,7 +115,7 @@ def relink_case_bookmarks(
                     fresh, source_path=source_path.expanduser().resolve(), source_payload=source, source_pointer=moved,
                     bookmark_id=None, tags=[], remove_tags=[], note=None, review_status=None, include_in_report=None,
                 )
-                if rows is not None and not _same_content(connection, rows, pointer, moved, bookmark, fresh):
+                if rows is not None and not _same_content(connection, rows, pointer, moved, bookmark, fresh, unshared=unshared):
                     raise _NotFollowed(_NESTED_CHANGED)
             except (OSError, CaseBookmarkError, _NotFollowed) as exc:
                 result["not_moved"].append({**entry, "reason": str(exc)})
@@ -143,10 +153,10 @@ def _follow_pointer(
     ordinal = parse_ordinal(parts[1]) if len(parts) == 2 else None
     if ordinal is None:
         return None
-    snapshot = bookmark.get("snapshot") if isinstance(bookmark.get("snapshot"), Mapping) else {}
+    snapshot = _snapshot(bookmark)
     if name.startswith("artifacts_"):
         table, row_id = "artifact", _artifact_row(connection, previous, name, ordinal)
-        if row_id is not None and _imported_digest(connection, row_id) != bookmark["reference"]["row_sha256"]:  # type: ignore[index]
+        if row_id is not None and not _is_saved_row(connection, previous, _artifact_data(connection, row_id), pointer, bookmark):
             row_id = None
     elif name == "indicators":
         index.evidence_source_id, table = previous, "artifact"
@@ -180,7 +190,7 @@ def _left_behind(connection: sqlite3.Connection, case_id: str) -> set[tuple[obje
 
 def _follow_nested(
     connection: sqlite3.Connection, index: RunLocatorIndex, source: Mapping[str, object], name: str, pointer: str,
-    previous: int, current: int, *, same_evidence: bool,
+    bookmark: Mapping[str, object], previous: int, current: int, *, same_evidence: bool,
 ) -> tuple[str | None, tuple[int, int] | None]:
     """The object ``pointer`` names inside its row, in the row of ``current`` that is the same evidence, and the ids of both rows."""
     _, collection, position, *rest = pointer.split("/")
@@ -191,7 +201,7 @@ def _follow_nested(
         raise _NotFollowed(_RETIRED_BLOCK)
     ordinal = parse_ordinal(position)
     row_id = _artifact_row(connection, previous, name, ordinal) if ordinal is not None else None
-    if row_id is None:
+    if row_id is None or (_lacks_row_digest(_artifact_data(connection, row_id)) and not _saved_on(connection, previous, bookmark)):
         return None, None
     new_id = follow_rows(connection, "artifact", [row_id], previous, current, same_evidence=same_evidence).get(row_id)
     location = index.locate("artifact", index.links.named("artifact", str(new_id))) if new_id is not None else None
@@ -206,20 +216,27 @@ def _follow_nested(
 
 def _same_content(
     connection: sqlite3.Connection, rows: tuple[int, int], pointer: str, moved: str, bookmark: Mapping[str, object], fresh: Mapping[str, object],
+    *, unshared: bool,
 ) -> bool:
-    """Whether the object at ``moved`` is what the bookmark recorded at ``pointer``, without the program's statements about it."""
+    """Whether the object at ``moved`` is what the bookmark recorded at ``pointer``, without the program's statements about it.
+
+    ``unshared``: the earlier import was made by a version that did not store the values every row of a type shares."""
     new = fresh["bookmarks"][0]  # type: ignore[index]
     if new["reference"]["row_sha256"] == bookmark["reference"]["row_sha256"]:  # type: ignore[index]
         return True
-    recorded = bookmark.get("snapshot") if isinstance(bookmark.get("snapshot"), Mapping) else {}
+    recorded = _snapshot(bookmark)
     # WHY: provenance: an object without a name or a path is summarized by its position in the output, which the move changes.
     shown = {**new["snapshot"], "summary": str(new["snapshot"]["summary"]).replace(moved, pointer)}
     if shown != recorded and new["snapshot"] != recorded:
         return False
     # WHY: provenance: the import keeps every value of a row that its type does not share, so two imports show a value that changed.
-    imported = [_artifact_data(connection, row_id) for row_id in rows]
+    before, after = (_artifact_data(connection, row_id) for row_id in rows)
+    details = _artifact_details(before), _artifact_details(after)
+    if unshared and isinstance(shared := after.get(SHARED_DETAILS_KEY), Mapping):
+        details = details[0], {key: value for key, value in details[1].items() if key in details[0] or key not in shared}
     old, current = (
-        _resolved(_without_engine_provenance({**data, "details": _artifact_details(data)}), split_json_pointer(pointer)[2:]) for data in imported
+        _resolved(_without_engine_provenance({**data, "details": held}), split_json_pointer(pointer)[2:])
+        for data, held in zip((before, after), details, strict=True)
     )
     return old is not None and old == current
 
@@ -258,6 +275,35 @@ def _artifact_data(connection: sqlite3.Connection, row_id: int) -> dict[str, obj
     return data
 
 
-def _imported_digest(connection: sqlite3.Connection, row_id: int) -> object:
-    data = _artifact_data(connection, row_id)
-    return data.get("indexed_row_sha256") or source_row_sha256(data)
+def _snapshot(bookmark: Mapping[str, object]) -> Mapping[str, object]:
+    snapshot = bookmark.get("snapshot")
+    return snapshot if isinstance(snapshot, Mapping) else {}
+
+
+def _lacks_row_digest(data: Mapping[str, object]) -> bool:
+    """Whether an older version imported the row without the values its type shares and without the digest of the whole row."""
+    return bool(data.get(PROFILE_REF_KEY)) and not data.get("indexed_row_sha256")
+
+
+def _is_saved_row(connection: sqlite3.Connection, source_id: int, data: Mapping[str, object], pointer: str, bookmark: Mapping[str, object]) -> bool:
+    """Whether an imported artifact row is the one the bookmark was saved on: by the row digest, or by what the bookmark shows of the row."""
+    if not _lacks_row_digest(data):
+        return (data.get("indexed_row_sha256") or source_row_sha256(data)) == bookmark["reference"]["row_sha256"]  # type: ignore[index]
+    snapshot, path = _snapshot(bookmark), find_first_string(data, PATH_KEYS)
+    shown = {"hash": HASH_KEYS, "timestamp": TIMESTAMP_KEYS, "artifact_key": ARTIFACT_KEYS}
+    held = {name: find_first_string(data, keys) for name, keys in shown.items()}
+    return (
+        path is not None and path == snapshot.get("path")
+        and build_bookmark_summary(data, path, pointer) == snapshot.get("summary")
+        and all(value is None or value == snapshot.get(name) for name, value in held.items())
+        and _saved_on(connection, source_id, bookmark)
+    )
+
+
+def _saved_on(connection: sqlite3.Connection, source_id: int, bookmark: Mapping[str, object]) -> bool:
+    """Whether the bookmark was saved after the import, so its position is one in the outputs the import read."""
+    # WHY: provenance: older versions wrote outputs anew on resume and left the bookmarks at their positions; events of one log show the same path.
+    added, saved = (_time(value) for value in (
+        connection.execute("SELECT added_at FROM evidence_source WHERE id = ?", (source_id,)).fetchone()[0], bookmark.get("updated_at"),
+    ))
+    return added is not None and saved is not None and added <= saved

@@ -1,6 +1,5 @@
 import { describe, expect, it } from "vitest";
 import type { CollectionId } from "../contracts/collection";
-import { whereText } from "../shell/ContextHint";
 import { COLLECTION_LABEL, COLLECTION_NODES, RUN_MODE_LABEL } from "./collections";
 
 const ALL_COLLECTION_IDS: readonly CollectionId[] = [
@@ -30,9 +29,6 @@ describe("COLLECTION_LABEL and RUN_MODE_LABEL (review #39)", () => {
     expect(COLLECTION_LABEL.analysis).toBe("추가 분석");
     expect(COLLECTION_LABEL["user-activity"]).toBe("사용자 행위");
     expect(COLLECTION_LABEL["installed-programs"]).toBe("설치 프로그램");
-    expect(whereText("analysis")).toBe("탐색 › 추가 분석");
-    expect(whereText("user-activity")).toBe("탐색 › 사용자 행위");
-    expect(whereText("installed-programs")).toBe("탐색 › 설치 프로그램");
   });
 
   it("stays consistent with COLLECTION_NODES labels and supported run modes", () => {

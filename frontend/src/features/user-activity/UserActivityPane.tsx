@@ -3,20 +3,18 @@
 import { useQuery } from "@tanstack/react-query";
 import { useId } from "react";
 import { ReadOnlyGrid } from "../../components/ReadOnlyGrid";
+import { WaitPanel } from "../../components/WaitPanel";
 import { useRoute, useTimezone } from "../../state/hooks";
 import {
   directInferredChipText,
   USER_ACTIVITY_COLUMNS,
   userCellTooltip,
 } from "../grid/columns/userActivityColumns";
+import { errorText } from "../viewer/useAsync";
 import { ErrorState } from "../views/ViewState";
 import { fetchUserActivityRows, fetchUserActivitySummary, userActivitySummaryKey } from "./api";
 import { EmptyRowsNote, PagedRowsNote, UnreadableOutputsNote, usePagedRows } from "./pagedRows";
 import "../derived/derived.css";
-
-function errorText(error: unknown): string {
-  return error instanceof Error ? error.message : "사용자 행위를 불러오지 못했습니다";
-}
 
 export function UserActivityPane() {
   const { route, navigate } = useRoute();
@@ -84,15 +82,19 @@ export function UserActivityPane() {
         </nav>
       </div>
       {errorMessages.length > 0 ? (
-        <div className="derived-error-banner" data-testid="user-activity-error">
-          <ErrorState message={errorMessages.join(" · ")} onRetry={retryErrors} />
-        </div>
+        <ErrorState
+          banner
+          testId="user-activity-error"
+          message={[...new Set(errorMessages)].join(" · ")}
+          onRetry={retryErrors}
+        />
       ) : null}
       <ReadOnlyGrid
         aria-label="사용자 행위 표"
         testId="user-activity-grid"
         columns={USER_ACTIVITY_COLUMNS}
         rows={rowList}
+        timezone={timezone}
         total={paged.total}
         rowKey={(row) => `${row.time}:${row.user}:${row.action}:${row.target}:${row.basis}`}
         cellText={(col, row) => col.text(row, timezone)}
@@ -100,9 +102,11 @@ export function UserActivityPane() {
         busy={rows.isFetching}
       >
         {rows.isPending ? (
-          <p className="derived-hint" aria-busy="true" data-testid="user-activity-loading">
-            사용자 행위를 불러오는 중…
-          </p>
+          <WaitPanel
+            className="derived-hint"
+            testId="user-activity-loading"
+            label="사용자 행위를 불러오는 중…"
+          />
         ) : null}
         <EmptyRowsNote paged={paged} text="이 범주에는 행이 없습니다." />
         <UnreadableOutputsNote paged={paged} />

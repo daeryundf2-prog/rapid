@@ -9,6 +9,7 @@ import { useQuery, useQueryClient } from "@tanstack/react-query";
 import { useId, useState } from "react";
 import { announce } from "../../a11y";
 import { getReviewHistory, type ReviewHistoryEntry } from "../../api/reviewTools";
+import { WaitPanel } from "../../components/WaitPanel";
 import { useTimezone } from "../../state/hooks";
 import { formatTimestamp } from "../../utils/time";
 import { ErrorText } from "../case/ErrorText";
@@ -56,8 +57,9 @@ export function changedLabel(entry: ReviewHistoryEntry): string {
 
 export function HistoryItem({ entry, timezone }: { entry: ReviewHistoryEntry; timezone: string }) {
   const when = formatTimestamp(entry.changed_at, timezone);
-  const noteChanged = entry.changed_fields.includes("note");
-  const tagsChanged = entry.changed_fields.includes("tags");
+  const noteChanged = Boolean(entry.note_before || entry.note_after) && entry.changed_fields.includes("note");
+  const tagsChanged =
+    entry.tags_before.length + entry.tags_after.length > 0 && entry.changed_fields.includes("tags");
   const statusChanged = entry.changed_fields.includes("status");
   const undone =
     entry.kind === "undo" && typeof entry.undone_version === "number"
@@ -75,7 +77,7 @@ export function HistoryItem({ entry, timezone }: { entry: ReviewHistoryEntry; ti
   return (
     <li className="note-history-item" data-testid="note-history-item">
       <p className="note-history-head">
-        <strong>{entry.author || "작성자 없음"}</strong> · <time dateTime={entry.changed_at}>{when}</time> ·{" "}
+        <strong>{reviewerLabel(entry.author)}</strong> · <time dateTime={entry.changed_at}>{when}</time> ·{" "}
         {changedLabel(entry)}
         {undone ? ` · ${undone}` : null}
       </p>
@@ -119,7 +121,9 @@ export function NotePanel({ target, onClose }: { target: NotePanelTarget; onClos
   });
   const entries = history.data?.entries ?? [];
   const entryCount = history.data?.entry_count ?? entries.length;
-  const lastNote = entries.find((entry) => entry.changed_fields.includes("note"));
+  const lastNote = entries.find(
+    (entry) => entry.changed_fields.includes("note") && (entry.note_before || entry.note_after),
+  );
   const current = typeof row.fields.note === "string" ? row.fields.note : (lastNote?.note_after ?? "");
   const [draft, setDraft] = useState<string | null>(null);
   const text = draft ?? current;
@@ -184,7 +188,7 @@ export function NotePanel({ target, onClose }: { target: NotePanelTarget; onClos
       <div className="note-panel" data-testid="note-panel">
         {lastNote ? (
           <p className="case-help" data-testid="note-current-meta">
-            현재 메모: {lastNote.author || "작성자 없음"} ·{" "}
+            현재 메모: {reviewerLabel(lastNote.author)} ·{" "}
             <time dateTime={lastNote.changed_at}>{formatTimestamp(lastNote.changed_at, timezone)}</time>
           </p>
         ) : null}
@@ -223,7 +227,7 @@ export function NotePanel({ target, onClose }: { target: NotePanelTarget; onClos
             검토 이력
           </h3>
           {history.isPending ? (
-            <p className="case-help">이력을 불러오는 중…</p>
+            <WaitPanel label="이력을 불러오는 중…" />
           ) : history.error ? (
             <ErrorText>
               이력을 불러오지 못했습니다. {String((history.error as Error).message ?? history.error)}

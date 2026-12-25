@@ -1,14 +1,5 @@
-import { mkdtempSync } from "node:fs";
-import { tmpdir } from "node:os";
-import { join } from "node:path";
 import { type APIRequestContext, expect, type Page, test } from "@playwright/test";
-import { HEADERS, TOKEN } from "./helpers";
-
-// Plan analysis-workbench-p1 §5 "A" + console-ia §7 (Q-IA-2, Q-IA-3): an old collection link
-// redirects to its stage URL; carving runs from the 처리 stage card → progress → done →
-// "결과 보기 →" opens 탐색 › 파일시스템 › 복구/카빙 (count = row_count) → a row opens in the
-// viewer, hex at the hit offset. Skips cleanly when the backend has no `/analyses` (§3.1)
-// or the served bundle predates the stage rail.
+import { HEADERS, openRoute, runSampleCase } from "./helpers";
 
 let runId = "";
 let analysesAvailable = false;
@@ -22,46 +13,16 @@ async function listAnalyses(request: APIRequestContext) {
 }
 
 test.beforeAll(async ({ request }) => {
-  const outputDir = mkdtempSync(join(tmpdir(), "rt-v2-e2e-analysis-"));
-  const created = await request.post("/api/sample-case/run", {
-    headers: HEADERS,
-    data: { output_dir: outputDir, overwrite: true, read_only: true },
-  });
-  if (created.status() !== 201) return;
-  const payload = (await created.json()) as { run?: { run_id?: string } };
-  runId = payload.run?.run_id ?? "";
-  if (!runId) {
-    const list = await request.get("/api/runs", { headers: HEADERS });
-    runId = ((await list.json()) as { runs: Array<{ run_id: string }> }).runs[0]?.run_id ?? "";
-  }
-  if (!runId) return;
+  ({ runId } = await runSampleCase(request, "rt-v2-e2e-analysis-"));
   analysesAvailable = (await listAnalyses(request)) !== null;
 });
-
-async function hasRail(page: Page): Promise<boolean> {
-  return page
-    .getByTestId("stage-rail")
-    .waitFor({ timeout: 15_000 })
-    .then(
-      () => true,
-      () => false,
-    );
-}
 
 const railButton = (page: Page, name: string) =>
   page.getByRole("navigation", { name: "작업 단계" }).getByRole("button", { name });
 
 test("Q-IA-2: an old collection link redirects to its stage URL (same view, same row)", async ({ page }) => {
-  test.skip(!runId, "sample case could not be created");
-  await page.goto(`/v2/#token=${TOKEN}`);
-  test.skip(!(await hasRail(page)), "served bundle predates the stage rail: rebuild static first");
   const row = encodeURIComponent("files||/candidates/0||");
-  await page.evaluate(
-    ([run, r]) => {
-      window.location.hash = `#/case/${run}/files?row=${r}`;
-    },
-    [runId, row] as const,
-  );
+  await openRoute(page, `#/case/${runId}/files?row=${row}`);
   await expect(page).toHaveURL(new RegExp(`#/case/${runId}/explore/files\\?row=`));
   await expect(railButton(page, "탐색")).toHaveAttribute("aria-current", "page");
   await expect(
@@ -73,14 +34,9 @@ test("Q-IA-3: carve on the 처리 card → progress → done → 결과 보기 �
   page,
   request,
 }) => {
-  test.skip(!runId, "sample case could not be created");
   test.skip(!analysesAvailable, "backend without /api/runs/{id}/analyses (plan §3.1)");
 
-  await page.goto(`/v2/#token=${TOKEN}`);
-  test.skip(!(await hasRail(page)), "served bundle predates the stage rail: rebuild static first");
-  await page.evaluate((run) => {
-    window.location.hash = `#/case/${run}/process/carve`;
-  }, runId);
+  await openRoute(page, `#/case/${runId}/process/carve`);
   const card = page.getByTestId("analysis-card-carve");
   await expect(card).toBeVisible({ timeout: 20_000 });
   await expect(railButton(page, "처리")).toHaveAttribute("aria-current", "page");
@@ -113,7 +69,7 @@ test("Q-IA-3: carve on the 처리 card → progress → done → 결과 보기 �
     .toBe("completed");
   test.info().annotations.push({ type: "progress-seen", description: String(sawProgress) });
   await expect(page.getByTestId("analysis-progress-chip")).toBeHidden();
-  await expect(card.getByTestId("analysis-last")).toContainText("마지막 실행: 완료", { timeout: 10_000 });
+  await expect(card.getByTestId("analysis-last")).toContainText(/완료.*마지막 실행/, { timeout: 10_000 });
   const jobs = (await listAnalyses(request)) ?? [];
   const rowCount = Number(jobs.find((j) => j.analysis_id === analysisId)?.row_count ?? 0);
   test.skip(rowCount === 0, "the sample case has no carving signatures to show");
@@ -143,12 +99,7 @@ test("Q-IA-3: carve on the 처리 card → progress → done → 결과 보기 �
 test("Q-IA-1 / review 16–17: Alt+n switches stage with focus on the panel heading; 침해사고 › 웹셸 exists", async ({
   page,
 }) => {
-  test.skip(!runId, "sample case could not be created");
-  await page.goto(`/v2/#token=${TOKEN}`);
-  test.skip(!(await hasRail(page)), "served bundle predates the stage rail: rebuild static first");
-  await page.evaluate((run) => {
-    window.location.hash = `#/case/${run}/explore/files`;
-  }, runId);
+  await openRoute(page, `#/case/${runId}/explore/files`);
   await expect(page.getByRole("tree", { name: "케이스 탐색 트리" })).toBeVisible({ timeout: 20_000 });
   await page.keyboard.press("Alt+2");
   await expect(page).toHaveURL(new RegExp(`#/case/${runId}/process`));

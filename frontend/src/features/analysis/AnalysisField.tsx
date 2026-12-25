@@ -29,17 +29,17 @@ export function Field({ field, value, error, showError, onChange, onTouch, runId
   const helpId = `${id}-help`;
   const errorId = `${id}-error`;
   const visibleError = showError ? error : undefined;
-  const describedBy = visibleError ? `${helpId} ${errorId}` : helpId;
+  const describedBy = [field.help && helpId, visibleError && errorId].filter(Boolean).join(" ") || undefined;
   const [browsing, setBrowsing] = useState(false);
   const { runs } = useRuns();
   const snapshots = useSnapshotChoices(runId, field.type === "snapshot");
-  const help = (
+  const help = field.help ? (
     <p id={helpId} className="analysis-help">
       {field.help}
     </p>
-  );
+  ) : null;
   const errorLine = visibleError ? (
-    <p id={errorId} className="case-error">
+    <p id={errorId} className="error-text">
       {visibleError}
     </p>
   ) : null;
@@ -106,11 +106,7 @@ export function Field({ field, value, error, showError, onChange, onTouch, runId
             </option>
           ))}
         </select>
-        {snapshots.loading ? (
-          <p className="analysis-help" data-testid="snapshot-loading">
-            {SNAPSHOTS_LOADING}
-          </p>
-        ) : !snapshots.discover ? (
+        {!snapshots.loading && !snapshots.discover ? (
           <p className="analysis-help">완료된 볼륨 섀도우 탐색이 없습니다. 먼저 탐색을 실행하세요.</p>
         ) : null}
         {help}
@@ -148,7 +144,6 @@ export function Field({ field, value, error, showError, onChange, onTouch, runId
   }
   const text = typeof value === "string" ? value : "";
   if (field.type === "int") {
-    // Numbers (review #4): a 120px field with its unit after it, not a full-width text box.
     return (
       <div className="case-field analysis-field">
         <label htmlFor={id}>{field.label}</label>
@@ -165,11 +160,6 @@ export function Field({ field, value, error, showError, onChange, onTouch, runId
             onBlur={onTouch}
             onChange={(event) => onChange(event.target.value)}
           />
-          {field.unit ? (
-            <span className="analysis-unit" aria-hidden="true">
-              {field.unit}
-            </span>
-          ) : null}
         </span>
         {help}
         {errorLine}

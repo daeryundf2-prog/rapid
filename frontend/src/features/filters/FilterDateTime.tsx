@@ -101,7 +101,7 @@ export function FilterDateTime(props: FilterDateTimeProps) {
       />
       <button
         type="button"
-        className="grid-btn grid-btn-quiet"
+        className="button ghost push-end"
         aria-label={`${label} ${modeLabel}`}
         onClick={switchMode}
       >

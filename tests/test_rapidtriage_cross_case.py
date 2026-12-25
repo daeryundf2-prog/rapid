@@ -3,6 +3,7 @@ from __future__ import annotations
 import contextlib
 import io
 import json
+import sqlite3
 import tempfile
 import unittest
 from pathlib import Path
@@ -135,6 +136,26 @@ class RapidTriageCrossCaseTests(unittest.TestCase):
             self.assertEqual(pair["right_scope"], "case-b.db:CASE-B")
             self.assertGreaterEqual(pair["shared_entity_count"], 3)
 
+    def test_rows_titled_by_their_own_type_are_no_shared_finding(self) -> None:
+        with tempfile.TemporaryDirectory() as tmp_dir:
+            databases = [Path(tmp_dir) / name for name in ("case-a.db", "case-b.db")]
+            for path, case_id in zip(databases, ("CASE-A", "CASE-B"), strict=True):
+                _build_db(path, case_id=case_id, shared=False)
+                with contextlib.closing(sqlite3.connect(path)) as connection, connection:
+                    connection.executemany(
+                        "INSERT INTO artifact (citation_id, case_id, artifact_type, parser_name, title, data_json, created_at)"
+                        " VALUES (?, ?, ?, 'fixture', ?, '{}', '')",
+                        [
+                            (f"{case_id}-S1", case_id, "synthetic-media-scan-status", "synthetic-media-scan-status"),
+                            (f"{case_id}-S2", case_id, "browser-history", " "),
+                            (f"{case_id}-S3", case_id, "installed-program", "VeraCrypt"),
+                        ],
+                    )
+
+            report = correlate_case_databases(databases)
+
+            self.assertEqual([entry["title"] for entry in report["shared_artifact_identifiers"]], ["VeraCrypt"])
+
     def test_same_named_run_databases_with_the_same_case_id_are_distinct_scopes(self) -> None:
         with tempfile.TemporaryDirectory() as tmp_dir:
             databases = [Path(tmp_dir) / device / "run" / "rapidtriage-case.db" for device in ("pc", "usb")]
@@ -231,6 +252,9 @@ class RapidTriageCrossCaseTests(unittest.TestCase):
                     "shared_paths",
                     "shared_artifact_identifiers",
                     "correlated_scope_pairs",
+                    "shared_contacts",
+                    "shared_contacts_coverage",
+                    "shared_contacts_sha256",
                     "report_hash",
                 },
             )

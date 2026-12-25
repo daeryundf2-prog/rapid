@@ -43,7 +43,6 @@ function show(body: SourcePreview, terms: string[] = []) {
 
 const frame = () => screen.findByTitle("report.pdf PDF 보기");
 const toggle = (name: string) => screen.getByRole("button", { name });
-/** The "cannot show here" block (reason + 원본 열기) that replaces the frame. */
 const unavailable = () => document.querySelector(".viewer-unavailable");
 
 describe("DocumentView: PDF", () => {
@@ -61,12 +60,12 @@ describe("DocumentView: PDF", () => {
     expect(unavailable()).toBeNull();
   });
 
-  it("does not frame a .pdf without the PDF header: the reason and 원본 열기 instead", async () => {
+  it("does not frame a .pdf without the PDF header: the reason and 원본 받기 instead", async () => {
     installFetch({ "source-file": () => new Response("<html><script>alert(1)</script></html>") });
     const onOpenOriginal = show(pdf());
-    fireEvent.click(await screen.findByRole("button", { name: "원본 열기" }));
+    fireEvent.click(await screen.findByRole("button", { name: "원본 받기" }));
     expect(onOpenOriginal).toHaveBeenCalledTimes(1);
-    expect(unavailable()?.querySelector(".viewer-error")?.textContent).toContain("%PDF-");
+    expect(unavailable()?.querySelector(".error-text")?.textContent).toContain("%PDF-");
     expect(document.querySelector("iframe")).toBeNull();
     expect(framedTypes).toEqual([]);
   });
@@ -191,7 +190,7 @@ describe("DocumentView: PDF", () => {
     const calls = installFetch({ "source-file": () => new Response("%PDF-1.4") });
     show(pdf({ size: PDF_INLINE_MAX_BYTES + 1 }));
     expect(unavailable()).not.toBeNull();
-    expect(screen.getByRole("button", { name: "원본 열기" })).toBeTruthy();
+    expect(screen.getByRole("button", { name: "원본 받기" })).toBeTruthy();
     expect(document.querySelector("iframe")).toBeNull();
     expect(calls).toHaveLength(0);
   });

@@ -13,6 +13,7 @@ from .bam_dam_evidence import (
     collect_bam_dam_candidate_clusters,
 )
 from .constants import (
+    BAM_DAM_ROW_CLUSTER_WINDOW_BYTES,
     MAX_HIVE_STRING_SCAN_BYTES,
     PARSER_VERSION,
     PROVIDER_NAME,
@@ -21,7 +22,7 @@ from .constants import (
 )
 from .hives import collect_hive_records, decode_native_hive, native_control_sets
 from .string_scan import (
-    cluster_offsets,
+    cluster_neighbourhood,
     cluster_texts,
     iter_registry_like_string_occurrences,
     string_candidate_fields,
@@ -119,7 +120,7 @@ def build_bam_dam_string_candidate_record(
             "nearby_sid_candidates": cluster_texts(cluster, "nearby_sid_candidates"),
             "nearby_timestamp_candidates": cluster_texts(cluster, "timestamp_candidates"),
             "nearby_metadata_candidates": metadata_candidates,
-            "nearby_offsets": cluster_offsets(cluster),
+            **cluster_neighbourhood(cluster, BAM_DAM_ROW_CLUSTER_WINDOW_BYTES),
             "bam_dam_evidence": bam_dam_entry_evidence(
                 key=source_key,
                 executable_path=executable_path,
@@ -209,6 +210,11 @@ def build_bam_dam_schema_entry_record(
             "evidence_strength": "recent-execution-indicator-candidate",
             "validation_required": True,
             "validation_checks": validation_checks,
+            # WHY: timestamp meaning: the value alone does not tell a start of the program from the end of its activity.
+            "execution_caveat": (
+                "The FILETIME of a BAM/DAM value can be the last execution or belong to an activity window; confirm it with "
+                "a second tool, and correlate with Prefetch or ShimCache before stating an execution."
+            ),
             "risk_flags": execution_risk_flags("bam-entry", executable_path, {}),
             "risk_score": min(100, len(execution_path_risk_flags(executable_path)) * 25 + 25),
             "raw_preview": executable_path,

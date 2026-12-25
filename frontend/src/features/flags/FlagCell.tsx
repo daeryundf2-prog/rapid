@@ -21,9 +21,6 @@ import {
 } from "./flags";
 import "./flags.css";
 
-/** Chips shown in a grid cell before "+n". */
-const CELL_CHIPS = 2;
-
 export function GradeChip({ flag, compact = false }: { flag: RowFlag; compact?: boolean }) {
   return (
     <span className="flag-chip" data-grade={flag.grade} title={`${flag.grade} · ${flag.label}`}>
@@ -125,7 +122,8 @@ export function FlagCell({ row }: { row: GridRow }) {
   const [rect, setRect] = useState<DOMRect | null>(null);
   const buttonRef = useRef<HTMLButtonElement>(null);
   const id = useId();
-  if (!flags.length) {
+  const [first] = flags;
+  if (!first) {
     return (
       <span className="grid-cell-empty" aria-hidden="true">
         —
@@ -151,12 +149,10 @@ export function FlagCell({ row }: { row: GridRow }) {
           setOpen((value) => !value);
         }}
       >
-        {flags.slice(0, CELL_CHIPS).map((flag) => (
-          <GradeChip key={flag.id} flag={flag} />
-        ))}
-        {flags.length > CELL_CHIPS ? (
+        <GradeChip flag={first} />
+        {flags.length > 1 ? (
           <span className="flag-more" aria-hidden="true">
-            +{flags.length - CELL_CHIPS}
+            +{flags.length - 1}
           </span>
         ) : null}
       </button>

@@ -58,12 +58,6 @@
   white-space: nowrap;
 }
 
-/* Path buttons: `.viewer-button { font: inherit }` must not undo `.mono` in either load order. */
-.viewer-button.mono {
-  font-family: var(--font-mono);
-  font-size: inherit;
-}
-
 .meta-copy.icon-btn {
   flex: none;
   width: 20px;
@@ -124,48 +118,23 @@
   color: var(--text);
 }
 
-.meta-colbtn {
+/* "열로 표시" only shows on its row's hover / focus (review #3); always hit-testable. */
+.meta-colbtn.icon-btn {
   flex: none;
-  display: inline-flex;
-  align-items: center;
-  justify-content: center;
   width: 24px;
   height: 24px;
-  padding: 0;
-  border: 1px solid transparent;
-  border-radius: var(--radius);
-  background: transparent;
-  color: var(--text-muted);
-  cursor: pointer;
-  /* "열로 표시" only shows on its row's hover / focus (review #3); always hit-testable. */
   opacity: 0;
 }
 
-dd:hover .meta-colbtn,
-dd:focus-within .meta-colbtn,
-.meta-colbtn:focus-visible {
+dd:hover .meta-colbtn.icon-btn,
+dd:focus-within .meta-colbtn.icon-btn {
   opacity: 1;
 }
 
 @media (hover: none) {
-  .meta-colbtn {
+  .meta-colbtn.icon-btn {
     opacity: 1;
   }
-}
-
-.meta-colbtn:hover {
-  border-color: var(--line);
-  color: var(--text);
-}
-
-.meta-colbtn[aria-pressed="true"] {
-  border-color: var(--accent);
-  color: var(--accent);
-}
-
-.meta-colbtn:focus-visible {
-  outline: 2px solid var(--accent);
-  outline-offset: 1px;
 }
 
 /* Cross-case 다른 케이스 links (meta tab) and the grid 케이스 cell. */
@@ -185,4 +154,8 @@ dd:focus-within .meta-colbtn,
 .grid-case-link:focus-visible {
   outline: 2px solid var(--accent);
   outline-offset: 1px;
+}
+
+.viewer .button.mono {
+  font-size: var(--fs-body);
 }

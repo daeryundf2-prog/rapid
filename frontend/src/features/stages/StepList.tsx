@@ -78,13 +78,13 @@ function StepTable({
   label: string;
 }) {
   return (
-    <div className="process-plan-wrap">
-      <table className="analysis-history process-plan-table" aria-label={label}>
+    <div className="table-scroll">
+      <table className="data-table is-dense" aria-label={label}>
         <thead>
           <tr>
             <th scope="col">단계</th>
             <th scope="col">상태</th>
-            <th scope="col" className="is-right">
+            <th scope="col" className="num">
               건수
             </th>
             <th scope="col">비고</th>
@@ -113,7 +113,7 @@ function StepTable({
                     "—"
                   )}
                 </td>
-                <td className="is-right">{stepCountText(step) || "—"}</td>
+                <td className="num">{stepCountText(step) || "—"}</td>
                 <td className="process-plan-note" title={messages.join("\n") || undefined}>
                   {stepNoteText(step) || "—"}
                 </td>

@@ -9,8 +9,6 @@ import { CaseNotesCard, EvidenceCard, KeywordCard } from "./cards";
 import { CaseEvidenceCard, CaseInfoCard, CaseMemoCard, NoCaseLink, UnanalyzedCard } from "./caseCards";
 import type { IntakeOverview } from "./useIntakeOverview";
 
-const WAIT_FOR_RUN = "처리 작업이 완료되면 표시됩니다.";
-
 export function IntakeCards({
   runId,
   overview,
@@ -50,7 +48,7 @@ export function IntakeCards({
     <div className="dash-grid">
       {card(
         "case-info",
-        caseDetail ? caseDetail.case_number : undefined,
+        undefined,
         casePending ? (
           <CardLoading />
         ) : snapshot.isError ? (
@@ -80,21 +78,21 @@ export function IntakeCards({
           )
         : null}
 
-      {card(
-        "unanalyzed",
-        unanalyzed && !noResults ? `${unanalyzed.total.toLocaleString("ko-KR")}건` : undefined,
-        !runFinished ? (
-          <CardEmpty>{WAIT_FOR_RUN}</CardEmpty>
-        ) : noResults ? (
-          <CardEmpty>처리가 실패해 세지 못했습니다. 아무것도 분석되지 않은 것으로 보세요.</CardEmpty>
-        ) : intake.problems.isPending ? (
-          <CardLoading />
-        ) : intake.problems.isError || !intake.problems.data ? (
-          <CardError error={intake.problems.error} />
-        ) : (
-          <UnanalyzedCard unanalyzed={unanalyzed ?? { total: 0, groups: [] }} />
-        ),
-      )}
+      {runFinished
+        ? card(
+            "unanalyzed",
+            unanalyzed && !noResults ? `${unanalyzed.total.toLocaleString("ko-KR")}건` : undefined,
+            noResults ? (
+              <CardEmpty>처리가 실패해 세지 못했습니다. 아무것도 분석되지 않은 것으로 보세요.</CardEmpty>
+            ) : intake.problems.isPending ? (
+              <CardLoading />
+            ) : intake.problems.isError || !intake.problems.data ? (
+              <CardError error={intake.problems.error} />
+            ) : (
+              <UnanalyzedCard unanalyzed={unanalyzed ?? { total: 0, groups: [] }} />
+            ),
+          )
+        : null}
 
       {card(
         "evidence",
@@ -146,7 +144,7 @@ export function IntakeCards({
         "keywords",
         keywords.length ? `${keywords.length}개` : undefined,
         !completed ? (
-          <CardEmpty>{WAIT_FOR_RUN}</CardEmpty>
+          <CardEmpty>끝까지 처리된 작업에서만 셉니다.</CardEmpty>
         ) : dashboard.isPending ? (
           <CardLoading />
         ) : (

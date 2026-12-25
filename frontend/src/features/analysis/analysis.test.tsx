@@ -9,6 +9,7 @@ import type { RunWithProgress } from "../../api/runsProgress";
 import { getCommand, resetCommandRegistry, runCommand } from "../../commands/registry";
 import { EMPTY_ROUTE, parseHash } from "../../router";
 import { useAppStore } from "../../state/store";
+import { commandContext } from "../case/testUtils";
 import { useGridLocalStore } from "../grid/adapter";
 import { analysisCollection } from "../grid/columns/analysis";
 import { buildViewerTarget } from "../grid/gridCommands";
@@ -175,7 +176,6 @@ describe("analysis dialog form (validation + options body)", () => {
     expect(validateAnalysisForm("memory-import", defaultForm("memory-import")).volatility_output_dir).toMatch(
       /폴더를 고르세요/,
     );
-    expect(validateAnalysisForm("vsc-discover", { max_depth: "99" }).max_depth).toMatch(/0~1 사이/);
   });
 });
 
@@ -186,12 +186,12 @@ describe("AnalysisDialog", () => {
     installFetch({ "/analyses": () => jsonResponse({ analyses: [] }) });
     renderWithClient(<AnalysisDialog kind="carve" runId={RUN} onClose={() => undefined} />);
     const dialog = screen.getByRole("dialog", { name: "카빙 실행" });
-    const firstField = dialog.querySelector(".analysis-form input, .analysis-form select");
+    const firstField = dialog.querySelector(".case-form input, .case-form select");
     expect(document.activeElement).toBe(firstField);
     expect(document.activeElement).not.toBe(within(dialog).getByRole("button", { name: "닫기" }));
   });
 
-  it("labels every field with help text, reveals messages on a blocked submit, and posts a valid run", async () => {
+  it("explains a field only where its name does not, reveals messages on a blocked submit, and posts a valid run", async () => {
     setRun();
     setRoute(`#/case/${RUN}/explore/analysis/carve`);
     const calls = installFetch({
@@ -205,8 +205,11 @@ describe("AnalysisDialog", () => {
     const dialog = screen.getByRole("dialog", { name: "카빙 실행" });
     expect(within(dialog).getByTestId("analysis-caution").textContent).toMatch(/예상 범위·주의/);
     const candidates = within(dialog).getByLabelText("최대 후보 수");
-    const help = document.getElementById(candidates.getAttribute("aria-describedby")?.split(" ")[0] ?? "");
-    expect(help?.textContent).toBe("이 수에 이르면 멈춥니다.");
+    expect(candidates.getAttribute("aria-describedby")).toBeNull();
+    const ext = within(dialog).getByLabelText("소스 확장자");
+    expect(document.getElementById(ext.getAttribute("aria-describedby") ?? "")?.textContent).toBe(
+      "쉼표로 구분합니다. 비우면 모든 파일을 훑습니다.",
+    );
 
     fireEvent.change(candidates, { target: { value: "0" } });
     const submit = within(dialog).getByTestId("analysis-submit");
@@ -379,14 +382,7 @@ describe("analysis commands: run / cancel / openLast", () => {
   });
 });
 
-const baseCtx = {
-  runId: null,
-  collection: null,
-  selectedRowKeys: [],
-  focusedRowKey: null,
-  viewerHasTarget: false,
-  runIsActive: false,
-};
+const baseCtx = commandContext({ runId: null });
 
 // ---------------------------------------------------------------------------
 
@@ -484,13 +480,69 @@ describe("AnalysisPane: history selection loads that job's rows", () => {
     installFetch({ "/analyses": () => jsonResponse({ analyses: [] }) });
     offCommands = registerAnalysisCommands(new QueryClient());
     renderWithClient(<AnalysisPane />);
-    expect((await screen.findByTestId("analysis-last")).textContent).toContain("아직 실행하지 않았습니다");
-    expect(screen.getByTestId("analysis-empty").textContent).toMatch(/처리 단계/);
+    expect((await screen.findByTestId("analysis-empty")).textContent).toMatch(
+      /아직 실행하지 않았습니다.*처리 단계/,
+    );
+    expect(screen.queryByTestId("analysis-last")).toBeNull();
     expect(screen.getByTestId("analysis-process-link").getAttribute("href")).toBe(
       `#/case/${RUN}/process/ntfs-meta`,
     );
     // Running lives on the 처리 cards, not in the results view.
     expect(screen.queryByRole("button", { name: "NTFS 메타 분석 실행…" })).toBeNull();
+  });
+});
+
+describe("cross-case results: equal phone numbers and addresses", () => {
+  function open(summary: Record<string, unknown>) {
+    setRoute(`#/case/${RUN}/explore/analysis/cross-case?id=cc`);
+    const calls = installFetch({
+      "/rows": () => jsonResponse({ rows: [], record_count: 0 }),
+      "/analyses": () =>
+        jsonResponse({
+          analyses: [job({ analysis_id: "cc", kind: "cross-case", status: "completed", summary })],
+        }),
+    });
+    offCommands = registerAnalysisCommands(new QueryClient());
+    renderWithClient(<AnalysisPane />);
+    return calls;
+  }
+
+  it("filters by kind on the server and says what the comparison means and leaves out", async () => {
+    const calls = open({
+      indicator_counts: { phone: 2, sha256: 1 },
+      shared_contact_count: 2,
+      shared_contacts_coverage: {
+        note: "같은 값이 양쪽 기록에 있다는 뜻입니다. 같은 사람이라는 뜻은 아닙니다.",
+        shared_value_total: 9,
+        scopes: [
+          { scope: "old.db:OLD", note: "이 케이스 DB에는 기록의 상세 값이 없습니다.", masked_value_count: 2 },
+          { scope: "new.db:NEW", note: "", masked_value_count: 1 },
+        ],
+        not_compared: ["메시지와 메일의 본문"],
+      },
+    });
+    const summary = await screen.findByTestId("cross-case-summary");
+    expect(summary.textContent).toContain("같은 사람이라는 뜻은 아닙니다");
+    expect(summary.textContent).toContain("전체 9건 가운데 2건만");
+    expect(summary.textContent).toContain("old.db:OLD");
+    expect(summary.textContent).not.toContain("new.db:NEW");
+    expect(summary.textContent).toContain("가려서 저장된 값은 비교하지 않습니다: 3개");
+    expect(summary.textContent).toContain("메시지와 메일의 본문");
+    expect(within(summary).queryByRole("button", { name: /우편 주소/ })).toBeNull();
+    fireEvent.click(within(summary).getByRole("button", { name: "전화번호 2" }));
+    await waitFor(() => expect(calls.some((c) => c.url.includes("indicator_kind=phone"))).toBe(true));
+    expect(within(summary).getByRole("button", { name: "전화번호 2" }).getAttribute("aria-pressed")).toBe(
+      "true",
+    );
+    fireEvent.click(within(summary).getByRole("button", { name: "전체" }));
+    expect(useAppStore.getState().route.cf).toBeUndefined();
+  });
+
+  it("a result made before this comparison says so", async () => {
+    open({ shared_hash_count: 1 });
+    expect((await screen.findByTestId("cross-case-summary")).textContent).toContain(
+      "전화번호와 주소 비교가 없습니다",
+    );
   });
 });
 
@@ -565,14 +617,14 @@ describe("backend contract details", () => {
     renderWithClient(<AnalysisDialog kind="ntfs-meta" runId={RUN} onClose={() => undefined} />);
     fireEvent.click(screen.getByTestId("analysis-submit"));
     const message = await screen.findByText("폴더 처리 작업에는 이미지 경로가 필요합니다", {
-      selector: "p.case-error",
+      selector: "p.error-text",
     });
     const input = screen.getByLabelText("증거 이미지 또는 $MFT 파일");
     expect(input.getAttribute("aria-describedby")).toContain(message.id);
     expect(input.getAttribute("aria-invalid")).toBe("true");
     fireEvent.change(input, { target: { value: "C:/rapid-qa/BSH.E01" } });
     expect(
-      screen.queryByText("폴더 처리 작업에는 이미지 경로가 필요합니다", { selector: "p.case-error" }),
+      screen.queryByText("폴더 처리 작업에는 이미지 경로가 필요합니다", { selector: "p.error-text" }),
     ).toBeNull();
   });
 
@@ -590,22 +642,19 @@ describe("backend contract details", () => {
 });
 
 describe("R6 S2 console review: url-carve image options", () => {
-  it("puts the partition_start_sector error on that field (aria-invalid / describedby)", async () => {
+  it("asks for the image options only while the image source is chosen", () => {
     setRun();
     setRoute(`#/case/${RUN}/process/url-carve`);
     installFetch({ "/analyses": () => jsonResponse({ analyses: [] }) });
     renderWithClient(<AnalysisDialog kind="url-carve" runId={RUN} onClose={() => undefined} />);
-    const sector = screen.getByLabelText("파티션 시작 섹터");
-    fireEvent.change(sector, { target: { value: "2048" } });
-    const submit = screen.getByTestId("analysis-submit");
-    fireEvent.mouseDown(submit);
-    fireEvent.click(submit);
-    const message = await screen.findByText(
-      "파티션 시작 섹터: 소스 종류에서 '이미지 미할당 영역'을 고를 때만 씁니다.",
-      { selector: "p" },
-    );
-    expect(sector.getAttribute("aria-describedby")).toContain(message.id);
-    expect(sector.getAttribute("aria-invalid")).toBe("true");
-    expect(screen.getByLabelText("디스크 이미지").getAttribute("aria-invalid")).not.toBe("true");
+    expect(screen.queryByLabelText("파티션 시작 섹터")).toBeNull();
+    const source = screen.getByLabelText(/^이미지 미할당 영역/);
+    fireEvent.click(source);
+    fireEvent.change(screen.getByLabelText("파티션 시작 섹터"), { target: { value: "x" } });
+    expect(screen.getByLabelText("디스크 이미지")).toBeTruthy();
+    expect(screen.getByTestId("analysis-submit").getAttribute("aria-disabled")).toBe("true");
+    fireEvent.click(source);
+    expect(screen.queryByLabelText("디스크 이미지")).toBeNull();
+    expect(screen.getByTestId("analysis-submit").getAttribute("aria-disabled")).toBeNull();
   });
 });

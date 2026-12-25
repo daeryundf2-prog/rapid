@@ -103,8 +103,8 @@ export function ThumbnailView() {
     () => new Set(allSorted.map((row) => mediaPathKey(row.sourcePath ?? ""))),
     [allSorted],
   );
-  const scrollRef = useRef<HTMLDivElement | null>(null);
-  const width = useElementWidth(scrollRef, 800);
+  const [scroller, setScroller] = useState<HTMLDivElement | null>(null);
+  const width = useElementWidth(scroller, 800);
   // 사진 크기: the examiner going through ten thousand pictures sets how big one is.
   const thumbSizeName = useViewPrefs((s) => s.thumbSize);
   const setThumbSize = useViewPrefs((s) => s.setThumbSize);
@@ -114,7 +114,7 @@ export function ThumbnailView() {
   const rowCount = Math.ceil(sorted.length / columns);
   const virtualizer = useVirtualizer({
     count: rowCount,
-    getScrollElement: () => scrollRef.current,
+    getScrollElement: () => scroller,
     estimateSize: () => tileHeight,
     overscan: 2,
     initialRect: { width: 800, height: 600 },
@@ -131,7 +131,7 @@ export function ThumbnailView() {
   // Move DOM focus onto the target tile once it is rendered (tiles are virtualized).
   useEffect(() => {
     if (pendingFocus.current === null) return;
-    const el = scrollRef.current?.querySelector<HTMLElement>(`[data-thumb-index="${pendingFocus.current}"]`);
+    const el = scroller?.querySelector<HTMLElement>(`[data-thumb-index="${pendingFocus.current}"]`);
     if (el) {
       pendingFocus.current = null;
       el.focus();
@@ -305,7 +305,7 @@ export function ThumbnailView() {
     <DisabledReason key={mode} reason={needsImage && !activeRow ? NO_ACTIVE_IMAGE_REASON : undefined}>
       <button
         type="button"
-        className="view-link"
+        className="button ghost"
         aria-pressed={panel === mode}
         aria-controls={panel === mode ? panelId : undefined}
         data-testid={`media-panel-${mode}`}
@@ -328,7 +328,7 @@ export function ThumbnailView() {
         {unreadable ? (
           <button
             type="button"
-            className="view-link"
+            className="button ghost"
             data-testid="thumb-unreadable-toggle"
             aria-pressed={showUnreadable}
             onClick={() => setShowUnreadable(!showUnreadable)}
@@ -362,7 +362,7 @@ export function ThumbnailView() {
           </select>
         </label>
         {capped ? (
-          <button type="button" className="view-link" onClick={loadMoreAll}>
+          <button type="button" className="button ghost" onClick={loadMoreAll}>
             더 불러오기
           </button>
         ) : null}
@@ -373,7 +373,7 @@ export function ThumbnailView() {
         {narrow ? (
           <span className="media-narrow" data-testid="media-narrow">
             격자: {narrow.label} ({sorted.length.toLocaleString("ko-KR")}건 표시)
-            <button type="button" className="view-link" onClick={() => narrowTo(null)}>
+            <button type="button" className="button ghost" onClick={() => narrowTo(null)}>
               모두 보기
             </button>
           </span>
@@ -414,7 +414,7 @@ export function ThumbnailView() {
         </p>
       ) : null}
       <div
-        ref={scrollRef}
+        ref={setScroller}
         className="thumb-scroll"
         role="grid"
         aria-label={`썸네일 격자, 이미지 ${sorted.length}개`}

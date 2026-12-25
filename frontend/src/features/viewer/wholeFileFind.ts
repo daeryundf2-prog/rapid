@@ -1,4 +1,4 @@
-import { useCallback, useEffect, useRef, useState } from "react";
+import { useEffect, useRef, useState } from "react";
 import { announce } from "../../a11y/announcer";
 import { type SourceSearchMatch, type SourceSearchPage, searchSourceFile } from "../../api/viewer";
 import { formatBytes } from "../grid/columns/common";
@@ -60,7 +60,7 @@ export function findSentence(find: WholeFileFind, scope: string): string {
     case "cut":
       return find.hits.length >= FIND_HITS_PER_RUN
         ? `${word} 일치가 많아 처음 ${count}건만 표시합니다 · 검색어를 더 길게 입력하세요`
-        : `${word} 일치 ${count}건 · 서버가 앞부분만 확인했습니다 · 나머지는 원본 열기로 확인하세요`;
+        : `${word} 일치 ${count}건 · 서버가 앞부분만 확인했습니다 · 나머지는 원본 받기로 확인하세요`;
     case "cancelled":
       return `${word} 찾기를 멈췄습니다 · ${find.size ? `${covered} · ` : ""}일치 ${count}건 · 나머지는 확인하지 않았습니다`;
     default:
@@ -76,64 +76,58 @@ export function useWholeFileFind(source: { runId: string; path: string; scope: s
     return last?.key === key ? last : null;
   });
   const request = useRef<AbortController | null>(null);
-  const save = useCallback((next: WholeFileFind) => {
+  const save = (next: WholeFileFind) => {
     viewerSession().find = next;
     setFind(next);
-  }, []);
+  };
 
-  const run = useCallback(
-    async (from: WholeFileFind) => {
-      request.current?.abort();
-      const controller = new AbortController();
-      request.current = controller;
-      const stopAt = from.hits.length + FIND_HITS_PER_RUN;
-      let current: WholeFileFind = { ...from, status: "running", error: undefined };
-      save(current);
-      while (current.status === "running") {
-        try {
-          const page = await searchSourceFile(runId, path, current.keyword, {
-            limit: FIND_HITS_PER_RUN,
-            resumeToken: current.resumeToken,
-            signal: controller.signal,
-          });
-          if (controller.signal.aborted) return;
-          current = addPage(current, page, stopAt);
-        } catch (error) {
-          if (controller.signal.aborted) return;
-          current = { ...current, status: "error", error: errorText(error) };
-        }
-        save(current);
+  const run = async (from: WholeFileFind) => {
+    request.current?.abort();
+    const controller = new AbortController();
+    request.current = controller;
+    const stopAt = from.hits.length + FIND_HITS_PER_RUN;
+    let current: WholeFileFind = { ...from, status: "running", error: undefined };
+    save(current);
+    while (current.status === "running") {
+      try {
+        const page = await searchSourceFile(runId, path, current.keyword, {
+          limit: FIND_HITS_PER_RUN,
+          resumeToken: current.resumeToken,
+          signal: controller.signal,
+        });
+        if (controller.signal.aborted) return;
+        current = addPage(current, page, stopAt);
+      } catch (error) {
+        if (controller.signal.aborted) return;
+        current = { ...current, status: "error", error: errorText(error) };
       }
-      announce(findSentence(current, scope));
-    },
-    [runId, path, scope, save],
-  );
+      save(current);
+    }
+    announce(findSentence(current, scope));
+  };
 
-  const start = useCallback(
-    (keyword: string) =>
-      void run({
-        key,
-        keyword,
-        status: "running",
-        hits: [],
-        searchedBytes: 0,
-        size: 0,
-        encodings: [],
-        guessed: false,
-        undecodableBytes: 0,
-        firstUndecodable: null,
-      }),
-    [key, run],
-  );
+  const start = (keyword: string) =>
+    void run({
+      key,
+      keyword,
+      status: "running",
+      hits: [],
+      searchedBytes: 0,
+      size: 0,
+      encodings: [],
+      guessed: false,
+      undecodableBytes: 0,
+      firstUndecodable: null,
+    });
 
-  const stop = useCallback(() => {
+  const stop = () => {
     request.current?.abort();
     const last = viewerSession().find;
     if (last?.key !== key || last.status !== "running") return;
     const stopped: WholeFileFind = { ...last, status: "cancelled" };
     save(stopped);
     announce(findSentence(stopped, scope));
-  }, [key, save, scope]);
+  };
 
   useEffect(
     () => () => {
