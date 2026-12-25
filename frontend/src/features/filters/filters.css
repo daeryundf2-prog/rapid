@@ -358,7 +358,6 @@
   white-space: nowrap;
 }
 
-/* A sentence, not an id: it stands under its label and wraps, it is never cut. */
 .filter-type-text:has(> .is-note) {
   flex-direction: column;
   gap: 0;

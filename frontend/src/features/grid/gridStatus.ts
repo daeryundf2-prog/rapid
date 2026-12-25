@@ -85,7 +85,6 @@ export function gridEmptyState({
   clientTextFilter: boolean;
   compactMode: boolean;
   emptyText: string | undefined;
-  /** 파일 시스템 탐색기 without 하위 폴더 포함: the list holds one folder's own files. */
   folderOnly: boolean;
 }): GridEmptyState {
   if (!runId) {

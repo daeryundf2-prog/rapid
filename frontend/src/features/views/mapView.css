@@ -80,7 +80,7 @@
 }
 
 .map-path {
-  /* The path takes the width the other columns leave and elides its middle, never the file name. */
+  /* WHY: the file name ends the path and names the evidence, so the middle is elided, not the end. */
   width: 100%;
   min-width: 200px;
   max-width: 0;

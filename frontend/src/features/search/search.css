@@ -109,7 +109,6 @@
   background: var(--surface-3);
 }
 
-/* A check on a shown search, a magnifier on the others: the slot keeps its width. */
 .search-chip-check {
   flex: none;
   color: var(--text-muted);

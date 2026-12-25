@@ -99,10 +99,6 @@ export function useGridTable({
     () => visibleColumns.map((c) => specById.get(c.id)).filter((c): c is ColumnSpec => !!c),
     [visibleColumns, specById],
   );
-  // 항목 and 경로 flex into the pane width. Too wide (분석 기본 preset): default-width columns give back
-  // width down to their minimum, lowest priority first, before anything is cut at the pane edge;
-  // a narrower grid hides default columns by priority (see autoHidden). Widths the user dragged
-  // stay as dragged.
   // WHY: 현지(미확정) stands after the timestamp (formatGridTime), where an ordinary time column cuts it off.
   const wallClockIds = useMemo(
     () =>

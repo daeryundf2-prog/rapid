@@ -139,7 +139,6 @@
 }
 
 .search-before {
-  /* Text before the hit keeps up to half of the cell however long the text after it is. */
   flex: 0 1 auto;
   min-width: 0;
   max-width: 50%;

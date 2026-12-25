@@ -86,7 +86,9 @@ export function CaseQuickRanges() {
   const undetermined = histogram.data?.zone_undetermined_events ?? 0;
   let rangeBody: ReactNode;
   if (!onTimeline)
-    rangeBody = <span className="filter-empty">사건 기간 범위는 시각 기준이 달라 타임라인 목록에서 씁니다.</span>;
+    rangeBody = (
+      <span className="filter-empty">사건 기간 범위는 시각 기준이 달라 타임라인 목록에서 씁니다.</span>
+    );
   else if (histogram.isPending) rangeBody = <span className="filter-empty">사건 기간을 읽는 중…</span>;
   else if (histogram.isError) rangeBody = <span className="filter-empty">사건 기간을 읽지 못했습니다.</span>;
   else if (!ranges.length) rangeBody = <span className="filter-empty">시각이 있는 이벤트가 없습니다.</span>;

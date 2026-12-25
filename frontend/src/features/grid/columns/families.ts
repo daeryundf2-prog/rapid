@@ -233,7 +233,7 @@ export function prefetchVolumesText(value: unknown): string {
     .join("; ");
 }
 
-/** WHY: EXIF writes its date with colons and no zone ("2026:04:24 09:30:00"). */
+/** WHY: the EXIF format writes a date with colons and no zone ("2026:04:24 09:30:00"). */
 const EXIF_TIME = /^(\d{4}):(\d{2}):(\d{2})(?= \d{2}:\d{2}:\d{2}$)/;
 
 /** WHY: outputs made before mail records named the source zone of their timestamps carry no label; an offset-free mail time is still a wall clock. */
@@ -288,7 +288,6 @@ function displayValue(
       .map((item) =>
         isRecord(item)
           ? flatValue(item.name ?? item.filename ?? item.file_name ?? item.path ?? item.url ?? "") ||
-            // A tally ({value, count}) reads as "ChatGPT 2".
             (item.value !== undefined && item.count !== undefined
               ? `${flatValue(item.value)} ${flatValue(item.count)}`
               : "")
@@ -647,7 +646,7 @@ export function auxColumnIds(family: CatalogFamily): string[] {
 export interface SummaryEntry {
   label: string;
   value: string;
-  /** Source zone of a time: a wall clock needs the room for its 현지(미확정) mark. */
+  /** WHY: a timestamp without a source zone needs the room for its 현지(미확정) mark. */
   zone?: string | null;
 }
 

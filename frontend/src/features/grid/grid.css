@@ -271,7 +271,7 @@
 
 /* The row's transform makes it a stacking context, so z-index 3 lifts the ring over the sticky
    select / first cells (z-index 2). The keyboard focus ring is the same mark. */
-/* With several rows ticked, the tint means "ticked": the cursor row beside them keeps its bar only. */
+/* WHY: the tint of a ticked row says which evidence rows a verdict will touch; the cursor row keeps its bar only. */
 .grid-root[data-batch] .grid-row.is-focused:not(.is-selected) {
   background: var(--bg);
 }

@@ -79,15 +79,7 @@ export function indexFromRef(ref: RowRef): number | null {
   return match?.[1] ? Number(match[1]) : null;
 }
 
-/**
- * Fit column widths to the visible grid width: slack is split between the flexing columns (항목/이름, 경로).
- * When the columns are wider than the grid, the `shrink` columns (lowest priority first, default
- * widths only) give back width down to their minimum, so a narrow pane keeps whole columns on
- * screen (요약 beside 시각 at 390, the file name of 경로 at 1440) instead of cutting the last one
- * at the pane edge; a narrow pane also hides low-priority default columns
- * (`priorityHiddenColumns`), and whatever is still too wide scrolls sideways. An empty `grow` (the
- * user resized them) or `available` ≤ 0 (not measured yet) leaves the slack unused.
- */
+/** WHY: an evidence time or file name must stay whole on a narrow pane; the lowest-priority columns give back width first. */
 export function fitColumnWidths(
   widths: readonly number[],
   options: { grow: readonly number[]; available: number; shrink?: readonly { index: number; min: number }[] },

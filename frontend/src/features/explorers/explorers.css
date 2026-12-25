@@ -81,8 +81,6 @@
   cursor: pointer;
 }
 
-/* The tree sits on a white sheet here, so its open node takes the grid's tint; the pane clips a ring
-   outside the row. */
 .explorer-tree .case-tree-item.selected {
   background: var(--bg-selected);
 }

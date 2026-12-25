@@ -144,7 +144,6 @@
   outline-offset: -2px;
 }
 
-/* Outside the tile's own border: the current tile has that border without the keyboard focus too. */
 .view-switch-host .thumb-tile:focus-visible {
   outline-offset: 1px;
 }
