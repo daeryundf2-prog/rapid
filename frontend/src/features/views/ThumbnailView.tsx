@@ -305,7 +305,7 @@ export function ThumbnailView() {
     <DisabledReason key={mode} reason={needsImage && !activeRow ? NO_ACTIVE_IMAGE_REASON : undefined}>
       <button
         type="button"
-        className="view-link"
+        className="button ghost"
         aria-pressed={panel === mode}
         aria-controls={panel === mode ? panelId : undefined}
         data-testid={`media-panel-${mode}`}
@@ -328,7 +328,7 @@ export function ThumbnailView() {
         {unreadable ? (
           <button
             type="button"
-            className="view-link"
+            className="button ghost"
             data-testid="thumb-unreadable-toggle"
             aria-pressed={showUnreadable}
             onClick={() => setShowUnreadable(!showUnreadable)}
@@ -362,7 +362,7 @@ export function ThumbnailView() {
           </select>
         </label>
         {capped ? (
-          <button type="button" className="view-link" onClick={loadMoreAll}>
+          <button type="button" className="button ghost" onClick={loadMoreAll}>
             더 불러오기
           </button>
         ) : null}
@@ -373,7 +373,7 @@ export function ThumbnailView() {
         {narrow ? (
           <span className="media-narrow" data-testid="media-narrow">
             격자: {narrow.label} ({sorted.length.toLocaleString("ko-KR")}건 표시)
-            <button type="button" className="view-link" onClick={() => narrowTo(null)}>
+            <button type="button" className="button ghost" onClick={() => narrowTo(null)}>
               모두 보기
             </button>
           </span>

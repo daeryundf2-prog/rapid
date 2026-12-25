@@ -503,7 +503,7 @@ describe("DataGrid filter", () => {
     await waitFor(() => expect(screen.getByText(/전체 결과에서 검색/)).toBeTruthy());
     await waitFor(() => expect(rows().length).toBe(1));
     expect(document.querySelector('[data-row-key="files:/candidates/512"]')).toBeTruthy();
-    expect(screen.getByTestId("grid-footer-total").textContent).toContain("1건");
+    expect(screen.getByText(/^필터 결과 1건/)).toBeTruthy();
     expect(screen.queryByText(/서버 필터 미지원/)).toBeNull();
     expect(screen.queryByText(/불러온 [0-9]+행에서만/)).toBeNull();
     fireEvent.change(input, { target: { value: "" } });
@@ -615,8 +615,8 @@ describe("grid chrome (visual-polish S3 / §0)", () => {
     expect(grid.compareDocumentPosition(bar) & Node.DOCUMENT_POSITION_FOLLOWING).toBeTruthy();
     expect(screen.getByRole("region", { name: /그리드$/ }).hasAttribute("data-batch")).toBe(true);
     // WHY: no verdict is recommended over another.
-    expect(within(bar).getByRole("button", { name: "관련 있음" }).classList.contains("ghost")).toBe(true);
-    expect(within(bar).getByRole("button", { name: "제외" }).classList.contains("ghost")).toBe(true);
+    expect(within(bar).getByRole("button", { name: "관련 있음" }).className).toBe("button");
+    expect(within(bar).getByRole("button", { name: "제외" }).className).toBe("button");
   });
 });
 

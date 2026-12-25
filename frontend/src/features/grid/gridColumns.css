@@ -139,8 +139,10 @@
 }
 
 .search-before {
-  flex: 0 3 auto;
+  /* Text before the hit keeps up to half of the cell however long the text after it is. */
+  flex: 0 1 auto;
   min-width: 0;
+  max-width: 50%;
   overflow: hidden;
   text-overflow: ellipsis;
   white-space: pre;
@@ -150,7 +152,7 @@
 }
 
 .search-after {
-  flex: 0 1 auto;
+  flex: 1 1 0;
   min-width: 0;
   overflow: hidden;
   text-overflow: ellipsis;

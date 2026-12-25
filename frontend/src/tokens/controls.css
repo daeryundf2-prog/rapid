@@ -419,12 +419,12 @@ input[type="radio"]:disabled:checked {
 }
 
 /* Disabled (review #4): an outline, never a fill — an enabled button is filled (surface-2 /
-   accent), a disabled one is a dashed outline on the bare surface with --disabled-text, so the
+   accent), a disabled one is a faint dashed outline on the bare surface with --disabled-text, so the
    two never read alike (on dark, --disabled-bg equals the enabled surface-2 fill). */
 .button:is(:disabled, [aria-disabled="true"]):where(:not([aria-busy="true"])),
 .button:is(.primary, .danger, .ghost):is(:disabled, [aria-disabled="true"]):where(:not([aria-busy="true"])),
 .icon-btn:is(:disabled, [aria-disabled="true"]) {
-  border-color: var(--line);
+  border-color: var(--line-subtle);
   border-style: dashed;
   background: transparent;
   color: var(--disabled-text);

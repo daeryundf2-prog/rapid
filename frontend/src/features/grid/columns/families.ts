@@ -234,6 +234,9 @@ export function prefetchVolumesText(value: unknown): string {
     .join("; ");
 }
 
+/** WHY: EXIF writes its date with colons and no zone ("2026:04:24 09:30:00"). */
+const EXIF_TIME = /^(\d{4}):(\d{2}):(\d{2})(?= \d{2}:\d{2}:\d{2}$)/;
+
 /** WHY: outputs made before mail records named the source zone of their timestamps carry no label; an offset-free mail time is still a wall clock. */
 function columnTimeZone(
   def: CatalogColumn,
@@ -241,7 +244,9 @@ function columnTimeZone(
   hit: { value: unknown; from: string },
 ): string | null {
   return (
-    detailTimeZone(details, hit.from, hit.value) ?? (def.key === "sent_at" ? mailTimeZone(hit.value) : null)
+    detailTimeZone(details, hit.from, hit.value) ??
+    (def.key === "sent_at" ? mailTimeZone(hit.value) : null) ??
+    (typeof hit.value === "string" && EXIF_TIME.test(hit.value) ? "exif-local" : null)
   );
 }
 
@@ -255,7 +260,8 @@ function displayValue(
   const reading = catalogValueReading(def, value);
   if (reading) return reading;
   if (def.format === "time" && (typeof value === "string" || typeof value === "number")) {
-    return formatGridTime(value, currentTimezone(), sourceZone);
+    const written = typeof value === "string" ? value.replace(EXIF_TIME, "$1-$2-$3") : value;
+    return formatGridTime(written, currentTimezone(), sourceZone);
   }
   // A list of times (Prefetch's 8 run times): each in the display timezone, never raw UTC.
   if (def.format === "time" && Array.isArray(value)) {
@@ -282,7 +288,11 @@ function displayValue(
     const names = value
       .map((item) =>
         isRecord(item)
-          ? flatValue(item.name ?? item.filename ?? item.file_name ?? item.path ?? item.url ?? "")
+          ? flatValue(item.name ?? item.filename ?? item.file_name ?? item.path ?? item.url ?? "") ||
+            // A tally ({value, count}) reads as "ChatGPT 2".
+            (item.value !== undefined && item.count !== undefined
+              ? `${flatValue(item.value)} ${flatValue(item.count)}`
+              : "")
           : flatValue(item),
       )
       .filter(Boolean);
@@ -638,6 +648,8 @@ export function auxColumnIds(family: CatalogFamily): string[] {
 export interface SummaryEntry {
   label: string;
   value: string;
+  /** Source zone of a time: a wall clock needs the room for its 현지(미확정) mark. */
+  zone?: string | null;
 }
 
 /** Up to three non-time catalogue facts of the row's own family, in catalogue order. */
@@ -655,14 +667,16 @@ function rowFacts(row: GridRow): { facts: SummaryEntry[]; time: SummaryEntry | n
     }
     const hit = readColumn(details, def);
     if (!hit) continue;
-    const value = displayValue(def, hit.value, columnTimeZone(def, details, hit)).trim();
+    const zone = columnTimeZone(def, details, hit);
+    const value = displayValue(def, hit.value, zone).trim();
     if (!value) continue;
     if (def.format === "time") {
-      if (!time) time = { label: def.ts_kind ? tsKindLabel(def.ts_kind) : def.label, value };
+      if (!time) time = { label: def.ts_kind ? tsKindLabel(def.ts_kind) : def.label, value, zone };
     } else if (facts.length < 3) facts.push({ label: def.label, value });
   }
   if (!time && row.timestamp) {
-    time = { label: "시각", value: formatGridTime(row.timestamp, currentTimezone(), rowTimeZone(row)) };
+    const zone = rowTimeZone(row);
+    time = { label: "시각", value: formatGridTime(row.timestamp, currentTimezone(), zone), zone };
   }
   return { facts, time };
 }
@@ -707,11 +721,12 @@ function summaryColumn(
     id,
     header,
     width,
-    minWidth: 120,
+    // WHY: a time cut before its seconds ("2024-04-01 10:…") is not the evidence's time.
+    minWidth: options.time ? 148 : 120,
     presets: ["analysis", "compact", "axiom"],
     filterKind: "text",
     stacked: true,
-    ...(options.time ? { zoneInHeader: true } : {}),
+    ...(options.time ? { zoneInHeader: true, sourceZone: (row: GridRow) => pick(row)?.zone ?? null } : {}),
     value: (row) => pick(row)?.value ?? null,
     format: text,
     tooltip: text,

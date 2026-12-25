@@ -12,13 +12,13 @@
 import { useMemo, useState } from "react";
 import { announce } from "../../a11y";
 import type { GridRow } from "../../contracts/collection";
-import { shownPath } from "../../state/evidenceView";
 import { useTimezone } from "../../state/hooks";
 import { formatGridTime } from "../../utils/time";
 import { hasActiveFilters } from "../filters/filterModel";
 import { useFilterStore } from "../filters/filterStore";
 import { useViewerTarget } from "../grid/adapter";
 import { rowTimeZone } from "../grid/columns/common";
+import { pathCell } from "../grid/columns/PathCell";
 import { buildViewerTarget } from "../grid/gridCommands";
 import { errorText } from "../viewer/useAsync";
 import { switchView } from "./commands";
@@ -190,12 +190,7 @@ export function MapView() {
                   <td className="mono num">{item.lat.toFixed(6)}</td>
                   <td className="mono num">{item.lon.toFixed(6)}</td>
                   <td>{time(item.time, item.zone)}</td>
-                  <td
-                    className="mono map-path"
-                    title={item.row.sourcePath ? shownPath(item.row.sourcePath) : item.row.title}
-                  >
-                    {item.row.sourcePath ? shownPath(item.row.sourcePath) : item.row.title}
-                  </td>
+                  <td className="map-path">{pathCell(item.row.sourcePath) ?? item.row.title}</td>
                   <td>
                     <button
                       type="button"

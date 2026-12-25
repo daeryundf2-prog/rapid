@@ -674,6 +674,7 @@ export function DataGrid(props: DataGridProps = {}) {
     clientTextFilter,
     compactMode,
     emptyText: def.emptyText,
+    folderOnly: ref.id === "files" && shell.route.dir !== undefined && !shell.route.rec,
   });
 
   const serverFiltering =

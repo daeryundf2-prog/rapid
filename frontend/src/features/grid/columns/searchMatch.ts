@@ -25,7 +25,8 @@ const CONTEXT_ORDER: readonly MatchField[] = ["body", "path", "name", "meta"];
 export const CONTEXT_RADIUS = 40;
 
 export interface MatchContext {
-  field: MatchField;
+  /** null: the index names no field for the hit. */
+  field: MatchField | null;
   before: string;
   hit: string;
   after: string;
@@ -172,6 +173,26 @@ export function searchMatch(raw: Record<string, unknown>): SearchMatch {
   const fields = FIELD_ORDER.filter((field) => contexts.has(field));
   const first = CONTEXT_ORDER.find((field) => contexts.has(field));
   return { fields, context: first ? (contexts.get(first) ?? null) : null };
+}
+
+/** The first hit of an index snippet (`{text, marks}`); null when the server marked none. */
+export function snippetContext(snippet: unknown): MatchContext | null {
+  if (!isRecord(snippet) || !Array.isArray(snippet.marks)) return null;
+  // WHY: the server counts a mark's offsets in code points; an emoji before the hit is two UTF-16 units.
+  const text = Array.from(str(snippet.text));
+  const [first] = snippet.marks;
+  if (!Array.isArray(first) || typeof first[0] !== "number" || typeof first[1] !== "number") return null;
+  const [start, end] = first;
+  const hit = text.slice(start, end).join("");
+  if (!hit) return null;
+  return {
+    field: null,
+    before: text.slice(0, start).join(""),
+    hit,
+    after: text.slice(end).join(""),
+    cutStart: false,
+    cutEnd: false,
+  };
 }
 
 /** Plain text of a context ("…before hit after…"): the cell's value, copy and filter text. */

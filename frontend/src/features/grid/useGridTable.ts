@@ -99,7 +99,7 @@ export function useGridTable({
     () => visibleColumns.map((c) => specById.get(c.id)).filter((c): c is ColumnSpec => !!c),
     [visibleColumns, specById],
   );
-  // 항목 flexes into the pane width. Too wide (분석 기본 preset): default-width columns give back
+  // 항목 and 경로 flex into the pane width. Too wide (분석 기본 preset): default-width columns give back
   // width down to their minimum, lowest priority first, before anything is cut at the pane edge;
   // a narrower grid hides default columns by priority (see autoHidden). Widths the user dragged
   // stay as dragged.
@@ -134,7 +134,10 @@ export function useGridTable({
     return fitColumnWidths(
       visibleColumns.map((c) => Math.max(c.getSize(), floorOf(c.id))),
       {
-        grow: columnSizing.title === undefined ? specs.findIndex((s) => s.id === "title") : -1,
+        grow: ["title", "path"]
+          .filter((id) => columnSizing[id] === undefined)
+          .map((id) => specs.findIndex((s) => s.id === id))
+          .filter((index) => index >= 0),
         available: paneWidth - SELECT_COL_WIDTH,
         shrink,
       },

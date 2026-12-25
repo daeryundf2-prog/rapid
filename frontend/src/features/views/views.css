@@ -57,26 +57,10 @@
   color: var(--text);
 }
 
-.view-pane button:not(.view-link):not(.hist-bar):not(.hist-cat) {
-  font: inherit;
-  font-size: var(--fs-table-aux);
-  color: var(--text);
-  background: var(--bg-raised);
-  border: 1px solid var(--line-subtle);
-  border-radius: var(--radius);
-  padding: 2px var(--space-2);
-  cursor: pointer;
-}
-
 .view-switch-button[aria-pressed="true"] {
   background: var(--accent);
   border-color: var(--accent);
   color: var(--on-accent);
-}
-
-.view-pane button:disabled {
-  opacity: 0.55;
-  cursor: not-allowed;
 }
 
 .view-switch-body {
@@ -107,10 +91,6 @@
   padding: var(--space-1) var(--space-3);
   border-bottom: 1px solid var(--line-subtle);
   background: var(--bg-panel);
-}
-
-.view-selection-bar {
-  background: var(--bg-selected);
 }
 
 .view-count,
@@ -149,6 +129,11 @@
   text-decoration: underline;
 }
 
+.view-link:disabled {
+  color: var(--disabled-text);
+  cursor: not-allowed;
+}
+
 .view-message {
   font-size: var(--fs-table-aux);
   color: var(--text-muted);
@@ -157,6 +142,11 @@
 .view-switch-host :focus-visible {
   outline: var(--focus-width) solid var(--focus);
   outline-offset: -2px;
+}
+
+/* Outside the tile's own border: the current tile has that border without the keyboard focus too. */
+.view-switch-host .thumb-tile:focus-visible {
+  outline-offset: 1px;
 }
 
 /* Loading / empty cards (X18) ------------------------------------------ */
@@ -580,7 +570,6 @@
 
 .tl-strip-bar {
   display: flex;
-  flex-wrap: wrap;
   align-items: center;
   justify-content: space-between;
   gap: var(--space-2);
@@ -589,6 +578,8 @@
 
 .tl-strip-range {
   display: inline-flex;
+  flex: 1 1 auto;
+  min-width: 0;
   flex-wrap: wrap;
   align-items: baseline;
   gap: 0 var(--space-3);
@@ -604,12 +595,13 @@
 }
 
 /* Folding is a phone-width control (below): the strip is always open when wider. */
-.tl-strip-fold {
+.tl-strip .tl-strip-fold {
   display: none;
 }
 
 .tl-strip-actions {
   display: flex;
+  flex: none;
   align-items: center;
   gap: var(--space-1);
   min-width: 0;
@@ -630,8 +622,8 @@
   font: inherit;
   font-variant-numeric: tabular-nums;
   color: var(--text);
-  background: var(--surface-0);
-  border: 1px solid var(--line);
+  background: var(--surface-2);
+  border: 1px solid var(--quiet-edge);
   border-radius: var(--radius);
 }
 
@@ -724,7 +716,7 @@
     word-break: keep-all;
   }
 
-  .tl-strip-fold {
+  .tl-strip .tl-strip-fold {
     display: inline-flex;
     flex: none;
     width: 40px;
@@ -737,6 +729,7 @@
   }
 
   .tl-strip-actions {
+    flex: 0 1 auto;
     order: 1;
     width: 100%;
   }

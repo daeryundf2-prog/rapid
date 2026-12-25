@@ -157,7 +157,7 @@
   display: flex;
   flex-direction: column;
   gap: 2px;
-  max-height: 220px;
+  max-height: min(420px, 45vh);
   overflow: auto;
 }
 
@@ -271,18 +271,23 @@
 
 /* The row's transform makes it a stacking context, so z-index 3 lifts the ring over the sticky
    select / first cells (z-index 2). The keyboard focus ring is the same mark. */
+/* With several rows ticked, the tint means "ticked": the cursor row beside them keeps its bar only. */
+.grid-root[data-batch] .grid-row.is-focused:not(.is-selected) {
+  background: var(--bg);
+}
+
 .grid-row.is-focused::after,
 .grid-row:focus-visible::after {
   content: "";
   position: absolute;
   inset: 0;
   z-index: 3;
-  box-shadow: inset 3px 0 0 var(--focus);
+  border-left: 3px solid var(--focus);
   pointer-events: none;
 }
 
 .grid-row:focus-visible::after {
-  box-shadow: inset 0 0 0 var(--focus-width) var(--focus);
+  border: var(--focus-width) solid var(--focus);
 }
 
 .grid-row:focus-visible {

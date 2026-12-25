@@ -259,7 +259,9 @@ export function FsExplorerPane() {
       {root.data?.index.truncated ? <p className="explorer-note">{root.data.index.reason}</p> : null}
       {hidden.length ? (
         <details className="explorer-hidden">
-          <summary>숨긴 특수 노드 {hidden.length}개</summary>
+          <summary>
+            <Icon name="chevron-right" size={14} /> 숨긴 특수 노드 {hidden.length}개
+          </summary>
           <ul>
             {hidden.map((node) => (
               <li key={node.id}>

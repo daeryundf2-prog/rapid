@@ -9,12 +9,13 @@
   overflow-x: auto;
 }
 
+/* The number stands in its own column: a wrapped line goes on under its text. */
 .viewer-line {
-  display: block;
+  display: flex;
 }
 
 .viewer-ln {
-  display: inline-block;
+  flex: none;
   margin-right: var(--space-3);
   color: var(--text-muted);
   user-select: none;
@@ -22,6 +23,8 @@
 }
 
 .viewer-lt {
+  flex: 1;
+  min-width: 0;
   white-space: pre-wrap;
   overflow-wrap: anywhere;
 }
