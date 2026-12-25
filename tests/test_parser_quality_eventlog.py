@@ -393,16 +393,11 @@ def events_of(rows: list) -> list[dict]:
 
 
 class NativeEvtxStreamingTests(unittest.TestCase):
-    def test_streams_more_than_10k_records_in_order_without_cap(self) -> None:
+    def write_numbered_events(self, folder: str, total: int) -> Path:
         writer = EvtxWriter()
-        total = 10_250
-        record_id = 1
-        while record_id <= total:
-            batch = []
-            for _ in range(220):
-                if record_id > total:
-                    break
-                batch.append(
+        for first in range(1, total + 1, 220):
+            writer.build_chunk(
+                [
                     Event(
                         record_id=record_id,
                         provider="Microsoft-Windows-Kernel-General",
@@ -411,27 +406,36 @@ class NativeEvtxStreamingTests(unittest.TestCase):
                         when=filetime(BASE_TIME) + record_id,
                         data=[("Value", u32(record_id))],
                     )
-                )
-                record_id += 1
-            writer.build_chunk(batch)
+                    for record_id in range(first, min(first + 220, total + 1))
+                ]
+            )
+        return write_evtx(Path(folder) / "Big.evtx", writer)
+
+    def test_streams_more_than_10k_records_in_order_without_cap(self) -> None:
+        total = 10_250
+        stats: dict[str, int] = {}
         with tempfile.TemporaryDirectory() as tmp:
-            path = write_evtx(Path(tmp) / "Big.evtx", writer)
-            stats: dict[str, int] = {}
-            tracemalloc.start()
-            seen: list[int] = []
-            try:
-                for row in collect_native_evtx_events(path, record_detail="triage", structure_rows=False, stats=stats):
-                    seen.append(int(row.details["record_id"]))
-                _, peak = tracemalloc.get_traced_memory()
-            finally:
-                tracemalloc.stop()
-        self.assertEqual(len(seen), total)
+            path = self.write_numbered_events(tmp, total)
+            rows = collect_native_evtx_events(path, record_detail="triage", structure_rows=False, stats=stats)
+            seen = [int(row.details["record_id"]) for row in rows]
         self.assertEqual(seen, list(range(1, total + 1)))
         self.assertEqual(stats["live_record_count"], total)
         self.assertEqual(stats["decoded_record_count"], total)
         self.assertGreater(stats["chunk_count"], 1)
-        # Memory is bounded by one chunk plus per-row state, not by the record count.
-        self.assertLess(peak, 48 * 1024 * 1024)
+
+    def test_memory_is_bounded_by_one_chunk_not_by_the_record_count(self) -> None:
+        # Measured apart from the 10,250 records above, because tracemalloc makes decoding over four times slower.
+        # Peak: 0.4 MiB; 58 MiB when every row of these 10 chunks is kept.
+        with tempfile.TemporaryDirectory() as tmp:
+            path = self.write_numbered_events(tmp, 2_200)
+            tracemalloc.start()
+            try:
+                count = sum(1 for _ in collect_native_evtx_events(path, record_detail="triage", structure_rows=False, stats={}))
+                _, peak = tracemalloc.get_traced_memory()
+            finally:
+                tracemalloc.stop()
+        self.assertEqual(count, 2_200)
+        self.assertLess(peak, 10 * 1024 * 1024)
 
     def test_file_row_discloses_full_walk_counts(self) -> None:
         writer = EvtxWriter()

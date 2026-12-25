@@ -150,6 +150,16 @@ class SrumStringHitParityTest(unittest.TestCase):
                 dumps(srum_ese.build_srum_row_candidates(old_hits)),
             )
 
+    def test_a_repeated_string_counts_once_and_pushes_nothing_out(self) -> None:
+        repeated = b"".join(b"Repeated  Value\x00" if index % 2 else b"repeated value\x00" for index in range(500))
+        with tempfile.TemporaryDirectory() as tmp:
+            path = Path(tmp) / "SRUDB.dat"
+            path.write_bytes(repeated + b"\x00" + "Repeated Value".encode("utf-16-le") + b"\x00\x00\x00" + b"BytesSent\x00")
+            result = srum_ese.analyze_srudb_native(path, ese_header={})
+        self.assertEqual(result["native_string_hit_count"], 2)
+        (network,) = [item for item in result["native_srum_table_candidates"] if item["candidate_strings"] == ["BytesSent"]]
+        self.assertEqual(network["source_offsets"], [len(repeated) + 32])
+
 
 if __name__ == "__main__":
     unittest.main()
