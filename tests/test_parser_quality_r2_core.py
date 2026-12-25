@@ -35,10 +35,6 @@ from rapidtriage.core.docs import (
 from rapidtriage.core.files import run_files_scan
 from rapidtriage.core.indicators import build_indicator_summary
 from rapidtriage.core.models import DocumentCandidate
-from rapidtriage.core.run.checkpoints import (
-    record_run_checkpoint,
-    write_run_checkpoints,
-)
 from rapidtriage.core.run.stages import RUN_MAX_INDICATORS
 from rapidtriage.core.run.steps import apply_row_truncation_warnings
 from rapidtriage.core.run.summary import (
@@ -587,30 +583,6 @@ class KoreanSubstringSearchTests(unittest.TestCase):
 
 
 class CheckpointAndTreeTests(unittest.TestCase):
-    def test_checkpoint_gates_do_not_list_checks_satisfied_in_the_same_file(self) -> None:
-        with tempfile.TemporaryDirectory() as tmp:
-            output = Path(tmp) / "files.json"
-            records: list[dict[str, object]] = []
-            record_run_checkpoint(records, "files", output, reused=False)  # recorded before the write
-            output.write_text("{}", encoding="utf-8")
-            record_run_checkpoint(records, "persist", output, reused=False)
-            path = Path(tmp) / "checkpoints.json"
-            write_run_checkpoints(
-                path,
-                output_dir=Path(tmp),
-                input_fingerprint={},
-                resume_requested=False,
-                resume_effective=False,
-                resume_disabled_reason="",
-                checkpoints=records,
-            )
-            payload = json.loads(path.read_text(encoding="utf-8"))
-        for checkpoint in payload["checkpoints"]:
-            missing = checkpoint["core_accuracy_gates"][0]["missing_required_checks"]
-            self.assertNotIn("checkpoint resume decision manifest emitted", missing)
-            self.assertNotIn("output path and size captured", missing)
-        self.assertIn("persist", [item["stage"] for item in payload["checkpoints"]])
-
     def test_tree_routes_network_interface_to_os_and_amcache_types(self) -> None:
         self.assertEqual(artifact_type_domain("windows-registry", "windows-network-interface"), "os")
         self.assertEqual(artifact_type_domain("windows-execution", "amcache-device-pnp"), "devices")

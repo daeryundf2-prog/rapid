@@ -86,7 +86,8 @@ class PythonMediaReferenceTests(unittest.TestCase):
         self.check_python_tail_reads(0, 1, "completed")
 
     def test_profile_bytes_match_original_public_functions(self) -> None:
-        # WHY: Pins the digest of the two original public functions at 720a1ce, including key order.
+        # WHY: Pins the digest of the two original public functions at 720a1ce, including key order, without the
+        # ``report_blockers`` they wrote (with them the digest is 0f81e268…).
         with tempfile.TemporaryDirectory() as tmp, patch.dict(os.environ, {ENGINE: "python"}):
             path = Path(tmp) / "sample.jpg"
             path.write_bytes(b"\xff\xd8\xff\xd9PK\x03\x04gImP")
@@ -94,7 +95,7 @@ class PythonMediaReferenceTests(unittest.TestCase):
                 path, width=7, height=5, structure=media.scan_image_structure(path), classification={"label": "합성"},
             )
         digest = hashlib.sha256(json.dumps(pair, ensure_ascii=False).encode()).hexdigest()
-        self.assertEqual(digest, "0f81e2682207d1b7b9d5ca9c413a055cbf84a63d539ddd1531327448ba249e13")
+        self.assertEqual(digest, "02fedeaae58e37a1ec3f65f7cb8a144a3b28590fe72fd1a29e2d8d65720d5c82")
 
 
 class MediaScanParityTests(unittest.TestCase):

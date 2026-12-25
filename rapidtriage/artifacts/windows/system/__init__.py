@@ -20,7 +20,6 @@ from .remote_control import (
     remote_control_session_profile,
     teamviewer_connection_sessions,
 )
-from .review import system_core_accuracy_gates
 from .setupapi_usb import collect_setupapi_usb_artifacts, parse_setupapi_usb_entries
 from .sqlite_inventory import (
     normalize_sqlite_time_value,
@@ -92,7 +91,6 @@ __all__ = [
     "remote_control_session_profile",
     "sqlite_normalized_timeline_samples",
     "sqlite_schema_inventory",
-    "system_core_accuracy_gates",
     "teamviewer_connection_sessions",
     "unique_strings",
     "web_request_basename_sources",

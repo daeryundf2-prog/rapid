@@ -8,23 +8,15 @@ from pathlib import Path
 
 from ....core.audit import compute_sha256
 from ....core.models import ArtifactRecord
+from ..._shared import unique_non_empty
 from ..._walk import sorted_evidence_files
 from ..common import isoformat_from_timestamp
 from ..registry_depth import unescape_reg_string
 from .constants import (
     PROVIDER_NAME,
-    SYSTEM_NATIVE_CAPABILITIES,
-    SYSTEM_REPORT_GRADE_BLOCKERS,
 )
-from .manifest import with_system_deep_parser_manifest
-from .review import (
-    system_core_accuracy_gates,
-    system_forensic_review,
-    system_report_grade_assessment,
-    system_review_fields,
-    system_validation_matrix,
-)
-from .values import read_bounded_text, read_lines, source_details, unique_preserve_order
+from .source_references import with_source_references
+from .values import read_bounded_text, read_lines, source_details
 
 DEFENDER_SUPPORT_ROOT = ("ProgramData", "Microsoft", "Windows Defender", "Support")
 DEFENDER_POLICY_SCAN_LIMIT = 1024 * 1024
@@ -92,7 +84,7 @@ def collect_defender_policy_artifacts(root: Path) -> Iterable[ArtifactRecord]:
             artifact_type="defender-policy-artifact",
             path=str(path.resolve()),
             supported=True,
-            details=with_system_deep_parser_manifest("defender", {
+            details=with_source_references("defender", {
                 **source_details(path, "defender-policy-export"),
                 "coverage_status": "defender-policy-tamper-pivot",
                 "reportability": "triage",
@@ -112,35 +104,6 @@ def collect_defender_policy_artifacts(root: Path) -> Iterable[ArtifactRecord]:
                 "risk_flags": risk_flags,
                 "risk_score": min(100, 25 + len(risk_flags) * 15),
                 "validation_checks": validation_checks,
-                "core_accuracy_gates": system_core_accuracy_gates(
-                    "defender",
-                    {
-                        "source_path": str(path.resolve()),
-                        "source_hashes": source_hashes,
-                        "validation_checks": validation_checks,
-                        "interesting_entries": [
-                            entry["name"] for entry in profile["policy_entries"][:25]
-                        ],
-                    },
-                ),
-                "system_validation_matrix": system_validation_matrix("defender", validation_checks),
-                "system_report_grade_assessment": system_report_grade_assessment("defender", validation_checks),
-                "system_native_capabilities": dict(SYSTEM_NATIVE_CAPABILITIES),
-                "forensic_review": system_forensic_review(
-                    "defender",
-                    [
-                        f"policy_entry_count={profile['policy_entry_count']}",
-                        f"exclusion_count={profile['exclusion_entry_count']}",
-                        f"disabled_control_count={profile['disabled_protection_entry_count']}",
-                    ],
-                    validation_checks,
-                ),
-                "commercial_grade_ready": False,
-                "commercial_grade_blockers": [
-                    "defender-event-policy-and-quarantine-correlation-required",
-                    "registry-transaction-replay-required",
-                    "administrator-change-attribution-required",
-                ],
                 "modified_at": isoformat_from_timestamp(stat_result.st_mtime),
                 "timestamp": isoformat_from_timestamp(stat_result.st_mtime),
                 "timestamp_source": "defender_policy_source_modified_at",
@@ -265,7 +228,7 @@ def defender_policy_risk_flags(profile: Mapping[str, object]) -> list[str]:
         flags.append("defender-protection-disabled-candidate")
     if profile.get("tamper_entries"):
         flags.append("defender-tamper-setting-candidate")
-    return unique_preserve_order(flags)
+    return unique_non_empty(flags)
 
 
 DEFENDER_INTERESTING_EXCERPT_LIMIT = 25
@@ -305,27 +268,22 @@ def collect_defender_support(root: Path) -> Iterable[ArtifactRecord]:
             artifact_type="defender-support-log",
             path=str(path.resolve()),
             supported=True,
-            details=with_system_deep_parser_manifest("defender", {
+            details=with_source_references("defender", {
                 **source_details(path, "text-log"),
                 "entry_count": len(lines),
                 "interesting_entry_count": len(all_interesting),
                 "interesting_entries": interesting,
                 "interesting_entries_limit": DEFENDER_INTERESTING_EXCERPT_LIMIT,
                 "interesting_entries_truncated": len(all_interesting) > len(interesting),
+                "legal_limitations": [
+                    "A line of the log is not a final verdict that a file is malicious.",
+                    "Whether a file is still in quarantine needs the Defender events and policy; the log alone does not show it.",
+                ],
                 "coverage_status": "defender-mplog-triage",
                 "reportability": "triage",
                 "parser_confidence": "medium",
                 "validation_required": True,
-                **system_review_fields(
-                    "defender",
-                    path,
-                    source_hashes,
-                    validation_checks,
-                    gate_evidence={"interesting_entries": interesting},
-                    primary_evidence=[f"entry_count={len(lines)}", f"interesting_entry_count={len(all_interesting)}"],
-                ),
-                "commercial_grade_ready": False,
-                "commercial_grade_blockers": SYSTEM_REPORT_GRADE_BLOCKERS,
+                "validation_checks": validation_checks,
                 "modified_at": isoformat_from_timestamp(stat_result.st_mtime),
                 "timestamp": isoformat_from_timestamp(stat_result.st_mtime),
                 "timestamp_source": "defender_support_log_modified_at",

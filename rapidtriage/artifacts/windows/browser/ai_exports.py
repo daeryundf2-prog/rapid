@@ -13,24 +13,16 @@ from ....core.models import ArtifactRecord
 from ....core.zip_names import ZIP_DIRECTORY_ERRORS, zip_datetime_iso
 from ..._coverage import failed_source_record
 from ..._json_prefix import TOO_DEEP
-from ..._shared import hashed_source_or_refusal, stable_json_sha256
+from ..._shared import hashed_source_or_refusal
 from ..._walk import sorted_evidence_files
 from ..common import isoformat_from_timestamp
 from .ai_export_rows import extract_ai_export_rows, parse_ai_export_payloads
 from .ai_storage import decode_storage_blob, deduplicate_conversation_rows
-from .ai_transcript import (
-    ai_transcript_evidence,
-    build_ai_transcript_schema_validation_manifest,
-    count_direction,
-)
-from .ai_transcript_review import (
-    ai_transcript_analyst_review_profile,
-    ai_transcript_commercial_uplift_evidence,
-    ai_transcript_core_accuracy_gates,
-)
+from .ai_transcript import ai_transcript_fields, build_ai_transcript_summary
 from .constants import (
     AI_EXPORT_ENTRY_SUFFIXES,
     AI_EXPORT_PATH_TERMS,
+    AI_EXPORT_READ_LIMITATION,
     AI_EXPORT_SUFFIXES,
     BROWSER_PRIVACY_WARNING,
     MAX_AI_CONVERSATION_ROWS,
@@ -38,6 +30,7 @@ from .constants import (
     MAX_AI_EXPORT_ARCHIVE_ENTRY_BYTES,
     MAX_AI_EXPORT_FILE_BYTES,
     MAX_AI_EXPORT_FILES,
+    MAX_AI_STORAGE_FILE_BYTES,
     PARSER_VERSION,
     PROVIDER_NAME,
 )
@@ -98,8 +91,8 @@ def collect_ai_service_export_archive_artifacts(
                 and Path(info.filename).suffix.lower() in AI_EXPORT_ENTRY_SUFFIXES
                 and info.file_size <= MAX_AI_EXPORT_ARCHIVE_ENTRY_BYTES
                 and is_ai_export_candidate_name(f"{archive_path}::{info.filename}")
-            ][:MAX_AI_EXPORT_ARCHIVE_ENTRIES]
-            for archive_index, info in enumerate(entries):
+            ]
+            for archive_index, info in enumerate(entries[:MAX_AI_EXPORT_ARCHIVE_ENTRIES]):
                 try:
                     data = archive.read(info)
                 except (RuntimeError, OSError, zipfile.BadZipFile):
@@ -122,6 +115,7 @@ def collect_ai_service_export_archive_artifacts(
                         "archive_entry_modified_at": entry_modified_at,
                         "archive_entry_modified_at_timezone": "local-unknown" if entry_modified_at else "",
                     },
+                    archive_entry_total=len(entries),
                 )
     except (OSError, *ZIP_DIRECTORY_ERRORS):
         return
@@ -188,6 +182,7 @@ def ai_service_export_records(
     source_size: int,
     modified_at: str | None,
     archive_context: Mapping[str, object] | None = None,
+    archive_entry_total: int = 0,
     source_hashes: Mapping[str, str] | None = None,
 ) -> Iterable[ArtifactRecord]:
     """The conversation record of one export, and a row that names what could not be read of it."""
@@ -221,6 +216,9 @@ def ai_service_export_records(
         rows.extend(payload_rows)
         if len(rows) >= MAX_AI_CONVERSATION_ROWS:
             break
+    limit_reached = (
+        max(len(rows), len(payloads)) >= MAX_AI_CONVERSATION_ROWS or len(text) >= MAX_AI_STORAGE_FILE_BYTES
+    )
     rows = deduplicate_conversation_rows(rows)[:MAX_AI_CONVERSATION_ROWS]
     name = archive_entry_name or path.name
     if problems and (rows or TOO_DEEP in problems[0] or _may_hold_conversations(name, text)):
@@ -244,8 +242,10 @@ def ai_service_export_records(
         parser_version=parser_version,
         source_size=source_size,
         modified_at=modified_at,
+        conversation_limit_reached=limit_reached,
         source_format_override="zip-json-entry" if archive_context else None,
         archive_context=archive_context,
+        archive_entry_total=archive_entry_total,
         source_hashes=source_hashes,
     )
 
@@ -290,39 +290,15 @@ def build_ai_service_export_record(
     parser_version: str,
     source_size: int,
     modified_at: str | None,
+    conversation_limit_reached: bool,
     source_format_override: str | None = None,
     archive_context: Mapping[str, object] | None = None,
+    archive_entry_total: int = 0,
     source_hashes: Mapping[str, str] | None = None,
 ) -> ArtifactRecord:
     profile = windows_browser_user_profile(source, root=root)
     service = str(conversation_rows[0].get("ai_service") or infer_ai_service_from_path(source) or "AI service")
-    location = {
-        "browser": "service-export",
-        "profile": service,
-        "user": str(profile.get("profile_name") or ""),
-        "profile_dir": source.parent,
-    }
-    evidence = ai_transcript_evidence(**location, conversation_rows=conversation_rows)
-    transcript = evidence["transcript"]
-    source_summary = evidence["source_summary"]
-    candidate_manifest = evidence["candidate_manifest"]
-    schema_manifest = build_ai_transcript_schema_validation_manifest(
-        **location,
-        conversation_rows=conversation_rows,
-        transcript=transcript,
-        source_summary=source_summary,
-        candidate_manifest=candidate_manifest,
-    )
-    export_manifest = build_ai_service_export_parser_manifest(
-        source=source,
-        service=service,
-        source_summary=source_summary,
-        transcript=transcript,
-        source_size=source_size,
-        modified_at=modified_at,
-        source_format_override=source_format_override,
-        archive_context=archive_context,
-    )
+    transcript = build_ai_transcript_summary(conversation_rows)
     validation_checks = {
         "has_candidate_transcript_rows": bool(conversation_rows),
         "has_service_label": bool(count_field(conversation_rows, "ai_service")),
@@ -330,24 +306,11 @@ def build_ai_service_export_record(
         "has_source_hashes": all(bool(row.get("source_sha256")) for row in conversation_rows),
         "has_source_storage_area": all(bool(row.get("storage_area")) for row in conversation_rows),
         "has_source_json_pointers": all(bool(row.get("source_json_pointer")) for row in conversation_rows),
-        "has_row_citation_hashes": all(bool(row.get("row_citation_hash")) for row in conversation_rows),
         "has_text_hashes": all(bool(row.get("text_sha256")) for row in conversation_rows),
         "has_export_schema_profiles": all(bool(row.get("export_schema_id")) for row in conversation_rows),
         "service_side_export_parsed": True,
         "service_side_export_validated": False,
         "trusted_export_diff_attached": False,
-        "schema_validation_manifest_present": True,
-    }
-    review_context = {
-        "source_path": str(source.resolve()),
-        "browser": "service-export",
-        "profile": service,
-        "conversation_rows": conversation_rows,
-        "transcript": transcript,
-        "source_summary": source_summary,
-        "ai_transcript_candidate_manifest": candidate_manifest,
-        "ai_transcript_schema_validation_manifest": schema_manifest,
-        "transcript_validation_checks": validation_checks,
     }
     details: dict[str, object] = {
         "parser": "ai-service-export-parser",
@@ -363,49 +326,23 @@ def build_ai_service_export_record(
         "timestamp": modified_at,
         "timestamp_source": "export_file_modified_at",
         "timestamp_timezone": str((archive_context or {}).get("archive_entry_modified_at_timezone") or "UTC"),
-        "user": location["user"],
+        "user": str(profile.get("profile_name") or ""),
         "browser": "service-export",
         "profile": service,
-        "ai_conversation_candidate_count": len(conversation_rows),
-        "question_count": count_direction(conversation_rows, "question"),
-        "answer_count": count_direction(conversation_rows, "answer"),
-        "ai_service_counts": count_field(conversation_rows, "ai_service"),
-        "transcript_pair_count": transcript["pair_count"],
-        "complete_pair_count": transcript["complete_pair_count"],
-        "orphan_question_count": transcript["orphan_question_count"],
-        "orphan_answer_count": transcript["orphan_answer_count"],
-        "transcript_completeness_score": transcript["completeness_score"],
-        "transcript_validation_status": transcript["validation_status"],
-        "pairing_confidence_summary": transcript["pairing_confidence_summary"],
-        "source_storage_summary": source_summary,
-        "ai_transcript_candidate_manifest": candidate_manifest,
-        "ai_transcript_candidate_manifest_hash": candidate_manifest["manifest_sha256"],
-        "ai_transcript_schema_validation_manifest": schema_manifest,
-        "ai_transcript_schema_validation_manifest_hash": schema_manifest["manifest_sha256"],
-        "ai_service_export_parser_manifest": export_manifest,
-        "ai_service_export_parser_manifest_hash": export_manifest["manifest_sha256"],
-        "transcript_validation_checks": validation_checks,
-        "ai_transcript_analyst_review_profile": ai_transcript_analyst_review_profile(review_context),
-        "commercial_uplift_evidence": ai_transcript_commercial_uplift_evidence(review_context),
-        "core_accuracy_gates": ai_transcript_core_accuracy_gates(review_context),
-        "conversation_candidates": conversation_rows,
-        "transcript_pairs": transcript["pairs"],
+        **ai_transcript_fields(conversation_rows, transcript, validation_checks),
         "privacy_legal_warning": BROWSER_PRIVACY_WARNING,
+        "legal_limitations": [BROWSER_PRIVACY_WARNING, AI_EXPORT_READ_LIMITATION],
+        "conversation_limit_reached": conversation_limit_reached,
         "validation_required": True,
         "validation_guidance": (
             "Service export rows are parsed from JSON/JSONL and preserve source hashes/citations. "
             "Provider schema version, account scope, export completeness, and trusted export diffs are still required."
         ),
-        "commercial_grade_ready": False,
-        "commercial_grade_blockers": [
-            "provider-specific-export-schema-version-fixtures-required",
-            "trusted-ai-export-diff-required",
-            "export-account-scope-and-completeness-validation-required",
-            "deleted-fragment-recovery-and-fp-fn-corpus-required",
-        ],
     }
     if archive_context:
         details["archive_context"] = dict(archive_context)
+        details["archive_entry_total"] = archive_entry_total
+        details["archive_entries_truncated"] = archive_entry_total > MAX_AI_EXPORT_ARCHIVE_ENTRIES
         details["archive_entry_name"] = str(archive_context.get("archive_entry_name") or "")
         details["archive_entry_index"] = archive_context.get("archive_entry_index")
         details["archive_entry_crc32"] = str(archive_context.get("archive_entry_crc32") or "")
@@ -425,56 +362,3 @@ def build_ai_service_export_record(
         supported=True,
         details=details,
     )
-
-
-def build_ai_service_export_parser_manifest(
-    *,
-    source: Path,
-    service: str,
-    source_summary: Mapping[str, object],
-    transcript: Mapping[str, object],
-    source_size: int,
-    modified_at: str | None,
-    source_format_override: str | None = None,
-    archive_context: Mapping[str, object] | None = None,
-) -> dict[str, object]:
-    manifest: dict[str, object] = {
-        "manifest_version": "ai-service-export-parser-manifest-v1",
-        "parser_version": PARSER_VERSION,
-        "source_path": str(source.resolve()),
-        "source_file_name": source.name,
-        "source_format": source_format_override or source.suffix.lower().lstrip(".") or "json",
-        "source_size": source_size,
-        "source_modified_at": modified_at,
-        "archive_context": dict(archive_context or {}),
-        "detected_service": service,
-        "service_side_export_parsed": True,
-        "schema_version_known": False,
-        "json_pointer_locator_count": int(source_summary.get("json_pointer_count") or 0),
-        "export_schema_id_counts": source_summary.get("export_schema_id_counts") or [],
-        "candidate_row_count": int(transcript.get("question_count") or 0) + int(transcript.get("answer_count") or 0),
-        "detected_service_counts": source_summary.get("service_counts") or [],
-        "pair_count": int(transcript.get("pair_count") or 0),
-        "complete_pair_count": int(transcript.get("complete_pair_count") or 0),
-        "large_data_controls": {
-            "max_ai_export_files": MAX_AI_EXPORT_FILES,
-            "max_ai_export_file_bytes": MAX_AI_EXPORT_FILE_BYTES,
-            "max_ai_export_archive_entries": MAX_AI_EXPORT_ARCHIVE_ENTRIES,
-            "max_ai_export_archive_entry_bytes": MAX_AI_EXPORT_ARCHIVE_ENTRY_BYTES,
-            "max_ai_conversation_rows": MAX_AI_CONVERSATION_ROWS,
-        },
-        "review_workflow": {
-            "default_view": "chat-like-export-review",
-            "metadata_collapsed_by_default": True,
-            "source_viewer": "json-source-file",
-            "required_before_report": [
-                "confirm provider and account scope for this export",
-                "record provider export schema/version or export date",
-                "diff rows against trusted provider export or vendor parser output",
-                "document missing/deleted/orphan conversation limitations",
-            ],
-        },
-        "validation_status": "service-export-parsed-validation-required",
-    }
-    manifest["manifest_sha256"] = stable_json_sha256(manifest)
-    return manifest

@@ -201,14 +201,11 @@ class FirefoxWalCitationTests(unittest.TestCase):
                 for r in records
                 if r.artifact_type in {"browser-history-downloads", "browser-history"} and r.details["browser"] == "firefox"
             )
-            manifest = aggregate["browser_history_download_citation_manifest"]
-            snapshots = {item["snapshot_id"]: item for item in manifest["source_snapshots"]}
-            self.assertEqual(len(snapshots), 1)
+            snapshot = aggregate["source_snapshot"]
+            self.assertEqual({f["name"]: f["sha256"] for f in snapshot["files"]}, expected)
             visits = [r.details for r in records if r.artifact_type == "browser-visit" and r.details["browser"] == "firefox"]
             self.assertEqual(sorted(v["source_row_id"] for v in visits), [11, 12])
-            for item in [*manifest["history_citations"], *visits]:
-                snapshot = snapshots[item["source_snapshot_id"]]
-                self.assertEqual({f["name"]: f["sha256"] for f in snapshot["files"]}, expected)
+            self.assertEqual({visit["source_snapshot_id"] for visit in visits}, {snapshot["snapshot_id"]})
 
 
 class ActivitiesWalCitationTests(unittest.TestCase):

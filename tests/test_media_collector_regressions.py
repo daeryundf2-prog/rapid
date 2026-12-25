@@ -46,19 +46,16 @@ class MediaCollectorRegressionTests(unittest.TestCase):
                 self.assertEqual(group["sha256"], rows[0].details["hashes"]["sha256"])
                 self.assertEqual(group["file_count"], 2)
 
-    def test_default_cache_assessment_names_the_actual_algorithms(self):
+    def test_default_profile_caches_the_algorithms_it_computed(self):
         source = self.root / "clip.mp4"
         source.write_bytes(b"synthetic")
         [(path, digests)] = media.iter_media_hashes([source])
-        assessment = hash_cache.hash_cache_assessment()
-        self.assertEqual(assessment["algorithms"], ["md5", "sha256"])
-        self.assertEqual(assessment["algorithm_count"], 2)
-        self.assertEqual(assessment["hash_cache_manifest"]["algorithm_entry_counts"], {"md5": 1, "sha256": 1})
+        self.assertEqual([set(entry) for entry in hash_cache._HASH_CACHE.values()], [{"md5", "sha256"}])
         with patch.object(Path, "open", side_effect=AssertionError("cached file was reread")):
             self.assertEqual(list(media.iter_media_hashes([path])), [(path, digests)])
         self.assertEqual(set(hash_cache.compute_hashes_cached(source)), {"md5", "sha1", "sha256"})
 
-    def test_full_cache_assessment_matches_serial_source_and_sidecar_accesses(self):
+    def test_full_cache_matches_serial_source_and_sidecar_accesses(self):
         source = self.root / "a.mp4"
         transcript = self.root / "a.srt"
         preview = self.root / "a.png"
@@ -66,14 +63,12 @@ class MediaCollectorRegressionTests(unittest.TestCase):
         for path in (source, transcript, preview, codec):
             path.write_bytes(b"{}")
         # WHY: Model the legacy digest-cache accounting, which requests the source for each sidecar and its own row.
-        with patch.object(hash_cache, "_HASH_CACHE_SESSION_ID", "synthetic-session"):
-            for path in (source, transcript, source, preview, source, codec, source, preview):
-                hash_cache.compute_hashes_cached(path)
-            expected = hash_cache.hash_cache_assessment()
+        for path in (source, transcript, source, preview, source, codec, source, preview):
+            hash_cache.compute_hashes_cached(path)
+        expected = (dict(hash_cache._HASH_CACHE), dict(hash_cache._HASH_CACHE_STATS))
         hash_cache.reset_hash_cache()
-        with patch.object(hash_cache, "_HASH_CACHE_SESSION_ID", "synthetic-session"):
-            list(media.MediaImageProvider("full").collect(self.root))
-            self.assertEqual(hash_cache.hash_cache_assessment(), expected)
+        list(media.MediaImageProvider("full").collect(self.root))
+        self.assertEqual((hash_cache._HASH_CACHE, hash_cache._HASH_CACHE_STATS), expected)
 
     def test_case_distinct_windows_paths_return_their_own_hash(self):
         root = self.root

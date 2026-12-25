@@ -8,7 +8,7 @@ import uuid
 from collections.abc import Mapping, Sequence
 
 from ....core.filetime import filetime_to_iso_7
-from ..._shared import filetime_to_iso, stable_json_sha256
+from ..._shared import filetime_to_iso
 from .constants import (
     DESTLIST_HEADER_SIZE,
     MAX_DESTLIST_CANDIDATE_TIMES,
@@ -163,7 +163,7 @@ def parse_destlist_metadata(ole_streams: Sequence[dict[str, object]]) -> dict[st
             "destlist_header_candidates": [],
             "destlist_entry_candidate_count": 0,
             "destlist_entry_candidates": [],
-            "destlist_validation_checks": {"has_destlist_stream": False, "report_grade": False},
+            "destlist_validation_checks": {"has_destlist_stream": False, },
         }
 
     lnk_stream_names = {
@@ -423,12 +423,7 @@ def best_destlist_entry_candidate(
         "entry_sha256": citation["entry_sha256"],
         "destlist_entry_citation": {
             **citation,
-            "citation_hash": stable_json_sha256(citation),
             "reportability": "candidate-destlist-entry-citation",
-            "commercial_blockers": [
-                "destlist-os-version-specific-field-validation-required",
-                "jumplist-destlist-trusted-diff-required",
-            ],
         },
     }
 
@@ -522,9 +517,7 @@ def destlist_validation_checks(
         "unlinked_destlist_entry_candidate_count": max(entry_candidate_count - linked_count, 0),
         "deleted_or_unlinked_entry_review_available": entry_candidate_count > linked_count,
         "all_candidates_link_to_lnk_stream": bool(entry_candidate_count and linked_count == entry_candidate_count),
-        "account_metadata_report_grade": False,
         "deleted_entry_recovery_available": False,
-        "report_grade": False,
     }
 
 

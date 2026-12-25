@@ -7,7 +7,6 @@ from pathlib import Path
 
 from ....core.report_grade import as_mapping
 from ..._shared import file_hashes, read_u32
-from .constants import PARSER_VERSION
 
 
 def registry_transaction_log_evidence(
@@ -94,7 +93,6 @@ def registry_transaction_log_evidence(
             if present
             else "No adjacent transaction logs were found; native rows reflect the hive file as supplied, but absence should be confirmed against collection scope."
         ),
-        "commercial_blocker": "transaction-log-replay-not-implemented",
         "validation_guidance": (
             "LOG1/LOG2 presence is recorded so analysts can distinguish absent transaction context from "
             "present-but-not-replayed transaction logs. Commercial-grade reconstruction still requires replay "
@@ -195,16 +193,6 @@ def registry_transaction_log_replay_readiness(header: Mapping[str, object], size
         "size_bytes": size,
         "minimum_header_present": sufficient_size,
         "candidate_for_future_replay": bool(recognized and sufficient_size),
-        "blockers": []
-        if recognized and sufficient_size
-        else [
-            blocker
-            for blocker, failed in (
-                ("transaction-log-header-not-recognized", not recognized),
-                ("transaction-log-header-too-small", not sufficient_size),
-            )
-            if failed
-        ],
     }
 
 
@@ -225,11 +213,6 @@ def registry_transaction_replay_inputs(present_logs: Sequence[Mapping[str, objec
         "complete_log_pair_present": log1 is not None and log2 is not None,
         "ready_for_future_internal_replay": bool(valid_logs),
         "replay_input_names": [str(item.get("name") or "") for item in valid_logs],
-        "remaining_before_internal_replay": [
-            "implement HvLE/HvLG log block replay",
-            "verify sequence handling against dirty hive base block",
-            "diff replayed hive tree against Registry Explorer/RECmd output",
-        ],
     }
 
 
@@ -287,29 +270,9 @@ def registry_transaction_replay_validation_profile(
         validation_status = "recognized-logs-replay-validation-required"
     else:
         validation_status = "present-unrecognized-log-review-required"
-    blockers: list[str] = []
-    if dirty:
-        blockers.append("dirty-hive-sequence-requires-transaction-replay")
-    if recognized_count:
-        blockers.extend(
-            [
-                "transaction-log-replay-not-implemented",
-                "transaction-log-sequence-diff-required",
-                "recmd-or-registry-explorer-replay-diff-required",
-            ]
-        )
-    elif present_count:
-        blockers.append("transaction-log-header-recognition-required")
-    if recognized_count and not complete_pair:
-        blockers.append("complete-log-pair-or-explicit-missing-log-proof-required")
-    if present_count == 0 and dirty:
-        blockers.append("missing-log-files-for-dirty-hive")
     return {
         "profile_version": "registry-transaction-replay-validation-v1",
-        "parser_version": PARSER_VERSION,
         "validation_status": validation_status,
-        "commercial_grade_ready": False,
-        "report_grade_ready": present_count == 0 and not dirty,
         "hive_sequence": {
             "primary": primary_sequence,
             "secondary": secondary_sequence,
@@ -323,24 +286,6 @@ def registry_transaction_replay_validation_profile(
             replay_inputs.get("ready_for_future_internal_replay")
         ),
         "sequence_relations": sorted({str(row["sequence_relation"]) for row in log_sequence_rows}),
-        "blockers": sorted(set(blockers)),
-        "trusted_diff_required_fields": [
-            "hive_path",
-            "hive_sha256",
-            "log1_sha256",
-            "log2_sha256",
-            "sequence_primary",
-            "sequence_secondary",
-            "replayed_key_path",
-            "replayed_value_name",
-            "cell_offset",
-            "last_written_at",
-            "allocation_status",
-        ],
-        "analyst_warning": (
-            "This is a transaction replay preflight, not LOG1/LOG2 replay. Treat affected registry rows as "
-            "triage evidence until replay output or RECmd/Registry Explorer diff evidence is attached."
-        ),
     }
 
 
@@ -366,49 +311,30 @@ def registry_transaction_context_quality(
         "recognized_log_count": recognized_log_count,
         "expected_count": len(expected_names),
         "missing_count": len(missing_names),
-        "analyst_note": (
-            "Recognized LOG files are available as replay inputs, but RapidTriage has not applied replay."
-            if recognized_log_count
-            else "No recognized LOG replay input is available from the supplied collection."
-        ),
     }
 
 
 def registry_transaction_replay_profile(transaction_log_evidence: Mapping[str, object], *, dirty: bool = False) -> dict[str, object]:
     status = str(transaction_log_evidence.get("status") or "unknown")
     replay_applied = bool(transaction_log_evidence.get("transaction_log_replay_applied"))
-    required = status == "present-not-replayed" or dirty
     replay_inputs = as_mapping(transaction_log_evidence.get("replay_inputs"))
     quality = as_mapping(transaction_log_evidence.get("transaction_context_quality"))
     replay_validation_profile = as_mapping(transaction_log_evidence.get("replay_validation_profile"))
-    blockers = []
-    if required and not replay_applied:
-        blockers.append("transaction-log-replay-or-second-parser-diff-required")
-    if dirty:
-        blockers.append("dirty-hive-sequence-requires-transaction-context")
-    blockers.extend(str(item) for item in replay_validation_profile.get("blockers") or [])
     return {
         "profile_version": "registry-transaction-replay-profile-v1",
         "transaction_log_status": status,
         "transaction_log_replay_applied": replay_applied,
         "dirty_hive_sequence": dirty,
-        "replay_required_for_report_grade": required,
         "replay_policy": "detect-and-disclose-only",
         "recognized_replay_input_count": int(replay_inputs.get("recognized_replay_input_count") or 0),
         "complete_log_pair_present": bool(replay_inputs.get("complete_log_pair_present")),
         "transaction_context_quality": str(quality.get("level") or ""),
         "replay_validation_status": str(replay_validation_profile.get("validation_status") or ""),
-        "replay_validation_profile_hash": str(transaction_log_evidence.get("replay_validation_profile_hash") or ""),
         "ready_for_internal_replay_preflight": bool(
             replay_validation_profile.get("ready_for_internal_replay_preflight")
         ),
         "sequence_relations": list(replay_validation_profile.get("sequence_relations") or []),
-        "blockers": sorted(set(blockers)),
         "impact_statement": str(transaction_log_evidence.get("impact_statement") or ""),
-        "required_before_report": [
-            "apply LOG1/LOG2 replay with verified parser",
-            "or attach second-parser/export diff proving current hive rows",
-        ] if required else ["document transaction log absence and collection scope"],
     }
 
 

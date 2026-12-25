@@ -23,8 +23,6 @@ def source_search_locator(match: dict[str, object]) -> dict[str, object]:
             locator[key] = match[key]
     if isinstance(match.get("source_viewer_locator"), Mapping):
         locator["source_viewer_locator"] = dict(match["source_viewer_locator"])
-    elif isinstance(match.get("sqlite_row_locator"), Mapping):
-        locator["source_viewer_locator"] = dict(match["sqlite_row_locator"])
     for key in ("offset_hex", "byte_length"):
         if key in match:
             locator[key] = match[key]

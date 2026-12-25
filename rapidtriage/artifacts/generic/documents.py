@@ -65,12 +65,6 @@ def collect_document_metadata_risk(root: Path) -> Iterable[ArtifactRecord]:
                 "external_reference_candidates": profile.get("external_reference_candidates", []),
                 "coverage_status": "document-metadata-and-risk-profile",
                 "validation_required": bool(profile.get("risk_flags")),
-                "commercial_grade_ready": False,
-                "commercial_grade_blockers": [
-                    "office-version-metadata-fixture-required",
-                    "macro-static-analysis-not-complete",
-                    "trusted-document-parser-diff-required",
-                ],
                 "risk_flags": profile.get("risk_flags", []),
             },
         )
@@ -175,7 +169,6 @@ def document_lock_owner_record(path: Path) -> ArtifactRecord | None:
             ),
             "coverage_status": "owner-lock-file-parsed",
             "validation_required": True,
-            "commercial_grade_ready": False,
             "risk_flags": ["document-lock-owner"],
         },
     )

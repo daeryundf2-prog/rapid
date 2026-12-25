@@ -1,5 +1,3 @@
-import hashlib
-import json
 import os
 import tempfile
 import unittest
@@ -24,41 +22,22 @@ class TextdupManifestCoverageTests(unittest.TestCase):
                     scans.append(files.run_files_scan(root))
 
         skipped, complete = (scan["duplicate_content_manifest"] for scan in scans)
-        self.assertEqual(skipped["fuzzy_text_groups"], [])
-        self.assertEqual(complete["fuzzy_text_groups"], [])
-        for field in ("group_head_hash", "fuzzy_text_group_head_hash"):
-            self.assertEqual(skipped[field], complete[field])
-        self.assertNotEqual(skipped["manifest_hash"], complete["manifest_hash"])
-        plans = [scan["duplicate_detection_assessment"]["duplicate_content_report_grade_validation_plan"] for scan in scans]
-        self.assertNotEqual(plans[0]["validation_plan_hash"], plans[1]["validation_plan_hash"])
-
-        for evaluated, (manifest, plan) in enumerate(zip((skipped, complete), plans)):
+        for evaluated, manifest in enumerate((skipped, complete)):
             with self.subTest(evaluated=evaluated):
+                self.assertEqual(manifest["fuzzy_text_group_count"], 0)
                 coverage = manifest["fuzzy_text_comparison_coverage"]
-                coverage_hash = hashlib.sha256(json.dumps(coverage, sort_keys=True).encode()).hexdigest()
-                self.assertEqual(manifest["fuzzy_text_comparison_coverage_hash"], coverage_hash)
-                self.assertEqual(plan["fuzzy_text_comparison_coverage_hash"], coverage_hash)
-                self.assertEqual(plan["fuzzy_text_comparison_coverage"], coverage)
                 self.assertEqual(coverage["candidate_pair_count"], 1)
                 self.assertEqual(coverage["evaluated_pair_count"], evaluated)
                 self.assertEqual(coverage["ratio_char_budget"], 2 * len(body) * evaluated)
                 self.assertEqual(coverage["ratio_pair_count"], evaluated)
                 self.assertEqual(coverage["budget_skipped_pair_count"], 1 - evaluated)
                 self.assertEqual(coverage["truncation_reasons"], [] if evaluated else ["ratio_char_budget"])
-                slots = plan["ready_slots"] if evaluated else plan["blocking_slots"]
-                slot = next(slot for slot in slots if slot["slot_id"] == "fuzzy-text-candidate-grouping")
-                self.assertEqual(slot["status"], "ready" if evaluated else "blocked")
-                self.assertEqual(slot["evidence_hash"], coverage_hash)
+                self.assertEqual(coverage["truncated"], not evaluated)
 
-    def check_coverage(self, scan, status):
-        manifest = scan["duplicate_content_manifest"]
-        plan = scan["duplicate_detection_assessment"]["duplicate_content_report_grade_validation_plan"]
-        slot = next(row for row in plan["blocking_slots"] + plan["ready_slots"]
-                    if row["slot_id"] == "fuzzy-text-candidate-grouping")
-        self.assertEqual(slot["status"], status)
-        self.assertEqual(slot["evidence_hash"], manifest["fuzzy_text_comparison_coverage_hash"])
-        self.assertEqual(plan["fuzzy_text_comparison_coverage"], manifest["fuzzy_text_comparison_coverage"])
-        return manifest["fuzzy_text_comparison_coverage"], (manifest["manifest_hash"], plan["validation_plan_hash"])
+    def check_coverage(self, scan, *, truncated):
+        coverage = scan["duplicate_content_manifest"]["fuzzy_text_comparison_coverage"]
+        self.assertEqual(coverage["truncated"], truncated)
+        return coverage
 
     def test_failed_read_changes_standalone_coverage(self):
         body = "synthetic sample record"
@@ -80,13 +59,12 @@ class TextdupManifestCoverageTests(unittest.TestCase):
             b.write_text(body, encoding="ascii")
             readable = files.run_files_scan(root)
 
-        failed_coverage, failed_hashes = self.check_coverage(failed, "blocked")
-        single_coverage, single_hashes = self.check_coverage(single_token, "ready")
+        failed_coverage = self.check_coverage(failed, truncated=True)
+        single_coverage = self.check_coverage(single_token, truncated=False)
         self.assertEqual(failed_coverage["read_error_file_count"], 1)
         self.assertIn("read_error", failed_coverage["truncation_reasons"])
         self.assertEqual(single_coverage["evaluated_pair_count"], failed_coverage["evaluated_pair_count"])
-        self.assertTrue(all(a != b for a, b in zip(failed_hashes, single_hashes)))
-        self.assertEqual(self.check_coverage(readable, "ready")[0]["evaluated_pair_count"], 1)
+        self.assertEqual(self.check_coverage(readable, truncated=False)["evaluated_pair_count"], 1)
 
     def test_collection_limit_changes_standalone_coverage_only_for_unexamined_text(self):
         with tempfile.TemporaryDirectory() as tmp:
@@ -105,13 +83,12 @@ class TextdupManifestCoverageTests(unittest.TestCase):
                 (nested / name).write_bytes(b"%PDF sample")
             nontext = files.run_files_scan(root, limit=1, extensions=[".txt"])
 
-        limited_coverage, limited_hashes = self.check_coverage(limited, "blocked")
-        complete_coverage, complete_hashes = self.check_coverage(complete, "ready")
+        limited_coverage = self.check_coverage(limited, truncated=True)
+        complete_coverage = self.check_coverage(complete, truncated=False)
         self.assertEqual(limited_coverage["collection_limit_unexamined_text_file_count"], 2)
         self.assertIn("collection_limit", limited_coverage["truncation_reasons"])
         self.assertEqual(complete_coverage["collection_limit_unexamined_text_file_count"], 0)
-        self.assertTrue(all(a != b for a, b in zip(limited_hashes, complete_hashes)))
-        nontext_coverage, _ = self.check_coverage(nontext, "ready")
+        nontext_coverage = self.check_coverage(nontext, truncated=False)
         self.assertEqual(nontext_coverage["collection_limit_excluded_file_count"], 3)
         self.assertEqual(nontext_coverage["collection_limit_unexamined_text_file_count"], 0)
 
@@ -127,5 +104,5 @@ class TextdupManifestCoverageTests(unittest.TestCase):
                 files.scan, "iter_extraction_sidecar_files", return_value=[sidecar],
             ):
                 limited = files.run_files_scan(root, limit=1)
-        coverage, _ = self.check_coverage(limited, "blocked")
+        coverage = self.check_coverage(limited, truncated=True)
         self.assertEqual(coverage["collection_limit_unexamined_text_file_count"], 1)

@@ -3,8 +3,6 @@
 from __future__ import annotations
 
 import datetime as dt
-import hashlib
-import json
 import math
 import re
 from collections.abc import Iterable, Mapping
@@ -18,19 +16,6 @@ def execution_file_name(path: str) -> str:
     if not path:
         return ""
     return re.split(r"[\\/]", path)[-1]
-
-
-def bounded_execution_value(value: object) -> object:
-    if isinstance(value, (str, int, float, bool)) or value is None:
-        text = str(value)
-        return text[:1000] if len(text) > 1000 else value
-    try:
-        text = json.dumps(value, ensure_ascii=False, sort_keys=True)
-    except (TypeError, ValueError):
-        return str(value)[:1000]
-    if len(text) <= 2000:
-        return value
-    return {"truncated_json_preview": text[:2000], "sha256": hashlib.sha256(text.encode("utf-8", "backslashreplace")).hexdigest()}
 
 
 def first_hash_value(values: Mapping[str, str], length: int) -> str:

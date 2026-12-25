@@ -2,10 +2,6 @@
 
 from __future__ import annotations
 
-from .accuracy import (
-    cloud_api_core_accuracy_gates,
-    cloud_credential_core_accuracy_gates,
-)
 from .collection import run_cloud_api_collection
 from .constants import (
     DEFAULT_CLOUD_API_MAX_RESPONSE_BYTES,
@@ -28,8 +24,6 @@ __all__ = [
     "DEFAULT_CLOUD_BEARER_TOKEN_ENV",
     "CloudApiCollectionError",
     "CredentialScopedRedirectHandler",
-    "cloud_api_core_accuracy_gates",
-    "cloud_credential_core_accuracy_gates",
     "fetch_cloud_api_page",
     "redact_headers",
     "run_cloud_api_collection",

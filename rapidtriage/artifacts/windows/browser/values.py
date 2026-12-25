@@ -57,17 +57,6 @@ def evidence_user_name(path: Path, root: Path) -> str:
     return ""
 
 
-def browser_unique_preserve_order(values: Sequence[str]) -> list[str]:
-    seen: set[str] = set()
-    unique: list[str] = []
-    for value in values:
-        if not value or value in seen:
-            continue
-        seen.add(value)
-        unique.append(value)
-    return unique
-
-
 def windows_browser_user_profile(path: Path, *, root: Path) -> dict[str, object]:
     """Evidence user of ``path``; a profile folder of the host that only holds the evidence copy is not one."""
     source = path.resolve()

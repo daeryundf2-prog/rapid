@@ -28,7 +28,7 @@ from ..core.source_reader import (
 )
 from ..core.timeline import TimelineError, build_timeline_report, run_timeline
 from ..core.timeline_export import TimelineExportError, build_unified_timeline_export
-from .helpers import optional_path, print_json, resolved_path
+from .helpers import optional_path, print_json, resolved_path, write_audited_result
 
 
 def _run_summary_file(run_output: Path) -> Path:
@@ -86,7 +86,6 @@ def handle_timeline(args: argparse.Namespace, parser: argparse.ArgumentParser, r
         return 0
 
 
-
 def handle_timeline_export(args: argparse.Namespace, parser: argparse.ArgumentParser, rule_set) -> int:
         try:
             payload = build_unified_timeline_export(
@@ -111,7 +110,6 @@ def handle_timeline_export(args: argparse.Namespace, parser: argparse.ArgumentPa
             if payload["summary"]["omitted_by_limit_count"]:
                 print(f"Left out by --limit: {payload['summary']['omitted_by_limit_count']}")
         return 0
-
 
 
 def handle_search_index(args: argparse.Namespace, parser: argparse.ArgumentParser, rule_set) -> int:
@@ -153,7 +151,6 @@ def handle_search_index(args: argparse.Namespace, parser: argparse.ArgumentParse
         return 0
 
 
-
 def handle_search(args: argparse.Namespace, parser: argparse.ArgumentParser, rule_set) -> int:
         run_output = resolved_path(args.run_output)
         output = resolved_path(args.output)
@@ -181,14 +178,11 @@ def handle_search(args: argparse.Namespace, parser: argparse.ArgumentParser, rul
                     pack_names=args.keyword_pack or [],
                     keyword_count=len(resolved_keywords),
                     custom_file_count=len(args.keyword_pack_file or []),
-                    expanded_keywords=resolved_keywords,
                 )
         except SearchError as exc:
             parser.error(str(exc))
-        write_result(payload, output)
-        audit_output = audit_path_for(output)
-        write_audit_record(
-            audit_output,
+        audit_output = write_audited_result(
+            payload, output,
             command="search",
             options={
                 "keywords": resolved_keywords,
@@ -211,7 +205,6 @@ def handle_search(args: argparse.Namespace, parser: argparse.ArgumentParser, rul
         return 0
 
 
-
 def handle_source_read(args: argparse.Namespace, parser: argparse.ArgumentParser, rule_set) -> int:
         run_output = resolved_path(args.run_output)
         output = resolved_path(args.output)
@@ -230,10 +223,8 @@ def handle_source_read(args: argparse.Namespace, parser: argparse.ArgumentParser
             )
         except SourceReadError as exc:
             parser.error(str(exc))
-        write_result(payload, output)
-        audit_output = audit_path_for(output)
-        write_audit_record(
-            audit_output,
+        audit_output = write_audited_result(
+            payload, output,
             command="source-read",
             options={
                 "path": args.path,
@@ -259,7 +250,6 @@ def handle_source_read(args: argparse.Namespace, parser: argparse.ArgumentParser
         return 0
 
 
-
 def handle_source_search(args: argparse.Namespace, parser: argparse.ArgumentParser, rule_set) -> int:
         run_output = resolved_path(args.run_output)
         output = resolved_path(args.output)
@@ -277,10 +267,8 @@ def handle_source_search(args: argparse.Namespace, parser: argparse.ArgumentPars
             )
         except SourceReadError as exc:
             parser.error(str(exc))
-        write_result(payload, output)
-        audit_output = audit_path_for(output)
-        write_audit_record(
-            audit_output,
+        audit_output = write_audited_result(
+            payload, output,
             command="source-search",
             options={
                 "path": args.path,
@@ -314,7 +302,6 @@ def handle_source_search(args: argparse.Namespace, parser: argparse.ArgumentPars
         return 0
 
 
-
 def handle_ocr_queue(args: argparse.Namespace, parser: argparse.ArgumentParser, rule_set) -> int:
         root = resolved_path(args.root)
         output = resolved_path(args.output)
@@ -328,10 +315,8 @@ def handle_ocr_queue(args: argparse.Namespace, parser: argparse.ArgumentParser, 
             )
         except OcrQueueError as exc:
             parser.error(str(exc))
-        write_result(payload, output)
-        audit_output = audit_path_for(output)
-        write_audit_record(
-            audit_output,
+        audit_output = write_audited_result(
+            payload, output,
             command="ocr-queue",
             options={
                 "root": str(root),
@@ -352,7 +337,6 @@ def handle_ocr_queue(args: argparse.Namespace, parser: argparse.ArgumentParser, 
         return 0
 
 
-
 def handle_indicators(args: argparse.Namespace, parser: argparse.ArgumentParser, rule_set) -> int:
         run_output = resolved_path(args.run_output)
         output = resolved_path(args.output)
@@ -366,10 +350,8 @@ def handle_indicators(args: argparse.Namespace, parser: argparse.ArgumentParser,
             )
         except IndicatorSummaryError as exc:
             parser.error(str(exc))
-        write_result(payload, output)
-        audit_output = audit_path_for(output)
-        write_audit_record(
-            audit_output,
+        audit_output = write_audited_result(
+            payload, output,
             command="indicators",
             options={
                 "output": str(output),
@@ -388,7 +370,6 @@ def handle_indicators(args: argparse.Namespace, parser: argparse.ArgumentParser,
             print(f"Saved audit JSON: {audit_output}")
             print(f"Indicators: {payload['summary']['indicator_count']}")
         return 0
-
 
 
 def handle_evidence(args: argparse.Namespace, parser: argparse.ArgumentParser, rule_set) -> int:
@@ -418,15 +399,12 @@ def handle_evidence(args: argparse.Namespace, parser: argparse.ArgumentParser, r
                     print(f"- {warning}")
             if args.output:
                 print(f"Saved: {resolved_path(args.output)}")
-            runbook = payload.get("ingest_workflow", {}).get("operator_runbook") if isinstance(payload.get("ingest_workflow"), dict) else None
-            if isinstance(runbook, dict):
-                commands = runbook.get("recommended_commands") if isinstance(runbook.get("recommended_commands"), dict) else {}
-                if commands:
-                    print("Recommended commands:")
-                    for name, command in commands.items():
-                        print(f"- {name}: {command}")
+            commands = payload.get("recommended_commands")
+            if commands:
+                print("Recommended commands:")
+                for name, command in commands.items():
+                    print(f"- {name}: {command}")
         return 0
-
 
 
 __all__ = ["HANDLERS"]

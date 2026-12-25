@@ -90,8 +90,8 @@ class DeletedRegistrySecretTests(unittest.TestCase):
                 self.assertNotIn(hashlib.sha256(OLD_PASSWORD.encode()).hexdigest(), text)
             recovered = [r for r in records if r.artifact_type == "registry-value-recovery-candidate" and r.details.get("name") == "Password"]
             self.assertTrue(recovered)
-            manifest = recovered[0].details["registry_report_citation_manifest"]
-            self.assertIn('"decoded_data_preview_sha256": ""', json.dumps(manifest, default=str))
+            identity = recovered[0].details["registry_recovery_identity_profile"]["identity"]
+            self.assertEqual(identity["decoded_data_preview_sha256"], "")
 
     def test_helpers(self) -> None:
         from rapidtriage.artifacts.windows.registry import is_secret_value_cell

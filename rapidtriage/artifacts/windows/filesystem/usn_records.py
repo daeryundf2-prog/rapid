@@ -101,8 +101,6 @@ def usn_cursor_pagination_profile(record: Mapping[str, object]) -> dict[str, obj
         "expected_next_cursor": cursor + length if length else None,
         "cursor_matches_record_length": bool(length and next_cursor == cursor + length),
         "safe_for_cursor_api": next_cursor > cursor and bool(length),
-        "commercial_grade_ready": False,
-        "blockers": ["usn-large-journal-cursor-determinism-required"],
     }
 
 
@@ -139,18 +137,6 @@ def usn_scan_cursor_window_profile(scan_metadata: Mapping[str, object]) -> dict[
             else "exhausted"
         ),
         "cursor_resume_safe": bool(scan_metadata.get("next_cursor_available")) and resume_start not in (None, ""),
-        "deterministic_resume_contract": {
-            "resume_with": "parse_usn_record_scan(blob, start_offset=resume_start_offset, record_limit=N)",
-            "ordering": "record_cursor order",
-            "overlap_expected": False,
-            "stable_key_fields": ["record_cursor", "next_record_cursor", "usn", "file_reference_number", "file_name"],
-        },
-        "commercial_grade_ready": False,
-        "blockers": [
-            "usn-million-record-cursor-resume-test-required",
-            "usn-real-journal-pagination-proof-required",
-            "usn-trusted-parser-window-diff-required",
-        ],
     }
     profile["window_hash"] = stable_json_sha256(profile)
     return profile

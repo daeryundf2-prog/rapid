@@ -130,9 +130,6 @@ def build_training_lab_manifest(
     expected = json.loads(expected_path.read_text(encoding="utf-8")) if expected_path.is_file() else {}
     manifest: dict[str, object] = {
         "profile_version": "training-lab-workflow-manifest-v1",
-        "commercial_item_number": 67,
-        "commercial_gap_ids": ["#115", "#116"],
-        "commercial_claim_allowed": False,
         "sample_root": str(sample_root),
         "evidence_root": sample_payload["evidence_root"],
         "mode": mode,
@@ -158,11 +155,6 @@ def build_training_lab_manifest(
             "required_viewers": ["source preview", "timeline", "file table", "browser artifacts", "report draft"],
             "citation_check": "Every selected item must be traced back to a source path/hash in the run output.",
         },
-        "external_training_blockers": [
-            "real-training-run-log-not-attached",
-            "analyst-scoring-rubric-results-not-attached",
-            "operator-training-signoff-not-attached",
-        ],
     }
     manifest["manifest_hash"] = hashlib.sha256(
         json.dumps(manifest, ensure_ascii=False, sort_keys=True, default=str).encode("utf-8")

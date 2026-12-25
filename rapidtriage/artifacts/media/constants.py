@@ -1,4 +1,4 @@
-"""Media formats, bounds, digest profiles and readiness wording."""
+"""Media formats, bounds, digest profiles."""
 
 from __future__ import annotations
 
@@ -8,7 +8,7 @@ import re
 from ...core.hash_cache import HASH_ALGORITHMS
 
 PROVIDER_NAME = "media-image-artifacts"
-PARSER_VERSION = "media-image-v6"  # v6: derived color_signature (rgb-mean-2x2)
+PARSER_VERSION = "media-image-v7"
 # WHY: media checkpoints must refresh WebP evidence decoded without Pillow.
 DERIVED_SEMANTICS_VERSION = "media-derived-v4"
 IMAGE_EXTENSIONS = {
@@ -101,64 +101,6 @@ MEDIA_AUTHENTICITY_TEXT_HINTS: tuple[tuple[bytes, str, str], ...] = (
     (b"lightroom", "lightroom-editing-metadata", "editing-tool"),
     (b"gimp", "gimp-editing-metadata", "editing-tool"),
 )
-MEDIA_NATIVE_CAPABILITIES = {
-    "image_gallery_review_metadata": True,
-    "perceptual_hash_similarity_bucket": True,
-    "bounded_thumbnail_preview": True,
-    "exif_gps_location_profile": True,
-    "exif_gps_map_pivot": True,
-    "steganography_suspicion_scan": True,
-    "media_authenticity_metadata_scan": True,
-    "ocr_sidecar_import": True,
-    "korean_language_hinting": True,
-    "translation_sidecar_import": True,
-    "deepfake_detection": False,
-    "ml_visual_similarity_clustering": False,
-    "native_ocr_execution": False,
-    "machine_translation_execution": False,
-    "video_audio_inventory": True,
-    "transcript_sidecar_import": True,
-    "codec_metadata_sidecar_import": True,
-    "safe_media_playback": False,
-    "waveform_generation": False,
-}
-MEDIA_REPORT_GRADE_BLOCKERS = [
-    "image-similarity-is-perceptual-hash-bucket-not-ml-validated-clustering",
-    "ocr-and-translation-sidecars-are-post-acquisition-review-material",
-    "native-ocr-and-translation-engine-execution-not-bundled",
-    "deepfake-and-sensitive-media-classification-not-implemented",
-]
-KOREAN_OCR_TRANSLATION_REPORT_GRADE_VALIDATION_PLAN_VERSION = "korean-ocr-translation-report-grade-validation-plan-v1"
-KOREAN_OCR_TRANSLATION_REPORT_GRADE_VALIDATION_BLOCKERS = [
-    "built-in-korean-ocr-engine-execution-required",
-    "machine-translation-worker-required",
-    "ocr-engine-version-and-language-pack-log-required",
-    "confidence-calibration-corpus-required",
-    "certified-translation-or-reviewer-signoff-required",
-    "korean-ocr-translation-trusted-review-diff-required",
-]
-MEDIA_TRUSTED_DIFF_BLOCKERS = {
-    56: "image-gallery-trusted-manifest-diff-required",
-    58: "ocr-sidecar-trusted-engine-log-diff-required",
-    59: "korean-ocr-translation-trusted-review-diff-required",
-}
-MEDIA_TRUSTED_DIFF_CHECKS = {
-    56: "trusted image gallery manifest diff pass",
-    58: "trusted OCR engine/sidecar diff pass",
-    59: "trusted Korean OCR/translation review diff pass",
-}
-MEDIA_TRUSTED_TOOLS = {
-    "image-gallery-ground-truth",
-    "perceptual-hash-manifest",
-    "exiftool-json",
-    "exiftool-csv",
-    "ocr-engine-log",
-    "ocr-sidecar-ground-truth",
-    "korean-ocr-review",
-    "certified-translation-review",
-}
-
-
 EVIDENCE_MEDIA_HASH_ALGORITHMS = ("md5", "sha256")
 MEDIA_HASH_ALGORITHMS_BY_PROFILE = {"evidence": EVIDENCE_MEDIA_HASH_ALGORITHMS, "full": HASH_ALGORITHMS}
 MEDIA_HASH_PROFILES = tuple(MEDIA_HASH_ALGORITHMS_BY_PROFILE)

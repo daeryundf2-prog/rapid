@@ -25,7 +25,6 @@ if hasattr(_sys.stderr, "reconfigure"):
     _sys.stderr.reconfigure(encoding="utf-8")
 
 import argparse
-import json
 import sys
 import xml.etree.ElementTree as ET
 from datetime import datetime
@@ -39,7 +38,7 @@ from rapidtriage.artifacts.windows.eventlog import (
     build_evtx_trusted_tool_record_diff,
     collect_native_evtx_events,
 )
-from scripts.reference_rows import listing_hash
+from scripts.reference_rows import listing_hash, write_report
 
 MAX_FILES_DEFAULT = 25
 
@@ -280,19 +279,13 @@ def main(argv: list[str] | None = None) -> int:
         },
         "per_file": per_file,
     }
-    args.output.parent.mkdir(parents=True, exist_ok=True)
-    args.output.write_text(json.dumps(report, ensure_ascii=False, indent=2) + "\n", encoding="utf-8")
-    if args.json:
-        print(json.dumps(report, ensure_ascii=False, indent=2))
-    else:
-        t = totals
-        print(
-            f"files={t['files']} rapid={t['rapid_records']} trusted={t['trusted_records']} "
-            f"matched={t['matched']} mismatch={t['mismatch']} "
-            f"missing={t['missing_in_trusted']} extra={t['extra_in_trusted']}"
-        )
-        print(f"-> {args.output}")
-    return 0
+    t = totals
+    return write_report(
+        report, args.output, args.json,
+        f"files={t['files']} rapid={t['rapid_records']} trusted={t['trusted_records']} "
+        f"matched={t['matched']} mismatch={t['mismatch']} "
+        f"missing={t['missing_in_trusted']} extra={t['extra_in_trusted']}",
+    )
 
 
 if __name__ == "__main__":

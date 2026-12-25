@@ -3,14 +3,11 @@
 from __future__ import annotations
 
 import datetime as dt
+from collections import Counter
 from collections.abc import Mapping, Sequence
 from typing import TYPE_CHECKING
 
-from .queue_evidence import (
-    job_queue_commercial_uplift_evidence,
-    job_queue_core_accuracy_gates,
-)
-from .statuses import BACKGROUND_JOB_GAP_ID, LONG_RUNNING_JOB_GAP_ID
+from ..evidence_text import json_sha256
 
 if TYPE_CHECKING:
     from .records import RunJob
@@ -23,7 +20,7 @@ def now_iso() -> str:
     return dt.datetime.now(dt.timezone.utc).isoformat()
 
 
-def _pending_step(name: str, steps: Sequence[Mapping[str, object]], large_data_controls: Sequence[str]) -> dict[str, object]:
+def _pending_step(name: str) -> dict[str, object]:
     return {
         "name": name,
         "status": "pending",
@@ -31,50 +28,17 @@ def _pending_step(name: str, steps: Sequence[Mapping[str, object]], large_data_c
         "started_at": None,
         "completed_at": None,
         "message": "",
-        "commercial_gap_ids": [BACKGROUND_JOB_GAP_ID],
-        "operational_gap_ids": [BACKGROUND_JOB_GAP_ID, LONG_RUNNING_JOB_GAP_ID],
-        "core_accuracy_gates": job_queue_core_accuracy_gates(
-            status="pending",
-            steps=steps,
-            state_persisted=False,
-            cancellation_requested=False,
-        ),
-        "commercial_uplift_evidence": job_queue_commercial_uplift_evidence(
-            validation_ids=["job status persisted"],
-            large_data_controls=large_data_controls,
-        ),
     }
 
 
 def default_job_steps() -> list[dict[str, object]]:
-    return [
-        _pending_step(
-            name,
-            [],
-            [
-                "pending step is initialized before execution",
-                "step metadata survives state-file persistence",
-            ],
-        )
-        for name in JOB_STEP_NAMES
-    ]
+    return [_pending_step(name) for name in JOB_STEP_NAMES]
 
 
 def update_step(steps: list[dict[str, object]], name: str, status: str, *, message: str = "") -> list[dict[str, object]]:
     output = [dict(step) for step in (steps or default_job_steps())]
     existing_names = {str(step.get("name")) for step in output}
-    for missing in JOB_STEP_NAMES:
-        if missing not in existing_names:
-            output.append(
-                _pending_step(
-                    missing,
-                    output,
-                    [
-                        f"missing step `{missing}` is restored with queue metadata",
-                        "restored step remains visible for retry/cancel auditing",
-                    ],
-                )
-            )
+    output.extend(_pending_step(missing) for missing in JOB_STEP_NAMES if missing not in existing_names)
     timestamp = now_iso()
     for step in output:
         if step.get("name") != name:
@@ -84,21 +48,6 @@ def update_step(steps: list[dict[str, object]], name: str, status: str, *, messa
             step["retry_count"] = int(step.get("retry_count") or 0) + 1
         step["status"] = status
         step["message"] = message
-        step["commercial_gap_ids"] = [BACKGROUND_JOB_GAP_ID]
-        step["operational_gap_ids"] = [BACKGROUND_JOB_GAP_ID, LONG_RUNNING_JOB_GAP_ID]
-        step["core_accuracy_gates"] = job_queue_core_accuracy_gates(
-            status=status,
-            steps=output,
-            state_persisted=False,
-            cancellation_requested=False,
-        )
-        step["commercial_uplift_evidence"] = job_queue_commercial_uplift_evidence(
-            validation_ids=["job status persisted", "step progress recorded"],
-            large_data_controls=[
-                f"step `{name}` status transitioned to `{status}`",
-                "started/completed timestamps and retry count are maintained per step",
-            ],
-        )
         if status == "running" and not step.get("started_at"):
             step["started_at"] = timestamp
         if status in {"completed", "failed", "skipped", "cancelled"}:
@@ -149,4 +98,13 @@ def build_job_transition_record(
         "message": message,
         "details": dict(details or {}),
         "recorded_at": now_iso(),
+    }
+
+
+def job_transition_log_profile(transition_log: Sequence[Mapping[str, object]]) -> dict[str, object]:
+    """Counts of the recorded transitions and a digest that changes with every new one."""
+    return {
+        "transition_count": len(transition_log),
+        "head_hash": json_sha256([{key: value for key, value in item.items() if key != "recorded_at"} for item in transition_log]),
+        "event_type_counts": dict(sorted(Counter(str(item.get("event_type") or "") for item in transition_log).items())),
     }

@@ -456,38 +456,18 @@ class RunImports:
             with self._one_transaction() as importer:
                 return importer.import_vsc_compare(vsc_compare_json, case_id=case_id, case_name=case_name)
 
-        normalized_case_id = self._stored_case_id(case_id, case_name)
-        with self.connect() as connection:
-            case_row = connection.execute("SELECT case_id FROM case_record WHERE case_id = ?", (normalized_case_id,)).fetchone()
-        if case_row is None:
-            self.create_case(case_id=case_id, name=case_name, case_root=case_root)
-
-        source_payload = {
-            "source": {
-                "source_path": str(vsc_compare_json) if isinstance(vsc_compare_json, Path) else str(payload.get("current_root") or ""),
-                "analysis_root": str(payload.get("current_root") or ""),
-                "type": "vsc-compare",
-            },
-            "mode": "vsc-compare",
-            "root": str(payload.get("current_root") or ""),
-        }
-        evidence_source_id = self._insert_evidence_source(normalized_case_id, source_payload, _source_facts(source_payload))
-        artifact_count = self._import_vsc_artifacts(normalized_case_id, evidence_source_id, payload)
-        audit_id = self.add_audit_event(
-            case_id=normalized_case_id,
-            action="vsc-compare.imported",
-            target_type="vsc-compare",
-            target_id=str(vsc_compare_json) if isinstance(vsc_compare_json, Path) else "",
-            params_json=json_text({"artifact_count": artifact_count}, sort_keys=True),
+        given_path = str(vsc_compare_json) if isinstance(vsc_compare_json, Path) else ""
+        analysis_root = str(payload.get("current_root") or "")
+        return self._import_source_rows(
+            "vsc-compare",
+            lambda stored_id, source_id: {"artifact_count": self._import_vsc_artifacts(stored_id, source_id, payload)},
+            case_id=case_id,
+            case_name=case_name,
+            case_root=case_root,
+            source_path=given_path or analysis_root,
+            analysis_root=analysis_root,
+            target_id=given_path,
         )
-        return {
-            "case_id": normalized_case_id,
-            "audit_citation_id": audit_id,
-            "summary": {
-                "evidence_source_count": 1,
-                "artifact_count": artifact_count,
-            },
-        }
 
     def import_worker_jsonl(
         self,
@@ -500,41 +480,53 @@ class RunImports:
         if self._import_connection is None:
             with self._one_transaction() as importer:
                 return importer.import_worker_jsonl(worker_jsonl, case_id=case_id, case_name=case_name)
-        normalized_case_id = self._stored_case_id(case_id, case_name)
-        with self.connect() as connection:
-            case_row = connection.execute(
-                "SELECT case_id FROM case_record WHERE case_id = ?",
-                (normalized_case_id,),
-            ).fetchone()
-        if case_row is None:
-            self.create_case(case_id=case_id, name=case_name, case_root=jsonl_path.parent)
-
-        source_payload = {
-            "source": {
-                "source_path": str(jsonl_path),
-                "analysis_root": str(jsonl_path.parent),
-                "type": "worker-jsonl",
-            },
-            "mode": "worker-jsonl",
-            "root": str(jsonl_path.parent),
-        }
-        evidence_source_id = self._insert_evidence_source(normalized_case_id, source_payload, _source_facts(source_payload))
-        counts = self._import_worker_jsonl_records(normalized_case_id, evidence_source_id, jsonl_path)
-        audit_id = self.add_audit_event(
-            case_id=normalized_case_id,
-            action="worker-jsonl.imported",
-            target_type="worker-jsonl",
+        return self._import_source_rows(
+            "worker-jsonl",
+            lambda stored_id, source_id: self._import_worker_jsonl_records(stored_id, source_id, jsonl_path),
+            case_id=case_id,
+            case_name=case_name,
+            case_root=jsonl_path.parent,
+            source_path=str(jsonl_path),
+            analysis_root=str(jsonl_path.parent),
             target_id=str(jsonl_path),
-            params_json=json_text({"counts": counts}, sort_keys=True),
+            audit_key="counts",
         )
-        return {
-            "case_id": normalized_case_id,
-            "audit_citation_id": audit_id,
-            "summary": {
-                "evidence_source_count": 1,
-                **counts,
-            },
+
+    def _import_source_rows(
+        self,
+        source_type: str,
+        import_rows: Callable[[str, int], dict[str, int]],
+        *,
+        case_id: str,
+        case_name: str | None,
+        case_root: Path | None,
+        source_path: str,
+        analysis_root: str,
+        target_id: str,
+        audit_key: str | None = None,
+    ) -> dict[str, object]:
+        """The rows ``import_rows(case id, evidence source id)`` adds, below a new evidence source and with their audit
+        record, which holds the counts as they are or under ``audit_key``."""
+        stored_id = self._stored_case_id(case_id, case_name)
+        with self.connect() as connection:
+            case_row = connection.execute("SELECT case_id FROM case_record WHERE case_id = ?", (stored_id,)).fetchone()
+        if case_row is None:
+            self.create_case(case_id=case_id, name=case_name, case_root=case_root)
+        source_payload = {
+            "source": {"source_path": source_path, "analysis_root": analysis_root, "type": source_type},
+            "mode": source_type,
+            "root": analysis_root,
         }
+        evidence_source_id = self._insert_evidence_source(stored_id, source_payload, _source_facts(source_payload))
+        counts = import_rows(stored_id, evidence_source_id)
+        audit_id = self.add_audit_event(
+            case_id=stored_id,
+            action=f"{source_type}.imported",
+            target_type=source_type,
+            target_id=target_id,
+            params_json=json_text({audit_key: counts} if audit_key else counts, sort_keys=True),
+        )
+        return {"case_id": stored_id, "audit_citation_id": audit_id, "summary": {"evidence_source_count": 1, **counts}}
 
     def _insert_evidence_source(
         self,
@@ -921,76 +913,18 @@ class RunImports:
 
     def _import_timeline(self, case_id: str, evidence_source_id: int, outputs: Mapping[str, object]) -> int:
         rows = iter_output_member(outputs, "timeline", "events", on_unread=self._unread_outputs.add)
-        count = 0
         self._report_import("timeline", 0, force=True)
         with self.connect() as connection, CitationAllocator(connection, case_id, "event") as citations:
-            if self.bulk_load:
-                return bulk_import_run_events(
-                    connection,
-                    citations,
-                    case_id=case_id,
-                    evidence_source_id=evidence_source_id,
-                    rows=rows,
-                    file_id_for=self._file_id_for,
-                    artifact_ids=self._artifact_ids,
-                    on_rows=lambda done: self._report_import("timeline", done, force=True),
-                )
-            for row in rows:
-                if not isinstance(row, Mapping):
-                    continue
-                timestamp = str(row.get("timestamp") or "")
-                if not timestamp:
-                    continue
-                details = row.get("details") if isinstance(row.get("details"), Mapping) else {}
-                source_record = details.get("source_record") if isinstance(details.get("source_record"), Mapping) else {}
-                artifact_id = None
-                if source_record.get("output") and source_record.get("row_index") is not None:
-                    artifact_id = self._artifact_ids.get(
-                        (str(source_record.get("output")), int(source_record.get("row_index") or 0))
-                    )
-                event_path = str(row.get("path") or "")
-                file_record_id = self._file_id_for(event_path) or self._file_id_for(
-                    str(details.get("target_path") or details.get("source_path") or "")
-                )
-                cursor = connection.execute(
-                    """
-                    INSERT INTO event (
-                        citation_id, case_id, evidence_source_id, artifact_id, file_record_id, event_type, timestamp,
-                        timestamp_kind, timezone, action, target, description, source, confidence
-                    )
-                    VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
-                    """,
-                    (
-                        citations.next(),
-                        case_id,
-                        evidence_source_id,
-                        artifact_id,
-                        file_record_id,
-                        str(row.get("event_type") or ""),
-                        timestamp,
-                        str(row.get("timestamp_kind") or ""),
-                        str(row.get("timezone") or ""),
-                        str(row.get("event_type") or ""),
-                        str(row.get("path") or ""),
-                        str(row.get("summary") or ""),
-                        str(row.get("source") or ""),
-                        None,
-                    ),
-                )
-                sync_fts_row_nfc(
-                    connection,
-                    "event_fts",
-                    int(cursor.lastrowid),
-                    {
-                        "event_type": str(row.get("event_type") or ""),
-                        "target": str(row.get("path") or ""),
-                        "description": str(row.get("summary") or ""),
-                        "source": str(row.get("source") or ""),
-                    },
-                )
-                count += 1
-                self._report_import("timeline", count)
-        return count
+            return bulk_import_run_events(
+                connection,
+                citations,
+                case_id=case_id,
+                evidence_source_id=evidence_source_id,
+                rows=rows,
+                file_id_for=self._file_id_for,
+                artifact_ids=self._artifact_ids,
+                on_rows=lambda done: self._report_import("timeline", done, force=True),
+            )
 
     def _import_indicators(self, case_id: str, evidence_source_id: int, outputs: Mapping[str, object]) -> int:
         self._report_import("indicators", 0, force=True)

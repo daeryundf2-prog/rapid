@@ -13,7 +13,6 @@ from .classification import (
 )
 from .row_checks import (
     cloud_audit_risk_flags,
-    cloud_blockers,
     cloud_iaas_risk_flags,
     cloud_validation_checks,
 )
@@ -51,7 +50,6 @@ def normalize_google_location(row: Mapping[str, object], order: DayMonthOrder | 
         "source": optional_text(row.get("source") or row.get("deviceTag")),
         "risk_flags": ["precise-location"] if latitude is not None and longitude is not None else [],
         "validation_checks": cloud_validation_checks(row, required=("timestamp", "timestampMs", "latitudeE7", "longitudeE7")),
-        "commercial_grade_blockers": cloud_blockers("google-location"),
         "raw": dict(row),
     }
 
@@ -75,7 +73,6 @@ def normalize_activity(row: Mapping[str, object], order: DayMonthOrder | None = 
         "details": details,
         "risk_flags": risk_flags,
         "validation_checks": cloud_validation_checks(row, required=("time", "timestamp", "title")),
-        "commercial_grade_blockers": cloud_blockers("google-activity"),
         "raw": dict(row),
     }
 
@@ -93,7 +90,6 @@ def normalize_account(payload: Mapping[str, object], *, source_path: str) -> dic
         "field_count": len(payload),
         "risk_flags": ["account-profile"] if email or name else [],
         "validation_checks": cloud_validation_checks(payload, required=("email", "account", "name")),
-        "commercial_grade_blockers": cloud_blockers(service),
         "legal_warning": "Cloud account exports may contain personal or privileged data. Verify authorization, export scope, and provider timestamp semantics.",
         "raw": dict(payload),
     }
@@ -132,7 +128,6 @@ def normalize_cloud_audit(row: Mapping[str, object], *, source_path: str, order:
             row,
             required=("operation", "operations", "activity", "creationTime", "creationDate", "actor", "userId", "userIds"),
         ),
-        "commercial_grade_blockers": cloud_blockers("cloud-audit"),
         "raw": dict(row),
     }
 
@@ -210,13 +205,6 @@ def normalize_cloud_iaas_audit(row: Mapping[str, object], *, source_path: str, o
             **cloud_validation_checks(row, required=("eventName", "operationName", "methodName", "eventTime", "time")),
             "iaas_provider_inferred": bool(provider),
             "provider_scope_verified": False,
-            "provider_known_answer_validated": False,
         },
-        "commercial_grade_blockers": [
-            "provider-audit-export-scope-not-verified",
-            "organization-subscription-project-scope-not-attached",
-            "provider-native-console-or-siem-diff-required",
-            "retention-log-integrity-chain-not-validated",
-        ],
         "raw": dict(row),
     }

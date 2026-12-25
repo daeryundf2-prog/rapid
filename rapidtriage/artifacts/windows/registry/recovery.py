@@ -19,7 +19,6 @@ from .constants import (
     HIVE_BIN_HEADER_SIZE,
     REGISTRY_HBIN_SIGNATURE,
 )
-from .report_grade import matrix_ids
 from .values import read_i32
 
 
@@ -107,7 +106,6 @@ def registry_recovery_evidence(
         "allocator_context_hash": allocator_context_hash,
         "allocator_neighbor_context": neighbor_context,
         "allocator_neighbor_context_hash": allocator_neighbor_context_hash,
-        "validation_required": True,
         "evidence_reasons": sorted(set(evidence_reasons)),
     }
 
@@ -157,15 +155,6 @@ def registry_recovery_identity_profile(
         "identity_hash": stable_json_sha256_lossy(identity),
         "allocator_context_hash": identity["allocator_context_hash"],
         "allocator_neighbor_context_hash": identity["allocator_neighbor_context_hash"],
-        "commercial_diff_required_fields": [
-            "cell_offset",
-            "candidate_class",
-            "cell_signature",
-            "cell_size",
-            "hbin_offset",
-            "allocation_status",
-            "name",
-        ],
         "reporting_constraint": (
             "Treat this hash as a stable recovery-candidate identity only; it proves row consistency, "
             "not deletion truth, until an oracle/second-parser diff and transaction context are attached."
@@ -247,135 +236,6 @@ def registry_neighbor_cell_summary(cell: Mapping[str, object] | None) -> dict[st
         "cell_signature": str(cell.get("cell_signature") or ""),
         "allocation_status": str(cell.get("allocation_status") or ""),
         "name_sha256": sha256_text(str(cell.get("name") or "")) if cell.get("name") else "",
-    }
-
-
-def registry_recovery_validation_profile(
-    candidate: Mapping[str, object],
-    recovery_evidence: Mapping[str, object],
-    candidate_kind: str,
-    *,
-    validation_checks: Sequence[Mapping[str, object]],
-    transaction_log_evidence: Mapping[str, object] | None = None,
-    recovery_identity_profile: Mapping[str, object] | None = None,
-) -> dict[str, object]:
-    cell_kind = str(candidate.get("cell_kind") or "")
-    signature = str(candidate.get("cell_signature") or "")
-    failed_checks = matrix_ids(validation_checks, passed=False)
-    required_checks = [
-        "hive-allocator-positive-size-confirmation",
-        "second-registry-parser-offset-confirmation",
-        "transaction-log-replay-or-explicit-absence",
-        "known-answer-deleted-cell-fixture-match",
-    ]
-    if cell_kind == "key-node":
-        candidate_class = "deleted-key-cell"
-        required_checks.extend(
-            [
-                "parent-chain-and-root-reachability-review",
-                "last-write-timestamp-plausibility-review",
-            ]
-        )
-    elif cell_kind == "value":
-        candidate_class = "deleted-value-cell"
-        required_checks.extend(
-            [
-                "parent-key-link-confirmation",
-                "value-data-allocation-and-type-review",
-            ]
-        )
-    else:
-        candidate_class = "deleted-generic-cell"
-        required_checks.append("manual-cell-structure-review")
-    reportability_decision = registry_recovery_reportability_decision(
-        candidate_kind,
-        recovery_evidence,
-        transaction_log_evidence or {},
-        failed_validation_checks=failed_checks,
-        required_independent_checks=required_checks,
-    )
-    return {
-        "profile_version": "registry-deleted-cell-validation-v1",
-        "candidate_class": candidate_class,
-        "candidate_kind": candidate_kind,
-        "cell_kind": cell_kind,
-        "cell_signature": signature,
-        "cell_offset": int(candidate.get("cell_offset") or 0),
-        "cell_relative_offset": int(candidate.get("cell_relative_offset") or 0),
-        "allocation_status": str(candidate.get("allocation_status") or ""),
-        "positive_size_free_cell": bool(recovery_evidence.get("positive_size_free_cell")),
-        "signature_confirmed": signature in {"nk", "vk"},
-        "path_confidence": str(recovery_evidence.get("path_confidence") or ""),
-        "parent_confidence": str(recovery_evidence.get("parent_confidence") or ""),
-        "decoded_data_present": bool(recovery_evidence.get("decoded_data_present")),
-        "allocator_neighbor_context_present": bool(recovery_evidence.get("allocator_neighbor_context")),
-        "allocator_neighbor_context": dict(recovery_evidence["allocator_neighbor_context"]),
-        "allocator_context_hash": str(recovery_evidence.get("allocator_context_hash") or ""),
-        "allocator_neighbor_context_hash": str(recovery_evidence.get("allocator_neighbor_context_hash") or ""),
-        "recovery_identity_profile": dict(recovery_identity_profile or {}),
-        "recovery_identity_hash": str((recovery_identity_profile or {}).get("identity_hash") or ""),
-        "failed_validation_checks": failed_checks,
-        "independent_validation_status": "required",
-        "false_positive_controls": [
-            "positive-size-free-cell-confirmation",
-            "cell-signature-confirmation",
-            "allocator-context-review",
-            "allocator-neighbor-context-review",
-            "parent-or-path-link-review",
-            "second-parser-offset-diff",
-            "known-answer-deleted-cell-corpus",
-        ],
-        "false_positive_risk": "high" if failed_checks else "medium-validation-required",
-        "analyst_wording": (
-            "Report as a deleted/free registry cell candidate only; do not state that the key/value was deleted "
-            "until independent offset, allocator, transaction-log, and corpus validation pass."
-        ),
-        "reportable_without_secondary_validation": False,
-        "reportability_decision": reportability_decision,
-        "required_independent_checks": sorted(set(required_checks)),
-        "known_answer_corpus_requirement": (
-            "Validate deleted/free registry nk/vk candidates against allocated, deleted, overwritten, "
-            "and false-positive hive fixtures before using them as standalone testimony."
-        ),
-    }
-
-
-def registry_recovery_reportability_decision(
-    candidate_kind: str,
-    recovery_evidence: Mapping[str, object],
-    transaction_log_evidence: Mapping[str, object],
-    *,
-    failed_validation_checks: Sequence[str],
-    required_independent_checks: Sequence[str],
-) -> dict[str, object]:
-    transaction_status = str(transaction_log_evidence.get("status") or "unknown")
-    blockers = [
-        "deleted-or-free-cell-independent-validation-required",
-        "second-parser-cell-offset-confirmation-required",
-        "hive-allocator-state-validation-required",
-        "known-answer-deleted-cell-fixture-required",
-    ]
-    if transaction_status == "present-not-replayed":
-        blockers.append("transaction-log-present-not-replayed")
-    elif transaction_status == "absent":
-        blockers.append("transaction-log-absent-or-not-supplied")
-    else:
-        blockers.append("transaction-log-context-unknown")
-    blockers.extend(f"validation-check-failed:{check}" for check in failed_validation_checks)
-    return {
-        "profile_version": "registry-recovery-reportability-decision-v1",
-        "candidate_kind": candidate_kind,
-        "decision": "do-not-report-as-fact",
-        "allowed_use": "triage-pivot-only",
-        "blockers": sorted(set(blockers)),
-        "transaction_log_status": transaction_status,
-        "allocator_status": str(recovery_evidence.get("allocation_status") or ""),
-        "positive_size_free_cell": bool(recovery_evidence.get("positive_size_free_cell")),
-        "required_before_report": sorted(set(str(check) for check in required_independent_checks)),
-        "analyst_wording": (
-            "Describe this row as a deleted/free registry cell candidate until offset, allocator state, "
-            "transaction context, and second-parser evidence are independently confirmed."
-        ),
     }
 
 

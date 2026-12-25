@@ -1,4 +1,4 @@
-"""Canonical ESE rows and their per-table comparison between two decoders."""
+"""ESE tables of two decoders as multisets of canonical rows, and their per-table comparison."""
 
 from __future__ import annotations
 
@@ -6,6 +6,22 @@ import datetime
 import json
 import struct
 from collections import Counter
+from collections.abc import Callable
+from pathlib import Path
+from typing import Any, Protocol
+
+from rapidtriage.artifacts.windows.ese_native import EseDatabase
+
+MAX_COMPARE_ROWS_PER_TABLE = 250_000
+
+
+class Row(Protocol):
+    """A decoded row: the native decoder's dict or a dissect record."""
+
+    def get(self, name: str, /) -> Any: ...
+
+
+RowHook = Callable[[str, Row], None]
 
 
 def canon_value(value: object) -> object:
@@ -51,6 +67,67 @@ def canon_row(row: dict[str, object], column_names: list[str], datetime_columns:
         sort_keys=True,
         default=str,
     )
+
+
+def rapid_tables(path: Path, each_row: RowHook | None = None) -> dict[str, object]:
+    """Rows of every table as RapidTriage decodes them; ``each_row`` gets the table name and each counted row."""
+    db = EseDatabase(path.read_bytes())
+    tables: dict[str, dict[str, object]] = {}
+    for table in db.tables:
+        column_names = [column.name for column in table.columns]
+        datetime_columns = {column.name for column in table.columns if column.coltyp == 8}
+        rows: Counter[str] = Counter()
+        count = 0
+        truncated = False
+        for _node, row, _markers in db.iter_table_rows(table):
+            if count >= MAX_COMPARE_ROWS_PER_TABLE:
+                truncated = True
+                break
+            rows[canon_row(row, column_names, datetime_columns)] += 1
+            count += 1
+            if each_row is not None:
+                each_row(table.name, row)
+        tables[table.name] = {"rows": rows, "row_count": count, "truncated": truncated}
+    return {
+        "tables": tables,
+        "page_size": db.page_size,
+        "page_count": db.page_count,
+        "limitations": list(db.limitations),
+        "errors": list(db.errors),
+    }
+
+
+def trusted_tables(path: Path, each_row: RowHook | None = None) -> dict[str, object]:
+    """Rows of every table as dissect.esedb decodes them; a table that fails keeps the rows read before the error."""
+    from dissect.esedb import EseDB
+
+    tables: dict[str, dict[str, object]] = {}
+    table_errors: list[dict[str, str]] = []
+    with path.open("rb") as handle:
+        db = EseDB(handle)
+        for table in db.tables():
+            name = table.name
+            column_names = list(table.column_names)
+            datetime_columns = {
+                column.name for column in table.columns if getattr(getattr(column, "type", None), "value", None) == 8
+            }
+            rows: Counter[str] = Counter()
+            count = 0
+            truncated = False
+            try:
+                for record in table.records():
+                    if count >= MAX_COMPARE_ROWS_PER_TABLE:
+                        truncated = True
+                        break
+                    row = {column: record.get(column) for column in column_names}
+                    rows[canon_row(row, column_names, datetime_columns)] += 1
+                    count += 1
+                    if each_row is not None:
+                        each_row(name, record)
+            except Exception as exc:
+                table_errors.append({"name": name, "error": repr(exc)[:160]})
+            tables[name] = {"rows": rows, "row_count": count, "truncated": truncated}
+    return {"tables": tables, "table_errors": table_errors}
 
 
 def compare_table_rows(

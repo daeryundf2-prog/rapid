@@ -11,17 +11,12 @@ from pathlib import Path
 from ..e01 import (
     TSK_RECOVER_SCOPE_FLAGS,
     E01ExtractionError,
-    build_image_stage_control_contract,
     build_recovered_root_manifest,
     build_tsk_recover_recovery_scope,
     collect_tool_preflight,
     command_record,
     default_runner,
     describe_source_integrity,
-    image_commercial_uplift_evidence,
-    image_core_accuracy_gates,
-    image_report_grade_assessment,
-    image_validation_matrix,
     mark_selected_partition,
     mmls_first_filesystem,
     mmls_sector_size_bytes,
@@ -65,10 +60,7 @@ from ..e01_native.vss_volume import image_volume, write_vss_volume_copy
 from ..extraction_failures import StreamRunner
 from ..extraction_failures.stage_files import RAW_IMAGE_STAGE_STATUS_NAME
 from ..failures import missing_tools_error
-from ..vsc import build_vsc_image_workflow_handoff
 from .contract import (
-    RAW_IMAGE_NATIVE_CAPABILITIES,
-    RAW_IMAGE_REPORT_GRADE_BLOCKERS,
     RAW_IMAGE_REQUIRED_TOOLS,
     RAW_IMAGE_STAGE_CHECKPOINT_VERSION,
     DiskImageExtractionError,
@@ -84,10 +76,6 @@ from .split_set import (
     discover_split_image_parts,
     is_raw_image_path,
     missing_raw_image_tools,
-)
-from .workflow import (
-    build_raw_split_integrated_workflow_manifest,
-    build_raw_split_report_grade_validation_plan,
 )
 
 
@@ -108,7 +96,6 @@ class DiskImageExtractionResult:
     command_history: tuple[dict[str, object], ...] = ()
     warnings: tuple[str, ...] = ()
     recovery_scope: dict[str, object] = field(default_factory=dict)
-    commercial_grade_ready: bool = False
 
     def to_dict(self) -> dict[str, object]:
         return {
@@ -126,109 +113,10 @@ class DiskImageExtractionResult:
             "partition_gap_report": partition_gap_facts(self.image_paths[0], self.partition_table) if self.image_paths else {},
             "split_part_warnings": list(self.split_part_warnings),
             "split_set_profile": self.split_set_profile,
-            "raw_split_workflow_manifest": build_raw_split_integrated_workflow_manifest(
-                source_path=self.source_path,
-                image_paths=self.image_paths,
-                source_integrity=self.source_integrity,
-                tool_preflight=self.tool_preflight,
-                partition_table=self.partition_table,
-                split_part_warnings=self.split_part_warnings,
-                split_set_profile=self.split_set_profile,
-                recovered_root_manifest=self.recovered_root_manifest,
-                command_history=self.command_history,
-                recovery_mode=self.recovery_mode,
-                partition_start_sector=self.partition_start_sector,
-                run_outputs=None,
-                status_context="extraction-result",
-            ),
-            "report_grade_validation_plan": build_raw_split_report_grade_validation_plan(
-                self.source_path,
-                image_paths=self.image_paths,
-                output_dir=self.stage_dir / "validation",
-                expected_partition_start_sector=self.partition_start_sector,
-                source_integrity=self.source_integrity,
-                split_set_profile=self.split_set_profile,
-                tool_preflight=self.tool_preflight,
-                partition_table=self.partition_table,
-                command_history=self.command_history,
-                recovered_root_manifest=self.recovered_root_manifest,
-                recovery_mode=self.recovery_mode,
-            ),
-            "vsc_workflow_handoff": build_vsc_image_workflow_handoff(
-                current_root=self.extract_dir,
-                source_kind="raw-split-image",
-                source_path=self.source_path,
-                stage_dir=self.stage_dir,
-            ),
-            "stage_control_contract": build_image_stage_control_contract(
-                source_kind="raw-split-image",
-                stage_dir=self.stage_dir,
-                checkpoint_path=None,
-                resume_status=None,
-                stages=[
-                    {"id": "dependency-preflight", "status": "completed" if self.tool_preflight else "not-recorded"},
-                    {"id": "partition-selection", "status": "completed" if self.partition_start_sector is not None else self.recovery_mode},
-                    {"id": "filesystem-extraction", "status": "completed"},
-                ],
-                checkpoint_supported=False,
-                resume_supported=False,
-            ),
             "recovered_root_manifest": self.recovered_root_manifest,
             "command_history": list(self.command_history),
             "warnings": list(self.warnings),
             "recovery_scope": self.recovery_scope,
-            "commercial_grade_ready": self.commercial_grade_ready,
-            "commercial_gap_ids": ["#23"],
-            "validation_matrix": image_validation_matrix(
-                gap_id="#23",
-                source_integrity=bool(self.source_integrity),
-                tool_preflight=bool(self.tool_preflight),
-                partition_table=bool(self.partition_table) or self.recovery_mode == "whole-image",
-                command_history=bool(self.command_history),
-                native_complete=False,
-            ),
-            "core_accuracy_gates": image_core_accuracy_gates(
-                23,
-                {
-                    "source_path": str(self.source_path),
-                    "source_integrity": list(self.source_integrity),
-                    "tool_preflight": list(self.tool_preflight),
-                    "partition_table": list(self.partition_table),
-                    "partition_start_sector": self.partition_start_sector,
-                    "split_part_warnings": list(self.split_part_warnings),
-                    "split_set_profile": self.split_set_profile,
-                    "recovered_root_manifest": self.recovered_root_manifest,
-                    "command_history": list(self.command_history),
-                    "warnings": list(self.warnings),
-                    "recovery_mode": self.recovery_mode,
-                    "native_capabilities": dict(RAW_IMAGE_NATIVE_CAPABILITIES),
-                    "limitations": RAW_IMAGE_REPORT_GRADE_BLOCKERS,
-                },
-            ),
-            "image_report_grade_assessment": image_report_grade_assessment("#23", RAW_IMAGE_REPORT_GRADE_BLOCKERS),
-            "commercial_uplift_evidence": image_commercial_uplift_evidence(
-                23,
-                {
-                    "source_path": str(self.source_path),
-                    "source_integrity": list(self.source_integrity),
-                    "tool_preflight": list(self.tool_preflight),
-                    "partition_table": list(self.partition_table),
-                    "partition_start_sector": self.partition_start_sector,
-                    "split_part_count": len(self.image_paths),
-                    "split_part_warnings": list(self.split_part_warnings),
-                    "split_set_profile": self.split_set_profile,
-                    "recovered_root_manifest": self.recovered_root_manifest,
-                    "command_history": list(self.command_history),
-                    "warnings": list(self.warnings),
-                    "limitations": RAW_IMAGE_REPORT_GRADE_BLOCKERS,
-                },
-            ),
-            "native_capabilities": dict(RAW_IMAGE_NATIVE_CAPABILITIES),
-            "commercial_grade_blockers": [
-                "Split-image discovery and Sleuth Kit recovery need larger known-answer validation across damaged/gapped sets.",
-                "Filesystem recovery is delegated to installed Sleuth Kit behavior and must be validated per filesystem/version.",
-                "Full partition-table, volume-shadow, encrypted-volume, and deleted-file testimony are not native report-grade yet.",
-            ],
             "safety": {
                 "read_only_source": True,
                 "writes_to_stage_dir_only": True,

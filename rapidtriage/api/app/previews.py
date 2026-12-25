@@ -206,25 +206,36 @@ def build_plist_preview(source_path: Path) -> dict[str, object]:
     }
 
 
-def build_json_preview(source_path: Path, suffix: str) -> dict[str, object]:
+def _parse_failed_preview(kind: str, exc: Exception, text: str = "", *, redacted: bool = False) -> dict[str, object]:
+    return {
+        "preview_type": "text",
+        "message": f"{kind.upper()} parse failed, showing text fallback: {exc}",
+        "text": text[:20000],
+        "truncated": len(text) > 20000,
+        "redacted": redacted,
+        "viewer_metadata": structured_viewer_metadata(kind, "parse-fallback-text", "parse-failed"),
+    }
+
+
+def _structured_text(source_path: Path, kind: str) -> str | dict[str, object]:
+    """The text of a ``json`` or ``xml`` file, or the preview that says why it was not read."""
     if source_path.stat().st_size > STRUCTURED_PREVIEW_MAX_BYTES:
         return {
             "preview_type": "binary",
-            "message": f"JSON preview is capped at {STRUCTURED_PREVIEW_MAX_BYTES} bytes. Use source search or open source.",
-            "viewer_metadata": structured_viewer_metadata("json", "bounded-json-parse", "capped"),
-            "json": {"error": "file-too-large"},
+            "message": f"{kind.upper()} preview is capped at {STRUCTURED_PREVIEW_MAX_BYTES} bytes. Use source search or open source.",
+            "viewer_metadata": structured_viewer_metadata(kind, f"bounded-{kind}-parse", "capped"),
+            kind: {"error": "file-too-large"},
         }
     try:
-        text = source_path.read_text(encoding="utf-8", errors="replace")
+        return source_path.read_text(encoding="utf-8", errors="replace")
     except OSError as exc:
-        return {
-            "preview_type": "text",
-            "message": f"JSON parse failed, showing text fallback: {exc}",
-            "text": "",
-            "truncated": False,
-            "redacted": False,
-            "viewer_metadata": structured_viewer_metadata("json", "parse-fallback-text", "parse-failed"),
-        }
+        return _parse_failed_preview(kind, exc)
+
+
+def build_json_preview(source_path: Path, suffix: str) -> dict[str, object]:
+    text = _structured_text(source_path, "json")
+    if isinstance(text, dict):
+        return text
     return build_json_preview_from_text(
         text,
         suffix,
@@ -293,14 +304,7 @@ def build_json_preview_from_text(
             formatted = "\n".join(displayed)
             item_count = len(rows)
     except json.JSONDecodeError as exc:
-        return {
-            "preview_type": "text",
-            "message": f"JSON parse failed, showing text fallback: {exc}",
-            "text": masked[:20000],
-            "truncated": len(masked) > 20000,
-            "redacted": redacted,
-            "viewer_metadata": structured_viewer_metadata("json", "parse-fallback-text", "parse-failed"),
-        }
+        return _parse_failed_preview("json", exc, masked, redacted=redacted)
     if withhold_line_numbers:
         # WHY: Masking can collapse lines, so JSONL preview numbers no longer identify
         # source records or parse errors. Keep the redacted values without those numbers.
@@ -372,38 +376,16 @@ def json_item_count(value: object) -> int:
 
 
 def build_xml_preview(source_path: Path) -> dict[str, object]:
-    if source_path.stat().st_size > STRUCTURED_PREVIEW_MAX_BYTES:
-        return {
-            "preview_type": "binary",
-            "message": f"XML preview is capped at {STRUCTURED_PREVIEW_MAX_BYTES} bytes. Use source search or open source.",
-            "viewer_metadata": structured_viewer_metadata("xml", "bounded-xml-parse", "capped"),
-            "xml": {"error": "file-too-large"},
-        }
-    try:
-        text = source_path.read_text(encoding="utf-8", errors="replace")
-    except OSError as exc:
-        return {
-            "preview_type": "text",
-            "message": f"XML parse failed, showing text fallback: {exc}",
-            "text": "",
-            "truncated": False,
-            "redacted": False,
-            "viewer_metadata": structured_viewer_metadata("xml", "parse-fallback-text", "parse-failed"),
-        }
+    text = _structured_text(source_path, "xml")
+    if isinstance(text, dict):
+        return text
     # Secrets are masked in the text before parsing, then in each parsed text and attribute value,
     # where character references are decoded.
     masked = redact_document_text(source_path, text)
     try:
         root = safe_xml_fromstring(masked.encode("utf-8", errors="replace"))
     except (ET.ParseError, UnsafeXmlError) as exc:
-        return {
-            "preview_type": "text",
-            "message": f"XML parse failed, showing text fallback: {exc}",
-            "text": masked[:20000],
-            "truncated": len(masked) > 20000,
-            "redacted": masked != text,
-            "viewer_metadata": structured_viewer_metadata("xml", "parse-fallback-text", "parse-failed"),
-        }
+        return _parse_failed_preview("xml", exc, masked, redacted=masked != text)
     tree_redacted = redact_xml_tree(source_path, root)
     nodes = summarize_xml_nodes(root)
     return {

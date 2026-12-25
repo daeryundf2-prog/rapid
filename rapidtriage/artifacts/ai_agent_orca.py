@@ -18,16 +18,14 @@ from __future__ import annotations
 import hashlib
 import re
 import urllib.parse
-from contextlib import closing
 from dataclasses import replace
+from functools import partial
 from pathlib import Path
 
 from ..core.evidence_json import evidence_json
 from ..core.report_grade import as_list
-from ..core.sqlite_snapshot import open_sqlite_snapshot, sqlite_snapshot_reference
 from ._shared import dict_or_empty
-from .ai_agent_cataly import column_sql, text_values
-from .ai_agent_editor import DB_BYTES, database_bytes
+from .ai_agent_cataly import table_rows
 from .ai_agent_records import clean, flag, listed, number, stamped, text_of, utc
 
 KIND = "orca-bots"
@@ -319,45 +317,11 @@ def cloud_session(src, doc, path):
 
 
 def store(src, path: Path, mode: str):
-    """Read-only from a verified private snapshot (committed WAL content included). Table and column names are fixed;
-    the evidence's views, triggers and virtual tables are never run."""
-    if database_bytes(path) > DB_BYTES:
-        yield src.note("database-size-limit")
-        return
-    tables_spec = SQLITE_STORES[mode]
-    provenance = {}
-    with open_sqlite_snapshot(path, provenance=provenance) as db:
-        # A JSON cell that is not UTF-8 would raise on fetch and end the whole store: decode it with replacement
-        # characters instead (the connection reads a private copy, as knowledgec does). Text columns arrive as bytes.
-        db.text_factory = lambda raw: raw.decode("utf-8", "replace")
-        db.execute("PRAGMA trusted_schema=OFF").close()
-        snapshot = sqlite_snapshot_reference(provenance)
-        with closing(db.execute("PRAGMA main.table_list")) as listing:
-            tables = {name for _, name, kind, *_ in listing if kind == "table"}
-        if not tables & set(tables_spec):
-            yield src.note("orca-tables-missing")
-            return
-        with closing(db.execute("PRAGMA main.user_version")) as version:
-            # bot-items.sqlite and orchestration.db count their migrations here; bot-work.sqlite adds columns instead.
-            src.version = str(version.fetchone()[0] or "")
-        with closing(db.execute("PRAGMA main.encoding")) as encoding:
-            # "UTF-8", "UTF-16le" or "UTF-16be": the bytes a text column casts to.
-            codec = str(encoding.fetchone()[0]).lower().replace("utf-16", "utf-16-")
-        context = {}
-        for table, columns in tables_spec.items():
-            if table not in tables:
-                continue
-            with closing(db.execute(f'PRAGMA main.table_info("{table}")')) as info:
-                present = {row[1] for row in info}
-            sql = ", ".join(column_sql(name, kind, present, oversize="NULL") for name, kind in columns)
-            # Closing the cursor finalizes its statement even when the consumer stops at a cap.
-            where = STORE_FILTERS.get(table, "")
-            with closing(db.execute(f'SELECT rowid, {sql} FROM "{table}" {where} ORDER BY rowid')) as rows:
-                for rowid, *values in rows:
-                    record = text_values(dict(zip((name for name, _ in columns), values)), columns, codec)
-                    source = replace(src, location={"source_table": table, "source_rowid": rowid,
-                                                    "snapshot_id": snapshot["snapshot_id"]})
-                    yield from STORE_ROWS[table](source, record, context)
+    context = {}
+    return table_rows(
+        src, path, [(table, columns, STORE_FILTERS.get(table, "")) for table, columns in SQLITE_STORES[mode].items()],
+        {table: partial(reader, context=context) for table, reader in STORE_ROWS.items()}, "orca-tables-missing",
+        oversize="NULL")
 
 
 def bot_work(src, row, context):

@@ -9,14 +9,11 @@ from pathlib import Path
 from ....core.audit import compute_sha256
 from ....core.models import ArtifactRecord
 from ....core.safe_xml import UnsafeXmlError, safe_xml_parse
-from ..._shared import local_name, unreadable_source_record
+from ..._shared import local_name, unique_non_empty, unreadable_source_record
 from ..._walk import sorted_evidence_files
 from ..common import isoformat_from_timestamp
 from .constants import PROVIDER_NAME
-from .manifest import with_system_deep_parser_manifest
-from .review import (
-    system_review_fields,
-)
+from .source_references import with_source_references
 from .values import (
     all_text,
     find_children,
@@ -25,7 +22,6 @@ from .values import (
     parse_bool_text,
     preview_text,
     source_details,
-    unique_preserve_order,
 )
 
 TASKS_ROOT = ("Windows", "System32", "Tasks")
@@ -124,7 +120,7 @@ def collect_task_scheduler(root: Path) -> Iterable[ArtifactRecord]:
             artifact_type="task-scheduler-task",
             path=str(path.resolve()),
             supported=True,
-            details=with_system_deep_parser_manifest("task-scheduler", {
+            details=with_source_references("task-scheduler", {
                 **source_details(path, "task-xml"),
                 "task_uri": uri,
                 "command": command,
@@ -155,25 +151,7 @@ def collect_task_scheduler(root: Path) -> Iterable[ArtifactRecord]:
                 "reportability": "triage",
                 "parser_confidence": "high" if command and uri else "medium",
                 "validation_required": True,
-                **system_review_fields(
-                    "task-scheduler",
-                    path,
-                    source_hashes,
-                    validation_checks,
-                    gate_evidence={"risk_flags": risk_flags},
-                    primary_evidence=[
-                        f"task_uri={uri}",
-                        f"command={command}",
-                        f"trigger_count={len(trigger_details)}",
-                        f"principal_count={len(principal_details)}",
-                    ],
-                ),
-                "commercial_grade_ready": False,
-                "commercial_grade_blockers": [
-                    "task-cache-registry-correlation-not-implemented",
-                    "task-security-descriptor-validation-not-implemented",
-                    "task-history-event-correlation-not-implemented",
-                ],
+                "validation_checks": validation_checks,
                 "validation_guidance": (
                     "Task XML is normalized for triage. Correlate with TaskCache registry keys, task security descriptors, "
                     "and task operational events before report-grade conclusions about creation, tampering, or execution."
@@ -221,7 +199,7 @@ def task_scheduler_risk_flags(command: str, arguments: str, working_directory: s
         flags.append("task-user-writable-path")
     if uri.lower().startswith(r"\microsoft\windows") and "task-user-writable-path" in flags:
         flags.append("task-microsoft-path-user-payload")
-    return unique_preserve_order(flags)
+    return unique_non_empty(flags)
 
 
 def task_action_details(root: ET.Element) -> list[dict[str, object]]:

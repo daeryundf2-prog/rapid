@@ -87,16 +87,6 @@ class RapidTriageCrossToolTests(unittest.TestCase):
             self.assertIn("transition", state_diff["compared_canonical_fields"])
             self.assertIn("previous_path", state_diff["compared_canonical_fields"])
             self.assertIn("state_effect", state_diff["compared_canonical_fields"])
-            profile = payload["cross_tool_validation_assessment"]["functional_priority_profile"]
-            self.assertIn(
-                "usn-state-replay-transition-field-diff-supported",
-                profile["passed_validation_check_ids"],
-            )
-            manifest = payload["cross_tool_validation_assessment"]["trusted_tool_diff_manifest"]
-            self.assertEqual(
-                manifest["comparison_summaries"][0]["field_diffs"]["usn_state_replay_field_comparison"]["mode"],
-                "usn-state-replay-field-diff",
-            )
             self.assertTrue(output.is_file())
 
     def test_cross_tool_validate_fails_on_usn_state_replay_transition_mismatch(self) -> None:
@@ -161,7 +151,7 @@ class RapidTriageCrossToolTests(unittest.TestCase):
             state_diff = comparison["usn_state_replay_field_comparison"]
             self.assertEqual(state_diff["mismatch_count"], 1)
             self.assertEqual(state_diff["mismatch_samples"][0]["field"], "transition")
-            self.assertFalse(payload["cross_tool_validation_assessment"]["ready_for_validated_gate"])
+            self.assertEqual(payload["status"], "failed")
 
     def test_cross_tool_validate_blocks_duplicate_record_keys(self) -> None:
         with tempfile.TemporaryDirectory() as tmp_dir:
@@ -196,9 +186,7 @@ class RapidTriageCrossToolTests(unittest.TestCase):
         self.assertEqual(comparison["status"], "failed")
         self.assertIn("rapid-output-duplicate-record-keys", comparison["input_quality"]["blockers"])
         self.assertGreater(comparison["input_quality"]["rapid_duplicate_key_count"], 0)
-        assessment = payload["cross_tool_validation_assessment"]
-        self.assertFalse(assessment["ready_for_validated_gate"])
-        self.assertIn("trusted-tool-input-quality-clean-required", assessment["commercial_grade_blockers"])
+        self.assertEqual(payload["status"], "failed")
 
     def test_cross_tool_validate_blocks_row_cap_truncation(self) -> None:
         with tempfile.TemporaryDirectory() as tmp_dir:

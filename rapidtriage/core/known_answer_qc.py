@@ -55,8 +55,6 @@ def run_known_answer_qc(
             "dataset_count": rapid_validation.get("dataset_count", 0),
             "status": rapid_validation.get("status", ""),
             "trusted_diff_status": str((trusted_diff or {}).get("status") or "missing"),
-            "ready_for_court_report": bool(rapid_validation.get("ready_for_court_report")),
-            "commercial_grade_ready": bool(rapid_validation.get("ready_for_court_report")),
         },
         "outputs": {"json": str(json_path), "markdown": str(markdown_path)},
     }

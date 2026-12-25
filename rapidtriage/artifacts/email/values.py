@@ -3,10 +3,11 @@
 from __future__ import annotations
 
 import re
+from collections.abc import Mapping
 from email.message import EmailMessage
 
 from .._markup import strip_html_tags
-from .constants import EMAIL_FORMAT_PROFILES
+from .constants import MAX_CONTAINER_CANDIDATES
 
 
 def bounded_strings(blob: bytes) -> list[str]:
@@ -43,26 +44,25 @@ def decode_bytes(value: bytes) -> str:
     return ""
 
 
-def email_format_profile(source_format: str) -> dict[str, object]:
-    profile = EMAIL_FORMAT_PROFILES.get(source_format, {})
-    return {
-        "source_format": source_format,
-        "family": profile.get("family", "unknown-mail-format"),
-        "support_tier": profile.get("support_tier", "candidate-inventory"),
-        "native_decode": bool(profile.get("native_decode")),
-        "known_gaps": list(profile.get("known_gaps", ["format-specific-validation-required"])),
-        "reporting_boundary": "triage-candidate-until-known-answer-validated",
-    }
+def email_risk_flags(subject: str, body: str, attachments: list[dict[str, object]]) -> list[str]:
+    lowered = f"{subject} {body}".lower()
+    flags: list[str] = []
+    if any(token in lowered for token in ("password", "otp", "invoice", "wire", "payment", "credential")):
+        flags.append("sensitive-email-content")
+    if attachments:
+        flags.append("email-attachments")
+    return flags
 
 
-def email_blockers(source_format: str) -> list[str]:
-    if source_format in {"pst", "ost", "msg"}:
-        return [
-            f"The messages of this {source_format.upper()} file could not be read; the row holds only strings found in its first bytes.",
-            "Repair a copy of the file, or open it in Outlook and export the mail, before relying on its content.",
-            "Privilege/scope review is required before exporting or reporting mailbox content.",
-        ]
+def container_limitations(source_format: str, found_counts: Mapping[str, int]) -> list[str]:
+    """What the row of a PST, OST or MSG file that could not be decoded leaves unread."""
+    cuts = [
+        f"Only {MAX_CONTAINER_CANDIDATES:,} of the {count:,} {kind} candidates found are listed."
+        for kind, count in found_counts.items()
+        if count > MAX_CONTAINER_CANDIDATES
+    ]
     return [
-        "EML/MBOX parsing is fixture-backed but not independently validated against a broad mailbox corpus.",
-        "Message threading, duplicate suppression, timezone normalization, and attachment content analysis require further validation.",
+        f"The messages of this {source_format.upper()} file could not be read; the row holds only strings found in its first bytes.",
+        "Repair a copy of the file, or open it in Outlook and export the mail, before relying on its content.",
+        *cuts,
     ]

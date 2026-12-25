@@ -5,14 +5,12 @@ from __future__ import annotations
 import json
 import sqlite3
 
-from ...review_reporting_controls import build_review_reporting_contract
 from ..helpers import parse_json_object
 from .values import (
     build_source_review_handoff,
     normalize_source_citation_package,
     source_citation_package_hash,
 )
-from .workflow import review_workflow_assessment
 
 
 def review_mark_to_dict(row: sqlite3.Row) -> dict[str, object]:
@@ -28,7 +26,7 @@ def review_mark_to_dict(row: sqlite3.Row) -> dict[str, object]:
         if "source_citation_package_json" in row.keys()
         else {}
     )
-    review_mark = {
+    return {
         "citation_id": str(row["citation_id"]),
         "case_id": str(row["case_id"]),
         "target_type": str(row["target_type"]),
@@ -45,18 +43,9 @@ def review_mark_to_dict(row: sqlite3.Row) -> dict[str, object]:
         "source_citation_package": source_citation_package,
         "source_citation_package_hash": source_citation_package_hash(source_citation_package),
         "source_review_handoff": build_source_review_handoff(source_citation_package),
-        "review_workflow": review_workflow_assessment(assignee=assignee, priority=priority, due_at=due_at),
-        "evidence_selection_versioning": {
-            "commercial_gap_ids": ["#65"],
-            "status": "versioned-review-mark",
-            "include_in_report": bool(row["include_in_report"]),
-            "ready_for_court_report": False,
-        },
         "created_at": str(row["created_at"]),
         "updated_at": str(row["updated_at"]),
     }
-    review_mark["review_reporting_qc_contract"] = build_review_reporting_contract(review_marks=[review_mark])
-    return review_mark
 
 
 def saved_search_to_dict(row: sqlite3.Row) -> dict[str, object]:

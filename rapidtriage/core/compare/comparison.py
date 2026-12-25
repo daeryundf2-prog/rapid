@@ -16,14 +16,7 @@ from .file_diff import (
     comparison_timestamp,
     describe_path,
 )
-from .policy import COMPARE_GAP_ID, COMPARE_NATIVE_CAPABILITIES, CompareError
-from .review import build_compare_citation_manifest, build_compare_review_profile
-from .validation import (
-    build_compare_report_grade_validation_plan,
-    compare_commercial_uplift_evidence,
-    compare_core_accuracy_gates,
-    compare_report_grade_assessment,
-)
+from .policy import CompareError
 
 
 def compare_paths(
@@ -52,8 +45,6 @@ def compare_paths(
     )
     return _reviewed_payload(
         [result],
-        mode="pair",
-        input_records=[left_record, right_record],
         inputs={"left": left_record, "right": right_record},
         options={
             "left_label": left_label,
@@ -113,8 +104,6 @@ def compare_many_paths(
     text_diff_count = sum(1 for result in comparisons if result["diff"].get("included"))
     return _reviewed_payload(
         comparisons,
-        mode="multi",
-        input_records=input_records,
         inputs={"baseline": baseline_record, "items": input_records},
         options={
             "mode": "multi",
@@ -184,8 +173,6 @@ def _different_field_count(result: Mapping[str, object]) -> int:
 def _reviewed_payload(
     results: Sequence[Mapping[str, object]],
     *,
-    mode: str,
-    input_records: Sequence[Mapping[str, object]],
     inputs: Mapping[str, object],
     options: Mapping[str, object],
     summary: Mapping[str, object],
@@ -194,35 +181,8 @@ def _reviewed_payload(
     selection_rationale: str,
     review_notes: Sequence[str] | None,
 ) -> dict[str, object]:
-    """The compare payload: ``results`` with their review, citation and validation evidence."""
-    review_profile = build_compare_review_profile(
-        results=results,
-        mode=mode,
-        input_records=input_records,
-        selection_rationale=selection_rationale,
-        review_notes=review_notes,
-    )
-    citation_manifest = build_compare_citation_manifest(
-        results=results,
-        mode=mode,
-        input_records=input_records,
-        review_profile=review_profile,
-    )
-    validation_plan = build_compare_report_grade_validation_plan(
-        results=results,
-        mode=mode,
-        review_profile=review_profile,
-        citation_manifest=citation_manifest,
-        trusted_diff=None,
-    )
-    report_grade = compare_report_grade_assessment(mode=mode, validation_plan=validation_plan)
-    core_accuracy_gates = compare_core_accuracy_gates(
-        results=results,
-        mode=mode,
-        review_profile=review_profile,
-        citation_manifest=citation_manifest,
-        validation_plan=validation_plan,
-    )
+    """The compare payload: ``results`` with the examiner's reason and notes (one per comparison, in order)."""
+    notes = [text for note in review_notes or [] if (text := str(note).strip())]
     return {
         "command": "compare",
         "generated_at": dt.datetime.now(dt.timezone.utc).isoformat(),
@@ -231,36 +191,14 @@ def _reviewed_payload(
             "max_text_bytes": max_text_bytes,
             "diff_context": diff_context,
             "selection_rationale": selection_rationale,
-            "review_note_count": review_profile["review_note_count"],
+            "review_note_count": len(notes),
         },
         "inputs": inputs,
         "summary": {
             **summary,
-            "review_queue_count": review_profile["review_queue_count"],
             "selection_rationale_present": bool(selection_rationale),
-            "review_note_count": review_profile["review_note_count"],
-            "compare_citation_manifest_hash": citation_manifest["manifest_hash"],
-            "compare_report_grade_validation_plan_hash": validation_plan["validation_plan_sha256"],
-            "source_viewer_locator_count": citation_manifest["source_viewer_locator_count"],
-            "commercial_gap_ids": [COMPARE_GAP_ID],
-            "commercial_grade_ready": False,
+            "review_note_count": len(notes),
         },
-        "compare_native_capabilities": dict(COMPARE_NATIVE_CAPABILITIES),
-        "compare_review_profile": review_profile,
-        "compare_citation_manifest": citation_manifest,
-        "compare_report_grade_validation_plan": validation_plan,
-        "compare_report_grade_assessment": report_grade,
-        "core_accuracy_gates": core_accuracy_gates,
-        "commercial_uplift_evidence": compare_commercial_uplift_evidence(
-            results=results,
-            mode=mode,
-            report_grade=report_grade,
-            core_accuracy_gates=core_accuracy_gates,
-            max_text_bytes=max_text_bytes,
-            diff_context=diff_context,
-            review_profile=review_profile,
-            citation_manifest=citation_manifest,
-            validation_plan=validation_plan,
-        ),
+        "review_notes": notes,
         "results": results,
     }

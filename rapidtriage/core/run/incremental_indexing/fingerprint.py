@@ -21,21 +21,9 @@ from ...provider_progress import (
 )
 from ...read_ahead import read_ahead
 from ...stream_digest import update_digests
-from ..constants import (
-    DEFAULT_INCREMENTAL_HASH_MAX_BYTES,
-    INCREMENTAL_INDEXING_GAP_ID,
-    INCREMENTAL_TRUSTED_DIFF_BLOCKER_68,
-)
+from ..constants import DEFAULT_INCREMENTAL_HASH_MAX_BYTES
 from ..fingerprint_listing import fingerprint_metadata
 from ..output_claim import volume_serial
-from ..performance import performance_commercial_uplift_evidence
-from .manifests import (
-    build_incremental_indexing_manifest,
-    build_incremental_indexing_validation_plan,
-    build_incremental_reuse_decision_manifest,
-    incremental_indexing_assessment,
-    incremental_indexing_core_accuracy_gates,
-)
 from .stage_json import _canonical_digest
 
 _ListedFile = tuple[Path, int, int, float, str]
@@ -199,7 +187,7 @@ def build_run_input_fingerprint(
     except (OSError, StageCancelled):
         truncated = True
     fingerprint_value = hasher.hexdigest()
-    payload: dict[str, object] = {
+    return {
         "command": "run-fingerprint",
         "listing": listing,
         "generated_at": dt.datetime.now(dt.timezone.utc).isoformat(),
@@ -218,8 +206,6 @@ def build_run_input_fingerprint(
             "content_hashed_file_count": hash_counts["hashed"],
             "content_hash_skipped_file_count": hash_counts["skipped"],
             "content_hash_error_count": hash_counts["error"],
-            "commercial_gap_ids": [INCREMENTAL_INDEXING_GAP_ID],
-            "commercial_grade_ready": False,
         },
         "content_hash_policy": {
             "profile_version": "incremental-content-hash-policy-v1",
@@ -230,50 +216,10 @@ def build_run_input_fingerprint(
             "skipped_files": hash_counts["skipped"],
             "error_files": hash_counts["error"],
             "large_file_behavior": "metadata-fingerprint-only-when-size-exceeds-policy-limit",
-            "commercial_claim_allowed": False,
         },
         "files": file_records,
         "evidence_identity": identity,
-        "incremental_indexing_assessment": incremental_indexing_assessment(
-            scanned_files=scanned_files,
-            max_files=max_files,
-            truncated=truncated,
-            content_hashed_files=hash_counts["hashed"],
-            content_skipped_files=hash_counts["skipped"],
-        ),
-        "core_accuracy_gates": incremental_indexing_core_accuracy_gates(
-            scanned_files=scanned_files,
-            max_files=max_files,
-            truncated=truncated,
-            fingerprint=fingerprint_value,
-            reuse_disabled=False,
-            content_hashed_files=hash_counts["hashed"],
-        ),
-        "commercial_uplift_evidence": performance_commercial_uplift_evidence(
-            item_number=68,
-            validation_ids=[
-                "input fingerprint emitted",
-                "path/size/mtime metadata captured",
-                *(["bounded per-file content hashes captured"] if hash_counts["hashed"] else []),
-                "truncation disclosure",
-                "per-file reindex limitation warning",
-            ],
-            large_data_controls=[
-                "bounded fingerprint prevents unsafe reuse when source metadata changes",
-                "per-file SHA-256 records support changed-file reuse planning for files inside the hash policy",
-                "resume disables reuse when the input fingerprint changes",
-                "scan count, total bytes, latest mtime, and truncation status are persisted",
-                "the evidence explicitly warns that this is not full large-file content-hash delta indexing",
-            ],
-            external_validation=[
-                "full large-file content-hash per-file incremental reindexing",
-                "large-case validation on changed multi-million-file evidence roots",
-                INCREMENTAL_TRUSTED_DIFF_BLOCKER_68,
-            ],
-        ),
     }
-    refresh_incremental_fingerprint_manifest(payload, reuse_disabled=False)
-    return payload
 
 
 def _listing_bytes(relative_path: str, size_bytes: int, mtime_ns: int) -> bytes:
@@ -302,47 +248,6 @@ def _listed_file(entry: object, real_root: str) -> _ListedFile | None:
     except OSError:
         return None
     return entry, stat.st_size, int(stat.st_mtime_ns), stat.st_mtime, link_target
-
-
-def refresh_incremental_fingerprint_manifest(payload: dict[str, object], *, reuse_disabled: bool) -> None:
-    summary = payload.get("summary") if isinstance(payload.get("summary"), Mapping) else {}
-    manifest = build_incremental_indexing_manifest(payload)
-    decision_manifest = build_incremental_reuse_decision_manifest(payload, reuse_disabled=reuse_disabled)
-    validation_plan = build_incremental_indexing_validation_plan(
-        payload,
-        manifest=manifest,
-        decision_manifest=decision_manifest,
-        reuse_disabled=reuse_disabled,
-    )
-    payload["incremental_indexing_manifest"] = manifest
-    payload["incremental_reuse_decision_manifest"] = decision_manifest
-    payload["incremental_indexing_report_grade_validation_plan"] = validation_plan
-    payload["incremental_indexing_report_grade_validation_plan_hash"] = str(
-        validation_plan.get("validation_plan_hash") or ""
-    )
-    payload["report_grade_ready_slot_count"] = int(validation_plan.get("ready_slot_count") or 0)
-    payload["report_grade_blocking_slot_count"] = int(validation_plan.get("blocking_slot_count") or 0)
-    payload["incremental_indexing_assessment"] = incremental_indexing_assessment(
-        scanned_files=int(summary.get("scanned_file_count") or 0),
-        max_files=int(summary.get("max_files") or 0),
-        truncated=bool(summary.get("truncated")),
-        content_hashed_files=int(summary.get("content_hashed_file_count") or 0),
-        content_skipped_files=int(summary.get("content_hash_skipped_file_count") or 0),
-        manifest_hash=str(manifest.get("manifest_hash") or ""),
-        decision_manifest_hash=str(decision_manifest.get("manifest_hash") or ""),
-        validation_plan=validation_plan,
-    )
-    payload["core_accuracy_gates"] = incremental_indexing_core_accuracy_gates(
-        scanned_files=int(summary.get("scanned_file_count") or 0),
-        max_files=int(summary.get("max_files") or 0),
-        truncated=bool(summary.get("truncated")),
-        fingerprint=str(payload.get("fingerprint") or ""),
-        reuse_disabled=reuse_disabled,
-        content_hashed_files=int(summary.get("content_hashed_file_count") or 0),
-        manifest_hash=str(manifest.get("manifest_hash") or ""),
-        decision_manifest_hash=str(decision_manifest.get("manifest_hash") or ""),
-        validation_plan=validation_plan,
-    )
 
 
 def hash_incremental_file_content(

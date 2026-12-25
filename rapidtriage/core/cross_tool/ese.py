@@ -2,11 +2,9 @@
 
 from __future__ import annotations
 
-from collections.abc import Mapping, Sequence
+from collections.abc import Mapping
 
 from .field_aliases import ESE_FIELD_ALIASES
-from .field_diff import build_field_index, compare_ntfs_field_indexes
-from .limits import MAX_ESE_FIELD_DIFF_ROWS
 from .normalize import (
     first_value,
     normalize_ese_identifier,
@@ -17,15 +15,6 @@ from .normalize import (
     normalize_ntfs_path,
     ntfs_int_value,
 )
-
-
-def ese_field_index(rows: Sequence[Mapping[str, object]]) -> dict[str, dict[str, str]]:
-    return build_field_index(
-        rows,
-        limit=MAX_ESE_FIELD_DIFF_ROWS,
-        key_variants=ese_key_variants,
-        normalized_fields=ese_normalized_fields,
-    )
 
 
 def ese_key_variants(row: Mapping[str, object]) -> list[str]:
@@ -88,17 +77,3 @@ def infer_ese_family(row: Mapping[str, object]) -> str:
         if any(marker in text for marker in ("windows.edb", "windows-edb", "windows-search", "windows search", "systemindex")):
             return "windows-edb"
     return ""
-
-
-def compare_ese_fields(
-    rapid_dataset: Mapping[str, object],
-    reference_dataset: Mapping[str, object],
-) -> dict[str, object]:
-    return compare_ntfs_field_indexes(
-        rapid_dataset,
-        reference_dataset,
-        index_key="ese_field_index",
-        mode="ese-srum-windows-edb-field-diff",
-        key_name="ese_key",
-        row_limit=MAX_ESE_FIELD_DIFF_ROWS,
-    )

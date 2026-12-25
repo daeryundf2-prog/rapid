@@ -17,7 +17,6 @@ from ...artifacts.url_redaction import redact_url
 from ..audit import compute_sha256
 from .acquisition import (
     cloud_api_request_acquisition_profile,
-    cloud_api_response_parser_manifest,
 )
 from .constants import (
     ALLOWED_METHODS,
@@ -251,12 +250,6 @@ def execute_request(
     row["attempt_count"] = len(attempts)
     finalize_pagination_execution_profile(pagination_profile)
     row["pagination_execution_profile"] = pagination_profile
-    row["cloud_api_response_parser_manifest"] = cloud_api_response_parser_manifest(
-        row,
-        output_dir=responses_dir.parent,
-        max_response_bytes=max_response_bytes,
-        timeout_seconds=timeout_seconds,
-    )
     return row
 
 

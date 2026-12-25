@@ -38,6 +38,28 @@ class CommandHelpTests(unittest.TestCase):
             with self.subTest(example):
                 self.parser.parse_args(shlex.split(example.replace("\\", "/")))
 
+    def test_options_no_other_test_passes_are_parsed(self) -> None:
+        for command, expected in (
+            ("carve case --output-dir out --max-candidates 7", {"max_candidates": 7}),
+            (
+                "case-search case.db --case-id C -k a --keyword-pack network --keyword-pack execution --cursor next --metadata user=kim",
+                {"keyword_pack": ["network", "execution"], "cursor": "next", "metadata": ["user=kim"]},
+            ),
+            ("case-db-report case.db --case-id C --include-all", {"include_all": True}),
+            ("case-export-uco case.db --case-id C --max-rows 7 --output uco.jsonld", {"max_rows": 7, "output": "uco.jsonld"}),
+            ("cross-case-correlate a.db b.db --case-id A --case-id B", {"databases": ["a.db", "b.db"], "case_id": ["A", "B"]}),
+            ("cloud-collect plan.json --output-dir out --bearer-token-env TOKEN", {"bearer_token_env": "TOKEN"}),
+            ("compare a.txt b.txt --no-text-diff", {"no_text_diff": True}),
+            ("timeline-export out --event-type logon", {"event_type": "logon"}),
+            ("run case --memory-cap-bytes 7", {"memory_cap_bytes": 7}),
+            ("benchmark --output-dir out --resume", {"resume": True}),
+            ("files case --modified-after 2025-01-01", {"modified_after": "2025-01-01"}),
+            ("docs case -k a --limit 7", {"limit": 7}),
+        ):
+            with self.subTest(command):
+                parsed = vars(self.parser.parse_args(shlex.split(command)))
+                self.assertEqual({name: parsed[name] for name in expected}, expected)
+
 
 if __name__ == "__main__":
     unittest.main()

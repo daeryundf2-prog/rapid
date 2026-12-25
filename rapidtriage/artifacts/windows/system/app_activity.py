@@ -9,13 +9,13 @@ from pathlib import Path
 from ....core.audit import compute_sha256
 from ....core.filetime import UNDECLARED_WALL_CLOCK_TIMEZONE
 from ....core.models import ArtifactRecord
-from ..._shared import mapping_field
+from ..._shared import mapping_field, unique_non_empty
 from ..._walk import iter_evidence_paths
 from ..common import isoformat_from_timestamp
 from .constants import PARSER_VERSION, PROVIDER_NAME
 from .profile_attribution import ProfileAttributions, windows_user_profile_attribution
 from .sqlite_inventory import TIMELINE_ROW_LIMIT, sqlite_schema_inventory
-from .values import safe_child_names, source_details, unique_preserve_order
+from .values import safe_child_names, source_details
 
 INVENTORY_SAMPLE_LIMIT = 10
 
@@ -56,11 +56,6 @@ def collect_activity_notification_uwp_artifacts(root: Path) -> Iterable[Artifact
                         "UWP package directory is inventoried for app-activity pivots. App-specific schema parsing, "
                         "ActivitiesCache correlation, and notification DB row decoding are required before report-grade claims."
                     ),
-                    "commercial_grade_ready": False,
-                    "commercial_grade_blockers": [
-                        "uwp-app-specific-schema-parsers-required",
-                        "activities-notifications-correlation-required",
-                    ],
                 },
             )
 
@@ -108,11 +103,6 @@ def build_activity_style_record(path: Path, artifact_type: str, source_format: s
                 "Database file is inventoried. Full table/schema decoding, account attribution, and timeline "
                 "correlation are required before report-grade Activities/Notifications conclusions."
             ),
-            "commercial_grade_ready": False,
-            "commercial_grade_blockers": [
-                "activities-notifications-native-table-parser-required",
-                "known-answer-activities-notifications-corpus-required",
-            ],
         },
     )
 
@@ -251,18 +241,12 @@ def activity_style_row_details(
         "coverage_status": "sqlite-timeline-row-candidate",
         "reportability": "triage",
         "parser_confidence": "medium",
-        "risk_flags": unique_preserve_order(risk_flags),
+        "risk_flags": unique_non_empty(risk_flags),
         "validation_required": True,
         "validation_guidance": (
             "Row is promoted from a schema-guided Activities/Notifications SQLite timeline sample. Validate table "
             "schema, timestamp semantics, app attribution, and correlated activity before report-grade use."
         ),
-        "commercial_grade_ready": False,
-        "commercial_grade_blockers": [
-            "activities-notifications-native-table-parser-required",
-            "windows-build-specific-schema-validation-required",
-            "correlated-activity-validation-required",
-        ],
     }
 
 

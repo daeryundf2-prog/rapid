@@ -7,9 +7,8 @@ from collections.abc import Mapping, Sequence
 from pathlib import Path
 
 from ..._shared import file_hashes, filetime_to_iso, flag_names
-from ..common import build_forensic_review
 from .constants import (
-    JUMPLIST_CAPABILITIES,
+    LINK_USER_LIMITATION,
     LNK_CLSID,
     LNK_EXTRA_DATA_SIGNATURES,
     LNK_FILE_ATTRIBUTE_NAMES,
@@ -20,15 +19,7 @@ from .constants import (
     STRING_DATA_FIELDS,
 )
 from .link_info import parse_lnk_link_info
-from .lnk_review import (
-    lnk_analyst_review_profile,
-    lnk_commercial_uplift_evidence,
-    lnk_core_accuracy_gates,
-    lnk_metadata_depth_manifest,
-    lnk_target_context_citation_profile,
-)
 from .property_store import parse_lnk_property_store_data_block
-from .report_grade import recent_report_grade_assessment, recent_validation_matrix
 from .values import (
     UUID_NODE_MAC_CANDIDATE,
     decode_destlist_hostname,
@@ -57,18 +48,14 @@ def parse_lnk_metadata(path: Path, artifact_type: str = "recent-shortcut") -> di
     metadata["source_path"] = source_path
     metadata["source_hashes"] = source_hashes
     metadata["artifact_type"] = artifact_type
-    if metadata.get("lnk_parse_status") == "parsed":
-        citation_profile = lnk_target_context_citation_profile(metadata)
-        metadata["lnk_target_context_citation_profile"] = citation_profile
-        metadata["lnk_target_context_citation_profile_hash"] = citation_profile["profile_sha256"]
-    metadata["core_accuracy_gates"] = lnk_core_accuracy_gates(metadata)
-    if metadata.get("lnk_parse_status") == "parsed":
-        metadata["commercial_uplift_evidence"] = lnk_commercial_uplift_evidence(
-            {**metadata, "artifact_type": "recent-shortcut"}
-        )
-        metadata["lnk_analyst_review_profile"] = lnk_analyst_review_profile(metadata)
-        metadata["lnk_metadata_depth_manifest"] = lnk_metadata_depth_manifest(metadata)
-        metadata["lnk_metadata_depth_manifest_hash"] = metadata["lnk_metadata_depth_manifest"]["manifest_sha256"]
+    if metadata["lnk_parse_status"] == "parsed":
+        metadata["lnk_field_offsets"] = lnk_field_offsets(metadata["extra_data_blocks"])
+        metadata["legal_limitations"] = [
+            LINK_USER_LIMITATION,
+            "Target times are link metadata; they do not show that the target file still exists.",
+            "Property stores of shell items and of the PropertyStoreDataBlock are not fully decoded.",
+            f"At most {MAX_LNK_EXTRA_DATA_BLOCKS} ExtraData blocks and {MAX_LNK_SHELL_ITEMS} shell items are read.",
+        ]
     return metadata
 
 
@@ -111,8 +98,6 @@ def parse_lnk_metadata_from_bytes(data: bytes) -> dict[str, object]:
             "lnk_parse_status": "unsupported-header",
             "target_path": "",
             "embedded_paths": embedded_paths,
-            "commercial_grade_ready": False,
-            "commercial_grade_blockers": ["native Shell Link header validation failed"],
         }
 
     link_flags = read_u32(data, 0x14)
@@ -152,16 +137,6 @@ def parse_lnk_metadata_from_bytes(data: bytes) -> dict[str, object]:
         "extra_data_block_count": len(extra_data_blocks),
         "full_property_store_decode_available": False,
     }
-    validation_matrix = recent_validation_matrix(validation_checks)
-    report_grade = recent_report_grade_assessment(
-        validation_matrix,
-        validation_required=True,
-        gap_ids=["#17"],
-        blockers=[
-            "full-shell-item-property-store-decoding-required",
-            "tracker-data-known-answer-corpus-validation-required",
-        ],
-    )
     return {
         "lnk_parse_status": "parsed",
         "lnk_header_size": read_u32(data, 0),
@@ -212,47 +187,35 @@ def parse_lnk_metadata_from_bytes(data: bytes) -> dict[str, object]:
         # WHY: evidence completeness: a string cut by the file end is not the stored path or argument list.
         "string_data_truncated_fields": truncated_strings,
         "validation_checks": validation_checks,
-        "core_accuracy_gates": lnk_core_accuracy_gates(
-            {
-                "validation_checks": validation_checks,
-                "target_path": target_path,
-                "working_dir": string_data.get("working_dir", ""),
-                "command_line_arguments": string_data.get("command_line_arguments", ""),
-                "link_info": link_info,
-                "tracker_data": tracker_data,
-                "property_store_blocks": property_store_blocks,
-                "target_created_at": created_at,
-                "target_accessed_at": accessed_at,
-                "target_modified_at": modified_at,
-                "link_flag_names": link_flag_names,
-                "source_path": "",
-                "source_hashes": {},
-            }
-        ),
-        "recent_validation_matrix": validation_matrix,
-        "recent_report_grade_assessment": report_grade,
-        "recent_native_capabilities": JUMPLIST_CAPABILITIES,
-        "forensic_review": build_forensic_review(
-            gap_id="#17",
-            artifact_goal="Shell Link target, timestamps, LinkInfo, StringData, ExtraData and tracker evidence",
-            primary_evidence=[
-                f"target_path={target_path}",
-                f"embedded_paths={len(paths)}",
-                f"extra_data_blocks={len(extra_data_blocks)}",
-                f"tracker_present={bool(tracker_data)}",
-                f"property_store_blocks={len(property_store_blocks)}",
-            ],
-            validation_required=True,
-            report_grade_assessment=report_grade,
-            blockers=report_grade["blockers"],
-            caveats=[
-                "Full shell item property-store semantics and broad known-answer validation are still required.",
-                "Use target timestamps as link metadata, not proof that the target file currently exists.",
-            ],
-        ),
-        "commercial_grade_ready": False,
-        "commercial_grade_blockers": report_grade["blockers"],
     }
+
+
+# WHY: format of MS-SHLLINK 2.1: (row field, byte offset, byte size) of the ShellLinkHeader members.
+LNK_HEADER_FIELD_LAYOUT = (
+    ("lnk_header_size", 0x00, 4),
+    ("link_flags", 0x14, 4),
+    ("file_attributes", 0x18, 4),
+    ("target_created_at", 0x1C, 8),
+    ("target_accessed_at", 0x24, 8),
+    ("target_modified_at", 0x2C, 8),
+    ("target_file_size", 0x34, 4),
+    ("show_command", 0x3C, 4),
+    ("hot_key", 0x40, 2),
+)
+
+
+def lnk_field_offsets(extra_data_blocks: Sequence[Mapping[str, object]]) -> list[dict[str, object]]:
+    """Where the Shell Link bytes hold the values of the row, so that they can be read again in a hex viewer."""
+    offsets: list[dict[str, object]] = [
+        {"field": field, "structure": "ShellLinkHeader", "offset": offset, "size": size}
+        for field, offset, size in LNK_HEADER_FIELD_LAYOUT
+    ]
+    offsets.extend(
+        {"field": "tracker_machine_id", "structure": "TrackerDataBlock", "offset": block["offset"], "size": block["size"]}
+        for block in extra_data_blocks
+        if block["type"] == "TrackerDataBlock"
+    )
+    return offsets
 
 
 def lnk_id_list_path(data: bytes, link_flags: int) -> str:

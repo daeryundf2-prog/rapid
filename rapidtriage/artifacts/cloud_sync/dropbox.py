@@ -11,7 +11,7 @@ from typing import TYPE_CHECKING
 
 from ...core.evidence_json import evidence_json
 from ...core.models import ArtifactRecord
-from .._shared import JSON_READ_ERRORS
+from .._shared import JSON_READ_ERRORS, int_or_none
 from .clients import (
     ClientInstance,
 )
@@ -30,7 +30,6 @@ from .sqlite_schema import (
 from .values import (
     CloudSyncParseError,
     as_flag,
-    as_int,
     decode_text,
     epoch_to_iso,
     file_size,
@@ -194,7 +193,7 @@ def dropbox_sqlite(collector: CloudSyncCollector, instance: ClientInstance, path
                 timestamp_kind=(f"cloud-{operation}" if operation else "event") if moment else None,
                 item_path=item,
                 is_folder=is_dir,
-                size=as_int(cells["size"]),
+                size=int_or_none(cells["size"]),
                 item_id=scalar(cells["id"]),
                 other_user=other or None,
                 source_table=table,

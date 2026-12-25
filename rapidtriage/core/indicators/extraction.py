@@ -40,7 +40,7 @@ from .row_walk import (
     escape_pointer,
     iter_scalar_contexts,
 )
-from .scanner_hits import add_ioc_scanner_hit_from_dict, iter_ioc_hit_contexts
+from .scanner_hits import add_ioc_scanner_hits, iter_ioc_hit_contexts
 from .tokens import (
     EMPTY_OR_PLACEHOLDER_HASHES,
     HASH_LABEL_RE,
@@ -135,15 +135,7 @@ def collect_indicators_from_artifact_records(
                 stage_tick(f"지표 찾는 중 · {source['output'].removeprefix('artifacts_')} 행", index, row_count)
             scan_row(index, row, batch)
     hit_contexts = nested_hits or list(iter_ioc_hit_contexts(head, pointer="", include_root=True))
-    for pointer, hit, context in hit_contexts:
-        add_ioc_scanner_hit_from_dict(
-            scanner_accumulator,
-            hit,
-            pointer=pointer,
-            context=context,
-            source=source,
-            max_sources_per_hit=max_sources_per_indicator,
-        )
+    add_ioc_scanner_hits(scanner_accumulator, hit_contexts, source=source, max_sources_per_hit=max_sources_per_indicator)
 
 
 # The traversal policy above, as applied by the opt-in JSONL worker.
@@ -306,29 +298,12 @@ def collect_indicators_from_stream(
                     batch=batch,
                 )
             elif kind == "ioc_root":
-                _, pointer, hit, context = event
-                pending_root_hits.append((pointer, hit, context))
+                pending_root_hits.append(event[1:])
             else:
-                _, pointer, hit, context = event
                 nested_hit_seen = True
-                add_ioc_scanner_hit_from_dict(
-                    scanner_accumulator,
-                    hit,
-                    pointer=pointer,
-                    context=context,
-                    source=source,
-                    max_sources_per_hit=max_sources_per_indicator,
-                )
+                add_ioc_scanner_hits(scanner_accumulator, [event[1:]], source=source, max_sources_per_hit=max_sources_per_indicator)
     if not nested_hit_seen:
-        for pointer, hit, context in pending_root_hits:
-            add_ioc_scanner_hit_from_dict(
-                scanner_accumulator,
-                hit,
-                pointer=pointer,
-                context=context,
-                source=source,
-                max_sources_per_hit=max_sources_per_indicator,
-            )
+        add_ioc_scanner_hits(scanner_accumulator, pending_root_hits, source=source, max_sources_per_hit=max_sources_per_indicator)
 
 
 def _iter_stream_events(

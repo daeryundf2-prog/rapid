@@ -10,8 +10,8 @@ from ....core.link_safe_walk import RootLinkGuard
 from ....core.models import ArtifactRecord
 from ....core.sqlite_snapshot import DatabaseCopy
 from ..._coverage import isolated_rows
-from ..browser_cache import MAX_CACHE_ENTRIES, CacheBudget
-from ..browser_webstorage import MAX_WEB_STORAGE_ENTRIES, WebStorageBudget
+from ..browser_cache import MAX_CACHE_ENTRIES, EntryBudget
+from ..browser_webstorage import MAX_WEB_STORAGE_ENTRIES
 from ..common import collect_user_homes
 from ..location_urls import LocationUrlScanner
 from ..web_upload import WebUploadScanner
@@ -76,8 +76,8 @@ class WindowsBrowserArtifactsProvider:
             )
 
     def _collect_rows(self, root: Path) -> Iterable[ArtifactRecord]:
-        cache_budget = CacheBudget(MAX_CACHE_ENTRIES)
-        storage_budget = WebStorageBudget(MAX_WEB_STORAGE_ENTRIES)
+        cache_budget = EntryBudget(MAX_CACHE_ENTRIES)
+        storage_budget = EntryBudget(MAX_WEB_STORAGE_ENTRIES)
         storage_guard = RootLinkGuard(root)
         yield from collect_user_homes(
             self.name,
@@ -97,8 +97,8 @@ class WindowsBrowserArtifactsProvider:
     def _collect_user(
         self,
         user_root: Path,
-        cache_budget: CacheBudget,
-        storage_budget: WebStorageBudget,
+        cache_budget: EntryBudget,
+        storage_budget: EntryBudget,
         storage_guard: RootLinkGuard,
     ) -> Iterable[ArtifactRecord]:
         budgets = (cache_budget, storage_budget, storage_guard)
@@ -126,8 +126,8 @@ class WindowsBrowserArtifactsProvider:
         user_name: str,
         browser_name: str,
         user_data_root: Path,
-        cache_budget: CacheBudget,
-        storage_budget: WebStorageBudget,
+        cache_budget: EntryBudget,
+        storage_budget: EntryBudget,
         storage_guard: RootLinkGuard,
     ) -> Iterable[ArtifactRecord]:
         if not user_data_root.is_dir():
@@ -151,8 +151,8 @@ class WindowsBrowserArtifactsProvider:
         browser_name: str,
         profile_dir: Path,
         local_root: Path,
-        cache_budget: CacheBudget,
-        storage_budget: WebStorageBudget,
+        cache_budget: EntryBudget,
+        storage_budget: EntryBudget,
         storage_guard: RootLinkGuard,
     ) -> Iterable[ArtifactRecord]:
         if not profile_dir.is_dir():
@@ -213,8 +213,8 @@ class WindowsBrowserArtifactsProvider:
         user_name: str,
         browser_name: str,
         profile_dir: Path,
-        cache_budget: CacheBudget,
-        storage_budget: WebStorageBudget,
+        cache_budget: EntryBudget,
+        storage_budget: EntryBudget,
         storage_guard: RootLinkGuard,
         *,
         extra_cache_roots: tuple[Path, ...] = (),

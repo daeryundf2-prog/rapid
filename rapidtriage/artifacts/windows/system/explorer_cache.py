@@ -9,14 +9,14 @@ from pathlib import Path
 
 from ....core.audit import compute_sha256
 from ....core.models import ArtifactRecord
-from ..._shared import mapping_field, read_prefix
+from ..._shared import mapping_field, read_prefix, unique_non_empty
 from ..._walk import sorted_evidence_files
 from ..common import isoformat_from_timestamp
 from ..thumbcache import DAMAGED_ENTRY_STATUSES as THUMBCACHE_DAMAGED_STATUSES
 from ..thumbcache import PARSER_VERSION as THUMBCACHE_PARSER_VERSION
 from ..thumbcache import parse_thumbcache_file
 from .constants import PROVIDER_NAME
-from .values import source_details, unique_preserve_order
+from .values import source_details
 
 
 def collect_explorer_cache_artifacts(root: Path) -> Iterable[ArtifactRecord]:
@@ -62,14 +62,6 @@ def collect_explorer_cache_artifacts(root: Path) -> Iterable[ArtifactRecord]:
                     "must be matched against thumbcache_idx.db or the Windows.edb System.ThumbnailCacheId "
                     "property, and a trusted thumbnail-cache diff is still required before report-grade "
                     "image-viewing conclusions."
-                ),
-                "commercial_grade_ready": False,
-                "commercial_grade_blockers": (
-                    ([] if decoded_entries else ["thumbnail-cache-entry-decoder-produced-no-image"])
-                    + [
-                        "thumbnail-cache-source-path-correlation-required",
-                        "thumbnail-cache-known-answer-corpus-required",
-                    ]
                 ),
             },
         )
@@ -148,7 +140,7 @@ def build_explorer_cache_entry_records(
                         "correlate with file open evidence such as LNK, JumpList, ShellBags, MFT, and USN",
                     ],
                 },
-                "risk_flags": unique_preserve_order(
+                "risk_flags": unique_non_empty(
                     [
                         "explorer-cache-entry-candidate",
                         f"{cache_family}-cache-entry-candidate",
@@ -157,11 +149,6 @@ def build_explorer_cache_entry_records(
                 ),
                 "validation_required": True,
                 "validation_guidance": "CMMM signature windows are review pivots, not full thumbnail-cache entry decoding.",
-                "commercial_grade_ready": False,
-                "commercial_grade_blockers": [
-                    "thumbnail-cache-entry-structure-decoder-required",
-                    "thumbnail-cache-trusted-tool-diff-required",
-                ],
             },
         )
 
@@ -225,11 +212,6 @@ def build_explorer_cache_media_records(
                 ],
                 "validation_required": True,
                 "validation_guidance": "Embedded media signatures inside Explorer cache are bounded candidates; confirm with a full cache decoder and source-file correlation.",
-                "commercial_grade_ready": False,
-                "commercial_grade_blockers": [
-                    "thumbnail-cache-media-extraction-validation-required",
-                    "thumbnail-cache-source-file-correlation-required",
-                ],
             },
         )
 
@@ -371,7 +353,7 @@ def build_thumbcache_entry_records(
                     "diff against a trusted thumbnail cache tool before report-grade conclusions",
                 ],
             },
-            "risk_flags": unique_preserve_order(
+            "risk_flags": unique_non_empty(
                 [
                     "thumbcache-entry",
                     f"{cache_family}-cache-entry",
@@ -390,11 +372,6 @@ def build_thumbcache_entry_records(
                 "The parser did not establish a thumbnail image at this offset. Inspect the decode reason "
                 "and compare the source bytes with a trusted cache parser before drawing conclusions."
             ),
-            "commercial_grade_ready": False,
-            "commercial_grade_blockers": [
-                "thumbnail-cache-source-path-correlation-required",
-                "thumbnail-cache-trusted-tool-diff-required",
-            ],
         }
         if preview:
             details["thumbnail_preview"] = dict(preview)

@@ -128,8 +128,6 @@ class MobileRowAttributionTests(unittest.TestCase):
                 self.assertEqual(
                     (summary["unified_contact_call_sms_view_count"], len(summary["unified_contact_call_sms_view"]), summary["unified_contact_call_sms_view_truncated"]), actors
                 )
-                self.assertEqual(summary["mobile_actor_review_profile"]["actor_count"], actors[0])
-                self.assertEqual(summary["mobile_actor_citation_manifest"]["actor_entries_truncated"], actors[2])
                 self.assertEqual((summary["media_message_link_count"], summary["media_message_links_truncated"]), links)
 
     def test_actors_and_timeline_follow_the_clock_and_not_the_spelling(self) -> None:

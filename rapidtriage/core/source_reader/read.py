@@ -31,7 +31,6 @@ from .previews import (
     build_archived_source_preview,
     build_mailbox_item_preview,
     build_source_read_preview,
-    forensic_read_profile,
 )
 from .sqlite_tables import build_sqlite_table_preview
 from .values import normalize_limit
@@ -137,23 +136,6 @@ def run_source_read(
             hashes=hashes,
             include_hashes=include_hashes,
         ),
-        "forensic_read_profile": forensic_read_profile(
-            source_path=source_path,
-            analysis_root=analysis_root,
-            preview=preview,
-            hashes=hashes,
-            include_hashes=include_hashes,
-        ),
-        "reportability_decision": {
-            "decision": "source-preview-is-review-aid-not-standalone-proof",
-            "allowed_use": "analyst-source-verification-and-review",
-            "required_before_report": [
-                "verify source file hash",
-                "record review status and note",
-                "cite path plus line/offset/table locator where applicable",
-                "preserve original evidence image/container provenance",
-            ],
-        },
     }
 
 

@@ -47,7 +47,6 @@ def handle_validation(args: argparse.Namespace, parser: argparse.ArgumentParser,
         return 0
 
 
-
 def handle_known_answer_qc(args: argparse.Namespace, parser: argparse.ArgumentParser, rule_set) -> int:
         try:
             payload = run_known_answer_qc(
@@ -65,7 +64,6 @@ def handle_known_answer_qc(args: argparse.Namespace, parser: argparse.ArgumentPa
             print(f"Saved known-answer QC report: {payload['outputs']['markdown']}")
             print(f"Status: {payload['summary']['status']}  Datasets: {payload['summary']['dataset_count']}")
         return 0
-
 
 
 def handle_cross_tool_validate(args: argparse.Namespace, parser: argparse.ArgumentParser, rule_set) -> int:
@@ -104,12 +102,11 @@ def handle_cross_tool_validate(args: argparse.Namespace, parser: argparse.Argume
                     f"- {item['reference_name']}: status={item['status']} "
                     f"overlap={item['overlap_ratio']} row_delta={item['row_count_delta']}"
                 )
-            for gap in payload["cross_tool_validation_assessment"]["validated_missing"]:
+            for gap in payload["validated_missing"]:
                 print(f"검증됨으로 표시할 수 없음: {gap}")
             if payload.get("output"):
                 print(f"Saved report: {payload['output']}")
         return 0
-
 
 
 def handle_image_workflow_validate(args: argparse.Namespace, parser: argparse.ArgumentParser, rule_set) -> int:
@@ -153,7 +150,6 @@ def handle_image_workflow_validate(args: argparse.Namespace, parser: argparse.Ar
         return 0
 
 
-
 def handle_run_attach_validation_diff(args: argparse.Namespace, parser: argparse.ArgumentParser, rule_set) -> int:
         diff_outputs = {
             name: resolved_path(path)
@@ -182,7 +178,6 @@ def handle_run_attach_validation_diff(args: argparse.Namespace, parser: argparse
         return 0
 
 
-
 def handle_reproducibility_kit(args: argparse.Namespace, parser: argparse.ArgumentParser, rule_set) -> int:
         try:
             payload = build_reproducibility_kit(
@@ -201,7 +196,6 @@ def handle_reproducibility_kit(args: argparse.Namespace, parser: argparse.Argume
             print(f"Saved JSON: {payload['outputs']['json']}")
             print(f"Saved Markdown: {payload['outputs']['markdown']}")
         return 0
-
 
 
 __all__ = ["HANDLERS"]

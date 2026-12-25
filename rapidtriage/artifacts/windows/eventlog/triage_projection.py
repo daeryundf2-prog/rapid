@@ -88,7 +88,7 @@ def triage_eventlog_details(details: Mapping[str, object]) -> dict[str, object]:
 
     Keeps identity, pivots (non-empty only), the rendered message and
     EventData values (bounded), the native record locator, and short
-    validation status codes; per-event validation/report boilerplate and
+    validation status codes; per-event recovery and parse profiles and
     per-file context are omitted (``record_projection`` lists them).
     """
     slim: dict[str, object] = {key: details[key] for key in EVENTLOG_TRIAGE_IDENTITY_KEYS if key in details}
@@ -157,7 +157,6 @@ def triage_eventlog_details(details: Mapping[str, object]) -> dict[str, object]:
         sequence = mapping_field(details, "evtx_record_sequence")
         indicators = mapping_field(details, "native_indicators")
         chunk_context = mapping_field(details, "evtx_chunk_context")
-        report_grade = mapping_field(details, "evtx_report_grade_assessment")
         chunk_offset = int_text(chunk_context.get("chunk_offset"))
         slim["evtx_integrity_status"] = (
             "trailing-size-valid" if integrity.get("trailing_size_valid") else "trailing-size-unverified"
@@ -165,7 +164,6 @@ def triage_eventlog_details(details: Mapping[str, object]) -> dict[str, object]:
         slim["evtx_sequence_status"] = str(sequence.get("status") or "unknown")
         slim["evtx_channel_hint_source"] = str(indicators.get("channel_hint_source") or "unknown")
         slim["evtx_chunk_boundary_status"] = str(chunk_context.get("chunk_boundary_status") or "unknown")
-        slim["evtx_report_grade_status"] = str(report_grade.get("status") or "unknown")
         if chunk_offset is not None and chunk_offset >= EVTX_FILE_HEADER_SIZE:
             slim["evtx_chunk_index"] = (chunk_offset - EVTX_FILE_HEADER_SIZE) // EVTX_CHUNK_SIZE
     slim["record_projection"] = _triage_record_projection()

@@ -10,6 +10,7 @@ from typing import IO, Any
 
 from .evidence_json import decimal_number
 from .json_safe import json_default
+from .retired_details import without_retired_details
 from .stream_digest import update_digests
 
 ARTIFACT_RECORD_SCHEMA = "ArtifactRecordV1"
@@ -31,17 +32,46 @@ REQUIRED_ARTIFACT_RECORD_FIELDS = {
 REQUIRED_SOURCE_FIELDS = {"case_id", "source_id", "source_path", "offset", "length", "hashes"}
 LEGACY_ADAPTER_VERSION = "legacy-artifact-contract-adapter-v1"
 ARTIFACT_RECORD_FIELDS_SOURCE = "details"
-# artifact_id = "artifact-" + sha256(content)[:24] (+ "-N" for the N-th
+# WHY: provenance: these parsers read an export whose device is not at hand, or a browser store, mailbox or APK in part, so their
+# rows are to be compared with the source; the rows of other parsers say so themselves (``validation_required``, confidence).
+PARTIAL_READING_PARSERS = frozenset(
+    {
+        "android-apk",
+        "android-app-data-export",
+        "browser-ai-conversation-storage",
+        "browser-ai-usage",
+        "browser-history",
+        "browser-storage-sensitive-inventory",
+        "cloud-export",
+        "email-artifacts",
+        "macos-browser-history",
+        "mobile-export",
+    }
+)
+# WHY: file format: a Shell Link or a shellbag names an item by an ID list that is decoded in part; other rows of these parsers do not.
+PARTIAL_READING_TYPES = frozenset(
+    {
+        "recent-shortcut",
+        "recent-shortcut-invalid-content",
+        "shell-shortcut",
+        "shell-shortcut-invalid-content",
+        "shellbag-entry",
+    }
+)
+# WHY: provenance: artifact_id = "artifact-" + sha256(content)[:24] (+ "-N" for the N-th
 # identical sibling in one output). Content = family, type, parser, source
 # path/offset and the row's details without position/run-volatile keys, so
 # inserting or removing another row never changes an id (r3; the r2 scheme
-# hashed the row position), and without decoder-engine provenance keys (v3;
-# v2 hashed them). See docs/rapidtriage-output-schemas.md.
-ARTIFACT_ID_SCHEME = "content-sha256-v4"
+# hashed the row position), without decoder-engine provenance keys (v3;
+# v2 hashed them), without the extracted copy's own identity (v4) and without
+# the program's statements about the row (v5). See docs/rapidtriage-output-schemas.md.
+ARTIFACT_ID_SCHEME = "content-sha256-v5"
+"""v5 leaves out the parser version and what only the program says about a row (:func:`without_retired_details`); v4 hashed them."""
+ARTIFACT_ID_SCHEME_V4 = "content-sha256-v4"
 """v4 leaves out what only identifies the extracted copy (:func:`without_copy_host_times`); v3 hashed it."""
 ARTIFACT_ID_SCHEME_V3 = "content-sha256-v3"
 ARTIFACT_ID_SCHEME_V2 = "content-sha256-v2"
-ARTIFACT_ID_SCHEMES = (ARTIFACT_ID_SCHEME_V2, ARTIFACT_ID_SCHEME_V3, ARTIFACT_ID_SCHEME)
+ARTIFACT_ID_SCHEMES = (ARTIFACT_ID_SCHEME_V2, ARTIFACT_ID_SCHEME_V3, ARTIFACT_ID_SCHEME_V4, ARTIFACT_ID_SCHEME)
 ARTIFACT_ID_VOLATILE_DETAIL_KEYS = frozenset(
     {
         "source_index",
@@ -383,12 +413,7 @@ def build_artifact_record_v1_from_legacy(
     parser = str(details.get("parser") or provider_name or kind or "rapidtriage")
     parser_version = str(details.get("parser_version") or details.get("profile_version") or LEGACY_ADAPTER_VERSION)
     confidence = normalized_contract_confidence(row, details)
-    blockers = normalized_string_list(
-        details.get("commercial_grade_blockers")
-        or details.get("reportability_blockers")
-        or details.get("validation_blockers")
-        or []
-    )
+    blockers = normalized_string_list(details.get("commercial_grade_blockers") or [])
     legal_limitations = normalized_string_list(
         details.get("legal_limitations")
         or details.get("not_proof_of")
@@ -398,7 +423,10 @@ def build_artifact_record_v1_from_legacy(
     )
     validation_required = normalized_bool(
         details.get("validation_required"),
-        default=bool(blockers) or confidence < 0.99,
+        default=bool(blockers)
+        or confidence < 0.99
+        or details.get("parser") in PARTIAL_READING_PARSERS
+        or artifact_type in PARTIAL_READING_TYPES,
     )
     commercial_ready = normalized_bool(
         details.get("commercial_grade_ready"),
@@ -708,7 +736,8 @@ def artifact_content_digest(
     scheme: str = ARTIFACT_ID_SCHEME,
 ) -> str:
     """sha256 over the row content that identifies it (no row position). ``scheme``
-    ``content-sha256-v3`` keeps the host times of an extracted copy (ids written before v4),
+    ``content-sha256-v4`` keeps the parser version and the program's statements about the row
+    (ids written before v5), ``content-sha256-v3`` also the host times of an extracted copy (ids written before v4),
     ``content-sha256-v2`` also the decoder-engine provenance keys (ids written before v3)."""
     keep_engine_keys = scheme == ARTIFACT_ID_SCHEME_V2
     source = record_core.get("source") if isinstance(record_core.get("source"), Mapping) else {}
@@ -718,8 +747,10 @@ def artifact_content_digest(
         if str(key) not in ARTIFACT_ID_VOLATILE_DETAIL_KEYS
         and (keep_engine_keys or not str(key).startswith(ARTIFACT_ID_ENGINE_PROVENANCE_PREFIXES))
     }
-    if scheme == ARTIFACT_ID_SCHEME:
+    if scheme in (ARTIFACT_ID_SCHEME, ARTIFACT_ID_SCHEME_V4):
         stable_details = without_copy_host_times(stable_details)
+    if scheme == ARTIFACT_ID_SCHEME:
+        stable_details = without_retired_details(stable_details)
     material = {
         "family": record_core.get("artifact_family"),
         "type": record_core.get("artifact_type"),
@@ -750,8 +781,8 @@ def rekey_artifact_ids(rows: Iterable[Mapping[str, object]]) -> Iterator[dict[st
     """Per stored row of one output (in output order), its id under each scheme.
 
     ``rows`` are profile-expanded rows of one per-kind output (``iter_artifact_output_rows``).
-    Yields ``row_index``, ``stored_artifact_id``, the ``content-sha256-v2``, ``-v3`` and
-    ``-v4`` ids (``-N`` suffixes replayed per scheme) and ``stored_matches``: the
+    Yields ``row_index``, ``stored_artifact_id``, the ``content-sha256-v2``, ``-v3``, ``-v4`` and
+    ``-v5`` ids (``-N`` suffixes replayed per scheme) and ``stored_matches``: the
     schemes whose id equals the stored one. Rows without an ArtifactRecordV1 are skipped."""
     allocators = {scheme: ArtifactIdAllocator() for scheme in ARTIFACT_ID_SCHEMES}
     for index, row in enumerate(rows):

@@ -5,17 +5,21 @@ from __future__ import annotations
 from collections import Counter
 from collections.abc import Mapping
 
-from ..._shared import counter_items, mapping_field, read_u32
+from ..._shared import counter_items, read_u32
 from .constants import (
     EVTX_FIELD_DECODED_STATUSES,
     EVTX_RECORD_HEADER_SIZE,
     EVTX_RECORD_MAGIC,
     NATIVE_EVTX_BINXML_STATUS,
-    NATIVE_EVTX_REPORT_GRADE_BLOCKERS,
 )
 from .evtx_regions import NativeEvtxRecordCandidate
 from .values import list_field
 
+_RECOVERY_CANDIDATE_CLASSES = {
+    "recoverable-record": "allocated-live-record",
+    "slack-or-deleted-record-candidate": "slack-or-deleted-record",
+    "corrupt-record-candidate": "corrupt-or-truncated-record",
+}
 
 def native_evtx_record_integrity(record_blob: bytes, offset: int) -> dict[str, object]:
     declared_size = read_u32(record_blob, 4)
@@ -153,55 +157,13 @@ def native_evtx_recovery_validation_profile(
     recovery_evidence: Mapping[str, object],
 ) -> dict[str, object]:
     status = str(recovery_context.get("status") or "")
-    allocation_status = str(recovery_context.get("allocation_status") or "")
-    if status == "recoverable-record":
-        fixture_class = "allocated-live-record"
-        required_checks = [
-            "record-header-size-trailer-match",
-            "chunk-boundary-context-valid",
-            "binxml-field-decode-review",
-        ]
-    elif status == "slack-or-deleted-record-candidate":
-        fixture_class = "slack-or-deleted-record"
-        required_checks = [
-            "second-parser-record-offset-confirmation",
-            "chunk-free-space-boundary-confirmation",
-            "adjacent-record-sequence-review",
-            "known-answer-deleted-record-fixture-match",
-        ]
-    elif status == "corrupt-record-candidate":
-        fixture_class = "corrupt-or-truncated-record"
-        required_checks = [
-            "second-parser-corrupt-record-confirmation",
-            "record-size-and-eof-boundary-review",
-            "manual-hex-offset-review",
-            "known-answer-corrupt-record-fixture-match",
-        ]
-    else:
-        fixture_class = "unknown-recovery-candidate"
-        required_checks = [
-            "manual-hex-offset-review",
-            "second-parser-confirmation",
-            "known-answer-fixture-match",
-        ]
     return {
         "profile_version": "evtx-recovery-validation-v1",
-        "candidate_class": fixture_class,
+        "candidate_class": _RECOVERY_CANDIDATE_CLASSES.get(status, "unknown-recovery-candidate"),
         "recovery_status": status,
-        "allocation_status": allocation_status,
+        "allocation_status": str(recovery_context.get("allocation_status") or ""),
         "confidence": float(recovery_context.get("confidence") or 0),
-        "reportable_without_secondary_validation": False,
-        "reportability_decision": native_evtx_recovery_reportability_decision(
-            status=status,
-            recovery_context=recovery_context,
-            recovery_evidence=recovery_evidence,
-        ),
-        "required_independent_checks": required_checks,
         "evidence_reasons": list(list_field(recovery_evidence, "evidence_reasons")),
-        "known_answer_corpus_requirement": (
-            "Validate this candidate class against live, slack/deleted, and corrupt/truncated EVTX fixtures "
-            "before using it as standalone testimony."
-        ),
     }
 
 
@@ -273,30 +235,6 @@ def native_evtx_recovery_confidence_assessment(
     }
 
 
-def native_evtx_recovery_reportability_decision(
-    *,
-    status: str,
-    recovery_context: Mapping[str, object],
-    recovery_evidence: Mapping[str, object],
-) -> dict[str, object]:
-    blockers = ["secondary-parser-validation-required", "known-answer-corpus-validation-required"]
-    if status != "recoverable-record":
-        blockers.append("candidate-not-live-allocated-record")
-    if recovery_evidence.get("evidence_reasons"):
-        blockers.append("candidate-evidence-reasons-present")
-    return {
-        "decision": "do-not-report-as-fact",
-        "allowed_use": "triage-pivot-only",
-        "confidence_band": str(recovery_context.get("confidence_band") or ""),
-        "blockers": sorted(set(blockers)),
-        "required_before_report": [
-            "record offset confirmed by a second parser or manual hex review",
-            "source EVTX hash and chunk context attached",
-            "known-answer or case-specific validation note attached",
-        ],
-    }
-
-
 def native_evtx_validation_required(binxml_status: str, recovery_context: Mapping[str, object]) -> bool:
     return bool(recovery_context.get("validation_required")) or binxml_status not in {
         "basic-rendered",
@@ -347,126 +285,3 @@ def native_evtx_validation_checks(
     )
     checks["requires_second_parser"] = bool(recovery_context.get("validation_required")) or checks["binxml_status"] == NATIVE_EVTX_BINXML_STATUS
     return checks
-
-
-def native_evtx_validation_matrix(
-    integrity: Mapping[str, object],
-    chunk_context: Mapping[str, object],
-    recovery_context: Mapping[str, object],
-    binxml: Mapping[str, object],
-) -> list[dict[str, object]]:
-    binxml_status = str(binxml.get("status") or NATIVE_EVTX_BINXML_STATUS) if isinstance(binxml, Mapping) else NATIVE_EVTX_BINXML_STATUS
-    return [
-        {
-            "id": "record-magic",
-            "label": "EVTX record magic",
-            "passed": bool(integrity.get("magic_valid")),
-            "severity": "critical",
-            "detail": "Record starts with the EVTX record marker.",
-        },
-        {
-            "id": "declared-size",
-            "label": "Declared record size",
-            "passed": bool(integrity.get("declared_size_valid")),
-            "severity": "critical",
-            "detail": f"declared={integrity.get('declared_size', 0)} observed={integrity.get('actual_size', 0)}",
-        },
-        {
-            "id": "trailing-size",
-            "label": "Trailing record size",
-            "passed": bool(integrity.get("trailing_size_valid")),
-            "severity": "high",
-            "detail": f"trailing={integrity.get('trailing_size', 0)}",
-        },
-        {
-            "id": "chunk-context",
-            "label": "Chunk boundary context",
-            "passed": bool(chunk_context.get("chunk_signature_valid")),
-            "severity": "medium",
-            "detail": str(chunk_context.get("chunk_boundary_status") or chunk_context.get("chunk_validation_status") or ""),
-        },
-        {
-            "id": "allocation-region",
-            "label": "Allocated/slack region",
-            "passed": str(recovery_context.get("allocation_status") or "") == "allocated-or-live-record",
-            "severity": "high",
-            "detail": str(recovery_context.get("allocation_status") or ""),
-        },
-        {
-            "id": "binxml-field-decode",
-            "label": "BinXML field decode",
-            "passed": binxml_status in EVTX_FIELD_DECODED_STATUSES,
-            "severity": "high",
-            "detail": binxml_status,
-        },
-        {
-            "id": "deleted-corrupt-caution",
-            "label": "Deleted/corrupt caution",
-            "passed": str(recovery_context.get("status") or "") == "recoverable-record",
-            "severity": "critical",
-            "detail": str(recovery_context.get("status") or ""),
-        },
-    ]
-
-
-def native_evtx_report_grade_assessment(details: Mapping[str, object]) -> dict[str, object]:
-    blockers: list[str] = []
-    checks = mapping_field(details, "evtx_validation_checks")
-    message = mapping_field(details, "message_rendering")
-    recovery = mapping_field(details, "evtx_recovery_context")
-    chunk = mapping_field(details, "evtx_chunk_context")
-    trusted_diff = mapping_field(details, "evtx_trusted_tool_record_diff")
-    message_diff = mapping_field(details, "evtx_message_rendering_diff")
-    recovery_diff = mapping_field(details, "evtx_recovery_corpus_diff")
-    binxml_status = str(details.get("evtx_binxml_status") or details.get("binxml_status") or checks.get("binxml_status") or "")
-
-    if not checks.get("passes_basic_record_integrity"):
-        blockers.append("record-integrity-not-proven")
-    if binxml_status not in EVTX_FIELD_DECODED_STATUSES:
-        blockers.append("full-binxml-field-decoding-required")
-    if not chunk.get("chunk_signature_valid"):
-        blockers.append("chunk-boundary-not-validated")
-    if recovery.get("status") != "recoverable-record":
-        blockers.append("deleted-or-corrupt-record-independent-validation-required")
-    provider_resource_resolved = bool(
-        mapping_field(message, "provenance").get("provider_message_resource_resolved")
-    )
-    if message.get("provider_resource_required") and not provider_resource_resolved:
-        blockers.append("provider-message-resource-rendering-required")
-    if details.get("validation_required"):
-        blockers.append("native-record-validation-required")
-
-    cleared: set[str] = set()
-    if trusted_diff.get("status") == "pass":
-        cleared.add("trusted-tool-record-diff-required")
-    if message_diff.get("status") == "pass":
-        cleared.add("trusted-rendered-message-diff-required")
-    if recovery_diff.get("status") == "pass":
-        cleared.add("deleted-corrupt-recovery-corpus-diff-required")
-    if provider_resource_resolved:
-        cleared.add("provider-message-resource-rendering-not-implemented")
-    blockers.extend(blocker for blocker in NATIVE_EVTX_REPORT_GRADE_BLOCKERS if blocker not in cleared)
-    blockers = sorted(set(blockers))
-    report_grade_ready = not blockers
-    if report_grade_ready:
-        status = "report-grade-ready"
-    elif checks.get("passes_basic_record_integrity") and binxml_status in EVTX_FIELD_DECODED_STATUSES:
-        status = "triage-checks-passed-report-grade-blocked"
-    else:
-        status = "validation-required"
-
-    return {
-        "report_grade_ready": report_grade_ready,
-        "status": status,
-        "blockers": blockers,
-        "validated_strengths": [
-            item["id"]
-            for item in details.get("evtx_validation_matrix", [])
-            if isinstance(item, Mapping) and item.get("passed")
-        ],
-        "commercial_gap_ids": ["#1", "#2", "#3"],
-        "next_validation_step": (
-            "Compare this row against an external EVTX parser export and provider message resource rendering before "
-            "using native EVTX rows as report-grade testimony."
-        ),
-    }

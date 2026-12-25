@@ -8,17 +8,10 @@ import unittest
 import zipfile
 from pathlib import Path
 
-from rapidtriage.cli import build_parser, main
+from rapidtriage.cli import main
 
 
 class RapidTriageGenericDocumentsTests(unittest.TestCase):
-    def test_parser_exposes_generic_documents_collector_kind(self) -> None:
-        parser = build_parser()
-        commands = parser._subparsers._group_actions[0].choices
-        help_text = commands["artifacts"].format_help()
-
-        self.assertIn("generic-documents", help_text)
-
     def test_generic_documents_collects_sticky_notes_and_local_llm_inventory(self) -> None:
         with tempfile.TemporaryDirectory() as tmp_dir:
             root = Path(tmp_dir)

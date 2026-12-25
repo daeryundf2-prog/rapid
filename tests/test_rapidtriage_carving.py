@@ -7,18 +7,11 @@ import tempfile
 import unittest
 from pathlib import Path
 
-from rapidtriage.cli import build_parser, main
+from rapidtriage.cli import main
 from rapidtriage.core.carving import run_bounded_carving
 
 
 class RapidTriageCarvingTests(unittest.TestCase):
-    def test_parser_exposes_carve_subcommand(self) -> None:
-        parser = build_parser()
-        commands = parser._subparsers._group_actions[0].choices
-
-        self.assertIn("carve", commands)
-        self.assertIn("--max-candidates", commands["carve"].format_help())
-
     def test_bounded_carving_reports_offsets_and_hashes_without_extracting(self) -> None:
         with tempfile.TemporaryDirectory() as tmp_dir:
             root = Path(tmp_dir) / "case"

@@ -1,19 +1,12 @@
-"""Conversation threads, viewer payload and manifest of an email source."""
+"""Conversation threads and viewer payload of an email source."""
 
 from __future__ import annotations
 
 import hashlib
 import re
-from collections.abc import Mapping, Sequence
+from collections.abc import Mapping
 from datetime import datetime, timezone
-from pathlib import Path
 
-from ..constants import (
-    EMAIL_PREVIEW_MESSAGE_LIMIT,
-    EMAIL_VIEWER_TRUSTED_DIFF_BLOCKER,
-    VIEWER_WORKFLOW_GAP_IDS,
-)
-from ..helpers import stable_payload_sha256
 from .messages import parsed_message_date
 
 
@@ -88,107 +81,13 @@ def build_email_conversation_viewer(
                     "reply_headers_present": any(bool(row.get("in_reply_to") or row.get("references")) for row in rows),
                     "body_preview_present": any(bool(row.get("body_preview")) for row in rows),
                     "attachment_inventory_present": any(int(row.get("attachment_count") or 0) > 0 for row in rows),
-                    "mailbox_known_answer_validated": False,
                 },
             }
         )
     return {
-        "commercial_gap_ids": [VIEWER_WORKFLOW_GAP_IDS["email"]],
         "thread_count": len(thread_rows),
         "threads": thread_rows,
-        "review_hint": "Review thread order, participants, attachments, and source message headers before reporting email conversation conclusions.",
     }
-
-
-def build_email_conversation_manifest(
-    *,
-    source_path: Path,
-    messages: Sequence[Mapping[str, object]],
-    conversation: Mapping[str, object],
-    attachment_profile: Mapping[str, object],
-) -> dict[str, object]:
-    message_entries: list[dict[str, object]] = []
-    for message in messages[:EMAIL_PREVIEW_MESSAGE_LIMIT]:
-        body_preview = str(message.get("body_preview") or "")
-        attachments = message.get("attachments") if isinstance(message.get("attachments"), Sequence) else []
-        attachment_rows = [
-            {
-                "index": attachment.get("index"),
-                "filename": str(attachment.get("filename") or ""),
-                "content_type": str(attachment.get("content_type") or ""),
-                "size": attachment.get("size"),
-                "sha256": str(attachment.get("sha256") or ""),
-            }
-            for attachment in attachments
-            if isinstance(attachment, Mapping)
-        ]
-        message_core = {
-            "index": message.get("index"),
-            "subject": str(message.get("subject") or ""),
-            "from": str(message.get("from") or ""),
-            "to": str(message.get("to") or ""),
-            "cc": str(message.get("cc") or ""),
-            "date": str(message.get("date") or ""),
-            "message_id": str(message.get("message_id") or ""),
-            "in_reply_to": str(message.get("in_reply_to") or ""),
-            "references_sha256": hashlib.sha256(str(message.get("references") or "").encode("utf-8", errors="replace")).hexdigest(),
-            "body_preview_sha256": hashlib.sha256(body_preview.encode("utf-8", errors="replace")).hexdigest() if body_preview else "",
-            "attachment_count": int(message.get("attachment_count") or 0),
-            "attachments": attachment_rows,
-        }
-        message_entries.append({**message_core, "message_hash": stable_payload_sha256(message_core)})
-    thread_entries: list[dict[str, object]] = []
-    threads = conversation.get("threads") if isinstance(conversation.get("threads"), Sequence) else []
-    for thread in threads:
-        if not isinstance(thread, Mapping):
-            continue
-        thread_core = {
-            "thread_id": str(thread.get("thread_id") or ""),
-            "subject": str(thread.get("subject") or ""),
-            "message_count": int(thread.get("message_count") or 0),
-            "participants": list(thread.get("participants") or []),
-            "first_date": str(thread.get("first_date") or ""),
-            "last_date": str(thread.get("last_date") or ""),
-            "attachment_count": int(thread.get("attachment_count") or 0),
-            "message_order": [
-                {
-                    "index": row.get("index"),
-                    "date": str(row.get("date") or ""),
-                    "message_id": str(row.get("message_id") or ""),
-                    "reply_to": str(row.get("reply_to") or ""),
-                }
-                for row in thread.get("message_order", [])
-                if isinstance(row, Mapping)
-            ],
-        }
-        thread_entries.append({**thread_core, "thread_hash": stable_payload_sha256(thread_core)})
-    manifest_core: dict[str, object] = {
-        "manifest_version": "email-conversation-source-manifest-v1",
-        "item_number": 55,
-        "commercial_gap_ids": [VIEWER_WORKFLOW_GAP_IDS["email"]],
-        "path": str(source_path),
-        "name": source_path.name,
-        "message_count": len(messages),
-        "bounded_message_count": len(message_entries),
-        "thread_count": len(thread_entries),
-        "message_hash_count": sum(1 for message in message_entries if message.get("message_hash")),
-        "thread_hash_count": sum(1 for thread in thread_entries if thread.get("thread_hash")),
-        "attachment_package_count": int(attachment_profile.get("attachment_count") or 0),
-        "source_viewer_locator": {
-            "viewer": "source-email-conversation",
-            "path": str(source_path),
-            "open_action": "open-email-conversation-thread-view",
-        },
-        "messages": message_entries,
-        "threads": thread_entries,
-        "blockers": [
-            "native-pst-ost-msg-conversation-view-not-implemented",
-            "deleted-mailbox-item-recovery-not-implemented",
-            EMAIL_VIEWER_TRUSTED_DIFF_BLOCKER,
-        ],
-        "commercial_claim_allowed": False,
-    }
-    return {**manifest_core, "manifest_hash": stable_payload_sha256(manifest_core)}
 
 
 def email_thread_key(message: Mapping[str, object]) -> str:

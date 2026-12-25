@@ -52,13 +52,12 @@ from rapidtriage.core.json_stream import (
 )
 from rapidtriage.core.run import (
     RUN_PROFILES,
-    build_preview_sandbox_run_policy_manifest,
     build_run_source_record,
     build_run_summary,
-    build_sqlite_fts_run_optimization_manifest,
     record_run_checkpoint,
     write_run_checkpoints,
 )
+from rapidtriage.core.run.memory import memory_cap_ledger
 from rapidtriage.core.run_report import build_run_report
 from rapidtriage.core.timeline import build_timeline_report, run_timeline
 
@@ -191,7 +190,6 @@ def disk_image_result(
         recovered_root_manifest=dict(disk_image_meta.get("recovered_root_manifest", {})),
         command_history=tuple(disk_image_meta.get("command_history", [])),
         warnings=tuple(disk_image_meta.get("warnings", [])),
-        commercial_grade_ready=bool(disk_image_meta.get("commercial_grade_ready", False)),
     )
 
 
@@ -301,8 +299,6 @@ def main() -> int:
     scheduler_path = output_dir / "rapidtriage-parser-scheduler.json"
     parser_crash_ledger_path = output_dir / "rapidtriage-parser-crash-isolation.json"
     memory_cap_ledger_path = output_dir / "rapidtriage-memory-cap-enforcement.json"
-    preview_sandbox_policy_path = output_dir / "rapidtriage-preview-sandbox-policy.json"
-    sqlite_fts_optimization_path = output_dir / "rapidtriage-sqlite-fts-optimization.json"
 
     for required in (manifest_path, docs_path, files_path, disk_image_metadata_path, fingerprint_path):
         if not required.is_file():
@@ -427,8 +423,6 @@ def main() -> int:
         "parser_scheduler": scheduler_path,
         "parser_crash_isolation": parser_crash_ledger_path,
         "memory_cap_enforcement": memory_cap_ledger_path,
-        "preview_sandbox_policy": preview_sandbox_policy_path,
-        "sqlite_fts_optimization": sqlite_fts_optimization_path,
         "manifest": manifest_path,
         "docs": docs_path,
         **docs_index_output,
@@ -443,11 +437,6 @@ def main() -> int:
         "report": report_path,
         "disk_image": disk_image_metadata_path,
     }
-    preview_sandbox_policy = build_preview_sandbox_run_policy_manifest(outputs=outputs)
-    write_result(preview_sandbox_policy, preview_sandbox_policy_path)
-    sqlite_fts_optimization = build_sqlite_fts_run_optimization_manifest(outputs=outputs)
-    write_result(sqlite_fts_optimization, sqlite_fts_optimization_path)
-
     write_run_checkpoints(
         checkpoint_path,
         output_dir=output_dir,
@@ -496,24 +485,17 @@ def main() -> int:
             },
             "parser_crash_isolation_ledger": parser_crash_ledger,
             "memory_cap_stage_checks": [],
-            "preview_sandbox_policy": preview_sandbox_policy,
-            "sqlite_fts_optimization": sqlite_fts_optimization,
             "completion": {
                 "mode": "streamed-stage-completion",
                 "note": "downstream stages were produced by scripts/complete-run.py "
                 "because upstream outputs exceed safe json.load limits",
             },
         },
-        source=build_run_source_record(input_root, image_result=image_result, outputs=outputs),
+        source=build_run_source_record(input_root, image_result=image_result),
     )
     audit_output = output_dir / "rapidtriage-run-audit.json"
     summary_payload["audit"] = str(audit_output)
-    memory_cap_manifest = summary_payload.get("processing", {}).get("memory_cap_enforcement", {}).get(
-        "memory_cap_enforcement_manifest",
-        {},
-    )
-    if isinstance(memory_cap_manifest, dict) and memory_cap_manifest:
-        write_result(memory_cap_manifest, memory_cap_ledger_path)
+    write_result(memory_cap_ledger(memory_cap_bytes=0, stage_checks=[]), memory_cap_ledger_path)
     report_path.write_text(
         build_run_report(
             summary_payload,

@@ -24,7 +24,7 @@ import logging
 import os
 import shutil
 import time
-from collections.abc import Mapping
+from collections.abc import Callable, Mapping
 from pathlib import Path
 
 from ..analysis_state import STATE_FILE_NAME
@@ -43,9 +43,7 @@ LOGGER = logging.getLogger(__name__)
 
 TRIAGE_ANALYSIS_KIND = "triage-flags"
 TRIAGE_ANALYSIS_LABEL = "특이사항"
-TRIAGE_ANALYSIS_UNIT = "행 소스"
-RUN_STAGE_ANALYSIS_PREFIX = "run-triage-flags"
-STEP_NAME = "triage-flags"
+ANALYSIS_UNIT = "행 소스"
 # Mirrors api.app.analyses (the core layer does not import the API package).
 ANALYSES_DIR_NAME = "analyses"
 ROWS_FILE_NAME = "rows.jsonl"
@@ -94,14 +92,14 @@ def new_stage_analysis_id(root: Path, prefix: str) -> str:
             return analysis_id
 
 
-def _remove_older_generations(root: Path, *, keep: str) -> None:
+def _remove_older_generations(root: Path, prefix: str, *, keep: str, unsuffixed: bool) -> None:
     """Delete earlier run-stage generations (best effort: one an API reader holds open stays until next time)."""
     try:
         children = [child for child in root.iterdir() if child.is_dir()]
     except OSError:
         return
     for child in children:
-        if child.name != keep and (child.name == RUN_STAGE_ANALYSIS_PREFIX or child.name.startswith(f"{RUN_STAGE_ANALYSIS_PREFIX}-")):
+        if child.name != keep and (child.name.startswith(f"{prefix}-") or (unsuffixed and child.name == prefix)):
             shutil.rmtree(child, ignore_errors=True)
 
 
@@ -140,27 +138,40 @@ def limit_messages(summary: Mapping[str, object]) -> list[str]:
     return messages
 
 
-def run_triage_stage(
+def run_analysis_stage(
     output_dir: Path,
+    engine: Callable[..., dict[str, object]],
     *,
+    kind: str,
+    label: str,
+    output_name: str,
+    progress_label: str,
+    summary_keys: tuple[str, ...],
+    failure_text: Callable[[Exception], str],
+    results: Callable[[Mapping[str, object]], tuple[list[str], dict[str, object]]],
+    logger: logging.Logger,
+    unsuffixed_generations: bool = False,
     artifact_outputs: Mapping[str, Path],
-    artifact_payloads: Mapping[str, Mapping[str, object]] | None = None,
-    files_path: Path | None = None,
-    files_payload: Mapping[str, object] | None = None,
+    artifact_payloads: Mapping[str, Mapping[str, object]] | None,
+    files_path: Path | None,
+    files_payload: Mapping[str, object] | None,
 ) -> dict[str, object]:
-    """Run the engine over a run's outputs into a new ``analyses/run-triage-flags-<time>/``; returns the run-summary step row."""
+    """Run ``engine`` over a run's outputs into a new ``analyses/run-<kind>-<time>/``; returns the run-summary step row.
+
+    ``results`` gives the warnings and the step's own fields from the engine's summary;
+    ``unsuffixed_generations`` also removes an older generation whose folder has no time in its name."""
     root = Path(output_dir) / ANALYSES_DIR_NAME
-    analysis_id = new_stage_analysis_id(root, RUN_STAGE_ANALYSIS_PREFIX)
+    prefix = f"run-{kind}"
+    analysis_id = new_stage_analysis_id(root, prefix)
     directory = root / analysis_id
-    state_path = directory / STATE_FILE_NAME
     started_at = _utc_now()
     started = time.monotonic()
-    step: dict[str, object] = {"name": STEP_NAME, "analysis_id": analysis_id, "output": str(directory / FLAGS_FILE_NAME)}
+    step: dict[str, object] = {"name": kind, "analysis_id": analysis_id, "output": str(directory / output_name)}
+    sources: list[str] = []
     try:
         directory.mkdir(parents=True, exist_ok=False)
         (directory / ROWS_FILE_NAME).touch()
-        sources: list[str] = []
-        summary = run_triage_flags(
+        summary = engine(
             TriageInputs(
                 output_dir=Path(output_dir),
                 artifact_payloads=dict(artifact_outputs),
@@ -170,15 +181,15 @@ def run_triage_stage(
             ),
             directory,
             source_label="run-stage",
-            progress=stage_progress("특이사항 규칙 적용 중", sources, artifact_payloads or {}),
+            progress=stage_progress(progress_label, sources, artifact_payloads or {}),
         )
-    except Exception as exc:  # the run never fails on the triage pass
-        LOGGER.exception("triage-flags run step failed")
+    except Exception as exc:  # WHY: evidence outputs stay usable when one analysis pass fails
+        logger.exception("%s run step failed", kind)
         step.update(
             {
                 "status": "failed_isolated",
                 "warning_level": "warning",
-                "warning_messages": [f"특이사항 단계 실패: {type(exc).__name__}: {exc}"[:300]],
+                "warning_messages": [failure_text(exc)],
                 "elapsed_seconds": round(time.monotonic() - started, 3),
                 "reused": False,
             }
@@ -190,8 +201,8 @@ def run_triage_stage(
         "version": ANALYSIS_STATE_VERSION,
         "analysis_id": analysis_id,
         "run_id": None,
-        "kind": TRIAGE_ANALYSIS_KIND,
-        "label": TRIAGE_ANALYSIS_LABEL,
+        "kind": kind,
+        "label": label,
         "status": "completed",
         "options": {"source": "run-stage"},
         "created_at": started_at,
@@ -199,37 +210,27 @@ def run_triage_stage(
         "finished_at": finished_at,
         "elapsed_s": elapsed,
         "cancel_requested_at": None,
-        "progress": {"done": len(sources), "total": len(sources), "unit": TRIAGE_ANALYSIS_UNIT, "message": "완료", "percent": 100.0},
+        "progress": {"done": len(sources), "total": len(sources), "unit": ANALYSIS_UNIT, "message": "완료", "percent": 100.0},
         "row_count": 0,
         "output_dir": str(directory),
         "rows_path": str(directory / ROWS_FILE_NAME),
-        "summary": {"source": "run-stage", **{key: summary.get(key) for key in SUMMARY_STATE_KEYS}},
+        "summary": {"source": "run-stage", **{key: summary.get(key) for key in summary_keys}},
         "error": None,
     }
-    errors = summary.get("rule_errors") if isinstance(summary.get("rule_errors"), Mapping) else {}
-    messages = [f"특이사항 규칙 오류 {len(errors)}종(요약의 rule_errors 참조)"] if errors else []
-    messages.extend(limit_messages(summary))
-    coverage = summary.get("coverage") if isinstance(summary.get("coverage"), Mapping) else {}
-    if summary.get("status") == "partial":
-        incomplete = ", ".join(str(kind) for kind in coverage.get("incomplete") or [])
-        messages.append(f"특이사항 일부만 계산됨: 끝까지 읽지 못한 소스({incomplete})의 나머지 행에는 특이사항이 없습니다")
+    messages, fields = results(summary)
     state_written = True
     try:
-        _write_state(state_path, state)
+        _write_state(directory / STATE_FILE_NAME, state)
     except OSError as exc:
         state_written = False
-        messages.append(f"특이사항 상태 파일을 쓰지 못했습니다: {exc}"[:300])
+        messages.append(f"{label} 상태 파일을 쓰지 못했습니다: {exc}"[:300])
     if state_written:
-        _remove_older_generations(root, keep=analysis_id)
+        _remove_older_generations(root, prefix, keep=analysis_id, unsuffixed=unsuffixed_generations)
     step.update(
         {
             "status": "completed" if state_written else "failed_isolated",
             "coverage": "complete" if summary.get("status") != "partial" else "partial",
-            "flagged_rows": summary.get("flagged_rows"),
-            "flag_count": summary.get("flag_count"),
-            "rules_not_evaluated_count": len(summary.get("not_evaluated") or []),
-            "rows_by_best_grade": summary.get("rows_by_best_grade"),
-            "catalog_version": summary.get("catalog_version"),
+            **fields,
             "elapsed_seconds": elapsed,
             "warning_level": "warning" if messages else "none",
             "warning_messages": messages,
@@ -237,3 +238,48 @@ def run_triage_stage(
         }
     )
     return step
+
+
+def _triage_results(summary: Mapping[str, object]) -> tuple[list[str], dict[str, object]]:
+    errors = summary.get("rule_errors") if isinstance(summary.get("rule_errors"), Mapping) else {}
+    messages = [f"특이사항 규칙 오류 {len(errors)}종(요약의 rule_errors 참조)"] if errors else []
+    messages.extend(limit_messages(summary))
+    coverage = summary.get("coverage") if isinstance(summary.get("coverage"), Mapping) else {}
+    if summary.get("status") == "partial":
+        incomplete = ", ".join(str(kind) for kind in coverage.get("incomplete") or [])
+        messages.append(f"특이사항 일부만 계산됨: 끝까지 읽지 못한 소스({incomplete})의 나머지 행에는 특이사항이 없습니다")
+    return messages, {
+        "flagged_rows": summary.get("flagged_rows"),
+        "flag_count": summary.get("flag_count"),
+        "rules_not_evaluated_count": len(summary.get("not_evaluated") or []),
+        "rows_by_best_grade": summary.get("rows_by_best_grade"),
+        "catalog_version": summary.get("catalog_version"),
+    }
+
+
+def run_triage_stage(
+    output_dir: Path,
+    *,
+    artifact_outputs: Mapping[str, Path],
+    artifact_payloads: Mapping[str, Mapping[str, object]] | None = None,
+    files_path: Path | None = None,
+    files_payload: Mapping[str, object] | None = None,
+) -> dict[str, object]:
+    """The rule engine as a run step (:func:`run_analysis_stage`)."""
+    return run_analysis_stage(
+        output_dir,
+        run_triage_flags,
+        kind=TRIAGE_ANALYSIS_KIND,
+        label=TRIAGE_ANALYSIS_LABEL,
+        output_name=FLAGS_FILE_NAME,
+        progress_label="특이사항 규칙 적용 중",
+        summary_keys=SUMMARY_STATE_KEYS,
+        failure_text=lambda exc: f"특이사항 단계 실패: {type(exc).__name__}: {exc}"[:300],
+        results=_triage_results,
+        logger=LOGGER,
+        unsuffixed_generations=True,
+        artifact_outputs=artifact_outputs,
+        artifact_payloads=artifact_payloads,
+        files_path=files_path,
+        files_payload=files_payload,
+    )

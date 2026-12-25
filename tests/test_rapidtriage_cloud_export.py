@@ -15,19 +15,13 @@ from rapidtriage.artifacts.cloud import (
     values,
 )
 from rapidtriage.artifacts.cloud.collection import CloudSkips, collect_cloud_json
+from rapidtriage.artifacts.cloud.records import build_record
 from rapidtriage.artifacts.cloud.scope import CloudExportScope
 from rapidtriage.artifacts.cloud.values import CsvExportRows
-from rapidtriage.cli import build_parser, main
+from rapidtriage.cli import main
 
 
 class RapidTriageCloudExportTests(unittest.TestCase):
-    def test_parser_exposes_cloud_export_collector_kind(self) -> None:
-        parser = build_parser()
-        commands = parser._subparsers._group_actions[0].choices
-        help_text = commands["artifacts"].format_help()
-
-        self.assertIn("cloud-export", help_text)
-
     def test_cloud_export_collects_iaas_audit_rows(self) -> None:
         with tempfile.TemporaryDirectory() as tmp_dir:
             root = Path(tmp_dir)
@@ -67,8 +61,16 @@ class RapidTriageCloudExportTests(unittest.TestCase):
             self.assertEqual(details["principal"], "arn:aws:iam::123456789012:user/alice")
             self.assertEqual(details["ip_address"], "198.51.100.10")
             self.assertIn("identity-privilege-action", details["risk_flags"])
-            self.assertIn("#40", details["commercial_gap_ids"])
             self.assertEqual(details["cloud_family"], "iaas-cloud")
+
+    def test_every_cloud_row_says_that_deletion_and_completeness_were_not_checked(self) -> None:
+        for artifact_type in ("mail", "file", "message", "audit", "location", "activity", "iaas-audit"):
+            with self.subTest(artifact_type=artifact_type):
+                row = build_record(
+                    Path("export.json"), artifact_type=f"cloud-{artifact_type}", source_index=0, source_hashes={},
+                    details={"service": "aws-cloudtrail" if artifact_type == "iaas-audit" else "microsoft-365"},
+                )
+                self.assertIn("completeness of the provider's export were not checked", row.details["legal_limitations"][0])
 
     def test_takeout_zero_coordinates_are_distinct_from_missing_coordinates(self) -> None:
         with tempfile.TemporaryDirectory() as tmp_dir:
@@ -206,28 +208,6 @@ class RapidTriageCloudExportTests(unittest.TestCase):
             self.assertIn("provider-export-archive", details["risk_flags"])
             self.assertIn("contains-mail-export", details["risk_flags"])
             self.assertIn("contains-location-export", details["risk_flags"])
-            gate = details["core_accuracy_gates"][0]
-            self.assertIn("cloud provider archive manifest", gate["satisfied_checks"])
-            self.assertIn(
-                f"cloud_archive_manifest_sha256:{manifest['manifest_sha256']}",
-                gate["evidence_refs"],
-            )
-            uplift = details["commercial_uplift_evidence"]
-            self.assertIn(
-                f"cloud_archive_manifest_sha256:{manifest['manifest_sha256']}",
-                uplift["source_refs"],
-            )
-            self.assertTrue(
-                uplift["functional_priority_profile"]["implemented_controls"]["cloud_archive_manifest_emitted"]
-            )
-            self.assertEqual(
-                uplift["functional_priority_profile"]["implemented_controls"]["cloud_archive_entry_count"],
-                6,
-            )
-            self.assertIn(
-                "cloud-provider-archive-manifest-emitted",
-                uplift["functional_priority_profile"]["passed_validation_check_ids"],
-            )
             archive_mail = next(
                 item
                 for item in payload["artifacts"]
@@ -252,29 +232,6 @@ class RapidTriageCloudExportTests(unittest.TestCase):
             self.assertTrue(mail_details["validation_checks"]["gmail_thread_profile_emitted"])
             self.assertIn("archive_entry_name", mail_details["google_takeout_parser_manifest"]["row_citation"]["row_pivots"])
             self.assertIn("thread_root_id", mail_details["google_takeout_parser_manifest"]["row_citation"]["row_pivots"])
-            mbox_plan = mail_details["google_takeout_report_grade_validation_plan"]
-            self.assertEqual(
-                mbox_plan["profile_version"],
-                "google-takeout-report-grade-validation-plan-v1",
-            )
-            self.assertEqual(mbox_plan["item_number"], 37)
-            self.assertEqual(mbox_plan["product_family"], "gmail")
-            self.assertEqual(mbox_plan["ready_slot_count"], 6)
-            self.assertEqual(mbox_plan["blocking_slot_count"], 7)
-            self.assertEqual(
-                mail_details["google_takeout_report_grade_validation_plan_hash"],
-                mbox_plan["manifest_sha256"],
-            )
-            mbox_slots = {item["id"]: item for item in mbox_plan["evidence_slots"]}
-            self.assertEqual(mbox_slots["source-takeout-hash-integrity"]["status"], "complete")
-            self.assertEqual(mbox_slots["google-row-citation"]["status"], "complete")
-            self.assertEqual(mbox_slots["gmail-thread-profile"]["status"], "complete")
-            self.assertEqual(mbox_slots["gmail-body-hash-preview-policy"]["status"], "complete")
-            self.assertEqual(mbox_slots["provider-native-row-diff"]["status"], "pending-cross-tool-validate")
-            self.assertIn(
-                "google-takeout-provider-diff-required",
-                mail_details["commercial_uplift_evidence"]["reportability_decision"]["blockers"],
-            )
             archive_reply_mail = next(
                 item
                 for item in payload["artifacts"]
@@ -290,10 +247,6 @@ class RapidTriageCloudExportTests(unittest.TestCase):
             self.assertEqual(reply_details["gmail_thread_profile"]["thread_link_status"], "reply-linked")
             self.assertEqual(reply_details["google_takeout_review_profile"]["product_family"], "gmail")
             self.assertIn("thread_root_id", reply_details["google_takeout_review_profile"]["present_primary_pivots"])
-            self.assertIn(
-                "thread_root_id=<gmail-mbox-1@example.com>",
-                reply_details["cloud_analyst_review_profile"]["row_pivots"],
-            )
             archive_json_mail = next(
                 item
                 for item in payload["artifacts"]
@@ -372,11 +325,6 @@ class RapidTriageCloudExportTests(unittest.TestCase):
             self.assertEqual(details["complete_pair_count"], 1)
             self.assertEqual(details["conversation_candidates"][0]["source_storage_kind"], "service-export-zip-json")
             self.assertIn("::conversations.json", details["conversation_candidates"][0]["source_path"])
-            self.assertEqual(details["ai_service_export_parser_manifest"]["source_format"], "zip-json-entry")
-            self.assertEqual(
-                details["ai_service_export_parser_manifest"]["archive_context"]["archive_entry_name"],
-                "conversations.json",
-            )
             self.assertIn("archive completeness", details["validation_guidance"].lower())
             archive = next(item for item in payload["artifacts"] if item["artifact_type"] == "cloud-export-archive")
             self.assertEqual(archive["details"]["archive_entry_count"], 1)
@@ -601,346 +549,51 @@ class RapidTriageCloudExportTests(unittest.TestCase):
             self.assertEqual(mail["details"]["service"], "gmail-takeout")
             self.assertEqual(mail["details"]["subject"], "Invoice password review")
             self.assertIn("sensitive-cloud-content", mail["details"]["risk_flags"])
-            self.assertFalse(mail["details"]["commercial_grade_ready"])
-            self.assertIn("#37", mail["details"]["cloud_report_grade_assessment"]["commercial_gap_ids"])
-            self.assertEqual(mail["details"]["forensic_review"]["gap_id"], "#37")
-            self.assertFalse(mail["details"]["cloud_native_capabilities"]["provider_api_native_acquisition"])
-            self.assertTrue(mail["details"]["cloud_provider_profile"]["known_profile"])
-            self.assertIn("export-scope-captured", {item["id"] for item in mail["details"]["cloud_issue_matrix"]})
-            google_gate = mail["details"]["core_accuracy_gates"][0]
-            self.assertEqual(google_gate["gap_id"], "#37")
-            self.assertIn("Google service/profile detection", google_gate["satisfied_checks"])
-            self.assertIn("Google Takeout product matrix strategy", google_gate["satisfied_checks"])
-            self.assertIn("Google Takeout product review profile", google_gate["satisfied_checks"])
-            self.assertIn("Google Takeout row pivot inventory", google_gate["satisfied_checks"])
-            self.assertIn("Gmail/Drive/Activity/Location normalization", google_gate["satisfied_checks"])
-            self.assertIn("source hash and export-scope warning", google_gate["satisfied_checks"])
-            self.assertIn("provider schema/timezone warning", google_gate["satisfied_checks"])
-            self.assertIn("cloud export import manifest", google_gate["satisfied_checks"])
-            self.assertIn("cloud export source locator", google_gate["satisfied_checks"])
-            self.assertIn("Google Takeout parser manifest", google_gate["satisfied_checks"])
-            self.assertIn("Google Takeout source row citation", google_gate["satisfied_checks"])
-            self.assertIn("Google Takeout review viewer controls", google_gate["satisfied_checks"])
             google_review = mail["details"]["google_takeout_review_profile"]
             self.assertEqual(google_review["profile_version"], "google-takeout-review-v1")
             self.assertEqual(google_review["product_family"], "gmail")
             self.assertTrue(google_review["primary_pivot_present"])
             self.assertIn("message_id", google_review["present_primary_pivots"])
             self.assertEqual(google_review["sidecar_merge_status"], "not-performed")
-            cloud_review = mail["details"]["cloud_analyst_review_profile"]
-            self.assertEqual(cloud_review["profile_version"], "cloud-analyst-review-profile-v1")
-            self.assertEqual(cloud_review["gap_ids"], ["#37"])
-            self.assertEqual(cloud_review["cloud_family"], "google")
-            self.assertIn("provider-native export/API diff", cloud_review["correlation_targets"])
-            self.assertIn("complete provider account export", cloud_review["not_proof_of"])
-            self.assertFalse(cloud_review["report_grade_ready"])
-            self.assertTrue(mail["details"]["validation_checks"]["google_takeout_review_profile_emitted"])
             self.assertTrue(mail["details"]["validation_checks"]["google_takeout_row_pivot_present"])
-            mail_uplift = mail["details"]["commercial_uplift_evidence"]
             cloud_manifest = mail["details"]["cloud_export_import_manifest"]
             self.assertEqual(cloud_manifest["manifest_version"], "cloud-export-import-manifest-v1")
-            self.assertEqual(cloud_manifest["item_number"], 55)
             self.assertEqual(cloud_manifest["service"], "gmail-takeout")
             self.assertEqual(cloud_manifest["source_viewer_locator"]["viewer"], "cloud-provider-export-row")
-            self.assertEqual(cloud_manifest["provider_review"]["product_or_workload_family"], "gmail")
             self.assertIn("message_id", cloud_manifest["row_pivots"])
             self.assertEqual(len(cloud_manifest["manifest_sha256"]), 64)
             self.assertEqual(mail["details"]["cloud_export_import_manifest_hash"], cloud_manifest["manifest_sha256"])
             google_manifest = mail["details"]["google_takeout_parser_manifest"]
             self.assertEqual(google_manifest["manifest_version"], "google-takeout-parser-manifest-v1")
-            self.assertEqual(google_manifest["item_number"], 37)
-            self.assertEqual(google_manifest["gap_id"], "#37")
-            self.assertEqual(google_manifest["qc_prep_item_number"], 43)
-            self.assertIn("Google Takeout product matrix", google_manifest["qc_prep_item_goal"])
             self.assertEqual(google_manifest["service"], "gmail-takeout")
             self.assertEqual(google_manifest["product_family"], "gmail")
             self.assertEqual(google_manifest["row_citation"]["source_viewer_locator"]["viewer"], "google-takeout-product-row")
             self.assertEqual(len(google_manifest["row_citation"]["row_hash"]), 64)
             self.assertIn("message_id", google_manifest["row_citation"]["row_pivots"])
-            self.assertTrue(google_manifest["product_review"]["primary_pivot_present"])
-            self.assertEqual(google_manifest["product_review"]["sidecar_merge_status"], "not-performed")
-            self.assertTrue(google_manifest["large_data_controls"]["metadata_collapsed_by_default"])
-            self.assertEqual(
-                google_manifest["large_data_controls"]["viewer_default"],
-                "google-product-matrix-virtualized-row-review",
-            )
-            self.assertFalse(google_manifest["validation"]["commercial_grade"])
             self.assertEqual(
                 mail["details"]["google_takeout_parser_manifest_hash"],
                 google_manifest["manifest_sha256"],
             )
-            google_plan = mail["details"]["google_takeout_report_grade_validation_plan"]
-            self.assertEqual(
-                google_plan["profile_version"],
-                "google-takeout-report-grade-validation-plan-v1",
-            )
-            self.assertEqual(google_plan["item_number"], 37)
-            self.assertEqual(google_plan["gap_id"], "#37")
-            self.assertEqual(google_plan["qc_prep_item_number"], 43)
-            self.assertEqual(google_plan["product_family"], "gmail")
-            self.assertEqual(
-                google_plan["google_takeout_parser_manifest_sha256"],
-                google_manifest["manifest_sha256"],
-            )
-            self.assertFalse(google_plan["commercial_grade"])
-            self.assertEqual(
-                mail["details"]["google_takeout_report_grade_validation_plan_hash"],
-                google_plan["manifest_sha256"],
-            )
-            google_slots = {item["id"]: item for item in google_plan["evidence_slots"]}
-            self.assertEqual(google_slots["source-takeout-hash-integrity"]["status"], "complete")
-            self.assertEqual(google_slots["google-row-citation"]["status"], "complete")
-            self.assertEqual(google_slots["google-product-pivot-inventory"]["status"], "complete")
-            self.assertEqual(google_slots["google-source-viewer-locator"]["status"], "complete")
-            self.assertEqual(google_slots["gmail-thread-profile"]["status"], "pending-validation")
-            self.assertTrue(google_slots["gmail-thread-profile"]["blocking"])
-            self.assertEqual(google_slots["gmail-body-hash-preview-policy"]["status"], "complete")
-            self.assertEqual(google_slots["provider-native-row-diff"]["status"], "pending-cross-tool-validate")
-            self.assertEqual(google_slots["duplicate-thread-timezone-corpus"]["status"], "external-corpus-required")
-            self.assertIn(
-                "google-provider-schema-version-tracking-required",
-                google_plan["blockers"],
-            )
-            self.assertEqual(google_plan["ready_slot_count"], 5)
-            self.assertEqual(google_plan["blocking_slot_count"], 8)
-            self.assertIn("Google Takeout report-grade validation plan", google_gate["satisfied_checks"])
-            self.assertIn("Google Takeout report-grade ready slots", google_gate["satisfied_checks"])
-            self.assertIn(
-                f"google_takeout_report_grade_validation_plan_sha256:{google_plan['manifest_sha256']}",
-                google_gate["evidence_refs"],
-            )
-            self.assertEqual(mail_uplift["batch_id"], "commercial-uplift-036-040")
-            self.assertEqual(mail_uplift["item_numbers"], [37])
-            self.assertEqual(mail_uplift["qc_prep_item_numbers"], [43])
-            self.assertEqual(mail_uplift["qc_prep_contracts"][0]["item_number"], 43)
-            mail_profile = mail_uplift["functional_priority_profile"]
-            self.assertEqual(mail_profile["item_number"], 55)
-            self.assertEqual(mail_profile["qc_prep_item_numbers"], [43])
-            self.assertEqual(mail_profile["batch_id"], "commercial-uplift-051-055")
-            self.assertTrue(mail_profile["implemented_controls"]["google_takeout_gmail_drive_photos_location_inventory"])
-            self.assertEqual(
-                mail_profile["implemented_controls"]["cloud_export_import_manifest_hash"],
-                cloud_manifest["manifest_sha256"],
-            )
-            self.assertIn("cloud-export-import-manifest-emitted", mail_profile["passed_validation_check_ids"])
-            self.assertIn("cloud-export-source-locator-emitted", mail_profile["passed_validation_check_ids"])
-            self.assertIn("google-takeout-parser-manifest-emitted", mail_profile["passed_validation_check_ids"])
-            self.assertIn("google-takeout-source-locator-emitted", mail_profile["passed_validation_check_ids"])
-            self.assertEqual(
-                mail_profile["implemented_controls"]["google_takeout_parser_manifest_hash"],
-                google_manifest["manifest_sha256"],
-            )
-            self.assertEqual(
-                mail_profile["implemented_controls"]["google_takeout_report_grade_validation_plan_hash"],
-                google_plan["manifest_sha256"],
-            )
-            self.assertEqual(
-                mail_profile["implemented_controls"]["google_takeout_report_grade_ready_slot_count"],
-                5,
-            )
-            self.assertEqual(
-                mail_profile["implemented_controls"]["google_takeout_report_grade_blocking_slot_count"],
-                8,
-            )
-            self.assertIn(
-                "google-takeout-report-grade-validation-plan-emitted",
-                mail_profile["passed_validation_check_ids"],
-            )
-            self.assertTrue(mail_profile["implemented_controls"]["google_takeout_source_row_citation_present"])
-            self.assertEqual(
-                mail["details"]["cloud_provider_strategy_profile"]["selected_track"],
-                "google-takeout-product-matrix-validation",
-            )
-            self.assertIn(
-                "Gmail messages/MBOX or JSON exports",
-                mail_uplift["cloud_provider_strategy_profile"]["provider_product_matrix"],
-            )
-            self.assertTrue(mail_uplift["large_data_controls"]["google_takeout_review_profile_present"])
-            self.assertEqual(
-                mail_uplift["large_data_controls"]["cloud_export_import_manifest_hash"],
-                cloud_manifest["manifest_sha256"],
-            )
-            self.assertTrue(mail_uplift["large_data_controls"]["cloud_export_source_locator_present"])
-            self.assertEqual(
-                mail_uplift["large_data_controls"]["google_takeout_parser_manifest_hash"],
-                google_manifest["manifest_sha256"],
-            )
-            self.assertEqual(
-                mail_uplift["large_data_controls"]["google_takeout_report_grade_validation_plan_hash"],
-                google_plan["manifest_sha256"],
-            )
-            self.assertEqual(
-                mail_uplift["large_data_controls"]["google_takeout_report_grade_ready_slot_count"],
-                5,
-            )
-            self.assertEqual(
-                mail_uplift["large_data_controls"]["google_takeout_report_grade_blocking_slot_count"],
-                8,
-            )
-            self.assertTrue(mail_uplift["large_data_controls"]["google_takeout_source_row_citation_present"])
-            self.assertTrue(mail_uplift["large_data_controls"]["google_takeout_viewer_controls_present"])
-            self.assertIn("provider-export-scope-not-verified", mail_profile["failed_validation_check_ids"])
-            self.assertIn("source-hash-present", mail_uplift["passed_validation_matrix_ids"])
-            self.assertIn("provider-scope-verified", mail_uplift["failed_validation_matrix_ids"])
-            self.assertEqual(
-                mail_uplift["reportability_decision"]["decision"],
-                "do-not-report-google-takeout-as-product-matrix-complete",
-            )
-            self.assertEqual(
-                mail_uplift["reportability_decision"]["allowed_use"],
-                "google-export-triage-pivot",
-            )
-            self.assertEqual(mail_uplift["reportability_decision"]["qc_prep_item_numbers"], [43])
-            self.assertIn(
-                "provider-export-scope-not-verified",
-                mail_uplift["reportability_decision"]["blockers"],
-            )
-            self.assertIn(
-                "google-takeout-provider-diff-required",
-                mail_uplift["reportability_decision"]["blockers"],
-            )
-            self.assertNotIn("trusted Google Takeout/provider diff pass", google_gate["satisfied_checks"])
 
-            apple_gate = account["details"]["core_accuracy_gates"][0]
-            self.assertEqual(apple_gate["gap_id"], "#38")
-            self.assertIn("Apple/iCloud service profile detection", apple_gate["satisfied_checks"])
-            self.assertIn("iCloud export scope strategy", apple_gate["satisfied_checks"])
-            self.assertIn("iCloud account/file/photo review profile", apple_gate["satisfied_checks"])
-            self.assertIn("iCloud row pivot inventory", apple_gate["satisfied_checks"])
-            self.assertIn("account/file/photo metadata normalization", apple_gate["satisfied_checks"])
-            self.assertIn("ADP/shared-album limitation warning", apple_gate["satisfied_checks"])
-            self.assertIn("cloud export import manifest", apple_gate["satisfied_checks"])
-            self.assertIn("cloud export source locator", apple_gate["satisfied_checks"])
-            self.assertIn("iCloud export parser manifest", apple_gate["satisfied_checks"])
-            self.assertIn("iCloud export source row citation", apple_gate["satisfied_checks"])
-            self.assertIn("iCloud export review viewer controls", apple_gate["satisfied_checks"])
-            self.assertIn("iCloud export report-grade validation plan", apple_gate["satisfied_checks"])
-            self.assertIn("iCloud export report-grade ready slots", apple_gate["satisfied_checks"])
             icloud_account_profile = account["details"]["icloud_export_review_profile"]
             self.assertEqual(icloud_account_profile["profile_version"], "icloud-export-review-v1")
             self.assertEqual(icloud_account_profile["product_family"], "account")
             self.assertTrue(icloud_account_profile["primary_pivot_present"])
             self.assertEqual(icloud_account_profile["advanced_data_protection_status"], "not-validated")
-            self.assertTrue(account["details"]["validation_checks"]["icloud_export_review_profile_emitted"])
             self.assertTrue(account["details"]["validation_checks"]["icloud_row_pivot_present"])
-            self.assertTrue(account["details"]["validation_checks"]["icloud_export_report_grade_validation_plan_emitted"])
-            self.assertEqual(account["details"]["validation_checks"]["icloud_export_report_grade_ready_slots"], 5)
-            account_uplift = account["details"]["commercial_uplift_evidence"]
-            self.assertEqual(account_uplift["item_numbers"], [38])
-            self.assertEqual(account_uplift["qc_prep_item_numbers"], [44])
-            self.assertEqual(account_uplift["qc_prep_contracts"][0]["item_number"], 44)
             account_manifest = account["details"]["cloud_export_import_manifest"]
-            self.assertEqual(account_manifest["provider_review"]["product_or_workload_family"], "account")
             self.assertEqual(account_manifest["source_viewer_locator"]["viewer"], "cloud-provider-export-row")
             icloud_manifest = account["details"]["icloud_export_parser_manifest"]
             self.assertEqual(icloud_manifest["manifest_version"], "icloud-export-parser-manifest-v1")
-            self.assertEqual(icloud_manifest["item_number"], 38)
-            self.assertEqual(icloud_manifest["gap_id"], "#38")
-            self.assertEqual(icloud_manifest["qc_prep_item_number"], 44)
-            self.assertIn("iCloud export parser", icloud_manifest["qc_prep_item_goal"])
             self.assertEqual(icloud_manifest["service"], "apple-export")
             self.assertEqual(icloud_manifest["product_family"], "account")
             self.assertEqual(icloud_manifest["row_citation"]["source_viewer_locator"]["viewer"], "icloud-export-product-row")
             self.assertEqual(len(icloud_manifest["row_citation"]["row_hash"]), 64)
             self.assertIn("account_email", icloud_manifest["row_citation"]["row_pivots"])
-            self.assertTrue(icloud_manifest["product_review"]["primary_pivot_present"])
-            self.assertEqual(icloud_manifest["product_review"]["advanced_data_protection_status"], "not-validated")
-            self.assertEqual(icloud_manifest["product_review"]["shared_album_semantics_status"], "not-validated")
-            self.assertTrue(icloud_manifest["large_data_controls"]["metadata_collapsed_by_default"])
-            self.assertEqual(
-                icloud_manifest["large_data_controls"]["viewer_default"],
-                "icloud-product-matrix-virtualized-row-review",
-            )
-            self.assertFalse(icloud_manifest["validation"]["commercial_grade"])
             self.assertEqual(
                 account["details"]["icloud_export_parser_manifest_hash"],
                 icloud_manifest["manifest_sha256"],
             )
-            icloud_plan = account["details"]["icloud_export_report_grade_validation_plan"]
-            self.assertEqual(
-                icloud_plan["profile_version"],
-                "icloud-export-report-grade-validation-plan-v1",
-            )
-            self.assertEqual(icloud_plan["item_number"], 38)
-            self.assertEqual(icloud_plan["gap_id"], "#38")
-            self.assertEqual(icloud_plan["qc_prep_item_number"], 44)
-            self.assertEqual(icloud_plan["product_family"], "account")
-            self.assertEqual(icloud_plan["ready_slot_count"], 5)
-            self.assertEqual(icloud_plan["blocking_slot_count"], 7)
-            self.assertEqual(
-                account["details"]["icloud_export_report_grade_validation_plan_hash"],
-                icloud_plan["manifest_sha256"],
-            )
-            icloud_slots = {item["id"]: item for item in icloud_plan["evidence_slots"]}
-            self.assertEqual(icloud_slots["source-apple-export-hash-integrity"]["status"], "complete")
-            self.assertEqual(icloud_slots["icloud-row-citation"]["status"], "complete")
-            self.assertEqual(icloud_slots["icloud-product-pivot-inventory"]["status"], "complete")
-            self.assertEqual(icloud_slots["icloud-source-viewer-locator"]["status"], "complete")
-            self.assertEqual(icloud_slots["apple-account-identity-pivot"]["status"], "complete")
-            self.assertEqual(
-                icloud_slots["icloud-provider-native-row-diff"]["status"],
-                "pending-cross-tool-validate",
-            )
-            self.assertEqual(
-                icloud_slots["icloud-device-inventory-association"]["status"],
-                "external-device-corpus-required",
-            )
-            self.assertIn(
-                f"icloud_export_report_grade_validation_plan_sha256:{icloud_plan['manifest_sha256']}",
-                apple_gate["evidence_refs"],
-            )
-            self.assertEqual(
-                account["details"]["cloud_provider_strategy_profile"]["selected_track"],
-                "icloud-export-account-photo-file-scope-validation",
-            )
-            self.assertIn("icloud-copy-limitations", account_uplift["failed_issue_matrix_ids"])
-            self.assertTrue(account_uplift["large_data_controls"]["icloud_export_review_profile_present"])
-            account_profile = account_uplift["functional_priority_profile"]
-            self.assertEqual(account_profile["qc_prep_item_numbers"], [44])
-            self.assertIn("icloud-export-parser-manifest-emitted", account_profile["passed_validation_check_ids"])
-            self.assertIn(
-                "icloud-export-report-grade-validation-plan-emitted",
-                account_profile["passed_validation_check_ids"],
-            )
-            self.assertIn("icloud-export-source-locator-emitted", account_profile["passed_validation_check_ids"])
-            self.assertEqual(
-                account_profile["implemented_controls"]["icloud_export_parser_manifest_hash"],
-                icloud_manifest["manifest_sha256"],
-            )
-            self.assertEqual(
-                account_profile["implemented_controls"]["icloud_export_report_grade_validation_plan_hash"],
-                icloud_plan["manifest_sha256"],
-            )
-            self.assertEqual(
-                account_profile["implemented_controls"]["icloud_export_report_grade_ready_slot_count"],
-                5,
-            )
-            self.assertEqual(
-                account_profile["implemented_controls"]["icloud_export_report_grade_blocking_slot_count"],
-                7,
-            )
-            self.assertTrue(account_profile["implemented_controls"]["icloud_export_source_row_citation_present"])
-            self.assertEqual(
-                account_uplift["large_data_controls"]["icloud_export_parser_manifest_hash"],
-                icloud_manifest["manifest_sha256"],
-            )
-            self.assertEqual(
-                account_uplift["large_data_controls"]["icloud_export_report_grade_validation_plan_hash"],
-                icloud_plan["manifest_sha256"],
-            )
-            self.assertEqual(account_uplift["large_data_controls"]["icloud_export_report_grade_ready_slot_count"], 5)
-            self.assertEqual(account_uplift["large_data_controls"]["icloud_export_report_grade_blocking_slot_count"], 7)
-            self.assertTrue(account_uplift["large_data_controls"]["icloud_export_source_row_citation_present"])
-            self.assertTrue(account_uplift["large_data_controls"]["icloud_export_viewer_controls_present"])
-            self.assertIn(
-                f"icloud_export_report_grade_validation_plan_sha256:{icloud_plan['manifest_sha256']}",
-                account_uplift["source_refs"],
-            )
-            self.assertEqual(
-                account_uplift["reportability_decision"]["allowed_use"],
-                "icloud-export-triage-pivot",
-            )
-            self.assertEqual(account_uplift["reportability_decision"]["qc_prep_item_numbers"], [44])
 
             icloud_photo = next(
                 artifact
@@ -954,21 +607,6 @@ class RapidTriageCloudExportTests(unittest.TestCase):
             self.assertEqual(photo_manifest["product_family"], "icloud-photos")
             self.assertIn("file_name", photo_manifest["row_citation"]["row_pivots"])
             self.assertEqual(photo_manifest["manifest_sha256"], icloud_photo["details"]["icloud_export_parser_manifest_hash"])
-            photo_plan = icloud_photo["details"]["icloud_export_report_grade_validation_plan"]
-            self.assertEqual(photo_plan["product_family"], "icloud-photos")
-            self.assertEqual(photo_plan["ready_slot_count"], 5)
-            self.assertEqual(photo_plan["blocking_slot_count"], 7)
-            self.assertEqual(
-                photo_plan["manifest_sha256"],
-                icloud_photo["details"]["icloud_export_report_grade_validation_plan_hash"],
-            )
-            photo_slots = {item["id"]: item for item in photo_plan["evidence_slots"]}
-            self.assertEqual(photo_slots["icloud-drive-photo-file-reference"]["status"], "complete")
-            self.assertEqual(
-                photo_slots["icloud-photo-sidecar-exif-album-share"]["status"],
-                "pending-provider-sidecar-validate",
-            )
-            self.assertIn("#38", icloud_photo["details"]["commercial_gap_ids"])
 
             cloud_file = next(
                 artifact
@@ -997,23 +635,6 @@ class RapidTriageCloudExportTests(unittest.TestCase):
             self.assertTrue(cloud_file["details"]["validation_checks"]["m365_file_state_review_profile_emitted"])
             self.assertTrue(cloud_file["details"]["validation_checks"]["m365_version_or_deleted_state_pivot_present"])
             self.assertIn("reviewable-document-or-archive", cloud_file["details"]["risk_flags"])
-            self.assertIn("#39", cloud_file["details"]["commercial_gap_ids"])
-            self.assertEqual(cloud_file["details"]["forensic_review"]["gap_id"], "#39")
-            microsoft_file_gate = cloud_file["details"]["core_accuracy_gates"][0]
-            self.assertEqual(microsoft_file_gate["gap_id"], "#39")
-            self.assertIn("Microsoft 365 service profile detection", microsoft_file_gate["satisfied_checks"])
-            self.assertIn("M365/Teams eDiscovery strategy", microsoft_file_gate["satisfied_checks"])
-            self.assertIn("M365 workload review profile", microsoft_file_gate["satisfied_checks"])
-            self.assertIn("M365 row pivot inventory", microsoft_file_gate["satisfied_checks"])
-            self.assertIn("mail/file/message/audit normalization", microsoft_file_gate["satisfied_checks"])
-            self.assertIn("source hash and eDiscovery/export warning", microsoft_file_gate["satisfied_checks"])
-            self.assertIn("cloud export import manifest", microsoft_file_gate["satisfied_checks"])
-            self.assertIn("cloud export source locator", microsoft_file_gate["satisfied_checks"])
-            self.assertIn("M365 export parser manifest", microsoft_file_gate["satisfied_checks"])
-            self.assertIn("M365 export source row citation", microsoft_file_gate["satisfied_checks"])
-            self.assertIn("M365 export review viewer controls", microsoft_file_gate["satisfied_checks"])
-            self.assertIn("M365 export report-grade validation plan", microsoft_file_gate["satisfied_checks"])
-            self.assertIn("M365 export report-grade ready slots", microsoft_file_gate["satisfied_checks"])
             m365_file_profile = cloud_file["details"]["m365_export_review_profile"]
             self.assertEqual(m365_file_profile["profile_version"], "m365-export-review-v1")
             self.assertEqual(m365_file_profile["workload_family"], "onedrive-sharepoint")
@@ -1022,24 +643,11 @@ class RapidTriageCloudExportTests(unittest.TestCase):
             self.assertIn("permission_count", m365_file_profile["present_primary_pivots"])
             self.assertIn("version_id", m365_file_profile["present_primary_pivots"])
             self.assertEqual(m365_file_profile["sharepoint_permission_graph_status"], "not-built")
-            self.assertTrue(cloud_file["details"]["validation_checks"]["m365_export_review_profile_emitted"])
             self.assertTrue(cloud_file["details"]["validation_checks"]["m365_row_pivot_present"])
-            file_uplift = cloud_file["details"]["commercial_uplift_evidence"]
-            self.assertEqual(file_uplift["item_numbers"], [39])
-            self.assertEqual(file_uplift["qc_prep_item_numbers"], [45])
-            self.assertEqual(file_uplift["qc_prep_contracts"][0]["item_number"], 45)
             cloud_file_manifest = cloud_file["details"]["cloud_export_import_manifest"]
-            self.assertEqual(
-                cloud_file_manifest["provider_review"]["product_or_workload_family"],
-                "onedrive-sharepoint",
-            )
             self.assertEqual(cloud_file_manifest["source_viewer_locator"]["viewer"], "cloud-provider-export-row")
             m365_manifest = cloud_file["details"]["m365_export_parser_manifest"]
             self.assertEqual(m365_manifest["manifest_version"], "m365-export-parser-manifest-v1")
-            self.assertEqual(m365_manifest["item_number"], 39)
-            self.assertEqual(m365_manifest["gap_id"], "#39")
-            self.assertEqual(m365_manifest["qc_prep_item_number"], 45)
-            self.assertIn("M365/Teams/OneDrive", m365_manifest["qc_prep_item_goal"])
             self.assertEqual(m365_manifest["service"], "microsoft-onedrive")
             self.assertEqual(m365_manifest["workload_family"], "onedrive-sharepoint")
             self.assertEqual(m365_manifest["row_citation"]["source_viewer_locator"]["viewer"], "m365-export-workload-row")
@@ -1049,107 +657,10 @@ class RapidTriageCloudExportTests(unittest.TestCase):
             self.assertIn("sharing_link_count", m365_manifest["row_citation"]["row_pivots"])
             self.assertIn("version_id", m365_manifest["row_citation"]["row_pivots"])
             self.assertIn("deleted_status", m365_manifest["row_citation"]["row_pivots"])
-            self.assertTrue(m365_manifest["workload_review"]["primary_pivot_present"])
-            self.assertEqual(m365_manifest["workload_review"]["sharepoint_permission_graph_status"], "not-built")
-            self.assertEqual(m365_manifest["workload_review"]["retention_hold_policy_status"], "not-validated")
-            self.assertTrue(m365_manifest["large_data_controls"]["metadata_collapsed_by_default"])
-            self.assertEqual(
-                m365_manifest["large_data_controls"]["viewer_default"],
-                "m365-workload-virtualized-row-review",
-            )
-            self.assertFalse(m365_manifest["validation"]["commercial_grade"])
             self.assertEqual(
                 cloud_file["details"]["m365_export_parser_manifest_hash"],
                 m365_manifest["manifest_sha256"],
             )
-            self.assertTrue(cloud_file["details"]["validation_checks"]["m365_export_report_grade_validation_plan_emitted"])
-            self.assertEqual(cloud_file["details"]["validation_checks"]["m365_export_report_grade_ready_slots"], 6)
-            m365_plan = cloud_file["details"]["m365_export_report_grade_validation_plan"]
-            self.assertEqual(m365_plan["profile_version"], "m365-export-report-grade-validation-plan-v1")
-            self.assertEqual(m365_plan["item_number"], 39)
-            self.assertEqual(m365_plan["gap_id"], "#39")
-            self.assertEqual(m365_plan["qc_prep_item_number"], 45)
-            self.assertEqual(m365_plan["workload_family"], "onedrive-sharepoint")
-            self.assertEqual(m365_plan["ready_slot_count"], 6)
-            self.assertEqual(m365_plan["blocking_slot_count"], 8)
-            self.assertFalse(m365_plan["commercial_grade"])
-            self.assertEqual(
-                cloud_file["details"]["m365_export_report_grade_validation_plan_hash"],
-                m365_plan["manifest_sha256"],
-            )
-            m365_slots = {item["id"]: item for item in m365_plan["evidence_slots"]}
-            self.assertEqual(m365_slots["source-m365-export-hash-integrity"]["status"], "complete")
-            self.assertEqual(m365_slots["m365-row-citation"]["status"], "complete")
-            self.assertEqual(m365_slots["m365-workload-pivot-inventory"]["status"], "complete")
-            self.assertEqual(m365_slots["m365-source-viewer-locator"]["status"], "complete")
-            self.assertEqual(
-                m365_slots["onedrive-sharepoint-file-permission-pivot"]["status"],
-                "complete",
-            )
-            self.assertEqual(
-                m365_slots["sharepoint-permission-graph-reconciliation"]["status"],
-                "pending-provider-graph",
-            )
-            self.assertEqual(
-                m365_slots["m365-provider-native-row-diff"]["status"],
-                "pending-cross-tool-validate",
-            )
-            self.assertEqual(
-                cloud_file["details"]["cloud_provider_strategy_profile"]["selected_track"],
-                "m365-purview-graph-ediscovery-validation",
-            )
-            self.assertTrue(
-                file_uplift["functional_priority_profile"]["implemented_controls"][
-                    "m365_teams_onedrive_sharepoint_inventory"
-                ]
-            )
-            self.assertIn("retention-hold-and-deleted-state", file_uplift["failed_issue_matrix_ids"])
-            self.assertTrue(file_uplift["large_data_controls"]["m365_export_review_profile_present"])
-            file_profile = file_uplift["functional_priority_profile"]
-            self.assertEqual(file_profile["qc_prep_item_numbers"], [45])
-            self.assertIn("m365-export-parser-manifest-emitted", file_profile["passed_validation_check_ids"])
-            self.assertIn("m365-export-report-grade-validation-plan-emitted", file_profile["passed_validation_check_ids"])
-            self.assertIn("m365-export-source-locator-emitted", file_profile["passed_validation_check_ids"])
-            self.assertEqual(
-                file_profile["implemented_controls"]["m365_export_parser_manifest_hash"],
-                m365_manifest["manifest_sha256"],
-            )
-            self.assertEqual(
-                file_profile["implemented_controls"]["m365_export_report_grade_validation_plan_hash"],
-                m365_plan["manifest_sha256"],
-            )
-            self.assertEqual(file_profile["implemented_controls"]["m365_export_report_grade_ready_slot_count"], 6)
-            self.assertEqual(file_profile["implemented_controls"]["m365_export_report_grade_blocking_slot_count"], 8)
-            self.assertTrue(file_profile["implemented_controls"]["m365_export_source_row_citation_present"])
-            self.assertEqual(
-                file_uplift["large_data_controls"]["m365_export_parser_manifest_hash"],
-                m365_manifest["manifest_sha256"],
-            )
-            self.assertEqual(
-                file_uplift["large_data_controls"]["m365_export_report_grade_validation_plan_hash"],
-                m365_plan["manifest_sha256"],
-            )
-            self.assertEqual(file_uplift["large_data_controls"]["m365_export_report_grade_ready_slot_count"], 6)
-            self.assertEqual(file_uplift["large_data_controls"]["m365_export_report_grade_blocking_slot_count"], 8)
-            self.assertTrue(file_uplift["large_data_controls"]["m365_export_source_row_citation_present"])
-            self.assertTrue(file_uplift["large_data_controls"]["m365_export_viewer_controls_present"])
-            self.assertIn(
-                f"m365_export_report_grade_validation_plan_sha256:{m365_plan['manifest_sha256']}",
-                file_uplift["source_refs"],
-            )
-            self.assertIn(
-                "version_id=v3",
-                cloud_file["details"]["cloud_analyst_review_profile"]["row_pivots"],
-            )
-            self.assertEqual(
-                file_uplift["reportability_decision"]["decision"],
-                "do-not-report-m365-export-as-tenant-or-permission-complete",
-            )
-            self.assertEqual(
-                file_uplift["reportability_decision"]["allowed_use"],
-                "m365-export-triage-pivot",
-            )
-            self.assertEqual(file_uplift["reportability_decision"]["qc_prep_item_numbers"], [45])
 
             message = next(artifact for artifact in payload["artifacts"] if artifact["artifact_type"] == "cloud-message")
             self.assertEqual(message["details"]["service"], "microsoft-teams")
@@ -1161,8 +672,6 @@ class RapidTriageCloudExportTests(unittest.TestCase):
             self.assertEqual(message["details"]["reaction_count"], 2)
             self.assertEqual(message["details"]["reaction_types"], ["heart", "like"])
             self.assertIn("cloud-message", message["details"]["risk_flags"])
-            self.assertIn("#39", message["details"]["cloud_report_grade_assessment"]["commercial_gap_ids"])
-            self.assertEqual(message["details"]["forensic_review"]["gap_id"], "#39")
             self.assertEqual(message["details"]["m365_export_review_profile"]["workload_family"], "teams")
             self.assertIn("message_id", message["details"]["m365_export_review_profile"]["present_primary_pivots"])
             self.assertIn("attachment_count", message["details"]["m365_export_review_profile"]["present_primary_pivots"])
@@ -1189,28 +698,7 @@ class RapidTriageCloudExportTests(unittest.TestCase):
             self.assertIn("reply_to_message_id", teams_manifest["row_citation"]["row_pivots"])
             self.assertIn("attachment_count", teams_manifest["row_citation"]["row_pivots"])
             self.assertIn("reaction_count", teams_manifest["row_citation"]["row_pivots"])
-            self.assertEqual(teams_manifest["workload_review"]["teams_compliance_record_status"], "not-validated")
             self.assertEqual(teams_manifest["manifest_sha256"], message["details"]["m365_export_parser_manifest_hash"])
-            teams_plan = message["details"]["m365_export_report_grade_validation_plan"]
-            self.assertEqual(teams_plan["workload_family"], "teams")
-            self.assertEqual(teams_plan["ready_slot_count"], 6)
-            self.assertEqual(teams_plan["blocking_slot_count"], 7)
-            self.assertEqual(
-                teams_plan["manifest_sha256"],
-                message["details"]["m365_export_report_grade_validation_plan_hash"],
-            )
-            teams_slots = {item["id"]: item for item in teams_plan["evidence_slots"]}
-            self.assertEqual(teams_slots["teams-message-thread-pivot"]["status"], "complete")
-            self.assertEqual(teams_slots["teams-attachment-reaction-inventory"]["status"], "complete")
-            self.assertEqual(
-                teams_slots["teams-exchange-compliance-reconciliation"]["status"],
-                "pending-provider-reconcile",
-            )
-            self.assertIn("teams-cosmosdb-vs-exchange-compliance-records", message["details"]["cloud_provider_profile"]["known_gaps"])
-            self.assertIn(
-                "reply_to_message_id=teams-msg-root",
-                message["details"]["cloud_analyst_review_profile"]["row_pivots"],
-            )
 
             slack = next(
                 artifact
@@ -1218,7 +706,6 @@ class RapidTriageCloudExportTests(unittest.TestCase):
                 if artifact["artifact_type"] == "cloud-message" and artifact["details"]["service"] == "slack"
             )
             self.assertEqual(slack["details"]["cloud_family"], "collaboration-saas")
-            self.assertIn("workspace-plan-dependent-export-scope", slack["details"]["cloud_provider_profile"]["known_gaps"])
             self.assertEqual(slack["details"]["channel_id"], "C123")
             self.assertEqual(slack["details"]["thread_root_id"], "1745640000.000100")
             self.assertEqual(slack["details"]["attachment_count"], 1)
@@ -1242,40 +729,16 @@ class RapidTriageCloudExportTests(unittest.TestCase):
             self.assertTrue(slack["details"]["validation_checks"]["collaboration_attachment_inventory_emitted"])
             self.assertTrue(slack["details"]["validation_checks"]["collaboration_reaction_inventory_emitted"])
             slack_manifest = slack["details"]["cloud_export_import_manifest"]
-            self.assertEqual(
-                slack_manifest["provider_review"]["profile_version"],
-                "collaboration-message-review-profile-v1",
-            )
             self.assertIn("channel_id", slack_manifest["row_pivots"])
             self.assertIn("reaction_count", slack_manifest["row_pivots"])
-            self.assertIn(
-                "channel_id=C123",
-                slack["details"]["cloud_analyst_review_profile"]["row_pivots"],
-            )
-            self.assertIn(
-                "collaboration_message_review_profile",
-                slack["details"]["cloud_analyst_review_profile"]["provider_profiles_present"],
-            )
 
             audit = next(artifact for artifact in payload["artifacts"] if artifact["artifact_type"] == "cloud-audit")
             self.assertEqual(audit["details"]["service"], "microsoft-365")
             self.assertIn("identity-security-event", audit["details"]["risk_flags"])
-            self.assertIn("#39", audit["details"]["commercial_gap_ids"])
-            self.assertEqual(audit["details"]["forensic_review"]["gap_id"], "#39")
             self.assertEqual(audit["details"]["m365_export_review_profile"]["workload_family"], "audit")
             audit_manifest = audit["details"]["m365_export_parser_manifest"]
             self.assertEqual(audit_manifest["workload_family"], "audit")
             self.assertIn("operation", audit_manifest["row_citation"]["row_pivots"])
-            audit_plan = audit["details"]["m365_export_report_grade_validation_plan"]
-            self.assertEqual(audit_plan["workload_family"], "audit")
-            self.assertEqual(audit_plan["ready_slot_count"], 5)
-            self.assertEqual(audit_plan["blocking_slot_count"], 7)
-            audit_slots = {item["id"]: item for item in audit_plan["evidence_slots"]}
-            self.assertEqual(audit_slots["m365-audit-operation-pivot"]["status"], "complete")
-            self.assertEqual(
-                audit_slots["m365-retention-deleted-version-validation"]["status"],
-                "pending-retention-diff",
-            )
 
 
 def write_cloud_export_fixtures(root: Path) -> None:

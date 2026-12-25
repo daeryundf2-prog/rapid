@@ -14,7 +14,6 @@ from .outputs import (
     compact_json_preview,
     load_run_summary,
 )
-from .review_evidence import search_core_accuracy_gates
 from .sources import (
     IMAGE_EXTS,
     MatchLimit,
@@ -38,7 +37,6 @@ __all__ = [
     "normalize_document_extraction_error",
     "normalize_keywords",
     "run_unified_search",
-    "search_core_accuracy_gates",
     "search_docs",
     "search_ocr",
 ]

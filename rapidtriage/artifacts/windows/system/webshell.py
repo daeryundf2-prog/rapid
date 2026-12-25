@@ -21,12 +21,11 @@ from ..._shared import (
     JSON_READ_ERRORS,
     hashed_source_or_refusal,
     mapping_field,
-    stable_json_sha256_lossy,
     unreadable_source_record,
 )
 from ..._walk import iter_evidence_paths, sorted_evidence_files
 from ..common import isoformat_from_timestamp
-from .constants import PARSER_VERSION, PROVIDER_NAME
+from .constants import PROVIDER_NAME
 from .values import decode_text_auto, source_details
 from .web_logs import (
     WEB_SOURCE_SUFFIXES,
@@ -120,18 +119,6 @@ def build_webshell_candidate(
     stat_result = path.stat()
     timeline_correlation = webshell_timeline_correlation(stat_result, web_log_correlation, copied=image_copy.get() or is_extracted_copy(path))
     risk_score = webshell_risk_score(suspicious_terms, semantic_profile, rule_sidecars=rule_sidecars)
-    citation_package = webshell_report_citation_package(
-        path=path,
-        source_hash=source_hash,
-        stat_result=stat_result,
-        semantic_profile=semantic_profile,
-        evidence_spans=evidence_spans,
-        rule_sidecars=rule_sidecars,
-        iis_site_correlation=iis_site_correlation,
-        web_log_correlation=web_log_correlation,
-        timeline_correlation=timeline_correlation,
-        risk_score=risk_score,
-    )
     return ArtifactRecord(
         provider=PROVIDER_NAME,
         artifact_type="webshell-source-candidate",
@@ -151,8 +138,6 @@ def build_webshell_candidate(
             "iis_site_correlation": iis_site_correlation,
             "webshell_log_correlation": web_log_correlation,
             "webshell_timeline_correlation": timeline_correlation,
-            "webshell_report_citation_package": citation_package,
-            "webshell_report_citation_package_hash": citation_package["manifest_sha256"],
             "risk_score": risk_score,
             "preview": text[:1000],
             "scan_truncated": stat_result.st_size > WEB_SOURCE_READ_LIMIT,
@@ -166,189 +151,8 @@ def build_webshell_candidate(
                 "Web source file is rule-scored only. Confirm with web logs, filesystem timeline, malware analysis, "
                 "and trusted webshell rule packs before report-grade attribution."
             ),
-            "commercial_grade_ready": False,
-            "commercial_grade_blockers": [
-                "webshell-rule-pack-validation-required",
-                "web-server-log-correlation-required",
-            ],
         },
     )
-
-
-def webshell_report_citation_package(
-    *,
-    path: Path,
-    source_hash: str,
-    stat_result,
-    semantic_profile: Mapping[str, object],
-    evidence_spans: Sequence[Mapping[str, object]],
-    rule_sidecars: Sequence[Mapping[str, object]],
-    iis_site_correlation: Mapping[str, object],
-    web_log_correlation: Mapping[str, object],
-    timeline_correlation: Mapping[str, object],
-    risk_score: int,
-) -> dict[str, object]:
-    evidence_refs = [
-        *webshell_span_refs(path, source_hash, evidence_spans),
-        *webshell_rule_sidecar_refs(rule_sidecars),
-        *webshell_correlation_refs(iis_site_correlation, web_log_correlation, timeline_correlation),
-    ]
-    package: dict[str, object] = {
-        "manifest_version": "webshell-report-citation-package-v1",
-        "artifact_type": "webshell-source-candidate",
-        "parser": PARSER_VERSION,
-        "source": {
-            "path": str(path.resolve()),
-            "name": path.name,
-            "sha256": source_hash,
-            "size": stat_result.st_size,
-            "modified_at": isoformat_from_timestamp(stat_result.st_mtime),
-        },
-        "primary_findings": {
-            "language_family": semantic_profile.get("language_family", "unknown"),
-            "risk_score": risk_score,
-            "review_priority": semantic_profile.get("review_priority", ""),
-            "execution_primitives": semantic_profile.get("execution_primitives", []),
-            "request_parameter_count": len(semantic_profile.get("request_parameters", []))
-            if isinstance(semantic_profile.get("request_parameters"), list)
-            else 0,
-            "rule_sidecar_count": len(rule_sidecars),
-            "matched_request_count": web_log_correlation.get("matched_request_count", 0),
-        },
-        "evidence_refs": evidence_refs,
-        "evidence_ref_count": len(evidence_refs),
-        "reportability": {
-            "allowed_use": "webshell-triage-correlation-package",
-            "ready_for_court_report": False,
-            "validation_required": True,
-            "blockers": [
-                "trusted-webshell-rule-pack-diff-required",
-                "full-web-server-log-corpus-required",
-                "mft-usn-timeline-required",
-                "manual-malware-review-required",
-            ],
-        },
-    }
-    package["manifest_sha256"] = stable_json_sha256_lossy(package)
-    return package
-
-
-def webshell_span_refs(
-    path: Path, source_hash: str, evidence_spans: Sequence[Mapping[str, object]]
-) -> list[dict[str, object]]:
-    return [
-        {
-            "kind": "source-code-span",
-            "ref_id": f"webshell-span-{index}",
-            "source_sha256": source_hash,
-            "term": str(span.get("term") or "")[:120],
-            "line_number": span.get("line_number"),
-            "column": span.get("column"),
-            "text_offset": span.get("text_offset"),
-            "line_sha256": span.get("line_sha256", ""),
-            "source_viewer_locator": {
-                "viewer": "text-line-offset",
-                "line_number": span.get("line_number"),
-                "column": span.get("column"),
-                "text_offset": span.get("text_offset"),
-            },
-            "citation_text": (
-                f"{path.name}:L{span.get('line_number')}:"
-                f"C{span.get('column')} term={str(span.get('term') or '')[:80]}"
-            ),
-        }
-        for index, span in enumerate(evidence_spans[:10], start=1)
-    ]
-
-
-def webshell_rule_sidecar_refs(rule_sidecars: Sequence[Mapping[str, object]]) -> list[dict[str, object]]:
-    refs: list[dict[str, object]] = []
-    for sidecar_index, sidecar in enumerate(rule_sidecars[:5], start=1):
-        matches = sidecar.get("matches") if isinstance(sidecar.get("matches"), list) else []
-        sidecar_hashes = mapping_field(sidecar, "sidecar_hashes")
-        for match_index, match in enumerate(matches[:10], start=1):
-            if not isinstance(match, Mapping):
-                continue
-            refs.append(
-                {
-                    "kind": "external-rule-sidecar",
-                    "ref_id": f"webshell-rule-{sidecar_index}-{match_index}",
-                    "rule": str(match.get("rule") or "")[:160],
-                    "rule_sha256": str(match.get("rule_sha256") or ""),
-                    "severity": str(match.get("severity") or "")[:80],
-                    "tags": match.get("tags", []),
-                    "sidecar_path": sidecar.get("path", ""),
-                    "sidecar_sha256": sidecar_hashes.get("sha256", ""),
-                    "validation_status": sidecar.get("validation_status", ""),
-                    "source_viewer_locator": {
-                        "viewer": "rule-sidecar-json",
-                        "match_index": match_index - 1,
-                    },
-                }
-            )
-    return refs
-
-
-def webshell_correlation_refs(
-    iis_site_correlation: Mapping[str, object],
-    web_log_correlation: Mapping[str, object],
-    timeline_correlation: Mapping[str, object],
-) -> list[dict[str, object]]:
-    """References for the first matching IIS site, the matching requests and the file/log order."""
-    refs: list[dict[str, object]] = []
-    iis_matches = iis_site_correlation.get("matches") if isinstance(iis_site_correlation.get("matches"), list) else []
-    if iis_matches:
-        match = iis_matches[0]
-        if isinstance(match, Mapping):
-            refs.append(
-                {
-                    "kind": "iis-site-correlation",
-                    "ref_id": "webshell-iis-site-1",
-                    "site_name": match.get("site_name", ""),
-                    "application_pool": match.get("application_pool", ""),
-                    "relative_webshell_path": match.get("relative_webshell_path", ""),
-                    "config_path": match.get("config_path", ""),
-                    "config_sha256": match.get("config_sha256", ""),
-                    "match_basis": match.get("match_basis", ""),
-                    "source_viewer_locator": {
-                        "viewer": "iis-applicationhost-config",
-                        "site_name": match.get("site_name", ""),
-                        "application_path": match.get("application_path", ""),
-                    },
-                }
-            )
-    if web_log_correlation.get("status") == "matched":
-        refs.append(
-            {
-                "kind": "web-log-correlation",
-                "ref_id": "webshell-web-log-summary",
-                "matched_request_count": web_log_correlation.get("matched_request_count", 0),
-                "suspicious_request_count": web_log_correlation.get("suspicious_request_count", 0),
-                "first_seen": web_log_correlation.get("first_seen"),
-                "last_seen": web_log_correlation.get("last_seen"),
-                "source_ips": web_log_correlation.get("source_ips", []),
-                "source_viewer_locator": {
-                    "viewer": "web-log-correlation",
-                    "match_count": web_log_correlation.get("matched_request_count", 0),
-                },
-            }
-        )
-    if timeline_correlation.get("relation") and timeline_correlation.get("relation") != "log-correlation-not-available":
-        refs.append(
-            {
-                "kind": "filesystem-log-timeline",
-                "ref_id": "webshell-timeline-1",
-                "relation": timeline_correlation.get("relation"),
-                "source_modified_at": timeline_correlation.get("source_modified_at"),
-                "first_log_seen": timeline_correlation.get("first_log_seen"),
-                "seconds_from_modified_to_first_log": timeline_correlation.get("seconds_from_modified_to_first_log"),
-                "source_viewer_locator": {
-                    "viewer": "timeline",
-                    "basis": "source-mtime-to-web-log-first-seen",
-                },
-            }
-        )
-    return refs
 
 
 def find_webshell_rule_sidecars(path: Path) -> list[dict[str, object]]:
@@ -464,7 +268,6 @@ def correlate_webshell_to_iis_config(
                         "application_pool": app_pool,
                         "application_pool_identity": profile.get("application_pools", {}).get(app_pool, {}),
                         "match_basis": "webshell-under-iis-virtual-directory-root",
-                        "validation_required": True,
                     }
                 )
     # WHY: IIS serves a file of a nested application from the deepest folder, and the first match is the evidence cited.
@@ -475,11 +278,6 @@ def correlate_webshell_to_iis_config(
         "config_count": len(config_profiles),
         "matched_site_count": len(matches),
         "matches": matches[:10],
-        "validation_required": True,
-        "commercial_grade_blockers": [
-            "iis-config-parser-is-bounded-correlation-not-full-configuration-audit",
-            "app-pool-runtime-identity-and-event-log-correlation-required",
-        ],
     }
 
 
@@ -535,7 +333,6 @@ class WebRequestIndex:
                     "time_parse_status": time_profile.get("parse_status"),
                     "risk_flags": risk_flags,
                     "query_keys": extract_query_keys(uri),
-                    "validation_required": True,
                 }
             )
 
@@ -580,8 +377,6 @@ def correlate_webshell_to_web_logs(
         "first_seen": times[0] if times else None,
         "last_seen": times[-1] if times else None,
         "matches": matches[:25],
-        "validation_required": True,
-        "commercial_grade_blockers": ["timezone-and-log-retention-validation-required"],
     }
 
 
@@ -621,11 +416,6 @@ def webshell_timeline_correlation(
         "relation": relation,
         "matched_request_count": web_log_correlation.get("matched_request_count", 0),
         "suspicious_request_count": web_log_correlation.get("suspicious_request_count", 0),
-        "validation_required": True,
-        "commercial_grade_blockers": [
-            "filesystem-timestamps-need-timezone-and-acquisition-validation",
-            "mft-usn-timeline-correlation-required",
-        ],
     }
 
 
@@ -822,12 +612,6 @@ def webshell_semantic_profile(path: Path, text: str) -> dict[str, object]:
         "file_operation_indicators": file_operation_indicators,
         "review_priority": "high" if execution_primitives and request_parameters else ("medium" if execution_primitives or request_parameters else "low"),
         "source_code_semantics_status": "rule-profile-triage",
-        "validation_required": True,
-        "commercial_grade_blockers": [
-            "yara-signature-pack-validation-required",
-            "manual-malware-review-required",
-            "server-log-and-filesystem-timeline-correlation-required",
-        ],
     }
 
 
@@ -864,7 +648,6 @@ def extract_webshell_request_parameters(text: str, *, limit: int = 25) -> list[d
                     "name_sha256": hashlib.sha256(name.encode("utf-8", errors="replace")).hexdigest(),
                     "match_basis": basis,
                     "text_offset": match.start("name"),
-                    "validation_required": True,
                 }
             )
             if len(parameters) >= limit:

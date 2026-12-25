@@ -266,3 +266,18 @@ def service_from_path(source_path: str, *, default: str) -> str:
     if "takeout" in lowered or "google" in lowered or "drive" in lowered:
         return "google-takeout"
     return default
+
+
+def cloud_family(service: str, artifact_type: str) -> str:
+    lowered = f"{service} {artifact_type}".lower()
+    if any(token in lowered for token in ("iaas", "cloudtrail", "aws", "azure", "entra", "gcp-audit", "google cloud")):
+        return "iaas-cloud"
+    if any(token in lowered for token in ("slack", "discord", "dropbox", "box", "zoom", "notion", "atlassian", "github")):
+        return "collaboration-saas"
+    if any(token in lowered for token in ("microsoft", "m365", "office", "onedrive", "teams")):
+        return "microsoft-365"
+    if any(token in lowered for token in ("icloud", "apple")):
+        return "apple-icloud"
+    if any(token in lowered for token in ("gmail", "google", "takeout", "google-drive")):
+        return "google"
+    return "cloud-export"

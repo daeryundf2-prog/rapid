@@ -24,10 +24,7 @@ from rapidtriage.core.triage_rules.engine import (
     TriageInputs,
     run_triage_flags,
 )
-from rapidtriage.core.triage_rules.stage import (
-    RUN_STAGE_ANALYSIS_PREFIX,
-    run_triage_stage,
-)
+from rapidtriage.core.triage_rules.stage import run_triage_stage
 from tests.triage_cases import all_cases, run_case
 
 GOOD_RULE = """
@@ -217,7 +214,7 @@ class EngineTests(unittest.TestCase):
         step = run_triage_stage(self.root, artifact_outputs=inputs.artifact_payloads)
         self.assertEqual(step["name"], "triage-flags")
         self.assertEqual(step["status"], "completed", step)
-        self.assertTrue(str(step["analysis_id"]).startswith(f"{RUN_STAGE_ANALYSIS_PREFIX}-"))
+        self.assertTrue(str(step["analysis_id"]).startswith("run-triage-flags-"))
         self.assertEqual(step["coverage"], "complete")
         directory = self.root / "analyses" / str(step["analysis_id"])
         state = json.loads((directory / "analysis.json").read_text(encoding="utf-8"))

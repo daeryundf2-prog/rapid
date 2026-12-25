@@ -5,17 +5,10 @@ import tempfile
 import unittest
 from pathlib import Path
 
-from rapidtriage.cli import build_parser, main
+from rapidtriage.cli import main
 
 
 class RapidTriageMemoryVolatilityTests(unittest.TestCase):
-    def test_parser_exposes_memory_volatility_collector_kind(self) -> None:
-        parser = build_parser()
-        commands = parser._subparsers._group_actions[0].choices
-        help_text = commands["artifacts"].format_help()
-
-        self.assertIn("memory-volatility", help_text)
-
     def test_memory_volatility_collects_process_network_and_malfind_rows(self) -> None:
         with tempfile.TemporaryDirectory() as tmp_dir:
             root = Path(tmp_dir)

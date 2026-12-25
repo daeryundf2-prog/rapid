@@ -15,6 +15,7 @@ from pathlib import Path
 from unittest import mock
 
 from rapidtriage.artifacts import cloud_sync
+from rapidtriage.artifacts._shared import int_or_none
 from rapidtriage.artifacts.cloud_sync import (
     NO_CLIENT_NOTICE,
     CloudSyncClientsProvider,
@@ -634,8 +635,8 @@ class CloudSyncReviewRegressionTests(unittest.TestCase):
             connection.commit()
             connection.close()
             rows, _provider = collect(root)
-            self.assertIsNone(cloud_sync.as_int(float("inf")))
-            self.assertIsNone(cloud_sync.as_int(float("nan")))
+            self.assertIsNone(int_or_none(float("inf")))
+            self.assertIsNone(int_or_none(float("nan")))
             files = {row.details["file_name"]: row.details for row in of(rows, "cloud-sync-file", "onedrive")}
             self.assertNotIn("size", files["bad.bin"])
             self.assertEqual(len(of(rows, "cloud-sync-event", "onedrive")), 6)  # the logs still parse

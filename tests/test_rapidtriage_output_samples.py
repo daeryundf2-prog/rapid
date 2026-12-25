@@ -12,7 +12,7 @@ from pathlib import Path
 from typing import Any
 from unittest import mock
 
-from rapidtriage.cli import build_parser, main
+from rapidtriage.cli import main
 from rapidtriage.core.hash_cache import reset_hash_cache
 from tests.windows_artifact_fixtures import _minimal_ese_database, build_minimal_lnk
 
@@ -355,183 +355,7 @@ def canonicalize_files(payload: dict[str, Any]) -> dict[str, Any]:
         for candidate in canonical["candidates"]
     ):
         summary["attribute_counts"] = "<HOST_ATTRIBUTE_COUNTS>"
-    canonical["core_accuracy_gates"] = compact_core_accuracy_gates(canonical.get("core_accuracy_gates"))
-    canonical["hash_cache_manifest"] = compact_hash_cache_manifest(canonical.get("hash_cache_manifest"))
-    canonical["duplicate_content_manifest"] = compact_duplicate_content_manifest(
-        canonical.get("duplicate_content_manifest")
-    )
-    cache = canonical.get("hash_cache_assessment")
-    if isinstance(cache, dict):
-        cache["cache_session_id"] = "<HASH_CACHE_SESSION_ID>"
-        cache["entry_count"] = "<HASH_CACHE_ENTRY_COUNT>"
-        cache["hit_count"] = "<HASH_CACHE_HIT_COUNT>"
-        cache["miss_count"] = "<HASH_CACHE_MISS_COUNT>"
-        cache["invalidation_count"] = "<HASH_CACHE_INVALIDATION_COUNT>"
-        cache["entries_head_hash"] = "<HASH_CACHE_ENTRIES_HEAD_HASH>"
-        cache["events_head_hash"] = "<HASH_CACHE_EVENTS_HEAD_HASH>"
-        cache["persistence_manifest_hash"] = "<HASH_CACHE_PERSISTENCE_MANIFEST_HASH>"
-        cache["hash_cache_manifest"] = compact_hash_cache_manifest(cache.get("hash_cache_manifest"))
-        cache["hash_cache_report_grade_validation_plan_hash"] = "<HASH_CACHE_VALIDATION_PLAN_HASH>"
-        cache["hash_cache_report_grade_validation_plan"] = compact_hash_cache_validation_plan(
-            cache.get("hash_cache_report_grade_validation_plan")
-        )
-        cache["core_accuracy_gates"] = compact_core_accuracy_gates(cache.get("core_accuracy_gates"))
-    duplicate = canonical.get("duplicate_detection_assessment")
-    if isinstance(duplicate, dict):
-        duplicate["duplicate_content_manifest"] = compact_duplicate_content_manifest(
-            duplicate.get("duplicate_content_manifest")
-        )
-        duplicate["duplicate_content_report_grade_validation_plan_hash"] = "<DUPLICATE_VALIDATION_PLAN_HASH>"
-        duplicate["duplicate_content_report_grade_validation_plan"] = compact_duplicate_validation_plan(
-            duplicate.get("duplicate_content_report_grade_validation_plan")
-        )
-        duplicate["core_accuracy_gates"] = compact_core_accuracy_gates(duplicate.get("core_accuracy_gates"))
     return canonical
-
-
-def compact_duplicate_content_manifest(value: object) -> object:
-    if not isinstance(value, dict):
-        return value
-    compact = dict(value)
-    compact["manifest_hash"] = "<DUPLICATE_CONTENT_MANIFEST_HASH>"
-    compact["groups"] = [
-        {
-            **group,
-            "group_fingerprint": "<DUPLICATE_GROUP_FINGERPRINT>",
-        }
-        for group in compact.get("groups", [])
-        if isinstance(group, dict)
-    ]
-    return compact
-
-
-def compact_duplicate_validation_plan(value: object) -> object:
-    if not isinstance(value, dict):
-        return value
-    compact = dict(value)
-    compact["duplicate_content_manifest_hash"] = "<DUPLICATE_CONTENT_MANIFEST_HASH>"
-    compact["duplicate_suppression_manifest_hash"] = "<DUPLICATE_SUPPRESSION_MANIFEST_HASH>"
-    compact["review_matrix_hash"] = "<DUPLICATE_REVIEW_MATRIX_HASH>"
-    compact["group_head_hash"] = "<DUPLICATE_GROUP_HEAD_HASH>"
-    compact["fuzzy_text_group_head_hash"] = "<DUPLICATE_FUZZY_TEXT_GROUP_HEAD_HASH>"
-    compact["representative_policy_hash"] = "<DUPLICATE_REPRESENTATIVE_POLICY_HASH>"
-    compact["duplicate_counts_hash"] = "<DUPLICATE_COUNTS_HASH>"
-    compact["validation_plan_hash"] = "<DUPLICATE_VALIDATION_PLAN_HASH>"
-    compact["validation_plan_sha256"] = "<DUPLICATE_VALIDATION_PLAN_HASH>"
-    compact["ready_slots"] = compact_duplicate_validation_slots(compact.get("ready_slots"))
-    compact["blocking_slots"] = compact_duplicate_validation_slots(compact.get("blocking_slots"))
-    return compact
-
-
-def compact_duplicate_validation_slots(value: object) -> object:
-    if not isinstance(value, list):
-        return value
-    rows = []
-    for slot in value:
-        if not isinstance(slot, dict):
-            continue
-        row = dict(slot)
-        if "evidence_hash" in row:
-            row["evidence_hash"] = "<DUPLICATE_SLOT_HASH>"
-        rows.append(row)
-    return rows
-
-
-def compact_hash_cache_manifest(value: object) -> object:
-    if not isinstance(value, dict):
-        return value
-    compact = dict(value)
-    compact["cache_session_id"] = "<HASH_CACHE_SESSION_ID>"
-    compact["manifest_hash"] = "<HASH_CACHE_MANIFEST_HASH>"
-    compact["entries_head_hash"] = "<HASH_CACHE_ENTRIES_HEAD_HASH>"
-    compact["events_head_hash"] = "<HASH_CACHE_EVENTS_HEAD_HASH>"
-    compact["persistence_manifest_hash"] = "<HASH_CACHE_PERSISTENCE_MANIFEST_HASH>"
-    persistence = compact.get("persistence_manifest")
-    if isinstance(persistence, dict):
-        compact["persistence_manifest"] = compact_hash_cache_persistence_manifest(persistence)
-    stats = compact.get("stats")
-    if isinstance(stats, dict):
-        compact["stats"] = {
-            "hits": "<HASH_CACHE_HITS>",
-            "misses": "<HASH_CACHE_MISSES>",
-            "invalidations": "<HASH_CACHE_INVALIDATIONS>",
-        }
-    compact["entries"] = [
-        {
-            **entry,
-            "path_hash": "<PATH_HASH>",
-            "inode": "<INODE>",
-            "device": "<DEVICE>",
-            "mtime_ns": "<MTIME_NS>",
-        }
-        for entry in compact.get("entries", [])
-        if isinstance(entry, dict)
-    ]
-    compact["recent_events"] = [
-        {
-            **event,
-            "path_hash": "<PATH_HASH>",
-            "inode": "<INODE>",
-            "device": "<DEVICE>",
-            "mtime_ns": "<MTIME_NS>",
-        }
-        for event in compact.get("recent_events", [])
-        if isinstance(event, dict)
-    ]
-    return compact
-
-
-def compact_hash_cache_persistence_manifest(value: dict[str, Any]) -> dict[str, Any]:
-    compact = dict(value)
-    compact["manifest_hash"] = "<HASH_CACHE_PERSISTENCE_MANIFEST_HASH>"
-    compact["row_head_hash"] = "<HASH_CACHE_PERSISTENCE_ROW_HEAD_HASH>"
-    compact["rows"] = [
-        {
-            **row,
-            "path_hash": "<PATH_HASH>",
-            "inode": "<INODE>",
-            "device": "<DEVICE>",
-            "mtime_ns": "<MTIME_NS>",
-            "row_hash": "<HASH_CACHE_PERSISTENCE_ROW_HASH>",
-        }
-        for row in compact.get("rows", [])
-        if isinstance(row, dict)
-    ]
-    return compact
-
-
-def compact_hash_cache_validation_plan(value: object) -> object:
-    if not isinstance(value, dict):
-        return value
-    compact = dict(value)
-    compact["cache_session_id"] = "<HASH_CACHE_SESSION_ID>"
-    compact["hash_cache_manifest_hash"] = "<HASH_CACHE_MANIFEST_HASH>"
-    compact["entries_head_hash"] = "<HASH_CACHE_ENTRIES_HEAD_HASH>"
-    compact["events_head_hash"] = "<HASH_CACHE_EVENTS_HEAD_HASH>"
-    compact["persistence_manifest_hash"] = "<HASH_CACHE_PERSISTENCE_MANIFEST_HASH>"
-    compact["persistence_row_head_hash"] = "<HASH_CACHE_PERSISTENCE_ROW_HEAD_HASH>"
-    compact["key_policy_hash"] = "<HASH_CACHE_KEY_POLICY_HASH>"
-    compact["counter_profile_hash"] = "<HASH_CACHE_COUNTER_PROFILE_HASH>"
-    compact["snapshot_contract_hash"] = "<HASH_CACHE_SNAPSHOT_CONTRACT_HASH>"
-    compact["validation_plan_hash"] = "<HASH_CACHE_VALIDATION_PLAN_HASH>"
-    compact["validation_plan_sha256"] = "<HASH_CACHE_VALIDATION_PLAN_HASH>"
-    compact["ready_slots"] = compact_hash_cache_validation_slots(compact.get("ready_slots"))
-    compact["blocking_slots"] = compact_hash_cache_validation_slots(compact.get("blocking_slots"))
-    return compact
-
-
-def compact_hash_cache_validation_slots(value: object) -> object:
-    if not isinstance(value, list):
-        return value
-    compacted = []
-    for slot in value:
-        if not isinstance(slot, dict):
-            continue
-        row = dict(slot)
-        if "evidence_hash" in row:
-            row["evidence_hash"] = "<HASH_CACHE_SLOT_HASH>"
-        compacted.append(row)
-    return compacted
 
 
 def compact_sqlite_snapshot_provenance(value: Any) -> Any:
@@ -570,12 +394,6 @@ def mask_dynamic_manifest_hashes(value: Any) -> Any:
     return value
 
 
-def compact_core_accuracy_gates(value: object) -> list[dict[str, object]]:
-    if not isinstance(value, list):
-        return []
-    return [{"gap_id": item.get("gap_id")} for item in value if isinstance(item, dict) and item.get("gap_id")]
-
-
 def canonicalize_extract(payload: dict[str, Any]) -> dict[str, Any]:
     canonical = dict(payload)
     canonical["entries"] = sorted(canonical["entries"], key=lambda item: item["original_path"])
@@ -586,22 +404,6 @@ def canonicalize_extract(payload: dict[str, Any]) -> dict[str, Any]:
 class RapidTriageOutputSamplesTests(unittest.TestCase):
     def setUp(self) -> None:
         reset_hash_cache()
-
-    def test_subcommand_help_includes_files_and_extract_examples(self) -> None:
-        parser = build_parser()
-        commands = parser._subparsers._group_actions[0].choices
-
-        files_help = commands["files"].format_help()
-        extract_help = commands["extract"].format_help()
-        artifacts_help = commands["artifacts"].format_help()
-        run_help = commands["run"].format_help()
-
-        self.assertIn("rapidtriage files . --output rapidtriage-files.json", files_help)
-        self.assertIn("--modified-after 2025-01-01", files_help)
-        self.assertIn("rapidtriage extract rapidtriage-files.json ./extract-out --category documents --ext txt", extract_help)
-        self.assertIn("rapidtriage extract rapidtriage-docs.json ./docs-out --kind pdf", extract_help)
-        self.assertIn("rapidtriage artifacts . --kind browser --output rapidtriage-artifacts-browser.json", artifacts_help)
-        self.assertIn("rapidtriage run /cases/image-mount --mode seizure --output-dir ./rapidtriage-run", run_help)
 
     def test_docs_sample_matches_contract_fixture(self) -> None:
         # Fixtures were generated without the optional deepfake-lens
@@ -733,28 +535,6 @@ class RapidTriageOutputSamplesTests(unittest.TestCase):
             actual = canonicalize_manifest(normalize_payload(load_json(output), root))
             expected = canonicalize_manifest(expected_sample("manifest-windows-artifacts.json", actual))
             self.assertEqual(actual, expected)
-
-    def test_repo_windows_fixture_still_matches_documented_collector_shape(self) -> None:
-        with tempfile.TemporaryDirectory() as tmp_dir:
-            output = Path(tmp_dir) / "repo-fixture-manifest.json"
-
-            self.assertEqual(main(["manifest", str(WINDOWS_FIXTURE_ROOT), "--output", str(output)]), 0)
-
-            payload = canonicalize_manifest(normalize_payload(load_json(output), WINDOWS_FIXTURE_ROOT))
-            providers = {item["name"]: item for item in payload["providers"]}
-            browser = providers["windows-browser-artifacts"]
-            recent = providers["windows-recent-files"]
-
-            self.assertEqual(
-                {artifact["artifact_type"] for artifact in browser["artifacts"]},
-                {"browser-history", "browser-history-downloads", "browser-download", "browser-visit"},
-            )
-            # The repo fixture's Case Notes.lnk is plain text, so it is reported as
-            # non-LNK content (parser-quality r1) instead of a decoded shortcut.
-            self.assertEqual(
-                {artifact["artifact_type"] for artifact in recent["artifacts"]},
-                {"recent-shortcut-invalid-content", "jumplist-automatic", "jumplist-custom"},
-            )
 
 
 if __name__ == "__main__":

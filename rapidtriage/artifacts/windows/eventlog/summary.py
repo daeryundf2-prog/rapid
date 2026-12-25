@@ -13,8 +13,6 @@ from .constants import (
     EVENTLOG_TRIAGE_TEXT_MAX_CHARS,
     EVTX_NATIVE_PARSER,
     EVTX_SEQUENCED_RECORD_STATES,
-    NATIVE_EVTX_CAPABILITIES,
-    NATIVE_EVTX_REPORT_GRADE_BLOCKERS,
     PARSER_VERSION,
     PROVIDER_NAME,
 )
@@ -256,14 +254,9 @@ class EventlogSummaryAccumulator:
         self._inc("native_recovery_status_counts", "event", str(details.get("evtx_recovery_status") or "unknown"))
         self._inc("native_allocation_status_counts", "event", str(details.get("evtx_allocation_status") or "unknown"))
         chunk_context = mapping_field(details, "evtx_chunk_context")
-        report_grade = mapping_field(details, "evtx_report_grade_assessment")
         self._inc(
             "native_boundary_status_counts", "event",
             str(details.get("evtx_chunk_boundary_status") or chunk_context.get("chunk_boundary_status") or "unknown"),
-        )
-        self._inc(
-            "native_report_grade_status_counts", "event",
-            str(details.get("evtx_report_grade_status") or report_grade.get("status") or "unknown"),
         )
 
     def _add_detection(self, record: ArtifactRecord) -> None:
@@ -321,9 +314,7 @@ class EventlogSummaryAccumulator:
         self._inc("native_recovery_status_counts", "candidate", str(details.get("evtx_recovery_status") or "unknown"))
         self._inc("native_allocation_status_counts", "candidate", str(details.get("evtx_allocation_status") or "unknown"))
         chunk_context = mapping_field(details, "evtx_chunk_context")
-        report_grade = mapping_field(details, "evtx_report_grade_assessment")
         self._inc("native_boundary_status_counts", "candidate", str(chunk_context.get("chunk_boundary_status") or "unknown"))
-        self._inc("native_report_grade_status_counts", "candidate", str(report_grade.get("status") or "unknown"))
 
     def _add_chunk(self, record: ArtifactRecord) -> None:
         details = record.details
@@ -391,7 +382,6 @@ class EventlogSummaryAccumulator:
             "native_recovery_status_counts": self._items("native_recovery_status_counts"),
             "native_allocation_status_counts": self._items("native_allocation_status_counts"),
             "native_boundary_status_counts": self._items("native_boundary_status_counts"),
-            "native_report_grade_status_counts": self._items("native_report_grade_status_counts"),
             "native_chunk_integrity_counts": self._items("native_chunk_integrity_counts"),
             "native_record_state_counts": self._items("native_record_state_counts"),
             "timestamp_status_counts": self._items("timestamp_status_counts"),
@@ -411,8 +401,6 @@ class EventlogSummaryAccumulator:
             # Exported XML/JSON/JSONL/CSV inputs that could not be read completely.
             "export_read_error_count": len(self.export_read_errors),
             "export_read_errors": self.export_read_errors[:200],
-            "native_capabilities": NATIVE_EVTX_CAPABILITIES,
-            "native_report_grade_blockers": NATIVE_EVTX_REPORT_GRADE_BLOCKERS,
             "detection_level_counts": self._items("detection_level_counts"),
             "first_event_at": self.first_event[1] if self.first_event else "",
             "last_event_at": self.last_event[1] if self.last_event else "",

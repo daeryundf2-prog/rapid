@@ -1,4 +1,4 @@
-"""Validation checks, blockers and risk flags shared by cloud row normalizers."""
+"""Validation checks and risk flags shared by cloud row normalizers."""
 
 from __future__ import annotations
 
@@ -32,14 +32,6 @@ def cloud_validation_checks(row: Mapping[str, object], *, required: Iterable[str
         "original_export_hash_verified": False,
         "timezone_semantics_verified": False,
     }
-
-
-def cloud_blockers(scope: str) -> list[str]:
-    return [
-        f"{scope} import is heuristic and fixture-backed; provider schema versions and export settings must be recorded.",
-        "Deleted items, retention/eDiscovery semantics, timezone normalization, and provider-side audit completeness require independent validation.",
-        "Use authorized provider exports/API collections only and preserve original export hashes before reporting.",
-    ]
 
 
 def cloud_text_risk_flags(subject: str, body: str) -> list[str]:

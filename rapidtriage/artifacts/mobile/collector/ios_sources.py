@@ -19,20 +19,19 @@ from ..helpers import (
 )
 from ..ios import (
     PLIST_READ_ERRORS,
-    build_ios_backup_deep_parser_manifest,
-    build_ios_backup_report_grade_validation_plan,
     build_ios_backup_root_profile,
     build_ios_backup_scope_profile,
     build_ios_keychain_authority_gate,
-    build_ios_keychain_deep_inventory_manifest,
-    build_ios_keychain_report_grade_validation_plan,
     build_ios_keychain_scope_profile,
     build_ios_keychain_table_profile,
+    ios_app_database_candidates,
     ios_backup_root_file_profile,
     sanitize_ios_plist,
 )
 from ..normalize import normalize_ios_backup_file
 from .records import build_record
+
+MAX_KEYCHAIN_COLUMNS = 50
 
 
 def collect_ios_backup_metadata(path: Path) -> Iterable[ArtifactRecord]:
@@ -81,28 +80,11 @@ def collect_ios_manifest_db(path: Path) -> Iterable[ArtifactRecord]:
     source_hashes = database_copy.hashes or compute_hashes(path)
     root_profile = build_ios_backup_root_profile(path, manifest_rows, validation)
     scope_profile = build_ios_backup_scope_profile(manifest_rows, validation)
-    deep_parser_manifest = build_ios_backup_deep_parser_manifest(
-        manifest_path=path,
-        source_hashes=source_hashes,
-        manifest_rows=manifest_rows,
-        validation=validation,
-        scope_profile=scope_profile,
-        root_profile=root_profile,
-    )
+    app_databases = ios_app_database_candidates(manifest_rows)
     validation["backup_root_profile_emitted"] = True
     validation["info_plist_present"] = bool(root_profile["required_files"].get("Info.plist", {}).get("present"))
     validation["status_plist_present"] = bool(root_profile["required_files"].get("Status.plist", {}).get("present"))
     validation["required_backup_files_present"] = bool(root_profile.get("required_files_present"))
-    validation["ios_backup_deep_parser_manifest_emitted"] = True
-    report_grade_validation_plan = build_ios_backup_report_grade_validation_plan(
-        manifest_path=path,
-        source_hashes=source_hashes,
-        manifest_rows=manifest_rows,
-        validation=validation,
-        scope_profile=scope_profile,
-        root_profile=root_profile,
-        deep_parser_manifest=deep_parser_manifest,
-    )
     yield build_record(
         path,
         artifact_type="ios-backup-source",
@@ -117,16 +99,10 @@ def collect_ios_manifest_db(path: Path) -> Iterable[ArtifactRecord]:
             "sqlite_snapshot_provenance": snapshot_provenance,
             "ios_backup_scope_profile": scope_profile,
             "ios_backup_root_profile": root_profile,
-            "ios_backup_deep_parser_manifest": deep_parser_manifest,
-            "ios_backup_deep_parser_manifest_hash": deep_parser_manifest["manifest_sha256"],
-            "ios_backup_report_grade_validation_plan": report_grade_validation_plan,
-            "ios_backup_report_grade_validation_plan_hash": report_grade_validation_plan["manifest_sha256"],
+            "app_domain_count": sum(1 for row in manifest_rows if str(row.get("domain") or "").startswith("AppDomain-")),
+            "app_database_candidate_count": len(app_databases),
+            "app_database_candidates": app_databases[:50],
             "validation_checks": validation,
-            "commercial_grade_blockers": [
-                "Requires known-answer validation across encrypted/unencrypted backup variants.",
-                "Does not decrypt protected files or parse application databases in-place.",
-                "Must be correlated with acquisition logs and original backup hash manifests.",
-            ],
             "risk_flags": ["ios-backup-inventory"],
             "reporting_guidance": "Use as an authorized backup inventory and pivot list, not as final app-artifact testimony.",
         },
@@ -156,11 +132,15 @@ def collect_ios_plist_metadata(path: Path) -> ArtifactRecord:
             "timestamp": normalize_timestamp(metadata.get("last_backup_date", "")),
             "plist_name": path.name,
             "metadata": metadata,
+            **(
+                {"available_keys_truncated": True}
+                if metadata and metadata["available_key_count"] > len(metadata["available_keys"])
+                else {}
+            ),
             "ios_backup_root_file_profile": ios_backup_root_file_profile(path),
             "validation_checks": validation,
-            "commercial_grade_blockers": [
-                "Selected plist fields only; full backup/application semantic decoding is not implemented.",
-                "Requires independent validation against known iOS backup fixtures before testimony.",
+            "legal_limitations": [
+                "metadata lists selected fields of the plist only; available_keys names the keys of the file, up to 80 of them.",
             ],
             "risk_flags": ["ios-backup-metadata"],
             "reporting_guidance": "Review device identifiers and backup status against the acquisition worksheet before reporting.",
@@ -171,6 +151,7 @@ def collect_ios_plist_metadata(path: Path) -> ArtifactRecord:
 def collect_ios_keychain_inventory(path: Path) -> ArtifactRecord:
     database_copy = DatabaseCopy()
     table_summaries: list[dict[str, object]] = []
+    table_names: list[str] = []
     validation: dict[str, object] = {
         "keychain_candidate": True,
         "opened_readonly": False,
@@ -182,14 +163,21 @@ def collect_ios_keychain_inventory(path: Path) -> ArtifactRecord:
         # Private working copy: evidence is never opened in place (no -wal/-shm).
         with open_sqlite_snapshot(path, provenance=snapshot_provenance, database_copy=database_copy) as connection:
             validation["opened_readonly"] = True
-            for table_name in sqlite_table_names(connection)[:MAX_SQLITE_TABLES]:
-                columns = sqlite_columns(connection, table_name)[:50]
+            table_names = sqlite_table_names(connection)
+            for table_name in table_names[:MAX_SQLITE_TABLES]:
+                all_columns = sqlite_columns(connection, table_name)
+                columns = all_columns[:MAX_KEYCHAIN_COLUMNS]
                 keychain_table_profile = build_ios_keychain_table_profile(table_name, columns)
                 table_summaries.append(
                     {
                         "table": table_name,
                         "row_count": sqlite_row_count(connection, table_name),
                         "columns": columns,
+                        **(
+                            {"columns_truncated": True, "table_column_count": len(all_columns)}
+                            if len(all_columns) > len(columns)
+                            else {}
+                        ),
                         "table_class": keychain_table_profile["table_class"],
                         "sensitive_columns": keychain_table_profile["sensitive_columns"],
                         "protected_value_column_count": keychain_table_profile["protected_value_column_count"],
@@ -201,23 +189,6 @@ def collect_ios_keychain_inventory(path: Path) -> ArtifactRecord:
     source_hashes = database_copy.hashes or compute_hashes(path)
     keychain_scope_profile = build_ios_keychain_scope_profile(table_summaries, validation)
     keychain_authority_gate = build_ios_keychain_authority_gate(table_summaries, validation)
-    keychain_deep_manifest = build_ios_keychain_deep_inventory_manifest(
-        source_path=path,
-        source_hashes=source_hashes,
-        table_summaries=table_summaries,
-        validation=validation,
-        scope_profile=keychain_scope_profile,
-        authority_gate=keychain_authority_gate,
-    )
-    keychain_report_grade_validation_plan = build_ios_keychain_report_grade_validation_plan(
-        source_path=path,
-        source_hashes=source_hashes,
-        table_summaries=table_summaries,
-        validation=validation,
-        scope_profile=keychain_scope_profile,
-        authority_gate=keychain_authority_gate,
-        deep_inventory_manifest=keychain_deep_manifest,
-    )
     return build_record(
         path,
         artifact_type="ios-keychain-inventory",
@@ -230,14 +201,13 @@ def collect_ios_keychain_inventory(path: Path) -> ArtifactRecord:
             "timestamp": "",
             "sqlite_snapshot_provenance": snapshot_provenance,
             "table_summaries": table_summaries,
+            **(
+                {"tables_truncated": True, "database_table_count": len(table_names)}
+                if len(table_names) > len(table_summaries)
+                else {}
+            ),
             "ios_keychain_scope_profile": keychain_scope_profile,
             "ios_keychain_authority_gate": keychain_authority_gate,
-            "ios_keychain_deep_inventory_manifest": keychain_deep_manifest,
-            "ios_keychain_deep_inventory_manifest_hash": keychain_deep_manifest["manifest_sha256"],
-            "ios_keychain_report_grade_validation_plan": keychain_report_grade_validation_plan,
-            "ios_keychain_report_grade_validation_plan_hash": keychain_report_grade_validation_plan[
-                "manifest_sha256"
-            ],
             "protected_data_class_handling": {
                 "status": "redacted-inventory-only",
                 "default_label": "protected-data-redacted",
@@ -251,9 +221,8 @@ def collect_ios_keychain_inventory(path: Path) -> ArtifactRecord:
                 "audit_event_recorded": "not-applicable-no-secret-reveal",
             },
             "validation_checks": validation,
-            "commercial_grade_blockers": [
-                "Inventory only: RapidTriage does not decrypt or expose keychain secret values.",
-                "Requires explicit legal authority and specialized validation before any protected-data analysis.",
+            "legal_limitations": [
+                f"At most {MAX_SQLITE_TABLES} tables and {MAX_KEYCHAIN_COLUMNS} columns of each table are listed.",
             ],
             "legal_warning": "Do not use this row to infer passwords, tokens, or secrets. It records table/column inventory only.",
             "risk_flags": ["ios-keychain-inventory", "sensitive-artifact-redacted"],

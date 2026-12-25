@@ -479,7 +479,6 @@ def eventlog_record_source_viewer_locator(
         validation_warnings.append("record byte offset unavailable for this exported event format")
     return {
         "profile_version": "eventlog-record-source-viewer-locator-v1",
-        "qc_prep_item": 7,
         "viewer": "eventlog-record",
         "source_path": resolved_path_text(source_path),
         "source_format": source_format,
@@ -493,15 +492,4 @@ def eventlog_record_source_viewer_locator(
         "record_offset_available": offset_int is not None,
         "source_hash_available": bool(source_sha256),
         "validation_warning": " | ".join(validation_warnings),
-        "required_before_report": [
-            "open source viewer",
-            "confirm record ID/channel/provider/event ID",
-            "verify source hash",
-            "attach trusted-tool record diff for report-grade EVTX claims",
-        ],
-        "commercial_grade_ready": False,
-        "commercial_grade_blockers": [
-            "trusted-tool-record-diff-required",
-            "provider-message-rendering-diff-required",
-        ],
     }

@@ -1,4 +1,4 @@
-"""Run statuses, operator messages, status spelling and gap identifiers."""
+"""Run statuses, operator messages and status spelling."""
 
 from __future__ import annotations
 
@@ -41,7 +41,3 @@ def _normalize_record_spelling(record: Mapping[str, object], keys: Sequence[str]
         if isinstance(value, str) and "canceled" in value:
             output[key] = value.replace("canceled", "cancelled")
     return output
-
-
-BACKGROUND_JOB_GAP_ID = "#69"
-LONG_RUNNING_JOB_GAP_ID = "#80"

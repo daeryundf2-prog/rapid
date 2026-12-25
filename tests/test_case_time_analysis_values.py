@@ -26,16 +26,14 @@ def _case(tmp_path: Path, events: list[tuple[str, str]]):
         yield connection
 
 
-def test_warning_counts_of_the_manifest_cover_every_event(tmp_path: Path) -> None:
+def test_warning_counts_cover_every_event(tmp_path: Path) -> None:
     events = [("1970-01-01T00:00:00Z", "UTC")] * 130 + [("9998-01-01T00:00:00Z", "UTC")] * 7
     with _case(tmp_path, events) as connection:
         analysis = build_clock_skew_analysis(connection, "C-1")
 
-    manifest = analysis["clock_skew_baseline_manifest"]
-    matrix = manifest["clock_skew_range_matrix"]
-    assert analysis["summary"]["warning_count"] == manifest["warning_count"] == matrix["warning_count"] == 137
-    assert matrix["warning_type_counts"] == {"timestamp-before-1980": 130, "timestamp-in-future": 7}
-    assert len(analysis["warnings"]) == len(manifest["warning_row_hashes"]) == 100
+    assert analysis["summary"]["warning_count"] == 137
+    assert analysis["summary"]["warning_type_counts"] == {"timestamp-before-1980": 130, "timestamp-in-future": 7}
+    assert len(analysis["warnings"]) == 100
     assert analysis["summary"]["exported_warning_count"] == 100
 
 

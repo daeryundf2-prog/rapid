@@ -10,11 +10,6 @@ from ..audit_trail import (
     build_report_item_legal_limitations,
     build_report_item_validation_assessment,
 )
-from ..constants import (
-    LEGAL_LIMITATION_GAP_ID,
-    PARSER_CONFIDENCE_GAP_ID,
-    VALIDATION_WARNING_UX_GAP_ID,
-)
 from ..review import (
     build_source_review_handoff,
     load_review_target_match,
@@ -25,7 +20,7 @@ from ..search import (
     enrich_case_search_matches,
     merge_source_citation_package_into_reference,
 )
-from ..trusted_diffs import build_report_item_provenance
+from .item_provenance import build_report_item_provenance
 from .selection_history import load_review_history
 
 
@@ -77,8 +72,6 @@ def build_review_export_item(
         "source_citation_package_hash": source_citation_package_hash(source_citation_package),
         "source_review_handoff": build_source_review_handoff(source_citation_package),
         "source_reference": source_reference,
-        "functional_priority_gap_ids": ["#21", "#22", "#23", "#24"],
-        "commercial_gap_ids": ["#64", "#65", PARSER_CONFIDENCE_GAP_ID, VALIDATION_WARNING_UX_GAP_ID, LEGAL_LIMITATION_GAP_ID],
         "report_citation_status": "citation-linked-validation-required",
         "evidence_selection_status": "versioned-review-selection",
         "provenance": build_report_item_provenance(enriched_for_report, review),

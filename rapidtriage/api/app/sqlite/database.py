@@ -22,7 +22,6 @@ from ..constants import (
 from ..helpers import (
     compute_hashes_for_bytes,
     optional_int_for_api,
-    stable_payload_sha256,
 )
 from .viewer_snapshot import _sqlite_interrupted
 
@@ -94,7 +93,7 @@ def sqlite_sidecar_state_profile(source_path: Path) -> dict[str, object]:
         "rollback_journal": sqlite_basic_sidecar_info(journal_path, "rollback-journal"),
     }
     detected = [name for name, info in sidecars.items() if bool(info.get("exists"))]
-    profile_core = {
+    return {
         "profile_version": "sqlite-sidecar-state-profile-v1",
         "source_path": str(source_path),
         "sidecars": sidecars,
@@ -111,7 +110,6 @@ def sqlite_sidecar_state_profile(source_path: Path) -> dict[str, object]:
             else "No SQLite sidecar files were detected next to this database at preview time."
         ),
     }
-    return {**profile_core, "profile_hash": stable_payload_sha256(profile_core)}
 
 
 def sqlite_basic_sidecar_info(path: Path, kind: str) -> dict[str, object]:

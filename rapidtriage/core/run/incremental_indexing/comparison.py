@@ -10,7 +10,6 @@ from collections.abc import Mapping
 from pathlib import Path
 
 from ...incremental import fingerprint_file_index
-from ..constants import INCREMENTAL_INDEXING_GAP_ID, INCREMENTAL_TRUSTED_DIFF_BLOCKER_68
 from .stage_json import reusable_json_max_bytes
 
 
@@ -212,7 +211,6 @@ def build_incremental_reuse_plan(
             metadata_only.append(path)
     return {
         "profile_version": "incremental-reuse-plan-v1",
-        "commercial_gap_ids": [INCREMENTAL_INDEXING_GAP_ID],
         "resume_requested": resume_requested,
         "resume_effective": resume_effective,
         "resume_disabled_reason": resume_disabled_reason,
@@ -239,12 +237,6 @@ def build_incremental_reuse_plan(
             if added or removed or changed or previous_fingerprint.get("fingerprint") != current_fingerprint.get("fingerprint")
             else "safe-to-reuse-stage-outputs"
         ),
-        "ready_for_commercial_claim": False,
-        "blockers": [
-            "stage outputs are still reused/rebuilt as whole JSON stages, not rewritten at row-level deltas",
-            "files above content_hash_policy.max_content_hash_bytes cannot prove identity and disable whole-stage reuse",
-            INCREMENTAL_TRUSTED_DIFF_BLOCKER_68,
-        ],
     }
 
 

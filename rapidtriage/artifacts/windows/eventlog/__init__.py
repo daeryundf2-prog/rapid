@@ -35,8 +35,6 @@ from .constants import (
 from .detections import build_builtin_detection_record, build_builtin_detection_records
 from .evtx_profiles import (
     native_evtx_binxml_grammar_coverage_profile,
-    native_evtx_commercial_uplift_evidence,
-    native_evtx_core_accuracy_gates,
     native_evtx_native_parse_profile,
 )
 from .evtx_regions import (
@@ -148,8 +146,6 @@ __all__ = [
     "load_event_message_catalog",
     "logon_session_risk_flags",
     "native_evtx_binxml_grammar_coverage_profile",
-    "native_evtx_commercial_uplift_evidence",
-    "native_evtx_core_accuracy_gates",
     "native_evtx_decoded_parts",
     "native_evtx_native_parse_profile",
     "native_evtx_promoted_fields",

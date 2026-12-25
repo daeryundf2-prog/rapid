@@ -5,7 +5,7 @@ from __future__ import annotations
 import re
 
 EVENT_LOG_ROOT = ("Windows", "System32", "winevt", "Logs")
-PARSER_VERSION = "eventlog-normalized-v22"
+PARSER_VERSION = "eventlog-normalized-v23"
 PROVIDER_NAME = "windows-eventlog"
 EVENT_EXPORT_SUFFIXES = {".xml", ".json", ".jsonl", ".ndjson", ".csv"}
 ETL_SUFFIXES = {".etl"}
@@ -68,8 +68,8 @@ EVENT_IDENTITY_KEYS = frozenset(
 EVENT_EXPORT_XML_ROOT_TAGS = {"Events", "Event"}
 EVENT_EXPORT_XML_SNIFF_BYTES = 64 * 1024
 LOGON_SESSION_EVENT_IDS = {"4624", "4634", "4647", "4672", "4778", "4779"}
-# Per-event output shape. ``full`` keeps every per-event validation/report
-# block (provider default, used by direct callers and fixtures); ``triage``
+# WHY: evidence format: per-event output shape. ``full`` keeps every per-event recovery and
+# parse block (provider default, used by direct callers and fixtures); ``triage``
 # is the compact projection the artifacts pipeline uses by default
 # (run-pipeline-mitigations I11/I12): identity, pivots, bounded message and
 # EventData values, record locator, and short validation status codes.
@@ -129,7 +129,6 @@ EVENTLOG_TRIAGE_IDENTITY_KEYS = (
     "event_tags",
     "risk_score",
     "validation_required",
-    "commercial_grade_ready",
     "evt_record_offset",
     "evt_record_size",
     "evt_channel_source",
@@ -227,8 +226,7 @@ EVENTLOG_TRIAGE_PIVOT_KEYS = (
 EVENTLOG_TRIAGE_OMITTED_BLOCKS = (
     "data (native EVTX: duplicate of top-level fields)",
     "evtx_binxml / binxml_* token and value-field dumps",
-    "evtx_* validation matrix/checks, recovery, provenance, citation, readiness and parse profiles",
-    "core_accuracy_gates / commercial_uplift_evidence",
+    "evtx_* validation checks, recovery, provenance and parse profiles",
     "message_rendering / event_semantics_profile / source_viewer_locator",
     "extracted_strings / parameter_candidates / native_indicators (bounded strings kept when no EventData decoded)",
     "evtx_file_header / evtx_chunk_context (per-file and per-chunk context; see eventlog-file row)",
@@ -269,15 +267,6 @@ def lone_surrogate_reference_text(code_point: int) -> str:
 NATIVE_EVTX_READER_STRATEGY = "mmap-bounded-record-scan"
 NATIVE_EVTX_PARSE_SCOPE = "record-header-binxml-template-scalar-recovery-triage"
 NATIVE_EVTX_BINXML_STATUS = "not-decoded"
-NATIVE_EVTX_REPORT_GRADE_BLOCKERS = [
-    "trusted-tool-record-diff-required",
-    "trusted-rendered-message-diff-required",
-    "deleted-corrupt-recovery-corpus-diff-required",
-    "provider-message-resource-rendering-not-implemented",
-    "full-binxml-object-model-not-implemented",
-    "broad-deleted-corrupt-record-corpus-validation-required",
-    "chunk-crc-algorithm-variant-validation-required",
-]
 TRUSTED_EVTX_TOOL_HINTS = ("evtxecmd", "hayabusa", "windowseventviewer", "chainsaw", "velociraptor")
 EVTX_TRUSTED_DIFF_COMPARE_FIELDS = (
     "event_id",
@@ -290,22 +279,10 @@ EVTX_TRUSTED_DIFF_COMPARE_FIELDS = (
 )
 # Record identity beyond EventRecordID (ids restart per log/channel and per host).
 EVTX_TRUSTED_DIFF_IDENTITY_FIELDS = ("source_file", "channel", "computer")
-NATIVE_EVTX_CAPABILITIES = {
-    "record_header": True,
-    "file_header": True,
-    "chunk_header": True,
-    "chunk_boundary_context": True,
-    "record_size_trailer_validation": True,
-    "deleted_slack_candidate_labeling": True,
-    "binxml_fragment_token_scan": True,
-    "template_instance_header": True,
-    "template_substitution_values": True,
-    "curated_provider_message_catalog": True,
-    "case_local_message_catalog_auto_discovery": True,
-    "provider_resource_message_rendering": False,
-    "full_binxml_dom": False,
-    "report_grade_deleted_record_validation": False,
-    "validated_value_types": [
+NATIVE_EVTX_GRAMMAR_PROFILE_VERSION = "evtx-binxml-grammar-coverage-v1"
+EVTX_FIELD_DECODED_STATUSES = frozenset({"basic-rendered", "template-substituted-partial", "decoded"})
+NATIVE_EVTX_VALIDATED_VALUE_TYPES = frozenset(
+    {
         "StringType",
         "AnsiStringType",
         "Int8Type",
@@ -326,11 +303,8 @@ NATIVE_EVTX_CAPABILITIES = {
         "SidType",
         "HexInt32Type",
         "HexInt64Type",
-    ],
-}
-NATIVE_EVTX_GRAMMAR_PROFILE_VERSION = "evtx-binxml-grammar-coverage-v1"
-EVTX_FIELD_DECODED_STATUSES = frozenset({"basic-rendered", "template-substituted-partial", "decoded"})
-NATIVE_EVTX_VALIDATED_VALUE_TYPES = set(NATIVE_EVTX_CAPABILITIES["validated_value_types"])
+    }
+)
 NATIVE_EVTX_TRIAGE_VALUE_TYPES = {
     "NullType",
     "BinXmlType",

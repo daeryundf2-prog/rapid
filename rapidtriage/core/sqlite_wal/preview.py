@@ -21,7 +21,6 @@ from .files import (
 from .freelist import sqlite_freelist_profile
 from .schema import sqlite_database_header_profile, sqlite_schema_profile
 from .trusted_diff import (
-    sqlite_deleted_candidate_false_positive_profile,
     sqlite_trusted_semantic_diff_profile,
 )
 from .trusted_tools import sqlite_trusted_tool_profile
@@ -77,7 +76,6 @@ def build_sqlite_wal_preview(
         command_runner=command_runner,
     )
     trusted_semantic_diff_profile = sqlite_trusted_semantic_diff_profile(wal_info, trusted_tool_profile)
-    candidate_false_positive_profile = sqlite_deleted_candidate_false_positive_profile()
     payload_core: dict[str, object] = {
         "command": "sqlite-wal-preview",
         "profile_version": SQLITE_WAL_PREVIEW_VERSION,
@@ -92,7 +90,6 @@ def build_sqlite_wal_preview(
         "freelist_profile": freelist_profile,
         "trusted_tool_profile": trusted_tool_profile,
         "trusted_semantic_diff_profile": trusted_semantic_diff_profile,
-        "candidate_false_positive_profile": candidate_false_positive_profile,
         "recovery_scope": {
             "wal_detected": bool(wal_info.get("exists")),
             "frame_preview_count": len(wal_info.get("frames", [])) if isinstance(wal_info.get("frames"), list) else 0,
@@ -106,7 +103,6 @@ def build_sqlite_wal_preview(
             "trusted_tool_comparison_ready": trusted_tool_profile.get("summary", {}).get("ready_for_candidate_diff", False),
             "trusted_semantic_diff_status": trusted_semantic_diff_profile.get("status"),
             "trusted_semantic_match_count": trusted_semantic_diff_profile.get("matched_candidate_count", 0),
-            "candidate_false_positive_status": candidate_false_positive_profile.get("status"),
             "freelist_profile_available": freelist_profile.get("status") in {"parsed", "empty"},
             "freeblock_preview_count": sqlite_wal_freeblock_preview_count(wal_info),
         },
@@ -114,12 +110,6 @@ def build_sqlite_wal_preview(
             "MVP previews WAL frames, page hashes, freeblock chains, freelist trunk metadata, and conservative deleted-record candidates; candidates require trusted-tool validation before reporting as recovered rows.",
             "Report-grade recovery requires schema-aware carving and trusted tool comparison such as sqlite-dissect/xsqlite.",
             "Output-backed runs create a hashed working copy of the database with matching -wal/-shm files before preview.",
-        ],
-        "commercial_grade_ready": False,
-        "commercial_grade_blockers": [
-            "schema-aware-wal-row-recovery-required",
-            "freelist-freeblock-carving-required",
-            "trusted-sqlite-dissect-xsqlite-diff-required",
         ],
     }
     payload = {**payload_core, "manifest_sha256": json_sha256(payload_core)}

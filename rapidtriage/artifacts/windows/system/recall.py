@@ -7,14 +7,14 @@ from pathlib import Path
 
 from ....core.audit import compute_sha256
 from ....core.models import ArtifactRecord
-from ..._shared import read_prefix
+from ..._shared import read_prefix, unique_non_empty
 from ..._walk import sorted_evidence_files
 from ..common import isoformat_from_timestamp
 from .constants import PROVIDER_NAME
 from .profile_attribution import ProfileAttributions
 from .sqlite_inventory import sqlite_schema_inventory
 from .strings import extract_ascii_strings, extract_utf16_strings, unique_strings
-from .values import source_details, unique_preserve_order
+from .values import source_details
 
 RECALL_SCAN_LIMIT = 2 * 1024 * 1024
 RECALL_DB_NAMES = {"ukg.db", "semantictextstore.sidb", "semanticindex.db", "recall.db"}
@@ -97,14 +97,6 @@ def build_windows_recall_database_record(path: Path, profile_attribution: Mappin
             "Windows account attribution, snapshot linkage, protected-store state, and source hashes against a real "
             "Windows 11 Recall corpus before using content as evidence."
         ),
-        "commercial_grade_ready": False,
-        "commercial_grade_blockers": [
-            "real-windows-11-recall-corpus-required",
-            "recall-schema-version-diff-required",
-            "protected-store-unlock-and-authority-workflow-required",
-            "snapshot-ocr-app-window-linkage-required",
-            "trusted-parser-or-manual-sqlite-diff-required",
-        ],
     }
     return ArtifactRecord(
         provider=PROVIDER_NAME,
@@ -151,12 +143,6 @@ def build_windows_recall_snapshot_record(path: Path, profile_attribution: Mappin
             "Snapshot candidate is inventoried by path/signature/hash only. Validate DB linkage, timestamp semantics, "
             "account attribution, and acquisition authority before preview/report use."
         ),
-        "commercial_grade_ready": False,
-        "commercial_grade_blockers": [
-            "snapshot-to-db-linkage-required",
-            "real-recall-snapshot-corpus-required",
-            "privacy-scope-approval-required",
-        ],
     }
     return ArtifactRecord(
         provider=PROVIDER_NAME,
@@ -180,7 +166,7 @@ def recall_store_markers(path: Path) -> list[str]:
         markers.append("recall")
     if path.name.lower() in RECALL_DB_NAMES:
         markers.append(f"known-db-name:{path.name.lower()}")
-    return unique_preserve_order(markers)
+    return unique_non_empty(markers)
 
 
 def recall_table_semantic_candidates(schema_inventory: Mapping[str, object]) -> list[dict[str, object]]:
@@ -237,7 +223,7 @@ def recall_database_risk_flags(
         flags.append("recall-snapshot-linkage-candidate")
     if "web-context" in role_text:
         flags.append("recall-web-context-candidate")
-    return unique_preserve_order(flags)
+    return unique_non_empty(flags)
 
 
 def recall_snapshot_signature(blob: bytes, path: Path) -> dict[str, object]:

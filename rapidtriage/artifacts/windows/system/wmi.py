@@ -9,7 +9,7 @@ from pathlib import Path
 from ....core.audit import compute_sha256
 from ....core.models import ArtifactRecord
 from ....core.wmi import WMI_COMMAND
-from ..._shared import read_prefix, regex_candidates
+from ..._shared import read_prefix, regex_candidates, unique_non_empty
 from ..._walk import sorted_evidence_files
 from ..common import isoformat_from_timestamp
 from ..execution import (
@@ -19,15 +19,11 @@ from ..execution import (
 )
 from .constants import (
     PROVIDER_NAME,
-    SYSTEM_REPORT_GRADE_BLOCKERS,
     WMI_SCAN_LIMIT,
 )
-from .manifest import with_system_deep_parser_manifest
-from .review import (
-    system_review_fields,
-)
+from .source_references import with_source_references
 from .strings import URL_RE, WINDOWS_PATH_RE, unique_strings
-from .values import source_details, unique_preserve_order
+from .values import source_details
 
 WMI_REPOSITORY_ROOT = ("Windows", "System32", "wbem", "Repository")
 WMI_REPOSITORY_NAMES = {"OBJECTS.DATA", "INDEX.BTR", "MAPPING.VER"}
@@ -107,14 +103,14 @@ def collect_wmi_repository(root: Path) -> Iterable[ArtifactRecord]:
         candidates = (
             wmi_persistence_candidates(occurrences) if path.suffix.upper() == ".DATA" else []
         )
-        pivots = wmi_repository_pivots(path, blob, occurrences, candidates, source_hashes=source_hashes)
+        pivots = wmi_repository_pivots(blob, occurrences, candidates)
         shown = candidates[:WMI_PERSISTENCE_CANDIDATE_LIMIT]
         yield ArtifactRecord(
             provider=PROVIDER_NAME,
             artifact_type="wmi-repository-file",
             path=str(path.resolve()),
             supported=True,
-            details=with_system_deep_parser_manifest("wmi", {
+            details=with_source_references("wmi", {
                 **source_details(path, "wmi-repository"),
                 "entry_name": path.name,
                 "relative_repository_path": str(path.relative_to(repository)),
@@ -130,7 +126,7 @@ def collect_wmi_repository(root: Path) -> Iterable[ArtifactRecord]:
                 "persistence_candidate_shown": len(shown),
                 "persistence_candidate_limit": WMI_PERSISTENCE_CANDIDATE_LIMIT,
                 "persistence_candidate_truncated": len(candidates) > WMI_PERSISTENCE_CANDIDATE_LIMIT,
-                "persistence_marker_kinds": unique_preserve_order([str(row["marker_kind"]) for row in candidates]),
+                "persistence_marker_kinds": unique_non_empty([str(row["marker_kind"]) for row in candidates]),
                 "note": "WMI repository file inventoried with bounded string pivots for persistence review; validate findings with a dedicated WMI repository parser.",
             }),
         )
@@ -212,11 +208,6 @@ def wmi_persistence_candidate_details(
             "Autoruns·WMI-Activity EVTX 로 교차 검증하십시오. 같은 창 안에 있다는 사실이 "
             "같은 레코드라는 뜻은 아닙니다."
         ),
-        "commercial_grade_ready": False,
-        "commercial_grade_blockers": [
-            "native-wmi-repository-decoding-not-implemented",
-            "wmi-filter-consumer-binding-reconstruction-not-implemented",
-        ],
         "note": (
             "OBJECTS.DATA 본문에서 WMI 구독 클래스 이름을 찾고 그 앞뒤 "
             f"{WMI_PERSISTENCE_WINDOW_BYTES} 바이트 안의 문자열을 모은 후보입니다. "
@@ -309,7 +300,7 @@ def wmi_persistence_candidates(occurrences: Sequence[Mapping[str, object]]) -> l
                 "property_marker_hits": properties,
                 "nearby_strings": [value[:WMI_PERSISTENCE_PREVIEW_CHARS] for value in window[:WMI_PERSISTENCE_NEARBY_LIMIT]],
                 "nearby_string_count": len(window),
-                "risk_flags": unique_preserve_order(risk_flags),
+                "risk_flags": unique_non_empty(risk_flags),
                 "parser_confidence": "high" if (wql or commands or script) else ("medium" if properties else "low"),
             }
         )
@@ -334,12 +325,9 @@ def wmi_name_candidates(window: Sequence[str]) -> list[str]:
 
 
 def wmi_repository_pivots(
-    path: Path,
     blob: bytes,
     occurrences: Sequence[Mapping[str, object]],
     candidates: Sequence[Mapping[str, object]],
-    *,
-    source_hashes: Mapping[str, object],
 ) -> dict[str, object]:
     strings = unique_strings([str(item.get("text") or "") for item in occurrences])
     interesting = [
@@ -350,7 +338,7 @@ def wmi_repository_pivots(
     path_candidates = regex_candidates(strings, WINDOWS_PATH_RE)[:50]
     url_candidates = regex_candidates(strings, URL_RE)[:50]
     risk_flags = [f"wmi-string:{term}" for term in WMI_PERSISTENCE_TERMS if any(term in value.lower() for value in strings)]
-    marker_kinds = unique_preserve_order([str(row.get("marker_kind") or "") for row in candidates])
+    marker_kinds = unique_non_empty([str(row.get("marker_kind") or "") for row in candidates])
     risk_flags.extend(f"wmi-persistence:{kind}" for kind in marker_kinds if kind)
     validation_checks = {
         "repository_file_readable": bool(blob),
@@ -373,19 +361,6 @@ def wmi_repository_pivots(
         "reportability": "triage",
         "parser_confidence": "medium" if (interesting or candidates) else "low",
         "validation_required": True,
-        **system_review_fields(
-            "wmi",
-            path,
-            source_hashes,
-            validation_checks,
-            gate_evidence={},
-            primary_evidence=[
-                f"interesting_strings={len(interesting)}",
-                f"path_candidates={len(path_candidates)}",
-                f"url_candidates={len(url_candidates)}",
-            ],
-        ),
-        "commercial_grade_ready": False,
-        "commercial_grade_blockers": SYSTEM_REPORT_GRADE_BLOCKERS,
+        "validation_checks": validation_checks,
         "recommended_parsers": ["PyWMIPersistenceFinder", "python-cim", "Velociraptor WMI artifacts"],
     }

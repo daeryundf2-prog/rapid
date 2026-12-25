@@ -66,8 +66,6 @@ def build_report_candidate_citation_profile(item: Mapping[str, object]) -> dict[
     blockers.append("trusted-citation-index-diff-is-required-before-commercial-claim")
     profile_core = {
         "profile_version": "report-candidate-citation-profile-v1",
-        "item_number": 21,
-        "gap_id": "#21",
         "review_citation_id": review_citation_id,
         "target_citation_id": target_citation_id,
         "citation_pair_available": bool(review_citation_id and target_citation_id),
@@ -95,14 +93,7 @@ def build_report_candidate_citation_profile(item: Mapping[str, object]) -> dict[
             and review_status != "unreviewed"
             and legal_limitations
         ),
-        "ready_for_court_report": False,
         "blockers": blockers,
-        "required_before_final_report": [
-            "verify source hash or record hash against the original evidence source",
-            "verify parser ID/version/confidence and known limitations",
-            "confirm source locator opens the same row/offset/table in the source viewer",
-            "attach trusted citation-index diff and reviewer sign-off before exhibit packaging",
-        ],
     }
     return {
         **profile_core,
@@ -126,8 +117,6 @@ def build_report_citation_workflow_summary(items: Sequence[Mapping[str, object]]
     )
     return {
         "profile_version": "report-citation-workflow-summary-v1",
-        "item_number": 21,
-        "gap_id": "#21",
         "report_candidate_count": len(items),
         "profile_count": len(profiles),
         "ready_for_report_export_count": sum(1 for profile in profiles if profile.get("ready_for_report_export")),
@@ -139,7 +128,6 @@ def build_report_citation_workflow_summary(items: Sequence[Mapping[str, object]]
         "legal_limitation_count": sum(1 for profile in profiles if profile.get("legal_limitation_status") == "present"),
         "blocker_count": sum(len(profile.get("blockers", [])) for profile in profiles),
         "unique_blockers": unique_blockers,
-        "commercial_claim_allowed": False,
     }
 
 

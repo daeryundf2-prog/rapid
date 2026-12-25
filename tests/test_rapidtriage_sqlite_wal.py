@@ -327,7 +327,6 @@ class RapidTriageSqliteWalPreviewTests(unittest.TestCase):
         self.assertTrue(trusted["summary"]["ready_for_candidate_diff"])
         self.assertEqual(trusted["exports"][0]["name"], "carved.csv")
         self.assertIn("sha256", trusted["exports"][0])
-        self.assertEqual(payload["candidate_false_positive_profile"]["status"], "passed-zero-candidates")
 
     def test_sqlite_wal_preview_semantically_matches_trusted_csv_to_deleted_candidate(self) -> None:
         def fake_runner(command, **_kwargs):
@@ -375,7 +374,6 @@ class RapidTriageSqliteWalPreviewTests(unittest.TestCase):
         self.assertTrue(diff["matches"][0]["rowid_match"])
         self.assertEqual(diff["matches"][0]["matched_columns"], ["url", "visits"])
         self.assertEqual(payload["recovery_scope"]["trusted_semantic_match_count"], 1)
-        self.assertEqual(payload["candidate_false_positive_profile"]["candidate_count"], 0)
 
 
 class XsqliteTableNameTests(unittest.TestCase):

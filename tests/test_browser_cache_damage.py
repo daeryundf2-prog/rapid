@@ -109,7 +109,7 @@ class CacheStorageMetadataTests(unittest.TestCase):
 class SimpleEntryDamageTests(_Temp):
     def decode(self, data: bytes):
         (self.root / "0000000000000001_0").write_bytes(data)
-        return cache.decode_simple_cache_directory(self.root, cache.CacheBudget(), cache_format="chromium-simple")
+        return cache.decode_simple_cache_directory(self.root, cache.EntryBudget(), cache_format="chromium-simple")
 
     def test_unreadable_metadata_keeps_the_url_and_the_body_hash(self) -> None:
         """Stream 0 (metadata) and stream 1 (body) are separate records: losing one must not lose the other."""
@@ -162,7 +162,7 @@ class BlockfileDamageTests(_Temp):
             (self.root / f"data_{block.selector}").write_bytes(block.image())
 
     def entries(self):
-        result = cache.decode_blockfile_directory(self.root, cache.CacheBudget())
+        result = cache.decode_blockfile_directory(self.root, cache.EntryBudget())
         return {entry["url"]: entry for entry in result.entries}, result
 
     def test_long_key_and_external_metadata(self) -> None:
@@ -453,7 +453,7 @@ class WebCacheRowTests(_Temp):
 class WebStorageDamageTests(_Temp):
     def decode(self, name: str, data: bytes, kind: str = storage.LOCAL_STORAGE, cap: int = 100):
         (self.root / name).write_bytes(data)
-        return storage.decode_web_storage_directory(self.root, kind, storage.WebStorageBudget(cap))
+        return storage.decode_web_storage_directory(self.root, kind, cache.EntryBudget(cap))
 
     def test_scan_recovers_both_key_encodings_but_never_a_value(self) -> None:
         """local_storage_impl.cc: ``_<origin>\\0`` then 0x00 + UTF-16LE or 0x01 + Latin-1. Without LevelDB framing
@@ -500,7 +500,7 @@ class WebStorageDamageTests(_Temp):
         directory.mkdir()
         batch = mfx.write_batch(5, [(b"\x00\x01", mfx.v8_serialize({"subject": "제목"})), (b"\x00\x02", "평문".encode()), (b"\x00\x03", b"\x80\x81\x82")])
         (directory / "000003.log").write_bytes(mfx.leveldb_log([batch]))
-        result = storage.decode_web_storage_directory(directory, storage.INDEXEDDB, storage.WebStorageBudget(10))
+        result = storage.decode_web_storage_directory(directory, storage.INDEXEDDB, cache.EntryBudget(10))
         self.assertEqual({e["origin"] for e in result.entries}, {"https://mail.example.test:8443"})
         self.assertEqual([(e["value_text"], e["value_encoding"], e["leveldb_sequence"]) for e in result.entries],
                          [("subject 제목", "v8-string-scan", 5), ("평문", "utf-8", 6), ("", "binary", 7)])

@@ -25,35 +25,17 @@ from .extraction import (
 from .field_policy import INDICATOR_SCANNED_OUTPUTS
 from .row_walk import iter_scalar_contexts
 from .scanner_hits import (
-    build_ioc_scanner_manifest,
     collect_ioc_scanner_hits_from_payload,
     finalize_ioc_scanner_hits,
 )
 from .ti_feeds import load_ti_feeds, lookup_ti_enrichment
 from .ti_policy import (
     DEFAULT_MAX_SOURCES_PER_INDICATOR,
-    IOC_TI_GAP_ID,
     IndicatorSummaryError,
-)
-from .ti_validation import (
-    attach_ioc_ti_indicator_manifests,
-    build_ioc_ti_evidence_fields,
 )
 from .tokens import classify_indicator, indicator_risk_flags, may_hold_indicator
 
 DEFAULT_MAX_INDICATORS = 1000
-INDICATOR_NATIVE_CAPABILITIES = {
-    "url_domain_ip_hash_extraction": True,
-    "local_rule_matching": True,
-    "rule_based_ioc_scanner": True,
-    "bounded_file_content_keyword_scanning": True,
-    "offline_ti_feed_enrichment": True,
-    "yara_string_rule_import": True,
-    "yara_compatible_full_grammar": False,
-    "native_yara_engine_integration": False,
-    "external_ti_api_calls": False,
-    "malware_sandbox_enrichment": False,
-}
 
 
 SEVERITY_ORDER = {"high": 0, "medium": 1, "low": 2, "info": 3}
@@ -61,7 +43,8 @@ INDICATOR_LABEL_NO_RULES = "지표 후보"
 INDICATOR_LABEL_WITH_RULES = "지표"
 INDICATOR_FIELD_POLICY_NOTE = (
     "증거 유래 필드(경로·URL·호스트·IP·명령줄·레지스트리 값·증거 내부 해시)만 스캔합니다. "
-    "도구 출처 필드(출력 파일의 머리글, manifest/validation plan/row hash/source_hashes/artifact id)와 타임라인 사본은 제외합니다."
+    "도구 출처 필드(출력 파일의 머리글, manifest/validation plan/row hash/source_hashes/artifact id)와 타임라인 사본은 제외합니다. "
+    "지표는 증거에 그 값이 있다는 뜻이며, 그 자체로 악성이라는 뜻은 아닙니다."
 )
 YARA_STATUS = {
     "engine_available": False,
@@ -128,13 +111,7 @@ def build_indicator_summary(
     truncated = len(indicators) < total_before_cap
     cap_policy = indicator_cap_policy(max_indicators, total_before_cap=total_before_cap, kept=len(indicators))
     sources_truncated_count = sum(1 for item in indicators if int(item.get("count") or 0) > len(item.get("sources") or []))
-    indicators = attach_ioc_ti_indicator_manifests(indicators)
     ioc_scanner_hits = finalize_ioc_scanner_hits(scanner_accumulator, limit=max_indicators)
-    ioc_scanner_manifest = build_ioc_scanner_manifest(
-        hits=ioc_scanner_hits,
-        source_output_counts=source_counts,
-        rule_set=rule_set,
-    )
     type_counts = Counter(str(item["type"]) for item in indicators)
     rule_counts = Counter(rule for item in indicators for rule in item.get("matched_rules", []))
     scanner_rule_counts = Counter(str(item.get("rule_id") or "") for item in ioc_scanner_hits if item.get("rule_id"))
@@ -183,21 +160,9 @@ def build_indicator_summary(
             "ioc_scanner_rule_count": len(scanner_rule_counts),
             "enriched_indicator_count": sum(1 for item in indicators if item.get("ti_enrichment")),
             "ti_feed_count": len(ti_feed_sources),
-            "commercial_gap_ids": [IOC_TI_GAP_ID],
-            "commercial_grade_ready": False,
         },
         "ti_feed_sources": ti_feed_sources,
-        "indicator_native_capabilities": dict(INDICATOR_NATIVE_CAPABILITIES),
         "ioc_scanner_hits": ioc_scanner_hits,
-        "ioc_scanner_manifest": ioc_scanner_manifest,
-        "ioc_scanner_manifest_hash": ioc_scanner_manifest["manifest_hash"],
-        **build_ioc_ti_evidence_fields(
-            plan_context="indicator-summary",
-            indicators=indicators,
-            ti_feed_sources=ti_feed_sources,
-            max_indicators=max_indicators,
-            max_sources_per_indicator=max_sources_per_indicator,
-        ),
         "indicators": indicators,
     }
 
@@ -347,8 +312,6 @@ def finalize_indicator(
         "classification": classify_indicator(str(record.get("type", "")), str(record.get("value", ""))),
         "risk_flags": indicator_risk_flags(str(record.get("type", "")), str(record.get("value", ""))),
         "sources": list(record.get("sources", [])) if isinstance(record.get("sources"), list) else [],
-        "commercial_gap_ids": [IOC_TI_GAP_ID],
-        "ready_for_court_report": False,
     }
     matched_rules = match_indicator_rules(indicator, rule_set)
     if matched_rules:

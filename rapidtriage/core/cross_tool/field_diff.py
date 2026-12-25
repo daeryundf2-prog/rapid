@@ -218,36 +218,3 @@ def diff_common_fields(
         "mismatch_samples": mismatch_samples,
         "truncated": len(pairs) > row_limit or (index_truncated and bool(pairs)),
     }
-
-
-def compare_ntfs_field_indexes(
-    rapid_dataset: Mapping[str, object],
-    reference_dataset: Mapping[str, object],
-    *,
-    index_key: str,
-    mode: str,
-    key_name: str,
-    row_limit: int,
-) -> dict[str, object]:
-    rapid_index, reference_index = field_indexes(rapid_dataset, reference_dataset, index_key)
-    common_key_variants, pairs = common_record_pairs(
-        rapid_index,
-        reference_index,
-        (
-            "record_number", "usn", "record_cursor", "row_id", "source_offset", "source_record_id", "message_id",
-            "file_id", "group_name", "privilege_name",
-        ),
-    )
-    return {
-        "mode": mode,
-        "rapid_indexed_count": len(rapid_index),
-        "reference_indexed_count": len(reference_index),
-        "common_record_count": len(pairs),
-        "common_key_variant_count": len(common_key_variants),
-        **diff_common_fields(
-            pairs,
-            key_name=key_name,
-            row_limit=row_limit,
-            index_truncated=rapid_index.truncated or reference_index.truncated,
-        ),
-    }

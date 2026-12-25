@@ -37,16 +37,6 @@ class _IterationCountingDict(dict):
         return super().__iter__()
 
 
-class _ConcurrentInsertDigests(dict):
-    """Digest map whose ``len`` inserts a cache entry the way another hashing thread can."""
-
-    cache: ClassVar[dict] = {}
-
-    def __len__(self) -> int:
-        type(self).cache[(f"/concurrent-writer/{dict.__len__(type(self).cache)}", 1, 1, 1, 1)] = {"sha256": "0" * 64}
-        return super().__len__()
-
-
 class _IndexGrowingKey(tuple):
     """Cache key whose comparison adds a path-index key the way another hashing thread can."""
 
@@ -166,25 +156,7 @@ class Stage5HashCacheIndexTests(unittest.TestCase):
             fresh = compute_hashes_cached(file_b)
             self.assertEqual(_IterationCountingDict.iterations, 0)
         self.assertEqual(fresh["sha256"], compute_hashes_fresh(file_b)["sha256"])
-        manifest = hash_cache.build_hash_cache_manifest()
-        self.assertGreaterEqual(manifest["stats"]["invalidations"], 1)
-
-    def test_manifest_snapshots_entries_while_another_writer_inserts(self) -> None:
-        file_a = self.root / "a.bin"
-        file_b = self.root / "b.bin"
-        file_a.write_bytes(b"aaaa")
-        file_b.write_bytes(b"bbbb")
-        compute_hashes_cached(file_a)
-        compute_hashes_cached(file_b, algorithms=("md5", "sha256"))
-        cache = hash_cache._HASH_CACHE
-        _ConcurrentInsertDigests.cache = cache
-        first_key = next(iter(cache))
-        cache[first_key] = _ConcurrentInsertDigests(cache[first_key])
-
-        manifest = hash_cache.build_hash_cache_manifest()
-
-        self.assertEqual(manifest["algorithm_entry_counts"]["sha1"], 1)
-        self.assertEqual(manifest["algorithm_entry_counts"]["md5"], 2)
+        self.assertGreaterEqual(hash_cache._HASH_CACHE_STATS["invalidations"], 1)
 
     def test_cached_lookup_snapshots_path_index_while_another_writer_adds(self) -> None:
         file_a = self.root / "a.bin"

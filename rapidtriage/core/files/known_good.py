@@ -20,7 +20,6 @@ from ..models import FileCandidate
 from ..provider_progress import StageCancelled, stage_tick
 from .scan_filters import FileScanError
 
-DENISTING_GAP_ID = "visible-denisting"
 DEFAULT_KNOWN_GOOD_MAX_HASH_BYTES = 64 * 1024 * 1024
 KNOWN_GOOD_HASH_ALGORITHMS = ("md5", "sha1", "sha256")
 HASH_TOKEN_RE = re.compile(r"\b[a-fA-F0-9]{32}\b|\b[a-fA-F0-9]{40}\b|\b[a-fA-F0-9]{64}\b")
@@ -255,7 +254,6 @@ def build_known_good_index_payload(paths: Sequence[str | Path]) -> dict[str, obj
         "limitations": [
             "This is a local normalized index builder; it does not download or update the full NSRL database.",
             "Use organization-approved NSRL/RDS source files and preserve this index with the case validation bundle.",
-            "Large public NSRL releases should be benchmarked on release hardware before claiming commercial-scale performance.",
         ],
     }
     return {**core, "manifest_hash": hashlib.sha256(json.dumps(core, sort_keys=True).encode("utf-8", "backslashreplace")).hexdigest()}
@@ -705,7 +703,6 @@ def apply_known_good_hash_profile(
         "profile": "known-good-hash-suppression-v1",
         "profile_version": "known-good-hash-suppression-v1",
         "capability_id": "denisting-nsrl-whitelist",
-        "commercial_gap_ids": [DENISTING_GAP_ID],
         "configured": configured,
         "hide_known_good": hide_known_good,
         "max_hash_bytes": max_hash_bytes,
@@ -744,7 +741,6 @@ def apply_known_good_hash_profile(
             "review_action": "toggle --hide-known-good off when the analyst needs to inspect suppressed rows",
             "source_traceability": "known_good_match.source_detail records feed, row, hash column, and NSRL metadata when available",
         },
-        "commercial_claim_allowed": False,
     }
     profile_hash = hashlib.sha256(json.dumps(profile_core, sort_keys=True).encode("utf-8", "backslashreplace")).hexdigest()
     return {

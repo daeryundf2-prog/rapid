@@ -661,7 +661,7 @@ class InventoryLimitTests(unittest.TestCase):
     def test_mft_inventory_says_that_records_are_left_out(self) -> None:
         details = self.inventory("$MFT", synth.bench_mft(5_200))
         self.assertEqual((details["native_record_count"], details["record_limit"], details["record_limit_reached"]), (5_000, 5_000, True))
-        self.assertIn("validation-check-failed:record-limit-not-reached", details["commercial_grade_blockers"])
+        self.assertFalse(details["validation_checks"]["record_limit_not_reached"])
         whole = self.inventory("$MFT", synth.bench_mft(3))
         self.assertEqual((whole["record_limit_reached"], whole["scan_truncated"]), (False, False))
 

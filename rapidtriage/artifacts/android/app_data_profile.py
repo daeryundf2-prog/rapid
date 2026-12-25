@@ -79,12 +79,6 @@ def build_android_app_data_profile(path: Path, package: str, category: str) -> d
         "deleted_record_recovery_status": "not-validated",
         "schema_validation_status": "known-answer-required",
         "reporting_status": "inventory-only-validation-required",
-        "required_before_report": [
-            "validate package/path attribution against Android acquisition or backup manifest",
-            "decode only app-specific schemas with versioned known-answer fixtures",
-            "compare table/row inventory against ALEAPP/vendor export for the same source",
-            "preserve encrypted-store and deleted-record limitations if payload decoding is unavailable",
-        ],
     }
 
 
@@ -133,12 +127,18 @@ def build_android_sqlite_schema_inventory(path: Path) -> dict[str, object]:
             opened = True
             table_names = sqlite_table_names(connection)
             for table_name in table_names[:MAX_ANDROID_SQLITE_TABLES]:
-                columns = android_sqlite_columns(connection, table_name)[:MAX_ANDROID_SQLITE_COLUMNS]
+                all_columns = android_sqlite_columns(connection, table_name)
+                columns = all_columns[:MAX_ANDROID_SQLITE_COLUMNS]
                 tables.append(
                     {
                         "table": table_name,
                         "row_count": android_sqlite_row_count(connection, table_name),
                         "columns": columns,
+                        **(
+                            {"columns_truncated": True, "table_column_count": len(all_columns)}
+                            if len(all_columns) > len(columns)
+                            else {}
+                        ),
                         "artifact_family": android_table_artifact_family(table_name, columns),
                     }
                 )

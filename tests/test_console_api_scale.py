@@ -25,7 +25,7 @@ try:
         LazyRows,
         large_output_index,
     )
-    from rapidtriage.api.app.list_view import PAGINATION_MANIFESTS, project_details
+    from rapidtriage.api.app.list_view import project_details
 
     HAS_FASTAPI = True
 except ModuleNotFoundError:  # pragma: no cover - optional dependency
@@ -165,9 +165,7 @@ class ConsoleApiScaleTests(unittest.TestCase):
         self.assertEqual(row["details"]["event_data"], {"TargetUserName": "admin"})
         self.assertEqual(row["details"]["commercial_uplift_evidence"], {"source_refs": ["service:Slack"]})
         self.assertEqual(page["view"], "list")
-        manifests = [f"pagination.{name}" for name in sorted(PAGINATION_MANIFESTS)]
-        self.assertEqual(page["view_omitted"], ["artifact_type_profiles", *manifests, "summary"])
-        self.assertNotIn("pagination_manifest", page["pagination"])
+        self.assertEqual(page["view_omitted"], ["artifact_type_profiles", "summary"])
         self.assertEqual(page["pagination"]["total"], len(ARTIFACTS))
         self.assertEqual(page["record_count"], len(ARTIFACTS))
         # The viewer's full row: the plain request at the record's offset.
@@ -200,13 +198,11 @@ class ConsoleApiScaleTests(unittest.TestCase):
         self.assertIn("ntfs_join", files)
         self.assertIn("flags_join", files)
         self.assertEqual(files["pagination"]["total"], 3)
-        manifests = [f"pagination.{name}" for name in sorted(PAGINATION_MANIFESTS)]
-        self.assertEqual(files["view_omitted"], ["duplicate_content_groups", "hash_cache_manifest", *manifests, "summary"])
+        self.assertEqual(files["view_omitted"], ["duplicate_content_groups", "hash_cache_manifest", "summary"])
         self.assertIn("duplicate_content_groups", self.call("files", "limit=2"))
         timeline = self.call("timeline", "limit=2&view=list")
         self.assertEqual([event["event_type"] for event in timeline["events"]], ["e0", "e1"])
         self.assertNotIn("summary", timeline)
-        self.assertNotIn("pagination_manifest", timeline["pagination"])
 
     def test_project_details_never_mutates_its_input(self) -> None:
         details = json.loads(json.dumps(ARTIFACTS[0]["details"]))

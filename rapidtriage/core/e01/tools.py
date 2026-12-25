@@ -35,7 +35,6 @@ TOOL_PREFLIGHT_PROFILES: dict[str, dict[str, object]] = {
         "windows_hint": "On Windows, the native Sleuth Kit win32 build works; WSL2 or a vendor export also work.",
     },
 }
-E01_VALIDATION_TOOLS = ("ewfverify", "fls", "fsstat")
 
 
 def missing_e01_tools(tool_resolver: ToolResolver = shutil.which) -> list[str]:

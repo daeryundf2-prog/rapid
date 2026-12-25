@@ -1,5 +1,6 @@
 from __future__ import annotations
 
+import contextlib
 import io
 import json
 import os
@@ -19,22 +20,18 @@ from rapidtriage.core.archive_image import (
 )
 from rapidtriage.core.disk_image import (
     DiskImageExtractionResult,
-    build_raw_split_report_grade_validation_plan,
-    build_split_set_profile,
     discover_split_image_parts,
     extract_raw_image_to_directory,
 )
 from rapidtriage.core.e01 import (
     E01ExtractionError,
     E01ExtractionResult,
-    build_e01_report_grade_validation_plan,
     build_e01_segment_set_profile,
     build_image_workflow_trusted_diff,
     collect_tool_preflight,
     e01_failure_guidance,
     e01_preflight_summary,
     extract_e01_to_directory,
-    image_core_accuracy_gates,
     mmls_first_filesystem,
     parse_mmls_partitions,
     select_mmls_filesystem,
@@ -47,7 +44,6 @@ from rapidtriage.core.run.progress import RunProgress, read_run_progress
 from rapidtriage.core.virtual_disk import (
     VirtualDiskExtractionResult,
     build_virtual_disk_chain_profile,
-    build_virtual_disk_report_grade_validation_plan,
     extract_virtual_disk_to_directory,
 )
 from tests.test_rapidtriage_run import build_run_fixture
@@ -116,47 +112,6 @@ def _output_root(directory: Path, stats: dict[str, int]) -> Any:
 
 
 class RapidTriageE01Tests(unittest.TestCase):
-    def test_e01_report_grade_validation_plan_preserves_commands_slots_and_blockers(self) -> None:
-        with tempfile.TemporaryDirectory() as tmp_dir:
-            root = Path(tmp_dir)
-            e01_path = root / "case.E01"
-            e01_path.write_bytes(b"EVF-validation-plan")
-
-            plan = build_e01_report_grade_validation_plan(
-                e01_path,
-                output_dir=root / "validation",
-                case_id="CASE-PLAN",
-                expected_partition_start_sector=2048,
-                expected_artifacts=["Security.evtx event 4624"],
-                source_integrity={"hash_status": "computed", "sha256": "a" * 64},
-                segment_set_profile={"segment_count": 1, "warnings": []},
-                tool_preflight=[
-                    {"tool": "ewfmount", "available": True, "version": "ewfmount 1.0"},
-                    {"tool": "mmls", "available": True, "version": "mmls 1.0"},
-                    {"tool": "tsk_recover", "available": True, "version": "tsk_recover 1.0"},
-                ],
-                preflight_summary={"direct_extract_ready": True, "version_unverified_tools": []},
-            )
-
-            self.assertEqual(plan["profile_version"], "e01-ex01-report-grade-validation-plan-v1")
-            self.assertEqual(plan["status"], "report-validation-blocked")
-            command_ids = {row["id"] for row in plan["validation_commands"]}
-            self.assertIn("source-full-hash", command_ids)
-            self.assertIn("trusted-ewfverify", command_ids)
-            self.assertIn("trusted-workflow-diff", command_ids)
-            source_hash_command = next(row for row in plan["validation_commands"] if row["id"] == "source-full-hash")
-            self.assertEqual(source_hash_command["argv"][1], "e01-hash")
-            self.assertIn("e01-streaming-hash.json", source_hash_command["expected_output"])
-            slot_status = {slot["id"]: slot["status"] for slot in plan["evidence_slots"]}
-            self.assertEqual(slot_status["full-source-hash"], "available-from-preflight")
-            self.assertEqual(slot_status["segment-inventory"], "complete")
-            self.assertEqual(slot_status["dependency-version-matrix"], "complete")
-            self.assertEqual(slot_status["partition-and-recovery-diff"], "pending-image-workflow-validate")
-            self.assertIn("partition-and-recovery-diff", plan["blocking_slot_ids"])
-            self.assertIn("corrupt-encrypted-corpus", [slot["id"] for slot in plan["evidence_slots"]])
-            self.assertEqual(plan["expected_artifacts"][0]["description"], "Security.evtx event 4624")
-            self.assertEqual(len(plan["manifest_sha256"]), 64)
-
     def test_mmls_partition_selection_prefers_largest_supported_filesystem(self) -> None:
         text = """
 DOS Partition Table
@@ -1124,7 +1079,7 @@ Units are in 512-byte sectors
         self.assertIn("ewfverify", " ".join(corrupt["next_actions"]))
         self.assertIn("export", " ".join(unsupported_fs["next_actions"]).lower())
 
-    def test_e01_evidence_preflight_writes_operator_runbook(self) -> None:
+    def test_e01_evidence_preflight_writes_recommended_commands(self) -> None:
         with tempfile.TemporaryDirectory() as tmp_dir:
             root = Path(tmp_dir)
             e01_path = root / "case.E01"
@@ -1140,33 +1095,15 @@ Units are in 512-byte sectors
                 patch("rapidtriage.core.evidence.ewf.missing_e01_tools", return_value=[]),
                 patch("rapidtriage.core.evidence.ewf.collect_tool_preflight", return_value=tool_rows),
             ):
-                exit_code = main(["evidence", str(e01_path), "--output", str(output)])
+                with contextlib.redirect_stdout(io.StringIO()) as printed:
+                    exit_code = main(["evidence", str(e01_path), "--output", str(output)])
 
             self.assertEqual(exit_code, 0)
             payload = json.loads(output.read_text(encoding="utf-8"))
             self.assertEqual(payload["adapter"], "ewf")
             self.assertEqual(payload["preflight_summary"]["status"], "ready")
-            workflow = payload["ingest_workflow"]
-            self.assertEqual(workflow["profile_version"], "windows11-e01-single-case-workflow-v1")
-            self.assertTrue(workflow["direct_extract_ready"])
-            runbook = workflow["operator_runbook"]
-            self.assertEqual(runbook["profile_version"], "windows11-e01-operator-runbook-v1")
-            self.assertIn("rapidtriage run", runbook["recommended_commands"]["run"])
-            self.assertEqual(runbook["gui_flow"][0]["label"], "Select E01/Ex01")
-            self.assertIn("rapidtriage-e01.json", runbook["expected_outputs"])
-            recovery = payload["recovery_unlock_profile"]
-            self.assertEqual(recovery["profile_version"], "evidence-recovery-unlock-profile-v1")
-            self.assertEqual(recovery["snapshot_workflow"]["status"], "post-extraction-handoff")
-            self.assertFalse(recovery["snapshot_workflow"]["direct_image_level_mount_supported"])
-            self.assertEqual(recovery["fde_unlock_workflow"]["status"], "completed")
-            self.assertFalse(recovery["fde_unlock_workflow"]["lawful_unlock_supported"])
-            fde_runbook = recovery["fde_unlock_workflow"]["operator_runbook"]
-            self.assertEqual(fde_runbook["profile_version"], "fde-operator-runbook-v1")
-            self.assertEqual(fde_runbook["rapidtriage_unlock_engine"], "not-implemented")
-            self.assertIn("operator-provided decrypted mounted folder", fde_runbook["accepted_inputs"])
-            self.assertIn("rapidtriage run", fde_runbook["post_unlock_next_steps"][1])
-            self.assertTrue(recovery["unallocated_carving_workflow"]["bounded_signature_carving_available"])
-            self.assertIn("rapidtriage carve", recovery["unallocated_carving_workflow"]["recommended_command"])
+            self.assertIn("rapidtriage run", payload["recommended_commands"]["run"])
+            self.assertIn(f"- run: {payload['recommended_commands']['run']}", printed.getvalue())
 
     def test_evidence_recovery_unlock_profile_surfaces_snapshot_and_fde_candidates(self) -> None:
         with tempfile.TemporaryDirectory() as tmp_dir:
@@ -1185,9 +1122,6 @@ Units are in 512-byte sectors
             kinds = {candidate["snapshot_kind"] for candidate in recovery["snapshot_workflow"]["candidates"]}
             self.assertIn("windows-system-volume-information", kinds)
             self.assertIn("apfs-or-time-machine-snapshot", kinds)
-            signature_kinds = {row["kind"] for row in recovery["unallocated_carving_workflow"]["supported_signatures"]}
-            self.assertIn("jpeg", signature_kinds)
-            self.assertIn("zip", signature_kinds)
 
             locked_raw = root / "locked.raw"
             locked_raw.write_bytes(b"\x00" * 1024 + b"-FVE-FS-" + b"\x00" * 1024)
@@ -1199,14 +1133,6 @@ Units are in 512-byte sectors
             fde = raw_payload["recovery_unlock_profile"]["fde_unlock_workflow"]
             self.assertEqual(fde["status"], "indicator-found")
             self.assertEqual(fde["indicators"][0]["product_hint"], "BitLocker")
-            self.assertFalse(fde["on_the_fly_decryption_supported"])
-            runbook = fde["operator_runbook"]
-            self.assertEqual(runbook["status"], "unlock-material-required")
-            self.assertIn("BitLocker", runbook["product_hints"])
-            self.assertTrue(runbook["authority_required"])
-            self.assertIn("source-hash-recorded", {item["id"] for item in runbook["qc_checklist"]})
-            bitlocker_track = next(item for item in runbook["unlock_tracks"] if item["product"] == "BitLocker")
-            self.assertIn("manage-bde", bitlocker_track["operator_tool_examples"])
 
     def test_e01_tool_preflight_records_roles_versions_and_remediation(self) -> None:
         calls: list[list[str]] = []
@@ -1272,9 +1198,6 @@ Units are in 512-byte sectors
             self.assertEqual(workflow_commands[1][0], "mmls")
             self.assertEqual(workflow_commands[2][0], "tsk_recover")
             metadata = result.to_dict()
-            self.assertFalse(metadata["commercial_grade_ready"])
-            self.assertIn("#22", metadata["commercial_gap_ids"])
-            self.assertFalse(metadata["native_capabilities"]["native_e01_segment_metadata_decode"])
             self.assertEqual(metadata["source_integrity"]["hash_status"], "computed")
             self.assertTrue(metadata["tool_preflight"])
             self.assertEqual(metadata["preflight_summary"]["status"], "ready")
@@ -1291,58 +1214,6 @@ Units are in 512-byte sectors
             self.assertEqual(metadata["recovered_root_manifest"]["hashed_file_count"], 1)
             self.assertEqual(metadata["recovered_root_manifest"]["files"][0]["relative_path"], "evidence.txt")
             self.assertEqual(metadata["recovered_root_manifest"]["files"][0]["hash_status"], "computed")
-            workflow_manifest = metadata["e01_ex01_workflow_manifest"]
-            self.assertEqual(workflow_manifest["profile_version"], "e01-ex01-integrated-workflow-manifest-v1")
-            self.assertEqual(workflow_manifest["item_number"], 22)
-            self.assertEqual(workflow_manifest["gap_id"], "#22")
-            self.assertEqual(len(workflow_manifest["manifest_sha256"]), 64)
-            provenance = metadata["e01_provenance_profile"]
-            self.assertEqual(provenance["profile_version"], "e01-provenance-profile-v1")
-            self.assertEqual(provenance["checklist_item"], 7)
-            self.assertEqual(provenance["qc_gap_id"], "#7")
-            self.assertEqual(provenance["source_image"]["name"], "case.E01")
-            self.assertEqual(provenance["selected_partition"]["selected_start_sector"], 2048)
-            self.assertEqual(len(provenance["tool_versions"]), 3)
-            external_history = [
-                entry
-                for entry in provenance["command_history"]
-                if entry.get("purpose") not in {"native-filesystem-recovery", "fls-coverage-listing", "icat-gap-recovery"}
-            ]
-            self.assertEqual(len(external_history), 3)
-            self.assertFalse(provenance["read_only_posture"]["source_mutation_allowed"])
-            self.assertEqual(len(provenance["manifest_sha256"]), 64)
-            self.assertEqual(workflow_manifest["provenance_profile"]["manifest_sha256"], provenance["manifest_sha256"])
-            self.assertEqual(workflow_manifest["status_context"], "extraction-result")
-            workflow_statuses = {stage["id"]: stage["status"] for stage in workflow_manifest["stages"]}
-            self.assertEqual(workflow_statuses["select-e01"], "complete")
-            self.assertEqual(workflow_statuses["dependency-preflight"], "complete")
-            self.assertEqual(workflow_statuses["partition-selection"], "complete")
-            self.assertEqual(workflow_statuses["filesystem-extraction"], "complete")
-            self.assertEqual(workflow_statuses["vsc-discovery-extraction"], "ready-after-extraction")
-            self.assertEqual(workflow_statuses["artifact-analysis"], "ready-after-extraction")
-            self.assertEqual(workflow_statuses["report-export"], "blocked")
-            self.assertEqual(workflow_manifest["vsc_workflow_handoff"]["profile_version"], "vsc-image-workflow-handoff-v1")
-            self.assertEqual(workflow_manifest["vsc_workflow_handoff"]["qc_prep_item"], 3)
-            self.assertIn("vsc-discover", workflow_manifest["vsc_workflow_handoff"]["commands"]["discover"])
-            stage_control = workflow_manifest["stage_control_contract"]
-            self.assertEqual(stage_control["profile_version"], "image-stage-control-contract-v1")
-            self.assertEqual(stage_control["qc_prep_item"], 4)
-            self.assertTrue(stage_control["checkpoint"]["supported"])
-            self.assertEqual(stage_control["cancel_retry"]["retry_route"], "/api/runs/<run-id>/retry")
-            self.assertTrue(workflow_manifest["large_data_controls"]["bounded_recovered_root_manifest"])
-            e01_gate = metadata["core_accuracy_gates"][0]
-            self.assertEqual(e01_gate["gap_id"], "#22")
-            self.assertIn("partition offset correctness", e01_gate["satisfied_checks"])
-            self.assertIn("read-only extraction provenance", e01_gate["satisfied_checks"])
-            e01_uplift = metadata["commercial_uplift_evidence"]
-            self.assertEqual(e01_uplift["item_numbers"], [22])
-            self.assertIn("#22-command-history", e01_uplift["passed_validation_matrix_ids"])
-            self.assertIn("#22-native-commercial-parser", e01_uplift["failed_validation_matrix_ids"])
-            self.assertEqual(
-                e01_uplift["reportability_decision"]["decision"],
-                "do-not-report-e01-ex01-workflow-as-native-complete",
-            )
-            self.assertFalse(e01_uplift["reportability_decision"]["ready_for_court_report"])
 
     def test_ewfmount_without_mount_subsystem_uses_verified_direct_volume(self) -> None:
         with tempfile.TemporaryDirectory() as tmp_dir:
@@ -1687,114 +1558,6 @@ Units are in 512-byte sectors
             self.assertEqual(metadata["split_set_profile"]["missing_segment_numbers"], [2])
             self.assertFalse(metadata["split_set_profile"]["contiguous"])
 
-    def test_raw_split_report_grade_validation_plan_tracks_slots_and_blockers(self) -> None:
-        with tempfile.TemporaryDirectory() as tmp_dir:
-            root = Path(tmp_dir)
-            first = root / "case.001"
-            second = root / "case.002"
-            first.write_bytes(b"raw-a")
-            second.write_bytes(b"raw-b")
-            split_profile = build_split_set_profile([first, second], selected_path=first)
-
-            plan = build_raw_split_report_grade_validation_plan(
-                first,
-                image_paths=[first, second],
-                output_dir=root / "validation",
-                expected_partition_start_sector=2048,
-                expected_files=["Windows/System32/config/SAM"],
-                source_integrity=[
-                    {"path": str(first), "sha256": "a" * 64},
-                    {"path": str(second), "sha256": "b" * 64},
-                ],
-                split_set_profile=split_profile,
-                tool_preflight=[
-                    {"tool": "mmls", "available": True, "version": "mmls 1.0"},
-                    {"tool": "tsk_recover", "available": True, "version": "tsk_recover 1.0"},
-                ],
-                partition_table=[{"partition_number": 1, "start_sector": 2048, "filesystem_guess": "ntfs"}],
-            )
-
-            self.assertEqual(plan["profile_version"], "raw-split-report-grade-validation-plan-v1")
-            self.assertEqual(plan["gap_id"], "#23")
-            self.assertEqual(plan["status"], "report-validation-blocked")
-            command_ids = {row["id"] for row in plan["validation_commands"]}
-            self.assertIn("trusted-partition-enumeration", command_ids)
-            self.assertIn("trusted-filesystem-stats", command_ids)
-            self.assertIn("read-only-recovery", command_ids)
-            self.assertIn("trusted-workflow-diff", command_ids)
-            slot_status = {slot["id"]: slot["status"] for slot in plan["evidence_slots"]}
-            self.assertEqual(slot_status["split-part-inventory"], "complete")
-            self.assertEqual(slot_status["per-part-source-hashes"], "complete")
-            self.assertEqual(slot_status["gap-order-size-review"], "complete")
-            self.assertEqual(slot_status["partition-selection-and-fsstat"], "complete")
-            self.assertEqual(slot_status["read-only-recovery-provenance"], "pending-read-only-recovery")
-            self.assertIn("trusted-recovery-diff", plan["blocking_slot_ids"])
-            self.assertEqual(plan["expected_files"][0]["description"], "Windows/System32/config/SAM")
-            self.assertEqual(len(plan["manifest_sha256"]), 64)
-
-    def test_virtual_disk_report_grade_validation_plan_tracks_conversion_chain_and_blockers(self) -> None:
-        with tempfile.TemporaryDirectory() as tmp_dir:
-            root = Path(tmp_dir)
-            source = root / "vm.vmdk"
-            converted = root / "stage" / "converted" / "vm.raw"
-            source.write_bytes(b"virtual")
-            converted.parent.mkdir(parents=True)
-            converted.write_bytes(b"raw")
-
-            plan = build_virtual_disk_report_grade_validation_plan(
-                source,
-                converted_raw_path=converted,
-                output_dir=root / "validation",
-                expected_partition_start_sector=2048,
-                expected_files=["Users/alice/Documents/evidence.txt"],
-                source_integrity={"path": str(source), "sha256": "a" * 64},
-                converted_raw_integrity={"path": str(converted), "sha256": "b" * 64},
-                tool_preflight=[
-                    {"tool": "qemu-img", "available": True, "version": "qemu-img 8.2"},
-                    {"tool": "mmls", "available": True, "version": "mmls 1.0"},
-                    {"tool": "tsk_recover", "available": True, "version": "tsk_recover 1.0"},
-                ],
-                qemu_img_info_profile={
-                    "command_status": "ok",
-                    "format": "vmdk",
-                    "virtual_size": 4096,
-                    "actual_size": 2048,
-                    "backing_filename_present": False,
-                },
-                virtual_disk_chain_profile={
-                    "detected_format": "vmdk",
-                    "suspected_snapshot_or_differencing_member": False,
-                    "warnings": [],
-                },
-                command_history=[
-                    {"purpose": "qemu-img-raw-conversion", "returncode": 0},
-                    {"purpose": "read-only-filesystem-recovery", "returncode": 0},
-                ],
-                partition_table=[{"partition_number": 1, "start_sector": 2048, "filesystem_guess": "ntfs"}],
-                recovered_root_manifest={"visited_file_count": 1},
-                recovery_mode="partition-offset",
-            )
-
-            self.assertEqual(plan["profile_version"], "virtual-disk-report-grade-validation-plan-v1")
-            self.assertEqual(plan["gap_id"], "#24")
-            self.assertEqual(plan["status"], "report-validation-blocked")
-            command_ids = {row["id"] for row in plan["validation_commands"]}
-            self.assertIn("qemu-img-info-json", command_ids)
-            self.assertIn("qemu-img-raw-conversion", command_ids)
-            self.assertIn("converted-raw-hash", command_ids)
-            self.assertIn("trusted-workflow-diff", command_ids)
-            slot_status = {slot["id"]: slot["status"] for slot in plan["evidence_slots"]}
-            self.assertEqual(slot_status["source-disk-integrity"], "complete")
-            self.assertEqual(slot_status["qemu-info-and-format-profile"], "complete")
-            self.assertEqual(slot_status["snapshot-differencing-chain-review"], "complete")
-            self.assertEqual(slot_status["raw-conversion-provenance"], "complete")
-            self.assertEqual(slot_status["converted-raw-integrity"], "complete")
-            self.assertEqual(slot_status["nested-partition-and-fsstat"], "complete")
-            self.assertEqual(slot_status["nested-read-only-recovery"], "complete")
-            self.assertIn("trusted-conversion-recovery-diff", plan["blocking_slot_ids"])
-            self.assertEqual(plan["expected_files"][0]["description"], "Users/alice/Documents/evidence.txt")
-            self.assertEqual(len(plan["manifest_sha256"]), 64)
-
     def test_extract_raw_image_reuses_completed_recovery_checkpoint(self) -> None:
         with tempfile.TemporaryDirectory() as tmp_dir:
             root = Path(tmp_dir)
@@ -1921,62 +1684,14 @@ Units are in 512-byte sectors
             self.assertEqual(workflow_commands[1][0], "tsk_recover")
             self.assertIn("-o", workflow_commands[1])
             metadata = result.to_dict()
-            self.assertFalse(metadata["commercial_grade_ready"])
-            self.assertIn("#23", metadata["commercial_gap_ids"])
-            self.assertFalse(metadata["native_capabilities"]["native_partition_filesystem_parser"])
             self.assertEqual(metadata["source_integrity"][0]["hash_status"], "computed")
             self.assertEqual(metadata["partition_table"][0]["selected_for_recovery"], True)
-            raw_gate = metadata["core_accuracy_gates"][0]
-            self.assertEqual(raw_gate["gap_id"], "#23")
-            self.assertIn("partition table parsing", raw_gate["satisfied_checks"])
-            self.assertIn("filesystem extraction audit", raw_gate["satisfied_checks"])
-            self.assertIn("deleted-file recovery expectations", raw_gate["satisfied_checks"])
-            raw_uplift = metadata["commercial_uplift_evidence"]
-            self.assertEqual(raw_uplift["batch_id"], "commercial-uplift-021-025")
-            self.assertEqual(raw_uplift["item_numbers"], [23])
-            self.assertIn("#23-command-history", raw_uplift["passed_validation_matrix_ids"])
-            self.assertEqual(raw_uplift["large_data_controls"]["split_part_count"], 2)
-            self.assertEqual(raw_uplift["large_data_controls"]["split_set_contiguous"], True)
             self.assertEqual(metadata["split_set_profile"]["part_count"], 2)
             self.assertTrue(metadata["split_set_profile"]["selected_is_first_segment"])
-            validation_plan = metadata["report_grade_validation_plan"]
-            self.assertEqual(validation_plan["profile_version"], "raw-split-report-grade-validation-plan-v1")
-            self.assertEqual(validation_plan["gap_id"], "#23")
-            self.assertIn("trusted-workflow-diff", {row["id"] for row in validation_plan["validation_commands"]})
-            self.assertIn("trusted-recovery-diff", validation_plan["blocking_slot_ids"])
-            self.assertIn("partition-selection-and-fsstat", validation_plan["ready_slot_ids"])
-            self.assertEqual(len(validation_plan["manifest_sha256"]), 64)
             self.assertEqual(metadata["recovered_root_manifest"]["visited_file_count"], 1)
             self.assertEqual(metadata["recovered_root_manifest"]["hashed_file_count"], 1)
             self.assertEqual(metadata["recovered_root_manifest"]["files"][0]["relative_path"], "evidence.txt")
             self.assertEqual(metadata["recovered_root_manifest"]["files"][0]["hash_status"], "computed")
-            workflow_manifest = metadata["raw_split_workflow_manifest"]
-            self.assertEqual(workflow_manifest["profile_version"], "raw-split-integrated-workflow-manifest-v1")
-            self.assertEqual(workflow_manifest["item_number"], 23)
-            self.assertEqual(workflow_manifest["gap_id"], "#23")
-            self.assertEqual(len(workflow_manifest["manifest_sha256"]), 64)
-            self.assertEqual(workflow_manifest["status_context"], "extraction-result")
-            workflow_statuses = {stage["id"]: stage["status"] for stage in workflow_manifest["stages"]}
-            self.assertEqual(workflow_statuses["select-raw-or-split"], "complete")
-            self.assertEqual(workflow_statuses["split-set-validation"], "complete")
-            self.assertEqual(workflow_statuses["dependency-preflight"], "complete")
-            self.assertEqual(workflow_statuses["partition-selection"], "complete")
-            self.assertEqual(workflow_statuses["filesystem-extraction"], "complete")
-            self.assertEqual(workflow_statuses["vsc-discovery-extraction"], "ready-after-extraction")
-            self.assertEqual(workflow_statuses["artifact-analysis"], "ready-after-extraction")
-            self.assertEqual(workflow_manifest["vsc_workflow_handoff"]["source_kind"], "raw-split-image")
-            self.assertIn("vsc-extract", workflow_manifest["vsc_workflow_handoff"]["commands"]["extract"])
-            self.assertEqual(workflow_manifest["stage_control_contract"]["profile_version"], "image-stage-control-contract-v1")
-            self.assertFalse(workflow_manifest["stage_control_contract"]["checkpoint"]["supported"])
-            self.assertIn("split-set provenance profile", raw_gate["satisfied_checks"])
-            self.assertEqual(
-                raw_uplift["reportability_decision"]["allowed_use"],
-                "raw-split-extraction-triage-pivot",
-            )
-            self.assertIn(
-                "native-partition-filesystem-parser-not-implemented",
-                raw_uplift["reportability_decision"]["blockers"],
-            )
 
     def test_explicit_sector_zero_accepts_a_verified_raw_volume(self) -> None:
         with tempfile.TemporaryDirectory() as tmp_dir:
@@ -2066,7 +1781,6 @@ Units are in 512-byte sectors
             workflow_commands = [command for command in commands if command[1:] != ["--version"]]
             self.assertEqual(workflow_commands[0][:3], ["7z", "x", "-y"])
             self.assertTrue((result.extract_dir / "setup.log").is_file())
-            self.assertFalse(result.to_dict()["commercial_grade_ready"])
 
     def test_archive_image_keeps_the_files_before_a_damaged_entry(self) -> None:
         """7-Zip manual, exit codes: 1 is a warning, 2 an error; both leave the entries it could read. bsdtar 3 ends with 1."""
@@ -2145,54 +1859,12 @@ Units are in 512-byte sectors
             self.assertTrue((result.extract_dir / "vm-evidence.txt").is_file())
             self.assertEqual(result.raw_result.partition_start_sector, 2048)
             metadata = result.to_dict()
-            self.assertFalse(metadata["commercial_grade_ready"])
-            self.assertIn("#24", metadata["commercial_gap_ids"])
-            self.assertFalse(metadata["native_capabilities"]["snapshot_chain_validation"])
             self.assertEqual(metadata["source_integrity"]["hash_status"], "computed")
             self.assertEqual(metadata["converted_raw_integrity"]["hash_status"], "computed")
-            vm_gate = metadata["core_accuracy_gates"][0]
-            self.assertEqual(vm_gate["gap_id"], "#24")
-            self.assertIn("converted raw hash/provenance", vm_gate["satisfied_checks"])
-            self.assertIn("nested partition extraction", vm_gate["satisfied_checks"])
-            self.assertIn("virtual disk chain risk profile", vm_gate["satisfied_checks"])
             self.assertEqual(metadata["virtual_disk_chain_profile"]["detected_format"], "vmdk")
             self.assertEqual(metadata["virtual_disk_chain_profile"]["parent_chain_resolution"], "not-implemented")
             self.assertEqual(metadata["qemu_img_info_profile"]["parse_status"], "json-parsed")
             self.assertEqual(metadata["qemu_img_info_profile"]["format"], "vmdk")
-            vm_uplift = metadata["commercial_uplift_evidence"]
-            self.assertEqual(vm_uplift["item_numbers"], [24])
-            self.assertEqual(vm_uplift["large_data_controls"]["virtual_disk_chain_status"], "review-required")
-            self.assertIn("#24-command-history", vm_uplift["passed_validation_matrix_ids"])
-            self.assertIn("#24-native-commercial-parser", vm_uplift["failed_validation_matrix_ids"])
-            workflow_manifest = metadata["virtual_disk_workflow_manifest"]
-            self.assertEqual(workflow_manifest["profile_version"], "virtual-disk-integrated-workflow-manifest-v1")
-            self.assertEqual(workflow_manifest["item_number"], 24)
-            self.assertEqual(workflow_manifest["gap_id"], "#24")
-            self.assertEqual(len(workflow_manifest["manifest_sha256"]), 64)
-            self.assertEqual(workflow_manifest["status_context"], "extraction-result")
-            workflow_statuses = {stage["id"]: stage["status"] for stage in workflow_manifest["stages"]}
-            self.assertEqual(workflow_statuses["select-virtual-disk"], "complete")
-            self.assertEqual(workflow_statuses["chain-risk-review"], "review-required")
-            self.assertEqual(workflow_statuses["dependency-preflight"], "complete")
-            self.assertEqual(workflow_statuses["qemu-img-info"], "complete")
-            self.assertEqual(workflow_statuses["raw-conversion"], "complete")
-            self.assertEqual(workflow_statuses["nested-raw-recovery"], "complete")
-            self.assertEqual(workflow_statuses["artifact-analysis"], "ready-after-extraction")
-            self.assertTrue(workflow_manifest["large_data_controls"]["nested_raw_manifest_linked"])
-            self.assertEqual(
-                vm_uplift["reportability_decision"]["decision"],
-                "do-not-report-virtual-disk-workflow-as-chain-complete",
-            )
-            self.assertFalse(vm_uplift["reportability_decision"]["native_parser_complete"])
-            validation_plan = metadata["report_grade_validation_plan"]
-            self.assertEqual(validation_plan["profile_version"], "virtual-disk-report-grade-validation-plan-v1")
-            self.assertEqual(validation_plan["gap_id"], "#24")
-            plan_command_ids = {row["id"] for row in validation_plan["validation_commands"]}
-            self.assertIn("qemu-img-info-json", plan_command_ids)
-            self.assertIn("trusted-workflow-diff", plan_command_ids)
-            self.assertIn("trusted-conversion-recovery-diff", validation_plan["blocking_slot_ids"])
-            self.assertIn("converted-raw-integrity", validation_plan["ready_slot_ids"])
-            self.assertEqual(len(validation_plan["manifest_sha256"]), 64)
 
     def test_virtual_disk_chain_profile_flags_snapshot_names(self) -> None:
         with tempfile.TemporaryDirectory() as tmp_dir:
@@ -2205,7 +1877,7 @@ Units are in 512-byte sectors
             self.assertEqual(profile["chain_validation_status"], "review-required")
             self.assertIn("snapshot/differencing", profile["warnings"][0])
 
-    def test_image_workflow_trusted_diffs_gate_e01_raw_vm_and_container_claims(self) -> None:
+    def test_image_workflow_trusted_diffs_of_e01_raw_vm_and_container(self) -> None:
         e01_diff = build_image_workflow_trusted_diff(
             22,
             [
@@ -2249,30 +1921,6 @@ Units are in 512-byte sectors
         self.assertEqual(raw_diff["status"], "pass")
         self.assertEqual(vm_diff["status"], "pass")
         self.assertEqual(container_diff["status"], "pass")
-        self.assertIn(
-            "trusted E01/Ex01 workflow diff pass",
-            image_core_accuracy_gates(22, {"source_integrity": {"sha256": "a" * 64}, "image_trusted_diff": e01_diff})[0][
-                "satisfied_checks"
-            ],
-        )
-        self.assertIn(
-            "trusted RAW/split image recovery diff pass",
-            image_core_accuracy_gates(23, {"source_integrity": [{"sha256": "b" * 64}], "image_trusted_diff": raw_diff})[0][
-                "satisfied_checks"
-            ],
-        )
-        self.assertIn(
-            "trusted virtual disk conversion diff pass",
-            image_core_accuracy_gates(24, {"converted_raw_integrity": {"sha256": "d" * 64}, "image_trusted_diff": vm_diff})[0][
-                "satisfied_checks"
-            ],
-        )
-        self.assertIn(
-            "verified vendor export manifest diff pass",
-            image_core_accuracy_gates(25, {"container_type": "ad1", "image_trusted_diff": container_diff})[0][
-                "satisfied_checks"
-            ],
-        )
 
     def test_e01_trusted_diff_accepts_nested_result_metadata_and_recovered_manifest(self) -> None:
         diff = build_image_workflow_trusted_diff(
@@ -2573,19 +2221,6 @@ Units are in 512-byte sectors
         self.assertTrue(diff["commercial_grade_evidence"])
         self.assertEqual(diff["matched_count"], 1)
 
-    def test_image_workflow_trusted_diff_blocks_unknown_tools_and_mismatches(self) -> None:
-        diff = build_image_workflow_trusted_diff(
-            23,
-            [{"source_path": "case.001", "extracted_file_path": "/a.txt", "extracted_sha256": "a" * 64}],
-            [{"SourcePath": "case.001", "Path": "/a.txt", "FileSHA256": "b" * 64}],
-            trusted_tool="unknown-tool",
-        )
-
-        self.assertEqual(diff["status"], "diffs-present")
-        self.assertFalse(diff["trusted_tool_recognized"])
-        self.assertEqual(diff["mismatch_count"], 1)
-        self.assertIn("raw-split-trusted-recovery-diff-required", diff["reportability_decision"]["blockers"])
-
     def test_run_triage_accepts_e01_image_and_analyzes_extracted_filesystem(self) -> None:
         with tempfile.TemporaryDirectory() as tmp_dir:
             root = Path(tmp_dir)
@@ -2630,37 +2265,11 @@ Units are in 512-byte sectors
             self.assertEqual(image_task["message"], "파일 2개 · 0.0 GB 추출")
             self.assertEqual(payload["source"]["type"], "e01")
             self.assertEqual(Path(payload["source"]["source_path"]), e01_path.resolve())
-            self.assertEqual(payload["source"]["workflow_status"]["profile_version"], "windows11-e01-run-workflow-v1")
-            self.assertEqual(payload["source"]["workflow_status"]["stages"][0]["id"], "select-e01")
-            self.assertEqual(payload["source"]["workflow_status"]["stages"][-1]["id"], "search-review-report")
-            self.assertEqual(payload["source"]["workflow_status"]["selected_partition_start_sector"], 4096)
-            self.assertIn("operator_runbook", payload["source"]["workflow_status"])
-            self.assertIn("--e01-partition-start-sector 4096", payload["source"]["workflow_status"]["recommended_commands"]["run"])
-            self.assertEqual(payload["source"]["vsc_workflow_handoff"]["profile_version"], "vsc-image-workflow-handoff-v1")
-            self.assertIn("vsc-compare", payload["source"]["workflow_status"]["vsc_workflow_handoff"]["commands"]["compare"])
-            self.assertEqual(payload["source"]["stage_control_contract"]["qc_prep_item"], 4)
-            self.assertTrue(payload["source"]["workflow_status"]["stage_control_contract"]["resume"]["supported"])
-            workflow_manifest = payload["source"]["e01_ex01_workflow_manifest"]
-            self.assertEqual(workflow_manifest["profile_version"], "e01-ex01-integrated-workflow-manifest-v1")
-            self.assertEqual(workflow_manifest["status_context"], "run-summary")
-            self.assertEqual(len(workflow_manifest["manifest_sha256"]), 64)
-            workflow_statuses = {stage["id"]: stage["status"] for stage in workflow_manifest["stages"]}
-            self.assertEqual(workflow_statuses["artifact-analysis"], "complete")
-            self.assertEqual(workflow_statuses["vsc-discovery-extraction"], "ready-after-extraction")
-            self.assertEqual(workflow_statuses["unified-search-indexing"], "complete")
-            self.assertEqual(workflow_statuses["review-workflow"], "ready")
-            self.assertEqual(workflow_statuses["report-export"], "complete")
-            self.assertIn("summary", workflow_manifest["run_output_status"])
-            self.assertFalse(workflow_manifest["commercial_grade_ready"])
             self.assertEqual(Path(payload["root"]), (output_dir / "_e01" / "filesystem").resolve())
             self.assertIn("e01", payload["outputs"])
             self.assertTrue((output_dir / "rapidtriage-e01.json").is_file())
             metadata = json.loads((output_dir / "rapidtriage-e01.json").read_text(encoding="utf-8"))
             self.assertEqual(metadata["partition_start_sector"], 4096)
-            self.assertEqual(
-                metadata["e01_ex01_workflow_manifest"]["profile_version"],
-                "e01-ex01-integrated-workflow-manifest-v1",
-            )
             self.assertGreaterEqual(payload["summary"]["document_match_count"], 1)
 
     def test_run_triage_accepts_raw_image_and_analyzes_extracted_filesystem(self) -> None:
@@ -2690,21 +2299,6 @@ Units are in 512-byte sectors
 
             self.assertEqual(payload["source"]["type"], "raw-image")
             self.assertEqual(Path(payload["source"]["source_path"]), image_path.resolve())
-            raw_manifest = payload["source"]["raw_split_workflow_manifest"]
-            self.assertEqual(raw_manifest["profile_version"], "raw-split-integrated-workflow-manifest-v1")
-            self.assertEqual(raw_manifest["status_context"], "run-summary")
-            self.assertEqual(len(raw_manifest["manifest_sha256"]), 64)
-            self.assertEqual(payload["source"]["vsc_workflow_handoff"]["source_kind"], "raw-split-image")
-            self.assertEqual(payload["source"]["stage_control_contract"]["profile_version"], "image-stage-control-contract-v1")
-            self.assertEqual(raw_manifest["vsc_workflow_handoff"]["qc_prep_item"], 3)
-            self.assertEqual(raw_manifest["stage_control_contract"]["qc_prep_item"], 4)
-            raw_statuses = {stage["id"]: stage["status"] for stage in raw_manifest["stages"]}
-            self.assertEqual(raw_statuses["artifact-analysis"], "complete")
-            self.assertEqual(raw_statuses["vsc-discovery-extraction"], "ready-after-extraction")
-            self.assertEqual(raw_statuses["unified-search-indexing"], "complete")
-            self.assertEqual(raw_statuses["review-report"], "complete")
-            self.assertIn("summary", raw_manifest["run_output_status"])
-            self.assertFalse(raw_manifest["commercial_grade_ready"])
             self.assertEqual(Path(payload["root"]), (output_dir / "_disk_image" / "filesystem").resolve())
             self.assertIn("disk_image", payload["outputs"])
             self.assertTrue((output_dir / "rapidtriage-disk-image.json").is_file())
@@ -2777,23 +2371,10 @@ Units are in 512-byte sectors
 
             self.assertEqual(payload["source"]["type"], "virtual-disk")
             self.assertEqual(Path(payload["source"]["source_path"]), image_path.resolve())
-            vm_manifest = payload["source"]["virtual_disk_workflow_manifest"]
-            self.assertEqual(vm_manifest["profile_version"], "virtual-disk-integrated-workflow-manifest-v1")
-            self.assertEqual(vm_manifest["status_context"], "run-summary")
-            self.assertEqual(len(vm_manifest["manifest_sha256"]), 64)
-            vm_statuses = {stage["id"]: stage["status"] for stage in vm_manifest["stages"]}
-            self.assertEqual(vm_statuses["artifact-analysis"], "complete")
-            self.assertEqual(vm_statuses["review-report"], "complete")
-            self.assertIn("summary", vm_manifest["run_output_status"])
-            self.assertFalse(vm_manifest["commercial_grade_ready"])
             self.assertIn("virtual_disk", payload["outputs"])
             self.assertTrue((output_dir / "rapidtriage-virtual-disk.json").is_file())
             metadata = json.loads((output_dir / "rapidtriage-virtual-disk.json").read_text(encoding="utf-8"))
             self.assertEqual(metadata["conversion_tool"], "qemu-img")
-            self.assertEqual(
-                metadata["virtual_disk_workflow_manifest"]["profile_version"],
-                "virtual-disk-integrated-workflow-manifest-v1",
-            )
             self.assertGreaterEqual(payload["summary"]["document_match_count"], 1)
 
 

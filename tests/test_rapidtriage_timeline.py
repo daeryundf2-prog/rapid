@@ -8,7 +8,7 @@ from datetime import datetime, timezone
 from pathlib import Path
 from typing import Any
 
-from rapidtriage.cli import build_parser, main
+from rapidtriage.cli import main
 from rapidtriage.core.timeline import build_timeline_report, extract_artifact_events
 from tests.test_rapidtriage_run import write_minimal_docx, write_minimal_pdf
 from tests.windows_artifact_fixtures import build_windows_artifact_fixture
@@ -62,16 +62,6 @@ def build_timeline_fixture(root: Path) -> dict[str, Path]:
 
 
 class RapidTriageTimelineTests(unittest.TestCase):
-    def test_parser_exposes_timeline_subcommand(self) -> None:
-        parser = build_parser()
-        commands = parser._subparsers._group_actions[0].choices
-
-        self.assertIn("timeline", commands)
-
-        timeline_help = commands["timeline"].format_help()
-        self.assertIn("--output", timeline_help)
-        self.assertIn("--report", timeline_help)
-
     def test_timeline_command_writes_sorted_json_and_markdown_report(self) -> None:
         with tempfile.TemporaryDirectory() as tmp_dir:
             root = Path(tmp_dir) / "case-root"

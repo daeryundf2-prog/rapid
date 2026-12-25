@@ -153,10 +153,10 @@ class MediaHashPolicyTests(unittest.TestCase):
 
     def test_full_legacy_serialized_rows(self) -> None:
         # WHY: Fix the resolved path and mtime so the golden SHA-256 digests cover every serialized
-        # field, including derived manifests, without depending on the host.
+        # field, without depending on the host.
         fixtures = (
-            ("sample.jpg", b"synthetic invalid image", "cf3111d1d18087248a654c8e544affbef46a42896aab4eac1d6ddd4ee66ad5bb"),
-            ("sample.mp4", b"synthetic invalid video", "1a98c7eff097a6eeab5882b35defec0805809ad655b06aaf5a589915c1acf752"),
+            ("sample.jpg", b"synthetic invalid image", "d930df5698da1cc8c3d6cf5f88a9d32a5c95425e3c8276bab445a9ea19252ddb"),
+            ("sample.mp4", b"synthetic invalid video", "3648c40c13b816e3ffa34fcd0ac5f771287b833f5961afcfaf6297b7c99b7f6f"),
         )
         with tempfile.TemporaryDirectory() as tmp:
             original = Path.cwd()

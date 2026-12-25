@@ -11,7 +11,12 @@ from pathlib import Path
 
 from ....core.models import ArtifactRecord
 from ....core.sqlite_snapshot import DatabaseCopy
-from ..._shared import normalize_key, quote_sqlite_identifier
+from ..._shared import (
+    normalize_key,
+    quote_sqlite_identifier,
+    sqlite_table_names,
+    unique_non_empty,
+)
 from ..._walk import sorted_evidence_files
 from ..common import (
     PLAUSIBLE_UNIX_SECONDS,
@@ -20,6 +25,7 @@ from ..common import (
     isoformat_from_webkit_micros,
     open_sqlite_snapshot,
 )
+from ..system.sqlite_inventory import sqlite_row_count
 from .constants import (
     CLOUD_SYNC_DB_CLIENTS,
     CLOUD_SYNC_DB_NAMES,
@@ -33,7 +39,6 @@ from .values import (
     SQLITE_HEADER,
     WEBKIT_UNIX_OFFSET_SECONDS,
     browser_database_citation,
-    browser_unique_preserve_order,
     sqlite_table_columns,
     windows_browser_user_profile,
 )
@@ -78,12 +83,6 @@ def collect_desktop_cloud_sync_db_artifacts(root: Path) -> Iterable[ArtifactReco
                     "Desktop cloud sync DB is inventoried for upload/download/delete pivots. Validate provider version, "
                     "schema semantics, deleted-state, sharing state, and account scope before report-grade leakage claims."
                 ),
-                "commercial_grade_ready": False,
-                "commercial_grade_blockers": [
-                    "provider-specific-sync-db-parser-required",
-                    "account-scope-and-deleted-state-validation-required",
-                    "onedrive-google-drive-known-answer-fixture-required",
-                ],
             },
         )
         yield from collect_desktop_cloud_sync_row_candidates(
@@ -192,12 +191,6 @@ def desktop_cloud_sync_row_details(values: Mapping[str, str], semantic_hints: li
             "This row is a bounded sync DB candidate. Confirm provider version, account scope, "
             "operation semantics, and source file/MFT/USN/browser corroboration before reporting."
         ),
-        "commercial_grade_ready": False,
-        "commercial_grade_blockers": [
-            "provider-specific-sync-db-row-semantics-required",
-            "upload-delete-share-timestamp-validation-required",
-            "trusted-provider-export-diff-required",
-        ],
         "risk_flags": cloud_sync_row_risk_flags(values, semantic_hints),
     }
 
@@ -278,17 +271,12 @@ def sqlite_sync_schema_inventory(
         return inventory
     try:
         with open_sqlite_snapshot(path, database_copy=database_copy) as connection:
-            table_names = [
-                str(row[0])
-                for row in connection.execute(
-                    "SELECT name FROM sqlite_master WHERE type='table' AND name NOT LIKE 'sqlite!_%' ESCAPE '!' ORDER BY name"
-                ).fetchall()
-            ][:max_tables]
+            table_names = sqlite_table_names(connection)[:max_tables]
             tables: list[dict[str, object]] = []
             total_rows = 0
             for table_name in table_names:
                 columns = sorted(sqlite_table_columns(connection, table_name))[:max_columns]
-                row_count = sqlite_row_count_safe(connection, table_name)
+                row_count = sqlite_row_count(connection, table_name)
                 if isinstance(row_count, int):
                     total_rows += row_count
                 tables.append(
@@ -313,16 +301,6 @@ def sqlite_sync_schema_inventory(
         inventory["open_status"] = "sqlite-open-failed"
         inventory["sqlite_error"] = str(exc)[:240]
     return inventory
-
-
-def sqlite_row_count_safe(connection: sqlite3.Connection, table_name: str) -> int | None:
-    if not re.fullmatch(r"[A-Za-z_][A-Za-z0-9_]{0,127}", table_name):
-        return None
-    try:
-        row = connection.execute(f'SELECT COUNT(*) FROM "{table_name}"').fetchone()
-    except sqlite3.Error:
-        return None
-    return int(row[0]) if row else None
 
 
 def sync_table_semantic_hints(table_name: str, columns: Sequence[str]) -> list[str]:
@@ -459,11 +437,6 @@ def desktop_cloud_sync_row_profile(values: Mapping[str, str], semantic_hints: Se
             "share-permission-effective-state",
             "account-scope-completeness",
         ],
-        "report_blockers": [
-            "provider-sync-schema-fixture-required",
-            "cloud-provider-export-diff-required",
-            "filesystem-timeline-corroboration-required",
-        ],
     }
 
 
@@ -479,4 +452,4 @@ def cloud_sync_row_risk_flags(values: Mapping[str, str], semantic_hints: Sequenc
         flags.append("possible-cloud-sharing-state")
     if re.search(r"(?i)[A-Z0-9._%+-]+@[A-Z0-9.-]+\.[A-Z]{2,}", lowered):
         flags.append("cloud-account-email-candidate")
-    return browser_unique_preserve_order(flags)
+    return unique_non_empty(flags)

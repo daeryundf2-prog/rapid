@@ -566,6 +566,15 @@
 
 ### Changed
 
+- Artifact ids use the scheme `content-sha256-v5`: the parser version and the program's own statements about a row no
+  longer count. Ids change once; review marks and bookmarks on rows of earlier results are carried over.
+  `scripts/artifact-id-rekey.py` lists old and new ids.
+- Values that stood only inside a removed block are plain fields now: `line_references` and `binary_offset_references`
+  (task, Defender, firewall, WER and WMI rows), `lnk_field_offsets`, `nearby_offsets`, `execution_caveat`,
+  `legal_limitations`, and for iOS backups and mobile exports the app domain, app database and artifact type counts.
+- APK rows say how much of each file the string search read; Android app tables, iOS keychain and plist rows say when columns,
+  tables or keys were cut.
+- Parser versions of the changed collectors are raised once, so a resumed run collects these rows again.
 - `body_sha256` of HTML mail in EML, EMLX and mbox files and in cloud mail exports differs from earlier releases: the
   text it is taken from has character references (`&nbsp;`) decoded and no comments, scripts or style sheets. Compare a
   hash cited in an earlier report with a run of that release. PST, OST and MSG rows are not affected.
@@ -998,6 +1007,11 @@
 
 ### Removed
 
+- The blocks in which the program described or graded itself, in result rows, run, files, docs, timeline, indicator and
+  compare outputs, case reports, bundles and the case DB: accuracy gates, report-grade assessments, validation plans and
+  matrices, citation, row and depth manifests with their hashes, reviewer profiles and readiness and gap fields. Values read
+  from the evidence, limits of what was read, `validation_checks`, risk flags and scores stay. Outputs of earlier versions
+  still open, resume, compare and report.
 - The document index file: `rapidtriage run --docs-index`, `docs --index-output`, `docs-index-search`, the API option
   `docs_index` and its search route. The commands name the case search (`rapidtriage case-search` or the console) and end
   with exit code 2. Earlier results with `rapidtriage-docs-index.json` still open, resume and verify; a resume that reads
@@ -1064,6 +1078,8 @@
 
 ### Fixed
 
+- A bookmark on a part of an artifact row follows its row when a run is resumed, and no longer stays on another row that holds
+  an equal part.
 - The Recycle Bin folder is read on Linux and macOS also when it is spelled `$RECYCLE.BIN`.
 - A compressed Prefetch file left undecoded by the run's 256 MiB limit is no longer called damaged; it is marked
   `run-budget-exhausted`, its state not checked. AnyDesk and TeamViewer run times no longer disappear when the Prefetch

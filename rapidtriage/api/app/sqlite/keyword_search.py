@@ -177,7 +177,6 @@ def _row_matches(
                 "rowid": rowid,
                 "primary_key_values": primary_key_values,
                 "source_viewer_locator": sqlite_locator,
-                "sqlite_row_locator": sqlite_locator,
                 "review_note_citation": sqlite_row_review_note_citation(sqlite_locator),
             }
             break

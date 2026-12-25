@@ -1,11 +1,11 @@
-"""Constants of the Windows account collector: SAM layout, group RIDs/SIDs, diff fields."""
+"""Constants of the Windows account collector: SAM layout, group RIDs/SIDs."""
 
 from __future__ import annotations
 
 import re
 
 PROVIDER_NAME = "windows-os-account"
-PARSER_VERSION = "windows-os-account-v12"
+PARSER_VERSION = "windows-os-account-v13"
 USER_PROFILE_ROOT = "Users"
 REGISTRY_EXPORT_EXT = ".reg"
 PROFILE_LIST_KEY = re.compile(
@@ -84,49 +84,3 @@ ACCOUNT_HINT_KEYS = (
     "ShutdownTime",
     "SAM\\Domains\\Account\\Users",
 )
-OS_ACCOUNT_NATIVE_CAPABILITIES = {
-    "profile_inventory": True,
-    "sam_key_candidate_scan": True,
-    "sam_fv_export_field_decode": True,
-    "account_lifecycle_export_mapping": True,
-    "group_membership_export_mapping": True,
-    "lsa_policy_location_inventory": True,
-    "privilege_assignment_export_mapping": True,
-    "security_secret_decryption": False,
-    "native_sam_alias_member_binary_decode": False,
-    "full_os_version_sam_fv_layout_validation": False,
-    "domain_controller_context_resolution": False,
-    "transaction_log_replay": False,
-}
-OS_ACCOUNT_REPORT_GRADE_BLOCKERS = [
-    "sam-security-system-trusted-diff-required",
-    "full-native-sam-fv-layout-validation-required",
-    "native-sam-alias-member-binary-decoding-required",
-    "security-secret-decryption-not-implemented",
-    "domain-context-and-transaction-log-validation-required",
-]
-QC_PREP_SAM_SECURITY_SYSTEM_ITEM = 21
-OS_ACCOUNT_DIFF_COMPARE_FIELDS = (
-    "row_type",
-    "user_name",
-    "sid",
-    "rid",
-    "uac_flags",
-    "group_names",
-    "assigned_privileges",
-    "group_name",
-    "member_sids",
-    "member_names",
-    "privilege",
-    "assigned_sids",
-    "secret_name",
-    "secret_values_redacted",
-    "admin_hint",
-    "account_disabled_hint",
-)
-OS_ACCOUNT_DIFF_REQUIRED_FIELDS = {
-    "account": ("row_type", "user_name", "rid"),
-    "group": ("row_type", "group_name", "member_sids"),
-    "privilege": ("row_type", "privilege", "assigned_sids"),
-    "secret": ("row_type", "secret_name", "secret_values_redacted"),
-}

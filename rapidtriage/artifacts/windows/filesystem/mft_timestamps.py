@@ -10,7 +10,7 @@ from ....core.filetime import (
     parse_iso_utc,
 )
 from ....core.ntfs_set_back import JournalHistory, SetBack
-from ..._shared import mapping_field
+from ..._shared import mapping_field, unique_non_empty
 from .mft_attributes import MFT_TIMESTAMP_STOMPING_FIELDS
 from .values import _FILETIME_TICKS_MAX
 
@@ -41,16 +41,6 @@ def si_modified_before_created(record: Mapping[str, object]) -> bool:
     times = mapping_field(mapping_field(record, "standard_information"), "timestamps")
     created, modified = parse_iso_utc(times.get("created_at")), parse_iso_utc(times.get("modified_at"))
     return created is not None and modified is not None and (created - modified).total_seconds() > 1
-
-
-def unique_preserve_order_list(values: list[str]) -> list[str]:
-    seen: set[str] = set()
-    unique: list[str] = []
-    for value in values:
-        if value and value not in seen:
-            seen.add(value)
-            unique.append(value)
-    return unique
 
 
 def set_back_mft_records(
@@ -144,7 +134,7 @@ def mft_timestamp_stomping_analysis(
                 and all(si % FILETIME_TICKS_PER_SECOND == 0 for si, _ in paired_ticks)
                 and any(fn % FILETIME_TICKS_PER_SECOND for _, fn in paired_ticks)):
             indicators.append("sia-whole-second-precision")
-    indicators = unique_preserve_order_list(indicators)
+    indicators = unique_non_empty(indicators)
     suspected = (set_back is not None and set_back.grade in {"A", "B"}) if journal_read else None
     coverage_status = (
         "sia-fna-anomaly-detected"
@@ -174,7 +164,6 @@ def mft_timestamp_stomping_analysis(
         "standard_information_timestamps": dict(si_timestamps),
         "file_name_timestamp_samples": file_name_samples,
         "risk_flags": risk_flags,
-        "validation_required": bool(suspected),
         "reportability": "triage",
         "not_proof_of": [
             "intentional timestamp manipulation without corroborating timeline evidence",
@@ -182,11 +171,6 @@ def mft_timestamp_stomping_analysis(
         ],
         "correlation_targets": ["$UsnJrnl", "$LogFile", "Prefetch", "LNK", "JumpList"],
         "validation_guidance": "Treat $STANDARD_INFORMATION/$FILE_NAME timestamp divergence as an anti-forensics lead. Corroborate with USN, $LogFile, execution artifacts, and trusted tools before final reporting.",
-        "commercial_grade_ready": False,
-        "commercial_grade_blockers": [
-            "usn-logfile-execution-artifact-correlation-required",
-            "trusted-mft-parser-diff-required",
-        ],
     }
 
 

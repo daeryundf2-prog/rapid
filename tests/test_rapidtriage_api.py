@@ -30,10 +30,6 @@ except ModuleNotFoundError as exc:
 if HAS_FASTAPI:
     from rapidtriage.api.app import create_app
     from rapidtriage.api.app.models import CaseDbReportExportRequest
-    from rapidtriage.api.app.pagination import (
-        build_pagination_cursor_manifest,
-        build_pagination_cursor_report_grade_validation_plan,
-    )
     from rapidtriage.api.app.previews import build_xml_preview
     from rapidtriage.api.app.runops.resume_tokens import (
         encode_source_search_file_resume_token,
@@ -45,25 +41,14 @@ if HAS_FASTAPI:
         build_run_validation_package,
     )
     from rapidtriage.api.app.sqlite.database import sqlite_wal_sidecar_info
-    from rapidtriage.api.app.viewer_core.cursor_pagination import (
-        pagination_core_accuracy_gates,
-    )
     from rapidtriage.api.app.viewer_core.run_validation import (
         build_run_validation_diff_inventory,
-    )
-    from rapidtriage.api.app.viewer_core.ui_virtualization import (
-        build_ui_virtualization_manifest,
-        build_ui_virtualization_report_grade_validation_plan,
-        ui_virtualization_core_accuracy_gates,
     )
 from rapidtriage import __version__
 from rapidtriage.cli import build_web_parser
 from rapidtriage.core import collection_index, sqlite_snapshot
 from rapidtriage.core.case_db import CaseDatabase
 from rapidtriage.core.jobs import RunJobStore
-from rapidtriage.core.keyword_packs import (
-    keyword_pack_core_accuracy_gates,
-)
 from rapidtriage.core.submission import REPORT_MAX_ITEMS
 from tests.schema_validation import validate
 from tests.test_rapidtriage_run import build_run_fixture
@@ -132,11 +117,6 @@ class RapidTriageApiTests(unittest.TestCase):
         self.assertEqual(payload["summary"]["sqlite_row_scan_limit"], 100_000)
         self.assertTrue(payload["summary"]["sqlite_full_cursor_scan"])
         self.assertFalse(payload["summary"]["sqlite_scan_truncated"])
-        self.assertEqual(payload["source_search_profile"]["qc_prep_item_number"], 56)
-        self.assertEqual(
-            payload["source_search_full_cursor_contract"]["profile_version"],
-            "source-search-full-cursor-scan-contract-v1",
-        )
 
     def test_source_search_sqlite_result_limit_discloses_resume_state(self) -> None:
         with tempfile.TemporaryDirectory() as temp:
@@ -206,8 +186,6 @@ class RapidTriageApiTests(unittest.TestCase):
         self.assertFalse(payload["summary"]["sqlite_full_cursor_scan"])
         self.assertEqual(payload["summary"]["sqlite_resume_state"]["reason"], "sqlite-row-scan-limit")
         self.assertTrue(payload["summary"]["sqlite_resume_token"])
-        self.assertTrue(payload["source_search_profile"]["large_data_controls"]["sqlite_resume_token"])
-        self.assertTrue(payload["source_search_profile"]["large_data_controls"]["sqlite_scan_truncated"])
 
     def test_source_search_api_preserves_sqlite_scan_limit_contract(self) -> None:
         with tempfile.TemporaryDirectory() as temp:
@@ -265,16 +243,7 @@ class RapidTriageApiTests(unittest.TestCase):
         self.assertTrue(payload["summary"]["sqlite_scan_truncated"])
         self.assertFalse(payload["summary"]["sqlite_full_cursor_scan"])
         self.assertEqual(payload["summary"]["sqlite_resume_state"]["reason"], "sqlite-row-scan-limit")
-        self.assertEqual(
-            payload["source_search_full_cursor_contract"]["profile_version"],
-            "source-search-full-cursor-scan-contract-v1",
-        )
-        self.assertEqual(
-            payload["source_search_profile"]["large_data_controls"]["sqlite_resume_state"]["reason"],
-            "sqlite-row-scan-limit",
-        )
         self.assertTrue(payload["summary"]["sqlite_resume_token"])
-        self.assertEqual(payload["source_search_profile"]["large_data_controls"]["sqlite_resume_token"], payload["summary"]["sqlite_resume_token"])
         self.assertEqual(resumed_response.status_code, 200, resumed_response.text)
         resumed_payload = resumed_response.json()
         self.assertEqual(resumed_payload["summary"]["match_count"], 1)
@@ -627,7 +596,6 @@ class RapidTriageApiTests(unittest.TestCase):
             self.assertEqual(payload["archive_entry"]["archive_entry_name"], "conversations.json")
             self.assertEqual(payload["viewer_metadata"]["container_type"], "zip")
             self.assertEqual(payload["viewer_metadata"]["parser"], "rapidtriage.source-viewer.zip-entry-json")
-            self.assertEqual(payload["zip_entry"]["core_accuracy_gates"]["component"], "source-read-zip-entry-locator")
             self.assertEqual(payload["source_locator"]["locator_type"], "zip-entry-text-preview")
             self.assertIn("find evtx", payload["text"])
             self.assertIn("hash=true", payload["metadata_url"])
@@ -635,10 +603,6 @@ class RapidTriageApiTests(unittest.TestCase):
             download_query = parse_qs(urlparse(payload["download_url"]).query)
             self.assertEqual(Path(download_query["path"][0]).resolve(), archive_path.resolve())
             self.assertIn("압축 파일이 온전한지", " ".join(payload["viewer_limitations"]))
-            self.assertEqual(
-                {action["id"] for action in payload["viewer_actions"]},
-                {"download-container", "hash-container", "search-current-entry", "pin-compare", "save-review"},
-            )
             search_response = client.get(
                 f"/api/runs/{job.run_id}/source-search",
                 params={"path": "Users/alice/Documents/ChatGPT-export.zip::conversations.json", "keyword": "evtx"},
@@ -647,6 +611,7 @@ class RapidTriageApiTests(unittest.TestCase):
             search_payload = search_response.json()
             self.assertTrue(search_payload["path"].endswith("ChatGPT-export.zip::conversations.json"))
             self.assertEqual(search_payload["summary"]["zip_entry_search"], True)
+            self.assertNotIn("review_note_citation", search_payload["matches"][0])
             self.assertEqual(search_payload["summary"]["match_count"], 1)
             self.assertEqual(search_payload["matches"][0]["source_name"], "conversations.json")
             self.assertEqual(search_payload["matches"][0]["archive_entry"]["archive_entry_name"], "conversations.json")
@@ -781,13 +746,6 @@ class RapidTriageApiTests(unittest.TestCase):
         self.assertFalse(profile["wal_detected"])
         self.assertIn("sqlite-wal-preview", profile["recommended_cli"])
         self.assertIn("sidecar", profile["source_viewer_warning"].lower())
-        self.assertEqual(
-            payload["sqlite"]["sqlite_preview_manifest"]["database"]["sidecar_state_profile_hash"],
-            profile["profile_hash"],
-        )
-        self.assertIn("wal-shm-journal-sidecar-status", payload["sqlite"]["review_features"])
-        controls = payload["sqlite"]["commercial_uplift_evidence"]["reportability_decision"]["control_snapshot"]
-        self.assertTrue(controls["sqlite_sidecar_review_required"])
 
     def test_source_sqlite_viewer_cuts_unbounded_view_with_time_budget(self) -> None:
         from rapidtriage.api.app import sqlite as sqlite_viewer
@@ -909,25 +867,11 @@ class RapidTriageApiTests(unittest.TestCase):
         )
         self.assertEqual(loop_tables["notes"]["row_count"], 1)
         self.assertEqual(loop_tables["notes"]["row_count_status"], "counted")
-        loop_fts = loop_preview.json()["sqlite"]["large_sqlite_fts_optimization"]
-        self.assertIsNone(loop_fts["preview_row_count"])
-        self.assertEqual(loop_fts["uncounted_table_count"], 1)
-        self.assertEqual(loop_fts["sqlite_fts_optimization_manifest"]["uncounted_table_count"], 1)
-        self.assertIsNone(loop_fts["large_sqlite_fts_report_grade_validation_plan"]["preview_row_count"])
-        self.assertEqual(loop_fts["large_sqlite_fts_report_grade_validation_plan"]["uncounted_table_count"], 1)
-        self.assertIsNone(loop_fts["functional_priority_profile"]["controls"]["preview_row_count"])
-        loop_plans = {plan["table"]: plan for plan in loop_fts["query_plan_profile"]["plans"]}
-        self.assertIsNone(loop_plans["zz"]["row_count"])
-        self.assertEqual(loop_plans["notes"]["row_count"], 1)
-        self.assertIn("preview_row_count:None", loop_fts["core_accuracy_gates"][0]["evidence_refs"])
         self.assertEqual(preview.status_code, 200, preview.text)
         tables = {table["name"]: table for table in preview.json()["sqlite"]["tables"]}
         self.assertEqual(set(tables), {"notes", "note_bodies"})
         self.assertEqual(tables["note_bodies"]["object_type"], "view")
-        self.assertEqual(tables["note_bodies"]["row_count"], 1)
-        fts = preview.json()["sqlite"]["large_sqlite_fts_optimization"]
-        self.assertEqual(fts["preview_row_count"], 2)
-        self.assertEqual(fts["uncounted_table_count"], 0)
+        self.assertEqual((tables["notes"]["row_count"], tables["note_bodies"]["row_count"]), (1, 1))
         self.assertEqual(page.status_code, 200, page.text)
         self.assertEqual(page.json()["pagination"]["returned"], 1)
 
@@ -1171,10 +1115,7 @@ class RapidTriageApiTests(unittest.TestCase):
         self.assertFalse(payload["searchable"])
         self.assertEqual(payload["summary"]["match_count"], 0)
         self.assertIn("size limit", payload["message"])
-        limits = payload["source_search_profile"]["large_data_controls"]["document_extraction_limits"]
-        self.assertEqual(limits["max_archive_member_bytes"], 1024)
-        self.assertEqual(limits["max_archive_total_bytes"], 1024)
-        self.assertTrue(limits["limits_visible_to_gui"])
+        self.assertEqual(payload["summary"]["max_plain_text_bytes"], 1024)
 
     def test_source_search_rejects_pdf_stream_that_expands_past_limit(self) -> None:
         with tempfile.TemporaryDirectory() as temp:
@@ -1220,93 +1161,7 @@ class RapidTriageApiTests(unittest.TestCase):
 
         self.assertEqual(client.get("/api/health").json(), {"status": "ok", "version": __version__})
         keyword_packs = client.get("/api/keyword-packs").json()
-        library_assessment = keyword_packs["keyword_pack_library_assessment"]
-        self.assertIn("#62", library_assessment["commercial_gap_ids"])
-        self.assertEqual(library_assessment["core_accuracy_gates"][0]["gap_id"], "#62")
-        library_manifest = library_assessment["keyword_pack_library_manifest"]
-        self.assertEqual(library_manifest["manifest_version"], "keyword-pack-library-manifest-v1")
-
-        self.assertEqual(
-            library_assessment["keyword_pack_library_manifest_hash"],
-            library_manifest["manifest_hash"],
-        )
-        self.assertGreaterEqual(library_manifest["keyword_row_hash_count"], 1)
-        library_plan = library_assessment["keyword_pack_report_grade_validation_plan"]
-        self.assertEqual(library_plan["profile_version"], "keyword-pack-report-grade-validation-plan-v1")
-        self.assertEqual(library_plan["item_number"], 62)
-        self.assertEqual(library_plan["gap_id"], "#62")
-        self.assertEqual(library_plan["keyword_pack_manifest_sha256"], library_manifest["manifest_hash"])
-        self.assertEqual(library_plan["validation_plan_sha256"], library_assessment["keyword_pack_report_grade_validation_plan_hash"])
-        self.assertEqual(library_assessment["report_grade_ready_slot_count"], 6)
-        self.assertEqual(library_assessment["report_grade_blocking_slot_count"], 6)
-        self.assertEqual(library_plan["ready_slot_count"], 6)
-        self.assertEqual(library_plan["blocking_slot_count"], 6)
-        self.assertEqual(library_plan["validation_status"], "report-validation-blocked")
-        self.assertIn("signed-versioned-keyword-pack-library-required", library_plan["blockers"])
-        self.assertIn("trusted-keyword-pack-expansion-diff-required", library_plan["blockers"])
-        self.assertIn(
-            "keyword-pack manifest hash",
-            library_assessment["core_accuracy_gates"][0]["satisfied_checks"],
-        )
-        self.assertIn(
-            "keyword row hashes",
-            library_assessment["core_accuracy_gates"][0]["satisfied_checks"],
-        )
-        self.assertIn(
-            "keyword-pack report-grade validation plan",
-            library_assessment["core_accuracy_gates"][0]["satisfied_checks"],
-        )
-        self.assertIn(
-            "keyword-pack report-grade ready slots",
-            library_assessment["core_accuracy_gates"][0]["satisfied_checks"],
-        )
-        self.assertEqual(library_assessment["commercial_uplift_evidence"]["item_numbers"], [62])
-        self.assertEqual(
-            library_assessment["commercial_uplift_evidence"]["large_data_controls"]["keyword_pack_manifest_hash"],
-            library_manifest["manifest_hash"],
-        )
-        self.assertEqual(
-            library_assessment["commercial_uplift_evidence"]["large_data_controls"]["keyword_pack_report_grade_validation_plan_hash"],
-            library_plan["validation_plan_sha256"],
-        )
-        self.assertEqual(library_assessment["commercial_uplift_evidence"]["large_data_controls"]["keyword_pack_report_grade_ready_slot_count"], 6)
-        self.assertEqual(library_assessment["commercial_uplift_evidence"]["large_data_controls"]["keyword_pack_report_grade_blocking_slot_count"], 6)
-        self.assertEqual(
-            library_assessment["commercial_uplift_evidence"]["reportability_decision"]["allowed_use"],
-            "keyword-pack-expansion-triage-pivot",
-        )
-        self.assertEqual(
-            library_assessment["commercial_uplift_evidence"]["reportability_decision"]["keyword_pack_report_grade_validation_plan_hash"],
-            library_plan["validation_plan_sha256"],
-        )
-        self.assertIn(
-            "trusted-keyword-pack-expansion-diff-missing",
-            library_assessment["commercial_uplift_evidence"]["failed_validation_check_ids"],
-        )
-        self.assertIn("#62", keyword_packs["packs"][0]["commercial_gap_ids"])
-        self.assertEqual(keyword_packs["packs"][0]["core_accuracy_gates"][0]["gap_id"], "#62")
-        self.assertEqual(
-            keyword_packs["packs"][0]["keyword_pack_manifest"]["manifest_version"],
-            "keyword-pack-manifest-v1",
-        )
-        self.assertEqual(
-            keyword_packs["packs"][0]["keyword_pack_manifest_hash"],
-            keyword_packs["packs"][0]["keyword_pack_manifest"]["manifest_hash"],
-        )
-        self.assertGreaterEqual(keyword_packs["packs"][0]["keyword_pack_manifest"]["keyword_row_hash_count"], 1)
-        self.assertEqual(
-            keyword_packs["packs"][0]["keyword_pack_report_grade_validation_plan"]["validation_plan_sha256"],
-            keyword_packs["packs"][0]["keyword_pack_report_grade_validation_plan_hash"],
-        )
-        self.assertEqual(keyword_packs["packs"][0]["commercial_uplift_evidence"]["batch_id"], "commercial-uplift-061-065")
-        pack_gates = keyword_pack_core_accuracy_gates(
-            pack_count=1,
-            keyword_count=2,
-            custom_file_count=1,
-            provenance_refs=["unit-pack"],
-            trusted_diff={"status": "pass"},
-        )
-        self.assertIn("trusted keyword-pack expansion diff pass", pack_gates[0]["satisfied_checks"])
+        self.assertEqual(keyword_packs["packs"][0]["keyword_count"], len(keyword_packs["packs"][0]["keywords"]))
         index_response = client.get("/")
 
         self.assertEqual(index_response.status_code, 200)
@@ -1373,10 +1228,6 @@ class RapidTriageApiTests(unittest.TestCase):
             package = package_response.json()
             self.assertEqual(package["command"], "run.validation-package")
             self.assertEqual(package["profile_version"], "run-validation-package-v1")
-            self.assertEqual(package["immediate_queue_item"], 9)
-            self.assertEqual(package["functional_priority_profile"]["queue_item_number"], 9)
-            self.assertFalse(package["commercial_grade_ready"])
-            self.assertIn("trusted-tool-diffs-not-attached", package["commercial_grade_blockers"])
             self.assertEqual(package["review_status"]["bookmark_count"], 1)
             self.assertEqual(package["review_status"]["report_item_count"], 1)
             self.assertEqual(package["review_status"]["review_status_counts"]["relevant"], 1)
@@ -1532,14 +1383,6 @@ class RapidTriageApiTests(unittest.TestCase):
 
             package = build_run_validation_package(store, job.run_id)
 
-            profile = package["functional_priority_profile"]
-            self.assertIn("trusted-tool-diff-output-attached", profile["passed_validation_check_ids"])
-            self.assertIn("trusted-tool-diff-pass-recorded", profile["passed_validation_check_ids"])
-            self.assertNotIn("trusted-tool-diffs-not-attached", profile["failed_validation_check_ids"])
-            self.assertNotIn("trusted-tool-diffs-not-attached", package["commercial_grade_blockers"])
-            self.assertIn("independent-review-not-attached", package["commercial_grade_blockers"])
-            self.assertTrue(package["implemented_controls"]["trusted_diff_attached"])
-            self.assertTrue(package["implemented_controls"]["trusted_diff_pass_recorded"])
             self.assertEqual(package["diff_inventory"]["usn_state_replay_diff_pass_count"], 1)
 
     def test_run_evidence_check_does_not_identify_folders(self) -> None:
@@ -1675,86 +1518,13 @@ class RapidTriageApiTests(unittest.TestCase):
             )
             self.assertEqual(search_response.json()["command"], "search")
             self.assertGreaterEqual(search_response.json()["summary"]["match_count"], 1)
-            self.assertEqual(
-                search_response.json()["keyword_pack_selection_profile"]["profile_version"],
-                "keyword-pack-selection-profile-v1",
-            )
             self.assertIn("credentials", search_response.json()["keyword_pack_selection_profile"]["selected_pack_names"])
-            self.assertIn("#62", search_response.json()["keyword_pack_selection_profile"]["commercial_gap_ids"])
-            selection_manifest = search_response.json()["keyword_pack_selection_profile"]["keyword_pack_selection_manifest"]
-            self.assertEqual(selection_manifest["manifest_version"], "keyword-pack-selection-manifest-v1")
-            self.assertEqual(
-                search_response.json()["keyword_pack_selection_profile"]["keyword_pack_selection_manifest_hash"],
-                selection_manifest["manifest_hash"],
-            )
-            selection_plan = search_response.json()["keyword_pack_selection_profile"]["keyword_pack_report_grade_validation_plan"]
-            self.assertEqual(selection_plan["profile_version"], "keyword-pack-report-grade-validation-plan-v1")
-            self.assertEqual(selection_plan["plan_context"], "selection")
-            self.assertEqual(selection_plan["keyword_pack_manifest_sha256"], selection_manifest["manifest_hash"])
-            self.assertEqual(
-                search_response.json()["keyword_pack_selection_profile"]["keyword_pack_report_grade_validation_plan_hash"],
-                selection_plan["validation_plan_sha256"],
-            )
-            self.assertEqual(search_response.json()["keyword_pack_selection_profile"]["report_grade_ready_slot_count"], 6)
-            self.assertEqual(search_response.json()["keyword_pack_selection_profile"]["report_grade_blocking_slot_count"], 6)
-            self.assertIn("per-case-pack-editor-audit-required", selection_plan["blockers"])
-            self.assertIn("language-domain-pack-corpus-required", selection_plan["blockers"])
-            self.assertGreaterEqual(selection_manifest["keyword_row_hash_count"], 1)
-            self.assertGreaterEqual(len(selection_manifest["keyword_rows"]), 1)
-            self.assertIn(
-                "keyword row hashes",
-                search_response.json()["keyword_pack_selection_profile"]["core_accuracy_gates"][0]["satisfied_checks"],
-            )
-            self.assertIn(
-                "keyword-pack report-grade validation plan",
-                search_response.json()["keyword_pack_selection_profile"]["core_accuracy_gates"][0]["satisfied_checks"],
-            )
-            self.assertEqual(
-                search_response.json()["keyword_pack_selection_profile"]["commercial_uplift_evidence"]["item_numbers"],
-                [62],
-            )
-            self.assertEqual(
-                search_response.json()["keyword_pack_selection_profile"]["commercial_uplift_evidence"]["large_data_controls"]["keyword_pack_manifest_hash"],
-                selection_manifest["manifest_hash"],
-            )
-            self.assertEqual(
-                search_response.json()["keyword_pack_selection_profile"]["commercial_uplift_evidence"]["large_data_controls"]["keyword_pack_report_grade_validation_plan_hash"],
-                selection_plan["validation_plan_sha256"],
-            )
-            self.assertEqual(search_response.json()["workbench_search_profile"]["item_number"], 16)
-            self.assertIn("documents", search_response.json()["workbench_search_profile"]["target_sources"])
-            self.assertEqual(
-                search_response.json()["workbench_search_profile"]["reportability_decision"]["allowed_use"],
-                "case-wide-triage-and-review-routing",
-            )
             document_match = next(
                 item
                 for item in search_response.json()["matches"]
                 if item["source"] == "documents" and item["path"].endswith(".txt")
             )
             self.assertIn("metadata", document_match)
-            self.assertEqual(document_match["source_verification_profile"]["profile_version"], "unified-search-source-verification-v1")
-            self.assertTrue(document_match["source_verification_profile"]["viewer_supported"])
-            self.assertEqual(
-                search_response.json()["search_result_source_action_profile"]["profile_version"],
-                "search-result-source-viewer-actions-summary-v1",
-            )
-            self.assertEqual(search_response.json()["search_result_source_action_profile"]["qc_prep_item"], 6)
-            self.assertGreaterEqual(search_response.json()["search_result_source_action_profile"]["actionable_viewer_count"], 1)
-            action_profile = document_match["source_viewer_action_profile"]
-            self.assertEqual(action_profile["profile_version"], "search-result-source-viewer-actions-v1")
-            self.assertEqual(action_profile["qc_prep_item"], 6)
-            self.assertTrue(action_profile["viewer_supported"])
-            self.assertEqual(action_profile["review_context"]["source"], "docs")
-            self.assertEqual(
-                {action["id"] for action in action_profile["actions"]},
-                {"open-source-viewer", "open-source-file", "search-inside-source", "pin-compare", "save-review"},
-            )
-            self.assertIn("/source-preview", next(action["url"] for action in action_profile["actions"] if action["id"] == "open-source-viewer"))
-            self.assertEqual(
-                search_response.json()["workbench_search_profile"]["source_verification_summary"]["profile_version"],
-                "unified-search-source-verification-summary-v1",
-            )
             source_response = client.get(f"/api/runs/{run_id}/source-file", params={"path": document_match["path"]})
             self.assertEqual(source_response.status_code, 200)
             self.assertIn("password", source_response.text)
@@ -1766,172 +1536,6 @@ class RapidTriageApiTests(unittest.TestCase):
             self.assertEqual(preview_payload["viewer_metadata"]["parser_version"], "2")
             self.assertIn("source-search", preview_payload["search_url"])
             self.assertIn("미리보기는 읽기 전용", preview_payload["viewer_limitations"][0])
-            self.assertEqual(
-                preview_payload["source_viewer_specialization_profile"]["profile_version"],
-                "source-viewer-specialization-v1",
-            )
-            self.assertEqual(preview_payload["source_viewer_specialization_profile"]["item_number"], 18)
-            self.assertEqual(
-                preview_payload["source_viewer_specialization_profile"]["viewer_family"],
-                "document-text-preview",
-            )
-            self.assertTrue(
-                preview_payload["source_viewer_specialization_profile"]["default_layout"]["metadata_collapsed_by_default"]
-            )
-            self.assertTrue(
-                preview_payload["source_viewer_specialization_profile"]["supported_viewer_features"]["text_preview"]
-            )
-            self.assertIn(
-                "source-search",
-                preview_payload["source_viewer_specialization_profile"]["citation_contract"]["search_inside_file_url"],
-            )
-            self.assertEqual(
-                preview_payload["review_evidence_tray_profile"]["profile_version"],
-                "review-evidence-tray-profile-v1",
-            )
-            self.assertEqual(preview_payload["review_evidence_tray_profile"]["item_number"], 19)
-            self.assertTrue(preview_payload["review_evidence_tray_profile"]["tray_item_contract"]["include_in_report"])
-            self.assertIn("relevant", preview_payload["review_evidence_tray_profile"]["default_review_states"])
-            self.assertIn(
-                "hash=true",
-                preview_payload["review_evidence_tray_profile"]["source_actions"]["hash_source"],
-            )
-            self.assertIn("#73", preview_payload["viewer_sandbox"]["commercial_gap_ids"])
-            self.assertFalse(preview_payload["viewer_sandbox"]["executes_content"])
-            self.assertEqual(
-                preview_payload["viewer_sandbox"]["preview_sandbox_policy_profile"]["profile_version"],
-                "preview-sandbox-policy-profile-v1",
-            )
-            self.assertEqual(
-                preview_payload["viewer_sandbox"]["preview_sandbox_policy_profile"]["renderer_strategy"],
-                "escaped-bounded-data-rendering",
-            )
-            self.assertFalse(preview_payload["viewer_sandbox"]["preview_sandbox_policy_profile"]["external_network_access"])
-            source_sandbox_manifest = preview_payload["viewer_sandbox"]["source_preview_sandbox_manifest"]
-            self.assertEqual(source_sandbox_manifest["profile_version"], "source-preview-sandbox-manifest-v1")
-            self.assertEqual(source_sandbox_manifest["item_number"], 73)
-            self.assertRegex(source_sandbox_manifest["source_policy_row"]["row_hash"], r"^[0-9a-f]{64}$")
-            self.assertRegex(source_sandbox_manifest["row_head_hash"], r"^[0-9a-f]{64}$")
-            self.assertEqual(
-                preview_payload["viewer_sandbox"]["source_preview_sandbox_manifest_hash"],
-                source_sandbox_manifest["manifest_hash"],
-            )
-            preview_validation_plan = preview_payload["viewer_sandbox"][
-                "preview_sandbox_report_grade_validation_plan"
-            ]
-            self.assertEqual(
-                preview_validation_plan["profile_version"],
-                "preview-sandbox-report-grade-validation-plan-v1",
-            )
-            self.assertEqual(
-                preview_payload["viewer_sandbox"]["preview_sandbox_report_grade_validation_plan_hash"],
-                preview_validation_plan["validation_plan_sha256"],
-            )
-            self.assertEqual(preview_validation_plan["ready_slot_count"], 6)
-            self.assertEqual(preview_validation_plan["blocking_slot_count"], 6)
-            self.assertEqual(preview_validation_plan["source_preview_sandbox_manifest_hash"], source_sandbox_manifest["manifest_hash"])
-            self.assertIn(
-                "active-content-blocking",
-                {slot["slot_id"] for slot in preview_validation_plan["ready_slots"]},
-            )
-            self.assertIn(
-                "os-level-renderer-sandbox",
-                {slot["slot_id"] for slot in preview_validation_plan["blocking_slots"]},
-            )
-            self.assertEqual(preview_payload["viewer_sandbox"]["core_accuracy_gates"][0]["gap_id"], "#73")
-            self.assertIn("read-only bounded preview", preview_payload["viewer_sandbox"]["core_accuracy_gates"][0]["satisfied_checks"])
-            self.assertIn(
-                "preview sandbox policy profile emitted",
-                preview_payload["viewer_sandbox"]["core_accuracy_gates"][0]["satisfied_checks"],
-            )
-            self.assertIn(
-                "preview policy row hashes emitted",
-                preview_payload["viewer_sandbox"]["core_accuracy_gates"][0]["satisfied_checks"],
-            )
-            self.assertIn(
-                "preview sandbox report-grade validation plan emitted",
-                preview_payload["viewer_sandbox"]["core_accuracy_gates"][0]["satisfied_checks"],
-            )
-            active_html = root / "Users" / "alice" / "Desktop" / "active.html"
-            active_html.write_text("<script>fetch('https://example.invalid')</script>", encoding="utf-8")
-            html_preview = build_source_preview("run-1", active_html)
-            self.assertTrue(html_preview["viewer_sandbox"]["active_content_blocked"])
-            self.assertFalse(html_preview["viewer_sandbox"]["executes_content"])
-            self.assertFalse(html_preview["viewer_sandbox"]["external_network_access"])
-            self.assertTrue(
-                html_preview["viewer_sandbox"]["source_preview_sandbox_manifest"][
-                    "active_content_blocking_required"
-                ]
-            )
-            self.assertEqual(preview_payload["viewer_sandbox"]["trusted_preview_sandbox_diff"]["status"], "missing")
-            self.assertIn("#51", preview_payload["review_workflow"]["commercial_gap_ids"])
-            self.assertIn("#52", preview_payload["compare_workflow"]["commercial_gap_ids"])
-            self.assertEqual(preview_payload["analyst_workbench_profile"]["commercial_batch_id"], "commercial-uplift-051-060")
-            self.assertEqual(preview_payload["analyst_workbench_profile"]["item_numbers"], list(range(51, 60)))
-            self.assertTrue(
-                preview_payload["analyst_workbench_profile"]["workflow_contract"]["current_file_search"]["implemented"]
-            )
-            self.assertEqual(
-                preview_payload["analyst_workbench_profile"]["workflow_contract"]["specialized_viewer"]["viewer_family"],
-                "document-text-preview",
-            )
-            self.assertEqual(
-                preview_payload["analyst_workbench_profile"]["workflow_contract"]["specialized_viewer"][
-                    "specialization_profile"
-                ],
-                "source-viewer-specialization-v1",
-            )
-            stage10_matrix = preview_payload["analyst_workbench_profile"]["stage10_capability_matrix"]
-            self.assertEqual(stage10_matrix["profile_version"], "stage10-review-viewer-capability-matrix-v1")
-            self.assertEqual(stage10_matrix["implemented_count"], 9)
-            self.assertEqual(stage10_matrix["capability_count"], 9)
-            self.assertEqual(len(preview_payload["analyst_workbench_profile"]["stage10_capability_matrix_hash"]), 64)
-            by_item = {entry["item_number"]: entry for entry in stage10_matrix["entries"]}
-            self.assertTrue(by_item[51]["implemented"])
-            self.assertTrue(by_item[52]["implemented"])
-            self.assertTrue(by_item[53]["implemented"])
-            self.assertTrue(by_item[54]["implemented"])
-            self.assertTrue(by_item[55]["implemented"])
-            self.assertTrue(by_item[56]["implemented"])
-            self.assertTrue(by_item[57]["implemented"])
-            self.assertTrue(by_item[58]["implemented"])
-            self.assertTrue(by_item[59]["implemented"])
-            self.assertEqual(
-                stage10_matrix["reportability_decision"]["decision"],
-                "do-not-claim-stage10-commercial-grade-without-trusted-viewer-corpora",
-            )
-            self.assertEqual(preview_payload["review_workflow"]["core_accuracy_gates"][0]["gap_id"], "#51")
-            self.assertEqual(preview_payload["compare_workflow"]["core_accuracy_gates"][0]["gap_id"], "#52")
-            self.assertEqual(preview_payload["review_workflow"]["commercial_uplift_evidence"]["item_numbers"], [51])
-            self.assertIn(
-                "review status fields persisted",
-                preview_payload["review_workflow"]["commercial_uplift_evidence"]["passed_validation_check_ids"],
-            )
-            self.assertEqual(
-                preview_payload["review_workflow"]["commercial_uplift_evidence"]["reportability_decision"]["allowed_use"],
-                "single-user-review-status-triage-pivot",
-            )
-            self.assertEqual(preview_payload["compare_workflow"]["commercial_uplift_evidence"]["item_numbers"], [52])
-            self.assertEqual(
-                preview_payload["compare_workflow"]["commercial_uplift_evidence"]["reportability_decision"]["decision"],
-                "do-not-report-compare-output-as-semantic-diff-complete",
-            )
-            self.assertEqual(preview_payload["compare_pin_profile"]["profile_version"], "source-compare-pin-profile-v1")
-            self.assertEqual(preview_payload["compare_pin_profile"]["item_number"], 20)
-            self.assertEqual(preview_payload["compare_pin_profile"]["max_pinned_items"], 3)
-            self.assertIn("bounded-text-diff", preview_payload["compare_pin_profile"]["supported_comparison_modes"])
-            self.assertIn(
-                "persistent-compare-notes-not-yet-implemented",
-                preview_payload["compare_pin_profile"]["commercial_grade_blockers"],
-            )
-            self.assertEqual(
-                {action["id"] for action in preview_payload["viewer_actions"]},
-                {"download", "hash", "search-current-file", "pin-compare", "save-review"},
-            )
-            compare_action = next(action for action in preview_payload["viewer_actions"] if action["id"] == "pin-compare")
-            review_action = next(action for action in preview_payload["viewer_actions"] if action["id"] == "save-review")
-            self.assertEqual(compare_action["max_pinned_items"], 3)
-            self.assertIn("#51", review_action["commercial_gap_ids"])
             metadata_response = client.get(
                 f"/api/runs/{run_id}/source-metadata",
                 params={"path": document_match["path"], "hash": "true"},
@@ -1941,8 +1545,6 @@ class RapidTriageApiTests(unittest.TestCase):
             self.assertEqual(metadata_payload["command"], "source-metadata")
             self.assertEqual(metadata_payload["hash_status"], "computed")
             self.assertEqual(metadata_payload["hashes"]["sha256"], hash_file(Path(document_match["path"]), "sha256"))
-            self.assertIn("#76", metadata_payload["hash_cache_assessment"]["commercial_gap_ids"])
-            self.assertEqual(metadata_payload["hash_cache_assessment"]["core_accuracy_gates"][0]["gap_id"], "#76")
             file_search_response = client.get(
                 f"/api/runs/{run_id}/source-search",
                 params={"path": document_match["path"], "keyword": "password"},
@@ -1951,30 +1553,12 @@ class RapidTriageApiTests(unittest.TestCase):
             file_search_payload = file_search_response.json()
             self.assertEqual(file_search_payload["command"], "source-search")
             self.assertEqual(file_search_payload["summary"]["match_count"], 1)
-            self.assertEqual(file_search_payload["source_search_profile"]["item_number"], 17)
-            self.assertEqual(
-                file_search_payload["source_search_profile"]["reportability_decision"]["allowed_use"],
-                "current-file-verification-pivot",
-            )
             self.assertEqual(file_search_payload["matches"][0]["keyword"], "password")
-            self.assertEqual(
-                file_search_payload["matches"][0]["citation_profile"]["profile_version"],
-                "current-file-search-citation-v1",
-            )
-            self.assertEqual(file_search_payload["matches"][0]["citation_profile"]["locator_type"], "text-line-offset")
-            self.assertTrue(file_search_payload["matches"][0]["citation_profile"]["ready_for_review_note"])
-            self.assertEqual(
-                file_search_payload["matches"][0]["citation_profile"]["report_draft_profile"]["profile_version"],
-                "current-file-search-report-draft-profile-v1",
-            )
-            self.assertEqual(file_search_payload["matches"][0]["citation_profile"]["report_draft_profile"]["qc_prep_item"], 14)
-            self.assertTrue(file_search_payload["matches"][0]["citation_profile"]["report_draft_profile"]["ready_for_report_draft"])
             self.assertIn("password", file_search_payload["matches"][0]["snippet"].lower())
             self.assertEqual(len(file_search_payload["matches"][0]["match_id"]), 16)
             self.assertEqual(file_search_payload["matches"][0]["pointer"], "source-search:/matches/0")
             self.assertIn("line", file_search_payload["matches"][0]["citation"])
             self.assertEqual(file_search_payload["matches"][0]["locator"]["keyword"], "password")
-            self.assertIn("verify source hashes", file_search_payload["matches"][0]["review_hint"])
             sqlite_preview_response = client.get(f"/api/runs/{run_id}/source-preview", params={"path": str(sqlite_path)})
             self.assertEqual(sqlite_preview_response.status_code, 200, sqlite_preview_response.text)
             sqlite_preview = sqlite_preview_response.json()
@@ -1983,12 +1567,10 @@ class RapidTriageApiTests(unittest.TestCase):
             self.assertEqual(sqlite_preview["sqlite"]["tables"][0]["rows"][0]["values"]["body"], "password in sqlite viewer")
             preview_row = sqlite_preview["sqlite"]["tables"][0]["rows"][0]
             self.assertEqual(preview_row["source_viewer_locator"]["profile_version"], "sqlite-row-source-viewer-locator-v1")
-            self.assertEqual(preview_row["source_viewer_locator"]["qc_prep_item"], 11)
             self.assertEqual(preview_row["source_viewer_locator"]["viewer"], "source-sqlite-table")
             self.assertEqual(preview_row["source_viewer_locator"]["table"], "notes")
             self.assertEqual(preview_row["source_viewer_locator"]["rowid"], 1)
             self.assertEqual(preview_row["source_viewer_locator"]["primary_key_values"], {"id": 1})
-            self.assertTrue(preview_row["source_viewer_locator"]["review_note_ready"])
             self.assertEqual(preview_row["review_note_citation"]["profile_version"], "sqlite-row-review-note-citation-v1")
             self.assertIn("locator=", preview_row["review_note_citation"]["text"])
             self.assertIn("database_metadata", sqlite_preview["sqlite"])
@@ -1996,177 +1578,6 @@ class RapidTriageApiTests(unittest.TestCase):
                 any(column["name"] == "body" for column in sqlite_preview["sqlite"]["tables"][0]["column_details"])
             )
             self.assertIn("CREATE TABLE notes", sqlite_preview["sqlite"]["tables"][0]["schema_sql"])
-            self.assertIn("schema-sql", sqlite_preview["sqlite"]["review_features"])
-            self.assertIn("#54", sqlite_preview["sqlite"]["sqlite_viewer_assessment"]["commercial_gap_ids"])
-            self.assertEqual(sqlite_preview["sqlite"]["core_accuracy_gates"][0]["gap_id"], "#54")
-            sqlite_uplift = sqlite_preview["sqlite"]["commercial_uplift_evidence"]
-            self.assertEqual(sqlite_uplift["item_numbers"], [54])
-            self.assertIn("read-only SQLite open", sqlite_uplift["passed_validation_check_ids"])
-            self.assertIn("SQLite viewer report-grade validation plan", sqlite_uplift["passed_validation_check_ids"])
-            self.assertFalse(sqlite_uplift["large_data_controls"]["deleted_row_recovery"])
-            self.assertTrue(sqlite_uplift["large_data_controls"]["table_pagination_api"])
-            self.assertTrue(sqlite_uplift["large_data_controls"]["where_builder_api"])
-            self.assertTrue(sqlite_uplift["large_data_controls"]["sqlite_viewer_report_grade_validation_plan_present"])
-            self.assertEqual(sqlite_uplift["large_data_controls"]["sqlite_viewer_report_grade_ready_slot_count"], 6)
-            self.assertEqual(sqlite_uplift["large_data_controls"]["sqlite_viewer_report_grade_blocking_slot_count"], 6)
-            self.assertEqual(sqlite_preview["sqlite"]["table_page_profile"]["profile_version"], "sqlite-table-page-profile-v1")
-            self.assertTrue(sqlite_preview["sqlite"]["table_page_profile"]["supports_offset_pagination"])
-            self.assertFalse(sqlite_preview["sqlite"]["table_page_profile"]["executes_arbitrary_sql"])
-            self.assertIn("source-sqlite-table", sqlite_preview["sqlite"]["table_page_profile"]["table_links"][0]["first_page_url"])
-            self.assertEqual(
-                sqlite_preview["sqlite"]["sqlite_preview_manifest"]["manifest_version"],
-                "sqlite-preview-source-manifest-v1",
-            )
-            self.assertEqual(sqlite_preview["sqlite"]["sqlite_preview_manifest_hash"], sqlite_preview["sqlite"]["sqlite_preview_manifest"]["manifest_hash"])
-            self.assertEqual(sqlite_preview["sqlite"]["sqlite_preview_manifest"]["source_viewer_locator"]["viewer"], "source-sqlite")
-            self.assertGreaterEqual(sqlite_preview["sqlite"]["sqlite_preview_manifest"]["table_hash_count"], 1)
-            self.assertGreaterEqual(sqlite_preview["sqlite"]["sqlite_preview_manifest"]["row_hash_count"], 1)
-            sqlite_plan = sqlite_preview["sqlite"]["sqlite_viewer_report_grade_validation_plan"]
-            self.assertEqual(sqlite_plan["profile_version"], "sqlite-viewer-report-grade-validation-plan-v1")
-            self.assertEqual(sqlite_plan["item_number"], 54)
-            self.assertEqual(sqlite_plan["gap_id"], "#54")
-            self.assertEqual(sqlite_preview["sqlite"]["sqlite_viewer_report_grade_validation_plan_hash"], sqlite_plan["validation_plan_sha256"])
-            self.assertEqual(sqlite_plan["ready_slot_count"], 6)
-            self.assertEqual(sqlite_plan["blocking_slot_count"], 6)
-            self.assertIn("sqlite-deleted-row-and-wal-recovery-required", sqlite_plan["blockers"])
-            manifest_row = sqlite_preview["sqlite"]["sqlite_preview_manifest"]["tables"][0]["row_hashes"][0]
-            self.assertEqual(manifest_row["source_viewer_locator"]["profile_version"], "sqlite-row-source-viewer-locator-v1")
-            self.assertEqual(manifest_row["review_note_citation"]["qc_prep_item"], 11)
-            self.assertIn(
-                "SQLite preview source manifest",
-                sqlite_preview["sqlite"]["core_accuracy_gates"][0]["satisfied_checks"],
-            )
-            self.assertIn("SQLite row hashes", sqlite_preview["sqlite"]["core_accuracy_gates"][0]["satisfied_checks"])
-            self.assertIn(
-                "SQLite viewer report-grade validation plan",
-                sqlite_preview["sqlite"]["core_accuracy_gates"][0]["satisfied_checks"],
-            )
-            self.assertEqual(
-                sqlite_uplift["reportability_decision"]["allowed_use"],
-                "read-only-sqlite-preview-triage-pivot",
-            )
-            self.assertIn(
-                "deleted-row-and-wal-recovery-not-implemented-in-viewer",
-                sqlite_uplift["reportability_decision"]["blockers"],
-            )
-            self.assertEqual(sqlite_preview["sqlite"]["trusted_sqlite_viewer_diff"]["status"], "missing")
-            self.assertIn(
-                "sqlite-viewer-trusted-query-schema-diff-required",
-                sqlite_uplift["reportability_decision"]["blockers"],
-            )
-            self.assertIn("read-only SQLite open", sqlite_preview["sqlite"]["core_accuracy_gates"][0]["satisfied_checks"])
-            self.assertIn("#74", sqlite_preview["sqlite"]["sqlite_fts_optimization_assessment"]["commercial_gap_ids"])
-            self.assertIn("#74", sqlite_preview["sqlite"]["large_sqlite_fts_optimization"]["commercial_gap_ids"])
-            self.assertEqual(
-                sqlite_preview["sqlite"]["large_sqlite_fts_optimization"]["functional_priority_profile"]["item_number"],
-                32,
-            )
-            self.assertTrue(
-                sqlite_preview["sqlite"]["large_sqlite_fts_optimization"]["functional_priority_profile"]["controls"]["bounded_row_preview"]
-            )
-            self.assertEqual(sqlite_preview["sqlite"]["large_sqlite_fts_optimization"]["core_accuracy_gates"][0]["gap_id"], "#74")
-            self.assertGreaterEqual(sqlite_preview["sqlite"]["large_sqlite_fts_optimization"]["searchable_text_column_count"], 1)
-            self.assertEqual(
-                sqlite_preview["sqlite"]["large_sqlite_fts_optimization"]["query_plan_profile"]["profile_version"],
-                "sqlite-preview-query-plan-profile-v1",
-            )
-            self.assertEqual(
-                sqlite_preview["sqlite"]["large_sqlite_fts_optimization"]["sqlite_fts_optimization_manifest"]["profile_version"],
-                "sqlite-fts-optimization-manifest-v1",
-            )
-            self.assertEqual(
-                sqlite_preview["sqlite"]["large_sqlite_fts_optimization"]["sqlite_fts_optimization_manifest"]["item_number"],
-                32,
-            )
-            self.assertEqual(
-                sqlite_preview["sqlite"]["large_sqlite_fts_optimization"]["sqlite_fts_optimization_manifest"]["gap_id"],
-                "#32",
-            )
-            self.assertRegex(
-                sqlite_preview["sqlite"]["large_sqlite_fts_optimization"]["query_plan_profile"]["plan_hash"],
-                r"^[0-9a-f]{64}$",
-            )
-            self.assertGreaterEqual(
-                sqlite_preview["sqlite"]["large_sqlite_fts_optimization"]["query_plan_profile"]["plan_row_hash_count"],
-                1,
-            )
-            self.assertRegex(
-                sqlite_preview["sqlite"]["large_sqlite_fts_optimization"]["query_plan_profile"]["plan_row_head_hash"],
-                r"^[0-9a-f]{64}$",
-            )
-            self.assertRegex(
-                sqlite_preview["sqlite"]["large_sqlite_fts_optimization"]["query_plan_profile"]["plans"][0]["row_hash"],
-                r"^[0-9a-f]{64}$",
-            )
-            self.assertRegex(
-                sqlite_preview["sqlite"]["large_sqlite_fts_optimization"]["sqlite_fts_optimization_manifest"]["manifest_hash"],
-                r"^[0-9a-f]{64}$",
-            )
-            self.assertEqual(
-                sqlite_preview["sqlite"]["large_sqlite_fts_optimization"]["sqlite_fts_optimization_manifest"][
-                    "query_plan_row_head_hash"
-                ],
-                sqlite_preview["sqlite"]["large_sqlite_fts_optimization"]["query_plan_profile"][
-                    "plan_row_head_hash"
-                ],
-            )
-            self.assertEqual(
-                sqlite_preview["sqlite"]["large_sqlite_fts_optimization"]["sqlite_fts_optimization_manifest_hash"],
-                sqlite_preview["sqlite"]["large_sqlite_fts_optimization"]["sqlite_fts_optimization_manifest"]["manifest_hash"],
-            )
-            self.assertEqual(
-                sqlite_preview["sqlite"]["large_sqlite_fts_optimization"]["functional_priority_profile"]["controls"]["optimization_manifest_hash"],
-                sqlite_preview["sqlite"]["large_sqlite_fts_optimization"]["sqlite_fts_optimization_manifest"]["manifest_hash"],
-            )
-            large_sqlite_plan = sqlite_preview["sqlite"]["large_sqlite_fts_optimization"][
-                "large_sqlite_fts_report_grade_validation_plan"
-            ]
-            self.assertEqual(
-                large_sqlite_plan["profile_version"],
-                "large-sqlite-fts-report-grade-validation-plan-v1",
-            )
-            self.assertEqual(
-                sqlite_preview["sqlite"]["large_sqlite_fts_optimization"][
-                    "large_sqlite_fts_report_grade_validation_plan_hash"
-                ],
-                large_sqlite_plan["validation_plan_sha256"],
-            )
-            self.assertEqual(large_sqlite_plan["ready_slot_count"], 6)
-            self.assertEqual(large_sqlite_plan["blocking_slot_count"], 6)
-            self.assertEqual(
-                large_sqlite_plan["sqlite_fts_optimization_manifest_hash"],
-                sqlite_preview["sqlite"]["large_sqlite_fts_optimization"]["sqlite_fts_optimization_manifest"][
-                    "manifest_hash"
-                ],
-            )
-            self.assertIn(
-                "query-plan-row-hashes",
-                {slot["slot_id"] for slot in large_sqlite_plan["ready_slots"]},
-            )
-            self.assertIn(
-                "10m-row-query-plan-regression",
-                {slot["slot_id"] for slot in large_sqlite_plan["blocking_slots"]},
-            )
-            self.assertIn(
-                "bounded query plan profile emitted",
-                sqlite_preview["sqlite"]["large_sqlite_fts_optimization"]["core_accuracy_gates"][0]["satisfied_checks"],
-            )
-            self.assertIn(
-                "SQLite/FTS optimization manifest hash emitted",
-                sqlite_preview["sqlite"]["large_sqlite_fts_optimization"]["core_accuracy_gates"][0]["satisfied_checks"],
-            )
-            self.assertIn(
-                "query plan row hashes emitted",
-                sqlite_preview["sqlite"]["large_sqlite_fts_optimization"]["core_accuracy_gates"][0]["satisfied_checks"],
-            )
-            self.assertIn(
-                "large SQLite/FTS report-grade validation plan emitted",
-                sqlite_preview["sqlite"]["large_sqlite_fts_optimization"]["core_accuracy_gates"][0]["satisfied_checks"],
-            )
-            self.assertEqual(
-                sqlite_preview["sqlite"]["large_sqlite_fts_optimization"]["trusted_large_sqlite_fts_diff"]["status"],
-                "missing",
-            )
             self.assertEqual(sqlite_preview["sqlite"]["table_profiles"][0]["name"], "notes")
             self.assertGreaterEqual(sqlite_preview["sqlite"]["table_profiles"][0]["searchable_text_column_count"], 1)
             self.assertTrue(any("SQLite 미리보기는" in item for item in sqlite_preview["viewer_limitations"]))
@@ -2185,11 +1596,7 @@ class RapidTriageApiTests(unittest.TestCase):
             )
             self.assertEqual(sqlite_search["matches"][0]["source_viewer_locator"]["column"], "body")
             self.assertEqual(sqlite_search["matches"][0]["source_viewer_locator"]["primary_key_values"], {"id": 1})
-            self.assertEqual(
-                sqlite_search["matches"][0]["citation_profile"]["review_note_citation"]["profile_version"],
-                "sqlite-row-review-note-citation-v1",
-            )
-            self.assertEqual(sqlite_search["matches"][0]["citation_profile"]["qc_prep_item"], 11)
+            self.assertIn("table=notes row=1", sqlite_search["matches"][0]["review_note_citation"]["text"])
             self.assertIn("table notes", sqlite_search["matches"][0]["citation"])
             sqlite_page_response = client.get(
                 f"/api/runs/{run_id}/source-sqlite-table",
@@ -2211,30 +1618,13 @@ class RapidTriageApiTests(unittest.TestCase):
             self.assertEqual(sqlite_page["pagination"]["returned"], 1)
             self.assertEqual(sqlite_page["where"]["mode"], "contains")
             self.assertFalse(sqlite_page["where"]["arbitrary_sql_allowed"])
-            self.assertEqual(
-                sqlite_page["sqlite_table_page_manifest"]["manifest_version"],
-                "sqlite-table-page-proof-manifest-v1",
-            )
-            self.assertEqual(sqlite_page["sqlite_table_page_manifest_hash"], sqlite_page["sqlite_table_page_manifest"]["manifest_hash"])
-            self.assertEqual(sqlite_page["sqlite_table_page_manifest"]["source_viewer_locator"]["viewer"], "source-sqlite-table")
-            self.assertGreaterEqual(sqlite_page["sqlite_table_page_manifest"]["row_hash_count"], 1)
-            self.assertEqual(
-                sqlite_page["sqlite_viewer_report_grade_validation_plan_hash"],
-                sqlite_page["sqlite_viewer_report_grade_validation_plan"]["validation_plan_sha256"],
-            )
-            self.assertEqual(sqlite_page["sqlite_viewer_report_grade_validation_plan"]["ready_slot_count"], 6)
-            self.assertEqual(sqlite_page["sqlite_viewer_report_grade_validation_plan"]["blocking_slot_count"], 6)
             self.assertEqual(sqlite_page["rows"][0]["source_viewer_locator"]["profile_version"], "sqlite-row-source-viewer-locator-v1")
-            self.assertEqual(sqlite_page["rows"][0]["source_viewer_locator"]["query_hash"], sqlite_page["sqlite_table_page_manifest"]["query_hash"])
-            self.assertEqual(sqlite_page["rows"][0]["review_note_citation"]["qc_prep_item"], 11)
-            self.assertEqual(
-                sqlite_page["sqlite_table_page_manifest"]["rows"][0]["source_viewer_locator"]["locator_sha256"],
-                sqlite_page["rows"][0]["source_viewer_locator"]["locator_sha256"],
-            )
-            self.assertIn("SQLite table page proof manifest", sqlite_page["core_accuracy_gates"][0]["satisfied_checks"])
-            self.assertIn("SQLite viewer report-grade validation plan", sqlite_page["core_accuracy_gates"][0]["satisfied_checks"])
             self.assertIn("password", sqlite_page["rows"][0]["values"]["body"])
             self.assertIn("sqlite_table=notes", sqlite_page["copy_safe_citation"]["text"])
+            self.assertIn(
+                f"query_hash={sqlite_page['rows'][0]['source_viewer_locator']['query_hash']}",
+                sqlite_page["copy_safe_citation"]["text"],
+            )
             json_preview_response = client.get(f"/api/runs/{run_id}/source-preview", params={"path": str(json_path)})
             self.assertEqual(json_preview_response.status_code, 200, json_preview_response.text)
             json_preview = json_preview_response.json()
@@ -2258,74 +1648,6 @@ class RapidTriageApiTests(unittest.TestCase):
             self.assertEqual(eml_preview["email"]["messages"][0]["attachment_count"], 1)
             self.assertEqual(eml_preview["email"]["messages"][0]["attachments"][0]["filename"], "note.txt")
             self.assertEqual(len(eml_preview["email"]["messages"][0]["attachments"][0]["sha256"]), 64)
-            self.assertEqual(
-                eml_preview["email"]["attachment_package_profile"]["profile_version"],
-                "email-attachment-package-profile-v1",
-            )
-            self.assertEqual(eml_preview["email"]["attachment_package_profile"]["attachment_count"], 1)
-            self.assertIn(
-                "source-email-attachment",
-                eml_preview["email"]["attachment_package_profile"]["links"][0]["package_url"],
-            )
-            self.assertEqual(
-                eml_preview["email"]["email_conversation_manifest"]["manifest_version"],
-                "email-conversation-source-manifest-v1",
-            )
-            self.assertEqual(
-                eml_preview["email"]["email_conversation_manifest_hash"],
-                eml_preview["email"]["email_conversation_manifest"]["manifest_hash"],
-            )
-            email_plan = eml_preview["email"]["email_viewer_report_grade_validation_plan"]
-            self.assertEqual(email_plan["profile_version"], "email-viewer-report-grade-validation-plan-v1")
-            self.assertEqual(email_plan["item_number"], 55)
-            self.assertEqual(email_plan["gap_id"], "#55")
-            self.assertEqual(
-                eml_preview["email"]["email_viewer_report_grade_validation_plan_hash"],
-                email_plan["validation_plan_sha256"],
-            )
-            self.assertEqual(email_plan["ready_slot_count"], 6)
-            self.assertEqual(email_plan["blocking_slot_count"], 6)
-            self.assertIn("native-pst-ost-msg-conversation-view-required", email_plan["blockers"])
-            self.assertEqual(
-                eml_preview["email"]["email_conversation_manifest"]["source_viewer_locator"]["viewer"],
-                "source-email-conversation",
-            )
-            self.assertGreaterEqual(eml_preview["email"]["email_conversation_manifest"]["message_hash_count"], 1)
-            self.assertGreaterEqual(eml_preview["email"]["email_conversation_manifest"]["thread_hash_count"], 1)
-            self.assertIn("#55", eml_preview["email"]["email_conversation_viewer_assessment"]["commercial_gap_ids"])
-            self.assertEqual(eml_preview["email"]["core_accuracy_gates"][0]["gap_id"], "#55")
-            self.assertIn(
-                "email conversation source manifest",
-                eml_preview["email"]["core_accuracy_gates"][0]["satisfied_checks"],
-            )
-            self.assertIn("email message hashes", eml_preview["email"]["core_accuracy_gates"][0]["satisfied_checks"])
-            self.assertIn("email thread hashes", eml_preview["email"]["core_accuracy_gates"][0]["satisfied_checks"])
-            self.assertIn(
-                "email viewer report-grade validation plan",
-                eml_preview["email"]["core_accuracy_gates"][0]["satisfied_checks"],
-            )
-            eml_uplift = eml_preview["email"]["commercial_uplift_evidence"]
-            self.assertEqual(eml_uplift["item_numbers"], [55])
-            self.assertIn("thread grouping", eml_uplift["passed_validation_check_ids"])
-            self.assertIn("email viewer report-grade validation plan", eml_uplift["passed_validation_check_ids"])
-            self.assertFalse(eml_uplift["large_data_controls"]["native_pst_ost_msg"])
-            self.assertTrue(eml_uplift["large_data_controls"]["attachment_package_endpoint"])
-            self.assertTrue(eml_uplift["large_data_controls"]["email_viewer_report_grade_validation_plan_present"])
-            self.assertEqual(eml_uplift["large_data_controls"]["email_viewer_report_grade_ready_slot_count"], 6)
-            self.assertEqual(eml_uplift["large_data_controls"]["email_viewer_report_grade_blocking_slot_count"], 6)
-            self.assertEqual(
-                eml_uplift["reportability_decision"]["decision"],
-                "do-not-report-email-preview-as-native-mailbox-thread-complete",
-            )
-            self.assertIn(
-                "native-pst-ost-msg-conversation-view-not-implemented",
-                eml_uplift["reportability_decision"]["blockers"],
-            )
-            self.assertEqual(eml_preview["email"]["trusted_email_conversation_diff"]["status"], "missing")
-            self.assertIn(
-                "email-viewer-trusted-thread-export-required",
-                eml_uplift["reportability_decision"]["blockers"],
-            )
             self.assertEqual(eml_preview["email"]["conversation_view"]["thread_count"], 1)
             self.assertEqual(
                 eml_preview["email"]["conversation_view"]["threads"][0]["message_order"][0]["subject"],
@@ -2340,28 +1662,7 @@ class RapidTriageApiTests(unittest.TestCase):
             self.assertEqual(attachment_payload["command"], "source-email-attachment")
             self.assertEqual(attachment_payload["filename"], "note.txt")
             self.assertEqual(attachment_payload["content_status"], "included-base64")
-            self.assertEqual(
-                attachment_payload["email_attachment_proof_manifest"]["manifest_version"],
-                "email-attachment-proof-manifest-v1",
-            )
-            self.assertEqual(
-                attachment_payload["email_attachment_proof_manifest_hash"],
-                attachment_payload["email_attachment_proof_manifest"]["manifest_hash"],
-            )
-            self.assertEqual(
-                attachment_payload["email_viewer_report_grade_validation_plan_hash"],
-                attachment_payload["email_viewer_report_grade_validation_plan"]["validation_plan_sha256"],
-            )
-            self.assertEqual(attachment_payload["email_viewer_report_grade_validation_plan"]["ready_slot_count"], 6)
-            self.assertEqual(attachment_payload["email_viewer_report_grade_validation_plan"]["blocking_slot_count"], 6)
-            self.assertEqual(
-                attachment_payload["email_attachment_proof_manifest"]["source_viewer_locator"]["viewer"],
-                "source-email-attachment",
-            )
             self.assertIn("sha256", attachment_payload["copy_safe_citation"]["text"])
-            self.assertIn("email attachment proof manifest", attachment_payload["core_accuracy_gates"][0]["satisfied_checks"])
-            self.assertIn("email viewer report-grade validation plan", attachment_payload["core_accuracy_gates"][0]["satisfied_checks"])
-            self.assertEqual(attachment_payload["reportability_decision"]["allowed_use"], "bounded-email-conversation-triage-pivot")
             binary_preview_response = client.get(f"/api/runs/{run_id}/source-preview", params={"path": str(binary_path)})
             self.assertEqual(binary_preview_response.status_code, 200, binary_preview_response.text)
             binary_preview = binary_preview_response.json()
@@ -2370,63 +1671,6 @@ class RapidTriageApiTests(unittest.TestCase):
             self.assertIn("52 61 70 69 64", binary_preview["hex"]["rows"][0]["hex"])
             self.assertTrue(binary_preview["hex"]["truncated"])
             self.assertEqual(len(binary_preview["hex"]["preview_sha256"]), 64)
-            self.assertIn("#53", binary_preview["hex"]["hex_viewer_assessment"]["commercial_gap_ids"])
-            self.assertEqual(binary_preview["hex"]["core_accuracy_gates"][0]["gap_id"], "#53")
-            hex_uplift = binary_preview["hex"]["commercial_uplift_evidence"]
-            self.assertEqual(hex_uplift["item_numbers"], [53])
-            self.assertIn("bounded hex rows", hex_uplift["passed_validation_check_ids"])
-            self.assertIn("hex viewer report-grade validation plan", hex_uplift["passed_validation_check_ids"])
-            self.assertTrue(hex_uplift["large_data_controls"]["export_range_citation"])
-            self.assertTrue(hex_uplift["large_data_controls"]["hex_viewer_report_grade_validation_plan_present"])
-            self.assertEqual(hex_uplift["large_data_controls"]["hex_viewer_report_grade_ready_slot_count"], 6)
-            self.assertEqual(hex_uplift["large_data_controls"]["hex_viewer_report_grade_blocking_slot_count"], 6)
-            self.assertEqual(
-                hex_uplift["reportability_decision"]["allowed_use"],
-                "bounded-hex-preview-triage-pivot",
-            )
-            self.assertIn(
-                "export-range-citation-package-needs-trusted-offset-validation",
-                hex_uplift["reportability_decision"]["blockers"],
-            )
-            self.assertEqual(binary_preview["hex"]["trusted_hex_viewer_diff"]["status"], "missing")
-            self.assertIn(
-                "hex-viewer-trusted-offset-manifest-required",
-                hex_uplift["reportability_decision"]["blockers"],
-            )
-            self.assertTrue(binary_preview["hex"]["offset_navigation"]["supports_keyword_byte_hits"])
-            self.assertTrue(binary_preview["hex"]["offset_navigation"]["supports_range_citation_export"])
-            hex_plan = binary_preview["hex"]["hex_viewer_report_grade_validation_plan"]
-            self.assertEqual(hex_plan["profile_version"], "hex-viewer-report-grade-validation-plan-v1")
-            self.assertEqual(hex_plan["item_number"], 53)
-            self.assertEqual(hex_plan["gap_id"], "#53")
-            self.assertEqual(
-                binary_preview["hex"]["hex_viewer_report_grade_validation_plan_hash"],
-                hex_plan["validation_plan_sha256"],
-            )
-            self.assertEqual(hex_plan["ready_slot_count"], 6)
-            self.assertEqual(hex_plan["blocking_slot_count"], 6)
-            self.assertIn("interactive-jump-to-offset-ui-not-implemented", hex_plan["blockers"])
-            self.assertEqual(binary_preview["hex"]["range_citation_profile"]["profile_version"], "hex-range-citation-v1")
-            self.assertEqual(binary_preview["hex"]["range_citation_profile"]["qc_prep_item"], 12)
-            self.assertTrue(binary_preview["hex"]["range_citation_profile"]["supports_report_candidate_payload"])
-            self.assertTrue(binary_preview["hex"]["range_citation_profile"]["supports_compare_pin_payload"])
-            self.assertEqual(binary_preview["hex"]["range_citation_profile"]["default_offset_hex"], "0x00000000")
-            self.assertIn("source-hex-range", binary_preview["hex"]["range_citation_profile"]["default_export_url"])
-            self.assertEqual(
-                binary_preview["hex"]["hex_preview_manifest"]["manifest_version"],
-                "hex-preview-source-locator-manifest-v1",
-            )
-            self.assertEqual(binary_preview["hex"]["hex_preview_manifest"]["source_viewer_locator"]["viewer"], "source-hex")
-            self.assertTrue(binary_preview["hex"]["hex_preview_manifest"]["manifest_hash"])
-            self.assertGreaterEqual(binary_preview["hex"]["hex_preview_manifest"]["row_hash_count"], 1)
-            self.assertIn(
-                "hex preview source locator manifest",
-                binary_preview["hex"]["core_accuracy_gates"][0]["satisfied_checks"],
-            )
-            self.assertIn(
-                "hex viewer report-grade validation plan",
-                binary_preview["hex"]["core_accuracy_gates"][0]["satisfied_checks"],
-            )
             hex_range_response = client.get(
                 f"/api/runs/{run_id}/source-hex-range",
                 params={"path": str(binary_path), "offset": 2, "length": 12, "include_hashes": "true"},
@@ -2435,34 +1679,12 @@ class RapidTriageApiTests(unittest.TestCase):
             hex_range = hex_range_response.json()
             self.assertEqual(hex_range["command"], "source-hex-range")
             self.assertEqual(hex_range["profile_version"], "hex-range-citation-package-v1")
-            self.assertEqual(hex_range["qc_prep_item"], 12)
             self.assertEqual(hex_range["offset_hex"], "0x00000002")
             self.assertEqual(hex_range["length_returned"], 12)
             self.assertEqual(len(hex_range["range_hashes"]["sha256"]), 64)
             self.assertEqual(hex_range["source_hash_status"], "computed")
-            self.assertEqual(
-                hex_range["hex_range_review_link_profile"]["profile_version"],
-                "hex-range-review-link-profile-v1",
-            )
-            self.assertEqual(hex_range["review_note_citation"]["profile_version"], "hex-range-review-note-citation-v1")
-            self.assertTrue(hex_range["report_candidate_payload"]["ready_for_report_draft"])
-            self.assertEqual(hex_range["compare_pin_payload"]["source"], "hex-range")
-            self.assertEqual(hex_range["hex_range_proof_manifest"]["manifest_version"], "hex-range-proof-manifest-v1")
-            self.assertEqual(hex_range["hex_range_proof_manifest"]["source_viewer_locator"]["viewer"], "source-hex-range")
-            self.assertEqual(hex_range["hex_range_proof_manifest_hash"], hex_range["hex_range_proof_manifest"]["manifest_hash"])
-            self.assertEqual(
-                hex_range["hex_viewer_report_grade_validation_plan_hash"],
-                hex_range["hex_viewer_report_grade_validation_plan"]["validation_plan_sha256"],
-            )
-            self.assertEqual(hex_range["hex_viewer_report_grade_validation_plan"]["ready_slot_count"], 6)
-            self.assertEqual(hex_range["hex_viewer_report_grade_validation_plan"]["blocking_slot_count"], 6)
-            self.assertGreaterEqual(hex_range["hex_range_proof_manifest"]["row_hash_count"], 1)
             self.assertIn("RapidTriage", hex_range["rows"][0]["ascii"])
             self.assertIn("range_sha256", hex_range["copy_safe_citation"]["text"])
-            self.assertEqual(hex_range["core_accuracy_gates"][0]["gap_id"], "#53")
-            self.assertIn("bounded hex rows", hex_range["core_accuracy_gates"][0]["satisfied_checks"])
-            self.assertIn("hex range proof manifest", hex_range["core_accuracy_gates"][0]["satisfied_checks"])
-            self.assertIn("hex viewer report-grade validation plan", hex_range["core_accuracy_gates"][0]["satisfied_checks"])
             binary_search_response = client.get(
                 f"/api/runs/{run_id}/source-search",
                 params={"path": str(binary_path), "keyword": "RapidTriage"},
@@ -2476,89 +1698,14 @@ class RapidTriageApiTests(unittest.TestCase):
             self.assertEqual(image_preview_response.status_code, 200, image_preview_response.text)
             image_preview = image_preview_response.json()
             self.assertEqual(image_preview["preview_type"], "image")
-            self.assertEqual(
-                image_preview["review_evidence_tray_profile"]["sidecar_viewer_contract"]["profile_version"],
-                "evidence-tray-sidecar-viewer-contract-v1",
-            )
-            self.assertEqual(image_preview["review_evidence_tray_profile"]["sidecar_viewer_contract"]["qc_prep_item"], 13)
-            self.assertGreaterEqual(
-                image_preview["review_evidence_tray_profile"]["sidecar_viewer_contract"]["sidecar_link_count"],
-                3,
-            )
-            self.assertTrue(image_preview["review_evidence_tray_profile"]["sidecar_viewer_contract_hash"])
             self.assertEqual(image_preview["image"]["width"], 16)
             self.assertEqual(len(image_preview["image"]["perceptual_hash"]), 16)
-            self.assertIn("#56", image_preview["image"]["gallery_review"]["commercial_gap_ids"])
-            self.assertIn("#56", image_preview["image"]["gallery_review_assessment"]["commercial_gap_ids"])
-            self.assertEqual(image_preview["image"]["core_accuracy_gates"][0]["gap_id"], "#56")
             self.assertEqual(
-                image_preview["image"]["image_gallery_manifest"]["manifest_version"],
-                "image-gallery-source-manifest-v1",
+                image_preview["image"]["korean_ocr_translation_profile"],
+                {"has_ocr_sidecar": True, "has_translation_sidecar": True},
             )
-            self.assertEqual(
-                image_preview["image"]["image_gallery_manifest_hash"],
-                image_preview["image"]["image_gallery_manifest"]["manifest_hash"],
-            )
-            self.assertEqual(
-                image_preview["image"]["image_gallery_manifest"]["source_viewer_locator"]["viewer"],
-                "source-image-gallery",
-            )
-            self.assertTrue(image_preview["image"]["image_gallery_manifest"]["image_row_hash"])
-            image_plan = image_preview["image"]["image_gallery_report_grade_validation_plan"]
-            self.assertEqual(image_plan["profile_version"], "image-gallery-report-grade-validation-plan-v1")
-            self.assertEqual(image_plan["item_number"], 56)
-            self.assertEqual(image_plan["gap_id"], "#56")
-            self.assertEqual(
-                image_preview["image"]["image_gallery_report_grade_validation_plan_hash"],
-                image_plan["validation_plan_sha256"],
-            )
-            self.assertEqual(image_plan["ready_slot_count"], 6)
-            self.assertEqual(image_plan["blocking_slot_count"], 6)
-            self.assertIn("ml-visual-similarity-clustering-required", image_plan["blockers"])
-            self.assertIn("image gallery source manifest", image_preview["image"]["core_accuracy_gates"][0]["satisfied_checks"])
-            self.assertIn(
-                "image gallery report-grade validation plan",
-                image_preview["image"]["core_accuracy_gates"][0]["satisfied_checks"],
-            )
-            image_uplift = image_preview["image"]["commercial_uplift_evidence"]
-            self.assertEqual(image_uplift["item_numbers"], [56])
-            self.assertIn("perceptual similarity bucket", image_uplift["passed_validation_check_ids"])
-            self.assertIn("image gallery report-grade validation plan", image_uplift["passed_validation_check_ids"])
-            self.assertFalse(image_uplift["large_data_controls"]["dedicated_virtualized_gallery"])
-            self.assertTrue(image_uplift["large_data_controls"]["image_gallery_report_grade_validation_plan_present"])
-            self.assertEqual(image_uplift["large_data_controls"]["image_gallery_report_grade_ready_slot_count"], 6)
-            self.assertEqual(
-                image_uplift["reportability_decision"]["allowed_use"],
-                "image-gallery-metadata-triage-pivot",
-            )
-            self.assertIn("#58", image_preview["image"]["ocr_queue_assessment"]["commercial_gap_ids"])
-            self.assertIn("#59", image_preview["image"]["korean_ocr_translation_workflow"]["commercial_gap_ids"])
-            self.assertIn("similarity-bucketed", image_preview["image"]["gallery_review"]["tag_suggestions"])
-            self.assertEqual(image_preview["image"]["ocr_queue_profile"]["profile_version"], "source-ocr-queue-profile-v1")
-            self.assertIn("source-ocr-queue", image_preview["image"]["ocr_queue_profile"]["default_queue_url"])
-            self.assertFalse(image_preview["image"]["ocr_queue_profile"]["native_ocr_execution"])
-            self.assertEqual(
-                image_preview["image"]["korean_ocr_translation_profile"]["profile_version"],
-                "source-ocr-translation-profile-v1",
-            )
-            self.assertIn(
-                "source-ocr-translation",
-                image_preview["image"]["korean_ocr_translation_profile"]["default_review_url"],
-            )
-            self.assertTrue(image_preview["image"]["korean_ocr_translation_profile"]["supports_side_by_side_review"])
-            self.assertFalse(image_preview["image"]["korean_ocr_translation_profile"]["certified_translation"])
-            self.assertEqual(image_preview["image"]["gallery_page_profile"]["profile_version"], "image-gallery-page-profile-v1")
-            self.assertTrue(image_preview["image"]["gallery_page_profile"]["supports_folder_gallery_page"])
-            self.assertIn("source-image-gallery", image_preview["image"]["gallery_page_profile"]["default_page_url"])
-            self.assertTrue(image_uplift["large_data_controls"]["bounded_gallery_page"])
-            self.assertEqual(
-                image_preview["image"]["korean_ocr_translation_report_grade_validation_plan_hash"],
-                image_preview["image"]["korean_ocr_translation_report_grade_validation_plan"]["validation_plan_sha256"],
-            )
-            self.assertEqual(image_preview["image"]["korean_ocr_translation_report_grade_validation_plan"]["ready_slot_count"], 6)
             self.assertEqual(image_preview["image"]["ocr_plan"]["status"], "sidecar-imported")
             self.assertEqual(image_preview["image"]["translation_plan"]["status"], "sidecar-imported")
-            self.assertTrue(image_preview["image"]["korean_ocr_translation_workflow"]["korean_detected_or_expected"])
             self.assertIn("translated OCR", image_preview["image"]["translation_sidecar"]["text"])
             image_gallery_response = client.get(
                 f"/api/runs/{run_id}/source-image-gallery",
@@ -2571,30 +1718,6 @@ class RapidTriageApiTests(unittest.TestCase):
             self.assertGreaterEqual(image_gallery["total"], 2)
             self.assertTrue(any(item["is_anchor"] for item in image_gallery["items"]))
             self.assertTrue(all(len(item["sha256"]) == 64 for item in image_gallery["items"]))
-            self.assertEqual(
-                image_gallery["image_gallery_page_manifest"]["manifest_version"],
-                "image-gallery-page-manifest-v1",
-            )
-            self.assertEqual(
-                image_gallery["image_gallery_page_manifest_hash"],
-                image_gallery["image_gallery_page_manifest"]["manifest_hash"],
-            )
-            self.assertEqual(
-                image_gallery["image_gallery_page_manifest"]["source_viewer_locator"]["viewer"],
-                "source-image-gallery-page",
-            )
-            self.assertEqual(
-                image_gallery["image_gallery_report_grade_validation_plan_hash"],
-                image_gallery["image_gallery_report_grade_validation_plan"]["validation_plan_sha256"],
-            )
-            self.assertEqual(image_gallery["image_gallery_report_grade_validation_plan"]["ready_slot_count"], 6)
-            self.assertEqual(image_gallery["image_gallery_report_grade_validation_plan"]["blocking_slot_count"], 6)
-            self.assertGreaterEqual(image_gallery["image_gallery_page_manifest"]["image_row_hash_count"], 1)
-            self.assertIn("image gallery report-grade validation plan", image_gallery["core_accuracy_gates"][0]["satisfied_checks"])
-            self.assertIn("keyboard_triage", image_gallery)
-            self.assertFalse(image_gallery["large_data_controls"]["persistent_tags"])
-            self.assertEqual(image_gallery["large_data_controls"]["image_gallery_report_grade_ready_slot_count"], 6)
-            self.assertEqual(image_gallery["reportability_decision"]["allowed_use"], "image-gallery-metadata-triage-pivot")
             ocr_queue_response = client.get(
                 f"/api/runs/{run_id}/source-ocr-queue",
                 params={"path": str(image_path), "max_items": 10},
@@ -2604,45 +1727,7 @@ class RapidTriageApiTests(unittest.TestCase):
             self.assertEqual(ocr_queue["command"], "ocr-queue")
             self.assertEqual(ocr_queue["profile_version"], "source-ocr-queue-page-v1")
             self.assertEqual(ocr_queue["anchor_name"], "screen.png")
-            self.assertIn("viewer_context", ocr_queue)
-            self.assertFalse(ocr_queue["viewer_context"]["native_ocr_execution"])
             self.assertGreaterEqual(ocr_queue["summary"]["candidate_count"], 2)
-            self.assertIn("#58", ocr_queue["summary"]["commercial_gap_ids"])
-            self.assertEqual(ocr_queue["ocr_queue_manifest"]["manifest_version"], "ocr-queue-source-manifest-v1")
-            self.assertEqual(ocr_queue["ocr_queue_manifest_hash"], ocr_queue["ocr_queue_manifest"]["manifest_hash"])
-            self.assertEqual(
-                ocr_queue["source_ocr_queue_page_manifest"]["manifest_version"],
-                "source-ocr-queue-page-manifest-v1",
-            )
-            self.assertEqual(
-                ocr_queue["source_ocr_queue_page_manifest_hash"],
-                ocr_queue["source_ocr_queue_page_manifest"]["manifest_hash"],
-            )
-            self.assertEqual(
-                ocr_queue["source_ocr_queue_page_manifest"]["source_viewer_locator"]["viewer"],
-                "source-ocr-queue-page",
-            )
-            self.assertGreaterEqual(ocr_queue["source_ocr_queue_page_manifest"]["page_row_hash_count"], 1)
-            self.assertEqual(
-                ocr_queue["ocr_queue_report_grade_validation_plan"]["profile_version"],
-                "ocr-queue-report-grade-validation-plan-v1",
-            )
-            self.assertEqual(
-                ocr_queue["ocr_queue_report_grade_validation_plan_hash"],
-                ocr_queue["ocr_queue_report_grade_validation_plan"]["validation_plan_sha256"],
-            )
-            self.assertEqual(ocr_queue["ocr_queue_report_grade_validation_plan"]["ready_slot_count"], 6)
-            self.assertEqual(ocr_queue["ocr_queue_report_grade_validation_plan"]["blocking_slot_count"], 6)
-            self.assertEqual(
-                ocr_queue["source_ocr_queue_report_grade_validation_plan_hash"],
-                ocr_queue["source_ocr_queue_report_grade_validation_plan"]["validation_plan_sha256"],
-            )
-            self.assertEqual(ocr_queue["source_ocr_queue_report_grade_validation_plan"]["ready_slot_count"], 6)
-            self.assertIn("OCR queue report-grade validation plan", ocr_queue["core_accuracy_gates"][0]["satisfied_checks"])
-            self.assertEqual(
-                ocr_queue["commercial_uplift_evidence"]["large_data_controls"]["source_ocr_queue_report_grade_ready_slot_count"],
-                6,
-            )
             self.assertIn("sidecar_imported", json.dumps(ocr_queue, ensure_ascii=False).replace("-", "_"))
             self.assertIn("anchor_queue_id", ocr_queue["copy_safe_citation"]["text"])
             translation_response = client.get(
@@ -2660,124 +1745,14 @@ class RapidTriageApiTests(unittest.TestCase):
             self.assertIn("이미지 OCR", translation_review["side_by_side_review"][0]["text"])
             self.assertEqual(translation_review["side_by_side_review"][1]["role"], "translation-target")
             self.assertIn("translated OCR", translation_review["side_by_side_review"][1]["text"])
-            self.assertEqual(translation_review["core_accuracy_gates"][0]["gap_id"], "#59")
-            self.assertIn("translation sidecar import", translation_review["core_accuracy_gates"][0]["satisfied_checks"])
-            self.assertIn("OCR/translation review manifest", translation_review["core_accuracy_gates"][0]["satisfied_checks"])
-            self.assertIn("side-by-side review row hashes", translation_review["core_accuracy_gates"][0]["satisfied_checks"])
-            self.assertIn(
-                "Korean OCR/translation report-grade validation plan",
-                translation_review["core_accuracy_gates"][0]["satisfied_checks"],
-            )
-            self.assertIn("Korean OCR/translation ready slots", translation_review["core_accuracy_gates"][0]["satisfied_checks"])
-            self.assertEqual(
-                translation_review["source_ocr_translation_review_manifest"]["manifest_version"],
-                "source-ocr-translation-review-manifest-v1",
-            )
-            self.assertEqual(
-                translation_review["source_ocr_translation_review_manifest_hash"],
-                translation_review["source_ocr_translation_review_manifest"]["manifest_hash"],
-            )
-            self.assertEqual(
-                translation_review["source_ocr_translation_review_manifest"]["source_viewer_locator"]["viewer"],
-                "source-ocr-translation-review",
-            )
-            self.assertEqual(translation_review["source_ocr_translation_review_manifest"]["review_side_hash_count"], 2)
-            self.assertEqual(
-                translation_review["source_ocr_translation_report_grade_validation_plan_hash"],
-                translation_review["source_ocr_translation_report_grade_validation_plan"]["validation_plan_sha256"],
-            )
-            self.assertEqual(translation_review["source_ocr_translation_report_grade_validation_plan"]["ready_slot_count"], 6)
-            self.assertEqual(translation_review["source_ocr_translation_report_grade_validation_plan"]["blocking_slot_count"], 6)
-            self.assertTrue(translation_review["review_profile"]["supports_side_by_side_review"])
-            self.assertFalse(translation_review["review_profile"]["certified_translation"])
-            self.assertEqual(
-                translation_review["review_profile"]["report_grade_validation_plan_hash"],
-                translation_review["source_ocr_translation_report_grade_validation_plan_hash"],
-            )
-            self.assertEqual(
-                translation_review["reportability_decision"]["control_snapshot"]["review_manifest_hash"],
-                translation_review["source_ocr_translation_review_manifest_hash"],
-            )
-            self.assertEqual(
-                translation_review["reportability_decision"]["control_snapshot"]["report_grade_ready_slot_count"],
-                6,
-            )
             self.assertIn("ocr_sha256", translation_review["copy_safe_citation"]["text"])
             media_preview_response = client.get(f"/api/runs/{run_id}/source-preview", params={"path": str(media_path)})
             self.assertEqual(media_preview_response.status_code, 200, media_preview_response.text)
             media_preview = media_preview_response.json()
             self.assertEqual(media_preview["preview_type"], "media")
-            self.assertEqual(
-                media_preview["review_evidence_tray_profile"]["sidecar_viewer_contract"]["sidecar_links"][0]["viewer"],
-                "source-media-cue",
-            )
             self.assertEqual(len(media_preview["media"]["source_hashes"]["sha256"]), 64)
-            self.assertEqual(media_preview["media"]["review"]["transcript_alignment"], "sidecar-cue-based")
-            self.assertIn("#57", media_preview["media"]["review"]["commercial_gap_ids"])
-            self.assertTrue(media_preview["media"]["review"]["cue_navigation_available"])
-            self.assertIn("#57", media_preview["media"]["media_transcript_assessment"]["commercial_gap_ids"])
-            self.assertEqual(media_preview["media"]["core_accuracy_gates"][0]["gap_id"], "#57")
-            self.assertIn("media transcript source manifest", media_preview["media"]["core_accuracy_gates"][0]["satisfied_checks"])
-            self.assertIn("transcript cue hashes", media_preview["media"]["core_accuracy_gates"][0]["satisfied_checks"])
-            self.assertEqual(
-                media_preview["media"]["media_transcript_manifest"]["manifest_version"],
-                "media-transcript-source-manifest-v1",
-            )
-            self.assertEqual(
-                media_preview["media"]["media_transcript_manifest_hash"],
-                media_preview["media"]["media_transcript_manifest"]["manifest_hash"],
-            )
-            self.assertEqual(
-                media_preview["media"]["media_transcript_manifest"]["source_viewer_locator"]["viewer"],
-                "source-media-transcript",
-            )
-            self.assertEqual(media_preview["media"]["media_transcript_manifest"]["cue_hash_count"], 1)
-            media_plan = media_preview["media"]["media_transcript_report_grade_validation_plan"]
-            self.assertEqual(media_plan["profile_version"], "media-transcript-report-grade-validation-plan-v1")
-            self.assertEqual(media_plan["item_number"], 57)
-            self.assertEqual(media_plan["gap_id"], "#57")
-            self.assertEqual(
-                media_preview["media"]["media_transcript_report_grade_validation_plan_hash"],
-                media_plan["validation_plan_sha256"],
-            )
-            self.assertEqual(media_plan["ready_slot_count"], 6)
-            self.assertEqual(media_plan["blocking_slot_count"], 6)
-            self.assertIn("media-transcript-trusted-cue-diff-required", media_plan["blockers"])
-            self.assertEqual(
-                len(media_preview["media"]["media_transcript_manifest"]["sidecars"][0]["sidecar_row_hash"]),
-                64,
-            )
-            media_uplift = media_preview["media"]["commercial_uplift_evidence"]
-            self.assertEqual(media_uplift["item_numbers"], [57])
-            self.assertIn("transcript sidecars imported", media_uplift["passed_validation_check_ids"])
-            self.assertIn("media transcript report-grade validation plan", media_uplift["passed_validation_check_ids"])
-            self.assertFalse(media_uplift["large_data_controls"]["playback_executed_inline"])
-            self.assertEqual(
-                media_uplift["large_data_controls"]["media_transcript_manifest_hash"],
-                media_preview["media"]["media_transcript_manifest_hash"],
-            )
-            self.assertTrue(media_uplift["large_data_controls"]["media_transcript_report_grade_validation_plan_present"])
-            self.assertEqual(media_uplift["large_data_controls"]["media_transcript_report_grade_ready_slot_count"], 6)
-            self.assertEqual(media_uplift["large_data_controls"]["transcript_cue_hash_count"], 1)
-            self.assertEqual(media_preview["media"]["trusted_media_transcript_diff"]["status"], "missing")
-            self.assertIn(
-                "media-transcript-trusted-cue-diff-required",
-                media_uplift["reportability_decision"]["blockers"],
-            )
-            self.assertEqual(
-                media_uplift["reportability_decision"]["decision"],
-                "do-not-report-media-preview-as-playback-or-asr-validated",
-            )
-            self.assertEqual(media_preview["media"]["cue_package_profile"]["profile_version"], "media-cue-package-profile-v1")
-            self.assertEqual(media_preview["media"]["cue_package_profile"]["cue_count"], 1)
-            self.assertIn("source-media-cue", media_preview["media"]["cue_package_profile"]["links"][0]["package_url"])
-            self.assertTrue(media_uplift["large_data_controls"]["selected_cue_export"])
-            self.assertEqual(media_preview["media"]["media_transcript_assessment"]["cue_count"], 1)
             self.assertEqual(media_preview["media"]["transcript_sidecars"][0]["cues"][0]["start"], "00:00:00,000")
-            self.assertEqual(len(media_preview["media"]["transcript_sidecars"][0]["cues"][0]["cue_hash"]), 64)
-            self.assertIn("#57", media_preview["media"]["transcript_sidecars"][0]["commercial_gap_ids"])
             self.assertEqual(media_preview["media"]["transcript_sidecars"][0]["cue_count"], 1)
-            self.assertEqual(media_preview["media"]["transcript_sidecars"][0]["validation_status"], "sidecar-review-required")
             self.assertEqual(media_preview["media"]["metadata"]["duration_seconds"], 1.0)
             self.assertEqual(media_preview["media"]["transcript_sidecar_count"], 1)
             self.assertIn("password spoken", media_preview["media"]["transcript_sidecars"][0]["preview"])
@@ -2793,21 +1768,6 @@ class RapidTriageApiTests(unittest.TestCase):
             self.assertIn("password spoken", media_cue["text"])
             self.assertEqual(len(media_cue["text_sha256"]), 64)
             self.assertEqual(len(media_cue["source_hashes"]["sha256"]), 64)
-            self.assertEqual(media_cue["media_cue_proof_manifest"]["manifest_version"], "media-cue-proof-manifest-v1")
-            self.assertEqual(
-                media_cue["media_cue_proof_manifest_hash"],
-                media_cue["media_cue_proof_manifest"]["manifest_hash"],
-            )
-            self.assertEqual(media_cue["media_cue_proof_manifest"]["source_viewer_locator"]["viewer"], "source-media-cue")
-            self.assertEqual(media_cue["media_cue_proof_manifest"]["cue"]["cue_index"], 1)
-            self.assertEqual(len(media_cue["media_cue_proof_manifest"]["cue"]["cue_hash"]), 64)
-            self.assertEqual(
-                media_cue["media_transcript_report_grade_validation_plan_hash"],
-                media_cue["media_transcript_report_grade_validation_plan"]["validation_plan_sha256"],
-            )
-            self.assertEqual(media_cue["media_transcript_report_grade_validation_plan"]["ready_slot_count"], 6)
-            self.assertEqual(media_cue["media_transcript_report_grade_validation_plan"]["blocking_slot_count"], 6)
-            self.assertIn("media transcript report-grade validation plan", media_cue["core_accuracy_gates"][0]["satisfied_checks"])
             self.assertIn("text_sha256", media_cue["copy_safe_citation"]["text"])
             filtered_search_response = client.get(
                 f"/api/runs/{run_id}/search",
@@ -2835,220 +1795,6 @@ class RapidTriageApiTests(unittest.TestCase):
             self.assertEqual(len(paged_files["candidates"]), 2)
             self.assertGreaterEqual(paged_files["pagination"]["total"], 2)
             self.assertIn("next_cursor", paged_files["pagination"])
-            self.assertEqual(paged_files["pagination"]["pagination_manifest"]["profile"], "pagination-cursor-manifest-v1")
-            self.assertEqual(
-                paged_files["pagination"]["pagination_manifest"]["profile_version"],
-                "pagination-cursor-manifest-v1",
-            )
-            self.assertEqual(paged_files["pagination"]["pagination_manifest"]["item_number"], 78)
-            self.assertRegex(paged_files["pagination"]["pagination_manifest"]["endpoint_id"], r"^[0-9a-f]{64}$")
-            self.assertRegex(
-                paged_files["pagination"]["pagination_manifest"]["cursor_token_hashes"]["cursor"],
-                r"^[0-9a-f]{64}$",
-            )
-            self.assertEqual(
-                paged_files["pagination"]["cursor_endpoint_coverage_manifest"]["profile"],
-                "cursor-api-coverage-manifest-v1",
-            )
-            self.assertEqual(paged_files["pagination"]["cursor_endpoint_coverage_manifest"]["item_number"], 31)
-            self.assertEqual(paged_files["pagination"]["cursor_endpoint_coverage_manifest"]["gap_id"], "#31")
-            self.assertEqual(
-                paged_files["pagination"]["cursor_endpoint_coverage_manifest"]["pagination_manifest_hash"],
-                paged_files["pagination"]["pagination_manifest"]["manifest_hash"],
-            )
-            self.assertEqual(len(paged_files["pagination"]["cursor_endpoint_coverage_manifest"]["manifest_hash"]), 64)
-            self.assertEqual(
-                paged_files["pagination"]["pagination_cursor_report_grade_validation_plan"]["profile_version"],
-                "pagination-cursor-report-grade-validation-plan-v1",
-            )
-            self.assertEqual(
-                paged_files["pagination"]["pagination_cursor_report_grade_validation_plan_hash"],
-                paged_files["pagination"]["pagination_cursor_report_grade_validation_plan"]["validation_plan_sha256"],
-            )
-            self.assertEqual(paged_files["pagination"]["report_grade_ready_slot_count"], 6)
-            self.assertEqual(paged_files["pagination"]["report_grade_blocking_slot_count"], 6)
-            self.assertEqual(
-                paged_files["pagination"]["pagination_cursor_report_grade_validation_plan"]["pagination_manifest_hash"],
-                paged_files["pagination"]["pagination_manifest"]["manifest_hash"],
-            )
-            manual_pagination_plan = build_pagination_cursor_report_grade_validation_plan(
-                collection_name="candidates",
-                total=paged_files["pagination"]["total"],
-                returned=paged_files["pagination"]["returned"],
-                has_more=paged_files["pagination"]["has_more"],
-                pagination_manifest=paged_files["pagination"]["pagination_manifest"],
-                coverage_manifest=paged_files["pagination"]["cursor_endpoint_coverage_manifest"],
-            )
-            self.assertEqual(
-                manual_pagination_plan["validation_plan_sha256"],
-                paged_files["pagination"]["pagination_cursor_report_grade_validation_plan_hash"],
-            )
-            self.assertEqual(
-                paged_files["pagination"]["page_window_id"],
-                paged_files["pagination"]["pagination_manifest"]["page_window_id"],
-            )
-            self.assertEqual(len(paged_files["pagination"]["pagination_manifest"]["manifest_hash"]), 64)
-            self.assertFalse(paged_files["pagination"]["snapshot_policy"]["snapshot_isolated"])
-            self.assertIn("#78", paged_files["pagination"]["commercial_gap_ids"])
-            self.assertEqual(paged_files["pagination"]["functional_priority_profile"]["item_number"], 31)
-            self.assertEqual(paged_files["pagination"]["functional_priority_profile"]["batch_id"], "commercial-uplift-031-035")
-            self.assertTrue(paged_files["pagination"]["functional_priority_profile"]["controls"]["cursor_tokens"])
-            self.assertFalse(paged_files["pagination"]["functional_priority_profile"]["controls"]["snapshot_isolation"])
-            self.assertEqual(
-                paged_files["pagination"]["functional_priority_profile"]["controls"]["coverage_manifest_hash"],
-                paged_files["pagination"]["cursor_endpoint_coverage_manifest"]["manifest_hash"],
-            )
-            self.assertIn(
-                "case-db-review-candidates",
-                paged_files["pagination"]["functional_priority_profile"]["controls"]["missing_endpoint_families"],
-            )
-            self.assertIn("#78", paged_files["pagination"]["pagination_assessment"]["commercial_gap_ids"])
-            self.assertEqual(
-                paged_files["pagination"]["pagination_assessment"]["pagination_manifest"]["manifest_hash"],
-                paged_files["pagination"]["pagination_manifest"]["manifest_hash"],
-            )
-            self.assertEqual(
-                paged_files["pagination"]["pagination_assessment"]["has_more"],
-                paged_files["pagination"]["has_more"],
-            )
-            self.assertEqual(paged_files["pagination"]["core_accuracy_gates"][0]["gap_id"], "#78")
-            self.assertIn(
-                "pagination cursor manifest hash emitted",
-                paged_files["pagination"]["core_accuracy_gates"][0]["satisfied_checks"],
-            )
-            self.assertIn(
-                "pagination cursor report-grade validation plan emitted",
-                paged_files["pagination"]["core_accuracy_gates"][0]["satisfied_checks"],
-            )
-            self.assertIn(
-                "pagination cursor report-grade ready slots emitted",
-                paged_files["pagination"]["pagination_assessment"]["core_accuracy_gates"][0]["satisfied_checks"],
-            )
-            self.assertEqual(
-                paged_files["pagination"]["pagination_assessment"][
-                    "pagination_cursor_report_grade_validation_plan_hash"
-                ],
-                paged_files["pagination"]["pagination_cursor_report_grade_validation_plan_hash"],
-            )
-            self.assertEqual(paged_files["pagination"]["core_accuracy_gates"][1]["gap_id"], "#79")
-            self.assertEqual(paged_files["pagination"]["ui_virtualization"]["core_accuracy_gates"][0]["gap_id"], "#79")
-            self.assertEqual(
-                paged_files["pagination"]["ui_virtualization"]["row_window_manifest"]["profile"],
-                "ui-virtualization-manifest-v1",
-            )
-            self.assertEqual(
-                paged_files["pagination"]["ui_virtualization"]["row_window_manifest"]["profile_version"],
-                "ui-virtualization-manifest-v1",
-            )
-            self.assertEqual(paged_files["pagination"]["ui_virtualization"]["row_window_manifest"]["item_number"], 79)
-            self.assertTrue(
-                paged_files["pagination"]["ui_virtualization"]["row_window_manifest"]["viewport_state_policy"][
-                    "keyboard_navigation"
-                ]
-            )
-            self.assertFalse(
-                paged_files["pagination"]["ui_virtualization"]["row_window_manifest"]["viewport_state_policy"][
-                    "persisted_viewport_restoration"
-                ]
-            )
-            self.assertEqual(
-                paged_files["pagination"]["ui_virtualization"]["row_window_id"],
-                paged_files["pagination"]["ui_virtualization"]["row_window_manifest"]["row_window_id"],
-            )
-            self.assertEqual(
-                paged_files["pagination"]["ui_virtualization"]["manifest_hash"],
-                paged_files["pagination"]["ui_virtualization"]["row_window_manifest"]["manifest_hash"],
-            )
-            self.assertEqual(len(paged_files["pagination"]["ui_virtualization"]["row_window_manifest"]["manifest_hash"]), 64)
-            self.assertIn(
-                "UI row-window manifest hash emitted",
-                paged_files["pagination"]["ui_virtualization"]["core_accuracy_gates"][0]["satisfied_checks"],
-            )
-            self.assertIn(
-                "UI virtualization report-grade validation plan emitted",
-                paged_files["pagination"]["ui_virtualization"]["core_accuracy_gates"][0]["satisfied_checks"],
-            )
-            self.assertIn(
-                "UI virtualization report-grade ready slots emitted",
-                paged_files["pagination"]["ui_virtualization"]["core_accuracy_gates"][0]["satisfied_checks"],
-            )
-            self.assertEqual(
-                paged_files["pagination"]["ui_virtualization"]["ui_virtualization_report_grade_validation_plan"][
-                    "profile"
-                ],
-                "ui-virtualization-report-grade-validation-plan-v1",
-            )
-            self.assertEqual(
-                paged_files["pagination"]["ui_virtualization"]["ui_virtualization_report_grade_validation_plan_hash"],
-                paged_files["pagination"]["ui_virtualization"]["ui_virtualization_report_grade_validation_plan"][
-                    "validation_plan_sha256"
-                ],
-            )
-            self.assertEqual(
-                paged_files["pagination"]["ui_virtualization"]["ui_virtualization_report_grade_validation_plan"][
-                    "row_window_manifest_hash"
-                ],
-                paged_files["pagination"]["ui_virtualization"]["row_window_manifest"]["manifest_hash"],
-            )
-            self.assertEqual(paged_files["pagination"]["ui_virtualization"]["report_grade_ready_slot_count"], 6)
-            self.assertEqual(paged_files["pagination"]["ui_virtualization"]["report_grade_blocking_slot_count"], 6)
-            self.assertEqual(
-                paged_files["pagination"]["ui_virtualization"]["functional_priority_profile"]["item_number"],
-                25,
-            )
-            self.assertEqual(
-                paged_files["pagination"]["ui_virtualization"]["functional_priority_profile"]["batch_id"],
-                "commercial-uplift-021-025",
-            )
-            self.assertTrue(
-                paged_files["pagination"]["ui_virtualization"]["functional_priority_profile"]["controls"]["api_pagination"]
-            )
-            self.assertIn(
-                "browser-e2e-100k-record-run-not-attached",
-                paged_files["pagination"]["ui_virtualization"]["functional_priority_profile"]["blockers"],
-            )
-            self.assertEqual(
-                paged_files["pagination"]["pagination_assessment"]["trusted_pagination_diff"]["status"],
-                "missing",
-            )
-            self.assertEqual(
-                paged_files["pagination"]["ui_virtualization"]["trusted_ui_virtualization_diff"]["status"],
-                "missing",
-            )
-            ui_gates = ui_virtualization_core_accuracy_gates(
-                label="candidates",
-                total=paged_files["pagination"]["ui_virtualization"]["total_rows"],
-                visible=paged_files["pagination"]["ui_virtualization"]["visible_rows"],
-                api_pagination=True,
-                row_window_manifest=paged_files["pagination"]["ui_virtualization"]["row_window_manifest"],
-                validation_plan=paged_files["pagination"]["ui_virtualization"][
-                    "ui_virtualization_report_grade_validation_plan"
-                ],
-            )
-            manual_ui_manifest = build_ui_virtualization_manifest(
-                label="candidates",
-                total=paged_files["pagination"]["ui_virtualization"]["total_rows"],
-                visible=paged_files["pagination"]["ui_virtualization"]["visible_rows"],
-                api_pagination=True,
-            )
-            manual_ui_validation_plan = build_ui_virtualization_report_grade_validation_plan(
-                label="candidates",
-                total=paged_files["pagination"]["ui_virtualization"]["total_rows"],
-                visible=paged_files["pagination"]["ui_virtualization"]["visible_rows"],
-                api_pagination=True,
-                row_window_manifest=paged_files["pagination"]["ui_virtualization"]["row_window_manifest"],
-                trusted_diff=paged_files["pagination"]["ui_virtualization"]["trusted_ui_virtualization_diff"],
-                performance_profile=paged_files["pagination"]["ui_virtualization"]["functional_priority_profile"],
-            )
-            self.assertEqual(
-                manual_ui_manifest["manifest_hash"],
-                paged_files["pagination"]["ui_virtualization"]["row_window_manifest"]["manifest_hash"],
-            )
-            self.assertEqual(
-                manual_ui_validation_plan["validation_plan_sha256"],
-                paged_files["pagination"]["ui_virtualization"]["ui_virtualization_report_grade_validation_plan_hash"],
-            )
-            self.assertIn("UI virtualization report-grade validation plan emitted", ui_gates[0]["satisfied_checks"])
             cursor_files_response = client.get(
                 f"/api/runs/{run_id}/files",
                 params={"cursor": paged_files["pagination"]["cursor"], "limit": 2},
@@ -3063,19 +1809,6 @@ class RapidTriageApiTests(unittest.TestCase):
             self.assertEqual(last_page_response.status_code, 200)
             last_page = last_page_response.json()
             self.assertFalse(last_page["pagination"]["has_more"])
-            self.assertFalse(last_page["pagination"]["pagination_assessment"]["has_more"])
-            manual_manifest = build_pagination_cursor_manifest(
-                collection_name="candidates",
-                offset=last_page_offset,
-                limit=1,
-                returned=last_page["pagination"]["returned"],
-                total=last_page["pagination"]["total"],
-                cursor=last_page["pagination"]["cursor"],
-                next_cursor=last_page["pagination"]["next_cursor"],
-                previous_cursor=last_page["pagination"]["previous_cursor"],
-                has_more=False,
-            )
-            self.assertEqual(manual_manifest["manifest_hash"], last_page["pagination"]["pagination_manifest"]["manifest_hash"])
             paged_docs_response = client.get(f"/api/runs/{run_id}/docs", params={"offset": 0, "limit": 1})
             self.assertEqual(paged_docs_response.status_code, 200)
             paged_docs = paged_docs_response.json()
@@ -3108,39 +1841,6 @@ class RapidTriageApiTests(unittest.TestCase):
             first_artifact_group = next(iter(paged_artifacts.values()))
             self.assertEqual(first_artifact_group["pagination"]["collection"], "artifacts")
             self.assertLessEqual(len(first_artifact_group["artifacts"]), 1)
-
-    def test_pagination_validation_plan_feeds_the_core_gate(self) -> None:
-        pagination_manifest = build_pagination_cursor_manifest(
-            collection_name="candidates",
-            offset=0,
-            limit=2,
-            returned=2,
-            total=5,
-            cursor="MA==",
-            next_cursor="Mg==",
-            previous_cursor=None,
-            has_more=True,
-        )
-        pagination_plan = build_pagination_cursor_report_grade_validation_plan(
-            collection_name="candidates",
-            total=5,
-            returned=2,
-            has_more=True,
-            pagination_manifest=pagination_manifest,
-        )
-        self.assertEqual(pagination_plan["profile_version"], "pagination-cursor-report-grade-validation-plan-v1")
-        self.assertEqual(pagination_plan["ready_slot_count"], 5)
-        self.assertEqual(pagination_plan["blocking_slot_count"], 7)
-        pagination_gate = pagination_core_accuracy_gates(
-            "candidates",
-            total=5,
-            returned=2,
-            has_more=True,
-            pagination_manifest=pagination_manifest,
-            validation_plan=pagination_plan,
-        )[0]
-        self.assertIn("pagination cursor report-grade validation plan emitted", pagination_gate["satisfied_checks"])
-        self.assertIn("pagination cursor report-grade ready slots emitted", pagination_gate["satisfied_checks"])
 
     def test_create_run_rejects_detected_image_that_cannot_be_scanned_directly(self) -> None:
         with tempfile.TemporaryDirectory() as tmp_dir:
@@ -3487,24 +2187,6 @@ class RapidTriageApiTests(unittest.TestCase):
 
             self.assertEqual(restored_response.status_code, 200)
             self.assertEqual(restored_response.json()["status"], "completed")
-            job_profile = restored_response.json()["job_queue_assessment"]["functional_priority_profile"]
-            self.assertEqual(job_profile["batch_id"], "commercial-uplift-026-030")
-            self.assertEqual(job_profile["item_number"], 27)
-            self.assertEqual(job_profile["component"], "persistent-job-queue")
-            self.assertTrue(job_profile["controls"]["state_file_persistence"])
-            self.assertEqual(len(job_profile["controls"]["persistence_manifest_hash"]), 64)
-            self.assertEqual(len(job_profile["controls"]["execution_manifest_hash"]), 64)
-            self.assertRegex(job_profile["controls"]["execution_transition_head_hash"], r"^[0-9a-f]{64}$")
-            self.assertRegex(job_profile["controls"]["execution_step_head_hash"], r"^[0-9a-f]{64}$")
-            self.assertRegex(
-                job_profile["controls"]["job_queue_report_grade_validation_plan_hash"],
-                r"^[0-9a-f]{64}$",
-            )
-            self.assertEqual(job_profile["controls"]["report_grade_ready_slot_count"], 6)
-            self.assertEqual(job_profile["controls"]["report_grade_blocking_slot_count"], 6)
-            self.assertGreaterEqual(job_profile["controls"]["progress_percent"], 0)
-            self.assertGreaterEqual(job_profile["controls"]["completed_step_count"], 1)
-            self.assertFalse(job_profile["ready_for_commercial_claim"])
 
             import_response = restored_client.post("/api/runs/import", json={"output_dir": str(output_dir)})
             self.assertEqual(import_response.status_code, 201, import_response.text)
@@ -3707,7 +2389,6 @@ class RapidTriageApiTests(unittest.TestCase):
             self.assertEqual(batch_response.json()["marks"][0]["priority"], "urgent")
             self.assertEqual(batch_response.json()["marks"][0]["due_at"], "2026-04-30T09:00:00+09:00")
             self.assertEqual(batch_response.json()["marks"][0]["verification_status"], "verified")
-            self.assertTrue(batch_response.json()["marks"][0]["review_workflow"]["assignment_present"])
 
             export_response = client.post(
                 "/api/case-db/report-export",
@@ -3723,22 +2404,6 @@ class RapidTriageApiTests(unittest.TestCase):
             self.assertEqual(export_payload["items"][0]["review"]["include_in_report"], True)
             self.assertIn("target_citation_id", export_payload["items"][0])
             self.assertTrue(all(item.get("copy_safe_citation") for item in export_payload["citation_index"]))
-            self.assertEqual(
-                export_payload["report_citation_manager"]["coverage_profile"]["profile_version"],
-                "report-citation-coverage-profile-v1",
-            )
-            self.assertGreaterEqual(
-                export_payload["report_citation_manager"]["coverage_profile"]["citation_count"],
-                1,
-            )
-            self.assertEqual(
-                export_payload["evidence_selection_version_history"]["integrity_profile"]["profile_version"],
-                "evidence-selection-history-integrity-profile-v1",
-            )
-            self.assertEqual(
-                len(export_payload["evidence_selection_version_history"]["integrity_profile"]["head_hash"]),
-                64,
-            )
 
             filtered_payload = database.search_case(
                 case_id="CASE-API-DB",

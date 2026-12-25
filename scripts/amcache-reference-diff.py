@@ -29,7 +29,6 @@ if hasattr(_sys.stderr, "reconfigure"):
 
 import argparse
 import hashlib
-import json
 import re
 import sys
 from pathlib import Path
@@ -39,6 +38,7 @@ if str(REPO_ROOT) not in sys.path:
     sys.path.insert(0, str(REPO_ROOT))
 
 from rapidtriage.artifacts.windows.execution import build_native_amcache_records
+from scripts.reference_rows import read_side, write_report
 
 EXE_ARG_RE = re.compile(r"(\.[a-z0-9]{2,5})\s+[-/].*$", re.IGNORECASE)
 
@@ -124,16 +124,9 @@ def main(argv: list[str] | None = None) -> int:
     digest = hashlib.sha256(args.amcache.read_bytes()).hexdigest()
 
     errors: list[str] = []
-    try:
-        rapid = rapid_side(args.amcache)
-    except Exception as exc:
-        errors.append(f"rapid: {exc!r}"[:200])
-        rapid = {"paths": set(), "sha1s": set(), "entry_records": 0, "schema_rows": 0}
-    try:
-        trusted = trusted_side(args.amcache)
-    except Exception as exc:
-        errors.append(f"trusted: {exc!r}"[:200])
-        trusted = {"paths": set(), "sha1s": set(), "schema_rows": 0}
+    no_rows = {"paths": set(), "sha1s": set(), "entry_records": 0, "schema_rows": 0}
+    rapid = read_side("rapid", lambda: rapid_side(args.amcache), no_rows, errors)
+    trusted = read_side("trusted", lambda: trusted_side(args.amcache), no_rows, errors)
 
     rapid_paths: set = rapid["paths"]
     trusted_paths: set = trusted["paths"]
@@ -167,18 +160,12 @@ def main(argv: list[str] | None = None) -> int:
         "path_normalization": "lowercase; strip args after extension; quote/space strip",
         "errors": errors,
     }
-    args.output.parent.mkdir(parents=True, exist_ok=True)
-    args.output.write_text(json.dumps(report, ensure_ascii=False, indent=2) + "\n", encoding="utf-8")
-    if args.json:
-        print(json.dumps(report, ensure_ascii=False, indent=2))
-    else:
-        print(
-            f"rows={trusted['schema_rows']} trusted_paths={len(trusted_paths)} "
-            f"rapid_paths={len(rapid_paths)} recall={report['path_recall']} "
-            f"precision={report['path_precision']} sha1_common={len(common_sha1)}/{len(rapid['sha1s'])}"
-        )
-        print(f"-> {args.output}")
-    return 0
+    return write_report(
+        report, args.output, args.json,
+        f"rows={trusted['schema_rows']} trusted_paths={len(trusted_paths)} "
+        f"rapid_paths={len(rapid_paths)} recall={report['path_recall']} "
+        f"precision={report['path_precision']} sha1_common={len(common_sha1)}/{len(rapid['sha1s'])}",
+    )
 
 
 if __name__ == "__main__":

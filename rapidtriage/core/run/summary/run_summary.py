@@ -8,7 +8,6 @@ from pathlib import Path
 
 from .... import __version__
 from ...rules import RuleSet, rule_set_record, summarize_payload_annotations
-from ...run_workflow import build_run_workflow_contract
 from ...silent_failure import build_silent_failure_report
 from ..incremental_indexing import other_build_producer
 from ..planned_out import apply_plan_to_steps, plan_step_rows, stage_timing_step_rows
@@ -131,12 +130,6 @@ def build_run_summary(
     apply_silent_failure_verdicts(step_rows, silent_failure)
     step_rows.append(build_silent_failure_step(silent_failure))
     processing_summary = build_processing_summary(step_rows, safety=safety)
-    workflow_contract = build_run_workflow_contract(
-        steps=step_rows,
-        outputs=outputs,
-        safety=safety,
-        source=source,
-    )
 
     payload = {
         "command": "run",
@@ -168,7 +161,6 @@ def build_run_summary(
         },
         "outputs": {name: str(path) for name, path in outputs.items()},
         "steps": step_rows,
-        "workflow": workflow_contract,
         "processing": processing_summary,
         # Every step warning (caps/truncations, silent-failure verdicts,
         # skipped providers) in one list for the report and the issues node.

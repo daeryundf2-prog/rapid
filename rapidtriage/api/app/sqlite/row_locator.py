@@ -81,7 +81,6 @@ def sqlite_row_source_viewer_locator(
     path = str(source_path) if source_path is not None else ""
     payload: dict[str, object] = {
         "profile_version": "sqlite-row-source-viewer-locator-v1",
-        "qc_prep_item": 11,
         "viewer": "source-sqlite-table",
         "source_path": path,
         "source_name": Path(path).name if path else "",
@@ -96,18 +95,6 @@ def sqlite_row_source_viewer_locator(
         "source_context": source_context,
         "endpoint": "/api/runs/{run_id}/source-sqlite-table",
         "open_action": "open-sqlite-row-in-source-viewer",
-        "review_note_ready": True,
-        "report_ready": False,
-        "required_before_report": [
-            "verify source database hash",
-            "confirm row in source SQLite viewer",
-            "attach reviewer status and note",
-            "validate schema/query output with trusted sqlite3 or known-answer manifest",
-        ],
-        "commercial_grade_blockers": [
-            "trusted-sqlite-query-schema-diff-required-before-court-use",
-            "deleted-row-and-wal-recovery-not-implemented-in-viewer",
-        ],
     }
     payload["locator_sha256"] = stable_payload_sha256(payload)
     return payload
@@ -122,12 +109,9 @@ def sqlite_row_review_note_citation(locator: Mapping[str, object]) -> dict[str, 
     )
     return {
         "profile_version": "sqlite-row-review-note-citation-v1",
-        "qc_prep_item": 11,
         "text": text,
         "source_viewer_locator": dict(locator),
         "tags": ["sqlite-row", "source-viewer-locator"],
-        "ready_for_review_note": True,
-        "ready_for_report": False,
     }
 
 
@@ -167,28 +151,5 @@ def sqlite_row_entry(
         "primary_key_values": primary_key_values,
         "values": values,
         "source_viewer_locator": locator,
-        "sqlite_row_locator": locator,
         "review_note_citation": sqlite_row_review_note_citation(locator),
-    }
-
-
-def sqlite_row_manifest_entry(row: Mapping[str, object]) -> dict[str, object]:
-    """A served row as a manifest lists it: its hashed core plus the review-note citation."""
-    row_core = {
-        "row_number": row.get("row_number"),
-        "rowid": row.get("rowid", ""),
-        "primary_key_values": row.get("primary_key_values")
-        if isinstance(row.get("primary_key_values"), Mapping)
-        else {},
-        "values": row.get("values") if isinstance(row.get("values"), Mapping) else {},
-        "source_viewer_locator": row.get("source_viewer_locator")
-        if isinstance(row.get("source_viewer_locator"), Mapping)
-        else {},
-    }
-    return {
-        **row_core,
-        "row_hash": stable_payload_sha256(row_core),
-        "review_note_citation": row.get("review_note_citation")
-        if isinstance(row.get("review_note_citation"), Mapping)
-        else {},
     }

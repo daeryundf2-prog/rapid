@@ -14,47 +14,18 @@ kept and the step reports a warning.
 
 from __future__ import annotations
 
-import datetime as dt
 import logging
-import shutil
-import time
 from collections.abc import Mapping
 from pathlib import Path
 
-from ..analysis_state import STATE_FILE_NAME
-from ..triage_rules.engine import TriageInputs
-from ..triage_rules.stage import (
-    ANALYSES_DIR_NAME,
-    ANALYSIS_STATE_VERSION,
-    ROWS_FILE_NAME,
-    _write_state,
-    new_stage_analysis_id,
-    stage_progress,
-)
+from ..triage_rules.stage import run_analysis_stage
 from .engine import TABLES, run_derived
 
 LOGGER = logging.getLogger(__name__)
 
 DERIVED_ANALYSIS_KIND = "derived"
 DERIVED_ANALYSIS_LABEL = "통합 보기"
-DERIVED_ANALYSIS_UNIT = "행 소스"
-RUN_STAGE_ANALYSIS_PREFIX = "run-derived"
-STEP_NAME = "derived"
 SUMMARY_STATE_KEYS = ("status", "coverage", "catalog_version", "url_classes", "tables", "rows_scanned", "errors", "caps", "elapsed_s", "limitation")
-
-
-def _utc_now() -> str:
-    return dt.datetime.now(dt.timezone.utc).isoformat()
-
-
-def _remove_older_generations(root: Path, *, keep: str) -> None:
-    try:
-        children = [child for child in root.iterdir() if child.is_dir()]
-    except OSError:
-        return
-    for child in children:
-        if child.name != keep and child.name.startswith(f"{RUN_STAGE_ANALYSIS_PREFIX}-"):
-            shutil.rmtree(child, ignore_errors=True)
 
 
 def table_counts(summary: Mapping[str, object]) -> dict[str, int]:
@@ -66,72 +37,7 @@ def table_counts(summary: Mapping[str, object]) -> dict[str, int]:
     return counts
 
 
-def run_derived_stage(
-    output_dir: Path,
-    *,
-    artifact_outputs: Mapping[str, Path],
-    artifact_payloads: Mapping[str, Mapping[str, object]] | None = None,
-    files_path: Path | None = None,
-    files_payload: Mapping[str, object] | None = None,
-) -> dict[str, object]:
-    """Run the derived engine into a new ``analyses/run-derived-<time>/``; returns the run-summary step row."""
-    root = Path(output_dir) / ANALYSES_DIR_NAME
-    analysis_id = new_stage_analysis_id(root, RUN_STAGE_ANALYSIS_PREFIX)
-    directory = root / analysis_id
-    started_at = _utc_now()
-    started = time.monotonic()
-    step: dict[str, object] = {"name": STEP_NAME, "analysis_id": analysis_id, "output": str(directory)}
-    sources: list[str] = []
-    try:
-        directory.mkdir(parents=True, exist_ok=False)
-        (directory / ROWS_FILE_NAME).touch()
-        summary = run_derived(
-            TriageInputs(
-                output_dir=Path(output_dir),
-                artifact_payloads=dict(artifact_outputs),
-                files_path=files_path,
-                artifact_payload_objects=dict(artifact_payloads or {}),
-                files_payload=files_payload,
-            ),
-            directory,
-            source_label="run-stage",
-            progress=stage_progress("통합 보기 만드는 중", sources, artifact_payloads or {}),
-        )
-    except Exception as exc:  # the run never fails on the derived pass
-        LOGGER.exception("derived run step failed")
-        step.update(
-            {
-                "status": "failed_isolated",
-                "warning_level": "warning",
-                # Type + first 100 chars only: the full text can carry evidence paths or row fragments
-                # (the traceback is in the log).
-                "warning_messages": [f"통합 보기 단계 실패: {type(exc).__name__}: {str(exc)[:100]}"],
-                "elapsed_seconds": round(time.monotonic() - started, 3),
-                "reused": False,
-            }
-        )
-        return step
-    elapsed = round(time.monotonic() - started, 3)
-    state: dict[str, object] = {
-        "version": ANALYSIS_STATE_VERSION,
-        "analysis_id": analysis_id,
-        "run_id": None,
-        "kind": DERIVED_ANALYSIS_KIND,
-        "label": DERIVED_ANALYSIS_LABEL,
-        "status": "completed",
-        "options": {"source": "run-stage"},
-        "created_at": started_at,
-        "started_at": started_at,
-        "finished_at": _utc_now(),
-        "elapsed_s": elapsed,
-        "cancel_requested_at": None,
-        "progress": {"done": len(sources), "total": len(sources), "unit": DERIVED_ANALYSIS_UNIT, "message": "완료", "percent": 100.0},
-        "row_count": 0,
-        "output_dir": str(directory),
-        "rows_path": str(directory / ROWS_FILE_NAME),
-        "summary": {"source": "run-stage", **{key: summary.get(key) for key in SUMMARY_STATE_KEYS}},
-        "error": None,
-    }
+def _derived_results(summary: Mapping[str, object]) -> tuple[list[str], dict[str, object]]:
     messages: list[str] = []
     errors = summary.get("errors") if isinstance(summary.get("errors"), Mapping) else {}
     if errors:
@@ -144,23 +50,33 @@ def run_derived_stage(
     capped = [str(name) for name, entry in tables.items() if isinstance(entry, Mapping) and entry.get("capped")]
     if capped:
         messages.append(f"통합 보기 상한 도달: {', '.join(capped)} (새 값은 더 추가하지 않음)")
-    state_written = True
-    try:
-        _write_state(directory / STATE_FILE_NAME, state)
-    except OSError as exc:
-        state_written = False
-        messages.append(f"통합 보기 상태 파일을 쓰지 못했습니다: {exc}"[:300])
-    if state_written:
-        _remove_older_generations(root, keep=analysis_id)
-    step.update(
-        {
-            "status": "completed" if state_written else "failed_isolated",
-            "coverage": "complete" if summary.get("status") != "partial" else "partial",
-            "table_rows": table_counts(summary),
-            "elapsed_seconds": elapsed,
-            "warning_level": "warning" if messages else "none",
-            "warning_messages": messages,
-            "reused": False,
-        }
+    return messages, {"table_rows": table_counts(summary)}
+
+
+def run_derived_stage(
+    output_dir: Path,
+    *,
+    artifact_outputs: Mapping[str, Path],
+    artifact_payloads: Mapping[str, Mapping[str, object]] | None = None,
+    files_path: Path | None = None,
+    files_payload: Mapping[str, object] | None = None,
+) -> dict[str, object]:
+    """The derived engine as a run step (:func:`run_analysis_stage`)."""
+    return run_analysis_stage(
+        output_dir,
+        run_derived,
+        kind=DERIVED_ANALYSIS_KIND,
+        label=DERIVED_ANALYSIS_LABEL,
+        output_name="",
+        progress_label="통합 보기 만드는 중",
+        summary_keys=SUMMARY_STATE_KEYS,
+        # WHY: the full text can carry evidence paths or row fragments, so the step keeps the type and
+        # 100 characters of it (the traceback is in the log).
+        failure_text=lambda exc: f"통합 보기 단계 실패: {type(exc).__name__}: {str(exc)[:100]}",
+        results=_derived_results,
+        logger=LOGGER,
+        artifact_outputs=artifact_outputs,
+        artifact_payloads=artifact_payloads,
+        files_path=files_path,
+        files_payload=files_payload,
     )
-    return step

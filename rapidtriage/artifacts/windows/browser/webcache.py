@@ -7,6 +7,7 @@ from pathlib import Path
 from urllib.parse import urlparse
 
 from ....core.models import ArtifactRecord
+from ..._shared import unique_non_empty
 from ..._walk import sorted_evidence_files
 from ..browser_webcache import WEBCACHE_PARSER, decode_webcache
 from ..common import isoformat_from_timestamp
@@ -24,7 +25,6 @@ from .row_records import (
 )
 from .urls import search_term
 from .values import (
-    browser_unique_preserve_order,
     evidence_user_name,
     safe_browser_file_hashes,
     windows_browser_user_profile,
@@ -84,17 +84,6 @@ def collect_webcachev01_artifacts(root: Path) -> Iterable[ArtifactRecord]:
                     "marker families, URLs, domains, and paths; validate containers/records, timestamps, and deleted "
                     "state with a WebCache ESE decoder before reporting."
                 ),
-                "commercial_grade_ready": False,
-                "commercial_grade_blockers": [
-                    "wininet-container-schema-fixture-required",
-                    "trusted-webcache-parser-diff-required",
-                ]
-                if decoded.rows
-                else [
-                    "webcachev01-ese-catalog-row-decoder-required",
-                    "wininet-container-schema-fixture-required",
-                    "trusted-webcache-parser-diff-required",
-                ],
                 "webcache_decode": decode_summary,
             },
         )
@@ -195,4 +184,4 @@ def webcachev01_risk_flags(
     for item in page_map.get("page_marker_family_counts") or []:
         if isinstance(item, Mapping) and item.get("value"):
             flags.append(f"webcache-family:{item['value']}")
-    return browser_unique_preserve_order([str(flag) for flag in flags])
+    return unique_non_empty([str(flag) for flag in flags])

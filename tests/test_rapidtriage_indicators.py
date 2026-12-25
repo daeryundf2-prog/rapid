@@ -7,18 +7,18 @@ import unittest
 from pathlib import Path
 from unittest import mock
 
-from rapidtriage.cli import build_parser, main
+from rapidtriage.cli import main
 from rapidtriage.core import indicator_kernel
 from rapidtriage.core.case_db import open_case_database
 from rapidtriage.core.indicators import (
     build_indicator_summary,
-    ioc_ti_core_accuracy_gates,
     tokens,
 )
 from rapidtriage.core.indicators.field_policy import (
     EVIDENCE_NAMED_MAPS,
     EVIDENCE_PAYLOAD_MEMBERS,
 )
+from rapidtriage.core.indicators.row_walk import iter_scalar_contexts
 from rapidtriage.core.rules import annotate_artifacts_payload, parse_rule_set, values
 from rapidtriage.core.triage_rules import messenger
 from tests.test_rapidtriage_rule_engine import sha256_hex
@@ -77,14 +77,6 @@ class RapidTriageIndicatorsTests(unittest.TestCase):
         matched = {row["value"]: row.get("matched_rules") or [] for row in result["indicators"] if row["type"] == "domain"}
         self.assertEqual(matched, {"mail.naver.com": ["R"], "navercorp.com": []})
 
-    def test_parser_exposes_indicators_command(self) -> None:
-        parser = build_parser()
-        commands = parser._subparsers._group_actions[0].choices
-
-        self.assertIn("indicators", commands)
-        self.assertIn("--rules", commands["indicators"].format_help())
-        self.assertIn("--ti-feed", commands["indicators"].format_help())
-
     def test_run_writes_indicator_summary_and_cli_matches_rules(self) -> None:
         with tempfile.TemporaryDirectory() as tmp_dir:
             root = Path(tmp_dir) / "case-root"
@@ -138,111 +130,16 @@ class RapidTriageIndicatorsTests(unittest.TestCase):
             self.assertIndicatorMatchedRule(manual_payload, "download.example", "browser-download-ioc")
             self.assertIndicatorEnriched(manual_payload, "malicious.example", "unit-feed")
             self.assertEqual(manual_payload["summary"]["ti_feed_count"], 1)
-            self.assertIn("#63", manual_payload["summary"]["commercial_gap_ids"])
-            self.assertIn("#63", manual_payload["ti_enrichment_assessment"]["commercial_gap_ids"])
-            self.assertEqual(manual_payload["core_accuracy_gates"][0]["gap_id"], "#63")
-            self.assertIn("offline feed provenance", manual_payload["core_accuracy_gates"][0]["satisfied_checks"])
-            self.assertIn("local-only/no-external-call warning", manual_payload["core_accuracy_gates"][0]["satisfied_checks"])
-            self.assertIn("ioc-ti enrichment manifest", manual_payload["core_accuracy_gates"][0]["satisfied_checks"])
-            self.assertIn("indicator row hashes", manual_payload["core_accuracy_gates"][0]["satisfied_checks"])
-            self.assertIn("feed manifest hashes", manual_payload["core_accuracy_gates"][0]["satisfied_checks"])
-            self.assertIn("ioc-ti report-grade validation plan", manual_payload["core_accuracy_gates"][0]["satisfied_checks"])
-            self.assertIn("ioc-ti report-grade ready slots", manual_payload["core_accuracy_gates"][0]["satisfied_checks"])
-            enrichment_manifest = manual_payload["ioc_ti_enrichment_manifest"]
-            self.assertEqual(enrichment_manifest["manifest_version"], "ioc-ti-enrichment-manifest-v1")
-            self.assertEqual(manual_payload["ioc_ti_enrichment_manifest_hash"], enrichment_manifest["manifest_hash"])
-            self.assertGreaterEqual(enrichment_manifest["indicator_row_hash_count"], 1)
-            self.assertEqual(enrichment_manifest["feed_manifest_hash_count"], 1)
-            ioc_ti_plan = manual_payload["ioc_ti_report_grade_validation_plan"]
-            self.assertEqual(ioc_ti_plan["profile_version"], "ioc-ti-report-grade-validation-plan-v1")
-            self.assertEqual(ioc_ti_plan["item_number"], 63)
-            self.assertEqual(ioc_ti_plan["gap_id"], "#63")
-            self.assertEqual(ioc_ti_plan["plan_context"], "indicator-summary")
-            self.assertEqual(ioc_ti_plan["ioc_ti_enrichment_manifest_sha256"], enrichment_manifest["manifest_hash"])
-            self.assertEqual(ioc_ti_plan["validation_plan_sha256"], manual_payload["ioc_ti_report_grade_validation_plan_hash"])
-            self.assertEqual(manual_payload["report_grade_ready_slot_count"], 6)
-            self.assertEqual(manual_payload["report_grade_blocking_slot_count"], 6)
-            self.assertEqual(ioc_ti_plan["ready_slot_count"], 6)
-            self.assertEqual(ioc_ti_plan["blocking_slot_count"], 6)
-            self.assertEqual(ioc_ti_plan["validation_status"], "report-validation-blocked")
-            self.assertFalse(ioc_ti_plan["commercial_grade"])
-            ioc_ti_slots = {slot["slot_id"]: slot for slot in ioc_ti_plan["validation_slots"]}
-            self.assertEqual(ioc_ti_slots["ioc-ti-local-only-boundary-recorded"]["status"], "complete")
-            self.assertEqual(ioc_ti_slots["ioc-ti-feed-provenance-recorded"]["status"], "complete")
-            self.assertEqual(ioc_ti_slots["ioc-ti-feed-manifest-hashes"]["status"], "complete")
-            self.assertEqual(ioc_ti_slots["ioc-ti-trusted-enrichment-diff"]["status"], "external-required")
-            self.assertIn("signed-ti-feed-package-required", ioc_ti_plan["blockers"])
-            self.assertIn("trusted-ioc-ti-enrichment-diff-required", ioc_ti_plan["blockers"])
-            ioc_uplift = manual_payload["commercial_uplift_evidence"]
-            self.assertEqual(ioc_uplift["batch_id"], "commercial-uplift-061-065")
-            self.assertEqual(ioc_uplift["item_numbers"], [63])
-            self.assertIn("offline feed provenance", ioc_uplift["passed_validation_check_ids"])
-            self.assertIn("trusted-ioc-ti-enrichment-diff-missing", ioc_uplift["failed_validation_check_ids"])
-            self.assertFalse(ioc_uplift["large_data_controls"]["external_ti_api_calls"])
-            self.assertEqual(
-                ioc_uplift["large_data_controls"]["ioc_ti_enrichment_manifest_hash"],
-                enrichment_manifest["manifest_hash"],
-            )
-            self.assertEqual(
-                ioc_uplift["large_data_controls"]["ioc_ti_report_grade_validation_plan_hash"],
-                ioc_ti_plan["validation_plan_sha256"],
-            )
-            self.assertEqual(ioc_uplift["large_data_controls"]["ioc_ti_report_grade_ready_slot_count"], 6)
-            self.assertEqual(ioc_uplift["large_data_controls"]["ioc_ti_report_grade_blocking_slot_count"], 6)
-            self.assertGreaterEqual(ioc_uplift["large_data_controls"]["indicator_row_hash_count"], 1)
-            self.assertEqual(
-                ioc_uplift["reportability_decision"]["decision"],
-                "do-not-report-ioc-enrichment-as-live-ti-verdict",
-            )
-            self.assertEqual(ioc_uplift["reportability_decision"]["allowed_use"], "offline-ioc-ti-triage-pivot")
-            self.assertEqual(
-                ioc_uplift["reportability_decision"]["ioc_ti_report_grade_validation_plan_hash"],
-                ioc_ti_plan["validation_plan_sha256"],
-            )
-            self.assertFalse(manual_payload["indicator_native_capabilities"]["external_ti_api_calls"])
             self.assertEqual(manual_payload["ti_feed_sources"][0]["name"], "unit-ti-plugin")
             self.assertEqual(manual_payload["ti_feed_sources"][0]["version"], "2026.04")
             self.assertEqual(manual_payload["ti_feed_sources"][0]["size_bytes"], ti_feed.stat().st_size)
             self.assertEqual(len(manual_payload["ti_feed_sources"][0]["sha256"]), 64)
-            self.assertIn("#63", manual_payload["ti_feed_sources"][0]["commercial_gap_ids"])
-            self.assertEqual(
-                manual_payload["ti_feed_sources"][0]["ti_feed_manifest"]["manifest_version"],
-                "ioc-ti-feed-manifest-v1",
-            )
-            self.assertEqual(
-                manual_payload["ti_feed_sources"][0]["ti_feed_manifest_hash"],
-                manual_payload["ti_feed_sources"][0]["ti_feed_manifest"]["manifest_hash"],
-            )
-            self.assertGreaterEqual(manual_payload["ti_feed_sources"][0]["ti_feed_manifest"]["feed_row_hash_count"], 1)
             self.assertGreaterEqual(manual_payload["summary"]["indicator_count"], 3)
             self.assertGreaterEqual(manual_payload["summary"]["ioc_scanner_hit_count"], 3)
             self.assertGreaterEqual(manual_payload["summary"]["ioc_scanner_rule_count"], 2)
             self.assertGreaterEqual(manual_payload["summary"]["enriched_indicator_count"], 1)
-            self.assertTrue(manual_payload["indicator_native_capabilities"]["rule_based_ioc_scanner"])
-            self.assertTrue(manual_payload["indicator_native_capabilities"]["bounded_file_content_keyword_scanning"])
-            self.assertTrue(manual_payload["indicator_native_capabilities"]["yara_string_rule_import"])
-            self.assertFalse(manual_payload["indicator_native_capabilities"]["yara_compatible_full_grammar"])
             self.assertIocScannerHit(manual_payload, "credential-url-hit", "domain", "malicious.example")
             self.assertIocScannerHit(manual_payload, "payload-sha256", "hash", sha256_hex(payload_installer))
-            self.assertEqual(manual_payload["ioc_scanner_manifest"]["manifest_version"], "ioc-scanner-manifest-v1")
-            self.assertEqual(
-                manual_payload["ioc_scanner_manifest_hash"],
-                manual_payload["ioc_scanner_manifest"]["manifest_hash"],
-            )
-            self.assertIn("native-yara-full-grammar-engine", manual_payload["ioc_scanner_manifest"]["blockers"])
-            enriched_indicator = next(item for item in manual_payload["indicators"] if item.get("ti_enrichment"))
-            self.assertEqual(enriched_indicator["ioc_ti_indicator_manifest"]["manifest_version"], "ioc-ti-indicator-manifest-v1")
-            self.assertEqual(
-                enriched_indicator["ioc_ti_indicator_manifest_hash"],
-                enriched_indicator["ioc_ti_indicator_manifest"]["manifest_hash"],
-            )
-            self.assertEqual(enriched_indicator["indicator_row_hash"], enriched_indicator["ioc_ti_indicator_manifest"]["indicator_row_hash"])
-            trusted_gates = ioc_ti_core_accuracy_gates(
-                indicators=manual_payload["indicators"],
-                ti_feed_sources=manual_payload["ti_feed_sources"],
-                trusted_diff={"status": "pass"},
-            )
-            self.assertIn("trusted IOC/TI enrichment diff pass", trusted_gates[0]["satisfied_checks"])
 
             search_output = Path(tmp_dir) / "search.json"
             self.assertEqual(
@@ -282,7 +179,7 @@ class RapidTriageIndicatorsTests(unittest.TestCase):
             )
             self.assertGreaterEqual(case_scanner_search["summary"]["match_count"], 1)
 
-    def test_yara_lite_string_rules_feed_ioc_scanner_manifest(self) -> None:
+    def test_yara_lite_string_rules_feed_the_ioc_scanner(self) -> None:
         with tempfile.TemporaryDirectory() as tmp_dir:
             root = Path(tmp_dir) / "case-root"
             output_dir = Path(tmp_dir) / "run-out"
@@ -317,12 +214,8 @@ rule CredentialLeak {
             )
 
             payload = json.loads(output.read_text(encoding="utf-8"))
-            self.assertTrue(payload["indicator_native_capabilities"]["yara_string_rule_import"])
-            self.assertFalse(payload["indicator_native_capabilities"]["native_yara_engine_integration"])
-            self.assertEqual(payload["ioc_scanner_manifest"]["rule_set_format"], "yara-lite")
-            self.assertTrue(payload["ioc_scanner_manifest"]["yara_string_rule_import"])
-            self.assertGreaterEqual(payload["ioc_scanner_manifest"]["rule_set_rule_count"], 2)
-            self.assertIn("native-yara-full-grammar-engine", payload["ioc_scanner_manifest"]["blockers"])
+            self.assertTrue(payload["summary"]["yara"]["string_rule_import"])
+            self.assertGreaterEqual(payload["summary"]["rule_count"], 2)
             self.assertIocScannerHit(payload, "CredentialLeak", "domain", "malicious.example")
 
     def assertIndicatorPresent(self, payload: dict[str, object], indicator_type: str, value: str) -> None:
@@ -344,8 +237,6 @@ rule CredentialLeak {
                 self.assertEqual(enrichment.get("feed_name"), "unit-ti-plugin")
                 self.assertEqual(enrichment.get("feed_version"), "2026.04")
                 self.assertIn(enrichment.get("matched_on"), {"exact", "url-host-domain"})
-                self.assertIn("#63", indicator["commercial_gap_ids"])
-                self.assertIn("#63", enrichment["commercial_gap_ids"])
                 self.assertEqual(enrichment["validation_status"], "analyst-feed-provenance-review-required")
                 return
         self.fail(f"expected indicator {value!r} to be enriched by {source!r}")
@@ -399,6 +290,18 @@ REPEATED_PAYLOAD_MEMBERS = {
     },
     "docs": {"ioc_hits", "matched_rules"},
 }
+
+
+class SourceReferenceIndicatorTests(unittest.TestCase):
+    def test_a_cut_source_line_adds_no_indicator(self) -> None:
+        # WHY: provenance: line_preview is cut at 240 characters, so a host name in it can end early.
+        details = {
+            "command": "curl https://files.partner.company/get",
+            "line_references": [{"field": "command", "line_number": 1, "line_preview": "curl https://files.partner.com"}],
+            "binary_offset_references": [{"field": "command", "text_preview": "files.partner.co"}],
+        }
+        texts = [text for _, text, _ in iter_scalar_contexts({"details": details}, "/artifacts/0")]
+        self.assertEqual(texts, ["curl https://files.partner.company/get"])
 
 
 class IndicatorPayloadHeadTests(unittest.TestCase):

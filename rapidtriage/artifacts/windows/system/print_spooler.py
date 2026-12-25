@@ -83,12 +83,6 @@ def collect_print_spooler_artifacts(root: Path) -> Iterable[ArtifactRecord]:
                 "risk_flags": print_spooler_risk_flags(spooler_profile, companion_profile),
                 "validation_required": True,
                 "validation_guidance": "SPL/SHD file is inventoried with bounded metadata pivots and timestamps. Validate printed document identity, owner, and printer using spool structures, print EVTX, and source document metadata before report-grade claims.",
-                "commercial_grade_ready": False,
-                "commercial_grade_blockers": [
-                    "spl-shd-full-binary-structure-decoder-required",
-                    "printer-driver-spool-fixture-required",
-                    "print-eventlog-correlation-required",
-                ],
             },
         )
 

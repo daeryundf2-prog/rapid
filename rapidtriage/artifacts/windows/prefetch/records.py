@@ -8,23 +8,14 @@ from pathlib import Path, PureWindowsPath
 
 from ....core.models import ArtifactRecord
 from ..._shared import hashed_source_or_refusal, mapping_field
-from ..common import build_forensic_review, isoformat_from_timestamp
+from ..common import isoformat_from_timestamp
 from ..filesystem import CONTENT_KIND_LABELS_KO, sniff_content_kind
 from .constants import (
     MAM_RUN_OUTPUT_BUDGET,
     MAX_PREFETCH_FILE_BYTES,
+    MAX_PREFETCH_SCAN_BYTES,
     PARSER_VERSION,
-    PREFETCH_COMMERCIAL_BLOCKERS,
-    PREFETCH_NATIVE_CAPABILITIES,
-    PREFETCH_REPORT_GRADE_BLOCKERS,
     PROVIDER_NAME,
-)
-from .review import (
-    prefetch_commercial_uplift_evidence,
-    prefetch_core_accuracy_gates,
-    prefetch_report_grade_assessment,
-    prefetch_validation_matrix,
-    with_prefetch_depth_manifest,
 )
 from .scca import prefetch_volume_device_path
 from .values import executable_hint, prefetch_hash_hint, resolved_path_text
@@ -178,23 +169,12 @@ def build_prefetch_file_record(
     """The ``prefetch-file`` row of one decoded ``.pf``; ``header`` no longer holds the uncapped lists."""
     filename_executable_hint = executable_hint(path.name)
     header_executable_name = str(header.get("header_executable_name") or "")
-    validation_checks = header.get("prefetch_validation_checks") or {}
-    validation_matrix = prefetch_validation_matrix(validation_checks)
-    report_grade = prefetch_report_grade_assessment(validation_checks)
-    core_accuracy_gates = prefetch_core_accuracy_gates(
-        {
-            "source_path": resolved_path_text(path),
-            "source_hashes": source_hashes,
-            "validation_checks": validation_checks,
-            **header,
-        }
-    )
     return ArtifactRecord(
         provider=PROVIDER_NAME,
         artifact_type="prefetch-file",
         path=resolved_path_text(path),
         supported=True,
-        details=with_prefetch_depth_manifest({
+        details={
             "parser": "windows-prefetch-inventory",
             "parser_version": PARSER_VERSION,
             "artifact_type": "prefetch-file",
@@ -221,46 +201,13 @@ def build_prefetch_file_record(
             "timestamp_kind": "run",
             "evidence_strength": "execution-indicator",
             "validation_required": True,
-            "core_accuracy_gates": core_accuracy_gates,
-            "commercial_grade_ready": False,
-            "commercial_grade_blockers": list(PREFETCH_REPORT_GRADE_BLOCKERS),
-            "commercial_readiness_blockers": list(PREFETCH_COMMERCIAL_BLOCKERS),
-            "prefetch_validation_matrix": validation_matrix,
-            "prefetch_report_grade_assessment": report_grade,
-            "prefetch_native_capabilities": dict(PREFETCH_NATIVE_CAPABILITIES),
-            "commercial_uplift_evidence": prefetch_commercial_uplift_evidence(
-                {
-                    "source_path": resolved_path_text(path),
-                    "source_hashes": source_hashes,
-                    "artifact_type": "prefetch-file",
-                    "prefetch_validation_matrix": validation_matrix,
-                    "prefetch_report_grade_assessment": report_grade,
-                    "size": stat_result.st_size,
-                    "referenced_path_count": header.get("referenced_path_count", 0),
-                    "prefetch_version": header.get("prefetch_version", 0),
-                    "prefetch_section_bounds_profile": header.get("prefetch_section_bounds_profile", {}),
-                }
-            ),
-            "forensic_review": build_forensic_review(
-                gap_id="#16",
-                artifact_goal="Prefetch execution, run count, last-run, volume and file-reference evidence",
-                primary_evidence=[
-                    f"executable={header_executable_name or filename_executable_hint}",
-                    f"version={header.get('prefetch_version', '')}",
-                    f"run_count={header.get('run_count', 0)}",
-                    f"last_run_at={header.get('last_run_at', '')}",
-                    f"referenced_paths={header.get('referenced_path_count', 0)}",
-                ],
-                validation_required=True,
-                report_grade_assessment=report_grade,
-                blockers=PREFETCH_REPORT_GRADE_BLOCKERS,
-                caveats=[
-                    "Execution indicator only; correlate with Amcache, ShimCache, SRUM, BAM, EVTX, MFT and USN.",
-                    "File metrics and volume table are decoded natively but not yet diffed against a PECmd known-answer corpus.",
-                ],
-            ),
+            "legal_limitations": [
+                "A Prefetch file shows that the program started; it does not show who started it.",
+                "Trace-chain entries are counted, not interpreted.",
+                f"Without a readable file-metrics or filename section, paths come from a string scan of the first {MAX_PREFETCH_SCAN_BYTES // 1024} KiB.",
+            ],
             "note": "Prefetch triage parser uses version-specific common-header offsets plus bounded native candidates; validate critical findings with a dedicated parser such as PECmd.",
-        }),
+        },
     )
 
 
@@ -274,25 +221,12 @@ def build_prefetch_reference_record(
     source_offset: int | None = None,
 ) -> ArtifactRecord:
     executable_name = str(header.get("header_executable_name") or executable_hint(path.name))
-    validation_checks = header.get("prefetch_validation_checks") or {}
-    validation_matrix = prefetch_validation_matrix(validation_checks)
-    report_grade = prefetch_report_grade_assessment(validation_checks)
-    core_accuracy_gates = prefetch_core_accuracy_gates(
-        {
-            "source_path": resolved_path_text(path),
-            "source_hashes": dict(source_hashes),
-            "source_index": index,
-            "validation_checks": validation_checks,
-            **header,
-            "referenced_path": referenced_path,
-        }
-    )
     return ArtifactRecord(
         provider=PROVIDER_NAME,
         artifact_type="prefetch-reference",
         path=resolved_path_text(path),
         supported=True,
-        details=with_prefetch_depth_manifest({
+        details={
             "parser": "windows-prefetch-reference",
             "parser_version": PARSER_VERSION,
             "artifact_type": "prefetch-reference",
@@ -323,40 +257,7 @@ def build_prefetch_reference_record(
             "load_order_index": index,
             "evidence_strength": "prefetch-file-reference",
             "validation_required": True,
-            "core_accuracy_gates": core_accuracy_gates,
-            "commercial_grade_ready": False,
-            "commercial_grade_blockers": list(PREFETCH_REPORT_GRADE_BLOCKERS),
-            "commercial_readiness_blockers": list(PREFETCH_COMMERCIAL_BLOCKERS),
-            "prefetch_validation_matrix": validation_matrix,
-            "prefetch_report_grade_assessment": report_grade,
-            "prefetch_native_capabilities": dict(PREFETCH_NATIVE_CAPABILITIES),
-            "commercial_uplift_evidence": prefetch_commercial_uplift_evidence(
-                {
-                    "source_path": resolved_path_text(path),
-                    "source_hashes": dict(source_hashes),
-                    "source_index": index,
-                    "artifact_type": "prefetch-reference",
-                    "prefetch_validation_matrix": validation_matrix,
-                    "prefetch_report_grade_assessment": report_grade,
-                    "referenced_path": referenced_path,
-                    "prefetch_version": header.get("prefetch_version", 0),
-                    "prefetch_section_bounds_profile": header.get("prefetch_section_bounds_profile", {}),
-                }
-            ),
-            "forensic_review": build_forensic_review(
-                gap_id="#16",
-                artifact_goal="Prefetch referenced file/volume pivot evidence",
-                primary_evidence=[
-                    f"executable={executable_name}",
-                    f"referenced_path={referenced_path}",
-                    f"last_run_at={header.get('last_run_at', '')}",
-                ],
-                validation_required=True,
-                report_grade_assessment=report_grade,
-                blockers=PREFETCH_REPORT_GRADE_BLOCKERS,
-                caveats=["Reference rows are bounded native string pivots, not complete decoded file metrics entries."],
-            ),
             "validation_guidance": "Prefetch reference rows are recovered from bounded native strings; validate complete file metrics and volumes with PECmd before final testimony.",
             "raw_preview": referenced_path,
-        }, summary_only=True),
+        },
     )

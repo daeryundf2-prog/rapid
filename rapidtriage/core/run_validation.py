@@ -88,12 +88,6 @@ def attach_validation_diff_outputs(
         "attachment_count": len(previous_rows) + len(rows),
         "items": [*previous_rows, *rows],
         "reportability": "validation-diff-attachment-inventory",
-        "commercial_grade_ready": False,
-        "blockers": [
-            "attached-diff-must-pass-cross-tool-validation",
-            "independent-reviewer-signoff-required",
-            "source-evidence-hash-and-tool-command-required",
-        ],
     }
     attachment_manifest["manifest_hash"] = hashlib.sha256(
         json.dumps(attachment_manifest, ensure_ascii=False, sort_keys=True).encode("utf-8", "backslashreplace")

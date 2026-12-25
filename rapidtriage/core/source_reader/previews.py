@@ -4,11 +4,9 @@ from __future__ import annotations
 
 import hashlib
 import zipfile
-from collections.abc import Mapping
 from pathlib import Path
 
 from ..docs import SUPPORTED_DOC_EXTS, extract_text
-from ..source_paths import is_relative_to
 from ..zip_members import ARCHIVED_SOURCE_SEPARATOR, SourceReadError, find_zip_entry
 from ..zip_names import (
     ZIP_DIRECTORY_ERRORS,
@@ -16,11 +14,8 @@ from ..zip_names import (
     zip_datetime_iso,
     zip_entry_name,
 )
-from .citation import build_source_locator
 from .constants import (
-    DEFAULT_MAX_TEXT_CHARS,
     MAX_ARCHIVED_SOURCE_ENTRY_BYTES,
-    SOURCE_READ_PROFILE_VERSION,
 )
 from .values import is_probably_binary, is_probably_binary_bytes
 
@@ -116,19 +111,6 @@ def build_archived_source_preview(
     else:
         preview = hex_preview_payload_from_bytes(blob, hex_bytes=hex_bytes, total_size=info.file_size)
     preview.update(entry_metadata)
-    preview["core_accuracy_gates"] = {
-        "component": "source-read-zip-entry-locator",
-        "satisfied_checks": [
-            "zip entry read without extraction",
-            "entry size cap enforced",
-            "entry crc and hashes emitted",
-            "container path and entry locator preserved",
-        ],
-        "remaining_blockers": [
-            "archive completeness and original evidence container provenance must be validated separately",
-            "nested archives and encrypted zip entries are not expanded by source-read",
-        ],
-    }
     return preview, entry_metadata
 
 
@@ -188,35 +170,4 @@ def hex_preview_payload_from_bytes(blob: bytes, *, hex_bytes: int, total_size: i
         "preview_sha256": hashlib.sha256(blob).hexdigest() if blob else "",
         "truncated": total_size > len(blob),
         "message": "Binary/large-file hex preview is available.",
-    }
-
-
-def forensic_read_profile(
-    *,
-    source_path: Path,
-    analysis_root: Path,
-    preview: Mapping[str, object],
-    hashes: Mapping[str, str],
-    include_hashes: bool,
-) -> dict[str, object]:
-    return {
-        "profile_version": SOURCE_READ_PROFILE_VERSION,
-        "read_mode": "read-only-bounded-preview",
-        "source_scope": "completed-run-analysis-root",
-        "path_inside_analysis_root": is_relative_to(source_path, analysis_root),
-        "preview_type": str(preview.get("preview_type") or ""),
-        "source_locator_type": str(build_source_locator(preview).get("locator_type") or ""),
-        "container_type": str(preview.get("container_type") or ""),
-        "archive_entry_name": str(preview.get("archive_entry_name") or ""),
-        "hashes_computed": bool(hashes),
-        "hash_algorithms": sorted(hashes) if hashes else [],
-        "hashes_requested": include_hashes,
-        "safe_for_large_case": preview.get("preview_type") == "sqlite-table"
-        or bool(preview.get("truncated"))
-        or source_path.stat().st_size <= DEFAULT_MAX_TEXT_CHARS,
-        "limitations": [
-            "Preview may be truncated to keep analysis responsive.",
-            "Source preview does not replace original evidence image/container provenance.",
-            "Binary preview is a bounded hex sample unless a dedicated parser/viewer exists.",
-        ],
     }

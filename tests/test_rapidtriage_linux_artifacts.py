@@ -7,7 +7,7 @@ from pathlib import Path
 
 from rapidtriage.artifacts.journald import JournaldProvider
 from rapidtriage.artifacts.linux import LinuxSystemArtifactsProvider
-from rapidtriage.cli import build_parser, main
+from rapidtriage.cli import main
 from rapidtriage.core.derived.engine import read_key
 from rapidtriage.core.triage_rules.catalog import load_catalog
 
@@ -80,13 +80,6 @@ class RapidTriageLinuxArtifactsTests(unittest.TestCase):
             (1, "42", ""),
             (2, "43", "2023-11-14T22:13:20.345000+00:00"),
         ])
-
-    def test_parser_exposes_linux_system_collector_kind(self) -> None:
-        parser = build_parser()
-        commands = parser._subparsers._group_actions[0].choices
-        help_text = commands["artifacts"].format_help()
-
-        self.assertIn("linux-system", help_text)
 
     def test_linux_system_collector_extracts_ir_artifacts(self) -> None:
         with tempfile.TemporaryDirectory() as tmp_dir:

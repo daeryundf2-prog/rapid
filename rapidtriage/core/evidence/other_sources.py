@@ -32,8 +32,6 @@ class FolderAdapter:
             if source.is_dir()
             else ["Select a mounted/exported evidence folder or a recognized evidence image."],
             warnings=[] if source.is_dir() else ["Path is not a directory."],
-            external_validation_required=False,
-            commercial_grade_ready=False,
             limitations=["Folder scan correctness depends on the analyst-provided mounted/exported evidence root."],
             safety_notes=["RapidTriage treats folder input as read-only and writes outputs outside the source tree."],
         )
@@ -66,7 +64,6 @@ class MobilePackageAdapter:
                 "Scan the exported folder and ingest APKs, documents, media, and browser/app databases where present.",
             ],
             warnings=["Full mobile extraction package import is not implemented yet."],
-            external_validation_required=True,
         )
 
 
@@ -100,7 +97,6 @@ class MemoryDumpAdapter:
                 "Run rapidtriage artifacts --kind memory-volatility on the exported output folder.",
             ],
             warnings=["RapidTriage does not directly analyze raw memory dumps yet."],
-            external_validation_required=True,
         )
 
 
@@ -126,5 +122,4 @@ class UnsupportedAdapter:
                 "Mount/export the contents to a folder and run RapidTriage on that folder.",
             ],
             warnings=["Unknown evidence format."],
-            external_validation_required=True,
         )

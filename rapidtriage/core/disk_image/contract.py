@@ -5,27 +5,6 @@ from __future__ import annotations
 RAW_IMAGE_SUFFIXES = (".dd", ".raw", ".img", ".001", ".000", ".0000", ".0001", ".00001", ".ima")
 RAW_IMAGE_REQUIRED_TOOLS = ("mmls", "tsk_recover")
 RAW_IMAGE_STAGE_CHECKPOINT_VERSION = "raw-image-stage-checkpoint-v2"
-RAW_SPLIT_WORKFLOW_MANIFEST_VERSION = "raw-split-integrated-workflow-manifest-v1"
-RAW_SPLIT_REPORT_GRADE_VALIDATION_PLAN_VERSION = "raw-split-report-grade-validation-plan-v1"
-RAW_IMAGE_NATIVE_CAPABILITIES = {
-    "split_segment_discovery": True,
-    "split_gap_warning": True,
-    "source_integrity_preflight": True,
-    "partition_table_enumeration": True,
-    "sleuthkit_filesystem_recovery": True,
-    "whole_image_fallback": True,
-    "native_partition_filesystem_parser": False,
-    "encrypted_volume_unlock_workflow": False,
-    "volume_shadow_native_handling": False,
-    "large_known_answer_validation_corpus": False,
-}
-RAW_IMAGE_REPORT_GRADE_BLOCKERS = [
-    "native-partition-filesystem-parser-not-implemented",
-    "split-image-gap-and-damaged-set-known-answer-validation-required",
-    "encrypted-volume-unlock-workflow-not-implemented",
-    "volume-shadow-native-handling-not-implemented",
-    "large-raw-image-known-answer-corpus-required",
-]
 
 
 class DiskImageExtractionError(RuntimeError):

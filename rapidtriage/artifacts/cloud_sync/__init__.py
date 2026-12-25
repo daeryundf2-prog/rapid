@@ -72,7 +72,7 @@ from .odl import (
 )
 from .provider import CloudSyncClientsProvider
 from .sqlite_schema import chain_from_parent, sqlite_tables
-from .values import CloudSyncParseError, as_int, epoch_to_iso
+from .values import CloudSyncParseError, epoch_to_iso
 
 __all__ = [
     "CLIENT_LABELS",
@@ -84,7 +84,6 @@ __all__ = [
     "CloudSyncCollector",
     "CloudSyncParseError",
     "LogKeywordScan",
-    "as_int",
     "bounded_gunzip",
     "chain_from_parent",
     "classify_client_path",

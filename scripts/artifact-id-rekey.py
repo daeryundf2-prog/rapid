@@ -8,11 +8,11 @@
 #
 # ------------------
 """Read-only re-key table for ``artifact_record.artifact_id`` across the scheme changes
-content-sha256-v2 -> -v3 -> -v4 (docs/rapidtriage-output-schemas.md).
+content-sha256-v2 -> -v3 -> -v4 -> -v5 (docs/rapidtriage-output-schemas.md).
 
 For every stored row it recomputes the id under each scheme and lists the rows whose ids differ
-(rows that carry decoder-engine provenance keys, ``native_*_engine*``, or the host times of an
-extracted copy), with the schemes the stored id matches. Outputs written by builds between PR #113
+(rows that carry decoder-engine provenance keys, ``native_*_engine*``, the host times of an
+extracted copy, a parser version or statements of the program about the row), with the schemes the stored id matches. Outputs written by builds between PR #113
 and the v3 bump say ``content-sha256-v2`` but hold v3 ids; ``stored_matches`` tells them apart.
 Rows are read from the JSONL file next to the output (``records_file``) when it is there, so a
 copied run folder is read, not the folder it was copied from. The report goes to stdout only.
@@ -81,7 +81,7 @@ def rekey_output(path: Path) -> dict[str, object]:
 
 
 def main(argv: list[str] | None = None) -> int:
-    parser = argparse.ArgumentParser(description="Re-key table of artifact ids across content-sha256-v2, -v3 and -v4.")
+    parser = argparse.ArgumentParser(description="Re-key table of artifact ids across content-sha256-v2, -v3, -v4 and -v5.")
     parser.add_argument("outputs", nargs="+", type=Path, help="per-kind artifacts output files (rapidtriage-artifacts-<kind>.json)")
     args = parser.parse_args(argv)
     missing = [str(path) for path in args.outputs if not path.is_file()]

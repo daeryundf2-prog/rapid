@@ -18,7 +18,6 @@ from .constants import (
     SEARCH_DB_PATH,
     SEARCH_EDB_PATH,
     SUPPORTED_EXPORT_SUFFIXES,
-    WINDOWS_SEARCH_EDB_BLOCKERS,
 )
 from .edb_candidates import build_edb_candidate_records
 from .exports import build_search_index_entry
@@ -185,7 +184,6 @@ def build_search_index_summary(root: Path, records: Sequence[ArtifactRecord]) ->
                 "signature_valid": bool(dict(details.get("ese_header") or {}).get("signature_valid")),
                 "extracted_string_count": hit_count,
                 "native_candidate_metadata": dict(details.get("native_candidate_metadata") or {}),
-                "commercial_grade_ready": bool(details.get("commercial_grade_ready")),
                 "risk_flags": list(details.get("risk_flags") or [])[:10],
             }
         )
@@ -218,7 +216,6 @@ def build_search_index_summary(root: Path, records: Sequence[ArtifactRecord]) ->
             ],
             "edb_string_hit_count": edb_string_hit_count,
             "edb_inventory": edb_inventory,
-            "commercial_grade_ready": False,
-            "commercial_grade_blockers": WINDOWS_SEARCH_EDB_BLOCKERS if edb_files else [],
+            "validation_required": bool(edb_files),
         },
     )

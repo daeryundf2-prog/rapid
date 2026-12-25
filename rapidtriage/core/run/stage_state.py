@@ -98,8 +98,6 @@ class RunPaths:
         self.scheduler = output_dir / "rapidtriage-parser-scheduler.json"
         self.parser_crash_ledger = output_dir / "rapidtriage-parser-crash-isolation.json"
         self.memory_cap_ledger = output_dir / "rapidtriage-memory-cap-enforcement.json"
-        self.preview_sandbox_policy = output_dir / "rapidtriage-preview-sandbox-policy.json"
-        self.sqlite_fts_optimization = output_dir / "rapidtriage-sqlite-fts-optimization.json"
 
     def artifact(self, kind: str) -> Path:
         return self.artifacts_dir / f"rapidtriage-artifacts-{kind}.json"

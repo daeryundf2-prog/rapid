@@ -9,7 +9,7 @@ from pathlib import Path
 
 from ...core.evidence_json import evidence_json
 from ...core.submission import compute_hashes
-from .._shared import JSON_READ_ERRORS, mapping_field
+from .._shared import JSON_READ_ERRORS, int_or_none, mapping_field
 from .constants import AV_EXTENSIONS, CODEC_METADATA_SIDECAR_MAX_BYTES
 from .pixels import preview_image_profile
 from .text_sidecars import (
@@ -17,7 +17,7 @@ from .text_sidecars import (
     ocr_sidecar_candidates,
     translation_sidecar_candidates,
 )
-from .values import parse_float, parse_int
+from .values import parse_float
 
 
 def media_preview_candidates(path: Path) -> Iterator[Path]:
@@ -135,8 +135,8 @@ def codec_format_profile(payload: Mapping[str, object]) -> dict[str, object]:
         "format_name": str(format_row.get("format_name", ""))[:120],
         "format_long_name": str(format_row.get("format_long_name", ""))[:180],
         "duration_seconds": parse_float(format_row.get("duration")),
-        "size": parse_int(format_row.get("size")),
-        "bit_rate": parse_int(format_row.get("bit_rate")),
+        "size": int_or_none(format_row.get("size")),
+        "bit_rate": int_or_none(format_row.get("bit_rate")),
     }
 
 
@@ -150,16 +150,16 @@ def codec_stream_profiles(payload: Mapping[str, object], *, limit: int = 20) -> 
             continue
         profiles.append(
             {
-                "index": parse_int(stream.get("index")),
+                "index": int_or_none(stream.get("index")),
                 "codec_type": str(stream.get("codec_type", ""))[:60],
                 "codec_name": str(stream.get("codec_name", ""))[:120],
                 "codec_long_name": str(stream.get("codec_long_name", ""))[:180],
-                "width": parse_int(stream.get("width")),
-                "height": parse_int(stream.get("height")),
-                "sample_rate": parse_int(stream.get("sample_rate")),
-                "channels": parse_int(stream.get("channels")),
+                "width": int_or_none(stream.get("width")),
+                "height": int_or_none(stream.get("height")),
+                "sample_rate": int_or_none(stream.get("sample_rate")),
+                "channels": int_or_none(stream.get("channels")),
                 "duration_seconds": parse_float(stream.get("duration")),
-                "bit_rate": parse_int(stream.get("bit_rate")),
+                "bit_rate": int_or_none(stream.get("bit_rate")),
             }
         )
     return profiles

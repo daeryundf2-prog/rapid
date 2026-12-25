@@ -24,45 +24,20 @@ except ModuleNotFoundError as exc:
 
 if HAS_FASTAPI:
     from rapidtriage.api.app import create_app
-from rapidtriage.cli import build_parser, main, run_web_server
-from rapidtriage.core.backup import (
-    backup_restore_core_accuracy_gates,
-)
+from rapidtriage.cli import main, run_web_server
 from rapidtriage.core.case_db import SCHEMA_VERSION
 from rapidtriage.core.crash import (
-    crash_report_core_accuracy_gates,
     write_crash_report,
 )
 from rapidtriage.core.jobs import (
     RunJobStore,
     RunRequest,
-    cancellation_retry_assessment,
-    job_queue_core_accuracy_gates,
 )
 from rapidtriage.core.sample_case import run_sample_workflow
 from tests import no_browser  # noqa: F401 - no test opens a real browser
 
 
 class RapidTriageOpsTests(unittest.TestCase):
-    def test_parser_exposes_benchmark_and_case_catalog(self) -> None:
-        commands = build_parser()._subparsers._group_actions[0].choices
-
-        self.assertIn("benchmark", commands)
-        self.assertIn("--file-count", commands["benchmark"].format_help())
-        self.assertIn("--resume", commands["benchmark"].format_help())
-        self.assertIn("case-catalog", commands)
-        self.assertIn("--add-run", commands["case-catalog"].format_help())
-        self.assertIn("validation", commands)
-        self.assertIn("--output-dir", commands["validation"].format_help())
-        self.assertIn("cross-tool-validate", commands)
-        self.assertIn("--reference-output", commands["cross-tool-validate"].format_help())
-        self.assertIn("image-workflow-validate", commands)
-        self.assertIn("--item-number", commands["image-workflow-validate"].format_help())
-        self.assertIn("reproducibility-kit", commands)
-        self.assertIn("case-backup", commands)
-        self.assertIn("case-restore", commands)
-        self.assertIn("case-acquisition", commands)
-
     def test_benchmark_command_writes_json_and_markdown(self) -> None:
         with tempfile.TemporaryDirectory() as tmp_dir:
             output_dir = Path(tmp_dir) / "bench"
@@ -171,18 +146,6 @@ class RapidTriageOpsTests(unittest.TestCase):
             self.assertEqual(comparison["reference_name"], "evtxecmd")
             self.assertLess(comparison["overlap_ratio"], 0.9)
             self.assertIn("1003", comparison["missing_in_rapid_sample"])
-            qc_contract = payload["validation_qc_contract"]
-            self.assertEqual(qc_contract["profile_version"], "validation-qc-controls-v1")
-            self.assertEqual(qc_contract["qc_prep_item_numbers"], [71, 72, 73, 74, 75])
-            self.assertEqual(
-                qc_contract["mismatch_dashboard"]["summary"]["severity_counts"]["critical"],
-                1,
-            )
-            self.assertIn(
-                "cross-tool-status-pass",
-                qc_contract["qc_checklist"]["failed_check_ids"],
-            )
-            self.assertFalse(qc_contract["qc_checklist"]["ready_for_validated_review"])
 
     def test_cross_tool_validate_can_emit_readiness_validation_dataset(self) -> None:
         with tempfile.TemporaryDirectory() as tmp_dir:
@@ -248,8 +211,7 @@ class RapidTriageOpsTests(unittest.TestCase):
             payload = json.loads(stdout.getvalue())
             self.assertEqual(payload["status"], "pass")
             self.assertEqual(payload["backlog_items"], [1, 2])
-            self.assertTrue(payload["cross_tool_validation_assessment"]["ready_for_validated_gate"])
-            self.assertTrue(payload["cross_tool_validation_assessment"]["ready_for_commercial_grade"])
+            self.assertEqual(payload["validated_missing"], [])
             field_comparison = payload["comparisons"][0]["record_field_comparison"]
             self.assertEqual(field_comparison["mode"], "evtx-record-field-diff")
             self.assertEqual(field_comparison["common_record_count"], 2)
@@ -263,51 +225,6 @@ class RapidTriageOpsTests(unittest.TestCase):
             tool_rows = {item["name"]: item for item in payload["tool_metadata"]["tools"]}
             self.assertEqual(tool_rows["evtxecmd"]["version"], "EvtxECmd 1.5.0")
             self.assertEqual(tool_rows["evtxecmd"]["command"], "EvtxECmd.exe -f Security.evtx --csv reference")
-            readiness_checks = payload["cross_tool_validation_assessment"]["commercial_grade_readiness_checks"]
-            functional_profile = payload["cross_tool_validation_assessment"]["functional_priority_profile"]
-            trusted_manifest = payload["cross_tool_validation_assessment"]["trusted_tool_diff_manifest"]
-            qc_contract = payload["validation_qc_contract"]
-            self.assertEqual(functional_profile["item_number"], 37)
-            self.assertEqual(functional_profile["status"], "complete")
-            self.assertEqual(functional_profile["implemented_controls"]["mapped_backlog_items"], [1, 2])
-            self.assertEqual(trusted_manifest["profile_version"], "trusted-tool-diff-manifest-v1")
-            self.assertEqual(trusted_manifest["item_number"], 37)
-            self.assertEqual(trusted_manifest["gap_id"], "#37")
-            self.assertEqual(trusted_manifest["mapped_backlog_items"], [1, 2])
-            self.assertEqual(trusted_manifest["configured_min_overlap"], 0.5)
-            self.assertEqual(trusted_manifest["external_reference_hash_count"], 1)
-            self.assertEqual(trusted_manifest["source_evidence_hash_count"], 1)
-            self.assertEqual(trusted_manifest["independent_review_hash_count"], 1)
-            self.assertEqual(trusted_manifest["comparison_summaries"][0]["reference_name"], "evtxecmd")
-            self.assertEqual(len(trusted_manifest["manifest_hash"]), 64)
-            self.assertEqual(
-                payload["cross_tool_validation_assessment"]["trusted_tool_diff_manifest_hash"],
-                trusted_manifest["manifest_hash"],
-            )
-            self.assertEqual(
-                functional_profile["implemented_controls"]["trusted_tool_diff_manifest_hash"],
-                trusted_manifest["manifest_hash"],
-            )
-            self.assertEqual(qc_contract["profile_version"], "validation-qc-controls-v1")
-            self.assertEqual(qc_contract["qc_prep_item_numbers"], [71, 72, 73, 74, 75])
-            self.assertEqual(payload["validation_qc_contract_hash"], qc_contract["contract_hash"])
-            self.assertEqual(qc_contract["mismatch_dashboard"]["profile_version"], "trusted-diff-mismatch-dashboard-v1")
-            self.assertEqual(qc_contract["mismatch_dashboard"]["summary"]["field_mismatch_count"], 0)
-            self.assertEqual(qc_contract["false_positive_false_negative_register"]["profile_version"], "fp-fn-recording-contract-v1")
-            self.assertEqual(qc_contract["parser_confidence_matrix"]["profile_version"], "parser-confidence-reportability-v1")
-            self.assertEqual(qc_contract["legal_limitation_guardrails"]["profile_version"], "legal-limitation-guardrails-v1")
-            self.assertEqual(qc_contract["qc_checklist"]["profile_version"], "auto-qc-checklist-v1")
-            self.assertTrue(qc_contract["qc_checklist"]["ready_for_validated_review"])
-            self.assertTrue(qc_contract["qc_checklist"]["ready_for_commercial_grade_review"])
-            self.assertTrue(readiness_checks["source_evidence_hashes_attached"])
-            self.assertTrue(readiness_checks["corpus_scope_attached"])
-            self.assertTrue(readiness_checks["external_tool_versions_attached"])
-            self.assertTrue(readiness_checks["external_tool_commands_attached"])
-            self.assertTrue(readiness_checks["independent_reviewer_signoff_attached"])
-            self.assertEqual(
-                payload["cross_tool_validation_assessment"]["commercial_grade_blockers"],
-                [],
-            )
             self.assertEqual(payload["datasets"][0]["status"], "pass")
             self.assertEqual(payload["datasets"][0]["backlog_items"], [1, 2])
             self.assertEqual(payload["datasets"][0]["evidence_paths"], [str(output.resolve())])
@@ -366,7 +283,7 @@ class RapidTriageOpsTests(unittest.TestCase):
             self.assertEqual(field_comparison["common_record_count"], 1)
             self.assertEqual(field_comparison["mismatch_count"], 1)
             self.assertEqual(field_comparison["mismatch_samples"][0]["field"], "event_id")
-            self.assertFalse(payload["cross_tool_validation_assessment"]["ready_for_validated_gate"])
+            self.assertEqual(payload["status"], "failed")
 
     def test_cross_tool_validate_compares_evtx_message_and_event_data_fields(self) -> None:
         with tempfile.TemporaryDirectory() as tmp_dir:
@@ -435,9 +352,6 @@ class RapidTriageOpsTests(unittest.TestCase):
             self.assertIn("event_message", field_comparison["compared_canonical_fields"])
             self.assertIn("event_data:newprocessname", field_comparison["compared_canonical_fields"])
             self.assertIn("event_data:subjectusername", field_comparison["compared_canonical_fields"])
-            profile = payload["cross_tool_validation_assessment"]["functional_priority_profile"]
-            self.assertIn("evtx-rendered-message-field-diff-supported", profile["passed_validation_check_ids"])
-            self.assertIn("evtx-event-data-field-diff-supported", profile["passed_validation_check_ids"])
 
     def test_cross_tool_validate_compares_registry_values_deleted_cells_and_transaction_status(self) -> None:
         with tempfile.TemporaryDirectory() as tmp_dir:
@@ -517,10 +431,6 @@ class RapidTriageOpsTests(unittest.TestCase):
             self.assertIn("value_data", registry_comparison["compared_canonical_fields"])
             self.assertIn("cell_offset", registry_comparison["compared_canonical_fields"])
             self.assertIn("transaction_replay_status", registry_comparison["compared_canonical_fields"])
-            profile = payload["cross_tool_validation_assessment"]["functional_priority_profile"]
-            self.assertIn("registry-key-value-field-diff-supported", profile["passed_validation_check_ids"])
-            self.assertIn("registry-deleted-cell-offset-field-diff-supported", profile["passed_validation_check_ids"])
-            self.assertIn("registry-transaction-replay-status-diff-supported", profile["passed_validation_check_ids"])
 
     def test_cross_tool_validate_fails_on_registry_value_data_mismatch(self) -> None:
         with tempfile.TemporaryDirectory() as tmp_dir:
@@ -574,7 +484,7 @@ class RapidTriageOpsTests(unittest.TestCase):
             registry_comparison = payload["comparisons"][0]["registry_field_comparison"]
             self.assertEqual(registry_comparison["mismatch_count"], 1)
             self.assertEqual(registry_comparison["mismatch_samples"][0]["field"], "value_data")
-            self.assertFalse(payload["cross_tool_validation_assessment"]["ready_for_validated_gate"])
+            self.assertEqual(payload["status"], "failed")
 
     def test_cross_tool_validate_compares_os_account_privilege_rows(self) -> None:
         with tempfile.TemporaryDirectory() as tmp_dir:
@@ -635,8 +545,6 @@ class RapidTriageOpsTests(unittest.TestCase):
             self.assertGreaterEqual(comparison["common_record_count"], 1)
             self.assertEqual(comparison["mismatch_count"], 0)
             self.assertIn("privilege_name", comparison["compared_canonical_fields"])
-            profile = payload["cross_tool_validation_assessment"]["functional_priority_profile"]
-            self.assertIn("os-account-sam-security-system-field-diff-supported", profile["passed_validation_check_ids"])
 
     def test_cross_tool_validate_compares_execution_artifact_rows(self) -> None:
         with tempfile.TemporaryDirectory() as tmp_dir:
@@ -702,11 +610,6 @@ class RapidTriageOpsTests(unittest.TestCase):
             self.assertGreaterEqual(comparison["common_record_count"], 1)
             self.assertEqual(comparison["mismatch_count"], 0)
             self.assertIn("semantics_warning", comparison["compared_canonical_fields"])
-            profile = payload["cross_tool_validation_assessment"]["functional_priority_profile"]
-            self.assertIn(
-                "execution-artifact-amcache-shimcache-bam-dam-field-diff-supported",
-                profile["passed_validation_check_ids"],
-            )
 
     def test_cross_tool_validate_compares_mft_records_against_mftecmd_export(self) -> None:
         with tempfile.TemporaryDirectory() as tmp_dir:
@@ -779,9 +682,6 @@ class RapidTriageOpsTests(unittest.TestCase):
             self.assertIn("parent_reference", comparison["compared_canonical_fields"])
             self.assertIn("file_path", comparison["compared_canonical_fields"])
             self.assertIn("attribute_types", comparison["compared_canonical_fields"])
-            profile = payload["cross_tool_validation_assessment"]["functional_priority_profile"]
-            self.assertIn("mft-record-field-diff-supported", profile["passed_validation_check_ids"])
-            self.assertIn("mft-parent-path-attribute-diff-supported", profile["passed_validation_check_ids"])
 
     def test_cross_tool_validate_compares_usn_records_against_usnjrnl_export(self) -> None:
         with tempfile.TemporaryDirectory() as tmp_dir:
@@ -850,8 +750,6 @@ class RapidTriageOpsTests(unittest.TestCase):
             self.assertIn("file_reference_number", comparison["compared_canonical_fields"])
             self.assertIn("reason", comparison["compared_canonical_fields"])
             self.assertIn("timestamp", comparison["compared_canonical_fields"])
-            profile = payload["cross_tool_validation_assessment"]["functional_priority_profile"]
-            self.assertIn("usn-frn-reason-timestamp-field-diff-supported", profile["passed_validation_check_ids"])
 
     def test_cross_tool_validate_fails_on_usn_reason_mismatch(self) -> None:
         with tempfile.TemporaryDirectory() as tmp_dir:
@@ -904,7 +802,7 @@ class RapidTriageOpsTests(unittest.TestCase):
             comparison = payload["comparisons"][0]["usn_field_comparison"]
             self.assertEqual(comparison["mismatch_count"], 1)
             self.assertEqual(comparison["mismatch_samples"][0]["field"], "reason")
-            self.assertFalse(payload["cross_tool_validation_assessment"]["ready_for_validated_gate"])
+            self.assertEqual(payload["status"], "failed")
 
     def test_cross_tool_validate_compares_srum_rows_against_srumecmd_export(self) -> None:
         with tempfile.TemporaryDirectory() as tmp_dir:
@@ -971,8 +869,6 @@ class RapidTriageOpsTests(unittest.TestCase):
             self.assertIn("table_name", comparison["compared_canonical_fields"])
             self.assertIn("bytes_sent", comparison["compared_canonical_fields"])
             self.assertIn("bytes_received", comparison["compared_canonical_fields"])
-            profile = payload["cross_tool_validation_assessment"]["functional_priority_profile"]
-            self.assertIn("ese-srum-row-field-diff-supported", profile["passed_validation_check_ids"])
 
     def test_cross_tool_validate_compares_windows_edb_rows_against_search_export(self) -> None:
         with tempfile.TemporaryDirectory() as tmp_dir:
@@ -1035,9 +931,6 @@ class RapidTriageOpsTests(unittest.TestCase):
             self.assertIn("item_path", comparison["compared_canonical_fields"])
             self.assertIn("deleted_state", comparison["compared_canonical_fields"])
             self.assertIn("content_hash", comparison["compared_canonical_fields"])
-            profile = payload["cross_tool_validation_assessment"]["functional_priority_profile"]
-            self.assertIn("ese-windows-edb-row-field-diff-supported", profile["passed_validation_check_ids"])
-            self.assertIn("ese-page-offset-deleted-state-diff-supported", profile["passed_validation_check_ids"])
 
     def test_cross_tool_validate_fails_on_windows_edb_deleted_state_mismatch(self) -> None:
         with tempfile.TemporaryDirectory() as tmp_dir:
@@ -1154,11 +1047,6 @@ class RapidTriageOpsTests(unittest.TestCase):
             self.assertEqual(comparison["mismatch_count"], 0)
             self.assertIn("app_id", comparison["compared_canonical_fields"])
             self.assertIn("target_path", comparison["compared_canonical_fields"])
-            profile = payload["cross_tool_validation_assessment"]["functional_priority_profile"]
-            self.assertIn(
-                "user-activity-jumplist-shellbags-prefetch-lnk-field-diff-supported",
-                profile["passed_validation_check_ids"],
-            )
 
     def test_cross_tool_validate_expands_nested_jumplist_container_to_entry_rows(self) -> None:
         with tempfile.TemporaryDirectory() as tmp_dir:
@@ -1532,8 +1420,6 @@ class RapidTriageOpsTests(unittest.TestCase):
             self.assertEqual(field_comparison["missing_common_field_count"], 0)
             self.assertIn("question", field_comparison["compared_canonical_fields"])
             self.assertIn("answer", field_comparison["compared_canonical_fields"])
-            manifest = payload["cross_tool_validation_assessment"]["trusted_tool_diff_manifest"]
-            self.assertIn("ai_transcript_field_comparison", manifest["comparison_summaries"][0]["field_diffs"])
 
     def test_cross_tool_validate_compares_mobile_vendor_export_rows(self) -> None:
         with tempfile.TemporaryDirectory() as tmp_dir:
@@ -1593,8 +1479,6 @@ class RapidTriageOpsTests(unittest.TestCase):
             self.assertEqual(field_comparison["mismatch_count"], 0)
             self.assertEqual(field_comparison["missing_common_field_count"], 0)
             self.assertIn("conversation_id", field_comparison["compared_canonical_fields"])
-            manifest = payload["cross_tool_validation_assessment"]["trusted_tool_diff_manifest"]
-            self.assertIn("mobile_export_field_comparison", manifest["comparison_summaries"][0]["field_diffs"])
 
     def test_cross_tool_validate_expands_nested_mobile_export_rows(self) -> None:
         with tempfile.TemporaryDirectory() as tmp_dir:
@@ -1718,8 +1602,6 @@ class RapidTriageOpsTests(unittest.TestCase):
             self.assertEqual(field_comparison["mismatch_count"], 0)
             self.assertEqual(field_comparison["missing_common_field_count"], 0)
             self.assertIn("package_name", field_comparison["compared_canonical_fields"])
-            manifest = payload["cross_tool_validation_assessment"]["trusted_tool_diff_manifest"]
-            self.assertIn("mobile_app_field_comparison", manifest["comparison_summaries"][0]["field_diffs"])
 
     def test_cross_tool_validate_expands_nested_android_manifest_rows(self) -> None:
         with tempfile.TemporaryDirectory() as tmp_dir:
@@ -2382,15 +2264,10 @@ class RapidTriageOpsTests(unittest.TestCase):
             self.assertTrue(training_manifest_path.is_file())
             training_manifest = json.loads(training_manifest_path.read_text(encoding="utf-8"))
             self.assertEqual(training_manifest["profile_version"], "training-lab-workflow-manifest-v1")
-            self.assertEqual(training_manifest["commercial_item_number"], 67)
             self.assertEqual(training_manifest["missing_required_outputs"], [])
             self.assertEqual(len(training_manifest["manifest_hash"]), 64)
             self.assertIn("password", training_manifest["expected_keywords"])
             self.assertIn("source preview", training_manifest["viewer_exercise"]["required_viewers"])
-            self.assertIn(
-                "analyst-scoring-rubric-results-not-attached",
-                training_manifest["external_training_blockers"],
-            )
             catalog_path = root / "catalog.json"
             archive_path = root / "CASE-CATALOG.zip"
             stdout = io.StringIO()
@@ -2554,217 +2431,10 @@ class RapidTriageOpsTests(unittest.TestCase):
             self.assertTrue(any(item["event_type"] == "job-failed" for item in failed.transition_log))
             self.assertIn(canceled.status, {"queued", "running", "cancelled", "failed"})
             self.assertTrue(canceled.cancellation_requested)
-            self.assertIn("#69", canceled.to_dict()["job_queue_assessment"]["commercial_gap_ids"])
-            self.assertEqual(canceled.to_dict()["job_queue_assessment"]["core_accuracy_gates"][0]["gap_id"], "#69")
-            self.assertIn("step progress recorded", canceled.to_dict()["job_queue_assessment"]["core_accuracy_gates"][0]["satisfied_checks"])
-            self.assertIn("transition log recorded", canceled.to_dict()["job_queue_assessment"]["core_accuracy_gates"][0]["satisfied_checks"])
-            self.assertIn("job persistence manifest hash emitted", canceled.to_dict()["job_queue_assessment"]["core_accuracy_gates"][0]["satisfied_checks"])
-            self.assertIn("job execution manifest hash emitted", canceled.to_dict()["job_queue_assessment"]["core_accuracy_gates"][0]["satisfied_checks"])
-            self.assertIn(
-                "job queue report-grade validation plan emitted",
-                canceled.to_dict()["job_queue_assessment"]["core_accuracy_gates"][0]["satisfied_checks"],
-            )
-            self.assertIn(
-                "job queue report-grade ready slots emitted",
-                canceled.to_dict()["job_queue_assessment"]["core_accuracy_gates"][0]["satisfied_checks"],
-            )
-            self.assertEqual(canceled.to_dict()["transition_log_profile"]["profile_version"], "job-transition-log-profile-v1")
             self.assertGreater(canceled.to_dict()["transition_log_profile"]["transition_count"], 0)
-            self.assertEqual(canceled.to_dict()["job_persistence_manifest"]["profile_version"], "job-persistence-manifest-v1")
-            self.assertEqual(canceled.to_dict()["job_persistence_manifest"]["item_number"], 27)
-            self.assertEqual(len(canceled.to_dict()["job_persistence_manifest"]["manifest_hash"]), 64)
-            self.assertTrue(canceled.to_dict()["job_persistence_manifest"]["state_file_persisted"])
-            self.assertGreaterEqual(canceled.to_dict()["job_persistence_manifest"]["progress_percent"], 0)
-            self.assertEqual(canceled.to_dict()["job_queue_execution_manifest"]["profile_version"], "job-queue-execution-manifest-v1")
-            self.assertEqual(canceled.to_dict()["job_queue_execution_manifest"]["item_number"], 69)
-            self.assertEqual(canceled.to_dict()["job_queue_execution_manifest"]["gap_id"], "#69")
-            self.assertEqual(len(canceled.to_dict()["job_queue_execution_manifest"]["manifest_hash"]), 64)
-            self.assertGreater(canceled.to_dict()["job_queue_execution_manifest"]["transition_row_count"], 0)
-            self.assertGreater(canceled.to_dict()["job_queue_execution_manifest"]["step_row_count"], 0)
-            self.assertRegex(canceled.to_dict()["job_queue_execution_manifest"]["transition_head_hash"], r"^[0-9a-f]{64}$")
-            self.assertRegex(canceled.to_dict()["job_queue_execution_manifest"]["step_head_hash"], r"^[0-9a-f]{64}$")
-            assessment = canceled.to_dict()["job_queue_assessment"]
-            validation_plan = assessment["job_queue_report_grade_validation_plan"]
-            self.assertEqual(validation_plan["profile_version"], "job-queue-report-grade-validation-plan-v1")
-            self.assertEqual(validation_plan["item_number"], 69)
-            self.assertEqual(validation_plan["gap_id"], "#69")
-            self.assertEqual(len(validation_plan["validation_plan_hash"]), 64)
-            self.assertEqual(validation_plan["ready_slot_count"], 6)
-            self.assertEqual(validation_plan["blocking_slot_count"], 6)
-            self.assertFalse(validation_plan["commercial_claim_allowed"])
-            self.assertTrue(validation_plan["local_threadpool_only"])
-            self.assertFalse(validation_plan["distributed_queue"])
-            self.assertIn("distributed-worker-execution-required", validation_plan["blockers"])
-            self.assertIn(
-                "job-execution-transition-rows",
-                {slot["slot_id"] for slot in validation_plan["ready_slots"]},
-            )
-            self.assertIn(
-                "job-external-trusted-transition-log",
-                {slot["slot_id"] for slot in validation_plan["blocking_slots"]},
-            )
-            self.assertEqual(
-                assessment["job_queue_report_grade_validation_plan_hash"],
-                validation_plan["validation_plan_hash"],
-            )
-            self.assertEqual(assessment["report_grade_ready_slot_count"], 6)
-            self.assertEqual(assessment["report_grade_blocking_slot_count"], 6)
-            self.assertEqual(
-                validation_plan["persistence_manifest_hash"],
-                canceled.to_dict()["job_persistence_manifest"]["manifest_hash"],
-            )
-            self.assertEqual(
-                validation_plan["execution_manifest_hash"],
-                canceled.to_dict()["job_queue_execution_manifest"]["manifest_hash"],
-            )
-            self.assertEqual(
-                validation_plan["transition_head_hash"],
-                canceled.to_dict()["transition_log_profile"]["head_hash"],
-            )
-            self.assertEqual(
-                validation_plan["step_head_hash"],
-                canceled.to_dict()["job_queue_execution_manifest"]["step_head_hash"],
-            )
-            self.assertEqual(
-                canceled.to_dict()["job_queue_assessment"]["persistence_manifest"]["manifest_hash"],
-                canceled.to_dict()["job_persistence_manifest"]["manifest_hash"],
-            )
-            self.assertEqual(
-                canceled.to_dict()["job_queue_assessment"]["execution_manifest_hash"],
-                canceled.to_dict()["job_queue_execution_manifest"]["manifest_hash"],
-            )
-            self.assertEqual(
-                canceled.to_dict()["job_queue_assessment"]["transition_log_profile"]["head_hash"],
-                canceled.to_dict()["transition_log_profile"]["head_hash"],
-            )
             event_types = {entry["event_type"] for entry in canceled.to_dict()["transition_log"]}
             self.assertIn("job-retry-queued", event_types)
             self.assertIn("cancel-requested", event_types)
-            self.assertIn("#80", canceled.to_dict()["cancellation_retry_assessment"]["commercial_gap_ids"])
-            self.assertEqual(canceled.to_dict()["cancellation_retry_assessment"]["core_accuracy_gates"][0]["gap_id"], "#80")
-            self.assertIn(
-                "failed/canceled retry support",
-                canceled.to_dict()["cancellation_retry_assessment"]["core_accuracy_gates"][0]["satisfied_checks"],
-            )
-            self.assertEqual(canceled.to_dict()["retry_lineage_profile"]["profile_version"], "job-retry-lineage-profile-v1")
-            self.assertEqual(canceled.to_dict()["retry_lineage_profile"]["retry_of_run_id"], failed.run_id)
-            self.assertEqual(canceled.to_dict()["partial_output_policy"]["profile_version"], "job-partial-output-policy-v1")
-            self.assertEqual(canceled.to_dict()["partial_output_policy"]["partial_output_cleanup_status"], "preserved-not-cleaned")
-            self.assertFalse(canceled.to_dict()["partial_output_policy"]["safe_to_auto_delete_partial_outputs"])
-            self.assertTrue(canceled.to_dict()["partial_output_policy"]["review_required_before_cleanup"])
-            self.assertTrue(canceled.to_dict()["partial_output_policy"]["cleanup_validation_required"])
-            self.assertRegex(canceled.to_dict()["partial_output_policy"]["known_output_head_hash"], r"^[0-9a-f]{64}$")
-            cancel_manifest = canceled.to_dict()["cancellation_retry_assessment"]["cancellation_retry_manifest"]
-            self.assertEqual(cancel_manifest["profile"], "cancellation-retry-manifest-v1")
-            self.assertEqual(cancel_manifest["profile_version"], "cancellation-retry-manifest-v1")
-            self.assertEqual(cancel_manifest["retry_of_run_id"], failed.run_id)
-            self.assertEqual(cancel_manifest["retry_attempt"], 1)
-            self.assertEqual(len(cancel_manifest["manifest_hash"]), 64)
-            self.assertEqual(cancel_manifest["partial_output_cleanup_status"], "preserved-not-cleaned")
-            self.assertTrue(cancel_manifest["partial_output_review_required"])
-            self.assertTrue(cancel_manifest["cleanup_validation_required"])
-            self.assertFalse(cancel_manifest["safe_to_auto_delete_partial_outputs"])
-            self.assertEqual(
-                cancel_manifest["retry_lineage_hash"],
-                canceled.to_dict()["retry_lineage_profile"]["lineage_hash"],
-            )
-            cancel_validation_plan = canceled.to_dict()["cancellation_retry_assessment"][
-                "cancellation_retry_report_grade_validation_plan"
-            ]
-            self.assertEqual(
-                cancel_validation_plan["profile_version"],
-                "cancellation-retry-report-grade-validation-plan-v1",
-            )
-            self.assertEqual(
-                canceled.to_dict()["cancellation_retry_assessment"][
-                    "cancellation_retry_report_grade_validation_plan_hash"
-                ],
-                cancel_validation_plan["validation_plan_hash"],
-            )
-            self.assertEqual(cancel_validation_plan["manifest_hash"], cancel_manifest["manifest_hash"])
-            self.assertEqual(cancel_validation_plan["retry_lineage_hash"], cancel_manifest["retry_lineage_hash"])
-            self.assertEqual(
-                cancel_validation_plan["partial_output_policy_hash"],
-                cancel_manifest["partial_output_policy_hash"],
-            )
-            self.assertEqual(canceled.to_dict()["cancellation_retry_assessment"]["report_grade_ready_slot_count"], 6)
-            self.assertEqual(canceled.to_dict()["cancellation_retry_assessment"]["report_grade_blocking_slot_count"], 6)
-            self.assertEqual(
-                cancel_manifest["transition_evidence"]["transition_head_hash"],
-                canceled.to_dict()["transition_log_profile"]["head_hash"],
-            )
-            self.assertRegex(cancel_manifest["step_status_head_hash"], r"^[0-9a-f]{64}$")
-            self.assertIn(
-                "retry lineage manifest emitted",
-                canceled.to_dict()["cancellation_retry_assessment"]["core_accuracy_gates"][0]["satisfied_checks"],
-            )
-            self.assertIn(
-                "cancellation/retry manifest hash emitted",
-                canceled.to_dict()["cancellation_retry_assessment"]["core_accuracy_gates"][0]["satisfied_checks"],
-            )
-            self.assertIn(
-                "cancellation/retry report-grade validation plan emitted",
-                canceled.to_dict()["cancellation_retry_assessment"]["core_accuracy_gates"][0]["satisfied_checks"],
-            )
-            self.assertIn(
-                "cancellation/retry report-grade ready slots emitted",
-                canceled.to_dict()["cancellation_retry_assessment"]["core_accuracy_gates"][0]["satisfied_checks"],
-            )
-            self.assertEqual(
-                canceled.to_dict()["cancellation_retry_assessment"]["trusted_cancellation_retry_diff"]["status"],
-                "missing",
-            )
-            self.assertIn(
-                "trusted-cancellation-retry-transition-diff-missing",
-                canceled.to_dict()["cancellation_retry_assessment"]["blockers"],
-            )
-            self.assertTrue(all("#69" in step["commercial_gap_ids"] for step in canceled.to_dict()["steps"]))
-            self.assertTrue(all(step["core_accuracy_gates"][0]["gap_id"] == "#69" for step in canceled.to_dict()["steps"]))
-            self.assertTrue(all("#80" in step["operational_gap_ids"] for step in canceled.to_dict()["steps"]))
-            queue_uplift = canceled.to_dict()["job_queue_assessment"]["commercial_uplift_evidence"]
-            self.assertEqual(queue_uplift["batch_id"], "commercial-uplift-066-070")
-            self.assertEqual(queue_uplift["item_numbers"], [69])
-            self.assertIn("transition log recorded", queue_uplift["passed_validation_check_ids"])
-            self.assertIn("job execution manifest emitted", queue_uplift["passed_validation_check_ids"])
-            self.assertIn("job queue report-grade validation plan emitted", queue_uplift["passed_validation_check_ids"])
-            self.assertIn("local-threadpool limitation", " ".join(queue_uplift["large_data_controls"]))
-            self.assertIn("progress percent", " ".join(queue_uplift["large_data_controls"]))
-            self.assertIn("execution manifest hashes", " ".join(queue_uplift["large_data_controls"]))
-            self.assertIn("report-grade validation plan", " ".join(queue_uplift["large_data_controls"]))
-            self.assertIn("trusted-job-transition-log-diff-missing", queue_uplift["remaining_external_validation"])
-            self.assertEqual(
-                queue_uplift["reportability_decision"]["decision"],
-                "do-not-report-job-queue-as-distributed-parser-scheduler",
-            )
-            job_payload = canceled.to_dict()
-            job_gates = job_queue_core_accuracy_gates(
-                status=job_payload["status"],
-                steps=job_payload["steps"],
-                state_persisted=True,
-                cancellation_requested=job_payload["cancellation_requested"],
-                persistence_manifest=job_payload["job_persistence_manifest"],
-                execution_manifest=job_payload["job_queue_execution_manifest"],
-                validation_plan=validation_plan,
-                trusted_diff={"status": "pass"},
-            )
-            self.assertIn("trusted job transition-log diff pass", job_gates[0]["satisfied_checks"])
-            self.assertIn("job queue report-grade validation plan emitted", job_gates[0]["satisfied_checks"])
-            cancel_assessment = cancellation_retry_assessment(canceled, trusted_diff={"status": "pass"})
-            self.assertIn(
-                "trusted cancellation/retry transition diff pass",
-                cancel_assessment["core_accuracy_gates"][0]["satisfied_checks"],
-            )
-            self.assertIn(
-                "cancellation/retry report-grade validation plan emitted",
-                cancel_assessment["core_accuracy_gates"][0]["satisfied_checks"],
-            )
-            self.assertEqual(
-                cancel_assessment["cancellation_retry_report_grade_validation_plan"]["trusted_diff_status"],
-                "pass",
-            )
-            self.assertTrue(
-                all(step["commercial_uplift_evidence"]["batch_id"] == "commercial-uplift-066-070" for step in canceled.to_dict()["steps"])
-            )
     def test_build_release_script_writes_the_records_without_building_a_program(self) -> None:
         with tempfile.TemporaryDirectory() as tmp_dir:
             output_dir = Path(tmp_dir) / "release"
@@ -2800,78 +2470,9 @@ class RapidTriageOpsTests(unittest.TestCase):
             )
 
             payload = json.loads(Path(report["path"]).read_text(encoding="utf-8"))
-            self.assertIn("#105", payload["commercial_gap_ids"])
-            self.assertEqual(payload["functional_priority_profile"]["item_number"], 65)
-            self.assertEqual(payload["functional_priority_profile"]["batch_id"], "commercial-uplift-061-065")
-            self.assertTrue(payload["functional_priority_profile"]["implemented_controls"]["automatic_upload_disabled"])
-            self.assertEqual(payload["functional_priority_profile"]["evidence_counts"]["sensitive_context_key_count"], 1)
-            self.assertEqual(payload["core_accuracy_gates"][0]["gap_id"], "#105")
-            self.assertEqual(payload["crash_export_evidence_manifest"]["profile_version"], "crash-export-evidence-manifest-v1")
-            self.assertEqual(len(payload["crash_export_evidence_manifest_hash"]), 64)
-            self.assertEqual(payload["crash_redaction_matrix"]["profile_version"], "crash-redaction-matrix-v1")
-            self.assertEqual(len(payload["crash_redaction_matrix_hash"]), 64)
-            self.assertEqual(
-                payload["crash_redaction_matrix_hash"],
-                payload["crash_export_evidence_manifest"]["redaction_matrix_hash"],
-            )
-            self.assertEqual(payload["crash_no_upload_manifest"]["profile_version"], "crash-no-upload-manifest-v1")
-            self.assertEqual(payload["crash_no_upload_manifest"]["item_number"], 65)
-            self.assertEqual(len(payload["crash_no_upload_manifest_hash"]), 64)
-            self.assertEqual(payload["crash_no_upload_manifest_hash"], payload["crash_no_upload_manifest"]["manifest_hash"])
-            self.assertFalse(payload["crash_no_upload_manifest"]["automatic_upload_enabled"])
-            self.assertEqual(payload["crash_no_upload_manifest"]["known_upload_endpoint_count"], 0)
-            self.assertEqual(
-                payload["crash_report_grade_validation_plan"]["profile_version"],
-                "crash-reporting-report-grade-validation-plan-v1",
-            )
-            self.assertEqual(len(payload["crash_report_grade_validation_plan_hash"]), 64)
-            self.assertEqual(
-                payload["crash_report_grade_validation_plan_hash"],
-                payload["crash_report_grade_validation_plan"]["validation_plan_hash"],
-            )
-            self.assertGreaterEqual(payload["crash_report_grade_ready_slot_count"], 6)
-            self.assertGreaterEqual(payload["crash_report_grade_blocking_slot_count"], 7)
-            self.assertIn("release-host-crash-export-smoke-required", payload["blockers"])
-            self.assertTrue(
-                payload["functional_priority_profile"]["implemented_controls"]["crash_no_upload_manifest_emitted"]
-            )
-            self.assertIn(
-                "crash-no-upload-manifest-emitted",
-                payload["functional_priority_profile"]["passed_validation_check_ids"],
-            )
-            self.assertIn("auth_token", payload["crash_export_evidence_manifest"]["redacted_context_keys"])
-            self.assertIn("operator_export_ui_smoke", payload["export_evidence_slots"])
-            self.assertIn(
-                "crash export evidence manifest hash emitted",
-                payload["core_accuracy_gates"][0]["satisfied_checks"],
-            )
-            self.assertIn(
-                "crash no-upload manifest hash emitted",
-                payload["core_accuracy_gates"][0]["satisfied_checks"],
-            )
-            self.assertIn(
-                "crash redaction matrix hash emitted",
-                payload["core_accuracy_gates"][0]["satisfied_checks"],
-            )
-            self.assertIn(
-                "crash report-grade validation plan",
-                payload["core_accuracy_gates"][0]["satisfied_checks"],
-            )
-            self.assertIn(
-                "crash report-grade ready slots",
-                payload["core_accuracy_gates"][0]["satisfied_checks"],
-            )
             self.assertTrue(payload["local_only"])
             self.assertEqual(payload["context"]["auth_token"], "<redacted>")
             self.assertEqual(payload["exception"]["type"], "RuntimeError")
-            self.assertEqual(payload["trusted_crash_report_diff"]["status"], "missing")
-            self.assertIn("trusted-crash-redaction-export-diff-missing", payload["blockers"])
-            crash_gates = crash_report_core_accuracy_gates(
-                crash_id=payload["crash_id"],
-                report_path=Path(report["path"]),
-                trusted_diff={"status": "pass"},
-            )
-            self.assertIn("trusted crash redaction/export diff pass", crash_gates[0]["satisfied_checks"])
 
     def test_crash_reports_are_owner_only_and_keep_only_the_newest(self) -> None:
         from rapidtriage.core import crash
@@ -2973,86 +2574,8 @@ class RapidTriageOpsTests(unittest.TestCase):
             self.assertEqual(backup_exit, 0)
             backup_payload = json.loads(backup_stdout.getvalue())
             self.assertEqual(backup_payload["command"], "case-backup")
-            self.assertIn("#111", backup_payload["commercial_gap_ids"])
-            self.assertEqual(backup_payload["functional_priority_profile"]["item_number"], 62)
-            self.assertEqual(backup_payload["functional_priority_profile"]["batch_id"], "commercial-uplift-061-065")
-            self.assertTrue(backup_payload["functional_priority_profile"]["implemented_controls"]["case_database_backup_manifest"])
-            self.assertEqual(backup_payload["core_accuracy_gates"][0]["gap_id"], "#111")
-            self.assertEqual(
-                backup_payload["backup_restore_evidence_manifest"]["profile_version"],
-                "backup-restore-rehearsal-manifest-v1",
-            )
-            self.assertEqual(len(backup_payload["backup_restore_evidence_manifest_hash"]), 64)
-            self.assertEqual(
-                backup_payload["backup_restore_continuity_manifest"]["profile_version"],
-                "backup-restore-continuity-manifest-v1",
-            )
-            self.assertEqual(backup_payload["backup_restore_continuity_manifest"]["item_number"], 62)
-            self.assertEqual(len(backup_payload["backup_restore_continuity_manifest_hash"]), 64)
-            self.assertEqual(
-                backup_payload["backup_restore_continuity_manifest_hash"],
-                backup_payload["backup_restore_continuity_manifest"]["manifest_hash"],
-            )
-            self.assertEqual(
-                backup_payload["backup_restore_report_grade_validation_plan"]["profile_version"],
-                "backup-restore-report-grade-validation-plan-v1",
-            )
-            self.assertEqual(len(backup_payload["backup_restore_report_grade_validation_plan_hash"]), 64)
-            self.assertEqual(
-                backup_payload["backup_restore_report_grade_validation_plan_hash"],
-                backup_payload["backup_restore_report_grade_validation_plan"]["validation_plan_hash"],
-            )
-            self.assertGreaterEqual(backup_payload["backup_restore_report_grade_ready_slot_count"], 8)
-            self.assertGreaterEqual(backup_payload["backup_restore_report_grade_blocking_slot_count"], 7)
-            self.assertIn("restore-drill-log-required", backup_payload["blockers"])
-            self.assertEqual(
-                backup_payload["backup_restore_evidence_manifest"]["rehearsal_evidence_matrix"]["profile_version"],
-                "backup-restore-rehearsal-evidence-matrix-v1",
-            )
-            self.assertEqual(len(backup_payload["backup_restore_evidence_matrix_hash"]), 64)
-            self.assertEqual(
-                backup_payload["backup_restore_evidence_matrix_hash"],
-                backup_payload["backup_restore_evidence_manifest"]["rehearsal_evidence_matrix_hash"],
-            )
-            self.assertTrue(
-                backup_payload["functional_priority_profile"]["implemented_controls"][
-                    "backup_restore_continuity_manifest_emitted"
-                ]
-            )
-            self.assertTrue(
-                backup_payload["functional_priority_profile"]["implemented_controls"][
-                    "backup_restore_report_grade_validation_plan_emitted"
-                ]
-            )
-            self.assertIn("restore_drill_log", backup_payload["rehearsal_evidence_slots"])
-            self.assertIn(
-                "backup restore evidence manifest hash emitted",
-                backup_payload["core_accuracy_gates"][0]["satisfied_checks"],
-            )
-            self.assertIn(
-                "backup restore continuity manifest hash emitted",
-                backup_payload["core_accuracy_gates"][0]["satisfied_checks"],
-            )
-            self.assertIn(
-                "backup restore rehearsal evidence matrix hash emitted",
-                backup_payload["core_accuracy_gates"][0]["satisfied_checks"],
-            )
-            self.assertIn(
-                "backup restore report-grade validation plan",
-                backup_payload["core_accuracy_gates"][0]["satisfied_checks"],
-            )
-            self.assertIn(
-                "backup restore report-grade ready slots",
-                backup_payload["core_accuracy_gates"][0]["satisfied_checks"],
-            )
-            self.assertEqual(backup_payload["trusted_backup_restore_diff"]["status"], "missing")
-            self.assertIn("trusted-backup-restore-rehearsal-diff-missing", backup_payload["blockers"])
             self.assertTrue((backup_dir / "rapidtriage-case-backup-manifest.json").is_file())
             self.assertEqual(backup_payload["schema"]["current_schema_version"], SCHEMA_VERSION)
-            self.assertIn("#111", backup_payload["migration_readiness"]["commercial_gap_ids"])
-            self.assertEqual(backup_payload["migration_readiness"]["core_accuracy_gates"][0]["gap_id"], "#111")
-            self.assertEqual(backup_payload["migration_readiness"]["status"], "ready")
-            self.assertTrue(backup_payload["migration_readiness"]["restore_rehearsal_required"])
 
             restore_stdout = io.StringIO()
             with contextlib.redirect_stdout(restore_stdout):
@@ -3067,67 +2590,9 @@ class RapidTriageOpsTests(unittest.TestCase):
                 )
             self.assertEqual(restore_exit, 0)
             restore_payload = json.loads(restore_stdout.getvalue())
-            self.assertIn("#111", restore_payload["commercial_gap_ids"])
-            self.assertEqual(restore_payload["functional_priority_profile"]["item_number"], 62)
-            self.assertTrue(restore_payload["functional_priority_profile"]["implemented_controls"]["restore_hash_verified"])
-            self.assertEqual(restore_payload["core_accuracy_gates"][0]["gap_id"], "#111")
-            self.assertEqual(len(restore_payload["backup_restore_evidence_manifest_hash"]), 64)
-            self.assertEqual(len(restore_payload["backup_restore_evidence_matrix_hash"]), 64)
-            self.assertEqual(
-                restore_payload["backup_restore_report_grade_validation_plan"]["profile_version"],
-                "backup-restore-report-grade-validation-plan-v1",
-            )
-            self.assertEqual(len(restore_payload["backup_restore_report_grade_validation_plan_hash"]), 64)
-            self.assertEqual(
-                restore_payload["backup_restore_report_grade_validation_plan_hash"],
-                restore_payload["backup_restore_report_grade_validation_plan"]["validation_plan_hash"],
-            )
-            self.assertGreaterEqual(restore_payload["backup_restore_report_grade_ready_slot_count"], 8)
-            self.assertGreaterEqual(restore_payload["backup_restore_report_grade_blocking_slot_count"], 7)
-            self.assertEqual(
-                restore_payload["backup_restore_continuity_manifest"]["profile_version"],
-                "backup-restore-continuity-manifest-v1",
-            )
-            self.assertTrue(restore_payload["backup_restore_continuity_manifest"]["hash_verified"])
-            self.assertEqual(len(restore_payload["backup_restore_continuity_manifest_hash"]), 64)
-            self.assertIn("migration_corpus_run", restore_payload["rehearsal_evidence_slots"])
-            self.assertIn(
-                "backup restore evidence manifest hash emitted",
-                restore_payload["core_accuracy_gates"][0]["satisfied_checks"],
-            )
-            self.assertIn(
-                "backup restore rehearsal evidence matrix hash emitted",
-                restore_payload["core_accuracy_gates"][0]["satisfied_checks"],
-            )
-            self.assertIn(
-                "continuity hash verification recorded",
-                restore_payload["core_accuracy_gates"][0]["satisfied_checks"],
-            )
-            self.assertIn(
-                "backup restore report-grade validation plan",
-                restore_payload["core_accuracy_gates"][0]["satisfied_checks"],
-            )
-            self.assertIn(
-                "backup restore report-grade ready slots",
-                restore_payload["core_accuracy_gates"][0]["satisfied_checks"],
-            )
-            self.assertEqual(restore_payload["trusted_backup_restore_diff"]["status"], "missing")
-            self.assertIn("trusted-backup-restore-rehearsal-diff-missing", restore_payload["blockers"])
-            self.assertIn("migration-corpus-run-required", restore_payload["blockers"])
             self.assertTrue(restore_payload["hash_verified"])
             self.assertEqual(restore_payload["schema"]["current_schema_version"], SCHEMA_VERSION)
-            self.assertEqual(restore_payload["migration_readiness"]["expected_schema_version"], SCHEMA_VERSION)
             self.assertTrue(restored.is_file())
-            backup_gates = backup_restore_core_accuracy_gates(
-                copied=[{"hashes": restore_payload["source_hashes"]}],
-                schema=restore_payload["schema"],
-                restored=True,
-                hash_verified=restore_payload["hash_verified"],
-                trusted_diff={"status": "pass"},
-                report_grade_validation_plan=restore_payload["backup_restore_report_grade_validation_plan"],
-            )
-            self.assertIn("trusted backup/restore rehearsal diff pass", backup_gates[0]["satisfied_checks"])
-            self.assertIn("backup restore report-grade validation plan", backup_gates[0]["satisfied_checks"])
 
     def test_dependency_monitoring_script_records_packages_and_scan(self) -> None:
         with tempfile.TemporaryDirectory() as tmp_dir:

@@ -16,8 +16,13 @@ from ..email.message_parts import (
 )
 from ..email.values import strip_html
 from .classification import service_from_path
-from .row_checks import cloud_blockers, cloud_text_risk_flags, cloud_validation_checks
-from .values import cloud_time_fields, first_value, flag_value
+from .row_checks import cloud_text_risk_flags, cloud_validation_checks
+from .values import (
+    archive_entry_fields,
+    cloud_time_fields,
+    first_value,
+    flag_value,
+)
 
 # WHY: format of a Microsoft Graph message: createdDateTime is when the mailbox item was made, which a migration sets anew.
 MAIL_TIME_KINDS = {"receivedDateTime": "received", "createdDateTime": "mailbox-item-created"}
@@ -80,10 +85,6 @@ def gmail_thread_profile(message: email.message.Message) -> dict[str, object]:
         "normalized_subject": normalized_subject,
         "thread_link_status": "reply-linked" if in_reply_to or references else "single-message-or-root",
         "thread_validation_status": "provider-export-or-known-answer-required",
-        "required_before_report": [
-            "compare thread_root_id and references against Gmail native export or provider API where available",
-            "validate duplicate suppression and timezone semantics before reporting a complete conversation",
-        ],
     }
 
 
@@ -160,19 +161,7 @@ def normalize_cloud_mail(row: Mapping[str, object], *, source_path: str, order: 
     subject = optional_text(first_value(row, ("subject", "Subject", "title")))
     body = html_or_text_body(first_value(row, ("body", "snippet", "text", "plainText", "bodyPreview")))
     thread_profile = mapping_field(row, "gmailThreadProfile")
-    archive_fields = {
-        key: row[key]
-        for key in (
-            "source_format",
-            "archive_entry_name",
-            "archive_entry_index",
-            "archive_entry_crc32",
-            "archive_entry_size",
-            "archive_entry_modified_at",
-            "archive_message_index",
-        )
-        if key in row
-    }
+    archive_fields = archive_entry_fields(row, "archive_message_index")
     validation_checks = cloud_validation_checks(row, required=("subject", "from", "date", "receivedDateTime"))
     if thread_profile:
         validation_checks.update(
@@ -211,7 +200,6 @@ def normalize_cloud_mail(row: Mapping[str, object], *, source_path: str, order: 
         **mail_attachment_fields(row),
         "risk_flags": cloud_text_risk_flags(subject, body) + (["provider-archive-embedded-mail"] if archive_fields else []),
         "validation_checks": validation_checks,
-        "commercial_grade_blockers": cloud_blockers("cloud-mail"),
         **archive_fields,
         "raw": dict(row),
     }

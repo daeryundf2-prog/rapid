@@ -23,6 +23,27 @@ WEB_SOURCE_SUFFIXES = {".asp", ".aspx", ".ashx", ".asmx", ".php", ".jsp", ".jspx
 WEB_LOG_FORMATS = ("iis-w3c", "apache-nginx-combined", "json-lines", "key-value")
 SUSPICIOUS_LINE_TOKENS = ("cmd=", "powershell", "../", "eval", "base64", "upload")
 
+# WHY: format: the names JSON and key=value access logs give each field, in order of preference.
+JSON_LOG_KEYS = {
+    "uri": ("uri", "request_uri", "path", "url", "request"),
+    "method": ("method", "request_method", "http_method"),
+    "status": ("status", "status_code", "response_status"),
+    "time": ("time", "timestamp", "@timestamp", "time_iso8601", "datetime"),
+    "remote": ("remote", "remote_addr", "client_ip", "source_ip", "ip"),
+    "user_agent": ("user_agent", "http_user_agent", "agent"),
+    "referer": ("referer", "http_referer", "referrer"),
+}
+KEY_VALUE_LOG_KEYS = {
+    "uri": ("uri", "request_uri", "path", "url", "request", "cs_uri_stem"),
+    "method": ("method", "request_method", "http_method", "cs_method"),
+    "status": ("status", "status_code", "response_status", "sc_status"),
+    "time": ("time", "ts", "timestamp", "datetime", "time_iso8601", "@timestamp"),
+    "remote": ("remote", "remote_addr", "client_ip", "source_ip", "src", "ip", "c_ip"),
+    "user_agent": ("user_agent", "ua", "agent", "http_user_agent"),
+    "referer": ("referer", "referrer", "http_referer"),
+    "cs-uri-query": ("query", "cs_uri_query"),
+}
+
 
 class _LogTally:
     """Counts over all rows of one log format, with samples of the first ones."""
@@ -197,25 +218,14 @@ def parse_json_web_log_line(line: str) -> dict[str, str] | None:
         return None
     if not isinstance(payload, dict):
         return None
-    uri = first_log_value(payload, "uri", "request_uri", "path", "url", "request")
-    method = first_log_value(payload, "method", "request_method", "http_method")
-    status = first_log_value(payload, "status", "status_code", "response_status")
-    timestamp = first_log_value(payload, "time", "timestamp", "@timestamp", "time_iso8601", "datetime")
-    remote = first_log_value(payload, "remote", "remote_addr", "client_ip", "source_ip", "ip")
-    user_agent = first_log_value(payload, "user_agent", "http_user_agent", "agent")
-    referer = first_log_value(payload, "referer", "http_referer", "referrer")
-    if not any((uri, method, status, timestamp, remote)):
-        return None
-    return {
-        "uri": uri,
-        "method": method,
-        "status": status,
-        "time": timestamp,
-        "remote": remote,
-        "user_agent": user_agent,
-        "referer": referer,
-        "json_log": "true",
-    }
+    fields = web_log_fields(payload, JSON_LOG_KEYS)
+    return {**fields, "json_log": "true"} if fields else None
+
+
+def web_log_fields(payload: Mapping[str, object], keys_by_field: Mapping[str, Sequence[str]]) -> dict[str, str]:
+    """The first filled key of each field; empty when a line names no request part."""
+    fields = {field: first_log_value(payload, *keys) for field, keys in keys_by_field.items()}
+    return fields if any(fields[field] for field in ("uri", "method", "status", "time", "remote")) else {}
 
 
 def first_log_value(payload: Mapping[str, object], *keys: str) -> str:
@@ -244,28 +254,8 @@ def parse_key_value_web_log_line(line: str) -> dict[str, str] | None:
             pairs[key] = value
     if len(pairs) < 2:
         return None
-    uri = first_log_value(pairs, "uri", "request_uri", "path", "url", "request", "cs_uri_stem")
-    method = first_log_value(pairs, "method", "request_method", "http_method", "cs_method")
-    status = first_log_value(pairs, "status", "status_code", "response_status", "sc_status")
-    timestamp = first_log_value(pairs, "time", "ts", "timestamp", "datetime", "time_iso8601", "@timestamp")
-    remote = first_log_value(pairs, "remote", "remote_addr", "client_ip", "source_ip", "src", "ip", "c_ip")
-    user_agent = first_log_value(pairs, "user_agent", "ua", "agent", "http_user_agent")
-    referer = first_log_value(pairs, "referer", "referrer", "http_referer")
-    query = first_log_value(pairs, "query", "cs_uri_query")
-    if not any((uri, method, status, timestamp, remote)):
-        return None
-    return {
-        "uri": uri,
-        "method": method,
-        "status": status,
-        "time": timestamp,
-        "remote": remote,
-        "user_agent": user_agent,
-        "referer": referer,
-        "cs-uri-query": query,
-        "key_value_log": "true",
-        "raw_key_count": str(len(pairs)),
-    }
+    fields = web_log_fields(pairs, KEY_VALUE_LOG_KEYS)
+    return {**fields, "key_value_log": "true", "raw_key_count": str(len(pairs))} if fields else None
 
 
 WEB_REQUEST_SUSPICIOUS_TOKENS = (
@@ -555,10 +545,5 @@ def build_web_server_log_record(
                 "All rows of the server log are counted; requests, lines and times are samples of the first ones. "
                 "Timezone handling and request-to-file correlation are required before report-grade conclusions."
             ),
-            "commercial_grade_ready": False,
-            "commercial_grade_blockers": [
-                "iis-apache-nginx-field-parser-required",
-                "webshell-source-log-correlation-required",
-            ],
         },
     )

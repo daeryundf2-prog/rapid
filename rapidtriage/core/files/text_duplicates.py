@@ -23,7 +23,7 @@ from ..provider_progress import (
     stage_cancelled,
 )
 from ..textnorm import normalize_nfc
-from .duplicate_groups import DEDUPLICATE_CONTENT_GAP_ID, _duplicate_report_path
+from .duplicate_groups import _duplicate_report_path
 
 FUZZY_TEXT_MAX_BYTES = 256 * 1024
 FUZZY_TEXT_EXTENSIONS = {
@@ -144,7 +144,6 @@ def build_fuzzy_text_duplicate_groups(
                 "min_similarity": min_similarity,
                 "match_type": "normalized-text-near-duplicate-candidate",
                 "normalized_sha256_values": [item["normalized_sha256"] for item in members[:20]],
-                "commercial_gap_ids": [DEDUPLICATE_CONTENT_GAP_ID],
                 "duplicate_resolution_status": "near-duplicate-text-candidate",
                 "report_suppression_status": "not-suppressed",
                 "analyst_review_required": True,

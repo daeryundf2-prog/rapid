@@ -3,53 +3,21 @@
 from __future__ import annotations
 
 from collections.abc import Mapping
+from functools import partial
 
-from .browser import compare_browser_storage_fields, compare_browser_timeline_fields
-from .ese import compare_ese_fields
 from .event_logs import compare_record_fields
+from .field_families import FIELD_FAMILIES, compare_family_fields
 from .limits import MAX_ROWS_PER_TOOL
-from .messaging import (
-    compare_ai_transcript_fields,
-    compare_chat_app_fields,
-    compare_cloud_api_fields,
-    compare_cloud_export_fields,
-    compare_email_fields,
-)
-from .mobile import compare_mobile_app_fields, compare_mobile_export_fields
-from .ntfs import (
-    compare_mft_fields,
-    compare_usn_fields,
-    compare_usn_state_replay_fields,
-)
 from .registry import compare_registry_fields
-from .windows_activity import (
-    compare_execution_artifact_fields,
-    compare_os_account_fields,
-    compare_system_artifact_fields,
-    compare_user_activity_fields,
-)
 
 # WHY: tuple order is the key order of the written evidence report; True means a field only one tool reports also fails.
 FIELD_COMPARISONS = (
     ("record_field_comparison", compare_record_fields, True),
     ("registry_field_comparison", compare_registry_fields, False),
-    ("mft_field_comparison", compare_mft_fields, False),
-    ("usn_field_comparison", compare_usn_fields, False),
-    ("usn_state_replay_field_comparison", compare_usn_state_replay_fields, False),
-    ("ese_field_comparison", compare_ese_fields, False),
-    ("os_account_field_comparison", compare_os_account_fields, False),
-    ("execution_artifact_field_comparison", compare_execution_artifact_fields, False),
-    ("user_activity_field_comparison", compare_user_activity_fields, False),
-    ("system_artifact_field_comparison", compare_system_artifact_fields, False),
-    ("browser_storage_field_comparison", compare_browser_storage_fields, False),
-    ("browser_timeline_field_comparison", compare_browser_timeline_fields, False),
-    ("ai_transcript_field_comparison", compare_ai_transcript_fields, True),
-    ("mobile_export_field_comparison", compare_mobile_export_fields, True),
-    ("mobile_app_field_comparison", compare_mobile_app_fields, True),
-    ("chat_app_field_comparison", compare_chat_app_fields, True),
-    ("email_field_comparison", compare_email_fields, True),
-    ("cloud_export_field_comparison", compare_cloud_export_fields, True),
-    ("cloud_api_field_comparison", compare_cloud_api_fields, True),
+    *(
+        (f"{name}_field_comparison", partial(compare_family_fields, name), family.missing_field_fails)
+        for name, family in FIELD_FAMILIES.items()
+    ),
 )
 
 

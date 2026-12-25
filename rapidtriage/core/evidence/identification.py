@@ -5,7 +5,6 @@ from __future__ import annotations
 from dataclasses import replace
 from pathlib import Path
 
-from ..e01 import build_image_stress_known_answer_profile
 from .ewf import EwfAdapter
 from .forensic_containers import ForensicContainerAdapter
 from .other_sources import (
@@ -48,43 +47,10 @@ def with_recovery_unlock_profile(result: EvidenceAdapterResult) -> EvidenceAdapt
         source_kind=result.detected_format,
         support_level=result.support_level,
     )
-    enriched = replace(
+    return replace(
         result,
         recovery_unlock_profile=recovery_profile,
         warnings=[*result.warnings, *snapshot_scan_warnings(recovery_profile)],
-    )
-    if enriched.image_stress_workflow_profile is not None:
-        return enriched
-    stress_profile = build_evidence_image_stress_profile(enriched)
-    if stress_profile is None:
-        return enriched
-    return replace(enriched, image_stress_workflow_profile=stress_profile)
-
-
-def build_evidence_image_stress_profile(result: EvidenceAdapterResult) -> dict[str, object] | None:
-    gap_id = (result.commercial_gap_ids or [""])[0]
-    number_by_gap = {"#22": 22, "#23": 23, "#24": 24, "#25": 25}
-    number = number_by_gap.get(gap_id)
-    if number is None:
-        return None
-    workflow_plan = (
-        result.e01_validation_plan
-        or result.raw_split_validation_plan
-        or result.virtual_disk_validation_plan
-        or result.forensic_container_validation_plan
-        or result.ingest_workflow
-        or result.forensic_container_workflow_manifest
-        or {}
-    )
-    return build_image_stress_known_answer_profile(
-        number,
-        source_path=Path(result.source_path),
-        detected_format=result.detected_format,
-        source_integrity=result.source_integrity,
-        tool_preflight=result.tool_preflight or [],
-        workflow_plan=workflow_plan,
-        report_grade_assessment=result.report_grade_assessment or {},
-        recovery_unlock_profile=result.recovery_unlock_profile or {},
     )
 
 

@@ -123,10 +123,5 @@ def build_memory_web_recovery_profile(pivots: Sequence[Mapping[str, object]], *,
         "ai_services": sorted(ai_services),
         "query_term_samples": query_terms[:10],
         "coverage_status": "url-classification-present" if url_pivots else "no-url-candidates",
-        "commercial_grade_ready": False,
-        "commercial_grade_blockers": [
-            "browser-history-webcache-dns-correlation-required",
-            "fragmented-memory-url-false-positive-corpus-required",
-        ],
         "validation_guidance": "Use this profile as a triage lead for private browsing, AI service, and search query residues. It is not proof of user navigation without corroborating browser/process/network evidence.",
     }

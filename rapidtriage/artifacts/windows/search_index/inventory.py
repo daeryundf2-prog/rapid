@@ -7,25 +7,15 @@ from pathlib import Path
 
 from ....core.models import ArtifactRecord
 from ..._shared import file_hashes, mapping_field
-from ..common import build_forensic_review, isoformat_from_timestamp
+from ..common import isoformat_from_timestamp
 from ..ese import build_ese_page_map, build_ese_string_pivots, probe_ese_database
 from ..ese_native import EseDatabase
 from ..system import sqlite_schema_inventory, windows_user_profile_attribution
-from .citation import windows_edb_report_citation_manifest
 from .constants import (
+    EDB_SEMANTICS_WARNINGS,
     PARSER_VERSION,
     PROVIDER_NAME,
-    SUSPICIOUS_TERMS,
-    WINDOWS_SEARCH_CAPABILITIES,
-    WINDOWS_SEARCH_DB_BLOCKERS,
-    WINDOWS_SEARCH_EDB_BLOCKERS,
     WINDOWS_SEARCH_TABLE_MARKERS,
-)
-from .review import (
-    finalize_windows_search_details,
-    search_index_report_grade_assessment,
-    search_index_validation_matrix,
-    windows_search_analyst_review_profile,
 )
 from .row_candidates import (
     build_search_content_candidates,
@@ -101,13 +91,8 @@ def state_decoded_rows(details: dict[str, object]) -> None:
         ("row_level_decoding_available", "timestamps_decoded_from_native_rows", "deleted_state_decoded_from_native_rows"), True
     )
     checks = {**mapping_field(details, "validation_checks"), **decoded}
-    matrix = search_index_validation_matrix(checks)
     details.update(
         validation_checks=checks,
-        search_index_validation_matrix=matrix,
-        search_index_report_grade_assessment=search_index_report_grade_assessment(
-            matrix, validation_required=True, extra_blockers=WINDOWS_SEARCH_EDB_BLOCKERS
-        ),
         native_validation={
             **mapping_field(details, "native_validation"),
             **decoded,
@@ -147,20 +132,13 @@ def build_edb_inventory_record(path: Path) -> ArtifactRecord:
         "deleted_state_decoded_from_native_rows": False,
         "requires_windows_search_parser": True,
     }
-    validation_matrix = search_index_validation_matrix(validation_checks)
-    report_grade = search_index_report_grade_assessment(
-        validation_matrix,
-        validation_required=True,
-        extra_blockers=WINDOWS_SEARCH_EDB_BLOCKERS,
-    )
     return ArtifactRecord(
         provider=PROVIDER_NAME,
         artifact_type="windows-search-edb-file",
         path=source_path,
         supported=False,
-        details=finalize_windows_search_details(
-            "windows-search-edb-file",
-            {
+        details={
+            "artifact_type": "windows-search-edb-file",
             "parser": "windows-search-edb-inventory",
             "parser_version": PARSER_VERSION,
             "coverage_status": coverage_status,
@@ -186,8 +164,6 @@ def build_edb_inventory_record(path: Path) -> ArtifactRecord:
                     "page-local path/URL/content/risk string grouping",
                     "external parser diff validation before report-grade use",
                 ],
-                "commercial_position": "triage-grade-page-correlation-not-full-native-row-decode",
-                "why_new": "Analyst review can now jump from a candidate hit to the ESE page offset/hash that contained the supporting strings, instead of relying only on a global bounded string list.",
             },
             "content_candidates": content_candidates,
             "native_candidate_metadata": {
@@ -217,79 +193,12 @@ def build_edb_inventory_record(path: Path) -> ArtifactRecord:
                 "timestamps_decoded_from_native_rows": False,
                 "deleted_state_decoded_from_native_rows": False,
             },
-            "windows_edb_report_citation_manifest": windows_edb_report_citation_manifest(
-                source_path=source_path,
-                source_hashes=source_hashes,
-                artifact_type="windows-search-edb-file",
-                artifact_scope="database",
-                source_format="ese-edb",
-                source_index=0,
-                item_path="",
-                url="",
-                content_snippet="",
-                table_family="windows-search-edb",
-                timestamp="",
-                deleted_state="not-decoded",
-                page_locator={
-                    "page_count_scanned": int(page_map.get("page_count_scanned") or 0),
-                    "candidate_page_count": int(page_map.get("candidate_page_count") or 0),
-                    "page_size": int(ese_header.get("page_size") or 0),
-                },
-                row_cluster_evidence={
-                    "path_candidate_count": len(pivots.get("path_candidates") or []),
-                    "url_candidate_count": len(pivots.get("url_candidates") or []),
-                    "content_candidate_count": len(content_candidates),
-                    "table_family_candidates": table_families,
-                    "row_candidate_count": len(row_candidates),
-                },
-                report_grade=report_grade,
-            ),
+            "edb_semantics_warning": EDB_SEMANTICS_WARNINGS["database"],
             "validation_required": True,
             "validation_checks": validation_checks,
-            "core_accuracy_gates": [],
-            "search_index_validation_matrix": validation_matrix,
-            "search_index_report_grade_assessment": report_grade,
-            "search_index_native_capabilities": WINDOWS_SEARCH_CAPABILITIES,
-            "windows_search_analyst_review_profile": windows_search_analyst_review_profile(
-                artifact_type="windows-search-edb-file",
-                source_format="ese-edb",
-                validation_checks=validation_checks,
-                report_grade=report_grade,
-                risk_flags=[
-                    f"ese-string:{value}"
-                    for value in SUSPICIOUS_TERMS
-                    if any(value in str(candidate).lower() for candidate in pivots.get("suspicious_strings") or [])
-                ],
-                evidence_fields={
-                    "path_candidate_count": len(pivots.get("path_candidates") or []),
-                    "url_candidate_count": len(pivots.get("url_candidates") or []),
-                    "content_candidate_count": len(content_candidates),
-                    "row_candidate_count": len(row_candidates),
-                    "page_count_scanned": int(page_map.get("page_count_scanned") or 0),
-                },
-            ),
-            "commercial_uplift_evidence": {},
-            "forensic_review": build_forensic_review(
-                gap_id="#11",
-                artifact_goal="Windows.edb native ESE search-index evidence",
-                primary_evidence=[
-                    f"paths={len(pivots.get('path_candidates') or [])}",
-                    f"urls={len(pivots.get('url_candidates') or [])}",
-                    f"rows={len(row_candidates)}",
-                    f"tables={len(table_families)}",
-                    f"pages={int(page_map.get('candidate_page_count') or 0)}",
-                ],
-                validation_required=True,
-                report_grade_assessment=report_grade,
-                commercial_grade_ready=False,
-                caveats=["Page-level ESE correlation is available, but native ESE rows and deleted state are not fully decoded."],
-            ),
-            "commercial_grade_ready": False,
-            "commercial_grade_blockers": report_grade["blockers"],
             "recommended_parsers": ["WinSearchDBAnalyzer", "ESEDatabaseView", "libesedb/esedbexport"],
             "note": "Windows.edb is inventoried directly with bounded ESE header/string/page-map/table candidate pivots; page candidates preserve offset/hash context for review, but export CSV/JSON rows with a trusted ESE/Search parser for full table, timestamp, and deleted-state decoding.",
-            },
-        ),
+        },
     )
 
 
@@ -319,7 +228,6 @@ def build_windows_db_inventory_record(path: Path, *, root: Path | None = None) -
             "sqlite_schema_inventory": schema_inventory,
             "table_count": schema_inventory.get("table_count", 0),
             "total_row_count": schema_inventory.get("total_row_count", 0),
-            "windows_search_capabilities": dict(WINDOWS_SEARCH_CAPABILITIES),
             "parser_confidence": "medium" if opened else "low",
             "validation_required": True,
             "validation_guidance": (
@@ -327,7 +235,5 @@ def build_windows_db_inventory_record(path: Path, *, root: Path | None = None) -
                 "Property-store semantics, table-to-field mapping, and a trusted-tool diff are required before "
                 "report-grade Windows Search conclusions."
             ),
-            "commercial_grade_ready": False,
-            "commercial_grade_blockers": list(WINDOWS_SEARCH_DB_BLOCKERS),
         },
     )

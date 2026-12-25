@@ -69,7 +69,6 @@ class HashCacheScopeTests(FolderCase):
                 (folder / f"{case}-secret-{number}.txt").write_text(f"same bytes {case}", encoding="utf-8")
             payloads[case] = json.dumps(run_files_scan(folder, categories=["documents"]))
         self.assertIn("a-secret", payloads["a"])
-        self.assertGreater(hash_cache.build_hash_cache_manifest(scope=(self.root / "a").resolve())["entry_count"], 0)
         self.assertNotIn("a-secret", payloads["b"])
 
 

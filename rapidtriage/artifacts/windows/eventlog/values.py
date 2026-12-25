@@ -13,7 +13,7 @@ from ....core.evidence_json import evidence_json
 from ....core.filetime import event_timestamp_utc_ticks
 from ....core.models import ArtifactRecord
 from ....core.text_runs import ascii_runs
-from ..._shared import decode_utf16le_string
+from ..._shared import wide_text_strings
 from .constants import EVTX_RECORD_STATE_LIVE, MAX_NATIVE_EVTX_STRINGS, PROVIDER_NAME
 
 EVTX_FILETIME_EPOCH = dt.datetime(1601, 1, 1, tzinfo=dt.timezone.utc)
@@ -144,42 +144,8 @@ def is_active_event_record(details: Mapping[str, object]) -> bool:
     return not state or state == EVTX_RECORD_STATE_LIVE
 
 
-def filetime_to_iso(value: int) -> str:
-    if value <= 0:
-        return ""
-    try:
-        base = dt.datetime(1601, 1, 1, tzinfo=dt.timezone.utc)
-        moment = base + dt.timedelta(microseconds=value // 10)
-    except (OverflowError, TypeError, ValueError):
-        return ""
-    return moment.isoformat()
-
-
 def extract_utf16le_strings(blob: bytes, *, min_chars: int = 4) -> list[str]:
-    strings: list[str] = []
-    start: int | None = None
-    cursor = 0
-    while cursor + 1 < len(blob):
-        code_unit = blob[cursor : cursor + 2]
-        value = int.from_bytes(code_unit, "little", signed=False)
-        printable = value in (9, 10, 13) or 32 <= value <= 0xD7FF or 0xE000 <= value <= 0xFFFD
-        if printable and value != 0:
-            if start is None:
-                start = cursor
-        else:
-            if start is not None:
-                text = decode_utf16le_string(blob[start:cursor])
-                if len(text) >= min_chars:
-                    strings.append(text)
-                    if len(strings) >= MAX_NATIVE_EVTX_STRINGS:
-                        return strings
-                start = None
-        cursor += 2
-    if start is not None:
-        text = decode_utf16le_string(blob[start:cursor])
-        if len(text) >= min_chars:
-            strings.append(text)
-    return strings
+    return list(islice(wide_text_strings(blob, min_chars=min_chars), MAX_NATIVE_EVTX_STRINGS))
 
 
 def extract_ascii_strings(blob: bytes, *, min_chars: int = 5, limit: int = 250) -> list[str]:

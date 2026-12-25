@@ -7,7 +7,8 @@ from pathlib import Path, PureWindowsPath
 
 from ....core.artifact_profiles import cap_list_field
 from ....core.filetime import filetime_to_iso_7
-from ..._shared import filetime_to_iso, read_u16, read_u32, read_u64, stable_json_sha256
+from ..._shared import filetime_to_iso, read_u16, read_u32, read_u64
+from .checks import prefetch_validation_checks
 from .constants import (
     MAX_CANDIDATES,
     MAX_FILE_REFERENCE_CANDIDATES,
@@ -18,7 +19,6 @@ from .constants import (
     MAX_REASONABLE_RUN_COUNT,
     MAX_REFERENCED_FILES,
     MAX_REFERENCED_PATHS,
-    PARSER_VERSION,
     PREFETCH_FILE_INFORMATION_END,
     PREFETCH_FILE_METRICS_ENTRY_SIZE,
     PREFETCH_HEADER_NAME_CHARS,
@@ -31,7 +31,6 @@ from .constants import (
     PREFETCH_VOLUME_ENTRY_SIZE,
 )
 from .mam import MAM_RUN_BUDGET, MamRunBudget, decompress_mam_prefetch
-from .review import prefetch_validation_checks
 from .values import extract_utf16le_strings, prefetch_executable_entry
 
 
@@ -602,7 +601,6 @@ def prefetch_section_bounds_profile(
     declared_file_size = read_u32(blob, 0x0C) if len(blob) >= 0x10 else 0
     profile: dict[str, object] = {
         "profile_version": "prefetch-section-bounds-profile-v1",
-        "parser_version": PARSER_VERSION,
         "prefetch_version": version,
         "layout_name": str(version_metadata.get("layout_name") or ""),
         "actual_file_size": len(blob),
@@ -619,10 +617,8 @@ def prefetch_section_bounds_profile(
     }
     if compression_probe.get("detected") and not decompressed:
         profile["bounds_status"] = "compressed-not-decompressed"
-        profile["section_profile_hash"] = stable_json_sha256(profile)
         return profile
     if not supported:
-        profile["section_profile_hash"] = stable_json_sha256(profile)
         return profile
 
     sections: list[dict[str, object]] = []
@@ -667,7 +663,6 @@ def prefetch_section_bounds_profile(
         if profile["declared_sections_within_file"]
         else "section-locators-recorded"
     )
-    profile["section_profile_hash"] = stable_json_sha256(profile)
     return profile
 
 

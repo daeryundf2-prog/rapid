@@ -1,4 +1,4 @@
-"""Email source viewer: bounded parsing, conversations, attachments and their evidence manifests."""
+"""Email source viewer: bounded parsing, conversations and attachments."""
 
 from __future__ import annotations
 

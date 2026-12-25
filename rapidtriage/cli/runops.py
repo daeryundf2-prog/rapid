@@ -23,7 +23,6 @@ from ..core.artifacts import (
 )
 from ..core.audit import audit_path_for, write_audit_record
 from ..core.collection_index import scratch_outside
-from ..core.docs import write_result
 from ..core.doctor import format_doctor_text, run_doctor
 from ..core.failures import (
     UNKNOWN,
@@ -34,7 +33,7 @@ from ..core.failures import (
 from ..core.files import MOBILE_INNER_DIR_NAME, path_is_within
 from ..core.input_root import resolve_input_root
 from ..core.jobs import default_run_output_dir
-from ..core.keyword_packs import keyword_pack_library_assessment, list_keyword_packs
+from ..core.keyword_packs import list_keyword_packs
 from ..core.report_text import TEXT_STATUS_LABELS, counts_text, step_label
 from ..core.review_carryover import CARRYOVER_FILE_NAME, carry_review_decisions
 from ..core.rules import RuleConfigError, load_rule_set
@@ -63,6 +62,7 @@ from .helpers import (
     optional_path,
     print_json,
     resolved_path,
+    write_audited_result,
 )
 from .web import run_web_server
 
@@ -822,7 +822,6 @@ def handle_run_control(args: argparse.Namespace, parser: argparse.ArgumentParser
         return 0
 
 
-
 def _artifact_collector_options(
     args: argparse.Namespace, parser: argparse.ArgumentParser, root: Path, output: Path,
 ) -> dict[str, object]:
@@ -878,10 +877,8 @@ def handle_artifacts(args: argparse.Namespace, parser: argparse.ArgumentParser, 
                 )
         except ArtifactCollectionError as exc:
             parser.error(str(exc))
-        write_result(payload, output)
-        audit_output = audit_path_for(output)
-        write_audit_record(
-            audit_output,
+        audit_output = write_audited_result(
+            payload, output,
             command="artifacts",
             media_hash_files=media_hash_audit_files(payload) if args.kind == "media-image" else None,
             options={
@@ -901,7 +898,6 @@ def handle_artifacts(args: argparse.Namespace, parser: argparse.ArgumentParser, 
         return 0
 
 
-
 def handle_web(args: argparse.Namespace, parser: argparse.ArgumentParser, rule_set) -> int:
         try:
             return run_web_server(
@@ -915,7 +911,6 @@ def handle_web(args: argparse.Namespace, parser: argparse.ArgumentParser, rule_s
             )
         except RuntimeError as exc:
             parser.error(str(exc))
-
 
 
 def handle_doctor(args: argparse.Namespace, parser: argparse.ArgumentParser, rule_set) -> int:
@@ -932,7 +927,6 @@ def handle_doctor(args: argparse.Namespace, parser: argparse.ArgumentParser, rul
         else:
             print(format_doctor_text(payload))
         return 1 if args.strict and payload["status"] == "error" else 0
-
 
 
 def handle_worker_parse(args: argparse.Namespace, parser: argparse.ArgumentParser, rule_set) -> int:
@@ -965,12 +959,10 @@ def handle_worker_parse(args: argparse.Namespace, parser: argparse.ArgumentParse
         return 0
 
 
-
 def handle_keyword_packs(args: argparse.Namespace, parser: argparse.ArgumentParser, rule_set) -> int:
         payload = {
             "command": "keyword-packs",
             "packs": list_keyword_packs(),
-            "keyword_pack_library_assessment": keyword_pack_library_assessment(),
         }
         if args.json:
             print_json(payload)
@@ -978,7 +970,6 @@ def handle_keyword_packs(args: argparse.Namespace, parser: argparse.ArgumentPars
             for pack in payload["packs"]:
                 print(f"- {pack['name']}: {pack['keyword_count']} keywords")
         return 0
-
 
 
 __all__ = ["HANDLERS"]

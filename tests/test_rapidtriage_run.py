@@ -10,7 +10,7 @@ import zipfile
 from pathlib import Path
 from typing import Any
 
-from rapidtriage.cli import build_parser, main
+from rapidtriage.cli import main
 from rapidtriage.core.artifacts import SUPPORTED_ARTIFACT_KINDS
 from rapidtriage.core.docs import MANIFEST_COLLECT_MAX_WORKERS
 from rapidtriage.core.input_root import InputRoot
@@ -18,33 +18,19 @@ from rapidtriage.core.run import (
     RUN_PROFILES,
     run_triage_mode,
 )
-from rapidtriage.core.run.checkpoints import checkpoint_resume_core_accuracy_gates
-from rapidtriage.core.run.incremental_indexing import (
-    incremental_indexing_core_accuracy_gates,
-)
 from rapidtriage.core.run.memory import (
-    memory_cap_enforcement_assessment,
-    memory_cap_policy_profile,
+    memory_cap_ledger,
     memory_cap_stage_check_row,
 )
 from rapidtriage.core.run.parser_isolation import (
     isolated_parser_error_payload,
-    parser_crash_isolation_assessment,
-)
-from rapidtriage.core.run.scheduler import (
-    build_parser_scheduler_manifest,
-    parallel_parser_scheduler_assessment,
 )
 from rapidtriage.core.run_report import build_run_report
-from rapidtriage.core.run_workflow import (
-    RUN_WORKFLOW_STAGE_ORDER,
-    build_run_workflow_contract,
-    output_handoff_for_key,
-    stage_for_output_name,
-    stage_for_step_name,
-)
 from rapidtriage.core.silent_failure import build_silent_failure_report
+from tests.schema_validation import validate
 from tests.windows_artifact_fixtures import build_windows_artifact_fixture
+
+RUN_SUMMARY_SCHEMA = Path(__file__).resolve().parent.parent / "rapidtriage" / "schemas" / "run-summary.schema.json"
 
 
 def write_minimal_docx(path: Path, text: str) -> None:
@@ -125,28 +111,6 @@ def build_run_fixture(root: Path) -> None:
 
 
 class RapidTriageRunTests(unittest.TestCase):
-    def test_parser_exposes_run_subcommand_and_examples(self) -> None:
-        parser = build_parser()
-        commands = parser._subparsers._group_actions[0].choices
-
-        self.assertIn("run", commands)
-
-        root_help = parser.format_help()
-        run_help = commands["run"].format_help()
-
-        self.assertIn("rapidtriage run", root_help)
-        self.assertIn("--mode", run_help)
-        self.assertIn("fraud", run_help)
-        self.assertIn("hacking", run_help)
-        self.assertIn("--memory-cap-bytes", run_help)
-        self.assertIn("--resume", run_help)
-        self.assertIn("source-read", commands)
-        self.assertIn("--sqlite-table", commands["source-read"].format_help())
-        self.assertIn("source-search", commands)
-        self.assertIn("archive.zip::entry", commands["source-search"].format_help())
-        self.assertIn("--byte-offset", commands["source-search"].format_help())
-        self.assertIn("--sqlite-row-scan-limit", commands["source-search"].format_help())
-
     def test_default_run_output_dir_for_file_root_uses_sibling_directory(self) -> None:
         from rapidtriage.core.jobs import default_run_output_dir
 
@@ -231,7 +195,7 @@ class RapidTriageRunTests(unittest.TestCase):
                 self.assertEqual(RUN_PROFILES[mode].artifacts_kinds.count("p2p"), 1)
         self.assertNotIn("p2p", RUN_PROFILES["recovery"].artifacts_kinds)
 
-    def test_parser_crash_isolation_payload_and_memory_cap_assessment_are_machine_readable(self) -> None:
+    def test_parser_error_payload_and_memory_cap_ledger(self) -> None:
         with tempfile.TemporaryDirectory() as tmp_dir:
             payload = isolated_parser_error_payload(
                 "eventlog",
@@ -239,189 +203,21 @@ class RapidTriageRunTests(unittest.TestCase):
                 exc=RuntimeError("synthetic parser crash"),
             )
             self.assertEqual(payload["summary"]["parser_error_count"], 1)
-            self.assertIn("#71", payload["parser_errors"][0]["commercial_gap_ids"])
             self.assertRegex(payload["parser_errors"][0]["error_hash"], r"^[0-9a-f]{64}$")
             self.assertEqual(
                 payload["parser_errors"][0]["crash_context"]["profile_version"],
                 "isolated-parser-crash-context-v1",
             )
-            self.assertEqual(payload["parser_error_inventory"]["profile_version"], "parser-error-inventory-v1")
-            self.assertEqual(payload["parser_error_inventory"]["parser_error_count"], 1)
-            self.assertEqual(
-                payload["parser_crash_isolation_manifest"]["profile_version"],
-                "parser-crash-isolation-manifest-v1",
-            )
-            self.assertEqual(payload["parser_crash_isolation_manifest"]["item_number"], 28)
-            self.assertEqual(len(payload["parser_crash_isolation_manifest"]["manifest_hash"]), 64)
-            self.assertTrue(payload["parser_crash_isolation_manifest"]["run_continuation_expected"])
-            self.assertTrue(payload["parser_crash_isolation_manifest"]["quarantine_policy"]["safe_to_continue_later_stages"])
-            crash_validation_plan = payload["parser_crash_report_grade_validation_plan"]
-            self.assertEqual(
-                crash_validation_plan["profile_version"],
-                "parser-crash-report-grade-validation-plan-v1",
-            )
-            self.assertEqual(crash_validation_plan["item_number"], 71)
-            self.assertEqual(len(crash_validation_plan["validation_plan_hash"]), 64)
-            self.assertEqual(crash_validation_plan["ready_slot_count"], 6)
-            self.assertEqual(crash_validation_plan["blocking_slot_count"], 6)
-            self.assertTrue(crash_validation_plan["failed_parser_json_output"])
-            self.assertTrue(crash_validation_plan["run_continuation_expected"])
-            self.assertFalse(crash_validation_plan["native_process_sandbox_for_every_parser"])
-            self.assertIn(
-                "parser-error-hash-inventory",
-                {slot["slot_id"] for slot in crash_validation_plan["ready_slots"]},
-            )
-            self.assertIn(
-                "native-process-sandboxing",
-                {slot["slot_id"] for slot in crash_validation_plan["blocking_slots"]},
-            )
-            self.assertEqual(
-                payload["parser_crash_report_grade_validation_plan_hash"],
-                crash_validation_plan["validation_plan_hash"],
-            )
-            self.assertIn("#71", payload["parser_crash_isolation"]["commercial_gap_ids"])
-            self.assertEqual(
-                payload["parser_crash_isolation"]["parser_crash_manifest_hash"],
-                payload["parser_crash_isolation_manifest"]["manifest_hash"],
-            )
-            self.assertEqual(
-                payload["parser_crash_isolation"]["parser_crash_report_grade_validation_plan_hash"],
-                crash_validation_plan["validation_plan_hash"],
-            )
-            self.assertEqual(payload["parser_crash_isolation"]["core_accuracy_gates"][0]["gap_id"], "#71")
-            self.assertIn(
-                "per-parser exception capture",
-                payload["parser_crash_isolation"]["core_accuracy_gates"][0]["satisfied_checks"],
-            )
-            self.assertIn(
-                "parser error hash emitted",
-                payload["parser_crash_isolation"]["core_accuracy_gates"][0]["satisfied_checks"],
-            )
-            self.assertIn(
-                "parser crash isolation manifest hash emitted",
-                payload["parser_crash_isolation"]["core_accuracy_gates"][0]["satisfied_checks"],
-            )
-            self.assertIn(
-                "parser crash report-grade validation plan emitted",
-                payload["parser_crash_isolation"]["core_accuracy_gates"][0]["satisfied_checks"],
-            )
-            self.assertIn(
-                "parser crash report-grade ready slots emitted",
-                payload["parser_crash_isolation"]["core_accuracy_gates"][0]["satisfied_checks"],
-            )
-            crash_gates = parser_crash_isolation_assessment(
-                error_count=1,
-                trusted_diff={"status": "pass"},
-                validation_plan=crash_validation_plan,
-            )
-            self.assertIn("trusted parser crash-corpus diff pass", crash_gates["core_accuracy_gates"][0]["satisfied_checks"])
 
         stage_rows = [
             memory_cap_stage_check_row("prepare", 123456, sequence=1, current_rss_bytes=4096),
-            memory_cap_stage_check_row("docs", 123456, sequence=2, current_rss_bytes=8192),
+            memory_cap_stage_check_row("docs", 123456, sequence=2, current_rss_bytes=154320),
         ]
-        assessment = memory_cap_enforcement_assessment(memory_cap_bytes=123456, stage_checks=stage_rows)
-        self.assertEqual(assessment["memory_cap_bytes"], 123456)
-        self.assertEqual(assessment["memory_cap_policy_profile"]["profile_version"], "memory-cap-policy-profile-v1")
-        self.assertTrue(assessment["memory_cap_policy_profile"]["cap_configured"])
-        self.assertIn("utilization_percent", assessment["memory_cap_policy_profile"])
-        telemetry = assessment["memory_cap_stage_telemetry_manifest"]
-        self.assertEqual(telemetry["profile_version"], "memory-cap-stage-telemetry-manifest-v1")
-        self.assertEqual(telemetry["item_number"], 72)
-        self.assertEqual(telemetry["stage_check_count"], 2)
-        self.assertEqual(telemetry["first_stage"], "prepare")
-        self.assertEqual(telemetry["last_stage"], "docs")
-        self.assertRegex(telemetry["row_head_hash"], r"^[0-9a-f]{64}$")
-        self.assertEqual(len(telemetry["manifest_hash"]), 64)
-        memory_validation_plan = assessment["memory_cap_report_grade_validation_plan"]
-        self.assertEqual(
-            memory_validation_plan["profile_version"],
-            "memory-cap-report-grade-validation-plan-v1",
-        )
-        self.assertEqual(memory_validation_plan["item_number"], 72)
-        self.assertEqual(len(memory_validation_plan["validation_plan_hash"]), 64)
-        self.assertEqual(memory_validation_plan["ready_slot_count"], 6)
-        self.assertEqual(memory_validation_plan["blocking_slot_count"], 6)
-        self.assertTrue(memory_validation_plan["stage_boundary_enforcement"])
-        self.assertFalse(memory_validation_plan["hard_os_limit_configured"])
-        self.assertFalse(memory_validation_plan["per_parser_live_rss_telemetry"])
-        self.assertEqual(memory_validation_plan["stage_telemetry_manifest_hash"], telemetry["manifest_hash"])
-        self.assertIn(
-            "stage-telemetry-manifest",
-            {slot["slot_id"] for slot in memory_validation_plan["ready_slots"]},
-        )
-        self.assertIn(
-            "hard-os-memory-limit",
-            {slot["slot_id"] for slot in memory_validation_plan["blocking_slots"]},
-        )
-        self.assertEqual(
-            assessment["memory_cap_enforcement_manifest"]["profile_version"],
-            "memory-cap-enforcement-manifest-v1",
-        )
-        self.assertEqual(assessment["memory_cap_enforcement_manifest"]["item_number"], 29)
-        self.assertEqual(assessment["memory_cap_enforcement_manifest"]["gap_id"], "#29")
-        self.assertEqual(assessment["memory_cap_enforcement_manifest"]["commercial_gap_ids"], ["#72"])
-        self.assertEqual(assessment["memory_cap_enforcement_manifest"]["enforcement_mode"], "python-process-stage-boundary-rss-check")
-        self.assertEqual(
-            assessment["memory_cap_enforcement_manifest"]["stage_telemetry_manifest_hash"],
-            telemetry["manifest_hash"],
-        )
-        self.assertEqual(assessment["memory_cap_enforcement_manifest"]["stage_check_count"], 2)
-        self.assertFalse(assessment["memory_cap_enforcement_manifest"]["hard_os_limit_configured"])
-        self.assertEqual(
-            assessment["memory_cap_enforcement_manifest"]["memory_cap_report_grade_validation_plan_hash"],
-            memory_validation_plan["validation_plan_hash"],
-        )
-        self.assertEqual(len(assessment["memory_cap_enforcement_manifest"]["manifest_hash"]), 64)
-        self.assertEqual(
-            assessment["memory_cap_manifest_hash"],
-            assessment["memory_cap_enforcement_manifest"]["manifest_hash"],
-        )
-        self.assertIn("#72", assessment["commercial_gap_ids"])
-        self.assertEqual(assessment["core_accuracy_gates"][0]["gap_id"], "#72")
-        self.assertIn("memory cap configuration recorded", assessment["core_accuracy_gates"][0]["satisfied_checks"])
-        self.assertIn("memory cap policy profile emitted", assessment["core_accuracy_gates"][0]["satisfied_checks"])
-        self.assertIn("stage telemetry row hashes emitted", assessment["core_accuracy_gates"][0]["satisfied_checks"])
-        self.assertIn("memory cap enforcement manifest hash emitted", assessment["core_accuracy_gates"][0]["satisfied_checks"])
-        self.assertIn("memory cap report-grade validation plan emitted", assessment["core_accuracy_gates"][0]["satisfied_checks"])
-        self.assertIn("memory cap report-grade ready slots emitted", assessment["core_accuracy_gates"][0]["satisfied_checks"])
-        self.assertIn("trusted-memory-cap-rss-diff-missing", assessment["blockers"])
-        memory_assessment = memory_cap_enforcement_assessment(memory_cap_bytes=123456, trusted_diff={"status": "pass"})
-        self.assertIn("trusted memory cap/RSS diff pass", memory_assessment["core_accuracy_gates"][0]["satisfied_checks"])
+        ledger = memory_cap_ledger(memory_cap_bytes=123456, stage_checks=stage_rows)
+        self.assertEqual((ledger["stage_check_count"], ledger["over_cap_stage_count"]), (2, 1))
+        self.assertEqual([row["over_cap"] for row in ledger["stage_rows"]], [False, True])
+        self.assertEqual(ledger["stage_rows"][1]["utilization_percent"], 125.0)
 
-        policy = memory_cap_policy_profile(memory_cap_bytes=100, current_rss_bytes=125)
-        self.assertTrue(policy["over_cap"])
-        self.assertEqual(policy["utilization_percent"], 125.0)
-        scheduler_manifest = build_parser_scheduler_manifest(
-            kinds=["browser", "windows"],
-            max_workers=2,
-            events=[],
-            pending_count=2,
-        )
-        scheduler = parallel_parser_scheduler_assessment(["browser", "windows"], scheduler_manifest=scheduler_manifest)
-        self.assertIn("trusted-parser-scheduler-manifest-diff-missing", scheduler["blockers"])
-        self.assertIn("per-worker duration telemetry emitted", scheduler["core_accuracy_gates"][0]["satisfied_checks"])
-        self.assertEqual(scheduler["scheduler_manifest"]["profile"], "parser-scheduler-run-manifest-v1")
-        self.assertIn("events_head_hash", scheduler["scheduler_manifest"])
-        self.assertIn("scheduler_event_row_head_hash", scheduler["scheduler_manifest"])
-        self.assertRegex(scheduler["scheduler_manifest"]["resource_policy_hash"], r"^[0-9a-f]{64}$")
-        self.assertTrue(scheduler["scheduler_manifest"]["deterministic_order_verified"])
-        scheduler_plan = scheduler["parser_scheduler_report_grade_validation_plan"]
-        self.assertEqual(scheduler_plan["profile_version"], "parser-scheduler-report-grade-validation-plan-v1")
-        self.assertEqual(scheduler["parser_scheduler_report_grade_validation_plan_hash"], scheduler_plan["validation_plan_hash"])
-        self.assertEqual(scheduler_plan["ready_slot_count"], 5)
-        self.assertEqual(scheduler_plan["blocking_slot_count"], 7)
-        self.assertIn("bounded-worker-policy", {slot["slot_id"] for slot in scheduler_plan["ready_slots"]})
-        self.assertIn(
-            "tb-scale-fairness-backpressure",
-            {slot["slot_id"] for slot in scheduler_plan["blocking_slots"]},
-        )
-        self.assertIn(
-            "parser scheduler report-grade validation plan emitted",
-            scheduler["core_accuracy_gates"][0]["satisfied_checks"],
-        )
-        scheduler_trusted = parallel_parser_scheduler_assessment(["browser", "windows"], trusted_diff={"status": "pass"})
-        self.assertIn("trusted scheduler manifest diff pass", scheduler_trusted["core_accuracy_gates"][0]["satisfied_checks"])
 
     def test_run_supports_read_only_extract_safety(self) -> None:
         with tempfile.TemporaryDirectory() as tmp_dir:
@@ -467,70 +263,6 @@ class RapidTriageRunTests(unittest.TestCase):
             left_out = report_text.partition("### 실행하지 않은 처리")[2].partition("##")[0]
             self.assertRegex(left_out, r"문서 추출.*읽기 전용")
 
-    def test_run_workflow_contract_maps_internal_steps_to_analyst_flow(self) -> None:
-        steps = [
-            {"name": "manifest", "status": "completed", "output": "/case/manifest.json", "warning_level": "none"},
-            {"name": "docs-extract", "status": "completed", "output": "/case/extract.json", "warning_level": "none"},
-            {"name": "artifacts-eventlog", "status": "completed", "output": "/case/eventlog.json", "warning_level": "none"},
-            {"name": "timeline", "status": "completed", "output": "/case/timeline.json", "warning_level": "none"},
-            {
-                "name": "silent-failure-detection",
-                "status": "completed",
-                "output": "inline",
-                "warning_level": "notice",
-                "warning_messages": ["eventlog target exists but zero rows were collected"],
-            },
-        ]
-        outputs = {
-            "fingerprint": Path("/case/fingerprint.json"),
-            "docs_extract_manifest": Path("/case/docs-extract.json"),
-            "manifest": Path("/case/manifest.json"),
-            "artifacts_eventlog": Path("/case/eventlog.json"),
-            "timeline": Path("/case/timeline.json"),
-            "report": Path("/case/report.md"),
-        }
-
-        contract = build_run_workflow_contract(
-            steps=steps,
-            outputs=outputs,
-            safety={"read_only": False, "resume": False},
-            source={"type": "e01", "source_path": "/evidence/case.E01", "analysis_root": "/case/root"},
-        )
-
-        self.assertEqual(contract["profile_version"], "run-workflow-contract-v1")
-        self.assertEqual(contract["stage_order"], list(RUN_WORKFLOW_STAGE_ORDER))
-        self.assertEqual(contract["stage_lookup"]["ingest"], "completed")
-        self.assertEqual(contract["stage_lookup"]["review"], "warning")
-        self.assertEqual(
-            contract["analyst_checklist_summary"]["profile_version"],
-            "run-workflow-analyst-checklist-summary-v1",
-        )
-        self.assertGreaterEqual(contract["analyst_checklist_summary"]["item_count"], 8)
-        self.assertGreaterEqual(contract["analyst_checklist_summary"]["warning_count"], 1)
-        self.assertTrue(contract["analyst_checklist_summary"]["next_actions"])
-        self.assertEqual(stage_for_step_name("artifacts-eventlog"), "parse")
-        self.assertEqual(stage_for_output_name("artifacts_eventlog"), "parse")
-        artifact_handoff = output_handoff_for_key("artifacts_eventlog")
-        self.assertEqual(artifact_handoff["recommended_viewer"], "artifact-table-viewer")
-        self.assertIn("artifact rows", artifact_handoff["role"])
-        self.assertRegex(str(contract["stage_hash"]), r"^[0-9a-f]{64}$")
-        parse_stage = next(stage for stage in contract["stages"] if stage["id"] == "parse")
-        parse_handoff_names = {handoff["name"] for handoff in parse_stage["handoff_outputs"]}
-        self.assertIn("artifacts_eventlog", parse_handoff_names)
-        self.assertIn("manifest", parse_handoff_names)
-        parse_checklist = {item["id"]: item for item in parse_stage["analyst_checklist"]}
-        self.assertEqual(parse_checklist["parse:artifact-rows"]["status"], "ready")
-        self.assertIn("artifacts_eventlog", parse_checklist["parse:artifact-rows"]["matched_outputs"])
-        review_stage = next(stage for stage in contract["stages"] if stage["id"] == "review")
-        self.assertIn("silent-failure-detection", review_stage["step_names"])
-        self.assertGreaterEqual(review_stage["warning_count"], 1)
-        review_checklist = {item["id"]: item for item in review_stage["analyst_checklist"]}
-        self.assertEqual(review_checklist["review:warning-review"]["status"], "warning")
-        self.assertIn("Review review warnings", review_checklist["review:warning-review"]["action"])
-        report_stage = next(stage for stage in contract["stages"] if stage["id"] == "report")
-        self.assertEqual(report_stage["handoff_outputs"][0]["recommended_viewer"], "report-viewer")
-        self.assertEqual(report_stage["analyst_checklist"][0]["status"], "ready")
-
     def test_silent_failure_detector_flags_target_files_without_artifacts(self) -> None:
         with tempfile.TemporaryDirectory() as tmp_dir:
             root = Path(tmp_dir)
@@ -575,481 +307,22 @@ class RapidTriageRunTests(unittest.TestCase):
             self.assertIn("timeline", summary_payload["safety"]["reused_outputs"])
             self.assertTrue(summary_payload["safety"]["resume_effective"])
             self.assertGreaterEqual(summary_payload["processing"]["reused_output_count"], 5)
-            self.assertIn("#68", summary_payload["processing"]["incremental_indexing"]["commercial_gap_ids"])
-            self.assertIn("#70", summary_payload["processing"]["checkpoint_resume"]["commercial_gap_ids"])
-            incremental_uplift = summary_payload["processing"]["incremental_indexing"]["commercial_uplift_evidence"]
-            self.assertEqual(incremental_uplift["batch_id"], "commercial-uplift-066-070")
-            self.assertEqual(incremental_uplift["item_numbers"], [68])
-            self.assertIn("bounded fingerprint", " ".join(incremental_uplift["large_data_controls"]))
-            self.assertIn(
-                "incremental indexing report-grade validation plan emitted",
-                incremental_uplift["passed_validation_check_ids"],
-            )
-            self.assertEqual(
-                incremental_uplift["reportability_decision"]["decision"],
-                "do-not-report-incremental-indexing-as-content-hash-complete",
-            )
-            checkpoint_uplift = summary_payload["processing"]["checkpoint_resume"]["commercial_uplift_evidence"]
-            self.assertEqual(checkpoint_uplift["batch_id"], "commercial-uplift-066-070")
-            self.assertEqual(checkpoint_uplift["item_numbers"], [70])
-            self.assertIn("stage status records", " ".join(checkpoint_uplift["large_data_controls"]))
-            self.assertEqual(
-                checkpoint_uplift["reportability_decision"]["allowed_use"],
-                "stage-checkpoint-resume-triage-pivot",
-            )
-            self.assertIn("#71", summary_payload["processing"]["parser_crash_isolation"]["commercial_gap_ids"])
-            parser_crash_ledger_path = Path(summary_payload["outputs"]["parser_crash_isolation"])
-            self.assertTrue(parser_crash_ledger_path.is_file())
-            parser_crash_ledger = json.loads(parser_crash_ledger_path.read_text(encoding="utf-8"))
-            self.assertEqual(parser_crash_ledger["profile_version"], "parser-crash-isolation-ledger-v1")
-            self.assertEqual(parser_crash_ledger["item_number"], 71)
-            self.assertEqual(len(parser_crash_ledger["manifest_hash"]), 64)
-            continuation_manifest = parser_crash_ledger["parser_crash_continuation_manifest"]
-            self.assertEqual(
-                continuation_manifest["profile_version"],
-                "parser-crash-continuation-manifest-v1",
-            )
-            self.assertEqual(continuation_manifest["item_number"], 71)
-            self.assertEqual(len(continuation_manifest["manifest_hash"]), 64)
-            self.assertRegex(continuation_manifest["row_head_hash"], r"^[0-9a-f]{64}$")
-            self.assertEqual(
-                parser_crash_ledger["parser_crash_continuation_manifest_hash"],
-                continuation_manifest["manifest_hash"],
-            )
-            ledger_validation_plan = parser_crash_ledger["parser_crash_report_grade_validation_plan"]
-            self.assertEqual(
-                ledger_validation_plan["profile_version"],
-                "parser-crash-report-grade-validation-plan-v1",
-            )
-            self.assertEqual(ledger_validation_plan["item_number"], 71)
-            self.assertEqual(ledger_validation_plan["ready_slot_count"], 4)
-            self.assertEqual(ledger_validation_plan["blocking_slot_count"], 8)
-            self.assertEqual(
-                ledger_validation_plan["parser_crash_continuation_manifest_hash"],
-                continuation_manifest["manifest_hash"],
-            )
-            self.assertEqual(
-                parser_crash_ledger["parser_crash_report_grade_validation_plan_hash"],
-                ledger_validation_plan["validation_plan_hash"],
-            )
-            self.assertEqual(
-                summary_payload["processing"]["parser_crash_isolation"][
-                    "parser_crash_continuation_manifest_hash"
-                ],
-                continuation_manifest["manifest_hash"],
-            )
-            self.assertEqual(
-                summary_payload["processing"]["parser_crash_isolation"][
-                    "parser_crash_report_grade_validation_plan_hash"
-                ],
-                ledger_validation_plan["validation_plan_hash"],
-            )
-            self.assertIn(
-                "parser crash continuation manifest hash emitted",
-                summary_payload["processing"]["parser_crash_isolation"]["core_accuracy_gates"][0][
-                    "satisfied_checks"
-                ],
-            )
-            self.assertIn(
-                "parser crash report-grade validation plan emitted",
-                summary_payload["processing"]["parser_crash_isolation"]["core_accuracy_gates"][0][
-                    "satisfied_checks"
-                ],
+            parser_crash_ledger = json.loads(
+                Path(summary_payload["outputs"]["parser_crash_isolation"]).read_text(encoding="utf-8")
             )
             self.assertTrue(parser_crash_ledger["run_continuation_verified"])
-            self.assertTrue(
-                parser_crash_ledger["isolation_policy"]["one_parser_error_does_not_abort_case_run"]
+            memory_cap_ledger = json.loads(
+                Path(summary_payload["outputs"]["memory_cap_enforcement"]).read_text(encoding="utf-8")
             )
-            self.assertEqual(
-                summary_payload["processing"]["parser_crash_isolation"]["parser_crash_manifest_hash"],
-                parser_crash_ledger["manifest_hash"],
-            )
-            self.assertIn("#72", summary_payload["processing"]["memory_cap_enforcement"]["commercial_gap_ids"])
-            memory_cap_ledger_path = Path(summary_payload["outputs"]["memory_cap_enforcement"])
-            self.assertTrue(memory_cap_ledger_path.is_file())
-            memory_cap_ledger = json.loads(memory_cap_ledger_path.read_text(encoding="utf-8"))
-            self.assertEqual(memory_cap_ledger["profile_version"], "memory-cap-enforcement-manifest-v1")
-            self.assertEqual(memory_cap_ledger["commercial_gap_ids"], ["#72"])
-            self.assertEqual(len(memory_cap_ledger["manifest_hash"]), 64)
-            self.assertRegex(memory_cap_ledger["stage_telemetry_manifest_hash"], r"^[0-9a-f]{64}$")
-            self.assertGreater(memory_cap_ledger["stage_check_count"], 0)
-            self.assertRegex(memory_cap_ledger["stage_row_head_hash"], r"^[0-9a-f]{64}$")
-            self.assertEqual(
-                memory_cap_ledger["memory_cap_report_grade_validation_plan"]["profile_version"],
-                "memory-cap-report-grade-validation-plan-v1",
-            )
-            self.assertEqual(memory_cap_ledger["report_grade_ready_slot_count"], 6)
-            self.assertEqual(memory_cap_ledger["report_grade_blocking_slot_count"], 6)
-            self.assertEqual(
-                summary_payload["processing"]["memory_cap_enforcement"]["memory_cap_manifest_hash"],
-                memory_cap_ledger["manifest_hash"],
-            )
-            memory_cap_telemetry = summary_payload["processing"]["memory_cap_enforcement"][
-                "memory_cap_stage_telemetry_manifest"
-            ]
-            self.assertEqual(
-                summary_payload["processing"]["memory_cap_enforcement"][
-                    "memory_cap_stage_telemetry_manifest_hash"
-                ],
-                memory_cap_telemetry["manifest_hash"],
-            )
-            self.assertEqual(memory_cap_ledger["stage_telemetry_manifest_hash"], memory_cap_telemetry["manifest_hash"])
-            self.assertGreaterEqual(memory_cap_telemetry["stage_check_count"], 8)
-            self.assertEqual(memory_cap_telemetry["first_stage"], "prepare")
+            self.assertGreaterEqual(memory_cap_ledger["stage_check_count"], 8)
+            self.assertEqual(memory_cap_ledger["stage_rows"][0]["stage"], "prepare")
             # The last stage before the report: 통합 보기 runs after triage-flags (axiom-adoption §3.2).
-            self.assertEqual(memory_cap_telemetry["last_stage"], "derived")
-            self.assertEqual(
-                summary_payload["processing"]["memory_cap_enforcement"][
-                    "memory_cap_report_grade_validation_plan_hash"
-                ],
-                memory_cap_ledger["memory_cap_report_grade_validation_plan_hash"],
-            )
-            self.assertIn(
-                "memory cap report-grade validation plan emitted",
-                summary_payload["processing"]["memory_cap_enforcement"]["core_accuracy_gates"][0][
-                    "satisfied_checks"
-                ],
-            )
-            self.assertFalse(memory_cap_ledger["hard_os_limit_configured"])
-            preview_policy_path = Path(summary_payload["outputs"]["preview_sandbox_policy"])
-            self.assertTrue(preview_policy_path.is_file())
-            preview_policy = json.loads(preview_policy_path.read_text(encoding="utf-8"))
-            self.assertEqual(preview_policy["profile_version"], "preview-sandbox-run-policy-manifest-v1")
-            self.assertEqual(preview_policy["item_number"], 73)
-            self.assertFalse(preview_policy["policy"]["executes_content"])
-            self.assertFalse(preview_policy["policy"]["external_network_access"])
-            self.assertTrue(preview_policy["policy"]["active_content_blocking"])
-            self.assertGreater(preview_policy["preview_policy_row_count"], 0)
-            self.assertRegex(preview_policy["preview_policy_row_head_hash"], r"^[0-9a-f]{64}$")
-            self.assertEqual(
-                preview_policy["preview_policy_row_count"],
-                len(preview_policy["preview_policy_rows"]),
-            )
-            self.assertRegex(preview_policy["preview_policy_rows"][0]["row_hash"], r"^[0-9a-f]{64}$")
-            self.assertEqual(
-                summary_payload["processing"]["preview_sandboxing"]["preview_sandbox_policy_manifest_hash"],
-                preview_policy["manifest_hash"],
-            )
-            preview_validation_plan = preview_policy["preview_sandbox_report_grade_validation_plan"]
-            self.assertEqual(
-                preview_validation_plan["profile_version"],
-                "preview-sandbox-report-grade-validation-plan-v1",
-            )
-            self.assertEqual(
-                preview_policy["preview_sandbox_report_grade_validation_plan_hash"],
-                preview_validation_plan["validation_plan_hash"],
-            )
-            self.assertEqual(
-                summary_payload["processing"]["preview_sandboxing"][
-                    "preview_sandbox_report_grade_validation_plan_hash"
-                ],
-                preview_validation_plan["validation_plan_hash"],
-            )
-            self.assertEqual(preview_validation_plan["ready_slot_count"], 6)
-            self.assertEqual(preview_validation_plan["blocking_slot_count"], 6)
-            self.assertIn("run-policy-manifest", {slot["slot_id"] for slot in preview_validation_plan["ready_slots"]})
-            self.assertIn("os-level-renderer-sandbox", {slot["slot_id"] for slot in preview_validation_plan["blocking_slots"]})
-            self.assertIn(
-                "preview policy row hashes emitted",
-                summary_payload["processing"]["preview_sandboxing"]["core_accuracy_gates"][0][
-                    "satisfied_checks"
-                ],
-            )
-            self.assertIn(
-                "preview sandbox report-grade validation plan emitted",
-                summary_payload["processing"]["preview_sandboxing"]["core_accuracy_gates"][0][
-                    "satisfied_checks"
-                ],
-            )
-            sqlite_fts_path = Path(summary_payload["outputs"]["sqlite_fts_optimization"])
-            self.assertTrue(sqlite_fts_path.is_file())
-            sqlite_fts = json.loads(sqlite_fts_path.read_text(encoding="utf-8"))
-            self.assertEqual(sqlite_fts["profile_version"], "sqlite-fts-run-optimization-manifest-v1")
-            self.assertEqual(sqlite_fts["item_number"], 74)
-            self.assertIn("manifest_hash", sqlite_fts)
-            self.assertEqual(sqlite_fts["tracked_output_row_count"], len(sqlite_fts["tracked_outputs"]))
-            self.assertRegex(sqlite_fts["tracked_output_row_head_hash"], r"^[0-9a-f]{64}$")
-            self.assertRegex(sqlite_fts["tracked_outputs"][0]["row_hash"], r"^[0-9a-f]{64}$")
-            self.assertTrue(sqlite_fts["optimization_policy"]["cursor_pagination_required"])
-            self.assertFalse(sqlite_fts["optimization_policy"]["ten_million_row_regression_attached"])
-            self.assertEqual(
-                summary_payload["processing"]["sqlite_fts_optimization"]["sqlite_fts_optimization_manifest_hash"],
-                sqlite_fts["manifest_hash"],
-            )
-            sqlite_fts_plan = sqlite_fts["large_sqlite_fts_report_grade_validation_plan"]
-            self.assertEqual(
-                sqlite_fts_plan["profile_version"],
-                "large-sqlite-fts-report-grade-validation-plan-v1",
-            )
-            self.assertEqual(
-                sqlite_fts["large_sqlite_fts_report_grade_validation_plan_hash"],
-                sqlite_fts_plan["validation_plan_hash"],
-            )
-            self.assertEqual(
-                summary_payload["processing"]["sqlite_fts_optimization"][
-                    "large_sqlite_fts_report_grade_validation_plan_hash"
-                ],
-                sqlite_fts_plan["validation_plan_hash"],
-            )
-            self.assertEqual(sqlite_fts_plan["ready_slot_count"], 6)
-            self.assertEqual(sqlite_fts_plan["blocking_slot_count"], 6)
-            self.assertIn("query-plan-requirement", {slot["slot_id"] for slot in sqlite_fts_plan["ready_slots"]})
-            self.assertIn(
-                "10m-row-query-plan-regression",
-                {slot["slot_id"] for slot in sqlite_fts_plan["blocking_slots"]},
-            )
-            self.assertIn(
-                "large SQLite/FTS report-grade validation plan emitted",
-                summary_payload["processing"]["sqlite_fts_optimization"]["core_accuracy_gates"][0][
-                    "satisfied_checks"
-                ],
-            )
-            self.assertIn("#75", summary_payload["processing"]["parallel_parser_scheduler"]["commercial_gap_ids"])
-            scheduler_manifest = summary_payload["processing"]["parallel_parser_scheduler"]["scheduler_manifest"]
-            self.assertEqual(scheduler_manifest["profile"], "parser-scheduler-run-manifest-v1")
-            self.assertIn("manifest_hash", scheduler_manifest)
-            self.assertIn("events_head_hash", scheduler_manifest)
+            self.assertEqual(memory_cap_ledger["stage_rows"][-1]["stage"], "derived")
+            scheduler_manifest = summary_payload["safety"]["artifact_scheduler"]["manifest"]
             self.assertTrue(scheduler_manifest["deterministic_order_verified"])
-            self.assertEqual(scheduler_manifest["resource_policy"]["backpressure_window"], scheduler_manifest["max_workers"])
-            self.assertEqual(scheduler_manifest["deterministic_output_order"], list(summary_payload["safety"]["artifact_scheduler"]["manifest"]["deterministic_output_order"]))
             # Bounded pool shared with the manifest stage: min(8, cpu_count).
-            self.assertTrue(scheduler_manifest["resource_policy"]["cpu_worker_limit"] <= MANIFEST_COLLECT_MAX_WORKERS)
+            self.assertLessEqual(scheduler_manifest["resource_policy"]["cpu_worker_limit"], MANIFEST_COLLECT_MAX_WORKERS)
             self.assertTrue(scheduler_manifest["events"])
-            self.assertEqual(scheduler_manifest["event_row_count"], len(scheduler_manifest["events"]))
-            self.assertRegex(scheduler_manifest["scheduler_event_row_head_hash"], r"^[0-9a-f]{64}$")
-            self.assertRegex(scheduler_manifest["events"][0]["row_hash"], r"^[0-9a-f]{64}$")
-            self.assertRegex(scheduler_manifest["resource_policy_hash"], r"^[0-9a-f]{64}$")
-            scheduler_plan = summary_payload["processing"]["parallel_parser_scheduler"][
-                "parser_scheduler_report_grade_validation_plan"
-            ]
-            self.assertEqual(scheduler_plan["profile_version"], "parser-scheduler-report-grade-validation-plan-v1")
-            self.assertEqual(
-                summary_payload["processing"]["parallel_parser_scheduler"][
-                    "parser_scheduler_report_grade_validation_plan_hash"
-                ],
-                scheduler_plan["validation_plan_hash"],
-            )
-            self.assertEqual(scheduler_plan["ready_slot_count"], 6)
-            self.assertEqual(scheduler_plan["blocking_slot_count"], 6)
-            self.assertIn("scheduler-run-manifest", {slot["slot_id"] for slot in scheduler_plan["ready_slots"]})
-            self.assertIn(
-                "distributed-priority-queue",
-                {slot["slot_id"] for slot in scheduler_plan["blocking_slots"]},
-            )
-            self.assertIn(
-                "parser scheduler report-grade validation plan emitted",
-                summary_payload["processing"]["parallel_parser_scheduler"]["core_accuracy_gates"][0][
-                    "satisfied_checks"
-                ],
-            )
-            runtime_profiles = summary_payload["processing"]["runtime_defensibility_profiles"]
-            self.assertEqual(runtime_profiles["batch_id"], "commercial-uplift-071-075")
-            self.assertEqual(runtime_profiles["item_numbers"], [71, 72, 73, 74, 75])
-            self.assertFalse(runtime_profiles["ready_for_commercial_claim"])
-            self.assertIn("trusted-preview-no-exec-diff-missing", runtime_profiles["blockers"])
-            runtime_by_number = {profile["item_number"]: profile for profile in runtime_profiles["profiles"]}
-            self.assertEqual(runtime_by_number[71]["component"], "parser-crash-isolation")
-            self.assertTrue(runtime_by_number[71]["controls"]["isolated_error_payloads"])
-            self.assertRegex(
-                runtime_by_number[71]["controls"]["parser_crash_continuation_manifest_hash"],
-                r"^[0-9a-f]{64}$",
-            )
-            self.assertGreater(runtime_by_number[71]["controls"]["parser_crash_continuation_row_count"], 0)
-            self.assertEqual(runtime_by_number[72]["component"], "memory-cap-enforcement")
-            self.assertTrue(runtime_by_number[72]["controls"]["stage_boundary_checks"])
-            self.assertEqual(
-                runtime_by_number[72]["controls"]["stage_telemetry_manifest_hash"],
-                memory_cap_telemetry["manifest_hash"],
-            )
-            self.assertEqual(
-                runtime_by_number[72]["controls"]["stage_check_count"],
-                memory_cap_telemetry["stage_check_count"],
-            )
-            self.assertRegex(runtime_by_number[72]["controls"]["stage_row_head_hash"], r"^[0-9a-f]{64}$")
-            self.assertEqual(runtime_by_number[73]["component"], "preview-sandboxing")
-            self.assertTrue(runtime_by_number[73]["controls"]["active_content_blocking_declared"])
-            self.assertEqual(
-                runtime_by_number[73]["controls"]["run_preview_sandbox_policy_manifest_hash"],
-                preview_policy["manifest_hash"],
-            )
-            self.assertEqual(
-                runtime_by_number[73]["controls"]["preview_policy_row_count"],
-                preview_policy["preview_policy_row_count"],
-            )
-            self.assertEqual(
-                runtime_by_number[73]["controls"]["preview_policy_row_head_hash"],
-                preview_policy["preview_policy_row_head_hash"],
-            )
-            self.assertEqual(
-                runtime_by_number[73]["controls"]["preview_sandbox_report_grade_validation_plan_hash"],
-                preview_validation_plan["validation_plan_hash"],
-            )
-            self.assertEqual(
-                runtime_by_number[73]["controls"]["preview_sandbox_report_grade_ready_slot_count"],
-                6,
-            )
-            self.assertEqual(runtime_by_number[74]["component"], "large-sqlite-fts-optimization")
-            self.assertTrue(runtime_by_number[74]["controls"]["bounded_sqlite_preview_contract"])
-            self.assertEqual(
-                runtime_by_number[74]["controls"]["run_sqlite_fts_optimization_manifest_hash"],
-                sqlite_fts["manifest_hash"],
-            )
-            self.assertEqual(
-                runtime_by_number[74]["controls"]["tracked_output_row_count"],
-                sqlite_fts["tracked_output_row_count"],
-            )
-            self.assertEqual(
-                runtime_by_number[74]["controls"]["tracked_output_row_head_hash"],
-                sqlite_fts["tracked_output_row_head_hash"],
-            )
-            self.assertEqual(
-                runtime_by_number[74]["controls"]["large_sqlite_fts_report_grade_validation_plan_hash"],
-                sqlite_fts_plan["validation_plan_hash"],
-            )
-            self.assertEqual(
-                runtime_by_number[74]["controls"]["large_sqlite_fts_report_grade_ready_slot_count"],
-                6,
-            )
-            self.assertEqual(runtime_by_number[75]["component"], "parallel-parser-scheduler")
-            self.assertTrue(runtime_by_number[75]["controls"]["deterministic_output_paths"])
-            self.assertTrue(runtime_by_number[75]["controls"]["per_worker_duration_telemetry"])
-            self.assertEqual(runtime_by_number[75]["controls"]["scheduler_manifest_profile"], "parser-scheduler-run-manifest-v1")
-            self.assertEqual(
-                runtime_by_number[75]["controls"]["scheduler_events_head_hash"],
-                scheduler_manifest["events_head_hash"],
-            )
-            self.assertEqual(
-                runtime_by_number[75]["controls"]["scheduler_event_row_head_hash"],
-                scheduler_manifest["scheduler_event_row_head_hash"],
-            )
-            self.assertEqual(
-                runtime_by_number[75]["controls"]["scheduler_event_row_count"],
-                scheduler_manifest["event_row_count"],
-            )
-            self.assertEqual(
-                runtime_by_number[75]["controls"]["resource_policy_hash"],
-                scheduler_manifest["resource_policy_hash"],
-            )
-            self.assertTrue(runtime_by_number[75]["controls"]["deterministic_order_verified"])
-            self.assertEqual(
-                runtime_by_number[75]["controls"]["parser_scheduler_report_grade_validation_plan_hash"],
-                scheduler_plan["validation_plan_hash"],
-            )
-            self.assertEqual(
-                runtime_by_number[75]["controls"]["parser_scheduler_report_grade_ready_slot_count"],
-                6,
-            )
-            large_data_profiles = summary_payload["processing"]["functional_large_data_profiles"]
-            self.assertEqual(large_data_profiles["batch_id"], "commercial-uplift-026-030")
-            self.assertEqual(large_data_profiles["item_numbers"], [26, 28, 29, 30])
-            self.assertFalse(large_data_profiles["ready_for_commercial_claim"])
-            streaming_boundary = summary_payload["processing"]["streaming_parser_boundary"]
-            self.assertEqual(streaming_boundary["profile_version"], "streaming-parser-boundary-manifest-v1")
-            self.assertEqual(streaming_boundary["item_number"], 26)
-            self.assertEqual(len(streaming_boundary["manifest_hash"]), 64)
-            self.assertGreaterEqual(streaming_boundary["parser_stage_count"], 1)
-            self.assertGreaterEqual(streaming_boundary["bounded_stage_count"], 1)
-            self.assertEqual(streaming_boundary["streaming_safe_claim_count"], 0)
-            self.assertTrue(streaming_boundary["benchmark_required"])
-            self.assertTrue(streaming_boundary["policy"]["full_file_reads_are_reportable_only_when_explicitly_bounded"])
-            profile_by_number = {profile["item_number"]: profile for profile in large_data_profiles["profiles"]}
-            self.assertEqual(profile_by_number[26]["component"], "streaming-parser-boundary")
-            self.assertTrue(profile_by_number[26]["controls"]["stage_outputs_are_bounded_json"])
-            self.assertEqual(
-                profile_by_number[26]["controls"]["streaming_boundary_manifest_hash"],
-                streaming_boundary["manifest_hash"],
-            )
-            self.assertEqual(
-                profile_by_number[26]["controls"]["parser_stage_count"],
-                streaming_boundary["parser_stage_count"],
-            )
-            self.assertEqual(profile_by_number[26]["controls"]["streaming_safe_claim_count"], 0)
-            self.assertEqual(profile_by_number[28]["component"], "parser-crash-isolation")
-            self.assertTrue(profile_by_number[28]["controls"]["isolated_error_payloads"])
-            self.assertTrue(profile_by_number[28]["controls"]["parser_crash_isolation_manifest_available_for_errors"])
-            self.assertEqual(profile_by_number[29]["component"], "memory-cap-enforcement")
-            self.assertTrue(profile_by_number[29]["controls"]["rss_stage_boundary_checks"])
-            memory_cap_manifest = summary_payload["processing"]["memory_cap_enforcement"]["memory_cap_enforcement_manifest"]
-            self.assertEqual(memory_cap_manifest["profile_version"], "memory-cap-enforcement-manifest-v1")
-            self.assertEqual(memory_cap_manifest["item_number"], 29)
-            self.assertEqual(len(memory_cap_manifest["manifest_hash"]), 64)
-            self.assertEqual(
-                summary_payload["processing"]["memory_cap_enforcement"]["memory_cap_manifest_hash"],
-                memory_cap_manifest["manifest_hash"],
-            )
-            self.assertEqual(
-                profile_by_number[29]["controls"]["memory_cap_manifest_hash"],
-                memory_cap_manifest["manifest_hash"],
-            )
-            self.assertEqual(
-                profile_by_number[29]["controls"]["memory_cap_stage_telemetry_manifest_hash"],
-                memory_cap_telemetry["manifest_hash"],
-            )
-            self.assertEqual(
-                profile_by_number[29]["controls"]["memory_cap_stage_check_count"],
-                memory_cap_telemetry["stage_check_count"],
-            )
-            self.assertEqual(
-                profile_by_number[29]["controls"]["memory_cap_manifest_profile"],
-                "memory-cap-enforcement-manifest-v1",
-            )
-            self.assertEqual(profile_by_number[30]["component"], "incremental-indexing")
-            self.assertTrue(profile_by_number[30]["controls"]["resume_effective"])
-            self.assertGreaterEqual(profile_by_number[30]["controls"]["reused_output_count"], 5)
-            incremental_manifest = summary_payload["processing"]["incremental_indexing"]["incremental_indexing_manifest"]
-            self.assertEqual(incremental_manifest["profile_version"], "incremental-indexing-manifest-v1")
-            self.assertEqual(incremental_manifest["item_number"], 30)
-            self.assertEqual(incremental_manifest["gap_id"], "#30")
-            self.assertEqual(len(incremental_manifest["manifest_hash"]), 64)
-            self.assertEqual(
-                summary_payload["processing"]["incremental_indexing"]["incremental_indexing_manifest_hash"],
-                incremental_manifest["manifest_hash"],
-            )
-            self.assertEqual(
-                profile_by_number[30]["controls"]["incremental_indexing_manifest_hash"],
-                incremental_manifest["manifest_hash"],
-            )
-            self.assertEqual(
-                profile_by_number[30]["controls"]["incremental_indexing_manifest_profile"],
-                "incremental-indexing-manifest-v1",
-            )
-            self.assertEqual(
-                profile_by_number[30]["controls"]["incremental_reuse_decision_manifest_hash"],
-                summary_payload["processing"]["incremental_indexing"][
-                    "incremental_reuse_decision_manifest_hash"
-                ],
-            )
-            summary_incremental_plan = summary_payload["processing"]["incremental_indexing"][
-                "incremental_indexing_report_grade_validation_plan"
-            ]
-            self.assertEqual(
-                summary_incremental_plan["profile_version"],
-                "incremental-indexing-report-grade-validation-plan-v1",
-            )
-            self.assertEqual(summary_incremental_plan["item_number"], 68)
-            self.assertEqual(summary_incremental_plan["gap_id"], "#68")
-            self.assertEqual(len(summary_incremental_plan["validation_plan_hash"]), 64)
-            self.assertEqual(summary_incremental_plan["ready_slot_count"], 6)
-            self.assertEqual(summary_incremental_plan["blocking_slot_count"], 6)
-            self.assertEqual(
-                summary_payload["processing"]["incremental_indexing"][
-                    "incremental_indexing_report_grade_validation_plan_hash"
-                ],
-                summary_incremental_plan["validation_plan_hash"],
-            )
-            self.assertEqual(summary_payload["processing"]["incremental_indexing"]["report_grade_ready_slot_count"], 6)
-            self.assertEqual(summary_payload["processing"]["incremental_indexing"]["report_grade_blocking_slot_count"], 6)
-            self.assertGreater(profile_by_number[30]["controls"]["reuse_decision_row_count"], 0)
-            self.assertEqual(
-                profile_by_number[30]["controls"]["incremental_indexing_report_grade_validation_plan_hash"],
-                summary_incremental_plan["validation_plan_hash"],
-            )
-            self.assertEqual(profile_by_number[30]["controls"]["report_grade_ready_slot_count"], 6)
-            self.assertEqual(profile_by_number[30]["controls"]["report_grade_blocking_slot_count"], 6)
-            self.assertIn("#75", summary_payload["safety"]["artifact_scheduler"]["commercial_gap_ids"])
-            self.assertEqual(summary_payload["processing"]["parser_crash_isolation"]["core_accuracy_gates"][0]["gap_id"], "#71")
-            self.assertEqual(summary_payload["processing"]["memory_cap_enforcement"]["core_accuracy_gates"][0]["gap_id"], "#72")
-            self.assertEqual(summary_payload["processing"]["parallel_parser_scheduler"]["core_accuracy_gates"][0]["gap_id"], "#75")
             # Unset cap now defaults to half of physical RAM (fail-fast guard).
             self.assertGreater(summary_payload["resource_caps"]["memory_cap_bytes"], 0)
             self.assertIn("checkpoints", summary_payload["outputs"])
@@ -1057,235 +330,13 @@ class RapidTriageRunTests(unittest.TestCase):
             self.assertEqual(checkpoints["command"], "run-checkpoints")
             self.assertTrue(checkpoints["resume"]["effective"])
             self.assertGreaterEqual(checkpoints["summary"]["reused_count"], 5)
-            self.assertIn("#70", checkpoints["summary"]["commercial_gap_ids"])
-            self.assertIn("#70", checkpoints["checkpoint_resume_assessment"]["commercial_gap_ids"])
-            self.assertEqual(checkpoints["checkpoint_integrity_profile"]["profile_version"], "checkpoint-integrity-profile-v1")
-            self.assertGreater(checkpoints["checkpoint_integrity_profile"]["checkpoint_count"], 0)
-            self.assertEqual(
-                checkpoints["checkpoint_integrity_profile"]["row_hash_count"],
-                checkpoints["summary"]["checkpoint_count"],
-            )
-            decision_manifest = checkpoints["checkpoint_resume_decision_manifest"]
-            self.assertEqual(decision_manifest["profile_version"], "checkpoint-resume-decision-manifest-v1")
-            self.assertEqual(decision_manifest["item_number"], 70)
-            self.assertEqual(decision_manifest["gap_id"], "#70")
-            self.assertEqual(len(decision_manifest["manifest_hash"]), 64)
-            self.assertEqual(
-                checkpoints["checkpoint_resume_decision_manifest_hash"],
-                decision_manifest["manifest_hash"],
-            )
-            self.assertEqual(decision_manifest["checkpoint_count"], checkpoints["summary"]["checkpoint_count"])
-            self.assertEqual(
-                decision_manifest["checkpoint_integrity_head_hash"],
-                checkpoints["checkpoint_integrity_profile"]["head_hash"],
-            )
-            self.assertGreater(len(decision_manifest["decision_rows"]), 0)
-            self.assertRegex(decision_manifest["decision_row_head_hash"], r"^[0-9a-f]{64}$")
-            checkpoint_validation_plan = checkpoints["checkpoint_resume_report_grade_validation_plan"]
-            self.assertEqual(
-                checkpoint_validation_plan["profile_version"],
-                "checkpoint-resume-report-grade-validation-plan-v1",
-            )
-            self.assertEqual(checkpoint_validation_plan["item_number"], 70)
-            self.assertEqual(checkpoint_validation_plan["gap_id"], "#70")
-            self.assertEqual(len(checkpoint_validation_plan["validation_plan_hash"]), 64)
-            self.assertEqual(checkpoint_validation_plan["ready_slot_count"], 6)
-            self.assertEqual(checkpoint_validation_plan["blocking_slot_count"], 6)
-            self.assertTrue(checkpoint_validation_plan["complete_json_stage_reuse_only"])
-            self.assertFalse(checkpoint_validation_plan["mid_parser_resume"])
-            self.assertFalse(checkpoint_validation_plan["failed_stage_partial_resume"])
-            self.assertEqual(
-                checkpoint_validation_plan["checkpoint_resume_decision_manifest_hash"],
-                decision_manifest["manifest_hash"],
-            )
-            self.assertEqual(
-                checkpoint_validation_plan["checkpoint_integrity_head_hash"],
-                checkpoints["checkpoint_integrity_profile"]["head_hash"],
-            )
-            self.assertIn(
-                "checkpoint-decision-rows",
-                {slot["slot_id"] for slot in checkpoint_validation_plan["ready_slots"]},
-            )
-            self.assertIn(
-                "checkpoint-mid-parser-state",
-                {slot["slot_id"] for slot in checkpoint_validation_plan["blocking_slots"]},
-            )
-            self.assertIn("mid-parser-checkpointing-required", checkpoint_validation_plan["blockers"])
-            self.assertEqual(
-                checkpoints["checkpoint_resume_report_grade_validation_plan_hash"],
-                checkpoint_validation_plan["validation_plan_hash"],
-            )
-            self.assertEqual(checkpoints["summary"]["report_grade_ready_slot_count"], 6)
-            self.assertEqual(checkpoints["summary"]["report_grade_blocking_slot_count"], 6)
-            self.assertEqual(
-                checkpoints["summary"]["checkpoint_resume_report_grade_validation_plan_hash"],
-                checkpoint_validation_plan["validation_plan_hash"],
-            )
-            self.assertEqual(
-                checkpoints["checkpoint_resume_assessment"]["checkpoint_resume_report_grade_validation_plan_hash"],
-                checkpoint_validation_plan["validation_plan_hash"],
-            )
-            self.assertEqual(checkpoints["checkpoint_resume_assessment"]["report_grade_ready_slot_count"], 6)
-            self.assertEqual(checkpoints["checkpoint_resume_assessment"]["report_grade_blocking_slot_count"], 6)
-            self.assertEqual(checkpoints["core_accuracy_gates"][0]["gap_id"], "#70")
-            self.assertIn("stage checkpoints emitted", checkpoints["core_accuracy_gates"][0]["satisfied_checks"])
-            self.assertIn("checkpoint row hash emitted", checkpoints["core_accuracy_gates"][0]["satisfied_checks"])
-            self.assertIn(
-                "checkpoint resume decision manifest emitted",
-                checkpoints["core_accuracy_gates"][0]["satisfied_checks"],
-            )
-            self.assertIn(
-                "checkpoint resume report-grade validation plan emitted",
-                checkpoints["core_accuracy_gates"][0]["satisfied_checks"],
-            )
-            self.assertIn(
-                "checkpoint resume report-grade ready slots emitted",
-                checkpoints["core_accuracy_gates"][0]["satisfied_checks"],
-            )
-            self.assertEqual(checkpoints["commercial_uplift_evidence"]["batch_id"], "commercial-uplift-066-070")
-            self.assertEqual(checkpoints["commercial_uplift_evidence"]["item_numbers"], [70])
-            self.assertIn(
-                "checkpoint resume decision manifest emitted",
-                checkpoints["commercial_uplift_evidence"]["passed_validation_check_ids"],
-            )
-            self.assertIn(
-                "checkpoint resume report-grade validation plan emitted",
-                checkpoints["commercial_uplift_evidence"]["passed_validation_check_ids"],
-            )
-            self.assertIn(
-                "report-grade validation plan",
-                " ".join(checkpoints["commercial_uplift_evidence"]["large_data_controls"]),
-            )
-            self.assertIn("#70", checkpoints["checkpoints"][0]["commercial_gap_ids"])
-            self.assertRegex(checkpoints["checkpoints"][0]["row_hash"], r"^[0-9a-f]{64}$")
-            self.assertEqual(checkpoints["checkpoints"][0]["core_accuracy_gates"][0]["gap_id"], "#70")
-            self.assertEqual(
-                checkpoints["checkpoints"][0]["commercial_uplift_evidence"]["batch_id"],
-                "commercial-uplift-066-070",
-            )
+            self.assertEqual(checkpoints["summary"]["checkpoint_count"], len(checkpoints["checkpoints"]))
+            self.assertEqual(checkpoints["summary"]["missing_output_stages"], [])
             fingerprint = json.loads((output_dir / "rapidtriage-run-fingerprint.json").read_text(encoding="utf-8"))
-            self.assertIn("#68", fingerprint["summary"]["commercial_gap_ids"])
-            self.assertIn("#68", fingerprint["incremental_indexing_assessment"]["commercial_gap_ids"])
-            self.assertEqual(fingerprint["core_accuracy_gates"][0]["gap_id"], "#68")
-            self.assertIn("input fingerprint emitted", fingerprint["core_accuracy_gates"][0]["satisfied_checks"])
-            self.assertIn("bounded per-file content hashes captured", fingerprint["core_accuracy_gates"][0]["satisfied_checks"])
-            self.assertEqual(fingerprint["content_hash_policy"]["profile_version"], "incremental-content-hash-policy-v1")
-            self.assertEqual(fingerprint["incremental_indexing_manifest"]["profile_version"], "incremental-indexing-manifest-v1")
-            self.assertEqual(fingerprint["incremental_indexing_manifest"]["item_number"], 30)
-            self.assertEqual(fingerprint["incremental_indexing_manifest"]["gap_id"], "#30")
-            self.assertEqual(len(fingerprint["incremental_indexing_manifest"]["manifest_hash"]), 64)
-            self.assertEqual(
-                fingerprint["incremental_reuse_decision_manifest"]["profile_version"],
-                "incremental-reuse-decision-manifest-v1",
-            )
-            self.assertEqual(fingerprint["incremental_reuse_decision_manifest"]["item_number"], 68)
-            self.assertEqual(fingerprint["incremental_reuse_decision_manifest"]["gap_id"], "#68")
-            self.assertEqual(len(fingerprint["incremental_reuse_decision_manifest"]["manifest_hash"]), 64)
-            self.assertGreater(fingerprint["incremental_reuse_decision_manifest"]["decision_row_count"], 0)
-            self.assertEqual(
-                fingerprint["incremental_indexing_assessment"]["incremental_reuse_decision_manifest_hash"],
-                fingerprint["incremental_reuse_decision_manifest"]["manifest_hash"],
-            )
-            self.assertEqual(
-                fingerprint["incremental_indexing_assessment"]["incremental_indexing_manifest_hash"],
-                fingerprint["incremental_indexing_manifest"]["manifest_hash"],
-            )
-            validation_plan = fingerprint["incremental_indexing_report_grade_validation_plan"]
-            self.assertEqual(
-                validation_plan["profile_version"],
-                "incremental-indexing-report-grade-validation-plan-v1",
-            )
-            self.assertEqual(validation_plan["item_number"], 68)
-            self.assertEqual(validation_plan["gap_id"], "#68")
-            self.assertEqual(
-                validation_plan["incremental_indexing_manifest_hash"],
-                fingerprint["incremental_indexing_manifest"]["manifest_hash"],
-            )
-            self.assertEqual(
-                validation_plan["incremental_reuse_decision_manifest_hash"],
-                fingerprint["incremental_reuse_decision_manifest"]["manifest_hash"],
-            )
-            self.assertEqual(len(validation_plan["validation_plan_hash"]), 64)
-            self.assertEqual(validation_plan["ready_slot_count"], 6)
-            self.assertEqual(validation_plan["blocking_slot_count"], 6)
-            self.assertIn(
-                "incremental-reuse-decision-rows",
-                {slot["slot_id"] for slot in validation_plan["ready_slots"]},
-            )
-            self.assertIn(
-                "incremental-row-level-stage-delta",
-                {slot["slot_id"] for slot in validation_plan["blocking_slots"]},
-            )
-            self.assertIn("row-level-stage-delta-reindex-required", validation_plan["blockers"])
-            self.assertEqual(
-                fingerprint["incremental_indexing_report_grade_validation_plan_hash"],
-                validation_plan["validation_plan_hash"],
-            )
-            self.assertEqual(fingerprint["report_grade_ready_slot_count"], 6)
-            self.assertEqual(fingerprint["report_grade_blocking_slot_count"], 6)
-            self.assertEqual(
-                fingerprint["incremental_indexing_assessment"][
-                    "incremental_indexing_report_grade_validation_plan_hash"
-                ],
-                validation_plan["validation_plan_hash"],
-            )
-            self.assertEqual(fingerprint["incremental_indexing_assessment"]["report_grade_ready_slot_count"], 6)
-            self.assertEqual(fingerprint["incremental_indexing_assessment"]["report_grade_blocking_slot_count"], 6)
-            self.assertIn(
-                "incremental indexing manifest hash emitted",
-                fingerprint["core_accuracy_gates"][0]["satisfied_checks"],
-            )
-            self.assertIn("reuse decision manifest emitted", fingerprint["core_accuracy_gates"][0]["satisfied_checks"])
-            self.assertIn(
-                "incremental indexing report-grade validation plan emitted",
-                fingerprint["core_accuracy_gates"][0]["satisfied_checks"],
-            )
-            self.assertIn(
-                "incremental indexing report-grade ready slots emitted",
-                fingerprint["core_accuracy_gates"][0]["satisfied_checks"],
-            )
             self.assertGreater(fingerprint["summary"]["content_hashed_file_count"], 0)
             self.assertGreater(len(fingerprint["files"]), 0)
             self.assertTrue(any(item.get("sha256") for item in fingerprint["files"]))
-            self.assertEqual(fingerprint["incremental_reuse_plan"]["profile_version"], "incremental-reuse-plan-v1")
             self.assertEqual(fingerprint["incremental_reuse_plan"]["reindex_recommendation"], "safe-to-reuse-stage-outputs")
-            self.assertEqual(fingerprint["commercial_uplift_evidence"]["batch_id"], "commercial-uplift-066-070")
-            self.assertEqual(fingerprint["commercial_uplift_evidence"]["item_numbers"], [68])
-            self.assertIn(
-                "trusted-incremental-reuse-manifest-diff-missing",
-                fingerprint["commercial_uplift_evidence"]["remaining_external_validation"],
-            )
-            fingerprint_gates = incremental_indexing_core_accuracy_gates(
-                scanned_files=fingerprint["summary"]["scanned_file_count"],
-                max_files=fingerprint["summary"]["max_files"],
-                truncated=fingerprint["summary"]["truncated"],
-                fingerprint=fingerprint["fingerprint"],
-                reuse_disabled=False,
-                validation_plan=validation_plan,
-                trusted_diff={"status": "pass"},
-            )
-            self.assertIn("trusted incremental reuse diff pass", fingerprint_gates[0]["satisfied_checks"])
-            self.assertIn(
-                "incremental indexing report-grade validation plan emitted",
-                fingerprint_gates[0]["satisfied_checks"],
-            )
-            self.assertIn(
-                "trusted-checkpoint-resume-manifest-diff-missing",
-                checkpoints["commercial_uplift_evidence"]["remaining_external_validation"],
-            )
-            checkpoint_gates = checkpoint_resume_core_accuracy_gates(
-                checkpoints=checkpoints["checkpoints"],
-                resume_requested=checkpoints["resume"]["requested"],
-                resume_effective=checkpoints["resume"]["effective"],
-                decision_manifest_hash=checkpoints["checkpoint_resume_decision_manifest_hash"],
-                validation_plan=checkpoint_validation_plan,
-                trusted_diff={"status": "pass"},
-            )
-            self.assertIn("trusted checkpoint/resume manifest diff pass", checkpoint_gates[0]["satisfied_checks"])
-            self.assertIn(
-                "checkpoint resume report-grade validation plan emitted",
-                checkpoint_gates[0]["satisfied_checks"],
-            )
 
             step_statuses = {step["name"]: step["status"] for step in summary_payload["steps"]}
             self.assertEqual(step_statuses["docs"], "reused")
@@ -1321,33 +372,6 @@ class RapidTriageRunTests(unittest.TestCase):
             self.assertEqual(plan["reindex_recommendation"], "rebuild-affected-stages")
             self.assertGreaterEqual(plan["counts"]["changed"], 1)
             self.assertIn("Users/alice/Documents/wire-transfer-notes.txt", plan["changed"])
-            self.assertEqual(fingerprint["incremental_indexing_manifest"]["profile_version"], "incremental-indexing-manifest-v1")
-            self.assertEqual(fingerprint["incremental_indexing_manifest"]["reindex_recommendation"], "rebuild-affected-stages")
-            self.assertEqual(len(fingerprint["incremental_indexing_manifest"]["reuse_plan_hash"]), 64)
-            decision_manifest = fingerprint["incremental_reuse_decision_manifest"]
-            self.assertEqual(decision_manifest["profile_version"], "incremental-reuse-decision-manifest-v1")
-            self.assertTrue(decision_manifest["reuse_disabled"])
-            self.assertEqual(decision_manifest["decision_policy"]["changed_source_disables_stage_reuse"], True)
-            changed_rows = [row for row in decision_manifest["decision_rows"] if row["change_type"] == "changed"]
-            self.assertTrue(
-                any(row["relative_path"] == "Users/alice/Documents/wire-transfer-notes.txt" for row in changed_rows)
-            )
-            self.assertEqual(len(decision_manifest["manifest_hash"]), 64)
-            validation_plan = fingerprint["incremental_indexing_report_grade_validation_plan"]
-            self.assertEqual(validation_plan["profile_version"], "incremental-indexing-report-grade-validation-plan-v1")
-            self.assertTrue(validation_plan["reuse_disabled"])
-            self.assertEqual(validation_plan["ready_slot_count"], 6)
-            self.assertEqual(validation_plan["blocking_slot_count"], 6)
-            self.assertEqual(
-                validation_plan["incremental_reuse_decision_manifest_hash"],
-                decision_manifest["manifest_hash"],
-            )
-            self.assertIn("changed-source reuse disabled", fingerprint["core_accuracy_gates"][0]["satisfied_checks"])
-            self.assertIn("reuse decision manifest emitted", fingerprint["core_accuracy_gates"][0]["satisfied_checks"])
-            self.assertIn(
-                "incremental indexing report-grade validation plan emitted",
-                fingerprint["core_accuracy_gates"][0]["satisfied_checks"],
-            )
 
     def test_search_command_finds_keyword_across_completed_run_outputs(self) -> None:
         with tempfile.TemporaryDirectory() as tmp_dir:
@@ -1401,8 +425,6 @@ class RapidTriageRunTests(unittest.TestCase):
             self.assertEqual(payload["preview"]["preview_type"], "text")
             self.assertIn("wire transfer", payload["preview"]["text"])
             self.assertEqual(set(payload["hashes"]), {"md5", "sha1", "sha256"})
-            self.assertTrue(payload["forensic_read_profile"]["path_inside_analysis_root"])
-            self.assertFalse(payload["reportability_decision"]["decision"].startswith("ready"))
             citation = payload["source_citation_package"]
             self.assertEqual(citation["profile_version"], "source-read-citation-package-v1")
             self.assertEqual(citation["source_hash_status"], "present")
@@ -1468,12 +490,10 @@ class RapidTriageRunTests(unittest.TestCase):
             self.assertIn("find evtx", payload["preview"]["text"])
             self.assertEqual(payload["source_locator"]["locator_type"], "zip-entry-text-preview")
             self.assertEqual(payload["source_locator"]["archive_entry_name"], "conversations.json")
-            self.assertEqual(payload["forensic_read_profile"]["container_type"], "zip")
             citation = payload["source_citation_package"]
             self.assertIn("ChatGPT-export.zip::conversations.json", citation["citation_text"])
             self.assertIn("zip entry conversations.json", citation["citation_text"])
             self.assertEqual(citation["source_locator"]["locator_type"], "zip-entry-text-preview")
-            self.assertIn("archive completeness", " ".join(citation["core_accuracy_gates"]["remaining_blockers"]))
 
     def test_source_search_command_finds_zip_entry_hit_with_archive_locator(self) -> None:
         with tempfile.TemporaryDirectory() as tmp_dir:
@@ -1513,7 +533,6 @@ class RapidTriageRunTests(unittest.TestCase):
             self.assertEqual(payload["summary"]["match_count"], 1)
             self.assertEqual(payload["matches"][0]["keyword"], "evtx")
             self.assertIn("ChatGPT-export.zip::conversations.json", payload["matches"][0]["citation"])
-            self.assertEqual(payload["reportability_decision"]["decision"], "source-search-hit-is-review-lead-not-standalone-proof")
 
     def test_source_search_command_scans_sqlite_text_columns_read_only(self) -> None:
         with tempfile.TemporaryDirectory() as tmp_dir:
@@ -1706,13 +725,10 @@ class RapidTriageRunTests(unittest.TestCase):
             self.assertEqual(payload["source_locator"]["locator_type"], "sqlite-table-page")
             self.assertEqual(len(preview["sqlite_table_locator_manifest_hash"]), 64)
             self.assertIn("sha256", payload["hashes"])
-            self.assertEqual(payload["forensic_read_profile"]["source_locator_type"], "sqlite-table-page")
             citation = payload["source_citation_package"]
             self.assertIn("sqlite table messages", citation["citation_text"])
             self.assertIn("password", citation["snippet"])
             self.assertEqual(citation["source_locator"]["locator_type"], "sqlite-table-page")
-            self.assertTrue(citation["ready_for_review_note"])
-            self.assertFalse(citation["ready_for_court_report"])
 
     def test_source_read_command_rejects_paths_outside_analysis_root(self) -> None:
         with tempfile.TemporaryDirectory() as tmp_dir:
@@ -1962,6 +978,8 @@ class RapidTriageRunTests(unittest.TestCase):
             timeline_payload: dict[str, Any] = json.loads(timeline_path.read_text(encoding="utf-8"))
             indicators_payload: dict[str, Any] = json.loads(indicators_path.read_text(encoding="utf-8"))
 
+            validate(summary_payload, json.loads(RUN_SUMMARY_SCHEMA.read_text(encoding="utf-8")))
+
             min_file_candidates = {"fraud": 4, "hacking": 3, "seizure": 4, "recovery": 3}[mode]
             min_doc_matches = {"fraud": 1, "hacking": 1, "seizure": 1, "recovery": 1}[mode]
 
@@ -2022,27 +1040,6 @@ class RapidTriageRunTests(unittest.TestCase):
             self.assertIn("silent_failure_detection", summary_payload)
             self.assertIn("silent_failure_risk", summary_payload["summary"])
             self.assertIn("silent-failure-detector", {step["name"] for step in summary_payload["steps"]})
-            self.assertEqual(summary_payload["workflow"]["profile_version"], "run-workflow-contract-v1")
-            self.assertEqual(summary_payload["workflow"]["stage_order"], list(RUN_WORKFLOW_STAGE_ORDER))
-            self.assertTrue(summary_payload["workflow"]["gui_primary_flow"])
-            self.assertEqual(summary_payload["workflow"]["stage_count"], 6)
-            self.assertIn("parse", summary_payload["workflow"]["stage_lookup"])
-            self.assertIn("report", summary_payload["workflow"]["stage_lookup"])
-            self.assertEqual(
-                summary_payload["workflow"]["analyst_checklist_summary"]["profile_version"],
-                "run-workflow-analyst-checklist-summary-v1",
-            )
-            self.assertGreaterEqual(summary_payload["workflow"]["analyst_checklist_summary"]["item_count"], 8)
-            workflow_stage_ids = {stage["id"] for stage in summary_payload["workflow"]["stages"]}
-            self.assertEqual(workflow_stage_ids, set(RUN_WORKFLOW_STAGE_ORDER))
-            for workflow_stage in summary_payload["workflow"]["stages"]:
-                self.assertIn("handoff_outputs", workflow_stage)
-                self.assertIn("analyst_checklist", workflow_stage)
-                self.assertTrue(workflow_stage["analyst_checklist"])
-                self.assertEqual(
-                    [handoff["name"] for handoff in workflow_stage["handoff_outputs"]],
-                    workflow_stage["output_keys"],
-                )
             self.assertGreaterEqual(timeline_payload["summary"]["event_count"], 1)
             self.assertIn("recent_file_candidates", summary_payload["highlights"])
             self.assertIn("large_file_candidates", summary_payload["highlights"])
@@ -2129,10 +1126,6 @@ class RapidTriageRunTests(unittest.TestCase):
             summary = json.loads((output_dir / "rapidtriage-run-summary.json").read_text(encoding="utf-8"))
             self.assertIn("columnar_artifacts", summary["outputs"])
             self.assertIn("columnar_artifacts_jsonl", summary["outputs"])
-            workflow_stage_names = {
-                stage.get("id") for stage in (summary.get("workflow") or {}).get("stages", [])
-            }
-            self.assertTrue(workflow_stage_names, "workflow contract stages must exist")
 
     def test_columnar_store_sidecar_is_opt_in(self) -> None:
         with tempfile.TemporaryDirectory() as tmp_dir:

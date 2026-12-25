@@ -491,7 +491,6 @@ class ImageRouteTests(ExtractionCase):
         self.assertEqual(result.partition_selection["recommended_start_sector"], 0)
         self.assertTrue(result.partition_table[0]["selected_for_recovery"])
         self.assertIn("exFAT 파티션의 파일을 추출했습니다", result.warnings[0])
-        self.assertFalse(result.to_dict()["commercial_grade_ready"])
 
     def test_split_raw_image_runs_without_external_tools(self) -> None:
         image = self.fat_volume().image()
@@ -505,8 +504,6 @@ class ImageRouteTests(ExtractionCase):
         payload = result.to_dict()
         self.assertEqual((payload["recovery_mode"], payload["partition_start_sector"]), ("whole-image", 0))
         self.assertEqual(payload["recovered_root_manifest"]["engine"], "raw+rapid-fat(python)")
-        stages = {stage["id"]: stage["status"] for stage in payload["raw_split_workflow_manifest"]["stages"]}
-        self.assertEqual((stages["dependency-preflight"], stages["filesystem-extraction"]), ("complete", "complete"))
 
     def test_bytes_after_a_missing_split_part_are_not_read_as_those_before_it(self) -> None:
         volume = FatBuilder(16, 5000)

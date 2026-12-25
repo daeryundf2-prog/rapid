@@ -9,7 +9,6 @@ run audit and ``rapidtriage doctor`` report the build and why Python runs.
 
 from __future__ import annotations
 
-import importlib
 import logging
 import os
 from dataclasses import dataclass
@@ -21,9 +20,8 @@ from .native_engines import (
     ENGINE_CHOICES,
     PYTHON,
     RUST,
-    capture_native_import,
+    load_extension,
     requested_engine,
-    stale_build_problem,
     warn_auto_fallback,
     warn_fallback_notice,
 )
@@ -40,25 +38,10 @@ LOGGER = logging.getLogger(__name__)
 @cache
 def load_textdup_extension() -> tuple[ModuleType | None, str]:
     """Load the extension staged for this interpreter and check its contract."""
-    try:
-        with capture_native_import(NATIVE_MODULE):
-            module = importlib.import_module(NATIVE_MODULE)
-    except (ImportError, OSError) as exc:
-        return None, f"import-failed: {exc}"
-    abi = getattr(module, "ABI_VERSION", None)
-    if abi != ABI_VERSION:
-        return None, f"abi-mismatch: built {abi}, expected {ABI_VERSION}"
-    try:
-        version = module.engine_version()
-    except Exception as exc:
-        return None, f"version-check-failed: {exc}"
-    if version != ENGINE_VERSION:
-        return None, f"stale-build: built {version}, expected {ENGINE_VERSION}"
-    for function in ("near_duplicate_pairs", "sequence_ratios"):
-        if not callable(getattr(module, function, None)):
-            return None, f"missing-function: {function}"
-    problem = stale_build_problem("rapid-textdup", module)
-    return (None, problem) if problem else (module, "")
+    return load_extension(
+        NATIVE_MODULE, crate="rapid-textdup", abi_version=ABI_VERSION, engine_version=ENGINE_VERSION,
+        functions=("near_duplicate_pairs", "sequence_ratios"),
+    )
 
 
 @dataclass(frozen=True)

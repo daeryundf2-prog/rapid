@@ -13,7 +13,6 @@ import unittest
 from pathlib import Path
 
 from rapidtriage.artifacts.windows.recent_files import (
-    JUMPLIST_CAPABILITIES,
     WindowsRecentFilesProvider,
     appid_resolution_fields,
     build_appid_index,
@@ -69,9 +68,6 @@ class JumplistAppIdResolutionTests(unittest.TestCase):
         self.assertEqual(fields["application_name"], "")
         self.assertEqual(fields["application_name_status"], "appid-not-matched-in-evidence")
         self.assertEqual(fields["application_name_basis"], "")
-
-    def test_the_capability_flag_says_the_mapping_runs(self) -> None:
-        self.assertTrue(JUMPLIST_CAPABILITIES["appid_hash_mapping"])
 
     def test_a_jumplist_gets_its_name_from_a_start_menu_shortcut(self) -> None:
         """시작 메뉴 바로가기가 가리키는 실행 파일이 그 PC 에 설치된 앱 목록이다."""

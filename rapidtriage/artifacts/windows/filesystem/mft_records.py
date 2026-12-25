@@ -5,12 +5,12 @@ from __future__ import annotations
 import hashlib
 from collections.abc import Mapping, Sequence
 
-from ..._shared import mapping_field
+from ..._shared import mapping_field, regex_candidates
 from .constants import MFT_RECORD_SCAN_LIMIT
 from .mft_attributes import parse_mft_attributes
 from .mft_timestamps import mft_timestamp_validation
 from .values import (
-    extract_path_candidates,
+    WINDOWS_PATH_RE,
     extract_utf16_strings,
     int_from,
     mapping_items,
@@ -136,7 +136,7 @@ def _parse_mft_record(blob: bytes, offset: int, volume_record_size: int | None) 
     used_size = int_from(blob, offset + 0x18, 4)
     sequence_validation = validate_mft_update_sequence(record_blob)
     repaired_record_blob, usa_fixup_application = apply_mft_update_sequence_fixup(record_blob)
-    path_candidates = extract_path_candidates(extract_utf16_strings(repaired_record_blob))
+    path_candidates = regex_candidates(extract_utf16_strings(repaired_record_blob), WINDOWS_PATH_RE)
     attributes = parse_mft_attributes(repaired_record_blob, first_attribute_offset, used_size)
     timestamp_validation = mft_timestamp_validation(attributes)
     validation_warnings = mft_validation_warnings(
@@ -234,7 +234,7 @@ def _parse_mft_record(blob: bytes, offset: int, volume_record_size: int | None) 
 def _resolve_attribute_list_entry(
     entry: Mapping[str, object], records_by_number: Mapping[int, Mapping[str, object]]
 ) -> dict[str, object]:
-    """Match one ATTRIBUTE_LIST entry with its extension record; an unresolved one carries a ``blocker``."""
+    """Match one ATTRIBUTE_LIST entry with its extension record; ``resolution_status`` says why another one is unresolved."""
     reference = mapping_field(entry, "extension_reference_decoded")
     try:
         extension_record_number = int(reference.get("record_number"))
@@ -258,7 +258,6 @@ def _resolve_attribute_list_entry(
         return {
             **resolution_entry,
             "resolution_status": "extension-record-outside-bounded-scan",
-            "blocker": "mft-attribute-list-extension-record-outside-bounded-scan",
         }
 
     actual_sequence = int(extension_record.get("sequence_number") or 0)
@@ -268,7 +267,6 @@ def _resolve_attribute_list_entry(
             "extension_record_offset": extension_record.get("record_offset", ""),
             "actual_sequence_number": actual_sequence,
             "resolution_status": "extension-record-sequence-mismatch",
-            "blocker": "mft-attribute-list-extension-record-sequence-mismatch",
         }
     matching_attributes = [
         item
@@ -281,7 +279,6 @@ def _resolve_attribute_list_entry(
             "extension_record_offset": extension_record.get("record_offset", ""),
             "actual_sequence_number": actual_sequence,
             "resolution_status": "extension-record-attribute-not-found",
-            "blocker": "mft-attribute-list-extension-record-attribute-not-found",
         }
     return {
         **resolution_entry,
@@ -315,7 +312,6 @@ def enrich_mft_records_with_attribute_list_resolution(
         validation_checks["attribute_list_bounded_resolution_attempted"] = bool(entries)
 
         if not entries:
-            blockers = [] if not present else ["mft-attribute-list-value-not-in-record"]
             record["attribute_list_resolution"] = {
                 "profile_version": "mft-attribute-list-bounded-resolution-v1",
                 "present": present,
@@ -326,9 +322,6 @@ def enrich_mft_records_with_attribute_list_resolution(
                 "bounded_scan_record_count": len(records_by_number),
                 "resolved_entries": [],
                 "unresolved_entries": [],
-                "commercial_grade_ready": False,
-                "trusted_diff_required": present,
-                "blockers": blockers,
             }
             validation_checks["attribute_list_bounded_resolution_complete"] = False
             validation_checks["attribute_list_unresolved_extension_records"] = present
@@ -339,7 +332,7 @@ def enrich_mft_records_with_attribute_list_resolution(
         unresolved_entries: list[dict[str, object]] = []
         for entry in entries:
             resolution = _resolve_attribute_list_entry(entry, records_by_number)
-            (unresolved_entries if "blocker" in resolution else resolved_entries).append(resolution)
+            (resolved_entries if resolution["resolution_status"] == "resolved-bounded-scan" else unresolved_entries).append(resolution)
 
         if len(resolved_entries) == len(entries):
             status = "all-resolved-bounded-scan"
@@ -347,11 +340,6 @@ def enrich_mft_records_with_attribute_list_resolution(
             status = "partial-bounded-resolution"
         else:
             status = "no-extension-records-in-bounded-scan"
-        blockers = {
-            "mft-attribute-list-trusted-diff-required",
-            "mft-full-volume-attribute-list-resolution-required",
-        }
-        blockers.update(str(item.get("blocker")) for item in unresolved_entries if item.get("blocker"))
         record["attribute_list_resolution"] = {
             "profile_version": "mft-attribute-list-bounded-resolution-v1",
             "present": True,
@@ -362,9 +350,6 @@ def enrich_mft_records_with_attribute_list_resolution(
             "bounded_scan_record_count": len(records_by_number),
             "resolved_entries": resolved_entries[:25],
             "unresolved_entries": unresolved_entries[:25],
-            "commercial_grade_ready": False,
-            "trusted_diff_required": True,
-            "blockers": sorted(blockers),
         }
         validation_checks["attribute_list_bounded_resolution_complete"] = len(unresolved_entries) == 0
         validation_checks["attribute_list_unresolved_extension_records"] = bool(unresolved_entries)

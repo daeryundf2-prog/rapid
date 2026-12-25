@@ -20,11 +20,12 @@ from .constants import (
     EVTX_RECORD_STATE_INACTIVE,
     EVTX_RECORD_STATE_SLACK,
     EVTX_RECORD_STATE_UNCHUNKED,
+    MAX_NATIVE_EVTX_BINXML_TOKENS,
+    MAX_NATIVE_EVTX_RECORD_SIZE,
+    MAX_NATIVE_EVTX_STRINGS,
     NATIVE_EVTX_BINXML_STATUS,
-    NATIVE_EVTX_CAPABILITIES,
     NATIVE_EVTX_PARSE_SCOPE,
     NATIVE_EVTX_READER_STRATEGY,
-    NATIVE_EVTX_REPORT_GRADE_BLOCKERS,
     PARSER_VERSION,
     PROVIDER_NAME,
 )
@@ -122,9 +123,11 @@ def build_eventlog_file_record(
             "native_binxml_status": (
                 EVTX_DECODED_BINXML_STATUS if fully_decoded else NATIVE_EVTX_BINXML_STATUS
             ),
-            "native_capabilities": NATIVE_EVTX_CAPABILITIES,
-            "native_report_grade_blockers": NATIVE_EVTX_REPORT_GRADE_BLOCKERS,
-            "native_validation_required": True,
+            "legal_limitations": [
+                f"Records above {MAX_NATIVE_EVTX_RECORD_SIZE // (1024 * 1024)} MiB are not decoded.",
+                f"A record row lists at most {MAX_NATIVE_EVTX_STRINGS} recovered strings.",
+                f"The token scan of a record that its chunk decoder could not read stops after {MAX_NATIVE_EVTX_BINXML_TOKENS} BinXML tokens.",
+            ],
             "recommended_parsers": ["EvtxECmd", "Hayabusa", "Chainsaw", "Velociraptor Windows.EventLogs.Evtx"],
             "note": "Binary EVTX detected. RapidTriage emits partial native record rows when record headers and BinXML fields are recoverable; import EvtxECmd/Hayabusa/Chainsaw/Velociraptor JSONL/CSV/XML output for report-grade provider message rendering.",
             **extra,
@@ -208,12 +211,6 @@ def build_etl_trace_inventory_record(path: Path) -> ArtifactRecord:
                 "ETL is inventoried with bounded provider/string pivots. Decode ETW headers/events with tracerpt, "
                 "Windows Performance Toolkit, or a dedicated ETL parser before report-grade USB/WMI/network claims."
             ),
-            "commercial_grade_ready": False,
-            "commercial_grade_blockers": [
-                "etl-event-record-decoder-not-implemented",
-                "provider-manifest-field-rendering-required",
-                "trusted-etl-parser-diff-required",
-            ],
             "recommended_parsers": ["tracerpt", "Windows Performance Toolkit", "Velociraptor Windows ETW artifacts"],
         },
     )

@@ -276,8 +276,13 @@ def text_values(record, columns, encoding):
 
 
 def store(src, path: Path):
-    """Read-only from a verified private snapshot (committed WAL content included). Table and column names are fixed;
-    the evidence's views, triggers and virtual tables are never run."""
+    return table_rows(src, path, [(table, columns, "") for table, columns in TABLES], STORE_ROWS, "hub-tables-missing")
+
+
+def table_rows(src, path: Path, tables_spec, row_readers, missing_note, *, oversize="''"):
+    """Rows of the ``(table, columns, WHERE clause)`` entries, read-only from a verified private snapshot (committed
+    WAL content included). Table and column names are fixed; the evidence's views, triggers and virtual tables are
+    never run."""
     if database_bytes(path) > DB_BYTES:
         yield src.note("database-size-limit")
         return
@@ -287,28 +292,29 @@ def store(src, path: Path):
         snapshot = sqlite_snapshot_reference(provenance)
         with closing(db.execute("PRAGMA main.table_list")) as listing:
             tables = {name for _, name, kind, *_ in listing if kind == "table"}
-        if not tables & {name for name, _ in TABLES}:
-            yield src.note("hub-tables-missing")
+        if tables.isdisjoint(table for table, _, _ in tables_spec):
+            yield src.note(missing_note)
             return
         with closing(db.execute("PRAGMA main.user_version")) as version:
-            # Each migration ``NNNN_*.sql`` sets the store's schema version (``src/store/schema.rs``).
+            # WHY: format: Cataly's migrations ``NNNN_*.sql`` (``src/store/schema.rs``) and those of Orca's
+            # bot-items.sqlite and orchestration.db count here; bot-work.sqlite adds columns instead.
             src.version = str(version.fetchone()[0] or "")
         with closing(db.execute("PRAGMA main.encoding")) as encoding:
             # "UTF-8", "UTF-16le" or "UTF-16be": the bytes a text column casts to.
             codec = str(encoding.fetchone()[0]).lower().replace("utf-16", "utf-16-")
-        for table, columns in TABLES:
+        for table, columns, where in tables_spec:
             if table not in tables:
                 continue
             with closing(db.execute(f'PRAGMA main.table_info("{table}")')) as info:
                 present = {row[1] for row in info}
-            sql = ", ".join(column_sql(name, kind, present) for name, kind in columns)
+            sql = ", ".join(column_sql(name, kind, present, oversize=oversize) for name, kind in columns)
             # Closing the cursor finalizes its statement even when the consumer stops at a cap.
-            with closing(db.execute(f'SELECT rowid, {sql} FROM "{table}" ORDER BY rowid')) as rows:
+            with closing(db.execute(f'SELECT rowid, {sql} FROM "{table}" {where} ORDER BY rowid')) as rows:
                 for rowid, *values in rows:
                     record = text_values(dict(zip((name for name, _ in columns), values)), columns, codec)
                     source = replace(src, location={"source_table": table, "source_rowid": rowid,
                                                     "snapshot_id": snapshot["snapshot_id"]})
-                    yield from STORE_ROWS[table](source, record)
+                    yield from row_readers[table](source, record)
 
 
 def json_value(src, raw, column):

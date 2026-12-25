@@ -23,7 +23,6 @@ if hasattr(_sys.stderr, "reconfigure"):
     _sys.stderr.reconfigure(encoding="utf-8")
 
 import argparse
-import json
 import os
 import sys
 from pathlib import Path
@@ -33,7 +32,7 @@ if str(REPO_ROOT) not in sys.path:
     sys.path.insert(0, str(REPO_ROOT))
 
 from rapidtriage.artifacts.windows.recent_files import parse_lnk_metadata
-from scripts.reference_rows import listing_hash, truncate_iso_ms
+from scripts.reference_rows import listing_hash, truncate_iso_ms, write_report
 
 MAX_FILES_DEFAULT = 200
 COMPARE_FIELDS = (
@@ -238,17 +237,11 @@ def main(argv: list[str] | None = None) -> int:
         "timestamp_normalization": "truncated-to-milliseconds",
         "per_file_diffs": [item for item in per_file if item["status"] != "match"],
     }
-    args.output.parent.mkdir(parents=True, exist_ok=True)
-    args.output.write_text(json.dumps(report, ensure_ascii=False, indent=2) + "\n", encoding="utf-8")
-    if args.json:
-        print(json.dumps(report, ensure_ascii=False, indent=2))
-    else:
-        print(
-            f"files={totals['files']} matched={totals['matched']} mismatch={totals['mismatch']} "
-            f"rapid_fail={totals['rapid_parse_failures']} trusted_fail={totals['trusted_parse_failures']}"
-        )
-        print(f"-> {args.output}")
-    return 0
+    return write_report(
+        report, args.output, args.json,
+        f"files={totals['files']} matched={totals['matched']} mismatch={totals['mismatch']} "
+        f"rapid_fail={totals['rapid_parse_failures']} trusted_fail={totals['trusted_parse_failures']}",
+    )
 
 
 if __name__ == "__main__":

@@ -56,16 +56,15 @@ def test_every_evidence_field_the_custody_export_shows_is_hashed(connection: sql
 
     assert after["evidence_sources"] != before["evidence_sources"]
     assert after["custody_manifest_hash"] != before["custody_manifest_hash"]
-    assert after["custody_chain_manifest"]["hash_chain_head"] != before["custody_chain_manifest"]["hash_chain_head"]
 
 
 def test_custody_stage_is_not_read_from_a_path(connection: sqlite3.Connection) -> None:
     _event(connection, "A-1", "run.imported", target_type="run-summary", target_id="C:/Users/mark/custody/report-export/summary.json")
 
-    manifest = build_custody_workflow(connection, "C-1")["custody_chain_manifest"]
+    workflow = build_custody_workflow(connection, "C-1")
 
-    assert manifest["event_stage_counts"] == {"acquisition": 1, "transfer": 0, "review": 0, "export": 0, "report": 0}
-    assert manifest["missing_stage_names"] == ["transfer", "review", "export", "report"]
+    assert workflow["event_stage_counts"] == {"acquisition": 1, "transfer": 0, "review": 0, "export": 0, "report": 0}
+    assert workflow["missing_stage_names"] == ["transfer", "review", "export", "report"]
 
 
 CHANGES: dict[str, Callable[[sqlite3.Connection], object]] = {
@@ -145,6 +144,7 @@ def test_exporting_again_does_not_change_the_exported_chain(tmp_path: Path) -> N
     database.add_audit_event(case_id="C-1", action="note", target_type="case", target_id="C-1")
     first, second, third = (database.export_reviewed_items(case_id="C-1") for _ in range(3))
 
-    for section, key in (("audit_integrity", "audit_hash_chain_manifest"), ("custody_workflow", "custody_manifest_hash")):
-        assert first[section][key] == second[section][key] == third[section][key]
+    assert first["audit_integrity"]["events"] == second["audit_integrity"]["events"] == third["audit_integrity"]["events"]
+    assert len({export["audit_integrity"]["summary"]["head_hash"] for export in (first, second, third)}) == 1
+    assert len({export["custody_workflow"]["custody_manifest_hash"] for export in (first, second, third)}) == 1
     assert [export["audit_integrity"]["summary"]["recorded_head_count"] for export in (first, second, third)] == [0, 1, 1]

@@ -29,7 +29,6 @@ from .categories import (
     probe_category_magic,
 )
 
-SIGNATURE_MISMATCH_GAP_ID = "visible-file-signature-mismatch"
 MAX_SIGNATURE_HEADER_BYTES = 64
 STORAGE_REUSED_FLAG = "signature-mismatch-class:storage-reused"
 SIGNATURE_RULES: tuple[dict[str, object], ...] = (
@@ -335,7 +334,6 @@ def apply_file_signature_profile(
         "profile": "file-signature-mismatch-v1",
         "profile_version": "file-signature-mismatch-v2",
         "capability_id": "file-system-signature-mismatch",
-        "commercial_gap_ids": [SIGNATURE_MISMATCH_GAP_ID],
         "checked_count": counts["checked"],
         "mismatch_count": len(mismatch_candidates),
         "mismatch_direction_counts": dict(sorted(direction_counts.items())),
@@ -369,7 +367,6 @@ def apply_file_signature_profile(
             "Header-only checks do not validate full file integrity or embedded payloads.",
             "Known extension coverage is intentionally conservative to avoid noisy false positives.",
         ],
-        "commercial_claim_allowed": False,
     }
     profile_hash = hashlib.sha256(json.dumps(profile_core, sort_keys=True).encode("utf-8", "backslashreplace")).hexdigest()
     return {

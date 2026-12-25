@@ -8,14 +8,10 @@ from pathlib import Path
 
 from ....core.models import ArtifactRecord
 from ..._shared import file_hashes
-from ..common import build_forensic_review
 from .amcache_evidence import (
     amcache_entry_evidence,
     amcache_hive_evidence,
-    amcache_report_citation_manifest,
     amcache_row_cluster_evidence,
-    amcache_row_manifest,
-    amcache_schema_profile,
     amcache_schema_version_profile,
     collect_amcache_candidate_clusters,
 )
@@ -30,28 +26,21 @@ from .amcache_rows import (
 from .constants import (
     AMCACHE_EXTENDED_SECTIONS,
     AMCACHE_HIVE_NAME,
-    EXECUTION_NATIVE_CAPABILITIES,
-    MAX_NATIVE_AMCACHE_SCAN_BYTES,
+    MAX_HIVE_STRING_SCAN_BYTES,
     PARSER_VERSION,
     PROVIDER_NAME,
     STRING_CANDIDATE_LIMIT,
 )
 from .hives import collect_hive_records
-from .review import (
-    execution_analyst_review_profile,
-    execution_commercial_uplift_evidence,
-    execution_core_accuracy_gates,
-)
 from .string_scan import (
     cluster_texts,
+    hive_string_scan_limitations,
     iter_registry_like_string_occurrences,
     string_candidate_fields,
 )
 from .validation import (
     execution_correlation_targets,
     execution_path_risk_flags,
-    execution_report_grade_assessment,
-    execution_validation_matrix,
 )
 from .values import (
     display_name_for_execution_key,
@@ -81,13 +70,6 @@ def build_amcache_schema_row_record(
     }
     source_path = str(path.resolve())
     risk_flags = execution_path_risk_flags(fields["executable_path"])
-    validation_matrix = execution_validation_matrix(validation_checks)
-    report_grade = execution_report_grade_assessment(
-        validation_matrix,
-        validation_required=True,
-        gap_ids=["#7"],
-        extra_blockers=["amcache-schema-row-field-semantics-validation-required"],
-    )
     return ArtifactRecord(
         provider=PROVIDER_NAME,
         artifact_type="amcache-schema-row",
@@ -119,24 +101,10 @@ def build_amcache_schema_row_record(
             "native_schema_decoding_available": True,
             "validation_checks": validation_checks,
             "validation_required": True,
-            "execution_validation_matrix": validation_matrix,
-            "execution_report_grade_assessment": report_grade,
-            "forensic_review": build_forensic_review(
-                gap_id="#7",
-                artifact_goal="Amcache inventory row reconstruction",
-                primary_evidence=[
-                    f"path={fields['executable_path']}" if fields["executable_path"] else "",
-                    f"sha1={fields['sha1']}" if fields["sha1"] else "",
-                    f"cell_offset={row.get('cell_offset', '')}",
-                ],
-                validation_required=True,
-                report_grade_assessment=report_grade,
-                caveats=[
-                    "schema-row decode is structural; field semantics and timestamps still require trusted-tool confirmation"
-                ],
+            "execution_caveat": (
+                "The values are read from the structure of the hive; confirm the meaning of the fields and of the time with a "
+                "second tool. An Amcache row does not show that the program ran."
             ),
-            "commercial_grade_ready": False,
-            "commercial_grade_blockers": report_grade["blockers"],
             "risk_flags": risk_flags,
             "risk_score": min(100, len(risk_flags) * 25),
             "raw_preview": f"{row.get('section', '')}\\{row.get('key_name', '')}",
@@ -195,7 +163,6 @@ def build_amcache_inventory_record(
             "decoded_values": values,
             "native_schema_decoding_available": True,
             "validation_required": True,
-            "commercial_grade_ready": False,
             "risk_flags": [],
             "risk_score": 0,
             "raw_preview": f"{section}\\{key_name}" if key_name else section,
@@ -207,7 +174,7 @@ def build_native_amcache_records(path: Path, *, hive: object = None) -> Iterable
     try:
         stat_result = path.stat()
         with path.open("rb") as handle:
-            blob = handle.read(min(stat_result.st_size, MAX_NATIVE_AMCACHE_SCAN_BYTES))
+            blob = handle.read(min(stat_result.st_size, MAX_HIVE_STRING_SCAN_BYTES))
     except OSError:
         return
     source_hashes = file_hashes(path)
@@ -298,13 +265,6 @@ def build_amcache_hive_record(
         "native_schema_decoding_available": bool(schema_row_count),
         "requires_second_parser_validation": True,
     }
-    validation_matrix = execution_validation_matrix(validation_checks)
-    report_grade = execution_report_grade_assessment(
-        validation_matrix,
-        validation_required=True,
-        gap_ids=["#7"],
-        extra_blockers=["native-amcache-schema-decoding-required", "install-and-execution-timestamp-validation-required"],
-    )
     schema_version = amcache_schema_version_profile(
         source_format="amcache-hive",
         source_key="Amcache.hve",
@@ -317,47 +277,6 @@ def build_amcache_hive_record(
         timestamp_source=timestamp_source,
         decoded_values={},
         row_cluster_evidence={},
-    )
-    manifest = amcache_row_manifest(
-        source_path=source_path,
-        source_hashes=source_hashes,
-        source_format="amcache-hive",
-        source_key="Amcache.hve",
-        source_index=0,
-        executable_path=first_path,
-        sha1_candidates=sha1_candidates,
-        timestamp="",
-        timestamp_source=timestamp_source,
-        source_offset=0,
-        row_cluster_evidence={},
-        schema_version_profile=schema_version,
-        report_grade=report_grade,
-    )
-    core_accuracy_gates = execution_core_accuracy_gates(
-        "amcache-entry",
-        {
-            "source_path": source_path,
-            "source_hashes": source_hashes,
-            "source_format": "amcache-hive",
-            "executable_path": first_path,
-            "sha1_candidates": sha1_candidates,
-            "amcache_row_manifest_hash": manifest["manifest_sha256"],
-            "validation_checks": validation_checks,
-        },
-    )
-    citation_manifest = amcache_report_citation_manifest(
-        source_path=source_path,
-        source_hashes=source_hashes,
-        source_format="amcache-hive",
-        source_key="",
-        source_index=0,
-        executable_path=first_path,
-        sha1_candidates=sha1_candidates,
-        timestamp="",
-        timestamp_source=timestamp_source,
-        source_offset=0,
-        row_cluster_evidence={},
-        report_grade=report_grade,
     )
     return ArtifactRecord(
         provider=PROVIDER_NAME,
@@ -386,51 +305,12 @@ def build_amcache_hive_record(
             "amcache_candidate_cluster_count": len(clusters),
             "amcache_hive_evidence": amcache_hive_evidence(path_candidates, sha1_candidates, strings, clusters),
             "amcache_schema_version_profile": schema_version,
-            "amcache_row_manifest": manifest,
-            "amcache_row_manifest_hash": manifest["manifest_sha256"],
-            "amcache_report_citation_manifest": citation_manifest,
-            "amcache_schema_profile": amcache_schema_profile(
-                source_format="amcache-hive",
-                timestamp_source=timestamp_source,
-                validation_checks=validation_checks,
-                report_grade=report_grade,
-                executable_path=first_path,
-                sha1="",
-            ),
             "parser_confidence": 0.46,
             "evidence_strength": "amcache-native-string-pivot",
+            "legal_limitations": hive_string_scan_limitations(),
             "validation_required": True,
             "validation_checks": validation_checks,
-            "execution_validation_matrix": validation_matrix,
-            "execution_report_grade_assessment": report_grade,
-            "core_accuracy_gates": core_accuracy_gates,
-            "commercial_uplift_evidence": execution_commercial_uplift_evidence(
-                "amcache-hive",
-                {
-                    "source_path": source_path,
-                    "source_hashes": source_hashes,
-                    "source_format": "amcache-hive",
-                    "amcache_row_manifest_hash": manifest["manifest_sha256"],
-                    "execution_validation_matrix": validation_matrix,
-                    "execution_report_grade_assessment": report_grade,
-                },
-            ),
-            "execution_analyst_review_profile": execution_analyst_review_profile(
-                artifact_type="amcache-hive",
-                source_format="amcache-hive",
-                validation_checks=validation_checks,
-                report_grade=report_grade,
-                risk_flags=risk_flags,
-                evidence_fields={
-                    "path_candidates": path_candidates,
-                    "sha1_candidates": sha1_candidates,
-                    "amcache_candidate_cluster_count": len(clusters),
-                },
-            ),
-            "execution_native_capabilities": EXECUTION_NATIVE_CAPABILITIES,
             "validation_guidance": "Native Amcache.hve string pivots identify program/hash candidates only; validate install/execution timestamps with a dedicated Amcache parser.",
-            "commercial_grade_ready": False,
-            "commercial_grade_blockers": report_grade["blockers"],
             "risk_flags": risk_flags,
             "risk_score": min(100, len(path_candidates) * 5),
             "raw_preview": " ".join(strings[:25])[:2000],
@@ -467,13 +347,6 @@ def build_amcache_string_candidate_record(
         "requires_second_parser_validation": True,
         "correlation_targets": execution_correlation_targets("amcache-entry"),
     }
-    validation_matrix = execution_validation_matrix(validation_checks)
-    report_grade = execution_report_grade_assessment(
-        validation_matrix,
-        validation_required=True,
-        gap_ids=["#7"],
-        extra_blockers=["native-amcache-schema-decoding-required", "row-level-timestamp-extraction-required"],
-    )
     row_cluster_evidence = amcache_row_cluster_evidence(cluster)
     execution_fields = {"program_name": program_name, "sha1": ""}
     schema_version = amcache_schema_version_profile(
@@ -484,49 +357,6 @@ def build_amcache_string_candidate_record(
         timestamp_source=timestamp_source,
         decoded_values={},
         row_cluster_evidence=row_cluster_evidence,
-    )
-    manifest = amcache_row_manifest(
-        source_path=source_path,
-        source_hashes=source_hashes,
-        source_format="amcache-hive",
-        source_key="Amcache.hve",
-        source_index=index,
-        executable_path=candidate,
-        sha1_candidates=sha1_candidates,
-        timestamp=timestamp,
-        timestamp_source=timestamp_source,
-        source_offset=source_offset,
-        row_cluster_evidence=row_cluster_evidence,
-        schema_version_profile=schema_version,
-        report_grade=report_grade,
-    )
-    core_accuracy_gates = execution_core_accuracy_gates(
-        "amcache-entry",
-        {
-            "source_path": source_path,
-            "source_hashes": source_hashes,
-            "source_index": index,
-            "source_format": "amcache-hive",
-            "executable_path": candidate,
-            "program_name": program_name,
-            "sha1_candidates": sha1_candidates,
-            "amcache_row_manifest_hash": manifest["manifest_sha256"],
-            "validation_checks": validation_checks,
-        },
-    )
-    citation_manifest = amcache_report_citation_manifest(
-        source_path=source_path,
-        source_hashes=source_hashes,
-        source_format="amcache-hive",
-        source_key="",
-        source_index=index,
-        executable_path=candidate,
-        sha1_candidates=sha1_candidates,
-        timestamp=timestamp,
-        timestamp_source=timestamp_source,
-        source_offset=source_offset,
-        row_cluster_evidence=row_cluster_evidence,
-        report_grade=report_grade,
     )
     return ArtifactRecord(
         provider=PROVIDER_NAME,
@@ -558,18 +388,7 @@ def build_amcache_string_candidate_record(
                 decoded_values={},
                 sha1_candidates=sha1_candidates,
             ),
-            "amcache_schema_profile": amcache_schema_profile(
-                source_format="amcache-hive",
-                timestamp_source=timestamp_source,
-                validation_checks=validation_checks,
-                report_grade=report_grade,
-                executable_path=candidate,
-                sha1="",
-            ),
             "amcache_schema_version_profile": schema_version,
-            "amcache_row_manifest": manifest,
-            "amcache_row_manifest_hash": manifest["manifest_sha256"],
-            "amcache_report_citation_manifest": citation_manifest,
             "source_offset": source_offset,
             "source_encoding": cluster.get("source_encoding", ""),
             "nearby_metadata_candidates": cluster.get("metadata_candidates", []),
@@ -577,39 +396,7 @@ def build_amcache_string_candidate_record(
             "parser_confidence": float(cluster.get("parser_confidence") or 0.44),
             "validation_required": True,
             "validation_checks": validation_checks,
-            "execution_validation_matrix": validation_matrix,
-            "execution_report_grade_assessment": report_grade,
-            "core_accuracy_gates": core_accuracy_gates,
-            "commercial_uplift_evidence": execution_commercial_uplift_evidence(
-                "amcache-entry",
-                {
-                    "source_path": source_path,
-                    "source_hashes": source_hashes,
-                    "source_index": index,
-                    "source_format": "amcache-hive",
-                    "amcache_row_manifest_hash": manifest["manifest_sha256"],
-                    "execution_validation_matrix": validation_matrix,
-                    "execution_report_grade_assessment": report_grade,
-                },
-            ),
-            "execution_analyst_review_profile": execution_analyst_review_profile(
-                artifact_type="amcache-entry",
-                source_format="amcache-hive",
-                validation_checks=validation_checks,
-                report_grade=report_grade,
-                risk_flags=risk_flags,
-                evidence_fields={
-                    "executable_path": candidate,
-                    "sha1_candidates": sha1_candidates,
-                    "program_name": program_name,
-                    "timestamp": timestamp,
-                    "source_offset": source_offset,
-                },
-            ),
-            "execution_native_capabilities": EXECUTION_NATIVE_CAPABILITIES,
             "validation_guidance": "Validate native Amcache string-pivot rows with AmcacheParser/RECmd before report-grade install/execution claims.",
-            "commercial_grade_ready": False,
-            "commercial_grade_blockers": report_grade["blockers"],
             "risk_flags": risk_flags,
             "risk_score": min(100, len(risk_flags) * 25),
             "raw_preview": candidate,

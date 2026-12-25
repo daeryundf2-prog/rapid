@@ -3,7 +3,6 @@
 from __future__ import annotations
 
 import datetime as dt
-import math
 import re
 from pathlib import Path
 
@@ -12,6 +11,7 @@ from ...core.filetime import (
     FILETIME_UNIX_OFFSET_TICKS,
     filetime_to_iso,
 )
+from .._shared import int_or_none
 from ..url_redaction import redact_text_urls, redact_url_fields, url_sha256
 from ..windows.common import PLAUSIBLE_UNIX_SECONDS
 from .constants import SQLITE_MAGIC, URL_FIELDS
@@ -63,7 +63,7 @@ def epoch_to_iso(value: object) -> str | None:
         if not text:
             return None
         if re.fullmatch(r"-?\d+(\.\d+)?", text):
-            value = float(text) if "." in text else as_int(text)
+            value = float(text) if "." in text else int_or_none(text)
         else:
             try:
                 moment = dt.datetime.fromisoformat(text.replace("Z", "+00:00"))
@@ -93,19 +93,6 @@ def epoch_to_iso(value: object) -> str | None:
     if not earliest <= seconds <= latest:
         return None
     return dt.datetime.fromtimestamp(seconds, dt.timezone.utc).isoformat()
-
-
-def as_int(value: object) -> int | None:
-    if value is None or isinstance(value, bool):
-        return None
-    if isinstance(value, int):
-        return value
-    if isinstance(value, float):
-        return int(value) if math.isfinite(value) else None
-    try:
-        return int(str(value).strip())
-    except (ValueError, OverflowError):
-        return None
 
 
 def as_flag(value: object) -> bool | None:
