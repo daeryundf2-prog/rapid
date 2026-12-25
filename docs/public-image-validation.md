@@ -530,7 +530,7 @@ The tables above describe commit `4a538c439`. A full run of 24 December 2026 fou
 - The ShimCache of Windows 7 is decoded.
 - The messages of the OST file, the mails that exist only in `Windows.edb` and the Google Drive log are read, each with its own comparison below.
 - The files of media 2 and 3 are read, and deleted ones are labelled with their times. See "USB sticks, camera cards and discs" below.
-- The run report says when only the start of the $MFT was read. A run still delivers the first 5,000 records of the $MFT. From the $UsnJrnl it delivers the renames of user files, searched in the whole journal, and the first 5,000 other records; see "Existing NTFS files and the change journal" below. The NTFS metadata analysis (`rapidtriage ntfs-meta`) reads both in full.
+- The run report says when only the start of the $MFT was read. A run still delivers the first 5,000 records of the $MFT. From the $UsnJrnl it delivers the renames, creations and deletions of user files, searched in the whole journal, and the first 5,000 other records; see "Existing NTFS files and the change journal" below. The NTFS metadata analysis (`rapidtriage ntfs-meta`) reads both in full.
 
 ## Outlook mailboxes (PST and OST)
 

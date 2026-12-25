@@ -82,6 +82,7 @@ OS_FOLDERS = frozenset(
         "recovery",
         "boot",
         "msocache",
+        "config.msi",
         "system volume information",
         "documents and settings",
     }

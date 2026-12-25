@@ -357,9 +357,9 @@ NTFS_METADATA_SCAN_FLAGS = {"mft-file.scan_truncated": "$MFT", "usn-journal-file
 
 def _bounded_ntfs_scan_message(flags: Mapping[str, object]) -> str:
     names = "·".join(label for flag, label in NTFS_METADATA_SCAN_FLAGS.items() if flags.get(flag))
-    renames = " $UsnJrnl은 나머지 부분에서 문서, 사진 등의 이름 변경만 더 찾아 넣음." if "$UsnJrnl" in names else ""
+    changes = " $UsnJrnl은 나머지 부분에서 사용자 파일의 이름 변경, 생성, 삭제만 더 찾아 넣음." if "$UsnJrnl" in names else ""
     return (
-        f"{names}: 앞부분의 기록만 읽음 — 타임라인과 목록에 나머지 기록이 없음.{renames} "
+        f"{names}: 앞부분의 기록만 읽음 — 타임라인과 목록에 나머지 기록이 없음.{changes} "
         "전체는 콘솔의 'NTFS 메타 분석'이나 `rapidtriage ntfs-meta`로 확인하세요"
     )
 

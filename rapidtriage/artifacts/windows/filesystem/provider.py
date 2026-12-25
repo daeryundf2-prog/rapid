@@ -28,8 +28,8 @@ from .recycle_bin import collect_recycle_bin_artifacts
 from .recycler_info2 import collect_recycler_index_artifacts
 from .signature_mismatch import collect_signature_mismatch_artifacts
 from .source_files import HashedPrefix, read_hashed_prefix
+from .usn_changes import FILE_EVENT_LIMIT, RENAME_LIMIT, find_later_changes
 from .usn_records import scan_usn_journal
-from .usn_renames import find_later_renames
 from .usn_rows import build_native_usn_record, build_usn_journal_inventory_record
 
 
@@ -104,6 +104,7 @@ def collect_native_ntfs_artifacts(root: Path, notes: list[str] | None = None) ->
     candidate_paths = sorted_evidence_files(root)
     sources: dict[Path, HashedPrefix] = {}
     mft_records_by_path: dict[Path, list[dict[str, object]]] = {}
+    mft_paths_by_volume: dict[Path, Path] = {}
     mft_path_caches_by_volume: dict[Path, dict[int, dict[str, object]]] = {}
     for path in candidate_paths:
         if is_native_mft_path(path):
@@ -115,6 +116,7 @@ def collect_native_ntfs_artifacts(root: Path, notes: list[str] | None = None) ->
                 # WHY: reading its rows below fails the same way and reports it.
                 continue
             mft_records_by_path[resolved] = mft_records
+            mft_paths_by_volume[resolved.parent] = resolved
             mft_path_caches_by_volume[resolved.parent] = build_mft_bounded_path_cache(mft_records)
     usn_scans = scan_journals_of_volumes(candidate_paths, mft_path_caches_by_volume, sources)
     usn_records_by_volume: dict[Path, list[dict[str, object]]] = {}
@@ -151,11 +153,14 @@ def collect_native_ntfs_artifacts(root: Path, notes: list[str] | None = None) ->
             scan = usn_scans.get(resolved) or scan_usn_journal(
                 path, source.data, inventory.details["scan_start_offset"]
             )[1]
-            later = find_later_renames(path, int(scan["last_scanned_offset"]))
-            inventory.details.update(later_rename_count=later.found, later_user_file_rename_count=later.of_user_files)
+            later = find_later_changes(path, int(scan["last_scanned_offset"]), mft_paths_by_volume.get(volume_folder(resolved)))
+            inventory.details.update(
+                later_rename_count=later.renames, later_listed_rename_count=min(later.renames_to_list, RENAME_LIMIT),
+                later_create_count=later.created, later_delete_count=later.deleted, later_listed_event_count=min(later.events_to_list, FILE_EVENT_LIMIT),
+            )
             yield inventory
-            if notes is not None and (note := later.note()):
-                notes.append(note)
+            if notes is not None:
+                notes.extend(later.notes())
             for index, record in enumerate([*scan["records"], *later.listed]):
                 yield build_native_usn_record(
                     path, record, index, bounded_path_cache,

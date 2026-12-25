@@ -4,6 +4,11 @@
 
 ### Added
 
+- The change journal (`$UsnJrnl`) is searched to its end for created and deleted files, not only for renamed ones: everything in
+  the folders of users and the folder for burning discs, and documents, pictures and programs in application data. Rows show the
+  full path the file had at that moment, also in folders that were renamed or deleted later. Up to 5,000 creations and deletions
+  and 5,000 renames are listed per journal, and the notes say when more were found. Renames in user folders are listed whatever
+  the file type, so the renames of a wiping program appear.
 - A run compares an E01 or raw image with the MD5 and SHA-1 the imaging tool stored for it, inside the E01 or in the FTK Imager
   text file beside the image (`disk.E01.txt`, `disk.001.txt`), and the report says 같습니다, 다릅니다 or 비교하지 않았습니다.
   Images up to 128 MiB are always compared; larger ones only with `rapidtriage run --verify-image-hash`, because the whole

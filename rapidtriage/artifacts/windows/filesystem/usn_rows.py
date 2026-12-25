@@ -233,7 +233,9 @@ def build_native_usn_record(
     source_path_text = resolved_source_path or str(path.resolve())
     bounded_mft_path = usn_bounded_mft_path_correlation(record, mft_path_cache or {})
     file_name = str(record.get("file_name") or "")
-    file_path = str(bounded_mft_path["path_candidate"]) if bounded_mft_path["complete_within_bounded_mft_cache"] else file_name
+    file_path = str(record.get("event_path") or "") or (
+        str(bounded_mft_path["path_candidate"]) if bounded_mft_path["complete_within_bounded_mft_cache"] else file_name
+    )
     record_number = usn_record_number_from_record(record, "file_reference_number_decoded", "file_reference_number")
     details = {
         "parser": "windows-usn-native",

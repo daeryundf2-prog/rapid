@@ -10,9 +10,10 @@ import unittest
 from collections import Counter
 from contextlib import closing
 from pathlib import Path
+from typing import ClassVar
 from unittest.mock import patch
 
-from rapidtriage.artifacts.windows.filesystem import usn_renames
+from rapidtriage.artifacts.windows.filesystem import usn_changes
 from rapidtriage.artifacts.windows.filesystem.provider import (
     collect_native_ntfs_artifacts,
 )
@@ -37,7 +38,7 @@ from tests import ntfs_volume_gen as gen
 from tests.ntfs_synthetic import usn_v2, usn_v3
 
 TIME_KEYS = ("fs_created_at", "fs_modified_at", "fs_changed_at", "fs_accessed_at")
-CREATE, OLD, NEW, CLOSE = 0x100, 0x1000, 0x2000, 0x80000000
+CREATE, DELETE, OLD, NEW, CLOSE = 0x100, 0x200, 0x1000, 0x2000, 0x80000000
 JOURNAL_TIME = 133_485_408_000_000_007
 JOURNAL_HOLE_CLUSTERS = 5
 
@@ -48,7 +49,7 @@ def iso(ticks: int) -> str:
 
 def rename(old: str, new: str, frn: int, usn: int, build=usn_v2) -> bytes:
     steps = ((old, OLD), (new, NEW), (new, NEW | CLOSE))
-    return b"".join(build(name, reason, frn, 5, usn + index, JOURNAL_TIME) for index, (name, reason) in enumerate(steps))
+    return b"".join(build(name, reason, frn, 7, usn + index, JOURNAL_TIME) for index, (name, reason) in enumerate(steps))
 
 
 class JournalBuilder(gen.VolumeBuilder):
@@ -308,37 +309,102 @@ class SecondPartitionTests(unittest.TestCase):
             self.assertEqual(row["fs_modified_at"], iso(gen.BASE_TIME + 10**12 + 2))
 
 
-class LaterRenameTests(unittest.TestCase):
-    def find(self, body: bytes, start: int = 0) -> usn_renames.LaterRenames:
+class LaterChangeTests(unittest.TestCase):
+    def find(self, body: bytes, start: int = 0, folders: dict[int, tuple[int, str]] | None = None) -> usn_changes.LaterChanges:
+        """``folders``: record number to parent and name, as the $MFT of the volume has them."""
         with tempfile.TemporaryDirectory() as folder:
             path = Path(folder) / "$J"
             path.write_bytes(body)
-            return usn_renames.find_later_renames(path, start)
+            mft = None
+            if folders:
+                mft = Path(folder) / "$MFT"
+                mft.write_bytes(b"".join(
+                    gen.mft_record(number, [
+                        gen.resident_attr(0x30, gen.file_name_value(gen.file_ref(folders[number][0]), folders[number][1], 1, (gen.BASE_TIME,) * 4))
+                    ], flags=3) if number in folders else bytes(gen.RECORD)
+                    for number in range(max(folders) + 1)
+                ))
+            return usn_changes.find_later_changes(path, start, mft)
 
     def test_renames_of_user_files_are_found_across_pages_versions_and_damage(self) -> None:
         body = rename("보고서.HWP", "사진.jpg", 1, 100).ljust(4096, b"\x00")
         body += rename("a.tmp", "b.dll", 2, 200) + b"\xff" * 24 + rename("c.tmp", "표.xlsx", 3, 300, usn_v3)
         body += usn_v2("끝나지 않은.docx", OLD, 4, 5, 400, JOURNAL_TIME)
         found = self.find(body)
-        self.assertEqual((found.found, found.of_user_files), (3, 2))
+        self.assertEqual((found.renames, found.renames_to_list), (3, 2))
         self.assertEqual([record["file_name"] for record in found.listed], ["보고서.HWP", "사진.jpg", "c.tmp", "표.xlsx"])
         self.assertEqual([body[record["record_offset"]] for record in found.listed], [record["record_length"] for record in found.listed])
-        self.assertIn("3건", found.note())
-        self.assertEqual(self.find(body, start=4096).of_user_files, 1)
+        self.assertIn("3건", " ".join(found.notes()))
+        self.assertEqual(self.find(body, start=4096).renames_to_list, 1)
 
     def test_a_record_cut_by_the_read_size_is_read_whole(self) -> None:
         body = b"".join(rename(f"문서{index}.docx", f"그림{index}.png", index + 1, index * 1000) for index in range(1200))
-        with patch.object(usn_renames, "NATIVE_SCAN_LIMIT", 70_000):
+        with patch.object(usn_changes, "NATIVE_SCAN_LIMIT", 70_000):
             found = self.find(body)
-        self.assertEqual((found.found, len(found.listed)), (1200, 2400))
+        self.assertEqual((found.renames, len(found.listed)), (1200, 2400))
 
     def test_the_newest_are_kept_and_the_rest_counted(self) -> None:
         body = b"".join(rename(f"{index}.docx", f"{index}.png", index + 1, index * 1000) for index in range(5))
-        with patch.object(usn_renames, "RENAME_LIMIT", 2):
+        with patch.object(usn_changes, "RENAME_LIMIT", 2):
             found = self.find(body)
-            self.assertIn("최근 2건까지만", found.note())
+            self.assertIn("5건을 골라 2건까지만", " ".join(found.notes()))
         self.assertEqual([record["file_name"] for record in found.listed], ["3.docx", "3.png", "4.docx", "4.png"])
-        self.assertEqual(found.of_user_files, 5)
+        self.assertEqual(found.renames_to_list, 5)
+
+    FOLDERS: ClassVar[dict[int, tuple[int, str]]] = {
+        20: (5, "Users"), 21: (20, "kim"), 22: (21, "Desktop"), 23: (21, "AppData"), 24: (23, "Temp"), 25: (5, "Windows"), 26: (22, "new name"),
+    }
+
+    @staticmethod
+    def event(name: str, reasons: tuple[int, ...], frn: int, parent: int, usn: int, **options: int) -> bytes:
+        return b"".join(
+            usn_v2(name, reason, gen.file_ref(frn), gen.file_ref(parent), usn + index, JOURNAL_TIME, **options) for index, reason in enumerate(reasons)
+        )
+
+    def test_a_creation_and_a_deletion_are_one_row_each_in_their_folder(self) -> None:
+        body = self.event("setup.exe", (CREATE, CREATE | 2, CREATE | 2 | CLOSE), 90, 22, 100)
+        body += self.event("setup.exe", (DELETE | CLOSE,), 90, 22, 200)
+        body += self.event("once.tmp", (CREATE | DELETE | CLOSE,), 91, 22, 300)
+        found = self.find(body, folders=self.FOLDERS)
+        self.assertEqual((found.created, found.deleted, found.events_to_list), (2, 2, 3))
+        self.assertEqual(
+            [(row["event_path"], row["reason_flags"]) for row in found.listed],
+            [
+                ("\\Users\\kim\\Desktop\\setup.exe", ["FILE_CREATE"]),
+                ("\\Users\\kim\\Desktop\\setup.exe", ["FILE_DELETE", "CLOSE"]),
+                ("\\Users\\kim\\Desktop\\once.tmp", ["FILE_CREATE", "FILE_DELETE", "CLOSE"]),
+            ],
+        )
+        self.assertIn("생성이 2건, 삭제가 2건", " ".join(found.notes()))
+
+    def test_the_folder_is_the_one_of_the_moment(self) -> None:
+        directory = {"attributes": 0x10}
+        body = self.event("a.bin", (CREATE,), 90, 26, 100)
+        body += self.event("old name", (OLD,), 26, 22, 200, **directory) + self.event("new name", (NEW, NEW | CLOSE), 26, 22, 201, **directory)
+        body += self.event("b.bin", (CREATE,), 91, 26, 300)
+        body += self.event("gone", (CREATE, CREATE | CLOSE), 95, 22, 400, **directory)
+        body += self.event("c.bin", (DELETE | CLOSE,), 92, 95, 500) + self.event("gone", (DELETE | CLOSE,), 95, 22, 600, **directory)
+        body += self.event("lost.docx", (DELETE | CLOSE,), 93, 77, 700)
+        places = {row["file_name"]: row.get("event_path") for row in self.find(body, folders=self.FOLDERS).listed}
+        self.assertEqual(places["a.bin"], "\\Users\\kim\\Desktop\\old name\\a.bin")
+        self.assertEqual(places["b.bin"], "\\Users\\kim\\Desktop\\new name\\b.bin")
+        self.assertEqual(places["c.bin"], "\\Users\\kim\\Desktop\\gone\\c.bin")
+        self.assertIsNone(places["lost.docx"])
+
+    def test_system_and_temporary_folders_are_counted_and_app_data_gives_way(self) -> None:
+        body = self.event("first.bin", (CREATE,), 80, 22, 1)
+        for index, (name, parent) in enumerate((("w.docx", 25), ("t.docx", 24), ("x.bin", 23), ("y.docx", 23), ("z.docx", 23)), start=1):
+            body += self.event(name, (CREATE,), 80 + index, parent, 10 * index)
+        found = self.find(body, folders=self.FOLDERS)
+        self.assertEqual([row["file_name"] for row in found.listed], ["first.bin", "y.docx", "z.docx"])
+        self.assertEqual(found.created, 6)
+        body += self.event("payload.exe", (OLD,), 90, 22, 900) + self.event("q", (NEW, NEW | CLOSE), 90, 22, 901)
+        body += self.event("a.exe", (OLD,), 91, 25, 910) + self.event("b", (NEW, NEW | CLOSE), 91, 25, 911)
+        self.assertEqual([row["file_name"] for row in self.find(body, folders=self.FOLDERS).listed][3:], ["payload.exe", "q"])
+        with patch.object(usn_changes, "FILE_EVENT_LIMIT", 2):
+            found = self.find(body, folders=self.FOLDERS)
+            self.assertIn("2건까지만", " ".join(found.notes()))
+        self.assertEqual([row["file_name"] for row in found.listed][:2], ["first.bin", "z.docx"])
 
 
 if __name__ == "__main__":
