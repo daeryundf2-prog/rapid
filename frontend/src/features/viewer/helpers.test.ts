@@ -132,7 +132,6 @@ describe("record long values (U-C3)", () => {
     expect(message.fromDetails).toBe(true);
     const level = makeRecordField("level", 4, true);
     expect(level).toMatchObject({ value: "4", full: "4", truncated: false, fromDetails: true });
-    // A grid summary field is not a details key: never promotable.
     expect(makeRecordField("detail", "summary").fromDetails).toBeUndefined();
   });
 });

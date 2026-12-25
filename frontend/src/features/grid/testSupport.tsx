@@ -38,7 +38,6 @@ export function quickJsonResponse(body: unknown, status = 200): Response {
   } as unknown as Response;
 }
 
-/** A promise the test settles itself, to hold a response back. */
 export function deferred<T = void>() {
   let resolve!: (value: T) => void;
   const promise = new Promise<T>((done) => {
@@ -145,7 +144,6 @@ export function mockLayout(width = 1000, height = 600): () => void {
   };
 }
 
-/** The grid measures its scroll area once through ResizeObserver + clientWidth (both absent in jsdom). */
 export function mockGridWidth(width: number): () => void {
   const proto = HTMLElement.prototype;
   const original = Object.getOwnPropertyDescriptor(proto, "clientWidth");

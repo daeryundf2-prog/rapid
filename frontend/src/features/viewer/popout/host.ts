@@ -117,7 +117,6 @@ export function sendState(force = false): void {
   post(message);
 }
 
-/** The run was imported again: the window forgets its earlier result, as this one does. */
 export function sendRunReplaced(runId: string): void {
   if (usePopoutHost.getState().status === "open") post({ type: "run-replaced", runId });
 }

@@ -43,7 +43,6 @@ import {
 import { folderName, MAIL_TIME_HINT, mailTimeMeaning, mailTimeZone, peopleText } from "./mail";
 import { shownPathCell } from "./PathCell";
 
-/** Korean reading of the timestamp kinds that utils/timeKinds lacks or names differently. */
 const TS_KIND_LABELS: Record<string, string> = {
   logged: "기록 시각",
   "password-last-set": "암호 변경",

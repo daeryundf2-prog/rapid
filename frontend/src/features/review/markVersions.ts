@@ -153,7 +153,6 @@ export function resolvePin(runId: string, address: MarkAddress, pin: number | un
   return version;
 }
 
-/** Forget the marks of one run (a re-import replaced its case), or of every run. */
 export function resetMarkVersions(runId?: string): void {
   if (runId !== undefined) {
     runs.delete(runId);

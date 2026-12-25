@@ -22,7 +22,6 @@ import { useExplorerBranches } from "./useExplorerBranches";
 import "../tree/tree.css";
 import "./explorers.css";
 
-/** Another run or scope takes another `key`: the branches loaded for the old one go with it. */
 export interface ExplorerTreeProps {
   label: string;
   roots: ExplorerTreeItem[];

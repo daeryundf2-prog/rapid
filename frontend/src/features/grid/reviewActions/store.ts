@@ -16,7 +16,6 @@ const caseDbHandles = new Map<string, Promise<CaseDbHandle | null>>();
 
 const settledRuns = new Set<string>();
 
-/** How many times the result of a run was replaced since this page opened. */
 const replacements = new Map<string, number>();
 
 /** WHY: Reimporting a run can replace the case holding its verdicts, invalidating the cached handle. */

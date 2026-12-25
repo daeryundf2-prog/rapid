@@ -203,7 +203,6 @@ export async function countPivot(
   }
 }
 
-/** Finished counts per (run, revision, pivot, value): J / K back to a row shows them at once. */
 const cache = new Map<string, PivotCount | null>();
 const CACHE_MAX = 500;
 
@@ -223,7 +222,6 @@ export function rememberPivotCount(key: string, value: PivotCount | null): void 
   cache.set(key, value);
 }
 
-/** Forget the counts and the timeline scan of one run (a re-import replaced its rows), or all. */
 export function resetPivotCounts(runId?: string): void {
   if (runId === undefined) {
     cache.clear();

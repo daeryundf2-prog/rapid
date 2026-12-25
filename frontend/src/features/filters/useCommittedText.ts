@@ -1,6 +1,5 @@
 import { useEffect, useRef, useState } from "react";
 
-/** Typed text handed to `onCommit` after `delayMs` without a keystroke (never when `manual`); follows outside changes. */
 export function useCommittedText(
   value: string,
   onCommit: (value: string) => void,
@@ -9,7 +8,6 @@ export function useCommittedText(
 ) {
   const [text, setText] = useState(value);
   const committed = useRef(value);
-  // Latest commit callback without restarting the debounce on every parent render.
   const commitRef = useRef(onCommit);
   commitRef.current = onCommit;
   useEffect(() => {
