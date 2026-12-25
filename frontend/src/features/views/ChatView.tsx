@@ -15,10 +15,14 @@ import { VerdictGlyph } from "../../components/VerdictGlyph";
 import type { GridRow } from "../../contracts/collection";
 import { encodeRowRef } from "../../contracts/rowRef";
 import { useTimezone } from "../../state/hooks";
+import { rowKeyOf } from "../../state/slices/selection";
+import { useAppStore } from "../../state/store";
 import { formatTimestamp } from "../../utils/time";
 import { useViewerTarget } from "../grid/adapter";
 import { rowMark } from "../grid/columns/common";
+import { useLostCursor } from "../grid/cursorRow";
 import { buildViewerTarget } from "../grid/gridCommands";
+import { cursorChosen } from "../review/judgeCursor";
 import { errorText } from "../viewer/useAsync";
 import {
   type ChatMessage,
@@ -203,6 +207,7 @@ function MessageList({
   function focusMessage(index: number) {
     if (messages.length === 0) return;
     const next = Math.min(Math.max(index, 0), messages.length - 1);
+    cursorChosen();
     setActive(next);
     pendingFocus.current = next;
     virtualizer.scrollToIndex(next, { align: "auto" });
@@ -297,7 +302,10 @@ function MessageList({
                   setActive(item.index);
                   publish(message.row);
                 }}
-                onClick={() => publish(message.row)}
+                onClick={() => {
+                  cursorChosen();
+                  publish(message.row);
+                }}
                 onDoubleClick={() => {
                   publish(message.row);
                   requestFocus();
@@ -356,6 +364,10 @@ export function ChatView() {
   const [focusRequest, setFocusRequest] = useState(0);
   const layoutRef = useRef<HTMLDivElement | null>(null);
   const conversation = conversations.find((c) => c.id === selectedId) ?? conversations[0];
+  // WHY: a filter or another conversation can hide the evidence row the viewer still shows; it is judged only while listed.
+  const inViewer = useAppStore((state) => state.viewerTarget);
+  const shownKey = inViewer ? rowKeyOf(inViewer.ref) : "";
+  useLostCursor(shownKey !== "" && !conversation?.messages.some((m) => m.row.rowKey === shownKey), shownKey);
 
   if (cq.error && cq.loadedCount === 0) {
     return <ErrorState message={`대화를 불러오지 못했습니다. ${errorText(cq.error)}`} onRetry={cq.refetch} />;

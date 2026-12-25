@@ -341,6 +341,66 @@ test("a Shift range never starts at a place a row had before", async ({ page }) 
   await expect(scopeText(page)).toHaveText("판정 대상 선택 2건");
 });
 
+test("a list opened from another one never judges the row of the list before", async ({ page }) => {
+  await openFiles(page);
+  await cell(page, 3).click();
+  const before = await keyOf(page, 3);
+  const name = (await cell(page, 0).innerText()).trim();
+  const search = page.getByRole("searchbox", { name: "이 처리 작업 전체에서 검색" });
+  await search.fill(name);
+  await search.press("Enter");
+  await expect(page).toHaveURL(/\/explore\/search/);
+  await expect(rows(page).first()).toBeVisible();
+  await expect(scopeText(page)).toHaveText(`판정 대상 ${CHOOSE}`);
+  await rows(page).first().focus();
+  expect(await judge(page)).toEqual([]);
+  await rows(page).first().locator('[role="gridcell"]').nth(1).click();
+  await expect(scopeText(page)).not.toContainText(CHOOSE);
+  expect(await judge(page)).not.toEqual([locatorOf(before)]);
+
+  await page.evaluate((next) => {
+    window.location.hash = next;
+  }, `#/case/${runId}/explore/artifacts`);
+  const artifacts = page.locator('[role="row"][data-row-key^="artifacts:"]');
+  await expect(artifacts.nth(1)).toBeVisible();
+  await artifacts.nth(0).locator('[role="gridcell"]').nth(1).click();
+  const old = (await artifacts.nth(0).getAttribute("data-row-key")) ?? "";
+  const kinds = await artifacts.evaluateAll((all) =>
+    all.map((r) => (r.getAttribute("data-row-key") ?? "").split(":")[1]),
+  );
+  const other = kinds.find((kind) => kind !== kinds[0]) as string;
+  await page.evaluate((kind) => {
+    window.location.hash = window.location.hash.replace("/explore/artifacts", `/explore/artifacts/${kind}`);
+  }, other);
+  const first = page.locator(`[role="row"][data-row-key^="artifacts:${other}:"]`).first();
+  await expect(first).toBeVisible();
+  await expect(page.locator(`[role="row"][data-row-key="${old}"]`)).toHaveCount(0);
+  await expect(scopeText(page)).not.toContainText(CHOOSE);
+  expect(await judge(page)).toEqual([locatorOf((await first.getAttribute("data-row-key")) ?? "")]);
+});
+
+test("a Shift range after J starts at the cursor's row, and Z never passes over a tag key", async ({
+  page,
+}) => {
+  await openFiles(page);
+  await cell(page, 2).click();
+  await page.keyboard.press("j");
+  await page.keyboard.press("j");
+  const range = (await Promise.all([4, 5].map((i) => keyOf(page, i)))).map(locatorOf);
+  await page.keyboard.press("Shift+J");
+  await expect(scopeText(page)).toHaveText("판정 대상 선택 2건");
+  expect((await judge(page)).sort()).toEqual(range.sort());
+
+  await cell(page, 7).click();
+  await page.keyboard.press("1");
+  await expect(page.getByText(/^태그 .*1건 처리했습니다/).first()).toBeAttached();
+  const sent: Request[] = [];
+  page.on("request", (request) => void (isVerdict(request) && sent.push(request)));
+  await page.keyboard.press("z");
+  await expect(page.getByText("태그 키로 바꾼 태그는 Z로 되돌릴 수 없습니다").first()).toBeAttached();
+  expect(sent).toHaveLength(0);
+});
+
 test("the first row of a list just opened can be judged", async ({ page }) => {
   await page.addInitScript(() => localStorage.setItem("rapidtriage.verdictAdvance", "next"));
   await openFiles(page);

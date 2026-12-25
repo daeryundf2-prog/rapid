@@ -375,6 +375,11 @@ export const useVerdictUndo = create<UndoState>((set, get) => ({
   dropRun: (runId) => set({ entries: get().entries.filter((entry) => entry.runId !== runId) }),
 }));
 
+/** WHY: after a write Z cannot take back, Z must say so instead of undoing an older verdict on another evidence row. */
+export function blockUndo(runId: string, blocked: string): void {
+  useVerdictUndo.getState().push({ runId, action: "tag", label: "", before: [], focusKey: null, blocked });
+}
+
 export const NOTHING_TO_UNDO_REASON = "되돌릴 판정이 없습니다";
 
 /** Why Z cannot run: nothing recorded for the open run. */
@@ -511,6 +516,7 @@ export async function runVerdict(
       ...(scope.kind === "selection" ? { picked: keys } : {}),
     });
   }
+  if (!scope.restorable) blockUndo(runId, "이전 상태를 모르는 판정은 Z로 되돌릴 수 없습니다");
   const count = scope.rows.length.toLocaleString("ko-KR");
   const tail = [
     scope.restorable ? "Z 되돌리기" : "이전 상태를 몰라 되돌릴 수 없음",

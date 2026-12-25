@@ -32,6 +32,7 @@ import { relabelCommand } from "./registry";
 import {
   ADVANCE_LABELS,
   ADVANCE_MODES,
+  blockUndo,
   focusInViewer,
   NO_ROW_REASON,
   reviewScope,
@@ -246,6 +247,7 @@ export function reviewCommands(queryClient: QueryClient | null): Command[] {
           : captureContextRow();
       if (!context) throw new Error(NO_CONTEXT_ROW_REASON);
       const resolved = await resolveTagKey(context.target.runId, level);
+      blockUndo(context.target.runId, "태그 키로 바꾼 태그는 Z로 되돌릴 수 없습니다");
       if (resolved.tag) await toggleCaseTagOnContextRow(queryClient, resolved.tag, context);
       else await applyToContextRow(queryClient, context, "tag", `태그 '${resolved.name}'`, resolved.name);
     },
