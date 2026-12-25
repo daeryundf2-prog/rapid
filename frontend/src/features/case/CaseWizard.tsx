@@ -80,6 +80,11 @@ export function CaseWizard({
         <ReasonButton
           className="button primary roomy"
           reason={wizard.nextReason}
+          quiet
+          onMouseDown={wizard.showErrors}
+          onKeyDown={(event) => {
+            if (event.key === "Enter" || event.key === " ") wizard.showErrors();
+          }}
           onClick={next}
           data-testid="wizard-next"
         >
