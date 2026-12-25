@@ -198,6 +198,9 @@ class CaseDbReviewBatchRequest(BaseModel):
     # its history row is recorded as an undo naming the verdict it puts back.
     targets: list[dict[str, str | int]] = Field(..., min_length=1)
     run_id: str | None = None
+    # WHY: provenance: a locator is a position in an output file. ``outputs_id`` (review map, ensure answer) says which
+    # files the caller read the rows from; other files now -> 409, nothing written.
+    outputs_id: str | None = None
     # Merged into each target's existing tags (``tags`` replaces them).
     add_tags: list[str] | None = None
     status: str | None = None
