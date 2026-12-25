@@ -5,11 +5,13 @@ from __future__ import annotations
 import stat
 import time
 from collections.abc import Callable, Mapping
+from contextlib import nullcontext
 from dataclasses import replace
 from pathlib import Path
 from typing import NamedTuple
 
 from .. import telemetry
+from ..acquisition_check import CheckCancelled, check_acquisition_hash
 from ..approved_inputs import FileIdentity
 from ..archive_image import (
     ArchiveImageExtractionError,
@@ -27,6 +29,7 @@ from ..disk_image import (
 from ..e01 import (
     E01ExtractionError,
     E01ExtractionResult,
+    discover_e01_segments,
     e01_failure_guidance,
     extract_e01_to_directory,
     is_e01_path,
@@ -115,6 +118,39 @@ class _ImageExtractReporter:
 def image_extract_reporter(progress: RunProgress, *, interval: float = 1.0) -> _ImageExtractReporter:
     """``on_progress`` callable for native E01 extraction; call ``flush()`` when extraction ends."""
     return _ImageExtractReporter(progress, interval=interval)
+
+
+def check_image_hash(
+    image_result: ImageExtraction | None,
+    progress: RunProgress,
+    *,
+    requested: bool,
+    earlier: Mapping[str, object] | None,
+    approved_inputs: Mapping[str, FileIdentity] | None = None,
+) -> dict[str, object] | None:
+    """Compare an E01 or raw image with the digests stored for it; ``None`` for other input."""
+    if not isinstance(image_result, (E01ExtractionResult, DiskImageExtractionResult)):
+        return None
+    message = str((progress.task_record("image-extract") or {}).get("message") or "")
+
+    def show(part: float) -> None:
+        if progress.task_cancel_requested("image-extract"):
+            raise CheckCancelled
+        progress.task_progress("image-extract", message=f"저장된 취득 해시와 비교하려고 이미지를 읽는 중 · {part:.0%}")
+
+    source = image_result.source_path
+    is_ewf = isinstance(image_result, E01ExtractionResult)
+    with approved_image(source, approved_inputs) if approved_inputs else nullcontext(source) as image:
+        record = check_acquisition_hash(
+            discover_e01_segments(image) if is_ewf else image_result.image_paths,
+            embedded=image_result.source_integrity.get("stored_acquisition_hashes") if is_ewf else None,
+            is_ewf=is_ewf,
+            requested=requested,
+            on_progress=show,
+            earlier=earlier,
+        )
+    progress.task_set_message("image-extract", message)
+    return record
 
 
 def prepare_run_input_root(

@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+import json
 import uuid
 from collections.abc import Iterator, Mapping, Sequence
 from contextlib import contextmanager
@@ -31,7 +32,11 @@ from ..run_resources import collect_run_resources
 from ..wsl import warn_wsl_drive_paths
 from .constants import IMPLEMENTED_RUN_MODES, SUPPORTED_RUN_MODES
 from .feed_archive import archive_known_good_feeds
-from .input_preparation import image_extract_reporter, prepare_run_input_root
+from .input_preparation import (
+    check_image_hash,
+    image_extract_reporter,
+    prepare_run_input_root,
+)
 from .memory import enforce_memory_cap, memory_cap_source, resolve_memory_cap_bytes
 from .output_check import BLOCK, check_run_output
 from .output_claim import OutputFolderBusy, claimed_output_dir
@@ -85,6 +90,7 @@ def run_triage_mode(
     columnar_store: bool = False,
     carve: bool = False,
     docs_index: bool = False,
+    verify_image_hash: bool = False,
     collector_options: Mapping[str, Mapping[str, object]] | None = None,
     media_hash_profile: str | None = None,
     case_db: bool = True,
@@ -104,6 +110,8 @@ def run_triage_mode(
     search index ``<output_dir>/rapidtriage-case.db``. ``docs_index`` (default
     off) also writes the inverted index ``rapidtriage-docs-index.json`` that
     only ``docs-index-search`` reads; it is built in memory.
+    ``verify_image_hash`` reads an E01 or raw image of any size again to compare
+    it with the digests stored for it; without it only a small one is read.
 
     Run plan (plan P2): the run is planned as groups -> tasks
     (``core/run/plan/``); ``skip_groups``/``skip_tasks`` are left out
@@ -274,6 +282,10 @@ def run_triage_mode(
                 progress.task_finished("image-extract", status="skipped", reason=REASON_FOLDER_INPUT)
             elif left_out := extraction_left_out(image_result):
                 progress.task_finished("image-extract", status="partial", reason=left_out)
+            acquisition_check = check_image_hash(
+                image_result, progress, requested=verify_image_hash, approved_inputs=approved_inputs,
+                earlier=_earlier_hash_check(output_dir) if resume else None,
+            )
             progress.complete_stage("prepare")
             with _evidence_scope(input_root, profile, output_dir, progress) as live_output:
                 summary_payload = _run_triage_stages(
@@ -303,6 +315,8 @@ def run_triage_mode(
                         columnar_store=columnar_store,
                         carve=carve,
                         docs_index=docs_index,
+                        verify_image_hash=verify_image_hash,
+                        acquisition_check=acquisition_check,
                         collector_options=collector_options,
                         case_db=case_db,
                         skip_groups=plan["options"]["skip_groups"],
@@ -333,6 +347,17 @@ def _claimed_output_dir(output_dir: Path) -> Iterator[None]:
             yield
     except OutputFolderBusy as exc:
         raise OutputFolderRefused(str(exc)) from exc
+
+
+def _earlier_hash_check(output_dir: Path) -> Mapping[str, object] | None:
+    """The comparison with the stored digests that the run being resumed recorded."""
+    try:
+        summary = json.loads((output_dir / "rapidtriage-run-summary.json").read_text(encoding="utf-8"))
+    except (OSError, ValueError):
+        return None
+    source = summary.get("source") if isinstance(summary, Mapping) else None
+    check = source.get("acquisition_hash_check") if isinstance(source, Mapping) else None
+    return check if isinstance(check, Mapping) else None
 
 
 def _with_verified_message_catalog(

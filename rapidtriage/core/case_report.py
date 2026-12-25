@@ -13,6 +13,7 @@ import re
 from collections.abc import Mapping, Sequence
 from pathlib import Path
 
+from .acquisition_check import COMPARED
 from .audit import compute_sha256, staged_files
 from .evidence_text import plain_text
 from .report_disclosures import RunDisclosures, collect_disclosures
@@ -263,7 +264,9 @@ class _CaseReport:
             (
                 read,
                 f"프로그램의 읽기 전용 실행 옵션은 {option} 실행했습니다." if option else "읽기 전용 실행 옵션의 기록은 없습니다.",
-                "처리한 뒤 원본의 해시를 다시 계산해 비교한 기록은 없습니다.",
+                "파일을 추출한 뒤 이미지의 해시를 다시 계산해 저장된 취득 해시와 비교했습니다. 결과는 제2장의 해시 확인에 있습니다."
+                if mapping(source.get("acquisition_hash_check")).get("status") in COMPARED
+                else "처리한 뒤 원본의 해시를 다시 계산해 비교한 기록은 없습니다.",
                 "수집 기록에 적힌 쓰기방지 장치는 제2장에 있습니다." if self.write_blocker else "",
                 f"{'인계' if self.write_blocker else '쓰기방지 장치 사용, 인계'}·인수 일시와 담당자, 봉인 상태는 처리 기록에 없으므로 감정인이 확인해 적어야 합니다.",
                 "사용한 프로그램과 처리 단계는 부록 1과 부록 2에 있습니다.",

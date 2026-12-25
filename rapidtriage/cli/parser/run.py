@@ -129,6 +129,13 @@ def register_run_command(sub: argparse._SubParsersAction) -> None:
         "(off by default: it is built in memory and can reach several GB; the case DB already serves unified search)",
     )
     run.add_argument(
+        "--verify-image-hash",
+        action="store_true",
+        help="Read the whole E01 or raw image again and compare it with the MD5/SHA-1 the imaging tool stored in the E01 "
+        "or in the FTK Imager text file beside the image. Images up to 128 MiB are always compared; "
+        "without this option the report of a larger one says that it was not compared",
+    )
+    run.add_argument(
         "--columnar-store",
         action="store_true",
         help="Write an opt-in columnar sidecar: stage ArtifactRecordV1 rows as JSONL and convert to Parquet for large-case query (requires pyarrow from the columnar extra; skipped when unavailable)",

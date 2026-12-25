@@ -150,7 +150,9 @@ def run_report_stage(
             "sqlite_fts_optimization": sqlite_fts_optimization,
         },
         rule_set=options.rule_set,
-        source=build_run_source_record(input_root, image_result=image_result, outputs=outputs),
+        source=build_run_source_record(
+            input_root, image_result=image_result, outputs=outputs, acquisition_check=options.acquisition_check
+        ),
         extra_steps=results.extra_steps,
         plan=final_plan,
         case_db_record=results.case_db_record,
@@ -280,6 +282,7 @@ def _safety_settings(
         "resume": options.resume,
         "extract": options.extract_enabled,
         "docs_index": options.docs_index,
+        "verify_image_hash": options.verify_image_hash,
         "resume_effective": proof.resume,
         "resume_disabled_reason": proof.resume_disabled_reason,
         "known_good_hash_feeds": [str(path) for path in options.known_good_hash_feeds],
@@ -473,6 +476,7 @@ def _audit_options(
         "columnar_store": options.columnar_store,
         "case_db": options.case_db,
         "carve": options.carve,
+        "verify_image_hash": options.verify_image_hash,
         "docs_index": options.docs_index,
         "collector_options": {str(kind): dict(value) for kind, value in options.collector_options.items()},
         "reused_decoder_history": state.reused_decoder_history,

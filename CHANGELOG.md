@@ -4,6 +4,10 @@
 
 ### Added
 
+- A run compares an E01 or raw image with the MD5 and SHA-1 the imaging tool stored for it, inside the E01 or in the FTK Imager
+  text file beside the image (`disk.E01.txt`, `disk.001.txt`), and the report says 같습니다, 다릅니다 or 비교하지 않았습니다.
+  Images up to 128 MiB are always compared; larger ones only with `rapidtriage run --verify-image-hash`, because the whole
+  image is read again. A difference is listed under the limits of the result.
 - Phone databases are read directly from a full file system extraction or an unencrypted iTunes
   backup (`mobile-native`, 휴대폰 원본 데이터베이스). Android: SMS and MMS (`mmssms.db`), the call
   log (`calllog.db`) and contacts (`contacts2.db`). iOS: iMessage and SMS (`sms.db`, text kept only

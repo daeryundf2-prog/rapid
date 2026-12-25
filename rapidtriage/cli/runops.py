@@ -35,6 +35,7 @@ from ..core.files import MOBILE_INNER_DIR_NAME, path_is_within
 from ..core.input_root import resolve_input_root
 from ..core.jobs import default_run_output_dir
 from ..core.keyword_packs import keyword_pack_library_assessment, list_keyword_packs
+from ..core.report_evidence import acquisition_check_text
 from ..core.report_text import TEXT_STATUS_LABELS, counts_text, step_label
 from ..core.review_carryover import CARRYOVER_FILE_NAME, carry_review_decisions
 from ..core.rules import RuleConfigError, load_rule_set
@@ -295,7 +296,7 @@ def _load_run_audit(audit_path: Path, parser: argparse.ArgumentParser) -> tuple[
 def _apply_recorded_options(args: argparse.Namespace, parser: argparse.ArgumentParser, options: Mapping[str, object]) -> None:
     args.mode = options.get("mode")
     args.input_kind = options.get("input_kind")
-    for name in ("dry_run", "read_only", "extract", "overwrite", "hide_known_good", "columnar_store", "carve"):
+    for name in ("dry_run", "read_only", "extract", "overwrite", "hide_known_good", "columnar_store", "carve", "verify_image_hash"):
         setattr(args, name, bool(options.get(name)))
     args.case_db = bool(options.get("case_db", True))
     args.docs_index = bool(options.get("docs_index", True))  # WHY: receipts without the option come from runs that always wrote it.
@@ -648,6 +649,8 @@ def _report_run_result(payload: Mapping[str, object], replay_of: Mapping[str, ob
     if payload.get("audit"):
         print(f"감사 기록(JSON): {payload['audit']}")
     print(format_scan_scope_line(payload))
+    if check := acquisition_check_text(payload):
+        print(f"취득 해시 확인: {check}")
     memory_complete = True
     if replay_of:
         comparison = payload.get("replay_input_comparison")
@@ -752,6 +755,7 @@ def _run_from_arguments(args: argparse.Namespace, parser: argparse.ArgumentParse
                 media_hash_profile=args.media_hash_profile,
                 carve=getattr(args, "carve", False),
                 docs_index=getattr(args, "docs_index", False),
+                verify_image_hash=getattr(args, "verify_image_hash", False),
                 collector_options=collector_options,
                 case_db=getattr(args, "case_db", True),
                 skip_groups=skip_groups,

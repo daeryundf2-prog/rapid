@@ -58,7 +58,9 @@ def build_run_source_record(
     | VirtualDiskExtractionResult
     | None,
     outputs: Mapping[str, Path] | None = None,
+    acquisition_check: Mapping[str, object] | None = None,
 ) -> dict[str, object]:
+    """``acquisition_check``: what ``core.acquisition_check`` found for an E01 or raw image."""
     if image_result is None:
         return {
             "type": input_root.kind,
@@ -75,6 +77,7 @@ def build_run_source_record(
             "recovery_mode": image_result.recovery_mode,
             "image_paths": [str(path) for path in image_result.image_paths],
             "source_integrity": list(image_result.source_integrity),
+            "acquisition_hash_check": acquisition_check,
             "extraction_left_out": files_left_out(image_result),
             "extraction_notes": list(image_result.recovered_root_manifest.get("extraction_notes_ko") or ()),
             "native_extraction_stats": image_result.recovered_root_manifest.get("native_extraction_stats"),
@@ -169,6 +172,7 @@ def build_run_source_record(
         "partition_table_count": len(image_result.partition_table),
         "command_history_count": len(image_result.command_history),
         "source_integrity": image_result.source_integrity,
+        "acquisition_hash_check": acquisition_check,
         "extraction_left_out": files_left_out(image_result),
         "extraction_notes": list((image_result.recovered_root_manifest or {}).get("extraction_notes_ko") or ()),
         "extraction_reading_notes": list((image_result.recovered_root_manifest or {}).get("extraction_reading_notes_ko") or ()),

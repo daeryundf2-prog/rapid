@@ -10,6 +10,7 @@ import re
 from collections.abc import Iterable, Mapping
 from dataclasses import dataclass, field
 
+from .acquisition_check import MISMATCHED
 from .ai_agent_kinds import AI_AGENT_LABELS
 from .evidence_display import EvidenceDisplay
 from .report_codes import (
@@ -19,6 +20,7 @@ from .report_codes import (
     reasons_text,
     row_cut_sentence,
 )
+from .report_evidence import acquisition_check_text
 from .report_run_record import mapping, rows
 from .report_text import CATEGORY_LABELS, NO_ROWS_NOTICE, counts_text, step_label
 from .report_times import time_lines
@@ -103,6 +105,7 @@ def collect_disclosures(run_summary: Mapping[str, object]) -> RunDisclosures:
     _add_timeline(found, mapping(recorded.get("timeline_excluded")))
     _add_indicators(found, mapping(recorded.get("indicators")))
     _add_reading_notes(found, recorded)
+    _add_acquisition_check(found, run_summary)
     _add_tools(found, run_summary, recorded)
     _add_malware_scan(found, recorded)
     _add_carving(found, mapping(run_summary.get("carving")), EvidenceDisplay.for_run(run_summary))
@@ -464,6 +467,11 @@ def _add_tools(found: RunDisclosures, run_summary: Mapping[str, object], recorde
             found.add(text)
         elif name != "yara":  # WHY: that no file was scanned bears on the result; _add_malware_scan says it.
             found.idle_tools.append(_TOOL_NAMES.get(name, name))
+
+
+def _add_acquisition_check(found: RunDisclosures, run_summary: Mapping[str, object]) -> None:
+    if mapping(mapping(run_summary.get("source")).get("acquisition_hash_check")).get("status") == MISMATCHED:
+        found.add(acquisition_check_text(run_summary))
 
 
 def _rule_count(recorded: Mapping[str, object]) -> int:

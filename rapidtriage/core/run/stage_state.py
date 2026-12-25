@@ -47,6 +47,8 @@ class RunOptions:
     columnar_store: bool
     carve: bool
     docs_index: bool
+    verify_image_hash: bool
+    acquisition_check: Mapping[str, object] | None
     collector_options: Mapping[str, Mapping[str, object]]
     case_db: bool
     skip_groups: Sequence[str]
