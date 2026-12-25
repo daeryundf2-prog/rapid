@@ -140,6 +140,12 @@ export const MESSAGING_DOMAIN: DomainDef = {
         "mobile-chat-database": "모바일 대화 DB",
       },
     },
+    {
+      id: "msg-mobile-native",
+      label: "휴대폰 원본 메시지",
+      target: a("mobile-native", ["mobile-message"]),
+      typeLabels: { "mobile-message": "휴대폰 원본 메시지" },
+    },
     // r2 M2: Outlook PST/OST rows (pffexport/readpst, opt-in), .eml/.msg and ICS calendars.
     {
       id: "msg-email",

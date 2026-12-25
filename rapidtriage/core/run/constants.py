@@ -64,6 +64,7 @@ GENERAL_FORENSIC_ARTIFACT_KINDS = (
     "cloud-export",
     "cloud-sync",
     "mobile-export",
+    "mobile-native",
     "kakaotalk-macos",
     "kakaotalk-windows",
     "android-apk",

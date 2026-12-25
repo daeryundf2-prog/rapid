@@ -465,6 +465,16 @@ rapidtriage artifacts ./mobile-export --kind android-apk --output android-apk.js
 
 Treat the risk score as a triage aid, not a malware verdict. Confirm suspicious APKs with a dedicated mobile/malware workflow before report conclusions. App-data rows are package/path/file-hash inventory only; do not infer message, account, cookie, or token contents from them.
 
+## Phone Databases
+
+Select the unpacked full file system extraction (the folder that holds `data/` or `private/var/`) or an unencrypted iTunes backup folder as evidence. Messages, calls and contacts are read from the original databases without another tool.
+
+```bash
+rapidtriage artifacts ./phone-extraction --kind mobile-native --output phone.json
+```
+
+`mobile-native-source` rows list each database with its row counts. When counting messages or calls, leave out rows with `is_duplicate`, and count a row with `also_in_export` and its export row once.
+
 ## Mobile Export Imports
 
 Use this when a trusted mobile tool has already produced export folders or reports. Rapid scans CSV/JSON/JSONL files and normalizes common Cellebrite, XRY, GrayKey, and AXIOM-style rows into messages, contacts, calls, installed apps, file listings, accounts, media, mobile browser rows, and per-source summary rows. It also inventories authorized iOS backup `Manifest.db`, `Info.plist`, `Status.plist`, and keychain database candidates:

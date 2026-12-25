@@ -250,6 +250,16 @@ export const KIND_COLUMNS: Record<string, KindColumnDef[]> = {
     { header: "이벤트 유형", keys: ["event_type"], width: 130 },
     { header: "출처 도구", keys: ["source_tool"], width: 130 },
   ],
+  "mobile-native": [
+    {
+      header: "내용",
+      keys: ["message_text_preview", "contact_name", "phone_number", "app_name", "ssid", "device_name", "url", "file_name"],
+      width: 320,
+    },
+    { header: "상대·식별자", keys: ["counterpart", "phone_number", "package", "account_name", "address"], width: 200 },
+    { header: "방향", keys: ["call_type", "direction"], width: 110 },
+    { header: "원본 표", keys: ["source_table"], width: 130 },
+  ],
   "cloud-export": [
     { header: "서비스", keys: ["service"], width: 140 },
     { header: "이벤트 유형", keys: ["event_type"], width: 140 },

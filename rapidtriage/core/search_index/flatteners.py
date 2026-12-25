@@ -297,6 +297,7 @@ KIND_FLATTENERS: dict[str, Callable[[BuildContext, str, int, Mapping[str, object
     "email": flatten_messenger,
     "email-clients": flatten_messenger,
     "mobile-export": flatten_messenger,
+    "mobile-native": flatten_messenger,
     "media-image": flatten_media,
     "synthetic-media": flatten_media,
 }

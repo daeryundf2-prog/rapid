@@ -26,7 +26,7 @@ from .base import (
     split_windows_path,
 )
 
-IMAGES = select(types={"media-image", "mobile-media", "cloud-photo"}, kinds={"media-image", "mobile-export", "cloud-export"})
+IMAGES = select(types={"media-image", "mobile-media", "cloud-photo"}, kinds={"media-image", "mobile-export", "mobile-native", "cloud-export"})
 EXIF_FORMATS = frozenset({"jpeg", "jpg", "heic", "heif", "tiff", "tif", "dng", "cr2", "nef", "arw"})
 _OFFSET = re.compile(r"^([+-])(\d{2}):?(\d{2})$")
 _SCREENSHOT_NAME = re.compile(r"screenshot|screen shot|스크린샷|캡처|화면 캡처|capture|screen_", re.IGNORECASE)

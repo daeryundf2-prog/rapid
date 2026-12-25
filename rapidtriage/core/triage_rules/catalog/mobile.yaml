@@ -15,6 +15,9 @@ families:
   - mobile-export
   - mobile-export-source
   - mobile-correlation-summary
+  - mobile-wifi
+  - mobile-bluetooth
+  - mobile-native-source
   - ios-backup
   - ios-backup-source
   - ios-backup-file
@@ -24,6 +27,7 @@ families:
   - android-apk
   kinds:
   - mobile-export
+  - mobile-native
   - android-apk
   core_columns:
   - key: timestamp
@@ -76,6 +80,15 @@ families:
     label: 기기
     aliases:
     - product_version
+  - key: ssid
+    label: 와이파이 이름
+  - key: is_duplicate
+    label: 다른 원본과 중복
+  - key: read_status
+    label: 읽기 상태
+    value_labels:
+      read: 읽음
+      duplicate-file: 같은 파일이 또 있음
   rules:
   - mobile.backup_encrypted_partial
   - mobile.deleted_calls_sms

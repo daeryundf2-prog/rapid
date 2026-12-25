@@ -19,7 +19,8 @@ features added in R2/R3 ride inside their provider task):
 * ``web``: ``browser`` (cache, WebCache, upload candidates, map-URL locations), ``p2p``
   (BitTorrent clients, ``.torrent``, eMule; R5 L3)
 * ``messaging``: ``email`` (PST/ICS), ``kakaotalk-windows`` (messages and
-  pictures), ``kakaotalk-macos``, ``windows-messenger``, ``mobile-export``
+  pictures), ``kakaotalk-macos``, ``windows-messenger``, ``mobile-export``,
+  ``mobile-native`` (phone databases read directly)
 * ``cloud``: ``cloud-export``, ``cloud-sync``
 * ``media-docs``: ``media-image``, ``generic-documents``, ``synthetic-media``
 * ``remote-system``: ``windows-remote-access``, ``windows-system``

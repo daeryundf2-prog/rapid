@@ -1783,7 +1783,7 @@ BUILTIN_QUESTION_PACKS: list[dict[str, object]] = [
         "category": "모바일",
         "keywords": ["통화 목록", "발신", "수신", "부재중", "통화 시간", "연락처"],
         "collections": ["artifacts", "timeline"],
-        "artifact_kinds": ["mobile-android-artifacts", "mobile-ios-backup", "contact", "chat-contact"],
+        "artifact_kinds": ["mobile-call", "mobile-contact", "mobile-android-artifacts", "mobile-ios-backup", "contact", "chat-contact"],
         "references": [
             "MITRE ATT&CK Mobile T1636.002 Protected User Data: Call Log",
             "Android calllog.db / contacts2.db (com.android.providers.contacts)",

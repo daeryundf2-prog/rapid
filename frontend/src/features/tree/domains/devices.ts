@@ -31,6 +31,31 @@ export const MOBILE_DOMAIN: DomainDef = {
       typeLabels: { "android-backup": "adb 백업 파일", "android-backup-member": "adb 백업 항목" },
     },
     { id: "mobile-all", label: "통합 뷰", target: a("mobile-export") },
+    // Phone databases read directly (mobile_native): messages live in 메신저·메일 › 휴대폰 원본 메시지.
+    {
+      id: "mobile-native",
+      label: "휴대폰 원본 데이터베이스",
+      target: a("mobile-native"),
+      children: [
+        { id: "mobile-native-calls", label: "통화", target: a("mobile-native", ["mobile-call"]) },
+        { id: "mobile-native-contacts", label: "연락처", target: a("mobile-native", ["mobile-contact"]) },
+        { id: "mobile-native-apps", label: "앱 설치·삭제", target: a("mobile-native", ["mobile-app"]) },
+        { id: "mobile-native-accounts", label: "계정", target: a("mobile-native", ["mobile-account"]) },
+        { id: "mobile-native-media", label: "사진·영상", target: a("mobile-native", ["mobile-media"]) },
+        { id: "mobile-native-wifi", label: "와이파이", target: a("mobile-native", ["mobile-wifi"]) },
+        {
+          id: "mobile-native-bluetooth",
+          label: "블루투스",
+          target: a("mobile-native", ["mobile-bluetooth"]),
+        },
+        {
+          id: "mobile-native-sources",
+          label: "읽은 원본",
+          target: a("mobile-native", ["mobile-native-source"]),
+          detail: true,
+        },
+      ],
+    },
     // R5 L1: Phone Link / Your Phone (휴대폰과 연결) rows synced to the PC.
     {
       id: "mobile-phone-link",

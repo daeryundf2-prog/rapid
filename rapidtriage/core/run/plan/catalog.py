@@ -61,7 +61,7 @@ GROUP_CATALOG: tuple[tuple[str, str, tuple[str, ...]], ...] = (
     (
         "messaging",
         "메신저·메일",
-        ("email", "kakaotalk-windows", "kakaotalk-macos", "windows-messenger", "mobile-export", "email-clients"),
+        ("email", "kakaotalk-windows", "kakaotalk-macos", "windows-messenger", "mobile-export", "mobile-native", "email-clients"),
     ),
     ("cloud", "클라우드", ("cloud-export", "cloud-sync")),
     ("media-docs", "미디어·문서", ("media-image", "generic-documents", "synthetic-media", "media-player")),

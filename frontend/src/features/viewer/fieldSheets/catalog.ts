@@ -417,7 +417,7 @@ export const FIELD_SHEETS: readonly FieldSheet[] = [
     id: "mobile",
     label: "통화·단말 기록",
     types: ["mobile-call", "mobile-contact", "mobile-app-usage", "phone-link-call", "phone-link-contact"],
-    kinds: ["mobile-export", "android-apk"],
+    kinds: ["mobile-export", "mobile-native", "android-apk"],
     core: MOBILE_CORE,
   },
   {

@@ -4,6 +4,15 @@
 
 ### Added
 
+- Phone databases are read directly from a full file system extraction or an unencrypted iTunes
+  backup (`mobile-native`, 휴대폰 원본 데이터베이스). Android: SMS and MMS (`mmssms.db`), the call
+  log (`calllog.db`) and contacts (`contacts2.db`). iOS: iMessage and SMS (`sms.db`, text kept only
+  in `attributedBody` included), calls and FaceTime (`CallHistory.storedata`) and contacts
+  (`AddressBook.sqlitedb`). Each row names its database, table, row id and the epoch of its time;
+  rows that are only in the WAL are read from a private copy. An unknown direction or other side
+  stays marked unknown. A message or call that another source or a vendor export of the same
+  evidence holds too is marked (`is_duplicate`, `also_in_export`), so it is not counted twice.
+  A password-protected backup and a database that cannot be read are named in the run report.
 - `scripts/public-image-eval.py` compares a Rapid run of a public disk image with Sleuth Kit
   and independent parsers in one command, and `scripts/public-nist-leakage-answers.py` checks
   a run of the NIST Data Leakage image against NIST's published answers: 196 of 274 items

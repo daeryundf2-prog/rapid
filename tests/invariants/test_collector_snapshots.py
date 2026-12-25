@@ -197,6 +197,9 @@ SQLITE_CASES = {
         ("CREATE TABLE history_visits (id INTEGER PRIMARY KEY, history_item INTEGER, visit_time REAL)",
          "CREATE TABLE history_items (id INTEGER PRIMARY KEY, url TEXT)"),
         "INSERT INTO history_items VALUES (1, ?)", lambda m: f"https://example.test/{m}")),
+    "mobile-native:telephony": ("data/data/com.android.providers.telephony/databases/mmssms.db", database(
+        "CREATE TABLE sms (_id INTEGER PRIMARY KEY, address TEXT, date INTEGER, type INTEGER, body TEXT)",
+        "INSERT INTO sms VALUES (1, '01000000000', 1700000000000, 1, ?)")),
     "mobile-export:ios-manifest": ("backup/Manifest.db", database(
         "CREATE TABLE Files (fileID TEXT, domain TEXT, relativePath TEXT, flags INTEGER)",
         "INSERT INTO Files VALUES ('0', 'HomeDomain', ?, 1)")),

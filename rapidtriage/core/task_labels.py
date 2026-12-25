@@ -36,6 +36,7 @@ TASK_LABELS: dict[str, str] = {
     "kakaotalk-macos": "카카오톡 (macOS)",
     "windows-messenger": "데스크톱 메신저 (Windows)",
     "mobile-export": "모바일 내보내기",
+    "mobile-native": "휴대폰 원본 데이터베이스",
     "cloud-export": "클라우드 내보내기",
     "cloud-sync": "클라우드 동기화 클라이언트",
     "media-image": "미디어 이미지",

@@ -198,6 +198,17 @@ const REACHABLE: Record<string, string[]> = {
   "memory-volatility": ["memory-process", "process-string-candidate"],
 };
 
+const MOBILE_NATIVE = [
+  "mobile-message",
+  "mobile-call",
+  "mobile-contact",
+  "mobile-app",
+  "mobile-account",
+  "mobile-media",
+  "mobile-wifi",
+  "mobile-bluetooth",
+];
+
 const NON_EVIDENCE: Record<string, string[]> = {
   "windows-execution": ["amcache-string-candidate", "shimcache-string-candidate", "bam-string-candidate"],
   "windows-registry": ["registry-hive-string-candidate"],
@@ -256,6 +267,12 @@ describe("domain mapping table (parser-quality r1)", () => {
       });
     }
   }
+
+  it("rows of the phone databases read directly each have one primary node", () => {
+    for (const type of MOBILE_NATIVE) {
+      expect(primaryNodes("mobile-native", type), type).toHaveLength(1);
+    }
+  });
 
   it("string candidates resolve to one dimmed non-evidence node each", () => {
     for (const [kind, types] of Object.entries(NON_EVIDENCE)) {
