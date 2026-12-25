@@ -44,6 +44,17 @@
   align-items: center;
 }
 
+.cross-case-summary {
+  display: grid;
+  justify-items: start;
+  gap: var(--space-1);
+}
+
+.cross-case-summary ul {
+  margin: 0;
+  padding-left: var(--space-4);
+}
+
 .analysis-history-wrap {
   flex: none;
   max-height: 160px;

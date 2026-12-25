@@ -23,6 +23,8 @@ interface SearchCompareProps {
   totals: readonly (SearchCountState | undefined)[];
   /** Index query of a selection under the current search options. */
   indexQuery: (searches: readonly string[], combine: SearchCombine) => string;
+  hideHashLists: readonly string[];
+  searchText: (search: string) => string;
   /** Show a selection in the grid. */
   onShow: (searches: readonly string[], combine: SearchCombine) => void;
 }
@@ -102,7 +104,16 @@ function rankedDomains(totals: readonly (SearchCountState | undefined)[]): strin
   return [...sums].sort((a, b) => b[1] - a[1]).map(([domain]) => domain);
 }
 
-export function SearchCompare({ id, runId, searches, totals, indexQuery, onShow }: SearchCompareProps) {
+export function SearchCompare({
+  id,
+  runId,
+  searches,
+  totals,
+  indexQuery,
+  hideHashLists,
+  searchText,
+  onShow,
+}: SearchCompareProps) {
   const pairs = searches.flatMap((a, i) => searches.slice(i + 1).map((b) => [a, b] as const));
   const onlyTexts = searches.map((search) =>
     onlyQuery(
@@ -110,10 +121,11 @@ export function SearchCompare({ id, runId, searches, totals, indexQuery, onShow 
       searches.filter((other) => other !== search),
     ),
   );
-  const counted = useSearchCounts(runId, [
-    ...onlyTexts.map((text) => indexQuery([text], "any")),
-    ...pairs.map((pair) => indexQuery(pair, "all")),
-  ]);
+  const counted = useSearchCounts(
+    runId,
+    [...onlyTexts.map((text) => indexQuery([text], "any")), ...pairs.map((pair) => indexQuery(pair, "all"))],
+    hideHashLists,
+  );
   const pairCount = (a: string, b: string) =>
     counted[searches.length + pairs.findIndex((pair) => pair.includes(a) && pair.includes(b))];
   const ranked = rankedDomains(totals);
@@ -153,8 +165,8 @@ export function SearchCompare({ id, runId, searches, totals, indexQuery, onShow 
           </tr>
           <tr>
             {searches.map((search) => (
-              <th key={search} scope="col" className="search-compare-name" title={search}>
-                {search}
+              <th key={search} scope="col" className="search-compare-name" title={searchText(search)}>
+                {searchText(search)}
               </th>
             ))}
             {domains.map((domain) => (
@@ -167,13 +179,17 @@ export function SearchCompare({ id, runId, searches, totals, indexQuery, onShow 
         <tbody>
           {searches.map((search, row) => (
             <tr key={search}>
-              <th scope="row" className="search-compare-name" title={search}>
-                {search}
+              <th scope="row" className="search-compare-name" title={searchText(search)}>
+                {searchText(search)}
               </th>
-              <CountCell state={totals[row]} label={search} onOpen={() => onShow([search], "any")} />
+              <CountCell
+                state={totals[row]}
+                label={searchText(search)}
+                onOpen={() => onShow([search], "any")}
+              />
               <CountCell
                 state={counted[row]}
-                label={`${search}에만 있는 행`}
+                label={`${searchText(search)}에만 있는 행`}
                 onOpen={() => onShow([onlyTexts[row] ?? search], "any")}
               />
               {searches.map((other) =>
@@ -185,7 +201,7 @@ export function SearchCompare({ id, runId, searches, totals, indexQuery, onShow 
                   <CountCell
                     key={other}
                     state={pairCount(search, other)}
-                    label={`${search} 그리고 ${other}`}
+                    label={`${searchText(search)} 그리고 ${searchText(other)}`}
                     onOpen={() => onShow([search, other], "all")}
                   />
                 ),
@@ -195,7 +211,7 @@ export function SearchCompare({ id, runId, searches, totals, indexQuery, onShow 
                   key={domain}
                   state={totals[row]}
                   domain={domain}
-                  search={search}
+                  search={searchText(search)}
                   onOpen={() => onShow([`(${search}) AND in:${domain}`], "any")}
                 />
               ))}

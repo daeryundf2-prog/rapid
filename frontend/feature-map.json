@@ -578,6 +578,30 @@
       "api": [],
       "context": "features/grid/GridRowView.tsx#Console"
     },
+    "CrossCaseSummary.button.비교하지 않은 것": {
+      "label": "비교하지 않은 것",
+      "kind": "action",
+      "selector": {
+        "role": "button",
+        "name": "비교하지 않은 것"
+      },
+      "route": "/v2/#/case/{runId}/explore/analysis/ocr-batch",
+      "shortcut": null,
+      "api": [],
+      "context": "features/analysis/CrossCaseSummary.tsx#CrossCaseSummary"
+    },
+    "CrossCaseSummary.group.지표 종류": {
+      "label": "지표 종류",
+      "kind": "panel",
+      "selector": {
+        "role": "group",
+        "name": "지표 종류"
+      },
+      "route": "/v2/#/case/{runId}/explore/analysis/ocr-batch",
+      "shortcut": null,
+      "api": [],
+      "context": "features/analysis/CrossCaseSummary.tsx#CrossCaseSummary"
+    },
     "CurrentMark.region.내 메모 (저장 안 됨)": {
       "label": "내 메모 (저장 안 됨)",
       "kind": "panel",
@@ -673,6 +697,30 @@
       "shortcut": null,
       "api": [],
       "context": "features/case/CasePicker.tsx#DeleteCaseDialog"
+    },
+    "DeleteConfirm.button.지우기": {
+      "label": "지우기",
+      "kind": "action",
+      "selector": {
+        "role": "button",
+        "name": "지우기"
+      },
+      "route": "/v2/#/case/{runId}/explore/search",
+      "shortcut": null,
+      "api": [],
+      "context": "features/search/HashListsDialog.tsx#DeleteConfirm"
+    },
+    "DeleteConfirm.button.취소": {
+      "label": "취소",
+      "kind": "action",
+      "selector": {
+        "role": "button",
+        "name": "취소"
+      },
+      "route": "/v2/#/case/{runId}/explore/search",
+      "shortcut": null,
+      "api": [],
+      "context": "features/search/HashListsDialog.tsx#DeleteConfirm"
     },
     "DerivedTablePane.button.연결 그래프": {
       "label": "연결 그래프",
@@ -1274,6 +1322,66 @@
         "GET /api/runs/{runId}/output-files"
       ],
       "context": "features/grid/GridToolbar.tsx#GridFooter"
+    },
+    "HashListsDialog.button.다시 시도": {
+      "label": "다시 시도",
+      "kind": "action",
+      "selector": {
+        "role": "button",
+        "name": "다시 시도"
+      },
+      "route": "/v2/#/case/{runId}/explore/search",
+      "shortcut": null,
+      "api": [],
+      "context": "features/search/HashListsDialog.tsx#HashListsDialog"
+    },
+    "HashListsDialog.button.닫기": {
+      "label": "닫기",
+      "kind": "action",
+      "selector": {
+        "role": "button",
+        "name": "닫기"
+      },
+      "route": "/v2/#/case/{runId}/explore/search",
+      "shortcut": null,
+      "api": [],
+      "context": "features/search/HashListsDialog.tsx#HashListsDialog"
+    },
+    "HashListsDialog.button.해시 목록 올리기": {
+      "label": "해시 목록 올리기",
+      "kind": "action",
+      "selector": {
+        "role": "button",
+        "name": "해시 목록 올리기"
+      },
+      "route": "/v2/#/case/{runId}/explore/search",
+      "shortcut": null,
+      "api": [],
+      "context": "features/search/HashListsDialog.tsx#HashListsDialog"
+    },
+    "HashListsDialog.dialog.해시 목록": {
+      "label": "해시 목록",
+      "kind": "dialog",
+      "selector": {
+        "role": "dialog",
+        "name": "해시 목록"
+      },
+      "route": "/v2/#/case/{runId}/explore/search",
+      "shortcut": null,
+      "api": [],
+      "context": "features/search/HashListsDialog.tsx#HashListsDialog"
+    },
+    "HashListsDialog.table.올린 해시 목록": {
+      "label": "올린 해시 목록",
+      "kind": "panel",
+      "selector": {
+        "role": "table",
+        "name": "올린 해시 목록"
+      },
+      "route": "/v2/#/case/{runId}/explore/search",
+      "shortcut": null,
+      "api": [],
+      "context": "features/search/HashListsDialog.tsx#HashListsDialog"
     },
     "HelpDialog.button.닫기": {
       "label": "닫기",
@@ -2396,6 +2504,18 @@
       "api": ["POST /api/runs/{runId}/case-db/ensure", "POST /api/case-db/saved-searches"],
       "context": "features/case/SearchOptionsPopover.tsx#SearchOptionsPopover"
     },
+    "SearchOptionsPopover.button.해시 목록 열기…": {
+      "label": "해시 목록 열기…",
+      "kind": "action",
+      "selector": {
+        "role": "button",
+        "name": "해시 목록 열기…"
+      },
+      "route": "/v2/#/case/{runId}/explore/search",
+      "shortcut": null,
+      "api": [],
+      "context": "features/case/SearchOptionsPopover.tsx#SearchOptionsPopover"
+    },
     "SearchOptionsPopover.dialog.검색 옵션": {
       "label": "검색 옵션",
       "kind": "dialog",
@@ -2841,6 +2961,54 @@
       "shortcut": null,
       "api": [],
       "context": "features/viewer/views/Unavailable.tsx#Unavailable"
+    },
+    "UploadForm.button.올리기": {
+      "label": "올리기",
+      "kind": "action",
+      "selector": {
+        "role": "button",
+        "name": "올리기"
+      },
+      "route": "/v2/#/case/{runId}/explore/search",
+      "shortcut": null,
+      "api": [],
+      "context": "features/search/HashListsDialog.tsx#UploadForm"
+    },
+    "UploadForm.button.취소": {
+      "label": "취소",
+      "kind": "action",
+      "selector": {
+        "role": "button",
+        "name": "취소"
+      },
+      "route": "/v2/#/case/{runId}/explore/search",
+      "shortcut": null,
+      "api": [],
+      "context": "features/search/HashListsDialog.tsx#UploadForm"
+    },
+    "UploadForm.button.파일 고르기…": {
+      "label": "파일 고르기…",
+      "kind": "action",
+      "selector": {
+        "role": "button",
+        "name": "파일 고르기…"
+      },
+      "route": "/v2/#/case/{runId}/explore/search",
+      "shortcut": null,
+      "api": [],
+      "context": "features/search/HashListsDialog.tsx#UploadForm"
+    },
+    "UploadResult.table.목록에 넣지 못한 줄": {
+      "label": "목록에 넣지 못한 줄",
+      "kind": "panel",
+      "selector": {
+        "role": "table",
+        "name": "목록에 넣지 못한 줄"
+      },
+      "route": "/v2/#/case/{runId}/explore/search",
+      "shortcut": null,
+      "api": [],
+      "context": "features/search/HashListsDialog.tsx#UploadResult"
     },
     "UserActivityPane.navigation.사용자 행위 범주": {
       "label": "사용자 행위 범주",
@@ -4722,6 +4890,17 @@
       "shortcut": null,
       "api": []
     },
+    "command.search.hash-lists": {
+      "kind": "action",
+      "label": "해시 목록…",
+      "selector": {
+        "testId": "palette-search.hash-lists"
+      },
+      "route": "/v2/#/case/{runId}/explore/files",
+      "prerequisite": "command-palette",
+      "shortcut": null,
+      "api": []
+    },
     "command.search.options": {
       "kind": "action",
       "label": "검색 옵션",
@@ -5216,6 +5395,28 @@
       "shortcut": null,
       "api": [],
       "context": "features/viewer/views/meta/CrossCaseSection.tsx#CrossCaseSection"
+    },
+    "cross-case-summary": {
+      "label": "cross-case-summary",
+      "kind": "panel",
+      "selector": {
+        "testId": "cross-case-summary"
+      },
+      "route": "/v2/#/case/{runId}/explore/analysis/ocr-batch",
+      "shortcut": null,
+      "api": [],
+      "context": "features/analysis/CrossCaseSummary.tsx#CrossCaseSummary"
+    },
+    "cross-case-summary.button.show": {
+      "label": "show",
+      "kind": "action",
+      "selector": {
+        "testId": "cross-case-summary.button.show"
+      },
+      "route": "/v2/#/case/{runId}/explore/analysis/ocr-batch",
+      "shortcut": null,
+      "api": [],
+      "context": "features/analysis/CrossCaseSummary.tsx#CrossCaseSummary"
     },
     "dash-briefing": {
       "label": "dash-briefing",
@@ -6689,6 +6890,61 @@
       },
       "shortcut": "Space",
       "api": []
+    },
+    "hash-coverage": {
+      "label": "hash-coverage",
+      "kind": "panel",
+      "selector": {
+        "testId": "hash-coverage"
+      },
+      "route": "/v2/#/case/{runId}/explore/search",
+      "shortcut": null,
+      "api": [],
+      "context": "features/search/HashCoverageNote.tsx#HashCoverageNote"
+    },
+    "hash-list-row.button.button": {
+      "label": "{name} 목록으로 찾기",
+      "kind": "action",
+      "selector": {
+        "testId": "hash-list-row.button.button"
+      },
+      "route": "/v2/#/case/{runId}/explore/search",
+      "shortcut": null,
+      "api": [],
+      "context": "features/search/HashListsDialog.tsx#HashListRow"
+    },
+    "hash-list-row.button.on-delete": {
+      "label": "{name} 목록 지우기",
+      "kind": "action",
+      "selector": {
+        "testId": "hash-list-row.button.on-delete"
+      },
+      "route": "/v2/#/case/{runId}/explore/search",
+      "shortcut": null,
+      "api": [],
+      "context": "features/search/HashListsDialog.tsx#HashListRow"
+    },
+    "hash-list-row.button.on-hide": {
+      "label": "{name} 목록의 파일을 검색에서 숨기기",
+      "kind": "action",
+      "selector": {
+        "testId": "hash-list-row.button.on-hide"
+      },
+      "route": "/v2/#/case/{runId}/explore/search",
+      "shortcut": null,
+      "api": [],
+      "context": "features/search/HashListsDialog.tsx#HashListRow"
+    },
+    "hash-upload-result": {
+      "label": "올린 결과",
+      "kind": "panel",
+      "selector": {
+        "testId": "hash-upload-result"
+      },
+      "route": "/v2/#/case/{runId}/explore/search",
+      "shortcut": null,
+      "api": [],
+      "context": "features/search/HashListsDialog.tsx#UploadResult"
     },
     "help-advance": {
       "label": "help-advance",
@@ -9822,6 +10078,17 @@
       "api": ["POST /api/runs/{runId}/search/count"],
       "context": "features/search/SearchCompare.tsx#SearchCompare"
     },
+    "search-hidden-lists": {
+      "label": "검색에서 숨기는 해시 목록",
+      "kind": "panel",
+      "selector": {
+        "testId": "search-hidden-lists"
+      },
+      "route": "/v2/#/case/{runId}/explore/search",
+      "shortcut": null,
+      "api": [],
+      "context": "features/search/SearchWorkspace.tsx#SearchWorkspace"
+    },
     "search-index-building": {
       "label": "search-index-building",
       "kind": "panel",
@@ -10014,7 +10281,7 @@
       "context": "features/search/SearchWorkspace.tsx#SearchWorkspace"
     },
     "search-workspace.button.on-remove": {
-      "label": "{chip} 검색 닫기",
+      "label": "{value} 검색 닫기",
       "kind": "action",
       "selector": {
         "testId": "search-workspace.button.on-remove"
@@ -10026,6 +10293,17 @@
         "POST /api/runs/{runId}/search/count",
         "GET /api/runs/{runId}/search"
       ],
+      "context": "features/search/SearchWorkspace.tsx#SearchWorkspace"
+    },
+    "search-workspace.button.on-unhide": {
+      "label": "{value} 목록 숨기기 끄기",
+      "kind": "action",
+      "selector": {
+        "testId": "search-workspace.button.on-unhide"
+      },
+      "route": "/v2/#/case/{runId}/explore/search",
+      "shortcut": null,
+      "api": [],
       "context": "features/search/SearchWorkspace.tsx#SearchWorkspace"
     },
     "selection-bar.button.run": {
@@ -11114,6 +11392,39 @@
       "shortcut": null,
       "api": [],
       "context": "features/dashboard/caseCards.tsx#UnanalyzedCard"
+    },
+    "upload-form.radio.kind-value": {
+      "label": "kind.value",
+      "kind": "action",
+      "selector": {
+        "testId": "upload-form.radio.kind-value"
+      },
+      "route": "/v2/#/case/{runId}/explore/search",
+      "shortcut": null,
+      "api": [],
+      "context": "features/search/HashListsDialog.tsx#UploadForm"
+    },
+    "upload-form.textbox.name": {
+      "label": "name",
+      "kind": "action",
+      "selector": {
+        "testId": "upload-form.textbox.name"
+      },
+      "route": "/v2/#/case/{runId}/explore/search",
+      "shortcut": null,
+      "api": [],
+      "context": "features/search/HashListsDialog.tsx#UploadForm"
+    },
+    "upload-result.button.summary": {
+      "label": "summary",
+      "kind": "action",
+      "selector": {
+        "testId": "upload-result.button.summary"
+      },
+      "route": "/v2/#/case/{runId}/explore/search",
+      "shortcut": null,
+      "api": [],
+      "context": "features/search/HashListsDialog.tsx#UploadResult"
     },
     "user-activity-error": {
       "label": "user-activity-error",

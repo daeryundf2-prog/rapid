@@ -6,13 +6,16 @@
  */
 
 import { type ReactNode, useEffect, useId, useMemo, useState } from "react";
-import { DisabledReason } from "../../a11y";
+import { announce, DisabledReason } from "../../a11y";
+import { focusGridWhenReady } from "../../commands/paneFocus";
 import { Icon } from "../../icons";
 import { useRoute } from "../../state/hooks";
 import { useSearchState } from "../case/searchState";
 import { registerCommand } from "../grid/adapter";
 import { formatCount } from "../grid/gridUtils";
 import { type SearchCountState, useSearchCounts } from "./counts";
+import { HashCoverageNote } from "./HashCoverageNote";
+import { setHashListHidden, useHashListNames, usesHashList } from "./hashLists";
 import { homeListCommand } from "./homeList";
 import {
   combineSearches,
@@ -70,6 +73,14 @@ export function SearchWorkspace({ runId, children }: { runId: string; children: 
     return plan.kind === "index" ? plan.q : null;
   };
   // The shown searches are counted first, so their chips never wait behind a broad older search.
+  const hidden = options.hideHashLists;
+  const byHashList = hidden.length > 0 || shown.some(usesHashList);
+  const { nameOf, searchText } = useHashListNames(hidden.length > 0 || chips.some(usesHashList));
+  const onUnhide = (id: string) => {
+    setHashListHidden(id, false);
+    announce(`${nameOf(id)} 목록의 파일을 다시 보여 줍니다.`);
+    focusGridWhenReady();
+  };
   const countOrder = [
     ...chips.filter((chip) => shown.includes(chip)),
     ...chips.filter((chip) => !shown.includes(chip)),
@@ -77,6 +88,7 @@ export function SearchWorkspace({ runId, children }: { runId: string; children: 
   const counted = useSearchCounts(
     runId,
     countOrder.flatMap((chip) => indexQuery([chip], "any") ?? []),
+    hidden,
   );
   const countOf = (chip: string) => counted[countOrder.indexOf(chip)];
 
@@ -134,7 +146,7 @@ export function SearchWorkspace({ runId, children }: { runId: string; children: 
                   type="button"
                   className="chip-open"
                   aria-pressed={shown.includes(chip)}
-                  title={chip}
+                  title={searchText(chip)}
                   onClick={() => onChip(chip)}
                 >
                   <Icon
@@ -142,12 +154,13 @@ export function SearchWorkspace({ runId, children }: { runId: string; children: 
                     size={12}
                     className="search-chip-check"
                   />
-                  <span className="search-chip-text">{chip}</span> <ChipCount state={countOf(chip)} />
+                  <span className="search-chip-text">{searchText(chip)}</span>{" "}
+                  <ChipCount state={countOf(chip)} />
                 </button>
                 <button
                   type="button"
                   className="chip-remove"
-                  aria-label={`${chip} 검색 닫기`}
+                  aria-label={`${searchText(chip)} 검색 닫기`}
                   title="검색 닫기"
                   onClick={() => onRemove(chip)}
                 >
@@ -185,7 +198,34 @@ export function SearchWorkspace({ runId, children }: { runId: string; children: 
           </div>
         </div>
       ) : null}
+      {hidden.length ? (
+        <div className="search-bar">
+          <ul
+            className="search-chips"
+            aria-label="검색에서 숨기는 해시 목록"
+            data-testid="search-hidden-lists"
+          >
+            {hidden.map((id) => (
+              <li key={id} className="search-chip chip" data-shown="">
+                <span className="search-chip-text search-chip-hidden" title={nameOf(id)}>
+                  숨김: {nameOf(id)}
+                </span>
+                <button
+                  type="button"
+                  className="chip-remove"
+                  aria-label={`${nameOf(id)} 목록 숨기기 끄기`}
+                  title="숨기기 끄기"
+                  onClick={() => onUnhide(id)}
+                >
+                  <Icon name="close" size={12} />
+                </button>
+              </li>
+            ))}
+          </ul>
+        </div>
+      ) : null}
       <SearchStatus runId={runId} />
+      {byHashList ? <HashCoverageNote runId={runId} className="search-compare-note" /> : null}
       {compareOpen && !compareReason ? (
         <>
           {chips.length > COMPARE_MAX ? (
@@ -199,6 +239,8 @@ export function SearchWorkspace({ runId, children }: { runId: string; children: 
             searches={compared}
             totals={compared.map(countOf)}
             indexQuery={(searches, mode) => indexQuery(searches, mode) ?? ""}
+            hideHashLists={hidden}
+            searchText={searchText}
             onShow={show}
           />
         </>

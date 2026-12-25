@@ -81,7 +81,7 @@ COMMAND_GROUPS: tuple[tuple[str, tuple[tuple[str, str], ...]], ...] = (
             ("source-read", "원본 파일의 내용과 해시를 봅니다"),
             ("source-search", "원본 파일 하나 안에서 찾습니다"),
             ("compare", "파일 두 개를 해시와 내용으로 비교합니다"),
-            ("cross-case-correlate", "여러 사건에 함께 나온 해시와 경로를 찾습니다"),
+            ("cross-case-correlate", "여러 사건에 함께 나온 해시, 경로, 전화번호, 메일·우편 주소를 찾습니다"),
         ),
     ),
     (

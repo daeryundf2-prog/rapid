@@ -116,6 +116,36 @@ describe("searches the scan cannot express (B3)", () => {
   });
 });
 
+describe("hidden hash lists", () => {
+  const hideHashLists = ["hs-000000000001"];
+
+  it("reach every page of the index search", async () => {
+    const calls = installFetch({ "/search/query": indexOf(600) });
+    await page("급여대장", { hideHashLists });
+    await page("급여대장", { hideHashLists }, PAGE);
+    expect(calls.map((call) => (call.body as { options?: unknown }).options)).toEqual([
+      { hide_hashsets: hideHashLists },
+      { hide_hashsets: hideHashLists },
+    ]);
+  });
+
+  it("a search without them starts from its own first row", async () => {
+    const calls = installFetch({ "/search/query": indexOf(600) });
+    await page("급여대장", { hideHashLists });
+    await page("급여대장", {}, PAGE);
+    expect(calls.slice(1).map((call) => (call.body as { page: { cursor?: string } }).page.cursor)).toEqual([
+      undefined,
+      String(PAGE),
+    ]);
+  });
+
+  it("fail with a reason on a run without an index instead of showing the files", async () => {
+    const calls = installFetch({ "/search/query": noIndex, "/search": scanOf(3) });
+    await expect(page("급여대장", { hideHashLists })).rejects.toThrow("해시 목록으로 숨기기를");
+    expect(calls.some((call) => call.url.startsWith("/api/runs/r1/search?"))).toBe(false);
+  });
+});
+
 describe("one search keeps one backend (B4)", () => {
   it("an index built after the first scan page does not answer the later pages", async () => {
     let ready = false;

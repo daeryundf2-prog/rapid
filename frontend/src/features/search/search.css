@@ -125,6 +125,10 @@
   white-space: nowrap;
 }
 
+.search-chip-hidden {
+  padding: 0 var(--space-1) 0 var(--space-2);
+}
+
 .search-chip-count {
   flex: none;
   color: var(--text-muted);
@@ -275,4 +279,12 @@
 
 .search-compare .icon[data-icon="spinner"] {
   animation: rt-spin 1s linear infinite;
+}
+
+.hash-lists :is(td, thead th) {
+  white-space: nowrap;
+}
+
+.hash-lists .case-actions {
+  flex-wrap: nowrap;
 }

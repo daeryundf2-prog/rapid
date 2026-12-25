@@ -5,6 +5,7 @@ import { listKeywordPacks, SEARCH_SOURCES } from "../../api/keywordPacks";
 import { Popover } from "../../components/Popover";
 import { WaitPanel } from "../../components/WaitPanel";
 import { Icon } from "../../icons";
+import { useCaseDialogs } from "./dialogs";
 import { ErrorText } from "./ErrorText";
 import { ReasonButton } from "./ReasonButton";
 import { useSearchState } from "./searchState";
@@ -251,6 +252,22 @@ export function SearchOptionsPopover({
           />
           알려진 정상 항목 숨기기
         </label>
+      </div>
+      <div className="case-field">
+        <span className="case-label">해시 목록</span>
+        <button
+          type="button"
+          className="button"
+          onClick={() => {
+            onClose();
+            useCaseDialogs.getState().openDialog("hash-lists");
+          }}
+        >
+          해시 목록 열기…
+        </button>
+        {options.hideHashLists.length ? (
+          <p className="case-reason">목록 {options.hideHashLists.length}개의 파일을 숨기고 있습니다.</p>
+        ) : null}
       </div>
       <fieldset className="case-field">
         <legend>키워드 팩</legend>

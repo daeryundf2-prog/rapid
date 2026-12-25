@@ -65,8 +65,9 @@ export const ANALYSIS_NODES: readonly AnalysisNodeDef[] = [
   {
     id: "cross-case",
     label: "교차 케이스",
-    finds: "다른 케이스에도 나온 해시·도메인·IP",
-    description: "여러 케이스에 함께 나타난 지표(해시·도메인·IP 등)를 찾습니다.",
+    finds: "다른 케이스에도 나온 해시·경로·전화번호·주소",
+    description:
+      "여러 케이스에 함께 나타난 해시, 파일 경로, 아티팩트 이름, 전화번호, 메일 주소, 우편 주소를 찾습니다.",
     kinds: ["cross-case"],
   },
   {

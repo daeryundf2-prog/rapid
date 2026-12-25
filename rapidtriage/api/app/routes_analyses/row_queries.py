@@ -2,13 +2,14 @@
 
 from __future__ import annotations
 
-from collections.abc import Callable, Mapping
+from collections.abc import Callable, Mapping, Sequence
 from dataclasses import dataclass
 
 from fastapi import HTTPException
 
 from ....core.carving import SIGNATURE_KINDS
 from ....core.ntfs_timestamps import MISMATCH_SOURCES
+from ..analysis_kinds.cross_case import INDICATOR_KINDS
 from ..artifact_sort import SORT_ORDERS
 from ..text_filter import combine_predicates, nfc_fold, row_matches_text
 from ..triage_flags import FlagQuery
@@ -23,7 +24,7 @@ DETAIL_FILTER_MAX_VALUES = 32
 
 
 def parse_detail_filters(
-    source: list[str], signature_kind: list[str], recovery_method: list[str]
+    source: list[str], signature_kind: list[str], recovery_method: list[str], indicator_kind: Sequence[str] = ()
 ) -> dict[str, frozenset[str]]:
     """``{details key: allowed values}``; an unknown value is a 422 with a Korean message."""
     filters: dict[str, frozenset[str]] = {}
@@ -31,6 +32,7 @@ def parse_detail_filters(
         ("source", "행 출처(source)", source, ROW_SOURCES),
         ("signature_kind", "서명 종류(signature_kind)", signature_kind, SIGNATURE_KINDS),
         ("recovery_method", "복구 방법(recovery_method)", recovery_method, RECOVERY_METHODS),
+        ("kind", "지표 종류(indicator_kind)", indicator_kind, INDICATOR_KINDS),
     ):
         wanted = [item.strip() for value in values for item in value.split(",") if item.strip()]
         if not values:

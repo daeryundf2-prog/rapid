@@ -11,6 +11,7 @@ import { useAppStore } from "../../state/store";
 import { formatTimestamp } from "../../utils/time";
 import { DataGrid } from "../grid/DataGrid";
 import { formatCount } from "../grid/gridUtils";
+import { CrossCaseSummary } from "./CrossCaseSummary";
 import {
   type AnalysisNodeDef,
   analysisNode,
@@ -185,6 +186,7 @@ function NodePane({ runId, node, routedId }: { runId: string; node: AnalysisNode
           </a>
           {selected ? <SnapshotActions job={selected} /> : null}
         </div>
+        {selected ? <CrossCaseSummary job={selected} /> : null}
       </div>
       <History
         jobs={jobs}
