@@ -456,43 +456,55 @@ def rows_with_evidence_paths(rows: Iterable[Mapping[str, object]], display: Evid
 # WHY: provenance: the names under which the readers store the place of a file; "evidence_refs" holds "source_path:<path>".
 _PATH_FIELD = re.compile(r"(?:^|[._])(?:path|file|folder|dir|root|source|database|location)s?$")
 _PATH_REFERENCE = re.compile(r"[a-z_]*path:")
-# WHY: format: no Windows file name holds these characters, and " /x" or " -x" is a switch: such a text is a command line.
-_NOT_A_PATH = re.compile(r'["<>|*?\x00-\x1f]|\s[/-]\S|://')
-_SPACE = re.compile(r"\s")
+# WHY: format: no Windows file name holds these characters, and what follows a space can be the switches of a command line.
+_MORE_THAN_A_PATH = re.compile(r'["<>|*?\x00-\x1f]|\s|://')
 
 
 class _Places:
     """The folders of this computer the evidence was read from, and what the workbook writes for them.
 
-    Only the folder at the start of a path is replaced; every other character stays as recorded."""
+    A folder this tool extracted to is replaced wherever it stands, the folder of evidence read in place only at the
+    start of a path; every other character stays as recorded."""
 
     def __init__(self, display: EvidenceDisplay) -> None:
         # WHY: provenance: a whole drive ("C:\\") or "/" is no working folder of this computer; the paths a record quotes there are its evidence.
-        folders = [
-            (root.rstrip("\\/"), display.evidence, f"{display.evidence}{EVIDENCE_SEPARATOR}")
-            for root in display.roots
-            if PureWindowsPath(root).name
+        roots = [root.rstrip("\\/") for root in display.roots if PureWindowsPath(root).name]
+        stage = PureWindowsPath(display.stage)
+        # WHY: provenance: a moved run names the extraction folder at its old place too, as the folder its old root is in.
+        stages = dict.fromkeys(PureWindowsPath(root).parent for root in roots if stage.name and PureWindowsPath(root).parent.name == stage.name)
+        if stage.name:
+            stages[stage] = None
+        extracted = [root for root in roots if any(PureWindowsPath(root).is_relative_to(folder) for folder in stages)]
+        self._evidence = display.evidence
+        # WHY: provenance: no recorded text of the evidence names a folder this tool made. A hidden stream is extracted next
+        # to the file system, at a place that is not in the evidence.
+        self._extracted = [
+            *((_folder_pattern(root), True) for root in extracted),
+            *((_folder_pattern(str(folder)), False) for folder in stages),
         ]
-        if display.stage:
-            # WHY: a hidden stream is extracted next to the file system, at a place that is not in the evidence.
-            folders.append((display.stage.rstrip("\\/"), "추출 사본", "추출 사본"))
-        self._folders = [(len(folder), _path_key(folder), alone, before) for folder, alone, before in folders]
-        self._names = {json_text(PureWindowsPath(folder).name)[1:-1].casefold() for folder, _, _ in folders}
+        self._in_place = [(len(root), _path_key(root)) for root in roots if root not in extracted]
+        self._stage_name = stage.name.casefold()
+        self._names = {json_text(name)[1:-1].casefold() for name in (stage.name, *(PureWindowsPath(root).name for root in roots)) if name}
 
     def shown(self, name: str, value: str) -> str:
         """The text ``value`` of the field ``name``, from the evidence on when it is a path on this computer."""
-        for length, folder, alone, before in self._folders:
+        if self._stage_name and self._stage_name in value.casefold():
+            for pattern, in_evidence in self._extracted:
+                value = pattern.sub(self._root_text if in_evidence else "추출 사본", value)
+        for length, folder in self._in_place:
             if len(value) < length or value[length : length + 1] not in ("", "\\", "/") or _path_key(value[:length]) != folder:
                 continue
             rest = value[length:]
-            if not rest:
-                return alone
-            if _NOT_A_PATH.search(rest) or not (_PATH_FIELD.search(name) or not _SPACE.search(rest)):
+            if not _PATH_FIELD.search(name) and _MORE_THAN_A_PATH.search(rest):
                 return value
-            return before + rest
+            return f"{self._evidence}{EVIDENCE_SEPARATOR}{rest}" if rest else self._evidence
         if name.endswith("_refs") and (label := _PATH_REFERENCE.match(value)):
             return label[0] + self.shown(label[0][:-1], value[label.end() :])
         return value
+
+    def _root_text(self, folder: re.Match[str]) -> str:
+        inside = folder.string[folder.end() : folder.end() + 1] in ("\\", "/")
+        return self._evidence + EVIDENCE_SEPARATOR if inside else self._evidence
 
     def nested_text(self, name: str, value: object) -> str:
         text = json_text(value)
@@ -503,8 +515,19 @@ class _Places:
         if isinstance(value, str):
             return self.shown(name, value)
         if isinstance(value, dict):
-            return {key: self._nested(key, item) for key, item in value.items()}
+            shown: dict[str, object] = {}
+            for key, item in value.items():
+                label = self.shown("", key)
+                # WHY: format: Windows paths that differ in case only name one folder; both entries of the record stay.
+                shown[key if label in shown else label] = self._nested(key, item)
+            return shown
         return [self._nested(name, item) for item in value] if isinstance(value, list) else value
+
+
+def _folder_pattern(folder: str) -> re.Pattern[str]:
+    """``folder`` in any text, with either slash and in any case, but not as a part of a longer folder name."""
+    written = r"[\\/]".join(map(re.escape, re.split(r"[\\/]", folder)))
+    return re.compile(rf"(?<![A-Za-z0-9._-]){written}(?![A-Za-z0-9_]|[.-]\w)", re.IGNORECASE)
 
 
 def _path_key(path: str) -> str:

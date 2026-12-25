@@ -137,13 +137,36 @@ describe("review map overlay", () => {
 
   it("a mark list that a write overtook is read again", async () => {
     let loads = 0;
-    const list = await betweenReviewWrites("run-overtaken", async () => {
+    const list = await betweenReviewWrites("run-overtaken", false, async () => {
       loads += 1;
       if (loads === 1)
         await trackReviewWrite("run-overtaken", Promise.reject(new Error("409"))).catch(() => {});
       return loads;
     });
-    expect(list).toBe(2);
+    expect(list).toEqual({ answer: 2, overtaken: false });
+  });
+
+  it("the first list loads while a verdict is being stored; other verdicts show and the own one stays", async () => {
+    let stored = [mark({ locator: "/candidates/1", status: "excluded" })];
+    installFetch({ "/files": filesHandler(5), "/review-map": () => jsonResponse({ marks: stored }) });
+    let answer = () => {};
+    void trackReviewWrite("run-1", new Promise<void>((resolve) => (answer = resolve)));
+    const { client, wrapper } = queryWrapper();
+    const q: CollectionQuery = { ref: { id: "files" }, offset: 0, limit: PAGE_SIZE };
+    const { result } = renderHook(() => useCollectionQuery(q, { runId: "run-1" }), { wrapper });
+    act(() => {
+      result.current.patchRows(["files:/candidates/2"], (row) => ({ ...row, reviewStatus: "relevant" }));
+    });
+    const status = (row: number) => result.current.loadedRows[row]?.reviewStatus;
+    await waitFor(() => expect(status(1)).toBe("excluded"));
+    expect(status(2)).toBe("relevant");
+
+    stored = [...stored, mark({ locator: "/candidates/2", status: "relevant" })];
+    await act(async () => {
+      answer();
+      await invalidateReviewQueries(client, "run-1");
+    });
+    expect([status(1), status(2)]).toEqual(["excluded", "relevant"]);
   });
 
   it("the review board lists case-DB marks (re-markable by row id) before case.json bookmarks", async () => {

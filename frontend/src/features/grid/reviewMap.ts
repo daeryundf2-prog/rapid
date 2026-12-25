@@ -22,6 +22,14 @@ const completeMaps = new WeakSet<ReviewMap>();
 /** Per map: version tokens of the marks the board leaves out (cleared / assignment-only), by key. */
 const hiddenVersions = new WeakMap<ReviewMap, ReadonlyMap<string, number>>();
 
+/** WHY: the first list of a run is shown even when a verdict was being stored while it loaded; it may not hold that verdict. */
+const overtakenMaps = new WeakSet<ReviewMap>();
+
+/** WHY: a verdict given before any list was loaded still stands over such a `map`. */
+export function mayMissFirstVerdicts(map: ReviewMap | undefined): boolean {
+  return map !== undefined && overtakenMaps.has(map);
+}
+
 export function buildReviewMap(
   marks: readonly ReviewMapMark[],
   complete = false,
@@ -90,18 +98,23 @@ export interface ReviewMapState {
 /** The run's review map (cached; invalidated after every applied mark). Each load also records the
  * marks' versions, which the next write sends back (F14). */
 export function useReviewMap(runId: string | null, enabled = true): ReviewMapState {
+  const queryClient = useQueryClient();
   const query = useQuery({
     queryKey: reviewMapKey(runId),
     queryFn: async ({ signal }) => {
-      const { since, payload } = await betweenReviewWrites(runId as string, async () => ({
+      const first = queryClient.getQueryData(reviewMapKey(runId)) === undefined;
+      const { answer, overtaken } = await betweenReviewWrites(runId as string, first, async () => ({
         since: markWriteSeq(),
         payload: await getReviewMap(runId as string, signal),
       }));
+      const { since, payload } = answer;
       const marks = payload.marks ?? [];
       const hidden = payload.hidden ?? [];
       const complete = payload.truncated !== true && payload.hidden_truncated !== true;
       rememberReviewMarks(runId as string, [...marks, ...hidden], !complete, since);
-      return buildReviewMap(marks, complete, hidden);
+      const map = buildReviewMap(marks, complete, hidden);
+      if (overtaken) overtakenMaps.add(map);
+      return map;
     },
     enabled: enabled && runId !== null,
     staleTime: 30_000,

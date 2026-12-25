@@ -201,7 +201,7 @@ class ArtifactExportJobTests(unittest.TestCase):
             self.assertEqual(cells["시각(UTC)"], details["timestamp_utc"])
             self.assertEqual(cells["details.path"], details["path"])
             self.assertEqual(cells["device"], details["device"], "a device path of the evidence is no path inside the image")
-            self.assertEqual(cells["command"], details["command"], "a command line stays as recorded")
+            self.assertEqual(cells["command"], f'open "kim.dd › \\Users\\a.txt" {stage}2\\b.txt')
             self.assertEqual(cells["stream"], "추출 사본\\ads\\1.bin")
             self.assertEqual(json.loads(cells["volume"]), {"label": "증거", "source": "kim.dd › \\Users\\a.txt", "seen": None})
             self.assertEqual(cells["_raw"], 7)

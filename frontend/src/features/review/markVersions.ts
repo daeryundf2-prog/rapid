@@ -49,27 +49,43 @@ function runMarks(runId: string): RunMarks {
   return marks;
 }
 
-const openWrites = new Map<string, { started: number; settled: Promise<unknown> }>();
+interface OpenWrites {
+  started: number;
+  open: number;
+  settled: Promise<void>;
+}
 
-/** Note a verdict write of `runId` that the grid shows already, from the key press to the server's answer. */
+const openWrites = new Map<string, OpenWrites>();
+
+/** WHY: the grid shows a verdict from the key press on; its write is noted here until the server answers. */
 export function trackReviewWrite<T>(runId: string, write: Promise<T>): Promise<T> {
-  const before = openWrites.get(runId);
-  openWrites.set(runId, {
-    started: (before?.started ?? 0) + 1,
-    settled: Promise.allSettled([before?.settled, write]),
-  });
+  const writes = openWrites.get(runId) ?? { started: 0, open: 0, settled: Promise.resolve() };
+  openWrites.set(runId, writes);
+  writes.started += 1;
+  writes.open += 1;
+  const done = () => {
+    writes.open -= 1;
+  };
+  const before = writes.settled;
+  writes.settled = write.then(done, done).then(() => before);
   return write;
 }
 
-/** What `load` answers when no write of `runId` was open while it ran.
- *
- * WHY: a verdict list read before the stored verdicts would put the judged evidence rows back as they were. */
-export async function betweenReviewWrites<T>(runId: string, load: () => Promise<T>): Promise<T> {
+/** WHY: a verdict list read before the stored verdicts would put the judged evidence rows back as they were, so
+ * `load` runs again until no write of `runId` was open while it ran. The first list of a run is taken as it comes
+ * (`overtaken`): the verdicts of other examiners must show, and a write needs their versions. */
+export async function betweenReviewWrites<T>(
+  runId: string,
+  first: boolean,
+  load: () => Promise<T>,
+): Promise<{ answer: T; overtaken: boolean }> {
   for (;;) {
-    const open = openWrites.get(runId);
-    await open?.settled;
+    if (!first) await openWrites.get(runId)?.settled;
+    const started = openWrites.get(runId)?.started;
+    const open = (openWrites.get(runId)?.open ?? 0) > 0;
     const answer = await load();
-    if (openWrites.get(runId)?.started === open?.started) return answer;
+    const overtaken = open || openWrites.get(runId)?.started !== started;
+    if (first || !overtaken) return { answer, overtaken };
   }
 }
 

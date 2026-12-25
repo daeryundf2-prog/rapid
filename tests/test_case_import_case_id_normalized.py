@@ -68,3 +68,38 @@ def test_the_command_line_refuses_a_second_case_id_stored_alike(tmp_path: Path, 
     with pytest.raises(SystemExit):
         main([*arguments, "CASE#1"])
     assert "이미 있는 사건 'CASE 1'" in capsys.readouterr().err
+
+
+def test_a_case_of_an_earlier_version_takes_its_unchanged_import_again(tmp_path: Path) -> None:
+    database = CaseDatabase(tmp_path / "case.db")
+    database.create_case(case_id="CASE-01", name="kim")
+    with contextlib.closing(sqlite3.connect(database.path)) as connection:
+        # WHY: provenance: earlier versions stored "CASE 01" as "CASE-01" and did not record the ID the case was given.
+        connection.execute("DELETE FROM schema_info WHERE key <> 'schema_version'")
+        connection.commit()
+
+    assert database.import_run_output(_run(tmp_path / "a"), case_id="CASE 01", case_name="kim", hash_files=False)["case_id"] == "CASE-01"
+    for name in ("lee", None):
+        with pytest.raises(CaseDatabaseError, match="'CASE-01'"):
+            database.import_run_output(_run(tmp_path / "b"), case_id="CASE#01", case_name=name, hash_files=False)
+
+
+def test_a_new_case_refuses_another_id_under_the_same_name(tmp_path: Path) -> None:
+    database = CaseDatabase(tmp_path / "case.db")
+    database.create_case(case_id="CASE-1", name="kim")
+
+    with pytest.raises(CaseDatabaseError, match="'CASE-1'"):
+        database.import_run_output(_run(tmp_path / "a"), case_id="CASE#1", case_name="kim", hash_files=False)
+
+
+def test_a_sqlite_file_that_is_no_case_database_is_refused_unchanged(tmp_path: Path) -> None:
+    foreign = tmp_path / "History"
+    with contextlib.closing(sqlite3.connect(foreign)) as connection:
+        connection.execute("CREATE TABLE urls (url TEXT)")
+        connection.commit()
+    before = foreign.read_bytes()
+
+    with pytest.raises(CaseDatabaseError, match="unsupported case DB"):
+        CaseDatabase(foreign).import_run_output(_run(tmp_path / "a"), case_id="C-1", hash_files=False)
+    assert foreign.read_bytes() == before
+    assert sorted(path.name for path in tmp_path.iterdir()) == ["History", "a"]

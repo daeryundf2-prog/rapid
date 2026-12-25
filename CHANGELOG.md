@@ -1054,7 +1054,12 @@
 - The artifact workbook gives each recorded detail its own column instead of one cell of program text; when a type has
   more than 256 details, the rarer ones share one cell. Its cover no longer calls every time UTC; it says that rows may
   differ and names the time zone of the evidence.
-- Importing a run under a case ID with a space or another special character no longer fails with "case not found".
+- Importing a run under a case ID with a space or another special character no longer fails with "case not found". A case ID
+  that would be stored like the one of another case ("CASE#1" and "CASE-1") is refused with the name of that case.
+- A judged row no longer comes back to a filtered list for a moment while its verdict is being stored, and a tag key
+  pressed again while the lists reload is no longer lost.
+- A ShimCache with a damaged header size keeps its entries, order and times, and its rows say so.
+- Damaged download records of a browser database no longer cost its visits, in the rows and on the timeline.
 - `timeline-export --reviewed-status` stops with an explanation instead of returning no events or all of them.
 - Reports of runs with very many photos or videos keep the program version, engines and source hash.
 - The SHA-256 in a usage-record export made on Windows matches the exported events file.

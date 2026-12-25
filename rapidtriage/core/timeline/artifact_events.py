@@ -169,7 +169,7 @@ def _event_rows(
     superseded = {name: types for name, types in TIMELINE_AGGREGATE_TYPES.items() if not present_types.isdisjoint(types)}
     file_aggregates = TIMELINE_FILE_AGGREGATE_TYPES & superseded.keys()
     covered: set[tuple[str, str]] = set()
-    # A summary waits for a row of its file, which normally follows at once, or for the end of the payload.
+    # WHY: evidence: a summary waits for a row of its file, which normally follows at once, or for the end of the payload.
     waiting: dict[tuple[str, str], list[tuple[int, str, Mapping[str, object], dict[str, object]]]] = {}
     # JSONL-backed run payloads keep only a preview inline; stream every row
     # (profile-expanded) from ``records_path`` instead. ``row_index`` matches

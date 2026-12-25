@@ -472,10 +472,9 @@ TIMELINE_EXCLUDED_TYPES: frozenset[str] = frozenset(
         "av-product-presence",
     }
 )
-# Aggregate rows that re-copy times of per-row artifacts: skipped when the
-# payload also carries the per-row types (summary ``artifact_type_counts``),
-# emitted otherwise (older payloads). A type in TIMELINE_FILE_AGGREGATE_TYPES
-# is skipped only when those rows come from its own file.
+# WHY: evidence: aggregate rows copy the times of per-row artifacts, so they are skipped when the payload also carries
+# the per-row types (summary ``artifact_type_counts``) and emitted otherwise (older payloads). A type in
+# TIMELINE_FILE_AGGREGATE_TYPES is skipped only when those rows come from its own file.
 TIMELINE_AGGREGATE_TYPES: dict[str, tuple[str, ...]] = {
     "browser-history-downloads": ("browser-history", "browser-visit", "browser-download"),
     # Logon/logoff of a correlated session are the 4624/4634 eventlog-event rows.

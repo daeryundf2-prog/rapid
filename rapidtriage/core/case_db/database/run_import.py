@@ -71,6 +71,7 @@ from ..run_search_rows import all_or_nothing, index_run_rows
 from ..schema import (
     apply_schema,
     artifact_fts_is_external,
+    assert_supported_existing_schema_version,
     document_index_tables,
     insert_document_trigram_row,
 )
@@ -177,8 +178,8 @@ class RunImports:
             yield importer
 
     def _stored_case_id(self, given: str, name: str | None) -> str:
-        with self.connect() as connection:
-            apply_schema(connection)
+        with self.connect(preserve_journal_mode=True) as connection:
+            apply_schema(connection, compressed_artifacts=self.bulk_load)
             return stored_case_id(connection, given, name)
 
     def import_run_output(
@@ -233,6 +234,8 @@ class RunImports:
         if not isinstance(outputs, Mapping):
             raise CaseDatabaseError("run summary does not include outputs")
         if self._import_connection is None and self.path.is_file():
+            # WHY: provenance: a SQLite file of the evidence given by mistake must not get the tables of a case.
+            assert_supported_existing_schema_version(self.path)
             self._stored_case_id(case_id, case_name)
         # WHY: hashing an evidence image takes hours; it is done before the write lock on the case is taken.
         source_facts = _source_facts(summary, hash_source=hash_files, source_allowed=source_allowed)
