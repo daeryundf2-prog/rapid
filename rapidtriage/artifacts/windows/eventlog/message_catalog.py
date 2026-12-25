@@ -373,7 +373,8 @@ def apply_manifest_insertions(message: str, fields: Sequence[str]) -> str:
             return "{" + fields[index] + "}"
         return match.group(0)
 
-    return re.sub(r"%(\d+)", replace, message)
+    # WHY: a manifest insertion may carry a FormatMessage printf format ("%1!s!"); it goes with its insertion.
+    return re.sub(r"%(\d+)(?:![^!\s]{1,16}!)?", replace, message)
 
 
 def normalize_provider_catalog_key(value: str) -> str:

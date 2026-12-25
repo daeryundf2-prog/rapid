@@ -128,7 +128,9 @@ def cloud_api_validation_matrix(summary: Mapping[str, object], credential_handli
         {
             "id": "response-hashes-or-dry-run",
             "label": "Collected responses are hashed, or dry-run validation was requested",
-            "passed": bool(summary.get("dry_run")) or int(summary.get("collected_count") or 0) >= 0,
+            # WHY: a count is never below 0, so ">= 0" passed a live collection whose every request failed; only a
+            # successful row carries its response's SHA-256 digest (requests.py), so at least one must be collected.
+            "passed": bool(summary.get("dry_run")) or int(summary.get("collected_count") or 0) > 0,
             "severity": "high",
         },
         {

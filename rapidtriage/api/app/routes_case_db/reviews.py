@@ -13,6 +13,7 @@ from ....core.case_db import (
     CaseDatabase,
     CaseDatabaseError,
     ReviewConflictError,
+    ReviewToolError,
     ReviewUndoVersionError,
 )
 from ....core.case_db.run_locator import RunLocatorIndex, canonical_run_case
@@ -196,6 +197,9 @@ def mark_review_batch(
         raise review_conflict_http_error(exc) from exc
     except ReviewUndoVersionError as exc:
         raise HTTPException(status_code=422, detail=str(exc)) from exc
+    except ReviewToolError as exc:
+        # WHY: a refused tag name is the same verdict (and status) as when the tag is made (review_schema).
+        raise HTTPException(status_code=exc.status, detail=str(exc)) from exc
     except CaseDatabaseError as exc:
         raise HTTPException(status_code=400, detail=str(exc))
 
@@ -225,6 +229,9 @@ def register_review_routes(router: APIRouter, store: RunJobStore, open_request_c
             )
         except ReviewConflictError as exc:
             raise review_conflict_http_error(exc) from exc
+        except ReviewToolError as exc:
+            # WHY: a refused tag name is the same verdict (and status) as when the tag is made (review_schema).
+            raise HTTPException(status_code=exc.status, detail=str(exc)) from exc
         except CaseDatabaseError as exc:
             raise HTTPException(status_code=400, detail=str(exc))
 

@@ -961,6 +961,17 @@ describe("chat model", () => {
     expect(conversations[0]?.participants).toEqual(["최", "박"]);
   });
 
+  it("an untimed message between timed ones never breaks the time order", () => {
+    const rows = [
+      messageRow(0, { conversation_id: "room", timestamp: "2026-10-01T10:05:00Z", message_text: "late" }),
+      messageRow(1, { conversation_id: "room", message_text: "untimed" }),
+      messageRow(2, { conversation_id: "room", timestamp: "2026-10-01T10:01:00Z", message_text: "early" }),
+    ].map((raw, i) =>
+      row({ rowKey: `u${i}`, artifactType: raw.artifact_type, fields: { details: raw.details } }),
+    );
+    expect(groupConversations(rows)[0]?.messages.map((m) => m.text)).toEqual(["early", "late", "untimed"]);
+  });
+
   it("keeps the same KakaoTalk room of two accounts apart", () => {
     const message = (user: string, id: number, direction: string) =>
       row({

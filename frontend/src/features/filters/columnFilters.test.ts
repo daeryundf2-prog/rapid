@@ -179,6 +179,19 @@ describe("column filters: server vs client partition (plan §4)", () => {
     expect(plan.server.path).toBe("a");
     expect(plan.clientColumns).toEqual([{ col: "path", op: ":", value: "b" }]);
   });
+
+  it("a 확장자 column filter narrows the filter-bar extensions (AND), never adds to them", () => {
+    const column = [{ col: "extension", op: ":" as const, value: "docx" }];
+    for (const id of ["files", "search"] as const) {
+      const disjoint = partitionFilters({ id }, f(column, { ext: ["pdf"] }));
+      expect(disjoint.server.extension).toEqual(["pdf"]);
+      expect(disjoint.clientColumns).toEqual(column);
+      expect(clientOnlyFilters(f(column, { ext: ["pdf"] }), disjoint).columns).toEqual(column);
+      const overlap = partitionFilters({ id }, f(column, { ext: ["pdf", "docx"] }));
+      expect(overlap.server.extension).toEqual(["docx"]);
+      expect(overlap.clientColumns).toEqual([]);
+    }
+  });
 });
 
 describe("메모 있음 filter (검토 panel)", () => {

@@ -180,9 +180,9 @@ function accountOf(store: string): string {
 }
 
 /**
- * Group message rows into conversations. Messages are in time order (rows
- * without a time keep their source order after the timed ones of the same
- * position); conversations are newest-first, then by label.
+ * WHY: messages sort timed first by timestamp, then untimed ones in source order, because a
+ * comparator mixing time and source position is not transitive and leaves timed messages out of
+ * order. Group message rows into conversations; conversations are newest-first, then by label.
  */
 export function groupConversations(rows: readonly GridRow[]): Conversation[] {
   const map = new Map<string, Conversation>();
@@ -215,6 +215,7 @@ export function groupConversations(rows: readonly GridRow[]): Conversation[] {
     }
     const indexed = conversation.messages.map((m, i) => ({ m, i, t: timeValue(m.timestamp) }));
     indexed.sort((a, b) => {
+      if ((a.t === null) !== (b.t === null)) return a.t === null ? 1 : -1;
       if (a.t !== null && b.t !== null && a.t !== b.t) return a.t - b.t;
       return a.i - b.i;
     });

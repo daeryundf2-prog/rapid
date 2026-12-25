@@ -7,6 +7,7 @@ from collections import defaultdict
 from collections.abc import Mapping, Sequence
 from pathlib import Path
 
+from ....core.command_terms import term_in
 from ....core.models import ArtifactRecord
 from ..._shared import mapping_field
 from .constants import EVTX_NATIVE_PARSER, PARSER_VERSION
@@ -401,8 +402,9 @@ BUILTIN_EVENT_RULES = (
         "level": "critical",
         "event_ids": {"4103", "4104", "4688", "1"},
         "categories": {"powershell-module", "powershell-script-block", "process-created", "sysmon-process-created"},
-        # WHY: process creation evidence holds the image as its parent typed it: with .exe, and with a closing quote.
-        "terms": {"vssadmin delete shadows", "vssadmin.exe delete shadows", 'vssadmin.exe" delete shadows'},
+        # WHY: process creation evidence holds the image as its parent typed it: with .exe, and with a closing quote;
+        # term_in reads those forms of the command (command_terms.VSS_DELETE_COMMAND).
+        "terms": {"vssadmin delete shadows"},
         "mitre_tags": ["attack.impact", "attack.t1490"],
         "risk_flags": ["vsc-deletion-command"],
         "description": "Command text indicates volume shadow copy deletion; correlate with VSC deltas and ransomware indicators.",
@@ -468,7 +470,7 @@ def builtin_rule_matches(rule: Mapping[str, object], details: Mapping[str, objec
             for key in ("command_line", "script_block_text", "process_name", "new_process_name", "raw_preview")
         ).lower()
         haystack = f"{haystack} {json.dumps(decoded_event_fields(details.get('data') or {}), ensure_ascii=False, sort_keys=True, default=str).lower()}"
-        if not any(term in haystack for term in terms):
+        if not any(term_in(term, haystack) for term in terms):
             return False
 
     return True
@@ -606,6 +608,6 @@ def rule_matched_fields(rule: Mapping[str, object], details: Mapping[str, object
         for field in ("command_line", "script_block_text", "process_name", "new_process_name", "raw_preview", "data"):
             value = details.get(field)
             text = json.dumps(value, ensure_ascii=False, sort_keys=True).lower() if isinstance(value, Mapping) else str(value or "").lower()
-            if any(term in text for term in terms):
+            if any(term_in(term, text) for term in terms):
                 fields.append(field)
     return sorted(set(fields))

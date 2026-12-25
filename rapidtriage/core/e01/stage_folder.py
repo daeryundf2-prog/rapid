@@ -83,12 +83,14 @@ def claim_extraction_folder(
     *,
     other_partition: bool = False,
     former_path: Path | None = None,
+    stale_reason: str = "",
 ) -> list[str]:
     """Refuse a folder that holds another image's files, before anything is written into it.
 
     The same image goes on as before. When the files of the image differ from the record, or an older
     record cannot tell, the earlier result is moved aside whole; the returned warning names where to. ``former_path`` is what earlier
-    versions recorded as the path of this image.
+    versions recorded as the path of this image. ``stale_reason`` (Korean, ending "...어") moves the earlier result
+    of the same image aside too: the caller knows it was made wrongly.
     """
     if not holds_extracted_files(stage, extract_dir):
         return []
@@ -103,9 +105,9 @@ def claim_extraction_folder(
         found = ""
     if found:
         raise E01ExtractionError(_refusal(found, extract_dir))
-    if earlier == current:
+    if earlier == current and not stale_reason:
         return []
-    reason = (
+    reason = stale_reason or (
         "이전 버전의 기록으로는 지난 추출 뒤에 이미지가 그대로인지 확인할 수 없어"
         if earlier[0].get("path") != current[0].get("path")
         else "이미지 파일의 구성, 크기나 수정 시각이 지난 추출 때와 달라"

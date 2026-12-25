@@ -36,7 +36,9 @@ def event_data_values(node: ET.Element | None) -> dict[str, str]:
         if local_name(child.tag) != "Data":
             continue
         key = str(child.attrib.get("Name") or f"Data{index}")
-        values[key] = (child.text or "").strip()
+        # WHY: a Data value is evidence as recorded ("svchost.exe " with a trailing space is an evasion form); the
+        # native EVTX decoder and the JSON/CSV importers keep its whitespace, so the XML export of the event does too.
+        values[key] = child.text or ""
     return values
 
 
@@ -45,7 +47,7 @@ def event_data_items(node: ET.Element | None) -> list[dict[str, str]]:
     if node is None:
         return []
     return [
-        {"name": str(child.attrib.get("Name") or ""), "value": (child.text or "").strip()}
+        {"name": str(child.attrib.get("Name") or ""), "value": child.text or ""}
         for child in list(node)
         if local_name(child.tag) == "Data"
     ]

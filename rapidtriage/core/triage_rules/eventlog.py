@@ -7,8 +7,8 @@ import re
 from collections import Counter, defaultdict
 from collections.abc import Iterator, Mapping
 
+from ..command_terms import ENCODED_COMMAND
 from .base import (
-    ENCODED_COMMAND,
     ENCODED_POWERSHELL,
     EVENTLOG,
     FlagContext,

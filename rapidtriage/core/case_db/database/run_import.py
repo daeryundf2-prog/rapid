@@ -543,7 +543,9 @@ class RunImports:
                 if inventory_only and normalize_path_for_db(path) in self._file_ids:
                     continue
                 rehash = hash_files and not inventory_only and reader.allowed(path)
-                hashes = reader.hashes(path) if rehash else recorded_candidate_hashes(row)
+                # WHY: a file gone since the run hashes to {} (hash_existing_file); test_case_import_recorded_hashes
+                # shows the run's recorded digests must then stay, as with hash_files=False.
+                hashes = (reader.hashes(path) if rehash else {}) or recorded_candidate_hashes(row)
                 recovery = recovery_record_from_payload(row)
                 candidate_kind = str(recovery.get("candidate_kind") or "")
                 times = file_record_times(row)

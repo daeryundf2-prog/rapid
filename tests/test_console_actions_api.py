@@ -140,6 +140,15 @@ class ActionApiTests(unittest.TestCase):
             with self.subTest(body=body):
                 self.assertEqual(self.client.post(f"/api/runs/{self.run_id}/actions/mark", json=body).status_code, 422)
 
+    def test_a_tag_name_the_apply_refuses_is_refused_by_the_preview_too(self) -> None:
+        rows = {"rows": [{"collection": "files", "locator": "/candidates/0"}]}
+        for name in ("A" * 61, "증거\u200b"):
+            for dry_run in (True, False):
+                with self.subTest(name=name, dry_run=dry_run):
+                    response = self._mark(rows, {"add_tags": [name]}, dry_run=dry_run)
+                    self.assertEqual(response.status_code, 422, response.text)
+                    self.assertIn("태그 이름", response.json()["detail"])
+
     def test_a_time_without_a_known_zone_anchors_no_window(self) -> None:
         events = [
             {"event_type": "a", "timestamp": "2025-05-28T10:00:00+00:00", "timezone": "UTC"},

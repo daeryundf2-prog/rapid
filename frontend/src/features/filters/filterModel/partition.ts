@@ -204,8 +204,12 @@ function placeColumnFilters(
         (ref.id === "files" && filters.types.length === 0 && !server.artifactTypes?.length))
     ) {
       const ext = normalizeExt(filter.value);
-      server.extension = [...new Set([...(server.extension ?? []), ext])];
-      serverColumns.push(filter);
+      // WHY: files.py reads repeated `extension=` as any-of, so narrow the bar as 유형 narrows artifact types.
+      if (server.extension && !server.extension.includes(ext)) clientColumns.push(filter);
+      else {
+        server.extension = [ext];
+        serverColumns.push(filter);
+      }
     } else clientColumns.push(filter);
   }
   return { clientColumns, serverColumns, typeColumn };

@@ -6,6 +6,7 @@ import re
 from collections.abc import Iterable, Iterator, Sequence
 from pathlib import Path
 
+from ....core.command_terms import term_in
 from ....core.models import ArtifactRecord
 from ..._shared import hashed_source_or_refusal
 from ..antiforensics import redact_recovery_passwords
@@ -66,7 +67,7 @@ def _user_powershell_history(user_root: Path) -> Iterable[ArtifactRecord]:
         command = redact_recovery_passwords(command.strip())
         if not command:
             continue
-        risk_flags = [f"suspicious-command:{term}" for term in SUSPICIOUS_COMMAND_TERMS if term in command.lower()]
+        risk_flags = [f"suspicious-command:{term}" for term in SUSPICIOUS_COMMAND_TERMS if term_in(term, command.lower())]
         yield ArtifactRecord(
             provider=PROVIDER_NAME,
             artifact_type="powershell-history-command",

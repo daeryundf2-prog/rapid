@@ -250,12 +250,37 @@ def raw_image_source_signature(image_paths: Sequence[Path]) -> dict[str, object]
     }
 
 
+_SPLIT_GAP_STALE_REASON = "이전 추출은 빠진 분할 조각 뒤의 조각까지 Sleuth Kit에 넘겨 그 뒤 파일의 위치가 어긋났을 수 있어"
+
+
+def _recovery_crossed_split_gap(checkpoint: Mapping[str, object], image_paths: Sequence[Path]) -> bool:
+    """Whether the recorded Sleuth Kit recovery read split parts after a missing one."""
+    tool_inputs = checkpoint.get("tool_inputs")
+    argv = tool_inputs.get("tsk_recover_argv") if isinstance(tool_inputs, Mapping) else None
+    if not isinstance(argv, list):
+        return False
+    part_names = {path.name for path in image_paths}
+    read = [Path(str(argument)).name for argument in argv[1:-1] if Path(str(argument)).name in part_names]
+    return read != [path.name for path in contiguous_raw_parts(image_paths)]
+
+
 def claim_raw_extraction_folder(
-    stage: Path, signed_paths: Sequence[Path], *, partition_start_sector: int | None = None, former_path: Path | None = None
+    stage: Path,
+    signed_paths: Sequence[Path],
+    *,
+    partition_start_sector: int | None = None,
+    former_path: Path | None = None,
+    image_paths: Sequence[Path] = (),
 ) -> list[str]:
-    """:func:`claim_extraction_folder` for the image that ``signed_paths`` identify."""
+    """:func:`claim_extraction_folder` for the image that ``signed_paths`` identify.
+
+    ``image_paths``: the discovered split parts the image is read from."""
     checkpoint = load_e01_stage_checkpoint(stage / RAW_IMAGE_STAGE_STATUS_NAME)
     recorded = checkpoint.get("partition_start_sector")
+    # WHY: a recovery recorded before Sleuth Kit stopped at a missing part read the parts after it at the wrong offsets
+    # (argv evidence: its tsk_recover image arguments include them); the same evidence gives the same source signature,
+    # so that tree would be resumed, or recovered over, with the misplaced files left in it.
+    stale_reason = _SPLIT_GAP_STALE_REASON if image_paths and _recovery_crossed_split_gap(checkpoint, image_paths) else ""
     try:
         return claim_extraction_folder(
             stage,
@@ -264,6 +289,7 @@ def claim_raw_extraction_folder(
             raw_image_source_signature(signed_paths),
             other_partition=partition_start_sector is not None and partition_start_sector != (recorded or 0),
             former_path=former_path,
+            stale_reason=stale_reason,
         )
     except E01ExtractionError as exc:
         raise DiskImageExtractionError(str(exc)) from exc
@@ -372,6 +398,18 @@ def extract_raw_image_to_directory(
     missing = missing_raw_image_tools(tool_resolver)
     tool_preflight = collect_tool_preflight(RAW_IMAGE_REQUIRED_TOOLS, runner=runner, tool_resolver=tool_resolver)
     image_paths = tuple(discover_split_image_parts(source_path))
+    # WHY: Sleuth Kit joins the parts it is given end to end, so a part after a missing one would be read at the
+    # wrong byte offset; like the built-in reader (contiguous_raw_parts) it reads only up to the first gap.
+    tsk_paths = tuple(contiguous_raw_parts(image_paths))
+    tsk_gap_warnings = (
+        (
+            f"Split part after {tsk_paths[-1].name} is missing: Sleuth Kit read only {len(tsk_paths)} of "
+            f"{len(image_paths)} parts; {', '.join(path.name for path in image_paths[len(tsk_paths):])} "
+            "were left out because their offsets in the image are unknown.",
+        )
+        if len(tsk_paths) < len(image_paths)
+        else ()
+    )
     if missing and not native_raw_filesystems(image_paths):
         joined = ", ".join(missing)
         error = DiskImageExtractionError(
@@ -386,7 +424,9 @@ def extract_raw_image_to_directory(
     split_part_warnings = tuple(split_set_profile["warnings"])
     stage = stage_dir.expanduser().resolve()
     signed = tuple(signed_paths or image_paths)
-    set_aside = claim_raw_extraction_folder(stage, signed, partition_start_sector=partition_start_sector)
+    set_aside = claim_raw_extraction_folder(
+        stage, signed, partition_start_sector=partition_start_sector, image_paths=image_paths
+    )
     if set_aside:
         result = extract_raw_image_to_directory(
             image_path, stage_dir, runner=runner, stream_runner=stream_runner, tool_resolver=tool_resolver,
@@ -409,7 +449,8 @@ def extract_raw_image_to_directory(
 
     def resume() -> DiskImageExtractionResult:
         resume_warnings = [
-            "Raw/split extraction resumed from a completed recovery checkpoint; verify checkpoint provenance before report use."
+            "Raw/split extraction resumed from a completed recovery checkpoint; verify checkpoint provenance before report use.",
+            *tsk_gap_warnings,
         ]
         if gap_stage_done(checkpoint):
             complete_fat_times(stage, image_paths[0], checkpoint, checkpoint.get("partition_start_sector"))
@@ -419,7 +460,7 @@ def extract_raw_image_to_directory(
                 run_extraction_gap_stage(
                     stage=stage,
                     extract_dir=extract_dir,
-                    image_paths=image_paths,
+                    image_paths=tsk_paths,
                     start_sector=checkpoint.get("partition_start_sector"),
                     sector_size=table_sector_size(checkpoint.get("partition_table") or ()),
                     runner=runner,
@@ -541,13 +582,13 @@ def extract_raw_image_to_directory(
             recovery_scope=native.recovery_scope,
         )
 
-    image_arguments = [str(path) for path in image_paths]
+    image_arguments = [str(path) for path in tsk_paths]
     mmls_command = ["mmls", *image_arguments]
     mmls_result = runner(mmls_command)
     command_history = [command_record("partition-enumeration", mmls_command, mmls_result)]
     partition_table = parse_mmls_partitions(mmls_result.stdout) if mmls_result.returncode == 0 else []
     start_sector = _select_recovery_sector(
-        image_paths,
+        tsk_paths,
         mmls_result,
         partition_table,
         partition_start_sector,
@@ -580,7 +621,7 @@ def extract_raw_image_to_directory(
         *image_arguments,
         str(extract_dir),
     ]
-    image_bytes = sum(path.stat().st_size for path in image_paths)
+    image_bytes = sum(path.stat().st_size for path in tsk_paths)
     recover_result = run_sized_command(
         command, selected_partition_bytes(partition_table, start_sector) or image_bytes, runner=runner
     )
@@ -621,7 +662,7 @@ def extract_raw_image_to_directory(
     gap_warnings = run_extraction_gap_stage(
         stage=stage,
         extract_dir=extract_dir,
-        image_paths=image_paths,
+        image_paths=tsk_paths,
         start_sector=start_sector,
         sector_size=sector_size,
         runner=runner,
@@ -647,6 +688,6 @@ def extract_raw_image_to_directory(
         split_set_profile=split_set_profile,
         recovered_root_manifest=dict(checkpoint_payload["recovered_root_manifest"]),
         command_history=tuple(command_history),
-        warnings=(*native_aside, *_recovery_warnings(partition_table, start_sector), *gap_warnings),
+        warnings=(*native_aside, *tsk_gap_warnings, *_recovery_warnings(partition_table, start_sector), *gap_warnings),
         recovery_scope=recovery_scope,
     )

@@ -1033,6 +1033,29 @@
 
 ### Fixed
 
+- A case-database import of a run whose evidence file can no longer be read keeps the hashes the run recorded for it,
+  so hash search, tag propagation by hash and the report's source hashes find the file again.
+- A review tag over 60 characters or with a control or format character is refused with 422, as when a tag is made,
+  instead of being dropped from the mark; the action API's `dry_run` preview refuses it too. A row id written with
+  leading zeros (`007`) is refused instead of storing a second mark the console never shows.
+- `case-db-report-export` with `include_all` leaves out marks set back to their defaults, as the board and the run
+  submission do.
+- An E01/Ex01 set of more than one segment is no longer reported as fully hashed in preflight when only the first segment
+  file was hashed; the full-source hash slot stays pending.
+- Sleuth Kit reads a split raw image only up to its first missing part, as the built-in reader does, and the run warnings
+  name the parts left out; before, parts after the gap were joined at the wrong offsets. A stage folder an earlier
+  version recovered that way is moved aside and recovered again, and the validation plan's Sleuth Kit commands read the
+  same parts.
+- NTFS volumes with more than 1,000 output-name collisions list each renamed file under its own path in
+  `existing_files.jsonl`, so it keeps its own `$MFT` times.
+- Event log rows flag encoded PowerShell as Windows starts it (`powershell.exe -nop -w hidden -enc`, `-e`, `-ec`, `pwsh`)
+  and `vssadmin.exe delete shadows`, quoted or not, in the built-in detection, the `suspicious-term` flags and the
+  execution `suspicious-command` flags.
+- Event messages rendered from a manifest or catalog show FormatMessage line breaks and tabs (`%n`, `%t`, `%r`) as spaces
+  and drop printf formats (`%1!s!`), instead of printing them as text.
+- EventData values from an XML event export keep their leading and trailing spaces, as the EVTX reader does, so a file
+  name ending in a space is shown as recorded.
+- The cloud API check "responses are hashed, or dry run" fails a live collection in which no request returned a response.
 - File times of FAT, exFAT and ISO 9660 images extracted with Sleuth Kit were called UTC, so Korean local times were
   nine hours off in the timeline and the report, and the day of the last access became midnight UTC. They are the times
   the volume records now, as with the built-in reader: a zone only where exFAT records one. Affected were raw, split and

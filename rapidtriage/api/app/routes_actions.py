@@ -34,6 +34,8 @@ from ...core.case_db.case_memory import (
     mark_memory_scope,
     validate_draft,
 )
+from ...core.case_db.review import normalize_tags
+from ...core.case_db.review_schema import ReviewToolError, normalize_tag_name
 from ...core.case_db.run_locator import (
     RunLocatorIndex,
     RunOutputRows,
@@ -371,6 +373,12 @@ def mark_selected_rows(
         except CaseMemoryError as exc:
             raise memory_http_error(exc) from exc
     check_run_targets(store, run_id, resolved.targets, request.mark.tag_ids or [])
+    # WHY: a preview refuses a tag name the apply's review batch refuses (same verdict and status, review_schema).
+    try:
+        for name in normalize_tags(request.mark.add_tags or []):
+            normalize_tag_name(name)
+    except ReviewToolError as exc:
+        raise HTTPException(status_code=exc.status, detail=str(exc)) from exc
     if request.dry_run:
         if request.memory is not None:
             payload["memory"] = {"would_write": "decision", "source_count": min(len(resolved.targets), SOURCES_MAX)}
