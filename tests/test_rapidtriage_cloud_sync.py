@@ -316,7 +316,7 @@ class CloudSyncOtherClientTests(unittest.TestCase):
             + r"\\\uacc4\ud68d.jpg', time=1427142755.056, is_dir=False, ino=45L, size=440517L, mtime=1422563714.5256062, parent_ino=84L) None",
             head.format("32:45,415", 608, "Worker-2       ", "common.workers:199") + "Worker successfully completed ["
             + change.format("CREATE", r"\uacc4\ud68d.jpg") + "is_folder=False, modified=1422563714.53, size=440517, hash=-18), "
-            + change.format("CREATE", "it, too.mp3") + "is_folder=False, modified=1422636560.55, size=6844294, hash=1)]",
+            + change.format("CREATE", "it, too.mp3").replace("ino=45", "ino=46") + "is_folder=False, modified=1422636560.55, size=6844294, hash=1)]",
             head.format("34:35,655", 608, "Worker-2       ", "common.workers:199")
             + "Worker successfully completed [ImmutableChange(Direction.DOWNLOAD, Action.CHANGE_ACL, ino=45, name=plan, final.jpg, rid=0Bz0ye6gX, shared=True, hash=1)]",
             head.format("42:17,026", 4004, "LocalWatcher   ", "common.aggregator:114") + "--------> Received event RawEvent(DELETE, path=u'" + folder
@@ -361,13 +361,31 @@ class CloudSyncOtherClientTests(unittest.TestCase):
             ],
         )
         self.assertEqual([row["operation_label"] for row in events[9:11]], ["공유", "공유 해제"])
+        self.assertEqual(
+            [(row["operation_label"], row.get("completed_at"), row["log_local_time"]) for row in (events[5], events[8], events[12])],
+            [
+                ("PC 동기화 폴더에서 삭제하고 드라이브에 반영", "2015-03-23T20:42:20.072000+00:00", "2015-03-23 16:42:17.026 -04:00"),
+                ("공유 메뉴 사용(10분 안에 공유 완료)", "2015-03-23T20:43:05+00:00", "2015-03-23 16:43:00.000 -04:00"),
+                ("PC 동기화 폴더에서 삭제(드라이브에 반영한 기록 없음)", None, "2015-03-23 16:51:00.000 -04:00"),
+            ],
+        )
+        self.assertEqual((events[7]["detected_at"], events[9]["requested_at"]), (events[5]["timestamp"], events[8]["timestamp"]))
+        for first, last in ((events[5], events[7]), (events[8], events[9])):
+            self.assertEqual(
+                (first["linked_line"], last["linked_line"]),
+                (f"sync_log.log {last['source_locator']}", f"sync_log.log {first['source_locator']}"),
+            )
+        for unlinked in (events[4], events[10], events[12]):
+            self.assertNotIn("linked_line", unlinked)
         self.assertEqual((events[3]["size"], events[4]["shared"], events[10]["shared"]), (6844294, True, False))
         for deleted in (events[5], events[7]):
-            self.assertEqual((deleted["size"], deleted["file_modified_at"][:22]), (440517, "2015-01-29T20:35:14.53"))
+            self.assertEqual((deleted["size"], deleted["file_modified_at"]), (440517, "2015-01-29T20:35:14.525606+00:00"))
             self.assertIn("앞선 줄의 값", deleted["event_note"])
         self.assertNotIn("file_modified_at", events[12])
         [account] = [row.details for row in of(rows, "cloud-sync-account", "google-drive")]
         self.assertEqual((account["account"], account["first_seen_at"]), (kim, "2015-03-23T20:05:32.279000+00:00"))
+        self.assertEqual((account["sign_out_requested_at"], account["log_utc_offset"]), ("2015-03-23T20:50:47.053000+00:00", "-04:00"))
+        self.assertNotIn("signed_out_at", account)
         [inventory] = of(rows, "cloud-sync-inventory", "google-drive")
         counts = inventory.details["extra_counts"]
         self.assertEqual((counts["drive_log_lines_continuation"], counts["drive_log_lines_unparsed"]), (1, 0))
@@ -397,6 +415,8 @@ class CloudSyncOtherClientTests(unittest.TestCase):
                 self.assertEqual((events[0]["sync_state"], events[0]["timestamp"]), ("requested", "2015-03-23T20:00:00+00:00"))
                 self.assertEqual([(row["operation"], row["timestamp"]) for row in events[1:]], expected)
                 self.assertEqual({row["sync_state"] for row in events[1:]}, {"completed"})
+                self.assertEqual("completed_at" in events[0], name == "at once")
+                self.assertEqual([row.get("requested_at") for row in events[1:] if "requested_at" in row], [events[0]["timestamp"]] * (name == "at once"))
 
     def test_the_log_reader_takes_nothing_from_drivefs(self) -> None:
         """The present Google Drive keeps ``DriveFS\\Logs\\drive_fs.txt``; a line of the old client there, or a new line

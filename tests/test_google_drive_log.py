@@ -153,6 +153,41 @@ class GoogleDriveLogTests(unittest.TestCase):
             ],
         )
 
+    def test_the_account_has_its_first_and_last_sign_in_and_the_finished_sign_out(self) -> None:
+        log = "".join(
+            line(clock, text, day=day, zone=zone, pid=pid) for clock, text, day, zone, pid in (
+                ("10:00:00", "Initializing User instance with new credentials. kim@example.com", "2024-05-02", "+0900", 1),
+                ("09:00:00", "Initializing User instance with new credentials. kim@example.com", "2024-05-04", "-0400", 2),
+                ("09:01:00", "Signing Out", "2024-05-04", "-0400", 2),
+                ("09:01:01", "Sign out remove token success: True", "2024-05-04", "-0400", 2),
+            )
+        )  # fmt: skip
+        _events, account, _inventory = collect({"sync_log.log": log})
+        self.assertEqual(
+            [account[name] for name in ("first_seen_at", "last_signed_in_at", "sign_out_requested_at", "signed_out_at", "log_utc_offset")],
+            [
+                "2024-05-02T01:00:00.250000+00:00", "2024-05-04T13:00:00.250000+00:00", "2024-05-04T13:01:00.250000+00:00",
+                "2024-05-04T13:01:01.250000+00:00", "+09:00, -04:00",
+            ],
+        )  # fmt: skip
+
+    def test_a_share_is_joined_to_the_request_for_that_file_and_not_for_another_of_the_same_name(self) -> None:
+        def upload(clock: str, inode: int, folder: str) -> str:
+            named = f"ino={inode}, path=u'{FOLDER}\\\\{folder}', name=u'a.txt', is_folder=False, size=1"
+            return line(clock, change("done", "UPLOAD", "CREATE", named))
+
+        def request(clock: str, folder: str) -> str:
+            return line(clock, f"Share Google document: C:\\Users\\kim\\Google Drive\\{folder}\\a.txt")
+
+        shared = line("10:00:05", change("done", "DOWNLOAD", "CHANGE_ACL", "ino=1, name=a.txt, rid=D1, is_folder=False, shared=True"))
+        requests = request("10:00:03", "one") + request("10:00:04", "two")
+        for name, uploads, joined in (("numbers known", upload("10:00:01", 1, "one") + upload("10:00:02", 2, "two"), [True, False]), ("not known", "", [False, False])):
+            with self.subTest(name):
+                events, _account, _inventory = collect({"sync_log.log.1": uploads + requests, "sync_log.log": shared})
+                *_uploads, first, second, done = events
+                self.assertEqual(["completed_at" in event for event in (first, second)], joined)
+                self.assertEqual(done.get("linked_line"), f"sync_log.log.1 {first['source_locator']}" if joined[0] else None)
+
     def test_a_deletion_without_a_file_number_takes_nothing_from_a_file_of_the_same_name(self) -> None:
         log = line("10:00:00", change("done", "UPLOAD", "CREATE", "name=report.docx, rid=D1, is_folder=False, modified=1714550000.5, size=2048"))
         log += line("10:00:01", change("done", "UPLOAD", "DELETE", "name=report.docx, rid=D2, is_folder=False"))

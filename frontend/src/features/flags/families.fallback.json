@@ -1,5 +1,5 @@
 {
- "version": "0f7cfd3a3adf5ce1",
+ "version": "820193efe491c698",
  "families": [
   {
    "id": "sam-account",
@@ -3696,6 +3696,34 @@
      "key": "source_locator",
      "label": "원본 위치",
      "format": "mono"
+    },
+    {
+     "key": "first_seen_at",
+     "label": "로그의 첫 로그인",
+     "format": "time",
+     "width": 170
+    },
+    {
+     "key": "last_signed_in_at",
+     "label": "로그의 마지막 로그인",
+     "format": "time",
+     "width": 170
+    },
+    {
+     "key": "sign_out_requested_at",
+     "label": "마지막 로그아웃 시작",
+     "format": "time",
+     "width": 170
+    },
+    {
+     "key": "signed_out_at",
+     "label": "마지막 로그아웃 완료",
+     "format": "time",
+     "width": 170
+    },
+    {
+     "key": "log_utc_offset",
+     "label": "로그 속 시간대"
     }
    ],
    "rules": [
@@ -3859,6 +3887,37 @@
     {
      "key": "event_note",
      "label": "이벤트 안내"
+    },
+    {
+     "key": "requested_at",
+     "label": "공유 메뉴를 쓴 시각",
+     "format": "time",
+     "width": 170
+    },
+    {
+     "key": "detected_at",
+     "label": "PC에서 삭제를 감지한 시각",
+     "format": "time",
+     "width": 170
+    },
+    {
+     "key": "completed_at",
+     "label": "완료 시각",
+     "format": "time",
+     "width": 170
+    },
+    {
+     "key": "linked_line",
+     "label": "이어진 로그 줄",
+     "format": "mono"
+    },
+    {
+     "key": "log_local_time",
+     "label": "로그에 적힌 시각"
+    },
+    {
+     "key": "log_utc_offset",
+     "label": "로그 속 시간대"
     }
    ],
    "rules": [

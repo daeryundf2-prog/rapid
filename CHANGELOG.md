@@ -83,8 +83,10 @@
 - The log of the older Google Drive client (`sync_log.log` of Google Drive and Backup and Sync, with
   rotated files) gives rows for account sign-in and sign-out, files appearing, renamed or deleted in
   the sync folder, finished uploads, downloads and deletions, sharing set and ended, and uploads without a
-  recorded end, with the log's own time zone, the file's MD5 and modified time where logged. Lines in
-  an unknown format are counted on the client's inventory row.
+  recorded end, with the log's own time zone, the file's MD5 and modified time where logged. A deletion
+  in the folder and the use of the share menu name the later line that completed them (`completed_at`,
+  `linked_line`) or say that no completion is recorded. The account row has the first and last sign-in
+  and the sign-out. Lines in an unknown format are counted on the client's inventory row.
 - The FAT and exFAT reader was compared with Sleuth Kit on 17 public images of real sticks, camera cards
   and test volumes (7,363 files). From the NIST Data Leakage media it returns all 5 documents of the
   exFAT stick and all 17 deleted documents of the quick-formatted FAT32 stick, equal by SHA-1. See
