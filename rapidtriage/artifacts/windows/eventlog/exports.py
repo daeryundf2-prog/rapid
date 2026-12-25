@@ -444,8 +444,12 @@ def iter_json_rows(path: Path, stats: dict[str, object]) -> Iterable[tuple[int |
                 record_export_row_failure(stats, {"element": element, "error": "not a JSON object"})
     except (OSError, NotStreamable, *JSON_READ_ERRORS) as exc:
         record_export_read_error(stats, exc)
-        if isinstance(exc, json.JSONDecodeError) and path.stat().st_size <= JSON_WHOLE_READ_BYTES:
-            stats["names_other_fields"] = _names_other_fields(exc.doc)
+        if (
+            isinstance(exc, json.JSONDecodeError)
+            and path.stat().st_size <= JSON_WHOLE_READ_BYTES
+            and _names_other_fields(exc.doc)
+        ):
+            stats["names_other_fields"] = True
 
 
 JSON_WHOLE_READ_BYTES = 4 * 1024 * 1024
