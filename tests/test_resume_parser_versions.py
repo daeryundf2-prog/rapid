@@ -11,7 +11,16 @@ from pathlib import Path
 from unittest import mock
 
 from rapidtriage.artifacts import artifact_collectors, p2p
+from rapidtriage.core import case
 from rapidtriage.core.artifact_profiles import iter_payload_records
+from rapidtriage.core.case_db import CaseDatabase
+from rapidtriage.core.case_db.helpers import SHARED_DETAILS_KEY
+from rapidtriage.core.case_db.row_links import RowLinks
+from rapidtriage.core.case_db.schema import (
+    artifact_data_select_sql,
+    artifact_row_data_json,
+)
+from rapidtriage.core.review_carryover.rows import CASE_JSON_FILE_NAME
 from rapidtriage.core.run import RUN_PROFILES, run_stage_reuse_bindings, run_triage_mode
 from rapidtriage.core.run import parser_versions as versions_module
 from rapidtriage.core.run.parser_versions import parser_versions
@@ -179,6 +188,60 @@ class ParserVersionReuseTests(unittest.TestCase):
                 plugin.write_text(source.replace("'one'", "'corrected'"), encoding="utf-8")
                 rows, reused = self.resumed_manifest_rows(root, output, "sample-plugin", resume=True)
                 self.assertEqual(([row["details"]["value"] for row in rows], reused), (["corrected"], False))
+
+    def test_a_review_mark_keeps_its_row_when_resume_collects_again(self) -> None:
+        skip = [kind for kind in RUN_PROFILES["seizure"].artifacts_kinds if kind != "windows-execution"]
+        with tempfile.TemporaryDirectory() as tmp:
+            root, output = Path(tmp) / "source", Path(tmp) / "out"
+            log = root / "Windows/appcompat/pca/PcaGeneralDb0.txt"
+            log.parent.mkdir(parents=True)
+            lines = [f"2024-05-29 06:11:1{n}.123|{n}|c:\\setup{n}.exe||||| message\n" for n in range(3)]
+            log.write_text("".join(lines), encoding="utf-8")
+
+            def run(resume: bool) -> dict[str, object]:
+                return run_triage_mode(root, mode="seizure", output_dir=output, resume=resume, skip_tasks=skip)
+
+            with mock.patch("rapidtriage.artifacts.windows.pca.PCA_PARSER_VERSION", "pca-text-v1"), mock.patch.dict(
+                "rapidtriage.artifacts.windows.pca.PCA_RECORD_TYPES", {str(n): f"실행 {n}" for n in range(3)}
+            ):
+                first = run(resume=False)
+            database = CaseDatabase(Path(first["outputs"]["case_db"]))
+            case_id = first["case_db"]["case_id"]
+
+            def label(row_id: str) -> tuple[str, str]:
+                with database.connect() as connection:
+                    row = connection.execute(f"SELECT title, {artifact_data_select_sql(connection)} FROM artifact WHERE id = ?", (row_id,)).fetchone()
+                    data = json.loads(artifact_row_data_json(row))
+                return {**data.get(SHARED_DETAILS_KEY, {}), **data["details"]}["record_type_label"], json.dumps(data["details"])
+
+            with database.connect() as connection:
+                rows = [str(row[0]) for row in connection.execute("SELECT id FROM artifact WHERE artifact_type = 'execution-pca' ORDER BY id")]
+            marked = next(row_id for row_id in rows if "setup1.exe" in label(row_id)[1])
+            database.mark_review(case_id=case_id, target_type="artifact", target_id=marked, status="relevant")
+            self.assertEqual(label(marked)[0], "실행 1")
+            source = Path(first["outputs"]["artifacts_windows-execution"])
+
+            def pca_pointers() -> dict[str, str]:
+                rows = iter_payload_records(json.loads(source.read_text(encoding="utf-8")), payload_path=source)
+                return {row["details"]["executable_path"][-10:]: f"/artifacts/{n}" for n, row in enumerate(rows) if row["artifact_type"] == "execution-pca"}
+
+            case_json = output / CASE_JSON_FILE_NAME
+            bookmark = case.create_or_update_case_payload(
+                case_json, source_path=source, source_pointer=pca_pointers()["setup2.exe"], note="북마크", review_status="relevant"
+            )
+            case.save_case_payload(case_json, bookmark)
+
+            resumed = run(resume=True)["case_db"]
+            self.assertEqual(resumed["review_marks"], {"linked": 1, "not_linked": []})
+            self.assertEqual(resumed.get("bookmarks", {}).get("not_moved", []), [])
+            (kept,) = case.load_case_payload(case_json)["bookmarks"]
+            self.assertEqual((kept["reference"]["pointer"], kept["note"]), (pca_pointers()["setup2.exe"], "북마크"))
+            with database.connect() as connection:
+                current = RowLinks(connection).current("artifact", marked)
+            self.assertNotEqual(current, marked)
+            corrected, line = label(current)
+            self.assertEqual(corrected, "드라이버 차단(Driver was blocked)")
+            self.assertIn("setup1.exe", line)
 
     def test_resume_replaces_the_rows_of_an_older_parser(self) -> None:
         skip = [kind for kind in RUN_PROFILES["seizure"].artifacts_kinds if kind not in ("windows-execution", "windows-shellbags")]

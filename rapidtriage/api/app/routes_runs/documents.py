@@ -2,6 +2,8 @@
 
 from __future__ import annotations
 
+from typing import Literal
+
 from fastapi import APIRouter, Depends, HTTPException, Query
 from fastapi.responses import PlainTextResponse
 
@@ -37,6 +39,7 @@ def register_document_routes(router: APIRouter, store: RunJobStore) -> None:
         matched: bool | None = Query(default=None),
         kind: list[str] = Query(default=[]),
         q: str | None = Query(default=None),
+        order: Literal["documents-first"] | None = Query(default=None),
         applied_filters: dict[str, list[str]] = Depends(strict_query_filters),
     ) -> dict[str, object]:
         """Paged document listing.
@@ -45,6 +48,7 @@ def register_document_routes(router: APIRouter, store: RunJobStore) -> None:
         contract, so shipped clients keep working. ``all=1`` pages
         ``candidates`` instead (every document the docs step saw, each with
         ``record_index``/``matched``/``text_status``…); with ``all=1``,
+        ``order=documents-first`` lists written documents and mail before text and log files, and
         ``matched=0``/``matched=1`` filter those candidates. ``matched=0``
         without ``all=1`` is a 400. Every page reports ``candidate_count``
         (all candidates) and ``matched_count`` (keyword hits). An undeclared query parameter is a Korean
@@ -57,10 +61,10 @@ def register_document_routes(router: APIRouter, store: RunJobStore) -> None:
         payload = get_named_output(store, run_id, "docs")
         if wanted_kinds is None and text_tokens is None:
             return with_applied_filters(
-                docs_page(payload, all_candidates=all_candidates, matched=matched, offset=offset, limit=limit, cursor=cursor),
+                docs_page(payload, all_candidates=all_candidates, matched=matched, documents_first=order is not None, offset=offset, limit=limit, cursor=cursor),
                 applied_filters,
             )
-        base = docs_page(payload, all_candidates=all_candidates, matched=matched, offset=0, limit=0)
+        base = docs_page(payload, all_candidates=all_candidates, matched=matched, documents_first=order is not None, offset=0, limit=0)
         collection = "candidates" if all_candidates else "results"
         omitted = ("results", "manifest") if all_candidates else ("candidates", "manifest")
         all_rows = base.get(collection) if isinstance(base.get(collection), list) else []

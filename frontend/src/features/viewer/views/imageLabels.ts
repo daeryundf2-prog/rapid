@@ -19,10 +19,10 @@ export function ocrEmptyNote(
 ): string | null {
   if (sidecar?.source === "analysis") {
     const id = (sidecar.analysis_id ?? "").slice(0, 8);
-    return `OCR 실행됨 — 텍스트를 찾지 못했습니다${id ? ` (분석 ${id})` : ""}.`;
+    return `OCR 실행됨: 텍스트를 찾지 못했습니다${id ? ` (분석 ${id})` : ""}.`;
   }
   if (status !== OCR_NOT_RUN) return null;
-  return "OCR 미실행 — 이 이미지는 아직 OCR을 돌리지 않았습니다. 텍스트가 없다는 뜻이 아닙니다.";
+  return "OCR 미실행: 이 이미지는 아직 OCR을 돌리지 않았습니다. 텍스트가 없다는 뜻이 아닙니다.";
 }
 
 /** Below this confidence a classification reads "… 추정" (every current rule label is a hint). */
@@ -52,8 +52,8 @@ const PHASH_ONLY = "유사(검증 필요)";
 export const SIMILARITY_LABELS: Record<string, string> = {
   "same-hash": SAME_HASH,
   // The 2×2 colour check cannot tell two pages of one template apart: still 검증 필요.
-  "phash-and-color": "유사(pHash·색 분포 일치 — 검증 필요)",
-  "phash-color-differs": "유사(검증 필요) — 색 분포 다름",
+  "phash-and-color": "유사(pHash·색 분포 일치: 검증 필요)",
+  "phash-color-differs": "유사(검증 필요): 색 분포 다름",
   "phash-only": PHASH_ONLY,
 };
 

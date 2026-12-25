@@ -2,8 +2,9 @@
 
 import { cleanup, fireEvent, render, screen } from "@testing-library/react";
 import { afterEach, describe, expect, it, vi } from "vitest";
+import type { Whoami } from "../api/support";
 import { WAIT_FOR } from "../features/grid/testSupport";
-import { ServerActor, serverActorText, type Whoami } from "./ServerActor";
+import { ServerActor, serverActorText } from "./ServerActor";
 
 function renderWith(body: Whoami | null, status = 200) {
   const fetchMock = vi.fn(
@@ -27,24 +28,24 @@ describe("server actor in the status bar", () => {
   it("names the per-user token's owner", async () => {
     const fetchMock = renderWith({ actor: "kim", source: "token", per_user_tokens: true });
     const label = await screen.findByTestId("status-actor");
-    expect(label.textContent).toBe("기록 이름 kim");
-    // WHY: only the name each verdict records yields with "…" on a tight bar; "기록 이름" stays whole (#121 review P2).
+    expect(label.textContent).toBe("검토자 kim");
+    // WHY: only the name each verdict records yields with "…" on a tight bar; "검토자" stays whole (#121 review P2).
     expect(label.querySelector(".status-actor-value")?.textContent).toBe("kim");
     expect(label.getAttribute("title")).toBe(
-      "기록 이름 kim\n내 토큰의 이름입니다. 검토 표시·메모·북마크·보고서에 이 이름이 남습니다.",
+      "검토자 kim\n내 토큰의 이름입니다. 검토 표시·메모·북마크·보고서에 이 이름이 남습니다.",
     );
     expect(fetchMock).toHaveBeenCalledWith("/api/whoami", expect.anything());
   });
 
   it("folds into a person button named by the record name, whose popover shows it (#121 P3)", async () => {
     renderWith({ actor: "kim.minsu-analyst", source: "env", per_user_tokens: false });
-    const trigger = await screen.findByRole("button", { name: "기록 이름 kim.minsu-analyst" });
+    const trigger = await screen.findByRole("button", { name: "검토자 kim.minsu-analyst" });
     expect(trigger.getAttribute("aria-haspopup")).toBe("dialog");
-    expect(trigger.getAttribute("title")).toMatch(/^기록 이름 kim.minsu-analyst\n서버 설정/);
+    expect(trigger.getAttribute("title")).toMatch(/^검토자 kim.minsu-analyst\n서버 설정/);
     expect(screen.queryByRole("dialog")).toBeNull();
 
     fireEvent.click(trigger);
-    const popover = screen.getByRole("dialog", { name: "기록 이름 kim.minsu-analyst" });
+    const popover = screen.getByRole("dialog", { name: "검토자 kim.minsu-analyst" });
     expect(trigger.getAttribute("aria-expanded")).toBe("true");
     expect(trigger.getAttribute("aria-controls")).toBe(popover.id);
     expect(screen.getByTestId("status-actor-name").textContent).toBe("kim.minsu-analyst");
@@ -57,14 +58,14 @@ describe("server actor in the status bar", () => {
 
   it("names an unset record name in the button and popover", async () => {
     renderWith({ actor: null, source: null, per_user_tokens: false });
-    fireEvent.click(await screen.findByRole("button", { name: "기록 이름 미지정" }));
+    fireEvent.click(await screen.findByRole("button", { name: "검토자 미지정" }));
     expect(screen.getByTestId("status-actor-name").textContent).toBe("미지정");
     expect(screen.getByRole("dialog").textContent).toContain("local-user");
   });
 
   it("says when the server names nobody", () => {
     expect(serverActorText({ actor: null, source: null, per_user_tokens: false })?.text).toBe(
-      "기록 이름 미지정",
+      "검토자 미지정",
     );
     expect(serverActorText({ actor: "park", source: "env", per_user_tokens: false })?.title).toContain(
       "RAPIDTRIAGE_REVIEWER",

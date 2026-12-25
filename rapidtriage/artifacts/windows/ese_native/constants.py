@@ -6,6 +6,8 @@ import struct
 
 ESE_MAGIC = 0x89ABCDEF
 ESE_CATALOG_PAGE = 4  # pgnoFDPMSO
+# WHY: format: the catalog is object 2 of every database (objidFDPMSO).
+ESE_CATALOG_OBJID = 2
 ESE_PAGE_SIZES = (2048, 4096, 8192, 16384, 32768)
 # WHY: format values of the DBFILEHDR dbstate field (esent.h, JET_dbstate*).
 ESE_CLEAN_SHUTDOWN = 3

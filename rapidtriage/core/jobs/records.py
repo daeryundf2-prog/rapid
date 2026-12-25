@@ -8,13 +8,20 @@ from dataclasses import dataclass, field, replace
 from pathlib import Path
 
 from ..approved_inputs import FileIdentity
-from ..failures import Failure
+from ..failures import (
+    INTERRUPTED,
+    NOT_RECORDED,
+    Failure,
+    known_failure,
+    partial_result_failure,
+)
 from ..files import DEFAULT_KNOWN_GOOD_MAX_HASH_BYTES
-from ..run_summary_file import relocate_imported_outputs
+from ..run.plan import settled_run_plan, unfinished_tasks
+from ..run_summary_file import confine_imported_output_dir
 from .cancel_retry_evidence import cancellation_retry_assessment
 from .output_dirs import (
+    declared_import_dir,
     default_run_output_dir,
-    imported_declared_output_dir,
     imported_summary_path,
     nested_run_output_dir,
     run_output_dir,
@@ -190,9 +197,21 @@ class RunJob:
 
     @property
     def plan_outcome(self) -> str | None:
-        plan = self.summary.get("plan") if self.summary else None
-        outcome = plan.get("outcome") if isinstance(plan, Mapping) else None
-        return normalize_run_status(outcome) if isinstance(outcome, str) else None
+        plan = settled_run_plan(self.summary) if self.summary else None
+        return normalize_run_status(plan["outcome"]) if plan and plan["outcome"] else None
+
+    @property
+    def stated_failure(self) -> Failure | None:
+        """Why the run failed, stopped or is incomplete (``None`` for a complete, cancelled or active one)."""
+        if self.failure is not None:
+            return self.failure
+        if self.status == "failed":
+            return known_failure(NOT_RECORDED)
+        if self.status == "interrupted":
+            return known_failure(INTERRUPTED)
+        if self.status == "completed" and self.plan_outcome not in {None, "complete", "cancelled"}:
+            return partial_result_failure(unfinished_tasks(settled_run_plan(self.summary) or {}))
+        return None
 
     def to_dict(self, *, include_summary: bool = False) -> dict[str, object]:
         payload: dict[str, object] = {
@@ -207,7 +226,7 @@ class RunJob:
             "completed_at": self.completed_at,
             "error": self.error,
             "error_type": self.error_type,
-            "failure": self.failure,
+            "failure": self.stated_failure,
             "request": self.request.to_dict(),
             "steps": self.steps,
             "cancellation_requested": self.cancellation_requested,
@@ -234,8 +253,8 @@ class RunJob:
         return payload
 
     def to_record(self) -> dict[str, object]:
-        payload = self.to_dict(include_summary=True)
-        return payload
+        # WHY: the saved record schema holds only a recorded failure; one derived from the status follows the run's later states.
+        return {**self.to_dict(include_summary=True), "failure": self.failure}
 
     def output_dir(self) -> Path | None:
         """Output directory the job writes to, also while it is still running."""
@@ -304,6 +323,6 @@ class RunJob:
             # crafted summary; the folder the summary file was read from is the only evidence-backed one.
             summary_path = imported_summary_path(job)
             if summary_path is not None:
-                relocate_imported_outputs(job.summary, summary_path.parent, declared=imported_declared_output_dir(job))
+                confine_imported_output_dir(job.summary, summary_path.parent, declared_dir=declared_import_dir(job))
                 job.request = replace(job.request, output_dir=str(job.summary["output_dir"]))
         return job

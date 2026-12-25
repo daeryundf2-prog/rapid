@@ -117,7 +117,7 @@ function isObject(value: unknown): value is Record<string, unknown> {
   return typeof value === "object" && value !== null && !Array.isArray(value);
 }
 
-export const NO_FLAGS_REASON = "특이사항 분석 결과가 없습니다 — 처리 단계에서 특이사항 분석을 실행하세요";
+export const NO_FLAGS_REASON = "특이사항 분석 결과가 없습니다. 처리 단계에서 특이사항 분석을 실행하세요";
 
 /** Korean label of a flag row source (`incomplete_sources` entry): kind node label, files, analysis. */
 export function flagSourceLabel(tree: RunTree | undefined, source: string): string {
@@ -146,7 +146,7 @@ export function flagsPartialNotice(tree: RunTree | undefined): string | undefine
   const sources = (Array.isArray(source.incomplete_sources) ? source.incomplete_sources : [])
     .filter((s): s is string => typeof s === "string" && s !== "")
     .map((s) => flagSourceLabel(tree, s));
-  const reason = typeof source.reason === "string" && source.reason ? ` — ${source.reason}` : "";
+  const reason = typeof source.reason === "string" && source.reason ? `: ${source.reason}` : "";
   return `특이사항 분석이 일부 소스를 읽지 못했습니다 (${sources.join(", ") || "소스 미상"})${reason}${skippedText}`;
 }
 
@@ -154,8 +154,8 @@ export function flagsPartialNotice(tree: RunTree | undefined): string | undefine
 export const FLAGS_STATUS_REASONS: Record<string, string> = {
   no_source: NO_FLAGS_REASON,
   too_large:
-    "특이사항 결과 파일이 너무 커서 색인하지 않았습니다(256 MB 초과) — 행·트리에 특이사항을 붙일 수 없습니다",
-  skipped: "특이사항 결합을 건너뛰었습니다 — 이 처리 작업의 출력 위치를 읽을 수 없습니다",
+    "특이사항 결과 파일이 너무 커서 색인하지 않았습니다(256 MB 초과): 행·트리에 특이사항을 붙일 수 없습니다",
+  skipped: "특이사항 결합을 건너뛰었습니다. 이 처리 작업의 출력 위치를 읽을 수 없습니다",
 };
 
 /**
@@ -170,7 +170,7 @@ export function flagsUnavailableReason(tree: RunTree | undefined): string | unde
   const source = raw && isObject(raw.source) ? raw.source : undefined;
   const status = typeof source?.status === "string" ? source.status : "no_source";
   const detail = typeof source?.reason === "string" && source.reason ? ` (${source.reason})` : "";
-  return (FLAGS_STATUS_REASONS[status] ?? `특이사항 결과를 쓸 수 없습니다 — 상태: ${status}`) + detail;
+  return (FLAGS_STATUS_REASONS[status] ?? `특이사항 결과를 쓸 수 없습니다. 상태: ${status}`) + detail;
 }
 const GRADE_NODE_LABEL: Record<Grade, string> = { A: "A 등급", B: "B 등급 이상", C: "C 등급 이상" };
 
@@ -221,7 +221,7 @@ export function flagsSectionNode(tree: RunTree | undefined): TreeModelNode {
           route: { collection: "artifacts" },
           target,
           selectKey: flagSelectKey(target),
-          ...(provisional ? { note: "검증 필요 지표 — 실제 이미지로 아직 검증되지 않았습니다" } : {}),
+          ...(provisional ? { note: "검증 필요 지표: 실제 이미지로 아직 검증되지 않았습니다" } : {}),
           ...(entry.count === 0 ? { checkedEmpty: true } : {}),
         };
       });
@@ -280,6 +280,6 @@ export function policyAbsences(
       label: entry.label ?? entry.id,
       note:
         entry.note ??
-        "감사 정책·로그 설정에 따라 기록되지 않았을 수 있습니다 — 부재 ≠ 미발생(이벤트가 없었다는 증거가 아님)",
+        "감사 정책·로그 설정에 따라 기록되지 않았을 수 있습니다. 부재 ≠ 미발생(이벤트가 없었다는 증거가 아님)",
     }));
 }

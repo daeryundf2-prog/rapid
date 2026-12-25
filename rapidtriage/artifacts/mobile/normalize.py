@@ -93,9 +93,8 @@ def normalize_message(row: Mapping[str, object], path: Path, times: ExportTimes 
     if not sender and set(row) == KAKAOTALK_EXPORT_COLUMNS:
         sender = optional_text(row["user"])
     recipient = optional_text(first_value(row, ("recipient", "to", "tophone", "destination")))
-    participants = unique_non_empty(
-        [sender, recipient, *split_participants(first_value(row, ("participants", "members", "contacts", "users")))]
-    )
+    members, comma_open = split_participants(first_value(row, ("participants", "members", "contacts", "users")))
+    participants = unique_non_empty([sender, recipient, *members])
     server_time = times.named("server_timestamp", first_value(row, SERVER_TIMESTAMP_KEYS))
     disappearing_timer = optional_text(first_value(row, DISAPPEARING_TIMER_KEYS))
     declared_service = optional_text(row.get("service")).strip()
@@ -146,6 +145,7 @@ def normalize_message(row: Mapping[str, object], path: Path, times: ExportTimes 
         **({"counterpart": address} if (address := optional_text(row.get("address"))) and not (sender or recipient) else {}),
         "participants": participants,
         "participant_count": len(participants),
+        **({"participants_status": "comma-in-name-or-between-people"} if comma_open else {}),
         "message_text": text,
         "message_text_preview": text[:240],
         "message_text_sha256": sha256_text(text) if text else "",

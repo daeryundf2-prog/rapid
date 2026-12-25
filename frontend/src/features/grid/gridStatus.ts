@@ -54,7 +54,7 @@ export function gridStatusLines(
       // status (too_large / no_volume_prefix / skipped) says why instead of "0행 일치".
       text: ntfsJoin.joined
         ? `NTFS 메타: 이 페이지 ${formatCount(ntfsJoin.matched)}/${formatCount(ntfsJoin.total)}행 일치 (분석 ${analysis})`
-        : `NTFS 메타: 조인하지 않음 — ${ntfsJoin.reason} (분석 ${analysis})`,
+        : `NTFS 메타: 조인하지 않음: ${ntfsJoin.reason} (분석 ${analysis})`,
     });
   }
   return statusLines;

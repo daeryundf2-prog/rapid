@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 import io
+import json
 import os
 import struct
 import tempfile
@@ -13,12 +14,13 @@ from unittest.mock import patch
 from rapidtriage.core import e01_native
 from rapidtriage.core.deleted_storage import storage_reuse
 from rapidtriage.core.e01.native_extraction import (
-    _native_coverage_warnings,
+    native_coverage_notes,
     native_recovered_manifest,
 )
 from rapidtriage.core.e01_extract_engine import load_extract_extension
-from rapidtriage.core.e01_native.damaged_files import _clusters_in_use
+from rapidtriage.core.e01_native.ntfs_deleted import _ClusterUse
 from rapidtriage.core.e01_native.ntfs_streams import NtfsMetadataStreams
+from rapidtriage.core.extraction_failures import load_deleted_listing
 from tests.ntfs_volume_gen import (
     BASE_TIME,
     CLUSTER,
@@ -72,46 +74,58 @@ class ShortFileTests(unittest.TestCase):
                     self.assertEqual(result["stats"]["short_files"], 1)
                     if engine == "rust":
                         self.assertEqual(result["extract_engine"]["active"], "rust")
-        warnings = _native_coverage_warnings(result["stats"])
-        self.assertEqual(len(warnings), 1)
-        self.assertIn("1 recovered files are shorter than", warnings[0])
+        missing, reading = native_coverage_notes(result["stats"])
+        self.assertEqual((len(missing), reading), (1, []))
+        self.assertIn("파일 1개는 기록된 크기보다 짧게", missing[0])
 
 
 @unittest.skipIf(e01_native.NTFS is None, "dissect.ntfs is not installed")
 class ReusedClusterTests(unittest.TestCase):
     def test_deleted_file_whose_clusters_hold_another_file_is_named(self) -> None:
         """In the CFReDS 2015 "Data Leakage Case" 60 of 912 deleted files had clusters in use again; a deleted cloud
-        database came back with the bytes of a Prefetch file. The $Bitmap of the test volume starts with every cluster in use."""
+        database came back with the bytes of a Prefetch file."""
         volume = VolumeBuilder()
-        for name in ("reused.db", "partly.db", "free.db"):
-            volume.add_file(volume.root, name, name.encode() * 1000, deleted=True)
+        for name, taken in (("reused.db", 3), ("partly.db", 1), ("free.db", 0)):
+            volume.entries[volume.add_file(volume.root, name, name.encode() * 1000, deleted=True)].reused_clusters = taken
+        with (
+            tempfile.TemporaryDirectory() as temp, patch.dict(os.environ, {"RAPIDTRIAGE_E01_EXTRACT_ENGINE": "python"}),
+            patch.object(e01_native.extraction, "open_ewf_segments", lambda parts: e01_native.RawMediaHandle(parts[0])),
+        ):
+            image = Path(temp) / "volume.raw"
+            image.write_bytes(volume.build_volume())
+            result = e01_native.extract_e01_native(image, [image], Path(temp) / "fs", system_dir=Path(temp) / "_system")
+            manifest = native_recovered_manifest(Path(temp) / "fs", result, [])
+            copies = {path.name.partition("-")[2]: storage_reuse(path) for path in (Path(temp) / "fs" / "_deleted_mft").iterdir()}
+            listed = [json.loads(line) for line in load_deleted_listing(Path(temp) / "fs").rows.values()]
+        self.assertEqual(copies, {"reused.db": "start", "partly.db": "start", "free.db": ""})
+        self.assertEqual(
+            [(row["source_path"], row["content"], row["content_clusters"], row["reused_clusters"], row["start_reused"]) for row in listed],
+            [("reused.db", "reused", 3, 3, True), ("partly.db", "partly-reused", 3, 1, True), ("free.db", "free", 2, 0, False)],
+        )
+        counts = manifest["deleted_files"]["counts"]
+        self.assertEqual((counts["content-reused"], counts["content-partly-reused"]), (1, 1))
+        [note] = [note for note in manifest["extraction_notes_ko"] if "다른 파일이 쓴" in note]
+        self.assertIn("전체를 나중에 다른 파일이 쓴 것이 1개, 일부를 쓴 것이 1개", note)
+
+    def test_a_run_whose_later_clusters_were_taken_still_starts_with_its_own_bytes(self) -> None:
+        volume = VolumeBuilder()
+        volume.entries[volume.add_file(volume.root, "tail.db", b"tail.db" * 1000, deleted=True)].reused_clusters = 2
         data = bytearray(volume.build_volume())
-        streams = NtfsMetadataStreams(io.BytesIO(bytes(data)))
-        (bitmap, _length), *_rest = streams.open_stream(6).runs
-        for name, kept in (("partly.db", 1), ("free.db", 0)):
-            first = data.index(name.encode() * 100) // CLUSTER
-            for cluster in range(first + kept, first + -(-len(name) * 1000 // CLUSTER)):
-                data[bitmap * CLUSTER + cluster // 8] &= ~(1 << cluster % 8)
+        (bitmap, _length), *_rest = NtfsMetadataStreams(io.BytesIO(bytes(data))).open_stream(6).runs
+        first = data.index(b"tail.db" * 100) // CLUSTER
+        data[bitmap * CLUSTER + first // 8] &= ~(1 << first % 8)
         with (
             tempfile.TemporaryDirectory() as temp, patch.dict(os.environ, {"RAPIDTRIAGE_E01_EXTRACT_ENGINE": "python"}),
             patch.object(e01_native.extraction, "open_ewf_segments", lambda parts: e01_native.RawMediaHandle(parts[0])),
         ):
             image = Path(temp) / "volume.raw"
             image.write_bytes(bytes(data))
-            result = e01_native.extract_e01_native(image, [image], Path(temp) / "fs")
-            manifest = native_recovered_manifest(Path(temp) / "fs", result, [])
-            copies = {path.name.partition("-")[2]: storage_reuse(path) for path in (Path(temp) / "fs" / "_deleted_mft").iterdir()}
-        self.assertEqual(copies, {"reused.db": "start", "partly.db": "start", "free.db": ""})
-        reused = manifest["deleted_reused"]
-        self.assertEqual((reused["count"], reused["wholly_reused"]), (2, 1))
-        self.assertEqual(
-            [(row["name"].partition("-")[2], row["clusters"], row["reused_clusters"]) for row in reused["files"]],
-            [("reused.db", 3, 3), ("partly.db", 3, 1)],
-        )
-        self.assertIn("삭제 파일 2개", manifest["extraction_notes_ko"][0])
+            e01_native.extract_e01_native(image, [image], Path(temp) / "fs", system_dir=Path(temp) / "_system")
+            [copy] = (Path(temp) / "fs" / "_deleted_mft").iterdir()
+            self.assertEqual(storage_reuse(copy), "part")
 
-    def reused(self, volume: VolumeBuilder, *, log_at: int = 1000, log_tail: int = 0) -> dict[str, list[dict[str, object]]]:
-        """The reuse lists, on a volume whose $Bitmap has every cluster free. Its log had its last checkpoint at ``log_at``
+    def deleted_rows(self, volume: VolumeBuilder, *, log_at: int = 1000, log_tail: int = 0) -> dict[str, dict[str, object]]:
+        """The logged deleted files by name, on a volume whose $Bitmap has every cluster free. Its log had its last checkpoint at ``log_at``
         and goes on to ``log_tail``."""
         data = bytearray(volume.build_volume())
         (bitmap, length), *_rest = NtfsMetadataStreams(io.BytesIO(bytes(data))).open_stream(6).runs
@@ -129,8 +143,9 @@ class ReusedClusterTests(unittest.TestCase):
         ):
             image = Path(temp) / "volume.raw"
             image.write_bytes(bytes(data))
-            result = e01_native.extract_e01_native(image, [image], Path(temp) / "fs")
-        return result["deleted_reused"]
+            e01_native.extract_e01_native(image, [image], Path(temp) / "fs", system_dir=Path(temp) / "_system")
+            rows = [json.loads(line) for line in load_deleted_listing(Path(temp) / "fs").rows.values()]
+        return {str(row["source_path"]): row for row in rows}
 
     def shared_clusters(self, files: dict[str, tuple[tuple[int, int, int] | None, int, int]], valid: dict[str, int] | None = None, **log: int) -> tuple[dict, dict, dict]:
         """``(taken, possible, record numbers)`` of deleted files of three clusters each, given as ``name: (minutes of the
@@ -161,16 +176,16 @@ class ReusedClusterTests(unittest.TestCase):
             return bytes(raw)
 
         with patch.object(volume, "_stream_attrs", attributes), patch.object(volume, "_file_record", file_record):
-            result = self.reused(volume, **log)
-        return (*({str(row["name"]).partition("-")[2]: row for row in result.get(key, [])} for key in ("files", "possible_files")), numbers)
+            rows = self.deleted_rows(volume, **log)
+        return (*({name: row for name, row in rows.items() if row.get(key)} for key in ("reused_clusters", "possibly_reused_clusters")), numbers)
 
     def test_clusters_a_later_deleted_file_had_are_not_the_content(self) -> None:
         """The $Bitmap calls them free, yet they hold the later file, as in the NIST "Data Leakage Case"."""
         taken, possible, numbers = self.shared_clusters({"first.png": ((0, 0, 0), 10, 20), "second.pf": ((60, 60, 60), 20, 21), "alone.bin": ((0, 0, 0), 5, 40)})
         self.assertEqual((set(taken), possible), ({"first.png"}, {}))
         first = taken["first.png"]
-        self.assertEqual((first["clusters"], first["reused_clusters"], first["start_reused"]), (3, 2, False))
-        self.assertEqual(first["later_deleted_segments"], [numbers["second.pf"]])
+        self.assertEqual((first["content"], first["content_clusters"], first["reused_clusters"], first["start_reused"]), ("partly-reused", 3, 2, False))
+        self.assertEqual(first["later_deleted_records"], [numbers["second.pf"]])
 
     def test_an_order_that_the_traces_do_not_agree_on_is_not_stated(self) -> None:
         year, both = 525_600, {"a.jpg", "x.jpg"}
@@ -185,7 +200,7 @@ class ReusedClusterTests(unittest.TestCase):
             with self.subTest(case):
                 taken, possible, _numbers = self.shared_clusters({"a.jpg": a, "x.jpg": x})
                 self.assertEqual((taken, set(possible)), ({}, expected))
-                self.assertTrue(all(row["start_reused"] and row["possibly_reused_clusters"] == 3 for row in possible.values()))
+                self.assertTrue(all(row["start_possibly_reused"] and row["possibly_reused_clusters"] == 3 for row in possible.values()))
 
     def test_no_order_is_stated_on_a_volume_whose_log_was_reset(self) -> None:
         files = {"first.png": ((0, 0, 0), 10, 20), "second.pf": ((60, 60, 60), 20, 21)}
@@ -216,12 +231,14 @@ class ReusedClusterTests(unittest.TestCase):
         ):
             image = Path(temp) / "volume.raw"
             image.write_bytes(volume.build_volume())
-            result = e01_native.extract_e01_native(image, [image], Path(temp) / "fs")
-        self.assertEqual([row["start_reused"] for row in result["deleted_reused"]["files"]], [True])
+            e01_native.extract_e01_native(image, [image], Path(temp) / "fs", system_dir=Path(temp) / "_system")
+            [row] = [json.loads(line) for line in load_deleted_listing(Path(temp) / "fs").rows.values()]
+        self.assertEqual((row["content"], row["start_reused"]), ("reused", True))
 
-    def test_a_damaged_run_longer_than_the_volume_counts_only_real_clusters(self) -> None:
-        self.assertEqual(_clusters_in_use(b"\xff\x0f", 4, 1 << 60), 8)
-        self.assertEqual((_clusters_in_use(b"\xff", -3, 2), _clusters_in_use(b"\xff", 1 << 50, 9)), (0, 0))
+    def test_a_damaged_run_longer_than_the_volume_has_no_count(self) -> None:
+        clusters = _ClusterUse(NtfsMetadataStreams(io.BytesIO(VolumeBuilder().build_volume())))
+        self.assertEqual(clusters.used(4, 8), 8)
+        self.assertEqual([clusters.used(4, 1 << 60), clusters.used(-3, 2), clusters.used(1 << 50, 9)], [None, None, None])
 
 
 if __name__ == "__main__":

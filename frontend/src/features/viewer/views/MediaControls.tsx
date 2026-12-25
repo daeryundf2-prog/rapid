@@ -79,7 +79,7 @@ export function MediaControls({ playerRef, isVideo, rate, onRate, disabled }: Me
             data-testid="media-frame-back"
             disabled={disabled}
             onClick={() => frame(-1)}
-            title="한 프레임 뒤로 (,) — 1/30초, 재생을 멈춥니다"
+            title="한 프레임 뒤로 (,): 1/30초, 재생을 멈춥니다"
           >
             이전 프레임
           </button>
@@ -89,7 +89,7 @@ export function MediaControls({ playerRef, isVideo, rate, onRate, disabled }: Me
             data-testid="media-frame-forward"
             disabled={disabled}
             onClick={() => frame(1)}
-            title="한 프레임 앞으로 (.) — 1/30초, 재생을 멈춥니다"
+            title="한 프레임 앞으로 (.): 1/30초, 재생을 멈춥니다"
           >
             다음 프레임
           </button>

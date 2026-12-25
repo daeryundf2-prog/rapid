@@ -8,6 +8,7 @@ those images were skipped. Non-ASCII paths are read as bytes and decoded with
 
 from __future__ import annotations
 
+import sys
 from pathlib import Path
 from typing import Any
 
@@ -19,6 +20,26 @@ PILLOW_OPEN_FORMATS = (*PILLOW_HEADER_ONLY_FORMATS, "WEBP")
 # WHY: Use the same source-byte and pixel bounds for artifact collection and thumbnail decoding.
 IMAGE_MAX_SOURCE_BYTES = 64 * 1024 * 1024
 IMAGE_MAX_PIXELS = 64_000_000
+
+
+# Pillow modes of 16-bit grayscale. Pillow clips their samples (0-65535) when it converts them to
+# 8-bit modes, so they are scaled first (/257, as color_signature scales 16-bit OpenCV arrays).
+PILLOW_16_BIT_GRAY_MODES = frozenset({"I;16", "I;16L", "I;16B", "I;16N"})
+
+
+def pillow_8bit_gray(image: Any) -> Any:
+    """``image`` with 16-bit grayscale samples scaled to 8-bit ``L``; other modes unchanged."""
+    if image.mode == "I;16N":
+        from PIL import Image
+
+        # Older Pillow clips native-endian samples even on conversion to I.
+        mode = "I;16L" if sys.byteorder == "little" else "I;16B"
+        image = Image.frombytes(mode, image.size, image.tobytes())
+    # Pillow before 10.3 decodes 16-bit grayscale PNGs as I. Other formats can use I
+    # for genuine 32-bit samples, so the PNG source determines the scale in this case.
+    if image.mode in PILLOW_16_BIT_GRAY_MODES or (image.mode == "I" and image.format == "PNG"):
+        return image.convert("I").point(lambda value: value * (1 / 257) + 0.5).convert("L")
+    return image
 
 
 def webp_header_size(path: str | Path) -> tuple[int, int] | None:

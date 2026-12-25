@@ -30,6 +30,15 @@ function routes() {
     "GET /api/runs/r1/tree": {
       run_id: "r1",
       root: {},
+      questions: [
+        { id: "exec", count: 0, rows: { collection: "artifacts", types: ["prefetch-file"] } },
+        {
+          id: "logon",
+          count: 100,
+          rows: { collection: "artifacts", kind: "eventlog", types: ["eventlog-logon-session"] },
+        },
+        { id: "time", count: 9, rows: { collection: "timeline" } },
+      ],
       nodes: [
         {
           id: "artifacts",
@@ -159,7 +168,7 @@ const item = (name: string) =>
 const questionItem = (id: string) => document.querySelector(`[data-node-id="question:${id}"]`);
 
 describe("EvidenceTree (탐색 domain tree)", () => {
-  it("opens on the eight questions; 전체 보기, the source domains and 고급 are folded", async () => {
+  it("opens on the questions; 전체 보기, the source domains and 고급 are folded", async () => {
     renderWithQuery(<EvidenceTree runId="r1" />);
     await screen.findByText("case1.E01");
     expect(screen.getByRole("tree", { name: "케이스 탐색 트리" })).toBeTruthy();
@@ -206,7 +215,7 @@ describe("EvidenceTree (탐색 domain tree)", () => {
     );
   });
 
-  it("dims zero-count nodes (is-empty, no strong badge) — visual-polish B2 #6", async () => {
+  it("dims zero-count nodes (is-empty, no strong badge): visual-polish B2 #6", async () => {
     await renderTree();
     const zero = screen
       .getAllByRole("treeitem")
@@ -255,7 +264,7 @@ describe("EvidenceTree (탐색 domain tree)", () => {
     await renderTree();
     item("증거 소스").focus();
     fireEvent.keyDown(document.activeElement as Element, { key: "메" });
-    expect(document.activeElement).toBe(item("메신저·메일"));
+    expect(document.activeElement).toBe(item("메일"));
   });
 
   it("Enter opens a domain node in 탐색 and marks it selected", async () => {
@@ -285,8 +294,8 @@ describe("EvidenceTree (탐색 domain tree)", () => {
     await renderTree();
     fireEvent.click(item("전체 파일"));
     expect(window.location.hash).toBe("#/case/r1/explore/files");
-    expect(item("문서/메일").getAttribute("aria-disabled")).toBe("true");
-    fireEvent.click(item("문서/메일"));
+    expect(item("문서(메일 포함)").getAttribute("aria-disabled")).toBe("true");
+    fireEvent.click(item("문서(메일 포함)"));
     expect(window.location.hash).toBe("#/case/r1/explore/files");
     expect(document.querySelector(".case-tree-reason")?.textContent).toBe(
       "이 처리 작업에는 문서 목록이 없습니다",

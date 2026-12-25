@@ -20,6 +20,7 @@ from ..pagination import DEFAULT_PAGE_LIMIT, MAX_PAGE_LIMIT, paginate_payload
 from ..query_filters import strict_query_filters, with_applied_filters
 from ..row_conditions import (
     MATCH_CACHE,
+    NumberedRows,
     RowConditions,
     event_family,
     matched_indices,
@@ -82,38 +83,35 @@ def _timeline_rows_page(
     def cache_key(*parts: object) -> tuple[object, ...] | None:
         return (*scope, *parts) if scope is not None else None
 
-    def match(conds: RowConditions) -> array:
+    def whole() -> tuple[NumberedRows, NumberedRows]:
+        return enumerate(events), ()
+
+    def match(conds: RowConditions) -> tuple[array, array]:
         # WHY: Drilldowns into different artifact families share the same timestamp scan.
         # The cached span is read in contiguous runs so indexed rows aren't decoded one at a time.
         base = conds.without_family()
         if conds.family is None or base is None:
-            return matched_indices(events, conds.predicate("timeline"), cache_key(conds.cache_key()))
+            return matched_indices(whole, conds.predicate("timeline"), cache_key(conds.cache_key()))
         family = conds.family
         # WHY: Paging one family keeps its timestamp span available for the next drilldown.
         MATCH_CACHE.touch(cache_key(base.cache_key()))
-        return MATCH_CACHE.get_or_compute(
-            cache_key(conds.cache_key()),
-            lambda: (
-                index
-                for index, row in rows_at(events, match(base))
-                if isinstance(row, Mapping) and event_family(row) in family
-            ),
-        )
+        return narrowed(base, lambda row: event_family(row) in family, cache_key(conds.cache_key()))
 
-    matched = match(conditions) if conditions is not None else None
+    def narrowed(
+        conds: RowConditions, keep: Callable[[Mapping[str, object]], bool | None], key: tuple[object, ...] | None
+    ) -> tuple[array, array]:
+        def source() -> tuple[NumberedRows, NumberedRows]:
+            listed, unknown = match(conds)
+            return rows_at(events, listed), rows_at(events, unknown)
+
+        return matched_indices(source, keep, key)
+
+    matched, undecided = match(conditions) if conditions is not None else (None, ())
     if extra_filter is not None:
-        if matched is None:
-            matched = matched_indices(events, extra_filter, cache_key("extra", extra_key))
+        if conditions is None:
+            matched, _ = matched_indices(whole, extra_filter, cache_key("extra", extra_key))
         else:
-            base_key = conditions.cache_key() if conditions is not None else None
-            matched = MATCH_CACHE.get_or_compute(
-                cache_key("extra", base_key, extra_key),
-                lambda: (
-                    index
-                    for index, row in rows_at(events, matched)
-                    if isinstance(row, Mapping) and extra_filter(row)
-                ),
-            )
+            matched, undecided = narrowed(conditions, extra_filter, cache_key("extra", conditions.cache_key(), extra_key))
     is_filtered = conditions is not None or extra_filter is not None
     if sort_order is None:
         positions: Sequence[int] = matched if matched is not None else range(len(events))
@@ -132,6 +130,8 @@ def _timeline_rows_page(
     )
     if conditions is not None:
         pagination["conditions"] = conditions.describe()
+        if undecided:
+            pagination["time_undecided_rows"] = len(undecided)
     page = {key: value for key, value in head.items() if key != "events"}
     page["events"] = rows
     page["record_count"] = len(events)
@@ -274,7 +274,8 @@ def register_timeline_routes(router: APIRouter, store: RunJobStore) -> None:
         With any of them (``limit > 0``) ``offset``/``limit`` count matches, every event carries
         ``record_index`` (its position in ``events``) and the page reports ``matched``,
         ``record_count`` and ``pagination.conditions``. A bad value is a Korean 422; so is ``geo``
-        (events carry no coordinates). ``family`` (repeatable; timeline only) keeps the events of
+        (events carry no coordinates). ``pagination.time_undecided_rows`` counts the events left out only because
+        their unknown time zone decides about ``from``/``to`` (``row_conditions``). ``family`` (repeatable; timeline only) keeps the events of
         those families (``row_conditions.event_family``, the ``group=kind`` histogram keys: the
         console's 계열 개요 opens its busiest span with it). The matching positions are cached per
         (timeline revision, conditions) so later pages do not rescan the events

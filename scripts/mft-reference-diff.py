@@ -28,6 +28,7 @@ if hasattr(_sys.stderr, "reconfigure"):
 
 import argparse
 import json
+import re
 import sys
 from pathlib import Path
 
@@ -93,11 +94,9 @@ def parse_fls(path: Path) -> dict[int, dict[str, object]]:
             except ValueError:
                 continue
             entry_type = meta.split()[0] if meta.split() else ""
-            rows[inode] = {
-                "path": name.strip(),
-                "deleted": deleted,
-                "entry_type": entry_type,
-            }
+            row = rows.setdefault(inode, {"paths": set(), "deleted": deleted, "entry_type": entry_type})
+            if ":" not in name.rsplit("/", 1)[-1]:
+                row["paths"].add(name.removesuffix("(deleted)").strip())
     return rows
 
 
@@ -146,6 +145,7 @@ def _slim(record: dict[str, object]) -> dict[str, object]:
     return {
         "in_use": bool(record.get("in_use")),
         "directory": bool(record.get("directory")),
+        "sequence_number": _int(record.get("sequence_number")),
         "validation_status": record.get("validation_status"),
         "file_name_entries": [
             {
@@ -156,16 +156,17 @@ def _slim(record: dict[str, object]) -> dict[str, object]:
                     if isinstance(e.get("parent_reference"), dict)
                     else None
                 ),
+                "parent_sequence": (
+                    e.get("parent_reference", {}).get("sequence_number")
+                    if isinstance(e.get("parent_reference"), dict)
+                    else None
+                ),
             }
             for e in (record.get("file_name_entries") or [])
             if isinstance(e, dict)
         ],
         "path_candidates": (record.get("path_candidates") or [])[:1],
-        "data_sizes": [
-            _int(a.get("real_size"))
-            for a in (record.get("data_attributes") or [])
-            if isinstance(a, dict) and a.get("real_size") is not None
-        ],
+        "data_size": unnamed_data_size(record),
     }
 
 
@@ -205,10 +206,22 @@ def preferred_parent(record: dict[str, object]) -> int | None:
         return None
 
 
+def parent_is_current(records: dict[int, dict[str, object]], record: dict[str, object], parent: int | None) -> bool:
+    """Check the parent sequence number. Freeing a record raises its own sequence by one."""
+    sequence = preferred_entry(record).get("parent_sequence")
+    if parent is None or parent not in records or sequence is None:
+        return True
+    current = records[parent]["sequence_number"]
+    return current == sequence or (not records[parent]["in_use"] and current == int(sequence) + 1)
+
+
 def resolve_paths(records: dict[int, dict[str, object]]) -> dict[int, str]:
     """Iterative parent-chain resolution, mirroring fls -p output."""
     names = {num: preferred_name(rec) for num, rec in records.items()}
     parents = {num: preferred_parent(rec) for num, rec in records.items()}
+    for num, rec in records.items():
+        if names[num] and not parent_is_current(records, rec, parents[num]):
+            names[num], parents[num] = f"$OrphanFiles/{names[num]}", None
     paths: dict[int, str] = {}
     for _ in range(16):
         changed = False
@@ -229,6 +242,20 @@ def resolve_paths(records: dict[int, dict[str, object]]) -> dict[int, str]:
     return paths
 
 
+def path_mismatch_class(ours: str, paths: set[str]) -> str:
+    """Name the way a resolved path differs from every fls path of the same record."""
+    orphans = {path.removeprefix("$OrphanFiles/") for path in paths if path.startswith("$OrphanFiles/")}
+    if ours in orphans or any(ours.endswith("/" + path) for path in orphans):
+        return "fls-orphan-prefix"
+    if ours.casefold() in {path.casefold() for path in paths}:
+        return "case-only"
+    if any(re.search(r"~\d", part) for part in ours.split("/")[:-1]):
+        return "8.3-parent-name"
+    if ours.rsplit("/", 1)[-1] in {path.rsplit("/", 1)[-1] for path in paths}:
+        return "same-name-different-parent"
+    return "different-name"
+
+
 def _int(value: object) -> int:
     try:
         return int(str(value))
@@ -236,9 +263,14 @@ def _int(value: object) -> int:
         return 0
 
 
-def mft_data_size(record: dict[str, object]) -> int | None:
-    sizes = record.get("data_sizes") or []
-    return int(sizes[0]) if sizes else None
+def unnamed_data_size(record: dict[str, object]) -> int | None:
+    """Byte length of the unnamed $DATA stream, None when this record holds none."""
+    for attribute in record.get("attributes") or []:
+        if attribute["attribute_type"] == 0x80 and not attribute["name"]:
+            data = attribute.get("data") or {}
+            size = data.get("resident_size") if data.get("resident") else data.get("real_size")
+            return None if size is None else int(size)
+    return None
 
 
 def main(argv: list[str] | None = None) -> int:
@@ -291,24 +323,33 @@ def main(argv: list[str] | None = None) -> int:
     # Path agreement vs fls for inodes present in both.
     our_paths = resolve_paths(records)
     path_both = path_match = 0
+    path_missing = 0
+    path_mismatch_classes: dict[str, int] = {}
     path_mismatch_samples: list[dict[str, object]] = []
     for inode, ref in fls.items():
+        paths = ref["paths"]
+        if not paths:
+            continue
         ours = our_paths.get(inode)
         if ours is None:
+            path_missing += 1
             continue
         path_both += 1
-        if ours == ref["path"] or ours.endswith("/" + ref["path"]) or ref["path"].endswith("/" + ours):
+        if ours in paths:
             path_match += 1
-        elif len(path_mismatch_samples) < 50:
+            continue
+        kind = path_mismatch_class(ours, paths)
+        path_mismatch_classes[kind] = path_mismatch_classes.get(kind, 0) + 1
+        if len(path_mismatch_samples) < 50:
             path_mismatch_samples.append(
-                {"inode": inode, "fls_path": ref["path"], "rapid_path": ours}
+                {"inode": inode, "kind": kind, "fls_paths": sorted(paths)[:5], "rapid_path": ours}
             )
 
     # Size agreement vs ils for allocated inodes with data attributes.
     size_both = size_match = 0
     for inode in sorted(ils_inodes & parsed_inodes):
         ref_size = ils[inode]["size"]
-        our_size = mft_data_size(records[inode])
+        our_size = records[inode]["data_size"]
         if our_size is None:
             continue
         size_both += 1
@@ -359,6 +400,8 @@ def main(argv: list[str] | None = None) -> int:
             "compared": path_both,
             "matched": path_match,
             "match_rate": round(path_match / path_both, 6) if path_both else None,
+            "missing_from_parser": path_missing,
+            "mismatch_classes": path_mismatch_classes,
             "mismatch_samples": path_mismatch_samples,
         },
         "size_agreement": {

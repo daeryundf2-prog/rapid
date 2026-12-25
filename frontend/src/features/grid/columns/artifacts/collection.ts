@@ -1,9 +1,11 @@
 import { fetchArtifactsPage, locateArtifactRow } from "../../../../api/collections";
+import { sortsAcrossKinds } from "../../../../contracts/collection";
 import { parseFlags } from "../../../flags/flags";
 import { kindsForCategory } from "../../../tree/categories";
 import type { CollectionDef } from "../../types";
 import { recordHighlight, summarizeArtifact } from "../artifactSummary";
 import { isRecord, makeRef, makeRow, recoveryFields, sha256Of, str, strOrNull } from "../common";
+import { isMailMessage, mailTimeZone } from "../mail";
 import { artifactColumnsForKind, artifactWidthPriority, defaultColumns } from "./layouts";
 import { artifactRowTime } from "./rowTime";
 
@@ -22,7 +24,7 @@ export const artifactsCollection: CollectionDef = {
       !query.ref.kind && query.ref.category
         ? (available) => kindsForCategory(query.ref.category as string, available)
         : undefined,
-      query.ref.kind ? query.sort : undefined,
+      query.ref.kind || sortsAcrossKinds(query.ref) ? query.sort : undefined,
       query.artifactTypes,
       { ids: query.flags, grade: query.flagGrade, fields: query.fields, conditions: query.rowConditions },
       { names: query.channels, groups: query.channelGroups },
@@ -42,12 +44,15 @@ export const artifactsCollection: CollectionDef = {
     const provider = isRecord(raw.provider) ? strOrNull(raw.provider.name) : strOrNull(raw.provider);
     const artifactType = strOrNull(raw.artifact_type) ?? strOrNull(record.artifact_type);
     const summary = summarizeArtifact(artifactType, details, path);
+    const timestamp = artifactRowTime(details);
+    // WHY: a mail record labels the source zone of `sent_at`, older outputs label none; the timestamp itself shows the wall clock.
+    const mailZone = isMailMessage(artifactType) ? mailTimeZone(timestamp) : null;
     return makeRow(
       makeRef("artifacts", `/artifacts/${rowIndex}`, kind || undefined),
       {
         title: summary.title || `아티팩트 ${rowIndex + 1}`,
         sourcePath: path,
-        timestamp: artifactRowTime(details),
+        timestamp,
         artifactType,
         provider,
         sha256: sha256Of(
@@ -68,6 +73,7 @@ export const artifactsCollection: CollectionDef = {
         matchedRules: Array.isArray(raw.matched_rules) ? raw.matched_rules.map(str).join(", ") : "",
         highlight: recordHighlight(details),
         ...recoveryFields(details.recovery),
+        ...(mailZone ? { tsZone: mailZone } : {}),
         // 특이사항 (U-F4): raw API value + the parsed list the cells read.
         ...(Array.isArray(raw.flags) ? { flags: raw.flags, flagList: parseFlags(raw.flags) } : {}),
         details,

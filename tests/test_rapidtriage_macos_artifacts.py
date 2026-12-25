@@ -715,8 +715,8 @@ class KakaoTalkMacOsSqlcipherEvidenceIntegrityTests(unittest.TestCase):
         self._tmp = tempfile.TemporaryDirectory()
         self.addCleanup(self._tmp.cleanup)
         self.tmp = Path(self._tmp.name)
-        self.evidence = self.tmp / "kakao-evidence"
-        self.evidence.mkdir()
+        self.evidence = self.tmp / "Library" / "Containers" / "com.kakao.KakaoTalkMac" / "Data"
+        self.evidence.mkdir(parents=True)
         self.database = self.evidence / "ev.db"
 
     def install_fake_sqlcipher(self) -> tuple[Path, Path]:

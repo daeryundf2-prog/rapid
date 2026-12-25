@@ -84,7 +84,7 @@ describe("report draft", () => {
       "recycle-bin-entry",
       { deleted_at: now, sid_hint: "synth-G", recycle_body_status: "possibly-reused" },
       "synth-G",
-      "본문 상태: 덮였을 가능성",
+      "본문 상태: 대응 본문 파일이 덮였을 가능성",
     ],
     [
       "mft-record",

@@ -10,13 +10,12 @@ import { ReasonButton } from "./ReasonButton";
 import { RunOptionsFields } from "./RunOptionsFields";
 import { RunPlanGroupsField } from "./RunPlanGroupsField";
 import { buildRunBody, DEFAULT_RUN_FORM, firstRunFormError, type RunForm, validateRunForm } from "./runForm";
+import { OUTPUT_BLOCKED_REASON, useOutputCheck } from "./useOutputCheck";
 
 export function RunDialog({
-  runIsActive,
   onClose,
   onNotice,
 }: {
-  runIsActive: boolean;
   onClose: () => void;
   onNotice?: (message: string) => void;
 }) {
@@ -29,11 +28,20 @@ export function RunDialog({
 
   const errors = validateRunForm(form);
   const invalidReason = firstRunFormError(errors);
-  const submitReason = runIsActive ? "실행 중 처리 작업이 있습니다" : invalidReason;
+  const output = useOutputCheck({
+    roots: form.root.trim() ? [form.root.trim()] : [],
+    outputDir: form.outputDir.trim(),
+    mode: form.mode,
+    readOnly: form.readOnly,
+    overwrite: form.overwrite,
+  });
+  const blockedReason = output.verdict?.level === "block" ? OUTPUT_BLOCKED_REASON : undefined;
+  const submitReason = invalidReason ?? blockedReason;
 
   const start = useMutation({
-    mutationFn: () => createRun(buildRunBody(form)),
+    mutationFn: async () => ((await output.verify()) ? createRun(buildRunBody(form)) : null),
     onSuccess: (job) => {
+      if (!job) return;
       void queryClient.invalidateQueries({ queryKey: ["runs"] });
       onNotice?.("처리 작업을 시작했습니다.");
       navigate({ runId: job.run_id, collection: "intake" });
@@ -42,7 +50,7 @@ export function RunDialog({
   });
 
   return (
-    <Modal title="케이스 없이 빠른 처리 작업" onClose={onClose} wide>
+    <Modal title="케이스 없이 바로 처리" onClose={onClose} wide>
       <form
         className="case-modal-body"
         style={{ padding: 0 }}
@@ -52,7 +60,7 @@ export function RunDialog({
         }}
       >
         <div className="case-field">
-          <label htmlFor="run-root">증거 경로 (E01 / 폴더)</label>
+          <label htmlFor="run-root">증거 경로 (이미지 파일이나 폴더)</label>
           <div className="case-actions" style={{ justifyContent: "stretch" }}>
             <input
               id="run-root"
@@ -84,13 +92,14 @@ export function RunDialog({
           onChange={set}
           advanced={advanced}
           onAdvancedChange={setAdvanced}
-        />
-
-        <RunPlanGroupsField
-          form={form}
-          onChange={(skipGroups) => set("skipGroups", skipGroups)}
-          onMemoryResidueChange={(enabled) => set("memoryResidue", enabled)}
-        />
+          output={output.verdict}
+        >
+          <RunPlanGroupsField
+            form={form}
+            onChange={(skipGroups) => set("skipGroups", skipGroups)}
+            onMemoryResidueChange={(enabled) => set("memoryResidue", enabled)}
+          />
+        </RunOptionsFields>
 
         {start.error && <ErrorText>{messageOf(start.error)}</ErrorText>}
         <div className="case-actions">

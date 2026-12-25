@@ -41,7 +41,9 @@ the joined row (none without the join; the ``/files`` route resolves it per row 
 never passes a time condition, nor does a time the ``tz`` cannot represent (year 1 / 9999 edges).
 A wall clock whose zone the evidence does not establish -- offset-free ``YYYY-MM-DD[T ]HH:MM:SS``
 text whose zone label (timeline ``timezone``, files ``fs_timezone``, else ``details.timestamp_timezone``) is one of
-``LOCAL_TIMEZONE_LABELS`` such as ``local-unknown`` -- never passes ``from``/``to``, and the clock
+``LOCAL_TIMEZONE_LABELS`` such as ``local-unknown`` -- passes ``from``/``to`` only when every UTC offset puts it
+inside (``filetime.clock_in_window``). When only some do, the predicate answers ``None``: the row is not listed, and
+the page counts it as ``time_undecided_rows`` if it meets every other condition. The clock
 conditions read its written weekday and hour, never shifted into ``tz`` (the console's
 ``rowWallClock``). A recorded day without a time of day (``time_precision: date``, ``YYYY-MM-DD``) meets a
 weekday but never an hour, and a ``from``/``to`` range that overlaps the day. The zone of an artifact row's time is ``core.evidence_zone.field_time_zone``. Any other row time without an offset (naive text) is read as UTC -- never in
@@ -62,7 +64,12 @@ from pathlib import Path
 from typing import TYPE_CHECKING
 
 from ...core.evidence_zone import field_time_zone
-from ...core.filetime import LOCAL_TIMEZONE_LABELS, bound_unit, is_date_only
+from ...core.filetime import (
+    LOCAL_TIMEZONE_LABELS,
+    bound_unit,
+    clock_in_window,
+    is_date_only,
+)
 from ...core.jobs import file_revision
 from .artifact_sort import TIME_KEYS
 
@@ -500,14 +507,14 @@ def parse_tz(raw: str | None) -> tuple[dt.tzinfo, str]:
     try:
         from zoneinfo import ZoneInfo, ZoneInfoNotFoundError
     except ImportError as exc:  # pragma: no cover - stdlib on 3.9+
-        raise ValueError("이 서버는 시간대 이름을 해석할 수 없습니다 — +09:00 같은 UTC 오프셋을 쓰세요") from exc
+        raise ValueError("이 서버는 시간대 이름을 해석할 수 없습니다. +09:00 같은 UTC 오프셋을 쓰세요") from exc
     try:
         return ZoneInfo(text), text
     except (ZoneInfoNotFoundError, ValueError, OSError, UnicodeDecodeError) as exc:
         # OSError: a directory such as "Asia" (PermissionError / IsADirectoryError on Windows) or
         # a missing zoneinfo database (tzdata); UnicodeDecodeError: a file that is not TZif.
         raise ValueError(
-            f"tz '{text[:64]}'을(를) 시간대로 읽을 수 없습니다 — UTC, Asia/Seoul 같은 IANA 이름 또는 "
+            f"tz '{text[:64]}'을(를) 시간대로 읽을 수 없습니다. UTC, Asia/Seoul 같은 IANA 이름 또는 "
             "+09:00 같은 UTC 오프셋을 쓰세요(이 서버에서 시간대 이름을 못 읽으면 ±HH:MM 오프셋을 쓰세요)"
         ) from exc
 
@@ -538,7 +545,7 @@ def parse_weekdays(values: Sequence[str]) -> frozenset[int] | None:
     for part in parts:
         key = _check_text("weekday", part).lower()
         if key not in WEEKDAY_NAMES:
-            raise ValueError(f"weekday 값 '{part[:32]}'을(를) 알 수 없습니다 — mon, tue, wed, thu, fri, sat, sun 중에서 고르세요")
+            raise ValueError(f"weekday 값 '{part[:32]}'을(를) 알 수 없습니다. mon, tue, wed, thu, fri, sat, sun 중에서 고르세요")
         days.add(WEEKDAY_NAMES[key])
     return frozenset(days)
 
@@ -549,13 +556,13 @@ def parse_hours(raw: str | None) -> tuple[int, int] | None:
         return None
     match = _HOURS.match(text)
     if not match:
-        raise ValueError("hours 값은 'HH-HH'(시작-끝 시, 0~24) 형식이어야 합니다 — 예: 18-09")
+        raise ValueError("hours 값은 'HH-HH'(시작-끝 시, 0~24) 형식이어야 합니다. 예: 18-09")
     start, end = int(match.group(1)), int(match.group(2))
     if start > 24 or end > 24:
         raise ValueError("hours 값의 시는 0~24여야 합니다")
     start, end = start % 24, end % 24
     if start == end:
-        raise ValueError("hours 시작과 끝이 같습니다 — 하루 전체라면 hours를 빼세요")
+        raise ValueError("hours 시작과 끝이 같습니다. 하루 전체라면 hours를 빼세요")
     return start, end
 
 
@@ -567,7 +574,7 @@ def parse_content(values: Sequence[str]) -> frozenset[str] | None:
         _check_text("content", part)
         if part not in CONTENT_TYPES:
             known = ", ".join(f"{key}({spec.label})" for key, spec in CONTENT_TYPES.items())
-            raise ValueError(f"content 값 '{part[:32]}'을(를) 알 수 없습니다 — {known}")
+            raise ValueError(f"content 값 '{part[:32]}'을(를) 알 수 없습니다. {known}")
     return frozenset(parts)
 
 
@@ -611,10 +618,10 @@ def parse_geo(raw: str | None) -> tuple[float, float, float, float] | None:
         raise ValueError("geo 값은 '위도최소,경도최소,위도최대,경도최대' 숫자 4개여야 합니다")
     lat0, lon0, lat1, lon1 = (float(number) for number in numbers)  # type: ignore[arg-type]
     if not -90 <= lat0 < lat1 <= 90:
-        raise ValueError("geo 위도 범위가 잘못되었습니다 — 위도는 -90~90, 위도최소 < 위도최대여야 합니다")
+        raise ValueError("geo 위도 범위가 잘못되었습니다. 위도는 -90~90, 위도최소 < 위도최대여야 합니다")
     if not (-180 <= lon0 <= 180 and -180 <= lon1 <= 180) or lon0 == lon1:
         raise ValueError(
-            "geo 경도 범위가 잘못되었습니다 — 경도는 -180~180이고 최소와 최대가 달라야 합니다"
+            "geo 경도 범위가 잘못되었습니다. 경도는 -180~180이고 최소와 최대가 달라야 합니다"
             "(경도최소 > 경도최대이면 날짜 변경선(180°)을 넘는 상자로 읽습니다)"
         )
     return lat0, lon0, lat1, lon1
@@ -688,19 +695,22 @@ class RowConditions:
             return day.weekday() in (self.weekdays if self.weekdays is not None else DEFAULT_WEEKEND)
         return self.hours is None and self.weekdays is not None and day.weekday() in self.weekdays
 
-    def matches_moment(self, moment: dt.datetime | None, wall_clock: bool = False, *, day_only: bool = False) -> bool:
+    def matches_moment(
+        self, moment: dt.datetime | None, wall_clock: bool = False, *, day_only: bool = False
+    ) -> bool | None:
         """``wall_clock``: ``moment`` is a wall clock of undetermined zone read as UTC (:func:`row_reading`);
-        ``day_only``: it is the midnight of a recorded day."""
+        ``day_only``: it is the midnight of a recorded day. ``None``: its zone decides, and nobody stated it."""
         if moment is None:
             return False
         if day_only and self.clock:
             unbounded = replace(self, weekdays=None, hours=None, offhours=False)
             return self._day_matches(moment) and unbounded.matches_moment(moment, wall_clock, day_only=True)
         if wall_clock:
-            # WHY: an undetermined wall clock is no UTC instant for from/to; its written timestamp fields are its clock.
-            if self.time_from is not None or self.time_to is not None:
+            # WHY: the written timestamp fields of an undetermined wall clock are its clock.
+            if self.clock and not self._clock_matches(moment, dt.timezone.utc):
                 return False
-            return not self.clock or self._clock_matches(moment, dt.timezone.utc)
+            last = self.time_until - dt.timedelta(microseconds=1) if self.time_until is not None else None
+            return clock_in_window(moment, self.time_from, last, day_only=day_only)
         try:
             # WHY: a recorded day is in every range that overlaps it, from its midnight to the next.
             if self.time_from is not None and (self.time_from - moment >= DAY if day_only else moment < self.time_from):
@@ -711,13 +721,16 @@ class RowConditions:
             return False
         return not self.clock or self._clock_matches(moment)
 
-    def matches(self, row: Mapping[str, object], collection: str, ntfs_time: NtfsTime | None = None) -> bool:
+    def matches(self, row: Mapping[str, object], collection: str, ntfs_time: NtfsTime | None = None) -> bool | None:
+        """``None``: every other condition holds, and the unknown zone of the row's time decides about ``from``/``to``."""
+        in_time: bool | None = True
         if self.catalog_family is not None and not self.catalog_family.matches(row):
             return False
         if self.uses_time:
             moment, wall_clock = row_reading(row, collection, ntfs_time)
             midnight = moment is not None and moment.time() == dt.time.min
-            if not self.matches_moment(moment, wall_clock, day_only=midnight and records_day_only(row, collection)):
+            in_time = self.matches_moment(moment, wall_clock, day_only=midnight and records_day_only(row, collection))
+            if in_time is False:
                 return False
         if self.partial and not row_is_partial(row):
             return False
@@ -731,9 +744,11 @@ class RowConditions:
                 return False
         if self.family is not None and event_family(row) not in self.family:
             return False
-        return True
+        return in_time
 
-    def predicate(self, collection: str, ntfs_time: NtfsTime | None = None) -> Callable[[Mapping[str, object]], bool]:
+    def predicate(
+        self, collection: str, ntfs_time: NtfsTime | None = None
+    ) -> Callable[[Mapping[str, object]], bool | None]:
         return lambda row: self.matches(row, collection, ntfs_time)
 
     def without_family(self) -> RowConditions | None:
@@ -809,7 +824,7 @@ def parse_row_conditions(
     start = parse_bound("from", time_from, zone)
     end = parse_bound("to", time_to, zone)
     if start is not None and end is not None and start > end:
-        raise ValueError("from이 to보다 늦습니다 — 시작 시각을 종료 시각 이전으로 지정하세요")
+        raise ValueError("from이 to보다 늦습니다. 시작 시각을 종료 시각 이전으로 지정하세요")
     until: dt.datetime | None = None
     if end is not None:
         try:
@@ -908,14 +923,33 @@ def output_stamp(*paths: object) -> tuple[object, ...]:
     return tuple(stamp)
 
 
+NumberedRows = Iterable[tuple[int, object]]
+
+
 def matched_indices(
-    rows: Sequence[object], predicate: Callable[[Mapping[str, object]], bool], cache_key: tuple[object, ...] | None = None
-) -> array:
-    """Positions of ``rows`` passing ``predicate`` (cached under ``cache_key`` when given)."""
-    return MATCH_CACHE.get_or_compute(
-        cache_key,
-        lambda: (index for index, row in enumerate(rows) if isinstance(row, Mapping) and predicate(row)),
-    )
+    source: Callable[[], tuple[NumberedRows, NumberedRows]],
+    predicate: Callable[[Mapping[str, object]], bool | None],
+    cache_key: tuple[object, ...] | None = None,
+) -> tuple[array, array]:
+    """Positions of the rows ``predicate`` lists, and of those it leaves undecided (``None``); cached under
+    ``cache_key`` when given. ``source`` (read only without a cached answer) gives ``(position, row)`` pairs: the rows
+    to decide, and rows an earlier condition left undecided, which stay so when they pass."""
+
+    def scan() -> array:
+        listed, unknown = array("L"), array("L")
+        rows, undecided = source()
+        for index, row in rows:
+            verdict = predicate(row) if isinstance(row, Mapping) else False
+            if verdict:
+                listed.append(index)
+            elif verdict is None:
+                unknown.append(index)
+        unknown.extend(index for index, row in undecided if isinstance(row, Mapping) and predicate(row) in (True, None))
+        return array("L", [len(unknown)]) + unknown + listed
+
+    found = MATCH_CACHE.get_or_compute(cache_key, scan)
+    start = 1 + found[0]
+    return found[start:], found[1:start]
 
 
 # WHY: Reading through short gaps saves indexed reads; sparse source record offsets should not

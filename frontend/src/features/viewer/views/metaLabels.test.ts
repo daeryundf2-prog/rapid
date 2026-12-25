@@ -71,3 +71,16 @@ describe("sectionLabels (review B2-8)", () => {
     expect(labels.get("zz_raw")).toBeNull();
   });
 });
+
+it("reads the codes of a file record under their own keys, and lists only when every part is known", () => {
+  expect(metaValueLabel("deleted", "deletionState")).toBe("삭제됨");
+  expect(metaValueLabel("match", "signature.state")).toBe("일치");
+  expect(metaValueLabel("ole-cfb, zip-ooxml", "signature.expected")).toBe(
+    "OLE 문서(이전 Office·한글), ZIP·Office 문서",
+  );
+  expect(metaValueLabel("zip-ooxml", "signature.detected")).toBe("ZIP·Office 문서");
+  expect(metaValueLabel(["archive", "hidden"], "attributes")).toBe("보관, 숨김");
+  expect(metaValueLabel(["archive", "new-flag"], "attributes")).toBeNull();
+  expect(metaValueLabel("deleted", "file_name")).toBeNull();
+  expect(metaValueLabel("archive", "name")).toBeNull();
+});

@@ -71,8 +71,8 @@ export function ColumnNote({
     </button>
   );
   return (
-    <details className="grid-colnote" data-testid="grid-column-note">
-      <summary>{notes.length ? `숨긴 열 ${formatCount(notes.length)}개` : "빈 열 채우는 방법"}</summary>
+    <div className="popover-section grid-colnote" data-testid="grid-column-note">
+      {notes.length ? <p className="popover-title">숨긴 열</p> : null}
       <div className="grid-colnote-body" role="note">
         {uniform.length ? (
           <p className="grid-colnote-part">
@@ -81,7 +81,7 @@ export function ColumnNote({
               item(
                 note,
                 `${note.header} = ${shortValue(note.value ?? "", note.id)}`,
-                `${note.header} = ${note.value ?? ""} — 열 다시 표시`,
+                `${note.header} = ${note.value ?? ""}: 열 다시 표시`,
                 `${note.header} 열 다시 표시 (모든 행 ${note.value ?? ""})`,
               ),
             )}
@@ -94,7 +94,7 @@ export function ColumnNote({
               item(
                 note,
                 note.header,
-                `${note.header} — 열 다시 표시`,
+                `${note.header}: 열 다시 표시`,
                 `${note.header} 열 다시 표시 (값 없음)`,
               ),
             )}
@@ -110,6 +110,6 @@ export function ColumnNote({
         ) : null}
         {uniform.length || empty.length ? <span className="grid-colnote-scope">{scope}</span> : null}
       </div>
-    </details>
+    </div>
   );
 }

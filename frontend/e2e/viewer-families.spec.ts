@@ -93,7 +93,7 @@ test("Q-F3/Q-F4: Ctrl+Shift+V opens the viewer window; it follows J/K; closing i
   expect(popup.url()).not.toContain("token");
   await expect(popup.getByTestId("popout-shell")).toBeVisible();
   await expect(popup.getByRole("region", { name: "원본 뷰어" })).toBeVisible();
-  await expect(popup).toHaveTitle(/^뷰어 — .+/);
+  await expect(popup).toHaveTitle(/^뷰어: .+/);
   const firstTitle = await popup.title();
   // The main pane is a rail that says where the viewer is.
   await expect(page.getByTestId("viewer-popout-rail")).toBeVisible();
@@ -403,7 +403,10 @@ test("opening the same artifact index after re-import shows the replacement reco
       JSON.stringify({ artifacts: [], records_file: "records.jsonl", record_count: count }),
     );
 
-    await page.getByTestId("palette-button").click();
+    if (count === 1) {
+      await expect(page.getByTestId("landing")).toBeVisible();
+      await page.keyboard.press("Control+K");
+    } else await page.getByTestId("palette-button").click();
     await page.getByRole("combobox", { name: "명령 또는 검색어" }).fill("불러오기");
     await page.getByTestId("palette-case.import").click();
     const dialog = page.getByRole("dialog", { name: "불러오기" });

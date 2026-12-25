@@ -480,6 +480,30 @@ class PrefetchReviewTests(unittest.TestCase):
         short = b"MAM\x04" + struct.pack("<I", 64 * 65536) + block
         self.assertEqual(decompress_mam_prefetch(short)[1]["status"], "declared-size-exceeds-stream")
 
+    def test_intact_mam_left_undecoded_by_the_run_budget_is_not_called_corrupt(self) -> None:
+        """A spent run budget says nothing about the file: no corruption label, mismatch flag or residue note."""
+        from unittest import mock
+
+        from rapidtriage.artifacts.windows import prefetch
+
+        inner = build_pf(version=30, executable="A.EXE", paths=tool_paths("A.EXE"), run_times=BURST[:1], run_count=1, volumes=two_volumes())
+        with tempfile.TemporaryDirectory() as tmp_dir:
+            folder = Path(tmp_dir) / "Windows" / "Prefetch"
+            folder.mkdir(parents=True)
+            (folder / "A.EXE-00000001.pf").write_bytes(mam(inner))
+            with mock.patch.object(prefetch.mam, "MAM_RUN_OUTPUT_BUDGET", 1):
+                rows = list(WindowsPrefetchProvider().collect(Path(tmp_dir)))
+        self.assertEqual([row.artifact_type for row in rows], ["prefetch-invalid-content"])
+        details = rows[0].details
+        self.assertEqual(details["prefetch_decompression"]["status"], "run-budget-exhausted")
+        self.assertEqual(details["detected_content_kind"], "mam-not-decoded-run-budget")
+        self.assertEqual(details["prefetch_parse_status"], "run-budget-exhausted")
+        self.assertEqual(details["coverage_status"], "not-decoded-run-budget")
+        self.assertEqual(details["risk_flags"], ["prefetch-run-budget-exhausted"])
+        self.assertNotIn("(손상)", details["detected_content_label"])
+        self.assertNotIn("잔존물", details["note"])
+        self.assertFalse(details["execution_evidence"])
+
     def test_executable_entry_is_picked_before_the_inline_cap(self) -> None:
         """D5: the executable listed after the 1,000th file still resolves."""
         paths = [f"{VOLUME}\\WINDOWS\\SYSTEM32\\FILE{index:04d}.DLL" for index in range(MAX_REFERENCED_FILES + 20)]

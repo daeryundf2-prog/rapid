@@ -283,12 +283,24 @@ def decode_webcache(path: Path, *, max_rows: int = MAX_WEBCACHE_ROWS) -> WebCach
         return result
     result.errors.extend(database.errors)
     result.limitations.extend(database.limitations)
+    _decode_containers(path, database, result, max_rows=max_rows)
+    result.unreadable_pages = len({number for number, _reason in database.page_failures})
+    if result.unreadable_pages:
+        result.limitations.append(f"{result.unreadable_pages} pages unreadable or with a wrong checksum: rows may be missing or wrong")
+    if database.unchecked_pages:
+        result.limitations.append(
+            f"{len(database.unchecked_pages)} pages have no checksum (older page format, or written over): missing or wrong rows cannot be told"
+        )
+    return result
+
+
+def _decode_containers(path: Path, database: EseDatabase, result: WebCacheDecode, *, max_rows: int) -> None:
     tables = {table.name: table for table in database.tables}
     containers_table = tables.get("Containers")
     if containers_table is None:
         if database.tables:
             result.errors.append("containers-table-missing")
-        return result
+        return
     base_dirs = content_base_dirs(path)
     for container in _container_rows(database, containers_table, result):
         container_id = container.get("ContainerId")
@@ -346,10 +358,6 @@ def decode_webcache(path: Path, *, max_rows: int = MAX_WEBCACHE_ROWS) -> WebCach
             result.rows.append((artifact_type, timestamp, timestamp_kind, fields, f"Container_{container_id}", row.get("EntryId")))
         entry["row_count"] = row_count
         entry["error_count"] = int(entry.get("error_count") or 0) + error_count
-    result.unreadable_pages = len({number for number, _reason in database.page_failures})
-    if result.unreadable_pages:
-        result.limitations.append(f"{result.unreadable_pages} pages unreadable or with a wrong checksum: rows may be missing or wrong")
-    return result
 
 
 def _container_rows(database: EseDatabase, table: EseTable, result: WebCacheDecode) -> list[dict[str, Any]]:

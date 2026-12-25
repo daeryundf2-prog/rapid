@@ -10,6 +10,7 @@ import os
 import re
 import stat as stat_module
 import sys
+import threading
 from collections.abc import Callable, Iterable, Iterator, Mapping, Sequence
 from pathlib import Path
 from typing import NamedTuple
@@ -17,8 +18,14 @@ from typing import NamedTuple
 from .. import collection_index
 from ..collection_scope import CollectionScope, current_scope, scopes
 from ..e01_lazy import lazy_requested
-from ..link_safe_walk import RootLinkGuard, info_is_link, iter_files_no_links
+from ..link_safe_walk import (
+    RootLinkGuard,
+    entry_is_directory_link,
+    info_is_link,
+    iter_files_no_links,
+)
 from ..native_engines import collection_index_enabled
+from ..read_ahead import read_ahead
 from .categories import (
     _KNOWN_CATEGORY_EXTENSIONS,
     CATEGORY_RULES,
@@ -131,9 +138,14 @@ def sorted_evidence_files(root: Path) -> list[Path]:
     with scope.lock:
         cached = scope.sorted_files.get(root_key)
     if cached is None:
-        files = sorted(iter_evidence_files(root), key=lambda item: str(item).lower())
-        with scope.lock:
-            cached = scope.sorted_files.setdefault(root_key, files) if scope.active else files
+        with _walk_lock(scope, "sorted", root_key):
+            with scope.lock:
+                cached = scope.sorted_files.get(root_key)
+            if cached is None:
+                cached = sorted(iter_evidence_files(root), key=lambda item: str(item).lower())
+                with scope.lock:
+                    if scope.active:
+                        scope.sorted_files[root_key] = cached
     elif scope.index is not None and not lazy_requested():
         return [path for path in cached if collection_index.present(path)]
     return list(cached)
@@ -141,7 +153,10 @@ def sorted_evidence_files(root: Path) -> list[Path]:
 
 def _walk_evidence_paths(
     root: Path, pattern: str, *, on_lstat: Callable[[str, os.stat_result], None] | None = None
-) -> Iterable[tuple[Path, Path]]:
+) -> Iterable[tuple[Path, Path | str]]:
+    if pattern == "*" and _RGLOB_ORDER_KNOWN:
+        yield from _walk_every_path(root, on_lstat=on_lstat)
+        return
     # rglob yields file links (and descends junctions on Windows): skip any path
     # that leaves ``root`` through one, so the run never reads the analysis
     # server's own files through a link in the evidence.
@@ -156,6 +171,77 @@ def _walk_evidence_paths(
         if not guard.allows(path):
             continue
         yield path, relative
+
+
+# WHY: the order in which rglob lists a tree changed in Python 3.10-3.13 and evidence rows keep that order;
+# the walk below reproduces 3.12, the version of the Windows bundle.
+_RGLOB_ORDER_KNOWN = sys.version_info[:2] == (3, 12)
+
+
+def _walk_every_path(
+    root: Path, *, on_lstat: Callable[[str, os.stat_result], None] | None = None
+) -> Iterator[tuple[Path, str]]:
+    """The paths of ``_walk_evidence_paths(root, "*")`` in the same order, each folder listed once.
+
+    ``rglob`` lists every folder twice and the link guard then waits for one ``lstat`` per path;
+    here eight threads ask for them ahead of the loop.
+    """
+    guard = RootLinkGuard(root)
+
+    def attributes(listed: tuple[str, str]) -> os.stat_result | None:
+        try:
+            return os.lstat(listed[0])
+        except (OSError, ValueError):
+            return None
+
+    for (text, relative), info in read_ahead(_list_tree(root, guard), attributes):
+        if info is not None:
+            if on_lstat is not None:
+                on_lstat(text, info)
+            if info_is_link(info) and not guard.allows(text):
+                continue
+        yield root.with_segments(text), relative
+
+
+def _list_tree(root: Path, guard: RootLinkGuard) -> Iterator[tuple[str, str]]:
+    """``(path, path below root)`` of the entries of every folder a walk of ``root`` enters, without the
+    tool's own output folders; a link to a folder is entered when ``guard`` allows it, as ``rglob`` does."""
+
+    def entries_of(folder: str, relative: str) -> tuple[list[tuple[str, str]], list[tuple[str, str]]]:
+        listed: list[tuple[str, str]] = []
+        folders: list[tuple[str, str]] = []
+        try:
+            with os.scandir(folder or ".") as scan:
+                entries = list(scan)
+        except OSError:
+            return listed, folders
+        base = root / relative
+        for entry in entries:
+            name = entry.name
+            item = os.path.join(folder, name), os.path.join(relative, name)
+            if _relative_has_tool_output_dir(base, (name,)):
+                continue
+            listed.append(item)
+            try:
+                if entry.is_dir(follow_symlinks=False) and (
+                    not entry_is_directory_link(entry) or guard.allows(item[0])
+                ):
+                    folders.append(item)
+            except OSError:
+                pass  # WHY: an evidence entry that cannot be classified is listed but not entered, as pathlib does.
+        return listed, folders
+
+    text = str(root)
+    listed, folders = entries_of("" if text == "." else text, "")
+    yield from listed
+    pending = [folders]
+    while pending:
+        below: list[list[tuple[str, str]]] = []
+        for folder in pending.pop():
+            listed, folders = entries_of(*folder)
+            yield from listed
+            below.append(folders)
+        pending.extend(reversed(below))
 
 
 def _seed_stat_memo_locked(scope: CollectionScope, lstats: Mapping[str, os.stat_result]) -> None:
@@ -329,6 +415,7 @@ def disable_evidence_path_cache(root: Path | None = None) -> None:
         scope.index = None
     scope.snapshots.clear()
     scope.sorted_files.clear()
+    scope.shared.clear()
     scope.stats.clear()
     scope.resolves.clear()
 
@@ -534,6 +621,37 @@ def _evidence_cache_key(path: Path) -> str:
     return os.path.realpath(path) if os.name == "nt" else os.path.abspath(path)
 
 
+def _walk_lock(scope: CollectionScope, listing: str, root_key: str) -> threading.Lock:
+    with scope.lock:
+        return scope.walks[listing, root_key]
+
+
+def _walk_snapshot(root: Path, root_key: str, scope: CollectionScope) -> tuple[_EvidencePathSnapshot, str] | None:
+    """List ``root`` for the rest of the run; ``None`` when the run ended meanwhile.
+
+    The walk's ``lstat`` results join the memo only with its snapshot: a walk of a parent
+    folder published meanwhile must not end up with this walk's attributes.
+    """
+    lstats: dict[str, os.stat_result] = {}
+    entries = [
+        (_SnapshotPath(path), str(relative))
+        for path, relative in _walk_evidence_paths(root, "*", on_lstat=lstats.__setitem__)
+    ]
+    with scope.lock:
+        if not scope.active:
+            return None
+        located = _locate_evidence_snapshot(root, root_key, scope)
+        if located is None:
+            snapshot = _EvidencePathSnapshot(str(root), entries)
+            prefix = root_key.rstrip(os.sep) + os.sep
+            for key in [key for key in scope.snapshots if key.startswith(prefix)]:
+                del scope.snapshots[key]
+            scope.snapshots[root_key] = snapshot
+            _seed_stat_memo_locked(scope, lstats)
+            located = (snapshot, "")
+    return located
+
+
 def _cached_evidence_paths(root: Path, pattern: str) -> Iterable[Path] | None:
     """Answer ``iter_evidence_paths(root, pattern)`` from the run cache.
 
@@ -549,27 +667,15 @@ def _cached_evidence_paths(root: Path, pattern: str) -> Iterable[Path] | None:
     if located is None:
         if not root.is_dir():
             return None
-        # Walked outside the lock: on a mounted volume this takes minutes, and holding the lock
-        # here left the other scheduler workers waiting on one thread instead of collecting.
-        # The walk's lstat results stay with it until it is adopted: a concurrent walk of the
-        # same root that publishes first must not end up with this walk's attributes.
-        lstats: dict[str, os.stat_result] = {}
-        entries = [
-            (_SnapshotPath(path), str(relative))
-            for path, relative in _walk_evidence_paths(root, "*", on_lstat=lstats.__setitem__)
-        ]
-        with scope.lock:
-            if not scope.active:
-                return None
-            located = _locate_evidence_snapshot(root, root_key, scope)
+        # WHY: eight collectors start on the same evidence root at once; a walk per thread took their memory
+        # eight times over. The scope lock stays free: collectors that need no listing do not wait.
+        with _walk_lock(scope, "snapshot", root_key):
+            with scope.lock:
+                located = _locate_evidence_snapshot(root, root_key, scope)
             if located is None:
-                snapshot = _EvidencePathSnapshot(str(root), entries)
-                prefix = root_key.rstrip(os.sep) + os.sep
-                for key in [key for key in scope.snapshots if key.startswith(prefix)]:
-                    del scope.snapshots[key]
-                scope.snapshots[root_key] = snapshot
-                _seed_stat_memo_locked(scope, lstats)
-                located = (snapshot, "")
+                located = _walk_snapshot(root, root_key, scope)
+        if located is None:
+            return None
     snapshot, sub_relative = located
     matcher = None if pattern == "*" else _evidence_name_matcher(pattern)
     if not sub_relative:

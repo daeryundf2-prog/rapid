@@ -5,7 +5,8 @@ from __future__ import annotations
 import bisect
 from collections.abc import Callable, Iterable, Mapping, Sequence
 
-from ..ese import iter_ascii_runs, iter_utf16le_runs
+from ....core.text_runs import ascii_runs
+from ..ese import iter_utf16le_runs
 from .constants import STRING_CANDIDATE_LIMIT
 from .values import looks_like_executable_path, parse_timestamp_value
 
@@ -16,7 +17,7 @@ def iter_registry_like_string_occurrences(blob: bytes) -> Iterable[dict[str, obj
 
 
 def iter_ascii_string_occurrences(blob: bytes, *, min_chars: int = 5) -> Iterable[dict[str, object]]:
-    for offset, text in iter_ascii_runs(blob, min_chars=min_chars):
+    for offset, text in ascii_runs(blob, min_chars=min_chars):
         yield {"text": text, "offset": offset, "encoding": "ascii"}
 
 

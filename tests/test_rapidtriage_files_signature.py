@@ -1,6 +1,5 @@
 from __future__ import annotations
 
-import json
 import tempfile
 import unittest
 from pathlib import Path
@@ -8,6 +7,7 @@ from pathlib import Path
 from rapidtriage.artifacts.windows.filesystem.signature_mismatch import (
     collect_signature_mismatch_artifacts,
 )
+from rapidtriage.core.extraction_failures.deleted_listing import write_deleted_log
 from rapidtriage.core.files import run_files_scan
 
 
@@ -70,9 +70,12 @@ class FileSignatureMismatchTests(unittest.TestCase):
             swept.mkdir(parents=True)
             for name in ("100-old.txt", "101-tail.txt", "102-free.txt"):
                 (swept / name).write_bytes(b"SQLite format 3\x00" + bytes(range(1, 200)))
-            (Path(tmp) / "ads-map.json").write_text("{}", encoding="utf-8")
-            listed = [{"name": "100-old.txt", "start_reused": True}, {"name": "101-tail.txt", "start_reused": False}]
-            (Path(tmp) / "deleted-reused.json").write_text(json.dumps({"files": listed}), encoding="utf-8")
+            listed = [
+                {"output_path": f"_deleted_mft/{name}", "source_path": name, "path_state": "complete", "record": 100, "size": 215, "content": content,
+                 "content_clusters": 2, "reused_clusters": count, "start_reused": start}
+                for name, content, count, start in (("100-old.txt", "partly-reused", 1, True), ("101-tail.txt", "partly-reused", 1, False), ("102-free.txt", "free", 0, False))
+            ]
+            write_deleted_log(Path(tmp), "mft", listed)
             rows = {Path(row.path).name: row.details for row in collect_signature_mismatch_artifacts(swept.parent)}
             payload = run_files_scan(swept.parent)
         self.assertEqual(
@@ -118,13 +121,16 @@ class FileSignatureMismatchTests(unittest.TestCase):
             swept = Path(tmp) / "fs" / "_deleted_mft"
             swept.mkdir(parents=True)
             (swept / "9-photo.jpg").write_bytes(b"MZ\x90\x00" + bytes(200))
-            (Path(tmp) / "ads-map.json").write_text("{}", encoding="utf-8")
-            (Path(tmp) / "deleted-reused.json").write_text('{"files": [], "possible": [{"name": "9-photo.jpg", "start_reused": true}]}', encoding="utf-8")
+            write_deleted_log(Path(tmp), "mft", [{
+                "output_path": "_deleted_mft/9-photo.jpg", "source_path": "photo.jpg", "path_state": "complete", "record": 9, "size": 204, "content": "free",
+                "content_clusters": 1, "reused_clusters": 0, "start_reused": False, "possibly_reused_clusters": 1, "start_possibly_reused": True,
+            }])
             [row] = collect_signature_mismatch_artifacts(swept.parent)
             [candidate] = run_files_scan(swept.parent)["candidates"]
         self.assertEqual(row.details["mismatch_class"], "cross-category")
         self.assertIn("deleted-storage-possibly-reused", row.details["risk_flags"])
-        self.assertIn("확인되지 않습니다", candidate["recovery"]["limitations"][0])
+        self.assertTrue(any("확인되지 않습니다" in text for text in candidate["recovery"]["limitations"]))
+        self.assertEqual(candidate["recovery"]["confidence"], "low")
 
     def test_a_text_that_begins_with_the_letters_of_a_binary_format_is_text(self) -> None:
         with tempfile.TemporaryDirectory() as tmp:
@@ -140,6 +146,17 @@ class FileSignatureMismatchTests(unittest.TestCase):
                 (root / name).write_bytes((1).to_bytes(8, "little") + bytes(536))
             self.assertEqual(list(collect_signature_mismatch_artifacts(root)), [])
             self.assertEqual(run_files_scan(root)["summary"]["signature_mismatch_count"], 0)
+
+    def test_a_name_like_that_of_a_recovered_index_file_hides_nothing(self) -> None:
+        """A $I file starts with its version, 1 or 2; a program of such a name does not."""
+        names = {"2024-$Item.pdf", "2024-$IABCDEF.pdf"}
+        with tempfile.TemporaryDirectory() as tmp:
+            for name in names:
+                (Path(tmp) / name).write_bytes(b"MZ\x90\x00" + bytes(60))
+            rows = {Path(row.path).name: row.details["mismatch_class"] for row in collect_signature_mismatch_artifacts(Path(tmp))}
+            payload = run_files_scan(Path(tmp))
+        self.assertEqual(rows, dict.fromkeys(names, "cross-category"))
+        self.assertEqual({row["name"] for row in payload["signature_mismatch_candidates"]}, names)
 
     def test_a_disguised_file_recovered_from_an_emptied_bin_is_a_mismatch(self) -> None:
         """A $R file is the recycled file itself: only the $I file has a format of its own."""

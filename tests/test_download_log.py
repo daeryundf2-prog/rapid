@@ -97,6 +97,27 @@ class DownloadLogTests(unittest.TestCase):
             [(str(mail), "1", "1", "false"), (str(mail), "1", "1", "true"), (str(mail), "1", "2", "true")],
         )
 
+    def test_the_attachments_of_two_attached_mails_are_not_one_record(self) -> None:
+        message = EmailMessage()
+        message.set_content("body")
+        for name in ("one.txt", "two.txt"):
+            attached = EmailMessage()
+            attached.set_content("inner")
+            attached.add_attachment(name.encode(), maintype="application", subtype="octet-stream", filename=name)
+            message.add_attachment(attached)
+        mail = self.source.with_name("forwarded.eml")
+        mail.write_bytes(message.as_bytes())
+        client = self.client(KIM, tokens_file=self.tokens)
+        url = f"/api/runs/{self.run_id}/source-email-attachment"
+        taken = []
+        for within in (1, 2):
+            answer = client.get(url, params={"path": str(mail), "download": "true", "within": within})
+            self.assertEqual(answer.status_code, 200, answer.text)
+            taken.append(answer.content)
+        self.assertEqual(client.get(url, params={"path": str(mail)}).status_code, 200)
+        self.assertEqual(taken, [b"one.txt", b"two.txt"])
+        self.assertEqual([(row["within"], row["download"]) for row in self.records()], [("1", "true"), ("2", "true"), ("", "false")])
+
     def test_each_hex_range_taken_is_its_own_record_with_its_offset_and_length(self) -> None:
         client = self.client(KIM, tokens_file=self.tokens)
         url = f"/api/runs/{self.run_id}/source-hex-range"

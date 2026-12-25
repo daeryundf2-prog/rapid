@@ -2,10 +2,10 @@
 
 from __future__ import annotations
 
-from collections.abc import Mapping
+from collections.abc import Iterator, Mapping
 from pathlib import Path
 
-from ..artifact_profiles import iter_payload_records
+from ..artifact_profiles import iter_payload_records, payload_record_count
 from ..filetime import LOCAL_TIMEZONE_LABELS, event_timestamp_utc_ticks, is_date_only
 from ..provider_progress import stage_tick
 from .builder import STAGE_CHECK_EVENTS
@@ -20,10 +20,26 @@ from .field_map import (
     TIMELINE_AGGREGATE_TYPES,
     TIMELINE_BUILD_STAMP_FIELDS,
 )
+from .file_events import ListedMftRecords
 from .inventory import MAX_SUMMARY_LENGTH, InventoryKeyTimes
 from .stats import TimelineStats
 from .times import DATE_ONLY_NOTE, normalize_event_time
 from .timezones import detect_evidence_timezone
+
+_RECYCLE_BODY_TEXTS = {
+    "present": "대응 $R 본문 있음",
+    "missing": "대응 본문 없음($R 없음)",
+    "empty": "대응 $R 파일이 비어 있음",
+    "zero-filled": "대응 $R 파일의 내용이 전부 0",
+    "size-mismatch": "대응 $R 파일의 크기가 $I 기록과 다름",
+    "reused": "대응 $R 파일의 저장 자리를 나중에 다른 파일이 씀(원래 내용 아님)",
+    "partly-reused": "대응 $R 파일의 저장 자리 일부를 나중에 다른 파일이 씀(그 부분은 원래 내용 아님)",
+    "possibly-reused": "대응 $R 파일이 덮였을 가능성(다른 삭제 파일과 저장 자리가 겹침, 순서 확인 안 됨)",
+    "unconfirmed": "대응 $R 파일을 복구했지만 원래 내용인지 확인하지 못함",
+    "incomplete-copy": "대응 $R 파일을 이미지에서 끝까지 꺼내지 못함(사본이 불완전함)",
+    "unreadable": "대응 $R 파일을 읽지 못함",
+    "ambiguous": "이름이 같은 $I나 $R가 여럿이라 어느 파일의 본문인지 알 수 없음",
+}
 
 # What names one row under a shared key LastWrite (value, entry path, ...), first present wins.
 KEY_ROW_VALUE_FIELDS: tuple[str, ...] = ("application", "value_name", "name", "path", "raw_preview")
@@ -38,15 +54,27 @@ def extract_artifact_events(
     *,
     stats: TimelineStats | None = None,
 ) -> list[dict[str, object]]:
-    events: list[dict[str, object]] = []
+    return list(iter_artifact_events(payload, input_path, stats=stats))
+
+
+def iter_artifact_events(
+    payload: Mapping[str, object],
+    input_path: Path,
+    *,
+    stats: TimelineStats | None = None,
+    mft_records: ListedMftRecords | None = None,
+) -> Iterator[dict[str, object]]:
     inventory = InventoryKeyTimes()
     kind = str(payload.get("kind", ""))
     present_types = _payload_artifact_types(payload)
     # JSONL-backed run payloads keep only a preview inline; stream every row
     # (profile-expanded) from ``records_path`` instead. ``row_index`` matches
     # the case DB's ``/artifacts/<row_index>`` locator.
+    row_count = payload_record_count(payload)
     for row_index, artifact in enumerate(iter_payload_records(payload, payload_path=input_path)):
-        if row_index % STAGE_CHECK_EVENTS == 0 and stage_tick(f"타임라인 만드는 중 · {kind or input_path.name} 행", row_index):
+        if row_index % STAGE_CHECK_EVENTS == 0 and stage_tick(
+            f"타임라인 만드는 중 · {kind or input_path.name} 행", row_index, row_count
+        ):
             break
         artifact_type = str(artifact.get("artifact_type", "artifact"))
         artifact_path = str(artifact.get("path", ""))
@@ -85,6 +113,10 @@ def extract_artifact_events(
             if normalized is None:
                 continue
             timestamp, timezone, source_timezone = normalized
+            listed = None
+            if mft_records is not None and artifact_type == "mft-record":
+                listed = mft_records.same_event(artifact_path, details.get("record_number"), timestamp)
+                timestamp = listed[1] if listed else timestamp
             if detail_event.get("scope") == "inventory":
                 inventory.add(
                     artifact_type=artifact_type,
@@ -135,7 +167,7 @@ def extract_artifact_events(
                 + (" (지워진 기록)" if details.get("record_deleted_flag") else "")
                 + (DATE_ONLY_NOTE if date_only else ""),
                 "details": event_details,
-                "record_key": f"{artifact_path}|{identity}|{element_identity}",
+                "record_key": listed[0] if listed else f"{artifact_path}|{identity}|{element_identity}",
                 "_scope": detail_event.get("scope") or "row",
             }
             if detail_event.get("scope") == "key":
@@ -150,9 +182,8 @@ def extract_artifact_events(
                 event["labels"] = [event["timestamp_kind"], *dict.fromkeys(extra_labels)]
                 if stats is not None:
                     stats.label_merges[event_type] += len(event["labels"]) - 1
-            events.append(event)
-    events.extend(inventory.events(stats))
-    return events
+            yield event
+    yield from inventory.events(stats)
 
 
 def _payload_artifact_types(payload: Mapping[str, object]) -> set[str]:
@@ -182,7 +213,13 @@ def build_artifact_summary(artifact_type: str, artifact_path: str, context: Mapp
         ) if item)
     if artifact_type in {"email-message", "cloud-mail"}:
         people = " → ".join(str(item) for item in (context.get("from"), context.get("to")) if item)
-        return f"메일 발송: {' · '.join(item for item in (str(context.get('subject') or '(제목 없음)'), people) if item)}"
+        copy = " (Windows 검색 색인 사본)" if context.get("recovery_method") == "search-index" else ""
+        return f"메일 발송: {' · '.join(item for item in (str(context.get('subject') or '(제목 없음)'), people) if item)}{copy}"
+    if artifact_type == "cloud-sync-event" and context.get("operation_label"):
+        what = context.get("item_path") or context.get("account") or ""
+        return f"{context.get('client_label') or '클라우드 동기화'} {context['operation_label']}: {what}".rstrip(": ")
+    if artifact_type == "windows-search-missing-file":
+        return f"지금 증거에 없는 파일(Windows 검색 색인 기록): {context.get('item_path') or ''}"
     if artifact_type == "linux-journald-entry":
         return f"journald #{context.get('sequence_number', '')}"
     if artifact_type in EVENTLOG_TYPES:
@@ -202,30 +239,26 @@ def build_artifact_summary(artifact_type: str, artifact_path: str, context: Mapp
         name = Path(artifact_path).name or artifact_path
         original = str(context.get("original_path") or "")
         payload = str(context.get("paired_payload_path") or "")
-        bin_file, index = ("휴지통", "INFO2") if "$I" not in name.upper() else ("$R", "$I")
-        if context.get("recycle_body_status") == "missing":
-            body = f"대응 본문 없음({bin_file} 없음, 내용 복원 불가)"
-        elif context.get("recycle_body_status") == "present":
-            body = f"대응 {bin_file} 본문 있음: {Path(payload).name or payload}"
-        elif context.get("recycle_body_status") == "empty":
-            body = f"대응 {bin_file} 파일이 비어 있음(내용 복원 불가)"
-        elif context.get("recycle_body_status") == "zero-filled":
-            body = f"대응 {bin_file} 파일의 내용이 전부 0: {Path(payload).name or payload}"
-        elif context.get("recycle_body_status") == "size-mismatch":
-            body = f"대응 {bin_file} 파일의 크기가 {index} 기록과 다름: {Path(payload).name or payload}"
-        elif context.get("recycle_body_status") == "reused":
-            body = f"대응 {bin_file} 파일의 저장 자리를 다른 파일이 씀(원래 내용 아님): {Path(payload).name or payload}"
-        elif context.get("recycle_body_status") == "possibly-reused":
-            body = f"대응 {bin_file} 파일이 덮였을 가능성(다른 삭제 파일과 저장 자리가 겹침, 순서 확인 안 됨): {Path(payload).name or payload}"
-        else:
-            body = ""
+        status = str(context.get("recycle_body_status") or "")
+        body = _RECYCLE_BODY_TEXTS.get(status, "")
+        if "$I" not in name.upper():
+            body = body.replace("$R", "휴지통").replace("$I", "INFO2")
+        if body and payload:
+            body = f"{body}: {Path(payload).name or payload}"
+        if status == "folder-files":
+            body = f"지워진 폴더 안에 있던 파일 {context.get('recovered_folder_file_count')}개를 복구함"
+        if body and context.get("recycle_body_note_ko"):
+            body = f"{body}. {context['recycle_body_note_ko']}"
+        if status != "present" and context.get("original_path_in_evidence") is True:
+            there, kind = ("폴더가", "폴더") if context.get("original_path_kind") == "folder" else ("파일이", "파일")
+            body = f"{body}. 원래 위치에 {there} 있음(되돌렸거나 다시 만든 {kind})"
         bits = [name, original, f"— {body}" if body else ""]
         return f"Artifact event: {artifact_type} {' '.join(bit for bit in bits if bit)}"
     if artifact_type == "usb-setupapi-device-install-candidate":
         bits = [
             "SetupAPI device install section start:",
             str(context.get("device_id") or Path(artifact_path).name),
-            f"— 원문 현지 시각 {context.get('section_start')}" if context.get("section_start") else "",
+            f"원문 현지 시각 {context.get('section_start')}" if context.get("section_start") else "",
             "(시간대 미확정: UTC 오프셋 없음)",
         ]
         return " ".join(bit for bit in bits if bit)

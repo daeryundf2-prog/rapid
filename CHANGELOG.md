@@ -4,6 +4,32 @@
 
 ### Added
 
+- `scripts/public-image-eval.py` compares a Rapid run of a public disk image with Sleuth Kit
+  and independent parsers in one command, and `scripts/public-nist-leakage-answers.py` checks
+  a run of the NIST Data Leakage image against NIST's published answers: 196 of 274 items
+  found, 78 missing, 0 wrong, measured before the mailbox, `Windows.edb` mail, Google Drive log
+  and ShimCache readers of this release. The mismatches and gaps are listed in
+  `docs/public-image-validation.md`, round three.
+- Outlook PST and OST files are read without any external tool: ANSI and Unicode PST, and the OST
+  of Outlook 2013 and later. Messages, attachments, embedded mails, calendar items (with changed
+  occurrences), contacts and distribution lists appear as rows, every item and its attached
+  documents are searchable, and a row opens in the viewer as a mail. Each row names the mailbox,
+  folder and node id. Mails that are still stored but in no folder list are marked `orphan`; free
+  space is not searched. Damage costs only the damaged item and is counted and named in the mail
+  container row and the run warnings. `RAPIDTRIAGE_EMAIL_EXTERNAL_TOOLS=1` still switches to an
+  installed pffexport or readpst; the statuses `tool-missing` and `disabled` are gone, and the
+  string inventory (`email-mailbox`) of a PST/OST is written only when the file cannot be read.
+- The console explains failures and gives support without a terminal. A failed, interrupted or
+  partial run shows its Korean cause and next action in the run list, the intake page and the
+  processing page, with the code and the recorded error text folded; a run with errors or warnings
+  shows their count, linked to 처리 문제. The top bar's colour menu is now 설정: colour mode, reviewer
+  name, the usage-record switch with its state, version, the Korean manual and 지원 파일 받기
+  (`GET /api/support-bundle`). The first verdict or note without a reviewer name asks for it once.
+  New runs check the output folder first and show the reason beside the field. The report dialog
+  offers every template with its limits (`GET /api/case-report/templates`), 감정서 초안 included, and
+  the reviewer bundle's SHA-256 is shown where it is made. `GET /api/runs` adds `problem_counts`;
+  `failure` is also set for partial and interrupted runs. 처리 문제 counts each item by its own level:
+  a failed result check is an error, and notices are no longer counted as warnings.
 - A `$MFT`, `$LogFile`, `$I30`, change journal, Recycle Bin or exported stream file that cannot be opened is an error row, no
   longer an empty result; files the signature check could not open are counted and named.
 - Deleted visits, cookies and searches of `index.dat` and WebCache are marked as deleted records in the timeline, the user
@@ -31,6 +57,23 @@
   restored by identity, viewer history survives a grid refresh, deleting a case
   no longer reports an error, the case wizard keeps processing groups, detections
   open their event, and stopped runs show what they finished.
+- A run in which a stage failed or was cut short is 일부 완료 everywhere: run list, console, reports and
+  the command line, also after the run is reopened, resumed or imported. One sentence names the stage
+  and what the results lack, for example that the browser traces are missing or that search works
+  without an index. Runs recorded before this change are read the same way. A missing optional tool
+  stays a notice. `rapidtriage run` still exits 0 for such a run (130 after a cancel, 1 for a carve step
+  that skipped input); scripts read `outcome` in `rapidtriage-run-plan.json`. Resuming after a failed
+  collector now rebuilds the timeline and indicators that lacked its rows.
+- A finished run folder can be opened from another path or under another name: its files are read from
+  where it is now, and verdicts and notes made on it are shown. They follow what the folder itself
+  records, so verdicts of a different run are never attached; the intake page names verdicts in the
+  folder that could not be assigned (`other_cases` in `GET /api/runs/{id}/review-counts`).
+- A single case can be removed from the case list (케이스 지우기, `DELETE /api/cases/{id}`). Only the case
+  record and its links to runs go; the dialog lists the evidence and result folders that stay, the
+  runs keep their verdicts, and the removal is written to the case audit trail. A case with a run or
+  an evidence hash in progress is not removed.
+- Step messages, problem details and plan notes that older runs recorded in English, and common file
+  and database errors, are shown in Korean. The recorded files keep their text.
 - FAT12, FAT16, FAT32 and exFAT partitions of E01 and raw images (USB sticks, SD cards, dashcam
   cards) are extracted without Sleuth Kit, also when the media has no partition table or the raw
   image is split into parts. Raw images with an NTFS partition no longer need Sleuth Kit either.
@@ -40,12 +83,79 @@
   parent is gone, are found in the free space. Logical drives of an extended partition are listed. Damaged entries (looping or shared
   cluster chains, sizes past the volume, unreadable sectors) are skipped, counted and named in the
   warnings. A BitLocker To Go stick is named as encrypted: only its unencrypted reader files are there.
+- Mails that Windows Search indexed are read from `Windows.edb` (Windows 7 to 10) and `Windows.db`
+  (Windows 11), so a mail deleted from the mailbox can still be found: subject, sender, recipients,
+  sent and received time, folder, conversation, attachment names and sizes, and the beginning of the
+  body (up to 1,024 characters). The rows are ordinary mail rows with their own node,
+  이메일 사본(Windows 검색 색인), and say that they come from the index; the same mail in a PST or OST
+  is not hidden and not matched. Calendar items and contacts of the index are counted, not listed.
+  What could not be read of an index is counted in the notes of the collector.
+- Files and folders that Windows Search indexed are listed one by one instead of as text fragments:
+  path, size, created, modified and accessed time, time of indexing, owner, kind and the beginning of
+  the text. When the evidence is a whole volume, files that are no longer in it get a node of their
+  own, 지금 증거에 없는 파일, and only their times go on the timeline. Other volumes, folders left empty,
+  triage collections and incomplete extractions are not judged. Web pages (Internet Explorer, Edge)
+  and Sticky Notes of the index are listed too. Text fragments of `Windows.edb` appear only when its
+  table cannot be read. At most 50,000 files that the evidence still holds and 100,000 other files
+  are listed per index, and the notes give the number left out.
+- The log of the older Google Drive client (`sync_log.log` of Google Drive and Backup and Sync, with
+  rotated files) gives rows for account sign-in and sign-out, files appearing, renamed or deleted in
+  the sync folder, finished uploads, downloads and deletions, sharing set and ended, and uploads without a
+  recorded end, with the log's own time zone, the file's MD5 and modified time where logged. Lines in
+  an unknown format are counted on the client's inventory row.
+- The FAT and exFAT reader was compared with Sleuth Kit on 17 public images of real sticks, camera cards
+  and test volumes (7,363 files). From the NIST Data Leakage media it returns all 5 documents of the
+  exFAT stick and all 17 deleted documents of the quick-formatted FAT32 stick, equal by SHA-1. See
+  `docs/public-image-validation.md` for the differences.
+- Files deleted from a FAT or exFAT volume are marked as deleted in the file list, timeline and case
+  database, with their old path and stored times. Deleted files whose content is gone are listed with
+  name, size and times. An old name left by a rename is not counted as a deleted file.
+- FAT times carry no time zone. The file list, timeline, report and console show them as written
+  (현지(미확정)) and never shift them, and a last access is shown as a date.
+- UDF and ISO 9660 discs (E01, raw and `.iso`) are extracted without external tools. Files deleted or
+  renamed on a CD-R written like a USB stick, or left out of a later session, are recovered from the
+  records the disc still holds, with name, times and content as they were. From the NIST Data Leakage
+  CD-R all 17 deleted documents are recovered, equal by SHA-1. Discs with a sparing table (some CD-RW,
+  DVD-RW and DVD-RAM) are refused with the reason.
 - The run report names the partitions of an image that were not extracted. An image with NTFS and
   FAT partitions still extracts the NTFS one unless a start sector is given.
+- 메일 is an entry of its own in the console tree and a tile on the intake page. It counts every
+  message once (EML, MBOX, MSG, mails in a ZIP, PST/OST, mail programs, cloud exports) and opens exactly
+  those rows. The list shows 시각, 보낸 사람, 받는 사람, 제목, 첨부 and 폴더; several recipients read
+  `이영희 외 3명` with the whole list in the tooltip. The viewer is titled by the subject and shows the
+  date in the display time zone, with the header as written below it. A search hit in a mail is named
+  by its subject and typed 메일; a hit in an attachment is named by the file, with the mail's subject
+  as its source. The repeated subject column, the 문서/메일 색인 entry under 메신저·메일 and the
+  conversation block of a single mail are gone.
+- The search index now holds the text of PST/OST items and their attachments. Rebuild the index of
+  an existing case (색인 만들기); older indexes are reported as stale.
+- An attachment of a mail (EML, MBOX, MSG, mails in a ZIP, PST/OST) can be saved from the mail view
+  with 저장, and so can the attachments of a mail or MSG file that is attached to it. The whole
+  attachment is written under its own name, its SHA-256 is shown after saving, and the
+  export is recorded in the case's audit events. Outlook attachments over 1 MB are no longer refused;
+  the limits are 1 GB per Outlook attachment, 256 MB per EML or MBOX message and 64 MB per attached
+  MSG file.
+- The mail list opens in time order, oldest first, also when mails of several sources are mixed
+  (`GET /artifacts?sort=timestamp` accepts several `kind`). Time conditions now also apply to EML,
+  MBOX and PST/OST mails.
+- The intake overview shows tiles only for questions with records. The others are named in one line,
+  기록 없음, and those whose source was not processed, or only in part, in a second one, 처리하지 않음.
 - Alternate data streams of NTFS images are recovered without Sleuth Kit, up to 1 MB each and
   50,000 per partition. `Zone.Identifier` rows (where a file was downloaded from) now also appear
   for E01 and raw images read by the built-in reader. Streams of deleted files are not recovered,
   and streams over a limit or that cannot be read are counted in the warnings.
+- Files that exist on an NTFS image read without Sleuth Kit show the created, modified, accessed and
+  changed times of the original in the file list, the timeline and the reports, to 100 ns, instead of the
+  time of the extracted copy. A file whose record cannot be read still says that its time is that of
+  the copy. A verdict made on such a file follows it when an older run is processed again.
+- The change journal of an NTFS image (`$UsnJrnl`) is extracted in a normal run. Renames of documents,
+  pictures, videos, archives, mails and databases are found in the whole journal, the newest 5,000 per
+  volume; of other changes the first 5,000 records are listed, as before. From the NIST Data
+  Leakage PC all 48 renames of the answer key are listed.
+- The file list of 전체 처리, which covers the `Users` folder, now has the deleted files that were in it
+  or whose folder is unknown, and with Sleuth Kit also the recorded times, alternate streams, empty files
+  and files with long paths. The list of a 복구 run had only the Recycle Bin; it now has the deleted files
+  of every folder.
 - Linux package history: installs, upgrades and removals from the `apt` and `dnf` logs, with the command and
   user where recorded.
 - Linux systemd timers, and password settings from `shadow` (method, last change, expiry; never the hash).
@@ -127,7 +237,17 @@
 - `rapidtriage --version`; `/api/health` and doctor show the version too.
 - Mails (EML, EMLX, mbox) and documents inside ZIP files are read without unpacking them: mail
   rows, search text, timeline events and the viewer use the path `archive.zip::member`. What a ZIP
-  keeps unread (encrypted, damaged, Outlook or nested archives) is reported.
+  keeps unread (encrypted, damaged, over a limit or nested archives) is reported.
+- Outlook MSG files (mails dragged out of Outlook) and OFT templates are read as mails instead of as
+  loose strings: subject, sender and recipients with their SMTP addresses, times, transport headers,
+  text, HTML and RTF body, attachments with SHA-256, embedded messages, calendar items, contacts and
+  tasks, from Unicode and ANSI files (the row says when a code page was guessed). They are searchable
+  with their attached documents, and the viewer opens the file as a mail while hex and download keep
+  the original bytes. MSG files attached to other mails are read too, and MSG, PST and OST files
+  inside a ZIP are read without unpacking it, up to 256 MB each. Damage costs only the damaged part
+  and is named in the row and the run warnings; a file that is no Outlook item keeps its string
+  inventory. Task rows, of mailboxes too, have status, dates, owner and progress. OLE documents (DOC,
+  XLS, PPT, HWP) go through the same reader, which now stops at looping sector chains and folders.
 - The text of mail attachments is searchable, including documents in attached ZIP files. The report
   counts the attachments and says why the others were not read.
 - `ntfs-meta` works without Sleuth Kit: a built-in reader extracts `$MFT`, `$UsnJrnl:$J` and
@@ -446,6 +566,41 @@
 
 ### Changed
 
+- `body_sha256` of HTML mail in EML, EMLX and mbox files and in cloud mail exports differs from earlier releases: the
+  text it is taken from has character references (`&nbsp;`) decoded and no comments, scripts or style sheets. Compare a
+  hash cited in an earlier report with a run of that release. PST, OST and MSG rows are not affected.
+- 파일이 많은 증거를 더 빠르고 적은 메모리로 처리합니다. 수집기 여러 개가 같은 폴더를 동시에 훑던 것을
+  한 번으로 줄였고, 파일 앞부분은 여덟 개씩 미리 읽습니다. 파일 목록과 타임라인 이벤트는 메모리 대신
+  출력 폴더의 임시 파일에 두고, 단계가 끝나면 지웁니다. 16 MB가 넘는 문서 본문은 최대 네 개의 연결이
+  나누어 색인합니다. 검색 결과와 출력 행은 이전과 같습니다. 실행, 파일 시스템, 메일 행도 Rust로
+  기록합니다(`RAPIDTRIAGE_ROW_ENGINE=python`으로 끔). numpy가 CPU 수만큼 예약하던 메모리는
+  스레드 하나 몫으로 줄였습니다(`OPENBLAS_NUM_THREADS`를 정하면 그 값을 씁니다).
+- 실행 중인 단계가 최근 1분의 속도와 그 단계의 남은 시간을 보여 줍니다. 전체 수를 모르거나 진행이 멈추면
+  남은 시간을 적지 않습니다. `rapidtriage run`은 콘솔에서 이 내용을 한 줄로 보여 주고, 진행 파일은
+  실행 중인 작업의 `phase`에 수치를 적습니다.
+- 콘솔의 질문 항목(실행, 삭제·은닉, 문서, 다운로드 등)과 접수 화면의 타일은 숫자만큼의 행을 그대로 엽니다. 삭제·은닉은
+  삭제된 파일을 하나씩 한 번만 세어 먼저 보여 주고, 휴지통과 숨은 스트림은 그 아래에 둡니다. 다운로드 항목은 브라우저
+  다운로드와 인터넷에서 받은 표시(Zone.Identifier)를 함께 엽니다. 손상된 기록만 있으면 0건 옆에 그렇다고 적습니다.
+  API는 `/tree`의 `questions`와 `/files?scope=deleted`, 파일 출력은 `summary.deleted_file_count`를 더했습니다.
+- 콘솔의 모든 경로는 `증거 이름 › \증거 안의 위치`로 나오고, 삭제된 파일은 삭제되기 전의 이름과 위치로 적습니다. 경로 복사,
+  인용, 목록 CSV, 보고서 초안도 같은 경로를 씁니다. 추출한 파일이 이 PC의 어디에 있는지는 메타 탭의 추출 사본 위치에서 봅니다.
+  결과 파일에 저장되는 경로와 번호는 그대로입니다. 파일 목록의 삭제 전 경로 열은 경로 열과 같아져 없앴습니다.
+- 보고서 내보내기 창은 분석관 이름을 미리 채우고, 끝나면 닫힙니다. 만든 파일은 내보내기 이력에 표시됩니다.
+- 처리 중 생긴 오류, 경고, 한계는 처리 화면의 처리 문제 한 곳에 한 번씩만 나오고, 보고서와 같은 문장으로 적습니다. 첫 화면과
+  접수 화면의 먼저 할 일은 같은 건수를 쓰고 그 목록으로 갑니다. 접수 화면의 공개 사항 카드는 이 목록으로 옮겨 없앴습니다.
+- 문서 목록은 메일과 문서(DOCX, HWP, PDF, XLSX 등)를 먼저, 텍스트와 로그를 뒤에 보여 줍니다. 건수는 그대로입니다.
+  API는 `/docs?order=documents-first`를 더했고, 주지 않으면 이전 순서입니다.
+- 전체 아티팩트 엑셀의 첫 열은 증거 경로이고, 이 PC의 추출 사본 위치는 마지막 열입니다. 고른 행을 추출한 목록 파일에는
+  `evidence_path`를 더했습니다.
+- 케이스 만들기의 마지막 단계는 모드, 출력 폴더, 읽기 전용, 증거 표만 보여 주고 처리 그룹과 입력 종류는 고급 옵션에 둡니다.
+  찾아보기는 드라이브 목록에서 시작하고, 증거 종류는 고른 파일에 맞춰 바뀝니다.
+- 증거 해시는 기본으로 계산하고 진행률과 남은 시간을 보여 줍니다. 다른 처리 작업이 도는 동안에도 새 케이스와 처리 작업을 넣을 수 있고,
+  차례가 되면 시작합니다. 케이스 폴더와 출력 폴더도 찾아보기로 고릅니다.
+- 출력 드라이브의 공간이 부족하거나, 쓸 수 없거나, 경로가 너무 길거나, 이미 처리 결과가 있는 폴더이면 시작 전에 이유를 알려 줍니다.
+  이미지의 파일을 다 꺼내지 못한 처리 작업은 완료가 아니라 일부 완료이고, 꺼내지 못한 개수와 이유를 화면과 보고서에 적습니다.
+- 메타 탭의 항목 이름과 값, 뷰어의 한계 안내를 한국어로 적습니다. 콘솔 전체에서 분석관과 검토자라는 말만 씁니다.
+- 문서 검색과 문서 목록에 DOCM, DOTX, DOT, XLSM, XLT, PPTM, PPSX, PPS, HWT가 들어갑니다. XLSB와 NXL은 본문을 읽지 않는다는
+  표시와 함께 목록에 나옵니다.
 - API access fixes. `GET /api/runs/{id}/report` (the text report) needs the `export` grant with case grants and
   leaves a download record, like the other report files. `source-hex-range` download records name the `offset` and
   `length`, so each range read is its own record. A retry ("이어서 실행"/"처음부터 다시") of a case run is linked to the
@@ -475,7 +630,7 @@
   and a carved file whose signature or length matched is `partial`. `validated_missing` says in
   Korean what is absent.
 - The console shows less at once. 접수 leads with 먼저 할 일, 브리핑 and 사건 개요, then the
-  case cards (공개 사항, 증거 소스, 케이스 요약 노트 and 키워드 일치 start folded), and its header
+  case cards (증거 소스, 케이스 요약 노트 and 키워드 일치 start folded), and its header
   links the number of processing warnings to 처리. 처리 lists what went wrong before the plan and
   folds a plan whose every task finished; a failed, partial or cancelled task keeps it open.
   보고 is one page without a left panel, and 내보내기 이력 lists every file in the run's output
@@ -534,6 +689,15 @@
   poster leaves a placeholder without downloading the full video (#149, #151).
 - README starts with a Korean section for analysts. The English guide no longer describes screens
   that were removed.
+- A run on a disk image takes less time, with the same rows. On evidence with more than 5,000 files the
+  collectors run in several worker processes; their number follows the memory of the PC (two with 8 GB, six
+  with 16 GB) and the memory cap. `RAPIDTRIAGE_ARTIFACT_PROCESSES=0` keeps them in one process, `1` always
+  uses workers. A collector whose worker process crashes is reported as failed; the others finish.
+- Web shell candidates, browser summaries and user profile rows keep their `artifact_id` when the same image
+  is run again, and a decision on them carries over: times and file numbers of the extracted copy no longer
+  count (`content-sha256-v4`). Other rows keep their id; decisions of earlier runs still match. For image
+  evidence `source_accessed_at`, `source_metadata_changed_at` and `profile_modified_at` are no longer shown:
+  they were the times RapidTriage read and created the copy.
 - Common row and viewer actions, including citation copying, remain on the first menu
   level. Advanced actions open a submenu that retains the same target. The search
   field, tree filter, help and run controls identify their scope (#148). Artifact
@@ -631,6 +795,18 @@
   13 px, titles step 14, 18 and 24 px (`--fs-table`, `--fs-figure` added),
   the dark surfaces are further apart and input borders are at least 3:1
   (`frontend/src/tokens/tokens.test.ts`, `components/VerdictGlyph.test.tsx`).
+- Case reports read like a report. They name the evidence, then list the findings by time or tag, each with its
+  place inside the evidence, KST and UTC times, state, key values, excerpt or picture, verdict and citation, then
+  the limits that bear on them and an empty conclusion. Processing record, program, every recorded limit, hashes
+  and file locations are in appendices. An empty cover field is a blank line, filled from the case when it has a
+  value. Limits are Korean sentences; a key without one is listed as 내부 코드 in the appendix. The automatic run
+  report and the page of the reviewer bundle follow the same layout.
+
+- Report files print properly: A4 with the case number, report number and page count on every page, table headers
+  that repeat, headings and pictures that stay with their table, and Korean fonts inside the PDF. The Word file
+  uses styles, so it can be edited as a whole. The export dialog offers PDF first and always asks for the
+  organisation and the client.
+
 - Console frame and small screens (design overhaul ②, F23/F24/F29): no stage
   rail before a case is open; on the timeline and search the evidence tree
   starts folded to a 36 px strip that names the current location
@@ -875,6 +1051,66 @@
 
 ### Fixed
 
+- File times of FAT, exFAT and ISO 9660 images extracted with Sleuth Kit were called UTC, so Korean local times were
+  nine hours off in the timeline and the report, and the day of the last access became midnight UTC. They are the times
+  the volume records now, as with the built-in reader: a zone only where exFAT records one. Affected were raw, split and
+  virtual disks on a computer with Sleuth Kit, and E01 images with `RAPIDTRIAGE_E01_ENGINE=external` or where the
+  built-in reader could not be used; `--resume` corrects earlier results.
+- A mail date with a 12-hour clock (`Jan 15, 2024, 1:30:00 PM UTC` in an export, `1:30:00 PM +0900` in a header) was read
+  as the morning and lost its zone. Mail files, mail folders and cloud exports show the afternoon now.
+- A resumed run that collects a kind again with a newer parser keeps review marks and bookmarks on their artifact rows
+  when the evidence is unchanged and the recorded names, times and values of the row agree. A mark whose row cannot be
+  told for certain, or whose recorded value was corrected, is listed as not carried over.
+- A time without a known zone is listed under `from`/`to` when every UTC offset puts it inside, in the lists, the
+  timeline, the action API and the search. The lists count the rows only their zone decides about as `time_undecided_rows`,
+  the search names their number for the asked range.
+- A review mark no longer waits while an import into the same case database hashes files and extracts texts. If the
+  database stays locked, the mark is refused with 503 and what to do, not with an error 500.
+- Another USB stick at the same drive letter is no longer processed into the output folder of the first one. Files with
+  another time are compared by content; the output folder check names how many it could not compare.
+- A message without a time zone no longer hides that the messages around it run backwards; comparisons its missing zone
+  leaves open are counted in the run warnings.
+- A OneDrive folder in the evidence ended the whole run, because it carries a reparse point that is no link. Its files
+  are read and counted now.
+- One unreadable `$R` file emptied the whole Windows file system kind. Its row stays with the state 읽지 못함, and the
+  number of such files is named. Two recovered Recycle Bin entries of one name claim no body; the candidates are listed.
+- The program of a jump list was emptied when its shortcut names the folder with `%windir%` or `%ProgramFiles%`.
+- An American zone name (`CST`, `EST`, `PST`) in a mobile or cloud export cell is not read as US time, because other
+  countries use the same names: the wall clock stays, with `zone-name-unresolved`. A numeric offset still decides, and the
+  Date header of a mail follows RFC 5322.
+- Three people in one participant cell with commas and semicolons became two; a list that does not settle what its comma
+  means carries `participants_status`.
+- A Windows 7 sticky note whose text is cut off in the file says so, with both sizes.
+- A Google Drive permission change without a sharing state in the log is a permission change, not a share.
+- Windows parsers: a Recycle Bin folder spelled `$RECYCLE.BIN` (removable or non-system NTFS volumes) is now
+  found on case-sensitive hosts instead of yielding no `recycle-bin-entry` rows. An intact MAM Prefetch left
+  undecoded because the run's 256 MiB decode budget was spent is labelled `mam-not-decoded-run-budget`
+  (`prefetch_parse_status=run-budget-exhausted`) instead of corrupt, without the invalid-content and
+  signature-mismatch flags or the cluster-residue note. ShimCache picks the Windows 8/8.1/10/10-Creators layout
+  from the header-size DWORD (0x80/0x30/0x34), so a Windows 10 cache whose second entry starts at 0x80 is no
+  longer decoded as Windows 8.1 with its first entry dropped.
+- Report outputs: the whole-run artifact workbook gives each `details` field of an artifact row its own
+  column (labels and timestamp-first order apply; nested values are JSON, not Python text), and its cover
+  states that the time basis differs by row and names the evidence time zone the run recorded instead of
+  always saying UTC. A run import with a case ID such as `CASE 01` files its rows under the normalized
+  `CASE-01` case instead of failing. `timeline-export --reviewed-status` stops with an error instead of
+  silently filtering on review marks run timeline events never carry. Case reports read the run audit past
+  a long `provenance.media_hash_files` list, so the tool version and source hash are no longer reported as
+  unknown for runs with many hashed media files. The telemetry export writes `events.jsonl` as the exact
+  bytes its manifest hash covers on every platform.
+- Source reading: a Windows `pffexport.EXE`/`readpst.exe` gets its own arguments (it ran without `-f`/`-t`/`-o` and
+  the container was marked normalized with 0 messages), and a tool that exits 0 without writing any export file
+  is now `failed`, not `normalized`. A BOM-less UTF-8 or ANSI `REGEDIT4` export of even length is no longer read
+  as UTF-16 by the KakaoTalk collectors (DeviceInfo and user-ID values were lost). KakaoTalk database, picture and
+  macOS container detection reads folder names below the evidence root; the root's own folders count only as exact
+  KakaoTalk data folders (`Kakao\KakaoTalk`, `Local\Kakao`, `Roaming\Kakao`, `AppData`, the received-files folder, a
+  macOS container or `Application Support/KakaoTalk`), so a case folder such as `kakaotalk_2024` or `cases\Kakao` no
+  longer turns every `.db`/`.edb`/`.dat` or AppData picture into KakaoTalk data, while a root picked inside the
+  KakaoTalk folders still is. The Firefox profile summary (Windows and macOS) now carries the places.sqlite downloads
+  (`download_count`, `downloads`, unified timeline; unreadable download annotations add a parse-error row and keep
+  the history); on Windows it is then the `browser-history-downloads` aggregate, which the timeline skips beside the
+  per-row download records. Chrome 16–25 download end times (Unix seconds) are no longer read as WebKit times (1601
+  dates), and a Thunderbird mbox message cut by the read limit is marked `message_truncated`.
 - **Files stored compressed by NTFS could be extracted with a wrong end, and so with a wrong hash, without a warning.**
   The last part (up to 64 KB) stayed packed when its stored size was equal to the rest of the file; the file size was
   right. In the NIST "Hacking Case" this hit 212 of 2,203 compressed files. Affected were E01, raw and virtual disk images
@@ -963,17 +1199,22 @@
   reused-deleted list and on-demand tree records move to `native-partial-<n>`; a Sleuth Kit result stays where it is.
   A queued or running job no longer shows the progress and outputs of the earlier run in its folder.
 - Checked against the published answers of the NIST "Data Leakage Case" (Windows 7), a run now also lists:
-  the rows of `Windows.edb` (indexed files, Internet Explorer pages, and messages that are gone from the
-  mailbox), what was in a Recycle Bin that has been emptied, Sticky Notes of Windows 7 (`StickyNotes.snt`),
+  what was in a Recycle Bin that has been emptied, Sticky Notes of Windows 7 (`StickyNotes.snt`),
   documents opened in Office (`Office\Recent\*.LNK`), searches made in Internet Explorer and Firefox, Office
   files and archives behind a text, sound, video or OneNote extension, the service pack and Internet
-  Explorer version, volume labels with their serial numbers, the files that shadow copies and backups leave
-  out, and the transfers, deletions and account in the log of the retired Google Drive client.
-- A run says that an image's change journal (`$UsnJrnl`) was not read and which analysis reads it, names the
-  recovered deleted files whose space other files use now, and names a file system it cannot read instead of
-  reporting that `ewfmount` failed. A `$R` file of the Recycle Bin among those files is no longer called its content, and
-  a header that belongs to the newer file is marked as such.
-  This now also covers deleted files that were stored compressed, and space of an NTFS volume that a later file used and was then
+  Explorer version, volume labels with their serial numbers, and the files that shadow copies and backups
+  leave out.
+- A `$R` file of the Recycle Bin is no longer called the content of the deleted file when it is empty, holds only
+  zeros, has another size than recorded, or lies in space that other files have used since. The timeline, the run report and
+  the case report say which of these it is, and whether other files use all or a part of that space. An emptied folder is
+  named by its recovered files, and a file the image extraction cut is an incomplete copy, not an empty one.
+  Content that was itself deleted and recovered is
+  named also for an item still in the bin, and a folder that only recovered files brought back is not called there again.
+- A database page of `Windows.edb`, `WebCacheV01.dat`, `SRUDB.dat` or a Windows Mail store that other data was written
+  over is reported as unreadable, and each of them says how many of its pages have no checksum.
+- A run says when a copied evidence folder has a `$MFT` but no change journal (`$UsnJrnl`), and names a file system
+  it cannot read instead of reporting that `ewfmount` failed.
+- A deleted file whose space a later file took is named. This covers files that were stored compressed, and space of an NTFS volume that a later file used and was then
   deleted from, when the file times and the order of deletions agree (124 instead of 60 files in the NIST "Data Leakage Case").
   Where they do not agree, on a volume whose `$LogFile` was reset, on FAT and exFAT, and where only the end of a picture or
   PDF still fits its extension, the file is marked as possibly overwritten. An overwritten deleted file with content of
@@ -989,7 +1230,6 @@
 - A photo recovered without its end has a thumbnail of the part that is there, and a 16-bit grey picture no longer has a white one.
 - The artifact workbook writes a whole number past 15 digits as text also when the source stored it as a decimal number;
   Excel showed zeros for its last digits.
-- The preview of the reviewer page shows six cards and now says how many items there are.
 - A OneDrive or Google Drive folder that holds the evidence copy made every database of the evidence a sync database, and
   named a Google Drive database after OneDrive. Only the evidence side of the path counts now,
   also when the evidence folder is a part of the client's own folder (`DriveFS`, `OneDrive\settings`).
@@ -1012,12 +1252,13 @@
   break are kept, and a `collection-error` row names the file. A cut `$MFT` or `$UsnJrnl` JSON export keeps its rows too.
 - Dropbox history events whose name RapidTriage does not know were left out. They are listed as 알 수 없는 동작 with
   their path and time, and the client's inventory row counts them by name.
-- File times of FAT, exFAT and ISO 9660 images extracted with Sleuth Kit were called UTC, so Korean local times were
-  nine hours off in the timeline, and the day of the last access became midnight UTC. They are the times the volume
-  records now, as with the built-in reader: a zone only where exFAT records one. Affected were E01 images with
-  `RAPIDTRIAGE_E01_ENGINE=external` or where the built-in reader could not be used; `--resume` corrects earlier results.
 - The volume label of an exFAT or FAT card and `$BadBlockFile` of a Mac volume were listed as empty files.
 - The run report names the links that carving did not follow because they lead out of the evidence.
+- A collector that made no rows but left a note, for example about an export file of unknown format, was reported as
+  "checked, nothing found", and only the technical report showed the note. Every report shows it now, and the collector
+  is listed with 0 rows instead.
+- With an old SQLite library (3.38, for example in Python 3.11.0) some damage of a database went unnoticed, because its
+  quick check does not see it. The full check is used there.
 - Damage in a SQLite database with a text order of its own (Android `LOCALIZED`, `PHONEBOOK`) went unnoticed, and rows
   behind it were missing without a notice.
 - Windows event rows named the wrong thing. Runs made before keep their values: analyze the evidence again or
@@ -1087,8 +1328,6 @@
   another time of the same file shows whether the day or the month comes first. A day without a clock stays a day.
   Mobile exports also join a date and a clock from two columns, and a cell with an offset or a Unix time comes before a
   local clock beside it. A time that is not certain keeps the text of the cell and says why.
-- A mail `Date` header with a twelve-hour clock (`10:30:00 PM +0900`) lost its zone, and an evening time was read as the
-  morning.
 - AI conversation exports that start with a byte order mark gave no messages.
 - A date without a time of day counted as midnight in the message, cloud and logon rules of 특이사항. It is no night
   activity now, and lies in the incident window only when the whole day does.
@@ -1291,13 +1530,19 @@
 - The support bundle also removes secrets written with an encoded separator (`token%3D…`).
 - Two extractions requested in the same moment shared one folder, and the record of the first was replaced.
   Each extraction has its own folder and record now.
+- After a verdict key the cursor stays on the judged row. It moved to the next row, so `R` followed by `Shift+R` put the
+  neighbouring item into the report. `판정 후 이동` in the key help still offers the next row; a stored choice is kept.
+  Several selected rows stay selected for the next key too, until the cursor goes to another row.
+- The run report lists carving with its status and count again, also when it was only partly done. A run made on Windows and
+  opened on Linux or macOS shows Windows paths, and its on-demand image tree is found.
+- A document marked in the 문서 list shows the file's own time and whether it was deleted in the report, not the time of our copy.
 - Folders copied out of an image kept no time of their own, yet the user profile row showed the time of
   the copy as `profile_modified_at`, and web shell candidates showed access and change times of the copy.
   These fields are empty for image input now.
 
 - Rapid starts from a folder with Korean characters in its path on Python 3.11.
-- Opening, previewing and extracting a hit of the search index works again. The index stores paths from the evidence root (`\Users\…`),
-  and the server refused them as outside the evidence (403). `POST /search/query` rows also carry the full `source_path`.
+- `rapidtriage verify` on a run folder no longer ends in 실패 because the analyst marked a row after the run. The case database,
+  which takes every mark and note, is named as not checkable; a changed or missing result file still fails.
 - One user folder that cannot be read no longer ends a collector: the next user is collected and
   the folder is reported.
 - Mails appear in the timeline. Mail headers and bodies stored as Korean bytes without a charset
@@ -1434,6 +1679,13 @@
   reads one byte past the searched range (CPython gh-105235), which killed the process on an
   undamaged EVTX whose last 64 KiB chunk was preallocated and empty, on records whose declared
   size runs past the file, and on some `.evt`, PDF, JPEG and HEIC files.
+- A result of the search index opens its source again: since the index was introduced, opening one
+  answered "증거 루트 밖" for every kind of evidence. Existing indexes work without a rebuild. A path
+  outside the evidence stays refused.
+- Mails of a cloud export mailbox had their time only as header text, so they took part in no time
+  order or time condition.
+- A mailbox in a cloud export ZIP inside its extracted folder, and a Thunderbird folder named
+  `x.mbox`, are read by one collector only; their messages were listed twice.
 - One damaged NTFS record that asks for an absurdly large read no longer stops the extraction of a
   whole E01 image. The record is skipped, counted (`refused_reads`) and named in the run's warnings.
 - EVTX records decoded without the Rust engine's object model no longer take a template from the
@@ -1806,6 +2058,8 @@
   bounds stay inside the histogram's 1980–2100 window, and the media-image artifact JSON
   records the default hash profile.
 
+- 파일 후보로 뽑히지 않은 삭제 파일도 관련 있음, 제외, 재검토로 표시할 수 있습니다. 검토 보드와 보고 화면은 메일과 흔적을 저장 파일
+  이름 대신 제목으로, 시각과 함께 적습니다.
 - Third integration review (rvf-215b) follow-ups: an XLSX whose workbook index
   (`xl/workbook.xml` or `xl/_rels/workbook.xml.rels`) is malformed, declares a DTD, uses
   an unknown encoding, fails its CRC, has a damaged LZMA stream, or carries an unsupported
@@ -1915,6 +2169,16 @@
   images are read in place with every segment (`.EAA`… after `.E99`) checked
   before and after the image tools run — no copy of the image is made
   (`tests/test_d30_approved_files.py`, `tests/test_approved_image_input.py`).
+- Deleted files of an NTFS image are listed as deleted, with their original path, their own times
+  and whether other files use their clusters now, in the file list, viewer, timeline and reports;
+  they were rows of unknown state before. A recovered copy with reused or never-written content
+  says so. Extraction writes `_system/deleted_files.jsonl`, from the MFT or, after Sleuth Kit,
+  from `fls`; where Sleuth Kit had mixed an existing and a deleted file of one path, both are now
+  read again and kept apart. Raw images read with Sleuth Kit get the same recovery pass as E01.
+- A run folder that was moved or renamed opens the files extracted into it at the new place:
+  viewer, export, evidence bundle, OCR, analyses and search. When the folder cannot be tied to
+  the run its summary describes, the files are refused with a Korean message. An image read on
+  demand that is no longer at its recorded path is named in the message.
 - A known-good feed given as a folder left an empty receipt (`sha256: ''`,
   no archived copy) although its members classified files (D30 #17). Each
   feed-named member is now read once, hashed while copied to
@@ -1979,6 +2243,13 @@
   thumbnail formats. A decode or decompression-bomb failure stays local to the image.
   Both Pillow paths scale 16-bit grayscale before color signatures and average
   hashes are calculated (#116, #128).
+- A mail in an Outlook mailbox, a file in an archive and a `Zone.Identifier` stream can be put in a report. They
+  are cited by the file that holds them, with its hash; before, one such row stopped the whole report. It also
+  works after the run folder was moved.
+
+- 누락 위험 점검 no longer reports missing execution records for a folder that only has `system` inside a file or
+  folder name.
+
 - Indexed search in a case with multiple acquisitions binds each run to its
   `run.imported` event, evidence source and output files. When an older import
   cannot establish that link, search scans the run's own outputs. The console

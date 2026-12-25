@@ -98,7 +98,7 @@ afterEach(() => {
 });
 
 describe("viewer window protocol (U-F2)", () => {
-  it("opens the same bundle with ?popout=viewer — no token, no route in the URL", () => {
+  it("opens the same bundle with ?popout=viewer: no token, no route in the URL", () => {
     const url = popoutUrl({ origin: "http://127.0.0.1:8806", pathname: "/v2/" });
     expect(url).toBe("http://127.0.0.1:8806/v2/?popout=viewer");
     expect(url).not.toMatch(/token|#/);
@@ -413,7 +413,7 @@ describe("viewer window (PopoutApp)", () => {
     });
     expect(authToken()).toBe("t-123");
     await waitFor(() => expect(getViewerTarget()?.ref.locator).toBe("/files/1"));
-    await waitFor(() => expect(document.title).toBe("뷰어 — report.txt"));
+    await waitFor(() => expect(document.title).toBe("뷰어: report.txt"));
     expect(document.documentElement.dataset.theme).toBe("light");
     expect(screen.getByTestId("popout-status").textContent).toContain("메인 창의 선택을 따라갑니다");
     expect(window.location.href).not.toContain("t-123");

@@ -15,6 +15,8 @@ export interface RunCaseLink {
   evidenceCitationId: string;
   evidenceNumber: string;
   examiner: string;
+  organization?: string;
+  requester?: string;
 }
 
 interface CaseLinkState {
@@ -49,6 +51,8 @@ export function linkFromSnapshot(snapshot: ProcessingSnapshot | undefined): RunC
     evidenceCitationId: String(snapshot.evidence_citation_id ?? ""),
     evidenceNumber: String(evidence?.evidence_number ?? ""),
     examiner: String(caseInfo?.examiner ?? ""),
+    organization: String(caseInfo?.organization ?? ""),
+    requester: String(caseInfo?.requester ?? ""),
   };
 }
 

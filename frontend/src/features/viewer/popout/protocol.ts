@@ -35,7 +35,7 @@ export const POPOUT_BOUNDS_KEY = "rapidtriage.v2.popout.bounds";
 export const TOKEN_MESSAGE = "rapidforensic.viewer.token";
 
 export const POPUP_BLOCKED_REASON =
-  "브라우저가 팝업을 차단했습니다 — 주소창의 팝업 차단 아이콘에서 이 사이트를 허용한 뒤 다시 시도하세요 (Ctrl+Shift+V)";
+  "브라우저가 팝업을 차단했습니다. 주소창의 팝업 차단 아이콘에서 이 사이트를 허용한 뒤 다시 시도하세요 (Ctrl+Shift+V)";
 export const NO_CHANNEL_REASON =
   "이 브라우저는 창 간 통신(BroadcastChannel)을 지원하지 않아 뷰어 창을 열 수 없습니다";
 

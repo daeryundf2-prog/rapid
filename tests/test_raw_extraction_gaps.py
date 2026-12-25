@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+import hashlib
 import json
 import os
 import shutil
@@ -9,6 +10,7 @@ import struct
 import subprocess
 import tempfile
 import unittest
+from collections.abc import Mapping
 from pathlib import Path
 from unittest import mock
 
@@ -77,10 +79,18 @@ class ImageCase(unittest.TestCase):
     def resolve(self, name: str) -> str | None:
         return None if name in self.absent else f"/usr/bin/{name}"
 
-    def extract(self, listing: bytes = ZONE_LISTING):
+    def extract(self, listing: bytes = ZONE_LISTING, content: Mapping[str, bytes] | None = None):
+        """``content``: what icat gives for a record number."""
+        tools = stream_runner_factory(listing, self.commands)
+
+        def stream(command, dest: Path) -> subprocess.CompletedProcess:
+            result = tools(command, dest)
+            if command[0] == "icat" and command[-1] in (content or {}):
+                Path(dest).write_bytes(content[command[-1]])
+            return result
+
         return extract_raw_image_to_directory(
-            self.image, self.root / "stage", runner=self.tool, tool_resolver=self.resolve,
-            stream_runner=stream_runner_factory(listing, self.commands),
+            self.image, self.root / "stage", runner=self.tool, tool_resolver=self.resolve, stream_runner=stream
         )
 
     def workflow(self) -> list[str]:
@@ -175,9 +185,48 @@ class IncompleteCopyTests(ImageCase):
             return result
 
         with mock.patch.object(self, "tool", tool):
-            result = self.extract(listing)
+            result = self.extract(listing, {"64": b"MZ"})
         rows = {row["name"]: row for row in run_files_scan(result.extract_dir, categories=["executables"])["candidates"]}
         self.assertNotIn("content_status", rows["setup.exe"]["recovery"])
+
+    def test_a_file_read_again_whole_is_complete_and_the_result_is_resumed(self) -> None:
+        """tsk_recover cut the existing file and wrote a deleted one of the same path over it; icat reads each whole."""
+        listing = b"".join((
+            fls_row("r/r 64-128-4", "Users/setup.exe", 2),
+            fls_row("r/r 65-128-4", "Users/report.docx", 8),
+            fls_row("r/r * 66-128-4", "Users/report.docx", 14),
+        ))
+        content = {"65": b"existing", "66": b"old and longer"}
+
+        result = self.extract(listing, content)
+        payload = run_files_scan(result.extract_dir, categories=["documents"])
+        rows = {row["relative_path"]: row for row in payload["candidates"]}
+        self.assertEqual((result.extract_dir / "Users" / "report.docx").read_bytes(), b"existing")
+        for name, deleted in (("Users/report.docx", False), ("_deleted_mft/66-report.docx", True)):
+            with self.subTest(name=name):
+                self.assertIs(rows[name]["is_deleted"], deleted)
+                self.assertNotIn("content_status", rows[name]["recovery"])
+        self.assertNotIn("report.docx", " ".join(result.recovered_root_manifest["extraction_notes_ko"]))
+        recorded = {Path(row["relative_path"]).as_posix(): row["sha256"] for row in result.recovered_root_manifest["files"]}
+        self.assertEqual(recorded["Users/report.docx"], hashlib.sha256(b"existing").hexdigest())
+        self.commands.clear()
+        self.extract(listing, content)
+        self.assertEqual(self.workflow(), [])
+
+    def test_a_deleted_file_that_was_cut_keeps_both_marks(self) -> None:
+        listing = ZONE_LISTING.replace(b"r/r 65-128-4:\t", b"r/r * 65-128-4:\t")
+
+        def tool(command):
+            result = ImageCase.tool(self, command)
+            result.stderr = result.stderr.replace("Allocated", "Deleted")
+            return result
+
+        with mock.patch.object(self, "tool", tool):
+            result = self.extract(listing)
+        rows = {row["name"]: row for row in run_files_scan(result.extract_dir, categories=["documents"])["candidates"]}
+        row = rows["report.docx"]
+        self.assertIs(row["is_deleted"], True)
+        self.assertEqual((row["recovery"]["source_id"], row["recovery"]["content_status"]), ("fls-deleted-name", "write-failed"))
 
     def test_messages_of_both_tsk_builds(self) -> None:
         """tsk_recover.cpp prints ``Error writing file: <output folder>/<path>``; the win32 build has no colon."""

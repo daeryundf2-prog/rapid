@@ -6,15 +6,15 @@ from collections.abc import Iterable, Mapping
 from itertools import islice
 from pathlib import Path
 
+from ...core.text_runs import ascii_runs
 from .ese import (
     ESE_SCAN_READ_SIZE,
     URL_RE,
     WINDOWS_PATH_RE,
-    iter_ascii_runs,
     iter_utf16le_runs,
     read_prefix,
 )
-from .ese_native import EseDatabase, EseTable
+from .ese_native import PAGE_CHECKSUM_MISMATCH, EseDatabase, EseTable
 
 ESE_PAGE_SIZES = {2048, 4096, 8192, 16384, 32768}
 SRUM_NATIVE_DECODE_MAX_BYTES = 512 * 1024 * 1024
@@ -79,6 +79,12 @@ def analyze_srudb_native(path: Path, *, ese_header: Mapping[str, object]) -> dic
     }
 
 
+def _split_losses(losses: list[dict[str, object]]) -> tuple[list[dict[str, object]], list[dict[str, object]]]:
+    """``(pages not read, pages read although their checksum does not hold)``."""
+    damaged = [loss for loss in losses if loss["reason"] == PAGE_CHECKSUM_MISMATCH]
+    return [loss for loss in losses if loss["reason"] != PAGE_CHECKSUM_MISMATCH], damaged
+
+
 def decode_srudb_ese_catalog(path: Path, *, max_bytes: int = SRUM_NATIVE_DECODE_MAX_BYTES) -> dict[str, object]:
     try:
         stat_result = path.stat()
@@ -98,16 +104,16 @@ def decode_srudb_ese_catalog(path: Path, *, max_bytes: int = SRUM_NATIVE_DECODE_
         return {"decode_status": "unreadable", "tables": [], "table_count": 0, "total_rows": 0}
     db = EseDatabase(blob)
     # Page references the catalog bootstrap itself could not read.
-    loss_locations: list[dict[str, object]] = [
-        {"table": "", "scope": "catalog", **loss} for loss in db.page_failure_locations()
-    ]
+    loss_locations, damaged_locations = _split_losses(
+        [{"table": "", "scope": "catalog", **loss} for loss in db.page_failure_locations()]
+    )
     tables: list[dict[str, object]] = []
     total_rows = 0
     for table in db.tables:
         failure_start = len(db.page_failures)
         record_failure_start = len(db.record_failures)
         count = sum(1 for _ in db.iter_table_rows(table))
-        losses = db.page_failure_locations(failure_start)
+        losses, damaged = _split_losses(db.page_failure_locations(failure_start))
         undecodable = db.record_failure_locations(record_failure_start)
         root_lost = any(loss["page_number"] == table.root_page for loss in losses)
         tables.append(
@@ -128,15 +134,19 @@ def decode_srudb_ese_catalog(path: Path, *, max_bytes: int = SRUM_NATIVE_DECODE_
                     if table.catalog_incomplete
                     else "partial"
                     if losses or undecodable
+                    else PAGE_CHECKSUM_MISMATCH
+                    if damaged
                     else "complete"
                 ),
                 "catalog_incomplete": list(table.catalog_incomplete),
                 "unreadable_pages": losses,
+                "damaged_pages": damaged,
                 "undecodable_record_count": len(undecodable),
                 "undecodable_records": undecodable[:SRUM_UNDECODABLE_RECORD_LOCATION_CAP],
             }
         )
         loss_locations.extend({"table": table.name, "scope": "table", **loss} for loss in losses)
+        damaged_locations.extend({"table": table.name, "scope": "table", **loss} for loss in damaged)
         total_rows += count
     record_failures = db.record_failure_locations()
     # Catalog record failures are already in db.errors.
@@ -144,6 +154,9 @@ def decode_srudb_ese_catalog(path: Path, *, max_bytes: int = SRUM_NATIVE_DECODE_
         f"{loss['scope']}-page-unreadable:{loss['table'] or '-'}:page={loss['page_number']}"
         f":{loss['reason']}:offset={loss['declared_file_offset']}:file_size={loss['file_size']}"
         for loss in loss_locations
+    ] + [
+        f"{loss['scope']}-{PAGE_CHECKSUM_MISMATCH}:{loss['table'] or '-'}:page={loss['page_number']}:offset={loss['declared_file_offset']}"
+        for loss in damaged_locations
     ] + [
         f"table-record-undecodable:{failure['table']}:page={failure['page_number']}:tag={failure['tag_number']}"
         f":{failure['reason']}:offset={failure['record_file_offset']}"
@@ -154,6 +167,8 @@ def decode_srudb_ese_catalog(path: Path, *, max_bytes: int = SRUM_NATIVE_DECODE_
         decode_status = "no-tables"
     elif (
         loss_locations
+        or damaged_locations
+        or db.suspect_pages
         or record_failures
         or db.catalog_anomalies
         or any(table.catalog_incomplete for table in db.tables)
@@ -169,6 +184,10 @@ def decode_srudb_ese_catalog(path: Path, *, max_bytes: int = SRUM_NATIVE_DECODE_
         "pages_read": db.pages_read_count,
         "unreadable_page_count": len({loss["page_number"] for loss in loss_locations}),
         "loss_locations": loss_locations,
+        "damaged_page_count": len(db.damaged_pages),
+        "damaged_page_locations": damaged_locations,
+        "unchecked_page_count": len(db.unchecked_pages),
+        "suspect_page_count": len(db.suspect_pages),
         "undecodable_record_count": len(record_failures),
         "undecodable_records": record_failures[:SRUM_UNDECODABLE_RECORD_LOCATION_CAP],
         # Decodable catalog records not applied (out of key order, no table).
@@ -283,6 +302,10 @@ def build_srudb_validation(path: Path, ese_header: Mapping[str, object], blob: b
             status = "ese-partial-decode-catalog-incomplete"
         elif decode.get("undecodable_record_count"):
             status = "ese-partial-decode-records-undecodable"
+        elif decode.get("damaged_page_count"):
+            status = "ese-partial-decode-page-checksum-mismatch"
+        elif decode.get("suspect_page_count"):
+            status = "ese-partial-decode-pages-without-checksum"
         else:
             status = "ese-partial-decode-pages-unreadable"
     return {
@@ -309,11 +332,15 @@ def build_srudb_validation(path: Path, ese_header: Mapping[str, object], blob: b
         "ese_pages_read": int(decode.get("pages_read") or 0),
         "ese_unreadable_page_count": int(decode.get("unreadable_page_count") or 0),
         "ese_loss_locations": list(decode.get("loss_locations") or []),
+        "ese_damaged_page_count": int(decode.get("damaged_page_count") or 0),
+        "ese_unchecked_page_count": int(decode.get("unchecked_page_count") or 0),
         "ese_undecodable_record_count": int(decode.get("undecodable_record_count") or 0),
         "ese_undecodable_records": list(decode.get("undecodable_records") or []),
         "catalog_decoded": decode_status in ("decoded", "partial") and bool(table_count),
         "table_pages_decoded": decode_status == "decoded" and bool(table_count),
-        "page_checksums_verified": False,
+        "page_checksums_verified": bool(decode.get("pages_read"))
+        and not decode.get("damaged_page_count")
+        and not decode.get("unchecked_page_count"),
         "row_level_decoding_available": decode_status in ("decoded", "partial") and bool(table_count),
         "requires_dedicated_ese_srum_parser": decode_status != "decoded",
     }
@@ -520,7 +547,7 @@ def iter_printable_string_hits(blob: bytes) -> Iterable[dict[str, object]]:
 
 
 def iter_ascii_string_hits(blob: bytes, *, min_chars: int = 5) -> Iterable[dict[str, object]]:
-    for offset, text in iter_ascii_runs(blob, min_chars=min_chars):
+    for offset, text in ascii_runs(blob, min_chars=min_chars):
         yield {"value": text, "offset": offset, "encoding": "ascii"}
 
 

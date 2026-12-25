@@ -7,6 +7,7 @@ import sqlite3
 import tempfile
 import unittest
 from contextlib import closing
+from functools import partial
 from pathlib import Path
 from unittest import mock
 
@@ -67,6 +68,71 @@ class SecondEvidenceTests(OutputFolderCase):
             link = self.first
 
         run_triage_mode(link, mode="fraud", output_dir=self.output)
+
+    def test_another_stick_at_the_same_path_is_refused(self) -> None:
+        def files(**named: str) -> None:
+            for path in self.first.iterdir():
+                path.unlink()
+            for name, text in named.items():
+                (self.first / f"{name}.txt").write_text(text, encoding="utf-8")
+                os.utime(self.first / f"{name}.txt", (1_700_000_000, 1_700_000_000))
+
+        serial = "rapidtriage.core.run.output_claim.volume_serial"
+        mounted = mock.patch("rapidtriage.core.run.output_claim.os.path.ismount", lambda path: Path(path) == self.first)
+        for stick, now in (("AAAA0001", "BBBB0002"), (None, None)):
+            files(contract="계약서", readme="같은 파일")
+            run = partial(run_triage_mode, self.first, mode="fraud", output_dir=self.output / str(stick))
+            with mock.patch("rapidtriage.core.run.incremental_indexing.fingerprint.volume_serial", return_value=stick):
+                run()
+                files(contract="고친 계약서", readme="같은 파일")
+                with mock.patch(serial, return_value=stick):
+                    run(resume=True)
+            files(quote="견적서", **({"readme": "같은 파일"} if stick else {}))
+            with mounted, mock.patch(serial, return_value=now), self.assertRaisesRegex(RunModeError, "같은 경로"):
+                run(resume=True)
+
+    def test_a_copy_of_the_same_evidence_on_a_disk_with_other_file_times_is_accepted(self) -> None:
+        serial = "rapidtriage.core.run.output_claim.volume_serial"
+        with mock.patch("rapidtriage.core.run.incremental_indexing.fingerprint.volume_serial", return_value="AAAA0001"):
+            run_triage_mode(self.first, mode="fraud", output_dir=self.output, case_db=False)
+        (path,) = self.first.iterdir()
+        written = path.stat().st_mtime_ns
+        with mock.patch(serial, return_value="BBBB0002"):
+            for shift in (1_500_000_000, 9 * 3_600_000_000_000):
+                os.utime(path, ns=(written + shift, written + shift))
+                self.assertEqual(check_run_output(self.first, self.output).level, "ok", shift)
+            path.write_bytes(path.read_bytes()[::-1])
+            os.utime(path, ns=(written + shift, written + shift))
+            self.assertEqual(check_run_output(self.first, self.output).level, "block")
+
+    def test_files_with_another_time_are_compared_by_content(self) -> None:
+        serial = "rapidtriage.core.run.output_claim.volume_serial"
+        for number in range(8):
+            (self.first / f"setting{number}.ini").write_text(f"option={number}", encoding="utf-8")
+        database = self.first / "contacts.db"
+        database.write_bytes(b"first owner" * 100)
+        with mock.patch("rapidtriage.core.run.incremental_indexing.fingerprint.volume_serial", return_value="AAAA0001"):
+            run_triage_mode(self.first, mode="fraud", output_dir=self.output, case_db=False)
+        written = {path: path.stat().st_mtime_ns for path in self.first.iterdir()}
+
+        def level(shift: int, *only: Path, budget: int = 256 * 1024**2) -> tuple[str, bool]:
+            for path, time_ns in written.items():
+                moved = time_ns + (shift if not only or path in only else 0)
+                os.utime(path, ns=(moved, moved))
+            with mock.patch(serial, return_value="BBBB0002"), mock.patch(
+                "rapidtriage.core.run.output_claim._HASHED_BYTES_MAX", budget
+            ):
+                check = check_run_output(self.first, self.output)
+            return check.level, "비교하지 못했습니다" in check.message
+
+        self.assertEqual(level(3_600_000_000_000), ("ok", False))
+        with self.assertLogs("rapidtriage.core.run.output_claim", "WARNING"):
+            self.assertEqual(level(3_600_000_000_000, budget=1_110), ("warn", True))
+        database.write_bytes(b"other owner" * 100)
+        self.assertEqual(level(3_600_000_000_000), ("block", False))
+        self.assertEqual(level(3_600_000_000_000, budget=1_110), ("block", False))
+        # WHY: a time that differs by less than the coarsest file system timestamp is no proof of the same content.
+        self.assertEqual(level(1_000_000_000, database), ("block", False))
 
     def test_the_web_check_names_the_other_evidence(self) -> None:
         run_triage_mode(self.first, mode="fraud", output_dir=self.output, case_db=False)

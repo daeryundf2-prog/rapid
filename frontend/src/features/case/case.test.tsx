@@ -1,15 +1,17 @@
 import { cleanup, fireEvent, screen, waitFor } from "@testing-library/react";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { DEFAULT_SEARCH_OPTIONS, searchQueryString } from "../../api/keywordPacks";
-import { DeleteCaseDialog } from "./CasePicker";
+import { setReviewer } from "../review/author";
+import { CasePicker, DeleteCaseDialog } from "./CasePicker";
 import { buildCaseCommands } from "./commands";
 import { useCaseDialogs } from "./dialogs";
 import { NO_CANDIDATES_REASON } from "./exports";
 import { ImportDialog } from "./ImportDialog";
+import { RemoveCaseDialog } from "./RemoveCaseDialog";
 import { ReportDialog } from "./ReportDialog";
 import { RunDialog } from "./RunDialog";
 import { buildRunBody, DEFAULT_RUN_FORM, validateRunForm } from "./runForm";
-import { mockFetch, renderWithQuery } from "./testUtils";
+import { mockFetch, type RecordedCall, renderWithQuery } from "./testUtils";
 
 /** Field names of RunCreateRequest in rapidtriage/api/app/models.py. */
 const RUN_CREATE_FIELDS = [
@@ -106,7 +108,7 @@ describe("RunDialog", () => {
       "GET /api/collect/profiles": { profiles: ["intrusion"] },
     });
     const onClose = vi.fn();
-    renderWithQuery(<RunDialog runIsActive={false} onClose={onClose} />);
+    renderWithQuery(<RunDialog onClose={onClose} />);
     const submit = screen.getByRole("button", { name: "실행" });
     expect(submit.getAttribute("aria-disabled")).toBe("true");
     expect(submit.getAttribute("title")).toBe("증거 경로를 입력하세요.");
@@ -118,8 +120,8 @@ describe("RunDialog", () => {
     expect(submit.getAttribute("aria-disabled")).toBeNull();
     fireEvent.click(submit);
     await waitFor(() => expect(onClose).toHaveBeenCalled());
-    const post = calls.find((c) => c.method === "POST");
-    expect(post?.url).toBe("/api/runs");
+    const post = calls.find((c) => c.url === "/api/runs");
+    expect(post?.method).toBe("POST");
     expect(post?.body).toEqual({
       root: "D:/case/img.E01",
       mode: "hacking",
@@ -139,12 +141,33 @@ describe("RunDialog", () => {
     expect(window.location.hash).toBe("#/case/new1/intake");
   });
 
-  it("is blocked while a run is active", () => {
-    mockFetch({});
-    renderWithQuery(<RunDialog runIsActive onClose={() => undefined} />);
+  it("does not start while the output folder cannot be used, and says why beside the field", async () => {
+    const reason = "출력 폴더가 증거 폴더 안에 있습니다. 다른 폴더를 지정하세요.";
+    const { calls } = mockFetch({
+      "POST /api/run-output-check": (call: RecordedCall) =>
+        (call.body as { output_dir: string | null }).output_dir === "D:/ev/out"
+          ? { output_dir: "D:/ev/out", level: "block", message: reason, writable: false }
+          : { output_dir: "D:/out", level: "ok", message: "결과를 저장할 수 있습니다.", writable: true },
+      "POST /api/runs": { run_id: "new1", status: "queued" },
+    });
+    const onClose = vi.fn();
+    renderWithQuery(<RunDialog onClose={onClose} />);
+    fireEvent.change(screen.getByLabelText(/증거 경로/), { target: { value: "D:/ev" } });
+    const field = screen.getByRole("textbox", { name: /출력 폴더/ });
+    fireEvent.change(field, { target: { value: "D:/ev/out" } });
     const submit = screen.getByRole("button", { name: "실행" });
+    fireEvent.click(submit);
+    const message = await screen.findByText(reason);
+    expect(field.getAttribute("aria-describedby")).toBe(message.id);
+    expect(field.getAttribute("aria-invalid")).toBe("true");
     expect(submit.getAttribute("aria-disabled")).toBe("true");
-    expect(submit.getAttribute("title")).toBe("실행 중 처리 작업이 있습니다");
+    expect(calls.some((c) => c.url === "/api/runs")).toBe(false);
+    expect(onClose).not.toHaveBeenCalled();
+
+    fireEvent.change(field, { target: { value: "D:/out" } });
+    await screen.findByText("결과를 저장할 수 있습니다.");
+    fireEvent.click(submit);
+    await waitFor(() => expect(onClose).toHaveBeenCalled());
   });
 
   it("browses the server filesystem and picks a path", async () => {
@@ -161,7 +184,7 @@ describe("RunDialog", () => {
         hidden_count: 0,
       },
     });
-    renderWithQuery(<RunDialog runIsActive={false} onClose={() => undefined} />);
+    renderWithQuery(<RunDialog onClose={() => undefined} />);
     fireEvent.click(screen.getByRole("button", { name: "찾아보기" }));
     fireEvent.click(await screen.findByRole("button", { name: /disk\.E01/ }));
     expect((screen.getByLabelText(/증거 경로/) as HTMLInputElement).value).toBe("/ev/disk.E01");
@@ -173,10 +196,12 @@ describe("RunDialog", () => {
 describe("ImportDialog", () => {
   it("requires a folder and posts { output_dir }", async () => {
     const { calls } = mockFetch({ "POST /api/runs/import": { run_id: "imp1", status: "completed" } });
-    renderWithQuery(<ImportDialog runIsActive={false} onClose={() => undefined} />);
+    renderWithQuery(<ImportDialog onClose={() => undefined} />);
     const submit = screen.getByRole("button", { name: "불러오기" });
     expect(submit.getAttribute("aria-disabled")).toBe("true");
-    fireEvent.change(screen.getByLabelText(/출력 폴더/), { target: { value: "D:/out/run1" } });
+    fireEvent.change(screen.getByRole("textbox", { name: /출력 폴더/ }), {
+      target: { value: "D:/out/run1" },
+    });
     fireEvent.click(submit);
     await waitFor(() => expect(window.location.hash).toBe("#/case/imp1/intake"));
     expect(calls.find((c) => c.method === "POST")?.body).toEqual({ output_dir: "D:/out/run1" });
@@ -197,6 +222,59 @@ describe("DeleteCaseDialog", () => {
     fireEvent.click(screen.getByRole("button", { name: "삭제" }));
     await waitFor(() => expect(onClose).toHaveBeenCalled());
     expect(calls[0]).toMatchObject({ method: "DELETE", url: "/api/runs/r9" });
+  });
+});
+
+describe("RemoveCaseDialog", () => {
+  const item = {
+    case_id: "case-1",
+    case_number: "2026-001",
+    name: "합성",
+    note_count: 2,
+    evidence: [
+      {
+        citation_id: "E1",
+        evidence_number: "1",
+        display_name: "disk",
+        path: "D:/evidence/disk.e01",
+        runs: [{ run_id: "r1", exists: true, status: "completed", output_dir: "D:/out/run1" }],
+      },
+    ],
+  };
+
+  it("names the evidence and result folders that stay, then removes only the case", async () => {
+    const { calls } = mockFetch({
+      "GET /api/cases": { cases: [item] },
+      "DELETE /api/cases/case-1": { command: "case.remove" },
+    });
+    const onClose = vi.fn();
+    renderWithQuery(<RemoveCaseDialog caseId="case-1" onClose={onClose} />);
+    const kept = await screen.findByTestId("case-kept");
+    expect(kept.textContent).toContain("D:/evidence/disk.e01");
+    expect(kept.textContent).toContain("D:/out/run1");
+    expect(calls.filter((call) => call.method === "DELETE")).toHaveLength(0);
+    fireEvent.click(screen.getByTestId("case-remove-confirm"));
+    await waitFor(() => expect(onClose).toHaveBeenCalled());
+    const deleted = calls.filter((call) => call.method === "DELETE").map((call) => call.url);
+    expect(deleted).toHaveLength(1);
+    expect(deleted[0]).toMatch(/^\/api\/cases\/case-1/);
+  });
+
+  it("offers it per case in the picker, not while one of its runs is going", async () => {
+    const active = {
+      ...item,
+      case_id: "case-2",
+      case_number: "2026-002",
+      evidence: [{ ...item.evidence[0], runs: [{ run_id: "r2", exists: true, status: "running" }] }],
+    };
+    mockFetch({ "GET /api/cases": { cases: [item, active] }, "GET /api/runs": { runs: [] } });
+    renderWithQuery(<CasePicker currentRunId={null} onClose={() => undefined} />);
+    const free = await screen.findByRole("button", { name: "케이스 2026-001 지우기" });
+    expect(free.getAttribute("aria-disabled")).toBeNull();
+    const busy = screen.getByRole("button", { name: "케이스 2026-002 지우기" });
+    expect(busy.getAttribute("aria-disabled")).toBe("true");
+    fireEvent.click(free);
+    expect(useCaseDialogs.getState()).toMatchObject({ open: "case-remove", target: { caseId: "case-1" } });
   });
 });
 
@@ -233,19 +311,80 @@ describe("ReportDialog / export commands", () => {
     });
     URL.createObjectURL = vi.fn(() => "blob:x");
     URL.revokeObjectURL = vi.fn();
-    renderWithQuery(<ReportDialog runId="r1" runIsActive={false} onClose={() => undefined} />);
+    setReviewer("홍길동");
+    const onClose = vi.fn();
+    renderWithQuery(<ReportDialog runId="r1" runIsActive={false} onClose={onClose} />);
     await screen.findByText("보고서 포함 3건");
-    fireEvent.change(screen.getByLabelText("보고서 형식"), { target: { value: "docx" } });
+    fireEvent.change(screen.getByLabelText("파일 형식"), { target: { value: "docx" } });
     fireEvent.change(screen.getByLabelText(/보고서 제목/), { target: { value: "최종" } });
+    expect((screen.getByLabelText(/분석관/) as HTMLInputElement).value).toBe("홍길동");
     fireEvent.click(screen.getByRole("button", { name: "내보내기" }));
     await waitFor(() => expect(calls.some((c) => c.url.endsWith("/case-report/file/docx"))).toBe(true));
     expect(calls.find((c) => c.method === "POST")?.body).toEqual({
       template: "legal-handoff",
       title: "최종",
       case_number: null,
-      investigator: null,
+      investigator: "홍길동",
       include_all: false,
       max_items: 5000,
+    });
+    await waitFor(() => expect(onClose).toHaveBeenCalledTimes(1));
+    setReviewer("");
+  });
+
+  it("names the examiner of the case notes before the reviewer, and stays open when the export fails", async () => {
+    mockFetch({
+      "GET /api/runs/r1/review-counts": review(1),
+      "GET /api/runs/r1/case-notes": { examiner: "김분석", summary: "" },
+      "GET /api/whoami": { actor: "서버 이름", source: "env" },
+      "POST /api/runs/r1/case-report": new Response(JSON.stringify({ detail: "디스크 공간 부족" }), {
+        status: 500,
+      }),
+    });
+    const onClose = vi.fn();
+    renderWithQuery(<ReportDialog runId="r1" runIsActive={false} onClose={onClose} />);
+    const name = (await screen.findByLabelText(/분석관/)) as HTMLInputElement;
+    await waitFor(() => expect(name.value).toBe("김분석"));
+    fireEvent.change(name, { target: { value: "" } });
+    expect(name.value).toBe("");
+    fireEvent.click(screen.getByRole("button", { name: "내보내기" }));
+    await screen.findByText(/디스크 공간 부족/);
+    expect(onClose).not.toHaveBeenCalled();
+  });
+
+  it("offers the 감정서 template with the limits the server states and sends its own fields", async () => {
+    const template = (id: string, name: string, limit: string) => ({
+      id,
+      name,
+      scope: `${name} 내용`,
+      limits: [limit],
+    });
+    const { calls } = mockFetch({
+      "GET /api/runs/r1/review-counts": review(1),
+      "GET /api/case-report/templates": {
+        templates: [
+          template("legal-handoff", "법률 검토용", "검토용 초안"),
+          template("korean-expert", "감정서 초안", "서명 전에는 효력 없음"),
+        ],
+      },
+      "POST /api/runs/r1/case-report": { report_path: "/o/r.md", exports: {} },
+      "GET /api/runs/r1/case-report/file/pdf": new Response("x", { status: 200 }),
+    });
+    URL.createObjectURL = vi.fn(() => "blob:x");
+    URL.revokeObjectURL = vi.fn();
+    renderWithQuery(<ReportDialog runId="r1" runIsActive={false} onClose={() => undefined} />);
+    await screen.findByText("검토용 초안");
+    fireEvent.change(screen.getByLabelText(/의뢰처/), { target: { value: "합성 의뢰인" } });
+    expect(screen.getByLabelText(/소속/)).toBeTruthy();
+    fireEvent.change(screen.getByLabelText("보고서 양식"), { target: { value: "korean-expert" } });
+    expect(screen.getByTestId("report-template-limits").textContent).toContain("서명 전에는 효력 없음");
+    fireEvent.change(screen.getByLabelText(/감정 기관/), { target: { value: "합성 기관" } });
+    fireEvent.click(screen.getByRole("button", { name: "내보내기" }));
+    await waitFor(() => expect(calls.some((c) => c.url.endsWith("/case-report/file/pdf"))).toBe(true));
+    expect(calls.find((c) => c.method === "POST")?.body).toMatchObject({
+      template: "korean-expert",
+      organization: "합성 기관",
+      requester: "합성 의뢰인",
     });
   });
 
@@ -296,10 +435,9 @@ describe("case / search commands", () => {
     );
   });
 
-  it("run/import/sample are disabled while a run is active", () => {
-    for (const id of ["case.run", "case.import", "case.sample"]) {
-      expect(find(id)?.disabledReason?.({ ...ctx, runIsActive: true })).toBe("실행 중 처리 작업이 있습니다");
-      expect(find(id)?.disabledReason?.(ctx)).toBeUndefined();
+  it("new work can be given while a run is active: the server takes it in turn", () => {
+    for (const id of ["case.create", "case.run", "case.import", "case.sample"]) {
+      expect(find(id)?.disabledReason?.({ ...ctx, runIsActive: true })).toBeUndefined();
     }
   });
 

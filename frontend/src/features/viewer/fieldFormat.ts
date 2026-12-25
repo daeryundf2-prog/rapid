@@ -51,7 +51,7 @@ export function logonTypeLabel(value: unknown): string {
   const text = flatValue(value).trim();
   if (!text) return "—";
   const label = LOGON_TYPES[String(Number(text))] ?? LOGON_TYPES[text];
-  return label ? `${text} — ${label}` : text;
+  return label ? `${text}: ${label}` : text;
 }
 
 /** Detection rule level (Sigma: informational · low · medium · high · critical). */
@@ -69,23 +69,6 @@ export function severityLabel(value: unknown): string {
   if (!text) return "—";
   const label = SEVERITIES[text.toLowerCase()];
   return label ? `${label}(${text})` : text;
-}
-
-/** `recycle_body_status` of a Recycle Bin row (recycle_bin.py recycle_body_status). */
-const RECYCLE_BODIES: Record<string, string> = {
-  present: "본문 있음",
-  missing: "본문 없음",
-  empty: "비어 있음",
-  "zero-filled": "내용이 전부 0",
-  "size-mismatch": "크기가 기록과 다름",
-  reused: "덮임: 다른 파일이 저장 자리를 씀(원래 내용 아님)",
-  "possibly-reused": "덮였을 가능성: 다른 삭제 파일과 저장 자리가 겹침(순서 확인 안 됨)",
-  unknown: "확인 불가",
-};
-
-export function recycleBodyLabel(value: unknown): string {
-  const text = flatValue(value).trim();
-  return RECYCLE_BODIES[text] ?? text;
 }
 
 export function bytesLabel(value: unknown): string {

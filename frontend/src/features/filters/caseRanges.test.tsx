@@ -329,7 +329,7 @@ describe("조건 panel quick ranges on a past case", () => {
     const group = await openPanel();
     expect(calls.map((call) => call.url)).toContain("/api/runs/r1/timeline-histogram?instants=1");
     expect(within(group).getByTestId("quick-undetermined").textContent).toContain(
-      "현지 시각 4건은 시간 범위에 들지 않습니다",
+      "현지 시각 4건은 위 건수에서 뺐습니다",
     );
     expect(
       within(group)

@@ -1,4 +1,4 @@
-"""Documents and mails inside ZIP files, addressed as ``archive.zip::member``."""
+"""Documents and mails inside ZIP files, addressed as ``archive.zip::member``, and the containers a scan keeps open."""
 
 from __future__ import annotations
 
@@ -20,6 +20,7 @@ from ..archive_entry import (
 )
 from ..memory_file import MemoryFile
 from ..models import DocumentCandidate
+from ..pst.mailbox import MailboxItems
 from ..zip_members import ARCHIVED_SOURCE_SEPARATOR, SourceReadError, find_zip_entry
 from ..zip_names import zip_datetime_iso, zip_entry_name
 from .formats import MAX_EXTRACT_TEXT_BYTES, SUPPORTED_DOC_EXTS, TextExtractionTooLarge
@@ -47,28 +48,34 @@ def split_member_path(path: Path | str) -> tuple[Path, str] | None:
     return Path(match[1]), match[2].replace("\\", "/")
 
 
-class ZipDocuments:
-    """Reads ZIP members into memory; the last archive stays open, so a scan in archive order opens each one once."""
+class ContainerDocuments:
+    """Reads ZIP members into memory; the last ZIP and the last Outlook mailbox (``mailboxes``) stay open, so a scan in
+    container order opens each one once."""
 
     def __init__(self) -> None:
         self._path: Path | None = None
         self._context = None
         self._archive: zipfile.ZipFile | None = None
+        self.mailboxes = MailboxItems()
 
-    def __enter__(self) -> ZipDocuments:
+    def __enter__(self) -> ContainerDocuments:
         return self
 
     def __exit__(self, *_exc: object) -> None:
         self.close()
 
     def close(self) -> None:
+        self.mailboxes.close()
+        self._close_archive()
+
+    def _close_archive(self) -> None:
         context, self._context, self._path, self._archive = self._context, None, None, None
         if context is not None:
             context.__exit__(None, None, None)
 
     def archive(self, path: Path) -> zipfile.ZipFile:
         if self._archive is None or self._path != path:
-            self.close()
+            self._close_archive()
             context = open_zip_archive(path)
             self._archive = context.__enter__()
             self._context, self._path = context, path
@@ -106,7 +113,7 @@ class ArchiveScan:
     unreadable: list[dict[str, str]] = field(default_factory=list)
     unreadable_count: int = 0
 
-    def candidates(self, path: Path, archives: ZipDocuments) -> Iterator[DocumentCandidate]:
+    def candidates(self, path: Path, archives: ContainerDocuments) -> Iterator[DocumentCandidate]:
         """The documents of the ZIP ``path``; every other member is counted by its kind."""
         self.archive_count += 1
         try:

@@ -124,11 +124,12 @@ describe("TimelineStrip", () => {
     onTestFinished(() => useFilterStore.getState().patchFilters(previous));
     useFilterStore.getState().patchFilters({ types: ["alpha"] });
     const calls = installFetch({
-      "/timeline-histogram": () => jsonResponse({ ...THREE_HOURS, supports_histogram_rows: true }),
+      "/timeline-histogram": () =>
+        jsonResponse({ ...THREE_HOURS, supports_histogram_rows: true, time_undecided_rows: 9 }),
       "/timeline": () =>
         jsonResponse({
           events: [{ event_type: "alpha" }, { event_type: "beta" }, { event_type: "alpha" }],
-          pagination: { total: 3 },
+          pagination: { total: 3, time_undecided_rows: 2 },
           histogram_rows: [
             { time: Date.parse("2026-10-01T10:13:22Z") / 1000, partial: false },
             { time: Date.parse("2026-10-01T11:32:08Z") / 1000, partial: false },
@@ -138,7 +139,9 @@ describe("TimelineStrip", () => {
     });
     renderStrip();
     expect(
-      await screen.findByText(/현재 필터 기준 · 이벤트 2건 중 막대 1건 · 시간대 미확정 현지 시각 1건 제외/),
+      await screen.findByText(
+        /현재 필터 기준 · 이벤트 2건 중 막대 1건 · 시간대 미확정 현지 시각 1건 제외 · .*정할 수 없는 2건 제외/,
+      ),
     ).toBeTruthy();
     const [bar] = await bars();
     expect(bar?.getAttribute("aria-label")).toMatch(/1건/);
@@ -159,6 +162,7 @@ describe("TimelineStrip", () => {
           total_events: 2,
           matched_events: 2,
           unconfirmed_events: 2,
+          time_undecided_rows: 3,
           inputs_partial: true,
           partial_input_kinds: ["eventlog"],
         }),
@@ -166,6 +170,7 @@ describe("TimelineStrip", () => {
     renderStrip();
     const counts = await screen.findByText(/전체 처리 작업 기준 · 이벤트 2건 중 막대 0건/);
     expect(counts.textContent).toContain("시간대 미확정 현지 시각 2건 제외");
+    expect(counts.textContent).toContain("기간 안인지 정할 수 없는 3건 제외");
     expect(counts.textContent).toContain("부분 수집 출처: eventlog");
     expect(await bars()).toHaveLength(0);
   });

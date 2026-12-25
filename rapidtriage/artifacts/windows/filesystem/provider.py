@@ -29,6 +29,7 @@ from .recycler_info2 import collect_recycler_index_artifacts
 from .signature_mismatch import collect_signature_mismatch_artifacts
 from .source_files import HashedPrefix, read_hashed_prefix
 from .usn_records import scan_usn_journal
+from .usn_renames import find_later_renames
 from .usn_rows import build_native_usn_record, build_usn_journal_inventory_record
 
 
@@ -49,27 +50,28 @@ class WindowsFilesystemProvider:
         # Each phase walks the whole evidence tree; on a full volume most of them yield few or
         # no rows for minutes, so the phase is reported (run progress message) as it starts.
         # One that fails is one row: the collectors isolate their files, and this keeps the later phases.
+        table_read = journal_read = False
         for message, subject, collect in (
-            ("$MFT·$UsnJrnl 원본 검사 중", "$MFT·$UsnJrnl을", self._native_ntfs_rows),
+            ("$MFT·$UsnJrnl 원본 검사 중", "$MFT·$UsnJrnl을", lambda root: collect_native_ntfs_artifacts(root, self.collection_notes)),
             ("$LogFile 검사 중", "$LogFile을", collect_ntfs_logfile_artifacts),
             ("디렉터리 인덱스($I30) 검사 중", "디렉터리 인덱스($I30)를", collect_ntfs_indx_artifacts),
-            ("휴지통 검사 중", "휴지통을", collect_recycle_bin_artifacts),
+            ("휴지통 검사 중", "휴지통을", lambda root: collect_recycle_bin_artifacts(root, self.collection_notes)),
             ("휴지통 검사 중", "휴지통을", collect_recycler_index_artifacts),
             ("대체 데이터 스트림(ADS) 검사 중", "대체 데이터 스트림(ADS)을", collect_ads_stream_artifacts),
             ("대체 데이터 스트림(ADS) 검사 중", "대체 데이터 스트림(ADS)을", collect_recovered_ads_artifacts),
             ("파일 서명 검사 준비 중 · 파일 목록 정리", "파일 서명을", collect_signature_mismatch_artifacts),
             # R5 L2: $Boot VBR + $MFT record 3 ($Volume) -> ntfs-volume-information.
             ("NTFS 볼륨 정보 확인 중", "NTFS 볼륨 정보를", lambda root: collect_ntfs_volume_information(root, self.name)),
-            # \\System Volume Information VSS catalog -> vss-store-catalog / vss-shadow-copy.
+            # \System Volume Information VSS catalog -> vss-store-catalog / vss-shadow-copy.
             ("볼륨 쉐도 복사본(VSS) 카탈로그 확인 중", "볼륨 쉐도 복사본(VSS) 카탈로그를", lambda root: collect_vss_shadow_copies(root, self.name, self.collection_notes)),
             ("MFT·USN 내보내기 파일(CSV/JSON) 검사 중", "MFT·USN 내보내기 파일을", collect_import_artifacts),
         ):
             report_provider_progress(message)
-            yield from isolated_rows(self.name, root, lambda collect=collect: collect(root), subject_ko=subject)
-
-    def _native_ntfs_rows(self, root: Path) -> Iterable[ArtifactRecord]:
-        yield from collect_native_ntfs_artifacts(root)
-        if journal_absent(root):
+            for record in isolated_rows(self.name, root, lambda collect=collect: collect(root), subject_ko=subject):
+                table_read = table_read or record.artifact_type == "mft-file"
+                journal_read = journal_read or record.artifact_type == "usn-record"
+                yield record
+        if table_read and not journal_read:
             self.collection_notes.append(JOURNAL_ABSENT_NOTE)
 
 
@@ -81,10 +83,11 @@ def collect_import_artifacts(root: Path) -> Iterable[ArtifactRecord]:
     )
 
 
-# WHY: the evidence folder of an image or a copy never holds the journal: it is the $J stream of a file without other data.
+# WHY: the journal is the $J stream of an evidence file without other data: a copy made by a tool other than our image extraction lacks it.
 JOURNAL_ABSENT_NOTE = (
-    "$MFT는 있지만 변경 저널($UsnJrnl:$J)이 증거 폴더에 없음 — 파일 이름 바꾸기·생성·삭제 이력이 결과에 없습니다. "
-    "디스크 이미지라면 콘솔의 'NTFS 메타 분석'으로 저널 전체를 읽으세요"
+    "$MFT는 있지만 변경 저널($UsnJrnl:$J)에서 읽은 기록이 없습니다(증거 폴더에 없거나, 비었거나, 읽지 못함). "
+    "파일 이름 바꾸기·생성·삭제 이력이 결과에 없습니다. "
+    "디스크 이미지라면 콘솔의 'NTFS 메타 분석'으로 저널 전체를 읽으세요."
 )
 
 
@@ -92,13 +95,7 @@ JOURNAL_ABSENT_NOTE = (
 JOURNAL_NAME = re.compile(r"\$j|\$?usnjrnl(?:(?:%3a|[^0-9a-z])*j)?(?:\.bin)?")
 
 
-def journal_absent(root: Path) -> bool:
-    """Whether the evidence has a volume's $MFT and no change journal at all."""
-    names = [path for path in sorted_evidence_files(root) if is_native_mft_path(path) or is_native_usn_path(path)]
-    return any(map(is_native_mft_path, names)) and not any(map(is_native_usn_path, names))
-
-
-def collect_native_ntfs_artifacts(root: Path) -> Iterable[ArtifactRecord]:
+def collect_native_ntfs_artifacts(root: Path, notes: list[str] | None = None) -> Iterable[ArtifactRecord]:
     seen: set[Path] = set()
     # The review profiles and record samples read every Python-only field (hashes,
     # attribute-list resolution, the USN cursor window), so this collector always
@@ -151,11 +148,15 @@ def collect_native_ntfs_artifacts(root: Path) -> Iterable[ArtifactRecord]:
             bounded_path_cache = mft_path_caches_by_volume.get(volume_folder(resolved), {})
             inventory = build_usn_journal_inventory_record(path, bounded_path_cache, source=source)
             inventory.details.update(engine.provenance("usn"))
-            yield inventory
             scan = usn_scans.get(resolved) or scan_usn_journal(
                 path, source.data, inventory.details["scan_start_offset"]
             )[1]
-            for index, record in enumerate(scan["records"]):
+            later = find_later_renames(path, int(scan["last_scanned_offset"]))
+            inventory.details.update(later_rename_count=later.found, later_user_file_rename_count=later.of_user_files)
+            yield inventory
+            if notes is not None and (note := later.note()):
+                notes.append(note)
+            for index, record in enumerate([*scan["records"], *later.listed]):
                 yield build_native_usn_record(
                     path, record, index, bounded_path_cache,
                     source_hashes=source.hashes, resolved_source_path=str(resolved),

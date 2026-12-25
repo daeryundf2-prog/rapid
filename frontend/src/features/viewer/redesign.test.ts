@@ -86,8 +86,8 @@ describe("coded values (§4)", () => {
   it("EVTX level, logon type, detection severity", () => {
     expect(eventLevelLabel("0")).toBe("로그 항상(0)");
     expect(eventLevelLabel(4)).toBe("정보(4)");
-    expect(logonTypeLabel("10")).toBe("10 — 원격 대화형(RDP)");
-    expect(logonTypeLabel("3")).toBe("3 — 네트워크");
+    expect(logonTypeLabel("10")).toBe("10: 원격 대화형(RDP)");
+    expect(logonTypeLabel("3")).toBe("3: 네트워크");
     expect(severityLabel("medium")).toBe("중간(medium)");
   });
 });
@@ -98,7 +98,7 @@ describe("record banners (§3)", () => {
     expect(ids(artifact("amcache-string-candidate", {}))).toContain("string-candidate");
     expect(
       recordBanners(artifact("recent-shortcut-invalid-content", { detected_content_label: "ZIP" }))[0]?.title,
-    ).toBe("내용 불일치 — 아티팩트로 해석되지 않음");
+    ).toBe("내용 불일치: 아티팩트로 해석되지 않음");
     expect(recordBanners(artifact("synthetic-media-image", {}, "synthetic-media"))[0]?.title).toBe(
       "진위 판정 아님",
     );

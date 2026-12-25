@@ -23,6 +23,7 @@ export interface TimelineHistogramPayload {
   total_events: number;
   matched_events?: number;
   unconfirmed_events?: number;
+  time_undecided_rows?: number;
   partial_events?: number;
   partial_input_kinds?: string[];
   inputs_partial?: boolean;

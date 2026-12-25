@@ -1,4 +1,4 @@
-"""Submission bundle: numbers on the reviewer page and one archive per bundle folder."""
+"""Submission bundle: one archive per bundle folder."""
 
 from __future__ import annotations
 
@@ -7,10 +7,7 @@ import json
 import zipfile
 from pathlib import Path
 
-import pytest
-
-from rapidtriage.core.bundle import build_submission_bundle
-from rapidtriage.core.bundle.reviewer_html import render_reviewer_html
+from rapidtriage.core.bundle import build_submission_bundle, render_reviewer_html
 
 
 def _case(tmp_path: Path) -> Path:
@@ -26,23 +23,11 @@ def _case(tmp_path: Path) -> Path:
     return path
 
 
-@pytest.mark.parametrize("count", [0, 3])
-def test_reviewer_page_prints_zero_counts(count: int) -> None:
-    page = render_reviewer_html({"case_id": "C-1", "summary": {"hashed_item_count": count, "skipped_count": count}}, {"items": []}, "")
+def test_reviewer_page_lists_every_item() -> None:
+    items = [{"bookmark_id": f"B-{index}", "evidence": {"name": f"n-{index}.txt", "path": f"/e/n-{index}.txt"}} for index in range(1, 31)]
+    page = render_reviewer_html({"items": items}, {})
 
-    assert f">해시한 증거: {count}</span>" in page
-    assert f">제외: {count}</span>" in page
-    assert ">관련 있음: 0</span>" in page
-
-
-@pytest.mark.parametrize(("count", "notice"), [(6, False), (7, True)])
-def test_reviewer_page_says_how_many_previews_it_left_out(count: int, notice: bool) -> None:
-    items = [{"bookmark_id": f"B-{index}", "summary": f"s-{index}"} for index in range(count)]
-    page = render_reviewer_html({"summary": {}}, {"items": items}, "")
-
-    assert page.count('<article class="card">') == 6
-    assert (f"전체 {count}건 중 처음 6건" in page) is notice
-    assert all(f"<td>B-{index}</td>" in page for index in range(count))
+    assert all(f">4.{index}</td>" in page and f"n-{index}.txt" in page for index in range(1, 31))
 
 
 def test_bundle_folders_that_differ_after_a_dot_keep_their_own_archive(tmp_path: Path) -> None:

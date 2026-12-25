@@ -199,9 +199,9 @@ class PlanConstructionTests(unittest.TestCase):
             validate_skip_targets("hacking", ["nope"])
         with self.assertRaisesRegex(PlanTargetError, "건너뛸 수 없는 그룹입니다: report"):
             validate_skip_targets("hacking", ["report"])
-        with self.assertRaisesRegex(PlanTargetError, "알 수 없는 태스크입니다: zzz"):
+        with self.assertRaisesRegex(PlanTargetError, "알 수 없는 항목입니다: zzz"):
             validate_skip_targets("hacking", [], ["zzz"])
-        with self.assertRaisesRegex(PlanTargetError, "건너뛸 수 없는 태스크입니다: manifest"):
+        with self.assertRaisesRegex(PlanTargetError, "건너뛸 수 없는 항목입니다: manifest"):
             validate_skip_targets("hacking", [], ["manifest"])
         preview = plan_preview("hacking")
         by_id = {group["id"]: group for group in preview["groups"]}
@@ -228,7 +228,7 @@ class PlanConstructionTests(unittest.TestCase):
         self.assertEqual(accepted, [{"group": "messaging"}])
         self.assertEqual(
             [item["reason"] for item in rejected],
-            ["이미 시작된 태스크는 건너뛸 수 없습니다. 취소를 사용하세요", "이미 끝난 태스크입니다"],
+            ["이미 시작된 항목은 건너뛸 수 없습니다. 취소를 사용하세요", "이미 끝난 항목입니다"],
         )
         self.assertEqual(set(effects.values()), {"skip"})
         _accepted, _rejected, effects = evaluate_control(plan, "cancel", [{"task": "eventlog"}, {"task": "browser"}])
@@ -299,7 +299,7 @@ class HeartbeatAndViewTests(unittest.TestCase):
                 self.assertTrue(wait_for(lambda: progress.task_status("email") == "skipped", 5))
                 self.assertEqual(progress.task_status("browser"), "queued")
                 record = progress.task_record("email")
-                self.assertEqual(record["reason"], "검사관 요청")
+                self.assertEqual(record["reason"], "사용자 요청")
                 self.assertEqual(record["requested_by"]["actor"], "cli")
                 requests = load_json(output_dir / CONTROL_FILE_NAME)["requests"]
                 self.assertEqual([item["seq"] for item in requests], [1, 2])
@@ -344,7 +344,8 @@ class RunControlPipelineTests(unittest.TestCase):
         checkpoints = load_json(self.output_dir / "rapidtriage-run-checkpoints.json")
         rows = {row["stage"]: row for row in checkpoints["checkpoints"]}
         self.assertEqual(rows["artifacts-email"]["status"], "skipped")
-        self.assertIn("건너뛴·취소된 처리", (self.output_dir / "rapidtriage-run-report.md").read_text(encoding="utf-8"))
+        report = (self.output_dir / "rapidtriage-run-report.md").read_text(encoding="utf-8")
+        self.assertRegex(report.partition("### 실행하지 않은 처리")[2], r"이메일.*: 실행하기 전에 제외한 항목입니다\.")
         self.assertEqual(find_task(plan, "image-extract")["status"], "skipped")
         self.assertEqual(find_task(plan, "image-extract")["reason"], "폴더 입력")
         self.assertEqual(load_json(self.output_dir / RUN_PROGRESS_FILE_NAME)["status"], "completed")

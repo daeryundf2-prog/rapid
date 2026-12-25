@@ -4,12 +4,14 @@ from __future__ import annotations
 
 import logging
 import os
+import re
 import sys
 import threading
 from array import array
 from collections import OrderedDict
 from collections.abc import Callable, Collection, Iterable, Iterator, Mapping, Sequence
 from dataclasses import dataclass
+from dataclasses import field as dataclass_field
 from pathlib import Path
 
 from ...core.artifact_profiles import payload_record_count
@@ -50,13 +52,13 @@ def normalize_channel_filter(values: Collection[str], groups: Collection[str] = 
         text = str(value).strip()
         if text not in GROUP_LABELS:
             known = ", ".join(sorted(GROUP_LABELS))
-            raise ValueError(f"channel_group 값 '{text[:64]}'을(를) 알 수 없습니다 — 다음 중 하나: {known}")
+            raise ValueError(f"channel_group 값 '{text[:64]}'을(를) 알 수 없습니다. 다음 중 하나: {known}")
         wanted_groups.append(text)
     cleaned: list[str] = []
     for value in values:
         text = str(value).strip()
         if not text:
-            raise ValueError("channel 값이 비어 있습니다 — 채널 이름을 정확히 지정하세요(예: Security)")
+            raise ValueError("channel 값이 비어 있습니다. 채널 이름을 정확히 지정하세요(예: Security)")
         if len(text) > MAX_CHANNEL_CHARS:
             raise ValueError(f"channel 값은 {MAX_CHANNEL_CHARS}자 이하여야 합니다")
         if any(ord(char) < 0x20 or ord(char) == 0x7F for char in text):
@@ -108,7 +110,7 @@ def parse_field_filters(values: Mapping[str, Sequence[str]]) -> dict[str, frozen
         for raw in raw_values:
             value = str(raw).strip()
             if not value:
-                raise ValueError(f"{field} 값이 비어 있습니다 — 정확한 값을 지정하세요")
+                raise ValueError(f"{field} 값이 비어 있습니다. 정확한 값을 지정하세요")
             if len(value) > FIELD_FILTER_MAX_LENGTH:
                 raise ValueError(f"{field} 값이 너무 깁니다(최대 {FIELD_FILTER_MAX_LENGTH}자)")
             if any(ord(char) < 32 for char in value):
@@ -136,13 +138,15 @@ def field_matching_records(
     payload_path: Path,
     fields: FieldFilters | None,
     scan_cap: int = ARTIFACT_PATH_FILTER_SCAN_CAP,
-    row_filter: Callable[[Mapping[str, object]], bool] | None = None,
+    row_filter: Callable[[Mapping[str, object]], bool | None] | None = None,
     truncation: dict[str, int] | None = None,
+    undecided: set[int] | None = None,
 ) -> set[int]:
     """Record indices whose fields match ``fields`` and ``row_filter`` (the sorted pager narrows to them).
 
     ``truncation["truncated"]`` is set when more than ``scan_cap`` rows exist: later matches are not included.
     ``truncation["unreadable_rows"]`` counts the recorded rows a scan to the end did not find.
+    ``undecided`` takes the records ``row_filter`` leaves undecided (``row_conditions``: the row's unknown time zone).
     """
     matches = row_matcher("", None, None, fields, row_filter)
     found: set[int] = set()
@@ -153,8 +157,11 @@ def field_matching_records(
                 truncation["truncated"] = True
             return found
         count += 1
-        if matches(row):
+        verdict = matches(row)
+        if verdict:
             found.add(record_index)
+        elif verdict is None and undecided is not None:
+            undecided.add(record_index)
     if truncation is not None and count < payload_record_count(payload):
         truncation["unreadable_rows"] = payload_record_count(payload) - count
     return found
@@ -182,7 +189,7 @@ def filter_artifact_page(
     record_limit: int | None = None,
     channels: ChannelFilter | Collection[str] | None = None,
     fields: FieldFilters | None = None,
-    row_filter: Callable[[Mapping[str, object]], bool] | None = None,
+    row_filter: Callable[[Mapping[str, object]], bool | None] | None = None,
     match_cache_key: tuple[object, ...] | None = None,
 ) -> dict[str, object]:
     """Page only rows whose ``path`` contains ``path_contains`` (NFC, case-insensitive),
@@ -196,6 +203,7 @@ def filter_artifact_page(
     Streams the kind's rows; ``offset`` counts matches. Stops after ``limit``
     matches plus one lookahead row, or after ``scan_cap`` scanned rows
     (``truncated``: the total is then unknown and ``scanned`` reports the cost).
+    ``time_undecided_rows`` counts the rows ``row_filter`` left undecided, up to where the scan stopped.
     ``rows_source`` yields ``(record_index, row)`` in another order (server
     sort); by default rows stream in JSONL order, records ``0..record_limit-1``
     only when ``record_limit`` is given. Every returned row carries its
@@ -231,11 +239,13 @@ def filter_artifact_page(
                     exhausted=not has_more,
                     scanned=found.ordinals[stop] if has_more else found.scanned,
                     whole_kind=True,
+                    undecided=len(found.undecided),
                     **describe,
                 )
     rows: list[object] = []
     matched = 0
     scanned = 0
+    undecided = 0
     has_more = False
     exhausted = True
     whole_kind = rows_source is None
@@ -248,7 +258,9 @@ def filter_artifact_page(
             exhausted = False
             break
         scanned += 1
-        if matches(row):
+        verdict = matches(row)
+        undecided += verdict is None
+        if verdict:
             if matched >= offset + limit:
                 has_more = True
                 exhausted = False
@@ -266,6 +278,7 @@ def filter_artifact_page(
         exhausted=exhausted,
         scanned=scanned,
         whole_kind=whole_kind,
+        undecided=undecided,
         **describe,
     )
 
@@ -281,6 +294,8 @@ class KindMatches:
     revision: Revision  # the JSONL file the offsets belong to
     profiles: Mapping[str, Mapping[str, object]] | None = None
     engine: str = "python"
+    # WHY: record_index of each evidence row the matcher left undecided.
+    undecided: array = dataclass_field(default_factory=lambda: array("q"))
 
     def read(self, records_path: Path, window: range) -> list[dict[str, object]] | None:
         """The matches at ``window``; ``None`` when the JSONL is no longer the scanned revision."""
@@ -309,9 +324,9 @@ class _PathRowMatcher:
     """The path and row conditions used by both implementations of a whole-kind scan."""
 
     needle: str
-    row_filter: Callable[[Mapping[str, object]], bool] | None
+    row_filter: Callable[[Mapping[str, object]], bool | None] | None
 
-    def __call__(self, row: Mapping[str, object]) -> bool:
+    def __call__(self, row: Mapping[str, object]) -> bool | None:
         if self.needle and self.needle not in nfc_fold(row.get("path") or row.get("source_path")):
             return False
         return self.row_filter is None or self.row_filter(row)
@@ -320,7 +335,7 @@ class _PathRowMatcher:
 def _open_native_filter_scan(
     records_path: Path,
     profiles: Mapping[str, Mapping[str, object]] | None,
-    matches: Callable[[Mapping[str, object]], bool],
+    matches: Callable[[Mapping[str, object]], bool | None],
 ):
     from .viewer_scan import native_scanner
 
@@ -352,7 +367,7 @@ def kind_matches(
     key: tuple[object, ...],
     records_path: Path,
     profiles: Mapping[str, Mapping[str, object]] | None,
-    matches: Callable[[Mapping[str, object]], bool],
+    matches: Callable[[Mapping[str, object]], bool | None],
     scan_cap: int,
 ) -> KindMatches | None:
     """Cached matches of one kind under ``key`` + the JSONL revision (``None``: the kind has more than
@@ -366,7 +381,7 @@ def kind_matches(
         if key in _KIND_MATCHES:
             _KIND_MATCHES.move_to_end(key)
             return _KIND_MATCHES[key]
-    records, offsets, ordinals = array("q"), array("q"), array("q")
+    records, offsets, ordinals, undecided = array("q"), array("q"), array("q"), array("q")
     scanned = 0
     found: KindMatches | None = None
     scan = _open_native_filter_scan(records_path, profiles, matches)
@@ -404,14 +419,17 @@ def kind_matches(
             break  # the streaming scan would stop here (truncated): not cacheable
         scanned += 1
         matched = row if isinstance(row, bool) else matches(expand_row(row, profiles))
-        if matched:
-            if len(records) >= KIND_MATCH_CACHE_MAX_MATCHES:
+        if matched or matched is None:
+            if len(records) + len(undecided) >= KIND_MATCH_CACHE_MAX_MATCHES:
                 return None
+            if matched is None:
+                undecided.append(index)
+                continue
             records.append(index)
             offsets.append(offset)
             ordinals.append(scanned)
     else:
-        found = KindMatches(records, offsets, ordinals, scanned, revision, profiles, engine)
+        found = KindMatches(records, offsets, ordinals, scanned, revision, profiles, engine, undecided)
     try:
         if open_file_revision(records_path) != revision:
             return None  # rewritten while scanned: neither cached nor used
@@ -419,10 +437,10 @@ def kind_matches(
         return None
     with _KIND_MATCH_LOCK:
         _KIND_MATCHES[key] = found
-        total = sum(len(item.records) for item in _KIND_MATCHES.values() if item is not None)
+        total = sum(len(item.records) + len(item.undecided) for item in _KIND_MATCHES.values() if item is not None)
         while len(_KIND_MATCHES) > 1 and (len(_KIND_MATCHES) > KIND_MATCH_CACHE_SIZE or total > KIND_MATCH_CACHE_MAX_MATCHES):
             _evicted, dropped = _KIND_MATCHES.popitem(last=False)
-            total -= len(dropped.records) if dropped is not None else 0
+            total -= len(dropped.records) + len(dropped.undecided) if dropped is not None else 0
     return found
 
 
@@ -441,6 +459,7 @@ def _filter_page(
     wanted_types: frozenset[str] | None,
     wanted_channels: ChannelFilter | None,
     fields: FieldFilters | None,
+    undecided: int = 0,
 ) -> dict[str, object]:
     end = offset + len(rows)
     # WHY: a cut JSONL holds fewer rows than its output recorded; what they held is unknown, so no exact total.
@@ -464,6 +483,7 @@ def _filter_page(
         "scanned": scanned,
         "truncated": bool(unreadable) or (not exhausted and not has_more),
         **({"unreadable_rows": unreadable} if unreadable else {}),
+        **({"time_undecided_rows": undecided} if undecided else {}),
     }
     return page
 
@@ -473,7 +493,7 @@ def row_matcher(
     wanted_types: frozenset[str] | None,
     wanted_channels: ChannelFilter | None = None,
     fields: FieldFilters | None = None,
-    row_filter: Callable[[Mapping[str, object]], bool] | None = None,
+    row_filter: Callable[[Mapping[str, object]], bool | None] | None = None,
 ):
     """Predicate for the ``path_contains`` (pre-folded ``needle``), ``artifact_type``, channel and exact field filters,
     and ``row_filter`` (row conditions, analysis ``details`` filters) last.
@@ -486,7 +506,7 @@ def row_matcher(
     if wanted_types is None and wanted_channels is None and not fields:
         return path_time
 
-    def matches(row: Mapping[str, object]) -> bool:
+    def matches(row: Mapping[str, object]) -> bool | None:
         if wanted_types is not None and str(row.get("artifact_type") or "") not in wanted_types:
             return False
         if wanted_channels is not None and not wanted_channels.matches(row):
@@ -540,18 +560,19 @@ def annotate_page_counts(page: dict[str, object], payload: Mapping[str, object],
 def parse_cross_kind_after(token: str | None) -> tuple[str, int, int] | None:
     """``<kind>:<record_index>:<matched>`` continuation token -> parts (``None`` when absent).
 
-    A ``+<rows>`` behind it counts the rows earlier pages could not read (:func:`_unread_before`)."""
+    Behind it, ``+<rows>`` counts the rows earlier pages could not read and ``~<rows>`` those they left
+    undecided (:func:`_carried_count`)."""
     if not token:
         return None
-    parts = token.partition("+")[0].rsplit(":", 2)
+    parts = re.split(r"[+~]", token, maxsplit=1)[0].rsplit(":", 2)
     if len(parts) != 3 or not parts[0] or not parts[1].isdigit() or not parts[2].isdigit():
         raise ValueError("after 값은 <kind>:<record_index>:<matched> 형식(숫자는 0 이상 정수)이어야 합니다")
     return parts[0], int(parts[1]), int(parts[2])
 
 
-def _unread_before(token: str | None) -> int:
-    unread = (token or "").partition("+")[2]
-    return int(unread) if unread.isascii() and unread.isdigit() else 0
+def _carried_count(token: str | None, mark: str) -> int:
+    found = re.search(rf"{re.escape(mark)}([0-9]+)(?=[+~]|$)", token or "")
+    return int(found.group(1)) if found else 0
 
 
 def _rows_while_readable(kind: str, rows: Iterable[tuple[int, dict[str, object]]]) -> Iterator[tuple[int, dict[str, object]]]:
@@ -576,7 +597,7 @@ def filter_across_kinds(
     extra: Mapping[str, object] | None = None,
     channels: ChannelFilter | Collection[str] | None = None,
     fields: FieldFilters | None = None,
-    row_filter: Callable[[Mapping[str, object]], bool] | None = None,
+    row_filter: Callable[[Mapping[str, object]], bool | None] | None = None,
 ) -> dict[str, object]:
     """Page filtered rows across kinds (``sources`` order) as one collection (``row_filter``: row conditions).
 
@@ -613,7 +634,8 @@ def filter_across_kinds(
     has_more = False
     exhausted = True
     last: tuple[str, int] | None = None
-    unread_before = _unread_before(after)
+    unread_before = _carried_count(after, "+")
+    undecided = _carried_count(after, "~")
     unread_kinds: dict[str, int] = {}
     skipped = 0
     for position in range(start_pos, len(sources)):
@@ -636,7 +658,9 @@ def filter_across_kinds(
                 exhausted = False
                 break
             scanned += 1
-            if matches(row):
+            verdict = matches(row)
+            undecided += verdict is None
+            if verdict:
                 if len(order) >= limit:
                     has_more, exhausted = True, False
                     break
@@ -654,7 +678,9 @@ def filter_across_kinds(
     unreadable = unread_before + sum(unread_kinds.values())
     # WHY: the next page goes on behind the last evidence row; it counts the rest of that kind itself.
     passed = unreadable - unread_kinds.get(last[0] if last is not None else "", 0) + skipped
-    next_after = f"{last[0]}:{last[1]}:{matched}{f'+{passed}' if passed else ''}" if not exhausted and last is not None else None
+    next_after = None
+    if not exhausted and last is not None:
+        next_after = f"{last[0]}:{last[1]}:{matched}{f'+{passed}' if passed else ''}{f'~{undecided}' if undecided else ''}"
     if not exhausted and last is None and resume is not None:
         next_after = after
     record_count = sum(payload_record_count(payload) for _kind, payload, _path in sources)
@@ -682,6 +708,7 @@ def filter_across_kinds(
             "scanned": scanned,
             "truncated": not has_more and (bool(unreadable) or not exhausted),
             **({"unreadable_rows": unreadable} if unreadable else {}),
+            **({"time_undecided_rows": undecided} if undecided else {}),
             **dict(extra or {}),
         },
     }
@@ -720,7 +747,7 @@ def filter_files_by_category(
     limit: int,
     collection: str = "candidates",
     scan_cap: int = ARTIFACT_PATH_FILTER_SCAN_CAP,
-    row_filter: Callable[[Mapping[str, object]], bool] | None = None,
+    row_filter: Callable[[Mapping[str, object]], bool | None] | None = None,
     rows: Sequence[object] | None = None,
 ) -> dict[str, object]:
     """Files page of ``collection`` rows whose ``categories`` intersect ``categories``
@@ -739,6 +766,7 @@ def filter_files_by_category(
     page_rows: list[object] = []
     matched = 0
     scanned = 0
+    undecided = 0
     exhausted = True
     for record_index, row in enumerate(source):
         if scanned >= scan_cap:
@@ -749,8 +777,11 @@ def filter_files_by_category(
             values = file_row_categories(row, collection)
             if not values or wanted.isdisjoint(values):
                 continue
-        if row_filter is not None and not (isinstance(row, Mapping) and row_filter(row)):
-            continue
+        if row_filter is not None:
+            verdict = row_filter(row) if isinstance(row, Mapping) else False
+            undecided += verdict is None
+            if not verdict:
+                continue
         if matched >= offset and (limit <= 0 or len(page_rows) < limit):
             page_rows.append({**row, "record_index": record_index})
         matched += 1
@@ -774,5 +805,6 @@ def filter_files_by_category(
         "categories": sorted(wanted) if wanted else None,
         "scanned": scanned,
         "truncated": not exhausted,
+        **({"time_undecided_rows": undecided} if undecided else {}),
     }
     return page

@@ -11,6 +11,10 @@ class CaseDatabaseError(ValueError):
     """Raised when a case database operation is invalid."""
 
 
+class CaseDatabaseBusy(sqlite3.OperationalError):
+    """Another writer, such as the import of a run, held the case database longer than a write waits."""
+
+
 @dataclass(frozen=True)
 class CaseRecord:
     case_id: str

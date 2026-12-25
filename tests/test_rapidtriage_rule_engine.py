@@ -147,8 +147,8 @@ class RapidTriageRuleEngineTests(unittest.TestCase):
             self.assertPayloadHasRule(summary_payload, "credential-url-hit")
             self.assertPayloadHasIoc(summary_payload, "download.example")
             self.assertPayloadHasIoc(summary_payload, "malicious.example")
-            self.assertIn("## 일치한 규칙", report_text)
-            self.assertIn("## IOC 적중", report_text)
+            self.assertIn("### 일치한 규칙", report_text)
+            self.assertIn("### 침해 지표 일치", report_text)
             self.assertIn("downloads-exe-sha256", report_text)
             self.assertIn("malicious.example", report_text)
 
@@ -238,7 +238,9 @@ rule BrowserDownloadIOC {
             self.assertEqual(summary["rule_set"]["skipped_rules"], expected)
             self.assertIn({"step": "indicators", "level": "warning", "message": message}, summary["warnings"])
             self.assertIn(message, summary["disclosures"]["indicators"]["rule_status_message"])
-            self.assertIn(message, (output_dir / "rapidtriage-run-report.md").read_text(encoding="utf-8"))
+            limits, _heading, codes = (output_dir / "rapidtriage-run-report.md").read_text(encoding="utf-8").partition("### 내부 코드")
+            self.assertIn("탐지 규칙 1개는 지원하지 않는 구문이 있어 적용하지 않았습니다.", limits)
+            self.assertIn("Header: $h is a hex string", codes)
             for name in ("files", "docs", "timeline", "indicators"):
                 with self.subTest(output=name):
                     payload = json.loads(Path(summary["outputs"][name]).read_text(encoding="utf-8"))

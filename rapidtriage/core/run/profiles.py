@@ -30,6 +30,8 @@ class RunProfile:
     file_extract_categories: tuple[str, ...]
     file_scan_categories: tuple[str, ...]
     file_scan_path_contains: tuple[str, ...] = ()
+    # WHY: ``file_scan_path_contains`` names recycle folders; the copies of deleted evidence files are not below one.
+    file_scan_keeps_deleted: bool = False
     scan_root_parts: tuple[str, ...] = ()
     preferred_locations: tuple[str, ...] = ()
     artifacts_kinds: tuple[str, ...] = ()
@@ -111,6 +113,7 @@ RUN_PROFILES: dict[str, RunProfile] = {
             "vehicle-images",
         ),
         file_scan_path_contains=("recycle",),
+        file_scan_keeps_deleted=True,
         preferred_locations=("$recycle.bin", "recycle", "trash", "deleted"),
         artifacts_kinds=(
             *AI_AGENT_LABELS,

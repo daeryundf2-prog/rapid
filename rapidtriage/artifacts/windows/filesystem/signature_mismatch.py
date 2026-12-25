@@ -7,18 +7,24 @@ from collections.abc import Iterable, Mapping
 from pathlib import Path
 
 from ....core import collection_index
-from ....core.content_signatures import RECYCLE_BIN_NAME, WINDOWS_MEMORY_FILE_NAMES
+from ....core.content_signatures import (
+    RECYCLE_BIN_NAME,
+    WINDOWS_MEMORY_FILE_NAMES,
+    is_swept_recycle_index,
+)
 from ....core.deleted_storage import mismatch_reuse
 from ....core.models import ArtifactRecord
 from ....core.provider_progress import (
     PROVIDER_SCAN_REPORT_EVERY,
+    CountMessage,
     report_provider_progress,
 )
+from ....core.read_ahead import read_ahead
 from ..._coverage import failed_source_record
 from ..._walk import sorted_evidence_files
 from .constants import PARSER_VERSION, PROVIDER_NAME
 from .signatures import SIGNATURE_SCAN_LIMIT, sniff_content_kind
-from .source_files import read_hashed_prefix
+from .source_files import HashedPrefix, read_hashed_prefix
 
 SHOWN_UNREADABLE = 5
 
@@ -56,13 +62,15 @@ def collect_signature_mismatch_artifacts(root: Path) -> Iterable[ArtifactRecord]
     refusals: list[ArtifactRecord] = []
     unreadable: list[Path] = []
     paths = sorted_evidence_files(root)
-    for checked, path in enumerate(paths):
+    for checked, (path, source) in enumerate(read_ahead(paths, _scanned_source)):
         if checked and checked % PROVIDER_SCAN_REPORT_EVERY == 0:
             # Mismatch rows are buffered until the totals are known: this message is the
             # scan's only progress (about an hour on a full Windows volume).
             report_provider_progress(
-                f"파일 서명 검사 중 · {checked:,}/{len(paths):,}개 확인"
-                f" · 불일치 {stats['mismatch_count']:,}개"
+                CountMessage(
+                    "파일 서명 검사 중 ·", checked, len(paths),
+                    detail=f" 확인 · 불일치 {stats['mismatch_count']:,}개",
+                )
             )
         stats["files_seen"] += 1
         actual_extension = path.suffix.lower()
@@ -70,19 +78,16 @@ def collect_signature_mismatch_artifacts(root: Path) -> Iterable[ArtifactRecord]
         if skip_counter:
             stats[skip_counter] += 1
             continue
-        memory_file = path.name.lower() in WINDOWS_MEMORY_FILE_NAMES
-        expected_kinds = None if memory_file else SIGNATURE_EXPECTED_KINDS_BY_EXTENSION.get(actual_extension)
-
-        def mismatched(blob: bytes, extension: str = actual_extension, kinds: frozenset[str] | None = expected_kinds) -> bool:
-            return bool(blob and _signature_mismatch_direction(extension, kinds, sniff_content_kind(blob)))
-
-        try:
-            blob, hashes, refused = read_hashed_prefix(path, SIGNATURE_SCAN_LIMIT, wanted=mismatched)
-        except OSError:
+        expected_kinds = _expected_kinds(path)
+        if source is None:
             unreadable.append(path)
             continue
+        blob, hashes, refused = source
         if not blob:
             stats["skipped_empty"] += 1
+            continue
+        if is_swept_recycle_index(path.name, blob):
+            stats["skipped_recycle_bin_index_or_data"] += 1
             continue
         stats["files_scanned"] += 1
         content = sniff_content_kind(blob)
@@ -118,6 +123,25 @@ def collect_signature_mismatch_artifacts(root: Path) -> Iterable[ArtifactRecord]
         yield failed_source_record(
             PROVIDER_NAME, root, f"열 수 없어 확장자와 내용이 맞는지 검사하지 못한 파일 {len(unreadable):,}개가 있습니다: {shown}{more}"
         )
+
+
+def _expected_kinds(path: Path) -> frozenset[str] | None:
+    return None if path.name.lower() in WINDOWS_MEMORY_FILE_NAMES else SIGNATURE_EXPECTED_KINDS_BY_EXTENSION.get(path.suffix.lower())
+
+
+def _scanned_source(path: Path) -> HashedPrefix | None:
+    """The head of a file to check, with the hashes of a mismatch from the same open; ``None`` when it cannot be opened."""
+    extension = path.suffix.lower()
+    if _signature_skip_counter(path.name, extension):
+        return HashedPrefix(b"", {}, [])
+
+    def mismatched(blob: bytes) -> bool:
+        return bool(blob and _signature_mismatch_direction(extension, _expected_kinds(path), sniff_content_kind(blob)))
+
+    try:
+        return read_hashed_prefix(path, SIGNATURE_SCAN_LIMIT, wanted=mismatched)
+    except OSError:
+        return None
 
 
 def _signature_skip_counter(name: str, actual_extension: str) -> str:
@@ -361,6 +385,7 @@ SIGNATURE_EXPECTED_KINDS_BY_EXTENSION: dict[str, frozenset[str]] = {
     ".xls": frozenset({"ole-cfb"}),
     ".ppt": frozenset({"ole-cfb"}),
     ".msg": frozenset({"ole-cfb"}),
+    ".oft": frozenset({"ole-cfb"}),
     ".msi": frozenset({"ole-cfb"}),
     ".hwp": frozenset({"ole-cfb", "hwp-v3"}),
     ".rar": frozenset({"rar"}),

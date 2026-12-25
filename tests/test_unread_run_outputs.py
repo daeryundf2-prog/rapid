@@ -10,6 +10,7 @@ from pathlib import Path
 from fastapi.testclient import TestClient
 
 from rapidtriage.api.app import create_app
+from rapidtriage.api.app.run_problems import build_run_problems
 from rapidtriage.core.jobs import RunJobStore
 from tests import crash_log_sandbox  # noqa: F401 - crash reports stay in a temp dir
 
@@ -56,6 +57,7 @@ class UnreadRunOutputTests(unittest.TestCase):
         tree = client.get(f"/api/runs/{run_id}/tree")
         self.assertEqual(tree.status_code, 200, tree.text)
         (artifacts,) = [node for node in tree.json()["nodes"] if node["id"] == "artifacts"]
+        self.questions = {question["id"]: question for question in tree.json()["questions"]}
         (kind,) = [node for group in artifacts["children"] for node in group["children"] if node["kind"] == KIND]
         problems = client.get(f"/api/runs/{run_id}/problems").json()
         briefing = client.get(f"/api/runs/{run_id}/briefing").json()
@@ -64,6 +66,7 @@ class UnreadRunOutputTests(unittest.TestCase):
     def test_a_readable_output_has_no_problem(self) -> None:
         kind, problems, briefing = self.answers(self.output)
         self.assertEqual((kind["count"], kind.get("disabled")), (1, None))
+        self.assertEqual((self.questions["usb"]["count"], self.questions["usb"].get("remark")), (0, None))
         self.assertNotIn("output-unreadable", problems)
         self.assertNotIn("처리 오류 1건", briefing)
 
@@ -88,6 +91,33 @@ class UnreadRunOutputTests(unittest.TestCase):
             self.write_output(self.output)
             self.check(self.outside, "처리 작업 결과 폴더 밖을 가리킵니다")
 
+    def test_errors_of_an_unreadable_output_stay_counted(self) -> None:
+        self.output.unlink()
+        self.summary_path.write_text(json.dumps({
+            "mode": "fraud", "root": str(self.base), "output_dir": str(self.run_dir), "outputs": {f"artifacts_{KIND}": str(self.output)},
+            "steps": [{"name": f"artifacts-{KIND}", "status": "failed_isolated", "parser_error_count": 3}],
+        }), encoding="utf-8")
+        store = RunJobStore()
+        problems = build_run_problems(store, store.import_completed_run(self.run_dir).run_id)
+        counts = {group["reason_id"]: group["count"] for group in problems["groups"]}
+        self.assertEqual((counts["output-unreadable"], counts["parser-error"]), (1, 3))
+
+    def test_a_moved_run_still_names_app_data_without_a_parser(self) -> None:
+        # WHY: the evidence root of an image run is its extraction folder, which the summary records at the old place.
+        extracted = Path("_e01") / "fs"
+        store_file = self.run_dir / extracted / "Users/kim/AppData/Roaming/SomeApp/data.sqlite"
+        store_file.parent.mkdir(parents=True)
+        store_file.write_bytes(b"x")
+        old = self.base / "old-place"
+        self.summary_path.write_text(json.dumps({
+            "mode": "fraud", "root": str(old / extracted), "output_dir": str(old), "outputs": {}, "steps": [],
+            "source": {"type": "e01", "analysis_root": str(old / extracted), "stage_dir": str(old / "_e01")},
+        }), encoding="utf-8")
+        store = RunJobStore()
+        problems = build_run_problems(store, store.import_completed_run(self.run_dir).run_id)
+        groups = {group["reason_id"]: group for group in problems["unanalyzed"]["groups"]}
+        self.assertEqual(groups["app-data-no-parser"]["detail_ko"], ["SomeApp (1개)"])
+
     def test_a_large_output_names_its_lost_rows_too(self) -> None:
         # WHY: the 200 preview rows of browser evidence make the output larger than what is parsed for this check.
         bait = 'x\n  "records_file": "elsewhere.jsonl"'
@@ -111,6 +141,9 @@ class UnreadRunOutputTests(unittest.TestCase):
 
     def check(self, output: Path, reason: str) -> None:
         kind, problems, briefing = self.answers(output)
+        self.assertIsNone(self.questions["usb"]["count"])
+        self.assertIn(reason, self.questions["usb"]["remark"])
+        self.assertEqual((self.questions["mail"]["count"], self.questions["mail"].get("remark")), (0, None))
         self.assertTrue(kind["disabled"])
         self.assertIn(reason, kind["reason"])
         group = problems["output-unreadable"]

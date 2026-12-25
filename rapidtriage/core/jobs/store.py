@@ -34,9 +34,9 @@ from ..run.plan import (
 )
 from ..run.progress import load_run_progress_view
 from ..run_summary_file import (
+    confine_imported_output_dir,
     imported_run_id,
     read_run_summary_bytes,
-    relocate_imported_outputs,
 )
 from .execution import (
     RunControlConflict,
@@ -45,6 +45,7 @@ from .execution import (
     persist_step_message,
     poke_run_control,
     progress_belongs_to_job,
+    unfinished_later_plan,
 )
 from .jsonl_log import append_jsonl, read_jsonl
 from .output_cache import (
@@ -400,9 +401,15 @@ class RunJobStore:
             raise ValueError("run summary does not include outputs")
         digest = hashlib.sha256(data).hexdigest()
         declared_output_dir = summary.get("output_dir")
+        if not isinstance(summary.get("recorded_output_dir"), str):
+            summary.pop("recorded_output_dir", None)
         # WHY: the summary's output_dir and outputs are bytes of an imported artifact, not authority; served
         # files are confined to the folder the summary file was read from (already checked against the roots).
-        output_dir_replaced = relocate_imported_outputs(summary, summary_path.parent)
+        output_dir_replaced = confine_imported_output_dir(summary, summary_path.parent)
+
+        unfinished_plan = unfinished_later_plan(summary, summary_path.parent)
+        if unfinished_plan is not None:
+            summary["plan"] = unfinished_plan
 
         run_id = imported_run_id(str(summary_path.resolve()))
         request = _imported_run_request(summary)
@@ -435,7 +442,11 @@ class RunJobStore:
                 )
             else:
                 prior_digest = imported_summary_sha256(existing)
-                if prior_digest == digest and imported_summary_path(existing) is not None:
+                if (
+                    prior_digest == digest
+                    and imported_summary_path(existing) is not None
+                    and existing.plan_outcome == job.plan_outcome
+                ):
                     return existing  # the same bytes again: nothing to record
                 self._record_reimport_locked(job, existing, prior_digest=prior_digest, details=details, archived_at=imported_at)
             self._jobs[run_id] = job
@@ -475,6 +486,8 @@ class RunJobStore:
             status="completed",
             message=(
                 "Completed run re-imported; the registered import had no recorded summary path"
+                if prior_digest == details["summary_sha256"] and imported_summary_path(existing) is None
+                else "Completed run re-imported; the outcome of the processing in its folder changed"
                 if prior_digest == details["summary_sha256"]
                 else "Completed run re-imported with a changed summary"
                 if prior_digest is not None

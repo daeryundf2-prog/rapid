@@ -9,6 +9,7 @@ from typing import Any
 from .constants import (
     CATALOG_COLUMNS,
     COLUMN_TYPES,
+    ESE_CATALOG_OBJID,
     ESE_CATALOG_PAGE,
     ESE_CLEAN_SHUTDOWN,
     ESE_DATABASE_STATES,
@@ -19,6 +20,7 @@ from .constants import (
     ESE_MAX_PAGES,
     ESE_PAGE_SIZES,
     PAGE_CHECKSUM_MISMATCH,
+    PAGE_FLAG_NEW_CHECKSUM_FORMAT,
     PAGE_FLAG_NEW_RECORD_FORMAT,
     RECORD_DECODE_ERRORS,
     RECORD_STRUCTURE_INVALID,
@@ -27,7 +29,15 @@ from .constants import (
     SYSOBJ_TABLE,
     TABLE_CATALOG_INCOMPLETE,
 )
-from .pages import EseColumn, EseNode, EsePage, page_checksum_matches, read_u32
+from .pages import (
+    EseColumn,
+    EseNode,
+    EsePage,
+    damaged_page,
+    page_checksum_residual,
+    page_objid,
+    read_u32,
+)
 from .records import EseRecordData
 from .tables import EseRow, EseTable, _off_every_longest_increasing_run
 from .values import decompress_ese_value
@@ -86,6 +96,11 @@ class EseDatabase:
         self.page_failures: list[tuple[int, str]] = []
         # WHY: evidence of a page whose checksum does not hold is listed as a failure and still read: rows may be wrong or missing.
         self.damaged_pages: set[int] = set()
+        # WHY: evidence values can come from pages other than their record's: a rise while a value is read means one was damaged.
+        self.damaged_page_uses = 0
+        # WHY: the older page format has another checksum, which is not checked: these pages are not verified evidence.
+        self.unchecked_pages: set[int] = set()
+        self._checksum_seen = False
         # Every record whose structure could not be decoded, in walk order;
         # the record is reported (marker + location), never silently dropped.
         self.record_failures: list[dict[str, object]] = []
@@ -129,11 +144,49 @@ class EseDatabase:
     def pages_read_count(self) -> int:
         return len(self._page_cache)
 
+    def release_pages(self) -> None:
+        """Forget the pages read so far; a caller that walks a large table keeps its memory bounded with it."""
+        self._page_cache.clear()
+
     def page_file_offset(self, num: int) -> int:
         return (num + 1) * self.page_size
 
-    def page(self, num: int) -> EsePage | None:
+    @property
+    def suspect_pages(self) -> set[int]:
+        """The unchecked pages of a database whose other pages do have the checksum: of an upgraded database, or written over."""
+        return self.unchecked_pages if self._checksum_seen else set()
+
+    def _page_of(self, num: int, buf: bytes, objid: int | None) -> EsePage:
+        """The page, with its number in ``damaged_pages`` or ``unchecked_pages``; ``IndexError`` when these are not its bytes."""
+        residual = page_checksum_residual(num, buf)
+        if read_u32(buf, 36) & PAGE_FLAG_NEW_CHECKSUM_FORMAT:
+            if any(residual):
+                page = damaged_page(num, buf, residual, objid, is_small_page=self.is_small_page)
+                self._note_damage(num)
+                return page
+            page = EsePage(num, buf, is_small_page=self.is_small_page)
+            self._checksum_seen = True
+            return page
+        page = EsePage(num, buf, is_small_page=self.is_small_page)
+        if residual[0] == PAGE_FLAG_NEW_CHECKSUM_FORMAT and not any(residual[1:]):
+            # WHY: format: the checksum holds with the flag that says there is one, so that flag is the damaged bit.
+            self._note_damage(num)
+            return page
+        # WHY: evidence: foreign data has the flag clear every second time, but does not name the object an old page of this database names.
+        if self._checksum_seen and objid is not None and page_objid(buf) != objid:
+            raise IndexError("the page is not one of this object")
+        self.unchecked_pages.add(num)
+        return page
+
+    def _note_damage(self, num: int) -> None:
+        self.page_failures.append((num, PAGE_CHECKSUM_MISMATCH))
+        self.damaged_pages.add(num)
+        self.damaged_page_uses += 1
+
+    def page(self, num: int, objid: int | None = None) -> EsePage | None:
+        """Page ``num``; ``objid``: the object of the B-tree that led to it."""
         if num in self._page_cache:
+            self.damaged_page_uses += num in self.damaged_pages
             return self._page_cache[num]
         if num < 1:
             self.page_failures.append((num, "invalid-page-number"))
@@ -150,13 +203,10 @@ class EseDatabase:
             self.page_failures.append((num, "short-page"))
             return None
         try:
-            page = EsePage(num, buf, is_small_page=self.is_small_page)
+            page = self._page_of(num, buf, objid)
         except (IndexError, struct.error):
             self.page_failures.append((num, "page-structure-invalid"))
             return None
-        if not page_checksum_matches(num, buf):
-            self.page_failures.append((num, PAGE_CHECKSUM_MISMATCH))
-            self.damaged_pages.add(num)
         self._page_cache[num] = page
         return page
 
@@ -183,6 +233,7 @@ class EseDatabase:
     def iter_leaf_nodes(
         self,
         page: EsePage | None,
+        objid: int | None = None,
         *,
         depth: int = 0,
         visited: set[int] | None = None,
@@ -198,17 +249,17 @@ class EseDatabase:
             if page.is_leaf:
                 yield node
             else:
-                child = self.page(node.child_page)
-                yield from self.iter_leaf_nodes(child, depth=depth + 1, visited=visited)
+                child = self.page(node.child_page, objid)
+                yield from self.iter_leaf_nodes(child, objid, depth=depth + 1, visited=visited)
                 if child is not None and child.is_leaf:
                     last_leaf_page = child.num
         if page.is_root and last_leaf_page:
             # dissect.esedb heuristic: the last leaf's next_page may hold
             # sibling leaves outside the branch walk on dirty databases.
-            leaf = self.page(last_leaf_page)
+            leaf = self.page(last_leaf_page, objid)
             next_page = leaf.next_page if leaf is not None else 0
             if next_page and next_page not in visited:
-                yield from self.iter_leaf_nodes(self.page(next_page), depth=depth + 1, visited=visited)
+                yield from self.iter_leaf_nodes(self.page(next_page, objid), objid, depth=depth + 1, visited=visited)
 
     def _decode_catalog_record(self, node: EseNode, columns: list[EseColumn]) -> dict[int, Any]:
         record = EseRecordData(
@@ -232,7 +283,7 @@ class EseDatabase:
             if column.is_fixed:
                 column.fixed_offset = fixed_offset
                 fixed_offset += column.size
-        root = self.page(ESE_CATALOG_PAGE)
+        root = self.page(ESE_CATALOG_PAGE, ESE_CATALOG_OBJID)
         if root is None:
             self.errors.append("catalog-root-page-unreadable")
             return
@@ -250,7 +301,7 @@ class EseDatabase:
         # Pass 1: decode every catalog record; a failure keeps its slot so its
         # neighbours name the table(s) it may have belonged to.
         entries: list[CatalogEntry] = []
-        for node in self.iter_leaf_nodes(root):
+        for node in self.iter_leaf_nodes(root, ESE_CATALOG_OBJID):
             try:
                 entries.append((node, self._decode_catalog_record(node, catalog_columns), ""))
             except RECORD_DECODE_ERRORS as exc:
@@ -319,6 +370,7 @@ class EseDatabase:
                 continue
             if row.get(2) == SYSOBJ_LONG_VALUE:
                 table.lv_root_page = int(row.get(4) or 0)
+                table.lv_objid = int(row.get(3) or 0)
                 continue
             column = EseColumn(
                 int(row.get(3) or 0),
@@ -357,7 +409,7 @@ class EseDatabase:
                 first = mid + 1
         return nodes[first]
 
-    def _next_node(self, page: EsePage, node: EseNode) -> tuple[EsePage, EseNode] | None:
+    def _next_node(self, page: EsePage, node: EseNode, objid: int) -> tuple[EsePage, EseNode] | None:
         """Return the (page, node) after ``node``, crossing leaf pages."""
         next_tag = node.tag_num + 1
         if next_tag <= page.node_count:
@@ -370,7 +422,7 @@ class EseDatabase:
             return None
         if not page.next_page:
             return None
-        next_page = self.page(page.next_page)
+        next_page = self.page(page.next_page, objid)
         if next_page is None:
             return None
         tag = next_page.tag(1)
@@ -394,7 +446,7 @@ class EseDatabase:
         if not key or not table.lv_root_page:
             return None
         rkey = key[::-1]
-        page = self.page(table.lv_root_page)
+        page = self.page(table.lv_root_page, table.lv_objid)
         descended: set[int] = set()
         while page is not None and not page.is_leaf:
             if page.num in descended or len(descended) >= ESE_MAX_BTREE_DEPTH:
@@ -403,7 +455,7 @@ class EseDatabase:
             node = self._find_node(page, rkey)
             if node is None:
                 return None
-            page = self.page(node.child_page)
+            page = self.page(node.child_page, table.lv_objid)
         if page is None:
             return None
         node = self._find_node(page, rkey)
@@ -417,7 +469,7 @@ class EseDatabase:
         offsets: list[int] = []
         visited: set[tuple[int, int]] = {(page.num, node.tag_num)}
         stored = 0
-        cursor = self._next_node(page, node)
+        cursor = self._next_node(page, node, table.lv_objid)
         while cursor is not None and len(chunks) < ESE_MAX_LONG_VALUE_CHUNKS:
             cur_page, cur_node = cursor
             position_key = (cur_page.num, cur_node.tag_num)
@@ -436,7 +488,7 @@ class EseDatabase:
             if stored > size:
                 break
             chunks.append(data)
-            cursor = self._next_node(cur_page, cur_node)
+            cursor = self._next_node(cur_page, cur_node, table.lv_objid)
         offsets.append(size)
         if offsets[0] != 0 or len(offsets) != len(chunks) + 1:
             return None
@@ -471,14 +523,13 @@ class EseDatabase:
         return [dict(failure) for failure in self.record_failures[start:]]
 
     def iter_table_rows(self, table: EseTable) -> Iterable[tuple[EseNode, EseRow, list[str]]]:
-        root = self.page(table.root_page)
+        root = self.page(table.root_page, table.objid)
         lv_getter = (lambda key, t=table: self.get_long_value(t, key)) if table.lv_root_page else None
         table_markers = [TABLE_CATALOG_INCOMPLETE] if table.catalog_incomplete else []
-        for node in self.iter_leaf_nodes(root):
+        for node in self.iter_leaf_nodes(root, table.objid):
             row = EseRow()
             markers: list[str] = list(table_markers)
-            if node.page_num in self.damaged_pages:
-                markers.append(PAGE_CHECKSUM_MISMATCH)
+            damaged_page_uses = self.damaged_page_uses
             try:
                 record = EseRecordData(
                     node.data,
@@ -536,6 +587,8 @@ class EseDatabase:
                 failure = self._record_failure(node, table.name, exc)
                 row = EseRow()
                 markers = [*table_markers, str(failure["reason"])]
+            if node.page_num in self.damaged_pages or self.damaged_page_uses != damaged_page_uses:
+                markers.append(PAGE_CHECKSUM_MISMATCH)
             yield node, row, markers
 
 
@@ -597,5 +650,7 @@ def decode_ese_database(blob: bytes, *, max_rows_per_table: int = 250_000) -> di
         table_entry["undecodable_records"] = db.record_failure_locations(record_failure_start)
         result["tables"].append(table_entry)
     result["unreadable_pages"] = db.page_failure_locations()
+    result["damaged_pages"] = sorted(db.damaged_pages)
+    result["unchecked_pages"] = sorted(db.unchecked_pages)
     result["undecodable_records"] = db.record_failure_locations()
     return result

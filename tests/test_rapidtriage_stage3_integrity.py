@@ -56,6 +56,9 @@ def _workflow_commands(commands: list[list[str]]) -> list[list[str]]:
     return [command for command in commands if command[1:] != ["--version"]]
 
 
+RAW_IMAGE_TOOLS = ["mmls", "tsk_recover", "fls"]
+
+
 class Stage3HashScopeTests(unittest.TestCase):
     def test_e01_streaming_hash_covers_every_segment_with_container_scope(self) -> None:
         with tempfile.TemporaryDirectory() as temp:
@@ -311,7 +314,7 @@ class Stage3RawResumeIntegrityTests(unittest.TestCase):
 
             result = self._run_once(image_path, stage_dir, commands)
 
-            self.assertEqual([command[0] for command in _workflow_commands(commands)], ["mmls", "tsk_recover", "fls"])
+            self.assertEqual([command[0] for command in _workflow_commands(commands)], RAW_IMAGE_TOOLS)
             self.assertEqual(
                 (result.extract_dir / "evidence.txt").read_text(encoding="utf-8"),
                 "raw image invoice",
@@ -332,7 +335,7 @@ class Stage3RawResumeIntegrityTests(unittest.TestCase):
 
             self._run_once(image_path, stage_dir, commands)
 
-            self.assertEqual([command[0] for command in _workflow_commands(commands)], ["mmls", "tsk_recover", "fls"])
+            self.assertEqual([command[0] for command in _workflow_commands(commands)], RAW_IMAGE_TOOLS)
 
     def test_resume_rejects_legacy_checkpoint_version(self) -> None:
         with tempfile.TemporaryDirectory() as temp:
@@ -351,7 +354,7 @@ class Stage3RawResumeIntegrityTests(unittest.TestCase):
 
             self._run_once(image_path, stage_dir, commands)
 
-            self.assertEqual([command[0] for command in _workflow_commands(commands)], ["mmls", "tsk_recover", "fls"])
+            self.assertEqual([command[0] for command in _workflow_commands(commands)], RAW_IMAGE_TOOLS)
 
 
 class Stage3SubmissionHashTests(unittest.TestCase):

@@ -1,6 +1,7 @@
 import type { GridRow } from "../../../../contracts/collection";
+import { shownValue } from "../../../../state/evidenceView";
 import { detailTimeZone } from "../../../../utils/evidenceZone";
-import { clipValue, flatValue } from "../../../../utils/flatValue";
+import { clipValue } from "../../../../utils/flatValue";
 import { exactEvidenceTime, formatGridTime } from "../../../../utils/time";
 import { riskFlagsText } from "../../../filters/riskFlagLabels";
 import type { ColumnSpec } from "../../types";
@@ -96,7 +97,7 @@ export function kindColumn(def: KindColumnDef): ColumnSpec {
       if (first === "risk_flags" && Array.isArray(v)) {
         return riskFlagsText(v.map((item) => String(item)));
       }
-      return typeof v === "number" ? v : flatValue(v);
+      return typeof v === "number" ? v : shownValue(v);
     },
     format: (row) => {
       const v = read(row);
@@ -109,7 +110,7 @@ export function kindColumn(def: KindColumnDef): ColumnSpec {
       ) {
         return formatGridTime(v, currentTimezone(), zoneOf(row, v));
       }
-      return clipValue(flatValue(v), 300);
+      return clipValue(shownValue(v), 300);
     },
     // WHY: a cell rounds sizes, drops fraction digits and cuts text at 300 characters; the selection CSV is an evidence record and writes the whole value.
     ...(def.display
@@ -124,9 +125,9 @@ export function kindColumn(def: KindColumnDef): ColumnSpec {
             )
               return (
                 exactEvidenceTime(v, currentTimezone(), { sourceZone: zoneOf(row, v) })?.display ??
-                flatValue(v)
+                shownValue(v)
               );
-            return flatValue(v);
+            return shownValue(v);
           },
         }),
     ...(def.tooltip

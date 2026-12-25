@@ -72,7 +72,7 @@ describe("event summary sentence (Q-X7)", () => {
       eventSummaryKo(
         security("4624", { target_user_name: "alice", logon_type: "10", source_ip: "203.0.113.7" }),
       ),
-    ).toBe("계정 alice 로그온 성공 (로그온 유형 10 — 원격 대화형(RDP)), 원격 203.0.113.7");
+    ).toBe("계정 alice 로그온 성공 (로그온 유형 10: 원격 대화형(RDP)), 원격 203.0.113.7");
     expect(
       eventSummaryKo(
         security("4625", {
@@ -80,7 +80,7 @@ describe("event summary sentence (Q-X7)", () => {
         }),
       ),
     ).toBe(
-      "계정 bob 로그온 실패 (로그온 유형 3 — 네트워크), 원격 10.0.0.9 — 상태 잘못된 사용자 이름 또는 인증 정보(0xc000006d)",
+      "계정 bob 로그온 실패 (로그온 유형 3: 네트워크), 원격 10.0.0.9: 상태 잘못된 사용자 이름 또는 인증 정보(0xc000006d)",
     );
     expect(eventSummaryKo(security("4672", { subject_user_name: "SYSTEM" }))).toBe(
       "계정 SYSTEM 로그온에 특수 권한 할당",
@@ -95,7 +95,7 @@ describe("event summary sentence (Q-X7)", () => {
           },
         }),
       ),
-    ).toBe("프로세스 생성: C:\\Windows\\System32\\cmd.exe (부모 C:\\x\\explorer.exe) — 계정 alice");
+    ).toBe("프로세스 생성: C:\\Windows\\System32\\cmd.exe (부모 C:\\x\\explorer.exe): 계정 alice");
     // Missing fields read as unknown, never "undefined".
     expect(eventSummaryKo(security("4624"))).toBe("계정 (계정 미상) 로그온 성공");
   });
@@ -144,7 +144,7 @@ describe("event summary sentence (Q-X7)", () => {
         provider_name: "Microsoft-Windows-Eventlog",
         SubjectUserName: "alice",
       }),
-    ).toBe("보안 로그 지움 — 계정 alice");
+    ).toBe("보안 로그 지움: 계정 alice");
   });
 
   it("falls back to the backend's own event name / description, never a bare 요약 없음", () => {
@@ -210,7 +210,7 @@ describe("RDP direction · EXIF state · auto logon", () => {
     expect(deriveColumn("auto_logon", {}, "windows-sam-account")).toEqual({ missing: AUTO_LOGON_REASON });
   });
 
-  it("the catalogue's derived columns render the value or '없음 — 사유' (backend YAML)", () => {
+  it("the catalogue's derived columns render the value or '없음: 사유' (backend YAML)", () => {
     setCatalog(FALLBACK_CATALOG, "server");
     try {
       const sam = familyById("sam-account");
@@ -218,7 +218,7 @@ describe("RDP direction · EXIF state · auto logon", () => {
       expect(auto?.label).toBe("자동 로그온");
       const row = { fields: { details: {} }, artifactType: "windows-sam-account" } as unknown as GridRow;
       const column = catalogColumn(auto as NonNullable<typeof auto>);
-      expect(column.format?.(row)).toBe(`없음 — ${AUTO_LOGON_REASON}`);
+      expect(column.format?.(row)).toBe(`없음: ${AUTO_LOGON_REASON}`);
       expect(column.sortKey).toBeUndefined();
       const event = familyById("eventlog-event")?.core_columns.find((c) => c.derive === "event_summary_ko");
       const eventRow = {
@@ -265,7 +265,7 @@ describe("RDP direction · EXIF state · auto logon", () => {
       // + R6 S2 lane A (1: av-product-presence)
       // + 메모리 분석 행·페이지파일을 크래시 덤프에서 떼어낸 것 (3: memory-row, disk-memory-file, kakaotalk-memory)
       // + Windows XP (2: network-card, msiecf).
-      expect(FALLBACK_CATALOG.families).toHaveLength(179);
+      expect(FALLBACK_CATALOG.families).toHaveLength(182);
       // 메모리 행은 프로세스·PID·명령줄·연결 주소를 열로 갖고, 덤프 전용 예외 키는 갖지 않는다.
       const memoryCore = familyById("memory-row")?.core_columns.map((c) => c.key) ?? [];
       expect(memoryCore).toContain("process_name");

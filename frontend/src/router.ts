@@ -35,6 +35,7 @@ import {
   type RecordFieldKey,
   type ReviewStatus,
   type ServerSort,
+  sortsAcrossKinds,
 } from "./contracts/collection";
 import { decodeRowRef, encodeRowRef, type RowRef } from "./contracts/rowRef";
 import type { ViewerMode } from "./contracts/viewer";
@@ -199,8 +200,12 @@ function hasKindSort(route: Pick<Route, "collection" | "kind">): boolean {
 }
 
 /** Collections the server sorts as a whole (`sort=`): a kind's artifacts / analysis rows, the timeline. */
-function hasServerSort(route: Pick<Route, "collection" | "kind">): boolean {
-  return hasKindSort(route) || route.collection === "timeline";
+function hasServerSort(route: Pick<Route, "collection" | "kind" | "category">): boolean {
+  return (
+    hasKindSort(route) ||
+    route.collection === "timeline" ||
+    (route.collection === "artifacts" && sortsAcrossKinds(route))
+  );
 }
 
 // --- column header filters (`cf=`) ----------------------------------------------
@@ -552,7 +557,7 @@ export function serializeRoute(route: Route): string {
     const cf = serializeColumnFilters(route.cf);
     if (cf) query.push(`cf=${cf}`);
   }
-  if (hasServerSort({ collection, kind: route.kind }) && route.sort) {
+  if (hasServerSort({ collection, kind: route.kind, category: route.category }) && route.sort) {
     query.push(`sort=${encodeURIComponent(route.sort.key)}:${route.sort.order}`);
   }
   if (hasKindSort({ collection, kind: route.kind }) && route.cols?.length) {

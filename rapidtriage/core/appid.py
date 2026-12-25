@@ -78,6 +78,14 @@ APPID_GUID_FOLDERS: Mapping[str, str] = {
     "{7C5A40EF-A0FB-4BFC-874A-C0F2E0B9FA8E}": r"c:\program files (x86)",
 }
 
+# WHY: 증거 판정: 바로 가기 대상은 환경 변수로 적히기도 한다. 폴더 GUID 와 비교하려면 그 변수의 기본 폴더로 푼다.
+_VARIABLE_FOLDERS: tuple[tuple[str, str], ...] = (
+    ("%windir%\\", "c:\\windows\\"),
+    ("%systemroot%\\", "c:\\windows\\"),
+    ("%programfiles(x86)%\\", "c:\\program files (x86)\\"),
+    ("%programfiles%\\", "c:\\program files\\"),
+)
+
 _TABLE: list[int] | None = None
 
 
@@ -152,6 +160,9 @@ def appid_folder_matches(path: str, hashed_form: str) -> bool:
     """해싱한 형태의 폴더 GUID 가 이 경로의 폴더를 가리키는가. GUID 가 폴더를 가르지 않으면 참."""
     folder = APPID_GUID_FOLDERS.get(hashed_form.partition("\\")[0])
     cleaned = path.strip().strip('"').strip().replace("/", "\\").lower()
+    for variable, default in _VARIABLE_FOLDERS:
+        if cleaned.startswith(variable):
+            cleaned = default + cleaned.removeprefix(variable)
     return folder is None or cleaned.startswith(f"{folder}\\")
 
 

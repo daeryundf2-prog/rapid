@@ -4,7 +4,6 @@ export type FieldFormat =
   | "eventLevel"
   | "detectionSeverity"
   | "logonType"
-  | "recycleBody"
   | "sid"
   | "bytes"
   | "number"

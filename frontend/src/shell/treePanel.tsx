@@ -96,7 +96,7 @@ function TreeStrip() {
         aria-description={location ? `현재 위치: ${location}` : undefined}
         aria-expanded={false}
         aria-keyshortcuts={KEY_MAP.treePanel}
-        title={`${panel} 펼치기 (${keyLabel(KEY_MAP.treePanel)})${location ? ` — ${location}` : ""}`}
+        title={`${panel} 펼치기 (${keyLabel(KEY_MAP.treePanel)})${location ? `: ${location}` : ""}`}
         onClick={() => void run()}
       >
         <Icon name="panel-left-open" />

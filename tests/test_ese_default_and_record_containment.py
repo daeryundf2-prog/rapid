@@ -255,7 +255,7 @@ def int_row(*values: int) -> bytes:
 def image(catalog_nodes: list[bytes], data_pages: list[bytes]) -> bytes:
     header = bytearray(PAGE_SIZE)
     header[4:8] = (0x89ABCDEF).to_bytes(4, "little")
-    header[52:56] = (2).to_bytes(4, "little")
+    header[52:56] = (3).to_bytes(4, "little")  # WHY: ESE header format: dbstate 3 is a clean shutdown
     header[232:236] = (0x620).to_bytes(4, "little")
     header[0xEC:0xF0] = PAGE_SIZE.to_bytes(4, "little")
     catalog = page(PAGE_ROOT_LEAF_NEW_RECORD, catalog_nodes)
@@ -534,3 +534,14 @@ class EseConsumerContainmentTests(unittest.TestCase):
         self.assertEqual(details["ese_decode_status"], "catalog-decoded", details["ese_decode_error"])
         table = next(item for item in details["ese_tables"] if item["name"] == TABLE_NAME)
         self.assertEqual((table["rows_counted"], table["records_undecodable"]), (5, 2))
+        pages = [details[f"ese_{state}_page_count"] for state in ("unreadable", "damaged", "unchecked")]
+        self.assertEqual(pages, [0, 0, 2])
+
+    def test_windows_mail_store_counts_lost_pages(self) -> None:
+        with tempfile.TemporaryDirectory() as temp:
+            root = Path(temp)
+            store = next(mail_fixtures.windows_mail(mail_fixtures.home(root)).rglob("store.vol"))
+            store.write_bytes(srum_like_database(defaults=True, corrupt=False)[:-1])
+            rows = [record.to_dict() for record in EmailClientsProvider().collect(root)]
+        details = next(row["details"] for row in rows if row["artifact_type"] == "email-client-store")
+        self.assertEqual((details["ese_table_count"], details["ese_unreadable_page_count"]), (1, 1))

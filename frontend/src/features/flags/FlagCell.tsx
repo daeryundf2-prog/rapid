@@ -203,7 +203,7 @@ export function FlagBanner({ row }: { row: Pick<GridRow, "fields"> | null }) {
       data-testid="viewer-flag-banner"
       open={top === "A"}
     >
-      <summary className="flag-banner-summary" aria-label={`${flagsAccessibleName(flags)} — 근거 보기`}>
+      <summary className="flag-banner-summary" aria-label={`${flagsAccessibleName(flags)}: 근거 보기`}>
         <span className="flag-banner-title" aria-hidden="true">
           특이사항 {flags.length}건
         </span>

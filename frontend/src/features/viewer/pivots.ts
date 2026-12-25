@@ -10,6 +10,8 @@
 import type { GridRow } from "../../contracts/collection";
 import { KEY_MAP } from "../../contracts/command";
 import type { Route } from "../../router";
+import { shownPath } from "../../state/evidenceView";
+import { rowTimeZone } from "../../utils/evidenceZone";
 import { flatValue } from "../../utils/flatValue";
 import { dateOnlyOf, shiftIso, wallClockOf } from "../../utils/time";
 import { eventHeaderTime } from "./eventMeaning";
@@ -284,7 +286,7 @@ export function recordPivots(
   const source = row.sourcePath
     ? {
         key: "source_path",
-        value: row.sourcePath,
+        value: shownPath(row.sourcePath, runId),
         route: {
           runId,
           collection: row.ref.collection,
@@ -302,9 +304,10 @@ export function recordPivots(
   const timeValue = headerTime ?? timeEntry?.raw ?? (timeKey ? fields[timeKey] : row.timestamp);
   const windowTime = timeValue ?? row.timestamp;
   // WHY: a wall clock whose zone the evidence does not establish has no UTC instant, and the timeline API's from/to never matches one.
-  const unzoned =
-    wallClockOf(windowTime, fieldTimeZone(fields, row.artifactType, timeKey ?? "timestamp", windowTime)) !==
-    null;
+  const windowZone =
+    fieldTimeZone(fields, row.artifactType, timeKey ?? "timestamp", windowTime) ??
+    (windowTime === row.timestamp ? rowTimeZone(row) : null);
+  const unzoned = wallClockOf(windowTime, windowZone) !== null;
   const dayOnly = dateOnlyOf(windowTime) !== null;
   const windowRoute = unzoned ? null : timelineWindowRoute(runId, windowTime, TIMELINE_WINDOW_MS, tz);
   const timeline = windowRoute

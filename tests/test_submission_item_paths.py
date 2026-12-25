@@ -1,0 +1,77 @@
+"""A mail, an archive member or a named stream is submitted by the file on disk that holds it."""
+
+from __future__ import annotations
+
+import hashlib
+import json
+import tempfile
+import unittest
+from pathlib import Path
+
+from rapidtriage.core.case_report import build_case_report_markdown
+from rapidtriage.core.run_summary_file import recorded_path_here
+from rapidtriage.core.silent_failure import matches_any
+from rapidtriage.core.submission import build_submission_manifest
+
+
+class HeldItemTests(unittest.TestCase):
+    def setUp(self) -> None:
+        temp = tempfile.TemporaryDirectory()
+        self.addCleanup(temp.cleanup)
+        self.root = Path(temp.name).resolve()
+
+    def manifest(self, path: str, row: dict[str, object]) -> dict[str, object]:
+        source = self.root / "rapidtriage-artifacts-email.json"
+        source.write_text(json.dumps({"command": "artifacts", "kind": "email", "artifacts": [row]}), encoding="utf-8")
+        bookmark = {
+            "bookmark_id": "B-1", "snapshot": {"path": path}, "review": {"status": "relevant", "include_in_report": True},
+            "reference": {"command": "artifacts", "file": str(source), "pointer": "/artifacts/0"},
+        }
+        return build_submission_manifest({"bookmarks": [bookmark]}, allowed_roots=[self.root])
+
+    def test_a_mail_of_a_mailbox_carries_the_hash_of_the_mailbox(self) -> None:
+        mailbox = self.root / "kim.pst"
+        mailbox.write_bytes(b"synthetic mailbox")
+        path = f"{mailbox}::받은 편지함/0x8044"
+        row = {"artifact_type": "email-message", "path": path, "details": {"subject": "단가표 송부"}}
+        manifest = self.manifest(path, row)
+        self.assertEqual(manifest["skipped"], [])
+        (item,) = manifest["items"]
+        self.assertEqual(item["evidence"]["hashes"]["sha256"], hashlib.sha256(b"synthetic mailbox").hexdigest())
+        self.assertEqual(item["evidence"]["item_path"], path)
+        report = build_case_report_markdown(run_summary={}, case_payload={}, submission_manifest=manifest)
+        self.assertIn("2.1 단가표 송부", report)
+        self.assertIn("이 기록이 들어 있는 파일 `kim.pst`의 해시", report)
+
+    def test_a_named_stream_carries_the_hash_of_the_extracted_stream(self) -> None:
+        stream = self.root / "34-128-9.bin"
+        stream.write_bytes(b"[ZoneTransfer]")
+        path = str(self.root / "원격지원.exe:Zone.Identifier")
+        manifest = self.manifest(path, {"artifact_type": "zone-identifier", "path": path, "details": {"source_path": str(stream)}})
+        (item,) = manifest["items"]
+        self.assertEqual(item["evidence"]["hashes"]["sha256"], hashlib.sha256(b"[ZoneTransfer]").hexdigest())
+
+    def test_a_missing_mailbox_is_skipped_with_its_reason(self) -> None:
+        path = f"{self.root / 'gone.pst'}::받은 편지함/1"
+        manifest = self.manifest(path, {"artifact_type": "email-message", "path": path, "details": {}})
+        self.assertEqual((manifest["items"], manifest["skipped"][0]["reason"]), ([], "missing-or-not-file"))
+
+
+class MovedRunTests(unittest.TestCase):
+    def test_a_named_stream_moves_with_the_run_folder(self) -> None:
+        summary = {"recorded_output_dir": "D:\\old\\run", "output_dir": str(Path("moved"))}
+        here = recorded_path_here(summary, "D:\\old\\run\\_disk_image\\a.exe:Zone.Identifier")
+        self.assertEqual(Path(here), Path("moved") / "_disk_image" / "a.exe:Zone.Identifier")
+        for refused in ("D:\\old\\run\\C:\\x", "D:\\old\\run\\C:x", "D:\\old\\run\\a:b\\c"):
+            self.assertEqual(recorded_path_here(summary, refused), refused)
+
+
+class MissingOutputTargetTests(unittest.TestCase):
+    def test_a_pattern_names_a_whole_path_part_and_not_a_piece_of_one(self) -> None:
+        self.assertTrue(matches_any("windows/system32/config/system", ("SYSTEM",)))
+        self.assertTrue(matches_any("windows/prefetch/a.pf", ("*.pf",)))
+        self.assertFalse(matches_any("_disk_image/filesystem/users/kim/a.docx", ("SYSTEM",)))
+
+
+if __name__ == "__main__":
+    unittest.main()

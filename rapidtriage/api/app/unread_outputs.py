@@ -130,6 +130,11 @@ def unread_list(unread: Mapping[str, str]) -> list[dict[str, str]]:
     return [{"kind": kind, "reason": reason} for kind, reason in sorted(unread.items())]
 
 
+def unread_remark(unread: Mapping[str, str]) -> str:
+    """What the rows of the kinds in ``unread`` hold is unknown, with the reason of each."""
+    return "확인 못 함: " + "; ".join(f"{kind} {reason}" for kind, reason in sorted(unread.items()))
+
+
 def mark_unread_node(node: dict[str, Any], unread: Mapping[str, str]) -> dict[str, Any]:
     """A tree node joined from several kinds, with the kinds that could not be read.
 
@@ -137,7 +142,7 @@ def mark_unread_node(node: dict[str, Any], unread: Mapping[str, str]) -> dict[st
     """
     if unread:
         node["unreadable_outputs"] = unread_list(unread)
-        node["reason"] = "확인 못 함: " + "; ".join(f"{kind} {reason}" for kind, reason in sorted(unread.items()))
+        node["reason"] = unread_remark(unread)
         if not node["count"]:
             del node["count"]
     return node

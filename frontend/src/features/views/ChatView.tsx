@@ -304,7 +304,7 @@ function MessageList({
                     className="chat-sender"
                     title={
                       isUnresolvedId(message.sender)
-                        ? `숫자 ID ${message.sender} — 앱 DB에서 이름을 찾지 못했습니다`
+                        ? `숫자 ID ${message.sender}: 앱 DB에서 이름을 찾지 못했습니다`
                         : undefined
                     }
                   >

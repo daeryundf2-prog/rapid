@@ -39,7 +39,7 @@ from .windows.browser import (
     build_browser_storage_only_artifacts,
     collect_ai_service_export_artifacts,
     extract_chromium_history_and_downloads,
-    extract_firefox_history,
+    extract_firefox_history_and_downloads,
     sqlite_table_exists,
 )
 from .windows.browser.row_records import (
@@ -282,10 +282,10 @@ def collect_macos_browsers(user_root: Path) -> Iterable[ArtifactRecord]:
                 continue
             errors = []
             database_copy = DatabaseCopy()
-            history_rows = extract_firefox_history(places_path, errors=errors, database_copy=database_copy)
-            if history_rows:
+            history_rows, download_rows = extract_firefox_history_and_downloads(places_path, errors=errors, database_copy=database_copy)
+            if history_rows or download_rows:
                 yield from browser_records(
-                    user_root, "firefox", profile_dir.name, places_path, database_copy, history_rows, []
+                    user_root, "firefox", profile_dir.name, places_path, database_copy, history_rows, download_rows
                 )
             yield from unreadable_history_records(user_root, "firefox", profile_dir.name, places_path, errors)
 

@@ -10,6 +10,7 @@
 
 import { createElement } from "react";
 import type { GridRow } from "../../../contracts/collection";
+import { shownValue } from "../../../state/evidenceView";
 import { detailTimeZone, rowTimeZone } from "../../../utils/evidenceZone";
 import { clipValue, flatValue } from "../../../utils/flatValue";
 import { formatGridTime, preciseTimeOf } from "../../../utils/time";
@@ -38,6 +39,8 @@ import {
   formatBytes,
   isRecord,
 } from "./common";
+import { folderName, MAIL_TIME_HINT, mailTimeMeaning, mailTimeZone, peopleText } from "./mail";
+import { shownPathCell } from "./PathCell";
 
 /** Korean reading of a timestamp kind (chip tooltip / accessible text). */
 export const TS_KIND_LABELS: Record<string, string> = {
@@ -282,6 +285,18 @@ export function prefetchVolumesText(value: unknown): string {
     .join("; ");
 }
 
+/** WHY: outputs made before mail records named the source zone of their timestamps carry no label; an offset-free mail time is still a wall clock. */
+function columnTimeZone(
+  def: CatalogColumn,
+  row: GridRow,
+  hit: { value: unknown; from: string },
+): string | null {
+  return (
+    detailTimeZone(detailsOf(row), row.artifactType, hit.from, hit.value) ??
+    (def.key === "sent_at" ? mailTimeZone(hit.value) : null)
+  );
+}
+
 /** WHY: a cell clips long text to `max`, but the selection CSV is evidence and passes Infinity for the whole value. */
 function displayValue(
   def: CatalogColumn,
@@ -325,7 +340,7 @@ function displayValue(
       .filter(Boolean);
     if (names.length) return clipValue(names.join(", "), max);
   }
-  return clipValue(flatValue(value), max);
+  return clipValue(shownValue(value), max);
 }
 
 /** Formats shown in the mono face (ids, hashes, SIDs, paths, URLs). */
@@ -389,7 +404,7 @@ function catalogTimeParts(
     const ticks = own ? (details.timestamp_utc_ticks ?? details.timestamp_filetime) : null;
     return {
       value: preciseTimeOf(details, hit.from, hit.value),
-      sourceZone: detailTimeZone(details, row.artifactType, hit.from, hit.value),
+      sourceZone: columnTimeZone(def, row, hit),
       sourceTicks: typeof ticks === "string" || typeof ticks === "number" ? ticks : null,
     };
   };
@@ -411,6 +426,41 @@ function catalogTimeParts(
   };
 }
 
+const SHORT_VALUES: Readonly<Record<string, (value: string) => string>> = {
+  to: peopleText,
+  folder: folderName,
+};
+const MAIL_FALLBACK_LABELS: Readonly<Record<string, string>> = { cc: "참조(CC)", bcc: "숨은 참조(BCC)" };
+
+function mailColumn(def: CatalogColumn): ColumnSpec {
+  const column = catalogColumn(def);
+  const read = (row: GridRow) => readColumn(detailsOf(row), def);
+  const hint = def.key === "sent_at" ? MAIL_TIME_HINT : def.label;
+  const base: ColumnSpec = { ...column, sortHint: hint };
+  if (def.key === "sent_at") {
+    return {
+      ...base,
+      sortKey: "timestamp",
+      tooltip: (row) => {
+        const hit = read(row);
+        if (!hit) return "";
+        const details = detailsOf(row);
+        return `${displayValue(def, hit.value, columnTimeZone(def, row, hit))} · ${mailTimeMeaning(details, hit.from)}`;
+      },
+    };
+  }
+  const short = SHORT_VALUES[def.key];
+  const whole = (row: GridRow) => shownValue(read(row)?.value ?? "");
+  return {
+    ...base,
+    ...(short ? { format: (row: GridRow) => short(whole(row)), exportFormat: whole } : {}),
+    tooltip: (row) => {
+      const from = MAIL_FALLBACK_LABELS[read(row)?.from ?? ""];
+      return from ? `${from}: ${whole(row)}` : whole(row);
+    },
+  };
+}
+
 /** Grid column of one catalogue column. `aux` columns start hidden (열 선택 › 카탈로그 보조 열). */
 export function catalogColumn(def: CatalogColumn, aux = false): ColumnSpec {
   if (def.derive) return derivedCatalogColumn({ ...def, derive: def.derive }, aux);
@@ -419,12 +469,12 @@ export function catalogColumn(def: CatalogColumn, aux = false): ColumnSpec {
   const read = (row: { fields: Record<string, unknown> }) => readColumn(detailsOf(row), def);
   const tsKind = def.format === "time" ? def.ts_kind : undefined;
   const shown = (row: GridRow, hit: { value: unknown; from: string }) =>
-    displayValue(def, hit.value, detailTimeZone(detailsOf(row), row.artifactType, hit.from, hit.value));
+    displayValue(def, hit.value, columnTimeZone(def, row, hit));
   return {
     id: familyColumnId(def.key),
     header: def.label,
-    width: def.width ?? (def.format === "time" ? 170 : 150),
-    minWidth: 60,
+    width: def.width ?? (def.format === "time" ? 170 : def.format === "path" ? 260 : 150),
+    minWidth: def.format === "path" ? 110 : 60,
     presets: aux ? [] : ["analysis", "axiom"],
     ...(MONO_FORMATS.has(def.format ?? "") ? { mono: true } : {}),
     ...(numeric ? { align: "right" as const, filterKind: "number" as const } : {}),
@@ -439,7 +489,7 @@ export function catalogColumn(def: CatalogColumn, aux = false): ColumnSpec {
       if (def.key === "risk_flags" && Array.isArray(hit.value)) {
         return riskFlagsText(hit.value.map((item) => String(item)));
       }
-      return typeof hit.value === "number" ? hit.value : flatValue(hit.value);
+      return typeof hit.value === "number" ? hit.value : shownValue(hit.value);
     },
     format: (row) => {
       const hit = read(row);
@@ -455,7 +505,7 @@ export function catalogColumn(def: CatalogColumn, aux = false): ColumnSpec {
       const raw = catalogValueReading(def, hit.value) ? ` (원래 값: ${flatValue(hit.value)})` : "";
       const hint = nameColumn(def) && isUnresolvedNameId(hit.value) ? ` ${UNRESOLVED_NAME_HINT}` : "";
       const full = `${text}${raw}${hint}${kind}`;
-      return hit.from === def.key ? full : `${full} — ${hit.from}`;
+      return hit.from === def.key ? full : `${full}: ${hit.from}`;
     },
     ...(def.format === "time"
       ? catalogTimeParts(def, read)
@@ -467,6 +517,14 @@ export function catalogColumn(def: CatalogColumn, aux = false): ColumnSpec {
             return displayValue(def, hit.value, null, Number.POSITIVE_INFINITY);
           },
         }),
+    ...(def.format === "path"
+      ? {
+          render: (row: GridRow) => {
+            const hit = read(row);
+            return shownPathCell(hit ? displayValue(def, hit.value) : "");
+          },
+        }
+      : {}),
     ...(tsKind
       ? {
           render: (row) => {
@@ -531,6 +589,7 @@ export interface FamilyLayoutParts {
  * catalogue order · 선별 · 유형 chip, then the auxiliary columns (hidden) and the rest.
  */
 export function familyLayout(family: CatalogFamily, parts: FamilyLayoutParts): ColumnSpec[] {
+  if (family.id === "email") return mailLayout(family, parts);
   const core = family.core_columns.map((def) => catalogColumn(def));
   const lead: ColumnSpec[] = [];
   while (core.length && family.core_columns[lead.length]?.format === "time" && lead.length < 1) {
@@ -549,6 +608,29 @@ export function familyLayout(family: CatalogFamily, parts: FamilyLayoutParts): C
     ...aux,
     ...parts.rest.filter((c) => !taken.has(c.id) && c.id !== "flags"),
   ];
+}
+
+const MAIL_MIN_WIDTHS: Readonly<Record<string, number>> = {
+  sent_at: 150,
+  from: 84,
+  to: 104,
+  attachment_count: 52,
+};
+
+/** WHY: 항목 already reads the subject of a mail artifact, so it stands in the place of the subject column. */
+function mailLayout(family: CatalogFamily, parts: FamilyLayoutParts): ColumnSpec[] {
+  const core = family.core_columns.flatMap((def): ColumnSpec[] => {
+    const column = mailColumn(def);
+    if (def.key === "subject") {
+      const { sortKey, fieldKeys } = column;
+      return [{ ...parts.title, minWidth: 130, sortKey, fieldKeys }, flagsColumn()];
+    }
+    return [{ ...column, minWidth: MAIL_MIN_WIDTHS[def.key] ?? column.minWidth }];
+  });
+  const taken = new Set(core.map((c) => c.id));
+  const aux = family.aux_columns.map((def) => catalogColumn(def, true)).filter((c) => !taken.has(c.id));
+  for (const column of aux) taken.add(column.id);
+  return [...core, parts.review, parts.type, ...aux, ...parts.rest.filter((c) => !taken.has(c.id))];
 }
 
 /** 사람을 가리키는 semantic 태그(누가): 계정 · 사람 · 자격 증명 (MONO_FORMATS 와 같은 꼴). */
@@ -625,11 +707,7 @@ function rowFacts(row: GridRow): { facts: SummaryEntry[]; time: SummaryEntry | n
     }
     const hit = readColumn(details, def);
     if (!hit) continue;
-    const value = displayValue(
-      def,
-      hit.value,
-      detailTimeZone(details, row.artifactType, hit.from, hit.value),
-    ).trim();
+    const value = displayValue(def, hit.value, columnTimeZone(def, row, hit)).trim();
     if (!value) continue;
     if (def.format === "time") {
       if (!time) time = { label: def.ts_kind ? tsKindLabel(def.ts_kind) : def.label, value };

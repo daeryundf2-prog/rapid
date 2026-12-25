@@ -104,7 +104,7 @@ describe("ntfs_join status other than joined (4)", () => {
     renderWithClient(<DataGrid />);
     await waitFor(() => expect(dataRows()).toHaveLength(3));
     expect(screen.getByTestId("grid-ntfs-status").textContent).toBe(
-      `NTFS 메타: 조인하지 않음 — ${TOO_LARGE.reason} (분석 ntfs-123)`,
+      `NTFS 메타: 조인하지 않음: ${TOO_LARGE.reason} (분석 ntfs-123)`,
     );
   });
 

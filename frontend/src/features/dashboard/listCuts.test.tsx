@@ -5,7 +5,6 @@ import { FlagConditions } from "../filters/FilterPopover";
 import { normalizeCatalog, setCatalog } from "../flags/catalog";
 import { hexRangeHandler, installFetch } from "../viewer/testSupport";
 import { HexView } from "../viewer/views/HexView";
-import { DisclosuresCard } from "./cards";
 
 afterEach(() => {
   cleanup();
@@ -14,16 +13,6 @@ afterEach(() => {
 });
 
 describe("a shortened list says how many entries it leaves out", () => {
-  it("run warnings beyond 100", () => {
-    const warnings = Array.from({ length: 130 }, (_, i) => ({ step: "timeline", message: `m${i}` }));
-    const { container, rerender } = render(<DisclosuresCard items={[]} warnings={warnings} />);
-    expect(container.querySelector(".dash-issues")?.lastElementChild?.textContent).toBe(
-      "외 30건이 더 있습니다",
-    );
-    rerender(<DisclosuresCard items={[]} warnings={warnings.slice(0, 100)} />);
-    expect(container.textContent).not.toContain("더 있습니다");
-  });
-
   it("matching 특이사항 rules beyond 40, and rules that are never evaluated", () => {
     resetAppStore();
     const rules = Array.from({ length: 45 }, (_, i) => ({

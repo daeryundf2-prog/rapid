@@ -4,6 +4,7 @@ import { focusGridWhenReady } from "../../commands/paneFocus";
 import { WaitPanel } from "../../components/WaitPanel";
 import { Icon } from "../../icons";
 import { useAppStore } from "../../state/store";
+import { openList } from "../filters/filterStore";
 import { ErrorState } from "../views/ViewState";
 import { navigate } from "./adapter";
 import { LiveRunBanner } from "./LiveRunBanner";
@@ -18,7 +19,7 @@ import "./tree.css";
 const TYPE_AHEAD_RESET_MS = 600;
 
 export function EvidenceTree({ runId }: { runId: string }) {
-  const { model: fullModel, loading, treeSettled, liveTree, error, refetch } = useTreeState(runId);
+  const { model: fullModel, loading, treeSettled, liveTree, noResults, error, refetch } = useTreeState(runId);
   const view = useTreeView(runId, fullModel);
   const { visible, selectedId, hiddenCount, showEmpty, search, setSearch, needle, isNodeOpen, toggle } = view;
   const setShowEmpty = useTreePrefs((s) => s.setShowEmpty);
@@ -50,7 +51,7 @@ export function EvidenceTree({ runId }: { runId: string }) {
       if (node.activate) node.activate();
       else if (node.target) {
         // Domain nodes carry their server filters (`types=` → artifact_type, `ext=`).
-        useAppStore.getState().navigate({ runId, ...node.target });
+        openList({ runId, ...node.target });
         focusGridWhenReady();
       } else navigate({ runId, ...node.route });
     },
@@ -143,7 +144,8 @@ export function EvidenceTree({ runId }: { runId: string }) {
           }
         }}
       />
-      {error ? (
+      {noResults ? <p className="case-tree-reason">끝까지 처리하지 못해 볼 결과가 없습니다.</p> : null}
+      {error && !liveTree ? (
         <div className="case-tree-error" data-testid="tree-error">
           <ErrorState message={`트리를 불러오지 못했습니다: ${error.message}`} onRetry={refetch} />
         </div>

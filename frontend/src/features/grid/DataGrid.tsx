@@ -9,9 +9,10 @@ import { DOCS_MATCHED } from "../../api/collections";
 import type { RunExtractResult } from "../../api/extract";
 import { getRunTree } from "../../api/runs";
 import { WaitPanel } from "../../components/WaitPanel";
-import type { CollectionRef, GridRow } from "../../contracts/collection";
+import { type CollectionRef, type GridRow, sortsAcrossKinds } from "../../contracts/collection";
 import type { CommandContext } from "../../contracts/command";
 import { Icon } from "../../icons";
+import { storedText } from "../../state/evidenceView";
 import { useRoute as useShellRoute, useTimezone } from "../../state/hooks";
 import { headerZone, zoneName } from "../../utils/time";
 import { setColumnFilter } from "../filters/columnFilters";
@@ -30,6 +31,7 @@ import { artifactColumnTypes, artifactTypeFamily } from "./columns/artifacts";
 import { auxColumnIds } from "./columns/families";
 import { colsToKeys, effectiveFieldCols } from "./columns/fieldColumns";
 import { ntfsJoinOf } from "./columns/files";
+import { MAIL_DEFAULT_SORT, mailsOnly } from "./columns/mail";
 import { GridEmpty, GridEmptyFilters } from "./GridEmpty";
 import { GridHeader } from "./GridHeader";
 import { GridNotices } from "./GridNotices";
@@ -143,6 +145,7 @@ export function DataGrid(props: DataGridProps = {}) {
     ref.id === "artifacts" && ref.kind
       ? mergedKindNode(runTree.data, ref.kind)?.artifact_type_counts
       : undefined;
+  const [sortNotice, setSortNotice] = useState<{ identity: string | null; reason: string } | null>(null);
   const [kindCountsRev, setKindCountsRev] = useState(0);
   useEffect(() => {
     if (ref.id === "artifacts" && ref.kind && noteKindTypeCounts(ref.kind, kindTypeCounts)) {
@@ -165,7 +168,15 @@ export function DataGrid(props: DataGridProps = {}) {
   const fieldScope = artifactKind ? (isAnalysis ? `analysis:${artifactKind}` : artifactKind) : undefined;
   /** RowRef.kind of this grid's rows: the artifact kind, or the analysis job id. */
   const rowKindOfGrid = isAnalysis ? ref.analysisId : ref.kind;
-  const routeSort = artifactKind || isTimeline ? route.sort : undefined;
+  const defaultSort =
+    ref.id === "artifacts" &&
+    (artifactKind || sortsAcrossKinds(ref)) &&
+    mailsOnly(filterTypes) &&
+    !sortNotice?.identity
+      ? MAIL_DEFAULT_SORT
+      : undefined;
+  const chosenSort = artifactKind || isTimeline || sortsAcrossKinds(ref) ? route.sort : undefined;
+  const routeSort = chosenSort ?? defaultSort;
   // Promoted record-field columns (URL `cols=`, else the kind's stored set); kept across presets.
   const promotedCols = useMemo(() => effectiveFieldCols(route.cols, fieldScope), [route.cols, fieldScope]);
   const promotedKeys = useMemo(() => colsToKeys(promotedCols), [promotedCols]);
@@ -179,7 +190,7 @@ export function DataGrid(props: DataGridProps = {}) {
       ref,
       offset: 0,
       limit: PAGE_SIZE,
-      text: q || undefined,
+      text: storedText(q) || undefined,
       search: route.search,
       sort: routeSort,
       reviewReport: reporting && ref.id === "review",
@@ -228,7 +239,6 @@ export function DataGrid(props: DataGridProps = {}) {
   const [tagPromptOpen, setTagPromptOpen] = useState(false);
   const [extractResult, setExtractResult] = useState<RunExtractResult | null>(null);
   /** Last server-sort refusal ("unsupported"), shown in the sort status line until the next sort. */
-  const [sortNotice, setSortNotice] = useState<{ identity: string | null; reason: string } | null>(null);
 
   const scrollRef = useRef<HTMLDivElement>(null);
   // Visible grid width (for fitColumnWidths); 0 until measured (and in jsdom).
@@ -642,6 +652,7 @@ export function DataGrid(props: DataGridProps = {}) {
     result: clientTextFilter ? filteredCount(cq.result, cq.loadedRows.length, displayCount) : cq.result,
     fetchingFirstPage: cq.fetchingFirstPage,
     sort: serverSorted ? routeSort : undefined,
+    quietSort: !chosenSort,
     sortState,
     sortLabel: sortedSpec?.header,
     refusal: serverSorted ? sortNotice : null,
@@ -726,6 +737,17 @@ export function DataGrid(props: DataGridProps = {}) {
       columns={columns}
       visibility={visibility}
       onToggleColumn={toggleColumn}
+      columnNote={
+        <ColumnNote
+          notes={columnNotes}
+          scope={columnNoteScope(cq.loadedRows.length, cq.total)}
+          hint={columnHint}
+          onShow={(id) => {
+            toggleColumn(id, true);
+            announce(`${specById.get(id)?.header ?? id} 열을 다시 표시했습니다.`);
+          }}
+        />
+      }
       autoHidden={autoHidden}
       collectionLabel={def.label}
       auxColumns={
@@ -861,16 +883,6 @@ export function DataGrid(props: DataGridProps = {}) {
         </div>
       ) : null}
 
-      <ColumnNote
-        notes={columnNotes}
-        scope={columnNoteScope(cq.loadedRows.length, cq.total)}
-        hint={columnHint}
-        onShow={(id) => {
-          toggleColumn(id, true);
-          announce(`${specById.get(id)?.header ?? id} 열을 다시 표시했습니다.`);
-        }}
-      />
-
       <div className="grid-frame" style={{ "--grid-head-height": `${gridHeadHeight}px` } as CSSProperties}>
         <div
           ref={scrollRef}
@@ -1003,6 +1015,7 @@ export function DataGrid(props: DataGridProps = {}) {
         shown={displayCount}
         truncated={cq.truncated}
         unreadableRows={cq.unreadableRows}
+        timeUndecidedRows={cq.timeUndecidedRows}
         filtering={needle !== ""}
         serverTextFilter={serverTextFilter}
         sorting={clientSorting}

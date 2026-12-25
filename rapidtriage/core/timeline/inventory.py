@@ -124,7 +124,7 @@ class InventoryKeyTimes:
                             for second, count in listed
                         ],
                         "key_times_truncated": len(times) > self.MAX_LISTED_TIMES,
-                        "note": "인벤토리 하위 키 LastWrite(재작성 시각) — 설치·연결·실행 시각 아님",
+                        "note": "인벤토리 하위 키 LastWrite(재작성 시각): 설치·연결·실행 시각 아님",
                     },
                 }
             )

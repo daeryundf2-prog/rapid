@@ -35,7 +35,10 @@ from rapidtriage.core.search_index.row_values import _detail_times
 from rapidtriage.core.timeline import TimelineStats
 from rapidtriage.core.timeline.artifact_events import extract_artifact_events
 from rapidtriage.core.timeline.times import normalize_event_time
-from rapidtriage.core.timeline.timezones import build_timezone_disclosure
+from rapidtriage.core.timeline.timezones import (
+    TimeBasisCounts,
+    build_timezone_disclosure,
+)
 from rapidtriage.core.timeline_export import build_unified_timeline_export
 
 HAS_FASTAPI = importlib.util.find_spec("fastapi") is not None
@@ -191,8 +194,8 @@ class LogClockTests(unittest.TestCase):
                     rows = [record.to_dict() for record in collect(path) if record.details.get("created_at")]
                     self.assertEqual([row["details"]["created_at_timezone"] for row in rows], [zone])
                     self.assertEqual("created_at_timezone_basis" in rows[0]["details"], zone == "UTC")
-                    in_range = parse_row_conditions(time_from="2020-01-01", time_to="2030-01-01").matches(rows[0], "artifacts")
-                    self.assertEqual(in_range, zone == "UTC")
+                    in_range = parse_row_conditions(time_from="2024-05-01T09:30Z", time_to="2024-05-01T10:30Z").matches(rows[0], "artifacts")
+                    self.assertEqual(bool(in_range), zone == "UTC")
 
     def test_a_remote_control_log_line_is_a_clock_of_unknown_zone(self) -> None:
         """TeamViewer writes ``YYYY/MM/DD`` in its log file, and no offset."""
@@ -298,7 +301,9 @@ class RecordedDayTests(unittest.TestCase):
 
     def test_a_timeline_of_older_rules_asks_for_a_new_run(self) -> None:
         (event,) = events("linux-user-profile", {"password_last_changed_on": "2024-03-18"})
-        current = build_timezone_disclosure(None, [event])
+        basis = TimeBasisCounts()
+        basis.add(event)
+        current = build_timezone_disclosure(None, basis)
         self.assertEqual(self.payload([event], {"timezone": current})["summary"]["warnings"], [])
         del current["time_reading_version"]
         (warning,) = self.payload([event], {"timezone": current})["summary"]["warnings"]
@@ -313,10 +318,10 @@ class RecordedDayTests(unittest.TestCase):
         def reasons(zone: dict[str, object]) -> list[object]:
             job = RunJob.__new__(RunJob)
             job.summary = {"disclosures": {"timezone": zone}}
-            return [item["reason_id"] for item in collect_problem_items(None, "r", job)]
+            return [item["reason_id"] for item in collect_problem_items(None, "r", job) if item["reason_id"] == "outdated-times"]
 
         self.assertEqual(reasons({"storage": "UTC"}), ["outdated-times"])
-        self.assertEqual((reasons(build_timezone_disclosure(None)), reasons({})), ([], []))
+        self.assertEqual((reasons(build_timezone_disclosure(None, TimeBasisCounts())), reasons({})), ([], []))
 
 
 class ZoneParityTests(unittest.TestCase):

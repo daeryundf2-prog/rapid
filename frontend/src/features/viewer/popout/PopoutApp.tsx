@@ -335,7 +335,7 @@ export function PopoutApp() {
   }, []);
 
   useEffect(() => {
-    document.title = `뷰어 — ${title}`;
+    document.title = `뷰어: ${title}`;
   }, [title]);
 
   return (
@@ -347,7 +347,7 @@ export function PopoutApp() {
         </span>
         <span className="popout-bar-note" data-testid="popout-status">
           {phase === "orphan"
-            ? "메인 창과 연결되지 않았습니다 — 이 창을 닫고 메인 창에서 Ctrl+Shift+V로 다시 여세요"
+            ? "메인 창과 연결되지 않았습니다. 이 창을 닫고 메인 창에서 Ctrl+Shift+V로 다시 여세요"
             : phase === "connecting"
               ? "메인 창과 연결하는 중…"
               : "메인 창의 선택을 따라갑니다 · J/K는 메인 창에서"}

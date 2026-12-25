@@ -6,15 +6,21 @@ import hashlib
 import json
 import os
 from collections import Counter
-from collections.abc import Mapping, Sequence
+from collections.abc import Iterable, Iterator, Mapping, Sequence
 from pathlib import Path
 from typing import NamedTuple
 
 from .. import collection_index, hash_cache
-from ..content_signatures import RECYCLE_BIN_NAME, WINDOWS_MEMORY_FILE_NAMES
+from ..content_signatures import (
+    RECYCLE_BIN_NAME,
+    WINDOWS_MEMORY_FILE_NAMES,
+    is_swept_recycle_index,
+)
 from ..deleted_storage import STORAGE_REUSED_FLAG, mismatch_reuse
+from ..json_stream import RowSpool, update_rows
 from ..models import FileCandidate
 from ..provider_progress import StageCancelled, stage_tick
+from ..read_ahead import read_ahead
 from .categories import (
     _KNOWN_CATEGORY_EXTENSIONS,
     CATEGORY_MAGIC_HEADER_BYTES,
@@ -33,7 +39,7 @@ SIGNATURE_RULES: tuple[dict[str, object], ...] = (
     {"id": "png", "extensions": (".png",), "magics": (b"\x89PNG\r\n\x1a\n",)},
     {"id": "jpeg", "extensions": (".jpg", ".jpeg"), "magics": (b"\xff\xd8\xff",)},
     {"id": "gif", "extensions": (".gif",), "magics": (b"GIF87a", b"GIF89a")},
-    {"id": "ole-cfb", "extensions": (".doc", ".xls", ".ppt", ".msg"), "magics": (b"\xd0\xcf\x11\xe0\xa1\xb1\x1a\xe1",)},
+    {"id": "ole-cfb", "extensions": (".doc", ".xls", ".ppt", ".msg", ".oft"), "magics": (b"\xd0\xcf\x11\xe0\xa1\xb1\x1a\xe1",)},
     {"id": "7z", "extensions": (".7z",), "magics": (b"7z\xbc\xaf\x27\x1c",)},
     {"id": "rar", "extensions": (".rar",), "magics": (b"Rar!\x1a\x07\x00", b"Rar!\x1a\x07\x01\x00")},
     {"id": "gzip", "extensions": (".gz", ".gzip", ".tgz"), "magics": (b"\x1f\x8b",)},
@@ -83,6 +89,8 @@ def signature_scan_from_head(name: str, extension: str, header: bytes, *, read_e
         return SignatureScan({**signature, "status": "read-error", "error": read_error}, read_error=True)
     if not header:
         return SignatureScan(signature, empty=True)
+    if is_swept_recycle_index(name, header):
+        return SignatureScan(signature, skipped="recycle-bin-index-or-data")
     detected, basis = _sniff_signature_with_basis(header, rules["sniff"])
     direction = ""
     checked = False
@@ -180,7 +188,7 @@ def apply_file_signature_profile(
     candidates: Sequence[FileCandidate],
     candidate_payloads: Sequence[dict[str, object]],
     *,
-    inventory: Sequence[dict[str, object]] = (),
+    inventory: list[dict[str, object]] | RowSpool | None = None,
     hash_targets: set[str] | None = None,
     hashes_out: dict[str, dict[str, str]] | None = None,
     hash_stats_out: dict[str, os.stat_result] | None = None,
@@ -215,7 +223,9 @@ def apply_file_signature_profile(
     direction_counts: Counter[str] = Counter()
     mismatch_candidates: list[dict[str, object]] = []
 
-    def scan(path_text: str, name: str, extension: str) -> SignatureScan:
+    def scan(target: tuple[str, str, str]) -> SignatureScan | None:
+        """The outcome of one ``(path, name, extension)``; ``None`` when the stage was cancelled."""
+        path_text, name, extension = target
         hash_target = hash_targets is not None and path_text in hash_targets
         if precomputed is not None and not hash_target:
             outcome = precomputed.get(path_text)
@@ -237,17 +247,18 @@ def apply_file_signature_profile(
                 header = collection_index.read_current_head(Path(path_text), head_bytes)
         except OSError as exc:
             return signature_scan_from_head(name, extension, b"", read_error=exc.__class__.__name__)
+        except StageCancelled:
+            return None
         return signature_scan_from_head(name, extension, header)
 
-    population = len(candidate_payloads) + len(inventory)
+    inventory_count = 0 if inventory is None else len(inventory)
+    population = len(candidate_payloads) + inventory_count
 
-    def check(path_text: str, name: str, extension: str) -> dict[str, object]:
+    def tally(outcome: SignatureScan | None, path_text: str, extension: str) -> dict[str, object]:
         if stage_tick("파일 서명 검사 중 · 파일", counts["visited"], population):
             return cancelled_signature(extension)
         counts["visited"] += 1
-        try:
-            outcome = scan(path_text, name, extension)
-        except StageCancelled:
+        if outcome is None:
             return cancelled_signature(extension)
         if outcome.skipped:
             skip_counts[outcome.skipped] += 1
@@ -295,22 +306,31 @@ def apply_file_signature_profile(
             }
         )
 
-    for candidate, payload in zip(candidates, candidate_payloads):
-        signature = check(candidate.path, candidate.name, candidate.extension)
+    targets = ((candidate.path, candidate.name, candidate.extension) for candidate in candidates)
+    for candidate, payload, (_target, outcome) in zip(candidates, candidate_payloads, read_ahead(targets, scan)):
+        signature = tally(outcome, candidate.path, candidate.extension)
         payload["file_signature"] = signature
         if signature and signature.get("mismatch"):
             record_mismatch(candidate.path, candidate.name, candidate.extension, candidate.size, candidate.modified_at, signature)
-    inventory_mismatches = 0
-    for record in inventory:
+
+    def inventory_target(record: Mapping[str, object]) -> tuple[str, str, str]:
         path_text = str(record.get("path") or "")
         name = str(record.get("name") or Path(path_text).name)
-        extension = str(record.get("extension") or Path(path_text).suffix.lower())
-        signature = check(path_text, name, extension)
-        if signature and signature.get("status") not in ("not-applicable",):
-            record["file_signature"] = signature
-        if signature and signature.get("mismatch"):
-            inventory_mismatches += 1
-            record_mismatch(path_text, name, extension, record.get("size"), record.get("source_file_mtime") or record.get("fs_modified_at"), signature)
+        return path_text, name, str(record.get("extension") or Path(path_text).suffix.lower())
+
+    def check_inventory(records: Iterable[dict[str, object]]) -> Iterator[dict[str, object]]:
+        for record, outcome in read_ahead(records, lambda record: scan(inventory_target(record))):
+            path_text, name, extension = inventory_target(record)
+            signature = tally(outcome, path_text, extension)
+            if signature and signature.get("status") not in ("not-applicable",):
+                record["file_signature"] = signature
+            if signature and signature.get("mismatch"):
+                counts["inventory_mismatch"] += 1
+                record_mismatch(path_text, name, extension, record.get("size"), record.get("source_file_mtime") or record.get("fs_modified_at"), signature)
+            yield record
+
+    if inventory is not None:
+        update_rows(inventory, check_inventory)
 
     profile_core = {
         "profile": "file-signature-mismatch-v1",
@@ -329,14 +349,14 @@ def apply_file_signature_profile(
         "signature_table": "rapidtriage.artifacts.windows.filesystem" if rules["sniff"] is not None else "core.files",
         "population": {
             "candidate_count": len(candidate_payloads),
-            "inventory_count": len(inventory),
-            "inventory_mismatch_count": inventory_mismatches,
+            "inventory_count": inventory_count,
+            "inventory_mismatch_count": counts["inventory_mismatch"],
             "skip_counts": dict(sorted(skip_counts.items())),
             "note": (
                 "windows-filesystem 시그니처 아티팩트와 같은 규칙(sniff_content_kind·건너뛰기·불일치 방향)으로 "
                 "후보와 inventory(비후보 파일)를 모두 검사합니다. 스캔 루트가 입력 루트와 다르면(프로필 scan_root) "
                 "모집단이 달라 두 수치가 다를 수 있습니다."
-                if inventory
+                if inventory_count
                 else "후보 파일만 검사했습니다(inventory 미기록): windows-filesystem 아티팩트는 입력 전체 파일을 검사하므로 수치가 더 클 수 있습니다."
             ),
         },

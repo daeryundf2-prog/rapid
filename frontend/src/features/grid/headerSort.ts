@@ -1,5 +1,5 @@
 import type { Dispatch, RefObject, SetStateAction } from "react";
-import type { CollectionRef, ServerSort } from "../../contracts/collection";
+import { type CollectionRef, type ServerSort, sortsAcrossKinds } from "../../contracts/collection";
 import { emit, gridSorted, surfaceOf } from "../../telemetry/telemetry";
 import type { SortingState } from "./gridMetrics";
 import type { ColumnSpec } from "./types";
@@ -50,6 +50,7 @@ export function headerSorting({
   const sortReason = (spec: ColumnSpec): string | null => {
     if (reporting) return "원시 목록에서 정렬 순서를 바꿀 수 있습니다";
     if (!serverSorted) return null;
+    if (sortsAcrossKinds(ref)) return spec.sortKey === "timestamp" ? null : SORT_KIND_REASON;
     if (!artifactKind && ref.id !== "timeline")
       return ref.id === "analysis" ? SORT_ANALYSIS_REASON : SORT_KIND_REASON;
     return spec.sortKey ? null : (spec.unsortableReason ?? SORT_COLUMN_REASON);

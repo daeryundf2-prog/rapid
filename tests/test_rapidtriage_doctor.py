@@ -67,9 +67,8 @@ class RapidTriageDoctorTests(unittest.TestCase):
         self.assertEqual(checks["tool:tesseract"]["status"], WARN)
         self.assertEqual(checks["tools:e01"]["status"], WARN)
         self.assertIn("OCR will be disabled", checks["tool:tesseract"]["summary"])
-        # r2 M2: PST/OST normalisation needs pffexport or readpst.
-        self.assertEqual(checks["tools:email-pst"]["status"], WARN)
-        self.assertIn("pffexport", checks["tools:email-pst"]["summary"])
+        self.assertEqual(checks["tools:email-pst"]["status"], OK)
+        self.assertIn("내장 판독기", checks["tools:email-pst"]["summary"])
 
     def _doctor_e01_check(
         self, *, pyewf: object, ntfs: object, ntfs_version: str | None = "3.16", rust: object = None
@@ -142,41 +141,31 @@ class RapidTriageDoctorTests(unittest.TestCase):
         self.assertEqual(absent["status"], WARN)
         self.assertEqual(absent["summary"], "E01 direct extraction tools are incomplete.")
 
-    def test_doctor_reports_email_pst_tool_when_present(self) -> None:
-        with tempfile.TemporaryDirectory() as tmp_dir:
+    def _email_pst_check(self, setting: str, *, readpst: bool) -> dict:
+        with tempfile.TemporaryDirectory() as tmp_dir, patch.dict("os.environ", {"RAPIDTRIAGE_EMAIL_EXTERNAL_TOOLS": setting}):
             static_dir = Path(tmp_dir) / "static"
             make_static_assets(static_dir)
             payload = run_doctor(
                 static_dir=static_dir,
                 app_data_dir=Path(tmp_dir) / "app-data",
-                tool_resolver=lambda name: "/usr/bin/readpst" if name == "readpst" else None,
+                tool_resolver=lambda name: "/usr/bin/readpst" if readpst and name == "readpst" else None,
                 include_port_check=False,
             )
+        return next(check for check in payload["checks"] if check["name"] == "tools:email-pst")
 
-        check = next(check for check in payload["checks"] if check["name"] == "tools:email-pst")
-        self.assertEqual(check["status"], OK)
-        self.assertEqual(check["details"]["available"], ["readpst"])
-        # Runs only use the tool when the opt-in env var is set.
-        self.assertIn("RAPIDTRIAGE_EMAIL_EXTERNAL_TOOLS=1", check["summary"])
+    def test_doctor_names_the_pst_reader_a_run_uses(self) -> None:
+        unused = self._email_pst_check("", readpst=True)
+        self.assertEqual((unused["status"], unused["details"]["available"]), (OK, ["readpst"]))
+        self.assertIn("내장 판독기로 읽습니다", unused["summary"])
+        used = self._email_pst_check("1", readpst=True)
+        self.assertEqual(used["status"], OK)
+        self.assertIn("외부 도구(readpst)", used["summary"])
 
-    def test_doctor_email_pst_warn_remediation_is_korean(self) -> None:
-        with tempfile.TemporaryDirectory() as tmp_dir:
-            static_dir = Path(tmp_dir) / "static"
-            make_static_assets(static_dir)
-            payload = run_doctor(
-                static_dir=static_dir,
-                app_data_dir=Path(tmp_dir) / "app-data",
-                tool_resolver=lambda _name: None,
-                include_port_check=False,
-            )
-
-        check = next(check for check in payload["checks"] if check["name"] == "tools:email-pst")
+    def test_doctor_warns_when_the_enabled_pst_tool_is_missing(self) -> None:
+        check = self._email_pst_check("1", readpst=False)
         self.assertEqual(check["status"], WARN)
-        remediation = check["remediation"]
-        self.assertTrue(any("가" <= char <= "힣" for char in remediation))
-        self.assertIn("pffexport", remediation)
-        self.assertIn("readpst", remediation)
-        self.assertIn("RAPIDTRIAGE_EMAIL_EXTERNAL_TOOLS=1", remediation)
+        for name in ("pffexport", "readpst", "RAPIDTRIAGE_EMAIL_EXTERNAL_TOOLS"):
+            self.assertIn(name, check["remediation"])
 
     def test_doctor_text_output_is_human_readable(self) -> None:
         with tempfile.TemporaryDirectory() as tmp_dir:

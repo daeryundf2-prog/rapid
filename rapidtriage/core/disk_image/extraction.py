@@ -61,7 +61,7 @@ from ..e01_native import ExtractProgress, RawMediaHandle, partition_gap_facts
 from ..e01_native.media import contiguous_raw_parts
 from ..e01_native.vss_volume import image_volume, write_vss_volume_copy
 from ..extraction_failures import StreamRunner
-from ..extraction_failures.stage_files import RAW_IMAGE_STAGE_CHECKPOINT_NAME
+from ..extraction_failures.stage_files import RAW_IMAGE_STAGE_STATUS_NAME
 from ..failures import missing_tools_error
 from ..vsc import build_vsc_image_workflow_handoff
 from .contract import (
@@ -71,7 +71,12 @@ from .contract import (
     RAW_IMAGE_STAGE_CHECKPOINT_VERSION,
     DiskImageExtractionError,
 )
-from .native_extraction import native_raw_filesystems, recover_raw_image
+from .native_extraction import (
+    is_disc_image_path,
+    is_readable_disc,
+    native_raw_filesystems,
+    recover_raw_image,
+)
 from .split_set import (
     build_split_set_profile,
     discover_split_image_parts,
@@ -249,7 +254,7 @@ def claim_raw_extraction_folder(
     stage: Path, signed_paths: Sequence[Path], *, partition_start_sector: int | None = None, former_path: Path | None = None
 ) -> list[str]:
     """:func:`claim_extraction_folder` for the image that ``signed_paths`` identify."""
-    checkpoint = load_e01_stage_checkpoint(stage / RAW_IMAGE_STAGE_CHECKPOINT_NAME)
+    checkpoint = load_e01_stage_checkpoint(stage / RAW_IMAGE_STAGE_STATUS_NAME)
     recorded = checkpoint.get("partition_start_sector")
     try:
         return claim_extraction_folder(
@@ -353,14 +358,15 @@ def extract_raw_image_to_directory(
     on_progress: ExtractProgress | None = None,
     signed_paths: Sequence[Path] | None = None,
 ) -> DiskImageExtractionResult:
-    """Recover one partition with Sleuth Kit, or with the built-in readers where it is not installed.
+    """Recover one partition with Sleuth Kit, or with the built-in readers where it is not installed or
+    the image is a UDF or ISO 9660 disc.
 
     ``signed_paths`` are the files whose state identifies the image: its own parts, unless it was converted from others.
     """
     source_path = image_path.expanduser().resolve()
     if not source_path.is_file():
         raise DiskImageExtractionError(f"raw disk image not found: {source_path}")
-    if not is_raw_image_path(source_path):
+    if not (is_raw_image_path(source_path) or is_disc_image_path(source_path)):
         raise DiskImageExtractionError(f"unsupported raw disk image extension: {source_path.name}")
 
     missing = missing_raw_image_tools(tool_resolver)
@@ -370,7 +376,7 @@ def extract_raw_image_to_directory(
         joined = ", ".join(missing)
         error = DiskImageExtractionError(
             f"Raw/split image direct input requires external tools: {joined}. "
-            "The built-in readers handle NTFS, FAT12/16/32 and exFAT partitions, and this image has none they can read. "
+            "The built-in readers handle NTFS, FAT12/16/32 and exFAT partitions and UDF and ISO 9660 discs, and this image has none they can read. "
             "Install Sleuth Kit, run `rapidtriage evidence IMAGE.001 --json` for preflight, "
             "or mount/recover the image read-only with a trusted forensic tool and scan that folder."
         )
@@ -391,7 +397,7 @@ def extract_raw_image_to_directory(
     stage.mkdir(parents=True, exist_ok=True)
     extract_dir.mkdir(parents=True, exist_ok=True)
 
-    checkpoint_path = stage / RAW_IMAGE_STAGE_CHECKPOINT_NAME
+    checkpoint_path = stage / RAW_IMAGE_STAGE_STATUS_NAME
     source_signature = raw_image_source_signature(signed)
     checkpoint = load_e01_stage_checkpoint(checkpoint_path)
     earlier_sector = int(str(checkpoint.get("partition_start_sector") or 0)) if holds_extracted_files(stage, extract_dir) else None
@@ -473,8 +479,8 @@ def extract_raw_image_to_directory(
             raise DiskImageExtractionError(str(exc)) from exc
         return resume()
 
-    if missing:
-        before = stage_listing(stage, extract_dir, checkpoint_name=RAW_IMAGE_STAGE_CHECKPOINT_NAME)
+    if missing or is_readable_disc(image_paths):
+        before = stage_listing(stage, extract_dir, checkpoint_name=RAW_IMAGE_STAGE_STATUS_NAME)
         start(
             native_start_sector(lambda: RawMediaHandle(*contiguous_raw_parts(image_paths)), partition_start_sector),
             native_output=True,
@@ -489,7 +495,7 @@ def extract_raw_image_to_directory(
                 on_progress=on_progress,
             )
         except BaseException:
-            if checkpoint and stage_listing(stage, extract_dir, checkpoint_name=RAW_IMAGE_STAGE_CHECKPOINT_NAME) == before:
+            if checkpoint and stage_listing(stage, extract_dir, checkpoint_name=RAW_IMAGE_STAGE_STATUS_NAME) == before:
                 # WHY: a built-in attempt that wrote no evidence copy leaves the earlier stage record (a Sleuth Kit
                 # result stays resumable and is not later taken for built-in output).
                 write_e01_stage_checkpoint(checkpoint_path, checkpoint)
@@ -566,10 +572,11 @@ def extract_raw_image_to_directory(
 
     recovery_scope = build_tsk_recover_recovery_scope()
     recovery_mode = "whole-image" if start_sector is None else "partition-offset"
+    sector_size = mmls_sector_size_bytes(mmls_result.stdout or "")
     command = [
         "tsk_recover",
         *TSK_RECOVER_SCOPE_FLAGS,
-        *sector_offset_arguments(start_sector, mmls_sector_size_bytes(mmls_result.stdout or "")),
+        *sector_offset_arguments(start_sector, sector_size),
         *image_arguments,
         str(extract_dir),
     ]
@@ -584,7 +591,7 @@ def extract_raw_image_to_directory(
             mmls_detail = _command_failure_detail(mmls_result)
             detail = f"{detail}; mmls failed before whole-image fallback: {mmls_detail}".strip("; ")
         raise DiskImageExtractionError(f"tsk_recover failed for raw/split image: {detail}")
-    volume_offset = (start_sector or 0) * mmls_sector_size_bytes(mmls_result.stdout or "")
+    volume_offset = (start_sector or 0) * sector_size
     write_vss_volume_copy(extract_dir, lambda: image_volume(image_paths[0], volume_offset))
     recovered_manifest = build_recovered_root_manifest(extract_dir)
     selected_partition_table = mark_selected_partition(partition_table, start_sector)
@@ -616,7 +623,7 @@ def extract_raw_image_to_directory(
         extract_dir=extract_dir,
         image_paths=image_paths,
         start_sector=start_sector,
-        sector_size=table_sector_size(partition_table),
+        sector_size=sector_size,
         runner=runner,
         stream_runner=stream_runner,
         tool_resolver=tool_resolver,

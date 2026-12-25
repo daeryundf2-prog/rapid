@@ -2,7 +2,7 @@
 
 from __future__ import annotations
 
-from collections.abc import Mapping, Sequence
+from collections.abc import Collection, Mapping, Sequence
 
 from .fls_listing import FlsEntry
 from .listing_match import ExtractedFile
@@ -13,7 +13,8 @@ _EXAMPLES = 5
 
 
 def is_incomplete_copy(row: Mapping[str, object]) -> bool:
-    return row.get("reason") in INCOMPLETE_COPY_REASONS and not row.get("path_reused_by_complete_file")
+    complete = row.get("path_reused_by_complete_file") or row.get("read_again_whole")
+    return row.get("reason") in INCOMPLETE_COPY_REASONS and not complete
 
 
 def add_incomplete_copies(
@@ -21,8 +22,12 @@ def add_incomplete_copies(
     extracted: Sequence[ExtractedFile],
     matches: Mapping[str, tuple[FlsEntry, str]],
     entries: Sequence[FlsEntry],
+    *,
+    read_whole: Collection[tuple[str, int]],
 ) -> None:
-    """Complete the logged write failures from the listing and add the copies of another size than listed."""
+    """Complete the logged write failures from the listing and add the copies of another size than listed.
+
+    ``read_whole``: path key and record of the files :func:`separate_deleted_versions` read again whole."""
     logged = [row for row in failures if row.get("reason") in INCOMPLETE_COPY_REASONS]
     wanted = {row["inode"] for row in logged}
     listed = {
@@ -37,7 +42,11 @@ def add_incomplete_copies(
             row["listing_size"] = entry.size
             row["relative_path"] = row.get("relative_path") or _json_text(entry.name_hint)
         if row.get("relative_path"):
-            by_key[normalize_relative_key(str(row["relative_path"]))] = row
+            key = normalize_relative_key(str(row["relative_path"]))
+            if (key, row["inode"]) in read_whole:
+                row["read_again_whole"] = True
+            else:
+                by_key[key] = row
     for item in extracted:
         row = by_key.get(normalize_relative_key(item.relative_path)) if by_key else None
         match = matches.get(item.relative_path)

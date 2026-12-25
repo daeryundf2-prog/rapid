@@ -5,7 +5,6 @@ from __future__ import annotations
 import base64
 import hashlib
 import io
-import sys
 from collections.abc import Mapping
 from pathlib import Path
 
@@ -15,6 +14,7 @@ from ...core.image_io import (
     PILLOW_HEADER_ONLY_FORMATS,
     PILLOW_OPEN_FORMATS,
     imread_unicode_safe,
+    pillow_8bit_gray,
     webp_size_from_prefix,
 )
 from .constants import (
@@ -144,24 +144,6 @@ def opencv_decode_refusal(path: Path) -> str:
         hint = " Pillow가 없어 크기를 확인할 수 없습니다(pip install 'rapidtriage[web]')." if pillow_image() is None else ""
         return f"이미지 헤더에서 픽셀 크기를 읽지 못해 디코딩하지 않았습니다(메모리 보호).{hint}"
     return pixel_limit_reason(size)
-
-
-# Pillow modes of 16-bit grayscale. Pillow clips their samples (0-65535) when it converts them to
-# 8-bit modes, so they are scaled first (/257, as color_signature scales 16-bit OpenCV arrays).
-PILLOW_16_BIT_GRAY_MODES = frozenset({"I;16", "I;16L", "I;16B", "I;16N"})
-
-
-def pillow_8bit_gray(image):
-    """``image`` with 16-bit grayscale samples scaled to 8-bit ``L``; other modes unchanged."""
-    if image.mode == "I;16N":
-        # Older Pillow clips native-endian samples even on conversion to I.
-        mode = "I;16L" if sys.byteorder == "little" else "I;16B"
-        image = Image.frombytes(mode, image.size, image.tobytes())
-    # Pillow before 10.3 decodes 16-bit grayscale PNGs as I. Other formats can use I
-    # for genuine 32-bit samples, so the PNG source determines the scale in this case.
-    if image.mode in PILLOW_16_BIT_GRAY_MODES or (image.mode == "I" and image.format == "PNG"):
-        return image.convert("I").point(lambda value: value * (1 / 257) + 0.5).convert("L")
-    return image
 
 
 class PillowEncodedBytes:

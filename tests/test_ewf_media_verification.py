@@ -9,7 +9,10 @@ import unittest
 from pathlib import Path
 
 from rapidtriage.core import e01_hash
-from rapidtriage.core.e01 import build_e01_segment_set_profile
+from rapidtriage.core.e01 import (
+    build_e01_segment_set_profile,
+    describe_source_integrity,
+)
 from tests.ewf_writer import CHUNK, ewf_segments
 
 MEDIA = random.Random(1).randbytes(CHUNK * 9 + 512 * 7)
@@ -45,6 +48,15 @@ class MediaHashTests(SegmentSetCase):
                     self.assertEqual(media["digests"][name], media["embedded_hashes"][name])
                 for path in (self.root / "out").iterdir():
                     path.unlink()
+
+    def test_a_run_records_the_stored_acquisition_hash(self) -> None:
+        source = self.write(ewf_segments(MEDIA, chunks_per_segment=3))
+        self.assertEqual(
+            describe_source_integrity(source)["stored_acquisition_hashes"],
+            {name: hashlib.new(name, MEDIA).hexdigest() for name in ("md5", "sha1")},
+        )
+        (self.root / "disk.E04").unlink()
+        self.assertNotIn("stored_acquisition_hashes", describe_source_integrity(source))
 
     def test_missing_segment_leaves_the_container_hashes(self) -> None:
         segments = ewf_segments(MEDIA, chunks_per_segment=3)

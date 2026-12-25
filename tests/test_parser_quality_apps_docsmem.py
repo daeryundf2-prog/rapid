@@ -5,6 +5,7 @@ from __future__ import annotations
 
 import contextlib
 import datetime as dt
+import hashlib
 import sqlite3
 import struct
 import tempfile
@@ -21,6 +22,7 @@ from rapidtriage.artifacts.generic import (
     collect_sticky_notes,
     filetime_to_iso,
     pdf_date_to_iso,
+    sticky_notes,
 )
 from rapidtriage.artifacts.kakaotalk_windows import (
     collect_registry_kakao_candidates,
@@ -514,19 +516,43 @@ class GenericSqliteSnapshotTests(unittest.TestCase):
         self.assertTrue(targets)
         self.assertFalse([target for target in targets if str(db.parent.as_posix()) in target.replace("\\", "/")])
 
-    def test_sticky_notes_of_windows_7_are_read_from_their_compound_file(self) -> None:
-        """``StickyNotes.snt`` holds one storage per note; stream 3 is the text, the storage has the times.
-        The directory starts at sector 1; its entry 1 becomes a storage around the two streams."""
-        blob = bytearray(build_cfb({"ccbb72fb-d253-11e4-b": b"", "0": b"{\\rtf1 note}", "3": "내일 봅시다\r\n\r\n\0".encode("utf-16le")}))
+    @staticmethod
+    def sticky_note_file(text: str) -> bytearray:
+        """One note. The directory starts at sector 1; its entry 1 becomes a storage around the two streams."""
+        blob = bytearray(build_cfb({"ccbb72fb-d253-11e4-b": b"", "0": b"{\\rtf1 note}", "3": text.encode("utf-16le")}))
         storage = 2 * 512 + 128
         blob[storage + 0x42] = 1
         struct.pack_into("<II", blob, storage + 0x48, 0xFFFFFFFF, 2)
         struct.pack_into("<QQ", blob, storage + 0x64, 130_716_955_010_000_000, 130_716_955_190_000_000)
+        return blob
+
+    @staticmethod
+    def sticky_note_rows(blob: bytes) -> list:
         with tempfile.TemporaryDirectory() as tmp_dir:
             note = Path(tmp_dir) / "Users" / "kim" / "AppData" / "Roaming" / "Microsoft" / "Sticky Notes" / "StickyNotes.snt"
             note.parent.mkdir(parents=True)
             note.write_bytes(blob)
-            rows = list(collect_sticky_notes(Path(tmp_dir)))
+            return list(collect_sticky_notes(Path(tmp_dir)))
+
+    def test_a_sticky_note_whose_text_ends_early_is_marked_as_cut(self) -> None:
+        text = "가" * 200
+        whole = self.sticky_note_file(text)
+        [row] = self.sticky_note_rows(whole)
+        self.assertEqual((row.details["coverage_status"], row.details["text_length"]), ("snt-note-storage-decoded", 200))
+        self.assertNotIn("text_stream_bytes", row.details)
+        stated = bytearray(whole)
+        struct.pack_into("<Q", stated, 2 * 512 + 3 * 128 + 0x78, 2000)
+        [row] = self.sticky_note_rows(stated)
+        self.assertEqual((row.details["coverage_status"], row.details["text_stream_bytes"], row.details["text_stream_bytes_read"]), ("snt-note-text-cut", 2000, 448))
+        limit = len(whole) - 512
+        with mock.patch.object(sticky_notes, "STICKY_NOTE_COMPOUND_MAX_BYTES", limit):
+            [row] = self.sticky_note_rows(whole)
+        self.assertEqual((row.details["coverage_status"], row.details["source_size"], row.details["source_bytes_read"]), ("snt-note-text-cut", len(whole), limit))
+        self.assertEqual(row.details["source_hashes"], {"sha256": hashlib.sha256(whole).hexdigest()})
+
+    def test_sticky_notes_of_windows_7_are_read_from_their_compound_file(self) -> None:
+        """``StickyNotes.snt`` holds one storage per note; stream 3 is the text, the storage has the times."""
+        rows = self.sticky_note_rows(self.sticky_note_file("내일 봅시다\r\n\r\n\0"))
         self.assertEqual([(row.artifact_type, row.details["text_preview"]) for row in rows], [("sticky-note", "내일 봅시다")])
         self.assertEqual(rows[0].details["created_at"], "2015-03-24T18:31:41+00:00")
         self.assertEqual(rows[0].details["updated_at"], "2015-03-24T18:31:59+00:00")

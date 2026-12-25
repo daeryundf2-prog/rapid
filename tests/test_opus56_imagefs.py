@@ -8,6 +8,7 @@ import unittest
 from pathlib import Path
 
 from rapidtriage.core.e01 import partitions as e01_partitions
+from rapidtriage.core.e01.gap_stage import gap_notes
 from rapidtriage.core.extraction_failures import recovery
 
 
@@ -59,7 +60,7 @@ class CoverageDisclosureTests(TempCase):
         summary = recovery.run_extraction_gap_recovery(
             stage=self.root, extract_dir=self.root / "fs", image="image", offset_sector=0, stream_runner=stream
         )
-        self.assertTrue(any(item.startswith("1 alternate data streams larger") for item in summary["warnings"]))
+        self.assertTrue([note for note in gap_notes({**summary, "status": "completed"}) if "대체 스트림 1개는 복구하지 않았습니다" in note])
 
 
 if __name__ == "__main__":

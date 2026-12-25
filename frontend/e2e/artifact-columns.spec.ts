@@ -70,7 +70,7 @@ test("promote a record field, sort it on the server (building → ready), first 
 
   await page.getByRole("button", { name: "열 설정" }).click();
   const search = page.getByRole("searchbox", { name: "필드 검색" });
-  test.skip((await search.count()) === 0, "served bundle predates the field picker — rebuild static first");
+  test.skip((await search.count()) === 0, "served bundle predates the field picker: rebuild static first");
   // A field the default columns do not already show: the picker offers exactly those.
   const offered = await page
     .getByRole("group", { name: "레코드 필드 추가" })

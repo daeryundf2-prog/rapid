@@ -22,11 +22,31 @@ from ..virtual_disk import (
     build_virtual_disk_integrated_workflow_manifest,
 )
 from ..vsc import build_vsc_image_workflow_handoff
+from .plan import REASON_FILE_LIMIT, REASON_NO_SPACE
 
 __all__ = [
     "build_completed_e01_workflow_status",
     "build_run_source_record",
+    "extraction_left_out",
 ]
+
+
+def _extraction_stats(image_result: object) -> Mapping[str, object]:
+    return (getattr(image_result, "recovered_root_manifest", None) or {}).get("native_extraction_stats") or {}
+
+
+def files_left_out(image_result: object) -> int:
+    """Files of the image that are not in its extracted copy, for want of space or over the file limit."""
+    stats = _extraction_stats(image_result)
+    return int(stats.get("disk_space_skips") or 0) + int(stats.get("truncated") or 0)
+
+
+def extraction_left_out(image_result: object) -> str | None:
+    """Why files of the image are missing from its extracted copy, ``None`` when the copy is whole."""
+    stats = _extraction_stats(image_result)
+    if stats.get("disk_space_skips"):
+        return REASON_NO_SPACE
+    return REASON_FILE_LIMIT if stats.get("truncated") else None
 
 
 def build_run_source_record(
@@ -55,8 +75,10 @@ def build_run_source_record(
             "recovery_mode": image_result.recovery_mode,
             "image_paths": [str(path) for path in image_result.image_paths],
             "source_integrity": list(image_result.source_integrity),
+            "extraction_left_out": files_left_out(image_result),
             "extraction_notes": list(image_result.recovered_root_manifest.get("extraction_notes_ko") or ()),
             "native_extraction_stats": image_result.recovered_root_manifest.get("native_extraction_stats"),
+            "extraction_reading_notes": list(image_result.recovered_root_manifest.get("extraction_reading_notes_ko") or ()),
             "vsc_workflow_handoff": build_vsc_image_workflow_handoff(
                 current_root=image_result.extract_dir,
                 source_kind="raw-split-image",
@@ -147,7 +169,9 @@ def build_run_source_record(
         "partition_table_count": len(image_result.partition_table),
         "command_history_count": len(image_result.command_history),
         "source_integrity": image_result.source_integrity,
+        "extraction_left_out": files_left_out(image_result),
         "extraction_notes": list((image_result.recovered_root_manifest or {}).get("extraction_notes_ko") or ()),
+        "extraction_reading_notes": list((image_result.recovered_root_manifest or {}).get("extraction_reading_notes_ko") or ()),
         "recovered_root_manifest": image_result.recovered_root_manifest,
         "resume_status": image_result.resume_status,
         "vsc_workflow_handoff": build_vsc_image_workflow_handoff(

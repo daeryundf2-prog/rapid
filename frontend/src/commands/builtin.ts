@@ -17,6 +17,7 @@ import { conditionsCommand } from "../features/filters/conditionPanel";
 import { treeEmptyCommand } from "../features/tree/treePrefs";
 import { focusPopout } from "../features/viewer/popout/host";
 import { NO_VIEWER_REASON, stageHasPanel, stageHasViewer, stageOf } from "../router";
+import { shownPath } from "../state/evidenceView";
 import { topOverlay } from "../state/slices/overlays";
 import { themeAnnouncement } from "../state/slices/prefs";
 import { currentRun } from "../state/slices/runs";
@@ -125,8 +126,8 @@ export function navigateCommands(): Command[] {
 
 /** Korean disabled reasons of the run-plan controls (R4 V1, plan run-model-p2 §3.7). */
 export const NOT_RUNNING_REASON = "실행 중인 처리 작업이 아닙니다";
-export const NO_QUEUED_REASON = "대기 중인 태스크가 없습니다";
-export const FINISHED_TASK_REASON = "이미 끝난 태스크입니다";
+export const NO_QUEUED_REASON = "대기 중인 항목이 없습니다";
+export const FINISHED_TASK_REASON = "이미 끝난 항목입니다";
 export const RETRY_REASON = "실패·취소·중단된 처리 작업만 다시 실행할 수 있습니다";
 export const RESUME_REASON = "실패·취소·중단된 처리 작업만 이어서 실행할 수 있습니다";
 export const RETRY_IN_FLIGHT_REASON = "이 처리 작업의 다시 실행이 이미 진행 중입니다";
@@ -223,7 +224,11 @@ export function caseCommands(queryClient: QueryClient): Command[] {
         needsRun(ctx) ?? retryInFlightReason(ctx) ?? retryReason(store(), RESUME_REASON),
       run: async (ctx) => {
         if (!ctx.runId) return;
-        await submitRetry(ctx.runId, true, "처리 작업을 이어서 실행합니다 · 완료된 태스크는 재사용합니다");
+        await submitRetry(
+          ctx.runId,
+          true,
+          "처리 작업을 이어서 실행합니다 · 끝난 부분은 다시 쓰지 않고 이어 갑니다",
+        );
       },
     },
     {
@@ -255,7 +260,7 @@ export function caseCommands(queryClient: QueryClient): Command[] {
       run: async (ctx) => {
         if (!ctx.runId) return;
         await controlPlan(ctx.runId, "finish");
-        announce("대기 중인 태스크를 취소하고 지금까지의 결과로 마칩니다");
+        announce("대기 중인 항목을 취소하고 지금까지의 결과로 마칩니다");
         await refresh();
       },
     },
@@ -319,7 +324,7 @@ export function caseCommands(queryClient: QueryClient): Command[] {
         if (!target) return "뷰어에 표시된 행이 없습니다";
         if (!target.sourcePath) return "원본 파일 경로가 없는 행입니다";
         // Re-running it would change nothing (never a silent no-op, plan U3).
-        if (route.q === target.sourcePath && ROWS_FOR_SOURCE_KEEP.has(route.collection ?? "")) {
+        if (route.q === shownPath(target.sourcePath) && ROWS_FOR_SOURCE_KEEP.has(route.collection ?? "")) {
           return "이미 이 원본에서 나온 행만 표시하고 있습니다";
         }
         return undefined;
@@ -333,7 +338,7 @@ export function caseCommands(queryClient: QueryClient): Command[] {
         const keep = ROWS_FOR_SOURCE_KEEP.has(current ?? "");
         store().openCollection(keep && current ? current : "files", {
           kind: current === "artifacts" ? route.kind : undefined,
-          q: viewerTarget.sourcePath,
+          q: shownPath(viewerTarget.sourcePath),
         });
         focusGridWhenReady();
       },

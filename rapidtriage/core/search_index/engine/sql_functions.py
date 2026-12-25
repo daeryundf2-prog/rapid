@@ -2,12 +2,14 @@
 
 from __future__ import annotations
 
+import datetime as dt
 import functools
 import re
 import sqlite3
 from collections.abc import Iterator
 
-from ..textutil import fold, nfc
+from ...filetime import clock_in_window, is_date_only, parse_iso_utc
+from ..textutil import EPOCH, fold, nfc
 
 # ---------------------------------------------------------------------------
 # SQL functions (row-level predicates; linear time -- regexes never run in SQLite)
@@ -106,7 +108,21 @@ def sx_data(text: object, name: object, value: object, prefix: object) -> int:
     return 0
 
 
+def sx_wall(text: object, *windows: object) -> int | None:
+    """Whether a time of unknown zone lies in one of ``windows`` (low, high, ... in epoch ms, inclusive; NULL = open).
+
+    ``None``: its zone decides (:func:`clock_in_window`)."""
+    clock = parse_iso_utc(text)
+    if clock is None:
+        return None
+    bounds = [EPOCH + dt.timedelta(milliseconds=ms) if isinstance(ms, int) else None for ms in windows]
+    day_only = is_date_only(text)
+    answers = {clock_in_window(clock, first, last, day_only=day_only) for first, last in zip(bounds[::2], bounds[1::2], strict=True)}
+    return 1 if True in answers else None if None in answers else 0
+
+
 def register_functions(connection: sqlite3.Connection) -> None:
     connection.create_function("sx_word", 3, sx_word, deterministic=True)
     connection.create_function("sx_near", 5, sx_near, deterministic=True)
     connection.create_function("sx_data", 4, sx_data, deterministic=True)
+    connection.create_function("sx_wall", -1, sx_wall, deterministic=True)

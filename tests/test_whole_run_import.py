@@ -2,8 +2,11 @@
 
 from __future__ import annotations
 
+import hashlib
 import os
 import sqlite3
+import subprocess
+import sys
 import tempfile
 import threading
 import unittest
@@ -14,7 +17,8 @@ from unittest import mock
 from fastapi.testclient import TestClient
 
 from rapidtriage.api.app import create_app
-from rapidtriage.core.case_db import CaseDatabase, open_case_database
+from rapidtriage.core.case_db import CaseDatabase, helpers, open_case_database
+from rapidtriage.core.case_db.database import evidence_reads
 from rapidtriage.core.case_db.database.run_import import RunImports
 from rapidtriage.core.jobs import RunJobStore
 from rapidtriage.core.search import load_run_summary
@@ -79,6 +83,88 @@ class WholeRunImportTests(unittest.TestCase):
         self.assertEqual([answer.status_code for answer in answers], [200] * 4)
         self.assertEqual(sum(answer.json()["imported"] for answer in answers), 1)
         self.assertEqual(self.counts(), (1, 3, 3))
+
+    def shared_case(self) -> tuple[CaseDatabase, dict[str, object]]:
+        """A case DB that holds another case with one row to mark."""
+        shared = open_case_database(self.database)
+        shared.create_case(case_id="C-other")
+        source_id = shared._insert_evidence_source("C-other", {"root": "C:/other"})
+        shared._import_files("C-other", source_id, load_run_summary(self.base / "out")["outputs"], hash_files=False)
+        with shared.connect() as connection:
+            row_id = connection.execute("SELECT MIN(id) FROM file_record").fetchone()[0]
+        return shared, {"case_id": "C-other", "target_type": "file_record", "target_id": str(row_id), "status": "relevant"}
+
+    def test_a_review_mark_does_not_wait_for_the_evidence_an_import_reads(self) -> None:
+        shared, mark = self.shared_case()
+        marked: list[object] = []
+
+        def extract(path: Path, kind: str) -> tuple[str, str]:
+            marked.append(shared.mark_review(**mark))
+            return helpers.safe_extract_text(path, kind)
+
+        def digest(path: str) -> dict[str, str]:
+            marked.append(shared.mark_review(**mark))
+            return helpers.hash_existing_file(path)
+
+        reads = "rapidtriage.core.case_db.database.evidence_reads."
+        with mock.patch(reads + "safe_extract_text", extract), mock.patch(reads + "hash_existing_file", digest), mock.patch(
+            "rapidtriage.core.case_db.database.case_database.CASE_DB_BUSY_TIMEOUT_SECONDS", 0.2
+        ):
+            self.assertTrue(self.ensure().json()["imported"])
+        self.assertEqual(len(marked), 6)
+        self.assertEqual(self.counts(), (2, 6, 3))
+        self.assertEqual(list(self.database.parent.glob("*.texts.tmp")), [])
+
+    def test_texts_a_killed_import_left_are_removed_by_the_next(self) -> None:
+        folder = self.database.parent
+        left, foreign = folder / f".{self.database.name}.{'a' * 32}.texts.tmp", folder / f".other.db.{'a' * 32}.texts.tmp"
+        # WHY: a killed process leaves its evidence texts behind without closing anything.
+        script = (
+            "import os, sys; from pathlib import Path; from rapidtriage.core.case_db.database import evidence_reads as reads\n"
+            "reads._create_held(Path(sys.argv[1])); print('ready', flush=True); sys.stdin.readline(); os._exit(1)"
+        )
+        foreign.write_text("other", encoding="utf-8")
+        with subprocess.Popen([sys.executable, "-c", script, str(left)], stdin=subprocess.PIPE, stdout=subprocess.PIPE, text=True) as other:
+            self.assertEqual(other.stdout.readline().strip(), "ready")
+            if os.name != "nt":
+                self.assertEqual(left.stat().st_mode & 0o777, 0o600)
+            evidence_reads._remove_left_texts(self.database)
+            self.assertTrue(left.exists())
+            other.communicate("\n")
+        self.assertTrue(left.exists())
+        self.assertTrue(self.ensure().json()["imported"])
+        self.assertEqual([path.name for path in folder.glob(".*.texts.tmp")], [foreign.name])
+
+    def test_a_file_that_changes_before_its_rows_are_written_is_read_again(self) -> None:
+        begin = CaseDatabase.atomic_run_import
+        memo = self.base / "source" / "memo1.txt"
+
+        def changed_meanwhile(database: CaseDatabase):
+            memo.write_text("고친 견적서", encoding="utf-8")
+            return begin(database)
+
+        with mock.patch.object(CaseDatabase, "atomic_run_import", changed_meanwhile):
+            self.assertTrue(self.ensure().json()["imported"])
+        with closing(sqlite3.connect(self.database)) as connection:
+            digest = connection.execute("SELECT hash_sha256 FROM file_record WHERE path LIKE '%memo1.txt'").fetchone()[0]
+            bodies = {row[0] for row in connection.execute("SELECT body FROM indexed_document")}
+        self.assertEqual(digest, hashlib.sha256(memo.read_bytes()).hexdigest())
+        self.assertEqual(bodies, {"계약서 0", "고친 견적서", "계약서 2"})
+
+    def test_a_mark_that_waited_in_vain_says_what_to_do(self) -> None:
+        shared, mark = self.shared_case()
+        body = {
+            "database": str(self.database), "case_id": "C-other", "status": "relevant",
+            "targets": [{"target_type": mark["target_type"], "target_id": mark["target_id"]}],
+        }
+        with closing(sqlite3.connect(self.database)) as writer, mock.patch(
+            "rapidtriage.core.case_db.database.case_database.CASE_DB_BUSY_TIMEOUT_SECONDS", 0.2
+        ):
+            writer.execute("BEGIN IMMEDIATE")
+            answer = self.client.post("/api/case-db/review-batch", json=body)
+        self.assertEqual(answer.status_code, 503, answer.text)
+        self.assertIn("다시 저장하세요", answer.json()["detail"])
+        self.assertEqual(self.client.post("/api/case-db/review-batch", json=body).status_code, 200)
 
     def leave_a_stopped_import(self) -> dict[str, str]:
         """The rows a version that committed every phase left when it stopped before the documents."""

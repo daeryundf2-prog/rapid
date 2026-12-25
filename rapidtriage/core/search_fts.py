@@ -51,6 +51,7 @@ from .case_db.run_search_rows import (
 )
 from .case_db.schema import artifact_data_select_sql, artifact_row_data_json
 from .docs import build_preview
+from .docs.mail_text import document_hit
 from .json_stream import JsonStreamError, iter_array_items
 from .run.persist import CASE_DB_FILE_NAME
 from .search import (
@@ -708,14 +709,13 @@ def _documents(connection: sqlite3.Connection, context: _SearchContext, scan: So
                 "source": "documents",
                 "kind": str(candidate.get("kind", "") or row["field_name"] or ""),
                 "path": path,
-                "title": Path(path).name,
+                **document_hit(candidate, body, matched[0]),
                 "matched_keywords": matched,
                 "preview": build_preview(body or haystack, matched[0]),
                 "search_match": context.match_metadata(haystack),
                 # WHY: A document outside the run's keyword hits (docs.json ``results``) is still a docs.json
                 # candidate; its candidates ordinal names the source record the case DB resolves for a verdict.
                 "pointer": f"/results/{result_index_by_path[path]}" if path in result_index_by_path else f"/candidates/{ordinal}",
-                "metadata": dict(candidate),
             }
         )
         if collector.full:

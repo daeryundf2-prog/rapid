@@ -80,8 +80,8 @@ class CarveCoverageTests(CarveTestCase):
         carving = json.loads((output / "rapidtriage-run-summary.json").read_text(encoding="utf-8"))["carving"]
         self.assertEqual([Path(path).name for path in carving["skipped_links"]], ["leak.jpg"])
         report = (output / "rapidtriage-run-report.md").read_text(encoding="utf-8")
-        self.assertIn("카빙에서 따라가지 않은 링크 (1개)", report)
-        self.assertIn("leak.jpg", report.split("카빙에서 따라가지 않은 링크")[1])
+        self.assertIn("입력 폴더 밖을 가리키는 링크 1개는 따라가지 않아", report)
+        self.assertIn("leak.jpg", report.split("### 카빙에서 따라가지 않은 링크")[1])
 
     def test_links_that_leave_the_evidence_are_not_carved(self) -> None:
         outside = self.base / "outside.jpg"

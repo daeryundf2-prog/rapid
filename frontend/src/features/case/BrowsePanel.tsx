@@ -1,6 +1,6 @@
 import { useQuery } from "@tanstack/react-query";
 import { useState } from "react";
-import { type BrowseScope, browseDirectory } from "../../api/browse";
+import { type BrowseEntry, type BrowseScope, browseDirectory } from "../../api/browse";
 import { Icon } from "../../icons";
 import { ErrorText } from "./ErrorText";
 
@@ -28,8 +28,9 @@ export function BrowsePanel({
    * never above them, never the user's home folder).
    */
   scope?: BrowseScope;
-  onPick: (path: string) => void;
+  onPick: (path: string, kind: BrowseEntry["kind"]) => void;
 }) {
+  const [atDrives, setAtDrives] = useState(!initialPath?.trim());
   const [path, setPath] = useState<string | null>(initialPath?.trim() ? initialPath.trim() : null);
   const listing = useQuery({
     queryKey: ["browse", path, scope?.name ?? null, scope?.runId ?? null],
@@ -57,6 +58,33 @@ export function BrowsePanel({
   const data = listing.data;
   const confined = Boolean(scope) || data.at_roots !== undefined;
   const atRoots = confined && (data.at_roots === true || (path === null && !data.path));
+  // WHY: a drive has no parent folder, and evidence is usually on another drive than the user's home folder.
+  const drives = confined ? [] : data.roots.map((root) => (typeof root === "string" ? root : root.path));
+  const open = (next: string | null) => {
+    setAtDrives(false);
+    setPath(next);
+  };
+  if (atDrives && drives.length > 1) {
+    return (
+      <div className="case-browse-wrap">
+        <strong>드라이브</strong>
+        <ul
+          className="case-browse"
+          aria-label="드라이브 목록"
+          style={{ listStyle: "none", margin: 0, padding: 0 }}
+        >
+          {[...drives, ...(data.home ? [data.home] : [])].map((place) => (
+            <li key={place}>
+              <button type="button" onClick={() => open(place)}>
+                <Icon name={place === data.home ? "folder" : "hard-drive"} />
+                <span>{place}</span>
+              </button>
+            </li>
+          ))}
+        </ul>
+      </div>
+    );
+  }
   return (
     <div className="case-browse-wrap">
       <div className="case-actions" style={{ justifyContent: "space-between" }}>
@@ -70,13 +98,17 @@ export function BrowsePanel({
             <button type="button" className="button" onClick={() => setPath(data.parent)}>
               상위 폴더
             </button>
+          ) : drives.length > 1 ? (
+            <button type="button" className="button" onClick={() => setAtDrives(true)}>
+              드라이브 목록
+            </button>
           ) : confined && !atRoots ? (
             <button type="button" className="button" onClick={() => setPath(null)}>
               허용 루트 목록
             </button>
           ) : null}{" "}
           {filesOnly || atRoots ? null : (
-            <button type="button" className="button" onClick={() => onPick(data.path)}>
+            <button type="button" className="button" onClick={() => onPick(data.path, "directory")}>
               이 폴더 선택
             </button>
           )}
@@ -99,9 +131,11 @@ export function BrowsePanel({
               <button
                 type="button"
                 title={entry.path}
-                onClick={() => (entry.kind === "directory" ? setPath(entry.path) : onPick(entry.path))}
+                onClick={() =>
+                  entry.kind === "directory" ? setPath(entry.path) : onPick(entry.path, entry.kind)
+                }
                 onDoubleClick={() =>
-                  filesOnly && entry.kind === "directory" ? undefined : onPick(entry.path)
+                  filesOnly && entry.kind === "directory" ? undefined : onPick(entry.path, entry.kind)
                 }
               >
                 <Icon name={entry.kind === "directory" ? "folder" : "file"} />

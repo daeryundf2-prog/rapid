@@ -1,0 +1,90 @@
+"""SQL conditions on the indexed times of unknown zone (``ts_wall``: ISO text, or ``YYYYMMDD`` for a day)."""
+
+from __future__ import annotations
+
+import datetime as dt
+from collections.abc import Sequence
+from typing import NamedTuple
+
+from ...filetime import WALL_CLOCK_MAX_EAST, WALL_CLOCK_MAX_WEST
+from ..textutil import EPOCH
+
+_DAY = dt.timedelta(days=1)
+
+
+class Window(NamedTuple):
+    """An asked time range in epoch milliseconds, inclusive; ``None`` = open."""
+
+    low: int | None
+    high: int | None
+
+
+class _Form(NamedTuple):
+    """One way the indexed text is written; texts of one form sort by time among each other."""
+
+    guard: str
+    text: str
+    unit: dt.timedelta
+    """The span one text of the form can stand for, beside its unknown zone."""
+
+
+# WHY: ts_wall is ISO 8601 text as the evidence writes it: with a time after "T", else read by its day alone.
+_FORMS = (
+    _Form("substr({column}, 11, 1) = 'T'", "-%m-%dT%H:%M:%S", dt.timedelta(seconds=1)),
+    _Form("substr({column}, 5, 1) = '-' AND substr({column}, 11, 1) != 'T'", "-%m-%d", _DAY),
+    _Form("substr({column}, 5, 1) != '-'", "%m%d", _DAY),
+)
+
+
+def _text(millis: int | None, shift: dt.timedelta, form: _Form, open_text: str) -> str:
+    if millis is None:
+        return open_text
+    try:
+        moment = EPOCH + dt.timedelta(milliseconds=millis) + shift
+    except OverflowError:
+        return "0" if shift < dt.timedelta(0) else ":"
+    return f"{moment.year:04d}{moment.strftime(form.text)}"
+
+
+def _spans(window: Window, form: _Form, *, undecided: bool) -> tuple[list[object], list[object]]:
+    """``[first, behind the last)`` text of the clocks that can match ``window``, and of those that match for certain.
+
+    A clock matches when it lies inside in every zone, with ``undecided`` when it does in at least one."""
+    first, last = (-WALL_CLOCK_MAX_WEST, WALL_CLOCK_MAX_EAST) if undecided else (WALL_CLOCK_MAX_EAST, -WALL_CLOCK_MAX_WEST)
+    outer = [_text(window.low, first - form.unit, form, "0"), _text(window.high, last + form.unit, form, ":")]
+    sure = [_text(window.low, first + form.unit, form, "0"), _text(window.high, last - form.unit, form, ":")]
+    return outer, sure
+
+
+def inside_sql(column: str, windows: Sequence[Window], *, undecided: bool) -> tuple[str, list[object]]:
+    """Clocks inside one of ``windows`` whatever their zone; with ``undecided`` also those only their zone decides about.
+
+    Only the clocks at a limit are read by ``sx_wall``; the index settles all others."""
+    parts: list[str] = []
+    params: list[object] = []
+    for window in windows:
+        for form in _FORMS:
+            outer, sure = _spans(window, form, undecided=undecided)
+            parts.append(
+                f"({column} > '' AND {column} >= ? AND {column} < ? AND {form.guard.format(column=column)} "
+                f"AND (({column} >= ? AND {column} < ?) OR COALESCE(sx_wall({column}, ?, ?), {int(undecided)})))"
+            )
+            params.extend([*outer, *sure, *window])
+    return " OR ".join(parts), params
+
+
+def undecided_count_sql(windows: Sequence[Window], limit: int) -> tuple[str, list[object]]:
+    """How many indexed clocks only their zone decides about, counted up to ``limit``; they lie at the limits of a window."""
+    parts: list[str] = []
+    params: list[object] = []
+    for window in windows:
+        for form in _FORMS:
+            (first, behind), _ = _spans(window, form, undecided=True)
+            _, (inside, outside) = _spans(window, form, undecided=False)
+            limits = [(first, inside), (outside, behind)] if str(inside) < str(outside) else [(first, behind)]
+            for low, high in limits:
+                parts.append(f"(ts_wall > '' AND ts_wall >= ? AND ts_wall < ? AND {form.guard.format(column='ts_wall')})")
+                params.extend([low, high])
+    bounds = [millis for window in windows for millis in window]
+    where = f"ts_day IS NULL AND ({' OR '.join(parts)}) AND sx_wall(ts_wall, {', '.join('?' for _ in bounds)}) IS NULL"
+    return f"SELECT COUNT(*) FROM (SELECT 1 FROM search_doc WHERE {where} LIMIT ?)", [*params, *bounds, limit]

@@ -4,7 +4,7 @@ from __future__ import annotations
 
 import json
 from collections import Counter
-from collections.abc import Mapping, MutableMapping
+from collections.abc import Callable, Mapping, MutableMapping
 from pathlib import Path
 
 from ..artifact_store import evidence_details
@@ -52,22 +52,23 @@ def annotate_artifacts_payload(payload: MutableMapping[str, object], rule_set: R
     return payload
 
 
-class StreamingArtifactAnnotator:
-    """Row-at-a-time annotate_artifacts_payload for streamed collections.
+class _StreamingAnnotator:
+    """Row-at-a-time annotation of rows that are never all in memory.
 
     annotate(row) sets matched_rules/ioc_hits on the row exactly as
-    the payload-level annotator does; apply(payload) writes the same
-    payload-level summary annotate_artifacts_payload would have written.
+    the payload-level annotators do; apply(payload) writes the same
+    payload-level summary they would have written.
     """
 
-    def __init__(self, rule_set: RuleSet) -> None:
+    def __init__(self, rule_set: RuleSet, context_of: Callable[[Mapping[str, object]], RecordContext]) -> None:
         self.rule_set = rule_set
+        self._context_of = context_of
         self._evaluator = _RuleEvaluator(rule_set)
         self._matched_rules: set[str] = set()
         self._hit_counts: Counter[tuple[str, str, str]] = Counter()
 
     def annotate(self, row: MutableMapping[str, object]) -> None:
-        self._evaluator.annotate_items([row], [context_from_artifact(row)])
+        self._evaluator.annotate_items([row], [self._context_of(row)])
         for rule_id in row.get("matched_rules", []) or []:
             self._matched_rules.add(str(rule_id))
         for hit in row.get("ioc_hits", []) or []:
@@ -88,12 +89,14 @@ class StreamingArtifactAnnotator:
         apply_annotation_summary(payload, summary, self.rule_set)
 
 
-def annotate_timeline_payload(payload: MutableMapping[str, object], rule_set: RuleSet) -> MutableMapping[str, object]:
-    events = [item for item in payload.get("events", []) if isinstance(item, dict)]
-    evaluator = _RuleEvaluator(rule_set)
-    contexts = (context_from_timeline_event(item) for item in events)
-    apply_annotation_summary(payload, evaluator.annotate_items(events, contexts), rule_set)
-    return payload
+class StreamingArtifactAnnotator(_StreamingAnnotator):
+    def __init__(self, rule_set: RuleSet) -> None:
+        super().__init__(rule_set, context_from_artifact)
+
+
+class StreamingTimelineAnnotator(_StreamingAnnotator):
+    def __init__(self, rule_set: RuleSet) -> None:
+        super().__init__(rule_set, context_from_timeline_event)
 
 
 def context_from_file_candidate(candidate: Mapping[str, object]) -> RecordContext:

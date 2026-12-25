@@ -6,35 +6,45 @@ import datetime as dt
 from collections.abc import Callable, Mapping
 
 from ....core.audit import audit_path_for, staged_files, write_audit_record
-from ....core.deliverable_files import recorded_path
+from ....core.evidence_display import EvidenceDisplay
 from ....core.jobs import RunJobStore
+from ....core.report_evidence import file_name, source_parts
 from ....core.report_run_record import (
     HASH_STATUS_TEXT,
     UNKNOWN,
     load_run_audit,
     mapping,
-    source_image_hashes,
+    rows,
 )
 from ..finished_runs import get_finished_job
 
 
-def _run_evidence_identity(
-    summary: Mapping[str, object], audit: Mapping[str, object] | None
-) -> tuple[str, str]:
-    """Evidence name and what the run recorded about its hash (표지 sheet fields).
+def _integrity_state(summary: Mapping[str, object], audit: Mapping[str, object] | None) -> str:
+    """What the run recorded about the hash of the evidence (표지 sheet).
 
-    ``root`` of an image run is the extraction folder; ``source.source_path`` is the examined image. A recorded
-    hash is not called verified: no record here compares it with the acquisition hash.
+    A recorded hash is not called verified: no record here compares it with the acquisition hash.
     """
-    source = mapping(summary.get("source"))
-    evidence_name = recorded_path(str(source.get("source_path") or summary.get("root") or "")).name
-    hashes = [(recorded_path(str(path or "")).name, digest) for path, digest in source_image_hashes(summary, audit)]
-    if not hashes:
-        return evidence_name, "미확인"
-    not_hashed = (None, *HASH_STATUS_TEXT.values())
-    computed = sum(1 for _name, digest in hashes if digest not in not_hashed)
-    listed = ", ".join(f"{name} {digest or UNKNOWN}" for name, digest in hashes)
-    return evidence_name, f"원본 SHA-256 기록 {computed}/{len(hashes)}개 파일(취득 해시와의 대조 여부는 기록 없음): {listed}"
+    parts = source_parts(summary, audit)
+    if not parts:
+        return "미확인"
+    integrity = mapping(summary.get("source")).get("source_integrity")
+    reasons = {
+        str(part.get("path") or "").casefold(): HASH_STATUS_TEXT.get(str(part.get("hash_status")), UNKNOWN)
+        for part in rows(integrity if isinstance(integrity, list) else [integrity])
+    }
+    listed = "; ".join(f"{file_name(path)} {digest or f'({reasons.get(path.casefold(), UNKNOWN)})'}" for path, _size, digest in parts)
+    computed = sum(bool(digest) for _path, _size, digest in parts)
+    return f"원본 SHA-256 기록 {computed}/{len(parts)}개 파일(취득 해시와의 대조 여부는 기록 없음): {listed}"
+
+
+def _time_basis_label(summary: Mapping[str, object]) -> str:
+    """표지 time basis: each row keeps the zone its own time column records, and the evidence
+    system's zone is named as the run recorded it (``disclosures.timezone``)."""
+    evidence = mapping(mapping(mapping(summary.get("disclosures")).get("timezone")).get("evidence_timezone"))
+    name = evidence.get("name") or evidence.get("label")
+    offset = evidence.get("utc_offset")
+    zone = f"{name} ({offset})" if name and offset else str(name or offset or UNKNOWN)
+    return f"행마다 다름(각 행의 시각 열에 적힌 시간대, 열 이름에 UTC가 있으면 UTC). 증거 시스템 시간대: {zone}"
 
 
 def build_run_artifact_export(
@@ -56,7 +66,10 @@ def build_run_artifact_export(
         ArtifactTypeSource,
         build_artifact_export_workbook,
         build_cover_fields,
+        flatten_artifact_row,
         infer_header_pairs,
+        rows_with_evidence_paths,
+        with_evidence_paths,
         write_artifact_export_manifest,
     )
     from ....core.artifact_profiles import (
@@ -69,6 +82,7 @@ def build_run_artifact_export(
     from ..helpers import default_artifact_export_path, served_run_output_dir
 
     job = get_finished_job(store, run_id)
+    display = EvidenceDisplay.for_run(job.summary)
     outputs = job.summary.get("outputs")
     outputs = outputs if isinstance(outputs, Mapping) else {}
     output_dir = served_run_output_dir(job)
@@ -100,7 +114,7 @@ def build_run_artifact_export(
                 unread.append(f"{kind}: 처리 작업 결과 폴더 밖의 행 파일이라 읽지 않음")
                 continue
             for row_count, row in enumerate(iter_artifact_output_rows(path), start=1):
-                fields.update(row)
+                fields.update(flatten_artifact_row(row))
                 if progress is not None and row_count % 5000 == 0:
                     progress(0)  # WHY: allow cancellation while scanning evidence before any rows are written.
         except MissingRecordsError as exc:
@@ -111,24 +125,21 @@ def build_run_artifact_export(
         if not row_count:
             continue
         type_id = str(head.get("kind") or kind)
-        header_pairs = infer_header_pairs(dict.fromkeys(fields))
-        rows = iter_artifact_output_rows(path)
+        header_pairs = with_evidence_paths(infer_header_pairs(dict.fromkeys(fields)), extracted=bool(display.stage))
+        rows = rows_with_evidence_paths(map(flatten_artifact_row, iter_artifact_output_rows(path)), display)
         type_sources.append(ArtifactTypeSource(type_id, rows, row_count, header_pairs))
         total_rows += row_count
 
     generated_at = dt.datetime.now(dt.timezone.utc).isoformat()
-    evidence_name, evidence_integrity_state = _run_evidence_identity(
-        job.summary, load_run_audit(served_run_output_dir(job))
-    )
     cover = build_cover_fields(
         run_id=run_id,
         case_id=str(job.summary.get("case_id") or run_id),
         generated_at=generated_at,
         generated_by=generated_by,
         total_rows=total_rows,
-        time_zone_label=str(job.summary.get("time_zone") or "UTC"),
-        evidence_name=evidence_name,
-        evidence_integrity_state=evidence_integrity_state,
+        time_zone_label=_time_basis_label(job.summary),
+        evidence_name=display.evidence,
+        evidence_integrity_state=_integrity_state(job.summary, load_run_audit(output_dir)),
     )
     cover["읽지 못한 산출물"] = "; ".join(unread) or "없음"
     output_path = default_artifact_export_path(store, run_id)

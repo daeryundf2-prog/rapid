@@ -362,6 +362,13 @@ describe("client predicates", () => {
     expect(rowMatchesFilters(instant, range)).toBe(true);
     expect(rowMatchesFilters(wall, range)).toBe(false);
     expect(rowMatchesFilters(wall, f({ from: "2025-03-01T10:00:00Z" }))).toBe(false);
+    // WHY: read in UTC+14 the timestamp is 2025-02-28T20:00Z, in UTC-12 it is 2025-03-01T22:00Z.
+    expect(rowMatchesFilters(wall, f({ from: "2025-02-28T20:00Z", to: "2025-03-01T22:00Z" }))).toBe(true);
+    expect(rowMatchesFilters(wall, f({ from: "2025-02-28T20:01Z", to: "2025-03-01T22:00Z" }))).toBe(false);
+    expect(rowMatchesFilters(wall, f({ from: "2025-02-28T20:00Z", to: "2025-03-01T21:59Z" }))).toBe(false);
+    const day = row({ ...wall, rowKey: "d", timestamp: "2025-03-01" });
+    expect(rowMatchesFilters(day, f({ from: "2025-02-28T10:00Z", to: "2025-03-02T11:59Z" }))).toBe(true);
+    expect(rowMatchesFilters(day, f({ from: "2025-02-28T10:00Z", to: "2025-03-02T11:58Z" }))).toBe(false);
     // WHY: 10:00Z is 19:00 KST, while the offset-free timestamp was written as 10:00 in an unknown zone.
     const morning = f({ hours: "09-12" });
     expect(rowMatchesFilters(instant, morning, "Asia/Seoul")).toBe(false);

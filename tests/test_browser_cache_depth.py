@@ -561,11 +561,12 @@ class R2FixRegressionTests(unittest.TestCase):
 
         page = Page()
         database = object.__new__(ese_native.EseDatabase)
-        database.page = lambda _number: page  # type: ignore[method-assign]
+        database.page = lambda _number, _objid=None: page  # type: ignore[method-assign]
         database._find_node = lambda current, _key: Node(current.tag(1), current)  # type: ignore[method-assign]
 
         class Table:
             lv_root_page = 5
+            lv_objid = 3
 
         result: dict[str, object] = {}
 

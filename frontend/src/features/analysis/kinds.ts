@@ -125,7 +125,7 @@ export const KIND_CAUTION: Record<AnalysisKind, string> = {
   "vsc-extract":
     "비교 결과 중 선택한 상태의 파일을 처리 작업 출력 폴더로 복사합니다. 허용 루트 밖으로는 쓸 수 없습니다.",
   "ntfs-meta":
-    "Sleuth Kit으로 $MFT(와 선택 시 USN 저널 전체)를 추출해 파싱합니다. 큰 볼륨은 수십 분 걸릴 수 있습니다. 증거 이미지는 읽기만 합니다.",
+    "이미지에서 $MFT, USN 저널($UsnJrnl), $LogFile을 꺼내 파싱합니다. 따로 설치할 도구는 없습니다. 큰 볼륨은 수십 분 걸릴 수 있습니다. 증거 이미지는 읽기만 합니다.",
   "ocr-batch":
     "이미지 1장마다 OCR을 실행합니다. 이미지가 많으면 오래 걸립니다. 실패한 이미지는 사유와 함께 남습니다.",
   "memory-import": "지정한 Volatility 출력 폴더의 JSON을 읽기만 합니다. 폴더는 허용 루트 아래여야 합니다.",
@@ -229,6 +229,12 @@ function gib(bytes: number): string {
   return `${(bytes / GIB).toLocaleString("ko-KR", { maximumFractionDigits: 2 })} GiB`;
 }
 
+function skippedReason(summary: Record<string, unknown>): string {
+  const skipped = Array.isArray(summary.skipped) ? summary.skipped : [];
+  const reason = skipped.map((entry) => text((entry as { reason?: unknown } | null)?.reason)).find(Boolean);
+  return reason ? ` (사유: ${reason})` : "";
+}
+
 /**
  * url-carve summary facts (R6 S2): the image-unallocated source failed (its error text; the
  * file-source rows stay), scanned only part of the free clusters (scanned / total bytes), or the
@@ -252,7 +258,7 @@ function urlCarveNotes(summary: Record<string, unknown>): string[] {
   if (summary.candidate_cap_reached === true) {
     const found = count(summary.candidate_count);
     notes.push(
-      `URL 후보 상한 도달${found !== null ? `(${found.toLocaleString("ko-KR")}건)` : ""} — 남은 영역은 스캔하지 않았습니다`,
+      `URL 후보 상한 도달${found !== null ? `(${found.toLocaleString("ko-KR")}건)` : ""}: 남은 영역은 스캔하지 않았습니다`,
     );
   }
   return notes;
@@ -292,9 +298,7 @@ export function summaryNotes(job: AnalysisState): string[] {
     notes.push("입력: 추출한 $MFT 파일(USN 저널 없음)");
   }
   if (job.kind === "ntfs-meta" && summary.extraction_status === "boot-only-native") {
-    notes.push(
-      "Sleuth Kit이 없어 $Boot만 읽음 — $MFT·USN·$LogFile 미추출. Sleuth Kit(mmls·fls·icat)을 PATH에 설치한 뒤 다시 실행하세요",
-    );
+    notes.push(`$Boot만 읽음: $MFT·USN·$LogFile을 꺼내지 못했습니다${skippedReason(summary)}`);
   }
   if (job.kind === "url-carve") notes.push(...urlCarveNotes(summary));
   if (job.status === "failed" && job.error) notes.push(`실패 사유: ${job.error}`);

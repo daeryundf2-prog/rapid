@@ -10,11 +10,9 @@ import { Modal } from "./Modal";
 import { ReasonButton } from "./ReasonButton";
 
 export function ImportDialog({
-  runIsActive,
   onClose,
   onNotice,
 }: {
-  runIsActive: boolean;
   onClose: () => void;
   onNotice?: (message: string) => void;
 }) {
@@ -36,11 +34,7 @@ export function ImportDialog({
     },
   });
 
-  const reason = runIsActive
-    ? "실행 중 처리 작업이 있습니다"
-    : !outputDir.trim()
-      ? "불러올 처리 작업 출력 폴더를 입력하세요."
-      : undefined;
+  const reason = !outputDir.trim() ? "불러올 처리 작업 출력 폴더를 입력하세요." : undefined;
 
   return (
     <Modal title="불러오기" onClose={onClose} wide>

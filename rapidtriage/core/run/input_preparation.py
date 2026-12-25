@@ -21,6 +21,7 @@ from ..disk_image import (
     DiskImageExtractionError,
     DiskImageExtractionResult,
     extract_raw_image_to_directory,
+    is_disc_image_path,
     is_raw_image_path,
 )
 from ..e01 import (
@@ -177,7 +178,7 @@ def prepare_run_input_root(
             run_id=run_id,
         )
         return InputRoot(source_path=str(root_path), root_path=result.extract_dir, kind="e01-derived"), result
-    if is_raw_image_path(root_path):
+    if is_raw_image_path(root_path) or is_disc_image_path(root_path):
         try:
             result = extract_raw_image_to_directory(
                 root_path,

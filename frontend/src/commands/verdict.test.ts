@@ -158,6 +158,13 @@ describe("reviewScope (F17: one function names and executes the scope)", () => {
     expect(useAppStore.getState().notice?.text).toBe("관련 있음 2건 · Z 되돌리기");
   });
 
+  it("stays on the judged row unless the analyst chose another setting: R then Shift+R mean one item", async () => {
+    vi.resetModules();
+    window.localStorage.removeItem(ADVANCE_STORAGE_KEY);
+    const fresh = await import("./verdict");
+    expect(fresh.useVerdictPrefs.getState().advance).toBe("stay");
+  });
+
   it("그대로 does not move; 다음 미판정 행 asks for the next unjudged row", async () => {
     useVerdictPrefs.getState().setAdvance("stay");
     await runCommand("review.mark.excluded");
@@ -244,12 +251,12 @@ describe("reviewScope (F17: one function names and executes the scope)", () => {
     moveResult = "unloaded";
     await runCommand("review.mark.relevant");
     expect(useAppStore.getState().notice?.text).toBe(
-      "관련 있음 1건 · Z 되돌리기 · 불러온 마지막 행 — 아래로 스크롤해 더 불러오기",
+      "관련 있음 1건 · Z 되돌리기 · 불러온 마지막 행: 아래로 스크롤해 더 불러오기",
     );
     useVerdictPrefs.getState().setAdvance("next-unreviewed");
     await runCommand("review.mark.relevant");
     expect(useAppStore.getState().notice?.text).toBe(
-      "관련 있음 1건 · Z 되돌리기 · 불러온 행 중 미판정 없음 — 아래로 스크롤해 더 불러오기",
+      "관련 있음 1건 · Z 되돌리기 · 불러온 행 중 미판정 없음: 아래로 스크롤해 더 불러오기",
     );
     moveResult = "end";
     await runCommand("review.mark.relevant");

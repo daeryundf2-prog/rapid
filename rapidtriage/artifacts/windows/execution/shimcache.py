@@ -265,13 +265,13 @@ def build_shimcache_string_candidate_record(
     )
 
 
-# WHY: these AppCompatCache headers carry no version; the offset and magic of the first entry tell the release.
-SHIMCACHE_LAYOUTS = (
-    (SHIMCACHE_WIN8_STATS_SIZE, b"00ts", "win8"),
-    (SHIMCACHE_WIN8_STATS_SIZE, b"10ts", "win8.1"),
-    (SHIMCACHE_WIN10_STATS_SIZE, b"10ts", "win10"),
-    (SHIMCACHE_WIN10_STATS_SIZE + 4, b"10ts", "win10-creators-update"),
-)
+# WHY: header format: the first DWORD is the header size (0x80 Windows 8/8.1, 0x30 Windows 10, 0x34 since the Creators
+# Update) and selects the layout; the first entry's marker only confirms it and tells 8.0 from 8.1.
+SHIMCACHE_LAYOUTS = {
+    SHIMCACHE_WIN8_STATS_SIZE: ((b"00ts", "win8"), (b"10ts", "win8.1")),
+    SHIMCACHE_WIN10_STATS_SIZE: ((b"10ts", "win10"),),
+    SHIMCACHE_WIN10_STATS_SIZE + 4: ((b"10ts", "win10-creators-update"),),
+}
 # WHY: header format: only the Windows 10 and 11 headers count their entries (winreg-kb; AppCompatCacheParser ``ExpectedEntries``).
 WIN10_ENTRY_COUNT_OFFSETS = {"win10": 0x24, "win10-creators-update": 0x28}
 
@@ -436,15 +436,16 @@ def decode_shimcache_value_data(data: bytes) -> tuple[list[dict[str, object]], d
         return decode_winxp_cache(data, profile)
     if magic in SHIMCACHE_ENTRY_TABLES:
         return decode_entry_table_cache(data, profile, *SHIMCACHE_ENTRY_TABLES[magic])
-    layout = next(
-        (item for item in SHIMCACHE_LAYOUTS if data[item[0] : item[0] + 4] == item[1]),
+    position = magic
+    layout_name = next(
+        (name for marker, name in SHIMCACHE_LAYOUTS.get(magic, ()) if data[position : position + 4] == marker),
         None,
     )
-    if layout is None:
+    if layout_name is None:
         profile["decode_status"] = "unrecognized-magic"
         profile["magic_hex"] = hex(magic)
         return [], profile
-    position, _entry_magic, profile["format"] = layout
+    profile["format"] = layout_name
 
     entries: list[dict[str, object]] = []
     order = 0

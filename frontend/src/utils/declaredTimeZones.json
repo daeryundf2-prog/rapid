@@ -647,5 +647,9 @@
   },
   "email-client-account": {
     "key_last_written_at": "UTC"
+  },
+  "windows-search-missing-file": {
+    "created_at": "UTC",
+    "modified_at": "UTC"
   }
 }

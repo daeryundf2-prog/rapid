@@ -510,7 +510,7 @@ def filter_files_rows(
     offset: int,
     limit: int,
     restrict: Sequence[int] | None = None,
-    row_filter: Callable[[Mapping[str, object]], bool] | None = None,
+    row_filter: Callable[[Mapping[str, object]], bool | None] | None = None,
 ) -> tuple[list[object], dict[str, object]]:
     """Files rows of ``collection`` after category/flag filters and ``row_filter`` (row conditions)
     (and the ``flags`` order): ``(page rows, pagination)``.
@@ -520,6 +520,7 @@ def filter_files_rows(
 
     kind = f"files:{collection}"
     eligible: set[int] | None = None
+    undecided = 0
     if query.filtered:
         eligible = set(join.require_index().matching(kind, query.rule_ids, query.grade))
     if restrict is not None and not query.active and not categories and row_filter is None:
@@ -535,8 +536,11 @@ def filter_files_rows(
                 values = file_row_categories(row, collection)
                 if not values or categories.isdisjoint(values):
                     continue
-            if row_filter is not None and not (isinstance(row, Mapping) and row_filter(row)):
-                continue
+            if row_filter is not None:
+                verdict = row_filter(row) if isinstance(row, Mapping) else False
+                undecided += verdict is None
+                if not verdict:
+                    continue
             matches.append(record_index)
         if query.sort and join.index is not None:
             index = join.index
@@ -560,6 +564,7 @@ def filter_files_rows(
         "flags": query.descriptor(),
         "scanned": len(restrict) if restrict is not None else len(rows),
         "truncated": False,
+        **({"time_undecided_rows": undecided} if undecided else {}),
     }
     if query.sort:
         pagination["sort"] = FLAGS_SORT_KEY

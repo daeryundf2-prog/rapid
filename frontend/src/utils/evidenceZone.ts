@@ -5,11 +5,30 @@
  */
 
 import type { GridRow } from "../contracts/collection";
-import { TIME_KEYS } from "../features/grid/columns/artifacts/rowTime";
 import declaredTimeZones from "./declaredTimeZones.json";
 import { WALL_CLOCK_ZONES } from "./time";
 
 type Details = Record<string, unknown>;
+
+/** Row time = first of these details keys. Same order as the server's `sort=timestamp` (plan §4.1). */
+export const TIME_KEYS = [
+  "timestamp",
+  // Coding-agent transcripts (agent-* rows) carry only this normalized time (ai_agent_records.Source.row).
+  "timestamp_utc",
+  "time",
+  "time_created",
+  "last_run_at",
+  "last_run_time",
+  "last_modified",
+  "modified_at",
+  "key_last_written_at",
+  "last_written_at",
+  "event_time",
+  "normalized_time",
+  "created_at",
+  "target_modified_at",
+  "sent_at",
+];
 
 /** Artifact type -> field path -> zone; in a list when the row's `timestamp_timezone` label replaces it. */
 const DECLARED = declaredTimeZones as Record<string, Record<string, string | string[]>>;

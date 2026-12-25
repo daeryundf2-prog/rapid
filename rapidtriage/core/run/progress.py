@@ -28,6 +28,8 @@ from pathlib import Path
 from .. import telemetry
 from ..failures import explain_failure
 from ..json_safe import json_default
+from ..provider_progress import CountMessage
+from .phase_rate import PhaseRate, rate_text
 from .plan import (
     HEARTBEAT_INTERVAL_SECONDS,
     HEARTBEAT_STALE_SECONDS,
@@ -136,6 +138,7 @@ class RunProgress:
         self._cancel_events: set[str] = set()
         # Tasks whose message is a live phase message (task_progress): dropped when the task ends.
         self._live_message_tasks: set[str] = set()
+        self._phase_rates: dict[str, PhaseRate] = {}
         self.cancel_all_requested = threading.Event()
         self.finish_requested = threading.Event()
         self._payload: dict[str, object] = {
@@ -213,14 +216,17 @@ class RunProgress:
                 entry.update({key: value for key, value in details.items() if key not in entry})
             self._completed_stages.append(entry)
             status = str((details or {}).get("status") or "completed")
+            # WHY: an analysis stage that raised is written to its step row as "failed_isolated" (run-summary format).
+            task_status = "failed" if status == "failed_isolated" else status
             artifact_count = entry.get("artifact_count")
             output = entry.get("output")
             for task_id in STAGE_TASKS.get(stage, ()):
                 self._task_finished_locked(
                     task_id, artifact_count=artifact_count if isinstance(artifact_count, int) else None,
-                    status=status if status in {"partial", "failed", "cancelled"} else "completed",
+                    status=task_status if task_status in {"partial", "failed", "cancelled"} else "completed",
                     output=output if isinstance(output, Mapping) else None,
                     reason=str(entry["reason"]) if entry.get("reason") else None,
+                    message=str(entry.get("error") or "") if task_status == "failed" else "",
                 )
             self._write_locked()
             rows = next(
@@ -308,6 +314,13 @@ class RunProgress:
         self._deactivate()
         telemetry.record("run_failed", props, run_id=self.run_id)
 
+    def running_text(self) -> str:
+        """One line on the running tasks, the one with a live message last (CLI progress line)."""
+        with self._lock:
+            running = [task for task in iter_tasks(self._plan or {}) if task.get("status") == "running"]
+            running.sort(key=lambda task: bool(task.get("message")))
+            return " | ".join(f"{task.get('label')} {task.get('message') or ''}".rstrip() for task in running)
+
     # -- plan ------------------------------------------------------------
 
     def set_plan(self, plan: dict[str, object]) -> None:
@@ -376,17 +389,25 @@ class RunProgress:
 
         The file write is throttled to once a second (the 15-second heartbeat
         writes whatever was set last), so long loops may call this freely.
+        A ``CountMessage`` also sets the task's ``phase`` (counts, measured
+        speed, remaining time) and its speed joins the message.
         """
         with self._lock:
             task = find_task(self._plan, task_id) if self._plan is not None else None
             if task is None:
                 return
+            now = time.monotonic()
             if rows is not None:
                 task["rows_so_far"] = int(rows)
             if message is not None and task.get("status") == "running" and task_id not in self._cancel_events:
+                if isinstance(message, CountMessage):
+                    phase = self._phase_rates.setdefault(task_id, PhaseRate()).observe(message, now)
+                    task["phase"] = phase
+                    message += rate_text(phase)
+                else:
+                    task.pop("phase", None)
                 task["message"] = message
                 self._live_message_tasks.add(task_id)
-            now = time.monotonic()
             if now - self._last_rows_write < ROWS_WRITE_INTERVAL_SECONDS:
                 return
             self._last_rows_write = now
@@ -748,6 +769,8 @@ class RunProgress:
         elif task_id in self._live_message_tasks and task.get("message") != CANCEL_REQUESTED_MESSAGE:
             task["message"] = ""  # "... 중" phase text must not outlive the task
         self._live_message_tasks.discard(task_id)
+        self._phase_rates.pop(task_id, None)
+        task.pop("phase", None)
         if reason is not None:
             task["reason"] = reason
         if parser_error_count:

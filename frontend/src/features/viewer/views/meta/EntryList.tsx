@@ -1,7 +1,8 @@
 import { Fragment } from "react";
 import { DisabledReason } from "../../../../a11y/primitives";
 import { Icon } from "../../../../icons";
-import { flatValue, isScalarish } from "../../../../utils/flatValue";
+import { shownValue } from "../../../../state/evidenceView";
+import { isScalarish } from "../../../../utils/flatValue";
 import { FIELD_LABELS } from "../../../grid/columns/fieldColumns";
 import type { SheetEntry } from "../../fieldSheets";
 import { makeRecordField, type RecordField } from "../../record";
@@ -23,7 +24,7 @@ function promotable(field: RecordField): boolean {
 
 /** Copy text of an entry (full value; objects as JSON). */
 function entryText(entry: SheetEntry): string {
-  return flatValue(entry.raw);
+  return shownValue(entry.raw);
 }
 
 /** A key/value list of sheet entries: label (raw key + aliases as tooltip), value, hover copy. */
@@ -47,7 +48,7 @@ export function EntryList({
         const tooltip = [
           entry.key,
           entry.derived ? "(다른 필드에서 읽음)" : "",
-          entry.missing ? "(이 이벤트에 있어야 할 필드 — 파서 출력에 없음)" : "",
+          entry.missing ? "(이 이벤트에 있어야 할 필드: 파서 출력에 없음)" : "",
           entry.aliases.length ? `같은 값: ${entry.aliases.join(", ")}` : "",
         ]
           .filter(Boolean)

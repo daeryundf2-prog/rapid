@@ -12,5 +12,5 @@ export function routeDocumentTitle(
   const label = COLLECTION_LABEL[collection] || "접수";
   const detail = route.kind ? `${label} (${route.kind})` : label;
   const runName = run ? runDisplayName(run) : route.runId.slice(0, 8);
-  return `${detail} · ${runName} — ${BASE_TITLE}`;
+  return `${detail} · ${runName} · ${BASE_TITLE}`;
 }

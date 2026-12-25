@@ -7,6 +7,7 @@ import {
   MAIL_CLIENT_EVIDENCE_TYPES,
   MAIL_CLIENT_TYPE_LABELS,
   pickLabels,
+  SEARCH_INDEX_MAIL_LABELS,
 } from "./labels";
 import { a, CARVED_KINDS, CARVED_LABEL, carved, type DomainDef, orderGroup } from "./targets";
 
@@ -149,7 +150,7 @@ export const MESSAGING_DOMAIN: DomainDef = {
       children: orderGroup([
         {
           id: "msg-email-messages",
-          label: "메일(메시지)",
+          label: "메일",
           target: a("email", ["email-message"]),
           lead: true,
         },
@@ -182,7 +183,26 @@ export const MESSAGING_DOMAIN: DomainDef = {
         },
       ]),
     },
-    { id: "msg-docs", label: "문서/메일 색인", target: { collection: "docs" } },
+    // WHY: a search-index row is a copy that can outlive the mailbox item; its provenance needs a node of its own.
+    {
+      id: "msg-search-index-mail",
+      label: "이메일 사본(Windows 검색 색인)",
+      target: a("windows-search-index", ["email-message", "email-attachment"]),
+      typeLabels: SEARCH_INDEX_MAIL_LABELS,
+      children: orderGroup([
+        {
+          id: "msg-search-index-messages",
+          label: "메일(메시지)",
+          target: a("windows-search-index", ["email-message"]),
+          lead: true,
+        },
+        {
+          id: "msg-search-index-attachments",
+          label: "메일 첨부(이름·정보만)",
+          target: a("windows-search-index", ["email-attachment"]),
+        },
+      ]),
+    },
     // R5 L1: desktop mail clients (email-clients kind) and the Phone Link SMS rows (primary: 모바일).
     {
       id: "msg-mail-clients",
@@ -193,7 +213,7 @@ export const MESSAGING_DOMAIN: DomainDef = {
       children: orderGroup([
         {
           id: "msg-mail-clients-messages",
-          label: "메일(메시지)",
+          label: "메일",
           target: a("email-clients", ["email-message"]),
           lead: true,
         },

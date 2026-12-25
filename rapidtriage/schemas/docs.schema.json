@@ -117,6 +117,9 @@
         },
         "archives": {
           "type": "object"
+        },
+        "mailboxes": {
+          "type": "object"
         }
       }
     },
@@ -307,6 +310,26 @@
               "string",
               "null"
             ]
+          },
+          "title": {
+            "type": "string",
+            "$comment": "Mail and Outlook items: the subject, else the stored name; empty when neither exists"
+          },
+          "item_kind": {
+            "type": "string",
+            "$comment": "Mail and Outlook items: message, mailbox (an mbox file), meeting, appointment, contact, task, note ..."
+          },
+          "attachment_count": {
+            "type": "integer"
+          },
+          "attachments_not_indexed": {
+            "type": "array"
+          },
+          "attachments_indexed": {
+            "type": "array",
+            "items": {
+              "type": "string"
+            }
           }
         }
       }
@@ -325,6 +348,14 @@
         ],
         "properties": {
           "name_invalid_unicode": { "const": true },
+          "title": {
+            "type": "string",
+            "$comment": "Mail and Outlook items: the subject, else the stored name; empty when neither exists"
+          },
+          "item_kind": {
+            "type": "string",
+            "$comment": "Mail and Outlook items: message, mailbox (an mbox file), meeting, appointment, contact, task, note ..."
+          },
           "path": {
             "type": "string"
           },

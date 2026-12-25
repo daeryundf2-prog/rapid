@@ -290,20 +290,19 @@ class CloudSyncOtherClientTests(unittest.TestCase):
         self.assertTrue(files[0].details["deleted"])
         self.assertTrue(files[0].details["shared"])
 
-    def test_backup_and_sync_with_only_its_log_says_that_the_log_has_events(self) -> None:
+    def test_backup_and_sync_with_only_its_log_names_the_line_it_cannot_read(self) -> None:
         """CFReDS 2015 PC image: ``user_default`` keeps ``sync_log.log`` only (CCleaner removed the databases). The log has
         the uploads of the published answers, but the row said that there was no source with events."""
         with tempfile.TemporaryDirectory() as tmp:
             root = Path(tmp)
             base = appdata_local(root) / "Google" / "Drive" / "user_default"
             base.mkdir(parents=True)
-            line = "2015-03-23 16:32:35,072 -0400 INFO pid=2576 4004:LocalWatcher common.aggregator:114 Received event"
+            line = "2015-03-23 16:32:35,072 -0400 INFO pid=2576 4004:LocalWatcher common.aggregator:114 Received event NewEvent(1)"
             (base / "sync_log.log").write_text(line, encoding="utf-8")
             rows, _provider = collect(root)
         [row] = of(rows, "cloud-sync-inventory", "google-drive")
-        self.assertEqual(row.details["file_roles"], {"sync-log": 1})
-        [reason] = row.details["inventory_reasons"]
-        self.assertIn("sync_log.log", reason)
+        self.assertEqual(row.details["file_roles"], {"drive-log": 1})
+        self.assertIn("Google Drive 로그에서 형식을 알 수 없는 줄·이벤트 1건", row.details["inventory_reason"])
 
     def test_backup_and_sync_log_gives_transfers_deletions_shares_and_the_account(self) -> None:
         """CFReDS 2015 PC image, answers 30 and 31: the databases are gone and the log has the account, both deleted files
@@ -342,37 +341,36 @@ class CloudSyncOtherClientTests(unittest.TestCase):
             (base / "sync_log.log").write_text("\n".join(lines), encoding="utf-8")
             rows, _provider = collect(root)
         events = [row.details for row in of(rows, "cloud-sync-event", "google-drive")]
-        local = "C:\\Users\\kim\\Google Drive\\"
+        local, kim = "C:\\Users\\kim\\Google Drive\\", "kim@example.com"
         self.assertEqual(
-            [(row["operation"], row["timestamp"], row["item_path"]) for row in events],
+            [(row["operation"], row["sync_state"], row["timestamp"][11:19], row.get("item_path"), row.get("account"), row.get("actor")) for row in events],
             [
-                ("upload", "2015-03-23T20:32:45.415000+00:00", local + "계획.jpg"),
-                ("upload", "2015-03-23T20:32:45.415000+00:00", local + "it, too.mp3"),
-                ("share", "2015-03-23T20:34:35.655000+00:00", "plan, final.jpg"),
-                ("delete", "2015-03-23T20:42:17.026000+00:00", local + "계획.jpg"),
-                ("share", "2015-03-23T20:43:00+00:00", local + "it, too.mp3"),
-                ("unshare", "2015-03-23T20:44:00+00:00", "it, too.mp3"),
-                ("delete", "2015-03-23T20:51:00+00:00", local + "left.txt"),
+                ("sign-in", "completed", "20:05:32", None, kim, kim),
+                ("local-create", "detected", "20:32:35", local + "계획.jpg", kim, kim),
+                ("upload", "completed", "20:32:45", local + "계획.jpg", kim, kim),
+                ("upload", "completed", "20:32:45", local + "it, too.mp3", kim, kim),
+                ("share", "completed", "20:34:35", "plan, final.jpg", kim, None),
+                ("delete", "detected", "20:42:17", local + "계획.jpg", kim, kim),
+                ("rename", "completed", "20:42:18", "x", kim, kim),
+                ("delete", "completed", "20:42:20", local + "계획.jpg", kim, kim),
+                ("share", "requested", "20:43:00", local + "it, too.mp3", kim, kim),
+                ("share", "completed", "20:43:05", "it, too.mp3", kim, None),
+                ("unshare", "completed", "20:44:00", "it, too.mp3", kim, None),
+                ("sign-out", "requested", "20:50:47", None, kim, kim),
+                ("delete", "detected", "20:51:00", local + "left.txt", None, None),
             ],
         )
-        self.assertEqual(
-            [(row.get("completed_at"), row["operation_label"], row.get("account")) for row in events[3:]],
-            [
-                ("2015-03-23T20:42:20.072000+00:00", "PC에서 삭제하고 드라이브에 반영", "kim@example.com"),
-                ("2015-03-23T20:43:05+00:00", "공유", "kim@example.com"),
-                (None, "공유 해제", "kim@example.com"),
-                (None, "PC에서 삭제(드라이브에 반영한 기록 없음)", None),
-            ],
-        )
-        self.assertEqual([row.get("actor") for row in events], ["kim@example.com"] * 2 + [None] + ["kim@example.com"] * 2 + [None, None])
-        self.assertEqual((events[1]["size"], events[3]["modified_at"], events[2]["shared"]), (6844294, "2015-01-29T20:35:14.525606+00:00", True))
+        self.assertEqual([row["operation_label"] for row in events[9:11]], ["공유", "공유 해제"])
+        self.assertEqual((events[3]["size"], events[4]["shared"], events[10]["shared"]), (6844294, True, False))
+        for deleted in (events[5], events[7]):
+            self.assertEqual((deleted["size"], deleted["file_modified_at"][:22]), (440517, "2015-01-29T20:35:14.53"))
+            self.assertIn("앞선 줄의 값", deleted["event_note"])
+        self.assertNotIn("file_modified_at", events[12])
         [account] = [row.details for row in of(rows, "cloud-sync-account", "google-drive")]
-        self.assertEqual(
-            (account["account"], account["account_first_loaded_at"], account["signed_out_at"]),
-            ("kim@example.com", "2015-03-23T20:05:32.279000+00:00", "2015-03-23T20:50:47.053000+00:00"),
-        )
+        self.assertEqual((account["account"], account["first_seen_at"]), (kim, "2015-03-23T20:05:32.279000+00:00"))
         [inventory] = of(rows, "cloud-sync-inventory", "google-drive")
-        self.assertIn("해석하지 않은 줄 2개", inventory.details["inventory_reasons"][0])
+        counts = inventory.details["extra_counts"]
+        self.assertEqual((counts["drive_log_lines_continuation"], counts["drive_log_lines_unparsed"]), (1, 0))
 
     def test_a_share_menu_left_without_sharing_does_not_date_a_later_share(self) -> None:
         menu = "2015-03-23 16:00:00,000 -0400 INFO pid=2576 1224:MainThread common.contextmenu_action_controller:187 Share Google document: C:\\G\\a.txt"
@@ -381,9 +379,13 @@ class CloudSyncOtherClientTests(unittest.TestCase):
             "[ImmutableChange(Direction.DOWNLOAD, Action.CHANGE_ACL, ino=46, name=a.txt, rid=0Bz1, shared={}, hash=1)]"
         )
         for name, changes, expected in (
-            ("two days later", [("25 16:00:00,000", True)], ["share", "share"]),
-            ("after an unshare", [("23 16:01:00,000", False), ("23 16:02:00,000", True)], ["share", "unshare", "share"]),
-            ("at once", [("23 16:01:00,000", True)], ["share"]),
+            ("two days later", [("25 16:00:00,000", True)], [("share", "2015-03-25T20:00:00+00:00")]),
+            (
+                "after an unshare",
+                [("23 16:01:00,000", False), ("23 16:02:00,000", True)],
+                [("unshare", "2015-03-23T20:01:00+00:00"), ("share", "2015-03-23T20:02:00+00:00")],
+            ),
+            ("at once", [("23 16:01:00,000", True)], [("share", "2015-03-23T20:01:00+00:00")]),
         ):
             with self.subTest(name), tempfile.TemporaryDirectory() as tmp:
                 base = appdata_local(Path(tmp)) / "Google" / "Drive" / "user_default"
@@ -392,8 +394,9 @@ class CloudSyncOtherClientTests(unittest.TestCase):
                 (base / "sync_log.log").write_text("\n".join(lines), encoding="utf-8")
                 rows, _provider = collect(Path(tmp))
                 events = [row.details for row in of(rows, "cloud-sync-event", "google-drive")]
-                self.assertEqual([row["operation"] for row in events], expected)
-                self.assertEqual("completed_at" in events[0], name == "at once")
+                self.assertEqual((events[0]["sync_state"], events[0]["timestamp"]), ("requested", "2015-03-23T20:00:00+00:00"))
+                self.assertEqual([(row["operation"], row["timestamp"]) for row in events[1:]], expected)
+                self.assertEqual({row["sync_state"] for row in events[1:]}, {"completed"})
 
     def test_the_log_reader_takes_nothing_from_drivefs(self) -> None:
         """The present Google Drive keeps ``DriveFS\\Logs\\drive_fs.txt``; a line of the old client there, or a new line

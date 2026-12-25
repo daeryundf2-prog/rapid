@@ -114,7 +114,7 @@ describe("run plan commands", () => {
 
   it("모두 취소 posts cancel_all; 마치기 needs a queued task and posts finish", async () => {
     setRun({ progress: { plan_counts: { tasks: 5, completed: 3, running: 2 } } });
-    expect(await runCommand("run.plan.finish")).toEqual({ ok: false, reason: "대기 중인 태스크가 없습니다" });
+    expect(await runCommand("run.plan.finish")).toEqual({ ok: false, reason: "대기 중인 항목이 없습니다" });
     expect(await runCommand("run.plan.cancelAll")).toEqual({ ok: true });
     expect(calls[0]).toMatchObject({
       url: "/api/runs/r1/plan/control",

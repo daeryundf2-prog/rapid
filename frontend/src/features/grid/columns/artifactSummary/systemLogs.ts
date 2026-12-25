@@ -61,6 +61,23 @@ export function systemLogSummary(type: string, details: Details, name: string): 
       detail: clip([value !== bundle ? value : "", str(details.owner)].filter(Boolean).join(" · ")),
     };
   }
+  if (type === "windows-search-missing-file" || type === "windows-search-indexed-file") {
+    return {
+      title: clip(firstStr(details, ["item_path", "file_name"]) ?? name),
+      detail: [
+        type === "windows-search-missing-file" ? "지금 증거에 없는 파일" : "",
+        clip(str(details.body_excerpt)),
+      ]
+        .filter(Boolean)
+        .join(" · "),
+    };
+  }
+  if (type === "windows-search-indexed-page" || type === "windows-search-indexed-note") {
+    return {
+      title: clip(firstStr(details, ["title", "body_excerpt", "url"]) ?? name),
+      detail: clip(firstStr(details, ["url", "note_app"]) ?? ""),
+    };
+  }
   // Windows Search index: thousands of candidates carved out of one Windows.edb.
   if (type.startsWith("windows-search-edb-pivot")) {
     const value = firstStr(details, ["candidate_value", "item_path", "url", "title", "file_name"]);

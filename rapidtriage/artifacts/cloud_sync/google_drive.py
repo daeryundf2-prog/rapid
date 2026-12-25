@@ -29,7 +29,7 @@ from .constants import (
     MAX_GOOGLE_STUBS,
     MAX_SQLITE_BYTES,
 )
-from .google_sync_log import sync_log_rows
+from .drive_log import google_drive_log_rows
 from .sqlite_schema import (
     ChainCache,
     chain_from_parent,
@@ -194,9 +194,6 @@ def google_drive_rows(collector: CloudSyncCollector, instance: ClientInstance) -
         instance.unparsed.append(
             f"content_cache 파일 {len(content_cache):,}개: 캐시 본문은 읽지 않고 개수·크기만 기록"
         )
-    for path, role in instance.files:
-        if role == "sync-log" and file_size(path) > 0:
-            yield from sync_log_rows(collector, instance, path)
     sqlite_paths = [path for path, role in instance.files if role == "sqlite"]
     account_id = instance.account_folder if instance.account_folder not in ("drivefs", "backup-and-sync") else ""
     emails: list[str] = []
@@ -247,6 +244,7 @@ def google_drive_rows(collector: CloudSyncCollector, instance: ClientInstance) -
             row.details["account"] = account
             row.details["actor"] = account
         yield row
+    yield from google_drive_log_rows(collector, instance, emails)
 
 
 def drivefs_items(collector: CloudSyncCollector, instance: ClientInstance, path: Path, connection: sqlite3.Connection, tables: Mapping[str, Sequence[str]]) -> list[ArtifactRecord]:

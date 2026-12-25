@@ -67,17 +67,17 @@ afterEach(() => {
 describe("status bar plan progress (R4 V1)", () => {
   it("reads plan counts and the running tasks with their rows", () => {
     expect(planProgressText(run().progress)).toBe(
-      "그룹 23 · 태스크 19/36 · 실행 중: 이벤트 로그(12,340행), 파일 시스템 · 건너뜀 3",
+      "19/36 · 실행 중: 이벤트 로그(12,340행), 파일 시스템 · 건너뜀 3",
     );
     const withGroups = run();
     if (withGroups.progress?.plan_counts) withGroups.progress.plan_counts.groups_done = 7;
-    expect(progressText(withGroups)).toMatch(/^그룹 7\/23 · 태스크 19\/36/);
+    expect(progressText(withGroups)).toMatch(/^19\/36/);
     // No plan counts (older server): the provider line stays.
     expect(
       progressText(
         run({ progress: { stage: "artifacts", completed_count: 3, total_count: 8, running: ["evtx"] } }),
       ),
-    ).toBe("artifacts · provider 3/8 · 실행 중: evtx");
+    ).toBe("artifacts · 3/8 · 실행 중: evtx");
   });
 
   it("says 응답 없음 with the heartbeat age when the run is stale", () => {
@@ -96,9 +96,9 @@ describe("status bar plan progress (R4 V1)", () => {
   it("renders the plan line, its progress bar and 진행 상세… while running", () => {
     renderBar(run());
     const bar = screen.getByTestId("status-run");
-    expect(bar.textContent).toContain("그룹 23 · 태스크 19/36 · 실행 중: 이벤트 로그(12,340행)");
+    expect(bar.textContent).toContain("19/36 · 실행 중: 이벤트 로그(12,340행)");
     expect(screen.queryByTestId("status-stale")).toBeNull();
-    expect(screen.getByRole("progressbar", { name: "태스크 진행률" }).getAttribute("value")).toBe("19");
+    expect(screen.getByRole("progressbar", { name: "처리 진행률" }).getAttribute("value")).toBe("19");
     expect(screen.getByTestId("run-plan-open").getAttribute("href")).toBe(`#/case/${RUN}/process`);
     expect(screen.getByTestId("run-cancel")).toBeTruthy();
   });

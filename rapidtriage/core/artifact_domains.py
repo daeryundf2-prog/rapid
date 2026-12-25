@@ -113,6 +113,7 @@ ARTIFACT_DOMAIN_TABLE: tuple[tuple[str, str, tuple[str, ...] | None], ...] = (
     # Outlook Express keeps its accounts in the user registry hive.
     ("messaging", "windows-registry", ("email-client-account",)),
     ("media", "media-player", None),
+    ("messaging", "windows-search-index", ("email-message", "email-attachment")),
     ("mobile", "windows-phone-link", None),
     ("messaging", "windows-phone-link", ("phone-link-message",)),
     # --- R5 L3 (web · URL classes · archives · P2P · recovery) -------------

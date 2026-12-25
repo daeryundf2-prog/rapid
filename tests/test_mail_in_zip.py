@@ -8,10 +8,13 @@ import sqlite3
 import tempfile
 import unittest
 import zipfile
+from collections import Counter
 from email.message import EmailMessage
 from pathlib import Path
 
+from rapidtriage.artifacts.cloud.provider import CloudExportProvider
 from rapidtriage.artifacts.email import EmailArtifactsProvider
+from rapidtriage.artifacts.email_clients import EmailClientsProvider
 from rapidtriage.cli import main
 from rapidtriage.core.case_db.run_search_rows import IMPORT_REVISION, import_revision
 from rapidtriage.core.docs import extract_document_text, run_docs_search
@@ -104,9 +107,11 @@ class MailInZipTests(unittest.TestCase):
         encrypt_flag(write_zip(self.root / "locked.zip", {"a.eml": mail("잠김"), "b.eml": mail("잠김2")}))
         write_zip(self.root / "outlook.zip", {"backup.pst": b"!BDN", "inner.zip": b"PK"})
         reasons = {row.details["reason_ko"] for row in self.rows("collection-error")}
-        self.assertEqual(len(reasons), 4)
-        for expected in ("ZIP으로 열지 못해", "메일 2개가 암호로", ".pst 1개", "압축 파일 1개는 열지 않아"):
+        self.assertEqual(len(reasons), 3)
+        for expected in ("ZIP으로 열지 못해", "메일 2개가 암호로", "압축 파일 1개는 열지 않아"):
             self.assertTrue(any(expected in reason for reason in reasons), expected)
+        (mailbox,) = self.rows("email-container-inventory")
+        self.assertEqual((mailbox.details["status"], mailbox.details["archive_entry_name"]), ("blocked", "backup.pst"))
 
     def test_a_damaged_member_does_not_stop_the_others(self) -> None:
         path = write_zip(self.root / "a.zip", {"a.eml": mail("손상 " * 50), "b.eml": mail("정상")})
@@ -115,6 +120,27 @@ class MailInZipTests(unittest.TestCase):
         path.write_bytes(data)
         self.assertEqual([row.details["subject"] for row in self.rows("email-message")], ["정상"])
         self.assertEqual(len(self.rows("collection-error")), 1)
+
+    def test_no_mail_has_two_rows_when_another_provider_reads_its_mailbox(self) -> None:
+        """A ZIP inside a cloud export folder and a Thunderbird folder named like a file are read by their own providers."""
+        export = self.root / "export"
+        export.mkdir()
+        (export / "archive_browser.html").write_text("<html></html>", encoding="utf-8")
+        mbox = b"From x@example.test Mon Jan  5 00:00:00 2026\n"
+        write_zip(export / "part.zip", {"Mail/all.mbox": mbox + mail("클라우드"), "single.eml": mail("낱개")})
+        folder = self.root / "Users/kim/AppData/Roaming/Thunderbird/Profiles/a.default/Mail/Local Folders"
+        folder.mkdir(parents=True)
+        (folder / "2025.mbox").write_bytes(mbox + mail("썬더버드"))
+        (self.root / "loose.mbox").write_bytes(mbox + mail("파일"))
+        subjects = Counter(
+            row.details["subject"]
+            for provider in (EmailArtifactsProvider(), EmailClientsProvider(), CloudExportProvider())
+            for row in provider.collect(self.root)
+            if row.artifact_type in ("email-message", "cloud-mail")
+        )
+        self.assertEqual(subjects, {"클라우드": 1, "낱개": 1, "썬더버드": 1, "파일": 1})
+        cloud = next(row for row in CloudExportProvider().collect(self.root) if row.artifact_type == "cloud-mail")
+        self.assertEqual((cloud.details["timestamp"], cloud.details["raw"]["date"]), ("2026-01-05T00:30:00+00:00", DATE))
 
     def test_attachment_text_is_searchable_and_unread_attachments_are_counted(self) -> None:
         write_zip(
@@ -207,8 +233,8 @@ class MailInZipTests(unittest.TestCase):
         self.assertEqual([path for path, _ in stored], [f"{archive}::하위/m.eml"])
         self.assertIn("비밀유지 조항", stored[0][1])
         report = (output / "rapidtriage-run-report.md").read_text(encoding="utf-8")
-        self.assertIn("메일 첨부: 1 (텍스트 색인 1, 미색인 0)", report)
-        self.assertIn("ZIP 파일: 1", report)
+        self.assertIn("메일 첨부 1건 중 1건은 본문을 검색 색인에 넣었습니다.", report)
+        self.assertIn("ZIP 파일 1개에서 문서와 메일 ", report)
         timeline = json.loads((output / "rapidtriage-timeline.json").read_text(encoding="utf-8"))
         self.assertIn("artifact-email-message-sent", {event["event_type"] for event in timeline["events"]})
 

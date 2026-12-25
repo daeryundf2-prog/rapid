@@ -11,6 +11,7 @@ from .constants import (
 from .message_parts import (
     attachment_payloads,
     attachment_summaries,
+    email_date_to_utc,
     message_body_parts,
     unknown_body_charsets,
 )
@@ -29,6 +30,7 @@ __all__ = [
     "build_email_trusted_diff",
     "collect_mbox",
     "email_core_accuracy_gates",
+    "email_date_to_utc",
     "is_maildir_message",
     "message_body_parts",
     "plausible_mbox_name",

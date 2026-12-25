@@ -6,7 +6,8 @@ import datetime as dt
 import hashlib
 import os
 from collections import Counter
-from collections.abc import Mapping
+from collections.abc import Iterator, Mapping
+from itertools import islice
 from pathlib import Path
 
 from ... import collection_index
@@ -16,12 +17,15 @@ from ...provider_progress import (
     raise_if_stage_cancelled,
     stage_tick,
 )
+from ...read_ahead import read_ahead
+from ...stream_digest import update_digests
 from ..constants import (
     DEFAULT_INCREMENTAL_HASH_MAX_BYTES,
     INCREMENTAL_INDEXING_GAP_ID,
     INCREMENTAL_TRUSTED_DIFF_BLOCKER_68,
 )
 from ..fingerprint_listing import fingerprint_metadata
+from ..output_claim import volume_serial
 from ..performance import performance_commercial_uplift_evidence
 from .manifests import (
     build_incremental_indexing_manifest,
@@ -32,6 +36,7 @@ from .manifests import (
 )
 from .stage_json import _canonical_digest
 
+_ListedFile = tuple[Path, int, int, float, str]
 RUN_EVIDENCE_IDENTITY_PROFILE_VERSION = "run-evidence-identity-v1"
 
 
@@ -103,29 +108,42 @@ def build_run_input_fingerprint(
         # minutes on mounted volumes before collection starts.
         root_is_dir = root.is_dir()
         real_root = os.path.realpath(root) if root_is_dir else ""
-        for entry in iterator:
-            if stage_tick("입력 지문 계산 중 · 파일", scanned_files):
+        entries = iter(iterator)
+        listing_ended = False
+
+        def listed_files() -> Iterator[_ListedFile]:
+            # WHY: the files listed before a directory failed belong to the evidence fingerprint; an error
+            # raised while files are read ahead would drop those not yet recorded.
+            nonlocal listing_ended
+            try:
+                for entry in entries:
+                    if (item := _listed_file(entry, real_root)) is not None:
+                        yield item
+            except (OSError, StageCancelled):
+                listing_ended = True
+
+        def read_content(item: _ListedFile) -> tuple[str | None, str, str | None] | None:
+            """``(digest, status, collection error)``; ``None`` once the stage is cancelled."""
+            path, size_bytes = item[:2]
+            try:
+                raise_if_stage_cancelled()
+                content_sha256, hash_status = hash_incremental_file_content(
+                    path, size_bytes=size_bytes, max_content_hash_bytes=effective_max_content_hash_bytes
+                )
+            except StageCancelled:
+                return None
+            reason = collection_index.collection_error_for(path)
+            return (None, "error", reason) if reason else (content_sha256, hash_status, None)
+
+        for item, content in read_ahead(islice(listed_files(), max_files or None), read_content):
+            stage_tick("입력 지문 계산 중 · 파일", scanned_files)
+            if content is None:
                 truncated = True
                 break
-            if max_files and scanned_files >= max_files:
-                # Truncated only when a file exists beyond the limit: exactly
-                # max_files files is a complete scan.
-                truncated = True
-                break
-            listed = _listed_file(entry, real_root)
-            if listed is None:
-                continue
-            path, size_bytes, mtime_ns, mtime, link_target = listed
+            content_sha256, hash_status, reason = content
+            path, size_bytes, mtime_ns, mtime, link_target = item
             relative = path.relative_to(root).as_posix() if root_is_dir else path.name
             normalized_relative = relative.replace("\\", "/")
-            content_sha256, hash_status = hash_incremental_file_content(
-                path,
-                size_bytes=size_bytes,
-                max_content_hash_bytes=effective_max_content_hash_bytes,
-            )
-            reason = collection_index.collection_error_for(path)
-            if reason:
-                content_sha256, hash_status = None, "error"
             hash_counts[hash_status if hash_status in ("hashed", "error") else "skipped"] += 1
             hasher.update(normalized_relative.lower().encode("utf-8", errors="replace"))
             hasher.update(str(size_bytes).encode("ascii"))
@@ -149,6 +167,10 @@ def build_run_input_fingerprint(
             scanned_files += 1
             total_size += size_bytes
             latest_mtime = max(latest_mtime, mtime)
+        else:
+            # Truncated only when a file exists beyond the limit: exactly
+            # max_files files is a complete scan.
+            truncated = listing_ended or next(entries, None) is not None
     except (OSError, StageCancelled):
         truncated = True
     fingerprint_value = hasher.hexdigest()
@@ -157,6 +179,7 @@ def build_run_input_fingerprint(
         "listing": listing,
         "generated_at": dt.datetime.now(dt.timezone.utc).isoformat(),
         "root": str(root),
+        "volume_serial": volume_serial(root),
         "fingerprint": fingerprint_value,
         "summary": {
             "scanned_file_count": scanned_files,
@@ -226,7 +249,7 @@ def build_run_input_fingerprint(
     return payload
 
 
-def _listed_file(entry: object, real_root: str) -> tuple[Path, int, int, float, str] | None:
+def _listed_file(entry: object, real_root: str) -> _ListedFile | None:
     """``(path, size, mtime_ns, mtime, link target)`` of a listed entry, ``None`` when it cannot be read.
 
     ``real_root`` is the resolved fingerprint root, empty when the root is a single file."""
@@ -308,9 +331,7 @@ def hash_incremental_file_content(
             if cached is not None:
                 return cached["sha256"], "hashed"
         with collection_index.open_content(path) as handle:
-            for chunk in iter(lambda: handle.read(1024 * 1024), b""):
-                raise_if_stage_cancelled()
-                digest.update(chunk)
+            update_digests(handle, digest, before_update=raise_if_stage_cancelled)
     except OSError:
         return None, "error"
     return digest.hexdigest(), "hashed"

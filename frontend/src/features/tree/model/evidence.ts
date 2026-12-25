@@ -23,7 +23,7 @@ export function partitionLabel(partition: EvidencePartition): string {
 }
 
 const UNSELECTED_PARTITION =
-  "이 파티션은 복구 대상으로 선택되지 않았습니다 — 파일 목록은 선택된 파티션만 있습니다";
+  "이 파티션은 복구 대상으로 선택되지 않았습니다. 파일 목록은 선택된 파티션만 있습니다";
 
 /** 증거 소스 → image (files + artifacts) → partitions (X2/X17). */
 export function evidenceNode(

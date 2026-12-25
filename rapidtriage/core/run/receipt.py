@@ -34,14 +34,11 @@ def audited_run_outputs(
     itself and the progress file, still written after the audit) are left out, and
     so is the lock file that the run removes at its end.
     """
-    excluded = {path.resolve() for path in (*live_files, output_dir / RUN_LOCK_NAME)}
-    seen = {path.expanduser().resolve() for _label, path in listed}
-    on_demand = on_demand_tree_roots(output_dir)
-    candidates = _files_outside(output_dir, on_demand) if on_demand else output_dir.rglob("*")
+    left_out = (*live_files, output_dir / RUN_LOCK_NAME)
+    known = {path.resolve() for path in left_out} | {path.expanduser().resolve() for _label, path in listed}
     swept = [
-        (f"output-file:{path.relative_to(output_dir).as_posix()}", path)
-        for path in sorted(candidates)
-        if path.is_file() and not path.is_symlink() and path.resolve() not in excluded and path.resolve() not in seen
+        (f"output-file:{relative}", path)
+        for path, relative in sorted(_other_files(output_dir, {os.path.normcase(path) for path in known}))
     ]
     return [*listed, *swept]
 
@@ -55,14 +52,29 @@ def on_demand_tree_roots(output_dir: Path) -> set[str]:
     return roots
 
 
-def _files_outside(output_dir: Path, skipped_roots: set[str]) -> list[Path]:
-    found: list[Path] = []
-    for current, directories, names in os.walk(output_dir):
-        directories[:] = [
-            name for name in directories
-            if os.path.normcase(os.path.abspath(os.path.join(current, name))) not in skipped_roots
-        ]
-        found.extend(Path(current) / name for name in names)
+def _other_files(output_dir: Path, known: set[str]) -> list[tuple[Path, str]]:
+    """The regular files under ``output_dir`` whose resolved path is not in ``known``, each with its
+    relative path; on-demand trees and links are left out."""
+    skipped_roots = on_demand_tree_roots(output_dir)
+    found: list[tuple[Path, str]] = []
+    folders = [(output_dir, "")]
+    while folders:
+        folder, relative = folders.pop()
+        # WHY: an output folder holds every extracted evidence file (98,000 for a Windows 7 image); resolving its folder
+        # once and taking the kind from the listing replaces four system calls per file.
+        resolved = os.path.normcase(os.path.realpath(folder))
+        try:
+            with os.scandir(folder) as entries:
+                for entry in entries:
+                    if entry.is_dir(follow_symlinks=False):
+                        if os.path.normcase(os.path.abspath(entry.path)) not in skipped_roots:
+                            folders.append((folder / entry.name, f"{relative}{entry.name}/"))
+                    elif entry.is_file(follow_symlinks=False) and (
+                        f"{resolved}{os.sep}{os.path.normcase(entry.name)}" not in known
+                    ):
+                        found.append((folder / entry.name, f"{relative}{entry.name}"))
+        except PermissionError:
+            continue
     return found
 
 
@@ -168,11 +180,11 @@ def short_read_audit_notes(artifact_payloads: Mapping[str, Mapping[str, object]]
 
 
 def plan_audit_notes(plan: Mapping[str, object] | None) -> list[str]:
-    """Korean audit notes: one per skipped/cancelled/partial plan task ("부분 처리 작업: ...")."""
+    """Korean audit notes: one per failed/skipped/cancelled/partial plan task ("부분 처리 작업: ...")."""
     if not isinstance(plan, Mapping):
         return []
     notes: list[str] = []
-    labels = {"skipped": "건너뜀", "cancelled": "취소", "partial": "일부 완료(취소)"}
+    labels = {"skipped": "건너뜀", "cancelled": "취소", "partial": "일부 완료(취소)", "failed": "실패"}
     for group in plan.get("groups") or []:
         if not isinstance(group, Mapping):
             continue
@@ -188,7 +200,7 @@ def plan_audit_notes(plan: Mapping[str, object] | None) -> list[str]:
             if status == "partial" and not requested:
                 label = "일부 완료(읽기 오류)" if task.get("parser_error_count") else "일부 완료"
             notes.append(
-                f"부분 처리 작업: 그룹 {group.get('label')} · 태스크 {task.get('label')} {label} ({who}) — {task.get('reason') or ''}"
+                f"부분 처리 작업: 그룹 {group.get('label')} · {task.get('label')} {label} ({who}) — {task.get('reason') or task.get('message') or ''}"
             )
     if plan.get("outcome") in {"partial", "cancelled"}:
         notes.append(f"처리 작업 결과: {plan.get('outcome')}")

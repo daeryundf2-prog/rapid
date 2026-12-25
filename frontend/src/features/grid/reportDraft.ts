@@ -1,11 +1,11 @@
 import type { ExportContext } from "../../api/reviewTools";
 import type { GridRow } from "../../contracts/collection";
+import { citedPath } from "../../state/evidenceView";
 import { rowTimeZone } from "../../utils/evidenceZone";
 import { preciseTimeOf } from "../../utils/time";
-import { type CatalogFamily, type FamilyCatalog, familyForType } from "../flags/catalog";
+import { type CatalogFamily, columnValueLabel, type FamilyCatalog, familyForType } from "../flags/catalog";
 import { flagCitation, isProvisional, rowFlags } from "../flags/flags";
 import { CSV_BOM, CSV_MAX_ROWS, csvCell, itemIdOf, parserVersionOf } from "../review/csv";
-import { recycleBodyLabel } from "../viewer/fieldFormat";
 import { isRecord, REVIEW_LABELS, rowSourceTicks, sha256Of } from "./columns/common";
 import { cellTsKind, readColumn, tsKindLabel } from "./columns/families";
 import type { ColumnSpec } from "./types";
@@ -263,8 +263,8 @@ function facts(d: Fields, family: CatalogFamily | undefined, keys: string, omitt
     .filter(Boolean)
     .map((key) => {
       const c = field(family, key);
-      const value = scalar(reportValue(d, family, key, omitted)?.value);
-      if (key === "recycle_body_status") return pair("본문 상태", recycleBodyLabel(value));
+      const raw = reportValue(d, family, key, omitted)?.value;
+      const value = (key === "recycle_body_status" && c && columnValueLabel(c, raw)) || scalar(raw);
       return pair(c?.label || key, value.length > 300 ? `${value.slice(0, 300)}… [발췌]` : value);
     })
     .filter(Boolean)
@@ -424,7 +424,7 @@ export function draftRow(row: GridRow, runId: string, context?: ExportContext, c
       scalar(d.device_name) ||
       scalar(d.device_id) ||
       unknown,
-    path: path || unknown,
+    path: path ? citedPath(path, runId) : unknown,
     location: locator || unknown,
     digest: hashes(row, d, source),
     provenance: join(
@@ -439,7 +439,7 @@ export function draftRow(row: GridRow, runId: string, context?: ExportContext, c
       board ? pair("산출물 위치", join(scalar(f.sourceCommand), scalar(f.pointer))) : "",
       pair("원행 산출물", sourceRecord.output),
       pair("원행 번호", sourceRecord.row_index),
-      pair("목록 경로", row.sourcePath !== path ? row.sourcePath : null),
+      pair("목록 경로", row.sourcePath && row.sourcePath !== path ? citedPath(row.sourcePath, runId) : null),
       pair("파서", parserVersionOf(row)),
       pair("계열표", catalogVersion),
     ),

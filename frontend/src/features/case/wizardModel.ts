@@ -33,7 +33,7 @@ export const CASE_TYPE_SUGGESTIONS = ["개인정보 유출", "기술 유출", "�
 /** Registration kinds (server `EvidenceSourceType`); `raw` is what the support check calls a raw image. */
 export const EVIDENCE_TYPES: Array<{ id: EvidenceType; label: string }> = [
   { id: "e01", label: "E01 이미지" },
-  { id: "raw", label: "RAW 이미지 (.dd·.img·.raw·.001)" },
+  { id: "raw", label: "RAW 이미지(dd, img, raw, 001)" },
   { id: "folder", label: "폴더" },
   { id: "export", label: "내보내기 파일" },
   { id: "mobile", label: "모바일 추출물" },
@@ -41,6 +41,12 @@ export const EVIDENCE_TYPES: Array<{ id: EvidenceType; label: string }> = [
 
 /** Raw/split disk image suffixes (server `core/disk_image.RAW_IMAGE_SUFFIXES`). */
 const RAW_IMAGE_PATH = /\.(dd|raw|img|ima|0{3,4}|0{2,4}1)$/i;
+
+export function evidenceTypeOf(path: string, folder = false): EvidenceType | undefined {
+  if (folder) return "folder";
+  if (/\.(e01|ex01)$/i.test(path.trim())) return "e01";
+  return RAW_IMAGE_PATH.test(path.trim()) ? "raw" : undefined;
+}
 
 export const EVIDENCE_TYPE_LABEL: Record<string, string> = Object.fromEntries(
   EVIDENCE_TYPES.map((t) => [t.id, t.label]),
@@ -76,7 +82,7 @@ export function newEvidenceDraft(existing: EvidenceDraft[]): EvidenceDraft {
     displayName: "",
     sourceType: "e01",
     path: "",
-    verifyHash: false,
+    verifyHash: true,
     expectedHash: "",
   };
 }

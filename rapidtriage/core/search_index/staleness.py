@@ -9,7 +9,7 @@ from collections import Counter
 from collections.abc import Callable, Mapping
 from pathlib import Path
 
-from ..run_summary_file import moved_output, outputs_as_recorded
+from ..run_summary_file import recorded_outputs, recorded_path_here
 from .build_inputs import (
     LEGACY_OFFICE_BODY_SKIP,
     LEGACY_OFFICE_BODY_UNEXTRACTED_SKIP,
@@ -166,10 +166,10 @@ def stale_reasons(meta: Mapping[str, object], summary: Mapping[str, object], out
     if unread := rows_not_read(meta):
         named = ", ".join(f"{name} {count:,}행 이상" for name, count in sorted(unread.items()))
         reasons.append(f"색인할 때 읽지 못한 결과 행이 있어 그 안에 검색어가 있는지 확인할 수 없습니다({named}). 결과 파일을 되돌린 뒤 색인을 다시 만드세요")
-    if meta.get("source_summary_sha256") not in (summary_sha256(summary), summary_sha256({"outputs": outputs_as_recorded(summary)})):
+    if meta.get("source_summary_sha256") not in (summary_sha256(summary), summary_sha256({"outputs": recorded_outputs(summary)})):
         reasons.append("처리 작업 출력 목록이 바뀌었습니다")
     sources = meta.get("sources") if isinstance(meta.get("sources"), Mapping) else {}
-    changed = [name for name, signature in sources.items() if source_signature(moved_output(summary, name)) != signature]
+    changed = [name for name, signature in sources.items() if source_signature(Path(recorded_path_here(summary, name))) != signature]
     if changed:
         reasons.append(f"색인한 뒤 바뀐 출력 파일이 있습니다({len(changed)}개)")
     indexed = {

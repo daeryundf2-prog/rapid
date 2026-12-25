@@ -2,13 +2,16 @@
 
 from __future__ import annotations
 
+import zipfile
+from pathlib import Path
+
 import pytest
 
 from rapidtriage.core.bundle.reviewer_html import render_reviewer_html
-from rapidtriage.core.case_report import (
-    build_case_report_markdown,
-    render_case_report_html,
-)
+from rapidtriage.core.case_report import build_case_report_markdown
+from rapidtriage.core.report_document import read_report
+from rapidtriage.core.report_docx import write_report_docx
+from rapidtriage.core.report_html import render_report_html
 from rapidtriage.core.report_markdown import (
     inline_segments,
     markdown_code,
@@ -45,7 +48,7 @@ def test_evidence_text_adds_no_heading_and_no_count(field: str) -> None:
     forged, records = _report(**{field: FORGED})
 
     assert len(_headings(forged)) == len(_headings(clean))
-    assert render_case_report_html(forged).count("<h2>") == render_case_report_html(clean).count("<h2>")
+    assert render_report_html(forged).count("<h2>") == render_report_html(clean).count("<h2>")
     assert "99" in forged
     assert check_report_numbers(forged, {**records, "run_summary": {}})["verdict"] == "passed"
 
@@ -77,7 +80,7 @@ def test_number_check_counts_lines_as_the_report_writes_them() -> None:
 
 @pytest.mark.parametrize("start", ["\r", "\r\n", "\n\u3000", "\n\xa0", "\n\x0b", "\r\u3000 "])
 def test_note_lines_after_any_line_end_or_space_stay_text(start: str) -> None:
-    clean, forged = (render_case_report_html(_report(note=note)[0]) for note in ("memo", f"memo{start}- SHA256: FORGED{start}## 7. 결론"))
+    clean, forged = (render_report_html(_report(note=note)[0]) for note in ("memo", f"memo{start}- SHA256: FORGED{start}## 7. 결론"))
 
     assert "FORGED" in forged
     assert (forged.count("<li>"), forged.count("<h2>")) == (clean.count("<li>"), clean.count("<h2>"))
@@ -90,15 +93,22 @@ def test_direction_controls_are_shown_instead_of_reordering_the_line(write) -> N
     assert shown == "invoice[U+202E]fdp.exe [U+2066]a[U+2069]"
 
 
-def test_hash_beside_a_name_with_a_direction_control_keeps_its_order() -> None:
+def test_hash_beside_a_name_with_a_direction_control_keeps_its_order(tmp_path: Path) -> None:
     name = "C:/invoice\u202efdp.exe"
-    item = {"summary": name, "path": name, "note": name, "tags": [name], "evidence": {"path": name, "hashes": {"sha256": "2d71" * 16}}}
+    item = {"summary": name, "path": name, "note": name, "tags": [name], "evidence": {"name": name, "path": name, "hashes": {"sha256": "2d71" * 16}}}
     markdown = build_case_report_markdown(
-        run_summary={}, case_payload={}, submission_manifest={"items": [item]}, metadata={"template": "korean-expert"}
+        run_summary={}, case_payload={}, submission_manifest={"items": [item]}, metadata={"case_number": name, "title": name}
     )
-    html = render_case_report_html(markdown)
+    html = render_report_html(markdown)
+    write_report_docx(markdown, tmp_path / "report.docx")
+    with zipfile.ZipFile(tmp_path / "report.docx") as archive:
+        word = "".join(archive.read(member).decode("utf-8") for member in archive.namelist() if member.endswith(".xml"))
 
-    assert f"1. <code>C:/invoice[U+202E]fdp.exe</code> — <code>{'2d71' * 16}</code>" in html
+    assert f"<code>C:/invoice[U+202E]fdp.exe</code><br />크기 기록 없음<br />SHA-256 <code>{'2d71' * 16}</code>" in html
     assert "unicode-bidi:isolate" in html
-    assert "\u202e" not in render_reviewer_html({}, {"items": [item]}, markdown)
+    assert "<title>C:/invoice[U+202E]fdp.exe</title>" in html
+    for written in (markdown, html, word, render_reviewer_html({"items": [item]}, {})):
+        assert "invoice[U+202E]fdp.exe" in written
+        assert "\u202e" not in written
+    assert read_report(markdown).case_number == "C:/invoice[U+202E]fdp.exe"
     assert item["path"] == name

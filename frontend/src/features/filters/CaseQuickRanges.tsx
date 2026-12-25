@@ -54,7 +54,7 @@ export function CaseQuickRanges() {
   const focusedRow = useGridLocalStore((s) =>
     s.focusedRowKey !== null && s.focusedRow?.rowKey === s.focusedRowKey ? s.focusedRow : null,
   );
-  // WHY: A time-bounded listing cannot select timestamps whose source zone is unknown; omit them from counts too.
+  // WHY: timestamps whose source zone is unknown have no place on the day axis; the counts leave them out.
   const histogram = useQuery({
     queryKey: ["timeline-histogram", runId, "instants"] as const,
     queryFn: ({ signal }) =>
@@ -92,8 +92,8 @@ export function CaseQuickRanges() {
   if (!onTimeline)
     rangeBody = (
       <span className="filter-empty">
-        사건 기간 빠른 범위(사건 전체·날짜별)는 타임라인 목록에서 씁니다 — 타임라인 이벤트의 시각으로 센
-        범위라 이 목록의 행 시각과 맞지 않습니다.
+        사건 기간 빠른 범위(사건 전체·날짜별)는 타임라인 목록에서 씁니다. 타임라인 이벤트의 시각으로 센 범위라
+        이 목록의 행 시각과 맞지 않습니다.
       </span>
     );
   else if (histogram.isPending) rangeBody = <span className="filter-empty">사건 기간을 읽는 중…</span>;
@@ -130,8 +130,8 @@ export function CaseQuickRanges() {
       {rangeBody}
       {onTimeline && undetermined > 0 ? (
         <span className="filter-empty" data-testid="quick-undetermined">
-          시간대가 정해지지 않은 현지 시각 {n(undetermined)}건은 시간 범위에 들지 않습니다(위 건수에서
-          뺐습니다).
+          시간대가 정해지지 않은 현지 시각 {n(undetermined)}건은 위 건수에서 뺐습니다. 어느 시간대로 읽어도
+          범위 안인 것만 목록에 나옵니다.
         </span>
       ) : null}
       {onTimeline && unit === "range" && ranges.length ? (
@@ -155,7 +155,7 @@ export function CaseQuickRanges() {
                 aria-label={`커서 행 ${span.label}`}
                 title={
                   pressed && elsewhere !== null
-                    ? `${cursorLabel(elsewhere, timezone)} ${span.label} 적용 중 — 누르면 풉니다`
+                    ? `${cursorLabel(elsewhere, timezone)} ${span.label} 적용 중: 누르면 풉니다`
                     : cursor.ms === null
                       ? cursor.reason
                       : undefined

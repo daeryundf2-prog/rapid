@@ -76,7 +76,7 @@ export function OriginalRows({
     >
       <h3 id={headingId} className="derived-rows-title">
         {graphMode ? "연결 그래프" : "원본 행"}
-        {row ? ` — ${row.value}` : ""}
+        {row ? `: ${row.value}` : ""}
       </h3>
       {!row ? (
         <p className="derived-hint">
@@ -126,7 +126,7 @@ export function OriginalRows({
                 <button
                   type="button"
                   className="derived-sample"
-                  aria-label={`${text} — 원본 행 열기`}
+                  aria-label={`${text}: 원본 행 열기`}
                   title="해당 계열 표로 이동해 이 행을 선택합니다"
                   onClick={() => onOpen(sample)}
                 >

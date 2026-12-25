@@ -6,6 +6,7 @@ import datetime as dt
 from collections.abc import Iterable
 from pathlib import Path
 
+from ....core.collection_scope import image_copy
 from ....core.evidence_volumes import windows_root_notes, windows_volumes
 from ....core.extraction_failures import is_extracted_copy
 from ....core.models import ArtifactRecord
@@ -72,9 +73,9 @@ def collect_user_profile(path: Path) -> Iterable[ArtifactRecord]:
         "source_path": str(path.resolve()),
         "user_name": path.name,
         "profile_path": str(path.resolve()),
-        # WHY: the extraction restores the times of files only; a copied folder has the day of the analysis, not an evidence time.
+        # WHY: extraction from an image does not set folder times, so this would be the time of the copy, not evidence.
         "profile_modified_at": ""
-        if is_extracted_copy(path)
+        if image_copy.get() or is_extracted_copy(path)
         else dt.datetime.fromtimestamp(path.stat().st_mtime, dt.timezone.utc).isoformat(),
     }
     refusals: list[ArtifactRecord] = []

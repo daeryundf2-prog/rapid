@@ -10,6 +10,7 @@ from dataclasses import dataclass
 from pathlib import Path
 
 from .link_safe_walk import WalkStats, iter_files_no_links, lstat_is_link
+from .stream_digest import update_digests
 
 # Optional cancellation hook of API callers: called every CANCEL_CHECK_EVERY
 # walked entries (and before each hashed or copied file); it aborts by raising.
@@ -882,8 +883,7 @@ def file_sha256(path: Path) -> str:
     digest = hashlib.sha256()
     try:
         with path.open("rb") as handle:
-            for chunk in iter(lambda: handle.read(1024 * 1024), b""):
-                digest.update(chunk)
+            update_digests(handle, digest)
     except OSError:
         return ""
     return digest.hexdigest()

@@ -56,6 +56,6 @@ Browser: Firefox and Chrome on Windows with NVDA. Record date, versions, tester 
 5. Disabled control: focus it, the reason is read as a description, activating it does nothing.
 6. Palette: opens with Ctrl+K, focus trapped, Esc returns focus to the previous control.
 7. Review mark (R): confirmation announced politely; failure announced assertively.
-8. Every colour mode (top-bar 색상 모드 menu: 다크, 라이트, 고대비 다크, 고대비 라이트, 색약 안전, 저조도) and 200% zoom: no loss of content or focus indicator; the menu announces the chosen mode.
+8. Every colour mode (top-bar 설정 › 색상 모드: 다크, 라이트, 고대비 다크, 고대비 라이트, 색약 안전, 저조도) and 200% zoom: no loss of content or focus indicator; choosing a mode is announced.
 
 Known open items are tracked in the S5 report (contrast failures for `--line`, light `--text-muted` on `--bg-raised`, light `--accent` on `--bg-raised`, light `--warn` on `--bg`).

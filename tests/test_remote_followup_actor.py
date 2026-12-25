@@ -213,7 +213,7 @@ class ReportAttributionTests(_Sandbox):
         self.assertTrue((previous / "rapidtriage-reviewer-bundle.zip.sha256").is_file())
         build = json_file(output_dir / "rapidtriage-run-audit.json")["provenance"]["options"]["tool_build"]
         report = (bundle_dir / "rapidtriage-case-report.md").read_text(encoding="utf-8")
-        self.assertIn(f"분석에 쓴 Rapid 소스 해시(SHA-256): `{build['package_source_sha256']}`", report)
+        self.assertIn(f"| 프로그램 해시 | `{build['package_source_sha256']}` |", report)
         verified = verify_deliverable(output_dir)
         self.assertEqual([item for item in verified["items"] if item["status"] in ("missing", "changed", "broken")], [])
         self.assertEqual(len(list((output_dir / "rapidtriage-reviewer-bundle-history").iterdir())), 1)

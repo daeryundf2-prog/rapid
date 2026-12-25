@@ -10,11 +10,12 @@ import {
   listEvidence,
 } from "../../api/cases";
 import { ApiError } from "../../api/client";
+import { setReviewer, useReviewerName } from "../review/author";
 import { navigate } from "../tree/adapter";
 import { messageOf } from "./messageOf";
 import { NO_APPLIED_RUN_PLAN } from "./RunPlanGroupsField";
 import { caseRunBody, caseRunFormReason, DEFAULT_RUN_FORM, type RunForm, validateRunForm } from "./runForm";
-import { summarizeRunRequest } from "./runSummary";
+import { OUTPUT_BLOCKED_REASON, useOutputCheck } from "./useOutputCheck";
 import {
   type CaseInfoForm,
   caseBody,
@@ -66,11 +67,9 @@ interface Progress {
 }
 
 export function useCaseWizard({
-  runIsActive,
   onClose,
   onNotice,
 }: {
-  runIsActive: boolean;
   onClose: () => void;
   onNotice?: (message: string) => void;
 }) {
@@ -117,18 +116,22 @@ export function useCaseWizard({
     : undefined;
   const toRun = runnableDrafts(sortedDrafts, freshChecks);
   const registerOnly = sortedDrafts.filter((draft) => freshChecks[draft.key]?.runnable === false);
+  const output = useOutputCheck({
+    roots: step === 2 ? toRun.map((draft) => draft.path.trim()) : [],
+    outputDir: runForm.outputDir.trim() || info.caseRoot.trim(),
+    mode: runForm.mode,
+    readOnly: runForm.readOnly,
+    overwrite: runForm.overwrite,
+  });
   const submitReason = busy
     ? "처리 중입니다"
-    : runIsActive && toRun.length > 0
-      ? "실행 중 처리 작업이 있습니다"
-      : (infoReason ??
-        evidenceReason ??
-        uncheckedReason ??
-        checkProblem ??
-        runReason ??
-        outputDirReason(runForm.outputDir, toRun.length));
-  const previewBody = caseRunBody(runForm, "");
-  const summary = summarizeRunRequest(previewBody as unknown as Record<string, unknown>);
+    : (infoReason ??
+      evidenceReason ??
+      uncheckedReason ??
+      checkProblem ??
+      runReason ??
+      outputDirReason(runForm.outputDir, toRun.length) ??
+      (output.verdict?.level === "block" ? OUTPUT_BLOCKED_REASON : undefined));
 
   const setRun = <K extends keyof RunForm>(key: K, value: RunForm[K]) =>
     setRunForm((f) => ({ ...f, [key]: value }));
@@ -139,12 +142,16 @@ export function useCaseWizard({
     setBusy(true);
     setError("");
     const state: Progress = { ...progress, evidence: { ...progress.evidence }, runs: { ...progress.runs } };
-    let stage = "케이스 만들기";
+    let stage = "출력 폴더 확인";
     try {
+      if (!(await output.verify())) return;
+      stage = "케이스 만들기";
       if (!state.caseId) {
         const created = await createCase(caseBody(info));
         state.caseId = created.case_id;
         state.caseNumber = created.case_number;
+        // WHY: the examiner of the case sets the verdicts too; a name given once is not asked for again at the first mark.
+        if (info.examiner.trim() && !useReviewerName.getState().name) setReviewer(info.examiner);
         setProgress({ ...state });
       }
       const caseId = state.caseId as string;
@@ -261,7 +268,7 @@ export function useCaseWizard({
     setAdvanced,
     toRun,
     registerOnly,
-    summary,
+    output: output.verdict,
   };
 }
 

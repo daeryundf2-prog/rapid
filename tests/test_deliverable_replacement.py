@@ -126,6 +126,7 @@ class CaseReportFilesTests(DeliverableCase):
         there = self.files(self.base)
         for name in ("rapidtriage-case-report.md", "rapidtriage-case-report.html"):
             self.assertEqual(there[name], here[name], name)
+            self.assertNotIn(b"\r", here[name], name)
 
 
 class RunDeliverableTests(DeliverableCase):

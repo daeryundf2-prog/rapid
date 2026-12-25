@@ -201,6 +201,7 @@ def build_timeline_histogram(
     ``grid_scope`` classifies zone-undetermined wall clocks apart from the buckets, even
     when the grid has no row conditions. Unscoped calls keep the legacy UTC interpretation.
     ``instants_only`` also excludes these wall clocks and supplies ``zone_undetermined_events``.
+    ``time_undecided_rows`` counts the events only their unknown zone keeps out of ``from``/``to`` (``row_conditions``).
 
     ``group="kind"`` keys ``sources`` / ``by_source`` by artifact family (:func:`event_family`)
     instead of the event source; the buckets, counts and window are the same either way.
@@ -217,15 +218,17 @@ def build_timeline_histogram(
     matched = 0
     unparsed = 0
     unconfirmed = 0
+    undecided = 0
     partial = 0
     out_of_range = 0
     oor_min: dt.datetime | None = None
     oor_max: dt.datetime | None = None
     for event in events:
-        if conditions is not None and (
-            not isinstance(event, Mapping) or not conditions.matches(event, "timeline")
-        ):
-            continue
+        if conditions is not None:
+            verdict = conditions.matches(event, "timeline") if isinstance(event, Mapping) else False
+            undecided += verdict is None
+            if not verdict:
+                continue
         matched += 1
         if not isinstance(event, Mapping):
             unparsed += 1
@@ -268,6 +271,7 @@ def build_timeline_histogram(
         "out_of_range_min": oor_min.isoformat() if oor_min else None,
         "out_of_range_max": oor_max.isoformat() if oor_max else None,
         **({"zone_undetermined_events": unconfirmed} if instants_only else {}),
+        **({"time_undecided_rows": undecided} if undecided else {}),
     }
 
     if not parsed_events:

@@ -25,6 +25,7 @@ from typing import Any
 from fastapi import HTTPException
 
 from ...core.audit import REPLACE_ATTEMPTS, REPLACE_RETRY_SECONDS, write_text_atomic
+from ...core.bundle import recorded_archive_sha256
 from ...core.case_report import case_report_export_paths
 from ...core.jobs import RunJob, RunJobStore, read_output_json
 from ...core.run.profiles import RUN_PROFILES
@@ -74,7 +75,10 @@ def read_case_notes(output_dir: Path | None) -> dict[str, Any]:
             payload = json.loads(path.read_text(encoding="utf-8"))
             break
         except FileNotFoundError:
-            return empty
+            # WHY: on a busy Windows the evidence notes file has no name for a moment inside os.replace; no writer is inside while we hold the lock.
+            with _CASE_NOTES_WRITE_LOCK:
+                if not path.exists():
+                    return empty
         except PermissionError as exc:
             # WHY: Windows denies opening the evidence notes file while a writer's os.replace swaps it in; retry like the writer does.
             if attempt == REPLACE_ATTEMPTS - 1:
@@ -82,6 +86,8 @@ def read_case_notes(output_dir: Path | None) -> dict[str, Any]:
             time.sleep(REPLACE_RETRY_SECONDS)
         except (OSError, ValueError) as exc:
             raise HTTPException(status_code=500, detail=f"케이스 노트 파일을 읽을 수 없습니다 ({path.name}): {exc}") from exc
+    else:
+        raise HTTPException(status_code=500, detail=f"케이스 노트 파일을 읽을 수 없습니다 ({path.name})")
     if not isinstance(payload, dict):
         raise HTTPException(status_code=500, detail=f"케이스 노트 파일 형식이 올바르지 않습니다 ({path.name})")
     return {
@@ -331,9 +337,11 @@ def build_export_history(store: RunJobStore, run_id: str, job: RunJob) -> list[d
             )
         bundle_zip = default_reviewer_bundle_dir_path(store, run_id).with_suffix(".zip")
         if bundle_zip.is_file():
-            entries.append(
-                _file_entry(bundle_zip, kind="reviewer-bundle", label="리뷰어 번들", download_url=f"{base}/reviewer-bundle/file")
+            entry = _file_entry(
+                bundle_zip, kind="reviewer-bundle", label="리뷰어 번들", download_url=f"{base}/reviewer-bundle/file"
             )
+            entry["sha256"] = recorded_archive_sha256(bundle_zip)
+            entries.append(entry)
         manifest = default_submission_manifest_path(store, run_id)
         if manifest.is_file():
             entries.append(
@@ -390,7 +398,7 @@ def build_export_history(store: RunJobStore, run_id: str, job: RunJob) -> list[d
 BRIEFING_MAX_LINES = 20
 GRADE_SEVERITY = {"A": "경고", "B": "주의", "C": "정보"}
 SEVERITY_RANK = {"경고": 0, "주의": 1, "정보": 2, "정상": 3}
-NO_ISSUES_TEXT = "분석 완료 — 오류 없음"
+NO_ISSUES_TEXT = "분석 완료: 오류 없음"
 NO_FLAG_SET_TEXT = "특이사항을 계산한 결과가 없음"
 
 

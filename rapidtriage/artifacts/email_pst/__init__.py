@@ -1,15 +1,12 @@
-"""Outlook PST/OST rows via pffexport/readpst output, plus ICS and vCard parsing (plan r2 §3.2 M2).
+"""Outlook PST/OST and .msg rows, plus ICS and vCard parsing.
 
-``email_external.run_email_external_parse`` runs libpff ``pffexport`` or libpst ``readpst``
-(when one is on PATH) into a temporary folder; this module normalises that export tree into
-``email-message``, ``email-attachment``, ``calendar-event`` and ``contact`` rows and always
-adds one ``email-container-inventory`` row per container with the tool status. Without a
-tool the inventory row carries the Korean reason and ``/doctor`` shows ``tools:email-pst``.
+``native`` turns the items ``core.pst`` reads into ``email-message``, ``email-attachment``, ``calendar-event`` and
+``contact`` rows; ``pffexport`` and ``readpst`` do the same with the export folder of an external tool, used instead
+when ``RAPIDTRIAGE_EMAIL_EXTERNAL_TOOLS=1`` and one is on PATH. Every container also gets one
+``email-container-inventory`` row: the reader, the format version, the counts and what could not be read.
+``native_msg`` gives the same rows for the one item of a ``.msg`` or ``.oft`` file, without an inventory row.
 
 ``.ics`` files are parsed in pure Python (RFC 5545 VEVENT) into ``calendar-event`` rows.
-The pffexport text-file labels (``OutlookHeaders.txt``, ``Recipients.txt``, ``Appointment.txt``,
-``Contact.txt``) are matched by lower-cased label aliases; parsing is bounded and a damaged
-item is skipped with a counted error instead of stopping the run.
 """
 
 from __future__ import annotations
@@ -17,12 +14,10 @@ from __future__ import annotations
 from ...core.triage_rules.email import folder_is_deleted
 from .calendar import fallback_utc_offset, parse_ics_events, parse_ics_time
 from .constants import DST_TZ_RULES, EXPORT_ITEM_LIMIT, MAX_TOOL_TIMEOUT
-from .containers import (
-    collect_ics_file,
-    collect_outlook_container,
-    container_inventory,
-    tool_timeout,
-)
+from .containers import collect_ics_file, collect_outlook_container
+from .external import external_tools_enabled, tool_timeout
+from .inventory import container_inventory, damage_text
+from .native_msg import enclosed_msg, msg_records
 from .pffexport import normalize_pffexport_tree, pffexport_message
 from .readpst import mbox_message, normalize_readpst_tree, split_mbox
 from .records import (
@@ -45,11 +40,15 @@ __all__ = [
     "collect_outlook_container",
     "contact_record",
     "container_inventory",
+    "damage_text",
+    "enclosed_msg",
+    "external_tools_enabled",
     "fallback_utc_offset",
     "file_attachment",
     "folder_is_deleted",
     "mbox_message",
     "message_records",
+    "msg_records",
     "normalize_pffexport_tree",
     "normalize_readpst_tree",
     "parse_ics_events",

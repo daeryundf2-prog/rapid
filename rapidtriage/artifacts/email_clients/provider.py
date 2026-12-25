@@ -646,6 +646,7 @@ class EmailClientsProvider:
         tables: list[dict[str, object]] = []
         decode_status = "not-attempted"
         decode_error = ""
+        page_states: dict[str, object] = {}
         if signature_ok and size <= MAX_ESE_BYTES:
             try:
                 with path.open("rb") as handle:
@@ -673,6 +674,11 @@ class EmailClientsProvider:
                         break
                 decode_status = "catalog-decoded" if database.tables else "no-tables"
                 decode_error = "; ".join(str(item) for item in database.errors[:5])
+                page_states = {
+                    "ese_unreadable_page_count": len({number for number, _reason in database.page_failures} - database.damaged_pages),
+                    "ese_damaged_page_count": len(database.damaged_pages),
+                    "ese_unchecked_page_count": len(database.unchecked_pages),
+                }
             except Exception as exc:  # the ESE decoder is bounded but a crafted file may still fail
                 decode_status = "decode-failed"
                 decode_error = f"{type(exc).__name__}: {exc}"[:300]
@@ -691,6 +697,8 @@ class EmailClientsProvider:
             "ese_decode_error": decode_error,
             "ese_tables": tables,
             "ese_table_count": len(tables),
+            # WHY: evidence: rows of a page that could not be read, or was written over, are missing from the counts.
+            **page_states,
             "address_candidates": candidates,
             "address_candidate_count": len(candidates),
             "address_scan_bytes": len(head),

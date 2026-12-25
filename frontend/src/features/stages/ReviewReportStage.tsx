@@ -21,7 +21,7 @@ import { formatCount } from "../grid/gridUtils";
 import { hashCheck, NOT_IN_REPORT_FILTER, reviewerFilter } from "../review/boardModel";
 import { errorText } from "../viewer/useAsync";
 import { ErrorState } from "../views/ViewState";
-import { ExportHistory } from "./ExportHistory";
+import { BundleHash, ExportHistory } from "./ExportHistory";
 import { ReportPreview } from "./ReportPreview";
 import { STAGE_HEADING_ID } from "./stages";
 import { useReportChecklist } from "./useReportChecklist";
@@ -167,7 +167,7 @@ export function ReportPage() {
               ) : null}
             </li>
             <li data-state={check.unnamed > 0 ? "todo" : "ok"}>
-              <span className="report-check-label">판정자 이름 없는 판정</span>
+              <span className="report-check-label">검토자 이름 없는 판정</span>
               <strong className="report-check-count">{formatCount(check.unnamed)}건</strong>
               {check.unnamed > 0 ? (
                 <>
@@ -175,7 +175,7 @@ export function ReportPage() {
                     {check.unnamedIncluded > 0
                       ? `보고서 포함 항목 중 ${formatCount(check.unnamedIncluded)}건. `
                       : ""}
-                    누가 판정했는지 기록에 이름이 없습니다(보고서 본문에는 판정자가 들어가지 않습니다).
+                    누가 판정했는지 기록에 이름이 없습니다(보고서 본문에는 검토자가 들어가지 않습니다).
                   </span>
                   <a
                     className="report-check-link"
@@ -239,6 +239,7 @@ export function ReportPage() {
             <li key={action.commandId}>
               <CommandButton command={action.commandId} label={`${action.label} 내보내기`} />
               <p className="report-export-audience">{action.audience}</p>
+              {action.kind === "reviewer-bundle" ? <BundleHash runId={runId} /> : null}
             </li>
           ))}
         </ul>

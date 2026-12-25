@@ -14,7 +14,7 @@ import struct
 from collections.abc import Iterable, Iterator
 from pathlib import Path
 
-from ....core.e01_native.output_names import DELETED_SWEEP_DIR
+from ....core.extraction_failures import DELETED_SWEEP_DIR
 from ....core.filetime import filetime_to_iso_7
 from ....core.models import ArtifactRecord
 from ....core.recovery import CANDIDATE_KIND_DELETED_ENTRY, build_recovery_record
@@ -22,9 +22,10 @@ from ..._coverage import failed_source_record, isolated_files
 from ..._text_encoding import decode_ansi_text
 from ..._walk import iter_evidence_paths, sorted_evidence_files
 from ..common import PLAUSIBLE_UNIX_SECONDS
+from ..evidence_presence import EvidenceTree
 from .constants import PARSER_VERSION, PROVIDER_NAME
 from .recycle_bin import (
-    original_path_in_evidence,
+    PRESENCE_LIMITATIONS,
     recycle_bin_directory_entry_count,
     recycle_bin_sibling_index,
     recycle_payload,
@@ -87,7 +88,7 @@ def _index_rows(path: Path, source: HashedPrefix, size: int, *, live: bool) -> I
     stat_result = path.stat()
     # WHY: numbers are unique per user and drive only, so a file in the folder of all deleted records has no certain index.
     siblings = recycle_bin_sibling_index(path.parent) if live else {}
-    volume = path.parent.parent.parent if sid else path.parent.parent
+    tree = EvidenceTree(path.parent.parent.parent if sid else path.parent.parent, system_volume=False)
     unreadable = 0
     for offset in range(HEADER_BYTES, len(blob) - size + 1, size):
         data = blob[offset : offset + size]
@@ -106,7 +107,7 @@ def _index_rows(path: Path, source: HashedPrefix, size: int, *, live: bool) -> I
             recycle_payload(payload, kind, record, size_rounding=SIZE_ROUNDING) if live else ("unknown", {}, [])
         )
         refusals += refused
-        restored = original_path_in_evidence(volume, original)
+        presence = tree.recorded_path(original)
         yield ArtifactRecord(
             provider=PROVIDER_NAME,
             artifact_type="recycle-bin-entry",
@@ -127,7 +128,9 @@ def _index_rows(path: Path, source: HashedPrefix, size: int, *, live: bool) -> I
                 "sid_hint": sid,
                 "index_file_state": "live" if live else "deleted",
                 "record_state": "in-bin" if in_bin else "removed-from-bin",
-                "original_path_in_evidence": restored,
+                "original_path_in_evidence": presence.state,
+                **({"presence_note_ko": presence.note_ko} if presence.note_ko else {}),
+                **({"original_path_kind": "folder" if presence.is_folder else "file"} if presence.state else {}),
                 "original_path": original,
                 "original_path_encoding": record["original_path_encoding"],
                 **({"original_path_ansi": record["original_path_ansi"]} if record["original_path_ansi"] else {}),
@@ -151,11 +154,11 @@ def _index_rows(path: Path, source: HashedPrefix, size: int, *, live: bool) -> I
                     subtype="recycler-info2-record",
                     confidence="high" if live else "medium",
                     validation_status="unverified",
-                    deletion_state="recycled" if in_bin and live else "deleted" if in_bin and not restored else "unknown",
+                    deletion_state="recycled" if in_bin and live else "deleted" if in_bin and presence.state is False else "unknown",
                     source_path=str(path.resolve()),
                     source_offset=offset,
                     source_record_id=name,
-                    limitation=_limitation(in_bin=in_bin, live=live, restored=restored, body=body),
+                    limitation=_limitation(in_bin=in_bin, live=live, body=body) + (PRESENCE_LIMITATIONS[True] if presence.state else ""),
                 ),
                 "risk_flags": ["deleted-file-recycle-bin"],
                 "commercial_grade_ready": False,
@@ -200,11 +203,9 @@ def parse_info2_record(data: bytes) -> dict[str, object] | None:
     }
 
 
-def _limitation(*, in_bin: bool, live: bool, restored: bool, body: str) -> str:
+def _limitation(*, in_bin: bool, live: bool, body: str) -> str:
     if not live:
         return "The record is from a deleted INFO2 file that was recovered; which recovered file held the content is not known."
     if in_bin:
-        text = f"The INFO2 record says that the file is in the Recycle Bin; its content there is {body}."
-    else:
-        text = "The INFO2 record is marked as removed: the file was restored, or deleted from the Recycle Bin."
-    return text + (" The original path exists in the evidence: the item was restored, or a file of that name was made again." if restored else "")
+        return f"The INFO2 record says that the file is in the Recycle Bin; its content there is {body}."
+    return "The INFO2 record is marked as removed: the file was restored, or deleted from the Recycle Bin."

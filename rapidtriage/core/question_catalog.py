@@ -184,7 +184,7 @@ BUILTIN_QUESTION_PACKS: list[dict[str, object]] = [
         "collections": ["artifacts", "timeline"],
         "artifact_kinds": ["prefetch", "amcache", "userassist", "shimcache", "runmru"],
         "event_ids": ["4688"],
-        "references": ["SANS Windows Forensic Analysis — Program Execution"],
+        "references": ["SANS Windows Forensic Analysis: Program Execution"],
         "note": "프리패치는 마지막 8회 실행만 남는다. 여러 출처를 겹쳐 본다.",
     },
     {
@@ -273,7 +273,7 @@ BUILTIN_QUESTION_PACKS: list[dict[str, object]] = [
         "keywords": ["search", "query", "검색어", "방문"],
         "collections": ["artifacts", "timeline"],
         "artifact_kinds": ["browser", "browser-history", "browser-cache"],
-        "references": ["SANS Windows Forensic Analysis — Browser Activity"],
+        "references": ["SANS Windows Forensic Analysis: Browser Activity"],
         "note": "시크릿 모드는 기록이 남지 않는다. 캐시·DNS·메모리 흔적을 함께 본다.",
     },
     {
@@ -294,7 +294,7 @@ BUILTIN_QUESTION_PACKS: list[dict[str, object]] = [
         "keywords": ["prompt", "대화", "붙여넣기", "업로드"],
         "collections": ["artifacts", "docs", "search"],
         "artifact_kinds": ["browser-ai-usage", "browser-history", "editor-chat", "claude-code", "codex-cli"],
-        "references": ["사내 정보보호 규정 — 생성형 AI 사용"],
+        "references": ["사내 정보보호 규정: 생성형 AI 사용"],
         "note": "본문은 대개 서버에만 남는다. 접속 시각과 붙여 넣은 파일의 마지막 열람 시각을 본다.",
     },
     {
@@ -304,7 +304,7 @@ BUILTIN_QUESTION_PACKS: list[dict[str, object]] = [
         "keywords": ["recent", "lnk", "jumplist", "최근 문서", "office mru"],
         "collections": ["artifacts", "docs", "timeline"],
         "artifact_kinds": ["lnk", "jumplist", "recentdocs", "office-mru"],
-        "references": ["SANS Windows Forensic Analysis — File/Folder Opening"],
+        "references": ["SANS Windows Forensic Analysis: File/Folder Opening"],
         "note": "LNK 는 원본이 지워져도 남는다. 대상 경로와 볼륨 일련번호를 본다.",
     },
     {
@@ -397,7 +397,7 @@ BUILTIN_QUESTION_PACKS: list[dict[str, object]] = [
         "keywords": ["심야", "주말", "off hours"],
         "collections": ["timeline", "artifacts"],
         "artifact_kinds": ["eventlog", "browser-history", "lnk"],
-        "references": ["내부자 조사 일반 절차 — 비정상 시간대 활동"],
+        "references": ["내부자 조사 일반 절차: 비정상 시간대 활동"],
         "note": "표시 시간대(KST)와 로그 원본 시간대(UTC)를 혼동하지 않는다.",
     },
     {
@@ -429,7 +429,7 @@ BUILTIN_QUESTION_PACKS: list[dict[str, object]] = [
         "keywords": ["carve", "복구", "recover", "thumbcache"],
         "collections": ["files", "derived"],
         "artifact_kinds": ["carve", "recyclebin", "thumbcache"],
-        "references": ["파일 카빙 — 시그니처 기반 복구"],
+        "references": ["파일 카빙: 시그니처 기반 복구"],
         "note": "카빙 결과는 원본 경로와 시각이 없다. 섬네일 캐시로 보강한다.",
     },
     {
@@ -442,7 +442,7 @@ BUILTIN_QUESTION_PACKS: list[dict[str, object]] = [
         "artifact_kinds": ["browser-history", "browser-history-downloads", "prefetch", "registry"],
         "references": [
             "MITRE ATT&CK T1567 Exfiltration Over Web Service",
-            "Autopsy Recent Activity 모듈 — Web History / Web Downloads",
+            "Autopsy Recent Activity 모듈: Web History / Web Downloads",
         ],
         "note": "방문 기록만 남고 올린 파일 이름은 안 남는 경우가 흔하다. 같은 시각의 파일 접근과 붙여 본다.",
     },
@@ -470,7 +470,7 @@ BUILTIN_QUESTION_PACKS: list[dict[str, object]] = [
         "artifact_kinds": ["email", "email-message", "cloud-mail", "browser-history"],
         "references": [
             "MITRE ATT&CK T1114.003 Email Collection: Email Forwarding Rule",
-            "Microsoft 365 통합 감사 로그 — New-InboxRule / Set-Mailbox ForwardingSMTPAddress",
+            "Microsoft 365 통합 감사 로그: New-InboxRule / Set-Mailbox ForwardingSMTPAddress",
         ],
         "note": "규칙은 단말이 아니라 메일 서버에 있다. 로컬에 흔적이 없다고 해서 전달이 없었다는 뜻은 아니다.",
     },
@@ -486,7 +486,7 @@ BUILTIN_QUESTION_PACKS: list[dict[str, object]] = [
         "references": [
             "MITRE ATT&CK T1537 Transfer Data to Cloud Account",
             "MITRE ATT&CK T1560.001 Archive Collected Data via Utility",
-            "Git 작업 흔적 — .git/config 의 remote, .git/logs/HEAD",
+            "Git 작업 흔적: .git/config 의 remote, .git/logs/HEAD",
         ],
         "note": "사내 저장소 접근은 정상 업무다. 개인 계정 원격지 주소와 반출 시각이 핵심이다.",
     },
@@ -500,7 +500,7 @@ BUILTIN_QUESTION_PACKS: list[dict[str, object]] = [
         "artifact_kinds": ["documents-db", "generic-documents", "registry-office-mru", "recent-shortcut"],
         "references": [
             "MITRE ATT&CK T1005 Data from Local System",
-            "개인정보 보호법 제59조 — 개인정보 누설 금지",
+            "개인정보 보호법 제59조: 개인정보 누설 금지",
         ],
         "note": "행 수가 많은 표 파일부터 본다. 업무상 보유분과 반출분을 반드시 나눠 적는다.",
     },
@@ -514,7 +514,7 @@ BUILTIN_QUESTION_PACKS: list[dict[str, object]] = [
         "artifact_kinds": ["generic-documents", "recent-shortcut", "jumplist", "shellbag-entry"],
         "references": [
             "MITRE ATT&CK T1005 Data from Local System",
-            "부정경쟁방지 및 영업비밀보호에 관한 법률 제2조 — 영업비밀",
+            "부정경쟁방지 및 영업비밀보호에 관한 법률 제2조: 영업비밀",
         ],
         "note": "뷰어로 연 기록만 남고 원본은 없을 수 있다. LNK·셸백으로 경로를 되짚는다.",
     },
@@ -569,7 +569,7 @@ BUILTIN_QUESTION_PACKS: list[dict[str, object]] = [
         "event_ids": ["5140", "5145", "4648"],
         "references": [
             "MITRE ATT&CK T1039 Data from Network Shared Drive",
-            "Windows Security 5140/5145 — 네트워크 공유 개체 접근",
+            "Windows Security 5140/5145: 네트워크 공유 개체 접근",
         ],
         "note": "5145 는 기본 감사에서 꺼져 있다. 서버 쪽 로그가 있으면 그쪽이 더 정확하다.",
     },
@@ -644,8 +644,8 @@ BUILTIN_QUESTION_PACKS: list[dict[str, object]] = [
         "artifact_kinds": ["registry-network-profile", "registry-wlan-profile", "eventlog", "windows-network-interface"],
         "event_ids": ["8001", "8003", "10000", "10001", "11001"],
         "references": [
-            "Microsoft-Windows-WLAN-AutoConfig/Operational 8001 — 무선 연결 성공",
-            "Microsoft-Windows-NetworkProfile/Operational 10000/10001 — 네트워크 연결·해제",
+            "Microsoft-Windows-WLAN-AutoConfig/Operational 8001: 무선 연결 성공",
+            "Microsoft-Windows-NetworkProfile/Operational 10000/10001: 네트워크 연결·해제",
         ],
         "note": "사내 와이파이와 개인 핫스팟 SSID 를 구분해 적는다. 기기 이름이 그대로 SSID 인 경우가 많다.",
     },
@@ -659,7 +659,7 @@ BUILTIN_QUESTION_PACKS: list[dict[str, object]] = [
         "event_ids": ["4624", "5140"],
         "references": [
             "MITRE ATT&CK T1200 Hardware Additions",
-            "Windows Security 4624 Logon Type 3 — 네트워크 로그온",
+            "Windows Security 4624 Logon Type 3: 네트워크 로그온",
         ],
         "note": "단말 식별은 MAC·호스트명으로 한다. 사내 NAC·DHCP 로그가 있어야 확정된다.",
     },
@@ -704,7 +704,7 @@ BUILTIN_QUESTION_PACKS: list[dict[str, object]] = [
         "references": [
             "MITRE ATT&CK T1548.002 Abuse Elevation Control Mechanism: Bypass User Account Control",
             "MITRE ATT&CK T1134 Access Token Manipulation",
-            "Windows Security 4672 — 특수 권한이 부여된 로그온",
+            "Windows Security 4672: 특수 권한이 부여된 로그온",
         ],
         "note": "관리자 계정은 로그온마다 4672 가 찍힌다. 평소와 다른 계정·시간대를 골라야 의미가 있다.",
     },
@@ -718,7 +718,7 @@ BUILTIN_QUESTION_PACKS: list[dict[str, object]] = [
         "event_ids": ["4624", "4648", "4778", "4779"],
         "references": [
             "MITRE ATT&CK T1078.003 Valid Accounts: Local Accounts",
-            "Windows Security 4624 — 로그온 원본 워크스테이션·IP 필드",
+            "Windows Security 4624: 로그온 원본 워크스테이션·IP 필드",
         ],
         "note": "계정만으로는 사람을 특정 못 한다. 접속 단말·시간대·동시 로그온으로 나눠 본다.",
     },
@@ -731,8 +731,8 @@ BUILTIN_QUESTION_PACKS: list[dict[str, object]] = [
         "artifact_kinds": ["eventlog", "windows-sam-account"],
         "event_ids": ["4740", "4767", "4625", "4723", "4724"],
         "references": [
-            "Windows Security 4740 — 계정 잠김",
-            "Windows Security 4767 — 계정 잠금 해제",
+            "Windows Security 4740: 계정 잠김",
+            "Windows Security 4767: 계정 잠금 해제",
         ],
         "note": "잠금은 본인 실수로도 생긴다. 잠금 직전 실패(4625)의 원본 단말을 반드시 같이 본다.",
     },
@@ -763,7 +763,7 @@ BUILTIN_QUESTION_PACKS: list[dict[str, object]] = [
         "references": [
             "MITRE ATT&CK T1555.003 Credentials from Password Stores: Credentials from Web Browsers",
             "Chromium 계열 Login Data SQLite / DPAPI 보호 키",
-            "Windows Security 5379 — 자격 증명 관리자 자격 증명 읽기",
+            "Windows Security 5379: 자격 증명 관리자 자격 증명 읽기",
         ],
         "note": "읽어 간 흔적은 거의 남지 않는다. 복호화 도구의 실행 흔적을 같이 찾는 편이 빠르다.",
     },
@@ -779,7 +779,7 @@ BUILTIN_QUESTION_PACKS: list[dict[str, object]] = [
         "references": [
             "MITRE ATT&CK T1550.003 Use Alternate Authentication Material: Pass the Ticket",
             "MITRE ATT&CK T1558.003 Steal or Forge Kerberos Tickets: Kerberoasting",
-            "Windows Security 4768/4769 — Kerberos 인증·서비스 티켓 요청",
+            "Windows Security 4768/4769: Kerberos 인증·서비스 티켓 요청",
         ],
         "note": "이 이벤트는 도메인 컨트롤러에 남는다. 단말만 수집했으면 확인이 안 된다.",
     },
@@ -793,7 +793,7 @@ BUILTIN_QUESTION_PACKS: list[dict[str, object]] = [
         "event_ids": ["4725", "4726", "4738", "4781"],
         "references": [
             "MITRE ATT&CK T1098 Account Manipulation",
-            "Windows Security 4726 — 사용자 계정 삭제",
+            "Windows Security 4726: 사용자 계정 삭제",
         ],
         "note": "계정이 지워져도 프로필 폴더와 SID 흔적은 남는다. ProfileList 를 같이 본다.",
     },
@@ -807,7 +807,7 @@ BUILTIN_QUESTION_PACKS: list[dict[str, object]] = [
         "event_ids": ["4648", "4624", "4672"],
         "references": [
             "MITRE ATT&CK T1078 Valid Accounts",
-            "Windows Security 4648 — 명시적 자격 증명을 사용한 로그온 시도",
+            "Windows Security 4648: 명시적 자격 증명을 사용한 로그온 시도",
         ],
         "note": "4648 은 정상 작업에서도 흔하다. 대상 계정과 대상 서버 이름으로 추려야 한다.",
     },
@@ -821,7 +821,7 @@ BUILTIN_QUESTION_PACKS: list[dict[str, object]] = [
         "artifact_kinds": ["prefetch", "amcache", "shimcache", "bam-entry", "userassist-entry"],
         "references": [
             "MITRE ATT&CK T1036.005 Masquerading: Match Legitimate Name or Location",
-            "Amcache.hve InventoryApplicationFile — 실행 파일 경로·SHA1",
+            "Amcache.hve InventoryApplicationFile: 실행 파일 경로·SHA1",
         ],
         "note": "Amcache 는 실행이 아니라 존재를 뜻할 수 있다. 프리패치·BAM 과 겹쳐 확인한다.",
     },
@@ -855,7 +855,7 @@ BUILTIN_QUESTION_PACKS: list[dict[str, object]] = [
             "MITRE ATT&CK T1218.011 System Binary Proxy Execution: Rundll32",
             "MITRE ATT&CK T1218.005 Mshta",
             "MITRE ATT&CK T1218.010 Regsvr32",
-            "Sysmon(Microsoft-Windows-Sysmon/Operational) Event ID 1 — 프로세스 생성",
+            "Sysmon(Microsoft-Windows-Sysmon/Operational) Event ID 1: 프로세스 생성",
         ],
         "note": "명령줄이 없으면 판단이 안 된다. 4688 의 명령줄 감사가 꺼져 있었는지 먼저 확인한다.",
     },
@@ -885,7 +885,7 @@ BUILTIN_QUESTION_PACKS: list[dict[str, object]] = [
         "event_ids": ["1033", "11707", "7045"],
         "references": [
             "레지스트리 Uninstall 키 (SOFTWARE\\Microsoft\\Windows\\CurrentVersion\\Uninstall)",
-            "Application 로그 MsiInstaller 1033/11707 — 설치 완료",
+            "Application 로그 MsiInstaller 1033/11707: 설치 완료",
         ],
         "note": "설치 목록은 지금 남아 있는 것만 보여 준다. 지운 프로그램은 Amcache·프리패치로 찾는다.",
     },
@@ -899,7 +899,7 @@ BUILTIN_QUESTION_PACKS: list[dict[str, object]] = [
         "artifact_kinds": ["shimcache", "amcache", "prefetch", "userassist-entry", "bam-entry"],
         "references": [
             "MITRE ATT&CK T1070.004 Indicator Removal: File Deletion",
-            "AppCompatCache(Shimcache) — 실행 파일 경로·크기 잔존",
+            "AppCompatCache(Shimcache): 실행 파일 경로·크기 잔존",
         ],
         "note": "파일이 없어도 경로 흔적은 남는다. 다만 Shimcache 항목은 실행을 보장하지 않는다.",
     },
@@ -956,7 +956,7 @@ BUILTIN_QUESTION_PACKS: list[dict[str, object]] = [
         "event_ids": ["7045", "4697", "7040", "7036"],
         "references": [
             "MITRE ATT&CK T1543.003 Create or Modify System Process: Windows Service",
-            "System 로그 7045 — 새 서비스 설치",
+            "System 로그 7045: 새 서비스 설치",
         ],
         "note": "정상 소프트웨어도 서비스를 깐다. 실행 파일 경로와 서명 여부로 가린다.",
     },
@@ -970,7 +970,7 @@ BUILTIN_QUESTION_PACKS: list[dict[str, object]] = [
         "event_ids": ["5861"],
         "references": [
             "MITRE ATT&CK T1546.003 Event Triggered Execution: Windows Management Instrumentation Event Subscription",
-            "Microsoft-Windows-WMI-Activity/Operational 5861 — 영구 이벤트 소비자 등록",
+            "Microsoft-Windows-WMI-Activity/Operational 5861: 영구 이벤트 소비자 등록",
         ],
         "note": "파일이 남지 않는 지속성이다. 레지스트리·파일만 보면 놓친다.",
     },
@@ -1014,7 +1014,7 @@ BUILTIN_QUESTION_PACKS: list[dict[str, object]] = [
         "references": [
             "MITRE ATT&CK T1574.001 Hijack Execution Flow: DLL Search Order Hijacking",
             "MITRE ATT&CK T1574.002 DLL Side-Loading",
-            "Sysmon Event ID 7 — 이미지 로드",
+            "Sysmon Event ID 7: 이미지 로드",
         ],
         "note": "서명된 정상 실행 파일이 미끼로 쓰인다. 실행 파일이 아니라 옆에 놓인 DLL 을 본다.",
     },
@@ -1068,7 +1068,7 @@ BUILTIN_QUESTION_PACKS: list[dict[str, object]] = [
         "references": [
             "MITRE ATT&CK T1564.001 Hide Artifacts: Hidden Files and Directories",
             "MITRE ATT&CK T1564.004 NTFS File Attributes",
-            "Sysmon Event ID 15 — FileCreateStreamHash",
+            "Sysmon Event ID 15: FileCreateStreamHash",
         ],
         "note": "Zone.Identifier 같은 정상 스트림이 대부분이다. 크기가 큰 스트림부터 본다.",
     },
@@ -1152,7 +1152,7 @@ BUILTIN_QUESTION_PACKS: list[dict[str, object]] = [
         "artifact_kinds": ["browser-history", "browser-cache-entry", "browser-cookie-store-inventory"],
         "references": [
             "MITRE ATT&CK T1114.002 Email Collection: Remote Email Collection",
-            "Autopsy Recent Activity — Web History / Web Cookies",
+            "Autopsy Recent Activity: Web History / Web Cookies",
         ],
         "note": "본문은 서버에만 있다. 캐시 조각으로 제목 일부만 남는 경우가 많다.",
     },
@@ -1190,7 +1190,7 @@ BUILTIN_QUESTION_PACKS: list[dict[str, object]] = [
         "collections": ["artifacts", "indicators", "derived"],
         "artifact_kinds": ["memory", "memory-network", "browser-cache-inventory", "thumbnail-cache-media-candidate"],
         "references": [
-            "Chromium 시크릿 모드 — 디스크에 방문 기록 미기록",
+            "Chromium 시크릿 모드: 디스크에 방문 기록 미기록",
             "Volatility 3 windows.netscan / windows.memmap 로 잔존 문자열 확인",
         ],
         "note": "메모리나 페이지 파일에만 남는다. 재부팅 뒤 수집했다면 찾지 못하는 게 정상이다.",
@@ -1204,7 +1204,7 @@ BUILTIN_QUESTION_PACKS: list[dict[str, object]] = [
         "artifact_kinds": ["browser", "browser-history", "browser-session-storage-inventory"],
         "references": [
             "Chromium Web Data SQLite autofill 테이블",
-            "Autopsy Recent Activity — Web Form Autofill / Web Search",
+            "Autopsy Recent Activity: Web Form Autofill / Web Search",
         ],
         "note": "자동 완성 값에는 입력 시각과 횟수가 같이 있다. 첫 입력 시각이 중요할 때가 많다.",
     },
@@ -1230,7 +1230,7 @@ BUILTIN_QUESTION_PACKS: list[dict[str, object]] = [
         "collections": ["artifacts", "search", "timeline"],
         "artifact_kinds": ["browser-history", "browser-history-downloads", "generic-documents"],
         "references": [
-            "내부자 유출 조사 일반 절차 — 이탈 정황 확인",
+            "내부자 유출 조사 일반 절차: 이탈 정황 확인",
             "Chromium History SQLite keyword_search_terms 테이블",
         ],
         "note": "그 자체는 위법이 아니다. 자료 반출 시각과 겹치는지만 본다.",
@@ -1245,7 +1245,7 @@ BUILTIN_QUESTION_PACKS: list[dict[str, object]] = [
         "artifact_kinds": ["browser-history", "recent-shortcut", "browser-cache-entry"],
         "references": [
             "MITRE ATT&CK T1567 Exfiltration Over Web Service",
-            "파일 선택 대화상자 흔적 — OpenSavePidlMRU 레지스트리",
+            "파일 선택 대화상자 흔적: OpenSavePidlMRU 레지스트리",
         ],
         "note": "OpenSavePidlMRU 는 올리려고 고른 파일을 보여 준다. 실제 전송 성공은 보장하지 않는다.",
     },
@@ -1258,7 +1258,7 @@ BUILTIN_QUESTION_PACKS: list[dict[str, object]] = [
         "extensions": ["doc", "docx", "xlsx", "pptx", "hwp", "hwpx", "pdf"],
         "artifact_kinds": ["document-metadata-risk", "generic-documents", "document-lock-owner"],
         "references": [
-            "Office Open XML docProps/core.xml — creator / lastModifiedBy",
+            "Office Open XML docProps/core.xml: creator / lastModifiedBy",
             "ExifTool 문서 메타데이터 판독",
         ],
         "note": "작성자 값은 설치 당시 사용자 이름일 뿐이다. 바꿔 넣기도 쉽다.",
@@ -1314,7 +1314,7 @@ BUILTIN_QUESTION_PACKS: list[dict[str, object]] = [
         "extensions": ["xlsx", "csv", "txt", "docx", "hwp", "pdf"],
         "artifact_kinds": ["documents-db", "generic-documents", "media-ocr-docdb"],
         "references": [
-            "개인정보 보호법 제23조 — 민감정보 처리 제한",
+            "개인정보 보호법 제23조: 민감정보 처리 제한",
             "정규식 기반 식별자 탐지(주민등록번호·계좌·카드)",
         ],
         "note": "정규식은 오탐이 많다. 건수만 보고 단정하지 말고 표본을 직접 연다.",
@@ -1343,7 +1343,7 @@ BUILTIN_QUESTION_PACKS: list[dict[str, object]] = [
         "artifact_kinds": ["generic-documents", "recent-shortcut", "registry-office-mru"],
         "references": [
             "PDF Producer/Creator 메타데이터 판독",
-            "Microsoft Print to PDF 사용 흔적 — PrintService 채널",
+            "Microsoft Print to PDF 사용 흔적: PrintService 채널",
         ],
         "note": "Producer 값으로 어떤 프로그램에서 나왔는지 좁힌다. 원본 문서 경로는 안 남는다.",
     },
@@ -1355,7 +1355,7 @@ BUILTIN_QUESTION_PACKS: list[dict[str, object]] = [
         "collections": ["artifacts", "docs", "derived"],
         "artifact_kinds": ["lnk-link-info", "lnk-target-context-profile", "jumplist-entry", "ads-stream-candidate"],
         "references": [
-            "LNK LinkInfo — 로컬/네트워크 경로와 볼륨 일련번호",
+            "LNK LinkInfo: 로컬/네트워크 경로와 볼륨 일련번호",
             "Zone.Identifier ADS 의 HostUrl / ReferrerUrl",
         ],
         "note": "LNK 와 Zone.Identifier 가 서로 다른 출처를 가리키기도 한다. 둘 다 적어 둔다.",
@@ -1368,7 +1368,7 @@ BUILTIN_QUESTION_PACKS: list[dict[str, object]] = [
         "collections": ["timeline", "artifacts", "docs"],
         "artifact_kinds": ["usn", "recent-shortcut", "browser-history", "registry-usb", "cloud-sync-event"],
         "references": [
-            "내부자 유출 조사 일반 절차 — 퇴사 전후 구간 집중 분석",
+            "내부자 유출 조사 일반 절차: 퇴사 전후 구간 집중 분석",
             "MITRE ATT&CK T1074.001 Data Staged: Local Data Staging",
         ],
         "note": "구간을 먼저 정하고 그 안만 본다. 정상 인수인계 작업과 반출을 반드시 나눠 적는다.",
@@ -1382,8 +1382,8 @@ BUILTIN_QUESTION_PACKS: list[dict[str, object]] = [
         "artifact_kinds": ["eventlog", "registry", "windows-system"],
         "event_ids": ["6005", "6006", "6008", "1074", "7001", "7002"],
         "references": [
-            "System 로그 6005/6006/6008 — 로그 서비스 시작·정상 종료·비정상 종료",
-            "Microsoft-Windows-Kernel-General 12/13 — 시스템 시작·종료 시각",
+            "System 로그 6005/6006/6008: 로그 서비스 시작·정상 종료·비정상 종료",
+            "Microsoft-Windows-Kernel-General 12/13: 시스템 시작·종료 시각",
         ],
         "note": "조사관이 켠 시각이 섞인다. 압수 시점 이후의 부팅은 따로 표시해 둔다.",
     },
@@ -1396,8 +1396,8 @@ BUILTIN_QUESTION_PACKS: list[dict[str, object]] = [
         "artifact_kinds": ["eventlog", "userassist-entry", "activities", "registry-user-activity"],
         "event_ids": ["4800", "4801", "4802", "4803", "21", "23", "24", "25"],
         "references": [
-            "Windows Security 4800/4801 — 워크스테이션 잠금·잠금 해제",
-            "Microsoft-Windows-TerminalServices-LocalSessionManager/Operational 24/25 — 세션 끊김·재연결",
+            "Windows Security 4800/4801: 워크스테이션 잠금·잠금 해제",
+            "Microsoft-Windows-TerminalServices-LocalSessionManager/Operational 24/25: 세션 끊김·재연결",
         ],
         "note": "자동 작업도 로그를 남긴다. 사람 개입은 잠금 해제·대화형 로그온으로 뒷받침해야 한다.",
     },
@@ -1423,7 +1423,7 @@ BUILTIN_QUESTION_PACKS: list[dict[str, object]] = [
         "collections": ["timeline", "derived", "artifacts"],
         "artifact_kinds": ["timeline-correlation", "mobile-correlation-summary", "mobile-correlation-view"],
         "references": [
-            "SANS Super Timeline 방법론 — 다중 증거원 병합",
+            "SANS Super Timeline 방법론: 다중 증거원 병합",
             "plaso log2timeline.py / psort.py 로 통합 타임라인 생성",
         ],
         "note": "기기마다 시계가 어긋나 있다. 공통 사건 하나로 보정값을 먼저 구한다.",
@@ -1438,7 +1438,7 @@ BUILTIN_QUESTION_PACKS: list[dict[str, object]] = [
         "event_ids": ["4616"],
         "references": [
             "SYSTEM\\CurrentControlSet\\Control\\TimeZoneInformation",
-            "Windows Security 4616 — 시스템 시간 변경",
+            "Windows Security 4616: 시스템 시간 변경",
         ],
         "note": "이벤트 로그는 UTC, 파일시스템 표시는 현지시각인 경우가 많다. 보고서에 기준을 명시한다.",
     },
@@ -1466,7 +1466,7 @@ BUILTIN_QUESTION_PACKS: list[dict[str, object]] = [
         "artifact_kinds": ["media-audio", "media-video-audio-transcript"],
         "references": [
             "MITRE ATT&CK T1123 Audio Capture",
-            "통신비밀보호법 제3조 — 대화 녹음의 적법성 검토",
+            "통신비밀보호법 제3조: 대화 녹음의 적법성 검토",
         ],
         "note": "파일 이름에 녹음 시각이 들어가는 앱이 많다. 파일시스템 시각과 함께 적는다.",
     },
@@ -1583,7 +1583,7 @@ BUILTIN_QUESTION_PACKS: list[dict[str, object]] = [
         "references": [
             "MITRE ATT&CK T1071.001 Application Layer Protocol: Web Protocols",
             "MITRE ATT&CK T1573 Encrypted Channel",
-            "Sysmon Event ID 3 — 네트워크 연결",
+            "Sysmon Event ID 3: 네트워크 연결",
         ],
         "note": "일정한 간격이 핵심 단서다. 정상 업데이트 통신도 주기적이니 목적지로 가린다.",
     },
@@ -1597,7 +1597,7 @@ BUILTIN_QUESTION_PACKS: list[dict[str, object]] = [
         "event_ids": ["4688", "1000", "1001"],
         "references": [
             "MITRE ATT&CK T1190 Exploit Public-Facing Application",
-            "Application 로그 1000/1001 — 응용 프로그램 오류·WER 보고",
+            "Application 로그 1000/1001: 응용 프로그램 오류·WER 보고",
         ],
         "note": "서버 프로세스가 명령창을 띄운 기록이 결정적이다. 충돌 보고도 같이 본다.",
     },
@@ -1611,7 +1611,7 @@ BUILTIN_QUESTION_PACKS: list[dict[str, object]] = [
         "artifact_kinds": ["defender-support-log", "eventlog-detection", "eventlog"],
         "event_ids": ["1006", "1007", "1015", "1116", "1117"],
         "references": [
-            "Microsoft-Windows-Windows Defender/Operational 1116/1117 — 탐지·조치",
+            "Microsoft-Windows-Windows Defender/Operational 1116/1117: 탐지·조치",
             "MpCmdRun.log / MPLog 지원 로그 분석",
         ],
         "note": "조치 성공으로 끝난 건은 흔하다. 실패·허용 처리된 건부터 골라 본다.",
@@ -1641,7 +1641,7 @@ BUILTIN_QUESTION_PACKS: list[dict[str, object]] = [
         "event_ids": ["4624", "4625", "4648", "4768"],
         "references": [
             "MITRE ATT&CK T1078 Valid Accounts",
-            "Windows Security 4624 — 원본 네트워크 주소 필드",
+            "Windows Security 4624: 원본 네트워크 주소 필드",
         ],
         "note": "본인의 다른 단말과 구분하기 어렵다. 단말 지문(호스트명·IP·시간대)을 모아 판단한다.",
     },
@@ -1656,8 +1656,8 @@ BUILTIN_QUESTION_PACKS: list[dict[str, object]] = [
         "event_ids": ["3008", "22"],
         "references": [
             "MITRE ATT&CK T1071.004 Application Layer Protocol: DNS",
-            "Microsoft-Windows-DNS-Client/Operational 3008 — DNS 질의 완료",
-            "Sysmon Event ID 22 — DNS 질의",
+            "Microsoft-Windows-DNS-Client/Operational 3008: DNS 질의 완료",
+            "Sysmon Event ID 22: DNS 질의",
         ],
         "note": "DNS 클라이언트 로그는 기본 비활성이다. 없으면 Sysmon·프록시 로그로 대체한다.",
     },
@@ -1671,7 +1671,7 @@ BUILTIN_QUESTION_PACKS: list[dict[str, object]] = [
         "artifact_kinds": ["memory-network", "firewall-log", "firewall-w3c-rows", "eventlog"],
         "event_ids": ["5156", "5157"],
         "references": [
-            "Windows Security 5156/5157 — 필터링 플랫폼 연결 허용·차단",
+            "Windows Security 5156/5157: 필터링 플랫폼 연결 허용·차단",
             "Volatility 3 windows.netscan 플러그인",
         ],
         "note": "5156 은 기본 감사에서 꺼져 있고 켜져 있으면 양이 엄청나다. 목적지로 먼저 좁힌다.",
@@ -1685,7 +1685,7 @@ BUILTIN_QUESTION_PACKS: list[dict[str, object]] = [
         "artifact_kinds": ["registry-network-share", "eventlog", "registry"],
         "event_ids": ["5142", "5143", "5144", "5140"],
         "references": [
-            "Windows Security 5142/5143/5144 — 네트워크 공유 추가·변경·삭제",
+            "Windows Security 5142/5143/5144: 네트워크 공유 추가·변경·삭제",
             "MITRE ATT&CK T1021.002 Remote Services: SMB/Windows Admin Shares",
         ],
         "note": "기본 관리 공유와 사용자가 만든 공유를 구분한다. 권한이 Everyone 인지 본다.",
@@ -1699,7 +1699,7 @@ BUILTIN_QUESTION_PACKS: list[dict[str, object]] = [
         "artifact_kinds": ["registry", "eventlog", "windows-installed-program"],
         "event_ids": ["307", "842"],
         "references": [
-            "Microsoft-Windows-PrintService/Operational 307 — 인쇄 작업",
+            "Microsoft-Windows-PrintService/Operational 307: 인쇄 작업",
             "레지스트리 Print\\Printers 및 Devices 키",
         ],
         "note": "연결 이력은 남아도 무엇을 뽑았는지는 따로 봐야 한다. 복합기 자체 로그도 확인한다.",
@@ -1714,7 +1714,7 @@ BUILTIN_QUESTION_PACKS: list[dict[str, object]] = [
         "artifact_kinds": ["eventlog", "registry", "firewall-log"],
         "event_ids": ["4946", "4947", "4948", "4950", "2004", "2005", "2006"],
         "references": [
-            "Windows Security 4946/4947/4948 — 방화벽 규칙 추가·변경·삭제",
+            "Windows Security 4946/4947/4948: 방화벽 규칙 추가·변경·삭제",
             "MITRE ATT&CK T1562.004 Impair Defenses: Disable or Modify System Firewall",
         ],
         "note": "설치 프로그램이 규칙을 자동 추가한다. 추가된 포트와 프로그램 경로로 가린다.",
@@ -1743,7 +1743,7 @@ BUILTIN_QUESTION_PACKS: list[dict[str, object]] = [
         "artifact_kinds": ["windows-mounted-device", "shellbag-entry", "registry-usb", "jumplist-entry"],
         "event_ids": ["6416"],
         "references": [
-            "레지스트리 MountedDevices — 볼륨 GUID 와 드라이브 문자 매핑",
+            "레지스트리 MountedDevices: 볼륨 GUID 와 드라이브 문자 매핑",
             "MITRE ATT&CK T1025 Data from Removable Media",
         ],
         "note": "볼륨 이름과 일련번호로 장치를 특정한다. 드라이브 문자만으로는 같은 장치가 아니다.",
@@ -1897,7 +1897,7 @@ BUILTIN_QUESTION_PACKS: list[dict[str, object]] = [
         "collections": ["artifacts", "derived"],
         "artifact_kinds": ["mobile", "ios-backup-metadata", "ios-keychain-inventory", "android-app-data"],
         "references": [
-            "iOS 백업 Info.plist — Device Name / IMEI / Phone Number",
+            "iOS 백업 Info.plist: Device Name / IMEI / Phone Number",
             "Android build.prop 및 계정 데이터베이스(accounts.db)",
         ],
         "note": "기기 소유자와 사용자는 다를 수 있다. 로그인 계정과 사용 패턴을 함께 적는다.",
@@ -1993,7 +1993,7 @@ BUILTIN_QUESTION_PACKS: list[dict[str, object]] = [
         "collections": ["search", "artifacts", "docs"],
         "artifact_kinds": ["chat-message", "mobile-message", "email-message", "kakaotalk-message"],
         "references": [
-            "통합 검색 — 대화·메일·문서 본문 동시 질의",
+            "통합 검색: 대화·메일·문서 본문 동시 질의",
             "MITRE ATT&CK T1114.001 Email Collection: Local Email Collection",
         ],
         "note": "은어나 줄임말이 쓰인다. 사건 관계자가 쓰는 표현을 받아 키워드에 더한다.",
@@ -2020,8 +2020,8 @@ BUILTIN_QUESTION_PACKS: list[dict[str, object]] = [
         "artifact_kinds": ["eventlog", "userassist-entry", "registry-user-activity", "activities"],
         "event_ids": ["4624", "4634", "4647", "4800", "4801"],
         "references": [
-            "Windows Security 4624/4634 — 로그온·로그오프",
-            "Windows Security 4800/4801 — 잠금·잠금 해제",
+            "Windows Security 4624/4634: 로그온·로그오프",
+            "Windows Security 4800/4801: 잠금·잠금 해제",
         ],
         "note": "PC 를 켜 둔 것과 일한 것은 다르다. 입력 흔적이 있는 구간만 근무로 본다.",
     },
@@ -2034,7 +2034,7 @@ BUILTIN_QUESTION_PACKS: list[dict[str, object]] = [
         "artifact_kinds": ["registry-network-profile", "eventlog", "cloud-location", "media-exif-gps-map"],
         "event_ids": ["10000", "10001"],
         "references": [
-            "Microsoft-Windows-NetworkProfile/Operational 10000/10001 — 네트워크 연결·해제",
+            "Microsoft-Windows-NetworkProfile/Operational 10000/10001: 네트워크 연결·해제",
             "사내 출입통제 시스템 기록(별도 제출 자료)",
         ],
         "note": "단말 기록은 사람의 위치가 아니다. 출입기록 등 다른 자료와 반드시 교차한다.",
@@ -2050,7 +2050,7 @@ BUILTIN_QUESTION_PACKS: list[dict[str, object]] = [
         "event_ids": ["4624", "8001"],
         "references": [
             "MITRE ATT&CK T1133 External Remote Services",
-            "Microsoft-Windows-WLAN-AutoConfig/Operational 8001 — 연결된 SSID",
+            "Microsoft-Windows-WLAN-AutoConfig/Operational 8001: 연결된 SSID",
         ],
         "note": "집 와이파이 SSID 로 재택을 가린다. 노트북을 두고 간 날과 구분해야 한다.",
     },
@@ -2063,7 +2063,7 @@ BUILTIN_QUESTION_PACKS: list[dict[str, object]] = [
         "artifact_kinds": ["timeline-correlation", "eventlog"],
         "event_ids": ["4624", "4647"],
         "references": [
-            "SANS Super Timeline 방법론 — 외부 로그 병합",
+            "SANS Super Timeline 방법론: 외부 로그 병합",
             "출입통제·VPN 접속 기록 대조",
         ],
         "note": "출입은 있는데 PC 사용이 없는 날이 더 중요할 수 있다. 양쪽 시계 차이를 먼저 보정한다.",
@@ -2077,9 +2077,9 @@ BUILTIN_QUESTION_PACKS: list[dict[str, object]] = [
         "artifact_kinds": ["eventlog", "activities", "userassist-entry"],
         "event_ids": ["4800", "4802", "4803", "42", "1"],
         "references": [
-            "Windows Security 4802/4803 — 화면 보호기 호출·해제",
-            "Microsoft-Windows-Kernel-Power 42 — 절전 모드 진입",
-            "Microsoft-Windows-Power-Troubleshooter 1 — 절전 복귀",
+            "Windows Security 4802/4803: 화면 보호기 호출·해제",
+            "Microsoft-Windows-Kernel-Power 42: 절전 모드 진입",
+            "Microsoft-Windows-Power-Troubleshooter 1: 절전 복귀",
         ],
         "note": "잠그지 않고 자리를 비우면 기록이 안 남는다. 공백만으로 부재를 단정하지 않는다.",
     },
@@ -2091,7 +2091,7 @@ BUILTIN_QUESTION_PACKS: list[dict[str, object]] = [
         "collections": ["artifacts", "docs", "search"],
         "artifact_kinds": ["browser-history", "generic-documents", "email-message", "recent-shortcut"],
         "references": [
-            "내부 감사 일반 절차 — 겸업·이해충돌 확인",
+            "내부 감사 일반 절차: 겸업·이해충돌 확인",
             "Chromium History 및 최근 문서 목록 대조",
         ],
         "note": "업무 관련 조사일 수도 있다. 문서 내용을 보고 판단하고 추정은 따로 표시한다.",

@@ -298,7 +298,7 @@ export function TimelineStrip({ runId }: { runId: string }) {
                 data-bar-index={index}
                 data-selected={index >= lo && index <= hi ? "" : undefined}
                 data-anchor={keyAnchor && keyAnchor.startMs === bucket.startMs ? "" : undefined}
-                aria-label={`${label} — 시작과 끝 막대를 눌러 구간 보기`}
+                aria-label={`${label}: 시작과 끝 막대를 눌러 구간 보기`}
                 title={label}
                 tabIndex={index === active ? 0 : -1}
                 onFocus={() => setActive(index)}
@@ -321,7 +321,7 @@ export function TimelineStrip({ runId }: { runId: string }) {
                   if (event.detail !== 0) return;
                   if (keyAnchor === null) {
                     setKeyAnchor(bucket);
-                    announce(`${label} — 이 구간을 시작으로 잡았습니다. 끝 구간에서 Enter`);
+                    announce(`${label}: 이 구간을 시작으로 잡았습니다. 끝 구간에서 Enter`);
                     return;
                   }
                   const anchor = keyAnchor;

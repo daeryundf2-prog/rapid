@@ -59,6 +59,20 @@ class MobileExportTimeTests(unittest.TestCase):
     def test_a_value_that_is_no_certain_time_is_none(self) -> None:
         self.assertEqual(self.calls("0", "726849000", "726849000.5", "yesterday", "2/30/2024 1:30:00 AM(UTC+0)"), [("", "zero-is-unset"), ("", "epoch-unrecorded"), ("", "epoch-unrecorded"), ("", "unparsed"), ("", "unparsed")])
 
+    def test_a_cell_that_is_no_time_gives_way_to_the_next_time_column(self) -> None:
+        for header, cells, expected, unread in (
+            (["Timestamp", "Date"], ["0", "2024-01-15 10:00:00"], "2024-01-15T10:00:00", "0 (zero-is-unset)"),
+            (["Timestamp", "Date", "Time"], ["0", "2024-01-15", "10:00:00"], "2024-01-15T10:00:00", "0 (zero-is-unset)"),
+            (["Date Unixtime", "Timestamp"], ["0", "2024-01-15T01:30:00Z"], "2024-01-15T01:30:00Z", "0 (zero-is-unset)"),
+            (["Timestamp", "Date", "Created"], ["0", "yesterday", "2024-01-15 10:00:00"], "2024-01-15T10:00:00", "0 (zero-is-unset); yesterday (unparsed)"),
+            (["Timestamp", "Date"], ["2024-01-15 10:00:00", "0"], "2024-01-15T10:00:00", None),
+        ):
+            with self.subTest(header=header, cells=cells):
+                (row,) = self.rows("Calls.csv", [["Number", "Call Type", *header], ["010", "Incoming", *cells]], "mobile-call")
+                self.assertEqual((str(row["timestamp"]).replace("+00:00", "Z"), row.get("timestamp_unread_raw")), (expected, unread))
+        (row,) = self.rows("Calls.csv", [["Number", "Call Type", "Timestamp", "Date"], ["010", "Incoming", "0", "yesterday"]], "mobile-call")
+        self.assertEqual((row["timestamp"], row["timestamp_raw"], row["timestamp_status"]), ("", "0", "zero-is-unset"))
+
     def test_a_date_alone_gets_no_clock(self) -> None:
         self.assertEqual(self.calls("2024-01-15", "20240115"), [("2024-01-15", OPEN)] * 2)
 

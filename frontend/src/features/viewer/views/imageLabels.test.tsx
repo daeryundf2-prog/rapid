@@ -80,7 +80,7 @@ describe("② OCR queued but never run", () => {
     // The plan stays queued-not-run (parse time); the stored batch row is what happened since.
     showImage({ ...HINTS, ocr_sidecar: { text: "", source: "analysis", analysis_id: "abcdef1234567" } });
     const note = screen.getByTestId("ocr-none").textContent ?? "";
-    expect(note).toBe("OCR 실행됨 — 텍스트를 찾지 못했습니다 (분석 abcdef12).");
+    expect(note).toBe("OCR 실행됨: 텍스트를 찾지 못했습니다 (분석 abcdef12).");
     expect(note).not.toContain("미실행");
   });
 });
@@ -109,13 +109,13 @@ describe("④ an equal pHash is not a duplicate", () => {
   it("labels the bucket and each pHash match as 검증 필요 unless colours or file hashes agree", () => {
     showImage(HINTS);
     expect(document.querySelector("figcaption")?.textContent).toContain(
-      "유사 묶음 0f0f0f0f(pHash만 — 검증 필요)",
+      "유사 묶음 0f0f0f0f(pHash만: 검증 필요)",
     );
-    expect(similarityLabel("phash-color-differs", false)).toBe("유사(검증 필요) — 색 분포 다름");
+    expect(similarityLabel("phash-color-differs", false)).toBe("유사(검증 필요): 색 분포 다름");
     expect(similarityLabel("phash-only", false)).toBe("유사(검증 필요)");
     expect(similarityLabel(undefined, false)).toBe("유사(검증 필요)");
     // #117 review P3-b: the 2×2 check cannot tell two pages of one template apart.
-    expect(similarityLabel("phash-and-color", false)).toBe("유사(pHash·색 분포 일치 — 검증 필요)");
+    expect(similarityLabel("phash-and-color", false)).toBe("유사(pHash·색 분포 일치: 검증 필요)");
     expect(similarityLabel("phash-only", true)).toBe("같은 해시(동일 내용)");
   });
 });
@@ -151,7 +151,7 @@ describe("⑤ the file-system time names its kind and zone", () => {
     const text = document.body.textContent ?? "";
     // #117 review P3-a: a run usually reads the evidence in place, so not "사본".
     expect(text).toContain(
-      "파일 수정 시각(파일 시스템 mtime, 분석한 파일 기준 — 사본이면 복사 시각일 수 있음)",
+      "파일 수정 시각(파일 시스템 mtime, 분석한 파일 기준: 사본이면 복사 시각일 수 있음)",
     );
     expect(text).not.toContain("취득 사본 수정 시각");
     expect(text).not.toContain("2026-11-29T03:17:41.781792+00:00");

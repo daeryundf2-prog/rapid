@@ -30,13 +30,8 @@ from rapidtriage.core.case_db import CaseDatabase
 from rapidtriage.core.case_db.helpers import normalize_path_for_db
 from rapidtriage.core.docs import run_docs_search
 from rapidtriage.core.indicators import build_indicator_summary, url_indicator_status
-from rapidtriage.core.reporting import (
-    append_candidate_rows,
-    build_processing_decision_rows,
-)
 from rapidtriage.core.rules import load_rule_set
 from rapidtriage.core.run import timeline_reference_time
-from rapidtriage.core.run.markdown import build_disclosure_section
 from rapidtriage.core.run.scheduler import build_parser_scheduler_manifest
 from rapidtriage.core.run.steps import apply_row_truncation_warnings
 from rapidtriage.core.run.summary import (
@@ -45,6 +40,7 @@ from rapidtriage.core.run.summary import (
     derive_counts,
     summarize_file_candidates,
 )
+from rapidtriage.core.run_report import build_run_report
 from rapidtriage.core.timeline import (
     TimelineBuilder,
     TimelineStats,
@@ -243,7 +239,7 @@ class ArtifactIdTests(unittest.TestCase):
         self.assertEqual(len(set(twins)), 3)
         self.assertEqual(twins[1], twins[0] + "-2")
         self.assertEqual(twins, self.ids([row("A", 5), row("A", 6), row("A", 7)]))
-        self.assertEqual(ARTIFACT_ID_SCHEME, "content-sha256-v3")
+        self.assertEqual(ARTIFACT_ID_SCHEME, "content-sha256-v4")
 
 
 # --- 5. warning wording / counts, synthetic-media coverage --------------------------------
@@ -252,13 +248,16 @@ class ArtifactIdTests(unittest.TestCase):
 class WarningLevelTests(unittest.TestCase):
     def test_step_rows_print_their_own_level_and_notices_are_not_issues(self) -> None:
         steps = [
-            {"name": "artifacts-email", "warning_level": "notice", "warning_messages": ["email: 수집된 행 없음", "email: 메일 폴더 없음"]},
-            {"name": "docs", "warning_level": "warning", "warning_messages": ["문서 8건: 크기 상한 초과로 본문 미추출 (too-large)"]},
+            {"name": "artifacts-email", "status": "completed", "artifact_count": 0, "warning_level": "notice", "warning_messages": ["email: 수집된 행 없음", "email: 메일 폴더 없음"]},
+            {"name": "artifacts-linux-system", "status": "completed", "artifact_count": 0, "warning_level": "notice", "warning_messages": ["linux-system: 수집된 행 없음"]},
+            {"name": "docs", "status": "completed", "warning_level": "warning", "warning_messages": ["문서 8건: 크기 상한 초과로 본문 미추출 (too-large)"]},
         ]
-        rows = build_processing_decision_rows(steps, {})
-        self.assertIn("이메일(PST·ICS 포함) [알림]: 메일 폴더 없음", rows)
-        self.assertFalse(any("수집된 행 없음" in row for row in rows))
-        self.assertIn("문서 검색·색인 [경고]: 문서 8건: 크기 상한 초과로 본문 미추출 (too-large)", rows)
+        report = build_run_report({"steps": steps})
+        self.assertIn("다음 1개 항목은 확인했으나 증거에서 해당 기록을 찾지 못했습니다: Linux 시스템.", report)
+        self.assertIn("- 이메일(PST·ICS 포함): 메일 폴더 없음.", report)
+        self.assertNotIn("수집된 행 없음", report)
+        self.assertRegex(report, r"문서 검색·색인: 문서 8건.*크기 상한")
+        self.assertNotIn("too-large", report)
         warnings = [{"step": "a", "level": "notice"}, {"step": "b", "level": "warning"}, {"step": "c", "level": "notice"}]
         self.assertEqual(count_warning_levels(warnings), (1, 2))
         counts = derive_counts({"processing": {"warning_count": 3, "warnings": warnings}, "steps": [{"parser_error_count": 1}]})
@@ -310,20 +309,19 @@ class ReportCopyTimeTests(unittest.TestCase):
             {"path": "C:/e/b.db", "categories": ["databases"], "size": 1, "modified_at": "2026-10-09T00:55:53+00:00",
              "modified_at_origin": "acquisition-copy", "fs_modified_at": "2025-01-02T03:04:05+00:00"},
         ], limit=5)
-        lines: list[str] = []
-        append_candidate_rows(lines, items)
-        self.assertIn("수정 시각: 취득 사본(원본 아님)", lines[0])
-        self.assertNotIn("2026-10-09", lines[0])
-        self.assertIn("수정 시각 2025-01-02T03:04:05+00:00", lines[1])
+        report = build_run_report({"highlights": {"recent_file_candidates": items, "large_file_candidates": items}})
+        self.assertNotIn("2026-10-09", report)
+        self.assertRegex(report, r"a\.db` \| .* \| 사본의 시각뿐임 \|")
+        self.assertRegex(report, r"b\.db` \| .* \| 2025-01-02 12:04:05 \|")
+        recent = report.partition("### 최근에 수정된 파일")[2].partition("### 큰 파일")[0]
+        self.assertNotIn("a.db", recent)
 
     def test_disclosures_explain_atime_may_reflect_tool_reads(self) -> None:
         disclosures = build_run_disclosures(
             files_payload={"summary": {"time_origin": "acquisition-copy"}}, docs_payload={}, timeline_payload={},
             indicators_payload={}, artifact_payloads={}, steps=[],
         )
-        section = build_disclosure_section(disclosures)
-        self.assertIn("마지막 접근 시각", section)
-        self.assertIn("이 도구가 파일을 읽은 시각", section)
+        self.assertRegex(build_run_report({"disclosures": disclosures}), r"마지막 접근 시각은 분석 중 파일을 읽으면서 바뀔 수 있으므로")
 
 
 # --- 9. EVTX undecodable names, memory IPs, scheduler label ---------------------------------

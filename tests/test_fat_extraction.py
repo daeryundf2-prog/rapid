@@ -27,7 +27,7 @@ from rapidtriage.core.e01_native import NativeImageError, RawMediaHandle
 from rapidtriage.core.e01_native.fat_volume import SKIP_REASONS, ClusterMap
 from rapidtriage.core.evidence import identify_evidence
 from rapidtriage.core.files import run_files_scan
-from rapidtriage.core.timeline.file_events import extract_file_events
+from rapidtriage.core.timeline.file_events import iter_file_events
 from tests import ntfs_volume_gen
 from tests.ewf_writer import write_e01
 from tests.fat_volume_gen import (
@@ -81,13 +81,12 @@ class ExtractionCase(unittest.TestCase):
     def possibly_reused(self, image: bytes) -> dict[str, tuple[int, bool]]:
         """``(clusters another file may have written, whether the first is one of them)`` by file name."""
         result = self.extract(image)
-        reused = result["deleted_reused"]
-        self.assertEqual(reused.get("files", []), [])
+        reused = result["deleted_possibly_reused"]
         if reused:
             self.assertIn("확인되지 않습니다", native_recovered_manifest(self.tree, result, [])["extraction_notes_ko"][-1])
         return {
             row["name"].partition("-")[2]: (row["possibly_reused_clusters"], row["start_reused"])
-            for row in reused.get("possible_files", [])
+            for row in reused.get("files", [])
         }
 
 
@@ -621,7 +620,7 @@ class ImageRouteTests(ExtractionCase):
                 (row["fs_modified_at"], row["fs_accessed_at"], row["fs_timezone"], row["size"]),
                 ("2024-05-01T12:34:56", "2024-05-01", "local-unknown", 900),
             )
-        events = [event for event in extract_file_events(payload, root) if "지운 사진" in event["path"]]
+        events = [event for event in iter_file_events(payload, root) if "지운 사진" in event["path"]]
         self.assertEqual({(event["timezone"], event["details"]["is_deleted"]) for event in events}, {("local-unknown", True)})
         self.assertIn("날짜만 기록됨", next(event["summary"] for event in events if event["timestamp_kind"] == "accessed"))
 

@@ -27,6 +27,7 @@ from .values import (
     parse_size,
     resolve_time,
 )
+from .wall_clocks import Window, inside_sql
 
 MAX_HASHSETS = 8
 AFTER_HOURS_START = 22
@@ -128,6 +129,8 @@ class CompileContext:
     uses_review: bool = False
     zone_undetermined: int = 0
     recorded_days: int = 0
+    # WHY: the ranges asked for; evidence times of unknown zone at their limits are counted once the result is there.
+    undecided_windows: list[Window] = field(default_factory=list)
     fixed_offset_note: str = ""
     _marks: list[Mapping[str, object]] | None = None
 
@@ -135,15 +138,13 @@ class CompileContext:
         if message not in self.warnings:
             self.warnings.append(message)
 
-    def warn_undetermined_times(self, *, days_decided: bool = False) -> None:
-        """Say how many indexed times a time condition cannot decide; a range decides (``days_decided``) the days of a known zone."""
+    def warn_undetermined_times(self) -> None:
+        """The hour of the evidence clock and gaps need UTC instants; say how many indexed times are none."""
         if self.fixed_offset_note:
             self.warn(self.fixed_offset_note)
-        undecided = self.zone_undetermined - (self.recorded_days if days_decided else 0)
-        if undecided:
-            what = "시간대를 알 수 없는 현지 시각과 날짜" if days_decided else "시간대를 알 수 없는 현지 시각과 날짜만 있는 기록"
+        if self.zone_undetermined:
             self.warn(
-                f"{what} {undecided:,}건은 시간 조건으로 판정하지 않아 결과에서 빠집니다"
+                f"시간대를 알 수 없는 현지 시각과 날짜만 있는 기록 {self.zone_undetermined:,}건은 시간 조건으로 판정하지 않아 결과에서 빠집니다"
             )
 
 
@@ -351,7 +352,6 @@ class Compiler:
                 self.ctx.warn("시간 범위의 길이가 0입니다(그 한 순간만 찾습니다)")
         if not negated and top and self.ctx.time_range is None:
             self.ctx.time_range = (low, high)
-        self.ctx.warn_undetermined_times(days_decided=True)
         parts: list[str] = []
         params: list[object] = []
         # A recorded day (``ts_day``: its first ms) is in every range that overlaps it.
@@ -364,7 +364,22 @@ class Compiler:
                 clauses.append(f"{column} <= ?")
                 params.append(high)
             parts.append(f"({' AND '.join(clauses)})")
-        return " OR ".join(parts), params
+        return self._with_wall_clocks(" OR ".join(parts), params, [low, high], negated)
+
+    def _with_wall_clocks(
+        self, instants: str, params: list[object], windows: list[int | None], negated: bool
+    ) -> tuple[str, list[object]]:
+        """``instants`` or a time of unknown zone that lies in one of ``windows`` (low, high, ...) whatever its zone."""
+        if self.ctx.fixed_offset_note:
+            self.ctx.warn(self.ctx.fixed_offset_note)
+        if self.ctx.zone_undetermined <= self.ctx.recorded_days:
+            return instants, params
+        asked = [Window(low, high) for low, high in zip(windows[::2], windows[1::2], strict=True)]
+        if self.mode == "set":
+            self.ctx.undecided_windows.extend(window for window in asked if window not in self.ctx.undecided_windows)
+        # WHY: NOT turns the clause around, and an undecided timestamp belongs to neither side.
+        walls, wall_params = inside_sql("d.ts_wall", asked, undecided=negated)
+        return f"(({instants}) OR (d.ts_day IS NULL AND ({walls})))", [*params, *wall_params]
 
     def field_around(self, term: Term, value: Value, negated: bool, top: bool) -> tuple[str, list[object]]:
         items = _items(value)
@@ -376,7 +391,8 @@ class Compiler:
             raise QueryError("around: 기간은 최대 7d입니다", items[-1].pos)
         if window == 0:
             self.ctx.warn("around: 기간이 0이라 기준 행과 같은 시각만 찾습니다")
-        self.ctx.warn_undetermined_times()
+        if self.ctx.recorded_days:
+            self.ctx.warn(f"날짜만 있는 기록 {self.ctx.recorded_days:,}건은 기준 시각과의 간격을 알 수 없어 결과에서 빠집니다")
         times = self.reference_times(reference, items[0].pos or term.pos)
         spans: list[list[int]] = []
         for millis in times:
@@ -393,7 +409,8 @@ class Compiler:
         if not negated and top and self.ctx.time_range is None:
             self.ctx.time_range = (spans[0][0], spans[-1][1])
         params: list[object] = [bound for span in spans for bound in span]
-        return " OR ".join("(d.ts BETWEEN ? AND ?)" for _ in spans), params
+        clauses = ["(d.ts BETWEEN ? AND ?)" for _ in spans]
+        return self._with_wall_clocks(" OR ".join(clauses), params, list(params), negated)
 
     def reference_times(self, reference: str, position: int) -> list[int]:
         connection = self.ctx.connection

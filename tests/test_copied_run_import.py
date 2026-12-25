@@ -86,7 +86,9 @@ class CopiedRunImportTests(unittest.TestCase):
         shutil.copytree(self.original, copy)
         run_id = self.store.import_completed_run(copy).run_id
         state = json.loads(self.store.state_path.read_text(encoding="utf-8"))
-        # WHY: the earlier run list schema replaced output_dir and kept the outputs as the summary recorded them.
+        # WHY: the earlier run list schema replaced output_dir, kept the outputs as the summary recorded them and named no
+        # recorded folder.
+        del state["runs"][0]["summary"]["recorded_output_dir"]
         state["runs"][0]["summary"]["outputs"] = json.loads(
             (copy / "rapidtriage-run-summary.json").read_text(encoding="utf-8")
         )["outputs"]

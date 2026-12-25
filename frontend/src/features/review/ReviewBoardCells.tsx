@@ -40,7 +40,6 @@ export function boardReportCell(row: GridRow): ReactNode {
   );
 }
 
-/** 판정자 cell: the stored name; "이름 없음" quiet so a named reviewer reads first. */
 export function boardReviewerCell(label: string): ReactNode {
   return label === UNNAMED_REVIEWER_LABEL ? <span className="review-board-muted">{label}</span> : label;
 }

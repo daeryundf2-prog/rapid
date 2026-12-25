@@ -1,8 +1,7 @@
 import { useQuery } from "@tanstack/react-query";
 import { getRunSummary } from "../../api/runs";
 import { chipToneOf, ToneChip } from "../../components/ToneChip";
-import { DisclosuresCard } from "../dashboard/cards";
-import { disclosureDigest, disclosureItems, runWarnings } from "../dashboard/disclosures";
+import { useRunWithoutResults } from "../../state/hooks";
 import { formatCount } from "../grid/gridUtils";
 import { stepNameLabel, stepStatusLabel, stepWarningLabel } from "./stepLabels";
 
@@ -128,23 +127,15 @@ function StepTable({
   );
 }
 
-export function StepList({ runId, planned = false }: { runId: string; planned?: boolean }) {
+export function StepList({ runId }: { runId: string }) {
+  const noResults = useRunWithoutResults(runId);
   const summary = useQuery({
     queryKey: ["run-summary", runId],
     queryFn: () => getRunSummary(runId),
+    enabled: !noResults,
     retry: false,
   });
   const steps = (summary.data?.steps ?? []) as Array<Record<string, unknown>>;
-  const disclosures = disclosureItems(summary.data);
-  const warnings = runWarnings(summary.data);
-  if (planned) {
-    return disclosures.length || warnings.length ? (
-      <details className="process-plan-disclosures" data-testid="process-disclosures">
-        <summary data-testid="step-list.button.summary">{disclosureDigest(summary.data)}</summary>
-        <DisclosuresCard items={disclosures} warnings={warnings} />
-      </details>
-    ) : null;
-  }
   const timed = steps.some((step) => elapsedText(step) !== "");
   const quiet = steps.filter(isQuietStep);
   const attention = steps.filter((step) => !isQuietStep(step));
@@ -163,15 +154,9 @@ export function StepList({ runId, planned = false }: { runId: string; planned?: 
           </p>
         ) : null}
       </div>
-      {disclosures.length || warnings.length ? (
-        <details className="process-plan-disclosures" data-testid="process-disclosures">
-          <summary data-testid="step-list.button.summary-2">{disclosureDigest(summary.data)}</summary>
-          <DisclosuresCard items={disclosures} warnings={warnings} />
-        </details>
-      ) : null}
       {steps.length === 0 ? (
         <p className="analysis-desc">
-          {summary.isPending
+          {summary.isLoading
             ? "단계 목록을 불러오는 중…"
             : summary.isError
               ? `단계 목록을 불러오지 못했습니다: ${summary.error.message}`

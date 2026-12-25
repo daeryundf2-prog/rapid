@@ -42,6 +42,7 @@ import {
   NO_ACTIVE_IMAGE_REASON,
 } from "../explorers/MediaExplorerPanel";
 import { useRoute, useSelection, useViewerTarget } from "../grid/adapter";
+import { baseName } from "../grid/columns/common";
 import { buildViewerTarget } from "../grid/gridCommands";
 import { PAGE_SIZE, useCollectionQuery } from "../grid/useCollectionQuery";
 import { MediaBlurToggle, RelatedMediaBadge } from "../review/MediaTools";
@@ -306,9 +307,7 @@ export function ThumbnailView() {
     activeRef?.collection === "artifacts"
       ? activeRef.locator.replace("/artifacts/", `/${activeRef.kind}/`)
       : (activeRef?.locator ?? null);
-  const activeName = activeRow
-    ? (activeRow.sourcePath ?? activeRow.title).split(/[\\/]/).pop() || activeRow.title
-    : "";
+  const activeName = activeRow ? baseName(activeRow.sourcePath) || activeRow.title : "";
   const togglePanel = (mode: MediaPanelMode) => {
     const next = panel === mode ? null : mode;
     setPanel(next);
@@ -429,9 +428,7 @@ export function ThumbnailView() {
         <RelatedMediaBadge
           runId={runId ?? null}
           path={activeRow?.sourcePath ?? null}
-          name={
-            activeRow ? (activeRow.sourcePath ?? activeRow.title).split(/[\\/]/).pop() || activeRow.title : ""
-          }
+          name={activeRow ? baseName(activeRow.sourcePath) || activeRow.title : ""}
         />
       </div>
       {thumbsOff ? (

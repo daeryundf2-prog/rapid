@@ -273,6 +273,11 @@ class RapidTriageTimelineTests(unittest.TestCase):
         self.assertIn("!\\[x](", rows[1])
         self.assertIn(script, events[0]["summary"])
 
+    def test_the_evidence_time_zone_name_stays_on_its_report_line(self) -> None:
+        zone = {"name": "Korea`\n## Forged\u202e", "utc_offset": "+09:00", "bias_minutes": -540}
+        lines = build_timeline_report({"summary": {"timezone": {"evidence_timezone": zone}}, "inputs": {}, "events": []}).split("\n")
+        self.assertIn("- 증거 시스템 시간대: ``Korea`␊## Forged[U+202E]`` (UTC+09:00, bias -540 min, 레지스트리 보고)", lines)
+
     def _event_timestamp(self, event: dict[str, Any]) -> datetime:
         raw = self._event_field(event, TIMESTAMP_KEYS, label="timestamp")
         parsed = datetime.fromisoformat(raw.replace("Z", "+00:00"))

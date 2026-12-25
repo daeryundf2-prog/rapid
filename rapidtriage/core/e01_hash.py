@@ -44,7 +44,10 @@ def _media_hash_unavailable(reason: str) -> dict[str, object]:
 
 
 def compute_ewf_media_hash(
-    segment_paths: Sequence[Path], *, chunk_size: int = EWF_MEDIA_HASH_CHUNK_SIZE
+    segment_paths: Sequence[Path],
+    *,
+    chunk_size: int = EWF_MEDIA_HASH_CHUNK_SIZE,
+    on_progress: Callable[[float], None] | None = None,
 ) -> dict[str, object]:
     """Decode the EWF media (disk) stream and hash it, alongside the acquisition tool's own embedded hash.
 
@@ -75,6 +78,8 @@ def compute_ewf_media_hash(
             for hasher in hashers.values():
                 hasher.update(chunk)
             bytes_read += len(chunk)
+            if on_progress:
+                on_progress(bytes_read / media_size)
         if bytes_read != media_size:
             # WHY: the acquisition hash covers the whole media, so a digest of a part is no media hash.
             return _media_hash_unavailable(f"EWF 매체 {media_size:,}바이트 중 {bytes_read:,}바이트만 읽어 매체 해시를 계산하지 못했습니다")
@@ -111,10 +116,12 @@ def _hash_segments(
     chunk_size: int,
     checkpoint_interval_bytes: int,
     save_checkpoint: Callable[..., None],
+    on_progress: Callable[[float], None] | None = None,
 ) -> tuple[list[dict[str, object]], int, int]:
     """Feed every segment to ``hashers`` in order; ``(segment rows, bytes hashed, checkpoints saved)``."""
     interval = max(chunk_size, checkpoint_interval_bytes)
     next_checkpoint = interval
+    total = sum(segment_sizes.values())
     bytes_hashed = 0
     checkpoint_count = 0
     segment_rows: list[dict[str, object]] = []
@@ -127,6 +134,8 @@ def _hash_segments(
                     hasher.update(chunk)
                 bytes_hashed += len(chunk)
                 segment_bytes += len(chunk)
+                if on_progress and total:
+                    on_progress(min(1.0, bytes_hashed / total))
                 if bytes_hashed >= next_checkpoint:
                     checkpoint_count += 1
                     save_checkpoint(
@@ -158,6 +167,7 @@ def run_e01_streaming_hash(
     chunk_size: int = DEFAULT_E01_HASH_CHUNK_SIZE,
     checkpoint_interval_bytes: int = 128 * 1024 * 1024,
     overwrite: bool = False,
+    on_progress: Callable[[float], None] | None = None,
 ) -> dict[str, object]:
     source_path = source_path.expanduser().resolve()
     output_dir = output_dir.expanduser().resolve()
@@ -194,6 +204,8 @@ def run_e01_streaming_hash(
         algorithms=normalized_algorithms,
         segment_set_size=segment_set_size,
     )
+    # WHY: an EWF is read twice, once as stored bytes and once decoded for the acquisition hash.
+    passes = 2 if is_e01 and pyewf is not None else 1
     started = time.perf_counter()
     segment_rows, bytes_hashed, checkpoint_count = _hash_segments(
         segment_sizes,
@@ -201,10 +213,13 @@ def run_e01_streaming_hash(
         chunk_size=chunk_size,
         checkpoint_interval_bytes=checkpoint_interval_bytes,
         save_checkpoint=save_checkpoint,
+        on_progress=(lambda part: on_progress(part / passes)) if on_progress else None,
     )
     duration = time.perf_counter() - started
     digest_rows = {name: hasher.hexdigest() for name, hasher in hashers.items()}
-    media = compute_ewf_media_hash(segment_paths) if is_e01 else _media_hash_unavailable("not an EWF image")
+    media = compute_ewf_media_hash(
+        segment_paths, on_progress=(lambda part: on_progress((1 + part) / passes)) if on_progress else None
+    ) if is_e01 else _media_hash_unavailable("not an EWF image")
     changed = [path.name for path, state in states.items() if _file_state(path) != state]
     if changed or bytes_hashed != segment_set_size:
         # WHY: a digest of bytes read before and after a change belongs to no state of the evidence file.

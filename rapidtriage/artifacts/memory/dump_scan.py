@@ -6,6 +6,7 @@ import json
 from collections.abc import Callable
 from pathlib import Path
 
+from ...core.text_runs import UTF16_SURROGATE_HIGH_BYTES
 from .constants import (
     BITLOCKER_RECOVERY_KEY_RE,
     BITLOCKER_RECOVERY_KEY_TEXT_RE,
@@ -26,7 +27,6 @@ from .constants import (
     SUSPICIOUS_PROCESS_NAMES,
     URL_RE,
     URL_TEXT_RE,
-    UTF16_SURROGATE_HIGH_BYTES,
 )
 from .pivot_values import (
     add_environment_pivot,
@@ -36,6 +36,7 @@ from .pivot_values import (
     command_line_indicators,
     decode_ansi_memory_text,
     first_non_environment_index,
+    fold_case,
     ipv4_indicator_strength,
     is_environment_block_value,
     is_printf_template,
@@ -223,8 +224,9 @@ def collect_memory_pivots(
             sensitive=True,
         )
     latin_text = data.decode("latin-1")
+    latin_folded = fold_case(latin_text)
     for term in MEMORY_SUSPICIOUS_TERMS:
-        index = first_non_environment_index(term, latin_text, first, last)
+        index = first_non_environment_index(term, latin_text, latin_folded, first, last)
         if index >= 0:
             add_memory_pivot(
                 pivots,
@@ -314,8 +316,9 @@ def collect_utf16_memory_pivots(
             evidence_strength="strong",
             sensitive=True,
         )
+    folded = fold_case(text)
     for term in MEMORY_SUSPICIOUS_TERMS:
-        index = first_non_environment_index(term, text, first, last)
+        index = first_non_environment_index(term, text, folded, first, last)
         if index >= 0:
             add_memory_pivot(
                 pivots,

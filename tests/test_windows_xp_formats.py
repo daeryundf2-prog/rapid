@@ -481,7 +481,7 @@ class FileIsolationTests(XpTestCase):
         self.assertIn("locked.pdf", scan)
         deleted = {row.details["recycle_id"]: row.details for row in rows if row.artifact_type == "recycle-bin-entry"}
         self.assertEqual(("unreadable", True), (deleted["AAAAAA.txt"]["metadata_status"], bool(deleted["AAAAAA.txt"]["paired_payload_path"])))
-        self.assertEqual(("C:\\a.txt", "unknown"), (deleted["BBBBBB.txt"]["original_path"], deleted["BBBBBB.txt"]["recycle_body_status"]))
+        self.assertEqual(("C:\\a.txt", "unreadable"), (deleted["BBBBBB.txt"]["original_path"], deleted["BBBBBB.txt"]["recycle_body_status"]))
 
 
 class XpRegistryValueTests(XpTestCase):

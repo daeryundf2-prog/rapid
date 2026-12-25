@@ -14,6 +14,7 @@ from ...submission import REPORT_MAX_ITEMS
 from ..audit_events import insert_audit_event
 from ..audit_trail import record_audit_heads
 from ..base import (
+    CaseDatabaseBusy,
     CaseDatabaseError,
     CaseRecord,
     case_record_from_row,
@@ -186,10 +187,15 @@ class CaseDatabase(RunImports):
         stale read (lost tags, duplicate marks).
         """
         with self.connect() as connection:
-            apply_schema(connection)
-            # apply_schema may have written (migrations); end that transaction first.
-            connection.commit()
-            connection.execute("BEGIN IMMEDIATE")
+            try:
+                apply_schema(connection)
+                # apply_schema may have written (migrations); end that transaction first.
+                connection.commit()
+                connection.execute("BEGIN IMMEDIATE")
+            except sqlite3.OperationalError as exc:
+                if "locked" not in str(exc):
+                    raise
+                raise CaseDatabaseBusy(str(exc)) from exc
             yield connection
 
     def initialize(self) -> dict[str, object]:

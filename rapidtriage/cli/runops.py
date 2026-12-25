@@ -5,9 +5,12 @@ from __future__ import annotations
 import argparse
 import json
 import os
+import shutil
 import signal
 import sys
 import threading
+import time
+import unicodedata
 from collections.abc import Mapping
 from pathlib import Path
 
@@ -22,7 +25,12 @@ from ..core.audit import audit_path_for, write_audit_record
 from ..core.collection_index import scratch_outside
 from ..core.docs import write_result
 from ..core.doctor import format_doctor_text, run_doctor
-from ..core.failures import UNKNOWN, explain_failure, failure_text
+from ..core.failures import (
+    UNKNOWN,
+    explain_failure,
+    failure_text,
+    partial_result_failure,
+)
 from ..core.files import MOBILE_INNER_DIR_NAME, path_is_within
 from ..core.input_root import resolve_input_root
 from ..core.jobs import default_run_output_dir
@@ -37,10 +45,6 @@ from ..core.run import (
     run_tool_build_identity,
     run_triage_mode,
 )
-from ..core.run.markdown import (
-    PLAN_OUTCOME_TEXT,
-    document_index_counts,
-)
 from ..core.run.plan import (
     ControlFileError,
     PlanTargetError,
@@ -48,8 +52,11 @@ from ..core.run.plan import (
     build_run_plan,
     evaluate_control,
     plan_counts_brief,
+    recorded_plan_outcome,
+    unfinished_tasks,
 )
 from ..core.run.progress import active_run_progress, load_run_progress_view
+from ..core.run_report import PLAN_OUTCOME_TEXT, document_index_counts
 from ..core.worker import RustWorkerClient, WorkerError
 from .helpers import (
     eventlog_collector_options,
@@ -60,6 +67,13 @@ from .helpers import (
 from .web import run_web_server
 
 EXIT_CANCELLED = 130
+RUN_STATUS_LABELS = {
+    "running": "실행 중",
+    "completed": "끝남",
+    "cancelled": "취소됨",
+    "failed": "실패",
+    "interrupted": "중단됨",
+}
 PLAN_STATUS_LABELS = {
     "queued": "대기",
     "running": "실행 중",
@@ -102,7 +116,7 @@ def format_plan_table(plan: Mapping[str, object]) -> str:
         f"그룹 {brief.get('groups', 0)} / 태스크 {brief.get('tasks', 0)}"
         f" · 완료 {brief.get('completed', 0)} · 부분 {brief.get('partial', 0)} · 건너뜀 {brief.get('skipped', 0)}"
         f" · 취소 {brief.get('cancelled', 0)} · 실패 {brief.get('failed', 0)}"
-        + (f" · 결과 {plan.get('outcome')}" if plan.get("outcome") else "")
+        + (f" · 결과 {PLAN_OUTCOME_TEXT.get(outcome, outcome)}" if (outcome := recorded_plan_outcome(plan)) else "")
     ]
     for group in plan.get("groups") or []:
         if not isinstance(group, Mapping):
@@ -121,6 +135,8 @@ def format_plan_table(plan: Mapping[str, object]) -> str:
                 extra.append(f"{int(task['artifact_count']):,}행")
             elif task.get("status") == "running":
                 extra.append(f"{int(task.get('rows_so_far') or 0):,}행 진행 중")
+                if task.get("message"):
+                    extra.append(str(task["message"]))
             if isinstance(task.get("duration_ms"), int):
                 extra.append(f"{task['duration_ms'] / 1000:.1f}s")
             if task.get("reused"):
@@ -175,14 +191,63 @@ def _restore_handlers(previous: list[tuple[int, object]]) -> None:
             continue
 
 
-def _run_interruptibly(handlers_installed: bool, function, *args, **kwargs):
+class _ProgressLine:
+    """What the run is doing, on one rewritten console line; nothing when stderr is not a console."""
+
+    INTERVAL_SECONDS = 1.0
+
+    def __init__(self, output_dir: Path) -> None:
+        self._output_dir = output_dir
+        self._enabled = sys.stderr is not None and sys.stderr.isatty()
+        self._next = 0.0
+        self._shown_columns = 0
+
+    def show(self) -> None:
+        now = time.monotonic()
+        if not self._enabled or now < self._next:
+            return
+        self._next = now + self.INTERVAL_SECONDS
+        progress = active_run_progress(self._output_dir)
+        text = progress.running_text() if progress is not None else ""
+        if text:
+            self._write(clip_columns(text, shutil.get_terminal_size().columns - 1))
+
+    def clear(self) -> None:
+        if self._shown_columns:
+            self._write("")
+
+    def _write(self, text: str) -> None:
+        # WHY: a Windows console prints ANSI escape bytes as text unless a program enabled them; spaces erase everywhere.
+        columns = sum(map(_columns, text))
+        sys.stderr.write(f"\r{text}{' ' * (self._shown_columns - columns)}\r")
+        sys.stderr.flush()
+        self._shown_columns = columns
+
+
+def _columns(character: str) -> int:
+    """Console columns of one character: a Hangul syllable takes two."""
+    return 2 if unicodedata.east_asian_width(character) in "WF" else 1
+
+
+def clip_columns(text: str, columns: int) -> str:
+    """The end of ``text`` in at most ``columns`` console columns."""
+    used = 0
+    for index in range(len(text) - 1, -1, -1):
+        used += _columns(text[index])
+        if used > columns:
+            return text[index + 1 :]
+    return text
+
+
+def _run_interruptibly(progress_line: _ProgressLine | None, function, *args, **kwargs):
     """Run ``function`` in a worker thread while the main thread waits in short joins.
 
     On Windows a main thread blocked on a lock (thread pools) never runs a
     Python signal handler; waking every 0.2 s lets Ctrl+C request "모두 취소"
-    at any point of the run. Without installed handlers the call is direct.
+    at any point of the run. Without installed handlers
+    (no ``progress_line``) the call is direct.
     """
-    if not handlers_installed:
+    if progress_line is None:
         return function(*args, **kwargs)
     outcome: dict[str, object] = {}
 
@@ -196,6 +261,8 @@ def _run_interruptibly(handlers_installed: bool, function, *args, **kwargs):
     worker.start()
     while worker.is_alive():
         worker.join(0.2)
+        progress_line.show()
+    progress_line.clear()
     if "error" in outcome:
         raise outcome["error"]  # type: ignore[misc]
     return outcome.get("value")
@@ -586,8 +653,11 @@ def _report_run_result(payload: Mapping[str, object], replay_of: Mapping[str, ob
                 print(f"  {reason}")
         message, memory_complete = carry_replay_review_decisions(replay_of, output_dir, payload)
         print(message)
-    if plan.get("outcome") and plan.get("outcome") != "complete":
-        print(f"처리 결과: {PLAN_OUTCOME_TEXT.get(str(plan['outcome']), plan['outcome'])} (처리 계획: {payload['outputs'].get('plan')})")
+    outcome = recorded_plan_outcome(plan) or "complete"
+    if outcome != "complete":
+        print(f"처리 결과: {PLAN_OUTCOME_TEXT.get(outcome, outcome)} (처리 계획: {payload['outputs'].get('plan')})")
+    if outcome not in {"complete", "cancelled"}:
+        print(failure_text(partial_result_failure(unfinished_tasks(plan))))
     stuck = [item for item in plan.get("stuck_providers") or [] if isinstance(item, Mapping)]
     if stuck:
         print(
@@ -651,7 +721,7 @@ def _run_from_arguments(args: argparse.Namespace, parser: argparse.ArgumentParse
         previous_handlers = _install_cancel_handlers(output_dir)
         try:
             payload = _run_interruptibly(
-                bool(previous_handlers),
+                _ProgressLine(output_dir) if previous_handlers else None,
                 run_triage_mode,
                 root,
                 mode=args.mode,
@@ -704,7 +774,7 @@ def handle_run_plan(args: argparse.Namespace, parser: argparse.ArgumentParser, r
             print_json({**plan, "run_status": (progress or {}).get("status")})
             return 0
         status = (progress or {}).get("status")
-        print(f"처리 작업 상태: {status}" + (" · 응답 없음(심장박동 90초 넘게 없음)" if (progress or {}).get("stale") else ""))
+        print(f"처리 작업 상태: {RUN_STATUS_LABELS.get(str(status), status)}" + (" · 응답 없음(심장박동 90초 넘게 없음)" if (progress or {}).get("stale") else ""))
         if (progress or {}).get("heartbeat_at"):
             print(f"마지막 신호: {progress['heartbeat_at']}")
         print(format_plan_table(plan))

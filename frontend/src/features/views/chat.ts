@@ -8,6 +8,7 @@
  */
 
 import type { GridRow } from "../../contracts/collection";
+import { shownPath } from "../../state/evidenceView";
 import { parseInstant } from "../../utils/time";
 
 export interface ChatMessage {
@@ -206,7 +207,13 @@ function inTimeOrder(messages: readonly ChatMessage[]): ChatMessage[] {
 function accountOf(store: string): string {
   const user = store.match(/[\\/]Users[\\/]([^\\/\n]+)[\\/](?:AppData|Library)[\\/]/i)?.[1] ?? "";
   const folder = store.match(/[\\/]users[\\/]([0-9a-f]{40}[^\\/\n]*)/i)?.[1] ?? "";
-  return [user, folder].filter(Boolean).join(" · ") || store.replaceAll("\n", " · ");
+  return (
+    [user, folder].filter(Boolean).join(" · ") ||
+    store
+      .split("\n")
+      .map((part) => shownPath(part))
+      .join(" · ")
+  );
 }
 
 /**
@@ -248,7 +255,7 @@ export function groupConversations(rows: readonly GridRow[]): Conversation[] {
       (name) => (labelCounts.get(name) ?? 0) > 1,
     );
     if (store && shared) {
-      conversation.label = `${conversation.label} — ${accountOf(store)}`;
+      conversation.label = `${conversation.label}: ${accountOf(store)}`;
     }
     conversation.messages = inTimeOrder(conversation.messages);
     // Participants in order of first appearance in the conversation.

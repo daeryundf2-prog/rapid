@@ -114,7 +114,8 @@ class DocTime(NamedTuple):
 
 def doc_time(value: object, zone: str | None, label: str, labels: tuple[str, ...] = (), *, day_only: bool = False) -> DocTime | None:
     """The indexed time of ``value``; offset-free text in an undetermined ``zone`` and a day without a
-    time of day stay as written: neither is an instant."""
+    time of day stay as written: neither is an instant. A range holds a day of a known zone (``DocTime.day``) that it
+    overlaps, and any other of these times only where every zone puts it inside (``sx_wall``)."""
     if day_only or is_date_only(value):
         day = str(value).strip()[:10]
         return DocTime(None, label, labels, day, None if zone in LOCAL_TIMEZONE_LABELS else parse_ts_ms(f"{day}T00:00:00Z"))

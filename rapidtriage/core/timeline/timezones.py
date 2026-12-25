@@ -3,9 +3,9 @@
 from __future__ import annotations
 
 from collections import Counter
-from collections.abc import Iterable, Mapping, Sequence
+from collections.abc import Mapping
 
-from .times import _is_wall_clock, _is_zone_undetermined, event_sort_key
+from .times import _is_wall_clock, _is_zone_undetermined
 
 # --- timezone disclosure -----------------------------------------------------
 
@@ -74,10 +74,10 @@ def detect_evidence_timezone(artifact_type: str, details: Mapping[str, object]) 
     return None
 
 
-def build_timezone_disclosure(evidence_timezone: Mapping[str, object] | None, events: Sequence[object] = ()) -> dict[str, object]:
-    """Time-basis disclosure for ``events``: instants with a known offset are
+def build_timezone_disclosure(evidence_timezone: Mapping[str, object] | None, basis: TimeBasisCounts) -> dict[str, object]:
+    """Time-basis disclosure of the counted events: instants with a known offset are
     stored as UTC, offset-free local wall clocks as their original text."""
-    counts = time_basis_counts(events)
+    counts = basis.as_dict()
     utc = int(counts["utc_event_count"])
     wall = int(counts["local_wall_clock_event_count"])
     if not wall:
@@ -87,56 +87,63 @@ def build_timezone_disclosure(evidence_timezone: Mapping[str, object] | None, ev
     else:
         storage, display = "local-wall-clock", "offset-free local wall clock (ISO 8601 without offset)"
     note = "오프셋이 확인된 시각은 UTC ISO 8601(+00:00)로 정규화해 저장합니다."
-    undetermined = [event for event in events if isinstance(event, Mapping) and _is_zone_undetermined(event)]
-    undeclared = sum(
-        1 for event in undetermined if isinstance(event.get("details"), Mapping) and event["details"].get("timezone_declared") is False
-    )
     if wall:
         labels = ", ".join(f"timezone={label} {count}건" for label, count in counts["local_wall_clock_by_timezone"].items())
         note += (
             f" 시간대 미확정 현지 벽시계 시각 {wall}건({labels})은 오프셋 없이 원문 그대로 저장하며 UTC 아님: "
             "원본(EXIF·ZIP DOS 시각 등)이 지역 시각이라 UTC 변환이 검증되지 않았습니다."
         )
-    if undeclared:
-        note += f" 그중 {undeclared}건은 원문에 오프셋도 시간대 표기도 없어 UTC로 간주하지 않았습니다."
-    if undetermined:
+    if basis.undeclared:
+        note += f" 그중 {basis.undeclared}건은 원문에 오프셋도 시간대 표기도 없어 UTC로 간주하지 않았습니다."
+    if basis.undetermined_range:
         note += " 정렬은 UTC 시각 뒤에 벽시계 시각끼리 따로 하며, 범위 판정에 UTC 시각처럼 쓰지 않습니다."
     return {
         "time_reading_version": TIME_READING_VERSION,
         "storage": storage,
         "display": display,
         **counts,
-        "undeclared_zone_event_count": undeclared,
-        "local_wall_clock_earliest": str(min(undetermined, key=event_sort_key)["timestamp"]) if undetermined else None,
-        "local_wall_clock_latest": str(max(undetermined, key=event_sort_key)["timestamp"]) if undetermined else None,
+        "undeclared_zone_event_count": basis.undeclared,
+        "local_wall_clock_earliest": basis.undetermined_range[0] if basis.undetermined_range else None,
+        "local_wall_clock_latest": basis.undetermined_range[1] if basis.undetermined_range else None,
         "evidence_timezone": dict(evidence_timezone) if evidence_timezone else None,
         "evidence_timezone_status": "registry-reported" if evidence_timezone else "not-reported",
         "note": note,
     }
 
 
-def time_basis_counts(events: Iterable[object]) -> dict[str, object]:
+class TimeBasisCounts:
     """Events by stored time basis: UTC instants (text with an offset) and
-    offset-free wall clocks per ``timezone`` label."""
-    utc = 0
-    wall: Counter[str] = Counter()
-    for event in events:
-        if not isinstance(event, Mapping):
-            continue
-        if _is_wall_clock(event):
-            wall[str(event.get("timezone") or "")] += 1
-        else:
-            utc += 1
-    return {
-        "utc_event_count": utc,
-        "local_wall_clock_event_count": sum(wall.values()),
-        "local_wall_clock_by_timezone": dict(sorted(wall.items())),
-    }
+    offset-free wall clocks per ``timezone`` label, added in time order."""
+
+    def __init__(self) -> None:
+        self.utc = 0
+        self.wall: Counter[str] = Counter()
+        self.undeclared = 0
+        self.undetermined_range: tuple[str, str] | None = None
+
+    def add(self, event: Mapping[str, object]) -> None:
+        if not _is_wall_clock(event):
+            self.utc += 1
+            return
+        self.wall[str(event.get("timezone") or "")] += 1
+        if _is_zone_undetermined(event):
+            text = str(event["timestamp"])
+            self.undetermined_range = (self.undetermined_range[0] if self.undetermined_range else text, text)
+            details = event.get("details")
+            if isinstance(details, Mapping) and details.get("timezone_declared") is False:
+                self.undeclared += 1
+
+    def as_dict(self) -> dict[str, object]:
+        return {
+            "utc_event_count": self.utc,
+            "local_wall_clock_event_count": sum(self.wall.values()),
+            "local_wall_clock_by_timezone": dict(sorted(self.wall.items())),
+        }
 
 
-def time_basis_header(events: Sequence[object]) -> str:
+def time_basis_header(basis: TimeBasisCounts) -> str:
     """The report's storage line, counted from the rows it introduces."""
-    counts = time_basis_counts(events)
+    counts = basis.as_dict()
     utc = int(counts["utc_event_count"])
     wall = int(counts["local_wall_clock_event_count"])
     if not utc and not wall:

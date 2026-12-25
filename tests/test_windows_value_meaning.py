@@ -34,7 +34,8 @@ from rapidtriage.artifacts.windows.recent_files.lnk import (
 from rapidtriage.artifacts.windows.registry import WindowsRegistryProvider
 from rapidtriage.artifacts.windows.registry_depth.network import channel_hints_ssid
 from rapidtriage.artifacts.windows.system.tasks import task_temporal_profile
-from rapidtriage.core.run.markdown import build_disclosure_section
+from rapidtriage.core.appid import appid_folder_matches
+from rapidtriage.core.report_evidence import evidence_facts
 from rapidtriage.core.timeline.detail_events import iter_artifact_detail_events
 from rapidtriage.core.triage_rules.catalog import load_catalog
 from rapidtriage.core.windows_versions import windows_os_name
@@ -168,9 +169,8 @@ class RegistryValueTests(unittest.TestCase):
 
     def test_report_of_an_older_run_names_windows_11(self) -> None:
         stored = {"product_name": "Windows 10 Pro", "display_version": "23H2", "current_build": "22631"}
-        section = build_disclosure_section({"registry_context": {"os_version": stored}})
-        self.assertIn("'os_name': 'Windows 11 Pro'", section)
-        self.assertIn("'product_name': 'Windows 10 Pro'", section)
+        facts = dict(evidence_facts({"disclosures": {"registry_context": {"os_version": stored}}}, None))
+        self.assertEqual(facts["운영체제"], "Windows 11 Pro 23H2 22631 (레지스트리의 제품 이름: Windows 10 Pro)")
 
     def test_korean_wireless_network_name(self) -> None:
         def hint(name: bytes) -> dict[str, str]:
@@ -228,6 +228,18 @@ class ShortcutValueTests(unittest.TestCase):
         )
         self.assertEqual((details["target_path"], details["target_path_source"]), ("C:\\Tools\\evil.exe", "link-target-id-list"))
         self.assertEqual(details["relative_path"], relative)
+
+    def test_a_link_target_with_a_variable_confirms_the_folder_of_the_app_id(self) -> None:
+        for target, hashed, expected in (
+            (r"%windir%\system32\notepad.exe", r"{1AC14E77-02E7-4E5D-B744-2EB1AE5198B7}\notepad.exe", True),
+            (r"%SystemRoot%\System32\notepad.exe", r"{1AC14E77-02E7-4E5D-B744-2EB1AE5198B7}\notepad.exe", True),
+            (r"%windir%\system32\notepad.exe", r"{D65231B0-B2F1-4857-A4CE-A8E7C6EA7D27}\notepad.exe", False),
+            (r"%ProgramFiles%\Office\a.exe", r"{6D809377-6AF0-444B-8957-A3773F02200E}\Office\a.exe", True),
+            (r"%ProgramFiles%\Office\a.exe", r"{7C5A40EF-A0FB-4BFC-874A-C0F2E0B9FA8E}\Office\a.exe", False),
+            (r"%ProgramFiles(x86)%\Office\a.exe", r"{7C5A40EF-A0FB-4BFC-874A-C0F2E0B9FA8E}\Office\a.exe", True),
+        ):
+            with self.subTest(target=target, hashed=hashed):
+                self.assertIs(appid_folder_matches(target, hashed), expected)
 
     def test_app_id_of_the_32_bit_folder_is_not_shown_as_system32(self) -> None:
         """https://hexacorn.com/tools/appid_calc.pl : {D65231B0-...}\\notepad.exe is 918e0ecb43d17e23, in SysWOW64."""

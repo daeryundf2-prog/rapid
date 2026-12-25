@@ -5,11 +5,11 @@ import { domainNodeCount, NO_DATA_REASON, NO_REGISTRY_TREE_REASON } from "./mode
 import { domainNodes } from "./model/domainNodes";
 import { evidenceNode } from "./model/evidence";
 import { flagsSectionNode } from "./model/flags";
-import { questionNodes } from "./model/questions";
+import { planTaskStates, questionNodes } from "./model/questions";
 import { docsCount, indicatorsLabel } from "./model/serverTree";
 import type { DomainRoute, TreeModelInput, TreeModelNode } from "./model/types";
 
-export { analysisEmptyReason, BOOT_ONLY_NATIVE_REASON } from "./model/analysisCounts";
+export { analysisEmptyReason } from "./model/analysisCounts";
 export {
   domainNodeCount,
   emptyNodeReason,
@@ -116,7 +116,7 @@ export function buildTreeModel(input: TreeModelInput): TreeModelNode[] {
       "이 처리 작업에는 타임라인 산출물이 없습니다",
       loaded,
     ),
-    dataNode("docs", "문서/메일", docsCount(input), "이 처리 작업에는 문서 목록이 없습니다", loaded),
+    dataNode("docs", "문서(메일 포함)", docsCount(input), "이 처리 작업에는 문서 목록이 없습니다", loaded),
     dataNode(
       "indicators",
       indicatorsLabel(input.tree, "IOC/위험"),
@@ -172,10 +172,11 @@ export function buildTreeModel(input: TreeModelInput): TreeModelNode[] {
     note: "수집 출처(계열)별로 나눈 전체 목록입니다. 질문 노드에 없는 기록도 모두 여기에 있습니다.",
     children: domains,
   };
+  const flags = flagsSectionNode(input.tree);
   return [
     evidenceNode(input.evidence, counts),
-    ...questionNodes([...viewChildren, ...domains]),
-    flagsSectionNode(input.tree),
+    ...questionNodes(input.tree, [...viewChildren, ...domains, flags], planTaskStates(input.summary)),
+    flags,
     views,
     sources,
     advanced,

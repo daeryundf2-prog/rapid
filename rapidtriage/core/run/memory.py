@@ -10,6 +10,7 @@ from collections.abc import (
     Mapping,
     Sequence,
 )
+from typing import Any
 
 from ..forensic_accuracy import build_accuracy_gate
 from ..validation_state import move_unrecorded_slots
@@ -26,6 +27,7 @@ __all__ = [
     "DEFAULT_MEMORY_CAP_FALLBACK_BYTES",
     "DEFAULT_MEMORY_CAP_RAM_FRACTION",
     "MemoryCapExceeded",
+    "available_memory_bytes",
     "build_memory_cap_trusted_diff",
     "current_memory_rss_bytes",
     "enforce_memory_cap",
@@ -59,33 +61,37 @@ class MemoryCapExceeded(RunModeError):
         self.row = dict(row)
 
 
+def _windows_memory_status() -> Any:
+    """``MEMORYSTATUSEX`` of this PC, ``None`` when Windows does not answer."""
+    import ctypes
+    from ctypes import wintypes
+
+    class MEMORYSTATUSEX(ctypes.Structure):
+        _fields_ = [
+            ("dwLength", wintypes.DWORD),
+            ("dwMemoryLoad", wintypes.DWORD),
+            ("ullTotalPhys", ctypes.c_ulonglong),
+            ("ullAvailPhys", ctypes.c_ulonglong),
+            ("ullTotalPageFile", ctypes.c_ulonglong),
+            ("ullAvailPageFile", ctypes.c_ulonglong),
+            ("ullTotalVirtual", ctypes.c_ulonglong),
+            ("ullAvailVirtual", ctypes.c_ulonglong),
+            ("ullAvailExtendedVirtual", ctypes.c_ulonglong),
+        ]
+
+    status = MEMORYSTATUSEX()
+    status.dwLength = ctypes.sizeof(MEMORYSTATUSEX)
+    try:
+        return status if ctypes.windll.kernel32.GlobalMemoryStatusEx(ctypes.byref(status)) else None
+    except Exception:
+        return None
+
+
 def physical_memory_bytes() -> int:
     """Installed physical RAM in bytes (0 when it cannot be determined)."""
     if sys.platform == "win32":
-        try:
-            import ctypes
-            from ctypes import wintypes
-
-            class MEMORYSTATUSEX(ctypes.Structure):
-                _fields_ = [
-                    ("dwLength", wintypes.DWORD),
-                    ("dwMemoryLoad", wintypes.DWORD),
-                    ("ullTotalPhys", ctypes.c_ulonglong),
-                    ("ullAvailPhys", ctypes.c_ulonglong),
-                    ("ullTotalPageFile", ctypes.c_ulonglong),
-                    ("ullAvailPageFile", ctypes.c_ulonglong),
-                    ("ullTotalVirtual", ctypes.c_ulonglong),
-                    ("ullAvailVirtual", ctypes.c_ulonglong),
-                    ("ullAvailExtendedVirtual", ctypes.c_ulonglong),
-                ]
-
-            status = MEMORYSTATUSEX()
-            status.dwLength = ctypes.sizeof(MEMORYSTATUSEX)
-            if ctypes.windll.kernel32.GlobalMemoryStatusEx(ctypes.byref(status)):
-                return int(status.ullTotalPhys)
-        except Exception:
-            return 0
-        return 0
+        status = _windows_memory_status()
+        return int(status.ullTotalPhys) if status is not None else 0
     try:
         return int(os.sysconf("SC_PAGE_SIZE")) * int(os.sysconf("SC_PHYS_PAGES"))
     except (AttributeError, OSError, ValueError):
@@ -111,6 +117,17 @@ def memory_cap_source(argument_value: int) -> str:
         except ValueError:
             pass
     return "default-physical-ram-fraction"
+
+
+def available_memory_bytes() -> int:
+    """Memory this PC can still hand out: free RAM, on Windows also below the commit limit (0 when unknown)."""
+    if sys.platform == "win32":
+        status = _windows_memory_status()
+        return min(int(status.ullAvailPhys), int(status.ullAvailPageFile)) if status is not None else 0
+    try:
+        return int(os.sysconf("SC_PAGE_SIZE")) * int(os.sysconf("SC_AVPHYS_PAGES"))
+    except (AttributeError, OSError, ValueError):
+        return 0
 
 
 def resolve_memory_cap_bytes(argument_value: int) -> int:
@@ -162,13 +179,19 @@ def _windows_process_memory() -> tuple[int, int]:
 
 
 def current_memory_rss_bytes() -> int:
-    """Resident set size of this process (Windows: current working set;
-    POSIX: ``ru_maxrss``, i.e. the high-water mark)."""
+    """Resident set size of this process now (macOS: ``ru_maxrss``, i.e. the high-water mark)."""
     if sys.platform == "win32":
         try:
             return _windows_process_memory()[0]
         except Exception:
             return 0
+    try:
+        # WHY: ru_maxrss of a new Linux process starts at the peak of the process that started it (getrusage(2)), so each
+        # collector process counted the whole parent again and a run over small evidence stopped at the memory cap.
+        with open("/proc/self/statm", encoding="ascii") as handle:
+            return int(handle.read().split()[1]) * os.sysconf("SC_PAGE_SIZE")
+    except (OSError, ValueError, IndexError):
+        pass
     try:
         import resource
 
@@ -180,8 +203,13 @@ def current_memory_rss_bytes() -> int:
     return rss * 1024
 
 
-def enforce_memory_cap(stage: str, memory_cap_bytes: int, *, sequence: int = 0) -> dict[str, object]:
-    row = memory_cap_stage_check_row(stage, memory_cap_bytes, sequence=sequence)
+def enforce_memory_cap(
+    stage: str, memory_cap_bytes: int, *, sequence: int = 0, worker_rss_bytes: int = 0
+) -> dict[str, object]:
+    """Fail the run when this process and its workers (``worker_rss_bytes``) hold more than the cap."""
+    row = memory_cap_stage_check_row(
+        stage, memory_cap_bytes, sequence=sequence, current_rss_bytes=current_memory_rss_bytes() + worker_rss_bytes
+    )
     if row["over_cap"]:
         raise MemoryCapExceeded(
             f"memory cap exceeded at stage {stage}: current_rss_bytes={row['current_rss_bytes']} "

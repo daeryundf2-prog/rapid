@@ -113,13 +113,19 @@ class LevelTests(OutputCheckCase):
             check = check_run_output(self.source, output)
             self.assertEqual((check.level, check.writable), ("warn", True))
             self.assertIn("1.0 GB 남음, 2.0 GB 이상 권장", check.message)
-        with self.disk(500 * GIB), mock.patch.object(
-            output_check.tempfile, "TemporaryDirectory", side_effect=PermissionError(13, "Permission denied")
-        ):
+        with self.disk(500 * GIB), mock.patch.object(Path, "mkdir", side_effect=PermissionError(13, "Permission denied")):
             check = check_run_output(self.source, output)
             self.assertEqual((check.level, check.writable), ("block", False))
             self.assertIn("쓸 수 없습니다", check.message)
         self.assertEqual(tree(self.base), self.before)
+
+    def test_a_path_too_long_for_the_results_is_refused_with_its_reason(self) -> None:
+        too_long = OSError(22, "too long", None, 206) if os.name == "nt" else OSError(36, "too long")
+        with self.disk(500 * GIB), mock.patch.object(Path, "mkdir", side_effect=too_long):
+            check = check_run_output(self.source, self.base / "out")
+        self.assertEqual(check.level, "block")
+        if os.name == "nt":
+            self.assertIn("경로가 짧은 폴더", check.message)
 
     def test_the_warning_grows_with_the_source(self) -> None:
         output = self.base / "out"
@@ -127,8 +133,15 @@ class LevelTests(OutputCheckCase):
             self.assertEqual(check_run_output(self.source, output).level, "warn")
         image = self.base / "disk.dd"
         image.touch()
-        with self.disk(20 * GIB), mock.patch.object(output_check, "evidence_size_bytes", return_value=64 * GIB):
-            self.assertIn("64.0 GB 이상", check_run_output(image, output).message)
+        with mock.patch.object(output_check, "evidence_size_bytes", return_value=64 * GIB):
+            with self.disk(50 * GIB):
+                check = check_run_output(image, output)
+                self.assertEqual(check.level, "warn")
+                self.assertIn("84.0 GB 이상", check.message)
+            with self.disk(20 * GIB):
+                check = check_run_output(image, output)
+                self.assertEqual(check.level, "block")
+                self.assertIn("이미지 안의 파일을 꺼낼 수 없습니다", check.message)
 
     def test_a_file_a_missing_drive_and_a_drive_that_never_answers_block(self) -> None:
         check = check_run_output(self.source / "docs", self.source / "docs" / ".." / "docs" / "note.txt")
@@ -162,6 +175,17 @@ class ApiTests(OutputCheckCase):
         response = self.client.post("/api/run-output-check", json={"root": str(self.source), **body})
         self.assertEqual(response.status_code, 200, response.text)
         return response.json()
+
+    def test_a_new_run_never_replaces_the_results_of_an_earlier_one_unasked(self) -> None:
+        used = self.base / "결과"
+        used.mkdir()
+        (used / "rapidtriage-run-summary.json").write_text("{}", encoding="utf-8")
+        with self.disk(500 * GIB):
+            self.assertIn("이미 처리 결과가 있는 폴더", str(self.check(output_dir=str(used))["message"]))
+            self.assertEqual(self.check(output_dir=str(used), overwrite=True)["level"], "ok")
+        body = {"root": str(self.source), "mode": "fraud", "output_dir": str(used)}
+        self.assertEqual(self.client.post("/api/runs", json=body).status_code, 409)
+        self.assertEqual((used / "rapidtriage-run-summary.json").read_text(encoding="utf-8"), "{}")
 
     def test_the_check_names_the_folder_and_leaves_nothing_behind(self) -> None:
         with self.disk(500 * GIB):

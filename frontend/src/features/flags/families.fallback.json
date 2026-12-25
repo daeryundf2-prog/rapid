@@ -1,5 +1,5 @@
 {
- "version": "b955ad9eaa3c03fa",
+ "version": "0e673622729fd495",
  "families": [
   {
    "id": "sam-account",
@@ -1073,7 +1073,7 @@
      "key": "count_truncated",
      "label": "격리 파일 수 잘림",
      "value_labels": {
-      "true": "예(상한 5,000개 도달 — 실제는 더 많음)",
+      "true": "예(상한 5,000개 도달, 실제는 더 많음)",
       "false": "아니요"
      }
     },
@@ -1081,7 +1081,7 @@
      "key": "walk_truncated",
      "label": "폴더 탐색 잘림",
      "value_labels": {
-      "true": "예(항목 상한 도달 — 일부만 셈)",
+      "true": "예(항목 상한 도달, 일부만 셈)",
       "false": "아니요"
      }
     },
@@ -3811,7 +3811,11 @@
       "metadata": "메타데이터",
       "mirror": "로컬 미러",
       "removed": "삭제됨",
-      "cloud-entry": "클라우드 항목"
+      "cloud-entry": "클라우드 항목",
+      "detected": "PC에서 변경 감지",
+      "started": "시작함(완료 기록 없음)",
+      "completed": "완료",
+      "requested": "요청함"
      }
     },
     {
@@ -3875,6 +3879,26 @@
      "semantic": "url",
      "label": "Google 문서 URL",
      "format": "url"
+    },
+    {
+     "key": "direction_label",
+     "label": "방향"
+    },
+    {
+     "key": "previous_path",
+     "semantic": "path",
+     "label": "이전 경로",
+     "format": "path"
+    },
+    {
+     "key": "file_modified_at",
+     "label": "파일 수정 시각",
+     "format": "time",
+     "width": 170
+    },
+    {
+     "key": "event_note",
+     "label": "이벤트 안내"
     }
    ],
    "rules": [
@@ -4154,12 +4178,14 @@
    ],
    "core_columns": [
     {
-     "key": "submit_time",
-     "label": "시각(제출·배달·Date)",
+     "key": "sent_at",
+     "label": "시각",
      "aliases": [
+      "submit_time",
       "delivery_time",
       "date",
-      "date_header"
+      "date_header",
+      "timestamp"
      ],
      "format": "time",
      "ts_kind": "sent",
@@ -4168,12 +4194,14 @@
     {
      "key": "from",
      "semantic": "person_sender",
-     "label": "보낸 사람"
+     "label": "보낸 사람",
+     "width": 190
     },
     {
      "key": "to",
      "semantic": "person_recipient",
      "label": "받는 사람",
+     "width": 190,
      "aliases": [
       "cc",
       "bcc"
@@ -4199,14 +4227,21 @@
      "aliases": [
       "mailbox_folder"
      ]
-    },
+    }
+   ],
+   "aux_columns": [
     {
      "key": "read_state",
      "label": "읽음",
      "width": 80
-    }
-   ],
-   "aux_columns": [
+    },
+    {
+     "key": "submit_time",
+     "label": "보낸 시각(제출)",
+     "format": "time",
+     "ts_kind": "sent",
+     "width": 170
+    },
     {
      "key": "date",
      "label": "Date 헤더(발신 주장)",
@@ -4314,6 +4349,7 @@
       "not-decoded": "해석 안 함",
       "unknown": "불명",
       "index-only": "색인에만 있음",
+      "index-copy": "검색 색인 사본",
       "deleted-folder": "삭제 폴더"
      }
     },
@@ -4331,6 +4367,31 @@
      "semantic": "path",
      "label": "메일함 원본",
      "format": "path"
+    },
+    {
+     "key": "body_excerpt",
+     "label": "색인에 남은 본문(앞부분)"
+    },
+    {
+     "key": "index_gathered_at",
+     "label": "색인된 시각",
+     "format": "time",
+     "width": 170
+    },
+    {
+     "key": "index_note_ko",
+     "label": "검색 색인 안내"
+    },
+    {
+     "key": "page_checksum",
+     "label": "색인 페이지 체크섬",
+     "value_labels": {
+      "page-checksum-mismatch": "맞지 않음"
+     }
+    },
+    {
+     "key": "page_checksum_note_ko",
+     "label": "체크섬 설명"
     }
    ],
    "rules": [
@@ -4422,8 +4483,29 @@
       "deleted-or-recovered-candidate": "삭제·복구 후보",
       "candidate-marker-present": "삭제 표식 후보",
       "not-decoded": "해석 안 함",
-      "unknown": "불명"
+      "unknown": "불명",
+      "index-copy": "검색 색인 사본",
+      "deleted-folder": "삭제 폴더"
      }
+    },
+    {
+     "key": "document_title",
+     "label": "문서 제목(색인)"
+    },
+    {
+     "key": "body_excerpt",
+     "label": "색인에 남은 본문(앞부분)"
+    },
+    {
+     "key": "page_checksum",
+     "label": "색인 페이지 체크섬",
+     "value_labels": {
+      "page-checksum-mismatch": "맞지 않음"
+     }
+    },
+    {
+     "key": "page_checksum_note_ko",
+     "label": "체크섬 설명"
     },
     {
      "key": "export_item",
@@ -4902,6 +4984,21 @@
     {
      "key": "ese_tables",
      "label": "표 목록"
+    },
+    {
+     "key": "ese_unreadable_page_count",
+     "label": "읽지 못한 페이지 수",
+     "format": "number"
+    },
+    {
+     "key": "ese_damaged_page_count",
+     "label": "체크섬이 틀린 페이지 수",
+     "format": "number"
+    },
+    {
+     "key": "ese_unchecked_page_count",
+     "label": "체크섬이 없는 페이지 수",
+     "format": "number"
     },
     {
      "key": "ese_decode_error",
@@ -11272,7 +11369,14 @@
     },
     {
      "key": "zone_name",
-     "label": "영역 이름"
+     "label": "영역 이름",
+     "value_labels": {
+      "local-machine": "내 컴퓨터",
+      "local-intranet": "로컬 인트라넷",
+      "trusted-sites": "신뢰할 수 있는 사이트",
+      "internet": "인터넷",
+      "restricted-sites": "제한된 사이트"
+     }
     },
     {
      "key": "host_url",
@@ -11370,11 +11474,73 @@
      "format": "path"
     },
     {
+     "key": "recycle_body_status",
+     "label": "본문 상태",
+     "value_labels": {
+      "present": "대응 본문 있음",
+      "missing": "대응 본문 없음",
+      "empty": "대응 본문 파일이 비어 있음",
+      "zero-filled": "대응 본문 파일의 내용이 전부 0",
+      "size-mismatch": "대응 본문 파일의 크기가 삭제 기록과 다름",
+      "reused": "대응 본문 파일의 저장 자리를 나중에 다른 파일이 씀(원래 내용 아님)",
+      "partly-reused": "대응 본문 파일의 저장 자리 일부를 나중에 다른 파일이 씀(그 부분은 원래 내용 아님)",
+      "possibly-reused": "대응 본문 파일이 덮였을 가능성(다른 삭제 파일과 저장 자리가 겹침, 순서 확인 안 됨)",
+      "unconfirmed": "대응 본문 파일을 복구했지만 원래 내용인지 확인하지 못함",
+      "incomplete-copy": "대응 본문 파일을 이미지에서 끝까지 꺼내지 못함(사본이 불완전함)",
+      "folder-files": "지워진 폴더 안에 있던 파일을 복구함",
+      "unreadable": "대응 본문 파일을 읽지 못함",
+      "ambiguous": "이름이 같은 $I나 $R가 여럿이라 어느 파일의 본문인지 알 수 없음",
+      "unknown": "확인 불가"
+     }
+    },
+    {
      "key": "format_version",
      "label": "형식 버전"
     }
    ],
-   "aux_columns": [],
+   "aux_columns": [
+    {
+     "key": "original_path_in_evidence",
+     "label": "원래 경로가 증거에 있음",
+     "value_labels": {
+      "true": "있음(되돌렸거나 같은 이름으로 다시 만든 것)",
+      "false": "없음"
+     }
+    },
+    {
+     "key": "original_path_kind",
+     "label": "원래 경로에 있는 것",
+     "value_labels": {
+      "file": "파일",
+      "folder": "폴더"
+     }
+    },
+    {
+     "key": "presence_note_ko",
+     "label": "증거 확인 설명"
+    },
+    {
+     "key": "recycle_body_note_ko",
+     "label": "$R 설명"
+    },
+    {
+     "key": "paired_payload_candidates",
+     "label": "이름이 같은 $R 파일"
+    },
+    {
+     "key": "recovered_folder_file_count",
+     "label": "폴더에서 복구한 파일 수",
+     "format": "number"
+    },
+    {
+     "key": "recovered_folder_files",
+     "label": "폴더에서 복구한 파일"
+    },
+    {
+     "key": "paired_payload_hash_note_ko",
+     "label": "$R 해시 설명"
+    }
+   ],
    "rules": [
     "ntfs.deletion_trace"
    ]
@@ -16826,7 +16992,11 @@
      "value_labels": {
       "plum-sqlite-row-normalized": "DB 행 정규화",
       "plum-sqlite-bounded-string-recovery-candidate": "문자열 복구 후보",
-      "sqlite-open-failed": "DB 열기 실패"
+      "sqlite-open-failed": "DB 열기 실패",
+      "snt-note-storage-decoded": "메모 파일(.snt) 해석",
+      "snt-note-text-missing": "메모 본문 없음",
+      "snt-note-text-cut": "메모 본문이 중간에 끊김",
+      "compound-file-open-failed": "메모 파일 열기 실패"
      }
     },
     {
@@ -17533,6 +17703,298 @@
      "key": "raw_preview",
      "label": "원본 행",
      "format": "mono"
+    }
+   ],
+   "rules": []
+  },
+  {
+   "id": "windows-search-indexed-file",
+   "label": "검색 색인의 파일(Windows Search)",
+   "types": [
+    "windows-search-missing-file",
+    "windows-search-indexed-file"
+   ],
+   "core_columns": [
+    {
+     "key": "present_in_evidence",
+     "label": "증거에 있음",
+     "value_labels": {
+      "true": "있음",
+      "false": "지금 증거에 없는 파일"
+     }
+    },
+    {
+     "key": "item_path",
+     "semantic": "path",
+     "label": "파일 경로",
+     "format": "path"
+    },
+    {
+     "key": "modified_at",
+     "label": "수정(색인 기록)",
+     "format": "time",
+     "ts_kind": "indexed-modified"
+    },
+    {
+     "key": "created_at",
+     "label": "생성(색인 기록)",
+     "format": "time",
+     "ts_kind": "indexed-created"
+    },
+    {
+     "key": "size",
+     "label": "크기(색인 기록)",
+     "format": "bytes"
+    },
+    {
+     "key": "owner",
+     "semantic": "account",
+     "label": "소유자"
+    },
+    {
+     "key": "body_excerpt",
+     "label": "본문 앞부분(색인)"
+    },
+    {
+     "key": "index_gathered_at",
+     "label": "색인한 시각",
+     "format": "time"
+    }
+   ],
+   "aux_columns": [
+    {
+     "key": "presence_note_ko",
+     "label": "증거 확인 설명"
+    },
+    {
+     "key": "file_name",
+     "label": "파일 이름"
+    },
+    {
+     "key": "accessed_at",
+     "label": "접근(색인 기록)",
+     "format": "time",
+     "ts_kind": "indexed-accessed"
+    },
+    {
+     "key": "item_kind",
+     "label": "색인 분류"
+    },
+    {
+     "key": "item_type",
+     "label": "파일 형식"
+    },
+    {
+     "key": "is_folder",
+     "label": "폴더",
+     "value_labels": {
+      "true": "폴더",
+      "false": "파일"
+     }
+    },
+    {
+     "key": "title",
+     "label": "문서 제목"
+    },
+    {
+     "key": "author",
+     "semantic": "person",
+     "label": "작성자"
+    },
+    {
+     "key": "last_author",
+     "semantic": "person",
+     "label": "마지막 수정자"
+    },
+    {
+     "key": "link_target",
+     "semantic": "path",
+     "label": "바로가기 대상",
+     "format": "path"
+    },
+    {
+     "key": "display_path",
+     "label": "탐색기에 보이는 경로",
+     "format": "path"
+    },
+    {
+     "key": "extension",
+     "label": "확장자",
+     "format": "mono"
+    },
+    {
+     "key": "index_marked_deleted",
+     "label": "색인에서 지워짐",
+     "value_labels": {
+      "true": "예",
+      "false": "아니요"
+     }
+    },
+    {
+     "key": "index_item_id",
+     "label": "색인 항목 번호",
+     "format": "number"
+    },
+    {
+     "key": "page_checksum",
+     "label": "색인 페이지 체크섬",
+     "value_labels": {
+      "page-checksum-mismatch": "맞지 않음"
+     }
+    },
+    {
+     "key": "page_checksum_note_ko",
+     "label": "체크섬 설명"
+    },
+    {
+     "key": "source_path",
+     "label": "색인 파일",
+     "format": "path"
+    }
+   ],
+   "rules": []
+  },
+  {
+   "id": "windows-search-indexed-page",
+   "label": "검색 색인의 웹 페이지(Windows Search)",
+   "types": [
+    "windows-search-indexed-page"
+   ],
+   "core_columns": [
+    {
+     "key": "url",
+     "semantic": "url",
+     "label": "주소 (URL)",
+     "format": "url"
+    },
+    {
+     "key": "title",
+     "label": "제목"
+    },
+    {
+     "key": "visited_at",
+     "label": "방문 시각",
+     "format": "time"
+    },
+    {
+     "key": "visited_local",
+     "label": "방문 시각(PC 현지 시각)"
+    },
+    {
+     "key": "visit_count",
+     "label": "방문 횟수",
+     "format": "number"
+    },
+    {
+     "key": "browser",
+     "label": "브라우저"
+    },
+    {
+     "key": "page_list",
+     "label": "목록"
+    },
+    {
+     "key": "user_sid",
+     "semantic": "account",
+     "label": "사용자 SID",
+     "format": "sid"
+    }
+   ],
+   "aux_columns": [
+    {
+     "key": "visited_local_note_ko",
+     "label": "현지 시각 설명"
+    },
+    {
+     "key": "index_gathered_at",
+     "label": "색인한 시각",
+     "format": "time"
+    },
+    {
+     "key": "index_item_id",
+     "label": "색인 항목 번호",
+     "format": "number"
+    },
+    {
+     "key": "page_checksum",
+     "label": "색인 페이지 체크섬",
+     "value_labels": {
+      "page-checksum-mismatch": "맞지 않음"
+     }
+    },
+    {
+     "key": "page_checksum_note_ko",
+     "label": "체크섬 설명"
+    },
+    {
+     "key": "source_path",
+     "label": "색인 파일",
+     "format": "path"
+    }
+   ],
+   "rules": []
+  },
+  {
+   "id": "windows-search-indexed-note",
+   "label": "검색 색인의 메모(Windows Search)",
+   "types": [
+    "windows-search-indexed-note"
+   ],
+   "core_columns": [
+    {
+     "key": "body_excerpt",
+     "label": "메모 내용(색인)"
+    },
+    {
+     "key": "title",
+     "label": "제목"
+    },
+    {
+     "key": "modified_at",
+     "label": "수정(색인 기록)",
+     "format": "time"
+    },
+    {
+     "key": "note_app",
+     "label": "앱"
+    },
+    {
+     "key": "user_sid",
+     "semantic": "account",
+     "label": "사용자 SID",
+     "format": "sid"
+    }
+   ],
+   "aux_columns": [
+    {
+     "key": "body_note_ko",
+     "label": "본문 설명"
+    },
+    {
+     "key": "index_gathered_at",
+     "label": "색인한 시각",
+     "format": "time"
+    },
+    {
+     "key": "index_item_id",
+     "label": "색인 항목 번호",
+     "format": "number"
+    },
+    {
+     "key": "page_checksum",
+     "label": "색인 페이지 체크섬",
+     "value_labels": {
+      "page-checksum-mismatch": "맞지 않음"
+     }
+    },
+    {
+     "key": "page_checksum_note_ko",
+     "label": "체크섬 설명"
+    },
+    {
+     "key": "source_path",
+     "label": "색인 파일",
+     "format": "path"
     }
    ],
    "rules": []
@@ -20902,7 +21364,7 @@
    "family": "media-image",
    "grade": "C",
    "label_ko": "다른 폴더의 유사 이미지(검증 필요)",
-   "rationale_ko": "서로 다른 폴더의 이미지 pHash 거리가 임계값 이하: 은닉 사본·재인코딩 후보. pHash는 밝기만 보므로 중복 판정 아님 — 근거 color_check에 2×2 색 비교 결과(일치·다름·미비교)를 남기며, 어느 쪽도 판정이 아님(흑백·세피아 사본은 색이 달라도 같은 그림, 문서·템플릿은 색이 같아도 다른 그림일 수 있음).",
+   "rationale_ko": "서로 다른 폴더의 이미지 pHash 거리가 임계값 이하: 은닉 사본·재인코딩 후보. pHash는 밝기만 보므로 중복 판정이 아닙니다. 근거 color_check에 2×2 색 비교 결과(일치·다름·미비교)를 남기며, 어느 쪽도 판정이 아님(흑백·세피아 사본은 색이 달라도 같은 그림, 문서·템플릿은 색이 같아도 다른 그림일 수 있음).",
    "false_positive_ko": "썸네일, 템플릿류, 같은 서식의 다른 문서, 밝기 패턴만 같은 다른 이미지(같은 그라데이션의 다른 색 등).",
    "sources": [
     "https://exiftool.org/TagNames/EXIF.html",
@@ -21018,7 +21480,7 @@
     "https://www.forensicfocus.com/webinars/cracking-the-code-of-ios-messages-a-guide-to-storage-and-analysis-techniques-for-forensic-examiners/",
     "https://dfrws.org/wp-content/uploads/2025/03/Forensic-analysis-of-Telegram-Messeng_2025_Forensic-Science-International-D.pdf"
    ],
-   "version": 2,
+   "version": 3,
    "status": "verified",
    "params": {
     "tolerance_seconds": 60
@@ -21530,7 +21992,7 @@
    "id": "ntfs.zone_identifier",
    "family": "zone",
    "grade": "C",
-   "label_ko": "인터넷 다운로드 표시(ZoneId=3)",
+   "label_ko": "내려받은 주소가 남은 파일",
    "rationale_ko": "Zone.Identifier ZoneId=3과 HostUrl: 파일의 다운로드 출처.",
    "false_positive_ko": "해당 없음(출처 정보).",
    "sources": [

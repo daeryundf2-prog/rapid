@@ -1,5 +1,6 @@
 """Ordinary synthetic requests conform to a server-administered permissions matrix."""
 import json
+import os
 from concurrent.futures import wait
 
 import pytest
@@ -39,7 +40,7 @@ def fixture(tmp_path, monkeypatch):
         summary = output / "rapidtriage-run-summary.json"
         summary.write_text(json.dumps({"mode": "fraud", "root": str(root), "output_dir": str(output),
                                        "outputs": {"summary": str(summary)}}), encoding="utf-8")
-        (output / ARTIFACT_EXPORT_MANIFEST_NAME).write_text("synthetic\n", encoding="utf-8")
+        (output / ARTIFACT_EXPORT_MANIFEST_NAME).write_bytes(b"synthetic\n")
         job = store.import_completed_run(output)
         runs[case_id] = job.run_id
         intake = app.state.case_workspace.intake
@@ -288,6 +289,8 @@ def test_a_run_summary_never_opens_the_evidence_of_another_case(fixture):
     foreign = str(raw[OTHER].parent)
     reader = client_for(app, "reader")
     own, other = ({"path": str(raw[case])} for case in (OWN, OTHER))
+    # WHY: a Windows drive path is looked up below the run's own evidence folder too, and that folder does not hold it.
+    refused = 404 if os.name == "nt" else 403
     for name, change in {
         "scan scope": {"scan_scope_root": foreign},
         "root": {"root": foreign},
@@ -296,9 +299,10 @@ def test_a_run_summary_never_opens_the_evidence_of_another_case(fixture):
         summary = job.summary
         job.summary = {**summary, **change}
         try:
-            assert reader.get(f"/api/runs/{runs[OWN]}/source-text", params=other).status_code == 403, name
             exporter = client_for(app, "exporter")
-            assert exporter.get(f"/api/runs/{runs[OWN]}/source-file", params=other).status_code == 403, name
+            for client, route in ((reader, "source-text"), (exporter, "source-file")):
+                answer = client.get(f"/api/runs/{runs[OWN]}/{route}", params=other)
+                assert answer.status_code == refused and "synthetic contents" not in answer.text, (name, route)
             assert exporter.post(f"/api/runs/{runs[OWN]}/extract", json={"rows": [other]}).status_code == 403, name
             assert reader.get(f"/api/runs/{runs[OWN]}/summary").status_code == 200, name
             # WHY: without case grants the server keeps reading the evidence folders the run recorded.
@@ -321,6 +325,12 @@ def test_an_artifact_output_never_serves_the_rows_of_another_case(fixture):
     for query in ("kind=browser", "kind=browser&q=other", "kind=browser&sort=timestamp"):
         response = reader.get(f"/api/runs/{runs[OWN]}/artifacts?{query}")
         assert response.status_code == 403 and "other-case-row" not in response.text, query
+    job.summary = {**summary, "outputs": {**job.summary["outputs"], "artifacts_email": str(output)}}
+    response = TestClient(app, headers=reader.headers, raise_server_exceptions=False).get(
+        f"/api/runs/{runs[OWN]}/artifacts?kind=browser&kind=email&sort=timestamp"
+    )
+    assert response.status_code == 403 and "other-case-row" not in response.text
+    job.summary = {**summary, "outputs": {**summary["outputs"], "artifacts_browser": str(output)}}
     for query in ("path_contains=other", "q=other"):
         response = reader.get(f"/api/runs/{runs[OWN]}/artifacts?{query}")
         assert response.status_code == 200 and "other-case-row" not in response.text, query
@@ -389,6 +399,8 @@ def test_a_run_that_may_have_written_closes_the_folder_of_a_case(fixture, state)
 
 
 def test_a_server_without_case_grants_lets_a_run_into_the_folder_of_another_case(fixture, tmp_path, monkeypatch):
+    # WHY: which image tools a computer has decides whether damaged evidence is refused before its run; here the run must fail.
+    monkeypatch.setattr("rapidtriage.api.app.routes_cases.case_runs.validate_run_evidence_source", lambda *_args: None)
     _, raw, _, local, app, _ = fixture
     monkeypatch.delenv(ENV)
     intake = app.state.case_workspace.intake
@@ -405,8 +417,10 @@ def test_a_server_without_case_grants_lets_a_run_into_the_folder_of_another_case
     assert second.status_code == 202 and second.json()["status"] == "completed", second.text
 
 
-def test_evidence_of_one_case_shares_a_folder_and_another_case_is_refused_at_the_start(fixture, tmp_path):
+def test_evidence_of_one_case_shares_a_folder_and_another_case_is_refused_at_the_start(fixture, tmp_path, monkeypatch):
     """A run that is let into a folder can be opened afterwards; one that could not is refused before it reads evidence."""
+    # WHY: which image tools a computer has decides whether damaged evidence is refused before its run; here the run must fail.
+    monkeypatch.setattr("rapidtriage.api.app.routes_cases.case_runs.validate_run_evidence_source", lambda *_args: None)
     runs, raw, _, local, app, grants = fixture
     store = app.state.case_workspace._store
     intake = app.state.case_workspace.intake

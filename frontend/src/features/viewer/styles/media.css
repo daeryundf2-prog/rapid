@@ -206,6 +206,11 @@
   padding: var(--space-1) 0;
 }
 
+.email-raw-date {
+  display: inline-block;
+  color: var(--text-muted);
+}
+
 .email-attachments small {
   color: var(--text-muted);
 }

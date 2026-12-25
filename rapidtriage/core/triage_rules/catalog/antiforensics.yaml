@@ -349,12 +349,12 @@ families:
   - key: count_truncated
     label: 격리 파일 수 잘림
     value_labels:
-      'true': 예(상한 5,000개 도달 — 실제는 더 많음)
+      'true': 예(상한 5,000개 도달, 실제는 더 많음)
       'false': 아니요
   - key: walk_truncated
     label: 폴더 탐색 잘림
     value_labels:
-      'true': 예(항목 상한 도달 — 일부만 셈)
+      'true': 예(항목 상한 도달, 일부만 셈)
       'false': 아니요
   - key: contents_opened
     label: 내용 열람

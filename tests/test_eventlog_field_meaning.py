@@ -11,6 +11,9 @@ import unittest
 from pathlib import Path
 
 from rapidtriage.artifacts.windows import eventlog
+from rapidtriage.artifacts.windows.eventlog.detections import (
+    build_builtin_detection_records,
+)
 from tests.test_parser_quality_eventlog import (
     BASE_TIME,
     SECURITY,
@@ -182,6 +185,20 @@ class EventFieldMeaningTests(unittest.TestCase):
             ("Image", wstr("C:\\a.exe")), ("User", wstr("NT AUTHORITY\\SYSTEM")),
         ])
         self.assertEqual((system["user_sid"], system["process_id"], system["record_process_id"]), ("S-1-5-18", "", "612"))
+
+    def test_a_detection_keeps_the_account_that_wrote_the_record(self) -> None:
+        """CFReDS 2015: BITS writes event 4 as SYSTEM about a job of the user "informant"; the SID is not that of the user."""
+        provider = "Microsoft-Windows-Bits-Client"
+        writer = EvtxWriter()
+        writer.build_chunk([Event(
+            record_id=1, provider=provider, event_id=4, channel=f"{provider}/Operational", when=filetime(BASE_TIME), user_sid="S-1-5-18",
+            data=[("User", wstr("PC1\\informant")), ("jobTitle", wstr("update"))],
+        )])
+        with tempfile.TemporaryDirectory() as tmp:
+            rows, _ = collect(write_evtx(Path(tmp) / "Bits.evtx", writer))
+        [detection] = build_builtin_detection_records(rows)
+        found = [*events_of(rows), detection.details]
+        self.assertEqual({(row["user_name"], row["user_sid"], row["record_user_sid"]) for row in found}, {("PC1\\informant", "", "S-1-5-18")})
 
     def test_exported_logon_and_logoff_are_one_session_of_the_target_account(self) -> None:
         subject = {"SubjectUserName": "PC1$", "SubjectUserSid": "S-1-5-18"}

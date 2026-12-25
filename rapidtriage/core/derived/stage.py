@@ -22,12 +22,14 @@ from collections.abc import Mapping
 from pathlib import Path
 
 from ..analysis_state import STATE_FILE_NAME
-from ..triage_rules.engine import Progress, TriageInputs
+from ..triage_rules.engine import TriageInputs
 from ..triage_rules.stage import (
     ANALYSES_DIR_NAME,
     ANALYSIS_STATE_VERSION,
     ROWS_FILE_NAME,
     _write_state,
+    new_stage_analysis_id,
+    stage_progress,
 )
 from .engine import TABLES, run_derived
 
@@ -74,7 +76,7 @@ def run_derived_stage(
 ) -> dict[str, object]:
     """Run the derived engine into a new ``analyses/run-derived-<time>/``; returns the run-summary step row."""
     root = Path(output_dir) / ANALYSES_DIR_NAME
-    analysis_id = f"{RUN_STAGE_ANALYSIS_PREFIX}-{dt.datetime.now(dt.timezone.utc).strftime('%Y%m%dT%H%M%S%f')}"
+    analysis_id = new_stage_analysis_id(root, RUN_STAGE_ANALYSIS_PREFIX)
     directory = root / analysis_id
     started_at = _utc_now()
     started = time.monotonic()
@@ -93,7 +95,7 @@ def run_derived_stage(
             ),
             directory,
             source_label="run-stage",
-            progress=Progress(begin=lambda kind, _index, _count: sources.append(kind)),
+            progress=stage_progress("통합 보기 만드는 중", sources, artifact_payloads or {}),
         )
     except Exception as exc:  # the run never fails on the derived pass
         LOGGER.exception("derived run step failed")

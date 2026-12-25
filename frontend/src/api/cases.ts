@@ -15,10 +15,12 @@ export interface CaseRunBrief {
   run_id: string;
   exists: boolean;
   status: string;
+  plan_outcome?: string | null;
   created_at: string | null;
   completed_at: string | null;
   mode: string | null;
   root: string | null;
+  output_dir?: string | null;
   captured_at?: string;
 }
 
@@ -35,6 +37,7 @@ export interface CaseEvidence {
   hash_status: string;
   hash_status_label: string;
   hash_message: string;
+  hash_progress?: { percent: number; remaining_seconds: number | null } | null;
   /** WHY: The compared digest may use any of MD5, SHA-1 or SHA-256; null means no comparison was made. */
   hash_compared_algorithm?: "md5" | "sha1" | "sha256" | null;
   /** WHY: what the match/mismatch compared against: the EWF's own acquisition hash or the examiner's entered value. */
@@ -135,6 +138,7 @@ export interface ProcessingSnapshot {
 export interface ProblemItem {
   source: string;
   step: string;
+  step_label: string;
   level: string;
   message: string;
 }
@@ -146,6 +150,7 @@ export interface ProblemGroup {
   count: number;
   steps: string[];
   items: ProblemItem[];
+  more: boolean;
 }
 
 export interface UnanalyzedGroup {
@@ -231,6 +236,11 @@ export async function patchCase(caseId: string, body: CasePatchBody): Promise<Ca
   return normalizeCase(
     (await api<{ case: CaseDetail }>(caseUrl(caseId), { method: "PATCH", body: JSON.stringify(body) })).case,
   );
+}
+
+export async function deleteCase(caseId: string, actor = ""): Promise<void> {
+  const query = actor ? `?actor=${enc(actor)}` : "";
+  await api<unknown>(`${caseUrl(caseId)}${query}`, { method: "DELETE" });
 }
 
 export async function addEvidence(caseId: string, body: EvidenceCreateBody): Promise<CaseEvidence> {

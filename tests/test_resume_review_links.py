@@ -197,6 +197,29 @@ class ResumeReviewLinkTests(unittest.TestCase):
         self.persist()
         self.assertEqual([self.row_of(target) for target in targets], [self.files[1], self.events[2], self.visits[1]])
 
+    def reread(self, urls: list[int]) -> None:
+        """The visits as a later parser version writes them: with one more field."""
+        self.visits = [
+            {"artifact_type": "browser-history", "path": "C:/History", "details": {"title": "공유제목단어", "url": f"https://e.test/{n}", "visit_order": n + 1}}
+            for n in urls
+        ]
+
+    def test_marks_follow_rows_a_later_parser_reads_differently(self) -> None:
+        self.persist()
+        target = self.mark("artifacts", "/artifacts/1", "browser")
+        self.reread([0, 1, 2])
+        self.assertEqual(self.persist()["review_marks"], {"linked": 1, "not_linked": []})
+        self.assertEqual(self.row_of(target), self.visits[1])
+
+    def test_a_mark_never_moves_to_the_row_that_took_the_place_of_its_own(self) -> None:
+        self.persist()
+        gone, moved = self.mark("artifacts", "/artifacts/0", "browser"), self.mark("artifacts", "/artifacts/1", "browser")
+        self.reread([1, 2, 9])
+        record = self.persist()
+        self.assertEqual(record["review_marks"]["linked"], 1)
+        self.assertEqual([(item["target_type"], item["target_id"]) for item in record["review_marks"]["not_linked"]], [gone])
+        self.assertEqual([self.row_of(gone), self.row_of(moved)], [None, self.visits[0]])
+
     def test_a_mark_whose_row_is_gone_or_ambiguous_is_reported_not_moved(self) -> None:
         self.persist()
         gone, copied = self.mark("files", "/candidates/0"), self.mark("timeline", "/events/1")

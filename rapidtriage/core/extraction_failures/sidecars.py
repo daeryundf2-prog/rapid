@@ -21,7 +21,7 @@ from .stage_files import (
     GAP_RECOVERY_SUMMARY_NAME,
     LONG_PATH_MAP_NAME,
     LONG_PATH_SOURCE_ID,
-    RAW_IMAGE_STAGE_CHECKPOINT_NAME,
+    RAW_IMAGE_STAGE_STATUS_NAME,
     SIZE_MISMATCH_STATUS,
     ZERO_BYTE_LISTING_NAME,
     ZERO_BYTE_SOURCE_ID,
@@ -41,7 +41,7 @@ def extraction_stage_for_root(root: Path) -> Path | None:
     parent = root.parent
     if root.name not in (E01_EXTRACT_DIR_NAME, *E01_LEGACY_EXTRACT_DIR_NAMES):
         return None
-    markers = (E01_STAGE_STATUS_NAME, RAW_IMAGE_STAGE_CHECKPOINT_NAME, GAP_RECOVERY_SUMMARY_NAME, ADS_MAP_NAME)
+    markers = (E01_STAGE_STATUS_NAME, RAW_IMAGE_STAGE_STATUS_NAME, GAP_RECOVERY_SUMMARY_NAME, ADS_MAP_NAME)
     if not any((parent / name).is_file() for name in markers):
         return None
     return parent

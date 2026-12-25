@@ -8,6 +8,7 @@
 import type { GridRow } from "../../contracts/collection";
 import type { ViewerTarget } from "../../contracts/viewer";
 import type { Route } from "../../router";
+import { shownPath } from "../../state/evidenceView";
 import { timestampKindLabel } from "../../utils/timeKinds";
 import { caseCitationParts } from "../case/caseLink";
 import { artifactTypeLabel } from "../filters/typeLabels";
@@ -127,7 +128,8 @@ export function recordHeadModel(
     open = { kind: "sqlite", table, ...(rowid !== undefined ? { rowid } : {}) };
   else if (source) open = { kind: "route", route: source.route };
 
-  const sourcePath = target.sourcePath ?? record.sourcePath ?? null;
+  const stored = target.sourcePath ?? record.sourcePath ?? null;
+  const sourcePath = stored ? shownPath(stored, target.runId) : null;
   const sourceLabel = sourcePath ?? evidence ?? record.provider ?? `처리 작업 ${target.runId}`;
 
   return {

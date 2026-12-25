@@ -19,6 +19,7 @@ from .windows.registry import (
     parse_registry_vk_cell,
     registry_value_data_preview,
 )
+from .windows.registry_depth import decode_export_bytes
 from .windows.search_index import WINDOWS_SEARCH_TABLE_MARKERS
 
 PARSER_VERSION = "kakaotalk-windows-correlation-v2"
@@ -70,6 +71,9 @@ KAKAO_APP_DB_NAMES = {
     "wpi_v2.edb",
 }
 KAKAO_APP_DB_PREFIXES = ("chatlogs_",)
+# WHY: adjacent pairs of the KakaoTalk PC data path format (AppData/Local/Kakao/KakaoTalk) place an evidence root inside it;
+# a lone Kakao or KakaoTalk case folder above the evidence does not.
+KAKAO_FOLDER_PAIRS = frozenset({("kakao", "kakaotalk"), ("local", "kakao"), ("roaming", "kakao")})
 KAKAO_DEVICEINFO_KEY_SUFFIX = "kakaotalk\\deviceinfo"
 # Bare "deviceinfo" is dropped: it hits SetupDiEnumDeviceInfo and other generic Windows strings.
 # The KakaoTalk DeviceInfo key is still caught via "kakaotalk" and its hdd_/sys_uuid value names.
@@ -168,7 +172,7 @@ def find_windows_edb_files(root: Path) -> Iterable[Path]:
 def find_kakaotalk_app_databases(root: Path) -> Iterable[Path]:
     count = 0
     for path in sorted_evidence_files(root):
-        if not is_kakaotalk_path(path):
+        if not is_kakaotalk_path(path, root):
             continue
         if path.suffix.lower() not in {".edb", ".db", ".dat"}:
             continue
@@ -180,15 +184,36 @@ def find_kakaotalk_app_databases(root: Path) -> Iterable[Path]:
             return
 
 
-def is_kakaotalk_path(path: Path) -> bool:
-    lowered_path = str(path).lower()
+def is_kakaotalk_path(path: Path, root: Path | None = None) -> bool:
+    below, above = evidence_folder_names(path, root)
     name = path.name.lower()
     parent = path.parent.name.lower()
-    if "kakaotalk" in lowered_path or "/kakao/" in lowered_path or "\\kakao\\" in lowered_path:
+    if any("kakaotalk" in part for part in (*below, name)) or "kakao" in below or is_inside_kakao_folder(above):
         return True
     if name in KAKAO_APP_DB_NAMES or name.startswith(KAKAO_APP_DB_PREFIXES):
         return True
     return parent == "chat_data" and name.startswith(("chatlogs_", "chatlist"))
+
+
+def evidence_folder_names(path: Path, root: Path | None) -> tuple[list[str], list[str]]:
+    """Lower-cased folder names of ``path`` below the evidence ``root``, and those of the root itself (its own name last).
+
+    The root's names are judged by exact names only: a case folder (``kakaotalk_2024``, ``cases\\Kakao\\image``) holding
+    the evidence says nothing about the files in it, while a root picked inside ``Kakao\\KakaoTalk`` still is KakaoTalk data.
+    """
+    if root is not None:
+        try:
+            below = path.parent.relative_to(root)
+        except ValueError:
+            pass
+        else:
+            return [part.lower() for part in below.parts], [part.lower() for part in root.parts]
+    return [part.lower() for part in path.parent.parts], []
+
+
+def is_inside_kakao_folder(names: Sequence[str]) -> bool:
+    """``names`` (folders of an evidence root) hold an adjacent :data:`KAKAO_FOLDER_PAIRS` pair."""
+    return any((names[index], names[index + 1]) in KAKAO_FOLDER_PAIRS for index in range(len(names) - 1))
 
 
 def find_registry_sources(root: Path) -> Iterable[Path]:
@@ -1355,12 +1380,11 @@ def decode_binary_context(data: bytes, index: int, encoding: str) -> str:
 
 
 def read_registry_export_lines(path: Path) -> list[str]:
-    for encoding in ("utf-16", "utf-8-sig", "utf-8"):
-        try:
-            return path.read_text(encoding=encoding).splitlines()
-        except (OSError, UnicodeError):
-            continue
-    return []
+    try:
+        data = path.read_bytes()
+    except OSError:
+        return []
+    return decode_export_bytes(data).splitlines()
 
 
 def extract_deviceinfo_values(lines: Sequence[str]) -> dict[str, str]:

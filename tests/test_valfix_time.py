@@ -8,12 +8,14 @@ from __future__ import annotations
 import datetime as dt
 import json
 import re
+import shutil
 import sqlite3
 import tempfile
 import unittest
 from contextlib import closing
 from pathlib import Path
 from types import SimpleNamespace
+from unittest import mock
 
 from rapidtriage.api.app.row_conditions import parse_row_conditions, row_reading
 from rapidtriage.artifacts.cloud.activity import normalize_cloud_audit
@@ -27,12 +29,18 @@ from rapidtriage.artifacts.windows.system.setupapi_usb import (
 from rapidtriage.core.case import source_row_time, source_row_zone
 from rapidtriage.core.case_db.time_analysis import with_labelled_offset
 from rapidtriage.core.case_export import _file_record_node
-from rapidtriage.core.case_report import bookmark_record_time_line
+from rapidtriage.core.case_report import build_case_report_markdown
 from rapidtriage.core.derived.engine import _row_time
 from rapidtriage.core.filetime import LOCAL_TIMEZONE_LABELS, is_date_only
 from rapidtriage.core.installed_programs import build_installed_program_rows
 from rapidtriage.core.search_index.build import build_search_index, index_meta
-from rapidtriage.core.search_index.engine import Budget, QueryRequest, run_query
+from rapidtriage.core.search_index.engine import (
+    Budget,
+    QueryRequest,
+    run_query,
+    session,
+    sql_functions,
+)
 from rapidtriage.core.search_index.query import QueryError
 from rapidtriage.core.search_index.row_values import _detail_times
 from rapidtriage.core.search_index.schema import INDEX_FILE_NAME
@@ -54,6 +62,17 @@ from tests.search_index_fixture import build_fixture_run, write_kind
 
 REPO = Path(__file__).resolve().parents[1]
 WALL = "2024-03-05T08:00:00.000"
+
+
+UNDETERMINED = "(증거에 적힌 현지 시각, 시간대 미확정)"
+
+
+def reported_time(snapshot: dict[str, object]) -> str:
+    """The time a case report prints for a bookmark whose output row cannot be read any more."""
+    item = {"snapshot": snapshot, "evidence": {"name": "a", "path": "/e/a"}}
+    report = build_case_report_markdown(run_summary={}, case_payload={}, submission_manifest={"items": [item]})
+    (time,) = re.findall(r"^\| 기록 시각 \| (.*) \|$", report, re.MULTILINE)
+    return time
 
 
 def events(artifact_type: str, details: dict[str, object]) -> list[dict[str, object]]:
@@ -148,12 +167,16 @@ class SearchIndexZoneTests(unittest.TestCase):
         self.assertEqual(found, {(None, None, "2025-05-28T14:00:00"), (None, None, "2025-05-02"), (None, None, "2025-05-28")})
 
     def test_time_conditions_do_not_decide_it_and_say_so(self) -> None:
-        for condition in ("time:[2025-05-28T22:55 .. 2025-05-28T23:05]", "time:[2025-05-28T13:55 .. 2025-05-28T14:05]", "afterhours:true", "afterhours:false"):
+        # WHY: the timestamp of 05-02 lies outside this range at every UTC offset; the three of 05-28 do not say.
+        for condition, undecided in (
+            ("time:[2025-05-28T22:55 .. 2025-05-28T23:05]", 3), ("time:[2025-05-28T13:55 .. 2025-05-28T14:05]", 3),
+            ("NOT time:[2025-05-28T13:55 .. 2025-05-28T14:05]", 3), ("afterhours:true", 5), ("afterhours:false", 5),
+        ):
             with self.subTest(condition=condition):
                 result = self.query(f"WALLSTICK {condition}")
-                self.assertEqual(result["rows"], [])
+                self.assertEqual([row["ts_wall"] for row in result["rows"]], ["2025-05-02"] if condition.startswith("NOT") else [])
                 warnings = result["query"]["parsed"]["warnings"]
-                self.assertTrue(any("시간대를 알 수 없는" in warning and ("4건" if condition.startswith("time:") else "5건") in warning for warning in warnings), warnings)
+                self.assertTrue(any("시간대를 알 수 없는" in warning and f"{undecided}건" in warning for warning in warnings), warnings)
 
     def test_a_range_that_overlaps_a_recorded_day_finds_it(self) -> None:
         for bounds, inside in (
@@ -165,9 +188,9 @@ class SearchIndexZoneTests(unittest.TestCase):
             ("2025-05-29T00:00Z .. 2025-05-29T01:00Z", False),
         ):
             with self.subTest(bounds=bounds):
-                result = self.query(f"DAYUSER time:[{bounds}]")
-                self.assertEqual([(row["ts"], row["ts_wall"], row["ts_zone"]) for row in result["rows"]], [(None, "2025-05-28", "UTC")] if inside else [])
-                self.assertTrue(any("4건" in warning for warning in result["query"]["parsed"]["warnings"]))
+                for negation in ("", "NOT "):
+                    result = self.query(f"DAYUSER {negation}time:[{bounds}]")
+                    self.assertEqual([(row["ts"], row["ts_wall"], row["ts_zone"]) for row in result["rows"]], [(None, "2025-05-28", "UTC")] if inside != bool(negation) else [])
         for condition in ("afterhours:true", "afterhours:false"):
             result = self.query(f"DAYUSER {condition}")
             self.assertEqual(result["rows"], [])
@@ -179,6 +202,42 @@ class SearchIndexZoneTests(unittest.TestCase):
                 request = QueryRequest(q="DAYUSER OR INSTANTUSER", sort=sort, collapse=collapse)
                 rows = run_query(self.index, self.meta, request, budget=Budget(15))["rows"]
                 self.assertEqual([row["ts_wall"] for row in rows], order)
+
+    def test_a_range_that_holds_it_in_every_zone_finds_it(self) -> None:
+        result = self.query("WALLSTICK time:[2025-05-27 .. 2025-05-30]")
+        self.assertEqual([row["ts_wall"] for row in result["rows"]], ["2025-05-28T14:00:00"])
+        self.assertFalse(any("시간대를 알 수 없는" in warning for warning in result["query"]["parsed"]["warnings"]))
+        self.assertEqual(self.query("WALLSTICK NOT time:[2025-05-01 .. 2025-05-30]")["rows"], [])
+
+    def test_many_undecided_times_cost_a_search_neither_its_rows_nor_its_time(self) -> None:
+        calls = []
+
+        def counted(text: object, *windows: object) -> int | None:
+            calls.append(text)
+            return sql_functions.sx_wall(text, *windows)
+
+        many = Path(self.temp.name) / "many.db"
+        shutil.copyfile(self.index, many)
+        with closing(sqlite3.connect(many)) as connection, connection:
+            first = connection.execute("SELECT MAX(doc_id) + 1 FROM search_doc").fetchone()[0]
+            # WHY: files of a FAT volume keep a wall clock only; one copied folder gives many timestamps within minutes.
+            connection.executemany(
+                "INSERT INTO search_doc (doc_id, group_id, collection, locator, ts_wall) VALUES (?, ?, 'files', '/x', ?)",
+                ((first + n, first + n, f"2025-05-28T12:{n // 60 % 60:02d}:{n % 60:02d}") for n in range(20_000)),
+            )
+        with mock.patch.object(session, "register_functions", lambda connection: connection.create_function("sx_wall", -1, counted)):
+            # The one row is the recorded day of a known zone, which overlaps the first range.
+            for condition, rows in (("time:[2025-05-28T21:00 .. 2025-05-28T21:30]", 1), ("time:[2025-05-01 .. 2025-06-30]", 100)):
+                calls.clear()
+                result = run_query(many, self.meta, QueryRequest(q=condition, collapse=False), budget=Budget(15))
+                warnings = [text for text in result["query"]["parsed"]["warnings"] if "시간대를 알 수 없는" in text]
+                self.assertEqual((len(result["rows"]), result["truncated"]), (rows, False))
+                self.assertEqual([("10,000건 이상" in text) for text in warnings], [True] if rows == 1 else [])
+                self.assertLess(len(calls), 11_000)
+            with mock.patch.object(session, "UNDECIDED_COUNT_SECONDS", 0.0), mock.patch.object(session, "PROGRESS_OPCODES", 100):
+                result = run_query(many, self.meta, QueryRequest(q="time:[2025-05-28T21:00 .. 2025-05-28T21:30]"), budget=Budget(15))
+            self.assertFalse(result["truncated"])
+            self.assertTrue(any("세지 못함" in text for text in result["query"]["parsed"]["warnings"]))
 
     def test_an_index_of_the_earlier_format_has_to_be_rebuilt(self) -> None:
         old = {**self.meta, "index_version": "search-index-v3"}
@@ -329,9 +388,13 @@ class MergedEventTypeTests(unittest.TestCase):
 
 class ReportAndExportTests(unittest.TestCase):
     def test_the_case_report_says_what_a_bookmarked_time_leaves_open(self) -> None:
-        for stamp, note in (("2024-03-05T08:00:00", " (시간대 미확정: 원문에 오프셋이 없는 시각)"), ("2024-05-01", " (날짜만 기록됨)"), ("2024-03-05T08:00:00Z", "")):
+        for stamp, shown in (
+            ("2024-03-05T08:00:00", f"2024-03-05 08:00:00 {UNDETERMINED}"),
+            ("2024-05-01", "2024-05-01 (날짜만 기록됨)"),
+            ("2024-03-05T08:00:00Z", "2024-03-05 17:00:00 (KST, UTC+09:00) / 2024-03-05 08:00:00 (UTC)"),
+        ):
             with self.subTest(stamp=stamp):
-                self.assertEqual(bookmark_record_time_line({"snapshot": {"timestamp": stamp}}), f"- 기록 시각: `{stamp}`{note}")
+                self.assertEqual(reported_time({"timestamp": stamp}), shown)
         day = {"timestamp": "2024-05-01T00:00:00", "timezone": "local-unknown", "details": {"time_precision": "date"}}
         self.assertEqual(source_row_time(day), "2024-05-01")
 
@@ -393,6 +456,24 @@ class RecordedDayRuleTests(unittest.TestCase):
         self.assertEqual(self.hits("messenger.time_regression", ["2024-01-15T10:30:00", "2024-01-15"], FlagContext()), 0)
         self.assertEqual(self.hits("messenger.time_regression", ["2024-01-15T10:30:00", "2024-01-15", "2024-01-15T09:30:00"], FlagContext()), 1)
 
+    def test_a_message_without_a_zone_hides_no_reversed_order(self) -> None:
+        def flagged(*stamps: str) -> tuple[int, list[str]]:
+            ctx = FlagContext()
+            hits = self.hits("messenger.time_regression", list(stamps), ctx)
+            return hits, limit_messages({"rule_limits": ctx.shared.get("rule_limits")})
+
+        hits, said = flagged("2024-01-15T10:00:00Z", "2024-01-15T12:00:00", "2024-01-15T09:00:00Z")
+        self.assertEqual((hits, len(said)), (1, 1))
+        self.assertIn("messenger.time_regression 2건", said[0])
+        # WHY: no UTC offset moves a timestamp by more than 14 hours, so a distance of two days is decided.
+        self.assertEqual(flagged("2024-01-15T10:00:00Z", "2024-01-13T10:00:00"), (1, []))
+        self.assertEqual(flagged("2024-01-15T10:00:00Z", "2024-01-17T10:00:00"), (0, []))
+        # WHY: 13 hours before the UTC timestamp is earlier at every offset (at most +12 h back); 13 hours after it is not later.
+        self.assertEqual(flagged("2024-01-15T10:00:00Z", "2024-01-14T21:00:00"), (1, []))
+        self.assertEqual(flagged("2024-01-15T10:00:00Z", "2024-01-15T23:00:00")[0], 0)
+        self.assertEqual(len(flagged("2024-01-15T10:00:00Z", "2024-01-15T23:00:00")[1]), 1)
+        self.assertEqual(flagged("2024-01-15T10:00:00", "2024-01-14T21:00:00Z")[0], 0)
+
     def test_a_day_is_inside_a_window_only_as_a_whole(self) -> None:
         day = RowView(kind="k", collection="artifacts", source_kind="k", index=0, row={"details": {"timestamp": "2024-01-15", "timestamp_timezone": "local-unknown"}}).time("timestamp")
         at = dt.datetime.fromisoformat
@@ -429,12 +510,15 @@ class RowZoneStatementTests(unittest.TestCase):
                 self.assertEqual(row_reading(item, "artifacts")[1], zone == "local-unknown")
 
     def test_a_bookmarked_utc_time_is_not_called_undetermined(self) -> None:
-        for zone, note in (("UTC", " (UTC)"), ("local-unknown", " (시간대 미확정: 원문에 오프셋이 없는 시각)")):
+        for zone, shown in (
+            ("UTC", "2025-10-18 16:07:02 (KST, UTC+09:00) / 2025-10-18 07:07:02 (UTC)"),
+            ("local-unknown", f"2025-10-18 07:07:02 {UNDETERMINED}"),
+        ):
             with self.subTest(zone=zone):
                 item = {"artifact_type": "av-detection-log", "details": {"timestamp": "2025-10-18 07:07:02", "timestamp_timezone": zone}}
                 self.assertEqual(source_row_zone(item), zone)
                 snapshot = {"timestamp": source_row_time(item), "time_zone": source_row_zone(item)}
-                self.assertEqual(bookmark_record_time_line({"snapshot": snapshot}), f"- 기록 시각: `2025-10-18 07:07:02`{note}")
+                self.assertEqual(reported_time(snapshot), shown)
         self.assertIsNone(source_row_zone({"timestamp": "2024-01-15T01:30:00+00:00", "timezone": "UTC"}))
         self.assertEqual(source_row_zone({"fs_modified_at": "2024-01-15T10:30:00", "fs_timezone": "local-unknown"}), "local-unknown")
 

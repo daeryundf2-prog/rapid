@@ -1,4 +1,8 @@
+import type { ReactNode } from "react";
+import { ErrorText } from "./ErrorText";
+import { FolderInput } from "./FolderInput";
 import { INPUT_KINDS, RUN_MODES, type RunForm, type RunFormErrors } from "./runForm";
+import type { OutputVerdict } from "./useOutputCheck";
 
 export function RunOptionsFields({
   form,
@@ -7,6 +11,8 @@ export function RunOptionsFields({
   advanced,
   onAdvancedChange,
   idPrefix = "run",
+  output,
+  children,
 }: {
   form: RunForm;
   errors: RunFormErrors;
@@ -14,6 +20,8 @@ export function RunOptionsFields({
   advanced: boolean;
   onAdvancedChange: (open: boolean) => void;
   idPrefix?: string;
+  output?: OutputVerdict;
+  children?: ReactNode;
 }) {
   const id = (name: string) => `${idPrefix}-${name}`;
   return (
@@ -28,19 +36,26 @@ export function RunOptionsFields({
           ))}
         </select>
       </div>
+
       <div className="case-field">
-        <label htmlFor={id("input-kind")}>입력 종류</label>
-        <select
-          id={id("input-kind")}
-          value={form.inputKind}
-          onChange={(e) => onChange("inputKind", e.target.value)}
-        >
-          {INPUT_KINDS.map((k) => (
-            <option key={k.id} value={k.id}>
-              {k.label}
-            </option>
-          ))}
-        </select>
+        <label htmlFor={id("output-dir")}>출력 폴더 (비우면 자동)</label>
+        <FolderInput
+          name="출력 폴더"
+          id={id("output-dir")}
+          value={form.outputDir}
+          aria-invalid={output?.level === "block"}
+          aria-describedby={output ? id("output-check") : undefined}
+          onChange={(path) => onChange("outputDir", path)}
+        />
+        {output?.level === "block" ? (
+          <ErrorText key={output.message} id={id("output-check")}>
+            {output.message}
+          </ErrorText>
+        ) : output ? (
+          <p id={id("output-check")} className="case-output-check" data-level={output.level}>
+            {output.message}
+          </p>
+        ) : null}
       </div>
 
       <label htmlFor={id("read-only")}>
@@ -65,13 +80,20 @@ export function RunOptionsFields({
       {advanced && (
         <fieldset id={id("advanced")} className="case-field">
           <legend>고급 옵션</legend>
-          <label htmlFor={id("output-dir")}>출력 폴더 (비우면 자동)</label>
-          <input
-            id={id("output-dir")}
-            type="text"
-            value={form.outputDir}
-            onChange={(e) => onChange("outputDir", e.target.value)}
-          />
+          <div className="case-field">
+            <label htmlFor={id("input-kind")}>입력 종류</label>
+            <select
+              id={id("input-kind")}
+              value={form.inputKind}
+              onChange={(e) => onChange("inputKind", e.target.value)}
+            >
+              {INPUT_KINDS.map((k) => (
+                <option key={k.id} value={k.id}>
+                  {k.label}
+                </option>
+              ))}
+            </select>
+          </div>
           <label htmlFor={id("max-mb")}>최대 추출 크기 (MB, 0 = 제한 없음)</label>
           <input
             id={id("max-mb")}
@@ -146,6 +168,7 @@ export function RunOptionsFields({
           {errors.extract && <p className="case-error">{errors.extract}</p>}
         </fieldset>
       )}
+      <div hidden={!advanced}>{children}</div>
     </>
   );
 }

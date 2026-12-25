@@ -10,10 +10,13 @@ import re
 import subprocess
 import sys
 import unicodedata
-from collections.abc import Callable, Iterable, Mapping, Sequence
+from collections import Counter
+from collections.abc import Callable, Iterable, Iterator, Mapping, Sequence
 from concurrent.futures import ThreadPoolExecutor
 from pathlib import Path
 
+from .deleted_listing import SOURCE_FLS, write_deleted_log
+from .deleted_versions import deleted_log_rows, separate_deleted_versions
 from .fls_listing import FlsEntry, classify_listing_entry, iter_fls_listing
 from .incomplete_copies import add_incomplete_copies, incomplete_copy_summary
 from .listing_match import (
@@ -464,9 +467,6 @@ def recover_ads_streams(
 
     rows = _recover_all(recover, selected, workers)
     mismatched = _count_size_mismatches(rows, warnings, "alternate data streams")
-    oversized = sum(1 for row in rows if row["status"] == "skipped-size-cap")
-    if oversized:
-        warnings.append(f"{oversized} alternate data streams larger than {max_stream_bytes:,} bytes were not recovered ({ADS_MAP_NAME})")
     payload = {
         "profile_version": GAP_RECOVERY_PROFILE_VERSION,
         "source_id": ADS_SOURCE_ID,
@@ -475,7 +475,7 @@ def recover_ads_streams(
         "size_mismatch_count": mismatched,
         "failed_count": sum(1 for row in rows if row["status"] in {"icat-failed", "skipped-no-attribute-id"}),
         "zone_identifier_count": sum(1 for entry in streams if entry.stream_name.casefold() == "zone.identifier"),
-        "skipped_size_cap_count": oversized,
+        "skipped_size_cap_count": sum(1 for row in rows if row["status"] == "skipped-size-cap"),
         "caps": {"max_stream_bytes": max_stream_bytes, "max_streams": max_streams},
         "warnings": warnings,
         "streams": rows,
@@ -623,13 +623,33 @@ def run_extraction_gap_recovery(
         cls = classify_listing_entry(entry)
         class_counts[cls] = class_counts.get(cls, 0) + 1
 
+    def read_file(entry: FlsEntry, target: Path) -> str:
+        result = stream_runner(_icat_command(image, offset_sector, sector_size, str(entry.inode)), target)
+        return "" if result.returncode == 0 else f"icat exit {result.returncode}"
+
+    separated = separate_deleted_versions(entries, extract_dir=extract_dir, read_file=read_file, workers=workers)
+    warnings.extend(separated.warnings)
     extracted = list(iter_extracted_files(extract_dir))
-    matches, unmatched = match_extracted_to_listing(extracted, entries)
+    of_one_version: list[ExtractedFile] = []
+    set_apart: list[ExtractedFile] = []
+    for item in extracted:
+        known = item.relative_path in separated.deleted or normalize_relative_key(item.relative_path) in separated.mixed
+        (set_apart if known else of_one_version).append(item)
+    matches, unmatched = match_extracted_to_listing(of_one_version, entries)
+    unmatched += set_apart
+    deleted_content: Counter[str] = Counter()
+
+    def deleted_rows() -> Iterator[dict[str, object]]:
+        for row in deleted_log_rows(entries, unmatched, separated):
+            deleted_content[str(row["content"])] += 1
+            yield row
+
+    deleted_count = write_deleted_log(stage, SOURCE_FLS, deleted_rows())
     match_counts = write_extraction_inode_map(stage, matches, unmatched)
     extracted_inodes = {entry.inode for entry, _method in matches.values()}
 
     _resolve_failure_inodes(failures, entries)
-    add_incomplete_copies(failures, extracted, matches, entries)
+    add_incomplete_copies(failures, extracted, matches, entries, read_whole=separated.read_whole)
     without_metadata = _metadata_failures(entries)
     if without_metadata:
         failures.extend(without_metadata)
@@ -689,6 +709,12 @@ def run_extraction_gap_recovery(
             and not any(item.relative_path == "$MFT" for item in extracted),
             "long_path": {key: long_payload[key] for key in ("target_count", "attempted_count", "recovered_count", "recovered_bytes", "size_mismatch_count", "failed_count")},
             "zero_byte": {"count": zero_payload["count"], "skipped_present_on_disk": zero_payload["skipped_present_on_disk"]},
+            "deleted_files": {
+                "count": deleted_count,
+                "content_counts": dict(deleted_content),
+                "separated_path_count": separated.rewritten,
+                "unseparated_path_count": len(separated.mixed),
+            },
             "ads": {key: ads_payload[key] for key in ("stream_count", "recovered_count", "size_mismatch_count", "zone_identifier_count", "skipped_size_cap_count", "failed_count")},
             "outputs": {
                 "extraction_failures": str(stage / EXTRACTION_FAILURES_NAME),

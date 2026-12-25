@@ -142,6 +142,23 @@ class PublicEvtxDiffTests(unittest.TestCase):
         self.assertEqual(group["matched"], 1)
         self.assertEqual(group["mismatched_or_missing"], 1)
 
+    def test_other_spellings_of_a_value_are_named_but_stay_mismatches(self):
+        def row(**data):
+            return diff["rapid_fields"]({
+                "record_id": "1", "event_id": "4624", "channel": "Security", "computer": "example",
+                "provider_name": "Microsoft-Windows-Security-Auditing",
+                "timestamp": "2024-01-01T00:00:00Z", "event_data": data,
+            })
+
+        guid = "{36FC9E60-C465-11CF-8056-444553540000}"
+        counts = {name: Counter() for name in diff["FAMILIES"]}
+        diff["compare"](
+            {1: [row(ProcessId="0x4", Flag="false", Class=guid)], 2: [row(ProcessId="0x4", Name="Admin")]},
+            {1: [row(ProcessId="0x0004", Flag="False", Class=guid.lower())], 2: [row(ProcessId="0x0004", Name="admin")]},
+            counts)
+        self.assertEqual(counts["logon"]["payload.same_values_different_text"], 1)
+        self.assertEqual(counts["logon"]["mismatched_or_missing"], 2)
+
     def test_unnamed_payload_mismatch_without_any_projected_fields(self):
         details = {
             "record_id": "2", "event_id": "400", "channel": "Windows PowerShell", "provider_name": "sample",

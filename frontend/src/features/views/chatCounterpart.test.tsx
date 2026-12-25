@@ -57,7 +57,7 @@ it("keeps the texts of two phones apart, also for the same person or thread numb
     on("phoneA", sms(1, "+821012345678", "outgoing", "a")),
     on("phoneB", sms(2, "010-1234-5678", "outgoing", "b")),
   ]);
-  expect(person.map((c) => c.label)).toEqual(["010-1234-5678 — phoneB", "+821012345678 — phoneA"]);
+  expect(person.map((c) => c.label)).toEqual(["010-1234-5678: phoneB", "+821012345678: phoneA"]);
   const thread = (device: string, index: number) => {
     const row = on(device, sms(index, "", "", "x"));
     return { ...row, fields: { details: { ...(row.fields.details as object), conversation_id: "1" } } };

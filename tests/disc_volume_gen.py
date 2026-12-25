@@ -1,0 +1,182 @@
+"""Synthetic UDF 2.01 write-once discs and multisession ISO 9660 discs, built field by field from ECMA-167,
+the OSTA UDF specification and ECMA-119.
+
+Shares no code with the reader under test. A disc is written the way a burner does: each ``session`` appends
+its files and folders behind what is already there.
+"""
+
+from __future__ import annotations
+
+import binascii
+import datetime as dt
+import struct
+
+BLOCK = 2048
+START = 288
+"""First block of the UDF partition."""
+KST = dt.timezone(dt.timedelta(hours=9))
+STAMP = dt.datetime(2024, 5, 1, 12, 34, 56, 120000, tzinfo=KST)
+Tree = dict[str, "bytes | Tree"]
+
+
+def _tag(identifier: int, location: int, body: bytes) -> bytes:
+    head = struct.pack("<HHBBHHHI", identifier, 3, 0, 0, 1, binascii.crc_hqx(body, 0), len(body), location)
+    return head[:4] + bytes((sum(head) & 0xFF,)) + head[5:] + body
+
+
+def _characters(text: str) -> bytes:
+    return b"\x10" + text.encode("utf-16-be")
+
+
+def _dstring(text: str, size: int) -> bytes:
+    data = _characters(text)
+    return data.ljust(size - 1, b"\0") + bytes((len(data),))
+
+
+def _udf_time(moment: dt.datetime) -> bytes:
+    zone = int(moment.utcoffset().total_seconds() // 60) & 0xFFF
+    return struct.pack(
+        "<HhBBBBBBBB", 0x1000 | zone, moment.year, moment.month, moment.day, moment.hour, moment.minute, moment.second,
+        moment.microsecond // 10_000, 0, 0,
+    )
+
+
+class UdfDisc:
+    """Partition reference 0 is the disc itself, 1 the virtual partition the file entries lie in."""
+
+    def __init__(self, label: str) -> None:
+        self.label = label
+        self.blocks: list[bytes] = []
+        self.vat: list[int] = []
+        self.previous = 0xFFFF_FFFF
+        self.virtual: dict[str, int] = {}
+        self.stored: dict[bytes, int] = {}
+        self.sessions = 0
+
+    def _put(self, data: bytes) -> int:
+        first = len(self.blocks)
+        self.blocks += [data[at : at + BLOCK].ljust(BLOCK, b"\0") for at in range(0, max(len(data), 1), BLOCK)]
+        return first
+
+    def _file_entry(self, kind: int, size: int, descriptors: bytes, form: int) -> bytes:
+        body = struct.pack("<IHHHBBIHH", 0, 4, 0, 1, 0, kind, 0, 0, form) + bytes(12)
+        body += struct.pack("<HBBIQQ", 1, 0, 0, 0, size, 0) + _udf_time(STAMP) + _udf_time(STAMP) + _udf_time(STAMP) + bytes(4 + 16 + 32 + 8)
+        created = struct.pack("<IB3xIII", 5, 1, 32, 12, 1) + _udf_time(STAMP - dt.timedelta(days=1))
+        attributes = bytes(24) + created
+        body += struct.pack("<II", len(attributes), len(descriptors)) + attributes + descriptors
+        return _tag(261, len(self.blocks), body)
+
+    def _place(self, path: str, entry: bytes) -> int:
+        number = self.virtual.setdefault(path, len(self.vat))
+        if number == len(self.vat):
+            self.vat.append(0)
+        self.vat[number] = self._put(entry)
+        return number
+
+    def _write(self, path: str, node: bytes | Tree) -> int:
+        if isinstance(node, bytes):
+            if node not in self.stored:
+                self.stored[node] = self._put(node)
+            return self._place(path, self._file_entry(5, len(node), struct.pack("<IIH6x", len(node), self.stored[node], 0), 1))
+        identifiers = [(b"", 0x0A, 1)]
+        for name, child in node.items():
+            identifiers.append((_characters(name), 0x02 if isinstance(child, dict) else 0, self._write(f"{path}/{name}", child)))
+        listing = b""
+        for name, flags, number in identifiers:
+            body = struct.pack("<HBBIIH6xH", 1, flags, len(name), BLOCK, number, 1, 0) + name
+            listing += _tag(257, 0, body.ljust((38 + len(name) + 3 & ~3) - 16, b"\0"))
+        return self._place(path, self._file_entry(4, len(listing), listing, 3))
+
+    def session(self, files: Tree) -> None:
+        if not self.sessions:
+            self.vat.append(self._put(_tag(256, 0, bytes(384) + struct.pack("<IIH6x", BLOCK, 1, 1) + bytes(96))))
+            self.vat.append(0)
+            self.virtual[""] = 1
+        self.sessions += 1
+        self._write("", files)
+        table = struct.pack("<HH128sIIIHHHH", 152, 0, b"", self.previous, 0, 0, 0x201, 0x201, 0x201, 0)
+        table += struct.pack(f"<{len(self.vat)}I", *self.vat)
+        self.previous = self._put(self._file_entry(248, len(table), table, 3))
+
+    def image(self) -> bytes:
+        head = [bytes(BLOCK)] * START
+        for number, identifier in enumerate((b"BEA01", b"NSR03", b"TEA01"), start=16):
+            head[number] = (b"\0" + identifier + b"\x01").ljust(BLOCK, b"\0")
+        identifier = b"\0*UDF Virtual Partition".ljust(24, b"\0") + struct.pack("<H6x", 0x201)
+        maps = struct.pack("<BBHH", 1, 6, 1, 0) + (bytes((2, 64, 0, 0)) + identifier + struct.pack("<HH", 1, 0)).ljust(64, b"\0")
+        logical = bytes(4 + 64) + _dstring(self.label, 128) + struct.pack("<I", BLOCK)
+        logical += b"\0*OSTA UDF Compliant".ljust(24, b"\0") + struct.pack("<H6x", 0x201)
+        logical += struct.pack("<IIH6x", BLOCK, 0, 1) + struct.pack("<II", len(maps), 2) + bytes(32 + 128 + 8) + maps
+        partition = struct.pack("<IHH", 1, 1, 0) + bytes(32 + 128) + struct.pack("<III", 1, START, 300_000)
+        for number, (kind, body) in enumerate(((5, partition), (6, logical), (8, bytes(496))), start=32):
+            head[number] = _tag(kind, number, body).ljust(BLOCK, b"\0")
+        head[256] = _tag(2, 256, struct.pack("<IIII", 16 * BLOCK, 32, 16 * BLOCK, 32) + bytes(480)).ljust(BLOCK, b"\0")
+        return b"".join(head + self.blocks)
+
+
+class IsoDisc:
+    """Joliet names in every session; extents count from the start of the disc.
+
+    With ``attribute_blocks`` an extended attribute record of that many blocks precedes every file and folder."""
+
+    def __init__(self, label: str, *, attribute_blocks: int = 0) -> None:
+        self.label = label
+        self.attribute_blocks = attribute_blocks
+        self.data = bytearray()
+        self.stored: dict[bytes, int] = {}
+
+    def _put(self, data: bytes) -> int:
+        first = len(self.data) // BLOCK
+        self.data += b"\x55" * (self.attribute_blocks * BLOCK)
+        self.data += data.ljust(-(-max(len(data), 1) // BLOCK) * BLOCK, b"\0")
+        return first
+
+    def _record(self, name: bytes, extent: int, size: int, flags: int) -> bytes:
+        length = 33 + len(name) + (len(name) + 1) % 2
+        stamp = bytes((STAMP.year - 1900, STAMP.month, STAMP.day, STAMP.hour, STAMP.minute, STAMP.second, 36))
+        both = struct.pack("<I", extent) + struct.pack(">I", extent) + struct.pack("<I", size) + struct.pack(">I", size)
+        return (bytes((length, self.attribute_blocks)) + both + stamp + bytes((flags, 0, 0, 1, 0, 0, 1, len(name))) + name).ljust(length, b"\0")
+
+    def _write(self, node: bytes | Tree) -> tuple[int, int]:
+        if isinstance(node, bytes):
+            if node not in self.stored:
+                self.stored[node] = self._put(node)
+            return self.stored[node], len(node)
+        children = [(name, isinstance(child, dict), *self._write(child)) for name, child in node.items()]
+        own = len(self.data) // BLOCK
+        entries = [
+            self._record((name + ("" if folder else ";1")).encode("utf-16-be"), extent, size, 2 if folder else 0)
+            for name, folder, extent, size in children
+        ]
+        content = self._sectors([self._record(name, own, 0, 2) for name in (b"\0", b"\x01")] + entries)
+        dots = [self._record(name, own, len(content), 2) for name in (b"\0", b"\x01")]
+        return self._put(self._sectors(dots + entries)), len(content)
+
+    @staticmethod
+    def _sectors(records: list[bytes]) -> bytes:
+        """The records in whole sectors; none spans two."""
+        content = bytearray()
+        for record in records:
+            if len(content) % BLOCK + len(record) > BLOCK:
+                content += bytes(-len(content) % BLOCK)
+            content += record
+        return bytes(content + bytes(-len(content) % BLOCK))
+
+    def session(self, files: Tree) -> None:
+        self.data += bytes(16 * BLOCK)
+        descriptors = len(self.data)
+        self.data += bytes(3 * BLOCK)
+        extent, size = self._write(files)
+        for index, (kind, encoding, escape) in enumerate(((1, "ascii", b""), (2, "utf-16-be", b"%/E"))):
+            block = bytearray(BLOCK)
+            block[:7] = bytes((kind,)) + b"CD001\x01"
+            label = self.label.encode(encoding, "replace")
+            block[40 : 40 + len(label)] = label
+            block[88 : 88 + len(escape)] = escape
+            struct.pack_into("<H", block, 128, BLOCK)
+            block[156:190] = self._record(b"\0", extent, size, 2)
+            self.data[descriptors + index * BLOCK : descriptors + (index + 1) * BLOCK] = block
+        self.data[descriptors + 2 * BLOCK : descriptors + 2 * BLOCK + 7] = b"\xffCD001\x01"
+
+    def image(self) -> bytes:
+        return bytes(self.data)

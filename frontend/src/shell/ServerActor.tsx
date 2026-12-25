@@ -3,31 +3,33 @@
 // inputs are only a display value when the server names someone, so the console shows it.
 
 import { useEffect, useId, useRef, useState } from "react";
-import { api } from "../api/client";
+import { fetchWhoami, type Whoami } from "../api/support";
 import { Popover } from "../components/Popover";
+import { useReviewerName } from "../features/review/author";
 import { Icon } from "../icons";
 
-export interface Whoami {
-  actor: string | null;
-  source: "token" | "env" | null;
-  per_user_tokens: boolean;
-}
-
-export const fetchWhoami = () => api<Whoami>("/api/whoami");
-
-export function serverActorText(who: Whoami | undefined): { text: string; title: string } | null {
+export function serverActorText(
+  who: Whoami | undefined,
+  reviewer = "",
+): { text: string; title: string } | null {
   if (!who) return null;
   if (who.actor) {
     return {
-      text: `기록 이름 ${who.actor}`,
+      text: `검토자 ${who.actor}`,
       title:
         who.source === "token"
           ? "내 토큰의 이름입니다. 검토 표시·메모·북마크·보고서에 이 이름이 남습니다."
           : "서버 설정(RAPIDTRIAGE_REVIEWER)의 이름입니다. 모든 기록에 이 이름이 남습니다.",
     };
   }
+  if (reviewer) {
+    return {
+      text: `검토자 ${reviewer}`,
+      title: "설정에 적은 검토자 이름입니다. 판정과 메모에 이 이름이 남습니다.",
+    };
+  }
   return {
-    text: "기록 이름 미지정",
+    text: "검토자 미지정",
     title: "서버가 이름을 정하지 않았습니다. 입력한 검토자 이름(없으면 local-user)이 기록됩니다.",
   };
 }
@@ -36,7 +38,7 @@ export function serverActorText(who: Whoami | undefined): { text: string; title:
  * WHY: the name every verdict mark, note and report records (its provenance) must stay findable at
  * every width. Asked once per mount; a failed request (401, offline) shows nothing. Wide bars show
  * the text (it yields with an ellipsis, the tooltip keeps the whole name); on phones (≤720 px, F22)
- * it folds into a person button named "기록 이름 …" whose popover shows the name and what it means.
+ * it folds into a person button named "검토자 …" whose popover shows the name and what it means.
  */
 export function ServerActor() {
   const [who, setWho] = useState<Whoami>();
@@ -54,16 +56,17 @@ export function ServerActor() {
       live = false;
     };
   }, []);
-  const label = serverActorText(who);
+  const reviewer = useReviewerName((s) => s.name);
+  const label = serverActorText(who, reviewer);
   if (!label) return null;
   const tooltip = `${label.text}\n${label.title}`;
   return (
     <>
-      {/* WHY: "기록 이름" stays whole and only the recorded name of each verdict yields with "…"; the tooltip keeps it. */}
+      {/* WHY: "검토자" stays whole and only the recorded name of each verdict yields with "…"; the tooltip keeps it. */}
       <span className="status-actor" data-testid="status-actor" title={tooltip}>
-        <span>기록 이름 </span>
+        <span>검토자 </span>
         <span className="status-actor-value">
-          <span>{who?.actor || "미지정"}</span>
+          <span>{who?.actor || reviewer || "미지정"}</span>
         </span>
       </span>
       <span className="status-actor-compact">
@@ -90,9 +93,9 @@ export function ServerActor() {
           align="end"
           className="popover-above status-actor-popover"
         >
-          <h2 className="popover-title">기록 이름</h2>
+          <h2 className="popover-title">검토자</h2>
           <p className="status-actor-name" data-testid="status-actor-name">
-            {who?.actor ?? "미지정"}
+            {who?.actor || reviewer || "미지정"}
           </p>
           <p className="status-actor-note">{label.title}</p>
         </Popover>

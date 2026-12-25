@@ -33,10 +33,11 @@ from .source_search import (
     source_search_report_draft_profile,
 )
 from .submission import (
+    LinkedCase,
     build_run_case_report,
     build_run_submission_manifest,
+    linked_case,
     load_run_review_payload,
-    unreadable_case_database,
     write_case_report_audit,
     write_submission_audit,
 )
@@ -52,6 +53,7 @@ from .validation_package import (
 )
 
 __all__ = [
+    "LinkedCase",
     "attach_search_result_source_actions",
     "build_archived_source_api_preview",
     "build_archived_source_search",
@@ -72,6 +74,7 @@ __all__ = [
     "encode_source_search_file_resume_token",
     "encode_source_search_resume_token",
     "enrich_source_search_matches",
+    "linked_case",
     "load_run_review_payload",
     "max_plain_text_bytes_for_profile",
     "review_source_for_search_match",
@@ -82,7 +85,6 @@ __all__ = [
     "source_search_citation_profile",
     "source_search_profile",
     "source_search_report_draft_profile",
-    "unreadable_case_database",
     "write_case_report_audit",
     "write_run_validation_package_audit",
     "write_submission_audit",

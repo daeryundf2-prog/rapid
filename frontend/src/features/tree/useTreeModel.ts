@@ -4,6 +4,7 @@ import { getReviewCounts, listSavedSearches } from "../../api/caseDb";
 import { getRunDashboard } from "../../api/dashboard";
 import { getRunSummary, getRunTree, type RunTreeLive } from "../../api/runs";
 import { focusGridWhenReady } from "../../commands/paneFocus";
+import { useRunWithoutResults } from "../../state/hooks";
 import { useAppStore } from "../../state/store";
 import { useAnalyses } from "../analysis/store";
 import { formatSearchQuery, useSearchState } from "../case/searchState";
@@ -22,7 +23,8 @@ export const RUN_FINISH_QUERY_KEYS = ["run-tree", "run-summary", "run-dashboard"
 export function useTreeData(runId: string | null) {
   const live = useRunLive(runId);
   const refetchInterval = live.active ? 3000 : false;
-  const enabled = Boolean(runId);
+  const noResults = useRunWithoutResults(runId);
+  const enabled = Boolean(runId) && !noResults;
   const summary = useQuery({
     queryKey: ["run-summary", runId],
     queryFn: () => getRunSummary(runId as string),
@@ -48,7 +50,7 @@ export function useTreeData(runId: string | null) {
   const dashboard = useQuery({
     queryKey: ["run-dashboard", runId],
     queryFn: () => getRunDashboard(runId as string),
-    enabled,
+    enabled: Boolean(runId),
     retry: false,
     refetchInterval,
   });
@@ -102,6 +104,7 @@ export function useTreeData(runId: string | null) {
     review: review.data,
     saved: saved.data,
     evidence: dashboard.data?.evidence_source,
+    noResults,
     error,
     refetch,
     /** First load of the counts/tree (X18 loading card); false once either settles. */
@@ -125,6 +128,7 @@ export function useTreeState(runId: string | null): {
   treeSettled: boolean;
   error: Error | null;
   refetch: () => void;
+  noResults: boolean;
   /** `/tree` `live` block while the run has no summary yet (R4 V1 LiveRunBanner). */
   liveTree: RunTreeLive | null;
 } {
@@ -167,6 +171,7 @@ export function useTreeState(runId: string | null): {
     model,
     loading: data.loading,
     treeSettled: data.treeSettled,
+    noResults: data.noResults,
     error: data.error,
     refetch: data.refetch,
     liveTree: data.tree?.live ?? null,

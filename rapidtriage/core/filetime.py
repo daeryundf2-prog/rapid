@@ -41,6 +41,7 @@ __all__ = [
     "WALL_CLOCK_MAX_WEST",
     "WEBKIT_EPOCH_OFFSET_US",
     "bound_unit",
+    "clock_in_window",
     "datetime_to_filetime",
     "event_timestamp_utc_ticks",
     "filetime_fields",
@@ -79,6 +80,29 @@ UNDECLARED_WALL_CLOCK_TIMEZONE = "local-unknown"
 # WHY: civil UTC offsets span -12:00..+14:00, the UTC instants an offset-free timestamp can stand for.
 WALL_CLOCK_MAX_WEST = dt.timedelta(hours=12)
 WALL_CLOCK_MAX_EAST = dt.timedelta(hours=14)
+_LAST_OF_DAY = dt.timedelta(days=1) - dt.timedelta(microseconds=1)
+
+
+def _shifted(moment: dt.datetime, span: dt.timedelta) -> dt.datetime:
+    try:
+        return moment + span
+    except OverflowError:
+        if span < dt.timedelta(0):
+            return dt.datetime(1, 1, 1, tzinfo=moment.tzinfo)
+        return dt.datetime(9999, 12, 31, 23, 59, 59, 999_999, tzinfo=moment.tzinfo)
+
+
+def clock_in_window(
+    clock: dt.datetime, first: dt.datetime | None, last: dt.datetime | None, *, day_only: bool = False
+) -> bool | None:
+    """Whether a wall clock of unknown zone (read as UTC) lies in ``first``..``last`` (inclusive, ``None`` = open).
+
+    ``None``: only some UTC offsets, or with ``day_only`` some hours of the recorded day, put it there."""
+    earliest = _shifted(clock, -WALL_CLOCK_MAX_EAST)
+    latest = _shifted(clock, WALL_CLOCK_MAX_WEST + (_LAST_OF_DAY if day_only else dt.timedelta(0)))
+    if (last is not None and earliest > last) or (first is not None and latest < first):
+        return False
+    return True if (first is None or earliest >= first) and (last is None or latest <= last) else None
 
 
 def filetime_to_datetime(value: int | None) -> dt.datetime | None:

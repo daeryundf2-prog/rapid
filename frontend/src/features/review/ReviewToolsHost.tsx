@@ -9,6 +9,7 @@ import { registerCommands } from "../../commands/registry";
 import { reviewToolCommands } from "./commands";
 import { NotePanel } from "./NotePanel";
 import { ReviewConflictDialog } from "./ReviewConflictDialog";
+import { ReviewerPrompt } from "./ReviewerPrompt";
 import { useReviewConflict } from "./reviewConflict";
 import { TagManagerDialog } from "./TagManagerDialog";
 import { useReviewToolsUi } from "./uiStore";
@@ -23,6 +24,7 @@ export function ReviewToolsHost() {
   useEffect(() => registerCommands(reviewToolCommands()), []);
   return (
     <>
+      <ReviewerPrompt />
       {tagRunId ? <TagManagerDialog runId={tagRunId} onClose={closeTags} /> : null}
       {noteTarget ? <NotePanel key={noteTarget.row.rowKey} target={noteTarget} onClose={closeNote} /> : null}
       {conflict ? <ReviewConflictDialog key={conflictSeq} prompt={conflict} /> : null}

@@ -110,7 +110,7 @@ class KakaoTalkMacOsProvider:
     def collect(self, root: Path) -> Iterable[ArtifactRecord]:
         candidate_roots = list(iter_kakaotalk_macos_candidate_roots(root))
         records: list[ArtifactRecord] = []
-        for db_path in iter_kakaotalk_macos_databases(candidate_roots):
+        for db_path in iter_kakaotalk_macos_databases(candidate_roots, root):
             records.append(collect_kakaotalk_macos_database(db_path, root=root))
         yield from records
         summary = build_kakaotalk_macos_summary(root, candidate_roots, records)
@@ -133,8 +133,7 @@ def iter_kakaotalk_macos_candidate_roots(root: Path) -> Iterator[Path]:
         seen.add(key)
         yield path
 
-    lowered_root = str(root).lower()
-    if "kakao" in lowered_root:
+    if is_kakao_mac_store_root(root):
         for container_parts in KAKAO_MAC_CONTAINER_RELATIVE_ROOTS:
             yield from emit(root.joinpath(*container_parts))
         if not is_probably_kakao_container_root(root):
@@ -162,6 +161,17 @@ def is_probably_kakao_container_root(path: Path) -> bool:
     return (path / "Data" / "Library" / "Application Support").is_dir()
 
 
+def is_kakao_mac_store_root(root: Path) -> bool:
+    """The evidence root lies inside a KakaoTalk folder, by exact names only: below a KakaoTalk container or
+    ``Application Support/KakaoTalk``/``Kakao``. A case folder holding the evidence (``kakao_cases``, ``kakaotalk_2024``,
+    or one named just ``Kakao``/``KakaoTalk``) does not count."""
+    parts = [part.lower() for part in root.parts]
+    containers = {name.lower() for name in KAKAO_MAC_CONTAINER_NAMES}
+    return not containers.isdisjoint(parts) or any(
+        parts[index] == "application support" and parts[index + 1] in {"kakaotalk", "kakao"} for index in range(len(parts) - 1)
+    )
+
+
 def iter_macos_user_homes(root: Path) -> Iterator[Path]:
     users_dir = root / "Users"
     if users_dir.is_dir():
@@ -186,7 +196,7 @@ def iter_child_dirs(path: Path) -> Iterator[Path]:
             continue
 
 
-def iter_kakaotalk_macos_databases(candidate_roots: Sequence[Path]) -> Iterator[Path]:
+def iter_kakaotalk_macos_databases(candidate_roots: Sequence[Path], evidence_root: Path | None = None) -> Iterator[Path]:
     seen: set[Path] = set()
     for candidate_root in candidate_roots:
         for path in iter_files_bounded(
@@ -195,8 +205,9 @@ def iter_kakaotalk_macos_databases(candidate_roots: Sequence[Path]) -> Iterator[
             max_files=KAKAO_MAC_MAX_FILES,
             max_scanned_files=KAKAO_MAC_MAX_SCANNED_FILES,
             max_dirs=KAKAO_MAC_MAX_DIRS,
+            evidence_root=evidence_root,
         ):
-            if not is_kakaotalk_macos_database_path(path):
+            if not is_kakaotalk_macos_database_path(path, evidence_root):
                 continue
             try:
                 key = path.resolve()
@@ -215,6 +226,7 @@ def iter_files_bounded(
     max_files: int,
     max_scanned_files: int,
     max_dirs: int,
+    evidence_root: Path | None = None,
 ) -> Iterator[Path]:
     yielded = 0
     scanned = 0
@@ -235,7 +247,7 @@ def iter_files_bounded(
                     scanned += 1
                     if scanned >= max_scanned_files:
                         return
-                    if not is_kakaotalk_macos_database_path(Path(entry.path)):
+                    if not is_kakaotalk_macos_database_path(Path(entry.path), evidence_root):
                         continue
                     yielded += 1
                     yield Path(entry.path)
@@ -249,9 +261,19 @@ def iter_files_bounded(
                 continue
 
 
-def is_kakaotalk_macos_database_path(path: Path) -> bool:
+def is_kakaotalk_macos_database_path(path: Path, evidence_root: Path | None = None) -> bool:
+    """Name test on the path below the evidence root; the root's own folders count only when it lies inside a
+    KakaoTalk container (:func:`is_kakao_mac_store_root`)."""
     lowered = str(path).lower()
-    if "kakao" not in lowered and "talk" not in lowered and "chat" not in lowered:
+    inside_store = False
+    if evidence_root is not None:
+        try:
+            lowered = str(path.relative_to(evidence_root)).lower()
+        except ValueError:
+            pass
+        else:
+            inside_store = is_kakao_mac_store_root(evidence_root)
+    if not inside_store and "kakao" not in lowered and "talk" not in lowered and "chat" not in lowered:
         return False
     if path.name.lower().endswith(("-wal", "-shm")):
         return False
@@ -1152,7 +1174,7 @@ def run_kakaotalk_macos_report(
     output_dir = output_dir.expanduser().resolve()
     output_dir.mkdir(parents=True, exist_ok=True)
     candidate_roots = list(iter_kakaotalk_macos_candidate_roots(root))
-    database_paths = list(iter_kakaotalk_macos_databases(candidate_roots))
+    database_paths = list(iter_kakaotalk_macos_databases(candidate_roots, root))
     sqlcipher_tool = resolve_sqlcipher_tool(sqlcipher_bin)
     messages: list[dict[str, object]] = []
     rooms: list[dict[str, object]] = []

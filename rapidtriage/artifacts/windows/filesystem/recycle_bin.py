@@ -3,50 +3,192 @@
 from __future__ import annotations
 
 import datetime as dt
-import re
+import stat
+from collections import Counter
 from collections.abc import Iterable, Iterator, Mapping
+from functools import cached_property
 from pathlib import Path
+from typing import NamedTuple, TypeVar
 
-from ....core.deleted_storage import possibly_reused, storage_reuse
-from ....core.e01_native.output_names import DELETED_SWEEP_DIR
+from ....core import collection_index
+from ....core.content_signatures import SWEPT_RECYCLE_INDEX_NAME
+from ....core.deleted_storage import (
+    RecycledFile,
+    deleted_content,
+    deleted_record_of,
+    holds_only_deleted_files,
+    possibly_reused,
+    recycled_files,
+)
+from ....core.extraction_failures import (
+    CONTENT_PARTLY_REUSED,
+    CONTENT_REUSED,
+    CONTENT_UNKNOWN,
+    DELETED_SWEEP_DIR,
+    load_incomplete_copy_index,
+    normalize_relative_key,
+)
 from ....core.filetime import filetime_to_iso_7
 from ....core.models import ArtifactRecord
 from ....core.recovery import CANDIDATE_KIND_DELETED_ENTRY, build_recovery_record
 from ..._coverage import isolated_files, unreadable_path_record
 from ..._walk import iter_evidence_paths
+from ..evidence_presence import EvidenceTree, Presence
 from .constants import PARSER_VERSION, PROVIDER_NAME
-from .source_files import hashes_or_refusal, read_hashed_prefix, read_prefix
+from .source_files import hashes_or_refusal, read_hashed_prefix
 from .values import filetime_to_iso
 
-# WHY: emptying the bin deletes this evidence, and image extraction recovers a $I file as "<record>-$IXXXXXX.ext" in one
-# folder for the whole volume; six characters keep an ordinary file such as "$Info.txt" out.
-SWEPT_INDEX_NAME = re.compile(r"\d+-(\$I[0-9A-Z]{6}(?:\..*)?)", re.IGNORECASE)
+RECOVERED_FILE_LIMIT = 100
+# WHY: evidence: the bytes of these $R files say nothing about the recycled file, so no hash of them is given.
+_NOT_THE_CONTENT = frozenset({"empty", "reused", "unreadable", "incomplete-copy"})
+HASH_NOTES_KO = {
+    "partly-reused": "일부가 다른 파일의 내용으로 바뀐 사본의 해시입니다. 원래 파일의 해시와 다를 수 있습니다.",
+    "size-mismatch": "$I에 적힌 크기와 다른 파일의 해시입니다.",
+    "unconfirmed": "원래 내용인지 확인하지 못한 사본의 해시입니다.",
+    "possibly-reused": "다른 삭제 파일이 덮었을 수 있는 사본의 해시입니다. 원래 파일의 해시와 다를 수 있습니다.",
+}
 
 
-def _index_files(root: Path) -> Iterator[tuple[Path, str, str]]:
-    """Every ``$I`` file as (path, name in the bin, SID folder); the SID is empty for one recovered after the bin was emptied."""
-    for folder in sorted((path for path in iter_evidence_paths(root, "$Recycle.Bin") if path.is_dir()), key=lambda item: str(item).lower()):
+_MEMBER_STATES_KO = {
+    CONTENT_REUSED: "저장 자리를 나중에 다른 파일이 쓴 것(원래 내용 아님)",
+    CONTENT_PARTLY_REUSED: "일부를 나중에 다른 파일이 쓴 것",
+    CONTENT_UNKNOWN: "원래 내용인지 확인하지 못한 것",
+}
+_File = TypeVar("_File", Path, RecycledFile)
+
+
+class _Index(NamedTuple):
+    """One ``$I`` file: its name in the bin, the SID of its folder (empty when not known), and the volume folder it belongs to."""
+
+    path: Path
+    name: str
+    sid: str
+    volume: Path
+    record: int | None
+    """MFT record of a deleted ``$I`` file."""
+
+    @property
+    def deleted(self) -> bool:
+        return self.record is not None
+
+    @property
+    def in_bin(self) -> bool:
+        return self.path.parent.name != DELETED_SWEEP_DIR
+
+
+class _Payload(NamedTuple):
+    """The ``$R`` of a ``$I``; ``candidates`` when several files fit and none can be named; ``members``: recovered files of a recycled folder."""
+
+    path: Path | None = None
+    kind: str = ""
+    candidates: tuple[Path, ...] = ()
+    members: tuple[RecycledFile, ...] = ()
+
+
+class _DeletedFiles:
+    """What the deleted-file folder of one volume still has of its Recycle Bin."""
+
+    def __init__(self, volume: Path) -> None:
+        self._siblings = recycle_bin_sibling_index(volume / DELETED_SWEEP_DIR)
+        self._recycled = recycled_files(volume)
+        self._volume = volume
+        self._members: dict[str, dict[tuple[int, tuple[str, ...]], tuple[str, RecycledFile]]] = {}
+        # WHY: the evidence log names a deleted file that a folder still lists twice; its copy in the deleted-file folder comes first.
+        for file in self._recycled.values():
+            sid, name, in_folder = file.bin_entry()
+            if in_folder:
+                self._members.setdefault(name.casefold(), {}).setdefault((file.record, file.parts), (sid, file))
+
+    def sid_of(self, path: Path) -> str:
+        """SID of the bin folder a file of the deleted-file folder was in, as far as its folders are still known."""
+        file = self._recycled.get(normalize_relative_key(f"{DELETED_SWEEP_DIR}/{path.name}"))
+        return file.bin_entry()[0] if file else ""
+
+    def payload_for(self, index: _Index) -> _Payload:
+        """The recovered ``$R`` file, or the recovered files of the ``$R`` folder, that belongs to ``index`` and to no other ``$I``.
+
+        WHY: two users, or two deletions of one user, can have used one name; the SID in the evidence tells the users apart."""
+        name = f"$R{index.name[2:]}".casefold()
+        bodies = [(self.sid_of(path), path) for path in self._siblings.get(name, [])]
+        members = list(self._members.get(name, {}).values())
+        rivals = [(self.sid_of(path), path) for path in self._siblings.get(index.name.casefold(), []) if path.name.partition("-")[0] != str(index.record)]
+        exact = bool(index.sid) and any(sid == index.sid for sid, _path in (*bodies, *members))
+
+        def belonging(files: list[tuple[str, _File]]) -> tuple[_File, ...]:
+            wanted = (index.sid,) if exact else ("", index.sid)
+            return tuple(file for sid, file in files if sid in wanted or not index.sid)
+
+        owners = {sid for sid, _path in (*bodies, *members)}
+        mine, inside = belonging(bodies), belonging(members)
+        if not mine and not inside:
+            return _Payload()
+        if len(mine) > 1 or mine and inside or belonging(rivals) or not index.sid and len(owners) > 1:
+            return _Payload(candidates=(*mine, *(self._volume / file.output_path for file in inside)))
+        return _Payload(mine[0], _payload_kind(mine[0])) if mine else _Payload(members=inside)
+
+
+class _Volume:
+    """What is known of the volume folder that holds a Recycle Bin."""
+
+    def __init__(self, root: Path) -> None:
+        self.root = root
+        self._incomplete = load_incomplete_copy_index(root)
+        self.deleted = _DeletedFiles(root)
+
+    @cached_property
+    def tree(self) -> EvidenceTree:
+        return EvidenceTree(self.root, system_volume=False)
+
+    def incomplete_copy(self, path: Path) -> Mapping[str, object] | None:
+        """The failure row of a file the image extraction could not copy in full."""
+        return self._incomplete.get(normalize_relative_key(path.relative_to(self.root).as_posix())) if self._incomplete else None
+
+
+# WHY: a removable NTFS source spells the folder "$RECYCLE.BIN"; a case-sensitive glob on macOS/Linux dropped that evidence.
+RECYCLE_BIN_PATTERN = "$[rR][eE][cC][yY][cC][lL][eE].[bB][iI][nN]"
+
+
+def _index_files(root: Path) -> Iterator[_Index]:
+    """Every ``$I`` file once."""
+    also_in_the_bin: set[tuple[Path, int]] = set()
+    for folder in sorted((path for path in iter_evidence_paths(root, RECYCLE_BIN_PATTERN) if path.is_dir()), key=lambda item: str(item).lower()):
         for path in sorted(iter_evidence_paths(folder, "$I*"), key=lambda item: str(item).lower()):
-            yield path, path.name, path.parent.name
+            record = deleted_record_of(path)
+            if record is not None:
+                also_in_the_bin.add((folder.parent, record))
+            yield _Index(path, path.name, path.parent.name, folder.parent, record)
     for folder in sorted(path for path in iter_evidence_paths(root, DELETED_SWEEP_DIR) if path.is_dir()):
         for path in sorted(iter_evidence_paths(folder, "*-$I*")):
-            if swept := SWEPT_INDEX_NAME.fullmatch(path.name):
-                yield path, swept[1], ""
+            swept = SWEPT_RECYCLE_INDEX_NAME.fullmatch(path.name)
+            record = int(path.name.partition("-")[0])
+            if swept and (folder.parent, record) not in also_in_the_bin:
+                yield _Index(path, swept[1], "", folder.parent, record)
 
 
-def collect_recycle_bin_artifacts(root: Path) -> Iterable[ArtifactRecord]:
+def collect_recycle_bin_artifacts(root: Path, notes: list[str] | None = None) -> Iterable[ArtifactRecord]:
     sibling_indexes: dict[Path, dict[str, list[Path]]] = {}
-    names = {path: (index_name, sid) for path, index_name, sid in _index_files(root)}
-    yield from isolated_files(
-        PROVIDER_NAME, names, lambda path: _index_file_rows(path, *names[path], sibling_indexes), subject_ko="휴지통 색인($I)을"
-    )
+    volumes: dict[Path, _Volume] = {}
+    indexes = {index.path: index for index in _index_files(root)}
+
+    def rows_of(path: Path) -> Iterator[ArtifactRecord]:
+        index = indexes[path]
+        if not path.is_file():
+            return
+        if index.volume not in volumes:
+            volumes[index.volume] = _Volume(index.volume)
+        volume = volumes[index.volume]
+        yield from _index_file_rows(index if index.in_bin else index._replace(sid=volume.deleted.sid_of(path)), volume, sibling_indexes)
+
+    unreadable = 0
+    for record in isolated_files(PROVIDER_NAME, indexes, rows_of, subject_ko="휴지통 색인($I)을"):
+        unreadable += record.details.get("recycle_body_status") == "unreadable"
+        yield record
+    if unreadable and notes is not None:
+        notes.append(f"휴지통의 $R 파일 {unreadable:,}개는 읽지 못해 본문이 남아 있는지 확인하지 못했습니다.")
 
 
-def _index_file_rows(
-    metadata_path: Path, index_name: str, sid: str, sibling_indexes: dict[Path, dict[str, list[Path]]]
-) -> Iterator[ArtifactRecord]:
-    if not metadata_path.is_file():
-        return
+def _index_file_rows(index: _Index, volume: _Volume, sibling_indexes: dict[Path, dict[str, list[Path]]]) -> Iterator[ArtifactRecord]:
+    metadata_path = index.path
     try:
         blob, source_hashes, refusals = read_hashed_prefix(metadata_path, RECYCLE_INDEX_MAX_BYTES)
     except OSError as exc:
@@ -56,15 +198,26 @@ def _index_file_rows(
     parsed = parse_recycle_bin_i_data(blob)
     metadata_status = str(parsed["metadata_status"])
     metadata_complete = metadata_status == "parsed"
-    suffix = index_name[2:]
-    if metadata_path.parent not in sibling_indexes:
-        sibling_indexes[metadata_path.parent] = recycle_bin_sibling_index(metadata_path.parent)
-    paired_payload = recycle_bin_payload_for(index_name, sibling_indexes[metadata_path.parent])
     # A recycled folder's $R is a directory: it is the payload (its tree),
     # not a missing file, and it has no file hash of its own.
-    payload_kind = "" if paired_payload is None else ("directory" if paired_payload.is_dir() else "file")
-    body_status, payload_hashes, payload_refusals = recycle_payload(paired_payload, payload_kind, parsed)
-    original_present = not sid and original_path_in_evidence(metadata_path.parent.parent, str(parsed["original_path"]))
+    payload = _Payload()
+    if index.in_bin:
+        if metadata_path.parent not in sibling_indexes:
+            sibling_indexes[metadata_path.parent] = recycle_bin_sibling_index(metadata_path.parent)
+        payload = recycle_bin_payload_for(index.name, sibling_indexes[metadata_path.parent])
+    # WHY: Sleuth Kit writes the deleted files of a folder of the evidence to their old place, which makes the folder again.
+    if payload.path is None or payload.kind == "directory" and holds_only_deleted_files(payload.path):
+        payload = volume.deleted.payload_for(index)
+    paired_payload, payload_kind = payload.path, payload.kind
+    copy_failure = volume.incomplete_copy(paired_payload) if paired_payload else None
+    if payload.candidates or payload.members:
+        body_status, payload_hashes, refused = "ambiguous" if payload.candidates else "folder-files", {}, []
+    else:
+        body_status, payload_hashes, refused = recycle_payload(paired_payload, payload_kind, parsed, copy_failure)
+    refusals += refused
+    presence = None
+    if index.deleted:
+        presence = volume.tree.recorded_path(str(parsed["original_path"]))
     stat_result = metadata_path.stat()
     yield ArtifactRecord(
         provider=PROVIDER_NAME,
@@ -74,17 +227,18 @@ def _index_file_rows(
         details={
             "parser": "windows-recycle-bin",
             "parser_version": PARSER_VERSION,
-            "coverage_status": recycle_bin_coverage_status(metadata_status, paired_payload is not None),
+            "coverage_status": recycle_bin_coverage_status(metadata_status, paired_payload is not None or bool(payload.members)),
             "reportability": "triage",
             "source_path": str(metadata_path.resolve()),
             "source_format": "recycle-bin-i-file",
             "source_hashes": source_hashes,
             "source_size": stat_result.st_size,
             "modified_at": dt.datetime.fromtimestamp(stat_result.st_mtime, dt.timezone.utc).isoformat(),
-            "recycle_id": suffix,
-            "sid_hint": sid,
-            "index_file_state": "live" if sid else "deleted",
-            **({} if sid else {"original_path_in_evidence": original_present}),
+            "recycle_id": index.name[2:],
+            "sid_hint": index.sid,
+            "index_file_state": "deleted" if index.deleted else "live",
+            **({} if presence is None else {"original_path_in_evidence": presence.state, "presence_note_ko": presence.note_ko}),
+            **({"original_path_kind": "folder" if presence.is_folder else "file"} if presence is not None and presence.state else {}),
             "original_path": parsed["original_path"],
             "deleted_at": parsed["deleted_at"],
             # ``deleted_at`` stops at microseconds; the 7-digit text
@@ -99,7 +253,11 @@ def _index_file_rows(
             # WHY: $I alone is evidence of the move to the Recycle Bin, never that the content is still recoverable.
             "recycle_body_status": body_status,
             "paired_payload_kind": payload_kind,
+            **({"recycle_body_note_ko": note} if (note := _body_note(payload)) else {}),
+            **({"paired_payload_candidates": [str(item) for item in payload.candidates]} if payload.candidates else {}),
+            **({"recovered_folder_file_count": len(payload.members), "recovered_folder_files": [str(index.volume / file.output_path) for file in payload.members[:RECOVERED_FILE_LIMIT]]} if payload.members else {}),
             "paired_payload_hashes": payload_hashes,
+            **({"paired_payload_hash_note_ko": HASH_NOTES_KO[body_status]} if body_status in HASH_NOTES_KO else {}),
             **(
                 {"paired_payload_entry_count": recycle_bin_directory_entry_count(paired_payload)}
                 if payload_kind == "directory" and paired_payload is not None
@@ -112,11 +270,11 @@ def _index_file_rows(
                 subtype="recycle-bin-i-file",
                 confidence="high" if metadata_complete else ("low" if metadata_status == "partial" else "unknown"),
                 validation_status="unverified" if metadata_complete else metadata_status_validation(metadata_status),
-                deletion_state="unknown" if not metadata_complete or original_present else "recycled" if sid else "deleted",
+                deletion_state=recycle_deletion_state(metadata_complete, presence),
                 source_path=str(metadata_path.resolve()),
-                source_record_id=suffix,
-                limitation=recycle_bin_limitation(metadata_status, parsed["metadata_issue"], payload_kind, body_status)
-                + (" The original path exists in the evidence: the item was restored, or a file of that name was made again." if original_present else ""),
+                source_record_id=index.name[2:],
+                limitation=recycle_bin_limitation(metadata_status, parsed["metadata_issue"], payload, body_status, copy_failure)
+                + (PRESENCE_LIMITATIONS[presence.state] if presence is not None else ""),
             ),
             "risk_flags": ["deleted-file-recycle-bin"],
             "commercial_grade_ready": False,
@@ -127,56 +285,91 @@ def _index_file_rows(
         },
     )
     yield from refusals
-    yield from payload_refusals
 
 
 def recycle_payload(
-    payload: Path | None, kind: str, index: Mapping[str, object], *, size_rounding: int = 0
+    payload: Path | None,
+    kind: str,
+    index: Mapping[str, object],
+    copy_failure: Mapping[str, object] | None = None,
+    *,
+    size_rounding: int = 0,
 ) -> tuple[str, dict[str, str], list[ArtifactRecord]]:
-    """``(body status, hashes, error rows)`` of a deleted file; the status is ``unknown`` when it cannot be opened."""
-    try:
-        status = recycle_body_status(payload, kind, index, size_rounding=size_rounding)
-    except OSError as exc:
-        return "unknown", {}, [unreadable_path_record(PROVIDER_NAME, payload, exc, subject_ko="휴지통에 있는 파일을")]
-    if payload is None or kind != "file" or status in ("empty", "reused"):
+    """``(body status, hashes, error rows)`` of a deleted file."""
+    status = recycle_body_status(payload, kind, index, copy_failure, size_rounding=size_rounding)
+    if payload is None or kind != "file" or status in _NOT_THE_CONTENT - {"unreadable"}:
         return status, {}, []
-    return status, *hashes_or_refusal(payload)
+    hashes, refusals = hashes_or_refusal(payload)
+    return status, hashes if status != "unreadable" else {}, refusals
 
 
-def recycle_body_status(payload: Path | None, kind: str, index: Mapping[str, object], *, size_rounding: int = 0) -> str:
-    """``present``, ``missing``, ``zero-filled``, ``reused`` when other files have taken its storage since, ``possibly-reused`` when
-    another deleted file had the same storage and the order is not known, or ``empty`` / ``size-mismatch`` when ``$R`` is not as long as its ``$I`` says.
+PRESENCE_LIMITATIONS = {
+    True: " The original path exists in the evidence: the item was restored, or another one of that name was made.",
+    False: " The original path holds no existing file: the item was deleted from the bin, or restored and then moved, renamed or deleted.",
+    None: " Whether the original path exists in the evidence could not be told, so the item may have been restored.",
+}
+
+
+def recycle_deletion_state(metadata_complete: bool, presence: Presence | None) -> str:
+    """``presence`` is that of the original path for a ``$I`` file that is itself deleted: emptying and restoring both delete it."""
+    if not metadata_complete:
+        return "unknown"
+    if presence is None:
+        return "recycled"
+    return "deleted" if presence.state is False else "unknown"
+
+
+def recycle_body_status(
+    payload: Path | None,
+    kind: str,
+    index: Mapping[str, object],
+    copy_failure: Mapping[str, object] | None = None,
+    *,
+    size_rounding: int = 0,
+) -> str:
+    """What the ``$R`` file holds: ``present``, ``missing``, ``empty``, ``zero-filled``, ``size-mismatch`` (not as long as its
+    ``$I`` says), ``reused`` / ``partly-reused`` (other files have taken its storage, or a part of it, since), ``possibly-reused``
+    (another deleted file had the same storage and the order is not known), ``unconfirmed`` (recovered, and nothing says
+    whether other files wrote there), ``incomplete-copy`` (cut by the image extraction) or ``unreadable``.
 
     WHY: Windows cuts a large file to nothing before it deletes it, so a recovered ``$R`` often has the name and no content.
-    ``size_rounding``: how far the recorded size of an older index may be above the file size."""
+    ``size_rounding``: how much larger than the file its index can say it was."""
     if payload is None:
         return "missing"
     if kind == "directory":
         return "present"
-    size = payload.stat().st_size
-    size_known = index["metadata_status"] != "unreadable"
-    if not size:
-        return "present" if size_known and index["deleted_file_size"] == 0 else "empty"
-    if storage_reuse(payload):
+    content = deleted_content(payload)
+    if content == CONTENT_REUSED:
         return "reused"
-    if size_known and not 0 <= index["deleted_file_size"] - size <= size_rounding:
-        return "size-mismatch"
-    with payload.open("rb") as handle:
-        while chunk := handle.read(1 << 20):
-            if chunk.count(0) != len(chunk):
-                return "possibly-reused" if possibly_reused(payload) else "present"
+    if copy_failure is not None:
+        return "incomplete-copy"
+    try:
+        size = payload.stat().st_size
+        size_known = index["metadata_status"] != "unreadable"
+        if not size:
+            return "present" if size_known and index["deleted_file_size"] == 0 else "empty"
+        if content == CONTENT_PARTLY_REUSED:
+            return "partly-reused"
+        if size_known and not 0 <= index["deleted_file_size"] - size <= size_rounding:
+            return "size-mismatch"
+        with collection_index.open_content(payload) as handle:
+            while chunk := handle.read(1 << 20):
+                if chunk.count(0) != len(chunk):
+                    return "possibly-reused" if possibly_reused(payload) else "unconfirmed" if content == CONTENT_UNKNOWN else "present"
+    except OSError:
+        return "unreadable"
     return "zero-filled"
 
 
-def original_path_in_evidence(volume_root: Path, original_path: str) -> bool:
-    drive, separator, below = original_path.partition(":\\")
-    if not (separator and len(drive) == 1 and below):
-        return False
-    try:
-        return volume_root.joinpath(*below.split("\\")).exists()
-    except OSError:
-        # WHY: a damaged record can hold a name that this file system does not take, so no file here has it.
-        return False
+def _body_note(payload: _Payload) -> str:
+    """What the log of deleted files says of the recovered content, in Korean."""
+    if payload.members:
+        counts = Counter(file.content for file in payload.members)
+        parts = [f"{said} {counts[content]:,}개" for content, said in _MEMBER_STATES_KO.items() if counts[content]]
+        return f"복구한 파일 {len(payload.members):,}개 중 {', '.join(parts)}" if parts else "복구한 파일의 저장 자리를 쓰는 다른 파일 없음"
+    if payload.path and (payload.path.parent.name == DELETED_SWEEP_DIR or deleted_record_of(payload.path) is not None):
+        return "$R 파일도 지워졌던 것을 복구함"
+    return ""
 
 
 def recycle_bin_sibling_index(directory: Path) -> dict[str, list[Path]]:
@@ -193,8 +386,8 @@ def recycle_bin_sibling_index(directory: Path) -> dict[str, list[Path]]:
     return index
 
 
-def recycle_bin_payload_for(index_name: str, siblings: Mapping[str, list[Path]]) -> Path | None:
-    """Return the ``$R`` file or directory whose name matches the ``$I`` suffix exactly.
+def recycle_bin_payload_for(index_name: str, siblings: Mapping[str, list[Path]]) -> _Payload:
+    """The ``$R`` file or directory whose name matches the ``$I`` suffix exactly.
 
     ``$IXXXXXX.ext`` pairs only with ``$RXXXXXX.ext`` in the same SID
     directory. A sibling with a different suffix (e.g. a double extension) is
@@ -207,7 +400,16 @@ def recycle_bin_payload_for(index_name: str, siblings: Mapping[str, list[Path]])
     expected = f"$R{index_name[2:]}"
     candidates = siblings.get(expected.casefold(), [])
     ordered = sorted(candidates, key=lambda item: item.name != expected)
-    return next((item for item in ordered if item.is_file() or item.is_dir()), None)
+    return next((_Payload(item, kind) for item in ordered if (kind := _payload_kind(item))), _Payload())
+
+
+def _payload_kind(path: Path) -> str:
+    try:
+        mode = path.stat().st_mode
+    except OSError:
+        # WHY: the listing of the evidence folder names it; that it cannot be read is no reason to call it missing.
+        return "file"
+    return "directory" if stat.S_ISDIR(mode) else "file" if stat.S_ISREG(mode) else ""
 
 
 def recycle_bin_directory_entry_count(directory: Path) -> int | None:
@@ -229,25 +431,44 @@ def metadata_status_validation(metadata_status: str) -> str:
     return "partial" if metadata_status == "partial" else "rejected"
 
 
-def recycle_bin_limitation(metadata_status: str, issue: str, payload_kind: str, body_status: str) -> str:
+_FILE_LIMITATIONS = {
+    "missing": "no $R file of this entry was found in the evidence, among the recovered deleted files either.",
+    "present": "content recovery requires the paired $R payload.",
+    "ambiguous": "more than one recovered $I or $R file has this name, so none of the $R files is named as its content.",
+    "unreadable": "the paired $R file could not be read, so whether it holds the content is unknown.",
+    "empty": "the paired $R file is empty, so it holds none of the content.",
+    "size-mismatch": "the paired $R file does not have the size the $I file states, so it is not, or not all, the content.",
+    "zero-filled": "the paired $R file holds nothing but zeros.",
+    "reused": "another file has taken the storage of the paired $R file since, so its bytes are not the content.",
+    "partly-reused": "other files have taken a part of the storage of the paired $R file since; that part is not the content.",
+    "possibly-reused": "another deleted file had the storage of the paired $R file and may have written it last, so its bytes and hash may not be those of the content.",
+    "unconfirmed": "the paired $R file was recovered after its deletion, and whether other files wrote over it is not known.",
+}
+
+
+def recycle_bin_limitation(
+    metadata_status: str, issue: str, payload: _Payload, body_status: str, copy_failure: Mapping[str, object] | None
+) -> str:
     if metadata_status != "parsed":
         return (
             f"$I metadata is {metadata_status} ({issue}); recycled state and original path are withheld"
-            + (f"; the exact-suffix $R payload is {body_status} and its origin is unconfirmed." if payload_kind else ".")
+            + (f"; the exact-suffix $R payload is {body_status} and its origin is unconfirmed." if payload.kind else ".")
         )
-    if payload_kind == "directory":
+    if payload.kind == "directory":
         return "$I metadata confirms the folder was recycled; its content is the paired $R directory tree."
-    if body_status in ("empty", "size-mismatch"):
-        return f"$I metadata confirms the file was recycled; the paired $R file is {body_status} against the size it states, so it is not the content."
-    if body_status == "reused":
-        return "$I metadata confirms the file was recycled; other files have taken the storage of the paired $R file since, so its bytes are not, or not all, the content."
-    if body_status == "possibly-reused":
-        return "$I metadata confirms the file was recycled; another deleted file had the storage of the paired $R file and may have written it last, so its bytes and hash may not be those of the content."
-    if body_status == "zero-filled":
-        return "$I metadata confirms the file was recycled; the paired $R file holds nothing but zeros."
-    if payload_kind:
-        return "$I metadata confirms the file was recycled; content recovery requires the paired $R payload."
-    return "$I metadata found without a paired $R payload; content bytes are not recoverable from this record."
+    if payload.members:
+        return (
+            f"$I metadata confirms the folder was recycled; {len(payload.members)} deleted files that were in it are recovered "
+            "(recovered_folder_files), and the file list says of each whether its content is still its own."
+        )
+    if copy_failure is not None and body_status == "incomplete-copy":
+        listed = copy_failure.get("listing_size")
+        whole = f" of {listed} bytes" if isinstance(listed, int) else ""
+        return (
+            f"$I metadata confirms the file was recycled; the image extraction could not copy its $R file{whole} in full, "
+            "so the copy says nothing about what the image holds."
+        )
+    return f"$I metadata confirms the file was recycled; {_FILE_LIMITATIONS[body_status]}"
 
 
 RECYCLE_V1_PATH_BYTES = 520
@@ -255,17 +476,13 @@ RECYCLE_V2_MAX_PATH_CHARS = 32767
 RECYCLE_INDEX_MAX_BYTES = 28 + RECYCLE_V2_MAX_PATH_CHARS * 2
 
 
-def parse_recycle_bin_i_file(path: Path) -> dict[str, object]:
-    """Parse a ``$I`` file, validating version, minimum size and path length.
+def parse_recycle_bin_i_data(blob: bytes) -> dict[str, object]:
+    """Parse the content of a ``$I`` file, validating version, minimum size and path length.
 
     ``metadata_status`` is ``parsed`` only when the whole declared structure
     is present; ``partial`` keeps the fixed header but withholds the path;
     ``unreadable`` keeps nothing.
     """
-    return parse_recycle_bin_i_data(read_prefix(path, RECYCLE_INDEX_MAX_BYTES))
-
-
-def parse_recycle_bin_i_data(blob: bytes) -> dict[str, object]:
     empty: dict[str, object] = {
         "format_version": 0,
         "deleted_file_size": 0,

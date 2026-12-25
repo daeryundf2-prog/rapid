@@ -5,7 +5,8 @@ from __future__ import annotations
 import mimetypes
 import sqlite3
 from pathlib import Path
-from typing import Annotated
+from typing import Annotated, Any
+from urllib.parse import quote
 
 from fastapi import APIRouter, Depends, Header, HTTPException, Query, Request
 from fastapi.responses import (
@@ -16,12 +17,14 @@ from fastapi.responses import (
 from ...core.archive_entry import ArchiveEntry, ArchiveEntryError, list_archive_entries
 from ...core.evidence_text import plain_text
 from ...core.jobs import RunJobStore
+from ...core.pst.errors import PstError
 from ...core.sqlite_wal import SqliteWalPreviewError, build_sqlite_wal_preview
 from .analyses import AnalysisRowRef, analysis_row_ref
 from .archive_entries import (
     archive_entry_response,
     entry_in_memory,
     resolve_allowed_source_target,
+    resolve_mailbox_item,
 )
 from .case_workspace import run_output_write_problem
 from .constants import (
@@ -34,6 +37,11 @@ from .constants import (
 )
 from .email import (
     build_email_attachment_package,
+)
+from .email.attachment_file import (
+    attachment_file_response,
+    file_attachment,
+    mailbox_attachment,
 )
 from .evidence_response import EvidencePath
 from .helpers import (
@@ -51,6 +59,13 @@ from .image import (
     build_image_gallery_page,
     build_source_ocr_queue,
     build_source_ocr_translation_package,
+)
+from .mailbox_items import (
+    MailboxItemFile,
+    citable_attachment,
+    describe_mailbox_item,
+    is_msg_file,
+    msg_item_file,
 )
 from .media import (
     build_media_cue_package,
@@ -171,6 +186,8 @@ def source_preview(store: RunJobStore, run_id: str, path: str, row_ref: Analysis
         entry = resolve_allowed_source_target(store, run_id, path, **row_ref)
         if isinstance(entry, ArchiveEntry):
             return build_archived_source_api_preview(run_id, entry.archive_path, entry.entry_name)
+        if isinstance(entry, MailboxItemFile):
+            return describe_mailbox_item(build_source_preview(run_id, entry), entry)
     source_path = resolve_allowed_source_file(store, run_id, path, allow_directory=True, **row_ref)
     if source_path.is_dir():
         return build_directory_preview(run_id, source_path)
@@ -211,13 +228,17 @@ def _register_content_routes(router: APIRouter, store: RunJobStore) -> None:
         row_ref: AnalysisRowRef = Depends(analysis_row_ref),
         range_header: str | None = Header(default=None, alias="Range"),
     ) -> Response:
-        """The original's bytes as a download; an `archive.zip::entry` path streams that member, ranges included."""
+        """The original's bytes as a download; an `archive.zip::entry` path streams that member, ranges included,
+        and a `mail.pst::folder/0x200024` path gives the item as a mail rebuilt from its properties."""
         source = resolve_allowed_source_target(store, run_id, path, **row_ref)
         if isinstance(source, ArchiveEntry):
             response = archive_entry_response(source, range_header)
             if source_file_media_type(source.name) == "application/octet-stream":
                 response.headers["content-type"] = "application/octet-stream"
             return response
+        if isinstance(source, MailboxItemFile):
+            disposition = f"attachment; filename*=UTF-8''{quote(plain_text(source.name))}"
+            return Response(content=source.data, media_type="message/rfc822", headers={"Content-Disposition": disposition})
         return FileResponse(source, filename=plain_text(source.name), media_type=source_file_media_type(source.name))
 
 
@@ -354,6 +375,26 @@ def _register_sqlite_routes(router: APIRouter, store: RunJobStore) -> None:
         return payload
 
 
+def _attachment_download(
+    store: RunJobStore, run_id: str, path: str, row_ref: AnalysisRowRef, message_index: int, attachment_index: int, within: list[int]
+) -> Response:
+    item = resolve_mailbox_item(store, run_id, path, **row_ref)
+    if item is not None:
+        found = mailbox_attachment(*item, attachment_index, within)
+    else:
+        source = resolve_allowed_source_target(store, run_id, path, **row_ref)
+        found = file_attachment(source, message_index, attachment_index, within)
+    return attachment_file_response(
+        found,
+        job=get_job(store, run_id),
+        run_id=run_id,
+        path=path,
+        message_index=message_index,
+        attachment_index=attachment_index,
+        within=within,
+    )
+
+
 def _register_media_routes(router: APIRouter, store: RunJobStore) -> None:
     """Email attachments, image galleries and media cues."""
 
@@ -365,13 +406,34 @@ def _register_media_routes(router: APIRouter, store: RunJobStore) -> None:
         message_index: int = Query(1, ge=1),
         attachment_index: int = Query(1, ge=1),
         include_content: bool = False,
-    ) -> dict[str, object]:
+        download: bool = False,
+        within: list[int] = Query(default=[]),
+    ) -> Any:
+        """The attachment's citation package; ``download=1``: its whole bytes as a file.
+
+        ``within`` (download only) names an attachment of an attached mail: the attachment numbers that lead to that
+        mail, outermost first, as in ``enclosed_attachments`` of the preview.
+
+        A download carries the SHA-256 of the bytes in ``X-RapidTriage-SHA256`` and is recorded as an
+        ``audit_event`` of the run's case (``X-RapidTriage-Recorded``: ``yes`` or ``no``)."""
+        if download:
+            return _attachment_download(store, run_id, path, row_ref, message_index, attachment_index, within)
+        if within:
+            raise HTTPException(status_code=400, detail="첨부된 메일 안의 첨부는 저장(download=1)만 지원합니다")
         source_path = resolve_allowed_source_target(store, run_id, path, **row_ref)
-        if isinstance(source_path, ArchiveEntry):
-            source_path = entry_in_memory(source_path)
+        stored: dict[str, object] | None = None
         suffix = source_path.suffix.lower()
+        if is_msg_file(source_path):
+            try:
+                source_path, suffix = msg_item_file(source_path), ".eml"
+            except (PstError, OSError) as exc:
+                raise HTTPException(status_code=422, detail=f"MSG 파일을 읽지 못했습니다: {exc}") from exc
+        elif isinstance(source_path, ArchiveEntry):
+            source_path = entry_in_memory(source_path)
+        if isinstance(source_path, MailboxItemFile):
+            stored = citable_attachment(source_path, attachment_index)
         if suffix not in {".eml", ".mbox"}:
-            raise HTTPException(status_code=400, detail="source file is not a supported EML/MBOX email preview")
+            raise HTTPException(status_code=400, detail="source file is not a supported EML/MBOX/MSG email preview")
         return build_email_attachment_package(
             run_id=run_id,
             source_path=source_path,
@@ -379,6 +441,7 @@ def _register_media_routes(router: APIRouter, store: RunJobStore) -> None:
             message_index=message_index,
             attachment_index=attachment_index,
             include_content=include_content,
+            stored=stored,
         )
 
 

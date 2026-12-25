@@ -21,6 +21,7 @@ from rapidtriage.artifacts.windows import browser_webstorage as storage
 from rapidtriage.artifacts.windows.browser.webcache import collect_webcachev01_artifacts
 from tests import browser_cache_fixtures as cfx
 from tests import messenger_fixtures as mfx
+from tests.test_windows_edb_rows import sealed
 
 MOMENT = dt.datetime(2023, 11, 14, 22, 13, 20, tzinfo=dt.timezone.utc)
 INSTANT = "2023-11-14T22:13:20+00:00"
@@ -416,6 +417,19 @@ class WebCacheRowTests(_Temp):
         self.assertEqual((row[3]["source_url"], row[3]["target_path"]), (source, target))
         blob = ("abcdef가" * 200_000).encode("utf-16-le") + b"\x05\x00"
         self.assertEqual(webcache.utf16_strings(blob, limit=10**9), ["abcdef"] * 200_000)
+
+    def test_unreadable_and_unchecked_pages_are_told(self) -> None:
+        """A page of the older format has no checksum, so nothing tells whether other data was written over it."""
+        path = self.database([{"ContainerId": 1, "Name": "History"}], {1: [{"EntryId": 1, "Url": ":1: a@https://a.example/"}]})
+        whole = path.read_bytes()
+        path.write_bytes(sealed(whole))
+        self.assertFalse(any("checksum" in text for text in webcache.decode_webcache(path).limitations))
+        path.write_bytes(whole)
+        self.assertTrue(any(text.startswith("3 pages have no checksum") for text in webcache.decode_webcache(path).limitations))
+        for replaced in ((b"Containers", b"Kontainers"), (b"", b"")):
+            path.write_bytes(sealed(whole).replace(*replaced, 1)[: -cfx.PAGE_SIZE])
+            decoded = webcache.decode_webcache(path)
+            self.assertTrue(any("wrong checksum: rows may be missing" in text for text in decoded.limitations), decoded.limitations)
 
     def test_unusable_databases_say_why(self) -> None:
         path = self.database([{"ContainerId": 1, "Name": "History"}], {1: []})

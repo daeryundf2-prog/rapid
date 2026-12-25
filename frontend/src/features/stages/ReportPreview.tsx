@@ -1,4 +1,5 @@
 import type { GridRow } from "../../contracts/collection";
+import { citedPath } from "../../state/evidenceView";
 import { useTimezone } from "../../state/hooks";
 import { rowTimeZone } from "../../utils/evidenceZone";
 import { formatGridTime } from "../../utils/time";
@@ -50,7 +51,7 @@ export function ReportPreview({
               <td data-label="사건 시각">{eventTimeText(row, timezone)}</td>
               <td data-label="메모">{String(row.fields.note ?? "") || "메모 없음"}</td>
               <td data-label="출처 경로" className="report-preview-path">
-                {row.sourcePath ?? "경로 없음"}
+                {row.sourcePath ? citedPath(row.sourcePath) : "경로 없음"}
               </td>
             </tr>
           ))}

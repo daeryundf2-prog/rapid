@@ -34,7 +34,7 @@
     },
     {
       "name": "email-artifacts",
-      "description": "Email EML/MBOX parsing (also inside ZIP files) and PST/OST/MSG bounded mailbox inventory",
+      "description": "Email EML/MBOX parsing (also inside ZIP files) and Outlook items from PST, OST and MSG files: messages, attachments, calendar and contacts",
       "target_platform": "any",
       "supported": true,
       "artifacts": []
@@ -6694,6 +6694,8 @@
               "ese_pages_read": 0,
               "ese_unreadable_page_count": 0,
               "ese_loss_locations": [],
+              "ese_damaged_page_count": 0,
+              "ese_unchecked_page_count": 0,
               "ese_undecodable_record_count": 0,
               "ese_undecodable_records": [],
               "catalog_decoded": false,
@@ -6863,6 +6865,10 @@
               "pages_read": 0,
               "unreadable_page_count": 0,
               "loss_locations": [],
+              "damaged_page_count": 0,
+              "damaged_page_locations": [],
+              "suspect_page_count": 0,
+              "unchecked_page_count": 0,
               "undecodable_record_count": 0,
               "undecodable_records": [],
               "catalog_anomaly_count": 0,
@@ -16965,7 +16971,7 @@
     },
     {
       "name": "windows-search-index",
-      "description": "Windows Search index EDB inventory and CSV/JSON export imports",
+      "description": "Windows Search index: files, mail copies, EDB inventory and CSV/JSON export imports",
       "target_platform": "windows",
       "supported": true,
       "artifacts": [
@@ -17011,7 +17017,9 @@
               "catalog_record_failure_count": 0,
               "catalog_anomaly_count": 0,
               "catalog_incomplete_tables": [],
+              "catalog_unchecked_pages": [],
               "catalog_unreadable_pages": [],
+              "catalog_damaged_pages": [],
               "table_count": 0
             },
             "parser_confidence": 0.65,
@@ -17932,6 +17940,33 @@
               "native_row_semantics_must_be_verified": true,
               "report_grade_requires_status": "pass",
               "blocker_when_missing": "windows-edb-trusted-parser-diff-required"
+            },
+            "index_read": {
+              "status": "error",
+              "table": "",
+              "table_decoded": false,
+              "indexed_items": 0,
+              "mail_rows": 0,
+              "attachment_rows": 0,
+              "other_outlook_items": 0,
+              "file_rows": 0,
+              "page_rows": 0,
+              "note_rows": 0,
+              "files_absent_from_evidence": 0,
+              "files_presence_unknown": 0,
+              "presence_unknown_reason_ko": "볼륨 전체가 아니라 일부 파일만 모은 증거",
+              "items_without_row": {},
+              "items_over_limit": {},
+              "unreadable_items": 0,
+              "unchecked_pages": 0,
+              "unreadable_pages": 0,
+              "damaged_pages": 0,
+              "unreadable_values": {},
+              "limitations": [
+                "색인이 정상 종료되지 않았고 트랜잭션 로그는 반영하지 않음: 마지막 변경이 빠졌을 수 있음"
+              ],
+              "error": "unsupported-format-major=0",
+              "parser_version": "windows-search-index-rows-v3"
             }
           }
         },
@@ -27719,6 +27754,11 @@
             "edb_page_candidate_count": 1,
             "edb_table_candidate_count": 5,
             "edb_row_candidate_count": 3,
+            "index_mail_count": 0,
+            "index_file_count": 0,
+            "index_file_absent_count": 0,
+            "index_page_count": 0,
+            "index_note_count": 0,
             "source_files": [
               "<ROOT>/ProgramData/Microsoft/Search/Data/Applications/Windows/Windows.edb",
               "<ROOT>/analysis/windows-search-index.csv"

@@ -23,8 +23,8 @@ BUNDLE_MEMBERS = (
     ("rapidtriage-bundle-manifest.json", "번들 파일별 SHA-256 목록"),
 )
 BUNDLE_CONTENT_NOTE = (
-    "이 번들에는 증거 파일이 들어 있지 않음. 원본 이미지도, 선택한 증거 파일의 사본도 없으며 "
-    "선택한 증거의 경로·해시·검토 기록과 보고서 초안만 들어 있음."
+    "이 번들에 증거 파일은 들어 있지 않습니다. 원본 이미지도, 선택한 증거 파일의 "
+    "사본도 없으며 선택한 증거의 경로, 해시, 검토 기록과 보고서 초안만 있습니다."
 )
 SUBMISSION_READINESS_PROFILE_VERSION = "submission-package-readiness-matrix-v1"
 SUBMISSION_READINESS_ITEM_NUMBERS = (64, 89, 90, 94, 100)
