@@ -60,7 +60,7 @@ export function WizardEvidenceStep({
       })}
       <button
         type="button"
-        className="button"
+        className="button case-more"
         data-testid="wizard-add-evidence"
         onClick={() => setDrafts((list) => [...list, newEvidenceDraft(list)])}
       >

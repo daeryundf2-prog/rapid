@@ -113,18 +113,18 @@ export function LinkCaseDialog({
       title="케이스에 연결"
       onClose={onClose}
       footer={
-        <div className="case-actions">
-          <button type="button" className="button" onClick={onClose}>
+        <>
+          <button type="button" className="button roomy" onClick={onClose}>
             취소
           </button>
           <ReasonButton
-            className="button primary"
+            className="button primary roomy"
             reason={link.isPending ? PENDING : reason}
             onClick={() => link.mutate()}
           >
             연결
           </ReasonButton>
-        </div>
+        </>
       }
     >
       <p className="case-reason">
@@ -290,18 +290,18 @@ export function CaseEditDialog({
       title="사건 정보 편집"
       onClose={onClose}
       footer={
-        <div className="case-actions">
-          <button type="button" className="button" onClick={onClose}>
+        <>
+          <button type="button" className="button roomy" onClick={onClose}>
             취소
           </button>
           <ReasonButton
-            className="button primary"
+            className="button primary roomy"
             reason={save.isPending ? PENDING : (reason ?? (unchanged ? "바뀐 내용이 없습니다" : undefined))}
             onClick={() => save.mutate()}
           >
             저장
           </ReasonButton>
-        </div>
+        </>
       }
     >
       {detail.isPending ? <p aria-busy="true">사건 정보를 불러오는 중…</p> : null}
@@ -392,12 +392,12 @@ export function AddEvidenceDialog({
       onClose={onClose}
       wide
       footer={
-        <div className="case-actions">
-          <button type="button" className="button" onClick={onClose}>
+        <>
+          <button type="button" className="button roomy" onClick={onClose}>
             취소
           </button>
           <ReasonButton
-            className="button primary"
+            className="button primary roomy"
             reason={save.isPending ? PENDING : reason}
             onClick={() => {
               setAttempted(true);
@@ -406,7 +406,7 @@ export function AddEvidenceDialog({
           >
             추가
           </ReasonButton>
-        </div>
+        </>
       }
     >
       <EvidenceFields
@@ -478,18 +478,18 @@ export function AddRunDialog({
       onClose={onClose}
       wide
       footer={
-        <div className="case-actions">
-          <button type="button" className="button" onClick={onClose}>
+        <>
+          <button type="button" className="button roomy" onClick={onClose}>
             취소
           </button>
           <ReasonButton
-            className="button primary"
+            className="button primary roomy"
             reason={start.isPending ? PENDING : reason}
             onClick={() => start.mutate()}
           >
             실행
           </ReasonButton>
-        </div>
+        </>
       }
     >
       <div className="case-field">
@@ -557,11 +557,9 @@ export function ProblemsDialog({
       onClose={onClose}
       wide
       footer={
-        <div className="case-actions">
-          <button type="button" className="button" onClick={onClose}>
-            닫기
-          </button>
-        </div>
+        <button type="button" className="button roomy" onClick={onClose}>
+          닫기
+        </button>
       }
     >
       {problems.isPending ? <p aria-busy="true">처리 문제를 불러오는 중…</p> : null}

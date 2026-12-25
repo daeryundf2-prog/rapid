@@ -1,5 +1,5 @@
 import { useMutation, useQueryClient } from "@tanstack/react-query";
-import { useState } from "react";
+import { useId, useState } from "react";
 import { importRun } from "../../api/runs";
 import { navigate } from "../tree/adapter";
 import { BrowsePanel } from "./BrowsePanel";
@@ -16,6 +16,7 @@ export function ImportDialog({
   onNotice?: (message: string) => void;
 }) {
   const queryClient = useQueryClient();
+  const formId = useId();
   const [outputDir, setOutputDir] = useState("");
   const [browsing, setBrowsing] = useState(false);
 
@@ -33,10 +34,24 @@ export function ImportDialog({
   const reason = !outputDir.trim() ? "불러올 처리 작업 출력 폴더를 입력하세요." : undefined;
 
   return (
-    <Modal title="불러오기" onClose={onClose} wide>
+    <Modal
+      title="불러오기"
+      onClose={onClose}
+      wide
+      footer={
+        <>
+          <button type="button" className="button roomy" onClick={onClose}>
+            취소
+          </button>
+          <ReasonButton className="button primary roomy" type="submit" form={formId} reason={reason}>
+            불러오기
+          </ReasonButton>
+        </>
+      }
+    >
       <form
-        className="case-modal-body"
-        style={{ padding: 0 }}
+        id={formId}
+        className="case-form"
         onSubmit={(event) => {
           event.preventDefault();
           if (!reason) mutation.mutate();
@@ -72,14 +87,6 @@ export function ImportDialog({
             {mutation.error instanceof Error ? mutation.error.message : "불러오지 못했습니다."}
           </ErrorText>
         )}
-        <div className="case-actions">
-          <button type="button" className="button" onClick={onClose}>
-            취소
-          </button>
-          <ReasonButton className="button primary" type="submit" reason={reason}>
-            불러오기
-          </ReasonButton>
-        </div>
       </form>
     </Modal>
   );
