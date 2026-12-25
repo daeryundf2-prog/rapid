@@ -138,7 +138,7 @@ function indexTypeLabel(raw: RawRow): string {
   return (
     mailItemLabel(fields.item_kind) ??
     artifactTypeLabel(type) ??
-    (documentKind ? `${documentKind.toUpperCase()} 문서` : "")
+    (documentKind ? `${documentKind.toUpperCase()} 문서` : raw.collection === "files" ? "파일" : "")
   );
 }
 

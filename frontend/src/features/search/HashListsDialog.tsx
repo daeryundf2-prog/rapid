@@ -281,7 +281,7 @@ function HashListRow({
       <th scope="row">{list.name}</th>
       <td>{kindOf(list)}</td>
       <td>
-        {countsOf(list)}
+        {countsOf(list)} · {formatOf(list)}
         {list.rejected_count > 0 ? (
           <>
             <br />
@@ -289,9 +289,11 @@ function HashListRow({
           </>
         ) : null}
       </td>
-      <td>{formatOf(list)}</td>
-      <td>{formatTimestamp(list.created_at, timezone, { precision: "minute" })}</td>
-      <td>{reviewerLabel(list.uploaded_by)}</td>
+      <td>
+        {formatTimestamp(list.created_at, timezone, { precision: "minute" })}
+        <br />
+        {reviewerLabel(list.uploaded_by)}
+      </td>
       <td>
         <div className="case-actions">
           <DisabledReason reason={noRun}>
@@ -422,15 +424,13 @@ export function HashListsDialog({ runId, onClose }: { runId: string | null; onCl
       ) : null}
       {lists.data?.length ? (
         <>
-          <table className="data-table is-dense dash-table" aria-label="올린 해시 목록">
+          <table className="data-table is-dense dash-table hash-lists" aria-label="올린 해시 목록">
             <thead>
               <tr>
                 <th scope="col">이름</th>
                 <th scope="col">종류</th>
-                <th scope="col">해시 수</th>
-                <th scope="col">형식</th>
-                <th scope="col">올린 시각</th>
-                <th scope="col">올린 사람</th>
+                <th scope="col">읽은 해시와 형식</th>
+                <th scope="col">올린 시각과 사람</th>
                 <th scope="col">
                   <span className="visually-hidden">동작</span>
                 </th>

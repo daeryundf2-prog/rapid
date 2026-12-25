@@ -133,8 +133,10 @@ class _SharedIndex:
             for row in connection.execute(
                 "SELECT citation_id, artifact_type, title FROM artifact WHERE case_id = ? ORDER BY id ASC", (case_id,)
             ):
-                if row["artifact_type"]:
-                    yield repr((str(row["artifact_type"]), str(row["title"] or ""))), number, str(row["citation_id"]), ""
+                kind, title = str(row["artifact_type"] or ""), str(row["title"] or "").strip()
+                # WHY: a row titled by its own type (a scan status) names no evidence, and every case has it.
+                if kind and title and title != kind:
+                    yield repr((kind, str(row["title"]))), number, str(row["citation_id"]), ""
 
         self._insert("hashes", hashes())
         self._insert("paths", paths())

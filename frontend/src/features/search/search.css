@@ -280,3 +280,11 @@
 .search-compare .icon[data-icon="spinner"] {
   animation: rt-spin 1s linear infinite;
 }
+
+.hash-lists :is(td, thead th) {
+  white-space: nowrap;
+}
+
+.hash-lists .case-actions {
+  flex-wrap: nowrap;
+}

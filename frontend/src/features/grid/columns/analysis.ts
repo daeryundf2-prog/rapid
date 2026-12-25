@@ -120,12 +120,12 @@ export const ANALYSIS_COLUMNS: Record<string, KindColumnDef[]> = {
     { header: "오류", keys: ["error"], width: 220 },
   ],
   "cross-case": [
-    { header: "지표", keys: ["indicator"], width: 280, mono: true },
+    { header: "지표", keys: ["indicator"], width: 280, mono: true, presets: [] },
     { header: "지표 종류", keys: ["kind"], width: 110, display: label(INDICATOR_KIND_LABELS) },
     {
       header: "케이스",
       keys: ["cases"],
-      width: 240,
+      width: 420,
       list: true,
       display: (v) => (Array.isArray(v) ? v.map(str).join(", ") : str(v)),
     },
