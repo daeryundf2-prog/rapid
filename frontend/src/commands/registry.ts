@@ -277,7 +277,6 @@ export function useCommandContext(): CommandContext {
   return useAppStore(useShallow(commandContextFrom));
 }
 
-/** All registered commands (re-renders on (un)registration). */
 export function useCommands(): readonly Command[] {
   return useSyncExternalStore(subscribeCommands, getCommandsSnapshot, getCommandsSnapshot);
 }

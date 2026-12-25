@@ -1045,6 +1045,31 @@
 
 ### Fixed
 
+- The Recycle Bin folder is read on Linux and macOS also when it is spelled `$RECYCLE.BIN`.
+- A compressed Prefetch file left undecoded by the run's 256 MiB limit is no longer called damaged; it is marked
+  `run-budget-exhausted`, its state not checked. AnyDesk and TeamViewer run times no longer disappear when the Prefetch
+  step used up that limit. The overview calls these files 읽지 못한 프리패치.
+- A ShimCache of Windows 10 or 11 with a later entry at offset 0x80 is no longer read as one of Windows 8.1, which lost its
+  first entries and gave wrong times.
+- The artifact workbook gives each recorded detail its own column instead of one cell of program text; when a type has
+  more than 256 details, the rarer ones share one cell. Its cover no longer calls every time UTC; it says that rows may
+  differ and names the time zone of the evidence.
+- Importing a run under a case ID with a space or another special character no longer fails with "case not found". A case ID
+  that would be stored like the one of another case ("CASE#1" and "CASE-1") is refused with the name of that case.
+- A judged row no longer comes back to a filtered list for a moment while its verdict is being stored, and a tag key
+  pressed again while the lists reload is no longer lost.
+- A ShimCache with a damaged header size keeps its entries, order and times, and its rows say so.
+- Damaged download records of a browser database no longer cost its visits, in the rows and on the timeline.
+- `timeline-export --reviewed-status` stops with an explanation instead of returning no events or all of them.
+- Reports of runs with very many photos or videos keep the program version, engines and source hash.
+- The SHA-256 in a usage-record export made on Windows matches the exported events file.
+- On Windows, `pffexport.exe` and `readpst.exe` get their own arguments. A tool that ends without writing a file counts as
+  failed, and the built-in reader reads the mailbox.
+- Firefox downloads appear in the profile summary on Windows and macOS, and on the macOS timeline. Unreadable download
+  details are reported and the history stays. Firefox visits are no longer on the Windows timeline twice; the Firefox
+  summary row is now `browser-history-downloads`.
+- Download end times of Chrome 16 to 25 are no longer shown as dates in 1601.
+- A Thunderbird message cut by the read limit is marked as cut (`message_truncated`).
 - File times of FAT, exFAT and ISO 9660 images extracted with Sleuth Kit were called UTC, so Korean local times were
   nine hours off in the timeline and the report, and the day of the last access became midnight UTC. They are the times
   the volume records now, as with the built-in reader: a zone only where exFAT records one. Affected were raw, split and

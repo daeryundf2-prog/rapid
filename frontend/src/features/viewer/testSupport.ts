@@ -47,7 +47,6 @@ export function preview(overrides: Partial<SourcePreview>): SourcePreview {
   };
 }
 
-/** MetaView without preview, metadata or actions: the record facts alone. */
 export const EMPTY_META = {
   preview: null,
   metadata: null,

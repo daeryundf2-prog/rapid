@@ -7,10 +7,14 @@ import zipfile
 from pathlib import Path
 from xml.etree import ElementTree
 
+from openpyxl import load_workbook
+
 from rapidtriage.core.artifact_export import (
     ArtifactTypeSource,
     build_artifact_export_workbook,
     build_cover_fields,
+    infer_header_pairs,
+    rows_with_detail_columns,
 )
 
 _NS = "{http://schemas.openxmlformats.org/spreadsheetml/2006/main}"
@@ -101,6 +105,19 @@ def test_text_past_the_cell_limit_is_cut_with_a_mark_and_counted_on_the_cover(tm
     assert stats["cut_text_cells"] == 3
     assert stats["sheets"][0]["cut_text_cells"] == 3
     assert "3개 셀" in cover["긴 글자 잘림"]
+
+
+def test_two_fields_with_one_header_are_told_apart(tmp_path: Path) -> None:
+    rows = [{"details": {"name": "a.exe", "이름": "김철수", "url": "u", "URL": "U"}}]
+    pairs = infer_header_pairs({}, {key: 1 for key in rows[0]["details"]})
+    output = tmp_path / "export.xlsx"
+    build_artifact_export_workbook(output, cover={}, type_sources=[ArtifactTypeSource("t", rows_with_detail_columns(rows, pairs), 1, pairs)])
+    workbook = load_workbook(output)
+    _, headers, values = workbook["t"].values
+    workbook.close()
+    assert dict(zip(headers, values, strict=True)) == {
+        "이름 (details.name)": "a.exe", "이름 (details.이름)": "김철수", "URL (details.url)": "u", "URL (details.URL)": "U",
+    }
 
 
 def test_cover_says_when_no_text_was_cut(tmp_path: Path) -> None:

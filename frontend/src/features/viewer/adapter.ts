@@ -1,38 +1,3 @@
-/**
- * Viewer ↔ shell adapter (stream S2 → S1 wiring point).
- *
- * The viewer keeps a tiny local store (its tests drive it directly). In the
- * app, src/app/viewerBridge.ts syncs it with the S1 store (target, `mode=`,
- * focus requests), and the command functions below delegate to the S1
- * registry so viewer.back/forward (Alt ←/→) reach the single key map:
- *
- *   useViewerTarget(): ViewerTarget | null          — selected row's target (store `viewer.target`)
- *   setViewerTarget(target: ViewerTarget | null)    — grid/tree publish; viewer history replays
- *   useViewerFocusRequest(): number                  — increments when the grid opens the viewer with Enter
- *   requestViewerFocus(): void                       — what S1's Enter handler calls
- *   registerCommand(cmd: Command): () => void        — command registry (returns unregister)
- *   getCommand(id: string): Command | undefined      — registry lookup
- *   useCommandContext(): CommandContext              — current palette/keymap context
- *   useViewerRowContext(): GridRow | null            — selected GridRow (review status/tags/provenance for MetaView)
- *   useHighlightTerms(): string[]                    — route `q=` keywords for Document/Source highlight
- *   useViewerRouteMode() / setViewerRouteMode(mode)  — URL `mode=` (restore + mirror the chosen tab)
- *
- * S1 mapping (src/state/hooks.ts, src/commands, src/shell/slots.tsx as landed):
- *   useViewerTarget()        → useViewerTarget().target            (state/hooks)
- *   setViewerTarget(t)       → useAppStore.getState().setViewerTarget(t)
- *   useViewerRouteMode() / setViewerRouteMode(mode) → mode / setMode of useViewerTarget() (state/hooks)
- *   useHighlightTerms()      → useRoute().route.q split on whitespace
- *   registerCommand/getCommand/useCommandContext → src/commands (same names)
- *   useViewerFocusRequest()  → optional: S1's focusViewer() already focuses
- *                               `[data-viewer-focus]`, which the selected mode tab carries
- *   <Viewer /> registers as registerSlot("viewer", Viewer)
- *
- * Navigation the viewer cannot perform itself (e.g. "같은 출처의 다른 행")
- * goes through `dispatchCommand(id)`: it runs the registered command when
- * one exists (S3/S4 register `navigate.rows-for-source` and read the source
- * path from `useViewerTarget`).
- */
-
 import { useMemo, useSyncExternalStore } from "react";
 import type { SearchOptions } from "../../api/keywordPacks";
 import {
@@ -71,7 +36,6 @@ function setState(patch: Partial<AdapterState>): void {
   for (const listener of listeners) listener();
 }
 
-/** Also for the S1 bridge: observe target / mode / focus changes made inside the viewer. */
 export function subscribeViewerAdapter(listener: () => void): () => void {
   listeners.add(listener);
   return () => listeners.delete(listener);

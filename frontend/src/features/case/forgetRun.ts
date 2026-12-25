@@ -1,6 +1,7 @@
 import { type QueryClient, useQueryClient } from "@tanstack/react-query";
 import { useEffect } from "react";
 import { resetArtifactCountsCache } from "../../api/collections";
+import { forgetOutputsId } from "../../api/outputsId";
 import { useVerdictUndo } from "../../commands/verdict";
 import { resetEvidenceView } from "../../state/evidenceView";
 import { artifactRunRevision } from "../../state/slices/runs";
@@ -23,7 +24,6 @@ import { forgetViewedRecords } from "../viewer/session";
 import { resetSidNames } from "../viewer/sidNames";
 import { useCaseLinks } from "./caseLink";
 
-/** Rows are selected and opened by their position, where another record can sit now. */
 function closeRows(runId: string): void {
   const app = useAppStore.getState();
   if (app.route.runId === runId) app.clearSelection();
@@ -38,7 +38,7 @@ function closeRows(runId: string): void {
   forgetStageRoutes(runId);
 }
 
-/** An import replaced the result of `runId`: nothing of the earlier one is shown or written to any more. */
+/** WHY: after an import another evidence record can sit at the place that a cache, a note or a verdict of the run names. */
 export function forgetRun(queryClient: QueryClient, runId: string): void {
   // WHY: the summary can be identical even when a referenced JSONL artifact was replaced.
   resetArtifactCountsCache(runId);
@@ -48,6 +48,7 @@ export function forgetRun(queryClient: QueryClient, runId: string): void {
   resetEvidenceView(runId);
   forgetViewedRecords(runId);
   resetCaseDbHandles(runId);
+  forgetOutputsId(runId);
   resetMarkVersions(runId);
   forgetSessionNotes(runId);
   useReviewConflict.getState().dropRun(runId);
@@ -61,7 +62,6 @@ export function forgetRun(queryClient: QueryClient, runId: string): void {
   void queryClient.resetQueries({ predicate: (query) => query.queryKey.includes(runId) });
 }
 
-/** Mounted once by the app: a run imported again elsewhere (another tab, another examiner) is forgotten too. */
 export function useReplacedRuns(): void {
   const queryClient = useQueryClient();
   useEffect(

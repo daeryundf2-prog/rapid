@@ -18,7 +18,6 @@ interface ReviewToolsUi {
   closeTagManager: () => void;
   openNotePanel: (target: NotePanelTarget) => void;
   closeNotePanel: () => void;
-  /** The run was imported again: an open note names a row of the earlier result. */
   dropRun: (runId: string) => void;
 }
 
