@@ -42,10 +42,10 @@ _BLOCK_MASK = BLOCK_BYTES - 1
 _BITMAP_BITS = (BLOCK_BYTES - RECORD_BYTES) * 8
 _WHOLE_OVERLAY = (1 << BLOCK_BYTES // SECTOR_BYTES) - 1
 
-# One descriptor takes about 150 bytes of memory here; this many stand for a store of 30 GiB.
 MAX_DESCRIPTORS = 2_000_000
+"""Descriptors read for one shadow copy: a store of 30 GiB, about 300 MB of memory here."""
 
-# Low bits of a block's place: places are multiples of BLOCK_BYTES.
+# WHY: format: places are multiples of BLOCK_BYTES, so their low bits are free for these marks.
 _IN_NEXT = 1
 _NO_BASE = 2
 _UNCLEAR_PLACE = 4
@@ -275,7 +275,7 @@ def open_shadow_volume(read: ReadAt, copies: Sequence[CatalogEntry], wanted: Cat
     newer = [entry for entry in by_time if entry.creation_filetime >= wanted.creation_filetime]
     if newer[0] is not wanted or len({entry.creation_filetime for entry in newer}) != len(newer):
         raise ShadowVolumeError("같은 시각의 쉐도 복사본이 둘 이상이라 순서를 알 수 없습니다")
-    # WHY: the clock can have been set back between two copies; the numbers of the catalog grow with each one.
+    # WHY: evidence order: the clock can have been set back between two copies; the numbers of the catalog grow with each one.
     if any(a.catalog_sequence_number > b.catalog_sequence_number for a, b in zip(by_time, by_time[1:])):
         raise ShadowVolumeError("쉐도 복사본의 시각과 번호가 서로 다른 순서라 어느 것이 나중인지 알 수 없습니다")
     stores = []

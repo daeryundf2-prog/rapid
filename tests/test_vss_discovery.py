@@ -327,7 +327,6 @@ class CollectorTests(unittest.TestCase):
         self.assertEqual(first["service_machine"], "DESKTOP-증거")
         self.assertEqual(first["snapshot_context_name"], "VSS_CTX_CLIENT_ACCESSIBLE")
         self.assertIn("VSS_VOLSNAP_ATTR_PERSISTENT", first["store_attribute_flag_names"])
-        # A folder copy has no store blocks: the row states that the files inside were not read.
         self.assertEqual(first["block_remap_status"], "not-read")
         self.assertEqual(first["shadow_copy_contents_status"], "discovery-only")
 

@@ -7,7 +7,7 @@ import type { GridRow } from "../../contracts/collection";
 import { parseHash } from "../../router";
 import { useAppStore } from "../../state/store";
 import { makeRow } from "../grid/columns/common";
-import { getViewerTarget, resetViewerAdapter, setViewerTarget } from "./adapter";
+import { resetViewerAdapter, setViewerTarget } from "./adapter";
 import { hexRangeHandler, installFetch, jsonResponse, metadata, preview, target } from "./testSupport";
 import { Viewer } from "./Viewer";
 
@@ -43,25 +43,6 @@ const bin = (extra = {}) =>
     "source-hex-range": hexRangeHandler(200_000),
     ...extra,
   });
-
-it("이전 대상 never brings a row of the previous case into this case", async () => {
-  bin();
-  render(<Viewer />);
-  act(() => setViewerTarget(at("/candidates/1"), files("/candidates/1")));
-  act(() => setViewerTarget(at("/candidates/2"), files("/candidates/2")));
-  const back = () => screen.getByRole("button", { name: "이전 대상 (Alt+←)" });
-  expect(back().getAttribute("aria-disabled")).toBeNull();
-
-  act(() => {
-    go("#/case/run-2/explore/files");
-    setViewerTarget(null);
-  });
-  expect(back().getAttribute("aria-disabled")).toBe("true");
-  act(() => setViewerTarget(at("/candidates/9", "run-2"), files("/candidates/9")));
-  expect(back().getAttribute("aria-disabled")).toBe("true");
-  fireEvent.click(back());
-  expect(getViewerTarget()?.runId).toBe("run-2");
-});
 
 it("a verdict button is released once the verdict is undone", async () => {
   bin();

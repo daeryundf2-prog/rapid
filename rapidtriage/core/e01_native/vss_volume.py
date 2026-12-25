@@ -193,7 +193,6 @@ def _shadow_files(folder: Path, reader: Any, found: _VolumeMetadata) -> dict[str
     if not catalog.shadow_copies:
         return {}
     if isinstance(reader, _BlkcatReader):
-        # WHY: a process per read; the comparison needs hundreds of thousands of them.
         return {"error": "Sleuth Kit만으로는 쉐도 복사본 안의 파일을 읽지 않습니다. pyewf(libewf-python)를 설치하고 새 출력 폴더로 다시 실행하세요"}
     whole = catalog.status == "parsed" and not catalog.truncated
     return write_shadow_files(

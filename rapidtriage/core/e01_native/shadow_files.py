@@ -91,7 +91,7 @@ CONTENT_NO_SPACE = "no-space"
 _IN_USE, _DIRECTORY = 1, 2
 _REPARSE_POINT = 0x400
 _VSS_NAME = str(VSS_IDENTIFIER).encode("utf-16-le")
-# The flags of the catalog entries of Windows Vista and 7 (format documentation, "Catalog entry type 0x02").
+# WHY: format: the flags of the catalog entries of Windows Vista and 7 (format documentation, "Catalog entry type 0x02").
 _WHOLE_VOLUME_FLAGS = 0x40
 _LISTED_FIRST = tuple(
     sorted({ext for name in ("documents", "archives", "databases", "emails", "images", "videos") for ext in CATEGORY_RULES[name]["extensions"]})
@@ -148,7 +148,7 @@ class _Owners:
     def of(self, first: int, count: int) -> set[int]:
         """The files with any of ``count`` clusters from ``first``."""
         found = set()
-        # WHY: only a damaged volume gives a cluster to two files, so the runs before this one end before it.
+        # WHY: evidence identity: only a damaged volume gives a cluster to two files, so the runs before this one end before it.
         index = max(bisect_right(self._starts, first) - 1, 0)
         while index < len(self._starts) and self._starts[index] < first + count:
             if self._ends[index] > first:
@@ -255,7 +255,7 @@ class _Reader:
                 "current": now.facts() if now is not None else None,
                 **shadow.facts,
             }
-            # A version that a newer copy holds as well is one row, read from the newest.
+            # WHY: provenance: a version that a newer copy holds as well is one row, read from the newest.
             key = (old.number, old.sequence, old.path, old.size, *old.times.values())
             earlier = self.versions.get(key)
             if earlier is not None and earlier["content"] == CONTENT_COPIED and self._digest_or_none(shadow, old) == earlier["sha256"]:
@@ -463,7 +463,7 @@ def write_shadow_files(
     states: list[dict[str, object]] = []
     summary: dict[str, object] = {"copies": states}
     if not catalog_whole:
-        # WHY: old content passes through every newer store, and a missing entry of the catalog may be one.
+        # WHY: provenance: old content passes through every newer store, and a missing entry of the catalog may be one.
         return {**summary, "error": "카탈로그를 끝까지 읽지 못해 쉐도 복사본의 순서를 확인할 수 없습니다"}
     try:
         volume = NtfsMetadataStreams(reader)
@@ -488,7 +488,7 @@ def write_shadow_files(
         # nothing says which: a block missing in its store proves nothing then.
         whole = version == 1 and all(not item.catalog_flags & ~_WHOLE_VOLUME_FLAGS for item in newest_first[: index + 1])
         try:
-            # NTFS counts its volume without the last sector.
+            # WHY: format: NTFS counts its volume without the last sector.
             if not 0 <= entry.volume_size_bytes - volume._volume_bytes <= BLOCK_BYTES:
                 raise ShadowVolumeError(f"카탈로그에 적힌 볼륨 크기({entry.volume_size_bytes:,})가 이 볼륨과 맞지 않습니다")
             opened = open_shadow_volume(read, copies, entry, entry.volume_size_bytes)

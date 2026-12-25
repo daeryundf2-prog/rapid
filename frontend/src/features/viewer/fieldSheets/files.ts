@@ -138,10 +138,6 @@ export const ZONE_CORE: FieldDef[] = [
   t(["modified_at"], "스트림 수정", "modified"),
 ];
 
-/**
- * 볼륨 쉐도 복사본(VSS): \System Volume Information의 카탈로그가 알려주는 과거 시점 목록.
- * 안의 파일을 읽었는지는 `shadow_copy_contents_status`와 `block_remap_note`에 남는다.
- */
 export const VSS_SHADOW_COPY_CORE: FieldDef[] = [
   t(["shadow_copy_created_at"], "쉐도 복사본 생성", "created"),
   { key: ["store_identifier"], label: "쉐도 복사본 식별자(스토어 GUID)", format: "mono" },
@@ -166,7 +162,7 @@ export const VSS_SHADOW_COPY_CORE: FieldDef[] = [
   { key: ["catalog_path"], label: "카탈로그 파일", format: "path" },
 ];
 
-/** 쉐도 복사본에만 있는 옛 파일: 지금 파일과 섞이지 않게 그때와 지금의 값을 따로 적는다. */
+/** WHY: 증거 출처: 쉐도 복사본에만 있는 옛 파일이 지금 파일과 섞이지 않게 그때와 지금의 값을 따로 적는다. */
 export const VSS_FILE_CORE: FieldDef[] = [
   t(["shadow_copy_created_at"], "쉐도 복사본 생성", "created"),
   { key: ["shadow_file_status"], label: "지금 볼륨과 비교" },

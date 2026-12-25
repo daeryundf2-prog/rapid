@@ -78,7 +78,6 @@ export const FILESYSTEM_DOMAIN: DomainDef = {
       target: carved([...CARVED_KINDS.databases]),
     },
     { id: "fs-vsc", label: "볼륨 섀도우", target: run("vsc") },
-    // \System Volume Information의 VSS 카탈로그에서 찾은 쉐도 복사본과 그 안의 옛 파일.
     {
       id: "fs-vss-shadow-copy",
       label: "볼륨 쉐도 복사본",

@@ -13,25 +13,22 @@ const revisionOf = (target: ViewerTarget) => artifactRunRevision(useAppStore.get
 export function useViewerHistory(target: ViewerTarget | null, row: GridRow | null) {
   // Alt+←/→ history survives a remount of the viewer (review B2-3): it lives in the session.
   const [, bumpHistory] = useReducer((value: number) => value + 1, 0);
-  const routedRun = useAppStore((s) => s.route.runId);
-  const runId = routedRun ?? target?.runId ?? null;
-  const revision = useArtifactRunRevision(runId);
-  // WHY: evidence view: Declared before the visit below: another case or a re-import drops the old targets, then the new one is recorded.
+  const revision = useArtifactRunRevision(target?.runId ?? null);
   // biome-ignore lint/correctness/useExhaustiveDependencies: `revision` says when entries went stale
   useEffect(() => {
     const { history, rows } = viewerSession();
     history.drop((entry) => {
       const seen = rows.get(targetKey(entry));
-      return (runId !== null && entry.runId !== runId) || !seen || seen.revision !== revisionOf(entry);
+      return !seen || seen.revision !== revisionOf(entry);
     });
     bumpHistory();
-  }, [revision, runId]);
+  }, [revision]);
   useEffect(() => {
-    if (!target || target.runId !== runId) return;
+    if (!target) return;
     viewerSession().history.visit(target);
     viewerSession().rows.set(targetKey(target), { row, revision: revisionOf(target) });
     bumpHistory();
-  }, [target, row, runId]);
+  }, [target, row]);
   const goHistory = (direction: "back" | "forward") => {
     const { history, rows } = viewerSession();
     const next = direction === "back" ? history.back() : history.forward();

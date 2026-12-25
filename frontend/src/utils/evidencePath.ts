@@ -32,7 +32,7 @@ export interface EvidencePlace {
   path: string;
   member: string;
   recovered: boolean;
-  /** The shadow copy an old file was taken from; it is not the file of the volume now. */
+  /** WHY: provenance: the shadow copy an old file was taken from; it is not the file of the volume now. */
   shadowCopy?: string;
 }
 

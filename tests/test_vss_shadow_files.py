@@ -46,7 +46,9 @@ def content(tag: str, size: int) -> bytes:
 
 
 def volume_at(state: int) -> tuple[bytearray, int]:
-    """The volume at point ``state`` (0, 1, 2 = now) and the offset of the area its VSS files use."""
+    """The volume at point ``state`` (0, 1, 2 = now) and the offset of the area its VSS files use.
+
+    The pictures make the index of the folder too large for its record, so a deletion moves nothing else."""
     builder = VolumeBuilder()
     vss = builder.add_dir(builder.root, "System Volume Information")
     builder.add_file(vss, fx.store_file_name(fx.STORE_A), b"AREA".ljust((AREA_BLOCKS + 1) * BLOCK, b"\0"), layout="contiguous")
@@ -57,7 +59,7 @@ def volume_at(state: int) -> tuple[bytearray, int]:
     builder.add_file(home, GONE, content("gone", 40_000), layout="contiguous", deleted=state == 2)
     builder.add_file(home, "메모.txt", content(f"note-{state}", 120))
     builder.add_file(home, "새 파일.txt", content("new", 9_000), deleted=state == 0)
-    for number in range(12):  # An index too large for the record of the folder, whatever is deleted.
+    for number in range(12):
         builder.add_file(home, f"사진 {number:02}.jpg", b"")
     volume = bytearray(builder.build_volume())
     volume += bytes(-len(volume) % BLOCK)
@@ -230,7 +232,7 @@ def test_clusters_another_file_took_without_a_copy_give_no_content(tmp_path: Pat
 def test_a_copy_that_may_not_cover_the_volume_gives_only_kept_blocks(tmp_path: Path) -> None:
     files, _copies, notes, _root = extract(tmp_path, Image(flags=0x440))
     rows = by_name(files)
-    # Resident content is in the $MFT, whose old blocks the store has.
+    # WHY: format: resident content is in the $MFT, whose old blocks the store has.
     assert rows["메모.txt"]["shadow_content_status"] == "copied"
     for row in rows.values():
         if row["extracted_path"]:
@@ -282,7 +284,7 @@ def test_moved_blocks_and_sectors_written_over_the_copy() -> None:
     moved = [(1 * BLOCK, 2 * BLOCK, 0, 1, 0), (2 * BLOCK, BLOCK, 30 * BLOCK, 0, 0)]
     overlay = [(3 * BLOCK, BLOCK, 31 * BLOCK, 2, 0x0000FFFF), (3 * BLOCK, BLOCK, 32 * BLOCK, 0, 0)]
     volume, copies = small_volume([], [*moved, *overlay])
-    # Block 1 moved to block 2 and was kept there; the overlay belongs to its own shadow copy, not to the older one.
+    # WHY: format: block 1 moved to block 2 and was kept there; the overlay belongs to its own shadow copy, not to the older one.
     assert blocks_of(volume, copies, 1, 1, 3) == [{30}, {31, 32}]
     assert blocks_of(volume, copies, 0, 1, 3) == [{30}, {32}]
 
