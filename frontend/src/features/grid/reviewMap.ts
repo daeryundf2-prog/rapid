@@ -9,7 +9,7 @@ import { type QueryClient, useQuery, useQueryClient } from "@tanstack/react-quer
 import { useEffect } from "react";
 import { getReviewMap, type MarkVersionEntry, type ReviewMapMark } from "../../api/caseDb";
 import type { GridRow } from "../../contracts/collection";
-import { markWriteSeq, rememberReviewMarks, reviewKey } from "../review/markVersions";
+import { betweenReviewWrites, markWriteSeq, rememberReviewMarks, reviewKey } from "../review/markVersions";
 import { toReviewStatus } from "./columns/common";
 import { onReviewApplied, reviewLocatorTarget } from "./reviewActions";
 
@@ -93,8 +93,10 @@ export function useReviewMap(runId: string | null, enabled = true): ReviewMapSta
   const query = useQuery({
     queryKey: reviewMapKey(runId),
     queryFn: async ({ signal }) => {
-      const since = markWriteSeq();
-      const payload = await getReviewMap(runId as string, signal);
+      const { since, payload } = await betweenReviewWrites(runId as string, async () => ({
+        since: markWriteSeq(),
+        payload: await getReviewMap(runId as string, signal),
+      }));
       const marks = payload.marks ?? [];
       const hidden = payload.hidden ?? [];
       const complete = payload.truncated !== true && payload.hidden_truncated !== true;

@@ -52,6 +52,8 @@ QUESTIONS = (
             "execution-pca",
             "execution-feature-usage",
             "recent-apps-entry",
+            "srum-network-usage",
+            "srum-app-resource-usage",
             "srum-row-candidate",
             "powershell-history-command",
             "linux-shell-history",

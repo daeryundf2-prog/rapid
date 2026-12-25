@@ -145,6 +145,22 @@ class RootLinkGuard:
         return real == self._real_root or real.startswith(self._real_prefix)
 
 
+def count_entries(root: Path) -> int:
+    """Files and folders below ``root``, by listing alone; a folder that cannot be listed counts as one entry."""
+    count = 0
+    pending = [os.fspath(root)]
+    while pending:
+        try:
+            with os.scandir(pending.pop()) as entries:
+                for entry in entries:
+                    count += 1
+                    if entry.is_dir(follow_symlinks=False) and not entry_is_directory_link(entry):
+                        pending.append(entry.path)
+        except OSError:
+            continue
+    return count
+
+
 def iter_files_no_links(
     root: Path,
     *,

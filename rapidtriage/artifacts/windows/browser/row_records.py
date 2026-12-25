@@ -211,6 +211,8 @@ def browser_sqlite_rows(
             if isinstance(record.details, dict) and snapshot:
                 record.details.setdefault("source_snapshot_id", snapshot["snapshot_id"])
                 record.details.setdefault("source_snapshot_files", snapshot["files"])
+                if journal := snapshot.get("rollback_journal"):
+                    record.details.setdefault("source_rollback_journal", journal)
         return records
     except (sqlite3.DatabaseError, OSError) as exc:
         errors.append(

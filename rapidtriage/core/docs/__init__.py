@@ -21,7 +21,7 @@ from .formats import (
 )
 from .inverted_index import (
     DOCS_INDEX_HOW_TO_CREATE,
-    build_docs_index,
+    DocsIndexBuilder,
     normalize_index_query_terms,
     query_docs_index,
     search_docs_index_payload,
@@ -46,8 +46,8 @@ __all__ = [
     "OFFICE_SEARCH_TEXT_VERSION",
     "SUPPORTED_DOC_EXTS",
     "TEXT_EXTS",
+    "DocsIndexBuilder",
     "TextExtractionTooLarge",
-    "build_docs_index",
     "build_docs_size_cap_disclosure",
     "build_manifest",
     "build_manifest_summary",

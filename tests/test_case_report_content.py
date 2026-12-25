@@ -187,6 +187,18 @@ class SegmentedImageTests(unittest.TestCase):
         self.assertIn(f"MD5 `{'b' * 32}`", shown["디스크 내용의 해시"])
         self.assertTrue(shown["해시 확인"].startswith("디스크 내용의 해시가 이미지에 저장된 취득 해시(MD5)와 일치합니다."))
 
+    def test_a_disk_that_was_not_hashed_is_said_to_be_unhashed(self) -> None:
+        for status in ("media-not-hashed", "computed", "failed"):
+            with self.subTest(status=status):
+                shown = self.shown(hash_status=status, hashes={"md5": "", "sha1": "", "sha256": ""})
+                self.assertTrue(shown["디스크 내용의 해시"].startswith("해시하지 않음"))
+                self.assertIn("비교한 기록은 없습니다", shown["해시 확인"])
+        self.assertNotIn("디스크 내용의 해시", self.shown(hash_status="not-requested"))
+
+    def test_a_failed_hash_keeps_its_recorded_reason(self) -> None:
+        shown = self.shown(hash_status="failed", hash_message="해시를 계산하는 동안 원본 파일이 바뀌었습니다: disk.E01", hashes={})
+        self.assertEqual(shown["디스크 내용의 해시"], "해시하지 않음. 해시를 계산하는 동안 원본 파일이 바뀌었습니다: disk.E01")
+
     def test_a_missing_extraction_record_is_said(self) -> None:
         source = {"type": "e01", "source_path": IMAGE, "source_integrity": {"path": IMAGE, "size": 2048, "sha256": "a" * 64}}
         self.assertIn("첫 파일만의 크기", facts(report(summary={**SUMMARY, "source": source}))["크기"])

@@ -43,7 +43,9 @@ it.each([
   ["shimcache-schema-entry", ["cache_header_note_ko"]],
   ["email-message", ["index_note_ko", "page_checksum", "page_checksum_note_ko"]],
 ])("the record of a %s names its extra fields as the list does", (type, keys) => {
-  const family = FALLBACK_CATALOG.families.find(({ types, prefixes }) => types.includes(type) || prefixes?.some((prefix) => type.startsWith(prefix)));
+  const family = FALLBACK_CATALOG.families.find(
+    ({ types, prefixes }) => types.includes(type) || prefixes?.some((prefix) => type.startsWith(prefix)),
+  );
   const row = rowOf(type, Object.fromEntries(keys.map((key) => [key, "x"])));
   const { other, provenance } = recordLayout(row);
   for (const key of keys) {

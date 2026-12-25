@@ -7,13 +7,13 @@ import hashlib
 import heapq
 import json
 import re
+from array import array
 from collections import Counter
-from collections.abc import Mapping, Sequence
+from collections.abc import Iterator, Mapping, Sequence
 from pathlib import Path
 
 from ..input_root import InputRoot, resolve_input_root
 from ..models import DocumentCandidate
-from ..provider_progress import raise_if_stage_cancelled
 from ..textnorm import normalize_nfc, normalize_search_text
 
 DOCS_INDEX_TOKEN_PATTERN = re.compile(r"[\w@./:-]{2,}", flags=re.UNICODE)
@@ -26,25 +26,38 @@ DOCS_INDEX_HOW_TO_CREATE = (
 )
 
 
-def build_docs_index(
-    root: InputRoot | Path,
-    candidates: Sequence[DocumentCandidate],
-    text_by_path: dict[str, str],
-) -> dict[str, object]:
-    input_root = resolve_input_root(root)
-    documents = []
-    postings: dict[str, list[dict[str, int]]] = {}
-    total_occurrences = 0
-    indexed_document_count = 0
-    for document_id, candidate in enumerate(candidates):
-        raise_if_stage_cancelled()
-        text = text_by_path.get(candidate.path, "")
-        if text:
-            indexed_document_count += 1
+class Postings:
+    """The documents of one term in order; read as ``{"document_id", "count"}`` rows."""
+
+    __slots__ = ("pairs",)
+
+    def __init__(self) -> None:
+        self.pairs = array("Q")
+
+    def __len__(self) -> int:
+        return len(self.pairs) // 2
+
+    def __iter__(self) -> Iterator[dict[str, int]]:
+        for position in range(0, len(self.pairs), 2):
+            yield {"document_id": self.pairs[position], "count": self.pairs[position + 1]}
+
+
+class DocsIndexBuilder:
+    """Collects the index one document at a time, so that no text of the evidence is kept."""
+
+    def __init__(self) -> None:
+        self.documents: list[dict[str, object]] = []
+        self.terms: dict[str, Postings] = {}
+        self.occurrences = 0
+        self.indexed_count = 0
+
+    def add(self, candidate: DocumentCandidate, text: str) -> None:
         token_counts = Counter(tokenize_index_terms(text))
         token_count = sum(token_counts.values())
-        total_occurrences += token_count
-        documents.append(
+        self.indexed_count += bool(text)
+        self.occurrences += token_count
+        document_id = len(self.documents)
+        self.documents.append(
             {
                 "id": document_id,
                 "path": candidate.path,
@@ -58,31 +71,35 @@ def build_docs_index(
             }
         )
         for term, count in sorted(token_counts.items()):
-            postings.setdefault(term, []).append({"document_id": document_id, "count": count})
+            postings = self.terms.get(term)
+            if postings is None:
+                postings = self.terms[term] = Postings()
+            postings.pairs.extend((document_id, count))
 
-    return {
-        "command": "docs-index",
-        "version": DOCS_INDEX_VERSION,
-        "root": str(input_root.root_path),
-        "generated_at": dt.datetime.now(dt.timezone.utc).isoformat(),
-        "strategy": "processed-text-inverted-index",
-        "analyzer": {
-            "case_fold": True,
-            "case_fold_method": "unicode-casefold",
-            "unicode_normalization": "NFC",
-            "token_pattern": DOCS_INDEX_TOKEN_PATTERN.pattern,
-            "stores_full_text": False,
-            "stores_text_hashes": True,
-        },
-        "summary": {
-            "candidate_count": len(candidates),
-            "indexed_document_count": indexed_document_count,
-            "term_count": len(postings),
-            "token_occurrence_count": total_occurrences,
-        },
-        "documents": documents,
-        "terms": postings,
-    }
+    def payload(self, root: InputRoot | Path) -> dict[str, object]:
+        return {
+            "command": "docs-index",
+            "version": DOCS_INDEX_VERSION,
+            "root": str(resolve_input_root(root).root_path),
+            "generated_at": dt.datetime.now(dt.timezone.utc).isoformat(),
+            "strategy": "processed-text-inverted-index",
+            "analyzer": {
+                "case_fold": True,
+                "case_fold_method": "unicode-casefold",
+                "unicode_normalization": "NFC",
+                "token_pattern": DOCS_INDEX_TOKEN_PATTERN.pattern,
+                "stores_full_text": False,
+                "stores_text_hashes": True,
+            },
+            "summary": {
+                "candidate_count": len(self.documents),
+                "indexed_document_count": self.indexed_count,
+                "term_count": len(self.terms),
+                "token_occurrence_count": self.occurrences,
+            },
+            "documents": self.documents,
+            "terms": self.terms,
+        }
 
 
 def tokenize_index_terms(text: str) -> list[str]:

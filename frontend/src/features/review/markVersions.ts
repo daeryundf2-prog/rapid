@@ -49,6 +49,30 @@ function runMarks(runId: string): RunMarks {
   return marks;
 }
 
+const openWrites = new Map<string, { started: number; settled: Promise<unknown> }>();
+
+/** Note a verdict write of `runId` that the grid shows already, from the key press to the server's answer. */
+export function trackReviewWrite<T>(runId: string, write: Promise<T>): Promise<T> {
+  const before = openWrites.get(runId);
+  openWrites.set(runId, {
+    started: (before?.started ?? 0) + 1,
+    settled: Promise.allSettled([before?.settled, write]),
+  });
+  return write;
+}
+
+/** What `load` answers when no write of `runId` was open while it ran.
+ *
+ * WHY: a verdict list read before the stored verdicts would put the judged evidence rows back as they were. */
+export async function betweenReviewWrites<T>(runId: string, load: () => Promise<T>): Promise<T> {
+  for (;;) {
+    const open = openWrites.get(runId);
+    await open?.settled;
+    const answer = await load();
+    if (openWrites.get(runId)?.started === open?.started) return answer;
+  }
+}
+
 /** The sequence number of the console's writes so far; a review-map load passes it to `rememberReviewMarks`. */
 export function markWriteSeq(): number {
   return writeSeq;
