@@ -14,7 +14,7 @@ from ...core import collection_index
 from ...core.models import ArtifactRecord
 from ...core.sqlite_snapshot import DatabaseCopy, open_sqlite_snapshot
 from .._shared import quote_sqlite_identifier, read_hashed_source
-from .constants import MAX_ROWS_PER_TABLE, PARSER, PARSER_VERSION
+from .constants import MAX_FILE_BYTES, MAX_ROWS_PER_TABLE, PARSER, PARSER_VERSION
 from .sources import NativeSource
 from .times import TimeCell
 
@@ -26,11 +26,15 @@ class UnknownSchemaError(Exception):
 class SourceFile:
     """Row builder of one source. ``base`` holds what every row of the source cites."""
 
-    def __init__(self, source: NativeSource, walk_root: Path) -> None:
+    def __init__(self, source: NativeSource, walk_root: Path, shared: dict[tuple[str, Path], object] | None = None) -> None:
         self.source = source
+        # What an earlier source of the same phone told: its installed packages, the names of its WhatsApp contacts.
+        self.shared: dict[tuple[str, Path], object] = {} if shared is None else shared
+        self._data: bytes | None = None
         self.counts: Counter[str] = Counter()
         self.direction_counts: Counter[str] = Counter()
         self.duplicate_count = 0
+        self.mirrored_count = 0
         self.truncated: dict[str, int] = {}
         self.unread_tables: dict[str, int] = {}
         try:
@@ -82,9 +86,11 @@ class SourceFile:
         return ArtifactRecord(PARSER, artifact_type, str(self.source.path), True, details)
 
     def read_bytes(self, source_format: str) -> bytes:
-        data, hashes = read_hashed_source(self.source.path)
-        self.base.update({"source_format": source_format, "source_hashes": hashes})
-        return data
+        if self._data is None:
+            self._data, hashes = read_hashed_source(self.source.path, retain=MAX_FILE_BYTES)
+            self.base["source_hashes"] = hashes
+        self.base["source_format"] = source_format
+        return self._data
 
 
 class Database(SourceFile):

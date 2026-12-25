@@ -106,6 +106,7 @@ ARTIFACT_DOMAIN_TABLE: tuple[tuple[str, str, tuple[str, ...] | None], ...] = (
     ("anti-forensics", "windows-filesystem", ("ads-stream-candidate", "zone-identifier")),
     ("messaging", "mobile-export", ("mobile-message", "mobile-chat-database")),
     ("messaging", "mobile-native", ("mobile-message",)),
+    ("web", "mobile-native", ("browser-history", "browser-visit", "browser-search", "browser-download")),
     ("location", "mobile-export", ("mobile-location",)),
     ("location", "cloud-export", ("cloud-location",)),
     ("web", "macos-system", ("macos-browser-history-downloads",)),

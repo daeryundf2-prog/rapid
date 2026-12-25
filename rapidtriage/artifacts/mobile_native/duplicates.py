@@ -8,22 +8,29 @@ from collections.abc import Iterable, Mapping
 from pathlib import Path
 
 from ...core.filetime import parse_iso_utc
-from .._shared import JSON_READ_ERRORS
+from ..mobile.collector.snapshot import _ExportSnapshot
 from ..mobile.constants import MOBILE_EXPORT_SUFFIXES
 from ..mobile.detect import detect_artifact_type
 from ..mobile.helpers import normalize_keys
-from ..mobile.loaders import load_rows
 from ..mobile.normalize import normalize_mobile_row
-from ..mobile.roots import detect_mobile_acquisition_roots, root_for_path
+from ..mobile.roots import (
+    ANDROID_TREE,
+    IOS_TREE,
+    detect_mobile_acquisition_roots,
+    root_for_path,
+)
 from ..mobile.times import ExportTimes
 from .constants import MAX_EXPORT_BYTES
 
-TYPES = ("mobile-message", "mobile-call")
-_RAW_ROOTS = {"android-data-tree", "ios-file-system", "ios-backup", "android-adb-backup"}
+TYPES = ("mobile-message", "mobile-call", "mobile-account")
+_RAW_ROOTS = {ANDROID_TREE, IOS_TREE, "ios-backup", "android-adb-backup"}
 
 
 def row_key(artifact_type: str, details: Mapping[str, object]) -> bytes | None:
     """Second, text (or number and length for a call). None when a row holds too little to tell it from another."""
+    if artifact_type == "mobile-account":
+        named = [str(details.get(key) or "").lower() for key in ("account_type", "account_name", "android_user", "account_identifier")]
+        return _digest([artifact_type, *named]) if details.get("account_type") and named[1] else None
     moment = parse_iso_utc(details.get("timestamp"))
     if moment is None or details.get("timestamp_timezone") == "local-unknown":
         return None
@@ -42,6 +49,10 @@ def row_key(artifact_type: str, details: Mapping[str, object]) -> bytes | None:
             return None
         duration = re.match(r"\d+", str(details.get("duration_seconds") or "0"))
         parts += [number, duration[0] if duration else ""]
+    return _digest(parts)
+
+
+def _digest(parts: Iterable[str]) -> bytes:
     return hashlib.blake2b("\x1f".join(parts).encode("utf-8", "replace"), digest_size=16).digest()
 
 
@@ -80,30 +91,31 @@ class DuplicateIndex:
     def add_exports(self, root: Path, files: Iterable[Path]) -> None:
         """Keys of the message and call rows of the vendor export tables that lie beside the originals."""
         files = list(files)
-        roots = [item for item in detect_mobile_acquisition_roots(root, files) if item.kind not in _RAW_ROOTS and not item.single_file]
-        if not roots:
-            return
-        for path in files:
+        roots = [item for item in detect_mobile_acquisition_roots(root, files) if item.kind not in _RAW_ROOTS]
+        for path in files if roots else ():
             owner = root_for_path(path, roots) if path.suffix.lower() in MOBILE_EXPORT_SUFFIXES else None
             if owner is None:
                 continue
             try:
                 if path.stat().st_size > MAX_EXPORT_BYTES:
                     continue
-                rows = load_rows(path)
-            except (OSError, *JSON_READ_ERRORS):
+                snapshot = _ExportSnapshot(path)
+            except OSError:
                 continue  # the export collector reports the file
-            hint, times, matched = owner.relative_hint(path), ExportTimes(path, rows), False
-            for index, exported in enumerate(rows):
-                row = normalize_keys(exported)
-                artifact_type = detect_artifact_type(row, hint)
-                if artifact_type not in TYPES:
-                    continue
-                matched = True
-                key = row_key(artifact_type, normalize_mobile_row(artifact_type, row, hint, times))
-                if key is None:
-                    self.unmatched_export_rows += 1
-                else:
-                    self.exports.setdefault(key, (str(path), index))
+            hint, times, matched, index = owner.relative_hint(path), ExportTimes(path, snapshot.rows), False, -1
+            for table in snapshot.tables:
+                table_hint = hint / table.name if table.name else hint
+                for exported in table.rows:
+                    index += 1
+                    row = normalize_keys(exported)
+                    artifact_type = detect_artifact_type(row, table_hint)
+                    if artifact_type not in TYPES:
+                        continue
+                    matched = True
+                    key = row_key(artifact_type, normalize_mobile_row(artifact_type, row, table_hint, times))
+                    if key is None:
+                        self.unmatched_export_rows += 1
+                    else:
+                        self.exports.setdefault(key, (str(path), index))
             if matched:
                 self.export_files.append(str(path))

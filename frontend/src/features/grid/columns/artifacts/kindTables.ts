@@ -253,10 +253,23 @@ export const KIND_COLUMNS: Record<string, KindColumnDef[]> = {
   "mobile-native": [
     {
       header: "내용",
-      keys: ["message_text_preview", "contact_name", "phone_number", "app_name", "ssid", "device_name", "url", "file_name"],
+      keys: [
+        "message_text_preview",
+        "contact_name",
+        "phone_number",
+        "app_name",
+        "ssid",
+        "device_name",
+        "url",
+        "file_name",
+      ],
       width: 320,
     },
-    { header: "상대·식별자", keys: ["counterpart", "phone_number", "package", "account_name", "address"], width: 200 },
+    {
+      header: "상대·식별자",
+      keys: ["counterpart", "phone_number", "package", "account_name", "address"],
+      width: 200,
+    },
     { header: "방향", keys: ["call_type", "direction"], width: 110 },
     { header: "원본 표", keys: ["source_table"], width: 130 },
   ],

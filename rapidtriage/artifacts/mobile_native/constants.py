@@ -8,7 +8,7 @@ KIND = "mobile-native"
 
 MAX_ROWS_PER_TABLE = 500_000
 MAX_TEXT_CHARS = 64_000
-MAX_XML_BYTES = 128 * 1024 * 1024
+MAX_FILE_BYTES = 128 * 1024 * 1024
 MAX_EXPORT_BYTES = 256 * 1024 * 1024
 
 NO_SOURCE_NOTICE = "휴대폰 원본 데이터베이스 없음(전체 파일시스템 추출본·암호 없는 iTunes 백업)"

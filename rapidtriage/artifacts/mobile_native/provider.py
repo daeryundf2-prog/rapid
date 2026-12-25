@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+import hashlib
 import sqlite3
 from collections import Counter
 from collections.abc import Callable, Iterable, Iterator
@@ -17,25 +18,123 @@ from .._coverage import (
 )
 from .._shared import changed_source_record
 from .._walk import sorted_evidence_files
-from .android_calls import android_calls
+from .android_apps import (
+    android_accounts,
+    installed_packages,
+    package_restrictions,
+    play_store_apps,
+)
+from .android_calls import android_calls, call_rows
 from .android_contacts import android_contacts
 from .android_messages import android_messages
-from .constants import KIND, MAX_ROWS_PER_TABLE, NO_SOURCE_NOTICE, PARSER
+from .android_network import android_bluetooth, android_wifi
+from .browsers import chromium_history, safari_history
+from .constants import (
+    KIND,
+    MAX_FILE_BYTES,
+    MAX_ROWS_PER_TABLE,
+    NO_SOURCE_NOTICE,
+    PARSER,
+)
 from .duplicates import DuplicateIndex
 from .ios_calls import ios_calls
 from .ios_contacts import ios_contacts
+from .ios_media import ios_photos
 from .ios_messages import ios_messages
+from .ios_system import (
+    ios_accounts,
+    ios_bluetooth,
+    ios_bluetooth_le,
+    ios_install_log,
+    ios_wifi,
+)
 from .reader import Database, SourceFile, UnknownSchemaError
+from .samsung import samsung_gallery_trash, samsung_messages, samsung_trash
 from .sources import NativeSource, SourceList, find_sources
+from .whatsapp import whatsapp_android, whatsapp_contacts, whatsapp_ios
+
+
+def samsung_logs(db: Database) -> Iterator[ArtifactRecord]:
+    """``logs.db`` of Samsung phones up to Android 6: calls and message copies in one table."""
+    db.require("logs")
+    yield from call_rows(db, "logs")
+
 
 DATABASE_READERS: dict[str, Callable[[Database], Iterator[ArtifactRecord]]] = {
     "android-contacts": android_contacts,
     "android-telephony": android_messages,
     "android-calls": android_calls,
+    "android-samsung-messages": samsung_messages,
+    "android-samsung-logs": samsung_logs,
+    "android-samsung-gallery": samsung_gallery_trash,
+    "android-samsung-trash": samsung_trash,
+    "android-play-store": play_store_apps,
+    "android-accounts": android_accounts,
+    "android-chromium": chromium_history,
+    "android-whatsapp-contacts": whatsapp_contacts,
+    "android-whatsapp": whatsapp_android,
     "ios-contacts": ios_contacts,
     "ios-messages": ios_messages,
     "ios-calls": ios_calls,
+    "ios-photos": ios_photos,
+    "ios-safari": safari_history,
+    "ios-chromium": chromium_history,
+    "ios-bluetooth-le": ios_bluetooth_le,
+    "ios-accounts": ios_accounts,
+    "ios-whatsapp": whatsapp_ios,
 }
+FILE_READERS: dict[str, Callable[[SourceFile], Iterator[ArtifactRecord]]] = {
+    "android-packages": installed_packages,
+    "android-package-restrictions": package_restrictions,
+    "android-wifi": android_wifi,
+    "android-bluetooth": android_bluetooth,
+    "ios-wifi": ios_wifi,
+    "ios-bluetooth": ios_bluetooth,
+    "ios-install-log": ios_install_log,
+}
+
+
+_SOURCE_FIELDS = frozenset({"source_path", "source_hashes", "source_snapshot", "source_logical_path", "source_row_id", "mobile_acquisition_root"})
+
+
+def _signature(record: ArtifactRecord) -> bytes:
+    """What a row says, without where it was read (SQLite gives a rewritten row a new row id)."""
+    said = {key: value for key, value in record.details.items() if key not in _SOURCE_FIELDS}
+    return hashlib.blake2b(f"{record.artifact_type}{sorted(said.items())!r}".encode("utf-8", "replace"), digest_size=16).digest()
+
+
+class _Run:
+    """What the sources of one collection share."""
+
+    def __init__(self, duplicates: DuplicateIndex, sources: Iterable[NativeSource]) -> None:
+        self.duplicates = duplicates
+        self.shared: dict[tuple[str, Path], object] = {}
+        self.copies: dict[tuple[str, str, str], NativeSource] = {}
+        self.mirrored = {source.mirror_of for source in sources if source.mirror_of is not None}
+        self.signatures: dict[Path, set[bytes]] = {}
+
+    def first_copy(self, reader: SourceFile) -> NativeSource | None:
+        """The source read before with the same bytes (and WAL), or None when this one is the first."""
+        hashes, snapshot = reader.base["source_hashes"], reader.base.get("source_snapshot")
+        identity = (reader.source.role, str(hashes["sha256"]), str(snapshot["snapshot_id"]) if snapshot else "")  # type: ignore[index]
+        first = self.copies.setdefault(identity, reader.source)
+        return None if first is reader.source else first
+
+    def new_rows(self, reader: SourceFile, rows: Iterable[ArtifactRecord]) -> Iterator[ArtifactRecord]:
+        """All rows of a source; of a second view of a file already read, only the rows that differ from it."""
+        path, original = reader.source.path, reader.source.mirror_of
+        if original is None and path not in self.mirrored:
+            yield from rows
+            return
+        seen = self.signatures.get(original, set()) if original is not None else self.signatures.setdefault(path, set())
+        for record in rows:
+            signature = _signature(record)
+            if original is None:
+                seen.add(signature)
+            elif signature in seen:
+                reader.mirrored_count += 1
+                continue
+            yield record
 
 
 class MobileNativeProvider:
@@ -62,10 +161,10 @@ class MobileNativeProvider:
             return
         duplicates = DuplicateIndex()
         duplicates.add_exports(root, files)
-        copies: dict[tuple[str, str, str], NativeSource] = {}
+        run = _Run(duplicates, found.sources)
         repeated = 0
         for source in found.sources:
-            for record in self._read(root, source, duplicates, copies):
+            for record in self._read(root, source, run):
                 repeated += record.details.get("is_duplicate") is True
                 yield record
         self._duplicate_notes(duplicates, repeated)
@@ -81,13 +180,11 @@ class MobileNativeProvider:
         for manifest, logical in found.missing_backup_files:
             yield failed_source_record(PARSER, manifest, f"백업 목록에는 {logical}이(가) 있으나 백업 폴더에 그 파일이 없습니다. 백업이 온전한지 확인하세요.")
 
-    def _read(
-        self, root: Path, source: NativeSource, duplicates: DuplicateIndex, copies: dict[tuple[str, str, str], NativeSource]
-    ) -> Iterator[ArtifactRecord]:
+    def _read(self, root: Path, source: NativeSource, run: _Run) -> Iterator[ArtifactRecord]:
         path = source.path
-        reader = Database(source, root)
+        reader: SourceFile = (Database if source.role in DATABASE_READERS else SourceFile)(source, root, run.shared)
         try:
-            yield from self._database_rows(reader, duplicates, copies)
+            yield from self._database_rows(reader, run) if isinstance(reader, Database) else self._file_rows(reader, run)
         except UnknownSchemaError as exc:
             yield failed_source_record(
                 PARSER, path, f"{source.logical_path}: 아는 표가 없어 읽지 않았습니다(없는 표: {exc}). 새 버전이거나 다른 앱의 파일일 수 있습니다.", reason="unknown-schema"
@@ -99,23 +196,32 @@ class MobileNativeProvider:
                 PARSER, path, f"{source.logical_path}: 데이터베이스를 끝까지 읽지 못했습니다({exc}). 암호화됐거나 손상된 파일일 수 있습니다.", error_type=type(exc).__name__
             )
         except OSError as exc:
-            yield unreadable_path_record(PARSER, path, exc, subject_ko="휴대폰 데이터베이스를")
+            yield unreadable_path_record(PARSER, path, exc, subject_ko="휴대폰 원본 파일을")
+        except ValueError as exc:
+            yield failed_source_record(
+                PARSER, path, f"{source.logical_path}: 형식이 맞지 않아 끝까지 읽지 못했습니다({str(exc)[:200]}). 손상된 파일일 수 있습니다.", error_type=type(exc).__name__
+            )
         else:
             self.read_sources.append(str(path.absolute()))
 
-    def _database_rows(
-        self, db: Database, duplicates: DuplicateIndex, copies: dict[tuple[str, str, str], NativeSource]
-    ) -> Iterator[ArtifactRecord]:
+    def _file_rows(self, reader: SourceFile, run: _Run) -> Iterator[ArtifactRecord]:
+        source = reader.source
+        if source.path.stat().st_size > MAX_FILE_BYTES:
+            raise ValueError(f"크기 상한 {MAX_FILE_BYTES:,}바이트 초과")
+        reader.read_bytes("")
+        if (first := run.first_copy(reader)) is not None:
+            yield self._source_row(reader, "duplicate-file", duplicate_of_source=str(first.path))
+            return
+        yield from self._counted(reader, run.new_rows(reader, FILE_READERS[source.role](reader)), run.duplicates)
+        yield self._source_row(reader, "read")
+
+    def _database_rows(self, db: Database, run: _Run) -> Iterator[ArtifactRecord]:
         source = db.source
         with db.opened():
-            hashes = db.base["source_hashes"]
-            snapshot = db.base.get("source_snapshot")
-            identity = (source.role, str(hashes.get("sha256")), str(snapshot.get("snapshot_id") if isinstance(snapshot, dict) else ""))
-            first = copies.setdefault(identity, source)
-            if first is not source:
+            if (first := run.first_copy(db)) is not None:
                 yield self._source_row(db, "duplicate-file", duplicate_of_source=str(first.path))
                 return
-            yield from self._counted(db, DATABASE_READERS[source.role](db), duplicates)
+            yield from self._counted(db, run.new_rows(db, DATABASE_READERS[source.role](db)), run.duplicates)
             for table, total in db.truncated.items():
                 yield truncated_source_record(
                     PARSER, source.path, f"{source.logical_path}의 {table} 표가 {total:,}행이라 최근 {MAX_ROWS_PER_TABLE:,}행만 읽었습니다.",
@@ -147,13 +253,15 @@ class MobileNativeProvider:
             row_total=sum(rows.values()),
             direction_counts=dict(reader.direction_counts),
             duplicate_row_count=reader.duplicate_count,
+            mirror_of=str(reader.source.mirror_of) if reader.source.mirror_of else None,
+            mirrored_row_count=reader.mirrored_count or None,
             unread_tables=reader.unread_tables or None,
             **values,
         )
 
     def _duplicate_notes(self, duplicates: DuplicateIndex, repeated: int) -> None:
         if repeated:
-            self.collection_notes.append(f"문자·통화 {repeated:,}행은 다른 원본에도 있는 같은 기록입니다(is_duplicate). 건수를 셀 때 빼야 합니다.")
+            self.collection_notes.append(f"문자·통화·계정 {repeated:,}행은 다른 원본에도 있는 같은 기록입니다(is_duplicate). 건수를 셀 때 빼야 합니다.")
         if duplicates.export_files:
             self.collection_notes.append(
                 f"내보내기 표 {len(duplicates.export_files):,}개가 함께 있습니다. 원본 {duplicates.marked_exports:,}행이 표와 같은 기록이라 표시했습니다"

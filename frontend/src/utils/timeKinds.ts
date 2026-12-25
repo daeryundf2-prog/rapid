@@ -139,6 +139,12 @@ export const TIMESTAMP_KIND_LABELS: Readonly<Record<string, string>> = {
   received: "수신",
   message: "메시지",
   call: "통화",
+  // Phone databases read directly (artifacts/mobile_native).
+  recorded: "기록",
+  downloaded: "내려받음",
+  uninstalled: "앱 삭제",
+  "last-seen": "마지막으로 봄",
+  trashed: "휴지통으로 옮김",
   located: "위치 기록",
   edited: "편집",
   server: "서버 수신",

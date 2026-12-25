@@ -467,7 +467,7 @@ Treat the risk score as a triage aid, not a malware verdict. Confirm suspicious 
 
 ## Phone Databases
 
-Select the unpacked full file system extraction (the folder that holds `data/` or `private/var/`) or an unencrypted iTunes backup folder as evidence. Messages, calls and contacts are read from the original databases without another tool.
+Select the unpacked full file system extraction (the folder that holds `data/` or `private/var/`) or an unencrypted iTunes backup folder as evidence. Messages, calls, contacts, apps, accounts, Wi-Fi, Bluetooth, browser history, the iOS photo library and WhatsApp are read from the original databases without another tool.
 
 ```bash
 rapidtriage artifacts ./phone-extraction --kind mobile-native --output phone.json

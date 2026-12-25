@@ -207,6 +207,8 @@ const MOBILE_NATIVE = [
   "mobile-media",
   "mobile-wifi",
   "mobile-bluetooth",
+  "browser-visit",
+  "browser-search",
 ];
 
 const NON_EVIDENCE: Record<string, string[]> = {
@@ -484,6 +486,7 @@ describe("domain mapping table (parser-quality r1)", () => {
       "카카오톡 메모리 분석",
       "카카오톡(macOS)",
       "카카오톡(Windows)",
+      "휴대폰 원본 메시지",
       "휴대폰과 연결 문자(Phone Link)",
       // R3 O3: a server-filtered (rank 3) view of the carve analysis, after the evidence nodes.
       "이메일(EML) 복구됨(카빙)",

@@ -2,15 +2,18 @@
 
 from __future__ import annotations
 
+import datetime as dt
 import hashlib
 import plistlib
 import sqlite3
+import struct
 import tempfile
 import unittest
 from contextlib import closing
 from pathlib import Path
 
 from rapidtriage.artifacts.mobile_native import MobileNativeProvider, native_role
+from rapidtriage.artifacts.mobile_native.android_xml import XmlFormatError, android_xml
 from rapidtriage.artifacts.mobile_native.ios_messages import typedstream_text
 from rapidtriage.artifacts.mobile_native.times import apple_time, unix_time
 
@@ -96,6 +99,9 @@ class RoleTests(unittest.TestCase):
     def test_macos_copies_of_the_same_names_are_left_to_the_macos_collectors(self) -> None:
         self.assertEqual(native_role("private/var/mobile/Library/CallHistoryDB/CallHistory.storedata"), "ios-calls")
         self.assertEqual(native_role("Users/me/Library/Application Support/CallHistoryDB/CallHistory.storedata"), "")
+        self.assertEqual(native_role("data/data/com.google.android.apps.tycho/databases/sms.db"), "")
+        self.assertEqual(native_role("Library/Preferences/com.apple.wifi.known-networks.plist"), "")
+        self.assertEqual(native_role("SystemPreferencesDomain/Library/Preferences/com.apple.wifi.known-networks.plist"), "ios-wifi")
 
 
 class AndroidTests(NativeCase):
@@ -296,11 +302,247 @@ class SourceTests(NativeCase):
         self.assertTrue(second["also_in_export"]["source_path"].endswith("SMS Messages.csv"))
         self.assertTrue(any("is_duplicate" in note for note in provider.collection_notes))
 
+    def test_a_magisk_mirror_adds_only_what_differs(self) -> None:
+        self.file("data/system/packages.xml", b'<packages><package name="a.a" codePath="/data/app/a"/></packages>')
+        self.file("sbin/.magisk/mirror/data/system/packages.xml", b'<packages><package name="a.a" codePath="/data/app/a"/><package name="b.b" codePath="/data/app/b"/></packages>')
+        self.assertEqual([row["package"] for row in self.rows("mobile-app")], ["a.a", "b.b"])
+        self.assertEqual([row.get("mirrored_row_count") for row in self.rows("mobile-native-source")], [None, 1])
+
     def test_second_copy_of_one_file_adds_no_rows(self) -> None:
         path = self.database(TELEPHONY, ANDROID_SMS + f"INSERT INTO sms VALUES (1, 7, '01011112222', {T0}000, 0, 1, 1, '글');")
         self.file("sbin/mirror/" + TELEPHONY, path.read_bytes())
         self.assertEqual(len(self.rows("mobile-message")), 1)
         self.assertEqual(sorted(row["read_status"] for row in self.rows("mobile-native-source")), ["duplicate-file", "read"])
+
+
+def abx(*events: tuple) -> bytes:
+    """A binary XML document of (``start``, name, {attribute: (type, value)}) and (``end``, name) events."""
+    pool: list[str] = []
+    out = bytearray(b"ABX\x00\x10")
+
+    def interned(text: str) -> bytes:
+        if text in pool:
+            return struct.pack(">H", pool.index(text))
+        pool.append(text)
+        return b"\xff\xff" + struct.pack(">H", len(text.encode())) + text.encode()
+
+    for event in events:
+        if event[0] == "end":
+            out += b"\x33" + interned(event[1])
+            continue
+        out += b"\x32" + interned(event[1])
+        for name, (kind, value) in event[2].items():
+            out += bytes([kind << 4 | 15]) + interned(name)
+            if kind == 2:
+                out += struct.pack(">H", len(value.encode())) + value.encode()
+            elif kind == 3:
+                out += interned(value)
+            elif kind == 9:
+                out += struct.pack(">q", value)
+    return bytes(out + b"\x11")
+
+
+class AndroidSystemTests(NativeCase):
+    def test_text_and_binary_xml_read_the_same(self) -> None:
+        text = android_xml(b'<packages><package name="a.b" ut="18bd0000000"/></packages>')
+        binary = android_xml(abx(("start", "packages", {}), ("start", "package", {"name": (3, "a.b"), "ut": (9, 0x18BD0000000)}), ("end", "package"), ("end", "packages")))
+        self.assertEqual([item.attrib for item in text], [item.attrib for item in binary])
+        with self.assertRaises(XmlFormatError):
+            android_xml(abx(("start", "packages", {}), ("start", "package", {"name": (3, "a.b")}), ("end", "package")))
+
+    def test_installed_apps_and_one_that_is_gone(self) -> None:
+        stamp = f"{T0 * 1000:x}"
+        self.file("data/system/packages.xml", f"""<packages><package name="com.whatsapp" codePath="/data/app/x" it="{stamp}" ut="{stamp}" version="3" installer="com.android.vending"/>
+            <package name="android" codePath="/system/framework" it="0" ut="0"/></packages>""".encode())
+        self.database("data/data/com.android.vending/databases/localappstate.db", f"""
+            CREATE TABLE appstate (package_name TEXT, title TEXT, first_download_ms INTEGER, account TEXT);
+            INSERT INTO appstate VALUES ('com.whatsapp', 'WhatsApp', {T0}000, 'a@example.test'), ('com.gone', 'Gone App', {T0 + 60}000, 'a@example.test');
+        """)
+        user, system, kept, gone = self.rows("mobile-app")
+        self.assertEqual((user["installed_at"], user["app_origin"], user["installer"]), ("2023-11-14T22:13:20+00:00", "user", "com.android.vending"))
+        self.assertEqual((system["timestamp"], system["app_origin"]), ("", "system"))
+        self.assertEqual((kept["install_state"], gone["install_state"], gone["app_name"]), ("installed", "not-installed", "Gone App"))
+        self.assertEqual(gone["first_downloaded_at"], "2023-11-14T22:14:20+00:00")
+
+    def test_store_record_without_a_package_list_says_unknown(self) -> None:
+        self.database("data/data/com.android.vending/databases/localappstate.db", "CREATE TABLE appstate (package_name TEXT); INSERT INTO appstate VALUES ('com.gone');")
+        (row,) = self.rows("mobile-app")
+        self.assertEqual(row["install_state"], "unknown")
+        self.assertNotIn("deleted_state", row)
+
+    def test_wifi_and_bluetooth_give_no_secret(self) -> None:
+        self.file("data/misc/wifi/WifiConfigStore.xml", """<WifiConfigStoreData><NetworkList><Network><WifiConfiguration>
+            <string name="ConfigKey">&quot;우리집&quot;WPA_PSK</string><string name="SSID">&quot;우리집&quot;</string><string name="PreSharedKey">&quot;hunter2-secret&quot;</string>
+            <string name="CreationTime">time=11-14 22:13:20.123</string><boolean name="HasEverConnected" value="true"/></WifiConfiguration></Network></NetworkList></WifiConfigStoreData>""".encode())
+        self.file("data/misc/bluedroid/bt_config.conf", f"[Info]\nFileSource = Empty\n[Adapter]\nAddress = aa:aa:aa:aa:aa:aa\nName = 내폰\n[00:11:22:33:44:55]\nName = CAR\nTimestamp = {T0}\nLinkKey = deadbeefcafe\n[00:11:22:33:44:66]\nName = Passing\n".encode())
+        rows = [record.details for record in self.collect()[1]]
+        self.assertNotIn("hunter2", repr(rows))
+        self.assertNotIn("deadbeef", repr(rows))
+        (wifi,) = [row for row in rows if row.get("event_type") == "wifi-network"]
+        self.assertEqual((wifi["ssid"], wifi["security"], wifi["password_stored"], wifi["has_ever_connected"]), ("우리집", "WPA_PSK", True, True))
+        self.assertEqual((wifi["timestamp"], wifi["created_time_text"]), ("", "time=11-14 22:13:20.123"))
+        adapter, car, passing = [row for row in rows if str(row.get("event_type")).startswith("bluetooth")]
+        self.assertEqual((adapter["relation"], car["relation"], passing["relation"]), ("this-phone", "paired", "known"))
+        self.assertEqual((car["device_name"], car["address"], car["timestamp"]), ("CAR", "00:11:22:33:44:55", "2023-11-14T22:13:20+00:00"))
+
+    def test_wifi_name_left_after_the_network_was_removed(self) -> None:
+        self.file("data/misc/wifi/WifiConfigStore.xml", b"""<WifiConfigStoreData><NetworkList/><MacAddressMap><map name="MacMapEntry"><string name="&quot;Cafe&quot;WPA_PSK">02:00:00:00:00:01</string></map></MacAddressMap>
+            <OpenNetworkNotifierBlacklistConfigData><set name="SSIDSet"><string>Airport</string></set></OpenNetworkNotifierBlacklistConfigData></WifiConfigStoreData>""")
+        removed, seen = self.rows("mobile-wifi")
+        self.assertEqual((removed["ssid"], removed["relation"], removed["security"]), ("Cafe", "random-address-only", "WPA_PSK"))
+        self.assertEqual((seen["ssid"], seen["relation"]), ("Airport", "seen"))
+
+    def test_account_names_without_their_password(self) -> None:
+        self.database("data/system_ce/0/accounts_ce.db", "CREATE TABLE accounts (_id INTEGER PRIMARY KEY, name TEXT, type TEXT, password TEXT); INSERT INTO accounts VALUES (1, 'a@example.test', 'com.google', 'tok-secret');")
+        rows = [record.details for record in self.collect()[1]]
+        self.assertEqual((rows[0]["service"], rows[0]["account_name"]), ("Google", "a@example.test"))
+        self.assertNotIn("tok-secret", repr(rows))
+
+    def test_chrome_visits_and_searches_come_from_the_shared_reader(self) -> None:
+        webkit = (T0 + 11_644_473_600) * 1_000_000
+        history = self.database("data/data/com.android.chrome/app_chrome/Default/History", f"""
+            CREATE TABLE urls (id INTEGER PRIMARY KEY, url TEXT, title TEXT, visit_count INTEGER, typed_count INTEGER, last_visit_time INTEGER, hidden INTEGER);
+            CREATE TABLE visits (id INTEGER PRIMARY KEY, url INTEGER, visit_time INTEGER, from_visit INTEGER, transition INTEGER);
+            CREATE TABLE keyword_search_terms (keyword_id INTEGER, url_id INTEGER, term TEXT, normalized_term TEXT);
+            INSERT INTO urls VALUES (1, 'https://www.google.com/search?q=x', 'x', 1, 0, {webkit}, 0);
+            INSERT INTO visits VALUES (1, 1, {webkit}, 0, 1);
+            INSERT INTO keyword_search_terms VALUES (2, 1, '검색한 말', '검색한 말');
+        """)
+        provider, _rows = self.collect()
+        (visit,), (search,) = self.rows("browser-visit"), self.rows("browser-search")
+        self.assertEqual((visit["timestamp"], visit["browser"], visit["platform"]), ("2023-11-14T22:13:20+00:00", "chrome", "android"))
+        self.assertEqual(search["term"], "검색한 말")
+        self.assertIn(str(history), provider.read_sources)
+
+    def test_samsung_message_copy_is_a_duplicate_of_the_telephony_row(self) -> None:
+        self.database(TELEPHONY, ANDROID_SMS + f"INSERT INTO sms VALUES (44, 7, '01011112222', {T0}000, 0, 1, 2, '같은 글');")
+        self.database("data/data/com.samsung.android.messaging/databases/message_content.db", f"""
+            CREATE TABLE messages (_id INTEGER PRIMARY KEY, conversation_id INTEGER, message_type INTEGER, message_box_type INTEGER, recipients TEXT, created_timestamp INTEGER, remote_message_uri TEXT, is_bin INTEGER);
+            CREATE TABLE parts (_id INTEGER PRIMARY KEY, message_id INTEGER, text TEXT, content_type TEXT, file_name TEXT);
+            INSERT INTO messages VALUES (1, 3, 10, 102, '01011112222', {T0}000, 'content://sms/44', 0), (2, 3, 13, 100, '01011112222', {T0 + 5}000, 'content://im/chat/1', 1);
+            INSERT INTO parts VALUES (1, 1, '같은 글', 'text/plain', NULL), (2, 2, '채팅 글', 'text/plain', NULL);
+        """)
+        _original, copy, chat = self.rows("mobile-message")
+        self.assertTrue(copy["is_duplicate"])
+        self.assertEqual((copy["service"], copy["direction"], copy["provider_uri"]), ("SMS", "outgoing", "content://sms/44"))
+        self.assertEqual((chat["service"], chat["direction"], chat["deleted_state"]), ("삼성 메시지(종류 미확인)", "incoming", "recently-deleted"))
+        self.assertIn("확인하지 못했습니다", chat["schema_basis_ko"])
+
+    def test_samsung_trash_names_the_original_path(self) -> None:
+        self.database("data/data/com.samsung.android.providers.trash/databases/trash.db", f"""
+            CREATE TABLE trashes (_id INTEGER PRIMARY KEY, _data TEXT, original_path TEXT, _display_name TEXT, date_deleted INTEGER);
+            INSERT INTO trashes VALUES (1, '/storage/emulated/0/Android/.Trash/x/1.jpg', '/storage/emulated/0/DCIM/a.jpg', 'a.jpg', {T0}000);
+        """)
+        (row,) = self.rows("mobile-media")
+        self.assertEqual((row["media_path"], row["deleted_state"], row["trashed_at"]), ("/storage/emulated/0/DCIM/a.jpg", "trashed", "2023-11-14T22:13:20+00:00"))
+
+
+class IosSystemTests(NativeCase):
+    def test_photos_trash_and_missing_location(self) -> None:
+        self.database("private/var/mobile/Media/PhotoData/Photos.sqlite", f"""
+            CREATE TABLE ZGENERICASSET (Z_PK INTEGER PRIMARY KEY, ZDIRECTORY TEXT, ZFILENAME TEXT, ZDATECREATED TIMESTAMP, ZTRASHEDSTATE INTEGER, ZTRASHEDDATE TIMESTAMP, ZLATITUDE FLOAT, ZLONGITUDE FLOAT, ZKIND INTEGER);
+            INSERT INTO ZGENERICASSET VALUES (1, 'DCIM/100APPLE', 'IMG_0001.HEIC', {T0 - APPLE}, 0, NULL, 37.5, 127.0, 0), (2, 'DCIM/100APPLE', 'IMG_0002.MOV', {T0 - APPLE}, 1, {T0 - APPLE + 60}, -180.0, -180.0, 1);
+        """)
+        live, trashed = self.rows("mobile-media")
+        self.assertEqual((live["timestamp"], live["latitude"], live["longitude"], live["deleted_state"]), ("2023-11-14T22:13:20+00:00", 37.5, 127.0, "live"))
+        self.assertEqual((trashed["deleted_state"], trashed["trashed_at"], trashed["media_kind"]), ("trashed", "2023-11-14T22:14:20+00:00", "video"))
+        self.assertNotIn("latitude", trashed)
+
+    def test_wifi_lists_of_both_ios_generations(self) -> None:
+        when = dt.datetime(2023, 11, 14, 22, 13, 20)
+        self.file("private/var/preferences/SystemConfiguration/com.apple.wifi.plist", plistlib.dumps({"List of known networks": [
+            {"SSID_STR": "OldNet", "BSSID": "0:1:22:33:44:55", "lastJoined": when, "addedAt": dt.datetime(2023, 1, 1)}]}))
+        self.file("private/var/preferences/com.apple.wifi.known-networks.plist", plistlib.dumps({"wifi.network.ssid.NewNet": {
+            "SSID": b"NewNet", "AddedAt": dt.datetime(2023, 1, 1), "JoinedBySystemAt": when, "BSSList": [{"BSSID": "a:b:c:d:e:f", "LastAssociatedAt": when}]}}))
+        new, old = sorted(self.rows("mobile-wifi"), key=lambda row: row["ssid"])
+        self.assertEqual((old["ssid"], old["bssid"], old["timestamp"], old["added_at"]), ("OldNet", "00:01:22:33:44:55", "2023-11-14T22:13:20+00:00", "2023-01-01T00:00:00+00:00"))
+        self.assertEqual((new["ssid"], new["timestamp"], new["access_points"][0]["bssid"]), ("NewNet", "2023-11-14T22:13:20+00:00", "0a:0b:0c:0d:0e:0f"))
+
+    def test_local_clocks_are_not_called_utc(self) -> None:
+        self.file("private/var/containers/Shared/SystemGroup/x/Library/Preferences/com.apple.MobileBluetooth.devices.plist", plistlib.dumps({"00:11:22:33:44:55": {"Name": "CAR", "LastSeenTime": T0}}))
+        log = """Tue Nov 14 22:13:20 2023 [72] <notice> (0x16) -[MIClientConnection x]: Install Successful for (Customer:net.whatsapp.WhatsApp)
+Tue Nov 14 22:20:00 2023 [72] <notice> (0x16) -[MIUninstaller x]: Uninstalling identifier com.gone
+Tue Nov 14 22:20:01 2023 [72] <notice> (0x16) -[MIUninstaller x]: Destroying container with identifier com.gone at /private/var/x
+"""
+        self.file("private/var/installd/Library/Logs/MobileInstallation/mobile_installation.log.0", log.encode())
+        (device,) = self.rows("mobile-bluetooth")
+        installed, removed, container = self.rows("mobile-app")
+        for row in (device, installed, removed, container):
+            self.assertEqual(row["timestamp_timezone"], "local-unknown")
+            self.assertNotIn("+00:00", row["timestamp"])
+        self.assertEqual((installed["package"], installed["installed_at"], installed["source_row_id"]), ("net.whatsapp.WhatsApp", "2023-11-14T22:13:20", 1))
+        self.assertEqual((removed["event_type"], removed["package"], container["event_type"]), ("app-uninstalled", "com.gone", "app-container-removed"))
+
+    def test_safari_every_visit_and_the_search_words(self) -> None:
+        self.database(IOS + "Safari/History.db", f"""
+            CREATE TABLE history_items (id INTEGER PRIMARY KEY, url TEXT, visit_count INTEGER);
+            CREATE TABLE history_visits (id INTEGER PRIMARY KEY, history_item INTEGER, visit_time REAL, title TEXT);
+            INSERT INTO history_items VALUES (1, 'https://www.google.com/search?q=two+words', 2);
+            INSERT INTO history_visits VALUES (1, 1, {T0 - APPLE}.25, 'a'), (2, 1, {T0 - APPLE + 60}, 'b');
+        """)
+        self.assertEqual([row["timestamp"][:19] for row in self.rows("browser-visit")], ["2023-11-14T22:13:20", "2023-11-14T22:14:20"])
+        self.assertEqual({row["term"] for row in self.rows("browser-search")}, {"two words"})
+
+    def test_accounts(self) -> None:
+        self.database(IOS + "Accounts/Accounts3.sqlite", f"""
+            CREATE TABLE ZACCOUNT (Z_PK INTEGER PRIMARY KEY, ZACCOUNTTYPE INTEGER, ZUSERNAME TEXT, ZDATE TIMESTAMP, ZIDENTIFIER TEXT);
+            CREATE TABLE ZACCOUNTTYPE (Z_PK INTEGER PRIMARY KEY, ZACCOUNTTYPEDESCRIPTION TEXT, ZIDENTIFIER TEXT);
+            INSERT INTO ZACCOUNTTYPE VALUES (4, 'iCloud', 'com.apple.account.AppleAccount'); INSERT INTO ZACCOUNT VALUES (1, 4, 'me@example.test', {T0 - APPLE}, 'ID');
+        """)
+        (row,) = self.rows("mobile-account")
+        self.assertEqual((row["service"], row["account_name"], row["timestamp"]), ("iCloud", "me@example.test", "2023-11-14T22:13:20+00:00"))
+
+
+class WhatsAppTests(NativeCase):
+    PEER, GROUP = "821011112222@s.whatsapp.net", "82101111-1@g.us"
+
+    def test_legacy_store_with_names_location_and_group(self) -> None:
+        folder = "data/data/com.whatsapp/databases/"
+        self.database(folder + "wa.db", f"CREATE TABLE wa_contacts (_id INTEGER PRIMARY KEY, jid TEXT, display_name TEXT, number TEXT); INSERT INTO wa_contacts VALUES (1, '{self.PEER}', '홍길동', '+821011112222');")
+        self.database(folder + "msgstore.db", f"""
+            CREATE TABLE messages (_id INTEGER PRIMARY KEY, key_remote_jid TEXT, key_from_me INTEGER, key_id TEXT, status INTEGER, data TEXT, timestamp INTEGER, received_timestamp INTEGER, media_wa_type TEXT, media_name TEXT, latitude REAL, longitude REAL, remote_resource TEXT);
+            INSERT INTO messages VALUES (1, '-1', 0, '-1', -1, NULL, 0, 0, '-1', NULL, 0, 0, NULL),
+                (2, '{self.PEER}', 1, 'A', 13, '보냄', {T0}000, 0, '0', NULL, 0, 0, NULL), (3, '{self.PEER}', 0, 'B', 0, NULL, {T0 + 5}000, {T0 + 6}000, '5', '역', 37.5, 127.0, NULL),
+                (4, '{self.GROUP}', 0, 'C', 0, '모임 글', {T0 + 9}000, {T0 + 9}000, '0', NULL, 0, 0, '{self.PEER}');
+        """)
+        sent, place, group = self.rows("mobile-message")
+        self.assertEqual((sent["direction"], sent["recipient"], sent["counterpart_name"], sent["counterpart_number"]), ("outgoing", self.PEER, "홍길동", "+821011112222"))
+        self.assertEqual((place["latitude"], place["longitude"], place["message_kind"], place["received_at"]), (37.5, 127.0, "location", "2023-11-14T22:13:26+00:00"))
+        self.assertEqual((group["sender"], group["conversation_id"], group["group_conversation"]), (self.PEER, self.GROUP, True))
+        self.assertNotIn("latitude", sent)
+
+    def test_modern_store_maps_hidden_ids_and_reads_calls(self) -> None:
+        self.database("data/data/com.whatsapp/databases/msgstore.db", f"""
+            CREATE TABLE jid (_id INTEGER PRIMARY KEY, user TEXT, server TEXT, raw_string TEXT); CREATE TABLE jid_map (lid_row_id INTEGER, jid_row_id INTEGER);
+            CREATE TABLE chat (_id INTEGER PRIMARY KEY, jid_row_id INTEGER, subject TEXT);
+            CREATE TABLE message (_id INTEGER PRIMARY KEY, chat_row_id INTEGER, from_me INTEGER, key_id TEXT, sender_jid_row_id INTEGER, timestamp INTEGER, received_timestamp INTEGER, message_type INTEGER, text_data TEXT);
+            CREATE TABLE message_location (message_row_id INTEGER, latitude REAL, longitude REAL, place_name TEXT);
+            CREATE TABLE call_log (_id INTEGER PRIMARY KEY, jid_row_id INTEGER, from_me INTEGER, call_id TEXT, timestamp INTEGER, video_call INTEGER, duration INTEGER, call_result INTEGER);
+            INSERT INTO jid VALUES (1, '821011112222', 's.whatsapp.net', '{self.PEER}'), (2, '99', 'lid', '99@lid'); INSERT INTO jid_map VALUES (2, 1);
+            INSERT INTO chat VALUES (1, 2, NULL);
+            INSERT INTO message VALUES (2, 1, 0, 'A', 0, {T0}000, {T0}000, 0, 'hi'), (3, 1, 1, 'B', 0, {T0 + 1}000, 0, 5, NULL);
+            INSERT INTO message_location VALUES (3, 37.5, 127.0, 'Station');
+            INSERT INTO call_log VALUES (1, 1, 1, 'c', {T0 + 9}000, 1, 33, 5), (2, 1, 0, 'd', {T0 + 99}000, 0, 0, 2);
+        """)
+        received, place = self.rows("mobile-message")
+        self.assertEqual((received["sender"], received["message_text"], place["location_label"]), (self.PEER, "hi", "Station"))
+        connected, unanswered = self.rows("mobile-call")
+        self.assertEqual((connected["duration_seconds"], connected["video_call"], connected["direction"], connected["phone_number"]), (33, True, "outgoing", "+821011112222"))
+        self.assertEqual((unanswered["call_status"], unanswered["call_type"]), ("not-connected", "수신(연결 안 됨)"))
+
+    def test_ios_store(self) -> None:
+        self.database("private/var/mobile/Containers/Shared/AppGroup/X/ChatStorage.sqlite", f"""
+            CREATE TABLE ZWAMESSAGE (Z_PK INTEGER PRIMARY KEY, ZISFROMME INTEGER, ZMESSAGETYPE INTEGER, ZMESSAGEDATE TIMESTAMP, ZTEXT TEXT, ZFROMJID TEXT, ZTOJID TEXT, ZCHATSESSION INTEGER, ZGROUPMEMBER INTEGER, ZMEDIAITEM INTEGER, ZSTANZAID TEXT);
+            CREATE TABLE ZWACHATSESSION (Z_PK INTEGER PRIMARY KEY, ZCONTACTJID TEXT, ZPARTNERNAME TEXT); CREATE TABLE ZWAGROUPMEMBER (Z_PK INTEGER PRIMARY KEY, ZMEMBERJID TEXT);
+            CREATE TABLE ZWAMEDIAITEM (Z_PK INTEGER PRIMARY KEY, ZLATITUDE FLOAT, ZLONGITUDE FLOAT, ZMEDIALOCALPATH TEXT);
+            INSERT INTO ZWACHATSESSION VALUES (1, '{self.PEER}', '홍길동'), (2, '{self.GROUP}', '모임'); INSERT INTO ZWAGROUPMEMBER VALUES (7, '{self.PEER}');
+            INSERT INTO ZWAMEDIAITEM VALUES (1, 37.5, 127.0, NULL);
+            INSERT INTO ZWAMESSAGE VALUES (1, 1, 0, {T0 - APPLE}, 'out', NULL, '{self.PEER}', 1, NULL, NULL, 'A'), (2, 0, 5, {T0 - APPLE + 5}, NULL, '{self.PEER}', NULL, 1, NULL, 1, 'B'), (3, 0, 0, {T0 - APPLE + 9}, 'g', '{self.GROUP}', NULL, 2, 7, NULL, 'C');
+        """)
+        sent, place, group = self.rows("mobile-message")
+        self.assertEqual((sent["direction"], sent["counterpart_name"], sent["timestamp"]), ("outgoing", "홍길동", "2023-11-14T22:13:20+00:00"))
+        self.assertEqual((place["latitude"], place["sender"]), (37.5, self.PEER))
+        self.assertEqual((group["sender"], group["conversation_title"]), (self.PEER, "모임"))
 
 
 if __name__ == "__main__":

@@ -13,6 +13,16 @@
   stays marked unknown. A message or call that another source or a vendor export of the same
   evidence holds too is marked (`is_duplicate`, `also_in_export`), so it is not counted twice.
   A password-protected backup and a database that cannot be read are named in the run report.
+  Also read are, on Android, installed apps (`packages.xml` and `package-restrictions.xml`, as text
+  or binary XML), the Play Store's list, which shows apps that are no longer installed
+  (`localappstate.db`), saved Wi-Fi networks and names left over from removed ones
+  (`WifiConfigStore.xml`), Bluetooth devices (`bt_config.conf`), accounts, Chrome history and
+  WhatsApp (`msgstore.db`); on iOS, the photo library with capture time, place and trash state
+  (`Photos.sqlite`), Safari visits and searches, known Wi-Fi networks, Bluetooth devices, accounts
+  (`Accounts3.sqlite`), app installs and removals (`mobile_installation.log`) and WhatsApp
+  (`ChatStorage.sqlite`). Samsung Messages, the Samsung call log and the Samsung recycle bins follow
+  the schema ALEAPP documents and were not checked on a Samsung phone; their rows say so. Wi-Fi
+  passwords, Bluetooth link keys and account tokens are never written to a row.
 - `scripts/public-image-eval.py` compares a Rapid run of a public disk image with Sleuth Kit
   and independent parsers in one command, and `scripts/public-nist-leakage-answers.py` checks
   a run of the NIST Data Leakage image against NIST's published answers: 196 of 274 items

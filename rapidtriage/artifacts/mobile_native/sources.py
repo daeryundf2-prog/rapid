@@ -20,15 +20,41 @@ _RULES: tuple[tuple[str, str, str], ...] = (
     ("android-contacts", "android", r"(?:^|/)contacts2\.db$"),
     ("android-telephony", "android", r"(?:^|/)mmssms\.db$"),
     ("android-calls", "android", r"(?:^|/)calllog\.db$|/com\.android\.providers\.contacts/databases/calls\.db$"),
+    ("android-samsung-messages", "android", r"/com\.samsung\.android\.messaging/databases/message_content\.db$"),
+    ("android-samsung-logs", "android", r"/com\.sec\.android\.provider\.logsprovider/databases/logs\.db$"),
+    ("android-samsung-gallery", "android", r"/com\.sec\.android\.gallery3d/databases/local\.db$"),
+    ("android-samsung-trash", "android", r"/com\.samsung\.android\.providers\.trash/databases/trash\.db$"),
+    ("android-packages", "android", r"(?:^|/)system/packages\.xml$"),
+    ("android-package-restrictions", "android", r"(?:^|/)system/users/\d+/package-restrictions\.xml$"),
+    ("android-play-store", "android", r"(?:^|/)localappstate\.db$"),
+    ("android-accounts", "android", r"(?:^|/)accounts_(?:ce|de)\.db$"),
+    ("android-wifi", "android", r"(?:^|/)wificonfigstore\.xml$"),
+    ("android-bluetooth", "android", r"(?:^|/)bt_config\.conf$"),
+    ("android-chromium", "android", r"/app_[a-z0-9_]+/(?:default|profile[ _]\d+)/history$"),
+    ("android-whatsapp-contacts", "android", r"/com\.whatsapp(?:\.w4b)?/databases/wa\.db$"),
+    ("android-whatsapp", "android", r"(?:^|/)msgstore\.db$"),
     ("ios-contacts", "ios", r"(?:^|/)addressbook\.sqlitedb$"),
     ("ios-messages", "ios", r"(?:^|/)sms\.db$"),
     ("ios-calls", "ios", r"(?:^|/)callhistory\.storedata$"),
+    ("ios-photos", "ios", r"(?:^|/)photos\.sqlite$"),
+    ("ios-safari", "ios", r"(?:^|/)safari/history\.db$"),
+    ("ios-chromium", "ios", r"/library/application support/google/chrome/(?:default|profile[ _]\d+)/history$"),
+    ("ios-wifi", "ios", r"(?:^|/)com\.apple\.wifi(?:\.known-networks)?\.plist$"),
+    ("ios-bluetooth", "ios", r"(?:^|/)com\.apple\.mobilebluetooth\.devices\.plist$"),
+    ("ios-bluetooth-le", "ios", r"(?:^|/)com\.apple\.mobilebluetooth\.ledevices\.(?:paired|other)\.db$"),
+    ("ios-accounts", "ios", r"(?:^|/)accounts3\.sqlite$"),
+    ("ios-install-log", "ios", r"(?:^|/)mobile_installation\.log(?:\.\d+)?$"),
+    ("ios-whatsapp", "ios", r"(?:^|/)chatstorage\.sqlite$"),
 )
 _COMPILED = tuple((role, platform, re.compile(pattern)) for role, platform, pattern in _RULES)
 _ROLE_ORDER = {role: index for index, (role, _platform, _pattern) in enumerate(_RULES)}
 _PLATFORMS = {role: platform for role, platform, _pattern in _RULES}
 # WHY: macOS keeps files of the same names in the user's Library; the macOS collectors read those.
-_MACOS_PATH = re.compile(r"(?:^|/)users/[^/]+/library/|\.photoslibrary/|(?:^|/)library/preferences/")
+_MACOS_PATH = re.compile(r"(?:^|/)users/[^/]+/library/|\.photoslibrary/|^(?!.*(?:/|^)var/)(?!.*domain[^/]*/).*(?:^|/)library/preferences/")
+# An Android app may name a database like one of iOS (Google Fi keeps its own ``sms.db``).
+_ANDROID_APP_PATH = re.compile(r"/databases/[^/]+$")
+# WHY: Magisk mounts the data partition a second time below this folder, so an extraction holds every database twice.
+_MIRROR = re.compile(r"(?:^|/)sbin/\.magisk/mirror/", re.IGNORECASE)
 _ANDROID_ROOT = re.compile(r"(?:^|/)(?=(?:data/(?:data|user|user_de|system|system_ce|system_de|misc|misc_ce|misc_de)|apex)/)")
 _IOS_ROOT = re.compile(r"(?:^|/)(?=(?:private/)?var/)")
 _ANDROID_USER = re.compile(r"(?:^|/)(?:user|user_de|system_ce|system_de|misc_ce|misc_de|users)/(\d+)/")
@@ -44,6 +70,17 @@ class NativeSource:
     logical_path: str
     wal_path: Path | None = None
     android_user: str = ""
+    # The path of the file this one is a second view of, when the evidence holds both.
+    mirror_of: Path | None = None
+    # The device root and folder that sources of the same phone and app share, also when read through the mirror.
+    shared_root: Path | None = None
+
+    def __post_init__(self) -> None:
+        self.shared_root = self.device_root
+
+    @property
+    def shared_folder(self) -> Path:
+        return (self.mirror_of or self.path).parent
 
 
 @dataclass
@@ -59,7 +96,7 @@ def native_role(path: str) -> str:
     lowered = path.replace("\\", "/").lower()
     for role, platform, pattern in _COMPILED:
         if pattern.search(lowered):
-            return "" if platform == "ios" and _MACOS_PATH.search(lowered) else role
+            return "" if platform == "ios" and (_MACOS_PATH.search(lowered) or _ANDROID_APP_PATH.search(lowered)) else role
     return ""
 
 
@@ -78,7 +115,12 @@ def find_sources(root: Path, files: Iterable[Path]) -> SourceList:
         role = native_role(relative)
         if role:
             found.sources.append(_file_source(root, path, relative, role))
-    found.sources.sort(key=lambda item: (item.root_kind == "ios-backup", _ROLE_ORDER[item.role], str(item.path).lower()))
+    paths = {str(source.path): source for source in found.sources}
+    for source in found.sources:
+        original = paths.get(_MIRROR.sub("/", str(source.path), count=1))
+        if original is not None and original is not source:
+            source.mirror_of, source.shared_root = original.path, original.device_root
+    found.sources.sort(key=lambda item: (item.root_kind == "ios-backup", item.mirror_of is not None, _ROLE_ORDER[item.role], str(item.path).lower()))
     return found
 
 

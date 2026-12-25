@@ -12,6 +12,18 @@ export const WEB_DOMAIN: DomainDef = {
       target: a("browser", ["browser-history", "browser-visit"]),
       typeLabels: { "browser-history": "방문 URL", "browser-visit": "방문 기록" },
     },
+    {
+      id: "web-phone-history",
+      label: "휴대폰 방문 기록",
+      target: a("mobile-native", ["browser-history", "browser-visit"]),
+      typeLabels: { "browser-history": "방문 URL", "browser-visit": "방문 기록" },
+    },
+    { id: "web-phone-search", label: "휴대폰 검색어", target: a("mobile-native", ["browser-search"]) },
+    {
+      id: "web-phone-downloads",
+      label: "휴대폰 다운로드",
+      target: a("mobile-native", ["browser-download"]),
+    },
     { id: "web-downloads", label: "다운로드", target: a("browser", ["browser-download"]) },
     {
       id: "web-downloads-macos",
