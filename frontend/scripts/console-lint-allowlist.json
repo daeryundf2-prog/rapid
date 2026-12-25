@@ -11,9 +11,9 @@
   "shared-live-region|src/features/explorers/FsExplorer.tsx|FsExplorerPane|524be8af17e6514f": "A failed file-tree read currently announces its error in the explorer pane.",
   "shared-live-region|src/features/explorers/RegistryExplorer.tsx|KeyDetails|5f0bcd6c99ba6ca9": "Registry value retrieval failure is reported within the selected key.",
   "shared-live-region|src/features/explorers/RegistryExplorer.tsx|RegistryExplorer|7b7519809cdc7786": "Hive-tree load failure occurs before a key can be selected.",
-  "shared-live-region|src/features/grid/DataGrid.tsx|DataGrid|508399236b0be543": "Keep the collection-query failure and its retry control discoverable.",
+  "shared-live-region|src/features/grid/DataGrid.tsx|DataGrid|3b3520c3b68dcd94": "Keep the collection-query failure and its retry control discoverable.",
   "shared-live-region|src/features/grid/DataGrid.tsx|DataGrid|a63c66434dac98ae": "The empty grid error card currently announces that retrieval failed.",
-  "shared-live-region|src/features/grid/DataGrid.tsx|DataGrid|b910a71af9db123c": "Extraction completion currently reads actual and selected counts from its result panel.",
+  "shared-live-region|src/features/grid/DataGrid.tsx|DataGrid|253c4ce03fc4138e": "Extraction completion currently reads actual and selected counts from its result panel.",
   "shared-live-region|src/features/review/ReviewConflictDialog.tsx|ReviewConflictDialog|2323a1e3c0395073": "Keep a failed conflict resolution audible within its open dialog.",
   "shared-live-region|src/features/search/SearchStatus.tsx|SearchStatus|48036a26d43c3f26": "Index build failure must remain distinguishable from an index with no matches.",
   "shared-live-region|src/features/stages/ProcessStage.tsx|ProcessPage|c32ac75ed6578bcf": "Failure to retrieve the processing plan is currently spoken at the plan.",
@@ -23,7 +23,7 @@
   "shared-live-region|src/features/views/HistogramView.tsx|TimelineHistogram|62f64fe4d14c2366": "Live selection boundaries and the active time filter are currently read from the histogram status region.",
   "shared-live-region|src/features/views/ThumbnailView.tsx|ThumbnailView|82b98e389f6b65ee": "The pane currently announces when thumbnail support is unavailable.",
   "shared-live-region|src/features/views/TimelineJump.tsx|TimelineJump|2be09a8703bdac99": "The existing alert describes a rejected timeline date next to its input.",
-  "shared-live-region|src/features/views/TimelineStrip.tsx|TimelineStrip|311f330c8971ad59": "The failed timeline summary currently exposes its retry control in this status region.",
+  "shared-live-region|src/features/views/TimelineStrip.tsx|TimelineStrip|d045753af9d0d52e": "The failed timeline summary currently exposes its retry control in this status region.",
   "shared-live-region|src/features/views/ViewState.tsx|EmptyState|5aa93929251699e6": "Existing empty-state messages are spoken by the shared view placeholder.",
   "shared-live-region|src/features/views/ViewState.tsx|ErrorState|99d360bbafd57f2a": "Existing view failures and retry controls are spoken by the shared error placeholder."
 }
