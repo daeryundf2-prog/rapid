@@ -155,6 +155,7 @@ export const ANALYSIS_DETAIL_FILTER_KEYS: readonly string[] = [
   "recovery_method",
   // MFT record allocation state (`true` / `false`): 타임스탬프 불일치 defaults to in-use records.
   "in_use",
+  "indicator_kind",
 ];
 
 interface RowsPayload {

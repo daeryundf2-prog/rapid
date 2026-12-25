@@ -18,6 +18,11 @@ export interface CrossCaseOccurrence {
   caseScope: string | null;
   citationId: string | null;
   path: string | null;
+  evidence: string | null;
+  recordType: string | null;
+  storedValue: string | null;
+  /** WHY: the artifact holds the value masked; its SHA-256 is that of the listed value. */
+  masked: boolean;
   /** Run-output locator of the occurrence's row, when the server reports one. */
   row: RowRef | null;
 }
@@ -51,6 +56,10 @@ export function crossCaseOccurrences(details: Record<string, unknown>): CrossCas
       caseScope: text(o.case_scope),
       citationId: text(o.citation_id),
       path: text(o.path),
+      evidence: text(o.evidence),
+      recordType: text(o.artifact_type),
+      storedValue: text(o.stored_value),
+      masked: text(o.matched_by) === "sha256",
       row:
         collection && locator
           ? { collection: collection as RowRef["collection"], locator, ...(kind ? { kind } : {}) }
@@ -85,7 +94,9 @@ export function occurrenceRoute(occurrence: CrossCaseOccurrence, indicator: stri
     };
   }
   if (occurrence.path) return { runId: occurrence.runId, collection: "files", path: occurrence.path };
-  if (indicator) return { runId: occurrence.runId, collection: "search", q: indicator };
+  // WHY: the source record holds the number as it was typed; a search for the unified form would not find it.
+  const query = occurrence.masked ? indicator : (occurrence.storedValue ?? indicator);
+  if (query) return { runId: occurrence.runId, collection: "search", q: query };
   return { runId: occurrence.runId, collection: "files" };
 }
 

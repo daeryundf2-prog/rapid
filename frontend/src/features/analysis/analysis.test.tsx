@@ -490,6 +490,59 @@ describe("AnalysisPane: history selection loads that job's rows", () => {
   });
 });
 
+describe("cross-case results: equal phone numbers and addresses", () => {
+  function open(summary: Record<string, unknown>) {
+    setRoute(`#/case/${RUN}/explore/analysis/cross-case?id=cc`);
+    const calls = installFetch({
+      "/rows": () => jsonResponse({ rows: [], record_count: 0 }),
+      "/analyses": () =>
+        jsonResponse({
+          analyses: [job({ analysis_id: "cc", kind: "cross-case", status: "completed", summary })],
+        }),
+    });
+    offCommands = registerAnalysisCommands(new QueryClient());
+    renderWithClient(<AnalysisPane />);
+    return calls;
+  }
+
+  it("filters by kind on the server and says what the comparison means and leaves out", async () => {
+    const calls = open({
+      indicator_counts: { phone: 2, sha256: 1 },
+      shared_contact_count: 2,
+      shared_contacts_coverage: {
+        note: "같은 값이 양쪽 기록에 있다는 뜻입니다. 같은 사람이라는 뜻은 아닙니다.",
+        shared_value_total: 9,
+        scopes: [
+          { scope: "old.db:OLD", note: "이 케이스 DB에는 기록의 상세 값이 없습니다." },
+          { scope: "new.db:NEW", note: "" },
+        ],
+        not_compared: ["메시지와 메일의 본문"],
+      },
+    });
+    const summary = await screen.findByTestId("cross-case-summary");
+    expect(summary.textContent).toContain("같은 사람이라는 뜻은 아닙니다");
+    expect(summary.textContent).toContain("전체 9건 가운데 2건만");
+    expect(summary.textContent).toContain("old.db:OLD");
+    expect(summary.textContent).not.toContain("new.db:NEW");
+    expect(summary.textContent).toContain("메시지와 메일의 본문");
+    expect(within(summary).queryByRole("button", { name: /우편 주소/ })).toBeNull();
+    fireEvent.click(within(summary).getByRole("button", { name: "전화번호 2" }));
+    await waitFor(() => expect(calls.some((c) => c.url.includes("indicator_kind=phone"))).toBe(true));
+    expect(within(summary).getByRole("button", { name: "전화번호 2" }).getAttribute("aria-pressed")).toBe(
+      "true",
+    );
+    fireEvent.click(within(summary).getByRole("button", { name: "전체" }));
+    expect(useAppStore.getState().route.cf).toBeUndefined();
+  });
+
+  it("a result made before this comparison says so", async () => {
+    open({ shared_hash_count: 1 });
+    expect((await screen.findByTestId("cross-case-summary")).textContent).toContain(
+      "전화번호와 주소 비교가 없습니다",
+    );
+  });
+});
+
 // ---------------------------------------------------------------------------
 
 describe("carve rows open in the viewer (hex at offset)", () => {

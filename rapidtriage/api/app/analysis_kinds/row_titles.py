@@ -11,6 +11,7 @@ from .registry import KIND_RUNNERS
 # --- row labels (review board) -------------------------------------------------------
 
 MISMATCH_TITLES = {ROW_SOURCE: "타임스탬프 불일치", SYSTEM_ROW_SOURCE: "타임스탬프 불일치(운영체제·프로그램 폴더)"}
+CONTACT_TITLES = {"phone": "같은 전화번호", "mail": "같은 메일 주소", "address": "같은 우편 주소"}
 VSC_STATUS_LABELS = {"deleted": "삭제", "modified": "수정", "added": "추가"}
 
 
@@ -70,7 +71,8 @@ def analysis_row_title(kind: str, row: Mapping[str, object], record_index: int) 
         name = _base_name(path) or str(details.get("name") or details.get("process_name") or "")
         title = f"{details.get('memory_artifact_type') or '메모리'} · {name}" if name else str(details.get("memory_artifact_type") or "")
     elif kind == "cross-case":
-        title = f"{details.get('kind') or '지표'} · {details.get('indicator') or ''}".rstrip(" ·")
+        indicator_kind = str(details.get("kind") or "지표")
+        title = f"{CONTACT_TITLES.get(indicator_kind, indicator_kind)} · {details.get('indicator') or ''}".rstrip(" ·")
     elif kind == "url-carve":
         title = f"{details.get('host') or 'URL'} @ {details.get('offset_hex') or ''} · {_base_name(details.get('source_path') or path)}"
     return title.strip() or f"{analysis_kind_label(kind)} #{record_index}"

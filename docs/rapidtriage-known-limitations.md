@@ -128,6 +128,20 @@ Rapid is a local triage and review tool, not a full commercial forensic suite.
 - WER `Report.wer` files (UTF-16 LE with BOM) and the other small key/value sources read by the windows-system provider are decoded with BOM / NUL-interleave detection, so `wer-report` rows carry app, path, fault module and event time; the windows-system default columns show them.
 - `/case-db/ensure` on a run recorded before the persist step imports the whole run into the case DB synchronously (minutes for large runs); the import is one transaction, so other writes to that case DB wait up to 30 s and then answer that it is in use, and a stopped import leaves nothing behind; review marks made meanwhile are queued and applied when it completes, with a status notice.
 
+## 교차 케이스 비교의 전화번호, 메일 주소, 우편 주소
+
+- 같은 값이 있다는 것만 말한다. 같은 사람인지, 누가 썼는지는 말하지 않는다.
+- 읽는 곳은 케이스 DB의 아티팩트 행이다. 연락처, 통화, 문자, 메신저, 메일, 일정, 계정, 브라우저 로그인처럼 특이사항 카탈로그가 사람이나 계정으로 표시한 열과, 휴대폰 내보내기 연락처의 원본 열을 읽는다. 메시지와 메일의 본문, 문서와 파일의 내용은 읽지 않는다.
+- 전화번호: `+`가 붙은 번호는 그 나라 번호로 본다. `0`으로 시작하고 한국 번호 체계에 맞는 번호(010, 01x, 02, 031~064, 050x, 060, 070, 080), `0082`로 시작하는 번호, `8210`으로 시작하는 12자리는 `+82`로 맞춘다. 외국에서 쓰던 휴대폰의 국내 번호가 우연히 한국 번호 체계에 맞으면 한국 번호로 읽는다.
+- 그 밖의 번호(1588 같은 대표 번호, 114 같은 짧은 번호, 나라를 알 수 없는 번호)는 숫자만 남겨 그대로 비교하며, 전화번호 열과 문자·통화 기록에서만 읽는다. 메신저의 숫자 계정 번호를 전화번호로 읽지 않기 위해서다. 내선이 붙은 번호는 비교하지 않는다.
+- 메일 주소는 도메인과 앞부분 모두 소문자로 바꿔 비교한다. 드물게 앞부분의 대소문자를 구별하는 메일 서버가 있으면 다른 주소가 같은 값으로 나올 수 있다. WhatsApp 식별자는 메일 주소가 아니라 전화번호로 읽는다.
+- 우편 주소는 연속한 빈칸과 쉼표를 빈칸 하나로 바꿔 글자가 모두 같을 때만 같다고 본다. 비슷한 주소는 찾지 않는다. 우편 주소를 글자 그대로 담은 기록은 휴대폰 내보내기의 연락처와 위치뿐이다. Outlook 연락처와 vCard의 주소 칸은 읽지 않는다.
+- 브라우저 자동완성 값은 가려서 저장하므로, 저장된 SHA-256을 다른 기록에 있는 값의 흔한 표기와 맞춰 본다. 다른 표기로 입력했거나 양쪽 모두 가려진 값은 찾지 못한다. 비밀번호, 카드, 주민등록번호 칸은 비교하지 않는다.
+- 값마다 기록을 50건까지 증거별로 고르게 적고, 콘솔은 20건까지 연다. 전체 건수는 따로 적는다. 종류마다 값의 수가 상한(콘솔 기본 500, 명령줄 기본 5,000)을 넘으면 전체 수와 함께 알린다.
+- **모든 케이스에 많은 값**은 비교한 모든 케이스에 기록이 20건 이상씩 있는 값이다. 뜻을 판단한 것이 아니라 기록 수를 센 것이다.
+- 같은 경로의 증거를 한 케이스에 두 번 가져온 것은 증거 하나로 센다. 케이스 하나만 고른 비교는 실행할 수 없다.
+- 상세 값이 저장되지 않은 오래된 케이스 DB는 비교하지 못하며 그렇게 알린다.
+
 <!-- parser-quality-r1 W4 (core): begin -->
 ## Parser-quality r1: core limits (W4)
 

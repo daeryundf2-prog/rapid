@@ -31,6 +31,7 @@ import { filesCollection } from "./columns/files";
 import { DataGrid } from "./DataGrid";
 import { buildGridCommands, buildViewerTarget, OPEN_OTHER_CASE_COMMAND } from "./gridCommands";
 import { ROW_MENU_CONTEXTUAL_IDS } from "./RowMenu";
+import { draftRow } from "./reportDraft";
 import { optimisticPatch, resetCaseDbHandles } from "./reviewActions";
 import { overlayReview } from "./reviewMap";
 import {
@@ -284,6 +285,70 @@ describe("cross-case navigation (Q-P1-11)", () => {
     const section = await screen.findByTestId("cross-case-links");
     const links = section.querySelectorAll("a");
     expect([...links].map((a) => a.textContent)).toEqual(["BSH.E01 (run-2) 열기", "C:/ev/other/x.exe"]);
+  });
+});
+
+function sharedPhoneRow(): GridRow {
+  const occurrence = (run: string, stored: string, over: Record<string, unknown> = {}) => ({
+    case_id: run,
+    run_id: run,
+    citation_id: `${run}-A1`,
+    evidence: `${run}.E01`,
+    artifact_type: "mobile-contact",
+    stored_value: stored,
+    matched_by: "value",
+    target: { collection: "artifacts", kind: "mobile-export", locator: "/artifacts/4" },
+    ...over,
+  });
+  return analysisCollection.mapRow(
+    {
+      artifact_type: "cross-case-row",
+      details: {
+        indicator: "+821012345678",
+        kind: "phone",
+        common: false,
+        meaning: "같은 값이 양쪽 기록에 있다는 뜻입니다. 같은 사람이라는 뜻은 아닙니다.",
+        cases: [RUN, "run-2"],
+        occurrence_count: 7,
+        occurrences: [
+          occurrence(RUN, "[마스킹됨]", { matched_by: "sha256", artifact_type: "browser-autofill" }),
+          occurrence("run-2", "010-1234-5678", { target: null }),
+        ],
+      },
+    },
+    0,
+    { ref: { id: "analysis", kind: "cross-case", analysisId: "cc1" } } as never,
+  );
+}
+
+describe("the same phone number in two cases", () => {
+  it("names the kind in Korean, also in the report draft, which says what an equal value means", () => {
+    const columns = analysisColumnsForKind("cross-case");
+    const row = sharedPhoneRow();
+    expect(columns.find((c) => c.header === "지표 종류")?.format?.(row)).toBe("전화번호");
+    expect(columns.find((c) => c.header === "모든 케이스에 많은 값")?.format?.(row)).toBe("아니요");
+    expect(draftRow(row, RUN).summary).toBe(
+      "전화번호: +821012345678 · 같은 값이 양쪽 기록에 있다는 뜻입니다. 같은 사람이라는 뜻은 아닙니다.",
+    );
+  });
+
+  it("lists both records with their stored values, says what an equal value means and what is not shown", async () => {
+    setRoute(`#/case/${RUN}/explore/analysis/cross-case?id=cc1`);
+    const row = sharedPhoneRow();
+    installViewerFetch({});
+    render(<Viewer />);
+    act(() => setViewerTarget(buildViewerTarget(RUN, row), row));
+    const section = await screen.findByTestId("cross-case-links");
+    expect(section.textContent).toContain("같은 사람이라는 뜻은 아닙니다");
+    expect(section.textContent).toContain("기록 7건 가운데 2건만 보입니다");
+    const links = [...section.querySelectorAll("a")];
+    expect(links).toHaveLength(4);
+    expect(links[1]?.textContent).toMatch(/가려서 저장된 값/);
+    expect(links[1]?.getAttribute("href")).toMatch(
+      new RegExp(`^#/case/${RUN}/explore/artifacts/mobile-export`),
+    );
+    expect(links[3]?.textContent).toContain("010-1234-5678");
+    expect(links[3]?.getAttribute("href")).toMatch(/run-2.*010-1234-5678/);
   });
 });
 

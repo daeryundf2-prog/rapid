@@ -6,6 +6,10 @@
 
 - The console has a dialog for hash lists (`해시 목록`): upload a text, CSV or NSRL list, see how much of
   it was read, search the open run for its files or hide them from the search results.
+- The comparison of cases (교차 케이스, `cross-case-correlate`) also lists the same phone number, mail
+  address or postal address in two or more cases or evidences, with the stored value and a link to the
+  record on each side. `+82 10-1234-5678` and `01012345678` are one number. An equal value does not say
+  that it is the same person, and the result says so.
 - A browser or other SQLite database that was copied while a write was unfinished is read instead of
   being refused as damaged. The unfinished write is undone on a private copy, and only when its journal
   is shown to belong to that database; else the stored state is read. The row, the SQLite view, 처리 문제

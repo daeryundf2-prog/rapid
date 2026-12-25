@@ -7,6 +7,7 @@
 
 import { fetchAnalysisRowsPage, locateAnalysisRow } from "../../../api/analyses";
 import type { ColumnFilter } from "../../../contracts/collection";
+import { INDICATOR_KIND_LABELS } from "../../filters/filterModel";
 import { artifactTypeLabel } from "../../filters/typeLabels";
 import { type CatalogFamily, familyById, familyForTypes } from "../../flags/catalog";
 import { parseFlags } from "../../flags/flags";
@@ -120,13 +121,20 @@ export const ANALYSIS_COLUMNS: Record<string, KindColumnDef[]> = {
   ],
   "cross-case": [
     { header: "지표", keys: ["indicator"], width: 280, mono: true },
-    { header: "지표 종류", keys: ["kind"], width: 110 },
+    { header: "지표 종류", keys: ["kind"], width: 110, display: label(INDICATOR_KIND_LABELS) },
     {
       header: "케이스",
       keys: ["cases"],
       width: 240,
       list: true,
       display: (v) => (Array.isArray(v) ? v.map(str).join(", ") : str(v)),
+    },
+    { header: "기록 수", keys: ["occurrence_count"], width: 90, number: true },
+    {
+      header: "모든 케이스에 많은 값",
+      keys: ["common"],
+      width: 150,
+      display: (v) => (v === true ? "예" : v === false ? "아니요" : ""),
     },
     { header: "처음 본 시각", keys: ["first_seen"], width: 170, time: true },
     { header: "마지막 본 시각", keys: ["last_seen"], width: 170, time: true },
