@@ -67,13 +67,11 @@ export function useFullRecordRow(row: GridRow | null, runId: string | null): Gri
 /** What `row` still lacks (null when it is a whole record or its full record is loaded). */
 export function useFullRecordStatus(row: GridRow | null, runId: string | null): FullRecordStatus | null {
   const { key, entry, details } = useDetails(row, runId);
-  return useMemo(() => {
-    if (!key || !row || details) return null;
-    const raw = row.fields.detailsOmitted;
-    const omitted = Array.isArray(raw) ? raw.map(String) : [];
-    const retry = () => loadArtifactRecord(key, true);
-    if (!entry || entry.status === "loading") return { omitted, status: "loading", retry };
-    const error = entry.status === "failed" ? entry.error : FULL_RECORD_MISSING;
-    return { omitted, status: "failed", error, retry };
-  }, [key, row, entry, details]);
+  if (!key || !row || details) return null;
+  const raw = row.fields.detailsOmitted;
+  const omitted = Array.isArray(raw) ? raw.map(String) : [];
+  const retry = () => loadArtifactRecord(key, true);
+  if (!entry || entry.status === "loading") return { omitted, status: "loading", retry };
+  const error = entry.status === "failed" ? entry.error : FULL_RECORD_MISSING;
+  return { omitted, status: "failed", error, retry };
 }

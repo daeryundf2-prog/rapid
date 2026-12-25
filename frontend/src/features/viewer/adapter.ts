@@ -15,12 +15,12 @@
  *   useCommandContext(): CommandContext              — current palette/keymap context
  *   useViewerRowContext(): GridRow | null            — selected GridRow (review status/tags/provenance for MetaView)
  *   useHighlightTerms(): string[]                    — route `q=` keywords for Document/Source highlight
- *   useViewerRouteMode(): { mode, setMode }          — URL `mode=` (restore + mirror the chosen tab)
+ *   useViewerRouteMode() / setViewerRouteMode(mode)  — URL `mode=` (restore + mirror the chosen tab)
  *
  * S1 mapping (src/state/hooks.ts, src/commands, src/shell/slots.tsx as landed):
  *   useViewerTarget()        → useViewerTarget().target            (state/hooks)
  *   setViewerTarget(t)       → useAppStore.getState().setViewerTarget(t)
- *   useViewerRouteMode()     → { mode, setMode } of useViewerTarget() (state/hooks)
+ *   useViewerRouteMode() / setViewerRouteMode(mode) → mode / setMode of useViewerTarget() (state/hooks)
  *   useHighlightTerms()      → useRoute().route.q split on whitespace
  *   registerCommand/getCommand/useCommandContext → src/commands (same names)
  *   useViewerFocusRequest()  → optional: S1's focusViewer() already focuses
@@ -134,12 +134,8 @@ export function requestViewerFocus(): void {
   setState({ focusSeq: state.focusSeq + 1 });
 }
 
-export function useViewerRouteMode(): {
-  mode: ViewerMode | undefined;
-  setMode: (mode: ViewerMode | undefined) => void;
-} {
-  const mode = useAdapter((s) => s.routeMode);
-  return { mode, setMode: setViewerRouteMode };
+export function useViewerRouteMode(): ViewerMode | undefined {
+  return useAdapter((s) => s.routeMode);
 }
 
 export function getViewerRouteMode(): ViewerMode | undefined {
@@ -226,15 +222,12 @@ export function useCommandsVersion(): number {
 export function useCommandContext(): CommandContext {
   const target = useViewerTarget();
   const shell = useShellCommandContext();
-  return useMemo(
-    () => ({
-      ...shell,
-      runId: shell.runId ?? target?.runId ?? null,
-      collection: shell.collection ?? target?.ref.collection ?? null,
-      viewerHasTarget: target !== null,
-    }),
-    [shell, target],
-  );
+  return {
+    ...shell,
+    runId: shell.runId ?? target?.runId ?? null,
+    collection: shell.collection ?? target?.ref.collection ?? null,
+    viewerHasTarget: target !== null,
+  };
 }
 
 /**

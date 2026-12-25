@@ -1,4 +1,4 @@
-import { type KeyboardEvent, useCallback, useEffect, useMemo, useRef, useState } from "react";
+import { type KeyboardEvent, useEffect, useRef, useState } from "react";
 import { announce, DisabledReason } from "../../a11y";
 import {
   fetchSourceMetadata,
@@ -94,10 +94,7 @@ export function Viewer({ drawer = false }: { drawer?: boolean } = {}) {
   const metaSize = loadedMeta?.size ?? null;
 
   // Decoded artifact rows carry the record's byte range (F2): hex opens there.
-  const highlight = useMemo(
-    () => target?.highlight ?? recordByteRange(row) ?? undefined,
-    [target?.highlight, row],
-  );
+  const highlight = target?.highlight ?? recordByteRange(row) ?? undefined;
 
   const title = target ? targetTitle(target, preview, row) : "원본 뷰어";
 
@@ -163,17 +160,14 @@ export function Viewer({ drawer = false }: { drawer?: boolean } = {}) {
     byId(VIEWER_COMMAND_IDS.recordJson),
   ];
   const markCommands = commands.filter((command) => command.id.startsWith("viewer.mark."));
-  const runCommand = useCallback(
-    (command: Command) => {
-      const reason = command.disabledReason?.(ctx);
-      if (reason) {
-        announce(reason);
-        return;
-      }
-      void command.run(ctx);
-    },
-    [ctx],
-  );
+  const runCommand = (command: Command) => {
+    const reason = command.disabledReason?.(ctx);
+    if (reason) {
+      announce(reason);
+      return;
+    }
+    void command.run(ctx);
+  };
 
   useRouteFilterKey(); // the reason below reads the route (intake, active source filter)
   const rowsForSource = getCommand(ROWS_FOR_SOURCE_COMMAND);

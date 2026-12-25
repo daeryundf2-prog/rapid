@@ -354,7 +354,7 @@ describe("Viewer: loading, modes, focus", () => {
     routes(preview({ preview_type: "text", extension: ".txt", text: "hi" }));
     let routeMode: string | undefined;
     function Probe() {
-      routeMode = useViewerRouteMode().mode;
+      routeMode = useViewerRouteMode();
       return null;
     }
     act(() => {
