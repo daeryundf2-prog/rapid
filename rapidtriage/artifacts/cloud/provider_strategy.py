@@ -77,8 +77,8 @@ def build_cloud_export_import_manifest(
         "provider_strategy": {
             "selected_track": optional_text(strategy.get("selected_track")),
             "provider_product_matrix": strategy.get("provider_product_matrix", []),
-            "expected_source_pivots": strategy.get("expected_source_pivots", []),
-            "source_scope_blockers": strategy.get("source_scope_blockers", []),
+            "expected_source_pivots": strategy.get("expected_row_pivots", []),
+            "source_scope_blockers": strategy.get("blockers", []),
         },
         "provider_review": {
             "profile_version": optional_text(primary_profile.get("profile_version")),

@@ -6867,8 +6867,8 @@
               "loss_locations": [],
               "damaged_page_count": 0,
               "damaged_page_locations": [],
-              "suspect_page_count": 0,
               "unchecked_page_count": 0,
+              "suspect_page_count": 0,
               "undecodable_record_count": 0,
               "undecodable_records": [],
               "catalog_anomaly_count": 0,
@@ -16266,6 +16266,53 @@
             "os_version": {},
             "hives": [],
             "transaction_log_disclosures": [],
+            "reg_export_depth": [
+              {
+                "source_path": "<ROOT>/Users/alice/NTUSER-shellbags.reg",
+                "parser": "windows-registry-depth",
+                "parser_version": "registry-depth-v2",
+                "row_counts": {},
+                "capped_types": [],
+                "row_cap_per_type": 50000,
+                "key_budget_exhausted_decoders": [],
+                "key_budget_per_decoder": 200000,
+                "oversized_export_value_count": 0,
+                "oversized_export_values": [],
+                "export_value_char_cap": 16777216,
+                "decoder_errors": [],
+                "decoder_error_count": 0
+              },
+              {
+                "source_path": "<ROOT>/Windows/System32/config/rdp.reg",
+                "parser": "windows-registry-depth",
+                "parser_version": "registry-depth-v2",
+                "row_counts": {},
+                "capped_types": [],
+                "row_cap_per_type": 50000,
+                "key_budget_exhausted_decoders": [],
+                "key_budget_per_decoder": 200000,
+                "oversized_export_value_count": 0,
+                "oversized_export_values": [],
+                "export_value_char_cap": 16777216,
+                "decoder_errors": [],
+                "decoder_error_count": 0
+              },
+              {
+                "source_path": "<ROOT>/Windows/System32/config/software.reg",
+                "parser": "windows-registry-depth",
+                "parser_version": "registry-depth-v2",
+                "row_counts": {},
+                "capped_types": [],
+                "row_cap_per_type": 50000,
+                "key_budget_exhausted_decoders": [],
+                "key_budget_per_decoder": 200000,
+                "oversized_export_value_count": 0,
+                "oversized_export_values": [],
+                "export_value_char_cap": 16777216,
+                "decoder_errors": [],
+                "decoder_error_count": 0
+              }
+            ],
             "summary_list_limit": 100,
             "summary_list_totals": {
               "hive_string_hits": 0,
@@ -16991,7 +17038,7 @@
               "sha256": "c2bfcaaa710b7e106d947789d62355b2b8159ad68e24a10fb6f1f43a5e65a91b"
             },
             "size": 16384,
-            "modified_at": 1709618830.0,
+            "modified_at": "2024-03-05T06:07:10+00:00",
             "ese_header": {
               "header_readable": true,
               "signature_valid": true,
@@ -17017,9 +17064,9 @@
               "catalog_record_failure_count": 0,
               "catalog_anomaly_count": 0,
               "catalog_incomplete_tables": [],
-              "catalog_unchecked_pages": [],
               "catalog_unreadable_pages": [],
               "catalog_damaged_pages": [],
+              "catalog_unchecked_pages": [],
               "table_count": 0
             },
             "parser_confidence": 0.65,
@@ -17958,9 +18005,9 @@
               "items_without_row": {},
               "items_over_limit": {},
               "unreadable_items": 0,
-              "unchecked_pages": 0,
               "unreadable_pages": 0,
               "damaged_pages": 0,
+              "unchecked_pages": 0,
               "unreadable_values": {},
               "limitations": [
                 "색인이 정상 종료되지 않았고 트랜잭션 로그는 반영하지 않음: 마지막 변경이 빠졌을 수 있음"

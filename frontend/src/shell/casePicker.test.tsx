@@ -120,6 +120,19 @@ describe("case combobox (review #5)", () => {
     expect(current.querySelector(".status-dot.ok")?.getAttribute("aria-label")).toBe("완료");
   });
 
+  it("names a partly finished run 일부 완료, not the raw token", () => {
+    act(() =>
+      useAppStore
+        .getState()
+        .setRuns([{ ...runs[0], status: "completed", plan_outcome: "partial" }] as never),
+    );
+    render(<CasePickerCombobox />);
+    open();
+    const dot = screen.getByRole("listbox").querySelector(".status-dot");
+    expect(dot?.getAttribute("aria-label")).toBe("일부 완료");
+    expect(dot?.getAttribute("title")).toBe("일부 완료");
+  });
+
   it("keeps the keyboard row on the same case when a poll reorders the list", () => {
     render(<CasePickerCombobox />);
     const search = open();

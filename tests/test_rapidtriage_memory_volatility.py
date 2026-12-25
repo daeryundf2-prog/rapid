@@ -5,6 +5,7 @@ import tempfile
 import unittest
 from pathlib import Path
 
+from rapidtriage.artifacts.memory.volatility import is_local_address
 from rapidtriage.cli import build_parser, main
 
 
@@ -47,6 +48,12 @@ class RapidTriageMemoryVolatilityTests(unittest.TestCase):
             malfind = next(artifact for artifact in payload["artifacts"] if artifact["artifact_type"] == "memory-malfind")
             self.assertIn("malfind-row", malfind["details"]["risk_flags"])
             self.assertIn("writable-executable-memory", malfind["details"]["risk_flags"])
+
+    def test_netscan_ipv6_loopback_and_unspecified_addresses_are_local(self) -> None:
+        for value in ("::", "::1", "[::1]:443", "[::]:0", "127.0.0.1:443", "*:*", "localhost:80"):
+            self.assertTrue(is_local_address(value), value)
+        for value in ("203.0.113.10:443", "2001:db8::10", "[2001:db8::10]:443"):
+            self.assertFalse(is_local_address(value), value)
 
     def test_memory_dump_scan_finds_bitlocker_and_network_pivots(self) -> None:
         with tempfile.TemporaryDirectory() as tmp_dir:

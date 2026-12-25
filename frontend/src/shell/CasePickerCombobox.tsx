@@ -1,9 +1,10 @@
 import { type KeyboardEvent, useEffect, useId, useMemo, useRef, useState } from "react";
 import { CommandButton } from "../commands/CommandButton";
+import { statusLabel } from "../components/Badge";
 import { Popover } from "../components/Popover";
 import { Icon } from "../icons";
 import { useRoute, useRuns, useTimezone } from "../state/hooks";
-import { type CaseOption, casePickerOptions, caseStatusLabel, moveActiveIndex } from "./casePicker";
+import { type CaseOption, casePickerOptions, moveActiveIndex } from "./casePicker";
 
 export function CasePickerCombobox() {
   const { runs } = useRuns();
@@ -159,8 +160,8 @@ export function CasePickerCombobox() {
                 <span
                   className={`status-dot${option.tone ? ` ${option.tone}` : ""}`}
                   role="img"
-                  aria-label={caseStatusLabel(option.status)}
-                  title={caseStatusLabel(option.status)}
+                  aria-label={statusLabel(option.status)}
+                  title={statusLabel(option.status)}
                 />
               </div>
             ))

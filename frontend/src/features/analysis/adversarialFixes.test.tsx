@@ -90,7 +90,7 @@ beforeEach(() => {
     ] as unknown as RunWithProgress[],
     runsStatus: "ready" as never,
   });
-  useAnalysisStore.setState({ runId: null, analyses: [], available: true, dialog: null });
+  useAnalysisStore.setState({ runId: null, analyses: [], dialog: null });
   announceMock.mockReset();
 });
 afterEach(() => {

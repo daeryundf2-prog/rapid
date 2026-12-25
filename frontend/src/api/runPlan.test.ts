@@ -2,6 +2,7 @@
 // one-spelling normalization of statuses.
 
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
+import { SESSION_ID } from "./client";
 import { cancelRun, retryRun } from "./runControl";
 import {
   controlRunPlan,
@@ -89,6 +90,7 @@ describe("run plan API (R4 V1)", () => {
     const one = await getRunPlan("r 1");
     expect(calls[0]?.url).toBe("/api/runs/r%201/plan");
     expect(calls[0]?.headers["If-None-Match"]).toBeUndefined();
+    expect(calls[0]?.headers["X-RapidTriage-Session"]).toBe(SESSION_ID);
     const two = await getRunPlan("r 1");
     expect(calls[1]?.headers["If-None-Match"]).toBe('"v1"');
     expect(two).toBe(one);

@@ -8,6 +8,7 @@ import { useShallow } from "zustand/react/shallow";
 import { normalizeRunStatus } from "../api/runs";
 import type { CollectionId } from "../contracts/collection";
 import type { ExplorerView, Route } from "../router";
+import { isValidTimezone } from "../utils/time";
 import type { PanelLayout } from "./slices/prefs";
 import type { NavigateOptions, OpenCollectionOptions } from "./slices/route";
 import { artifactRunRevision, currentRun } from "./slices/runs";
@@ -72,20 +73,11 @@ export interface TimezoneApi {
   setTimezone: (timezone: string | null) => void;
 }
 
-/** Evidence timezone carried by the run record (`evidence_timezone` / `timezone`), if any. */
+/** WHY: `GET /api/runs` names the evidence system's IANA zone (`evidence_timezone`) from the run summary's timezone disclosure. */
 export function runEvidenceTimezone(run: unknown): string | null {
-  if (!run || typeof run !== "object") return null;
-  const record = run as Record<string, unknown>;
-  const request = (record.request ?? {}) as Record<string, unknown>;
-  for (const value of [
-    record.evidence_timezone,
-    record.timezone,
-    request.evidence_timezone,
-    request.timezone,
-  ]) {
-    if (typeof value === "string" && value) return value;
-  }
-  return null;
+  if (!run || typeof run !== "object" || !("evidence_timezone" in run)) return null;
+  const zone = run.evidence_timezone;
+  return typeof zone === "string" && zone && isValidTimezone(zone) ? zone : null;
 }
 
 /** Global display timezone for every time column / viewer field (X4). */

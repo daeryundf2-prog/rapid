@@ -88,8 +88,8 @@ function stateKey(message: PopoutState): string {
   return JSON.stringify([
     viewerTargetKey(message.target),
     message.row ? encodeRowRef(message.row.ref) : "",
-    message.row?.fields.reviewStatus ?? "",
-    message.row?.fields.tags ?? "",
+    message.row?.reviewStatus ?? "",
+    message.row?.tags ?? [],
     message.mode ?? "",
     message.tz,
     message.theme,

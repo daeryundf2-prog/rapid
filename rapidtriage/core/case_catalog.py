@@ -213,7 +213,7 @@ def build_run_record(summary: Mapping[str, object]) -> dict[str, object]:
         "run_id": Path(summary_path).parent.name if summary_path else "",
         "mode": str(summary.get("mode") or ""),
         "root": str(summary.get("root") or ""),
-        "output_dir": str(summary.get("output_dir") or Path(summary_path).parent if summary_path else ""),
+        "output_dir": str(summary.get("output_dir") or (Path(summary_path).parent if summary_path else "")),
         "summary_path": summary_path,
         "added_at": now_iso(),
         "counts": summary.get("summary") if isinstance(summary.get("summary"), Mapping) else {},

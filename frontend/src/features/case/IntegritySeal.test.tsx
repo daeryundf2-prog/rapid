@@ -11,6 +11,12 @@ import { mockFetch, type RecordedCall, renderWithQuery } from "./testUtils";
 
 configure({ asyncUtilTimeout: 5000 });
 
+const announceMock = vi.hoisted(() => vi.fn());
+vi.mock("../../a11y", async (importOriginal) => ({
+  ...(await importOriginal<typeof import("../../a11y")>()),
+  announce: announceMock,
+}));
+
 const SHA = "a1b2c3d4e5f60718293a4b5c6d7e8f90a1b2c3d4e5f60718293a4b5c6d7e8f90";
 
 function item(overrides: Partial<CaseEvidence>): CaseEvidence {
@@ -74,6 +80,7 @@ beforeEach(() => resetAppStore({ route: { runId: "r1", collection: "intake" } })
 afterEach(() => {
   cleanup();
   vi.unstubAllGlobals();
+  announceMock.mockReset();
 });
 
 describe("IntegritySeal (F8)", () => {
@@ -230,5 +237,28 @@ describe("IntegritySeal (F8)", () => {
     mockFetch(routes([folder, zip], true, null));
     renderWithQuery(<IntegritySeal />);
     expect((await screen.findByTestId("integrity-seal")).getAttribute("data-seal")).toBe("unverified");
+  });
+
+  it("says a digest was not copied when the non-secure-context fallback copy fails", async () => {
+    mockFetch(routes([item({ hash_status: "matched", hash_expected: SHA, hashes: { sha256: SHA } })]));
+    // WHY: on LAN http no digest byte reaches the clipboard (no navigator.clipboard, copy fails).
+    Object.defineProperty(navigator, "clipboard", { value: undefined, configurable: true });
+    const execCommand = vi.fn(() => false);
+    Object.defineProperty(document, "execCommand", { value: execCommand, configurable: true });
+    try {
+      renderWithQuery(<IntegritySeal />);
+      fireEvent.click(await screen.findByTestId("integrity-seal"));
+      fireEvent.click(screen.getByRole("button", { name: "증거 E-01 SHA-256 복사" }));
+      await waitFor(() =>
+        expect(announceMock).toHaveBeenCalledWith("증거 E-01 SHA-256를 복사하지 못했습니다", {
+          politeness: "assertive",
+        }),
+      );
+      expect(execCommand).toHaveBeenCalledWith("copy");
+      expect(announceMock).not.toHaveBeenCalledWith("증거 E-01 SHA-256를 복사했습니다");
+    } finally {
+      Reflect.deleteProperty(document, "execCommand");
+      Reflect.deleteProperty(navigator, "clipboard");
+    }
   });
 });

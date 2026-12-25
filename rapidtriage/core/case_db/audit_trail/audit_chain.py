@@ -126,6 +126,20 @@ def build_audit_replay_manifest(events: Sequence[Mapping[str, object]], *, expec
     return {**manifest_core, "manifest_hash": stable_payload_sha256(manifest_core)}
 
 
+# WHY: the case DB schema (constants.py) creates these triggers so audit_event rows cannot be updated or deleted;
+# the plan reads sqlite_master evidence because a database file can be edited to drop them.
+AUDIT_APPEND_ONLY_TRIGGERS = ("audit_event_no_delete", "audit_event_no_update")
+
+
+def audit_append_only_triggers(connection: sqlite3.Connection) -> list[str]:
+    """The append-only triggers of ``audit_event`` that this database still has."""
+    rows = connection.execute(
+        "SELECT name FROM sqlite_master WHERE type = 'trigger' AND tbl_name = 'audit_event' AND name IN (?, ?) ORDER BY name",
+        AUDIT_APPEND_ONLY_TRIGGERS,
+    ).fetchall()
+    return [str(row[0]) for row in rows]
+
+
 def build_immutable_audit_report_grade_validation_plan(
     *,
     events: Sequence[Mapping[str, object]],
@@ -133,6 +147,7 @@ def build_immutable_audit_report_grade_validation_plan(
     audit_hash_chain_manifest: Mapping[str, object],
     audit_replay_manifest: Mapping[str, object],
     trusted_diff: Mapping[str, object] | None,
+    append_only_triggers: Sequence[str] = (),
 ) -> dict[str, object]:
     trusted_status = str(trusted_diff.get("status") or "missing") if trusted_diff else "missing"
     events_with_hash = sum(1 for item in events if item.get("event_hash"))
@@ -230,13 +245,18 @@ def build_immutable_audit_report_grade_validation_plan(
                 "trusted audit hash-chain manifest diff covering chain manifest, replay manifest, actor/action matrix, and replay matrix",
             )
         )
-    blocking_slots.extend(
-        [
+    if sorted(append_only_triggers) == list(AUDIT_APPEND_ONLY_TRIGGERS):
+        ready_slots.append(ready_slot("database-level-audit-append-only", {"sqlite_triggers": sorted(append_only_triggers)}))
+    else:
+        blocking_slots.append(
             external_slot(
                 "database-level-audit-append-only",
                 "database-level-audit-append-only-required",
                 "database constraints/triggers or storage policy preventing audit_event update/delete after creation",
-            ),
+            )
+        )
+    blocking_slots.extend(
+        [
             external_slot(
                 "external-audit-chain-notarization",
                 "external-audit-chain-notarization-required",
@@ -415,6 +435,7 @@ def build_audit_integrity_chain(
         audit_hash_chain_manifest=audit_chain_manifest,
         audit_replay_manifest=audit_replay_manifest,
         trusted_diff=trusted_diff,
+        append_only_triggers=audit_append_only_triggers(connection),
     )
     blockers = []
     if not trusted_diff or trusted_diff.get("status") != "pass":

@@ -5157,11 +5157,11 @@
       "api": [],
       "context": "features/viewer/views/meta/CopyButton.tsx#CopyButton"
     },
-    "copy-digest.button.copy-text": {
+    "copy-digest.button.write-clipboard": {
       "label": "{label} 복사",
       "kind": "action",
       "selector": {
-        "testId": "copy-digest.button.copy-text"
+        "testId": "copy-digest.button.write-clipboard"
       },
       "route": "/v2/#/case/{runId}/intake",
       "shortcut": null,

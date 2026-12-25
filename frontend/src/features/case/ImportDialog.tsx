@@ -4,6 +4,7 @@ import { resetArtifactCountsCache } from "../../api/collections";
 import { importRun } from "../../api/runs";
 import { navigate } from "../tree/adapter";
 import { resetFullRecordCache } from "../viewer/fullRecord";
+import { resetSourceRecordCache } from "../viewer/sourceRecord";
 import { BrowsePanel } from "./BrowsePanel";
 import { ErrorText } from "./ErrorText";
 import { Modal } from "./Modal";
@@ -26,6 +27,7 @@ export function ImportDialog({
       // WHY: the summary can be identical even when a referenced JSONL artifact was replaced.
       resetArtifactCountsCache(job.run_id);
       resetFullRecordCache(job.run_id);
+      resetSourceRecordCache(job.run_id);
       void queryClient.resetQueries({ queryKey: ["collection", job.run_id, "artifacts"] });
       void queryClient.invalidateQueries({ queryKey: ["runs"] });
       onNotice?.("완료된 처리 작업을 불러왔습니다.");

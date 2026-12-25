@@ -68,7 +68,7 @@ beforeEach(() => {
       { run_id: "run-2", status: "completed", request: { root: "C:/ev/BSH.E01" } },
     ] as unknown as RunWithProgress[],
   });
-  useAnalysisStore.setState({ runId: null, analyses: [], available: true, dialog: null });
+  useAnalysisStore.setState({ runId: null, analyses: [], dialog: null });
   useFilterStore.getState().clearFilters();
   restoreLayout = mockLayout();
   URL.createObjectURL = vi.fn(() => "blob:mock");

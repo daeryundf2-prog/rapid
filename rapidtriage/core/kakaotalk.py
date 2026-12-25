@@ -4822,7 +4822,14 @@ def run_kakaotalk_userdir_bruteforce(
     if chunk_size <= 0:
         raise KakaoTalkDecryptError("--chunk-size must be > 0")
 
-    resolved_userdir = userdir or infer_kakaotalk_userdir(root)
+    resolved_userdir = userdir
+    if not resolved_userdir:
+        found = kakaotalk_userdir_candidates(root)
+        if len(found) > 1:
+            raise KakaoTalkDecryptError(
+                f"Found {len(found)} KakaoTalk accounts (userDir {', '.join(found)}); pass --userdir to choose one"
+            )
+        resolved_userdir = found[0] if found else ""
     if not resolved_userdir or not USERDIR_PATTERN.fullmatch(resolved_userdir):
         raise KakaoTalkDecryptError("Could not infer a 40-hex KakaoTalk userDir; pass --userdir")
     resolved_userdir_home = userdir_home or infer_kakaotalk_userdir_home(root)
@@ -5324,16 +5331,22 @@ def derive_kakaotalk_userdir(
     return hashlib.sha1(encrypted_second).hexdigest()
 
 
-def infer_kakaotalk_userdir(root: Path) -> str:
-    candidates: list[str] = []
-    for path in sorted(root.rglob("*"), key=lambda item: str(item).lower()):
+def kakaotalk_userdir_candidates(root: Path) -> list[str]:
+    """Distinct 40-hex KakaoTalk userDir names under ``root`` that hold chat data or an .edb file, sorted."""
+    candidates: set[str] = set()
+    for path in root.rglob("*"):
         if not path.is_dir() or not USERDIR_PATTERN.fullmatch(path.name):
             continue
         if (path / "chat_data").is_dir() or any(child.name.lower().endswith(".edb") for child in path.iterdir() if child.is_file()):
-            candidates.append(path.name.lower())
-    if len(set(candidates)) == 1:
-        return candidates[0]
-    return candidates[0] if candidates else ""
+            candidates.add(path.name.lower())
+    return sorted(candidates)
+
+
+def infer_kakaotalk_userdir(root: Path) -> str:
+    candidates = kakaotalk_userdir_candidates(root)
+    # WHY: two different userdir hashes mean two KakaoTalk accounts in the evidence; picking the first sorted one
+    # would run the key search against a guessed account, so the caller must ask for --userdir instead.
+    return candidates[0] if len(candidates) == 1 else ""
 
 
 def infer_kakaotalk_userdir_home(root: Path) -> str:
@@ -6634,7 +6647,8 @@ def collect_attachment_strings(value: object, output: list[str]) -> None:
 
 def detect_file_signature(path: Path) -> str:
     try:
-        header = path.read_bytes()[:16]
+        with path.open("rb") as handle:
+            header = handle.read(16)
     except OSError:
         return "unreadable"
     if header.startswith(b"\x89PNG"):

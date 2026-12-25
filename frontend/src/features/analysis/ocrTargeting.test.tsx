@@ -78,7 +78,7 @@ beforeEach(() => {
   window.location.hash = `#/case/${RUN}/explore/files`;
   useAppStore.getState().syncRouteFromLocation(parseHash(window.location.hash));
   useAppStore.setState({ runs: [{ run_id: RUN, status: "completed" }] as unknown as RunWithProgress[] });
-  useAnalysisStore.setState({ runId: RUN, analyses: [], available: true, dialog: null });
+  useAnalysisStore.setState({ runId: RUN, analyses: [], dialog: null });
 });
 afterEach(() => {
   cleanup();
@@ -131,7 +131,6 @@ describe("선택 행 OCR 실행 (ocr-batch target.locators)", () => {
     registerAnalysisCommands(new QueryClient());
     useAnalysisStore.setState({
       runId: RUN,
-      available: true,
       analyses: [
         {
           analysis_id: "o1",

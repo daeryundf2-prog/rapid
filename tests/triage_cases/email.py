@@ -302,6 +302,20 @@ REGRESSION_CASES = {
             "flagged": [1, 6, 7],
         },
     ),
+    # WHY: the case DB records a 2020 acquisition, so a 2024 message (broken/forged timestamp) is past it and must not
+    # become the mailbox's newest time; the deletion a week before the real newest message is still recent.
+    "acquisition_time_cutoff": (
+        "email.deleted_folder_recent",
+        {
+            "rows": [
+                message(folder="Inbox", submit_time="2024-06-01T00:00:00Z"),
+                message(folder="Deleted Items", submit_time="2020-05-24T00:00:00Z"),
+                message(folder="Inbox", submit_time="2020-05-31T00:00:00Z"),
+            ],
+            "flagged": [1],
+            "acquisition_time": "2020-06-01T00:00:00Z",
+        },
+    ),
     # M23: Exchange X.500 sender; the parser records the SMTP sender property.
     "x500_sender": (
         "email.external_bulk_attachments",

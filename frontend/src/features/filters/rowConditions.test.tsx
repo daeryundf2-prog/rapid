@@ -475,7 +475,6 @@ describe("condition panel sections", () => {
           row_count: 0,
         },
       ],
-      true,
     );
     render(<IncidentRange />);
     fireEvent.change(screen.getByRole("combobox", { name: "앞뒤 시간" }), { target: { value: "1" } });

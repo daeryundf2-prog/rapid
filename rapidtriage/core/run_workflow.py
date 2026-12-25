@@ -81,7 +81,7 @@ STEP_STAGE_MAP: Mapping[str, str] = {
     "docs-index": "index",
     "timeline": "index",
     "indicators": "index",
-    "silent-failure-detection": "review",
+    "silent-failure-detector": "review",
 }
 
 

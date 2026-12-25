@@ -467,6 +467,21 @@ class IosBackupTests(_Temp):
         self.assertEqual(profile["category_counts"], {"media": 1, "message-or-chat-store": 1, "other": 1})
         self.assertEqual(ios_backup.build_ios_backup_scope_profile(rows, {})["top_domains"], profile["top_domains"])
 
+    def test_source_manifest_seals_the_scope_risk_counts(self) -> None:
+        rows = [{"domain": "HomeDomain", "relativePath": "Library/SMS/sms.db"}, {"domain": "CameraRollDomain", "relativePath": "Media/DCIM/a.JPG"}]
+        scope = ios_backup.build_ios_backup_scope_profile(rows, {})
+        manifest = ios_backup.build_ios_backup_parser_manifest(
+            artifact_type="ios-backup-source",
+            source_tool="itunes-backup",
+            source_format="manifest-db",
+            source_index=0,
+            source_hashes={"sha256": "0" * 64},
+            source_path=self.write("Manifest.db", b"x"),
+            details={"ios_backup_scope_profile": scope, "row_count": len(rows)},
+        )
+        self.assertEqual(scope["risk_counts"]["ios-backup-file"], 2)
+        self.assertEqual(manifest["backup_scope"]["risk_flag_counts"], scope["risk_counts"])
+
 
 class AdbBackupTests(_Temp):
     def test_header_fields_and_payload_position(self) -> None:

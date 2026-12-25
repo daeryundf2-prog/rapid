@@ -436,6 +436,20 @@ describe("DataGrid keyboard", () => {
     expect(screen.queryByRole("menu")).toBeNull();
   });
 
+  it("Home and End in the row menu focus its first and last item", async () => {
+    await renderFiles();
+    rowAt(0).focus();
+    fireEvent.keyDown(rowAt(0), { key: "F10", shiftKey: true });
+    const menu = await screen.findByRole("menu", { name: "행 메뉴" });
+    const items = within(menu).getAllByRole("menuitem");
+    const middle = items[3] as HTMLElement;
+    middle.focus();
+    fireEvent.keyDown(middle, { key: "End" });
+    expect(document.activeElement).toBe(items[items.length - 1]);
+    fireEvent.keyDown(document.activeElement as HTMLElement, { key: "Home" });
+    expect(document.activeElement).toBe(items[0]);
+  });
+
   it("grid CSS never hides the ⋯ row-menu button from hit-testing (transparent until hover/focus)", () => {
     const gridCss = ["grid.css", "gridStates.css", "gridColumns.css"]
       .map((file) => readFileSync(join(process.cwd(), "src/features/grid", file), "utf8"))

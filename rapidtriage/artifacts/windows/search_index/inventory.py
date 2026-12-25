@@ -169,7 +169,7 @@ def build_edb_inventory_record(path: Path) -> ArtifactRecord:
             "source_format": "ese-edb",
             "source_hashes": source_hashes,
             "size": stat_result.st_size,
-            "modified_at": stat_result.st_mtime,
+            "modified_at": isoformat_from_timestamp(stat_result.st_mtime),
             "ese_header": ese_header,
             "ese_native_catalog": native_catalog,
             "parser_confidence": 0.65 if ese_header.get("signature_valid") else 0.35,

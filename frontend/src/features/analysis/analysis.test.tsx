@@ -96,7 +96,7 @@ let offCommands: (() => void) | null = null;
 beforeEach(() => {
   resetCommandRegistry();
   resetGridStore();
-  useAnalysisStore.setState({ runId: null, analyses: [], available: true, dialog: null });
+  useAnalysisStore.setState({ runId: null, analyses: [], dialog: null });
   useAppStore.setState({ route: { ...EMPTY_ROUTE }, runs: [] });
   window.location.hash = "";
   restoreLayout = mockLayout();
@@ -345,7 +345,6 @@ describe("analysis commands: run / cancel / openLast", () => {
 
     useAnalysisStore.setState({
       runId: RUN,
-      available: true,
       analyses: [
         job({ analysis_id: "c3", kind: "carve", status: "queued" }),
         job({ analysis_id: "c2", kind: "carve", status: "running" }),
@@ -370,12 +369,6 @@ describe("analysis commands: run / cancel / openLast", () => {
 
     expect((await runCommand("analysis.run.ntfs-meta")).ok).toBe(true);
     expect(useAnalysisStore.getState().dialog).toEqual({ kind: "ntfs-meta" });
-  });
-
-  it("an older server without /analyses: every run command says the server lacks it", async () => {
-    setRun();
-    useAnalysisStore.setState({ runId: RUN, analyses: [], available: false });
-    expect(runDisabledReason("carve", { runId: RUN })).toBe("이 서버는 분석 작업을 지원하지 않습니다");
   });
 });
 
@@ -491,6 +484,15 @@ describe("AnalysisPane: history selection loads that job's rows", () => {
     );
     // Running lives on the 처리 cards, not in the results view.
     expect(screen.queryByRole("button", { name: "NTFS 메타 분석 실행…" })).toBeNull();
+  });
+
+  it("a 404 from /analyses (deleted run) shows the server's reason, not 'server lacks analyses'", async () => {
+    setRun();
+    setRoute(`#/case/${RUN}/explore/analysis/ntfs-meta`);
+    installFetch({ "/analyses": () => jsonResponse({ detail: "처리 작업을 찾을 수 없습니다" }, 404) });
+    renderWithClient(<AnalysisPane />);
+    expect(await screen.findByText("분석 목록을 불러오지 못했습니다: 처리 작업을 찾을 수 없습니다")).toBeTruthy();
+    expect(screen.queryByText(/지원하지 않습니다/)).toBeNull();
   });
 });
 

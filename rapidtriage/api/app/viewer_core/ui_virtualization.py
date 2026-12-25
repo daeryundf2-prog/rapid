@@ -10,6 +10,7 @@ from ....core.independent_reference import not_validated
 from ....core.validation_state import move_unrecorded_slots
 from ..constants import (
     FUNCTIONAL_UI_BATCH_ID,
+    MAX_PAGE_LIMIT,
     UI_VIRTUALIZATION_REPORT_GRADE_BLOCKERS,
     UI_VIRTUALIZATION_REPORT_GRADE_VALIDATION_PLAN_VERSION,
     UI_VIRTUALIZATION_TRUSTED_DIFF_BLOCKER_79,
@@ -255,7 +256,7 @@ def browser_e2e_performance_profile(
             "total_rows": total,
             "visible_rows": visible,
             "api_pagination": api_pagination,
-            "bounded_dom_window_contract": visible <= max(total, visible),
+            "bounded_dom_window_contract": visible <= MAX_PAGE_LIMIT,
             "large_table_supported_by_api_windowing": True,
             "browser_100k_record_e2e_attached": False,
             "performance_contract_hash": performance_contract_hash,

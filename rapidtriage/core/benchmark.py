@@ -103,6 +103,9 @@ def run_benchmark(
         run_output_dir, keyword, iterations=max(1, search_iterations)
     )
 
+    # WHY: the CLI always passes --file-count (default 100), so with --root it says nothing about the evidence;
+    # the throughput and stress guidance must use the files actually under the evidence root.
+    evidence_file_count = file_count if root is None else count_evidence_files(evidence_root)
     json_path = output_dir / "rapidtriage-benchmark.json"
     markdown_path = output_dir / "rapidtriage-benchmark.md"
     db_sizes = collect_output_sizes(run_output_dir)
@@ -136,7 +139,8 @@ def run_benchmark(
             "search_p95_seconds": round(percentile(search_latencies, 95), 6),
             "search_latency_samples_seconds": [round(value, 6) for value in search_latencies],
             "run_output_size_bytes": sum(db_sizes.values()),
-            "records_per_second": round(file_count / ingest_seconds, 3) if ingest_seconds else None,
+            "evidence_file_count": evidence_file_count,
+            "records_per_second": round(evidence_file_count / ingest_seconds, 3) if ingest_seconds else None,
         },
         "summary": {
             "document_match_count": _summary_count(run_payload, "document_match_count"),
@@ -150,7 +154,7 @@ def run_benchmark(
         },
         "output_sizes": db_sizes,
         "stress_guidance": build_stress_guidance(
-            file_count=file_count, peak_memory=peak_memory, ingest_seconds=ingest_seconds
+            file_count=evidence_file_count, peak_memory=peak_memory, ingest_seconds=ingest_seconds
         ),
     }
     write_result(payload, json_path)
@@ -178,6 +182,10 @@ def build_synthetic_benchmark_case(root: Path, *, file_count: int, keyword: str,
             f"benchmark row={index} token={token} path={target_dir.name}\n",
             encoding="utf-8",
         )
+
+
+def count_evidence_files(root: Path) -> int:
+    return sum(1 for path in root.rglob("*") if path.is_file())
 
 
 def collect_output_sizes(root: Path) -> dict[str, int]:

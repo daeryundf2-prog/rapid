@@ -1033,6 +1033,56 @@
 
 ### Fixed
 
+- Slop-audit fixes (2026-12-25), each with a regression test:
+  - Shell shortcuts (`shell-shortcut`) no longer cite `artifact_type:recent-shortcut` in their uplift `source_refs`.
+  - A registry hive string pivot reports `string_limit_reached` when the 250-string cap was hit, also when a filtered
+    password was among them. Deleted-cell rows describe the whole-hive cell walk instead of the old 16 MiB / 500-record
+    scanner (`large_data_controls.reader`, limits `null`). `.reg` exports disclose their depth row caps, key budget,
+    oversized values and decoder errors in the registry summary (`reg_export_depth`).
+  - `Windows.edb` inventory rows carry `modified_at` as ISO text instead of epoch seconds.
+  - A duplicate search-hit group containing hit 0 keeps representative index 0 (it was `-1`); entity pivots needing
+    merge/split review are `high` in the analysis assignment queue.
+  - `benchmark --root` computes records per second and stress guidance from the files under the root
+    (`metrics.evidence_file_count`), not from `--file-count`.
+  - The custody validation plan's `external_blocker_catalog` lists custody blockers, not the source-provenance list.
+    The audit-chain plan marks database append-only protection ready when the `audit_event` triggers exist.
+  - A case catalog run record keeps `output_dir` when the summary has no `outputs.summary`. Intake rows with an empty
+    staged or original path no longer raise contamination warnings about the working directory. A validation warning
+    with a lone surrogate no longer fails the warning manifest hash.
+  - KakaoTalk local media signatures read 16 bytes instead of the whole file; two different userdirs no longer pick
+    the first one silently: the error names both accounts and asks for `--userdir`. A ZIP NSRL RDS feed is counted in
+    the files-stage known-good profile.
+  - The files scan's top-level #77 gate is the duplicate assessment's own gate, as on resume. The silent-failure
+    detector is part of the review workflow stage. Streaming-parser rows read the extract step counts.
+  - Review carryover opens case DBs on Windows network shares (`file:////server/share` URIs). The email
+    deleted-folder rule uses the acquisition time the run's case DB records when run as an analysis.
+    `summarize-smoke.py` fails a damaged smoke JSON check instead of crashing before writing the summary.
+  - EVTX chunk header checksums cover bytes 0-120 and 128-512 as the format defines; intact chunks read `matched`
+    instead of `present-unmatched-or-algorithm-variant` and no longer raise `evtx-chunk-checksum-unmatched`. Fully
+    decoded live records are no longer `validation_required` with the `native-record-validation-required` blocker. A
+    JSON export holding one event object under `events` gives that event, and a catalog provider named `Any` applies
+    only to that provider (no wildcard).
+  - Volatility netscan rows with an IPv6 loopback or unspecified address (`::`, `::1`, `[::1]:443`) are local, not
+    `external-network-connection`.
+  - Manifest hashes change for newly written rows: the iOS backup parser manifest's `backup_scope.risk_flag_counts`
+    holds the scope profile's counts (it was always `{}`), and the cloud export import manifest's
+    `provider_strategy.expected_source_pivots` / `source_scope_blockers` hold the strategy profile's pivots and
+    blockers (they were always `[]`).
+  - The Prefetch execution depth manifest counts every referenced path, not the 200 kept inline. The SRUM database
+    row discloses how many row candidates it emits (`native_srum_row_candidates_emitted`, at most 20) and whether it
+    left some out (`native_srum_row_candidates_truncated`).
+  - `GET /api/runs` names the evidence system's IANA time zone (`evidence_timezone`) when the registry zone name is a
+    known Windows zone (the map now covers the common CLDR names), and the console uses it as the default display zone
+    and for the CSV "가정: 증거 시간대" column. An unknown name leaves the default at local time; no fixed offset that
+    ignores daylight saving is guessed. The paginated `bounded_dom_window_contract` checks the 1000-row page limit, and
+    a thumbnail whose cache write fails no longer leaves a `.tmp` file in the output's thumbs folder.
+  - Console: AXIOM-preset analysis grids keep their catalogue family columns (타임스탬프 불일치 and others); a
+    `Windows.edb` page candidate without candidates is titled by its file; plan polls send the console session
+    header; a 404 from `/analyses` shows the server's reason instead of "이 서버는 분석 작업을 지원하지 않습니다";
+    the viewer window follows tag and verdict changes of its row; a timeline event's source record is reloaded after
+    a re-import; a confirmation that cannot be shown cancels 모두 취소 / 런 취소; Home and End work in the row menu;
+    the case picker reads 일부 완료 for a partial run; a digest copy that failed says so. The never-sent
+    "손상된 지표 n개 제외" notice is gone.
 - File times of FAT, exFAT and ISO 9660 images extracted with Sleuth Kit were called UTC, so Korean local times were
   nine hours off in the timeline and the report, and the day of the last access became midnight UTC. They are the times
   the volume records now, as with the built-in reader: a zone only where exFAT records one. Affected were raw, split and

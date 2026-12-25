@@ -71,7 +71,7 @@ beforeEach(() => {
       { run_id: RUN, status: "completed", request: { root: "C:/ev/case1" } },
     ] as unknown as RunWithProgress[],
   });
-  useAnalysisStore.setState({ runId: null, analyses: [], available: true, dialog: null });
+  useAnalysisStore.setState({ runId: null, analyses: [], dialog: null });
 });
 afterEach(() => {
   cleanup();

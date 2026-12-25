@@ -2470,9 +2470,9 @@ class RapidTriageCaseDatabaseTests(unittest.TestCase):
                 export["audit_integrity"]["immutable_audit_report_grade_validation_plan_hash"],
                 audit_plan["validation_plan_sha256"],
             )
-            self.assertEqual(audit_plan["ready_slot_count"], 6)
-            self.assertGreaterEqual(audit_plan["blocking_slot_count"], 6)
-            self.assertEqual(export["audit_integrity"]["report_grade_ready_slot_count"], 6)
+            self.assertEqual(audit_plan["ready_slot_count"], 7)
+            self.assertGreaterEqual(audit_plan["blocking_slot_count"], 5)
+            self.assertEqual(export["audit_integrity"]["report_grade_ready_slot_count"], 7)
             self.assertEqual(export["audit_integrity"]["report_grade_blocking_slot_count"], audit_plan["blocking_slot_count"])
             audit_ready_slots = {slot["slot_id"] for slot in audit_plan["ready_slots"]}
             audit_blocking_slots = {slot["slot_id"] for slot in audit_plan["blocking_slots"]}

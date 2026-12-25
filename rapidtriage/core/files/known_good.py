@@ -185,6 +185,12 @@ def expand_known_good_hash_feed_paths(paths: Sequence[str | Path]) -> list[Path]
     return expanded
 
 
+def is_nsrl_rds_feed(summary: Mapping[str, object]) -> bool:
+    """An NSRL RDS feed: a plain RDS CSV, or a ZIP whose parsed member had the RDS header."""
+    feed_format = summary.get("format")
+    return feed_format == "nsrl-rds-csv" or (feed_format == "zip" and bool(summary.get("nsrl_rds_header_detected")))
+
+
 def build_known_good_index_payload(paths: Sequence[str | Path]) -> dict[str, object]:
     known_good_index = load_known_good_hash_feeds(paths)
     records: list[dict[str, object]] = []
@@ -216,14 +222,12 @@ def build_known_good_index_payload(paths: Sequence[str | Path]) -> dict[str, obj
         "nsrl_rds_feed_count": sum(
             1
             for item in known_good_index.get("feed_summaries", [])
-            if isinstance(item, Mapping)
-            and (item.get("format") == "nsrl-rds-csv" or (item.get("format") == "zip" and item.get("nsrl_rds_header_detected")))
+            if isinstance(item, Mapping) and is_nsrl_rds_feed(item)
         ),
         "nsrl_rds_row_count": sum(
             int(item.get("row_count") or 0)
             for item in known_good_index.get("feed_summaries", [])
-            if isinstance(item, Mapping)
-            and (item.get("format") == "nsrl-rds-csv" or (item.get("format") == "zip" and item.get("nsrl_rds_header_detected")))
+            if isinstance(item, Mapping) and is_nsrl_rds_feed(item)
         ),
         "zip_feed_count": sum(
             1 for item in known_good_index.get("feed_summaries", []) if isinstance(item, Mapping) and item.get("format") == "zip"
@@ -698,7 +702,7 @@ def apply_known_good_hash_profile(
             continue
         feed_format = str(summary.get("format") or "unknown")
         feed_format_counts[feed_format] = feed_format_counts.get(feed_format, 0) + 1
-        if feed_format == "nsrl-rds-csv":
+        if is_nsrl_rds_feed(summary):
             nsrl_rds_feed_count += 1
             nsrl_rds_row_count += int(summary.get("row_count") or 0)
     profile_core = {

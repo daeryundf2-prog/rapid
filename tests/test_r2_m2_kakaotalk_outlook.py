@@ -773,6 +773,20 @@ class R2FixEmailTests(unittest.TestCase):
     def test_m15_future_dated_spam_does_not_hide_recent_deletion(self) -> None:
         self.run_regression_case("future_dated_spam")
 
+    def test_deleted_folder_recent_ignores_messages_after_the_recorded_acquisition(self) -> None:
+        self.run_regression_case("acquisition_time_cutoff")
+
+    def test_latest_acquisition_time_reads_the_case_db_records(self) -> None:
+        from rapidtriage.core.triage_rules.engine import latest_acquisition_time
+
+        records = [
+            {"acquisition_started_at": "2020-05-30T00:00:00Z", "acquisition_completed_at": ""},
+            {"acquisition_started_at": "2020-05-31T00:00:00Z", "acquisition_completed_at": "2020-06-01T00:00:00Z"},
+            {"acquisition_started_at": "", "acquisition_completed_at": "not a time"},
+        ]
+        self.assertEqual(latest_acquisition_time(records), "2020-06-01T00:00:00+00:00")
+        self.assertIsNone(latest_acquisition_time([]))
+
     def test_m23_x500_sender_uses_smtp_property_in_rules(self) -> None:
         self.run_regression_case("x500_sender")
 

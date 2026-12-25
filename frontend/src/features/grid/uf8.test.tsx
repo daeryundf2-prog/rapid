@@ -352,16 +352,15 @@ describe("D1 follow-up: partial flag coverage and run-stage ids", () => {
       flags: { total: 3, by_grade: { B: 3 }, by_rule: [], source: { status: "joined", ...source } },
     }) as never;
 
-  it("coverage=partial names the unread sources in Korean, the reason and skipped flags", () => {
+  it("coverage=partial names the unread sources in Korean and the reason", () => {
     const tree = partialTree({
       coverage: "partial",
       incomplete_sources: ["eventlog", "files:candidates", "analysis:abc"],
       reason: "행 소스를 읽는 중 오류가 났습니다",
-      skipped_flags: 2,
       analysis_id: "run-triage-flags-20261017T010203123456Z",
     });
     expect(flagsPartialNotice(tree)).toBe(
-      "특이사항 분석이 일부 소스를 읽지 못했습니다 (EVTX 이벤트 로그, 파일 후보, 분석 결과(abc)): 행 소스를 읽는 중 오류가 났습니다 · 손상된 지표 2개 제외",
+      "특이사항 분석이 일부 소스를 읽지 못했습니다 (EVTX 이벤트 로그, 파일 후보, 분석 결과(abc)): 행 소스를 읽는 중 오류가 났습니다",
     );
     // Still a usable (joined) set: not "unavailable", and the tree section carries the notice.
     expect(flagsUnavailableReason(tree)).toBeUndefined();
@@ -369,10 +368,11 @@ describe("D1 follow-up: partial flag coverage and run-stage ids", () => {
     expect(flagsSectionNode(tree).count).toBe(3);
   });
 
-  it("a complete set has no notice; skipped flags alone are still reported", () => {
+  it("a complete set has no notice; `/tree` never reports skipped flags", () => {
     expect(flagsPartialNotice(partialTree({ coverage: "complete" }))).toBeUndefined();
     expect(flagsPartialNotice(partialTree({}))).toBeUndefined();
-    expect(flagsPartialNotice(partialTree({ skipped_flags: 4 }))).toBe("특이사항 · 손상된 지표 4개 제외");
+    // WHY: /tree never builds the flag row index, so its source schema has no skipped_flags.
+    expect(flagsPartialNotice(partialTree({ skipped_flags: 4 }))).toBeUndefined();
   });
 
   it("a timestamped run-stage analysis id (run-triage-flags-<µs>) is an ordinary joined source", () => {

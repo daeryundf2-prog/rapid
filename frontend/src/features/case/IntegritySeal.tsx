@@ -14,7 +14,7 @@ import { Popover } from "../../components/Popover";
 import { Icon, type IconName } from "../../icons";
 import { useTimezone } from "../../state/hooks";
 import { useAppStore } from "../../state/store";
-import { copyText } from "../../utils/clipboard";
+import { writeClipboard } from "../../utils/clipboard";
 import { formatGridTime } from "../../utils/time";
 import { useRunCaseLink } from "./caseLink";
 import {
@@ -117,7 +117,7 @@ function CopyDigest({ label, value }: { label: string; value: string }) {
       aria-label={`${label} 복사`}
       title={`${label} 복사`}
       onClick={() =>
-        void copyText(value).then(
+        void writeClipboard(value).then(
           () => announce(`${label}를 복사했습니다`),
           () => announce(`${label}를 복사하지 못했습니다`, { politeness: "assertive" }),
         )

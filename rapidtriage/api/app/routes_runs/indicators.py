@@ -12,9 +12,10 @@ from ....core.indicators import (
 )
 from ....core.jobs import RunJobStore
 from ..case_workspace import checked_local_path
+from ..constants import DEFAULT_PAGE_LIMIT, MAX_PAGE_LIMIT
 from ..helpers import get_named_output
 from ..list_view import parse_view, project_page
-from ..pagination import DEFAULT_PAGE_LIMIT, MAX_PAGE_LIMIT, paginate_payload
+from ..pagination import paginate_payload
 from ..query_filters import strict_query_filters, with_applied_filters
 from ..text_filter import (
     combine_predicates,

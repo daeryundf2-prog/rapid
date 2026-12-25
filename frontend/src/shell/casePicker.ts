@@ -21,20 +21,6 @@ export interface CaseOption {
   tone: string;
 }
 
-const STATUS_LABEL: Record<string, string> = {
-  queued: "대기",
-  running: "실행 중",
-  completed: "완료",
-  failed: "실패",
-  cancelled: "취소됨",
-  canceled: "취소됨",
-  interrupted: "중단됨",
-};
-
-export function caseStatusLabel(status: string): string {
-  return STATUS_LABEL[status] ?? status;
-}
-
 /** WHY: the picker and the recent-case list must show one timestamp in the same display zone. */
 export function shortDateTime(iso: string | undefined, tz: TimezoneChoice): string {
   if (!iso || !parseInstant(iso)) return "";

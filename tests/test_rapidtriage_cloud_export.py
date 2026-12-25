@@ -648,6 +648,11 @@ class RapidTriageCloudExportTests(unittest.TestCase):
             self.assertIn("message_id", cloud_manifest["row_pivots"])
             self.assertEqual(len(cloud_manifest["manifest_sha256"]), 64)
             self.assertEqual(mail["details"]["cloud_export_import_manifest_hash"], cloud_manifest["manifest_sha256"])
+            strategy = mail["details"]["cloud_provider_strategy_profile"]
+            self.assertEqual(cloud_manifest["provider_strategy"]["expected_source_pivots"], strategy["expected_row_pivots"])
+            self.assertTrue(cloud_manifest["provider_strategy"]["expected_source_pivots"])
+            self.assertEqual(cloud_manifest["provider_strategy"]["source_scope_blockers"], strategy["blockers"])
+            self.assertIn("provider-export-scope-not-verified", cloud_manifest["provider_strategy"]["source_scope_blockers"])
             google_manifest = mail["details"]["google_takeout_parser_manifest"]
             self.assertEqual(google_manifest["manifest_version"], "google-takeout-parser-manifest-v1")
             self.assertEqual(google_manifest["item_number"], 37)

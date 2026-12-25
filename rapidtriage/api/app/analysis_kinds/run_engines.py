@@ -228,9 +228,13 @@ def _completed_analyses(
 
 
 def triage_inputs(scope: RunScope, *, include_analyses: bool, own_id: str | None = None):
-    """Engine inputs of a run: per-kind artifacts outputs, the files output and completed analyses some rule reads."""
+    """Engine inputs of a run: per-kind artifacts outputs, the files output, completed analyses some rule reads
+    and the acquisition time the run's case DB records."""
+    from ....core.case_db.reading import CaseDatabaseUnreadableError
+    from ....core.case_db.run_locator import canonical_run_case
+    from ....core.source_handling import acquisition_records
     from ....core.triage_rules import load_catalog
-    from ....core.triage_rules.engine import TriageInputs, build_rules
+    from ....core.triage_rules.engine import TriageInputs, build_rules, latest_acquisition_time
     from ....core.triage_rules.stage import TRIAGE_ANALYSIS_KIND
 
     artifacts, files_path = _run_row_outputs(scope)
@@ -242,7 +246,17 @@ def triage_inputs(scope: RunScope, *, include_analyses: bool, own_id: str | None
             for row in _completed_analyses(scope, skipped_kinds=(TRIAGE_ANALYSIS_KIND,), own_id=own_id)
             if any(rule.accepts("analysis", row[1], f"{row[1]}-row") for rule in rules)
         ]
-    return TriageInputs(output_dir=scope.output_dir, artifact_payloads=artifacts, files_path=files_path, analyses=analyses)
+    try:
+        acquisitions = acquisition_records(*canonical_run_case(scope.summary, scope.run_id))
+    except CaseDatabaseUnreadableError:
+        acquisitions = []
+    return TriageInputs(
+        output_dir=scope.output_dir,
+        artifact_payloads=artifacts,
+        files_path=files_path,
+        analyses=analyses,
+        acquisition_time=latest_acquisition_time(acquisitions),
+    )
 
 
 def run_triage_flags_kind(ctx: AnalysisContext) -> None:

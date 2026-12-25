@@ -3252,6 +3252,29 @@ class RapidTriageOpsTests(unittest.TestCase):
             self.assertIn("web-api", check_names)
             self.assertTrue((smoke_dir / "smoke-summary.md").is_file())
 
+    def test_smoke_summary_script_fails_a_truncated_json_check_and_still_writes_the_summary(self) -> None:
+        with tempfile.TemporaryDirectory() as tmp_dir:
+            smoke_dir = Path(tmp_dir) / "smoke"
+            smoke_dir.mkdir()
+            (smoke_dir / "doctor.json").write_text('{"status": "o', encoding="utf-8")
+            (smoke_dir / "sample-search.json").write_text(json.dumps({"match_count": 1}), encoding="utf-8")
+
+            result = subprocess.run(
+                [sys.executable, "scripts/summarize-smoke.py", str(smoke_dir)],
+                cwd=Path(__file__).resolve().parent.parent,
+                encoding="utf-8", text=True,
+                capture_output=True,
+                check=False,
+            )
+
+            self.assertEqual(result.returncode, 1, result.stderr)
+            self.assertNotIn("Traceback", result.stderr)
+            summary = json.loads((smoke_dir / "smoke-summary.json").read_text(encoding="utf-8"))
+            checks = {row["name"]: row["status"] for row in summary["checks"]}
+            self.assertEqual(checks["doctor"], "fail")
+            self.assertEqual(checks["search"], "pass")
+            self.assertTrue((smoke_dir / "smoke-summary.md").is_file())
+
     def test_release_evidence_script_reports_pass_for_complete_evidence(self) -> None:
         with tempfile.TemporaryDirectory() as tmp_dir:
             root = Path(tmp_dir)

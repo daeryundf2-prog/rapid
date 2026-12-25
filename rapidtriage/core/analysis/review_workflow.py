@@ -62,7 +62,7 @@ def _entity_queue_rows(entities: Mapping[str, object]) -> Iterable[dict[str, obj
             "lane_id": "entities",
             "source_id": source_id,
             "title": f"{row.get('type') or 'entity'} pivot",
-            "priority": "high" if row.get("merge_split_candidate") else "normal",
+            "priority": "high" if row.get("merge_split_review_required") else "normal",
             "count": int(row.get("count") or 0),
             "source_viewer_locator": {
                 "viewer": "search-entity-review",

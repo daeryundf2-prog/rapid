@@ -140,7 +140,7 @@ function SnapshotActions({ job }: { job: AnalysisState }) {
 }
 
 function NodePane({ runId, node, routedId }: { runId: string; node: AnalysisNodeDef; routedId?: string }) {
-  const { analyses, unavailable, error } = useAnalyses(runId);
+  const { analyses, error } = useAnalyses(runId);
   const { timezone } = useTimezone();
   const patchRoute = useAppStore((s) => s.patchRoute);
   const jobs = useMemo(
@@ -168,16 +168,14 @@ function NodePane({ runId, node, routedId }: { runId: string; node: AnalysisNode
             compare, say) gets its own summary / truncated reason, and the newest one a short line. */}
         <p className="analysis-last" data-testid="analysis-last">
           <Icon name={nodeStateIcon((viewingOlder ? selected : last)?.status ?? null)} />
-          {unavailable
-            ? "이 서버는 분석 작업을 지원하지 않습니다"
-            : viewingOlder
-              ? lastStateText(selected, timezone, { prefix: "보고 있는 실행", withError: false })
-              : lastStateText(last, timezone, {
-                  // The selected failed job's reason has its own line below the history.
-                  withError: last?.analysis_id !== selected?.analysis_id,
-                })}
+          {viewingOlder
+            ? lastStateText(selected, timezone, { prefix: "보고 있는 실행", withError: false })
+            : lastStateText(last, timezone, {
+                // The selected failed job's reason has its own line below the history.
+                withError: last?.analysis_id !== selected?.analysis_id,
+              })}
         </p>
-        {!unavailable && viewingOlder && last ? (
+        {viewingOlder && last ? (
           <p className="analysis-desc" data-testid="analysis-latest">
             {lastStateText(last, timezone, { prefix: "최신 실행" })}
           </p>
@@ -210,9 +208,7 @@ function NodePane({ runId, node, routedId }: { runId: string; node: AnalysisNode
         </div>
       ) : (
         <p className="pane-empty" data-testid="analysis-empty">
-          {unavailable
-            ? "이 서버는 분석 작업을 지원하지 않습니다."
-            : "아직 실행하지 않았습니다 · 처리 단계의 추가 분석 카드에서 시작하세요."}
+          아직 실행하지 않았습니다 · 처리 단계의 추가 분석 카드에서 시작하세요.
         </p>
       )}
     </section>

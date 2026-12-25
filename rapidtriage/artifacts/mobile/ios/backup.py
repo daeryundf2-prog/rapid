@@ -615,7 +615,7 @@ def build_ios_backup_parser_manifest(
             "manifest_row_count": scope_profile.get("manifest_row_count"),
             "domain_count": scope_profile.get("domain_count"),
             "top_domains": scope_profile.get("top_domains", []),
-            "risk_flag_counts": scope_profile.get("risk_flag_counts", {}),
+            "risk_flag_counts": scope_profile.get("risk_counts", {}),
         },
         "backup_root": {
             "required_files_present": bool(root_profile.get("required_files_present")),

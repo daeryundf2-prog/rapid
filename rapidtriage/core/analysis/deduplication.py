@@ -161,7 +161,7 @@ def build_search_dedup_manifest(
                 }
             )
             member_hash_count += 1
-        representative_index = int(group.get("representative_index") or -1)
+        representative_index = int(group.get("representative_index", -1))
         group_core = {
             "group_index": group_index,
             "group_id": str(group.get("group_id") or ""),

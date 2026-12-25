@@ -478,5 +478,8 @@ def _event_list(path: Path) -> Iterable[object]:
         return payload
     if isinstance(payload, Mapping):
         rows = next((payload[key] for key in EVENT_LIST_KEYS if payload.get(key)), None)
-        return rows if isinstance(rows, (list, Mapping)) else [payload]
+        if isinstance(rows, list):
+            return rows
+        # WHY: a JSON export format of one event may hold that event object itself under ``events``, not a list of one.
+        return [rows] if isinstance(rows, Mapping) else [payload]
     return []

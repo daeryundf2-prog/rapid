@@ -11,10 +11,10 @@ from ....core.jobs import RunJobStore
 from ..artifact_family import FamilySelection
 from ..artifact_filter import normalize_channel_filter, parse_field_filters
 from ..artifact_sort import StaleSortIndex
+from ..constants import DEFAULT_PAGE_LIMIT, MAX_PAGE_LIMIT
 from ..finished_runs import get_finished_job
 from ..helpers import get_job, get_output_path, run_output_dir_or_none
 from ..list_view import parse_view
-from ..pagination import DEFAULT_PAGE_LIMIT, MAX_PAGE_LIMIT
 from ..query_filters import strict_query_filters, with_applied_filters
 from ..row_conditions import RowConditions
 from ..text_filter import parse_text_query_or_422

@@ -601,7 +601,7 @@ def build_evtx_with_checked_chunk(record_id: int, timestamp: datetime, strings: 
     chunk[48:52] = free_space_offset.to_bytes(4, "little")
     chunk[512:free_space_offset] = record
     chunk[52:56] = _fixture_crc32(chunk[512:free_space_offset]).to_bytes(4, "little")
-    chunk[124:128] = _fixture_crc32(chunk[:120]).to_bytes(4, "little")
+    chunk[124:128] = _fixture_crc32(bytes(chunk[:120]) + bytes(chunk[128:512])).to_bytes(4, "little")
     return bytes(header) + bytes(chunk)
 
 

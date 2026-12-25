@@ -298,10 +298,7 @@ def native_evtx_recovery_reportability_decision(
 
 
 def native_evtx_validation_required(binxml_status: str, recovery_context: Mapping[str, object]) -> bool:
-    return bool(recovery_context.get("validation_required")) or binxml_status not in {
-        "basic-rendered",
-        "template-substituted-partial",
-    }
+    return bool(recovery_context.get("validation_required")) or binxml_status not in EVTX_FIELD_DECODED_STATUSES
 
 
 def native_evtx_validation_reasons(binxml_status: str, recovery_context: Mapping[str, object]) -> list[str]:

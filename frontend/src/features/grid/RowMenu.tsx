@@ -229,9 +229,10 @@ export function RowMenu({ id, anchor, context, onClose, onDisabled }: RowMenuPro
         } else if (event.key === "ArrowUp") {
           event.preventDefault();
           move(-1, target);
-        } else if (event.key === "Home") {
+        } else if (event.key === "Home" || event.key === "End") {
           event.preventDefault();
-          move(-1000, target);
+          const nodes = ref.current?.querySelectorAll<HTMLElement>("[role=menuitem]");
+          nodes?.[event.key === "Home" ? 0 : nodes.length - 1]?.focus();
         }
       }}
     >

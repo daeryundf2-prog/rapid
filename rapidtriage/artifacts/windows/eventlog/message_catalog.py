@@ -404,11 +404,6 @@ def event_message_catalog_entry(
             continue
         if "catalog_provider" not in entry or entry["catalog_provider"] in keys:
             return entry
-    wildcard = catalog.get("*") or catalog.get("any")
-    if isinstance(wildcard, Mapping):
-        entry = wildcard.get(normalized_event_id)
-        if isinstance(entry, Mapping) and entry.get("message"):
-            return entry
     return None
 
 

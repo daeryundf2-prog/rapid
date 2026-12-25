@@ -337,8 +337,10 @@ def build_contamination_report_grade_validation_plan(
 def _source_warnings(row: sqlite3.Row, metadata: Mapping[str, object]) -> list[dict[str, object]]:
     """Contamination signs of one evidence source: its acquisition metadata, permissions and layout."""
     citation_id = str(row["citation_id"])
-    original = Path(str(row["original_path"] or "")).expanduser()
-    staged = Path(str(row["staged_path"] or "")).expanduser()
+    original_text = str(row["original_path"] or "")
+    staged_text = str(row["staged_path"] or "")
+    original = Path(original_text).expanduser()
+    staged = Path(staged_text).expanduser()
     warnings: list[dict[str, object]] = []
 
     def warn(warning_type: str, path: Path, **extra: str) -> None:
@@ -356,15 +358,24 @@ def _source_warnings(row: sqlite3.Row, metadata: Mapping[str, object]) -> list[d
             original,
             metadata_citation_id=str(metadata.get("citation_id") or ""),
         )
+    # WHY: intake rows store staged_path='' (intake.py) and Path('') is the working directory, so an empty path
+    # must not be stat'ed or compared, or the evidence check reports the analyst's cwd as a contamination source.
+    if not original_text:
+        return warnings
     try:
-        if str(row["original_path"] or ""):
-            # WHY: exists() is False for an unplugged or deleted source, so without this stat the evidence would pass every check below unseen.
-            original.stat()
+        # WHY: exists() is False for an unplugged or deleted source, so without this stat the evidence would pass every check below unseen.
+        original.stat()
         if original.exists() and os.access(original, os.W_OK):
             warn("writable-source-permission", original)
         if original.exists() and original.is_dir() and (original / "rapidtriage-run-summary.json").exists():
             warn("rapidtriage-output-inside-evidence-root", original)
-        if original.exists() and original.is_dir() and staged.exists() and is_relative_to(staged.resolve(), original.resolve()):
+        if (
+            staged_text
+            and original.exists()
+            and original.is_dir()
+            and staged.exists()
+            and is_relative_to(staged.resolve(), original.resolve())
+        ):
             warn("staged-output-under-evidence-root", staged)
         if original.exists() and original.is_file() and original.stat().st_size == 0:
             warn("zero-byte-source", original)

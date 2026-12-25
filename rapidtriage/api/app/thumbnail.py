@@ -7,6 +7,7 @@ original stays the reference for any reportable finding.
 
 from __future__ import annotations
 
+import contextlib
 import hashlib
 import io
 import os
@@ -223,6 +224,7 @@ def cached_thumbnail(
         if cache_path.is_file():
             return cache_path, None
         data = render(source_path, size)
+        temp_name = None
         try:
             cache_path.parent.mkdir(parents=True, exist_ok=True)
             fd, temp_name = tempfile.mkstemp(dir=cache_path.parent, suffix=".tmp")
@@ -231,5 +233,8 @@ def cached_thumbnail(
             os.replace(temp_name, cache_path)
             return cache_path, None
         except OSError:
+            if temp_name is not None:
+                with contextlib.suppress(OSError):
+                    os.unlink(temp_name)
             return None, data
     return None, render(source_path, size)

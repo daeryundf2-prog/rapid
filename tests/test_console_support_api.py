@@ -2,11 +2,13 @@
 
 from __future__ import annotations
 
+import datetime as dt
 import hashlib
 import json
 import tempfile
 import unittest
 from pathlib import Path
+from zoneinfo import ZoneInfo
 
 from fastapi.testclient import TestClient
 
@@ -14,6 +16,7 @@ from rapidtriage.api.app import create_app
 from rapidtriage.api.app.run_problems import build_run_problems, problem_level_counts
 from rapidtriage.core.bundle import archive_sha256_path, recorded_archive_sha256
 from rapidtriage.core.jobs import RunJob, RunJobStore, RunRequest
+from rapidtriage.core.timeline.timezones import evidence_display_zone
 from tests import crash_log_sandbox  # noqa: F401 - crash reports stay in a temp dir
 
 
@@ -90,6 +93,35 @@ class ConsoleSupportTests(unittest.TestCase):
         self.assertEqual(shown["total"], sum(group["count"] for group in shown["groups"]))
         self.assertEqual(listed, {"error": 9, "warning": 1})
         self.assertEqual(problem_level_counts({}), {"error": 0, "warning": 0})
+
+    def test_the_run_list_names_the_evidence_zone_the_console_shows_times_in(self) -> None:
+        out = self.base / "out"
+        out.mkdir()
+        summary = out / "rapidtriage-run-summary.json"
+        zone = {"name": "Korea Standard Time", "utc_offset": "+09:00", "bias_minutes": -540}
+        summary.write_text(json.dumps({
+            "mode": "fraud", "root": str(self.base), "output_dir": str(out),
+            "outputs": {"summary": str(summary)}, "steps": [],
+            "disclosures": {"timezone": {"evidence_timezone": zone}},
+        }), encoding="utf-8")
+        store = RunJobStore()
+        self.addCleanup(store._executor.shutdown)
+        store.import_completed_run(out)
+        listed, = TestClient(create_app(store, require_auth=False)).get("/api/runs").json()["runs"]
+        self.assertEqual(listed["evidence_timezone"], "Asia/Seoul")
+
+        def shown(name: str, offset: str) -> str | None:
+            return evidence_display_zone({"disclosures": {"timezone": {"evidence_timezone": {"name": name, "utc_offset": offset}}}})
+
+        # WHY: evidence acquired in January reports ActiveTimeBias -660; a July wall clock is still UTC+10 in Sydney.
+        sydney = shown("AUS Eastern Standard Time", "+11:00")
+        self.assertEqual(sydney, "Australia/Sydney")
+        july = dt.datetime(2024, 7, 1, 10, 0, tzinfo=ZoneInfo(sydney))
+        self.assertEqual(july.astimezone(dt.timezone.utc).isoformat(), "2024-07-01T00:00:00+00:00")
+        self.assertEqual(shown("Israel Standard Time", "+03:00"), "Asia/Jerusalem")
+        # WHY: an unknown Windows zone name must not become a fixed-offset zone that ignores daylight saving in evidence times.
+        self.assertIsNone(shown("Synthetic Standard Time", "+09:00"))
+        self.assertIsNone(evidence_display_zone({"disclosures": {"timezone": {"evidence_timezone": None}}}))
 
     def test_a_failed_run_without_results_is_explained_in_korean(self) -> None:
         store = RunJobStore()

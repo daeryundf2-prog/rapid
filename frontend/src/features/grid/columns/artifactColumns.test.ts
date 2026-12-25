@@ -503,6 +503,10 @@ describe("summary rules (§4.3)", () => {
         "C:/.../Windows.edb",
       ),
     ).toEqual({ title: "https://example.test/x", detail: "페이지 42" });
+    expect(summarizeArtifact("windows-search-edb-page-candidate", {}, "C:/case/Windows.edb")).toEqual({
+      title: "Windows.edb",
+      detail: "",
+    });
     // KakaoTalk memory residue.
     expect(
       summarizeArtifact(

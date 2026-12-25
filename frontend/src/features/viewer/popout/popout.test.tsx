@@ -215,6 +215,25 @@ describe("main window host (U-F2)", () => {
     expect(received).toHaveLength(count);
   });
 
+  it("a tag or verdict change on the open row reaches the window (not deduplicated away)", () => {
+    const bus = makeBus();
+    setChannelFactory(bus.factory);
+    vi.stubGlobal("BroadcastChannel", class {});
+    vi.spyOn(window, "open").mockReturnValue(fakePopup() as unknown as Window);
+    openViewerPopout();
+    act(() => useAppStore.getState().setViewerTarget(target, { row }));
+    const other = bus.peer();
+    const received: Array<{ row: GridRow }> = [];
+    other.onmessage = (event) => received.push(event.data);
+
+    act(() => useAppStore.setState({ viewerRow: { ...row, tags: ["중요"] } }));
+    expect(received).toHaveLength(1);
+    expect(received[0]?.row.tags).toEqual(["중요"]);
+    act(() => useAppStore.setState({ viewerRow: { ...row, tags: ["중요"], reviewStatus: "relevant" } }));
+    expect(received).toHaveLength(2);
+    expect(received[1]?.row.reviewStatus).toBe("relevant");
+  });
+
   it("the popup closing (× or 되돌리기) brings the pane back; blocked popups say why", () => {
     const bus = makeBus();
     setChannelFactory(bus.factory);

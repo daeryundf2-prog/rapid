@@ -69,17 +69,16 @@ SOURCE_PROVENANCE_GAP_ID = "#90"
 SOURCE_PROVENANCE_REPORT_GRADE_VALIDATION_PLAN_VERSION = "source-provenance-report-grade-validation-plan-v1"
 
 
-SOURCE_PROVENANCE_REPORT_GRADE_BLOCKERS = [
-    "trusted-report-provenance-manifest-diff-missing",
-    "all-parser-provenance-corpus-required",
-    "final-report-template-provenance-review-required",
-    "source-citation-viewer-roundtrip-required",
-    "offset-locator-trusted-diff-required",
-    "parser-version-release-lock-required",
-]
-
-
 CUSTODY_TRUSTED_DIFF_BLOCKER_86 = "trusted-custody-event-manifest-diff-missing"
+
+
+CUSTODY_REPORT_GRADE_BLOCKERS = [
+    CUSTODY_TRUSTED_DIFF_BLOCKER_86,
+    "signed-custody-handoff-required",
+    "acquisition-device-metadata-required",
+    "write-blocker-metadata-required",
+    "lab-custody-policy-required",
+]
 
 
 ACQUISITION_HASH_TRUSTED_DIFF_BLOCKER_87 = "trusted-acquisition-hash-manifest-diff-missing"

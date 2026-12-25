@@ -22,7 +22,7 @@ import { useAppStore } from "../../state/store";
 import { useGridLocalStore } from "../grid/adapter";
 import { isRecord } from "../grid/columns/common";
 import { kindLabel, nodeOfKind } from "./kinds";
-import { ANALYSES_UNAVAILABLE_REASON, analysesFor, analysesQueryKey, useAnalysisStore } from "./store";
+import { analysesFor, analysesQueryKey, useAnalysisStore } from "./store";
 
 export const RUN_NOT_FINISHED_REASON = "처리 작업이 끝난(완료·실패) 뒤에만 분석을 실행할 수 있습니다";
 export const ALREADY_RUNNING_REASON = "이미 실행 중인 분석이 있습니다";
@@ -49,8 +49,6 @@ export function runDisabledReason(
   ctx: Pick<CommandContext, "runId">,
 ): string | undefined {
   if (!ctx.runId) return NO_RUN_REASON;
-  const store = useAnalysisStore.getState();
-  if (store.runId === ctx.runId && !store.available) return ANALYSES_UNAVAILABLE_REASON;
   const run = currentRun(useAppStore.getState());
   const status = run ? String(run.status ?? "") : "";
   if (run && status !== "completed" && status !== "failed") return RUN_NOT_FINISHED_REASON;

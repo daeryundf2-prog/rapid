@@ -15,6 +15,7 @@ from ..artifact_filter import (
     files_page_base,
     filter_files_by_category,
 )
+from ..constants import DEFAULT_PAGE_LIMIT, MAX_PAGE_LIMIT
 from ..deleted_files import DELETED_SCOPE, deleted_file_rows
 from ..evidence_response import EvidencePath
 from ..files_ntfs import join_files_page, ntfs_si_modified_resolver
@@ -40,12 +41,7 @@ from ..json_rows import (
     large_output_index,
 )
 from ..list_view import parse_view, project_page
-from ..pagination import (
-    DEFAULT_PAGE_LIMIT,
-    MAX_PAGE_LIMIT,
-    paginate_payload,
-    with_record_index,
-)
+from ..pagination import paginate_payload, with_record_index
 from ..query_filters import strict_query_filters
 from ..row_conditions import RowConditions, needs_ntfs_time
 from ..text_filter import (

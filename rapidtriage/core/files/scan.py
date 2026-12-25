@@ -77,7 +77,6 @@ from .duplicate_groups import (
 )
 from .duplicate_report import (
     build_duplicate_content_manifest,
-    duplicate_content_core_accuracy_gates,
     duplicate_detection_assessment,
 )
 from .known_good import (
@@ -229,6 +228,11 @@ def run_files_scan(
     )
     hash_cache_manifest = build_hash_cache_manifest(scope=input_root.root_path.resolve())
     hash_cache_profile = hash_cache_assessment(cache_manifest=hash_cache_manifest)
+    duplicate_assessment = duplicate_detection_assessment(
+        duplicates.groups,
+        duplicate_manifest=duplicate_content_manifest,
+        fuzzy_text_groups=duplicates.text_groups,
+    )
     payload = {
         "command": "files",
         "root": str(input_root.root_path),
@@ -269,18 +273,12 @@ def run_files_scan(
         "hash_cache_manifest": hash_cache_manifest,
         "hash_cache_assessment": hash_cache_profile,
         "duplicate_content_manifest": duplicate_content_manifest,
-        "duplicate_detection_assessment": duplicate_detection_assessment(
-            duplicates.groups,
-            duplicate_manifest=duplicate_content_manifest,
-            fuzzy_text_groups=duplicates.text_groups,
-        ),
+        "duplicate_detection_assessment": duplicate_assessment,
+        # WHY: the #77 gate must be the assessment's own (with its validation plan hash and ready-slot evidence),
+        # the same gate incremental.py swaps in on resume, so a fresh and a resumed scan report one gate.
         "core_accuracy_gates": [
             *hash_cache_profile["core_accuracy_gates"],
-            *duplicate_content_core_accuracy_gates(
-                duplicates.groups,
-                fuzzy_text_groups=duplicates.text_groups,
-                duplicate_manifest=duplicate_content_manifest,
-            ),
+            *duplicate_assessment["core_accuracy_gates"],
         ],
         "duplicate_content_groups": duplicates.groups,
         "fuzzy_text_duplicate_groups": duplicates.text_groups,

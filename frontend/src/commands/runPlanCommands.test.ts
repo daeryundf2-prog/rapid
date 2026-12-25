@@ -181,6 +181,19 @@ describe("run plan commands", () => {
     expect(calls.map((call) => `${call.method} ${call.url}`)).toEqual(["POST /api/runs/r1/cancel"]);
   });
 
+  it("처리 작업 취소 does not post when the confirm dialog cannot be shown (throws)", async () => {
+    setRun({ progress: { plan_counts: { tasks: 5, completed: 2, running: 2 } } });
+    vi.stubGlobal(
+      "confirm",
+      vi.fn(() => {
+        throw new Error("dialogs blocked");
+      }),
+    );
+    expect(await runCommand("case.cancel")).toEqual({ ok: true });
+    expect(window.confirm).toHaveBeenCalledTimes(1);
+    expect(calls).toHaveLength(0);
+  });
+
   it("이어서 실행 moves to the new run and stays disabled while the request or the retry runs", async () => {
     setRun({ status: "interrupted" });
     let answer: (response: Response) => void = () => undefined;

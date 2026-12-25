@@ -478,7 +478,7 @@ class RapidTriageRunTests(unittest.TestCase):
             {"name": "artifacts-eventlog", "status": "completed", "output": "/case/eventlog.json", "warning_level": "none"},
             {"name": "timeline", "status": "completed", "output": "/case/timeline.json", "warning_level": "none"},
             {
-                "name": "silent-failure-detection",
+                "name": "silent-failure-detector",
                 "status": "completed",
                 "output": "inline",
                 "warning_level": "notice",
@@ -513,6 +513,7 @@ class RapidTriageRunTests(unittest.TestCase):
         self.assertGreaterEqual(contract["analyst_checklist_summary"]["warning_count"], 1)
         self.assertTrue(contract["analyst_checklist_summary"]["next_actions"])
         self.assertEqual(stage_for_step_name("artifacts-eventlog"), "parse")
+        self.assertEqual(stage_for_step_name("silent-failure-detector"), "review")
         self.assertEqual(stage_for_output_name("artifacts_eventlog"), "parse")
         artifact_handoff = output_handoff_for_key("artifacts_eventlog")
         self.assertEqual(artifact_handoff["recommended_viewer"], "artifact-table-viewer")
@@ -526,7 +527,7 @@ class RapidTriageRunTests(unittest.TestCase):
         self.assertEqual(parse_checklist["parse:artifact-rows"]["status"], "ready")
         self.assertIn("artifacts_eventlog", parse_checklist["parse:artifact-rows"]["matched_outputs"])
         review_stage = next(stage for stage in contract["stages"] if stage["id"] == "review")
-        self.assertIn("silent-failure-detection", review_stage["step_names"])
+        self.assertIn("silent-failure-detector", review_stage["step_names"])
         self.assertGreaterEqual(review_stage["warning_count"], 1)
         review_checklist = {item["id"]: item for item in review_stage["analyst_checklist"]}
         self.assertEqual(review_checklist["review:warning-review"]["status"], "warning")
