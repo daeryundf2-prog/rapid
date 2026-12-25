@@ -233,6 +233,7 @@ UX Audit:
 
 ```bash
 python -m unittest discover -s tests
+python -m tests.pytest_style
 python -m ruff check rapidtriage tests scripts
 python -m vulture rapidtriage tests scripts --min-confidence 80
 python -m compileall -q rapidtriage tests scripts

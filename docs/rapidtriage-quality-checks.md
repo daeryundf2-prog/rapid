@@ -16,6 +16,7 @@ coverage grows rather than lowering it.
 
 ```bash
 python -m coverage run -m unittest discover -s tests
+python -m coverage run -m tests.pytest_style
 python -m coverage combine   # merges parallel data files into .coverage
 python -m coverage report    # per-file table; fails under 80% total
 python -m coverage html      # optional browsable report in htmlcov/

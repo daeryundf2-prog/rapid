@@ -67,6 +67,11 @@ jobs:
           RAPIDTRIAGE_REQUIRE_RUST_TEXTDUP: ${{ matrix.os == 'windows-latest' && matrix.python-version == '3.12' && '1' || '' }}
         run: python -m unittest discover -s tests
 
+      - name: Run the pytest-style tests
+        # unittest discover skips test functions outside a TestCase without a word; tests/test_every_test_runs.py
+        # fails when a test is in neither command.
+        run: python -m tests.pytest_style
+
       - name: Show the engines doctor reports
         run: python -m rapidtriage doctor --no-write-probe
 

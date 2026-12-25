@@ -3,6 +3,7 @@
 ## Required Checks
 
 - Run `python -m unittest discover -s tests`.
+- Run `python -m tests.pytest_style` (test functions unittest does not see).
 - Run `python -m compileall -q rapidtriage`.
 - Run `python -m ruff check rapidtriage tests scripts`.
 - Run `python -m vulture rapidtriage tests scripts --min-confidence 80`.
