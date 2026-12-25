@@ -37,6 +37,14 @@ const SEARCH_DEBOUNCE_MS = 200;
 /** Toolbar of a stage (visual-polish S2): 탐색 = full filter popover, 검토 / 보고 = their own controls. */
 export type FilterBarVariant = "explore" | "review" | "report";
 
+export interface ResultCount {
+  count: number | null;
+  loading: boolean;
+  /** The next page of a list whose count is already known is on its way. */
+  loadingMore?: boolean;
+  atLeast?: boolean;
+}
+
 export interface FilterBarProps {
   filterRef: RefObject<HTMLInputElement | null>;
   query: string;
@@ -55,7 +63,7 @@ export interface FilterBarProps {
   /** 열 구성 / 밀도, set inside the 조건 panel (U-F1). */
   display?: DisplaySettings;
   /** Result count at the row's end. */
-  resultCount?: { count: number | null; loading: boolean; atLeast?: boolean };
+  resultCount?: ResultCount;
   /** Overflow at the row's end (열 선택 · 열 필터). */
   trailing?: ReactNode;
   /** Event-log channel group labels of the run (`/tree` `channel_groups`) for the 채널 chip. */
@@ -353,7 +361,7 @@ export function FilterBar(props: FilterBarProps) {
             <div className="popover-actions filter-popover-footer">
               <button
                 type="button"
-                className="button primary"
+                className="button"
                 data-testid="filter-apply"
                 onClick={() => {
                   setPopoverOpen(false);
@@ -456,6 +464,11 @@ export function FilterBar(props: FilterBarProps) {
           {resultText ? (
             <span className="filter-result" title={statusText || undefined} data-testid="filter-result-count">
               {resultText}
+            </span>
+          ) : null}
+          {result?.loadingMore ? (
+            <span className="filter-result" data-testid="grid-loading-more">
+              불러오는 중…
             </span>
           ) : null}
           {props.trailing}

@@ -839,6 +839,7 @@ export function DataGrid(props: DataGridProps = {}) {
                 // WHY: a list that failed to load has no count; "0건" would read as no such evidence.
                 count: cq.isLoading || (cq.error && displayCount === 0) ? null : resultCount,
                 loading: cq.isLoading,
+                loadingMore: cq.isFetching && !cq.fetchingFirstPage,
                 atLeast: countIsLoadedRows,
               }
             : undefined
@@ -1017,6 +1018,7 @@ export function DataGrid(props: DataGridProps = {}) {
         scanned={cq.scanned}
         onLoadMore={loadMore}
         loading={cq.isFetching}
+        failed={Boolean(cq.error) && displayCount === 0}
         scope={cq.category ? categoryScopeText(cq.category) : undefined}
       />
       {extractResult ? (

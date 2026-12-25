@@ -3,7 +3,7 @@ import { DisabledReason } from "../../a11y/primitives";
 import { Popover } from "../../components/Popover";
 import type { GridRow, ReviewStatus } from "../../contracts/collection";
 import { Icon } from "../../icons";
-import { FilterBar, type FilterBarVariant } from "../filters/FilterBar";
+import { FilterBar, type FilterBarVariant, type ResultCount } from "../filters/FilterBar";
 import type { DisplaySettings } from "../filters/FilterPopover";
 import { fieldLabel } from "../viewer/fieldSheets/keyLabels";
 import { isGovernanceKey } from "../viewer/fieldSheets/keys";
@@ -36,7 +36,7 @@ export interface GridToolbarProps {
   extra?: ReactNode;
   /** 열 구성 / 밀도 inside the 조건 panel (U-F1). */
   display?: DisplaySettings;
-  resultCount?: { count: number | null; loading: boolean; atLeast?: boolean };
+  resultCount?: ResultCount;
   /** Row end overflow: the 열 설정 menu (열 선택 · 열 필터). */
   trailing?: ReactNode;
   /** Event-log channel group labels of the run for the 채널 chip. */
@@ -230,7 +230,7 @@ export function ColumnMenu(props: ColumnMenuProps) {
       <button
         ref={buttonRef}
         type="button"
-        className="grid-colmenu-button"
+        className="icon-btn sm"
         aria-label="열 설정"
         aria-haspopup="dialog"
         aria-expanded={open}
@@ -359,6 +359,8 @@ export interface GridFooterProps {
   canLoadMore: boolean;
   onLoadMore: () => void;
   loading: boolean;
+  /** WHY: a list that could not be read has no loaded count; "불러온 0건" would read as no such evidence. */
+  failed: boolean;
   /** Scope line for category nodes ("범주: 운영 체제 (5 유형)"). */
   scope?: string;
 }
@@ -376,8 +378,9 @@ export const timeUndecidedNotice = (rows: number, atLeast = false) =>
 
 /** Limits and partial counts. An exact total is the toolbar's; with nothing else to say there is no strip. */
 export function GridFooter(props: GridFooterProps) {
+  const uncounted = props.total === null && !props.failed;
   if (
-    props.total !== null &&
+    !uncounted &&
     !props.scope &&
     !props.filtering &&
     !props.sorting &&
@@ -389,14 +392,9 @@ export function GridFooter(props: GridFooterProps) {
   return (
     <div className="grid-footer">
       {props.scope ? <span className="grid-scope">{props.scope}</span> : null}
-      {props.total === null ? (
+      {uncounted ? (
         <span data-testid="grid-footer-total">
           {props.loading ? "총 세는 중…" : `불러온 ${formatCount(props.loadedCount)}건`}
-        </span>
-      ) : null}
-      {props.loading ? (
-        <span className="grid-note" data-testid="grid-footer-loading">
-          불러오는 중…
         </span>
       ) : null}
       {props.filtering ? (

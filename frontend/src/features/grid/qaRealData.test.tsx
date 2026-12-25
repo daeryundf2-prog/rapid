@@ -115,9 +115,18 @@ describe("jsonPaged reads pagination.total (Q: 총 250건, never paged past 250)
     expect((await fetchIndicatorsPage(RUN, 0, 250)).total).toBe(900);
   });
 
-  it("the files toolbar says 4,770건 and the next page loads on scroll", async () => {
+  it("the files toolbar says 4,770건 and, while the next page loads on scroll, 불러오는 중…", async () => {
     setRoute(`#/case/${RUN}/explore/files`);
-    const calls = installFetch({ "/files": paginatedFiles(4770) });
+    let release: () => void = () => {};
+    const gate = new Promise<void>((resolve) => {
+      release = resolve;
+    });
+    const calls = installFetch({
+      "/files": async (url) => {
+        if (url.searchParams.get("offset") === "1000") await gate;
+        return paginatedFiles(4770)(url);
+      },
+    });
     renderWithClient(<DataGrid />);
     await waitFor(() => expect(screen.getByTestId("filter-result-count").textContent).toBe("4,770건"));
     const grid = screen.getByRole("grid");
@@ -126,6 +135,14 @@ describe("jsonPaged reads pagination.total (Q: 총 250건, never paged past 250)
     Object.defineProperty(grid, "scrollTop", { configurable: true, value: 240 * 28 });
     fireEvent.scroll(grid);
     await waitFor(() => expect(calls.some((c) => c.url.includes("offset=250"))).toBe(true));
+    // The count is exact, so there is no foot row: the line beside the count says it.
+    await waitFor(() => expect(screen.queryByTestId("grid-loading-more")).toBeNull());
+    Object.defineProperty(grid, "scrollTop", { configurable: true, value: 1100 * 28 });
+    fireEvent.scroll(grid);
+    expect((await screen.findByTestId("grid-loading-more")).textContent).toBe("불러오는 중…");
+    expect(document.querySelector(".grid-footer")).toBeNull();
+    release();
+    await waitFor(() => expect(screen.queryByTestId("grid-loading-more")).toBeNull());
   }, 20_000);
 });
 
@@ -143,12 +160,11 @@ describe("loading state while a server filter scans (16)", () => {
       },
     });
     renderWithClient(<DataGrid />);
-    // Skeleton rows in the grid; the sentence sits in the footer (review #11).
+    // Skeleton rows in the grid; the sentence sits in the footer (review #11). The toolbar says 세는 중….
     expect((await screen.findByTestId("grid-loading")).querySelectorAll(".grid-skeleton-row")).toHaveLength(
       8,
     );
     expect(screen.getByTestId("grid-footer-total").textContent).toBe("총 세는 중…");
-    expect(screen.getByTestId("grid-footer-loading").textContent).toBe("불러오는 중…");
     // Once the load is no longer instant: what is loading and for how long, over the skeleton.
     expect((await screen.findByTestId("grid-wait")).querySelector(".wait-panel-elapsed")).toBeTruthy();
     release();
@@ -296,7 +312,7 @@ describe("pressed review toggles clear the mark (4)", () => {
     act(() => setViewerTarget(target({ sourcePath: row.sourcePath, ref: row.ref }), row));
     // 재검토 is a header verdict button with its key (F20); pressed = this row is 재검토.
     const item = () => {
-      const el = document.querySelector<HTMLElement>('.viewer-verdict[data-status-button="needs-review"]');
+      const el = document.querySelector<HTMLElement>('.viewer-actions [data-status-button="needs-review"]');
       if (!el) throw new Error("no verdict button");
       return el;
     };

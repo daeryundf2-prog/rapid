@@ -262,13 +262,12 @@
   }
 
   /* Below 1280 a running analysis (#121 review rounds 1–2) folds into its two icons: 분석 보기's
-     spinner and 분석 취소's stop, like the run actions on phones; the chip text, the labels, the
-     zone's offset and "연결됨" stay for screen readers and leave the bar to them (the dot and the
-     clock stay). */
+     spinner and 분석 취소's stop, like the run actions on phones; the chip text, the labels
+     and "연결됨" stay for screen readers (the dot stays). WHY: every time on the page is read in the
+     zone the bar names, so its offset stays written. */
   .statusbar .status-analysis-text,
   .statusbar .status-analysis .button > span,
-  .statusbar:has(.status-analysis) .status-connection.ok,
-  .statusbar:has(.status-analysis) .status-tz-trigger > span {
+  .statusbar:has(.status-analysis) .status-connection.ok {
     position: absolute;
     width: 1px;
     height: 1px;
@@ -285,8 +284,14 @@
 
 @media (max-width: 1023.98px) {
   .status-run .status-elapsed,
-  .status-run [data-testid="run-plan-open"] {
+  .status-run [data-testid="run-plan-open"],
+  .statusbar:has(.status-analysis) :is(.status-actor, .status-actor-sep) {
     display: none;
+  }
+
+  /* 검토자 gives its text to the zone's offset while an analysis runs. */
+  .statusbar:has(.status-analysis) .status-actor-compact {
+    display: inline-flex;
   }
 }
 
@@ -309,6 +314,14 @@
 
   .statusbar .status-actor-compact {
     display: inline-flex;
+  }
+
+  .statusbar:has(.status-analysis) .status-tz-trigger > span {
+    position: absolute;
+    width: 1px;
+    height: 1px;
+    overflow: hidden;
+    clip-path: inset(50%);
   }
 
   .status-hint + .statusbar-spacer {
