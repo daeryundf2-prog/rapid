@@ -32,7 +32,12 @@ from ..e01 import (
     is_e01_path,
 )
 from ..e01_extract_engine import e01_extract_finished_props
-from ..input_root import InputRoot, resolve_input_root
+from ..input_root import (
+    InputRoot,
+    PackedInputError,
+    SingleFileInputError,
+    resolve_input_root,
+)
 from ..virtual_disk import (
     VirtualDiskExtractionError,
     VirtualDiskExtractionResult,
@@ -201,4 +206,11 @@ def prepare_run_input_root(
         except VirtualDiskExtractionError as exc:
             raise RunModeError(str(exc)) from exc
         return InputRoot(source_path=str(root_path), root_path=result.extract_dir, kind="disk-image-derived"), result
-    return resolve_input_root(root_path, kind=input_kind), None
+    try:
+        prepared = resolve_input_root(root_path, kind=input_kind)
+        # WHY: the stages walk folders; a report table or a database given by itself was read as an empty folder.
+        if root_path.is_file():
+            raise SingleFileInputError(f"증거 경로가 파일 하나입니다: {root_path.name}. 이 파일이 든 폴더를 지정하세요.")
+        return prepared, None
+    except (PackedInputError, SingleFileInputError) as exc:
+        raise RunModeError(str(exc)) from exc

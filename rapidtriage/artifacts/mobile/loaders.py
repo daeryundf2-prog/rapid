@@ -31,11 +31,11 @@ def load_rows(path: Path, *, stream: TextIO | None = None, errors: list[str] | N
     rows: list[Mapping[str, object]] = []
     try:
         source = nullcontext(stream) if stream is not None else path.open(
-            "r", encoding="utf-8-sig", errors="replace", newline="" if suffix == ".csv" else None,
+            "r", encoding="utf-8-sig", errors="replace", newline="" if suffix in (".csv", ".tsv") else None,
         )
         with source as handle:
-            if suffix == ".csv":
-                for row in csv.DictReader(handle, restkey=CSV_EXTRA_FIELDS_KEY):
+            if suffix in (".csv", ".tsv"):
+                for row in csv.DictReader(handle, restkey=CSV_EXTRA_FIELDS_KEY, delimiter="\t" if suffix == ".tsv" else ","):
                     extra = row.get(CSV_EXTRA_FIELDS_KEY)
                     cells = [*row.values(), *extra] if isinstance(extra, list) else row.values()
                     if any(cell.strip() for cell in cells if isinstance(cell, str)):

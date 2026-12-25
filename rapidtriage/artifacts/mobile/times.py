@@ -12,7 +12,7 @@ from pathlib import Path
 from ...core.filetime import UNDECLARED_WALL_CLOCK_TIMEZONE
 from .._shared import optional_text
 from .._written_time import DayMonthOrder, is_clock_only, is_day_only
-from .constants import TIMESTAMP_KEYS
+from .constants import TIMESTAMP_KEYS, UTC_TIMESTAMP_KEYS
 from .helpers import csv_message_timestamp, first_value
 
 # WHY: export format: a Telegram file has the exact UTC timestamp beside the local one; a report may split date and clock.
@@ -45,7 +45,7 @@ class ExportTimes:
     """Reads the time cells of the rows of one export file."""
 
     def __init__(self, path: Path, rows: Sequence[Mapping[str, object]] = ()) -> None:
-        self._csv = path.suffix.lower() == ".csv"
+        self._csv = path.suffix.lower() in (".csv", ".tsv", ".xlsx")
         self._order = DayMonthOrder(lambda: rows)
 
     def cell(self, value: object) -> dict[str, str]:
@@ -89,6 +89,12 @@ class ExportTimes:
         exact = self._first_read(_filled(row, (*EXACT_KEYS, *WHOLE_KEYS)), unread)
         if _is_instant(exact):
             return exact
+        for value in _filled(row, UTC_TIMESTAMP_KEYS):
+            fields = self.cell(value)
+            if _is_instant(fields):
+                return fields
+            if _has_clock(fields):
+                return {"timestamp": f"{fields['timestamp']}+00:00", "timestamp_raw": fields["timestamp_raw"]}
         joined = self._joined(row)
         if joined and (_is_instant(joined) or (joined["timestamp"] and not _has_clock(exact))):
             return joined
@@ -107,10 +113,21 @@ class ExportTimes:
         unread: list[dict[str, str]] = []
         found = self._row_time(row, extra_keys, unread)
         if not found["timestamp"]:
-            return unread[0] if unread else found
+            return unread[0] if unread else self._unknown_columns(row)
         if unread:
             found["timestamp_unread_raw"] = "; ".join(f"{cell['timestamp_raw']} ({cell['timestamp_status']})" for cell in unread)
         return found
+
+    def _unknown_columns(self, row: Mapping[str, object]) -> dict[str, str]:
+        """An empty time; columns that hold a time under a name this reader does not know are named beside it."""
+        cells = [
+            f"{key}: {optional_text(value).strip()}"
+            for key, value in row.items()
+            if ("time" in key or "date" in key or "시각" in key or "일시" in key) and value not in (None, "") and self.cell(value)["timestamp"]
+        ]
+        if not cells:
+            return {"timestamp": ""}
+        return {"timestamp": "", "timestamp_status": "time-column-unrecognized", "timestamp_unread_raw": "; ".join(cells)}
 
     def named(self, name: str, value: object) -> dict[str, str]:
         """:meth:`cell` for another column: ``name``, and ``name_raw`` / ``name_timezone`` for what is open."""

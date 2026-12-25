@@ -65,7 +65,7 @@ from rapidtriage.core.artifacts import run_artifact_collection
 # WHY: The renamed pre-cache functions preserve the reference rows and schema matrix for parity tests.
 
 
-def old_collect_mobile_export(path: Path, *, hint: Path | None = None, source_tool: str = "") -> Iterable[ArtifactRecord]:
+def old_collect_mobile_export(path: Path, *, hint: Path | None = None, source_tool: str = "", **_later: object) -> Iterable[ArtifactRecord]:
     hint_path = hint if hint is not None else Path(path.name)
     source_hashes = compute_hashes(path)
     source_tool = source_tool or detect_source_tool(hint_path)

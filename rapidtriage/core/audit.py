@@ -52,7 +52,7 @@ def build_input_root_record(
     max_files: int | None = DEFAULT_AUDIT_ROOT_FILE_LIMIT,
     max_dirs: int | None = DEFAULT_AUDIT_ROOT_DIR_LIMIT,
 ) -> dict[str, object]:
-    input_root = resolve_input_root(root)
+    input_root = resolve_input_root(root, allow_packed=True)
     digest = hashlib.sha256()
     file_count = 0
     total_size = 0

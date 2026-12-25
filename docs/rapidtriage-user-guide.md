@@ -467,7 +467,7 @@ Treat the risk score as a triage aid, not a malware verdict. Confirm suspicious 
 
 ## Mobile Export Imports
 
-Use this when a trusted mobile tool has already produced export folders or reports. Rapid scans CSV/JSON/JSONL files and normalizes common Cellebrite, XRY, GrayKey, and AXIOM-style rows into messages, contacts, calls, installed apps, file listings, accounts, media, mobile browser rows, and per-source summary rows. It also inventories authorized iOS backup `Manifest.db`, `Info.plist`, `Status.plist`, and keychain database candidates:
+Use this when a trusted mobile tool has already produced export folders or reports. Rapid scans CSV/TSV/JSON/JSONL files and Cellebrite or MD-RED XLSX reports and normalizes common Cellebrite, XRY, GrayKey, AXIOM, ALEAPP and iLEAPP-style rows into messages, contacts, calls, installed apps, file listings, accounts, media, mobile browser rows, and per-source summary rows. It also inventories authorized iOS backup `Manifest.db`, `Info.plist`, `Status.plist`, and keychain database candidates:
 
 ```bash
 rapidtriage artifacts ./mobile-export --kind mobile-export --output mobile-artifacts.json

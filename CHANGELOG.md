@@ -1035,6 +1035,29 @@
 
 ### Fixed
 
+- Settings files of a phone no longer turn into calls, apps, pages, contacts or files. A row of a mobile export needs
+  columns that belong together: `duration`, `package`, `url` or `path` alone proves nothing. CSV, JSON and XLSX files in
+  the system folders of an Android or iPhone file system are not read as export tables, JSON of an app only for messages,
+  contacts and calls that its own fields show; their number is in the notes of the run. On the public Pixel 3 image 70
+  calls, 33 pages and 28 apps that never existed are gone.
+- The file system of an iPhone (`private/var/mobile`) is recognized as a phone instead of "모바일 추출물 없음".
+- A run says which databases and settings files of a phone nobody read, with their number and names, under 확인할 점, in
+  처리 문제 and on the command line, and its result is no longer 전부 완료. The same holds for an iTunes backup with a
+  password (now `encrypted` instead of `encrypted-or-unknown`) and for `.ufdr`, `.xry`, `.mfdb` and packed UFED dumps.
+- Cellebrite tables name the other side: `Party` / `Parties` with one or more `From:` and `To:` people. A call whose
+  sides stay open is marked `direction-unrecorded` instead of guessed. The XLSX reports of Cellebrite are read sheet by
+  sheet (`sheet_name`, `sheet_row`) and known by their columns, also without a `.ufd` or a metadata file beside them;
+  sheets that are not read are named. Korean column names with one clear meaning (`발신자`, `전화번호`, `통화 시간`) are read.
+- MD-RED workbooks are recognized. Only the account sheet has columns known from public material; the other sheets are
+  named with their columns in the notes and are not guessed at.
+- ALEAPP and iLEAPP reports (`_TSV Exports`) are read, with their `Message Timestamp`, `Message Date`, `Call Date`,
+  `Date (UTC)` and similar columns and the people columns of their message modules. A time column with an unknown name is
+  kept in `timestamp_unread_raw` with the status `time-column-unrecognized` instead of leaving the time blank.
+- Facebook Messenger's `threads_db2` was shown as Instagram, and Session as Messenger. The longest app name now decides,
+  and `threads` or `direct messages` alone names no app. In a path of the phone, common words such as `session.db` or
+  `main.db` name no messenger.
+- A ZIP, TAR, 7z or UFD/UFDR file given as the evidence path stops with "먼저 풀어서 나온 폴더를 지정하세요" instead of
+  finishing with 0 files; `run` also refuses any other single file that is no disk image.
 - File times of FAT, exFAT and ISO 9660 images extracted with Sleuth Kit were called UTC, so Korean local times were
   nine hours off in the timeline and the report, and the day of the last access became midnight UTC. They are the times
   the volume records now, as with the built-in reader: a zone only where exFAT records one. Affected were raw, split and
