@@ -34,9 +34,9 @@ def android_messages(db: Database) -> Iterator[ArtifactRecord]:
 
 def _threads(db: Database) -> dict[int, list[str]]:
     """Thread id -> addresses of the other side."""
-    addresses = {row["_id"]: text_of(row["address"]) for row in db.select("canonical_addresses", ("_id", "address"))}
+    addresses = {row["_id"]: text_of(row["address"]) for row in db.select("canonical_addresses", ("_id", "address"), needed=("_id", "address"))}
     threads: dict[int, list[str]] = {}
-    for row in db.select("threads", ("_id", "recipient_ids")):
+    for row in db.select("threads", ("_id", "recipient_ids"), needed=("_id", "recipient_ids")):
         ids = [integer(part) for part in text_of(row["recipient_ids"]).split()]
         threads[row["_id"]] = distinct([addresses.get(item, "") for item in ids])
     return threads
@@ -47,7 +47,7 @@ def _sms(db: Database, threads: dict[int, list[str]]) -> Iterator[ArtifactRecord
         "_id", "thread_id", "address", "person", "date", "date_sent", "read", "seen", "status", "type", "subject", "body",
         "service_center", "error_code", "creator", "sub_id", "locked", "deletable", "hidden",
     )  # fmt: skip
-    for row in db.select("sms", columns):
+    for row in db.select("sms", columns, needed=("_id", "thread_id", "address", "date", "type", "body")):
         code = integer(row["type"])
         direction, state = SMS_BOXES.get(code, ("unknown", "unknown")) if code is not None else ("unknown", "unknown")
         address = text_of(row["address"])
@@ -72,6 +72,7 @@ def _sms(db: Database, threads: dict[int, list[str]]) -> Iterator[ArtifactRecord
                 message_id=row["_id"],
             ),
             message_kind="sms",
+            provider_uri=f"content://sms/{row['_id']}",
             message_state=state,
             direction_code=code,
             direction_source="column:type (Android Telephony.Sms)",
@@ -87,13 +88,13 @@ def _mms(db: Database, threads: dict[int, list[str]]) -> Iterator[ArtifactRecord
     if not db.has("pdu"):
         return
     addresses: dict[object, list[tuple[int | None, str]]] = defaultdict(list)
-    for row in db.select("addr", ("msg_id", "address", "type")):
+    for row in db.select("addr", ("msg_id", "address", "type"), needed=("msg_id", "address", "type")):
         addresses[row["msg_id"]].append((integer(row["type"]), text_of(row["address"])))
     parts: dict[object, list[dict[str, object]]] = defaultdict(list)
-    for row in db.select("part", ("mid", "seq", "ct", "name", "cl", "fn", "text", "_data")):
+    for row in db.select("part", ("mid", "seq", "ct", "name", "cl", "fn", "text", "_data"), needed=("mid", "ct", "text")):
         parts[row["mid"]].append(row)
     columns = ("_id", "thread_id", "date", "date_sent", "msg_box", "read", "m_id", "sub", "sub_cs", "ct_t", "m_type", "m_size", "creator", "sub_id")
-    for row in db.select("pdu", columns):
+    for row in db.select("pdu", columns, needed=("_id", "thread_id", "date", "msg_box")):
         code = integer(row["msg_box"])
         direction, state = MMS_BOXES.get(code, ("unknown", "unknown")) if code is not None else ("unknown", "unknown")
         people = [(role, address) for role, address in addresses.get(row["_id"], []) if address and address != SELF_ADDRESS]
@@ -131,6 +132,7 @@ def _mms(db: Database, threads: dict[int, list[str]]) -> Iterator[ArtifactRecord
                 attachments=attachments,
             ),
             message_kind="mms",
+            provider_uri=f"content://mms/{row['_id']}",
             message_state="not-downloaded" if integer(row["m_type"]) == MMS_NOTIFICATION else state,
             message_subject=subject or None,
             direction_code=code,

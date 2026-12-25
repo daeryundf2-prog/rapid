@@ -33,6 +33,27 @@ describe("MobileMessagePanel", () => {
     expect(panel.textContent).toContain("인덱스 (0부터)0");
   });
 
+  it("shows the earlier texts of an edited message read from the phone's database", () => {
+    render(
+      <MobileMessagePanel
+        partial={false}
+        fields={{
+          message_text: "고친 글",
+          message_role_basis: "source-database-columns",
+          sender: "+821011112222",
+          source_path: "/case/sms.db",
+          source_table: "message",
+          source_row_id: 41,
+          previous_versions: [{ version: 1, written_at: "2024-01-15T19:30:07+00:00", text: "처음 글" }],
+        }}
+      />,
+    );
+    const panel = screen.getByRole("region", { name: "모바일 메시지 내용" });
+    expect(panel.textContent).toContain("편집 전 본문1번째 판 · 2024-01-15T19:30:07+00:00처음 글");
+    expect(panel.textContent).toContain("message · 41");
+    expect(panel.textContent).not.toContain("내보내기");
+  });
+
   it("labels a partial body and refuses to assert legacy sender provenance", () => {
     render(
       <MobileMessagePanel partial fields={{ message_text_preview: "일부 텍스트", sender: "참여자 후보" }} />,

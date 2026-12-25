@@ -29,7 +29,7 @@ def ios_photos(db: Database) -> Iterator[ArtifactRecord]:
         "Z_PK", "ZDIRECTORY", "ZFILENAME", "ZDATECREATED", "ZADDEDDATE", "ZMODIFICATIONDATE", "ZTRASHEDSTATE", "ZTRASHEDDATE", "ZLATITUDE",
         "ZLONGITUDE", "ZKIND", "ZHIDDEN", "ZFAVORITE", "ZWIDTH", "ZHEIGHT", "ZDURATION", "ZUUID",
     )  # fmt: skip
-    for row in db.select(table, columns):
+    for row in db.select(table, columns, needed=("ZFILENAME", "ZDATECREATED", "ZTRASHEDSTATE", "ZTRASHEDDATE", "ZLATITUDE", "ZLONGITUDE")):
         more = extra.get(row["Z_PK"], {})
         added, modified, trashed = (apple_time(row[key]) for key in ("ZADDEDDATE", "ZMODIFICATIONDATE", "ZTRASHEDDATE"))
         in_trash = bool(integer(row["ZTRASHEDSTATE"]))

@@ -282,7 +282,11 @@ class SourceTests(NativeCase):
     def test_unreadable_and_unknown_databases_are_not_counted_as_read(self) -> None:
         self.file(TELEPHONY, b"\x99" * 4096)
         self.database(CALLS, "CREATE TABLE other (x);")
-        good = self.database(CONTACTS, "CREATE TABLE raw_contacts (_id INTEGER); CREATE TABLE data (_id INTEGER); CREATE TABLE mimetypes (_id INTEGER);")
+        good = self.database(CONTACTS, """
+            CREATE TABLE raw_contacts (_id INTEGER, contact_id INTEGER, display_name TEXT, deleted INTEGER);
+            CREATE TABLE data (_id INTEGER, raw_contact_id INTEGER, mimetype_id INTEGER, data1 TEXT);
+            CREATE TABLE mimetypes (_id INTEGER, mimetype TEXT);
+        """)
         provider, rows = self.collect()
         errors = [row.details for row in rows if row.artifact_type == "collection-error"]
         self.assertEqual({Path(item["source_path"]).name for item in errors}, {"mmssms.db", "calllog.db"})

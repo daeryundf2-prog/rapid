@@ -69,6 +69,11 @@ families:
       live-row: 활성 행
       'false': 활성
       deleted: 삭제됨
+      recently-deleted: 최근 삭제됨
+      trashed: 휴지통
+      retracted: 전송 취소
+      partly-retracted: 일부 전송 취소
+      deleted-by-sender: 보낸 사람이 삭제
       'true': 삭제됨
       deleted-or-recovered-candidate: 삭제·복구 후보
       candidate-marker-present: 삭제 표식 후보

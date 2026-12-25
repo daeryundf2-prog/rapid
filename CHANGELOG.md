@@ -10,9 +10,14 @@
   in `attributedBody` included), calls and FaceTime (`CallHistory.storedata`) and contacts
   (`AddressBook.sqlitedb`). Each row names its database, table, row id and the epoch of its time;
   rows that are only in the WAL are read from a private copy. An unknown direction or other side
-  stays marked unknown. A message or call that another source or a vendor export of the same
-  evidence holds too is marked (`is_duplicate`, `also_in_export`), so it is not counted twice.
-  A password-protected backup and a database that cannot be read are named in the run report.
+  stays marked unknown. A message or call that a second database of the same phone copied is marked
+  (`is_duplicate`), and one that a vendor export of the evidence holds too (`also_in_export`), so it is
+  not counted twice; records of two phones are never marked as copies of each other.
+  iMessage: an unsent message is shown as withdrawn, and the texts before an edit are listed.
+  A password-protected backup, a database that cannot be read, one without a column every known version
+  has and one whose write-ahead log is damaged are named in the run report.
+  Google Messages (`bugle_db`: SMS, MMS and RCS) and Facebook Messenger (`threads_db2`; `msys_database`
+  follows the schema ALEAPP documents and was not checked on a phone) are read as well.
   Also read are, on Android, installed apps (`packages.xml` and `package-restrictions.xml`, as text
   or binary XML), the Play Store's list, which shows apps that are no longer installed
   (`localappstate.db`), saved Wi-Fi networks and names left over from removed ones

@@ -17,6 +17,7 @@ from .._shared import quote_sqlite_identifier, read_hashed_source
 from .constants import MAX_FILE_BYTES, MAX_ROWS_PER_TABLE, PARSER, PARSER_VERSION
 from .sources import NativeSource
 from .times import TimeCell
+from .wal_check import wal_problem
 
 
 class UnknownSchemaError(Exception):
@@ -37,6 +38,10 @@ class SourceFile:
         self.mirrored_count = 0
         self.truncated: dict[str, int] = {}
         self.unread_tables: dict[str, int] = {}
+        self.skipped: Counter[str] = Counter()
+        # Columns a reader cannot do without that this database lacks, by table.
+        self.missing_columns: dict[str, list[str]] = {}
+        self.wal_problem = ""
         try:
             device = source.device_root.relative_to(walk_root).as_posix() or "."
         except ValueError:
@@ -108,6 +113,7 @@ class Database(SourceFile):
                 for row in connection.execute("SELECT name FROM sqlite_master WHERE type = 'table'")
             }
             self._columns: dict[str, dict[str, str]] = {}
+            self.wal_problem = wal_problem(copy.path) if copy.path is not None else ""
             self.base.update({"source_format": "sqlite", "source_hashes": dict(copy.hashes), **copy.citation()})
             yield self
 
@@ -130,25 +136,49 @@ class Database(SourceFile):
             }
         return self._columns[name]
 
-    def select(self, table: str, wanted: Sequence[str], *, limit: int = MAX_ROWS_PER_TABLE) -> Iterator[dict[str, object]]:
+    def select(
+        self, table: str, wanted: Sequence[str], *, needed: Sequence[str] = (), limit: int = MAX_ROWS_PER_TABLE
+    ) -> Iterator[dict[str, object]]:
         """Rows by rowid with every wanted column; a column this schema version lacks is None. ``rowid`` is always there.
 
-        The newest rows are kept when a table holds more than ``limit``.
+        ``needed`` names the columns every known version has: one that is missing means an unknown version, whose rows are
+        read but reported as partial. The newest rows are kept when a table holds more than ``limit``.
         """
         name = self.tables.get(table.lower())
         if name is None:
             return
         present = self.columns(table)
+        if missing := [column for column in needed if column.lower() not in present]:
+            self.missing_columns[name] = missing
+            self.base["coverage_status"] = "partial"
         fields = [column for column in wanted if column.lower() in present]
-        listed = "".join(f", {quote_sqlite_identifier(present[column.lower()])}" for column in fields)
         quoted = quote_sqlite_identifier(name)
+        keys = self._row_keys(name)
+        listed = ", ".join(quote_sqlite_identifier(column) for column in [*keys, *(present[column.lower()] for column in fields)])
+        order = ", ".join(quote_sqlite_identifier(column) for column in keys)
+        if keys == ["rowid"]:
+            listed, order = listed.replace('"rowid"', "rowid", 1), "rowid"
         total = int(self.connection.execute(f"SELECT COUNT(*) FROM {quoted}").fetchone()[0])
         offset = max(0, total - limit)
         if offset:
             self.truncated[name] = total
         empty = dict.fromkeys(wanted)
-        for row in self.connection.execute(f"SELECT rowid{listed} FROM {quoted} ORDER BY rowid LIMIT -1 OFFSET {offset}"):
-            yield {**empty, **dict(zip(fields, tuple(row)[1:], strict=True)), "rowid": row[0]}
+        for row in self.connection.execute(f"SELECT {listed} FROM {quoted} ORDER BY {order} LIMIT -1 OFFSET {offset}"):
+            cells = tuple(row)
+            key = cells[0] if len(keys) == 1 else "|".join(map(str, cells[: len(keys)]))
+            yield {**empty, **dict(zip(fields, cells[len(keys) :], strict=True)), "rowid": key}
+
+    def _row_keys(self, name: str) -> list[str]:
+        """``rowid``, or the primary key of a ``WITHOUT ROWID`` table, which has none."""
+        quoted = quote_sqlite_identifier(name)
+        try:
+            self.connection.execute(f"SELECT rowid FROM {quoted} LIMIT 0")
+        except sqlite3.OperationalError:
+            key = sorted((row[5], str(row[1])) for row in self.connection.execute(f"PRAGMA table_info({quoted})") if row[5])
+            if key:
+                return [column for _position, column in key]
+            raise
+        return ["rowid"]
 
     def count(self, table: str) -> int:
         name = self.tables.get(table.lower())

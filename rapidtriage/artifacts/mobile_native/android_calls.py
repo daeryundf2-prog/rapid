@@ -5,7 +5,7 @@ from __future__ import annotations
 from collections.abc import Iterator
 
 from ...core.models import ArtifactRecord
-from .constants import CALL_TYPES
+from .constants import CALL_TYPES, SAMSUNG_BASIS_KO
 from .messages import message_fields
 from .reader import Database, filled, integer, text_of
 from .times import TimeCell, unix_time
@@ -16,7 +16,13 @@ FEATURE_VIDEO = 1
 # WHY: Samsung's provider also logs messages in this table, told apart by ``logtype``
 # (documented in ALEAPP samsungMessageLogs.py and calllog.py).
 SAMSUNG_SMS_LOG, SAMSUNG_MMS_LOG = 300, 200
+PROVIDERS = {SAMSUNG_SMS_LOG: "sms", SAMSUNG_MMS_LOG: "mms"}
 SAMSUNG_MESSAGE_LOGS = {200, 250, 300, 350, 1250, 1300}
+# WHY: ALEAPP calllog.py read these lists from Samsung's provider: 100 is a plain call; the others are calls whose kind has
+# no public name. Any other number may be no call at all (400 and 700 are mails).
+SAMSUNG_CALL_LOG = 100
+SAMSUNG_CALL_LOGS = {100, 110, 150, 500, 800, 900, 950, 1000, 1050, 1100, 1150, 1350, 1400, 1450, 1500}
+UNKNOWN_CALL = ("unknown", "unknown", "불명")
 COLUMNS = (
     "_id", "number", "date", "duration", "type", "name", "new", "is_read", "numbertype", "countryiso", "geocoded_location",
     "presentation", "features", "voicemail_uri", "subscription_id", "subscription_component_name", "phone_account_address",
@@ -30,7 +36,7 @@ def android_calls(db: Database) -> Iterator[ArtifactRecord]:
 
 
 def call_rows(db: Database, table: str) -> Iterator[ArtifactRecord]:
-    for row in db.select(table, COLUMNS):
+    for row in db.select(table, COLUMNS, needed=("number", "date", "duration", "type")):
         row_id = row["_id"] if row["_id"] is not None else row["rowid"]
         time = unix_time(row["date"])
         log_type = integer(row["logtype"])
@@ -38,7 +44,14 @@ def call_rows(db: Database, table: str) -> Iterator[ArtifactRecord]:
             yield _message_log(db, table, row, row_id, time, log_type)
             continue
         code = integer(row["type"])
-        direction, status, label = CALL_TYPES.get(code, ("unknown", "unknown", "불명")) if code is not None else ("unknown", "unknown", "불명")
+        direction, status, label = CALL_TYPES.get(code, UNKNOWN_CALL) if code is not None else UNKNOWN_CALL
+        samsung, limitation = log_type is not None or db.source.role == "android-samsung-logs", None
+        if log_type is not None and log_type not in SAMSUNG_CALL_LOGS:
+            direction, status, label = UNKNOWN_CALL
+            limitation = f"기록 종류(logtype) {log_type}의 뜻을 알 수 없어 통화인지, 발신인지 수신인지 정하지 않았습니다."
+        elif log_type not in (None, SAMSUNG_CALL_LOG):
+            label = f"{label}(통화 종류 미확인)"
+            limitation = f"기록 종류(logtype) {log_type}은 통화로만 알려져 있고 어떤 통화인지는 공개돼 있지 않습니다."
         number = text_of(row["number"])
         withheld = PRESENTATIONS.get(integer(row["presentation"]) or 0, "") or ("번호 없음" if number in ("", "-1", "-2", "-3") else "")
         yield db.row(
@@ -57,7 +70,10 @@ def call_rows(db: Database, table: str) -> Iterator[ArtifactRecord]:
             call_status=status,
             call_type=label,
             call_type_code=code,
-            call_type_source="column:type (Android CallLog.Calls)",
+            call_type_source="columns:type (Android CallLog.Calls), logtype (삼성)" if samsung else "column:type (Android CallLog.Calls)",
+            log_type_code=log_type,
+            limitation_ko=limitation,
+            schema_basis_ko=SAMSUNG_BASIS_KO if samsung else None,
             duration_seconds=integer(row["duration"]),
             video_call=bool((integer(row["features"]) or 0) & FEATURE_VIDEO),
             deleted_state="live",
@@ -87,7 +103,9 @@ def _message_log(db: Database, table: str, row: dict[str, object], row_id: objec
             message_id=row["messageid"],
         ),
         message_kind="samsung-message-log",
-        message_log_code=log_type,
+        log_type_code=log_type,
+        provider_uri=f"content://{PROVIDERS[log_type]}/{row['messageid']}" if log_type in PROVIDERS and row["messageid"] else None,
+        schema_basis_ko=SAMSUNG_BASIS_KO,
         contact_name=text_of(row["name"]) or None,
         deleted_state="live",
         limitation_ko="삼성 통화 기록 DB에 남은 메시지 사본입니다. 본문이 줄었을 수 있어 mmssms.db와 대조해야 합니다.",

@@ -18,7 +18,7 @@ def ios_contacts(db: Database) -> Iterator[ArtifactRecord]:
     for row in db.select("ABMultiValueEntry", ("parent_id", "value")):
         parts[row["parent_id"]].append(text_of(row["value"]))
     values: dict[object, dict[object, list[str]]] = defaultdict(lambda: defaultdict(list))
-    for row in db.select("ABMultiValue", ("UID", "record_id", "property", "value")):
+    for row in db.select("ABMultiValue", ("UID", "record_id", "property", "value"), needed=("record_id", "property", "value")):
         value = text_of(row["value"]) or ", ".join(distinct(parts.get(row["UID"], [])))
         if value:
             values[row["record_id"]][row["property"]].append(value)
@@ -26,7 +26,7 @@ def ios_contacts(db: Database) -> Iterator[ArtifactRecord]:
         "First", "Middle", "Last", "Nickname", "DisplayName", "Organization", "Department", "JobTitle", "Note", "Birthday",
         "CreationDate", "ModificationDate", "StoreID",
     )  # fmt: skip
-    for row in db.select("ABPerson", columns):
+    for row in db.select("ABPerson", columns, needed=("First", "Last")):
         data = values.get(row["rowid"], {})
         phones, emails = distinct(data.get(PHONE, [])), distinct(data.get(EMAIL, []))
         name = " ".join(part for part in (text_of(row[key]) for key in ("First", "Middle", "Last")) if part)

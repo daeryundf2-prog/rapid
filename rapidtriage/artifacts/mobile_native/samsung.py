@@ -12,11 +12,11 @@ from collections.abc import Iterator
 from ...core.evidence_json import evidence_json
 from ...core.models import ArtifactRecord
 from .._shared import JSON_READ_ERRORS
+from .constants import SAMSUNG_BASIS_KO
 from .messages import message_fields
 from .reader import Database, distinct, filled, integer, text_of
 from .times import unix_time
 
-BASIS_KO = "삼성이 공개하지 않은 형식이라 공개 도구 ALEAPP의 설명을 따라 읽었고, 삼성 휴대폰 원본으로 확인하지 못했습니다."
 BOXES = {100: ("incoming", "received"), 101: ("outgoing", "failed"), 102: ("outgoing", "sent")}
 KINDS = {10: "SMS", 12: "MMS"}
 
@@ -24,7 +24,7 @@ KINDS = {10: "SMS", 12: "MMS"}
 def samsung_messages(db: Database) -> Iterator[ArtifactRecord]:
     db.require("messages")
     parts: dict[object, list[dict[str, object]]] = defaultdict(list)
-    for row in db.select("parts", ("message_id", "text", "content_type", "file_name", "_data")):
+    for row in db.select("parts", ("message_id", "text", "content_type", "file_name", "_data"), needed=("message_id", "text", "content_type")):
         parts[row["message_id"]].append(row)
     people = {row["_id"]: row for row in db.select("recipients", ("_id", "address", "cache_name"))}
     members: dict[object, list[str]] = defaultdict(list)
@@ -37,7 +37,7 @@ def samsung_messages(db: Database) -> Iterator[ArtifactRecord]:
         "_id", "conversation_id", "message_type", "message_box_type", "recipients", "created_timestamp", "sent_timestamp", "is_read",
         "remote_message_uri", "bin_timestamp", "is_spam", "is_bin", "is_locked", "is_hidden", "is_secret", "creator",
     )  # fmt: skip
-    for row in db.select("messages", columns):
+    for row in db.select("messages", columns, needed=("conversation_id", "message_type", "message_box_type", "recipients", "created_timestamp")):
         box, kind = integer(row["message_box_type"]), integer(row["message_type"])
         direction, state = BOXES.get(box or 0, ("unknown", "unknown"))
         addresses = distinct([text_of(row["recipients"]), *([] if row["recipients"] else members.get(row["conversation_id"], []))])
@@ -72,7 +72,7 @@ def samsung_messages(db: Database) -> Iterator[ArtifactRecord]:
             provider_uri=text_of(row["remote_message_uri"]) or None,
             deleted_state="recently-deleted" if integer(row["is_bin"]) else "live",
             deleted_at=binned.iso or None,
-            schema_basis_ko=BASIS_KO,
+            schema_basis_ko=SAMSUNG_BASIS_KO,
             raw_fields=filled({key: row[key] for key in ("is_read", "is_spam", "is_locked", "is_hidden", "is_secret", "creator") if row[key]}),
         )
 
@@ -80,7 +80,7 @@ def samsung_messages(db: Database) -> Iterator[ArtifactRecord]:
 def samsung_gallery_trash(db: Database) -> Iterator[ArtifactRecord]:
     db.require("trash")
     columns = ("__Title", "__absPath", "__originTitle", "__originPath", "__deleteTime", "__restoreExtra")
-    for row in db.select("trash", columns):
+    for row in db.select("trash", columns, needed=("__absPath", "__originPath", "__deleteTime")):
         extra = _json(row["__restoreExtra"])
         taken = unix_time(extra.get("__dateTaken"))
         yield _trashed(
@@ -94,7 +94,7 @@ def samsung_gallery_trash(db: Database) -> Iterator[ArtifactRecord]:
 def samsung_trash(db: Database) -> Iterator[ArtifactRecord]:
     db.require("trashes")
     columns = ("_id", "_data", "original_path", "_display_name", "title", "_size", "mime_type", "delete_package_name", "date_deleted")
-    for row in db.select("trashes", columns):
+    for row in db.select("trashes", columns, needed=("_data", "original_path", "date_deleted")):
         yield _trashed(
             db, "trashes", row["_id"] if row["_id"] is not None else row["rowid"], row["date_deleted"], "date_deleted",
             original=text_of(row["original_path"]), stored=text_of(row["_data"]), name=text_of(row["_display_name"] or row["title"]),
@@ -117,7 +117,7 @@ def _trashed(db: Database, table: str, row_id: object, when: object, column: str
         trash_path=stored,
         trashed_at=deleted.iso or None,
         deleted_state="trashed",
-        schema_basis_ko=BASIS_KO,
+        schema_basis_ko=SAMSUNG_BASIS_KO,
         **values,
     )
 

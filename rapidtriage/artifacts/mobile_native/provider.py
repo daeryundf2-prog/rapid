@@ -37,6 +37,8 @@ from .constants import (
     PARSER,
 )
 from .duplicates import DuplicateIndex
+from .facebook import messenger_msys, messenger_threads
+from .google_messages import google_messages
 from .ios_calls import ios_calls
 from .ios_contacts import ios_contacts
 from .ios_media import ios_photos
@@ -64,6 +66,7 @@ DATABASE_READERS: dict[str, Callable[[Database], Iterator[ArtifactRecord]]] = {
     "android-contacts": android_contacts,
     "android-telephony": android_messages,
     "android-calls": android_calls,
+    "android-google-messages": google_messages,
     "android-samsung-messages": samsung_messages,
     "android-samsung-logs": samsung_logs,
     "android-samsung-gallery": samsung_gallery_trash,
@@ -73,6 +76,8 @@ DATABASE_READERS: dict[str, Callable[[Database], Iterator[ArtifactRecord]]] = {
     "android-chromium": chromium_history,
     "android-whatsapp-contacts": whatsapp_contacts,
     "android-whatsapp": whatsapp_android,
+    "android-messenger": messenger_threads,
+    "android-messenger-msys": messenger_msys,
     "ios-contacts": ios_contacts,
     "ios-messages": ios_messages,
     "ios-calls": ios_calls,
@@ -202,7 +207,9 @@ class MobileNativeProvider:
                 PARSER, path, f"{source.logical_path}: 형식이 맞지 않아 끝까지 읽지 못했습니다({str(exc)[:200]}). 손상된 파일일 수 있습니다.", error_type=type(exc).__name__
             )
         else:
-            self.read_sources.append(str(path.absolute()))
+            # WHY: evidence completeness: a source read only in part stays in the report's list of what was not read.
+            if not (reader.missing_columns or reader.wal_problem):
+                self.read_sources.append(str(path.absolute()))
 
     def _file_rows(self, reader: SourceFile, run: _Run) -> Iterator[ArtifactRecord]:
         source = reader.source
@@ -228,8 +235,25 @@ class MobileNativeProvider:
                     rows_read=MAX_ROWS_PER_TABLE, rows_total=total,
                 )  # fmt: skip
             for table, count in db.unread_tables.items():
-                self.collection_notes.append(f"{source.logical_path}의 {table} 표 {count:,}행은 열의 뜻이 공개돼 있지 않아 읽지 않았습니다. 삼성 메시지 등 RCS 대화가 빠졌을 수 있습니다.")
-            yield self._source_row(db, "read")
+                lost = " 삼성 메시지의 RCS 대화가 빠졌을 수 있습니다." if source.role == "android-telephony" else ""
+                self.collection_notes.append(f"{source.logical_path}의 {table} 표 {count:,}행은 열의 뜻이 공개돼 있지 않아 읽지 않았습니다.{lost}")
+            yield from self._partial_reads(db)
+            yield self._source_row(db, "partial" if db.missing_columns or db.wal_problem else "read")
+
+    @staticmethod
+    def _partial_reads(db: Database) -> Iterator[ArtifactRecord]:
+        source = db.source
+        if db.missing_columns:
+            listed = "; ".join(f"{table} 표의 {', '.join(columns)}" for table, columns in db.missing_columns.items())
+            yield failed_source_record(
+                PARSER, source.path, f"{source.logical_path}: 꼭 있어야 할 열이 없습니다({listed}). 모르는 버전이라 시각·상대·본문 등이 비거나 빠졌을 수 있으니 원본에서 직접 확인하세요.",
+                reason="missing-columns", missing_columns=db.missing_columns,
+            )  # fmt: skip
+        if db.wal_problem:
+            yield failed_source_record(
+                PARSER, source.path, f"{source.logical_path}: 아직 본 DB에 합쳐지지 않은 최근 변경 {db.wal_problem}(-wal 파일). 최근에 추가하거나 지운 기록이 결과와 다를 수 있습니다.",
+                reason="wal-damaged",
+            )  # fmt: skip
 
     @staticmethod
     def _counted(reader: SourceFile, rows: Iterable[ArtifactRecord], duplicates: DuplicateIndex) -> Iterator[ArtifactRecord]:
@@ -237,7 +261,7 @@ class MobileNativeProvider:
             reader.counts[record.artifact_type] += 1
             if direction := record.details.get("direction"):
                 reader.direction_counts[f"{record.artifact_type}:{direction}"] += 1
-            reader.duplicate_count += duplicates.mark(record.artifact_type, record.details)
+            reader.duplicate_count += duplicates.mark(reader.source, record.artifact_type, record.details)
             yield record
 
     @staticmethod
@@ -256,12 +280,20 @@ class MobileNativeProvider:
             mirror_of=str(reader.source.mirror_of) if reader.source.mirror_of else None,
             mirrored_row_count=reader.mirrored_count or None,
             unread_tables=reader.unread_tables or None,
+            skipped_rows=dict(reader.skipped) or None,
+            missing_columns=reader.missing_columns or None,
+            wal_problem_ko=reader.wal_problem or None,
             **values,
         )
 
     def _duplicate_notes(self, duplicates: DuplicateIndex, repeated: int) -> None:
         if repeated:
-            self.collection_notes.append(f"문자·통화·계정 {repeated:,}행은 다른 원본에도 있는 같은 기록입니다(is_duplicate). 건수를 셀 때 빼야 합니다.")
+            self.collection_notes.append(f"문자·통화·계정 {repeated:,}행은 같은 휴대폰의 다른 DB가 복사해 둔 같은 기록입니다(is_duplicate). 건수를 셀 때 빼야 합니다.")
+        if len(duplicates.devices) > 1:
+            self.collection_notes.append(
+                f"문자·통화가 든 휴대폰(또는 추출본) {len(duplicates.devices):,}개가 한 증거에 있습니다. 서로 다른 기기의 기록에는 중복 표시를 붙이지 않습니다. "
+                "같은 휴대폰을 두 번 추출한 것이면 건수가 겹칩니다."
+            )
         if duplicates.export_files:
             self.collection_notes.append(
                 f"내보내기 표 {len(duplicates.export_files):,}개가 함께 있습니다. 원본 {duplicates.marked_exports:,}행이 표와 같은 기록이라 표시했습니다"

@@ -2,10 +2,13 @@
 
 from __future__ import annotations
 
+import plistlib
 from collections import defaultdict
-from collections.abc import Iterator
+from collections.abc import Iterator, Mapping
+from typing import NamedTuple
 
 from ...core.models import ArtifactRecord
+from .._shared import PLIST_READ_ERRORS
 from .messages import message_fields
 from .reader import Database, distinct, filled, integer, text_of
 from .times import apple_time
@@ -18,35 +21,40 @@ COLUMNS = (
     "ROWID", "guid", "text", "attributedBody", "subject", "handle_id", "other_handle", "service", "account", "date", "date_read",
     "date_delivered", "is_from_me", "is_sent", "is_delivered", "is_read", "error", "item_type", "group_title", "group_action_type",
     "associated_message_guid", "associated_message_type", "balloon_bundle_id", "thread_originator_guid", "date_edited",
-    "date_retracted", "destination_caller_id", "is_audio_message", "cache_has_attachments",
+    "date_retracted", "message_summary_info", "destination_caller_id", "is_audio_message", "cache_has_attachments",
 )  # fmt: skip
 
 
 def ios_messages(db: Database) -> Iterator[ArtifactRecord]:
     db.require("message", "handle")
-    handles = {row["rowid"]: text_of(row["id"]) for row in db.select("handle", ("id",))}
+    handles = {row["rowid"]: text_of(row["id"]) for row in db.select("handle", ("id",), needed=("id",))}
     chats = {
         row["rowid"]: row
         for row in db.select("chat", ("guid", "style", "chat_identifier", "display_name", "service_name", "last_addressed_handle"))
     }
     members: dict[object, list[str]] = defaultdict(list)
-    for row in db.select("chat_handle_join", ("chat_id", "handle_id")):
+    for row in db.select("chat_handle_join", ("chat_id", "handle_id"), needed=("chat_id", "handle_id")):
         members[row["chat_id"]].append(handles.get(row["handle_id"], ""))
     chat_of: dict[object, object] = {}
-    for row in db.select("chat_message_join", ("chat_id", "message_id")):
+    for row in db.select("chat_message_join", ("chat_id", "message_id"), needed=("chat_id", "message_id")):
         chat_of.setdefault(row["message_id"], row["chat_id"])
     recoverable = {}
     # iOS 16 "Recently Deleted"
     for row in db.select("chat_recoverable_message_join", ("chat_id", "message_id", "delete_date")):
         recoverable[row["message_id"]] = apple_time(row["delete_date"])
         chat_of.setdefault(row["message_id"], row["chat_id"])
+    # iOS 16: parts of a message that were deleted from the phone while the rest stayed
+    deleted_parts: dict[object, list[dict[str, object]]] = defaultdict(list)
+    for row in db.select("recoverable_message_part", ("message_id", "part_index", "delete_date", "part_text")):
+        part = typedstream_text(row["part_text"]) if isinstance(row["part_text"], bytes) else None
+        deleted_parts[row["message_id"]].append(filled({"part": row["part_index"], "text": part, "deleted_at": apple_time(row["delete_date"]).iso}))
     files = {row["rowid"]: row for row in db.select("attachment", ("filename", "mime_type", "transfer_name", "total_bytes"))}
     attached: dict[object, list[dict[str, object]]] = defaultdict(list)
     for row in db.select("message_attachment_join", ("message_id", "attachment_id")):
         if row["attachment_id"] in files:
             attached[row["message_id"]].append(files[row["attachment_id"]])
 
-    for row in db.select("message", COLUMNS):
+    for row in db.select("message", COLUMNS, needed=("guid", "text", "handle_id", "service", "date", "is_from_me")):
         row_id = row["rowid"]
         chat_id = chat_of.get(row_id)
         chat = chats.get(chat_id, {})
@@ -60,7 +68,14 @@ def ios_messages(db: Database) -> Iterator[ArtifactRecord]:
         media = attached.get(row_id, [])
         read, delivered = apple_time(row["date_read"]), apple_time(row["date_delivered"])
         edited, retracted = apple_time(row["date_edited"]), apple_time(row["date_retracted"])
+        history = _history(row["message_summary_info"], has_text=bool(text or media))
+        if history.unsent and not retracted.iso and not history.versions:
+            # WHY: iOS 17 leaves date_retracted at 0 and writes the time of the withdrawal to date_edited.
+            edited, retracted = retracted, edited
         deleted = recoverable.get(row_id)
+        withdrawn = history.unsent or ("all" if retracted.iso else "")
+        if withdrawn == "all" and not text:
+            text_source = "none-unsent"
         reaction = _reaction(integer(row["associated_message_type"]) or 0)
         yield db.row(
             "mobile-message",
@@ -93,7 +108,11 @@ def ios_messages(db: Database) -> Iterator[ArtifactRecord]:
             edited_at=edited.iso or None,
             retracted_at=retracted.iso or None,
             deleted_at=deleted.iso or None if deleted else None,
-            deleted_state="recently-deleted" if deleted is not None else "retracted" if retracted.iso else "live",
+            deleted_state="recently-deleted" if deleted is not None else {"all": "retracted", "part": "partly-retracted"}.get(withdrawn, "live"),
+            previous_versions=history.versions or None,
+            previous_version_count=len(history.versions) or None,
+            deleted_parts=deleted_parts.get(row_id),
+            limitation_ko=_history_note(withdrawn, history),
             reaction=reaction or None,
             reaction_to_message_id=text_of(row["associated_message_guid"]) or None,
             reply_to_message_id=text_of(row["thread_originator_guid"]) or None,
@@ -102,6 +121,57 @@ def ios_messages(db: Database) -> Iterator[ArtifactRecord]:
             or None,
             raw_fields=filled({key: row[key] for key in ("account", "error", "item_type", "group_title", "group_action_type", "associated_message_type", "balloon_bundle_id")}),
         )
+
+
+class History(NamedTuple):
+    """What ``message_summary_info`` tells of a message that was edited or taken back."""
+
+    versions: list[dict[str, object]]
+    unsent: str = ""
+    readable: bool = True
+
+
+def _history(blob: object, *, has_text: bool) -> History:
+    """``ec``: every text of each edited part, the current one last; ``rp``: the parts that were unsent; ``otr``: all parts
+    as first sent (https://github.com/ReagentX/imessage-exporter, ``message_summary_info``)."""
+    if not isinstance(blob, bytes) or not blob:
+        return History([])
+    try:
+        summary = plistlib.loads(blob)
+    except PLIST_READ_ERRORS:
+        return History([], readable=False)
+    if not isinstance(summary, Mapping):
+        return History([], readable=False)
+    taken_back = {str(part) for part in summary["rp"]} if isinstance(summary.get("rp"), list) else set()
+    versions: list[dict[str, object]] = []
+    edits = summary.get("ec")
+    for part, texts in edits.items() if isinstance(edits, Mapping) else ():
+        texts = [item for item in texts if isinstance(item, Mapping)] if isinstance(texts, list) else []
+        # WHY: the last text of a part is the one the message shows, unless that part was taken back.
+        for number, item in enumerate(texts if str(part) in taken_back else texts[:-1], 1):
+            old = typedstream_text(item["t"]) if isinstance(item.get("t"), bytes) else None
+            entry: dict[str, object] = {"version": number, "written_at": apple_time(item.get("d")).iso, "text": (old or "").replace(OBJECT_PLACEHOLDER, "")}
+            if len(edits) > 1:
+                entry["part"] = str(part)
+            if old is None:
+                entry["status"] = "unreadable"
+            versions.append(entry)
+    parts = summary.get("otr")
+    every = taken_back >= {str(part) for part in parts} if isinstance(parts, Mapping) and parts else not has_text
+    return History(versions, "" if not taken_back else "all" if every else "part")
+
+
+def _history_note(withdrawn: str, history: History) -> str | None:
+    notes = []
+    if withdrawn == "all":
+        notes.append("보낸 사람이 전송을 취소한 메시지입니다. 취소 전 본문은 이 행에 남아 있지 않습니다." if not history.versions else "보낸 사람이 전송을 취소한 메시지입니다.")
+    elif withdrawn == "part":
+        notes.append("보낸 사람이 메시지 일부의 전송을 취소했습니다.")
+    if history.versions:
+        notes.append(f"편집한 메시지입니다. 편집 전 본문 {len(history.versions)}개가 '편집 전 본문'에 있습니다.")
+    if not history.readable:
+        notes.append("편집·전송 취소 기록(message_summary_info)을 읽지 못해 편집하거나 취소했는지 알 수 없습니다.")
+    return " ".join(notes) or None
 
 
 def _state(row: dict[str, object], direction: str) -> str:

@@ -467,13 +467,13 @@ Treat the risk score as a triage aid, not a malware verdict. Confirm suspicious 
 
 ## Phone Databases
 
-Select the unpacked full file system extraction (the folder that holds `data/` or `private/var/`) or an unencrypted iTunes backup folder as evidence. Messages, calls, contacts, apps, accounts, Wi-Fi, Bluetooth, browser history, the iOS photo library and WhatsApp are read from the original databases without another tool.
+Select the unpacked full file system extraction (the folder that holds `data/` or `private/var/`) or an unencrypted iTunes backup folder as evidence. Messages, calls, contacts, apps, accounts, Wi-Fi, Bluetooth, browser history, the iOS photo library, WhatsApp, Google Messages and Facebook Messenger (Android) are read from the original databases without another tool.
 
 ```bash
 rapidtriage artifacts ./phone-extraction --kind mobile-native --output phone.json
 ```
 
-`mobile-native-source` rows list each database with its row counts. When counting messages or calls, leave out rows with `is_duplicate`, and count a row with `also_in_export` and its export row once.
+`mobile-native-source` rows list each database with its row counts. When counting messages or calls, leave out rows with `is_duplicate`, and count a row with `also_in_export` and its export row once. Two extractions of one phone in the same evidence are not matched with each other.
 
 ## Mobile Export Imports
 

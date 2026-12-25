@@ -20,6 +20,7 @@ _RULES: tuple[tuple[str, str, str], ...] = (
     ("android-contacts", "android", r"(?:^|/)contacts2\.db$"),
     ("android-telephony", "android", r"(?:^|/)mmssms\.db$"),
     ("android-calls", "android", r"(?:^|/)calllog\.db$|/com\.android\.providers\.contacts/databases/calls\.db$"),
+    ("android-google-messages", "android", r"(?:^|/)bugle_db$"),
     ("android-samsung-messages", "android", r"/com\.samsung\.android\.messaging/databases/message_content\.db$"),
     ("android-samsung-logs", "android", r"/com\.sec\.android\.provider\.logsprovider/databases/logs\.db$"),
     ("android-samsung-gallery", "android", r"/com\.sec\.android\.gallery3d/databases/local\.db$"),
@@ -33,6 +34,8 @@ _RULES: tuple[tuple[str, str, str], ...] = (
     ("android-chromium", "android", r"/app_[a-z0-9_]+/(?:default|profile[ _]\d+)/history$"),
     ("android-whatsapp-contacts", "android", r"/com\.whatsapp(?:\.w4b)?/databases/wa\.db$"),
     ("android-whatsapp", "android", r"(?:^|/)msgstore\.db$"),
+    ("android-messenger", "android", r"(?:^|/)threads_db2$"),
+    ("android-messenger-msys", "android", r"(?:^|/)msys_database_\d+$"),
     ("ios-contacts", "ios", r"(?:^|/)addressbook\.sqlitedb$"),
     ("ios-messages", "ios", r"(?:^|/)sms\.db$"),
     ("ios-calls", "ios", r"(?:^|/)callhistory\.storedata$"),
@@ -52,7 +55,7 @@ _PLATFORMS = {role: platform for role, platform, _pattern in _RULES}
 # WHY: macOS keeps files of the same names in the user's Library; the macOS collectors read those.
 _MACOS_PATH = re.compile(r"(?:^|/)users/[^/]+/library/|\.photoslibrary/|^(?!.*(?:/|^)var/)(?!.*domain[^/]*/).*(?:^|/)library/preferences/")
 # An Android app may name a database like one of iOS (Google Fi keeps its own ``sms.db``).
-_ANDROID_APP_PATH = re.compile(r"/databases/[^/]+$")
+_ANDROID_APP_PATH = re.compile(r"/[a-z]\w*(?:\.\w+)+/databases/[^/]+$")
 # WHY: Magisk mounts the data partition a second time below this folder, so an extraction holds every database twice.
 _MIRROR = re.compile(r"(?:^|/)sbin/\.magisk/mirror/", re.IGNORECASE)
 _ANDROID_ROOT = re.compile(r"(?:^|/)(?=(?:data/(?:data|user|user_de|system|system_ce|system_de|misc|misc_ce|misc_de)|apex)/)")

@@ -81,7 +81,7 @@ def play_store_apps(db: Database) -> Iterator[ArtifactRecord]:
     db.require("appstate")
     installed = db.shared.get(("packages", db.source.shared_root))
     columns = ("package_name", "title", "first_download_ms", "last_update_timestamp_ms", "account", "install_reason", "auto_update", "desired_version", "last_notified_version")
-    for row in db.select("appstate", columns):
+    for row in db.select("appstate", columns, needed=("package_name", "first_download_ms")):
         first, updated = unix_time(row["first_download_ms"]), unix_time(row["last_update_timestamp_ms"])
         package = text_of(row["package_name"])
         state = "unknown" if not isinstance(installed, set) else "installed" if package in installed else "not-installed"
@@ -113,7 +113,7 @@ def play_store_apps(db: Database) -> Iterator[ArtifactRecord]:
 def android_accounts(db: Database) -> Iterator[ArtifactRecord]:
     """Accounts of the account manager. Passwords and tokens in the same database are not read."""
     db.require("accounts")
-    for row in db.select("accounts", ("_id", "name", "type", "previous_name")):
+    for row in db.select("accounts", ("_id", "name", "type", "previous_name"), needed=("name", "type")):
         kind, name = text_of(row["type"]), text_of(row["name"])
         yield db.row(
             "mobile-account",

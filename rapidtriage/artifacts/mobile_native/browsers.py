@@ -38,10 +38,10 @@ def chromium_history(db: Database) -> Iterator[ArtifactRecord]:
 
 def safari_history(db: Database) -> Iterator[ArtifactRecord]:
     db.require("history_items", "history_visits")
-    items = {row["rowid"]: row for row in db.select("history_items", ("url", "visit_count", "title"))}
+    items = {row["rowid"]: row for row in db.select("history_items", ("url", "visit_count", "title"), needed=("url",))}
     context = BrowserRowContext(provider=PARSER, user="", browser="safari", profile="Default")
     columns = ("history_item", "visit_time", "title", "load_successful", "redirect_source", "redirect_destination", "origin")
-    for row in db.select("history_visits", columns):
+    for row in db.select("history_visits", columns, needed=("history_item", "visit_time")):
         item = items.get(row["history_item"], {})
         url = text_of(item.get("url"))
         when = apple_time(row["visit_time"])

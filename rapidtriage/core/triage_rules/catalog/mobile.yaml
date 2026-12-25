@@ -67,6 +67,15 @@ families:
     format: path
   - key: deleted_state
     label: 삭제 여부
+    value_labels:
+      live: 활성
+      deleted: 삭제됨
+      unknown: 불명
+      recently-deleted: 최근 삭제됨
+      trashed: 휴지통
+      retracted: 전송 취소
+      partly-retracted: 일부 전송 취소
+      deleted-by-sender: 보낸 사람이 삭제
   aux_columns:
   - key: installed_at
     label: 설치
@@ -88,6 +97,7 @@ families:
     label: 읽기 상태
     value_labels:
       read: 읽음
+      partial: 일부만 읽음
       duplicate-file: 같은 파일이 또 있음
   rules:
   - mobile.backup_encrypted_partial

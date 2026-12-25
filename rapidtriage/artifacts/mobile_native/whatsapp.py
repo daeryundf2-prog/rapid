@@ -129,7 +129,7 @@ def _legacy(db: Database, names: dict[str, str]) -> Iterator[ArtifactRecord]:
         "_id", "key_remote_jid", "key_from_me", "key_id", "status", "data", "timestamp", "received_timestamp", "media_wa_type", "media_mime_type",
         "media_name", "media_caption", "media_size", "media_url", "latitude", "longitude", "remote_resource", "quoted_row_id", "starred",
     )  # fmt: skip
-    for row in db.select("messages", columns):
+    for row in db.select("messages", columns, needed=("key_remote_jid", "key_from_me", "data", "timestamp", "media_wa_type")):
         chat = text_of(row["key_remote_jid"])
         if chat in ("", "-1"):  # WHY: format: the first row is a placeholder without a chat.
             continue
@@ -151,7 +151,7 @@ def _legacy(db: Database, names: dict[str, str]) -> Iterator[ArtifactRecord]:
 def _modern(db: Database, names: dict[str, str]) -> Iterator[ArtifactRecord]:
     db.require("message", "chat", "jid")
     jids = _jids(db)
-    chats = {row["_id"]: (jids.get(row["jid_row_id"], ""), text_of(row["subject"])) for row in db.select("chat", ("_id", "jid_row_id", "subject"))}
+    chats = {row["_id"]: (jids.get(row["jid_row_id"], ""), text_of(row["subject"])) for row in db.select("chat", ("_id", "jid_row_id", "subject"), needed=("_id", "jid_row_id"))}
     media = {
         row["message_row_id"]: filled({"name": row["media_name"], "content_type": row["mime_type"], "size": row["file_size"], "stored_path": row["file_path"]})
         for row in db.select("message_media", ("message_row_id", "media_name", "mime_type", "file_size", "file_path"))
@@ -161,7 +161,7 @@ def _modern(db: Database, names: dict[str, str]) -> Iterator[ArtifactRecord]:
         for row in db.select("message_location", ("message_row_id", "latitude", "longitude", "place_name", "place_address"))
     }
     columns = ("_id", "chat_row_id", "from_me", "key_id", "sender_jid_row_id", "status", "timestamp", "received_timestamp", "message_type", "text_data")
-    for row in db.select("message", columns):
+    for row in db.select("message", columns, needed=("_id", "chat_row_id", "from_me", "sender_jid_row_id", "timestamp", "message_type", "text_data")):
         chat, subject = chats.get(row["chat_row_id"], ("", ""))
         if not chat and integer(row["_id"]) == 1 and not row["timestamp"]:
             continue
@@ -190,7 +190,7 @@ def _calls(db: Database, names: dict[str, str]) -> Iterator[ArtifactRecord]:
     if not db.count("call_log"):
         return
     jids = _jids(db)
-    for row in db.select("call_log", ("_id", "jid_row_id", "from_me", "call_id", "timestamp", "video_call", "duration", "call_result")):
+    for row in db.select("call_log", ("_id", "jid_row_id", "from_me", "call_id", "timestamp", "video_call", "duration", "call_result"), needed=("jid_row_id", "from_me", "timestamp", "duration")):
         mine, duration = integer(row["from_me"]), integer(row["duration"])
         direction = {0: "incoming", 1: "outgoing"}.get(mine, "unknown") if mine is not None else "unknown"
         person = jids.get(row["jid_row_id"], "")
@@ -221,7 +221,7 @@ def _calls(db: Database, names: dict[str, str]) -> Iterator[ArtifactRecord]:
 
 def whatsapp_ios(db: Database) -> Iterator[ArtifactRecord]:
     db.require("ZWAMESSAGE", "ZWACHATSESSION")
-    chats = {row["Z_PK"]: row for row in db.select("ZWACHATSESSION", ("Z_PK", "ZCONTACTJID", "ZPARTNERNAME"))}
+    chats = {row["Z_PK"]: row for row in db.select("ZWACHATSESSION", ("Z_PK", "ZCONTACTJID", "ZPARTNERNAME"), needed=("Z_PK", "ZCONTACTJID"))}
     names = {text_of(row["ZCONTACTJID"]): text_of(row["ZPARTNERNAME"]) for row in chats.values() if row["ZPARTNERNAME"]}
     names |= {text_of(row["ZJID"]): text_of(row["ZPUSHNAME"]) for row in db.select("ZWAPROFILEPUSHNAME", ("ZJID", "ZPUSHNAME")) if text_of(row["ZJID"]) not in names}
     authors = {row["Z_PK"]: text_of(row["ZMEMBERJID"]) for row in db.select("ZWAGROUPMEMBER", ("Z_PK", "ZMEMBERJID"))}
@@ -230,7 +230,7 @@ def whatsapp_ios(db: Database) -> Iterator[ArtifactRecord]:
         for row in db.select("ZWAMEDIAITEM", ("Z_PK", "ZMEDIALOCALPATH", "ZFILESIZE", "ZTITLE", "ZVCARDSTRING", "ZLATITUDE", "ZLONGITUDE", "ZVCARDNAME"))
     }
     columns = ("Z_PK", "ZISFROMME", "ZMESSAGETYPE", "ZMESSAGEDATE", "ZSENTDATE", "ZTEXT", "ZFROMJID", "ZTOJID", "ZCHATSESSION", "ZGROUPMEMBER", "ZMEDIAITEM", "ZSTANZAID", "ZSTARRED")
-    for row in db.select("ZWAMESSAGE", columns):
+    for row in db.select("ZWAMESSAGE", columns, needed=("ZISFROMME", "ZMESSAGETYPE", "ZMESSAGEDATE", "ZTEXT", "ZCHATSESSION")):
         session = chats.get(row["ZCHATSESSION"], {})
         chat = text_of(session.get("ZCONTACTJID")) or text_of(row["ZFROMJID"] or row["ZTOJID"])
         code = integer(row["ZMESSAGETYPE"])

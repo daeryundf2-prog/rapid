@@ -3,7 +3,7 @@
 from __future__ import annotations
 
 PARSER = "mobile-native-artifacts"
-PARSER_VERSION = "mobile-native-v1"
+PARSER_VERSION = "mobile-native-v2"
 KIND = "mobile-native"
 
 MAX_ROWS_PER_TABLE = 500_000
@@ -35,3 +35,6 @@ CALL_TYPES: dict[int, tuple[str, str, str]] = {
     6: ("incoming", "blocked", "차단"),
     7: ("incoming", "answered-externally", "다른 기기에서 받음"),
 }
+
+# Said on every row whose format only ALEAPP describes.
+SAMSUNG_BASIS_KO = "삼성이 공개하지 않은 형식이라 공개 도구 ALEAPP의 설명을 따라 읽었고, 삼성 휴대폰 원본으로 확인하지 못했습니다."

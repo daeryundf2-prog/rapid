@@ -21,7 +21,7 @@ COLUMNS = (
 def ios_calls(db: Database) -> Iterator[ArtifactRecord]:
     db.require("ZCALLRECORD")
     remote = _remote_participants(db)
-    for row in db.select("ZCALLRECORD", COLUMNS):
+    for row in db.select("ZCALLRECORD", COLUMNS, needed=("ZDATE", "ZDURATION", "ZADDRESS", "ZORIGINATED", "ZANSWERED")):
         originated, answered = integer(row["ZORIGINATED"]), integer(row["ZANSWERED"])
         direction = {0: "incoming", 1: "outgoing"}.get(originated, "unknown") if originated is not None else "unknown"
         if direction == "incoming":

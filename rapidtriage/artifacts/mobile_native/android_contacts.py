@@ -29,12 +29,12 @@ def android_contacts(db: Database) -> Iterator[ArtifactRecord]:
         for row in db.select("contacts", ("_id", "contact_last_updated_timestamp"))
     }
     values: dict[object, dict[str, list[str]]] = defaultdict(lambda: defaultdict(list))
-    for row in db.select("data", ("raw_contact_id", "mimetype_id", "data1")):
+    for row in db.select("data", ("raw_contact_id", "mimetype_id", "data1"), needed=("raw_contact_id", "mimetype_id", "data1")):
         mimetype = mimetypes.get(row["mimetype_id"], "")
         if mimetype not in SKIPPED and row["data1"] not in (None, ""):
             values[row["raw_contact_id"]][mimetype].append(text_of(row["data1"], 2_000))
     columns = ("_id", "contact_id", "account_id", "account_name", "account_type", "display_name", "deleted", "times_contacted", "last_time_contacted", "starred")
-    for row in db.select("raw_contacts", columns):
+    for row in db.select("raw_contacts", columns, needed=("_id", "contact_id", "display_name", "deleted")):
         data = values.get(row["_id"], {})
         account_name, account_type = accounts.get(row["account_id"], (text_of(row["account_name"]), text_of(row["account_type"])))
         phones, emails = distinct(data.get(PHONE, [])), distinct(data.get(EMAIL, []))

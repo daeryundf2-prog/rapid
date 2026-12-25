@@ -31,6 +31,7 @@ def message_fields(
         counterparts = distinct(members) if len(distinct(members)) == 1 else []
     fields: dict[str, object] = {
         "event_type": "message",
+        "message_role_basis": "source-database-columns",
         "service": service,
         "direction": direction,
         "sender": sender,

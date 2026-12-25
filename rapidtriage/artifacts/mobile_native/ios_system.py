@@ -159,7 +159,7 @@ def ios_accounts(db: Database) -> Iterator[ArtifactRecord]:
     db.require("ZACCOUNT")
     types = {row["Z_PK"]: row for row in db.select("ZACCOUNTTYPE", ("Z_PK", "ZACCOUNTTYPEDESCRIPTION", "ZIDENTIFIER"))}
     columns = ("Z_PK", "ZACCOUNTTYPE", "ZUSERNAME", "ZACCOUNTDESCRIPTION", "ZIDENTIFIER", "ZDATE", "ZOWNINGBUNDLEID", "ZACTIVE", "ZPARENTACCOUNT")
-    for row in db.select("ZACCOUNT", columns):
+    for row in db.select("ZACCOUNT", columns, needed=("ZACCOUNTTYPE", "ZUSERNAME")):
         kind = types.get(row["ZACCOUNTTYPE"], {})
         name = text_of(row["ZUSERNAME"])
         yield db.row(
