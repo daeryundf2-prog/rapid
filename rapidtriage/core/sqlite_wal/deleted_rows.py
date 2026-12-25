@@ -78,6 +78,8 @@ class DeletedRow:
     """The present tables whose columns can hold the values."""
     fitting_columns: tuple[str, ...]
     """The columns of the first of them, in the order of ``values``."""
+    order_kept: bool
+    """The table is not certain, but none was ever dropped or changed, so the columns of a fitting one are in their order."""
     rowid: int | None
     values: Mapping[str, Value]
     """By column name, or by position (:func:`position_name`) when the table is not certain."""
@@ -101,7 +103,7 @@ class DeletedRow:
             "table_name": self.table,
             "fitting_tables": list(self.fitting_tables),
             "table_certain": bool(self.table),
-            "columns_if_table": [] if self.table or len(self.fitting_tables) != 1 else list(self.fitting_columns),
+            "columns_if_table": list(self.fitting_columns) if self.order_kept and len(self.fitting_tables) == 1 else [],
             "deleted_row_state": self.state,
             "values_missing": bool(self.lost),
             "lost_columns": list(self.lost),
@@ -734,10 +736,45 @@ class _DeletedRowReader:
             if reader.table.index_like and cell.rowid == cell.payload:
                 anchored = anchored and cell.start in ends
             if anchored and not overwritten and self._says_enough(cell) and not reader.holds_another_start(page, cell):
-                kept.append(cell)
+                kept.append(self._without_foreign_end(page, cell, reader))
             else:
                 self._result.unclear += 1
         return kept
+
+    def _without_foreign_end(self, page: bytes, cell: _Cell, reader: _CellReader) -> _Cell:
+        """``cell`` without its last values when their end is the start of a cell that the next one was written over.
+
+        WHY: format: a new cell takes the end of the space of a freed one, so both end at the same place. The first bytes that
+        are left of the freed one are its length and row number, and they give that place."""
+        following = reader.at(page, cell.end, self._file.usable)
+        if following is None:
+            return cell
+        for back in (1, 2, 3, 4):
+            start = cell.end - back
+            try:
+                length = read_sqlite_varint(page, start, cell.end)
+            except ValueError:
+                continue
+            number = page[length.next_offset : cell.end]
+            if any(byte < 0x80 for byte in number[:-1]) or length.value < 2:
+                continue
+            done = bool(number) and number[-1] < 0x80
+            sizes = (len(number),) if done else range(len(number) + 1, 5)
+            if any(length.next_offset + size + length.value == following.end for size in sizes):
+                return self._without_last_bytes(cell, back)
+        return cell
+
+    def _without_last_bytes(self, cell: _Cell, count: int) -> _Cell:
+        values, lost = list(cell.values), list(cell.lost)
+        for index in reversed(range(len(values))):
+            if count <= 0:
+                break
+            size = _value_size(values[index], self._file.encoding)
+            if size and index not in lost:
+                values[index] = None
+                lost.append(index)
+            count -= size
+        return replace(cell, values=tuple(values), lost=tuple(lost))
 
     def _freeblock_at(self, page: bytes, at: int, region: _Region, starts: set[int]) -> bool:
         """Whether the header of a former freeblock is at ``at``: the cell there cannot be read, but it starts there."""
@@ -795,7 +832,8 @@ class _DeletedRowReader:
         self._watch.keep(values.values())
         row = DeletedRow(
             table=names[0] if certain else "", fitting_tables=tuple(names),
-            fitting_columns=tuple(column.name for column in table.columns[: len(cell.values)]), rowid=cell.rowid, values=values, lost=tuple(lost), page=number,
+            fitting_columns=tuple(column.name for column in table.columns[: len(cell.values)]),
+            order_kept=not certain and not self._altered, rowid=cell.rowid, values=values, lost=tuple(lost), page=number,
             offset=(number - 1) * self._file.page_size + cell.start, place=place, state=DELETED if certain else UNKNOWN_ORIGIN,
         )
         self._found.append((row, tuple(names), cell.first_size))

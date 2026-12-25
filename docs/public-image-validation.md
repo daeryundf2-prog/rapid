@@ -778,7 +778,7 @@ The rows for 34, 36 and 52 come from a run of the PC image with the file system 
 
 - **48:** the run lists the files of the shadow copy that are gone or different now. `snapshot.db` (20,480 bytes) and `sync_config.db` (11,264 bytes) are only in the copy, and its `sync_log.log` ends at 2015-03-23 20:47:56 UTC with 349,702 bytes; the present one has 408,238. See "Files inside a volume shadow copy".
 
-- **49:** the run lists the remains of two rows in the old `snapshot.db`, under "쉐도 복사본에만 있는 기록": `do_u_wanna_build_a_snow_man.mp3` (file offset 0x702, row 3) and `happy_holiday.jpg` (0x77A). All eleven values of both are read as in the published answer; the document identifier is withheld in the list because it looks like a token. This database had tables dropped and made again, so the list does not claim the table: it says that only the present `cloud_entry` can hold the values, and gives the order of its columns. The row number of the second is overwritten. See "Deleted rows of SQLite databases".
+- **49:** the run lists the remains of two rows in the old `snapshot.db`, under "쉐도 복사본에만 있는 기록": `do_u_wanna_build_a_snow_man.mp3` (file offset 0x702, row 3) and `happy_holiday.jpg` (0x77A). All eleven values of both are read as in the published answer; the document identifier is withheld in the list because it looks like a token. This database had tables dropped and made again, so the list does not claim the table: it says that only the present `cloud_entry` can hold the values, and shows them in order without column names. The row number of the second is overwritten. See "Deleted rows of SQLite databases".
 
 ## Files inside a volume shadow copy
 
@@ -793,7 +793,7 @@ Checked on 2026-12-25 with the NIST data leakage PC image, which has one shadow 
 
 Checked on 2026-12-25 with random databases whose every former row is known, and with the old `snapshot.db` above:
 
-- **Browser history:** 2,100 databases with the tables of a Chrome history, used like one, gave 57,857 rows. In one, the last letter of a search term was wrong: a later row had overwritten that byte and was gone itself. All others had been stored with exactly the values shown.
+- **Browser history:** 2,100 databases with the tables of a Chrome history, used like one, gave 57,857 rows. In one, the last letter of a search term was wrong: a later row had overwritten that byte and was gone itself. All others had been stored with exactly the values shown. An independent check with databases shaped like those of browsers and messengers found nine wrong rows in 187,558, about one in 20,000; three of them named the table. So a single recovered row is a lead to be checked at its file offset.
 - **Other tables:** 1,000 databases with six kinds of tables, UTF-8 and UTF-16, gave 16,823 rows, all right. Where rows were only deleted, 38% of them were found (12,103 of 32,181). The rest was overwritten or left a choice.
 - **What is claimed:** each row says that pieces of other rows can be in it. Earlier versions of the reader gave more wrong rows, most of them from tables of numbers only; such rows are now left out when their start is lost, and a last number that can be the start of another row is not shown.
 - **Rebuilt and dropped tables:** the copies left by a table that was rebuilt with its columns in another order are recognized as present rows. Rows of a dropped table are never given to a table like it.

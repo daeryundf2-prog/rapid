@@ -179,7 +179,7 @@ function DeletedRows({ runId, path }: { runId: string; path: string }) {
           <p className="viewer-note">
             DB 파일의 빈 자리에 남은 행 {data.rows.length.toLocaleString("ko-KR")}개를 찾았습니다. 표의 행이
             아닙니다. 다른 행의 조각이 섞였을 수 있으니 중요한 행은 파일 위치에서 헥스로 확인하세요.
-            비밀번호·토큰·카드 번호로 보이는 값은 가립니다.
+            카드 번호·긴 토큰·로그인으로 보이는 값은 가립니다.
             {data.unclear_count
               ? ` 행인지 분명하지 않은 흔적 ${data.unclear_count.toLocaleString("ko-KR")}개는 넣지 않았습니다.`
               : ""}

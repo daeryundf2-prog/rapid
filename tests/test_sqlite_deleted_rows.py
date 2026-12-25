@@ -18,7 +18,7 @@ from unittest.mock import patch
 from rapidtriage.api.app.sqlite import build_sqlite_deleted_rows
 from rapidtriage.artifacts import collect_rows
 from rapidtriage.artifacts.deleted_db_rows import DeletedDatabaseRowsProvider
-from rapidtriage.artifacts.secret_values import looks_secret
+from rapidtriage.artifacts.secret_values import looks_secret, shown_row_values
 from rapidtriage.artifacts.windows.browser import WindowsBrowserArtifactsProvider
 from rapidtriage.core.sqlite_wal import (
     DeletedRow,
@@ -307,6 +307,7 @@ class UncertainTableTests(unittest.TestCase):
         self.connection.execute("DROP TABLE drafts")
         on_free_pages = read_deleted_rows(self.path).rows
         self.assertGreater(len(on_free_pages), 100)
+        self.assertEqual({tuple(row.facts()["columns_if_table"]) for row in on_free_pages}, {()})  # type: ignore[arg-type]
         self.assert_unnamed(on_free_pages)
         # WHY: format: the table takes over the pages, and some of the old rows stay in what it does not use of them.
         self.connection.execute("BEGIN")
@@ -458,12 +459,24 @@ class SecretTests(unittest.TestCase):
 
     def test_an_unnamed_value_is_judged_by_its_form(self) -> None:
         for text in (
-            "4111 1111 1111 1111", "5500005555555559", "hunter2x", "P@ssw0rd!", "ya29.a0AfH6SMBx-abc_DEF123", "eyJhbGciOi.eyJzdWIi.c2ln",
-            "0123456789abcdef0123456789abcdef", "010-1234-5678", "900101-1234567",
+            "4111 1111 1111 1111", "5500005555555559", "ya29.a0AfH6SMBx-abc_DEF123", "eyJhbGciOi.eyJzdWIi.c2ln", "900101-1234567",
+            "0123456789abcdef0123456789abcdef",
         ):
             self.assertTrue(looks_secret(text), text)
-        for text in ("happy_holiday.jpg", "https://a.test/page1", "C:\\Users\\kim\\a.txt", "안녕하세요 내일 3시", "13071000000000000", "hello world 2", "root", "file"):
+        for text in ("iPhone15", "kospi2024", "covid19", "lee135", "happy_holiday.jpg", "https://a.test/page1", "안녕하세요 내일 3시", "13071000000000000", "root"):
             self.assertFalse(looks_secret(text), text)
+
+    def test_a_row_like_a_login_withholds_its_words(self) -> None:
+        def shown(*values: object) -> list[object]:
+            names = [f"{i}번째 값" for i in range(len(values))]
+            return list(shown_row_values(dict(zip(names, values)), named=False, tables=["contacts"], columns=[f"c{i}" for i in range(len(values))]).values())
+
+        self.assertNotIn("hunterdog", shown(None, "kim", "hunterdog"))
+        self.assertNotIn("hunterdog", shown("https://a.test/login", "kim", "hunterdog", 3))
+        self.assertNotIn("hunterdog", shown("kim@a.test", "hunterdog", "my bank"))
+        self.assertEqual(shown(None, "https://a.test/", "Google", 3), [None, "https://a.test/", "Google", 3])
+        self.assertEqual(shown(2, 17, "iPhone15", "iphone15"), [2, 17, "iPhone15", "iphone15"])
+        self.assertEqual(shown(5, "lee135", "내일 3시에 만나요"), [5, "lee135", "내일 3시에 만나요"])
 
 
 class CollectedDeletedRowTests(unittest.TestCase):
