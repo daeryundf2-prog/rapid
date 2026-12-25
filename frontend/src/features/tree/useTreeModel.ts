@@ -1,11 +1,12 @@
 import { useQuery, useQueryClient } from "@tanstack/react-query";
-import { useCallback, useEffect, useMemo, useRef } from "react";
+import { useEffect, useMemo, useRef } from "react";
 import { getReviewCounts, listSavedSearches } from "../../api/caseDb";
 import { getRunDashboard } from "../../api/dashboard";
 import { getRunSummary, getRunTree, type RunTreeLive } from "../../api/runs";
 import { useRunWithoutResults } from "../../state/hooks";
 import { useAnalyses } from "../analysis/store";
 import { useSearchState } from "../case/searchState";
+import { useCatalog } from "../flags/catalog";
 import { navigate, useRunLive } from "./adapter";
 import { buildTreeModel } from "./model";
 import type { TreeModelNode } from "./model/types";
@@ -84,12 +85,10 @@ export function useTreeData(runId: string | null) {
   }, [runId, live.active, queryClient]);
   const rawError = tree.error ?? summary.error ?? null;
   const error = rawError instanceof Error ? rawError : rawError ? new Error(String(rawError)) : null;
-  const refetchTree = tree.refetch;
-  const refetchSummary = summary.refetch;
-  const refetch = useCallback(() => {
-    void refetchTree();
-    void refetchSummary();
-  }, [refetchTree, refetchSummary]);
+  const refetch = () => {
+    void tree.refetch();
+    void summary.refetch();
+  };
   return {
     live,
     analyses: analyses.unavailable || analyses.loading ? undefined : analyses.analyses,
@@ -111,10 +110,6 @@ export function useTreeData(runId: string | null) {
   };
 }
 
-export function useTreeModel(runId: string | null): TreeModelNode[] {
-  return useTreeState(runId).model;
-}
-
 /** Tree nodes plus the first-load flag (EvidenceTree shows a loading line, X18). */
 export function useTreeState(runId: string | null): {
   model: TreeModelNode[];
@@ -128,6 +123,8 @@ export function useTreeState(runId: string | null): {
 } {
   const data = useTreeData(runId);
   const applySavedSearch = useSearchState((s) => s.applySaved);
+  const catalog = useCatalog();
+  // biome-ignore lint/correctness/useExhaustiveDependencies: 특이사항 nodes read their names and grades from the loaded catalogue
   const model = useMemo(
     () =>
       buildTreeModel({
@@ -135,7 +132,6 @@ export function useTreeState(runId: string | null): {
         tree: data.tree,
         review: data.review,
         saved: data.saved,
-        live: data.live,
         evidence: data.evidence,
         analyses: data.analyses,
         onOpenSavedSearch: (search) => {
@@ -149,11 +145,11 @@ export function useTreeState(runId: string | null): {
       data.tree,
       data.review,
       data.saved,
-      data.live,
       data.evidence,
       data.analyses,
       applySavedSearch,
       runId,
+      catalog,
     ],
   );
   return {

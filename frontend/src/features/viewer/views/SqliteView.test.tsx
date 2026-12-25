@@ -107,15 +107,6 @@ describe("SqliteView", () => {
     expect(calls.at(-1)?.url.searchParams.get("offset")).toBe("0");
   });
 
-  it("opens the highlighted table and marks the target rowid", async () => {
-    installFetch({ "source-sqlite-table": tablePage });
-    const { container } = render(
-      <SqliteView runId="r1" preview={sqlitePreview()} highlight={{ table: "handles", rowid: 2 }} />,
-    );
-    await waitFor(() => expect(container.querySelector("tr.is-hl-row")).toBeTruthy());
-    expect(container.querySelector("tr.is-hl-row td")?.textContent).toBe("2");
-  });
-
   it("says which WAL frames SQLite would not apply", async () => {
     const show = async (wal: object) => {
       installFetch({

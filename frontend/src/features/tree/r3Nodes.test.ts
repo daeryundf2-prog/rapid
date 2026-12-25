@@ -6,7 +6,7 @@ import { describe, expect, it } from "vitest";
 import { type AnalysisState, analysisRowsUrl } from "../../api/analyses";
 import type { RunTree } from "../../api/runs";
 import { applyFiltersToQuery, EMPTY_FILTERS, partitionFilters } from "../filters/filterModel";
-import { DOMAINS, flattenDomainNodes, targetKey } from "./domains";
+import { targetKey } from "./domains";
 import { CARVE_NEVER_RAN, type DomainNodeDef, NTFS_META_NEVER_RAN } from "./domains/targets";
 import {
   analysisEmptyReason,
@@ -16,14 +16,7 @@ import {
 } from "./model/analysisCounts";
 import { domainNodeCount, emptyNodeReason } from "./model/domainCounts";
 import { domainRoute } from "./model/domainNodes";
-
-function node(domain: string, id: string): DomainNodeDef {
-  const found = flattenDomainNodes(DOMAINS.find((d) => d.id === domain)?.nodes ?? []).find(
-    (n) => n.id === id,
-  );
-  if (!found) throw new Error(`${domain}/${id} missing`);
-  return found;
-}
+import { domainNode as node } from "./testSupport";
 
 function job(
   kind: string,

@@ -8,6 +8,7 @@ import { openStage } from "../stages/stages";
 import { useGridLocalStore } from "./adapter";
 import { DataGrid } from "./DataGrid";
 import {
+  deferred,
   filesHandler,
   installFetch,
   mockLayout,
@@ -36,10 +37,7 @@ it.each([
   "announces why Shift+End loads a range before its selected count ($total rows)",
   async ({ total, explanation, count }) => {
     const files = filesHandler(total);
-    let release!: () => void;
-    const laterPages = new Promise<void>((resolve) => {
-      release = resolve;
-    });
+    const { promise: laterPages, resolve: release } = deferred();
     installFetch({
       "/files": async (url, init) => {
         if (Number(url.searchParams.get("offset")) >= 250) await laterPages;
@@ -83,10 +81,7 @@ const cappedRange = "범위가 커서 5,000행까지 불러와 선택합니다";
 
 async function renderPendingRange() {
   const files = filesHandler(6000);
-  let release!: () => void;
-  const laterPages = new Promise<void>((resolve) => {
-    release = resolve;
-  });
+  const { promise: laterPages, resolve: release } = deferred();
   installFetch({
     "/files": async (url, init) => {
       if (Number(url.searchParams.get("offset")) >= 250) await laterPages;

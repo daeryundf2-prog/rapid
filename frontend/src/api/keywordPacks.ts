@@ -49,20 +49,3 @@ export const SEARCH_SOURCES: Array<{ id: string; label: string }> = [
   { id: "timeline", label: "타임라인" },
   { id: "indicators", label: "지표" },
 ];
-
-/** Query string for `GET /api/runs/{id}/search` (keyword[] is repeated; empty values omitted). */
-export function searchQueryString(keywords: string[], options: SearchOptions): string {
-  const params = new URLSearchParams();
-  for (const keyword of keywords) params.append("keyword", keyword);
-  params.set("search_mode", options.mode);
-  params.set("ocr", String(options.ocr));
-  params.set("limit", String(options.limit));
-  for (const source of options.sources) params.append("source", source);
-  for (const extension of options.extensions) params.append("extension", extension);
-  if (options.pathContains.trim()) params.set("path_contains", options.pathContains.trim());
-  if (options.mode === "fuzzy") params.set("fuzzy_distance", String(options.fuzzyDistance));
-  if (options.proximityWindow > 0) params.set("proximity_window", String(options.proximityWindow));
-  if (options.hideKnownGood) params.set("hide_known_good", "true");
-  for (const pack of options.keywordPacks) params.append("keyword_pack", pack);
-  return params.toString();
-}

@@ -12,7 +12,7 @@ import type { WholeFileFind } from "./wholeFileFind";
 export interface ViewerSession {
   history: TargetHistory;
   /** Grid rows of history entries (record fields for the 메타 tab when navigating back). */
-  rows: Map<string, GridRow | null>;
+  rows: Map<string, { row: GridRow | null; revision: string | null }>;
   /** The tab the user picked, for the target it was picked on. */
   userMode: { key: string; mode: ViewerMode } | null;
   /** The URL `mode=` was already applied once (first target only). */
@@ -28,6 +28,11 @@ let session = fresh();
 
 export function viewerSession(): ViewerSession {
   return session;
+}
+
+export function forgetViewedRecords(runId: string): void {
+  for (const key of session.rows.keys()) if (key.startsWith(`${runId}|`)) session.rows.delete(key);
+  if (session.find?.key.startsWith(`${runId}|`)) session.find = null;
 }
 
 export function resetViewerSession(): void {

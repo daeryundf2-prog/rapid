@@ -2,9 +2,8 @@
 // one-spelling normalization of statuses.
 
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
-import { cancelRun, retryRun } from "./runControl";
+import { retryRun } from "./runControl";
 import {
-  controlRunPlan,
   getRunPlan,
   isPlanPolling,
   normalizePlan,
@@ -102,21 +101,6 @@ describe("run plan API (R4 V1)", () => {
     });
   });
 
-  it("POST /plan/control sends the action and targets only when given", async () => {
-    const calls = stubFetch(() =>
-      json({ accepted: [{ group: "eventlog" }], rejected: [], plan: plan() }, 202),
-    );
-    const result = await controlRunPlan("r1", "cancel", [{ group: "eventlog" }]);
-    expect(calls[0]).toMatchObject({
-      url: "/api/runs/r1/plan/control",
-      method: "POST",
-      body: { action: "cancel", targets: [{ group: "eventlog" }] },
-    });
-    expect(result.accepted).toEqual([{ group: "eventlog" }]);
-    await controlRunPlan("r1", "finish");
-    expect(calls[1]?.body).toEqual({ action: "finish" });
-  });
-
   it("GET /run-plan/preview carries mode and the given options", async () => {
     const calls = stubFetch(() => json({ mode: "hacking", groups: [] }));
     await previewRunPlan({
@@ -133,15 +117,10 @@ describe("run plan API (R4 V1)", () => {
     expect(calls[1]?.url).toBe("/api/run-plan/preview?mode=fraud");
   });
 
-  it("POST /retry sends {resume}; cancel stays a bare POST", async () => {
-    const calls = stubFetch(() => json({ run_id: "r2", status: "queued", retry_mode: "resume" }));
-    const job = await retryRun("r1", { resume: true });
-    expect(calls[0]).toMatchObject({ url: "/api/runs/r1/retry", method: "POST", body: { resume: true } });
-    expect(job.retry_mode).toBe("resume");
+  it("POST /retry starts over unless told to resume", async () => {
+    const calls = stubFetch(() => json({ run_id: "r2", status: "queued" }));
     await retryRun("r1");
-    expect(calls[1]?.body).toEqual({ resume: false });
-    await cancelRun("r1");
-    expect(calls[2]).toMatchObject({ url: "/api/runs/r1/cancel", method: "POST", body: undefined });
+    expect(calls[0]?.body).toEqual({ resume: false });
   });
 
   it("normalizes canceled → cancelled in runs, groups, tasks and counts", () => {

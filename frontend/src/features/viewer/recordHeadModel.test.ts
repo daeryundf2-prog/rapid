@@ -2,22 +2,22 @@ import { afterEach, describe, expect, it, vi } from "vitest";
 import type { GridRow } from "../../contracts/collection";
 import type { ViewerTarget } from "../../contracts/viewer";
 import { useSearchState } from "../case/searchState";
+import { makeRow } from "../grid/columns/common";
 import { countPivot, resetPivotCounts, SEARCH_LIST_LIMIT } from "./pivotCounts";
 import { recordPivots } from "./pivots";
 import { FILE_LEVEL_ONLY, hasRecordHead, plainTitle, recordHeadModel } from "./recordHeadModel";
 
 const base = (patch: Partial<GridRow>): GridRow => ({
-  rowKey: "k",
-  ref: { collection: "timeline", locator: "/events/0" },
-  title: "Artifact event: browser-history https://bank.example.test/account (합성 0)",
-  sourcePath: "C:/Users/alice/AppData/Local/Google/Chrome/User Data/Default/History",
-  timestamp: "2026-10-17T23:02:48+00:00",
-  artifactType: "artifact-browser-history-last-visited",
-  provider: "artifacts",
-  sha256: null,
-  reviewStatus: null,
-  tags: [],
-  fields: {},
+  ...makeRow(
+    { collection: "timeline", locator: "/events/0" },
+    {
+      title: "Artifact event: browser-history https://bank.example.test/account (합성 0)",
+      sourcePath: "C:/Users/alice/AppData/Local/Google/Chrome/User Data/Default/History",
+      timestamp: "2026-10-17T23:02:48+00:00",
+      artifactType: "artifact-browser-history-last-visited",
+      provider: "artifacts",
+    },
+  ),
   ...patch,
 });
 

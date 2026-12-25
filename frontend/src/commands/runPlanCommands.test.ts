@@ -179,6 +179,7 @@ describe("run plan commands", () => {
     );
     expect(await runCommand("case.cancel")).toEqual({ ok: true });
     expect(calls.map((call) => `${call.method} ${call.url}`)).toEqual(["POST /api/runs/r1/cancel"]);
+    expect(calls[0]?.body).toBeUndefined();
   });
 
   it("이어서 실행 moves to the new run and stays disabled while the request or the retry runs", async () => {

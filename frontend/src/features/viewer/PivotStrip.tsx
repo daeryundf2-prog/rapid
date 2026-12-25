@@ -10,6 +10,7 @@
 import { Fragment, useEffect, useMemo, useState } from "react";
 import { KeyCap } from "../../commands/CommandButton";
 import type { GridRow } from "../../contracts/collection";
+import { useArtifactRunRevision } from "../../state/hooks";
 import { useAppStore } from "../../state/store";
 import {
   cachedPivotCount,
@@ -35,7 +36,8 @@ export const PIVOT_COUNT_DELAY_MS = 300;
 type CountState = PivotCount | null | "loading" | "error";
 
 function usePivotCounts(pivots: Pivot[], row: GridRow | null, runId: string): Record<string, CountState> {
-  const keys = pivots.map((pivot) => (pivot.route ? pivotCountKey(runId, pivot) : ""));
+  const revision = useArtifactRunRevision(runId);
+  const keys = pivots.map((pivot) => (pivot.route ? pivotCountKey(runId, revision, pivot) : ""));
   const signature = keys.join("|");
   const [counts, setCounts] = useState<Record<string, CountState>>({});
   // biome-ignore lint/correctness/useExhaustiveDependencies: `signature` identifies the pivots

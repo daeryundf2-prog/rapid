@@ -44,7 +44,6 @@ import {
   normalizeHours,
   normalizeWeekdays,
   parseGeo,
-  WEEKDAY_IDS,
 } from "./features/filters/conditionValues";
 
 /** Workflow stages of the rail (console-ia §3), in rail order. */
@@ -54,21 +53,6 @@ export const STAGES: readonly Stage[] = ["intake", "process", "explore", "review
 export function isStage(value: string | null | undefined): value is Stage {
   return !!value && (STAGES as readonly string[]).includes(value);
 }
-
-/** Views of the explore stage (the data collections the grid shows). */
-export const EXPLORE_VIEWS: readonly CollectionId[] = [
-  "files",
-  "docs",
-  "artifacts",
-  "timeline",
-  "indicators",
-  "search",
-  "analysis",
-  "derived",
-  "user-activity",
-  "installed-programs",
-  "registry",
-];
 
 /** The stage a collection belongs to. */
 export function stageOfCollection(collection: CollectionId | null | undefined): Stage {
@@ -274,9 +258,6 @@ export function defaultExplorerView(
     : "columns";
 }
 
-/** Weekday ids of `wd=` (r4 §2.3; Monday first, like the server's `weekday=`). */
-export { WEEKDAY_IDS };
-
 function listParam(value: string): string[] {
   return value
     .split(",")
@@ -373,8 +354,7 @@ export function parseHash(hash: string): Route {
       route.collection = "outputs";
     } else if (head === "explore") {
       view = segments[3];
-      route.collection =
-        view && (EXPLORE_VIEWS as readonly string[]).includes(view) ? (view as CollectionId) : "files";
+      route.collection = isCollectionId(view) && stageOfCollection(view) === "explore" ? view : "files";
       sub = segments[4];
     }
   } else {
@@ -428,12 +408,9 @@ export function parseHash(hash: string): Route {
         (REVIEW_STATUSES as readonly string[]).includes(v),
       );
       if (list.length) route.statuses = list;
-    } else if (key === "types" && value) {
+    } else if ((key === "types" || key === "tags" || key === "ext") && value) {
       const list = listParam(value);
-      if (list.length) route.types = list;
-    } else if (key === "tags" && value) {
-      const list = listParam(value);
-      if (list.length) route.tags = list;
+      if (list.length) route[key] = list;
     } else if (key === "flag" && value) {
       const id = safeDecode(value).trim();
       if (id && !(route.flags ?? []).includes(id)) route.flags = [...(route.flags ?? []), id];
@@ -479,9 +456,6 @@ export function parseHash(hash: string): Route {
     } else if (key === "family" && value && route.collection === "timeline") {
       const list = listParam(value);
       if (list.length) route.family = list;
-    } else if (key === "ext" && value) {
-      const list = listParam(value);
-      if (list.length) route.ext = list;
     }
   }
   return route;

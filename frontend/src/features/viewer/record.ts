@@ -1,65 +1,6 @@
-/**
- * Decoded artifact records (F2): group a GridRow's decoded fields for the
- * "레코드" section and find the byte range the record came from, so hex opens
- * at the record instead of offset 0.
- *
- * Field names follow the artifact JSONL rows (`details` object), e.g.
- * eventlog-event: timestamp, event_id, record_id, provider_name, computer,
- * user_name, event_message, evtx_record_offset, evtx_record_size,
- * evtx_record_sha256, evtx_chunk_index, caution_labels, evtx_*_status;
- * kakaotalk: source_offset; shellbags: cell_offset/hbin_offset; prefetch:
- * last_run_at, run_count, prefetch_parse_status …
- */
-
 import type { GridRow } from "../../contracts/collection";
 import { shownValue } from "../../state/evidenceView";
 import { clipValue } from "../../utils/flatValue";
-
-export type RecordGroupId = "core" | "source" | "validation" | "other";
-
-/** Display order inside 핵심. */
-const CORE_KEYS = [
-  "timestamp",
-  // Timeline events: every time kind of the event (labels[], primary first).
-  "timeKinds",
-  "event_time",
-  "last_run_at",
-  "modified_at",
-  "event_id",
-  "record_id",
-  "channel",
-  "provider",
-  "provider_name",
-  "computer",
-  "user",
-  "user_name",
-  "user_sid",
-  "target_user_name",
-  "message",
-  "event_message",
-  "level",
-  "process_id",
-  "thread_id",
-  "executable_hint",
-  "run_count",
-  "hive_name",
-  "source_key_path",
-  "value_names",
-  "application_name",
-  "application_path",
-  "entry_name",
-  "description",
-  "title",
-  "name",
-  "value",
-  "url",
-];
-
-const SOURCE_PATTERN =
-  /^(source_path|path|source_index|source_record_id|source_size|size|source_offset|source_length|record_offset|record_size|record_length|chunk_offset|cell_offset|hbin_offset|offset|length|evtx_record_offset|evtx_record_size|evtx_chunk_index|entry_hint|relative_path)$|sha256|sha1|md5|hashes?$/;
-
-const VALIDATION_PATTERN =
-  /validation|report_grade|reportability|caution|parse_status|confidence|fidelity|recovery_status|allocation_status|binxml_status|sequence_status|boundary_status|forensic_review|accuracy_gates|commercial|blockers|coverage_status|risk_/;
 
 export interface RecordField {
   key: string;
@@ -74,8 +15,6 @@ export interface RecordField {
   /** The key is a direct `details` key (artifact rows): it can be promoted to a grid column. */
   fromDetails?: boolean;
 }
-
-export type RecordGroups = Record<RecordGroupId, RecordField[]>;
 
 export function makeRecordField(key: string, raw: unknown, fromDetails = false): RecordField {
   const full = shownValue(raw);
@@ -103,26 +42,6 @@ export function recordFields(row: GridRow | null): Record<string, unknown> {
     if (typeof tag === "string") merged.channel = tag.slice("channel:".length);
   }
   return merged;
-}
-
-export function groupRecordFields(row: GridRow | null): RecordGroups {
-  const groups: RecordGroups = { core: [], source: [], validation: [], other: [] };
-  const fields = recordFields(row);
-  const details = row && isRecord(row.fields.details) ? row.fields.details : {};
-  const fromDetails = (key: string) => Object.hasOwn(details, key);
-  for (const key of CORE_KEYS) {
-    const field = makeRecordField(key, fields[key], fromDetails(key));
-    if (field.full !== "") groups.core.push(field);
-  }
-  for (const [key, raw] of Object.entries(fields)) {
-    if (CORE_KEYS.includes(key)) continue;
-    const field = makeRecordField(key, raw, fromDetails(key));
-    if (field.full === "") continue;
-    if (SOURCE_PATTERN.test(key)) groups.source.push(field);
-    else if (VALIDATION_PATTERN.test(key)) groups.validation.push(field);
-    else groups.other.push(field);
-  }
-  return groups;
 }
 
 function num(value: unknown): number | null {

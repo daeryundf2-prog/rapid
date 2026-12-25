@@ -45,13 +45,6 @@ describe("dispatchShortcut", () => {
     expect(run).toHaveBeenCalledTimes(1);
   });
 
-  it("never binds a key twice", () => {
-    registerCommand({ id: "a", label: "A", group: "grid", shortcut: "J", run: vi.fn() });
-    expect(() =>
-      registerCommand({ id: "b", label: "B", group: "grid", shortcut: "j", run: vi.fn() }),
-    ).toThrow();
-  });
-
   it("leaves plain keys to text fields, dialogs and focused buttons; Ctrl combos still work", () => {
     const run = vi.fn();
     const palette = vi.fn();

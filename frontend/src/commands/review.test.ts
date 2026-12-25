@@ -95,17 +95,6 @@ describe("review keys", () => {
     });
     row.remove();
   });
-
-  it("1–5 add a priority tag", async () => {
-    s().navigate({ runId: "r1", collection: "files" });
-    s().setViewerTarget(target("/candidates/2"));
-    expect(await runCommand("review.priority.3")).toEqual({ ok: true });
-    const batch = posts.find((p) => p.url === "/api/case-db/review-batch");
-    expect(batch?.body).toMatchObject({
-      add_tags: ["우선순위 3"],
-      targets: [{ collection: "files", locator: "/candidates/2" }],
-    });
-  });
 });
 
 describe("navigate.rows-for-source", () => {

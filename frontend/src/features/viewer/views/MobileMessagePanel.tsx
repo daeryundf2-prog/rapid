@@ -1,5 +1,5 @@
-import { Fragment } from "react";
 import { shownValue } from "../../../state/evidenceView";
+import { Fact } from "./meta/Fact";
 
 type Fields = Readonly<Record<string, unknown>>;
 
@@ -20,7 +20,7 @@ export function MobileMessagePanel({ fields, partial }: { fields: Fields; partia
     Boolean(time && /^\d{4}-\d\d-\d\dT\d\d:\d\d(?::\d\d(?:\.\d+)?)?$/.test(time));
   const fallback = partial ? "전체 내보내기 레코드 확인 필요" : "미기록";
   const explicitRole = fields.message_role_basis === "explicit-export-fields";
-  const facts = [
+  const facts: [string, string | null][] = [
     ["앱", text(fields.service)],
     ["대화방", text(fields.conversation_title) ?? text(fields.conversation_id)],
     [explicitRole ? "발신 필드" : "수집 결과의 발신 값", text(fields.sender) ?? fallback],
@@ -54,10 +54,9 @@ export function MobileMessagePanel({ fields, partial }: { fields: Fields; partia
       <dl className="viewer-dl">
         {facts.map(([label, value]) =>
           value ? (
-            <Fragment key={label}>
-              <dt>{label}</dt>
-              <dd className="viewer-break">{value}</dd>
-            </Fragment>
+            <Fact key={label} term={label} className="viewer-break">
+              {value}
+            </Fact>
           ) : null,
         )}
       </dl>

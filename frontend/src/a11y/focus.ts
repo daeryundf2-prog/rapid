@@ -16,6 +16,25 @@ function resolveInitial(root: HTMLElement, spec: FocusTrapOptions["initialFocus"
   return spec.current;
 }
 
+export function cycleTab(
+  event: Pick<KeyboardEvent, "key" | "shiftKey" | "preventDefault">,
+  root: HTMLElement,
+): void {
+  if (event.key !== "Tab") return;
+  const tabbables = getTabbables(root);
+  const active = document.activeElement;
+  const outside = !root.contains(active);
+  const isBefore = (el: HTMLElement) =>
+    active !== null && Boolean(el.compareDocumentPosition(active) & Node.DOCUMENT_POSITION_FOLLOWING);
+  let next: HTMLElement | undefined;
+  if (tabbables.length === 0) next = root;
+  else if (event.shiftKey) next = outside || !tabbables.some(isBefore) ? tabbables.at(-1) : undefined;
+  else next = outside || active === tabbables.at(-1) ? tabbables[0] : undefined;
+  if (!next) return;
+  event.preventDefault();
+  next.focus();
+}
+
 export function useFocusTrap(ref: RefObject<HTMLElement | null>, options: FocusTrapOptions): void {
   const { active, initialFocus, returnFocus = true } = options;
   const initialRef = useRef(initialFocus);
@@ -29,25 +48,7 @@ export function useFocusTrap(ref: RefObject<HTMLElement | null>, options: FocusT
     const first = resolveInitial(root, initialRef.current) ?? getTabbables(root)[0] ?? root;
     first.focus();
 
-    const onKeyDown = (event: KeyboardEvent) => {
-      if (event.key !== "Tab") return;
-      const tabbables = getTabbables(root);
-      if (tabbables.length === 0) {
-        event.preventDefault();
-        root.focus();
-        return;
-      }
-      const firstEl = tabbables[0] as HTMLElement;
-      const lastEl = tabbables[tabbables.length - 1] as HTMLElement;
-      const current = document.activeElement;
-      if (event.shiftKey && (current === firstEl || current === root || !root.contains(current))) {
-        event.preventDefault();
-        lastEl.focus();
-      } else if (!event.shiftKey && (current === lastEl || !root.contains(current))) {
-        event.preventDefault();
-        firstEl.focus();
-      }
-    };
+    const onKeyDown = (event: KeyboardEvent) => cycleTab(event, root);
     // Keep focus inside if something outside steals it (e.g. async re-render).
     const onFocusIn = (event: FocusEvent) => {
       if (event.target instanceof Node && !root.contains(event.target)) {

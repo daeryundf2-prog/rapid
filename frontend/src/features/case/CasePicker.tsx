@@ -10,8 +10,6 @@ import { Modal } from "./Modal";
 import { ReasonButton } from "./ReasonButton";
 import { runDeleteBlockedReason } from "./runDeleteRule";
 
-export { runDeleteBlockedReason };
-
 export function runLabel(run: RunListItem): string {
   const root = run.request?.root || run.request?.output_dir || "";
   const name = root
@@ -212,7 +210,14 @@ export function DeleteCaseDialog({
         <button type="button" className="button" onClick={onClose}>
           취소
         </button>
-        <button type="button" className="button primary" onClick={() => mutation.mutate()}>
+        <button
+          type="button"
+          className="button primary"
+          aria-disabled={mutation.isPending || undefined}
+          onClick={() => {
+            if (!mutation.isPending) mutation.mutate();
+          }}
+        >
           삭제
         </button>
       </div>

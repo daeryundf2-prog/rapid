@@ -168,7 +168,7 @@ export function MapView() {
             좌표 표{located.length > MAP_TABLE_MAX ? ` (처음 ${MAP_TABLE_MAX}건)` : ""}
           </h3>
           <table className="map-table">
-            <caption className="sr-only">
+            <caption className="visually-hidden">
               위치가 있는 행: 위도, 경도, 시각, 경로. 행을 고르면 뷰어로 엽니다.
             </caption>
             <thead>
@@ -180,7 +180,7 @@ export function MapView() {
                 </th>
                 <th scope="col">경로</th>
                 <th scope="col">
-                  <span className="sr-only">열기</span>
+                  <span className="visually-hidden">열기</span>
                 </th>
               </tr>
             </thead>

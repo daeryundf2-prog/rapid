@@ -42,7 +42,6 @@ function hostWithHiddenTicks(): GridCommandHost {
     refetch: () => {},
     showExtract: () => {},
     openTagPrompt: () => {},
-    runIsActive: false,
   };
 }
 

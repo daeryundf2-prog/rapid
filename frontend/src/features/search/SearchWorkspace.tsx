@@ -59,10 +59,7 @@ export function SearchWorkspace({ runId, children }: { runId: string; children: 
   useEffect(() => registerCommand(homeListCommand()), []);
 
   // The chips of this render: the kept ones plus a search the effect above has not kept yet.
-  const chips = useMemo(
-    () => [...stored, ...selection.searches.filter((search) => !stored.includes(search))],
-    [stored, selection],
-  );
+  const chips = [...stored, ...selection.searches.filter((search) => !stored.includes(search))];
   const shown = selection.searches;
   const together = shown.length > 1 || togetherChosen;
   const combine = shown.length > 1 ? selection.combine : combineChosen;

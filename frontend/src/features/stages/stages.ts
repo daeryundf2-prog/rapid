@@ -80,6 +80,10 @@ export function rememberRoute(route: Route): void {
   lastRoutes.set(`${route.runId}|${stageOf(route)}`, route);
 }
 
+export function forgetStageRoutes(runId: string): void {
+  for (const key of lastRoutes.keys()) if (key.startsWith(`${runId}|`)) lastRoutes.delete(key);
+}
+
 /** Tests only. */
 export function resetStageMemory(): void {
   lastRoutes.clear();

@@ -1,4 +1,4 @@
-import { type Dispatch, type SetStateAction, useCallback, useEffect } from "react";
+import { type Dispatch, type SetStateAction, useEffect } from "react";
 import { useGridLocalStore } from "./adapter";
 import {
   fieldColumnId,
@@ -33,15 +33,12 @@ export function useFieldColumnRoute({
     if (stored?.length && useGridLocalStore.getState().route.collection.kind === artifactKind)
       setCols(stored);
   }, [artifactKind, fieldScope, isAnalysis, cols, setCols]);
-  return useCallback(
-    (key: string, on: boolean) => {
-      if (!fieldScope) return;
-      const next = toggleFieldCol(promotedCols, key, on);
-      writeStoredFieldColumns(fieldScope, next);
-      setCols(next);
-      // A column hidden earlier through the checkbox list comes back when promoted again.
-      if (on) setVisibility((prev) => ({ ...prev, [fieldColumnId(key)]: true }));
-    },
-    [fieldScope, promotedCols, setCols, setVisibility],
-  );
+  return (key, on) => {
+    if (!fieldScope) return;
+    const next = toggleFieldCol(promotedCols, key, on);
+    writeStoredFieldColumns(fieldScope, next);
+    setCols(next);
+    // A column hidden earlier through the checkbox list comes back when promoted again.
+    if (on) setVisibility((prev) => ({ ...prev, [fieldColumnId(key)]: true }));
+  };
 }
