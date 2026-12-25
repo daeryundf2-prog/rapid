@@ -358,7 +358,7 @@ class ContactComparison:
                     count.hashed_values += 1
                     self._digests.add(digest)
                     hashed.append((digest, *source, name, stored))
-                if len(seen) >= _BATCH_ROWS:
+                if len(seen) + len(hashed) >= _BATCH_ROWS:
                     self._save(seen, hashed)
         self._save(seen, hashed)
 
