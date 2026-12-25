@@ -29,15 +29,15 @@ export function Field({ field, value, error, showError, onChange, onTouch, runId
   const helpId = `${id}-help`;
   const errorId = `${id}-error`;
   const visibleError = showError ? error : undefined;
-  const describedBy = visibleError ? `${helpId} ${errorId}` : helpId;
+  const describedBy = [field.help && helpId, visibleError && errorId].filter(Boolean).join(" ") || undefined;
   const [browsing, setBrowsing] = useState(false);
   const { runs } = useRuns();
   const snapshots = useSnapshotChoices(runId, field.type === "snapshot");
-  const help = (
+  const help = field.help ? (
     <p id={helpId} className="analysis-help">
       {field.help}
     </p>
-  );
+  ) : null;
   const errorLine = visibleError ? (
     <p id={errorId} className="case-error">
       {visibleError}
