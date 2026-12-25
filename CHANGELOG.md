@@ -1144,6 +1144,14 @@
   summary row is now `browser-history-downloads`.
 - Download end times of Chrome 16 to 25 are no longer shown as dates in 1601.
 - A Thunderbird message cut by the read limit is marked as cut (`message_truncated`).
+- A run folder that was processed again and stopped before its case DB step is imported again when it is opened. The import
+  records what the output files held (size and SHA-256 of the file, or of parts of a large one), not only their paths.
+  Verdicts follow the records whose name, times and values are unchanged; `import_result.review_marks` counts the others.
+  An import of an earlier version counts as current only when the run's own
+  records, or a comparison of every row with the files, prove it.
+- A verdict on a row of output files that were replaced since is refused (409) and nothing is stored. The answers of
+  `case-db/ensure` and `review-map` carry `outputs_id`; `case-db/review-batch` accepts it and refuses other files,
+  as do `actions/mark` and `memory`. `outputs_confirmed` of `review-map` says whether the case DB holds the present files.
 - File times of FAT, exFAT and ISO 9660 images extracted with Sleuth Kit were called UTC, so Korean local times were
   nine hours off in the timeline and the report, and the day of the last access became midnight UTC. They are the times
   the volume records now, as with the built-in reader: a zone only where exFAT records one. Affected were raw, split and

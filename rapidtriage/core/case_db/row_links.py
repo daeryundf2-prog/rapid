@@ -130,9 +130,11 @@ def _rows(connection: sqlite3.Connection, table: str, source_id: int, artifact_t
 
 def link_marked_rows(
     connection: sqlite3.Connection, case_id: str, previous: int, current: int, *, same_evidence: bool, linked_at: str,
+    by_content: bool = False,
 ) -> dict[str, object]:
     """Link every row of import ``previous`` that a mark, report item or note names to the same row of ``current``.
 
+    ``by_content``: a file record without a time or a digest is not followed; path and size do not tell two contents apart.
     A row is followed when the same number of rows hold its identity in both imports (copies keep their order).
     Returns ``{"linked": n, "not_linked": [{target_type, target_id, reason}]}``.
     """
@@ -149,7 +151,8 @@ def link_marked_rows(
     linked = 0
     not_linked: list[dict[str, object]] = []
     for table, targets in named.items():
-        found = follow_rows(connection, table, targets, previous, current, same_evidence=same_evidence)
+        followed = _with_content(connection, targets) if by_content and table == "file_record" else targets
+        found = follow_rows(connection, table, followed, previous, current, same_evidence=same_evidence)
         for row_id, target_id in targets.items():
             new_id = found.get(row_id)
             if new_id is None:
@@ -165,6 +168,11 @@ def link_marked_rows(
             )
             linked += 1
     return {"linked": linked, "not_linked": not_linked}
+
+
+def _with_content(connection: sqlite3.Connection, targets: Collection[int]) -> set[int]:
+    told = "SELECT id FROM file_record WHERE id IN (SELECT value FROM json_each(?)) AND COALESCE(modified_at, hash_md5, hash_sha1, hash_sha256) IS NOT NULL"
+    return {int(row[0]) for row in connection.execute(told, (json.dumps(list(targets)),))}
 
 
 def follow_rows(
