@@ -1,7 +1,6 @@
 import { act, cleanup, fireEvent, screen, waitFor } from "@testing-library/react";
 import { afterEach, beforeEach, describe, expect, it, onTestFinished, vi } from "vitest";
 import { getAnnouncerSnapshot, subscribeAnnouncer } from "../../a11y/announcer";
-import { DEFAULT_SEARCH_OPTIONS } from "../../api/keywordPacks";
 import { setReviewer } from "../review/author";
 import { CaseFeature } from "./CaseFeature";
 import { CasePicker, DeleteCaseDialog } from "./CasePicker";
