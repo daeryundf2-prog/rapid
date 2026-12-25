@@ -157,6 +157,21 @@ describe("tag manager dialog", () => {
     opener.remove();
   });
 
+  it("shows the console's default author as 이름 없음, never its stored name", async () => {
+    mockFetch(
+      caseRoutes([
+        tag({ id: 9, name: "Alpha", created_by: "web-ui" }),
+        tag({ id: 10, name: "Beta", created_by: "김검토" }),
+      ]),
+    );
+    renderWithQuery(<TagManagerDialog runId="r1" onClose={() => {}} />);
+    const authors = (await screen.findAllByTestId("tag-row")).map(
+      (r) => r.querySelectorAll("td")[3]?.textContent,
+    );
+    expect(authors).toEqual(["이름 없음", "김검토"]);
+    expect(screen.getByLabelText(/^작성자/).getAttribute("placeholder")).toBe("이름 없음");
+  });
+
   it("draft validation is Korean and case-insensitive", () => {
     const tags = [...SYSTEM, tag({ id: 9, name: "Alpha", shortcut: 8 })];
     const draft = {

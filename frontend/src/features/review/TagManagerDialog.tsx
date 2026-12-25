@@ -11,7 +11,7 @@ import { TAG_COLOR_LABELS, TAG_COLOR_TOKENS } from "../../api/reviewTools";
 import { ErrorText } from "../case/ErrorText";
 import { Modal } from "../case/Modal";
 import { ReasonButton } from "../case/ReasonButton";
-import { setReviewer } from "./author";
+import { reviewerLabel, setReviewer, UNNAMED_REVIEWER_LABEL } from "./author";
 import { SYSTEM_TAG_REASON, useTagManager } from "./useTagManager";
 import "./review.css";
 
@@ -61,7 +61,7 @@ export function TagManagerDialog({ runId, onClose }: { runId: string; onClose: (
             id={authorId}
             type="text"
             value={author}
-            placeholder="web-ui"
+            placeholder={UNNAMED_REVIEWER_LABEL}
             maxLength={60}
             onChange={(event) => setAuthor(event.target.value)}
             onBlur={() => setReviewer(author)}
@@ -106,7 +106,7 @@ export function TagManagerDialog({ runId, onClose }: { runId: string; onClose: (
                 <td>{tag.shortcut ?? "—"}</td>
                 <td className="num">{tag.count.toLocaleString("ko-KR")}</td>
                 <td className="tag-desc">{tag.description || "—"}</td>
-                <td>{tag.created_by || "—"}</td>
+                <td>{tag.created_by ? reviewerLabel(tag.created_by) : "—"}</td>
                 <td className="tag-actions">
                   <button
                     type="button"
