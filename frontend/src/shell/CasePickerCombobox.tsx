@@ -170,7 +170,7 @@ export function CasePickerCombobox() {
         {/* biome-ignore lint/a11y/noStaticElementInteractions lint/a11y/useKeyWithClickEvents: the buttons inside own the action; this only closes the popover behind them */}
         <div
           className="case-picker-actions"
-          onClickCapture={() => {
+          onClick={() => {
             close();
             triggerRef.current?.focus();
           }}

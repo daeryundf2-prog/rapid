@@ -5,7 +5,7 @@ import { mkdirSync, mkdtempSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { expect, type Page, test } from "@playwright/test";
-import { HEADERS, runSampleCase, TOKEN } from "./helpers";
+import { HEADERS, openRoute, runSampleCase, TOKEN } from "./helpers";
 
 function evidenceFolder(): string {
   const root = mkdtempSync(join(tmpdir(), "rt-e2e-case-evidence-"));
@@ -291,4 +291,22 @@ test("Q-X2: a run without a case keeps working and offers 케이스에 연결", 
   await expect(dialog).toBeHidden();
   await expect(info.getByText(caseNumber).first()).toBeVisible();
   await expect(page.getByTestId("case-crumb")).toContainText(`${caseNumber} › E-01`);
+});
+
+test("the case list of the top bar opens its three windows", async ({ page }) => {
+  await openRoute(page, "");
+  for (const [label, title] of [
+    ["케이스 만들기…", "케이스 만들기"],
+    ["불러오기…", "불러오기"],
+    ["전환/삭제…", "케이스 전환"],
+  ] as const) {
+    await page.getByTestId("case-picker").click();
+    await page.getByRole("button", { name: label, exact: true }).click();
+    const opened = page.getByRole("dialog", { name: title });
+    await expect(opened).toBeVisible();
+    await expect(page.getByRole("combobox", { name: "케이스 검색" })).toBeHidden();
+    await page.keyboard.press("Escape");
+    await expect(opened).toBeHidden();
+    await expect(page.getByTestId("case-picker")).toBeFocused();
+  }
 });
