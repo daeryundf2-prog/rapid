@@ -818,6 +818,116 @@ families:
   - key: evidence_note
     label: 참고
   rules: []
+- id: shadow-copy-record
+  label: 쉐도 복사본에만 있는 기록
+  types:
+  - shadow-copy-record
+  core_columns:
+  - key: shadow_copy_created_at
+    label: 쉐도 복사본 생성 시각
+    format: time
+    ts_kind: created
+  - key: record_kind_label
+    label: 읽은 분석기
+  - key: record_type
+    label: 기록 종류
+  - key: record_summary
+    label: 옛 기록
+    width: 360
+  - key: record_time
+    label: 기록의 시각
+    format: time
+    ts_kind: event
+  - key: comparison
+    label: 지금 파일과 비교
+    value_labels:
+      file-gone: 파일이 지금 없음
+      not-in-present-file: 지금 파일에는 없는 기록
+      not-compared: 비교 못 함
+  - key: original_path
+    semantic: path
+    label: 그때의 파일
+    format: path
+  aux_columns:
+  - key: record
+    label: 기록의 값
+  - key: record_kind
+    label: 분석기 이름
+    format: mono
+  - key: record_time_kind
+    label: 시각의 종류
+  - key: shadow_file_status
+    label: 파일의 상태
+    value_labels:
+      deleted: 지금은 없음
+      changed: 내용이 다름
+      unknown: 지금 기록이 손상돼 비교 못 함
+  - key: store_identifier
+    label: 쉐도 복사본 식별자(스토어 GUID)
+    format: mono
+  - key: evidence_note
+    label: 참고
+  rules: []
+- id: sqlite-deleted-record
+  label: 지워진 DB 행
+  types:
+  - sqlite-deleted-record
+  core_columns:
+  - key: source_file_name
+    label: DB 파일
+  - key: table_name
+    label: 표
+    aliases:
+    - possible_tables
+  - key: rowid
+    label: rowid
+    format: number
+  - key: deleted_row_state
+    label: 상태
+    value_labels:
+      deleted: 지금 없는 행
+      older-version: 같은 번호의 행이 지금 다른 값
+      deleted-or-changed: 지워졌거나 값이 바뀐 행
+  - key: row_complete
+    label: 모든 값이 남음
+    value_labels:
+      'true': 예
+      'false': 일부만
+  - key: recovered_text
+    label: 되살린 값
+    width: 420
+  - key: lost_columns
+    label: 확인할 수 없는 값
+  aux_columns:
+  - key: same_content_rowid
+    label: 내용이 같은 지금 행의 rowid
+    format: number
+  - key: table_basis
+    label: 표를 안 근거
+    value_labels:
+      page-owner: 그 표의 페이지에 있음
+      structure: 열 구성이 맞음
+  - key: found_in
+    label: 있던 자리
+    value_labels:
+      freeblock: 페이지 안 빈 블록
+      unallocated: 페이지의 쓰지 않은 자리
+      free-page: 빈 페이지
+  - key: page_number
+    label: 페이지 번호
+    format: number
+  - key: source_offset
+    label: 파일 안 위치
+    format: number
+  - key: recovered_values
+    label: 열별 값
+  - key: source_path
+    semantic: path
+    label: DB 경로
+    format: path
+  - key: evidence_note
+    label: 참고
+  rules: []
 - id: vss-store-catalog
   label: 볼륨 쉐도 카탈로그
   types:

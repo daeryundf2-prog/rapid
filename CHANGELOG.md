@@ -14,6 +14,18 @@
   one unread, and the run says so. Damaged file records and files that cannot be compared are counted, and encrypted (EFS) files
   are marked: their copy is cipher text. Limits: the newest 64 shadow copies,
   20,000 listed files, 1 GiB per file, 4 GiB together. Images extracted by an earlier version need a new output folder.
+- Records that only the old files of a shadow copy hold are listed (쉐도 복사본에만 있는 기록, `shadow-copy-records`). Old browser data,
+  sync clients, shortcuts and jump lists, prefetch, event logs, registry hives, ShellBags and execution traces are read by the same
+  readers as the present files. A record that the present file holds too is left out and counted, so nothing appears twice; each
+  row has the time of the shadow copy, its own time, the old file and whether it could be compared with the present one. The rows
+  are a list of their own, apart from the present records, and give no timeline event. A database or hive is read with the log it
+  had at that time; if that log is not known, the notes say so. Limits: 512 MiB per file, 2 GiB per shadow copy, 20,000 rows per reader.
+- Rows deleted from SQLite databases are recovered (지워진 DB 행), from pages on the free list and from the free space inside pages:
+  for browsers, sync clients, messengers, mail programs, phone databases, Phone Link and macOS databases, and for any database with
+  지워진 행 찾기 in the SQLite view. Before, only up to 20 rows of whole free pages of a Chromium history were shown. A row appears only
+  if its bytes read as exactly one record of the table; anything that leaves a choice is counted and not shown, and a row that still
+  exists is left out. Rows whose first bytes were overwritten are marked 일부만 with the values that are lost. A row that has another
+  value now is shown as an earlier version. Tables of passwords, cookies, tokens and cards are not written to the results.
 - Packet captures (`pcap`, `pcapng`) are recognized by their content, whatever the file name, and read without another tool
   (`network-capture`, 네트워크 캡처): period, who talked to whom (address, port, size), DNS queries with their answers, and
   unencrypted HTTP requests with server, address, browser or device (User-Agent) and whether a cookie was sent. Cookie values

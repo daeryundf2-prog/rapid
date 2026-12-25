@@ -248,7 +248,7 @@ def build_sqlite_table_page(
             component="sqlite-table-page-viewer",
             blockers=[
                 "trusted-sqlite-query-schema-diff-required-before-court-use",
-                "deleted-row-and-wal-recovery-not-implemented-in-viewer",
+                "deleted-rows-are-a-separate-view",
                 "export-selected-rows-workflow-not-implemented",
             ],
             controls={
@@ -315,7 +315,7 @@ def build_sqlite_table_page_manifest(
         },
         "blockers": [
             "trusted-sqlite-query-schema-diff-required-before-court-use",
-            "deleted-row-and-wal-recovery-not-implemented-in-viewer",
+            "deleted-rows-are-a-separate-view",
         ],
         "commercial_claim_allowed": False,
     }

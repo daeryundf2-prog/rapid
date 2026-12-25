@@ -48,6 +48,7 @@ const ENGINE_KINDS = [
   "synthetic-media",
   "windows-execution",
   "windows-filesystem",
+  "shadow-copy-records",
   "windows-messenger",
   "windows-os-account",
   "windows-phone-link",

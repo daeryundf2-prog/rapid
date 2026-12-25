@@ -9,6 +9,7 @@ import tempfile
 import tracemalloc
 import unittest
 from collections.abc import Callable
+from contextlib import closing
 from pathlib import Path
 from unittest import mock
 
@@ -17,9 +18,7 @@ from rapidtriage.artifacts.windows.browser.ai_storage import (
 )
 from rapidtriage.artifacts.windows.eventlog import exports, json_export_stream
 from rapidtriage.core.source_reader.values import is_probably_binary
-from rapidtriage.core.sqlite_wal import sqlite_freelist_deleted_table_rows
 from rapidtriage.core.sqlite_wal.schema import sqlite_database_header_profile
-from tests.test_rapidtriage_sqlite_deleted_records import build_synthetic_history_db
 
 MIB = 1024 * 1024
 
@@ -174,25 +173,12 @@ class SampleReadTests(unittest.TestCase):
             self.assertLess(peak_bytes(lambda: rows.extend(extract_ai_conversation_candidates(self.folder))), 12 * MIB)
         self.assertEqual([row["text"] for row in rows], ["please summarise the invoice"])
 
-    def test_deleted_rows_of_a_large_database_come_from_its_free_pages_only(self) -> None:
+    def test_header_of_a_large_database_is_read_alone(self) -> None:
         database = self.folder / "History"
-        build_synthetic_history_db(database)
-        small = sqlite_freelist_deleted_table_rows(database)
-        connection = sqlite3.connect(database)
-        try:
-            pages = connection.execute("PRAGMA freelist_count").fetchone()[0]
+        with closing(sqlite3.connect(database)) as connection:
             connection.execute("CREATE TABLE padding (body BLOB)")
-        finally:
-            connection.close()
-        self.assertGreater(pages, 0)
         with database.open("r+b") as handle:
-            handle.seek(0, 2)
-            handle.truncate(handle.tell() + 24 * MIB)
-        rows: list[dict[str, object]] = []
-        peak = peak_bytes(lambda: rows.extend(sqlite_freelist_deleted_table_rows(database)))
-        self.assertTrue(small)
-        self.assertTrue(rows)
-        self.assertLess(peak, 4 * MIB)
+            handle.truncate(24 * MIB)
         self.assertLess(peak_bytes(lambda: sqlite_database_header_profile(database)), MIB)
 
 

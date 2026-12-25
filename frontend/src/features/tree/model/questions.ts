@@ -72,6 +72,7 @@ export const TREE_QUESTIONS: ReadonlyArray<{
       "flags:rule:ntfs.mass_change",
       "domain:filesystem:fs-vss-shadow-copy",
       "domain:filesystem:fs-vss-file",
+      "domain:filesystem:fs-vss-record",
       "domain:anti-forensics:af-ads",
       "domain:anti-forensics:af-vm",
       "domain:anti-forensics:af-crypto-wallets",

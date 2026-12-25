@@ -265,8 +265,8 @@ describe("RDP direction · EXIF state · auto logon", () => {
       // + R5 L3 (11: location-url-candidate, browser-analytics-cookie, carved-url-candidate, 6 p2p, 2 android-backup).
       // + R5 L2 (15: startup, banner, Office x2, SSH x5, VM, wallet, AV, wallpaper, credential stores, NTFS volume)
       // + R6 S2 lane A (1: av-product-presence)
-      // WHY: evidence rows: + 메모리 분석 행·페이지파일을 크래시 덤프에서 떼어낸 것 (3: memory-row, disk-memory-file, kakaotalk-memory) + Windows XP (2: network-card, msiecf) + network captures (4) + old files of shadow copies (1: vss-file).
-      expect(FALLBACK_CATALOG.families).toHaveLength(187);
+      // WHY: evidence rows: + 메모리 분석 행·페이지파일을 크래시 덤프에서 떼어낸 것 (3: memory-row, disk-memory-file, kakaotalk-memory) + Windows XP (2: network-card, msiecf) + network captures (4) + old files of shadow copies (2: vss-file, shadow-copy-record) + deleted SQLite rows (1).
+      expect(FALLBACK_CATALOG.families).toHaveLength(189);
       // 메모리 행은 프로세스·PID·명령줄·연결 주소를 열로 갖고, 덤프 전용 예외 키는 갖지 않는다.
       const memoryCore = familyById("memory-row")?.core_columns.map((c) => c.key) ?? [];
       expect(memoryCore).toContain("process_name");

@@ -79,6 +79,7 @@ from .runops import (
     build_source_text,
 )
 from .sqlite import (
+    build_sqlite_deleted_rows,
     build_sqlite_table_page,
 )
 from .thumbnail import (
@@ -350,6 +351,17 @@ def _register_sqlite_routes(router: APIRouter, store: RunJobStore) -> None:
                 descending=descending,
             )
 
+
+    @router.get("/api/runs/{run_id}/source-sqlite-deleted-rows")
+    def source_sqlite_deleted_rows(
+        run_id: str,
+        path: Annotated[EvidencePath, Query(min_length=1)],
+        row_ref: AnalysisRowRef = Depends(analysis_row_ref),
+    ) -> dict[str, object]:
+        """Rows deleted from the database, and earlier versions of changed ones, that are still in its free space."""
+        source_path = _sqlite_source(store, run_id, path, row_ref)
+        with viewer_scratch(store, run_id):
+            return build_sqlite_deleted_rows(source_path)
 
     @router.get("/api/runs/{run_id}/source-sqlite-wal-preview")
     def source_sqlite_wal_preview(

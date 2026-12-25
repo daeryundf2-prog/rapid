@@ -864,6 +864,8 @@ class RapidTriageApiTests(unittest.TestCase):
                 loop_preview = bounded_get("source-preview", {"path": str(loop_path)})
                 preview = bounded_get("source-preview", {"path": str(normal_path)})
                 page = bounded_get("source-sqlite-table", {"path": str(normal_path), "table": "note_bodies"})
+                deleted = bounded_get("source-sqlite-deleted-rows", {"path": str(normal_path)})
+                self.assertEqual((deleted.status_code, deleted.json()["status"], deleted.json()["rows"]), (200, "read", []))
 
             copies = []
             working_directory = tempfile.TemporaryDirectory
@@ -2046,7 +2048,7 @@ class RapidTriageApiTests(unittest.TestCase):
                 "read-only-sqlite-preview-triage-pivot",
             )
             self.assertIn(
-                "deleted-row-and-wal-recovery-not-implemented-in-viewer",
+                "deleted-rows-are-a-separate-view",
                 sqlite_uplift["reportability_decision"]["blockers"],
             )
             self.assertEqual(sqlite_preview["sqlite"]["trusted_sqlite_viewer_diff"]["status"], "missing")

@@ -60,7 +60,7 @@ from ...core.vss_store import (
 from .system_extras import analysis_ntfs_folders, make_record, sha256_of
 
 PARSER = "windows-vss"
-PARSER_VERSION = "vss-discovery-v2"
+PARSER_VERSION = "vss-discovery-v3"
 CATALOG_TYPE = "vss-store-catalog"
 SHADOW_COPY_TYPE = "vss-shadow-copy"
 SHADOW_FILE_TYPE = "vss-file"
@@ -442,12 +442,20 @@ def _contents_state(volume_copy: VssVolumeCopy | None, store_identifier: str) ->
             f"지금 볼륨과 비교해 없어진 파일 {counts['deleted']:,}개와 내용이 달라진 파일 {counts['changed']:,}개를 찾았습니다. "
             "이름이나 위치만 바뀐 파일은 넣지 않았습니다."
             + (f" 지금 기록이 손상돼 비교하지 못한 파일 {counts['unknown']:,}개도 목록에 있습니다." if counts["unknown"] else "")
+            + (f" {OLD_FILES_READ_NOTE}." if counts["content-copied"] else "")
         ),
         "shadow_deleted_file_count": counts["deleted"],
         "shadow_changed_file_count": counts["changed"],
         "shadow_moved_file_count": counts["moved"],
         "shadow_uncompared_file_count": counts["uncompared"],
     }
+
+
+OLD_FILES_READ_NOTE = (
+    "꺼낸 옛 파일 가운데 브라우저, 클라우드 동기화, LNK·점프 목록, 프리페치, 이벤트 로그, 레지스트리, ShellBags, 실행 흔적 파일은 "
+    "'쉐도 복사본에만 있는 기록' 분석이 읽어 지금 파일에 없는 기록만 따로 냅니다. 메신저, 메일, 문서 검색 등 다른 분석에는 넘기지 않으며, "
+    "옛 DB의 지워진 행은 브라우저와 클라우드 동기화 DB에서만 찾습니다"
+)
 
 
 def _shadow_file_notes(volume_copy: VssVolumeCopy) -> list[str]:

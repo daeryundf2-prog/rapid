@@ -132,7 +132,7 @@ def build_sqlite_preview(source_path: Path, *, run_id: str | None = None) -> dic
                 [
                     "interactive-table-pagination-ui-is-api-backed-baseline-only",
                     "foreign-key-relationship-graph-not-yet-rendered",
-                    "wal/journal-replay-and-deleted-row-recovery-not-implemented-in-viewer",
+                    "deleted-rows-are-a-separate-view",
                 ],
             ),
             "core_accuracy_gates": core_accuracy_gates,
@@ -148,7 +148,7 @@ def build_sqlite_preview(source_path: Path, *, run_id: str | None = None) -> dic
                 blockers=[
                     "interactive-table-pagination-ui-needs-browser-e2e-validation",
                     "where-builder-is-restricted-contains-filter-not-arbitrary-sql",
-                    "deleted-row-and-wal-recovery-not-implemented-in-viewer",
+                    "deleted-rows-are-a-separate-view",
                     "export-selected-rows-workflow-not-implemented",
                     SQLITE_VIEWER_TRUSTED_DIFF_BLOCKER,
                 ],
@@ -439,7 +439,7 @@ def build_sqlite_preview_manifest(
         },
         "tables": table_entries,
         "blockers": [
-            "deleted-row-and-wal-recovery-not-implemented-in-viewer",
+            "deleted-rows-are-a-separate-view",
             "trusted-sqlite-query-schema-diff-required-before-court-use",
             "browser-e2e-pagination-proof-not-attached",
         ],

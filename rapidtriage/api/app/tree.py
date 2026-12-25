@@ -139,6 +139,7 @@ KIND_LABELS: dict[str, str] = {
     "memory-volatility": "메모리 (Volatility)",
     "kakaotalk-memory": "카카오톡 메모리 분석",
     "windows-filesystem": "파일시스템 기록",
+    "shadow-copy-records": "쉐도 복사본에만 있는 기록",
     "windows-system": "Windows 시스템",
     "linux-system": "Linux 시스템",
     "macos-system": "macOS 시스템",

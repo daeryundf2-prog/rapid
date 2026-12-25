@@ -326,7 +326,7 @@ def test_a_damaged_present_record_does_not_make_a_file_deleted(tmp_path: Path) -
 def test_a_path_that_cannot_be_written_costs_only_its_file(tmp_path: Path) -> None:
     def extra(builder: VolumeBuilder, home: int, state: int) -> None:
         folder = home
-        for number in range(15):
+        for number in range(50):  # WHY: format: longer than PATH_MAX on macOS (1024) and Linux (4096)
             folder = builder.add_dir(folder, f"{number % 10}" * 90)
         builder.add_file(folder, "깊은 파일.txt", content("deep", 5_000), deleted=state == 2)
         builder.add_file(home, "자료", content("file", 5_000), deleted=state == 2)

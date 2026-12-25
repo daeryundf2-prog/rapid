@@ -15091,6 +15091,13 @@
       ]
     },
     {
+      "name": "shadow-copy-records",
+      "description": "Records that only the old files of volume shadow copies hold",
+      "target_platform": "windows",
+      "supported": true,
+      "artifacts": []
+    },
+    {
       "name": "windows-eventlog",
       "description": "Windows Event Log EVTX inventory and XML/JSON/JSONL/CSV event imports",
       "target_platform": "windows",

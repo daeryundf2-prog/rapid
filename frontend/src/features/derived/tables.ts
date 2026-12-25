@@ -92,6 +92,7 @@ const KIND_LABELS: Record<string, string> = {
   "generic-documents": "문서",
   "memory-volatility": "메모리 (Volatility)",
   "windows-filesystem": "파일시스템 기록",
+  "shadow-copy-records": "쉐도 복사본에만 있는 기록",
   "windows-system": "Windows 시스템",
   "linux-system": "Linux 시스템",
   "linux-journald": "Linux 시스템 저널",

@@ -1,8 +1,10 @@
 import { useState } from "react";
 import {
+  fetchSqliteDeletedRows,
   fetchSqliteTable,
   fetchSqliteWalPreview,
   type SourcePreview,
+  type SqliteDeletedRows,
   type SqliteSidecarStateProfile,
   type SqliteWalPreview,
 } from "../../../api/viewer";
@@ -132,6 +134,112 @@ function WalBanner({
   );
 }
 
+const DELETED_ROW_STATES = {
+  deleted: "지금 없는 행",
+  "older-version": "같은 번호의 행이 지금 다른 값으로 있음",
+  "deleted-or-changed": "지워졌거나 값이 바뀐 행(번호가 덮어써짐)",
+};
+
+function deletedRowNotes(row: SqliteDeletedRows["rows"][number]) {
+  const notes = [DELETED_ROW_STATES[row.deleted_row_state]];
+  if (row.table_basis === "structure") notes.push("표 이름은 열 구성으로 추정");
+  if (row.same_content_rowid !== null) notes.push(`같은 내용이 지금 rowid ${row.same_content_rowid}에 있음`);
+  return notes.join(" · ");
+}
+
+function DeletedRows({ runId, path }: { runId: string; path: string }) {
+  const [found, setFound] = useState<{
+    busy: boolean;
+    data: SqliteDeletedRows | null;
+    error: string | null;
+  }>({ busy: false, data: null, error: null });
+  const load = async () => {
+    setFound({ busy: true, data: null, error: null });
+    try {
+      setFound({ busy: false, data: await fetchSqliteDeletedRows(runId, path), error: null });
+    } catch (error) {
+      setFound({ busy: false, data: null, error: errorText(error) });
+    }
+  };
+  const data = found.data;
+  return (
+    <section className="sqlite-wal" aria-label="지워진 행">
+      <button
+        type="button"
+        className="viewer-button"
+        data-testid="sqlite-view.button.deleted-rows"
+        onClick={load}
+        disabled={found.busy}
+      >
+        {found.busy ? "지워진 행을 찾는 중…" : "지워진 행 찾기"}
+      </button>
+      {found.error ? <p className="viewer-error">지워진 행을 찾지 못했습니다: {found.error}</p> : null}
+      {data ? (
+        <div className="sqlite-wal-frames">
+          <p className="viewer-note">
+            DB 파일의 빈 자리에 남은 행 {data.rows.length.toLocaleString("ko-KR")}개를 찾았습니다. 표의 행이
+            아닙니다. 이미 덮어써진 행은 찾을 수 없습니다.
+            {data.unclear_count
+              ? ` 행인지 분명하지 않은 흔적 ${data.unclear_count.toLocaleString("ko-KR")}개는 넣지 않았습니다.`
+              : ""}
+          </p>
+          {data.limits_ko.map((limit) => (
+            <p className="viewer-warning" key={limit}>
+              {limit}
+            </p>
+          ))}
+          {data.rows.length ? (
+            <div className="viewer-table-wrap">
+              <table className="viewer-table">
+                <thead>
+                  <tr>
+                    <th scope="col">표</th>
+                    <th scope="col">rowid</th>
+                    <th scope="col">상태</th>
+                    <th scope="col">값</th>
+                    <th scope="col">파일 위치</th>
+                  </tr>
+                </thead>
+                <tbody>
+                  {data.rows.map((row) => (
+                    <tr key={row.source_offset}>
+                      <td>{row.table_name || row.possible_tables.join(" 또는 ")}</td>
+                      <td>{row.rowid === null ? "확인 불가" : String(row.rowid)}</td>
+                      <td>
+                        {row.row_complete ? "" : <strong>일부만 </strong>}
+                        {deletedRowNotes(row)}
+                      </td>
+                      <td>
+                        <dl className="sqlite-deleted-values">
+                          {Object.entries(row.values).map(([name, value]) => (
+                            <div key={name}>
+                              <dt>{name}</dt>
+                              <dd>
+                                {row.lost_columns.includes(name) ? (
+                                  <em className="viewer-note">확인 불가(덮어써짐)</em>
+                                ) : (
+                                  formatCell(value)
+                                )}
+                              </dd>
+                            </div>
+                          ))}
+                        </dl>
+                      </td>
+                      <td>
+                        {row.source_offset.toLocaleString("ko-KR")} (페이지 {row.page_number})
+                      </td>
+                    </tr>
+                  ))}
+                </tbody>
+              </table>
+            </div>
+          ) : null}
+        </div>
+      ) : null}
+    </section>
+  );
+}
+
 interface SqliteViewProps {
   runId: string;
   preview: SourcePreview;
@@ -167,6 +275,7 @@ export function SqliteView({ runId, preview, highlight, record }: SqliteViewProp
           journalNote={sqlite.database_metadata?.sqlite_snapshot?.journal_note_ko}
         />
       ) : null}
+      <DeletedRows key={preview.path} runId={runId} path={preview.path} />
       {!tables.length ? (
         <p className="viewer-empty">{sqlite.error || "사용자 테이블이 없는 SQLite 데이터베이스입니다."}</p>
       ) : (

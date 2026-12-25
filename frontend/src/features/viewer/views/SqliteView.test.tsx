@@ -148,6 +148,42 @@ describe("SqliteView", () => {
     expect(intact.text).not.toContain("체크섬이 맞지 않");
   });
 
+  it("shows deleted rows apart from the table and names what is lost", async () => {
+    installFetch({
+      "source-sqlite-table": tablePage,
+      "source-sqlite-deleted-rows": () => ({
+        status: "read",
+        rows: [
+          {
+            table_name: "cloud_entry",
+            possible_tables: [],
+            table_basis: "page-owner",
+            deleted_row_state: "deleted-or-changed",
+            row_complete: false,
+            lost_columns: ["rowid", "id"],
+            rowid: null,
+            same_content_rowid: null,
+            page_number: 2,
+            source_offset: 1914,
+            values: { id: null, filename: "happy_holiday.jpg" },
+          },
+        ],
+        still_present_count: 0,
+        unclear_count: 3,
+        limits_ko: ["지운 행 상한"],
+      }),
+    });
+    render(<SqliteView runId="r1" preview={sqlitePreview({})} />);
+    fireEvent.click(screen.getByRole("button", { name: "지워진 행 찾기" }));
+    await waitFor(() => expect(screen.getByText("happy_holiday.jpg")).toBeTruthy());
+    const text = screen.getByLabelText("지워진 행").textContent ?? "";
+    expect(text).toContain("일부만");
+    expect(text).toContain("지워졌거나 값이 바뀐 행");
+    expect(text).toContain("확인 불가(덮어써짐)");
+    expect(text).toContain("흔적 3개는 넣지 않았습니다");
+    expect(text).toContain("지운 행 상한");
+  });
+
   it("shows the WAL banner and loads the WAL frame preview", async () => {
     const calls = installFetch({
       "source-sqlite-table": tablePage,

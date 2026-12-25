@@ -182,6 +182,31 @@ export const VSS_FILE_CORE: FieldDef[] = [
   t(["current_modified_at"], "지금 파일의 수정", "modified"),
 ];
 
+/** WHY: 증거 출처: 쉐도 복사본의 시각과 기록 자체의 시각을 나누어 적는다. */
+export const SHADOW_COPY_RECORD_CORE: FieldDef[] = [
+  t(["shadow_copy_created_at"], "쉐도 복사본 생성", "created"),
+  { key: ["record_kind_label"], label: "읽은 분석기" },
+  { key: ["record_type"], label: "기록 종류" },
+  { key: ["record_summary"], label: "기록 내용" },
+  t(["record_time"], "기록의 시각", "event"),
+  { key: ["comparison"], label: "지금 파일과 비교" },
+  { key: ["original_path"], label: "그때의 파일", format: "path" },
+  { key: ["evidence_note"], label: "참고" },
+];
+
+export const SQLITE_DELETED_RECORD_CORE: FieldDef[] = [
+  { key: ["table_name", "possible_tables"], label: "표" },
+  { key: ["rowid"], label: "rowid", format: "number" },
+  { key: ["deleted_row_state"], label: "상태" },
+  { key: ["row_complete"], label: "모든 값이 남음" },
+  { key: ["lost_columns"], label: "확인할 수 없는 값" },
+  { key: ["recovered_values"], label: "되살린 값" },
+  { key: ["same_content_rowid"], label: "내용이 같은 지금 행의 rowid", format: "number" },
+  { key: ["source_path"], label: "DB 파일", format: "path" },
+  { key: ["source_offset"], label: "파일 안 위치", format: "number" },
+  { key: ["evidence_note"], label: "참고" },
+];
+
 export const VSS_CATALOG_CORE: FieldDef[] = [
   { key: ["shadow_copy_count"], label: "쉐도 복사본 수", format: "number" },
   { key: ["catalog_parse_status"], label: "카탈로그 해석 상태" },

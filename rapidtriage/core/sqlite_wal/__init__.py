@@ -3,19 +3,17 @@
 from __future__ import annotations
 
 from ..artifact_store import sha256_file as file_sha256
-from .constants import (
-    SQLITE_FREELIST_DELETED_RECORD_PROFILE_VERSION,
-    SqliteWalPreviewError,
-)
-from .freelist import sqlite_freelist_deleted_table_rows
+from .constants import SqliteWalPreviewError
+from .deleted_rows import DeletedRow, DeletedRows, read_deleted_rows
 from .preview import build_sqlite_wal_preview
 from .trusted_tools import build_sqlite_trusted_tool_command
 
 __all__ = [
-    "SQLITE_FREELIST_DELETED_RECORD_PROFILE_VERSION",
+    "DeletedRow",
+    "DeletedRows",
     "SqliteWalPreviewError",
     "build_sqlite_trusted_tool_command",
     "build_sqlite_wal_preview",
     "file_sha256",
-    "sqlite_freelist_deleted_table_rows",
+    "read_deleted_rows",
 ]

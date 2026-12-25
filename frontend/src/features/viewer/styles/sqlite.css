@@ -66,3 +66,22 @@
   margin-bottom: var(--space-2);
   color: var(--text-muted);
 }
+
+.sqlite-deleted-values {
+  margin: 0;
+}
+
+.sqlite-deleted-values > div {
+  display: flex;
+  gap: 8px;
+}
+
+.sqlite-deleted-values dt {
+  flex: none;
+  color: var(--text-muted, inherit);
+}
+
+.sqlite-deleted-values dd {
+  margin: 0;
+  overflow-wrap: anywhere;
+}

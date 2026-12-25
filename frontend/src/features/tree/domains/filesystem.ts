@@ -91,6 +91,12 @@ export const FILESYSTEM_DOMAIN: DomainDef = {
       note: "쉐도 복사본을 만든 때에는 있었는데 지금 볼륨에서는 지워졌거나 내용이 달라진 파일입니다. 지금의 파일이 아니라 그때의 내용이며, 옛 내용이라고 확인되지 않은 파일은 목록에만 있습니다",
     },
     {
+      id: "fs-vss-record",
+      label: "쉐도 복사본에만 있는 기록",
+      target: a("shadow-copy-records"),
+      note: "옛 파일을 브라우저·클라우드 동기화·레지스트리·이벤트 로그 등의 분석기로 읽어, 지금 파일에는 없는 기록만 모은 목록입니다. 현재 기록의 목록과 건수, 타임라인에는 들어가지 않습니다",
+    },
+    {
       id: "fs-vss-catalog",
       label: "볼륨 쉐도 카탈로그",
       target: a("windows-filesystem", ["vss-store-catalog"]),

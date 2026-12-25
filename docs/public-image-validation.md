@@ -755,7 +755,7 @@ NIST publishes 60 questions on this case with possible answers ([revision 1.32](
 | 43, 44, 45, 46 | Windows Search index content | Right |
 | 47 | Volume shadow copy and its time | Right |
 | 48 | Google Drive files inside the shadow copy | Stated |
-| 49 | Deleted rows of a database inside the shadow copy | Stated |
+| 49 | Deleted rows of a database inside the shadow copy | Right |
 | 50 | Files excluded from shadow copies | Right |
 | 51 | Emptied Recycle Bin | Right |
 | 52 | Anti-forensic activity | Stated |
@@ -778,7 +778,7 @@ The rows for 34, 36 and 52 come from a run of the PC image with the file system 
 
 - **48:** the run lists the files of the shadow copy that are gone or different now. `snapshot.db` (20,480 bytes) and `sync_config.db` (11,264 bytes) are only in the copy, and its `sync_log.log` ends at 2015-03-23 20:47:56 UTC with 349,702 bytes; the present one has 408,238. See "Files inside a volume shadow copy".
 
-Question 49 is answered in part: the old `snapshot.db` is taken out and can be opened, but its `cloud_entry` table is empty but for the root folder. The two deleted rows are in the free space of a page (file offsets 0x702 and 0x77A), which no reader of Rapid turns into rows.
+- **49:** the run lists the two deleted rows of `cloud_entry` in the old `snapshot.db`, under "쉐도 복사본에만 있는 기록": `do_u_wanna_build_a_snow_man.mp3` (file offset 0x702, row 3) and `happy_holiday.jpg` (0x77A). All eleven values of both equal the published answer. The row number of the second is overwritten, so it is marked as partial. See "Deleted rows of SQLite databases".
 
 ## Files inside a volume shadow copy
 
@@ -788,6 +788,14 @@ Checked on 2026-12-25 with the NIST data leakage PC image, which has one shadow 
 - **Files:** 887 files are gone (751) or different (136). The SHA-256 of every copy equals that of the same file read with the two libraries, and none equals the present file. The run counts two more files it cannot compare, `pagefile.sys` and `hiberfil.sys`: Windows did not keep all of their old blocks.
 - **Nothing left out:** both libraries walked all 80,725 files of the old volume and 80,101 of the present one. Every file that is gone or has another size, time or record is in the list, except the store of an older shadow copy, two files that only changed their name or place, and ten whose content is the same.
 - **Several shadow copies and moved blocks:** this image has neither. 4,500 generated volumes with one to three stores and random block lists were given to both. Rapid refuses 2,508 of them because a list contradicts itself. In the other 1,992 no sector differs where Rapid gives content. Rapid is stricter in two cases, where it gives no content and libvshadow does: blocks that no shadow copy had to keep, when read through a newer store, and blocks that moved away and came back.
+
+## Deleted rows of SQLite databases
+
+Checked on 2026-12-25 with databases made for it, whose every former row is known, and with the old `snapshot.db` above:
+
+- **Nothing invented:** 1,200 random databases (six kinds of tables, page sizes of 512 to 4,096 bytes, UTF-8 and UTF-16) gave 61,328 rows. Every one had been stored with exactly the values shown, and none was a row that still existed unchanged. An earlier round of 720 databases found one false row among about 34,000; the reader was made stricter for it.
+- **How much comes back:** where rows were only deleted, 43% of them were found (35,480 of 82,277). The rest had been overwritten or left a choice between two readings. Where rows were also added and changed, fewer remain.
+- **Real database:** `snapshot.db` gives ten deleted rows in six tables. Apart from the two of question 49 they were not compared with another tool.
 
 ## Hash, malware and network capture (NIST Hacking Case)
 

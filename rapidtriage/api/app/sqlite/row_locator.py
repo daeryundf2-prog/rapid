@@ -106,7 +106,7 @@ def sqlite_row_source_viewer_locator(
         ],
         "commercial_grade_blockers": [
             "trusted-sqlite-query-schema-diff-required-before-court-use",
-            "deleted-row-and-wal-recovery-not-implemented-in-viewer",
+            "deleted-rows-are-a-separate-view",
         ],
     }
     payload["locator_sha256"] = stable_payload_sha256(payload)

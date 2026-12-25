@@ -349,6 +349,9 @@ TIMELINE_FIELD_MAP: dict[str, tuple[TimelineField, ...]] = {
     "vss-store-catalog": (),
     # WHY: 증거 시각: 쉐도 복사본 속 옛 파일의 시각은 지금 파일의 시각과 섞이면 안 된다. 행의 old_*_at 으로만 보인다.
     "vss-file": (),
+    # WHY: 증거 시각: 옛 파일에만 있는 기록과 지워진 DB 행은 지금의 기록이 아니다. 시각은 행의 값으로만 보인다.
+    "shadow-copy-record": (),
+    "sqlite-deleted-record": (),
     # 썸네일 캐시 항목에는 자체 시각이 없다(thumbcache-entry-has-no-embedded-timestamp).
     # 캐시 파일 mtime 을 항목 시각처럼 올리면 거짓 사건이 된다.
     "thumbcache-entry": (),

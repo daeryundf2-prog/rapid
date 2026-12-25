@@ -56,7 +56,7 @@ GROUP_CATALOG: tuple[tuple[str, str, tuple[str, ...]], ...] = (
     ("os-account", "운영체제·계정·레지스트리", ("windows-os-account", "windows-registry", "windows-shellbags")),
     ("execution", "실행 흔적", ("windows-execution", "windows-prefetch", "recent-files", *AI_AGENT_LABELS)),
     ("eventlog", "이벤트 로그", ("eventlog",)),
-    ("filesystem", "파일시스템·검색 색인", ("windows-filesystem", "windows-search-index")),
+    ("filesystem", "파일시스템·검색 색인", ("windows-filesystem", "shadow-copy-records", "windows-search-index")),
     ("web", "웹·브라우저", ("browser", "p2p", "network-capture")),
     (
         "messaging",

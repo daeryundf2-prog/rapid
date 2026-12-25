@@ -228,6 +228,10 @@ export const KIND_COLUMNS: Record<string, KindColumnDef[]> = {
     // 파일 단위 행($MFT · $J · $LogFile · 휴지통)만 쓰는 키: 열 선택 메뉴로.
     { header: "수정", keys: ["modified_at"], width: 170, presets: [] },
   ],
+  "shadow-copy-records": [
+    { header: "옛 기록", keys: ["record_summary"], width: 360 },
+    { header: "그때의 파일", keys: ["original_path"], width: 280 },
+  ],
   // Browser (all types): the visit columns; downloads etc. via the 유형 filter (TYPE_FAMILY_COLUMNS).
   browser: [
     { header: "URL", keys: ["url", "source_url", "tab_url"], width: 360 },

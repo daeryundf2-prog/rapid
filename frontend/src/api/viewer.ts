@@ -324,6 +324,28 @@ export interface SqliteWalPreview {
   recovery_scope?: { deleted_record_candidate_count?: number; schema_mapped_record_count?: number };
 }
 
+/** WHY: evidence: rows no longer in the database; `GET /api/runs/{run}/source-sqlite-deleted-rows`. */
+export interface SqliteDeletedRows {
+  status: "read" | "unreadable" | "too-large" | "not-sqlite";
+  rows: Array<{
+    /** WHY: provenance: empty when the row fits several tables, which `possible_tables` names. */
+    table_name: string;
+    possible_tables: string[];
+    table_basis: "page-owner" | "structure";
+    deleted_row_state: "deleted" | "older-version" | "deleted-or-changed";
+    row_complete: boolean;
+    lost_columns: string[];
+    rowid: number | null;
+    same_content_rowid: number | null;
+    page_number: number;
+    source_offset: number;
+    values: Record<string, unknown>;
+  }>;
+  still_present_count: number;
+  unclear_count: number;
+  limits_ko: string[];
+}
+
 /** `GET /api/runs/{run}/source-image-gallery` (image.build_image_gallery_page). */
 export interface ImageGalleryPage {
   offset: number;
@@ -583,6 +605,10 @@ export function fetchSqliteWalPreview(
   return api<SqliteWalPreview>(
     `${runBase(runId)}/source-sqlite-wal-preview?${query({ path, max_frames: maxFrames })}`,
   );
+}
+
+export function fetchSqliteDeletedRows(runId: string, path: string): Promise<SqliteDeletedRows> {
+  return api<SqliteDeletedRows>(`${runBase(runId)}/source-sqlite-deleted-rows?${query({ path })}`);
 }
 
 export function fetchImageGallery(

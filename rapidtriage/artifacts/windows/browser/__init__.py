@@ -12,7 +12,6 @@ from .cache_storage import collect_chromium_web_storage_rows, web_storage_value_
 from .chromium_autofill import chromium_address_rows, chromium_web_data_reader
 from .chromium_history import (
     chromium_history_row_reader,
-    collect_sqlite_deleted_record_rows,
     extract_chromium_history_and_downloads,
 )
 from .chromium_profile import (
@@ -82,7 +81,6 @@ __all__ = [
     "collect_ai_service_export_artifacts",
     "collect_chromium_web_storage_rows",
     "collect_firefox_profile_rows",
-    "collect_sqlite_deleted_record_rows",
     "collect_webcachev01_artifacts",
     "detect_ai_service",
     "extract_ai_conversation_candidates",

@@ -36,6 +36,12 @@ export const CLOUD_DOMAIN: DomainDef = {
       crossRef: true,
       note: CLOUD_SYNC_CROSS_NOTE,
     },
+    {
+      id: "cloud-sync-deleted-rows",
+      label: "지워진 DB 행",
+      target: a("cloud-sync", ["sqlite-deleted-record"]),
+      note: "DB에서 지워졌지만 파일의 빈 자리에 남아 있던 행입니다. 지금의 기록이 아니며, 일부 값이 덮어써진 행은 확인할 수 없는 값을 따로 적습니다",
+    },
     { id: "cloud-export", label: "Takeout/iCloud/M365 내보내기", target: a("cloud-export") },
   ],
 };

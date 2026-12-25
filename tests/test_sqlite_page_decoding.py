@@ -18,7 +18,6 @@ from rapidtriage.core.sqlite_wal.btree import (
     sqlite_record_preview,
 )
 from rapidtriage.core.sqlite_wal.freelist import (
-    sqlite_freelist_deleted_table_rows,
     sqlite_freelist_profile,
 )
 from rapidtriage.core.sqlite_wal.schema import (
@@ -381,66 +380,11 @@ class FreelistTests(DatabaseCase):
     def profile(self) -> dict:
         return sqlite_freelist_profile(self.path, sqlite_database_header_profile(self.path))
 
-    def test_deleted_rows_come_back_with_their_own_rowid_and_values(self) -> None:
-        inserted = self.build()
+    def test_every_free_page_is_counted(self) -> None:
+        self.build()
         profile = self.profile()
         self.assertEqual((profile["status"], profile["total_freelist_pages"]), ("parsed", self.free_pages))
         self.assertEqual(sum(1 + trunk["leaf_pointer_count"] for trunk in profile["trunk_pages"]), self.free_pages)
-        rows = sqlite_freelist_deleted_table_rows(self.path, max_rows=1000)
-        # WHY: SQLite overwrites only the trunk page; the other freed pages keep their rows.
-        self.assertGreaterEqual(len(rows), 40)
-        self.assertEqual(len({row["rowid"] for row in rows}), len(rows))
-        data = self.path.read_bytes()
-        for row in rows:
-            with self.subTest(rowid=row["rowid"]):
-                self.assertEqual(values_of(row), list(inserted[row["rowid"]]))
-                self.assertEqual((row["byte_offset"]) // PAGE + 1, row["page_number"])
-                url = inserted[row["rowid"]][1].encode()
-                self.assertIn(url, data[row["byte_offset"] : row["byte_offset"] + len(url) + 12])
-                self.assertEqual(row["table_guess"], "unknown")
-        self.assertEqual(len(sqlite_freelist_deleted_table_rows(self.path, max_rows=7)), 7)
-
-    def test_deleted_row_with_overflow_pages_shows_its_leading_values(self) -> None:
-        """1.6: only the first part of a large payload is on the freed leaf page; the cut value says so."""
-        with contextlib.closing(open_database(self.path)) as connection:
-            connection.execute("CREATE TABLE history(id INTEGER PRIMARY KEY, url TEXT, body TEXT)")
-            connection.execute("BEGIN")
-            connection.executemany("INSERT INTO history VALUES(?, ?, ?)", [(i, f"u{i}", "z" * 1500) for i in range(1, 40)])
-            connection.execute("COMMIT")
-            connection.execute("DELETE FROM history")
-        rows = sqlite_freelist_deleted_table_rows(self.path)
-        self.assertTrue(rows)
-        for row in rows:
-            self.assertEqual(row["values_preview"][1]["text_preview"], f"u{row['rowid']}")
-            self.assertEqual(row["values_preview"][2]["status"], "truncated")
-
-    def test_leaf_page_past_the_end_of_a_cut_file_keeps_the_other_rows(self) -> None:
-        self.build()
-        whole = {row["rowid"]: row for row in sqlite_freelist_deleted_table_rows(self.path, max_rows=1000)}
-        last_page = self.path.stat().st_size // PAGE
-        self.assertIn(last_page, {row["page_number"] for row in whole.values()})
-        # WHY: SQLite needs a consistent page 1 to list the schema, so only the last byte is cut.
-        self.path.write_bytes(self.path.read_bytes()[:-1])
-        cut = {row["rowid"]: row for row in sqlite_freelist_deleted_table_rows(self.path, max_rows=1000)}
-        self.assertEqual(cut, {key: row for key, row in whole.items() if row["page_number"] != last_page})
-
-    def test_rows_survive_a_trunk_chain_that_is_not_read_to_its_end(self) -> None:
-        """1.5: the chain may have any number of trunks; the ones read before a limit or a damage stay valid."""
-        inserted = self.build(rows=22000)
-        profile = self.profile()
-        self.assertEqual(profile["anomalies"], ["freelist-trunk-preview-limit-reached"])
-        rows = sqlite_freelist_deleted_table_rows(self.path)
-        self.assertEqual(len(rows), 20)
-        for row in rows:
-            self.assertEqual(values_of(row), list(inserted[row["rowid"]]))
-        original = self.path.read_bytes()
-        trunk = (profile["first_trunk_page"] - 1) * PAGE
-        for position, value, expected in ((trunk, profile["first_trunk_page"], 20), (trunk, 0xFFFFFF, 20), (trunk + 4, PAGE, 0)):
-            with self.subTest(position=position - trunk, value=value):
-                data = bytearray(original)
-                struct.pack_into(">I", data, position, value)
-                self.path.write_bytes(bytes(data))
-                self.assertEqual(len(sqlite_freelist_deleted_table_rows(self.path)), expected)
 
     def test_damaged_trunk_chain_is_reported(self) -> None:
         self.build()
@@ -594,10 +538,6 @@ class WalFrameTests(DatabaseCase):
                     frames = parse_sqlite_wal_file(wal, max_frames=50, header_profile=known)["frames"]
                     cells = [f["page_profile"]["cell_profile"]["cells"] for f in frames if f["page_number"] == 2]
                     self.assertEqual(values_of(cells[-1][0]["record_profile"]), [None, "\ud55c\uae00"])
-                deleted = sqlite_freelist_deleted_table_rows(self.path)
-                self.assertTrue(deleted)
-                for row in deleted:
-                    self.assertEqual(values_of(row), [None, f"\ud55c\uae00 {row['rowid']}"])
 
     def test_old_and_cut_frames(self) -> None:
         page = b"\x0d" + b"\x00" * (PAGE - 1)
