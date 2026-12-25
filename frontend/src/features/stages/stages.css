@@ -470,10 +470,6 @@ summary.process-plan-head {
   font-size: var(--fs-table-aux);
 }
 
-.report-check-message.is-error {
-  color: var(--danger);
-}
-
 .report-preview-target {
   font-weight: 600;
 }

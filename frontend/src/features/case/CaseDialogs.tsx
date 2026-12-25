@@ -19,6 +19,7 @@ import {
   patchCase,
 } from "../../api/cases";
 import { pushToast } from "../../components/toastStore";
+import { WaitPanel } from "../../components/WaitPanel";
 import { navigate } from "../tree/adapter";
 import { snapshotQueryKey } from "./caseLink";
 import { ErrorText } from "./ErrorText";
@@ -130,7 +131,7 @@ export function LinkCaseDialog({
       <p className="case-reason">
         이 처리 작업의 처리 옵션을 케이스에 스냅숏으로 남기고 증거 번호를 붙입니다.
       </p>
-      {cases.isPending ? <p aria-busy="true">케이스 목록을 불러오는 중…</p> : null}
+      {cases.isPending ? <WaitPanel label="케이스 목록을 불러오는 중…" /> : null}
       {cases.isError ? <ErrorText>케이스 목록을 불러오지 못했습니다.</ErrorText> : null}
       {cases.data && sorted.length === 0 ? (
         <p>아직 케이스가 없습니다. 먼저 "케이스 만들기"로 케이스를 만드세요.</p>
@@ -173,7 +174,7 @@ export function LinkCaseDialog({
           </div>
           {pathDiffers && chosenEvidence ? (
             <div className="case-field" data-testid="link-force">
-              <p className="case-error">
+              <p className="error-text">
                 처리 작업 경로가 증거 경로와 다릅니다. 처리 작업:{" "}
                 <span className="mono break-all">{runRoot || "(없음)"}</span> · 증거{" "}
                 {chosenEvidence.evidence_number}:{" "}
@@ -304,7 +305,7 @@ export function CaseEditDialog({
         </div>
       }
     >
-      {detail.isPending ? <p aria-busy="true">사건 정보를 불러오는 중…</p> : null}
+      {detail.isPending ? <WaitPanel label="사건 정보를 불러오는 중…" /> : null}
       {detail.isError ? (
         <ErrorText>사건 정보를 불러오지 못했습니다: {messageOf(detail.error)}</ErrorText>
       ) : null}
@@ -322,7 +323,7 @@ export function CaseEditDialog({
                 aria-invalid={Boolean(errors[field.key])}
                 onChange={(e) => set(field.key, e.target.value)}
               />
-              {errors[field.key] ? <p className="case-error">{errors[field.key]}</p> : null}
+              {errors[field.key] ? <p className="error-text">{errors[field.key]}</p> : null}
             </div>
           ))}
           <datalist id={`${id}-types`}>
@@ -564,7 +565,7 @@ export function ProblemsDialog({
         </div>
       }
     >
-      {problems.isPending ? <p aria-busy="true">처리 문제를 불러오는 중…</p> : null}
+      {problems.isPending ? <WaitPanel label="처리 문제를 불러오는 중…" /> : null}
       {problems.isError ? <ErrorText>불러오지 못했습니다: {messageOf(problems.error)}</ErrorText> : null}
       {group ? (
         <>

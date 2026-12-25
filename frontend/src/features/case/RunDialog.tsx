@@ -74,7 +74,7 @@ export function RunDialog({
               찾아보기
             </button>
           </div>
-          {errors.root && form.root !== "" && <p className="case-error">{errors.root}</p>}
+          {errors.root && form.root !== "" && <p className="error-text">{errors.root}</p>}
         </div>
         {browsing && (
           <BrowsePanel

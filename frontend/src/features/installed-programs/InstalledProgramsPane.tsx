@@ -2,6 +2,7 @@
 import { useQuery } from "@tanstack/react-query";
 import { useId, useState } from "react";
 import { ReadOnlyGrid } from "../../components/ReadOnlyGrid";
+import { WaitPanel } from "../../components/WaitPanel";
 import { useRoute, useTimezone } from "../../state/hooks";
 import { InstalledProgramsSystemToggle } from "../grid/columns/InstalledProgramsSystemToggle";
 import { INSTALLED_PROGRAMS_COLUMNS } from "../grid/columns/installedProgramsColumns";
@@ -61,9 +62,12 @@ export function InstalledProgramsPane() {
         </h2>
       </div>
       {errorMessages.length > 0 ? (
-        <div className="derived-error-banner" data-testid="installed-programs-error">
-          <ErrorState message={errorMessages.join(" · ")} onRetry={retryErrors} />
-        </div>
+        <ErrorState
+          banner
+          testId="installed-programs-error"
+          message={errorMessages.join(" · ")}
+          onRetry={retryErrors}
+        />
       ) : null}
       <InstalledProgramsSystemToggle
         hiddenCount={hiddenCount}
@@ -75,15 +79,18 @@ export function InstalledProgramsPane() {
         testId="installed-programs-grid"
         columns={INSTALLED_PROGRAMS_COLUMNS}
         rows={rowList}
+        timezone={timezone}
         total={paged.total}
         rowKey={(row) => `${row.name}:${row.publisher}:${row.match_basis}`}
         cellText={(col, row) => col.text(row, timezone)}
         busy={rows.isFetching}
       >
         {rows.isPending ? (
-          <p className="derived-hint" aria-busy="true" data-testid="installed-programs-loading">
-            설치 프로그램을 불러오는 중…
-          </p>
+          <WaitPanel
+            className="derived-hint"
+            testId="installed-programs-loading"
+            label="설치 프로그램을 불러오는 중…"
+          />
         ) : null}
         <EmptyRowsNote paged={paged} text="이 처리 작업에는 설치 프로그램 증거 행이 없습니다." />
         <UnreadableOutputsNote paged={paged} />

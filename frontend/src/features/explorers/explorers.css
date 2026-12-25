@@ -87,22 +87,20 @@
 .explorer-tree-status {
   list-style: none;
   padding-block: 2px;
-  color: var(--text-muted);
   font-size: var(--fs-table-aux);
-}
-
-.explorer-tree-status.is-error,
-.explorer-note.is-error {
-  color: var(--danger);
 }
 
 .explorer-tree-more .case-tree-label {
   color: var(--accent);
 }
 
+/* No weight: a note that is a failure takes .error-text's colour (app/panes.css). */
+:where(.explorer-note, .explorer-tree-status) {
+  color: var(--text-muted);
+}
+
 .explorer-note {
   margin: var(--space-2) var(--space-3);
-  color: var(--text-muted);
   font-size: var(--fs-table-aux);
 }
 

@@ -376,7 +376,7 @@ kbd {
   flex: none;
 }
 
-.global-search input {
+.global-search form input {
   padding: 0 var(--space-2);
   font: inherit;
   font-size: var(--fs-body);
@@ -516,7 +516,7 @@ kbd {
   min-width: 0;
 }
 
-.global-search input {
+.global-search form input {
   width: 100%;
   border-color: var(--quiet-edge);
   background: var(--surface-1);

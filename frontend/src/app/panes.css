@@ -28,13 +28,78 @@
   background: var(--bg-raised);
 }
 
-.error-banner {
-  margin: var(--space-3);
-  padding: var(--space-2) var(--space-3);
-  border: 1px solid var(--danger);
+/* --- the three states every pane shares ------------------------------------
+   Waiting: components/WaitPanel (controls.css). Empty and failed: features/views/ViewState, a card in
+   place of the content, or `.is-banner`, one row above content that is still there. A failure
+   beside one field or button: `.error-text`, one line. */
+
+.view-state {
+  margin: var(--space-6) auto;
+  max-width: 440px;
+  padding: var(--space-5);
+  text-align: center;
+  background: var(--bg-panel);
+  border: 1px solid var(--quiet-edge);
   border-radius: var(--radius);
+}
+
+.view-state-title {
+  margin: 0 0 var(--space-2);
+  font-size: var(--fs-panel-title);
+  overflow-wrap: anywhere;
+}
+
+.view-state-hint {
+  margin: 0;
+  color: var(--text-muted);
+}
+
+.view-state.wait-panel {
+  flex-wrap: wrap;
+  justify-content: center;
+}
+
+.view-state.is-error {
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  gap: var(--space-3);
+}
+
+.view-state.is-error > .icon {
+  flex: none;
+  color: var(--danger);
+}
+
+.view-state.is-error > .view-state-title {
+  margin: 0;
+  color: var(--danger);
+}
+
+.view-state.is-banner {
+  flex-direction: row;
+  flex: none;
+  max-width: none;
+  margin: 0;
+  padding: var(--space-2) var(--space-3);
+  border: 0;
+  border-bottom: 1px solid var(--line-subtle);
+  border-radius: 0;
+  text-align: start;
+}
+
+.view-state.is-banner > .view-state-title {
+  flex: 1;
+  min-width: 0;
+  font-size: var(--fs-table-aux);
+}
+
+.error-text {
+  margin: 0;
   color: var(--danger);
   font-size: var(--fs-table-aux);
+  word-break: keep-all;
+  overflow-wrap: anywhere;
 }
 
 /* The one table style. :where() keeps it at element weight, so a cell class (.mono, .tag-desc)
@@ -134,29 +199,4 @@
   justify-content: center;
   min-height: 120px;
   padding: var(--space-4);
-}
-
-.error-boundary .view-state {
-  margin: 0 auto;
-  max-width: 440px;
-  padding: var(--space-5);
-  text-align: center;
-  background: var(--bg-panel);
-  border: 1px solid var(--line-subtle);
-  border-radius: var(--radius);
-}
-
-.error-boundary .view-state-title {
-  margin: 0 0 var(--space-3);
-  color: var(--danger);
-  font-size: var(--fs-panel-title);
-}
-
-.error-boundary .view-link {
-  padding: var(--space-1) var(--space-3);
-  border: 1px solid var(--line);
-  border-radius: var(--radius);
-  background: var(--bg);
-  color: var(--accent);
-  cursor: pointer;
 }

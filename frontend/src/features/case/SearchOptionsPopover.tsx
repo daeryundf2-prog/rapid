@@ -3,6 +3,7 @@ import { type RefObject, useId, useRef, useState } from "react";
 import { ensureCaseDb, saveSearch } from "../../api/caseDb";
 import { listKeywordPacks, SEARCH_SOURCES } from "../../api/keywordPacks";
 import { Popover } from "../../components/Popover";
+import { WaitPanel } from "../../components/WaitPanel";
 import { Icon } from "../../icons";
 import { ErrorText } from "./ErrorText";
 import { ReasonButton } from "./ReasonButton";
@@ -150,7 +151,7 @@ export function SearchOptionsPopover({
             </optgroup>
           ))}
         </select>
-        {questions.isError && <span className="case-error">질문 팩을 불러오지 못했습니다.</span>}
+        {questions.isError && <span className="error-text">질문 팩을 불러오지 못했습니다.</span>}
         {chosenQuestion ? (
           <p className="case-reason">
             {chosenQuestion.note || "질문의 키워드를 검색어로 넣었습니다."} 검색어{" "}
@@ -185,17 +186,19 @@ export function SearchOptionsPopover({
       )}
       <fieldset className="case-field">
         <legend>검색 범위</legend>
-        {SEARCH_SOURCES.map((source) => (
-          <label key={source.id}>
-            <input
-              data-testid="search-options-popover.checkbox.patch"
-              type="checkbox"
-              checked={options.sources.includes(source.id)}
-              onChange={(e) => patch({ sources: toggle(options.sources, source.id, e.target.checked) })}
-            />{" "}
-            {source.label}
-          </label>
-        ))}
+        <div className="case-radio-group">
+          {SEARCH_SOURCES.map((source) => (
+            <label key={source.id} className="case-option">
+              <input
+                data-testid="search-options-popover.checkbox.patch"
+                type="checkbox"
+                checked={options.sources.includes(source.id)}
+                onChange={(e) => patch({ sources: toggle(options.sources, source.id, e.target.checked) })}
+              />
+              {source.label}
+            </label>
+          ))}
+        </div>
       </fieldset>
       <div className="case-field">
         <label htmlFor="so-ext">확장자 (쉼표로 구분)</label>
@@ -235,59 +238,67 @@ export function SearchOptionsPopover({
           }
         />
       </div>
-      <label>
-        <input type="checkbox" checked={options.ocr} onChange={(e) => patch({ ocr: e.target.checked })} /> OCR
-        텍스트 포함
-      </label>
-      <label>
-        <input
-          type="checkbox"
-          checked={options.hideKnownGood}
-          onChange={(e) => patch({ hideKnownGood: e.target.checked })}
-        />{" "}
-        알려진 정상 항목 숨기기
-      </label>
+      <div className="case-radio-group">
+        <label className="case-option">
+          <input type="checkbox" checked={options.ocr} onChange={(e) => patch({ ocr: e.target.checked })} />
+          OCR 텍스트 포함
+        </label>
+        <label className="case-option">
+          <input
+            type="checkbox"
+            checked={options.hideKnownGood}
+            onChange={(e) => patch({ hideKnownGood: e.target.checked })}
+          />
+          알려진 정상 항목 숨기기
+        </label>
+      </div>
       <fieldset className="case-field">
         <legend>키워드 팩</legend>
-        {packs.isPending && <span aria-busy="true">불러오는 중…</span>}
-        {packs.isError && <span className="case-error">키워드 팩을 불러오지 못했습니다.</span>}
+        {packs.isPending && <WaitPanel label="키워드 팩을 불러오는 중…" />}
+        {packs.isError && <span className="error-text">키워드 팩을 불러오지 못했습니다.</span>}
         {packs.data?.length === 0 && <span className="case-reason">사용 가능한 키워드 팩이 없습니다.</span>}
-        {packs.data?.map((pack) => (
-          <label key={pack.name}>
-            <input
-              data-testid="search-options-popover.checkbox.patch-2"
-              type="checkbox"
-              checked={options.keywordPacks.includes(pack.name)}
-              onChange={(e) =>
-                patch({ keywordPacks: toggle(options.keywordPacks, pack.name, e.target.checked) })
-              }
-            />{" "}
-            {pack.label || pack.name}
-          </label>
-        ))}
+        {packs.data?.length ? (
+          <div className="case-radio-group">
+            {packs.data.map((pack) => (
+              <label key={pack.name} className="case-option">
+                <input
+                  data-testid="search-options-popover.checkbox.patch-2"
+                  type="checkbox"
+                  checked={options.keywordPacks.includes(pack.name)}
+                  onChange={(e) =>
+                    patch({ keywordPacks: toggle(options.keywordPacks, pack.name, e.target.checked) })
+                  }
+                />
+                {pack.label || pack.name}
+              </label>
+            ))}
+          </div>
+        ) : null}
       </fieldset>
       <div className="case-field">
         <label htmlFor="so-save-name">현재 검색 저장</label>
-        <input
-          id="so-save-name"
-          type="text"
-          value={saveName}
-          placeholder="검색 이름"
-          onChange={(e) => setSaveName(e.target.value)}
-        />
+        <div className="search-save-row">
+          <input
+            id="so-save-name"
+            type="text"
+            value={saveName}
+            placeholder="검색 이름"
+            onChange={(e) => setSaveName(e.target.value)}
+          />
+          <ReasonButton reason={saveReason} onClick={() => save.mutate()}>
+            저장
+          </ReasonButton>
+        </div>
         {save.error && (
           <ErrorText>{save.error instanceof Error ? save.error.message : "저장하지 못했습니다."}</ErrorText>
         )}
         {save.isSuccess && <p>검색을 저장했습니다.</p>}
       </div>
-      <div className="case-actions">
-        <button type="button" className="button" onClick={reset}>
+      <div className="popover-actions">
+        <button type="button" className="button ghost" onClick={reset}>
           기본값
         </button>
-        <ReasonButton reason={saveReason} onClick={() => save.mutate()}>
-          저장
-        </ReasonButton>
-        <button type="button" className="button primary" onClick={onClose}>
+        <button type="button" className="button" onClick={onClose}>
           닫기
         </button>
       </div>

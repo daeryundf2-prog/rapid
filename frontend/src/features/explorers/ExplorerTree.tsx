@@ -198,7 +198,7 @@ export function ExplorerTree({
             <li
               key={row.id}
               role="none"
-              className={`explorer-tree-status${row.error ? " is-error" : ""}`}
+              className={`explorer-tree-status${row.error ? " error-text" : ""}`}
               style={indent}
             >
               {row.text}

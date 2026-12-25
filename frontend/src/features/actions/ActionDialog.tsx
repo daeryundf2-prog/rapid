@@ -7,6 +7,7 @@ import type { GridRow } from "../../contracts/collection";
 import { shownPath } from "../../state/evidenceView";
 import { useTimezone } from "../../state/hooks";
 import { useAppStore } from "../../state/store";
+import { ErrorText } from "../case/ErrorText";
 import { Modal } from "../case/Modal";
 import { notifyReviewApplied } from "../grid/reviewActions";
 import { currentReviewer, nameReviewerOnce } from "../review/author";
@@ -168,9 +169,9 @@ export function ActionDialog({ target, onClose }: { target: ActionDialogTarget; 
           {selection === null ? (
             <p className="action-note">{applyReason}</p>
           ) : profile.error ? (
-            <p className="action-error" role="alert">
+            <ErrorText>
               {profile.error instanceof Error ? profile.error.message : String(profile.error)}
-            </p>
+            </ErrorText>
           ) : data ? (
             <ProfileView profile={data} />
           ) : (
@@ -200,11 +201,7 @@ export function ActionDialog({ target, onClose }: { target: ActionDialogTarget; 
             </button>
           ) : null}
         </div>
-        {error ? (
-          <p className="action-error" role="alert">
-            {error}
-          </p>
-        ) : null}
+        {error ? <ErrorText key={error}>{error}</ErrorText> : null}
       </div>
     </Modal>
   );

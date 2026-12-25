@@ -266,7 +266,7 @@ export function AnalysisTable({ runId, selectedId }: { runId: string; selectedId
     <section aria-labelledby="process-analyses-heading">
       <h3 id="process-analyses-heading">추가 분석</h3>
       {sharedReason ? <p className="analysis-desc">{sharedReason}</p> : null}
-      {error ? <p className="case-error">분석 목록을 불러오지 못했습니다: {error.message}</p> : null}
+      {error ? <p className="error-text">분석 목록을 불러오지 못했습니다: {error.message}</p> : null}
       <table className="data-table analysis-list" aria-labelledby="process-analyses-heading">
         <thead>
           <tr>

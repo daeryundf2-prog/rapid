@@ -202,11 +202,11 @@ export function MediaView({ runId, preview, onCopy, onOpenOriginal }: MediaViewP
           </p>
         ) : null}
         {seekError ? (
-          <p className="viewer-error" role="status">
+          <p className="error-text" role="status">
             {seekError}
           </p>
         ) : null}
-        {cueError ? <p className="viewer-error">구간 인용 실패: {cueError}</p> : null}
+        {cueError ? <p className="error-text">구간 인용 실패: {cueError}</p> : null}
         {sidecars.length === 0 ? (
           <p className="viewer-note">이 미디어 옆에 전사(자막) 사이드카가 없습니다.</p>
         ) : null}

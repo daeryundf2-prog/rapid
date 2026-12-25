@@ -3,6 +3,7 @@ import { koCompare, listCases } from "../../api/cases";
 import { deleteRun, listRuns, type RunListItem, shownRunStatus } from "../../api/runs";
 import { statusLabel } from "../../components/Badge";
 import { RunIssues } from "../../components/RunFailure";
+import { WaitPanel } from "../../components/WaitPanel";
 import { navigate } from "../tree/adapter";
 import { useCaseDialogs } from "./dialogs";
 import { ErrorText } from "./ErrorText";
@@ -75,7 +76,7 @@ export function CasePicker({ currentRunId, onClose }: { currentRunId: string | n
 
   return (
     <Modal title="케이스 전환" onClose={onClose} wide>
-      {loading && <p aria-busy="true">케이스 목록을 불러오는 중…</p>}
+      {loading && <WaitPanel label="케이스 목록을 불러오는 중…" />}
       {runs.isError && <ErrorText>처리 작업 목록을 불러오지 못했습니다.</ErrorText>}
       {cases.isError && <ErrorText>케이스 목록을 불러오지 못했습니다.</ErrorText>}
       {!loading && sortedCases.length === 0 && loose.length === 0 && (

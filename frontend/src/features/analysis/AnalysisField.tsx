@@ -39,7 +39,7 @@ export function Field({ field, value, error, showError, onChange, onTouch, runId
     </p>
   );
   const errorLine = visibleError ? (
-    <p id={errorId} className="case-error">
+    <p id={errorId} className="error-text">
       {visibleError}
     </p>
   ) : null;

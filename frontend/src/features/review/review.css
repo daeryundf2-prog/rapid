@@ -201,11 +201,6 @@
   gap: 2px;
 }
 
-.review-conflict-error {
-  margin: 0;
-  color: var(--danger);
-}
-
 /* The conflicting mark as stored now (P3-4): 판정 and who set it, 태그, 메모. */
 .review-conflict-current {
   display: grid;

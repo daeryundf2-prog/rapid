@@ -11,7 +11,6 @@ import { getRunTree } from "../../api/runs";
 import { WaitPanel } from "../../components/WaitPanel";
 import { type CollectionRef, type GridRow, sortsAcrossKinds } from "../../contracts/collection";
 import type { CommandContext } from "../../contracts/command";
-import { Icon } from "../../icons";
 import { storedText } from "../../state/evidenceView";
 import { useRoute as useShellRoute, useTimezone } from "../../state/hooks";
 import { readStored, writeStored } from "../../state/storage";
@@ -23,6 +22,7 @@ import { useFilterStore } from "../filters/filterStore";
 import { hasClock } from "../filters/rowConditions";
 import { noteKindTypeCounts, useCatalog } from "../flags/catalog";
 import { mergedKindNode } from "../tree/model";
+import { ErrorState } from "../views/ViewState";
 import { toast, useDensity, useGridLocalStore, useRoute, useSelection, useViewerTarget } from "./adapter";
 import { BatchBar, batchBarState } from "./BatchBar";
 import { ColumnFilterRow } from "./ColumnFilterRow";
@@ -840,12 +840,7 @@ export function DataGrid(props: DataGridProps = {}) {
       />
 
       {cq.error && displayCount > 0 ? (
-        <div className="grid-error" role="alert">
-          <span>목록을 불러오지 못했습니다. {cq.error.message}</span>
-          <button type="button" className="button" onClick={cq.refetch}>
-            다시 시도
-          </button>
-        </div>
+        <ErrorState banner message={`목록을 불러오지 못했습니다. ${cq.error.message}`} onRetry={cq.refetch} />
       ) : null}
 
       <div className="grid-frame" style={{ "--grid-head-height": `${gridHeadHeight}px` } as CSSProperties}>
@@ -928,14 +923,8 @@ export function DataGrid(props: DataGridProps = {}) {
             ) : null}
           </div>
           {cq.error && displayCount === 0 ? (
-            <div className="grid-error-card" role="alert">
-              <span className="grid-empty-icon" aria-hidden="true">
-                <Icon name="alert" />
-              </span>
-              <p className="grid-empty-text">목록을 불러오지 못했습니다. {cq.error.message}</p>
-              <button type="button" className="button" onClick={cq.refetch}>
-                다시 시도
-              </button>
+            <div className="grid-failed">
+              <ErrorState message={`목록을 불러오지 못했습니다. ${cq.error.message}`} onRetry={cq.refetch} />
             </div>
           ) : null}
         </div>

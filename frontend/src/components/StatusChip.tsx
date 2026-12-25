@@ -35,10 +35,23 @@ export const STATUS_META: Record<
 
 export { isVerdictStatus as isChipStatus } from "./VerdictGlyph";
 
-export function StatusChip({ status, label }: { status: ChipStatus; label?: string }) {
+export function StatusChip({
+  status,
+  label,
+  wordOnly = false,
+}: {
+  status: ChipStatus;
+  label?: string;
+  /** The same row already draws the shape (the grid's fixed verdict slot): the chip is the word. */
+  wordOnly?: boolean;
+}) {
   return (
     <span className="status-chip" data-status={status} title={STATUS_META[status].label}>
-      <VerdictGlyph status={status} withLabel label={label} />
+      {wordOnly ? (
+        <span className="verdict-word">{label ?? STATUS_META[status].short}</span>
+      ) : (
+        <VerdictGlyph status={status} withLabel label={label} />
+      )}
     </span>
   );
 }

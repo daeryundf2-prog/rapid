@@ -90,7 +90,7 @@ export function ViewerBody(props: ViewerBodyProps) {
       // snapshot file), say so — never an endless "확인하는 중".
       if (props.metadataError) {
         return (
-          <div className="viewer-error" data-testid="viewer-hex-error">
+          <div data-testid="viewer-hex-error">
             <ErrorState
               message={`원본을 불러오지 못했습니다: ${previewState.error} · 파일 정보: ${props.metadataError}`}
               onRetry={props.onRetry}
@@ -112,7 +112,7 @@ export function ViewerBody(props: ViewerBodyProps) {
   }
   if (previewState.status === "error" || !preview) {
     return (
-      <div className="viewer-error" data-testid="viewer-preview-error">
+      <div data-testid="viewer-preview-error">
         <ErrorState message={`원본을 불러오지 못했습니다: ${previewState.error}`} onRetry={props.onRetry} />
       </div>
     );

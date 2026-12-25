@@ -13,6 +13,7 @@ import { RUN_MODE_LABEL, runDisplayName } from "../../app/collections";
 import { CommandButton } from "../../commands/CommandButton";
 import { StatusBadge } from "../../components/Badge";
 import { RunFailureNote } from "../../components/RunFailure";
+import { WaitPanel } from "../../components/WaitPanel";
 import { progressText as runProgressText, staleText } from "../../shell/runProgressText";
 import { useRoute, useRuns, useTimezone } from "../../state/hooks";
 import { isRunActive } from "../../state/slices/runs";
@@ -194,7 +195,7 @@ export function ProcessPage() {
             <ErrorState message={`처리 작업을 찾을 수 없습니다 (${runId}).`} />
           </div>
         ) : (
-          <p className="analysis-desc">처리 작업 정보를 불러오는 중…</p>
+          <WaitPanel label="처리 작업 정보를 불러오는 중…" />
         )}
         {/* Run controls (R4 V1): 모두 취소 / 마치기 while it runs; 이어서 실행 (completed tasks
             reused) / 처음부터 다시 after a failure, a cancel or a server restart. */}

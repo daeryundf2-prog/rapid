@@ -8,6 +8,7 @@
 
 import { useId } from "react";
 import { TAG_COLOR_LABELS, TAG_COLOR_TOKENS } from "../../api/reviewTools";
+import { WaitPanel } from "../../components/WaitPanel";
 import { ErrorText } from "../case/ErrorText";
 import { Modal } from "../case/Modal";
 import { ReasonButton } from "../case/ReasonButton";
@@ -49,9 +50,22 @@ export function TagManagerDialog({ runId, onClose }: { runId: string; onClose: (
       wide
       onClose={onClose}
       footer={
-        <button type="button" className="button roomy" onClick={onClose}>
-          닫기
-        </button>
+        <>
+          <button type="button" className="button roomy" onClick={onClose}>
+            닫기
+          </button>
+          {draft || confirmDelete ? null : (
+            <button
+              ref={manager.newButtonRef}
+              type="button"
+              className="button primary roomy"
+              onClick={() => manager.startEdit(null)}
+              data-testid="tag-new"
+            >
+              새 태그
+            </button>
+          )}
+        </>
       }
     >
       <div className="tag-manager" data-testid="tag-manager">
@@ -69,7 +83,7 @@ export function TagManagerDialog({ runId, onClose }: { runId: string; onClose: (
         </div>
         {error ? <ErrorText key={error}>{error}</ErrorText> : null}
         {state.status === "loading" && tags.length === 0 ? (
-          <p className="case-help">태그를 불러오는 중…</p>
+          <WaitPanel label="태그를 불러오는 중…" />
         ) : state.status === "error" ? (
           <ErrorText>태그를 불러오지 못했습니다. {state.error}</ErrorText>
         ) : !state.exists ? (
@@ -82,7 +96,9 @@ export function TagManagerDialog({ runId, onClose }: { runId: string; onClose: (
             <tr>
               <th scope="col">이름</th>
               <th scope="col">단축키</th>
-              <th scope="col">행</th>
+              <th scope="col" className="num">
+                행
+              </th>
               <th scope="col">설명</th>
               <th scope="col">작성자</th>
               <th scope="col">
@@ -147,7 +163,7 @@ export function TagManagerDialog({ runId, onClose }: { runId: string; onClose: (
                 취소
               </button>
               <ReasonButton
-                className="button primary"
+                className="button danger"
                 reason={busy ? "처리하는 중입니다" : undefined}
                 onClick={() => manager.remove(confirmDelete)}
               >
@@ -255,19 +271,7 @@ export function TagManagerDialog({ runId, onClose }: { runId: string; onClose: (
               </ReasonButton>
             </div>
           </form>
-        ) : (
-          <div className="case-actions">
-            <button
-              ref={manager.newButtonRef}
-              type="button"
-              className="button primary"
-              onClick={() => manager.startEdit(null)}
-              data-testid="tag-new"
-            >
-              새 태그
-            </button>
-          </div>
-        )}
+        ) : null}
       </div>
     </Modal>
   );

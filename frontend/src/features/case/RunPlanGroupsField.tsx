@@ -13,6 +13,7 @@
 import { useQuery } from "@tanstack/react-query";
 import { type RefObject, useEffect, useId, useRef } from "react";
 import { type PreviewGroup, previewRunPlan, type RunPlanPreview } from "../../api/runPlan";
+import { WaitPanel } from "../../components/WaitPanel";
 import type { RunForm } from "./runForm";
 
 export const REQUIRED_GROUP_REASON = "필수 그룹은 뺄 수 없습니다.";
@@ -134,7 +135,7 @@ export function RunPlanGroupsField({
   return (
     <fieldset className="case-field run-plan-groups" data-testid="run-plan-groups">
       <legend>처리 그룹</legend>
-      {preview.isPending ? <p className="case-reason">처리 그룹을 불러오는 중…</p> : null}
+      {preview.isPending ? <WaitPanel label="처리 그룹을 불러오는 중…" /> : null}
       {preview.isError ? (
         <p className="case-reason" data-testid="run-plan-groups-error">
           처리 그룹 목록을 불러오지 못했습니다. 모드 기본값으로 실행합니다.

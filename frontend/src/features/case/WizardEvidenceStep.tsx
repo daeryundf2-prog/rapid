@@ -26,7 +26,7 @@ export function WizardEvidenceStep({
             <legend>증거 {label}</legend>
             {saved ? <p className="case-reason">케이스에 저장됨 · {saved}</p> : null}
             {check && !check.ok ? (
-              <p className="case-error" data-testid="wizard-evidence-problem">
+              <p className="error-text" data-testid="wizard-evidence-problem">
                 경로 확인: {check.problem}
               </p>
             ) : null}
@@ -66,7 +66,7 @@ export function WizardEvidenceStep({
       >
         증거 추가
       </button>
-      {evidenceAttempted && evidenceReason ? <p className="case-error">{evidenceReason}</p> : null}
+      {evidenceAttempted && evidenceReason ? <p className="error-text">{evidenceReason}</p> : null}
       {checking ? <p aria-busy="true">증거 경로를 확인하는 중…</p> : null}
     </section>
   );

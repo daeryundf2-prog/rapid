@@ -88,7 +88,7 @@ export function CaseNotesCard({ runId, notes }: { runId: string; notes: CaseNote
         </span>
       </div>
       {save.isError ? (
-        <p className="error-banner">
+        <p className="error-text">
           저장하지 못했습니다: {save.error instanceof Error ? save.error.message : String(save.error)}
         </p>
       ) : null}

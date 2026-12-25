@@ -11,6 +11,7 @@ import { fetchOutputRows } from "../../api/collections";
 import { CommandButton } from "../../commands/CommandButton";
 import { useCommandState } from "../../commands/registry";
 import { lazyFeature } from "../../components/lazyFeature";
+import { WaitPanel } from "../../components/WaitPanel";
 import { serializeRoute } from "../../router";
 import { useRoute } from "../../state/hooks";
 import { useCaseLinks } from "../case/caseLink";
@@ -108,7 +109,7 @@ export function ReportPage() {
         <h2 id="report-check-title">보고 전 점검</h2>
         <ReportEvidenceHashCheck runId={runId} />
         {reloadingBoard ? (
-          <p className="analysis-desc">판정 목록을 불러오는 중…</p>
+          <WaitPanel label="판정 목록을 불러오는 중…" />
         ) : !check ? (
           <ErrorState
             message={`판정 목록을 불러오지 못했습니다. ${errorText(board.error)}`}
@@ -184,7 +185,7 @@ export function ReportPage() {
           </ul>
         )}
         {message ? (
-          <p className={`report-check-message${message.tone === "error" ? " is-error" : ""}`}>
+          <p className={`report-check-message${message.tone === "error" ? " error-text" : ""}`}>
             {message.text}
           </p>
         ) : null}

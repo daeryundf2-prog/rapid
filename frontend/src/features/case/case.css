@@ -115,12 +115,6 @@
   font: inherit;
 }
 
-.case-error {
-  margin: 0;
-  color: var(--danger);
-  font-size: var(--fs-table-aux);
-}
-
 .case-output-check {
   margin: 0;
   color: var(--text-muted);
@@ -180,7 +174,19 @@
 
 /* Surface, border, shadow and motion come from the shared .popover (controls.css). */
 .search-options-popover {
-  min-inline-size: 280px;
+  inline-size: 400px;
+}
+
+.search-save-row {
+  display: grid;
+  grid-template-columns: 1fr auto;
+  align-items: center;
+  gap: var(--space-1) var(--space-2);
+}
+
+.search-save-row > .case-reason {
+  grid-column: 1 / -1;
+  margin: 0;
 }
 
 /* --- landing (visual-polish S10 / U-V6) ------------------------------------ */

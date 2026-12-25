@@ -12,7 +12,7 @@ interface UnavailableProps {
 export function Unavailable({ children, tone = "note", onOpenOriginal }: UnavailableProps) {
   return (
     <div className="viewer-unavailable">
-      <p className={tone === "error" ? "viewer-error" : "viewer-note"}>{children}</p>
+      <p className={tone === "error" ? "error-text" : "viewer-note"}>{children}</p>
       <button type="button" className="button" onClick={onOpenOriginal}>
         원본 받기
       </button>

@@ -6,12 +6,13 @@
 
 import type { ReactNode } from "react";
 import { WaitPanel } from "../../components/WaitPanel";
+import { Icon } from "../../icons";
 
 export function LoadingCard({ label, onCancel }: { label: string; onCancel?: () => void }) {
   return (
     <WaitPanel className="view-state" label={label}>
       {onCancel ? (
-        <button type="button" className="view-link" onClick={onCancel}>
+        <button type="button" className="button ghost" onClick={onCancel}>
           취소
         </button>
       ) : null}
@@ -37,12 +38,24 @@ export function EmptyState({
   );
 }
 
-export function ErrorState({ message, onRetry }: { message: string; onRetry?: () => void }) {
+/** `banner`: one row above content that is still there; else a card in place of the content. */
+export function ErrorState({
+  message,
+  onRetry,
+  banner = false,
+  testId,
+}: {
+  message: string;
+  onRetry?: () => void;
+  banner?: boolean;
+  testId?: string;
+}) {
   return (
-    <div className="view-state view-state-error" role="alert">
+    <div className={`view-state is-error${banner ? " is-banner" : ""}`} role="alert" data-testid={testId}>
+      <Icon name="alert" />
       <p className="view-state-title">{message}</p>
       {onRetry ? (
-        <button type="button" className="view-link" onClick={onRetry}>
+        <button type="button" className="button" onClick={onRetry}>
           다시 불러오기
         </button>
       ) : null}

@@ -45,7 +45,7 @@ export function CaseDashboard({ runId }: { runId: string }) {
   if (detail.isError || !detail.data) {
     return (
       <div className="dash" data-testid="intake-pane">
-        <p className="error-banner">접수 정보를 불러오지 못했습니다: {String(detail.error?.message ?? "")}</p>
+        <p className="error-text">접수 정보를 불러오지 못했습니다: {String(detail.error?.message ?? "")}</p>
       </div>
     );
   }

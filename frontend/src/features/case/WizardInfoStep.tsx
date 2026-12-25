@@ -46,7 +46,7 @@ export function WizardInfoStep({
           onChange={(e) => setField("caseNumber", e.target.value)}
         />
         {caseNumberError ? (
-          <p id={`${baseId}-number-error`} className="case-error">
+          <p id={`${baseId}-number-error`} className="error-text">
             {caseNumberError}
           </p>
         ) : null}
@@ -102,7 +102,7 @@ export function WizardInfoStep({
           aria-describedby={`${baseId}-root-hint`}
           onChange={(path) => setField("caseRoot", path)}
         />
-        <p id={`${baseId}-root-hint`} className={infoErrors.caseRoot ? "case-error" : "case-reason"}>
+        <p id={`${baseId}-root-hint`} className={infoErrors.caseRoot ? "error-text" : "case-reason"}>
           {infoErrors.caseRoot ??
             "처리 결과를 저장할 폴더입니다. 비우면 증거 옆에 rapidtriage-case-<사건 번호> 폴더를 만듭니다."}
         </p>

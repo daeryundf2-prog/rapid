@@ -298,22 +298,10 @@
   transform: translateX(-50%);
 }
 
-/* Error card (review #11): replaces the empty state, centred like it. */
-.grid-error-card {
+/* The failed list: the shared error card, where the empty state would stand. */
+.grid-failed {
   position: absolute;
   inset: 32px 0 auto;
-  display: flex;
-  flex-direction: column;
-  align-items: center;
-  gap: var(--space-3);
-  margin: 0;
-  padding: var(--space-6) var(--space-4);
-  color: var(--text-muted);
-  text-align: center;
-}
-
-.grid-error-card .grid-empty-icon {
-  color: var(--danger);
 }
 
 /* Catalogue time cells (viewer-families U-F3): the time in full, then its kind as a chip. A column too

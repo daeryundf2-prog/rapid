@@ -66,7 +66,7 @@ describe("DocumentView: PDF", () => {
     const onOpenOriginal = show(pdf());
     fireEvent.click(await screen.findByRole("button", { name: "원본 받기" }));
     expect(onOpenOriginal).toHaveBeenCalledTimes(1);
-    expect(unavailable()?.querySelector(".viewer-error")?.textContent).toContain("%PDF-");
+    expect(unavailable()?.querySelector(".error-text")?.textContent).toContain("%PDF-");
     expect(document.querySelector("iframe")).toBeNull();
     expect(framedTypes).toEqual([]);
   });

@@ -139,7 +139,7 @@ export function AnalysisDialog({
           </p>
         ) : null}
         {kind === "ocr-batch" && errors.locators ? (
-          <p className="case-error" role="alert" data-testid="analysis-target-warning">
+          <p className="error-text" role="alert" data-testid="analysis-target-warning">
             {errors.locators}
           </p>
         ) : kind === "ocr-batch" && locatorCount && maxItems > 0 && maxItems < locatorCount ? (

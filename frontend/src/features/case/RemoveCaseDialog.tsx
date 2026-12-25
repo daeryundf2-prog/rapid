@@ -1,5 +1,6 @@
 import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
 import { deleteCase, listCases } from "../../api/cases";
+import { WaitPanel } from "../../components/WaitPanel";
 import { currentReviewer } from "../review/author";
 import { ErrorText } from "./ErrorText";
 import { Modal } from "./Modal";
@@ -29,7 +30,7 @@ export function RemoveCaseDialog({
     return (
       <Modal title="케이스 지우기" onClose={onClose}>
         {cases.isPending ? (
-          <p aria-busy="true">케이스를 불러오는 중…</p>
+          <WaitPanel label="케이스를 불러오는 중…" />
         ) : (
           <ErrorText>케이스를 찾을 수 없습니다.</ErrorText>
         )}

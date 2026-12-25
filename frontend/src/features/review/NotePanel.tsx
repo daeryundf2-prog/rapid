@@ -9,6 +9,7 @@ import { useQuery, useQueryClient } from "@tanstack/react-query";
 import { useId, useState } from "react";
 import { announce } from "../../a11y";
 import { getReviewHistory, type ReviewHistoryEntry } from "../../api/reviewTools";
+import { WaitPanel } from "../../components/WaitPanel";
 import { useTimezone } from "../../state/hooks";
 import { formatTimestamp } from "../../utils/time";
 import { ErrorText } from "../case/ErrorText";
@@ -223,7 +224,7 @@ export function NotePanel({ target, onClose }: { target: NotePanelTarget; onClos
             검토 이력
           </h3>
           {history.isPending ? (
-            <p className="case-help">이력을 불러오는 중…</p>
+            <WaitPanel label="이력을 불러오는 중…" />
           ) : history.error ? (
             <ErrorText>
               이력을 불러오지 못했습니다. {String((history.error as Error).message ?? history.error)}

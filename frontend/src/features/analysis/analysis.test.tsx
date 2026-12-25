@@ -561,14 +561,14 @@ describe("backend contract details", () => {
     renderWithClient(<AnalysisDialog kind="ntfs-meta" runId={RUN} onClose={() => undefined} />);
     fireEvent.click(screen.getByTestId("analysis-submit"));
     const message = await screen.findByText("폴더 처리 작업에는 이미지 경로가 필요합니다", {
-      selector: "p.case-error",
+      selector: "p.error-text",
     });
     const input = screen.getByLabelText("증거 이미지 또는 $MFT 파일");
     expect(input.getAttribute("aria-describedby")).toContain(message.id);
     expect(input.getAttribute("aria-invalid")).toBe("true");
     fireEvent.change(input, { target: { value: "C:/rapid-qa/BSH.E01" } });
     expect(
-      screen.queryByText("폴더 처리 작업에는 이미지 경로가 필요합니다", { selector: "p.case-error" }),
+      screen.queryByText("폴더 처리 작업에는 이미지 경로가 필요합니다", { selector: "p.error-text" }),
     ).toBeNull();
   });
 

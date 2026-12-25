@@ -221,7 +221,7 @@ describe("SourceView: a text file the server previewed as bytes (over its size l
     installFetch({ "source-text": () => jsonResponse({ detail: "원본 파일이 없습니다" }, 404) });
     render(<SourceView runId="run-1" preview={oversized} terms={[]} onOpenHex={() => undefined} />);
     await waitFor(() =>
-      expect(document.querySelector(".viewer-error")?.textContent).toContain("원본 파일이 없습니다"),
+      expect(document.querySelector(".error-text")?.textContent).toContain("원본 파일이 없습니다"),
     );
     expect(document.querySelector(".viewer-empty")).toBeNull();
   });

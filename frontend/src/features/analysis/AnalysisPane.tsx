@@ -182,7 +182,7 @@ function NodePane({ runId, node, routedId }: { runId: string; node: AnalysisNode
             {lastStateText(last, timezone, { prefix: "최신 실행" })}
           </p>
         ) : null}
-        {error ? <p className="case-error">분석 목록을 불러오지 못했습니다: {error.message}</p> : null}
+        {error ? <p className="error-text">분석 목록을 불러오지 못했습니다: {error.message}</p> : null}
         <div className="analysis-actions">
           <a
             className="stage-link"
@@ -202,7 +202,7 @@ function NodePane({ runId, node, routedId }: { runId: string; node: AnalysisNode
         }
       />
       {selected && selected.status === "failed" && selected.error ? (
-        <p className="case-error analysis-failed">실패 사유: {selected.error}</p>
+        <p className="error-text analysis-failed">실패 사유: {selected.error}</p>
       ) : null}
       {collection ? (
         <div className="analysis-grid">

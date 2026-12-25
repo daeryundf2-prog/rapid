@@ -1,7 +1,9 @@
 import { useQuery } from "@tanstack/react-query";
 import { type KeyboardEvent, type RefObject, useEffect } from "react";
+import { WaitPanel } from "../../components/WaitPanel";
 import type { Route } from "../../router";
 import { errorText } from "../viewer/useAsync";
+import { ErrorState } from "../views/ViewState";
 import { type DerivedRow, type DerivedSample, type DerivedTableId, fetchDerivedValueRows } from "./api";
 import { DerivedGraph } from "./DerivedGraph";
 import { useDerivedStore } from "./store";
@@ -103,11 +105,9 @@ export function OriginalRows({
           ))}
         </ul>
       ) : null}
-      {detail.isPending && row && !graphMode ? <p className="derived-hint">원본 행을 불러오는 중…</p> : null}
+      {detail.isPending && row && !graphMode ? <WaitPanel label="원본 행을 불러오는 중…" /> : null}
       {detail.isError && !graphMode ? (
-        <p className="derived-notice" role="alert">
-          {errorText(detail.error)}
-        </p>
+        <ErrorState message={errorText(detail.error)} onRetry={() => void detail.refetch()} />
       ) : null}
       {samples.length && !graphMode ? (
         <ul className="derived-samples" aria-label="원본 행 목록 (선택하면 해당 계열 표로 이동)">

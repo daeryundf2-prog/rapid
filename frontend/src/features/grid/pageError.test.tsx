@@ -62,7 +62,7 @@ describe("DataGrid next-page error recovery", () => {
     expect(alert.textContent).toContain("목록을 불러오지 못했습니다.");
     expect(alert.textContent).toContain("page 2 failed");
     expect(screen.getAllByText("file-245.txt").length).toBeGreaterThan(0);
-    const retry = within(alert).getByRole("button", { name: "다시 시도" });
+    const retry = within(alert).getByRole("button", { name: "다시 불러오기" });
     expect(retry).toBeTruthy();
 
     failPage2 = false;

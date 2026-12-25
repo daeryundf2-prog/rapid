@@ -101,7 +101,7 @@ export function RunOptionsFields({
             value={form.maxExtractMb}
             onChange={(e) => onChange("maxExtractMb", e.target.value)}
           />
-          {errors.maxExtractMb && <p className="case-error">{errors.maxExtractMb}</p>}
+          {errors.maxExtractMb && <p className="error-text">{errors.maxExtractMb}</p>}
           <label htmlFor={id("max-files")}>최대 파일 수 (0 = 제한 없음)</label>
           <input
             id={id("max-files")}
@@ -110,7 +110,7 @@ export function RunOptionsFields({
             value={form.maxFileCount}
             onChange={(e) => onChange("maxFileCount", e.target.value)}
           />
-          {errors.maxFileCount && <p className="case-error">{errors.maxFileCount}</p>}
+          {errors.maxFileCount && <p className="error-text">{errors.maxFileCount}</p>}
           <label htmlFor={id("partition")}>E01 파티션 시작 섹터 (비우면 자동)</label>
           <input
             id={id("partition")}
@@ -119,7 +119,7 @@ export function RunOptionsFields({
             value={form.partitionSector}
             onChange={(e) => onChange("partitionSector", e.target.value)}
           />
-          {errors.partitionSector && <p className="case-error">{errors.partitionSector}</p>}
+          {errors.partitionSector && <p className="error-text">{errors.partitionSector}</p>}
           <label htmlFor={id("feeds")}>알려진 정상 해시 목록 경로 (한 줄에 하나)</label>
           <textarea
             id={id("feeds")}
@@ -136,7 +136,7 @@ export function RunOptionsFields({
             />{" "}
             알려진 정상 항목 숨기기
           </label>
-          {errors.hideKnownGood && <p className="case-error">{errors.hideKnownGood}</p>}
+          {errors.hideKnownGood && <p className="error-text">{errors.hideKnownGood}</p>}
           <label htmlFor={id("dry-run")}>
             <input
               id={id("dry-run")}
@@ -164,7 +164,7 @@ export function RunOptionsFields({
             />{" "}
             파일 추출
           </label>
-          {errors.extract && <p className="case-error">{errors.extract}</p>}
+          {errors.extract && <p className="error-text">{errors.extract}</p>}
         </fieldset>
       )}
       <div hidden={!advanced}>{children}</div>

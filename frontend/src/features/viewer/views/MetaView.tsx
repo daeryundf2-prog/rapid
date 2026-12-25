@@ -139,7 +139,7 @@ export function MetaView({
         <h3 className="viewer-subtitle">파일</h3>
         <FileFacts target={target} preview={preview} metadata={metadata} />
         {metadataError ? (
-          <p className="viewer-error">메타데이터를 불러오지 못했습니다: {metadataError}</p>
+          <p className="error-text">메타데이터를 불러오지 못했습니다: {metadataError}</p>
         ) : null}
       </section>
       {target.sourcePath ? (

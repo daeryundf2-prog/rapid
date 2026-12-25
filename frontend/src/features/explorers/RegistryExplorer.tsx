@@ -22,11 +22,13 @@ import {
   type RegistryValue,
   type RegistryValues,
 } from "../../api/explorers";
+import { WaitPanel } from "../../components/WaitPanel";
 import { Icon } from "../../icons";
 import { useRoute, useTimezone } from "../../state/hooks";
 import { formatTimestamp } from "../../utils/time";
 import { writeClipboard } from "../viewer/commands";
 import { errorText } from "../viewer/useAsync";
+import { ErrorState } from "../views/ViewState";
 import { ExplorerTree } from "./ExplorerTree";
 import type { ExplorerChildPage, ExplorerTreeItem } from "./explorerTreeRows";
 import "./explorers.css";
@@ -211,12 +213,13 @@ function KeyDetails({ runId, hive, keyPath }: { runId: string; hive: RegistryHiv
       setCopied(`복사하지 못했습니다: ${errorText(error)}`);
     }
   };
-  if (values.isLoading) return <p className="explorer-note">값을 불러오는 중…</p>;
+  if (values.isLoading) return <WaitPanel className="explorer-note" label="값을 불러오는 중…" />;
   if (values.error || !values.data) {
     return (
-      <p className="explorer-note is-error" role="alert">
-        값을 불러오지 못했습니다: {errorText(values.error)}
-      </p>
+      <ErrorState
+        message={`값을 불러오지 못했습니다: ${errorText(values.error)}`}
+        onRetry={() => void values.refetch()}
+      />
     );
   }
   const data = values.data;
@@ -348,9 +351,10 @@ export function RegistryExplorer() {
     );
   } else if (hives.error) {
     tree = (
-      <p className="explorer-note is-error" role="alert">
-        레지스트리 트리를 불러오지 못했습니다: {errorText(hives.error)}
-      </p>
+      <ErrorState
+        message={`레지스트리 트리를 불러오지 못했습니다: ${errorText(hives.error)}`}
+        onRetry={() => void hives.refetch()}
+      />
     );
   } else if (hiveList.length === 0) {
     tree = (

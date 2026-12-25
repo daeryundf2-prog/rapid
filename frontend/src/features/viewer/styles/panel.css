@@ -44,15 +44,9 @@
   font-size: var(--fs-table-aux);
 }
 
-.viewer-error {
-  margin: var(--space-1) 0;
-  color: var(--danger);
-}
-
 /* Korean sentences wrap at spaces, never inside a word (파/일, 열기/로); a string with no space
    to break at (a path, a hash) still wraps instead of overflowing. */
 .viewer-note,
-.viewer-error,
 .viewer-empty {
   word-break: keep-all;
   overflow-wrap: anywhere;

@@ -630,7 +630,7 @@ describe("ProcessPage run load states", () => {
 
     useAppStore.setState({ runs: [], runsStatus: "loading" });
     renderWithClient(<ProcessPage />);
-    expect(screen.getByText("처리 작업 정보를 불러오는 중…")).toBeTruthy();
+    expect(await screen.findByText("처리 작업 정보를 불러오는 중…")).toBeTruthy();
     cleanup();
 
     useAppStore.setState({ runs: [], runsStatus: "error" });

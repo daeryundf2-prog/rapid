@@ -98,7 +98,7 @@ export function TimelineStrip({ runId }: { runId: string }) {
     // An error is not an empty range: say it, and offer the retry the strip otherwise lacks.
     return (
       <div className="tl-strip tl-strip-error" role="status">
-        <span>시간 개요를 불러오지 못했습니다.</span>
+        <span className="error-text">시간 개요를 불러오지 못했습니다.</span>
         <button
           type="button"
           className="button"
