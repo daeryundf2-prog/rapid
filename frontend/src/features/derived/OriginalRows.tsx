@@ -99,9 +99,6 @@ export function OriginalRows({
           {`건수 ${row.count.toLocaleString("ko-KR")} · 출처 ${Object.keys(row.families).length}개 계열 · 표본 최대 20행(계열마다 고르게)`}
         </p>
       ) : null}
-      {row && table === "credentials" ? (
-        <p className="derived-hint">원문은 저장하지 않습니다. 가린 값·길이·SHA-256으로만 대조하세요.</p>
-      ) : null}
       {row && table === "urls" && row.examples?.length ? (
         <ul className="derived-examples" aria-label="URL 예">
           {row.examples.map((example) => (
