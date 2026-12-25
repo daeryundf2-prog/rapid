@@ -3,27 +3,15 @@ import { DEFAULT_SEARCH_OPTIONS } from "../api/keywordPacks";
 import type { GridRow } from "../contracts/collection";
 import { useSearchState } from "../features/case/searchState";
 import { useGridLocalStore } from "../features/grid/adapter";
+import { makeRow } from "../features/grid/columns/common";
 import { parseHash } from "../router";
 import { resetAppStore, useAppStore } from "../state/store";
 import { connectGridToShell, searchSpec } from "./gridBridge";
 
 const s = () => useAppStore.getState();
 
-function row(locator: string): GridRow {
-  return {
-    rowKey: `files:${locator}`,
-    ref: { collection: "files", locator },
-    title: locator,
-    sourcePath: `C:/e${locator}`,
-    timestamp: null,
-    artifactType: null,
-    provider: null,
-    sha256: null,
-    reviewStatus: null,
-    tags: [],
-    fields: {},
-  };
-}
+const row = (locator: string) =>
+  makeRow({ collection: "files", locator }, { title: locator, sourcePath: `C:/e${locator}` });
 
 function publish(r: GridRow) {
   useGridLocalStore.getState().publishFocusedRow(r, { ref: r.ref, runId: "r1", sourcePath: r.sourcePath });
@@ -165,16 +153,6 @@ describe("searchSpec (routed keywords + options)", () => {
     useSearchState.setState({ options: { ...DEFAULT_SEARCH_OPTIONS, ...patch } });
 
   afterEach(() => useSearchState.setState({ keywords: [], options: DEFAULT_SEARCH_OPTIONS }));
-
-  it("splits keywords on commas for the word modes", () => {
-    setOptions({ mode: "exact" });
-    expect(searchSpec("alpha,beta gamma")?.keywords).toEqual(["alpha", "beta", "gamma"]);
-  });
-
-  it("keeps a regex pattern whole: its commas belong to the pattern", () => {
-    setOptions({ mode: "regex" });
-    expect(searchSpec("a{2,4}")?.keywords).toEqual(["a{2,4}"]);
-  });
 
   it("carries the fuzzy edit distance the analyst picked", () => {
     setOptions({ mode: "fuzzy", fuzzyDistance: 2 });

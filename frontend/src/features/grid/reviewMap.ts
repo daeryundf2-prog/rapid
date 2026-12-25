@@ -7,8 +7,11 @@
 
 import { type QueryClient, useQuery, useQueryClient } from "@tanstack/react-query";
 import { useEffect } from "react";
+import { announce } from "../../a11y";
 import { getReviewMap, type MarkVersionEntry, type ReviewMapMark } from "../../api/caseDb";
+import { onOutputsNews } from "../../api/outputsId";
 import type { GridRow } from "../../contracts/collection";
+import { useAppStore } from "../../state/store";
 import {
   betweenReviewWrites,
   markWriteSeq,
@@ -17,9 +20,12 @@ import {
   reviewWritesSettled,
 } from "../review/markVersions";
 import { toReviewStatus } from "./columns/common";
-import { onReviewApplied, reviewLocatorTarget } from "./reviewActions";
+import { confirmRunCaseDb, onReviewApplied, reviewLocatorTarget } from "./reviewActions";
 
 export type ReviewMap = ReadonlyMap<string, ReviewMapMark>;
+
+export const OUTPUTS_CHANGED_NOTICE =
+  "이 화면을 연 뒤 처리 결과 파일이 바뀌었습니다. 화면을 새로 고친 뒤 판정하세요.";
 
 export const reviewMapKey = (runId: string | null) => ["review-map", runId] as const;
 
@@ -97,6 +103,17 @@ export function overlayReview(row: GridRow, map: ReviewMap | undefined): GridRow
   };
 }
 
+async function readAgainOnceConfirmed(queryClient: QueryClient, runId: string): Promise<void> {
+  try {
+    if (!(await confirmRunCaseDb(runId))) return;
+  } catch (error) {
+    const reason = error instanceof Error ? error.message : String(error);
+    useAppStore.getState().showNotice(`저장된 판정을 결과 파일과 맞춰 보지 못했습니다: ${reason}`);
+    return;
+  }
+  await queryClient.invalidateQueries({ predicate: (query) => query.queryKey.includes(runId) });
+}
+
 export interface ReviewMapState {
   map: ReviewMap | undefined;
   error: Error | null;
@@ -116,6 +133,7 @@ export function useReviewMap(runId: string | null, enabled = true): ReviewMapSta
         payload: await getReviewMap(runId as string, signal),
       }));
       const { since, payload } = answer;
+      if (payload.outputs_confirmed === false) void readAgainOnceConfirmed(queryClient, runId as string);
       const marks = payload.marks ?? [];
       const hidden = payload.hidden ?? [];
       const complete = payload.truncated !== true && payload.hidden_truncated !== true;
@@ -168,6 +186,25 @@ export function invalidateReviewQueries(queryClient: QueryClient, runId: string)
 /** Mounted once by the app: every applied mark refreshes review counts, the map and the review board. */
 export function useReviewInvalidation(): void {
   const queryClient = useQueryClient();
+  useEffect(
+    () =>
+      onOutputsNews((runId, news, askedAt) => {
+        if (news === "changed") {
+          announce(OUTPUTS_CHANGED_NOTICE, { politeness: "assertive" });
+          useAppStore.getState().showNotice(OUTPUTS_CHANGED_NOTICE);
+          return;
+        }
+        // WHY: rows read before the id was asked for can show evidence of earlier result files.
+        void queryClient.invalidateQueries({
+          predicate: ({ queryKey, state }) =>
+            queryKey.includes(runId) &&
+            queryKey[0] !== "review-map" &&
+            state.dataUpdatedAt > 0 &&
+            state.dataUpdatedAt < askedAt,
+        });
+      }),
+    [queryClient],
+  );
   useEffect(
     () =>
       onReviewApplied((runId) => {

@@ -2,12 +2,13 @@
 import { act, cleanup, fireEvent, render, screen, waitFor } from "@testing-library/react";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import type { GridRow } from "../../contracts/collection";
+import { timestampKindLabel } from "../../utils/timeKinds";
 import { rowWallClock } from "../filters/rowConditions";
 import { useGridLocalStore } from "./adapter";
 import { docsCollection, textStatusLabel } from "./columns/docs";
 import { COPY_TIME_TITLE } from "./columns/FileCells";
 import { filesCollection, modifiedTimeOf } from "./columns/files";
-import { timelineCollection, timestampKindLabel } from "./columns/timeline";
+import { timelineCollection } from "./columns/timeline";
 import { DataGrid } from "./DataGrid";
 import { bookmarkTarget } from "./reviewActions";
 import { installFetch, jsonResponse, mockLayout, renderWithClient, resetGridStore } from "./testSupport";

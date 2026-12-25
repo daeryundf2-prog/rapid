@@ -27,7 +27,7 @@ export function timeKindsCell(row: GridRow): ReactNode {
       <span className="grid-tag-chip" title={labels.join(TIME_KINDS_SEPARATOR)} aria-hidden="true">
         +{rest.length}
       </span>
-      <span className="sr-only">(같은 시각: {rest.join(", ")})</span>
+      <span className="visually-hidden">(같은 시각: {rest.join(", ")})</span>
     </span>
   );
 }

@@ -1,12 +1,16 @@
+import { QueryClient } from "@tanstack/react-query";
 import { act, cleanup, screen, waitFor } from "@testing-library/react";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { authToken, clearAuthToken, setAuthToken } from "../../../api/client";
+import { followOutputsId, outputsIdField } from "../../../api/outputsId";
 import { registerCommand, resetCommandRegistry } from "../../../commands/registry";
 import type { GridRow } from "../../../contracts/collection";
 import type { ViewerTarget } from "../../../contracts/viewer";
 import { parseHash } from "../../../router";
 import { useAppStore } from "../../../state/store";
-import { renderWithQuery } from "../../case/testUtils";
+import { forgetRun } from "../../case/forgetRun";
+import { commandContext, renderWithQuery } from "../../case/testUtils";
+import { getSessionNote, noteKey, setSessionNote } from "../../grid/sessionNotes";
 import { getViewerTarget, resetViewerAdapter } from "../adapter";
 import { installFetch, preview } from "../testSupport";
 import {
@@ -170,6 +174,10 @@ describe("main window host (U-F2)", () => {
     );
     expect(received).toHaveLength(1);
     expect((received[0] as { target: ViewerTarget }).target.ref.locator).toBe("/files/2");
+    act(() => useAppStore.getState().navigate({ runId: "r1", collection: "files" }));
+    followOutputsId("r1", { outputs_id: "files-a" });
+    act(() => useAppStore.getState().setViewerTarget(target, { row }));
+    expect(received.at(-1)).toMatchObject({ runId: "r1", outputs: { outputs_id: "files-a" } });
     // A second Ctrl+Shift+V focuses the open window.
     expect(openViewerPopout()).toBe("focused");
     expect(popup.focus).toHaveBeenCalled();
@@ -269,14 +277,7 @@ describe("main window host (U-F2)", () => {
     const popup = fakePopup();
     vi.spyOn(window, "open").mockReturnValue(popup as unknown as Window);
     const [, back] = popoutCommands();
-    const ctx = {
-      runId: "r1",
-      collection: null,
-      selectedRowKeys: [],
-      focusedRowKey: null,
-      viewerHasTarget: false,
-      runIsActive: false,
-    };
+    const ctx = commandContext();
     expect(back?.disabledReason?.(ctx)).toBe("뷰어가 새 창에 열려 있지 않습니다");
     openViewerPopout();
     expect(back?.disabledReason?.(ctx)).toBeUndefined();
@@ -285,6 +286,22 @@ describe("main window host (U-F2)", () => {
     expect(usePopoutHost.getState().status).toBe("closed");
     expect(popoutCommands()[0]?.id).toBe(POPOUT_COMMAND_ID);
   });
+});
+
+it("the viewer window hears that a run was imported again", () => {
+  const bus = makeBus();
+  setChannelFactory(bus.factory);
+  vi.stubGlobal("BroadcastChannel", class {});
+  vi.stubGlobal(
+    "open",
+    vi.fn(() => ({ closed: false, focus: vi.fn(), close: vi.fn(), postMessage: vi.fn() })),
+  );
+  const popout = bus.peer();
+  const heard: unknown[] = [];
+  popout.onmessage = (event) => heard.push(event.data);
+  expect(openViewerPopout()).toBe("opened");
+  forgetRun(new QueryClient(), "r1");
+  expect(heard).toContainEqual({ type: "run-replaced", runId: "r1", host: popoutHostId() });
 });
 
 describe("viewer window (PopoutApp)", () => {
@@ -369,6 +386,33 @@ describe("viewer window (PopoutApp)", () => {
     await waitFor(() => expect(getViewerTarget()?.ref.locator).toBe("/files/2"));
     act(() => screen.getByRole("button", { name: "이전 대상 (Alt+←)" }).click());
     expect(fromPopout).toContainEqual(expect.objectContaining({ type: "history", target, row }));
+    window.history.replaceState(null, "", "/");
+  });
+
+  it("forgets the earlier result of a run imported again, without answering the main window", async () => {
+    window.history.replaceState(null, "", "/?popout=viewer&host=h1");
+    installFetch({
+      "source-preview": () => preview({}),
+      "source-metadata": () => ({ path: "x", size: 1, hashes: {} }),
+    });
+    setAuthToken("t");
+    const bus = makeBus();
+    setChannelFactory(bus.factory);
+    vi.stubGlobal("opener", {} as Window);
+    const main = bus.peer("h1");
+    const fromPopout: Array<{ type: string }> = [];
+    main.onmessage = (event) => fromPopout.push(event.data);
+    renderWithQuery(<PopoutApp />);
+    const outputs = { outputs_id: "files-a" };
+    act(() => main.postMessage({ type: "state", target, row, tz: "utc", theme: null, runId: "r1", outputs }));
+    await waitFor(() => expect(getViewerTarget()?.ref.locator).toBe("/files/1"));
+    expect(outputsIdField("r1")).toEqual(outputs);
+    setSessionNote(noteKey("r1", target.ref), "earlier record");
+    act(() => main.postMessage({ type: "run-replaced", runId: "r1" }));
+    expect(getViewerTarget()).toBeNull();
+    expect(getSessionNote(noteKey("r1", target.ref))).toBeUndefined();
+    expect(outputsIdField("r1")).toEqual({});
+    expect(fromPopout.map((message) => message.type)).not.toContain("history");
     window.history.replaceState(null, "", "/");
   });
 

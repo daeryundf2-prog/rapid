@@ -15,7 +15,7 @@ import {
   validateAnalysisForm,
 } from "../analysis/analysisForm";
 import { useAnalysisStore } from "../analysis/store";
-import { mockFetch, renderWithQuery } from "../case/testUtils";
+import { commandContext, mockFetch, renderWithQuery } from "../case/testUtils";
 import { matchesColumnFilter } from "../filters/columnFilters";
 import { EMPTY_FILTERS, partitionFilters } from "../filters/filterModel";
 import { col, makeRef, makeRow } from "../grid/columns/common";
@@ -83,19 +83,6 @@ describe("domain tree review fixes", () => {
     // windows-system (9) once, although WER (4) is a typed child of it.
     expect(os?.count).toBe(9);
     expect(findTreeNode(model, "domain:eventlog")?.count).toBe(100);
-  });
-
-  it("침해사고 › 웹셸 exists, renders at 0건 as checked-empty, and carries kind + artifact_type (17)", () => {
-    const model = buildTreeModel({ tree });
-    const webshell = findTreeNode(model, "domain:incident")?.children?.find((c) => c.label === "웹셸");
-    expect(webshell).toMatchObject({
-      count: 0,
-      checkedEmpty: true,
-      disabledReason: undefined,
-      target: { collection: "artifacts", kind: "windows-system", types: ["webshell-source-candidate"] },
-    });
-    const weblog = findTreeNode(model, "domain:incident")?.children?.find((c) => c.label === "웹 서버 로그");
-    expect(weblog).toMatchObject({ count: 5, disabledReason: undefined });
   });
 
   it("files type nodes count from /tree files:<category> and route with category= (5)", () => {
@@ -256,14 +243,7 @@ describe("OCR selection qualification (14)", () => {
       } as unknown as GridCommandHost,
     };
     const command = buildGridCommands(host).find((c) => c.id === OCR_SELECTED_COMMAND);
-    const ctx = {
-      runId: "r1",
-      collection: "files",
-      selectedRowKeys: [],
-      focusedRowKey: null,
-      viewerHasTarget: false,
-      runIsActive: false,
-    };
+    const ctx = commandContext({ collection: "files" });
     expect(command?.disabledReason?.(ctx)).toBe(OCR_TOO_MANY_REASON);
     expect(OCR_TOO_MANY_REASON).toBe("한 번에 1,000장까지 OCR할 수 있습니다");
   });

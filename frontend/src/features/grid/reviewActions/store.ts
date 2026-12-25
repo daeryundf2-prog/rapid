@@ -1,6 +1,7 @@
 import { announce } from "../../../a11y/announcer";
+import { ensureCaseDb } from "../../../api/caseDb";
 import { ApiError } from "../../../api/client";
-import { type CaseDbHandle, ensureCaseDb } from "../../../api/collections";
+import type { CaseDbHandle } from "../../../api/collections";
 import { useAppStore } from "../../../state/store";
 
 /** WHY: The examiner needs the store that actually recorded the verdict to retrieve it later. */
@@ -16,10 +17,30 @@ const caseDbHandles = new Map<string, Promise<CaseDbHandle | null>>();
 
 const settledRuns = new Set<string>();
 
-/** WHY: Reimporting a run can replace the database holding its verdicts, invalidating the cached handle. */
-export function resetCaseDbHandles(): void {
-  caseDbHandles.clear();
-  settledRuns.clear();
+const replacements = new Map<string, number>();
+
+/** WHY: Reimporting a run can replace the case holding its verdicts, invalidating the cached handle. */
+export function resetCaseDbHandles(runId?: string): void {
+  if (runId === undefined) {
+    caseDbHandles.clear();
+    settledRuns.clear();
+    confirmed.clear();
+    return;
+  }
+  caseDbHandles.delete(runId);
+  settledRuns.delete(runId);
+  confirmed.delete(runId);
+  replacements.set(runId, replacementsOf(runId) + 1);
+}
+
+export function replacementsOf(runId: string): number {
+  return replacements.get(runId) ?? 0;
+}
+
+/** WHY: a verdict names a row by its position; after a re-import another record can sit there. */
+export function refuseReplacedRun(runId: string, seen: number): void {
+  if (replacementsOf(runId) !== seen)
+    throw new Error("처리 작업을 다시 가져와 이 판정을 저장하지 않았습니다. 새 목록에서 다시 판정하세요.");
 }
 
 /**
@@ -44,13 +65,19 @@ function apiReason(error: ApiError): string {
 function caseDbHandle(runId: string): Promise<CaseDbHandle | null> {
   const cached = caseDbHandles.get(runId);
   if (cached) return cached;
-  const pending = ensureCaseDb(runId).then(
+  const pending: Promise<CaseDbHandle | null> = ensureCaseDb(runId).then(
     (handle) => {
-      settledRuns.add(runId);
+      if (caseDbHandles.get(runId) === pending) settledRuns.add(runId);
+      const lost = handle.import_result?.review_marks?.not_linked.length ?? 0;
+      if (lost > 0) {
+        const text = `결과가 바뀌어 판정 ${lost.toLocaleString("ko-KR")}건을 새 행에 잇지 못했습니다. 검토 목록에서 확인하세요.`;
+        announce(text, { politeness: "assertive" });
+        useAppStore.getState().showNotice(text);
+      }
       return handle;
     },
     (error: unknown) => {
-      caseDbHandles.delete(runId);
+      if (caseDbHandles.get(runId) === pending) caseDbHandles.delete(runId);
       if (error instanceof ApiError && error.status < 500 && error.status !== 401) {
         announce(`케이스 DB를 만들 수 없습니다(${apiReason(error)}). ${BOOKMARK_FALLBACK_NOTICE}`);
         return null;
@@ -60,6 +87,15 @@ function caseDbHandle(runId: string): Promise<CaseDbHandle | null> {
   );
   caseDbHandles.set(runId, pending);
   return pending;
+}
+
+const confirmed = new Set<string>();
+
+/** WHY: until `case-db/ensure` has compared the result files, the server keeps verdicts off rows it cannot vouch for. */
+export async function confirmRunCaseDb(runId: string): Promise<boolean> {
+  if (confirmed.has(runId)) return false;
+  confirmed.add(runId);
+  return (await caseDbHandle(runId)) !== null;
 }
 
 type ReviewListener = (runId: string, store: ReviewStore) => void;

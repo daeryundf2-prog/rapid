@@ -107,10 +107,6 @@
   cursor: pointer;
 }
 
-.case-option.is-unavailable {
-  color: var(--text-muted);
-}
-
 .case-field input[type="text"],
 .case-field input[type="number"],
 .case-field select,
@@ -487,13 +483,6 @@
 
 .wizard-step.current .wizard-step-num {
   border-color: var(--accent);
-}
-
-.wizard-step-title,
-.wizard-summary-title {
-  margin: var(--space-2) 0;
-  font-size: var(--fs-aux);
-  font-weight: 600;
 }
 
 .wizard-panel {

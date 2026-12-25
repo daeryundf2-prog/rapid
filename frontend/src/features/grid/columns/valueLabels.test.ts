@@ -4,7 +4,6 @@
  * own timestamp kind on the time chip; the "(이름 미해석)" hint of numeric ids.
  */
 import { afterEach, beforeEach, describe, expect, it } from "vitest";
-import type { GridRow } from "../../../contracts/collection";
 import { matchesColumnFilter } from "../../filters/columnFilters";
 import { familyById, setCatalog, typeValueLabel } from "../../flags/catalog";
 import { FALLBACK_CATALOG } from "../../flags/fallbackCatalog";
@@ -12,26 +11,18 @@ import { flagCitation } from "../../flags/flags";
 import { recordLayout } from "../../viewer/fieldSheets";
 import { KIND_COLUMNS, MESSENGER_DIRECTION_KO } from "./artifacts";
 import { kindColumn } from "./artifacts/kindColumn";
+import { makeRow } from "./common";
 import { catalogColumn, cellTsKind, tsKindLabel } from "./families";
 
 beforeEach(() => setCatalog(FALLBACK_CATALOG, "server"));
 afterEach(() => setCatalog(null));
 
-function row(artifactType: string, details: Record<string, unknown>): GridRow {
-  return {
-    rowKey: "r0",
-    ref: { collection: "artifacts", locator: "/artifacts/0", kind: "windows-messenger" },
-    title: "x",
-    sourcePath: null,
-    timestamp: null,
-    artifactType,
-    provider: null,
-    sha256: null,
-    reviewStatus: null,
-    tags: [],
-    fields: { details },
-  };
-}
+const row = (artifactType: string, details: Record<string, unknown>) =>
+  makeRow(
+    { collection: "artifacts", kind: "windows-messenger", locator: "/artifacts/0" },
+    { title: "x", artifactType },
+    { details },
+  );
 
 const column = (family: string, key: string) => {
   const def = [...(familyById(family)?.core_columns ?? []), ...(familyById(family)?.aux_columns ?? [])].find(

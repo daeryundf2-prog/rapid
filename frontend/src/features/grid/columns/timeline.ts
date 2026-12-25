@@ -19,9 +19,6 @@ import { targetCell } from "./TargetCell";
 import { TIME_KINDS_SEPARATOR, timeKindsCell } from "./TimelineCells";
 import { timelineTarget } from "./timelineTarget";
 
-/** Time-kind labels moved to utils/timeKinds.ts (shared with the record view); re-exported. */
-export { TIMESTAMP_KIND_LABELS, timestampKindLabel } from "../../../utils/timeKinds";
-
 /** Korean names of the timeline event `source` (core/timeline.py: files, docs, artifacts). */
 export const TIMELINE_SOURCE_LABELS: Readonly<Record<string, string>> = {
   files: "파일",
@@ -208,17 +205,6 @@ export function tsLabelsOf(row: { fields: Record<string, unknown> }): string[] {
   if (Array.isArray(list) && list.length) return list.map(str).filter(Boolean);
   const kind = str(row.fields.tsKind);
   return kind ? [kind] : [];
-}
-
-/** The timeline builder's English lead-in of an artifact event ("Artifact event: browser-history "). */
-const ARTIFACT_EVENT_LEAD = /^Artifact event: \S+\s+/;
-
-/**
- * 요약 as shown: without the builder's English lead-in, which repeats the 이벤트 column and at 390
- * was all the cell had room for. The raw summary stays the value, tooltip and CSV text.
- */
-export function timelineSummaryText(summary: string): string {
-  return summary.replace(ARTIFACT_EVENT_LEAD, "") || summary;
 }
 
 export const TIMELINE_PRIORITY = [

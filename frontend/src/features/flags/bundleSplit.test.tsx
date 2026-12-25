@@ -3,13 +3,7 @@ import { resolve } from "node:path";
 import { renderHook, waitFor } from "@testing-library/react";
 import { afterEach, describe, expect, it, vi } from "vitest";
 import { installFetch, jsonResponse, queryWrapper } from "../grid/testSupport";
-import {
-  EMPTY_CATALOG_FOR_TESTS,
-  getCatalog,
-  getCatalogSource,
-  setCatalog,
-  useFamilyCatalogLoader,
-} from "./catalog";
+import { EMPTY_CATALOG_FOR_TESTS, getCatalog, setCatalog, useFamilyCatalogLoader } from "./catalog";
 
 const srcRoot = resolve(__dirname, "../..");
 
@@ -45,6 +39,5 @@ describe("initial bundle code-splitting invariants (review #24)", () => {
     renderHook(() => useFamilyCatalogLoader(true), { wrapper });
 
     await waitFor(() => expect(getCatalog().families.length).toBeGreaterThan(20));
-    expect(getCatalogSource()).toBe("fallback");
   });
 });

@@ -78,8 +78,8 @@ function TimelineHistogram({ runId }: { runId: string }) {
     const bars = rebucket(histogram.data, choice, timezone);
     return { granularity: bars.granularity, buckets: clipToPlot(bars.buckets, histogram.data) };
   }, [histogram.data, choice, timezone]);
-  const changeNote = useMemo(() => clockChangeNote(buckets, timezone), [buckets, timezone]);
-  const max = useMemo(() => Math.max(1, ...buckets.map((b) => b.count)), [buckets]);
+  const changeNote = clockChangeNote(buckets, timezone);
+  const max = Math.max(1, ...buckets.map((b) => b.count));
   const [selection, setSelection] = useState<{ anchor: number; focus: number } | null>(null);
   const [active, setActive] = useState(0);
   const dragging = useRef(false);
@@ -311,7 +311,7 @@ function CategoryBars({ bars, basis }: { bars: CategoryBar[]; basis: string }) {
   const { openCollection } = useAppRoute();
   const filters = useFilterStore((s) => s.filters);
   const listRef = useRef<HTMLDivElement | null>(null);
-  const roving = useRovingTabindex(listRef, { orientation: "vertical", itemSelector: "button.hist-cat" });
+  const roving = useRovingTabindex(listRef, { itemSelector: "button.hist-cat" });
   const total = bars.reduce((sum, bar) => sum + bar.count, 0);
   const max = Math.max(1, ...bars.map((b) => b.count));
 
@@ -378,7 +378,7 @@ function ArtifactHistogram({ runId, kind }: { runId: string; kind?: string }) {
     queryFn: () => getRunTree(runId),
     retry: false,
   });
-  const bars = useMemo(() => barsFromTree(tree.data, kind), [tree.data, kind]);
+  const bars = barsFromTree(tree.data, kind);
   if (tree.isPending) return <LoadingCard label="아티팩트 건수를 불러오는 중…" />;
   if (tree.error) {
     return (

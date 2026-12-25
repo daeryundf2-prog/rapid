@@ -2,6 +2,7 @@ import { pathArgument } from "../contracts/evidenceText";
 import { getProcessingSnapshot } from "./cases";
 import { ApiError, api } from "./client";
 import type { CaseDbHandle, ReviewBatchTarget } from "./collections";
+import { outputsIdField } from "./outputsId";
 
 const enc = encodeURIComponent;
 
@@ -130,6 +131,7 @@ export function postTagBatch(
       database: handle.database,
       case_id: handle.case_id,
       run_id: runId,
+      ...outputsIdField(runId),
       targets,
       ...body,
     }),

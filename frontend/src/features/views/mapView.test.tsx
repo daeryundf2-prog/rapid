@@ -2,12 +2,18 @@
 import { cleanup, fireEvent, render, screen, within } from "@testing-library/react";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { resetCommandRegistry } from "../../commands/registry";
-import type { GridRow } from "../../contracts/collection";
 import { KEY_MAP } from "../../contracts/command";
 import { parseHash, serializeRoute } from "../../router";
 import { resetAppStore, useAppStore } from "../../state/store";
 import { useGridLocalStore } from "../grid/adapter";
-import { installFetch, jsonResponse, mockLayout, queryWrapper, resetGridStore } from "../grid/testSupport";
+import {
+  installFetch,
+  jsonResponse,
+  mockLayout,
+  queryWrapper,
+  resetGridStore,
+  gridRow as row,
+} from "../grid/testSupport";
 import { VIEW_DEFS, viewAvailability, viewDisabledReason } from "./availability";
 import { CLUSTER_CELL_DEGREES, clusterRows, formatCoordinates, geoRows, rowCoordinates } from "./geo";
 import { MAP_POLICY_NOTE, MapView } from "./MapView";
@@ -27,22 +33,6 @@ afterEach(() => {
   resetCommandRegistry();
   vi.unstubAllGlobals();
 });
-
-function row(partial: Partial<GridRow> & { rowKey: string }): GridRow {
-  return {
-    ref: { collection: "artifacts", locator: partial.rowKey },
-    title: partial.rowKey,
-    sourcePath: null,
-    timestamp: null,
-    artifactType: null,
-    provider: null,
-    sha256: null,
-    reviewStatus: null,
-    tags: [],
-    fields: {},
-    ...partial,
-  };
-}
 
 function renderQ(ui: React.ReactElement) {
   const { wrapper } = queryWrapper();

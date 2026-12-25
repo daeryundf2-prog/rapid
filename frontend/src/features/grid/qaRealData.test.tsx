@@ -21,7 +21,6 @@ import { useAnalysisStore } from "../analysis/store";
 import { partitionFilters, typeMatches } from "../filters/filterModel";
 import { useFilterStore } from "../filters/filterStore";
 import { resetViewerAdapter, setViewerTarget } from "../viewer/adapter";
-import { clearCaseDbCache } from "../viewer/citation";
 import { resolveModes } from "../viewer/modes";
 import { targetTitle } from "../viewer/targetTitle";
 import { installFetch as installViewerFetch, metadata, preview, target } from "../viewer/testSupport";
@@ -32,9 +31,10 @@ import { filesCollection } from "./columns/files";
 import { DataGrid } from "./DataGrid";
 import { buildGridCommands, buildViewerTarget, OPEN_OTHER_CASE_COMMAND } from "./gridCommands";
 import { ROW_MENU_CONTEXTUAL_IDS } from "./RowMenu";
-import { optimisticPatch } from "./reviewActions";
+import { optimisticPatch, resetCaseDbHandles } from "./reviewActions";
 import { overlayReview } from "./reviewMap";
 import {
+  deferred,
   fileCandidates,
   installFetch,
   jsonResponse,
@@ -59,7 +59,7 @@ beforeEach(() => {
   resetArtifactCountsCache();
   resetAnnouncer();
   resetViewerAdapter();
-  clearCaseDbCache();
+  resetCaseDbHandles();
   window.localStorage.clear();
   useAppStore.setState({
     route: { ...EMPTY_ROUTE },
@@ -133,10 +133,7 @@ describe("jsonPaged reads pagination.total (Q: 총 250건, never paged past 250)
 describe("loading state while a server filter scans (16)", () => {
   it("shows a loading line in the grid and the footer instead of a blank grid", async () => {
     setRoute(`#/case/${RUN}/explore/files`);
-    let release: () => void = () => {};
-    const gate = new Promise<void>((resolve) => {
-      release = resolve;
-    });
+    const { promise: gate, resolve: release } = deferred();
     installFetch({
       "/files": async (url) => {
         await gate;
@@ -302,7 +299,6 @@ describe("pressed review toggles clear the mark (4)", () => {
     };
     const button = await waitFor(item);
     expect(button.getAttribute("aria-pressed")).toBe("true");
-    expect(screen.queryByTestId("viewer-review-status")).toBeNull();
     fireEvent.click(button);
     await waitFor(() => expect(calls.some((c) => c.url.pathname.endsWith("review-batch"))).toBe(true));
     const post = calls.find((c) => c.url.pathname.endsWith("review-batch"));

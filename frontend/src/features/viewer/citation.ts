@@ -13,7 +13,7 @@ import { derivedOriginOf } from "../derived/store";
 import { DERIVED_TABLE_LABELS } from "../derived/tables";
 import { flagCitation, rowFlags } from "../flags/flags";
 import { rowTimeZone } from "../grid/columns/common";
-import { type ApplyResult, applyReviewAction, resetCaseDbHandles } from "../grid/reviewActions";
+import { type ApplyResult, applyReviewAction } from "../grid/reviewActions";
 import { fieldTimeZone, layoutFields, recordIdentifier, recordLayout } from "./fieldSheets";
 import { formatOffset } from "./hex";
 import { markDisabledReason, targetAsGridRow } from "./reviewTarget";
@@ -146,9 +146,4 @@ export async function applyMark(
   const reason = markDisabledReason(target, action);
   if (reason) throw new Error(reason);
   return applyReviewAction(target.runId, [row ?? targetAsGridRow(target)], action, { surface: "viewer" });
-}
-
-/** Tests: forget the per-run case-db handles cached by the shared review implementation. */
-export function clearCaseDbCache(): void {
-  resetCaseDbHandles();
 }

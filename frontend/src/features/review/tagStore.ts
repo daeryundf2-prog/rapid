@@ -17,6 +17,7 @@ import {
   updateCaseTag,
 } from "../../api/reviewTools";
 import { ensureRunCaseDb, notifyReviewApplied, onReviewApplied } from "../grid/reviewActions";
+import { errorText } from "../viewer/useAsync";
 import { currentReviewer } from "./author";
 
 export type TagLoadStatus = "idle" | "loading" | "ready" | "error";
@@ -42,6 +43,12 @@ const INITIAL: CaseTagState = {
 
 export const useCaseTagStore = create<CaseTagState>(() => ({ ...INITIAL }));
 
+export function reloadReplacedTags(runId: string): void {
+  if (useCaseTagStore.getState().runId !== runId) return;
+  useCaseTagStore.setState({ ...INITIAL }, true);
+  loadCaseTags(runId, { force: true }).catch(() => undefined);
+}
+
 /** Tests. */
 export function resetCaseTagStore(): void {
   useCaseTagStore.setState({ ...INITIAL }, true);
@@ -58,10 +65,6 @@ export function sortTags(tags: readonly CaseTag[]): CaseTag[] {
   });
 }
 
-function errorText(error: unknown): string {
-  return error instanceof Error && error.message ? error.message : String(error);
-}
-
 const pending = new Map<string, Promise<CaseTag[]>>();
 
 /** Load (or reuse) the run's tags; `force` re-reads them. Resolves to the live tags. */
@@ -72,13 +75,15 @@ export function loadCaseTags(runId: string, options: { force?: boolean } = {}): 
   if (inflight && state.runId === runId && !options.force) return inflight;
   if (state.runId !== runId) useCaseTagStore.setState({ ...INITIAL, runId, status: "loading" }, true);
   else useCaseTagStore.setState({ status: "loading", error: null });
-  const job = (async () => {
+  let job: Promise<CaseTag[]> | undefined;
+  const current = () => useCaseTagStore.getState().runId === runId && pending.get(runId) === job;
+  job = (async () => {
     try {
       const counts = await getReviewCounts(runId);
       const caseId = typeof counts?.case_id === "string" ? counts.case_id : "";
       const payload = caseId && counts.exists !== false ? await listCaseTags(runId, caseId) : null;
       const tags = Array.isArray(payload?.tags) ? payload.tags.filter((tag) => !tag.deleted_at) : [];
-      if (useCaseTagStore.getState().runId === runId) {
+      if (current()) {
         useCaseTagStore.setState({
           caseId: caseId || null,
           exists: Boolean(payload?.exists),
@@ -89,12 +94,12 @@ export function loadCaseTags(runId: string, options: { force?: boolean } = {}): 
       }
       return tags;
     } catch (error) {
-      if (useCaseTagStore.getState().runId === runId) {
+      if (current()) {
         useCaseTagStore.setState({ status: "error", error: errorText(error) });
       }
       throw error;
     } finally {
-      pending.delete(runId);
+      if (pending.get(runId) === job) pending.delete(runId);
     }
   })();
   pending.set(runId, job);

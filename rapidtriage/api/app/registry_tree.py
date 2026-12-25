@@ -100,7 +100,7 @@ class RegistryIndex:
     hives: dict[str, HiveInfo] = field(default_factory=dict)
     names: list[str] = field(default_factory=list)
     parents: array = field(default_factory=lambda: array("i"))
-    filetimes: array = field(default_factory=lambda: array("q"))
+    filetimes: array = field(default_factory=lambda: array("Q"))
     value_counts: array = field(default_factory=lambda: array("i"))
     subkey_counts: array = field(default_factory=lambda: array("i"))
     cell_offsets: array = field(default_factory=lambda: array("q"))
@@ -255,7 +255,8 @@ def _add_key(
     folded_hive = _fold(hive_path)
     hive = index.hives.get(hive_id(hive_path))
     fields = {
-        "filetime": max(0, _int(details.get("last_written_filetime"), 0)),
+        # WHY: format: a damaged hive holds any 64 bits here; a time that no calendar has is shown as unknown.
+        "filetime": min(max(0, _int(details.get("last_written_filetime"), 0)), 2**64 - 1),
         "value_count": _int(details.get("value_count")),
         "subkey_count": _int(details.get("subkey_count")),
         "cell_offset": _int(details.get("cell_offset")),

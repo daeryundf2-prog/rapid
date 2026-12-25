@@ -14,7 +14,8 @@ import type { CommandContext } from "../../contracts/command";
 import { Icon } from "../../icons";
 import { storedText } from "../../state/evidenceView";
 import { useRoute as useShellRoute, useTimezone } from "../../state/hooks";
-import { headerZone, zoneName } from "../../utils/time";
+import { readStored, writeStored } from "../../state/storage";
+import { zoneName, zoneShort } from "../../utils/time";
 import { setColumnFilter } from "../filters/columnFilters";
 import type { FilterBarVariant } from "../filters/FilterBar";
 import { hasActiveFilters } from "../filters/filterModel";
@@ -22,7 +23,7 @@ import { useFilterStore } from "../filters/filterStore";
 import { hasClock } from "../filters/rowConditions";
 import { noteKindTypeCounts, useCatalog } from "../flags/catalog";
 import { mergedKindNode } from "../tree/model";
-import { useDensity, useGridLocalStore, useRoute, useSelection, useToast, useViewerTarget } from "./adapter";
+import { toast, useDensity, useGridLocalStore, useRoute, useSelection, useViewerTarget } from "./adapter";
 import { BatchBar, batchBarState } from "./BatchBar";
 import { ColumnFilterRow } from "./ColumnFilterRow";
 import { ColumnNote, columnNoteScope } from "./ColumnNote";
@@ -78,6 +79,7 @@ import "./gridStates.css";
 import "./gridColumns.css";
 
 const EMPTY_ROWS: GridRow[] = [];
+const PRESET_KEY = "rapidtriage.grid.preset";
 const PRESETS: readonly GridPreset[] = ["analysis", "compact", "source", "axiom"];
 
 export interface DataGridProps {
@@ -90,13 +92,7 @@ export interface DataGridProps {
 }
 
 function readPreset(fallback: GridPreset): GridPreset {
-  try {
-    const stored = window.localStorage.getItem("rapidtriage.grid.preset");
-    if (stored && (PRESETS as readonly string[]).includes(stored)) return stored as GridPreset;
-  } catch {
-    // Storage may be unavailable; the default preset applies.
-  }
-  return fallback;
+  return PRESETS.find((preset) => preset === readStored(PRESET_KEY)) ?? fallback;
 }
 
 function visibilityFor(columns: ColumnSpec[], preset: GridPreset): VisibilityState {
@@ -110,7 +106,7 @@ export function DataGrid(props: DataGridProps = {}) {
   const runId = props.runId !== undefined ? props.runId : route.runId;
   // Time headers name the display zone once ("시각 (KST)"); a zone change renames them.
   const { timezone } = useTimezone();
-  const timeHeaderZone = headerZone(timezone);
+  const timeHeaderZone = zoneShort(timezone, new Date());
   const ref = props.collection ?? route.collection;
   const def = collectionDef(ref.id);
   // A 유형 filter of one artifact-type family (다운로드 · USB · SAM …) picks that family's columns.
@@ -154,7 +150,7 @@ export function DataGrid(props: DataGridProps = {}) {
   }, [ref.id, ref.kind, kindTypeCounts]);
   // Analysis rows (R3 §3.3): the node's `f:source` server filter (타임스탬프 불일치, $LogFile), the
   // carve job, or the loaded rows' one artifact-type family picks catalogue columns too.
-  const routeColumnFilters = useFilterStore((s) => s.filters.columns);
+  const columnFilters = useFilterStore((s) => s.filters.columns);
   // Artifacts (and analysis job rows) are sorted by the server (whole kind / whole job), never
   // client-side over the loaded pages.
   const isAnalysis = ref.id === "analysis";
@@ -205,32 +201,26 @@ export function DataGrid(props: DataGridProps = {}) {
     typeFamily,
     catalogVersion: catalog.version,
     kindCountsRev,
-    routeColumnFilters,
+    routeColumnFilters: columnFilters,
     loadedRows,
     promotedKeys,
   });
   const { density, setDensity } = useDensity();
   const selection = useSelection();
   const viewer = useViewerTarget();
-  const toast = useToast();
 
   const [preset, setPreset] = useState<GridPreset>(() => readPreset(props.initialPreset ?? "analysis"));
   const [visibility, setVisibility] = useState<VisibilityState>(() => visibilityFor(baseColumns, preset));
   const [sorting, setSorting] = useState<SortingState>([]);
-  const columnFilters = useFilterStore((s) => s.filters.columns);
-  const storeTypes = useFilterStore((s) => s.filters.types);
   const storePath = useFilterStore((s) => s.filters.path);
   const filtersActive = useFilterStore((s) => hasActiveFilters(s.filters));
   const patchFilters = useFilterStore((s) => s.patchFilters);
   const [filterRowOpen, setFilterRowOpen] = useState(() => (columnFilters?.length ?? 0) > 0);
   const filterRowShown = !reporting && filterRowOpen && ref.id !== "intake";
-  const onColumnFilter = useCallback(
-    (col: string, op: "<" | ">" | ":", value: string) => {
-      const current = useFilterStore.getState().filters.columns ?? [];
-      patchFilters({ columns: setColumnFilter(current, col, op, value) });
-    },
-    [patchFilters],
-  );
+  const onColumnFilter = (col: string, op: "<" | ">" | ":", value: string) => {
+    const current = useFilterStore.getState().filters.columns ?? [];
+    patchFilters({ columns: setColumnFilter(current, col, op, value) });
+  };
   const [columnSizing, setColumnSizing] = useState<ColumnSizingState>({});
   /** Default columns the user showed explicitly: never hidden for width / missing values. */
   const [pinnedColumns, setPinnedColumns] = useState<ReadonlySet<string>>(() => new Set());
@@ -238,7 +228,6 @@ export function DataGrid(props: DataGridProps = {}) {
   const { menuAnchor, menuRow, menuId, openMenu, closeMenu, onMenuButton } = useRowMenuState(setFocusIdx);
   const [tagPromptOpen, setTagPromptOpen] = useState(false);
   const [extractResult, setExtractResult] = useState<RunExtractResult | null>(null);
-  /** Last server-sort refusal ("unsupported"), shown in the sort status line until the next sort. */
 
   const scrollRef = useRef<HTMLDivElement>(null);
   // Visible grid width (for fitColumnWidths); 0 until measured (and in jsdom).
@@ -351,7 +340,7 @@ export function DataGrid(props: DataGridProps = {}) {
     preset === "axiom" ? DENSITY_ROW_HEIGHT.comfortable : 0,
     stackedShown ? STACKED_ROW_HEIGHT : 0,
   );
-  const toggleColumn = useCallback((id: string, visible: boolean) => {
+  const toggleColumn = (id: string, visible: boolean) => {
     // Showing a column is explicit: it stays on screen however narrow the grid gets.
     setPinnedColumns((prev) => {
       if (prev.has(id) === visible) return prev;
@@ -361,7 +350,7 @@ export function DataGrid(props: DataGridProps = {}) {
       return next;
     });
     setVisibility((prev) => ({ ...prev, [id]: visible }));
-  }, []);
+  };
 
   const { table, visibleColumns, specById, headerNotes, specs, widths, totalWidth, lefts, stickyWidth } =
     useGridTable({
@@ -394,18 +383,16 @@ export function DataGrid(props: DataGridProps = {}) {
     [compactMode, displayRows, cq.getRow],
   );
 
-  const { followRef, clampedFocus, focusIdxRef, virtualizer, virtualItems, firstVisible, lastVisible } =
-    useGridWindow({
-      cq,
-      compactMode,
-      displayCount,
-      getDisplayRow,
-      focusIdx,
-      setFocusIdx,
-      rowHeight,
-      scrollRef,
-    });
-  const { loadMore } = cq;
+  const { followRef, clampedFocus, virtualizer, virtualItems, firstVisible, lastVisible } = useGridWindow({
+    cq,
+    compactMode,
+    displayCount,
+    getDisplayRow,
+    focusIdx,
+    setFocusIdx,
+    rowHeight,
+    scrollRef,
+  });
 
   const focusedRow = clampedFocus >= 0 ? getDisplayRow(clampedFocus) : undefined;
   const selectedKeys = selection.selectedKeys;
@@ -464,7 +451,7 @@ export function DataGrid(props: DataGridProps = {}) {
     pendingRange,
     cancelRange,
     anchorRef,
-    focusIdxRef,
+    clampedFocus,
     userNavigated,
     wantDomFocus,
     displayCount,
@@ -475,15 +462,12 @@ export function DataGrid(props: DataGridProps = {}) {
     virtualizer,
   });
 
-  const openRow = useCallback(
-    (row: GridRow, mode?: import("../../contracts/viewer").ViewerMode) => {
-      if (!runId) return;
-      publish(buildViewerTarget(runId, row, mode));
-      setRow(row.ref);
-      viewer.requestFocus();
-    },
-    [runId, publish, setRow, viewer],
-  );
+  const openRow = (row: GridRow, mode?: import("../../contracts/viewer").ViewerMode) => {
+    if (!runId) return;
+    publish(buildViewerTarget(runId, row, mode));
+    setRow(row.ref);
+    viewer.requestFocus();
+  };
 
   const pageRows = Math.max(1, virtualItems.length > 4 ? lastVisible - firstVisible - 12 : 10);
 
@@ -506,17 +490,10 @@ export function DataGrid(props: DataGridProps = {}) {
     openMenu,
   });
 
-  const onToggleCheckbox = useCallback(
-    (index: number, checked: boolean) => toggleAt(index, checked),
-    [toggleAt],
-  );
-
   useSlashFocus(filterRef);
 
-  const selectedRows = useCallback(
-    () => [...selectedKeys].map((key) => rowsByKey.get(key)).filter((r): r is GridRow => !!r),
-    [selectedKeys, rowsByKey],
-  );
+  const selectedRows = () =>
+    [...selectedKeys].map((key) => rowsByKey.get(key)).filter((r): r is GridRow => !!r);
   // Rows on screen: the filtered/sorted rows (compact mode) or every loaded page.
   const displayKeys = useMemo(
     () => (compactMode ? new Set(displayRows.map((r) => r.rowKey)) : null),
@@ -556,7 +533,6 @@ export function DataGrid(props: DataGridProps = {}) {
     refetch: cq.refetch,
     showExtract: setExtractResult,
     openTagPrompt: () => setTagPromptOpen(true),
-    runIsActive: false,
     // Uniform / empty columns hidden on screen still go to the CSV (review P2-1).
     getExportColumns: () =>
       exportColumnSpecs(
@@ -596,10 +572,10 @@ export function DataGrid(props: DataGridProps = {}) {
     runIsActive: false,
   };
 
-  const returnToGrid = useCallback(() => {
+  const returnToGrid = () => {
     const el = scrollRef.current?.querySelector<HTMLElement>("[data-index][tabindex='0']");
     el?.focus();
-  }, []);
+  };
 
   // One polite sentence per result of a query the analyst asked for (collection, filters, sort).
   // Background refetches (job polling, review overlays) that only change the count stay silent,
@@ -662,12 +638,6 @@ export function DataGrid(props: DataGridProps = {}) {
   // WHY: past the server's scan cap this is the number of evidence rows loaded; "250건" would read as the whole result.
   const countIsLoadedRows = !compactMode && cq.result.count === null && cq.truncated;
 
-  const lastToast = toast.toasts.at(-1);
-  useEffect(() => {
-    if (lastToast)
-      announce(lastToast.message, { politeness: lastToast.tone === "error" ? "assertive" : "polite" });
-  }, [lastToast]);
-
   // 유형(정확히) suggestions: the run's artifact types (`/tree` artifact_type_counts) + loaded rows.
   const typeSuggestions = useMemo(() => {
     if (ref.id !== "artifacts" || !filterRowShown) return [];
@@ -707,7 +677,7 @@ export function DataGrid(props: DataGridProps = {}) {
   });
 
   const serverFiltering =
-    cq.serverColumnFilters || storeTypes.length > 0 || Boolean(storePath) || serverTextFilter;
+    cq.serverColumnFilters || filterTypes.length > 0 || Boolean(storePath) || serverTextFilter;
   const loadingMessage = serverFiltering
     ? "서버에서 조건에 맞는 행을 찾는 중입니다 … (큰 유형은 수 초 걸릴 수 있습니다)"
     : "목록을 불러오는 중입니다 …";
@@ -718,10 +688,8 @@ export function DataGrid(props: DataGridProps = {}) {
   // 종류 choices come from the UNFILTERED rows (useCollectionQuery → filter store typeOptions):
   // picking one kind must not make the others disappear from the menu (review B2-4).
   const typeOptions = useFilterStore((s) => s.typeOptions);
-  const kindOptions = useMemo(
-    () => (ref.id === "outputs" ? [...typeOptions].sort((a, b) => a.localeCompare(b, "ko")) : undefined),
-    [ref.id, typeOptions],
-  );
+  const kindOptions =
+    ref.id === "outputs" ? [...typeOptions].sort((a, b) => a.localeCompare(b, "ko")) : undefined;
 
   const { flagNotices, channelGroupLabels } = useRunTreeNotices(ref, runTree.data);
 
@@ -788,11 +756,7 @@ export function DataGrid(props: DataGridProps = {}) {
   );
   const choosePreset = (next: GridPreset) => {
     setPreset(next);
-    try {
-      window.localStorage.setItem("rapidtriage.grid.preset", next);
-    } catch {
-      // Preset simply does not persist.
-    }
+    writeStored(PRESET_KEY, next);
   };
 
   return (
@@ -949,7 +913,7 @@ export function DataGrid(props: DataGridProps = {}) {
                     onMenuButton={onMenuButton}
                     menuOpen={menuAnchor !== null && menuRow === item.index}
                     menuId={menuId}
-                    onToggle={onToggleCheckbox}
+                    onToggle={toggleAt}
                     ariaRowOffset={headRows + 1}
                     headerZone={timeHeaderZone}
                   />
@@ -1020,7 +984,7 @@ export function DataGrid(props: DataGridProps = {}) {
         loadedCount={cq.loadedCount}
         canLoadMore={compactMode && cq.canLoadMore}
         scanned={cq.scanned}
-        onLoadMore={loadMore}
+        onLoadMore={cq.loadMore}
         loading={cq.isFetching}
         loadingText={displayCount === 0 && cq.isLoading ? loadingMessage : undefined}
         scope={cq.category ? categoryScopeText(cq.category) : undefined}

@@ -12,7 +12,7 @@ import { CaseWizard } from "./CaseWizard";
 import { CASE_LINK_LOADING_REASON, citationDisabledReason, resolveCaseLink, useCaseLinks } from "./caseLink";
 import { EvidenceHashButton } from "./IntegritySeal";
 import { summarizeRunRequest } from "./runSummary";
-import { mockFetch, type RecordedCall, renderWithQuery } from "./testUtils";
+import { caseEvidence, mockFetch, type RecordedCall, renderWithQuery } from "./testUtils";
 import { adoptableEvidence } from "./useCaseWizard";
 import { newEvidenceDraft, outputDirReason, samePathText } from "./wizardModel";
 
@@ -41,28 +41,17 @@ const ZIP_BLOCKED = {
   run_blocked_reason: "바로 처리할 수 없는 형식입니다 (zip): 증거로 등록만 됩니다.",
 };
 
-function evidenceRow(over: Partial<CaseEvidence>): CaseEvidence {
-  return {
-    citation_id: "C-EVID-000001",
-    case_id: "case-1",
-    evidence_number: "E-01",
+const evidenceRow = (over: Partial<CaseEvidence>) =>
+  caseEvidence({
     display_name: "a",
     source_type: "folder",
     path: "D:\\ev\\a",
     size_bytes: null,
     hash_verify: false,
-    hash_expected: "",
-    hash_status: "not-requested",
-    hash_status_label: "해시 검증 안 함",
-    hash_message: "",
-    hashes: {},
-    added_at: null,
-    runs: [],
     runnable: true,
     run_blocked_reason: "",
     ...over,
-  };
-}
+  });
 
 /** Steps 1–2 of the wizard with the given evidence (type, path) items; ends on step 3. */
 async function fillWizard(items: Array<[string, string]>, caseNumber = "2026-1") {

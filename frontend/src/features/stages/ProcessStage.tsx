@@ -36,10 +36,6 @@ import "../analysis/analysis.css";
 import "../dashboard/dashboard.css";
 import "./stages.css";
 
-export { disambiguatedRunNames, ProcessPanel, runNameParts } from "./ProcessPanel";
-
-export { stepNameLabel, stepStatusLabel } from "./stepLabels";
-
 // WHY: processing quality is not evidence; 처리 문제 and 처리 설정 moved here off the 접수 first screen.
 function RunProblemsSection({ runId }: { runId: string }) {
   const problems = useQuery({

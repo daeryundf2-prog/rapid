@@ -91,7 +91,7 @@ function PaletteDialog() {
     );
   }, [commands, ctx, query, openCollection, timezone]);
 
-  const flat = useMemo(() => groups.flatMap((g) => g.items), [groups]);
+  const flat = groups.flatMap((g) => g.items);
   const firstRunnable = Math.max(
     0,
     flat.findIndex((item) => !item.disabledReason),

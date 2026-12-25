@@ -76,7 +76,7 @@ const modeApis = {
 function locationFor(file: string): string {
   if (file.includes("/popout/")) return `${root}?popout=viewer`;
   if (file.includes("/viewer/")) return `${route("artifacts")}?row={row}`;
-  if (file.includes("/dashboard/") || file.includes("IntakePane")) return route("intake");
+  if (file.includes("/dashboard/")) return route("intake");
   if (file.includes("/analysis/")) return route("analysis", { kind: "ocr-batch" });
   if (/ProcessStage|ProcessPanel|StepList|AnalysisCard|RunPlanTable|RunPlanRows/.test(file))
     return route("process");

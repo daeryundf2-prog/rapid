@@ -31,6 +31,9 @@ from tests.test_parser_quality_registry import (
 TOKEN = "explorers-test-token"
 
 
+DAMAGED_FILETIME = 2**64 - 1
+
+
 def system_hive() -> bytes:
     root = Key("ROOT")
     root.path("Select").value("Current", REG_DWORD, (1).to_bytes(4, "little")).value("LastKnownGood", REG_DWORD, (2).to_bytes(4, "little"))
@@ -55,7 +58,7 @@ def key_tree_rows(hive_bytes: bytes, hive_path: str, mount: str) -> list[dict[st
                     "key_depth": len(parts),
                     "is_root_key": not parts,
                     "name": key.name,
-                    "last_written_filetime": 133847925753805780,
+                    "last_written_filetime": DAMAGED_FILETIME if parts == ("ControlSet001",) else 133847925753805780,
                     "subkey_count": key.subkey_count,
                     "value_count": key.value_count,
                     "value_names": [str(value.name) for value in hive.values(key)],
@@ -314,6 +317,7 @@ class ExplorersApiTests(unittest.TestCase):
         root = self.get("/registry-tree", hive=hive["id"])
         self.assertEqual(root["key"]["key_path"], r"HKLM\SYSTEM")
         self.assertEqual([child["name"] for child in root["children"]], ["ControlSet001", "Select"])
+        self.assertIsNone(root["children"][0]["last_written_at"])
         select = root["children"][1]
         self.assertEqual((select["value_count"], select["has_children"], select["linked_row_count"]), (2, False, 1))
         self.assertEqual(select["last_written_at"], "2025-02-23T13:56:15.3805780+00:00")

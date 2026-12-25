@@ -1,4 +1,4 @@
-import { type KeyboardEvent, useEffect, useId, useMemo, useRef, useState } from "react";
+import { type KeyboardEvent, useEffect, useId, useRef, useState } from "react";
 import { CommandButton } from "../commands/CommandButton";
 import { Popover } from "../components/Popover";
 import { Icon } from "../icons";
@@ -17,7 +17,7 @@ export function CasePickerCombobox() {
   const listId = useId();
   const optionPrefix = useId();
 
-  const options = useMemo(() => casePickerOptions(runs, timezone, query), [runs, timezone, query]);
+  const options = casePickerOptions(runs, timezone, query);
   const current = runs.find((run) => run.run_id === route.runId);
   const currentOption = current ? casePickerOptions([current], timezone)[0] : undefined;
   const found = options.findIndex((o) => o.runId === activeId);
