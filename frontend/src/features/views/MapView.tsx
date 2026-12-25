@@ -20,6 +20,7 @@ import { useViewerTarget } from "../grid/adapter";
 import { rowTimeZone } from "../grid/columns/common";
 import { pathCell } from "../grid/columns/PathCell";
 import { buildViewerTarget } from "../grid/gridCommands";
+import { cursorChosen } from "../review/judgeCursor";
 import { errorText } from "../viewer/useAsync";
 import { switchView } from "./commands";
 import { clusterRows, formatCoordinates, type GeoCluster, geoRows } from "./geo";
@@ -62,6 +63,7 @@ export function MapView() {
 
   const openRow = (row: GridRow) => {
     if (!runId) return;
+    cursorChosen();
     publishFocusedRow(row, buildViewerTarget(runId, row));
     requestFocus();
   };

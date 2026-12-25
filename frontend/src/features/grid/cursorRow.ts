@@ -1,5 +1,7 @@
 import { type RefObject, useEffect } from "react";
 import type { GridRow } from "../../contracts/collection";
+import { rowKeyOf } from "../../state/slices/selection";
+import { useAppStore } from "../../state/store";
 import { setCursorLost } from "../review/judgeCursor";
 
 /** WHY: positions mean other evidence after a sort, a filter or a refresh, so the grid's cursor is a row, found by its key. */
@@ -57,7 +59,18 @@ export function cursorPosition(
   return { clampedFocus: raw, lost: true };
 }
 
-export function useLostCursor(lost: boolean, listing: string): void {
-  // biome-ignore lint/correctness/useExhaustiveDependencies: another listing is lost anew, on the row the viewer shows now
-  useEffect(() => setCursorLost(lost), [lost, listing]);
+export function useLostCursor(
+  lost: boolean,
+  listing: string,
+  focusedRow?: GridRow,
+  cursorRef?: RefObject<CursorRow | null>,
+): void {
+  const key = focusedRow?.rowKey;
+  // biome-ignore lint/correctness/useExhaustiveDependencies: read when the list or its own first row changes, not when the viewer goes back in its history
+  useEffect(() => {
+    // WHY: a search or another kind can open with the evidence row of the previous list still in the viewer.
+    const inViewer = useAppStore.getState().viewerTarget;
+    const behind = cursorRef?.current?.auto !== false && !!focusedRow && !!inViewer;
+    setCursorLost(lost || (behind && rowKeyOf(inViewer.ref) !== rowKeyOf(focusedRow.ref)));
+  }, [lost, listing, key]);
 }

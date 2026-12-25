@@ -476,7 +476,7 @@ export function DataGrid(props: DataGridProps = {}) {
     restoreCursor,
     virtualizer,
   });
-  useLostCursor(lost, listing);
+  useLostCursor(lost, listing, focusedRow, cursorRef);
 
   // Move DOM focus onto the focused row after keyboard navigation (rows are virtualized).
   const itemSignature = `${firstVisible}-${lastVisible}-${clampedFocus}-${focusedRow ? 1 : 0}`;

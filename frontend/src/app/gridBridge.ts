@@ -218,7 +218,9 @@ export function connectGridToShell(): () => void {
         !userTouchedGrid &&
         app.route.row !== undefined &&
         // A search hit keeps its own collection in its ref (files, artifacts, …).
-        (app.route.row.collection === app.route.collection || app.route.collection === "search") &&
+        (app.route.collection === "search" ||
+          (app.route.row.collection === app.route.collection &&
+            (!app.route.kind || app.route.row.kind === app.route.kind))) &&
         rowKey(app.route.row) !== rowKey(grid.target.ref);
       if (pendingDeepLink) {
         // Auto-focus of row 0 before the grid restores the `row=` deep link: ignore it.

@@ -5,7 +5,7 @@ import type { RunTree } from "../../api/runs";
 import { ViewSwitch } from "../../app/ViewSwitch";
 import { resetCommandRegistry } from "../../commands/registry";
 import { verdictFlowCommands } from "../../commands/review";
-import { runVerdict, useVerdictPrefs } from "../../commands/verdict";
+import { CHOOSE_ROW_REASON, reviewScope, runVerdict, useVerdictPrefs } from "../../commands/verdict";
 import type { CommandContext } from "../../contracts/command";
 import { parseHash, serializeRoute } from "../../router";
 import { dispatchShortcut } from "../../shortcuts";
@@ -972,6 +972,35 @@ describe("chat model", () => {
 });
 
 describe("ChatView", () => {
+  it("a message the open conversation does not list is no verdict target until one is chosen", async () => {
+    installFetch({
+      "/artifacts": () =>
+        jsonResponse({ artifacts: { "mobile-export": { artifacts: CHAT_ROWS, total: CHAT_ROWS.length } } }),
+    });
+    const grid = useGridLocalStore;
+    grid.setState((s) => ({
+      route: { ...s.route, collection: { id: "artifacts", kind: "mobile-export" }, q: "" },
+    }));
+    act(() =>
+      useAppStore.getState().navigate({ runId: "run-1", collection: "artifacts", kind: "mobile-export" }),
+    );
+    const hidden = { collection: "artifacts", kind: "mobile-export", locator: "/artifacts/0" } as const;
+    act(() => useAppStore.getState().setViewerTarget({ ref: hidden, runId: "run-1", sourcePath: null }));
+    renderQ(<ChatView />);
+    await waitFor(() => expect(document.querySelectorAll("[data-chat-index]").length).toBe(2));
+    expect(reviewScope()).toMatchObject({ kind: "none", label: CHOOSE_ROW_REASON });
+    const bubble = document.querySelector('[data-chat-index="0"]') as HTMLElement;
+    act(() =>
+      useAppStore.getState().setViewerTarget({
+        ref: { ...hidden, locator: "/artifacts/3" },
+        runId: "run-1",
+        sourcePath: null,
+      }),
+    );
+    fireEvent.click(bubble);
+    expect(reviewScope()).toMatchObject({ kind: "row" });
+  });
+
   it("lists conversations, highlights the route keyword and opens a bubble in the viewer", async () => {
     useGridLocalStore.setState((s) => ({
       route: { ...s.route, collection: { id: "artifacts", kind: "mobile-export" }, q: "회의" },

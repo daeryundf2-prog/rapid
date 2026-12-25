@@ -120,6 +120,7 @@ export function useRangeSelection({
         });
       }
     }
+    if (!extend) anchorRef.current = clamped;
     chooseRow(clamped);
     const nextRow = getDisplayRow(clamped);
     if (nextRow) publishNow(nextRow);
