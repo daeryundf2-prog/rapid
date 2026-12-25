@@ -4,6 +4,7 @@ import { NOTHING_TO_UNDO_REASON, undoDisabledReason, useVerdictUndo } from "../.
 import { resetAppStore } from "../../state/store";
 import { artifactsCollection } from "../grid/columns/artifacts";
 import { applyReviewAction, resetCaseDbHandles } from "../grid/reviewActions";
+import { getSessionNote, noteKey, setSessionNote, useSessionNote } from "../grid/sessionNotes";
 import { installFetch, jsonResponse, queryWrapper } from "../grid/testSupport";
 import { currentVersion, rememberReviewMarks, resetMarkVersions } from "../review/markVersions";
 import { useReviewToolsUi } from "../review/uiStore";
@@ -86,5 +87,18 @@ describe.each(REIMPORTS)("after a %s", (change) => {
     expect(undoDisabledReason(RUN)).toBe(NOTHING_TO_UNDO_REASON);
     expect(useReviewToolsUi.getState().noteTarget).toBeNull();
     expect(currentVersion(RUN, target)).toBeUndefined();
+  });
+
+  it("a note of this session is not shown at the record now in its place", async () => {
+    installFetch({ "/runs/import": () => jsonResponse(importedJob("first")) });
+    const { wrapper } = mountApp();
+    const key = noteKey(RUN, row.ref);
+    setSessionNote(key, "earlier record");
+    setSessionNote(noteKey("run-2", row.ref), "other run");
+    const note = renderHook(() => useSessionNote(key));
+    expect(note.result.current).toBe("earlier record");
+    await replaceRun(change, wrapper);
+    expect(note.result.current).toBeUndefined();
+    expect(getSessionNote(noteKey("run-2", row.ref))).toBe("other run");
   });
 });

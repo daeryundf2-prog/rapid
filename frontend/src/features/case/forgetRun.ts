@@ -6,6 +6,7 @@ import { resetEvidenceView } from "../../state/evidenceView";
 import { artifactRunRevision } from "../../state/slices/runs";
 import { useAppStore } from "../../state/store";
 import { resetCaseDbHandles } from "../grid/reviewActions";
+import { forgetSessionNotes } from "../grid/sessionNotes";
 import { resetMarkVersions } from "../review/markVersions";
 import { useReviewConflict } from "../review/reviewConflict";
 import { reloadReplacedTags } from "../review/tagStore";
@@ -26,6 +27,7 @@ export function forgetRun(queryClient: QueryClient, runId: string): void {
   forgetViewedRecords(runId);
   resetCaseDbHandles(runId);
   resetMarkVersions(runId);
+  forgetSessionNotes(runId);
   useReviewConflict.getState().dropRun(runId);
   useReviewToolsUi.getState().dropRun(runId);
   useVerdictUndo.getState().dropRun(runId);
