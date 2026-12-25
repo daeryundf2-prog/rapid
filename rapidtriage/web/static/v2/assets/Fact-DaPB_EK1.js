@@ -1,0 +1,1 @@
+import{M as e}from"./runtime-1XonQ-OW.js";var t=e();function n({term:e,className:n,children:r}){return(0,t.jsxs)(t.Fragment,{children:[(0,t.jsx)(`dt`,{children:e}),(0,t.jsx)(`dd`,{className:n,children:r})]})}export{n as t};

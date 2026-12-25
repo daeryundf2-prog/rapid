@@ -24,8 +24,13 @@ function isRecord(value: unknown): value is RawRow {
   return typeof value === "object" && value !== null && !Array.isArray(value);
 }
 
-/** Cursor that resumes an index search at a row offset, per run and query. */
-const cursors = new Map<string, Map<number, string>>();
+/** WHY: cursors resume an index search at a row offset, and only the index build that issued them reads them right. */
+interface CursorTrail {
+  build: string | undefined;
+  readonly offsets: Map<number, string>;
+}
+
+const cursors = new Map<string, CursorTrail>();
 
 type Backend = "index" | "scan";
 const firstBackends = new Map<string, Promise<Backend | null>>();
@@ -38,7 +43,7 @@ export function resetSearchCursors(): void {
 }
 
 /** One index page and the server's notes on the query. */
-async function indexPage(
+async function cursorPage(
   runId: string,
   q: string,
   query: SearchPageQuery,
@@ -46,8 +51,10 @@ async function indexPage(
 ): Promise<{ readonly page: RawPage; readonly warnings: readonly string[] }> {
   const indexRequestedAt = Date.now();
   const key = `${runId}\u0000${q}`;
-  const known = cursors.get(key) ?? new Map<number, string>();
-  cursors.set(key, known);
+  // WHY: only a first page restarts the search; until then a refused cursor offset stays refused.
+  const trail = cursors.get(key) ?? { build: undefined, offsets: new Map<number, string>() };
+  if (!cursors.has(key)) cursors.set(key, trail);
+  const known = trail.offsets;
   let position = 0;
   let cursor: string | undefined;
   for (const [offset, value] of known) {
@@ -87,6 +94,11 @@ async function indexPage(
     known.set(position, cursor);
   }
   const page = await querySearchIndex(runId, { q, limit: query.limit, cursor }, signal);
+  if (query.offset === 0) {
+    // WHY: a refetched first page of the same build keeps the offset cursors; the pages below would walk up again.
+    if (page.indexBuild === undefined || page.indexBuild !== trail.build) known.clear();
+    trail.build = page.indexBuild;
+  }
   const end = query.offset + page.rows.length;
   const hasMore = page.nextCursor !== null && page.rows.length === query.limit;
   if (page.nextCursor) known.set(end, page.nextCursor);
@@ -107,6 +119,26 @@ async function indexPage(
     },
     warnings: page.warnings,
   };
+}
+
+const INDEX_CHANGED = "검색 색인이 바뀌었습니다. 처음부터 다시 검색하세요.";
+
+async function indexPage(
+  runId: string,
+  q: string,
+  query: SearchPageQuery,
+  signal: AbortSignal | undefined,
+): Promise<{ readonly page: RawPage; readonly warnings: readonly string[] }> {
+  try {
+    return await cursorPage(runId, q, query, signal);
+  } catch (error) {
+    const refused =
+      error instanceof ApiError &&
+      error.status === 400 &&
+      error.message.startsWith("커서가 이 질의에 맞지 않습니다");
+    if (!refused) throw error;
+    throw new Error(INDEX_CHANGED);
+  }
 }
 
 interface ScanResult {
@@ -217,7 +249,7 @@ async function searchPage(
         // No usable index (none yet, or unreadable): the bounded scan still answers.
         if (!isMissingIndex(error)) throw error;
         if (first === "index") {
-          throw new Error("검색 색인이 바뀌었습니다. 처음부터 다시 검색하세요.");
+          throw new Error(INDEX_CHANGED);
         }
         activity?.fallBack(search, error.status === 409 ? "corrupt" : "none");
       }

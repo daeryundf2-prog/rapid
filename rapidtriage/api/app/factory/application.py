@@ -58,7 +58,7 @@ from .console import _mount_console, _mount_manual
 from .middleware import (
     SecurityHeaders,
     _install_latency_telemetry,
-    _install_run_write_guard,
+    run_write_guard,
 )
 from .validation_errors import _install_validation_errors
 
@@ -191,10 +191,10 @@ def create_app(
         raise RuntimeError(f"{CASE_ACCESS_ENV} requires per-user tokens")
     if case_access_path:
         api.router.dependencies.append(Depends(case_access_dependency(Path(case_access_path).expanduser(), case_workspace, store)))
+    api.router.dependencies.append(Depends(run_write_guard(store)))
     api.state.auth_token = auth.expected_token
     api.state.case_db_roots = frozenset(case_db_roots or ())
 
-    _install_run_write_guard(api, store)
     _install_latency_telemetry(api)
     _install_auth(api, auth, DownloadLog(store.state_path), case_grants=bool(case_access_path))
     # Outermost: 413 for an oversized body, by Content-Length before auth or any route reads it,

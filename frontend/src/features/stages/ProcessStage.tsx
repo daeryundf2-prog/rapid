@@ -151,7 +151,7 @@ export function ProcessPage() {
             {errors === undefined ? null : (
               <>
                 <dt>오류</dt>
-                <dd>{formatCount(errors)}</dd>
+                <dd data-testid="process-run-errors">{formatCount(errors)}</dd>
               </>
             )}
           </dl>

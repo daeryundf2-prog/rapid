@@ -40,17 +40,10 @@ export function batchBarState(
   present: (key: string) => boolean,
   promptOpen = false,
 ): BatchBarState {
-  const count = selected.size;
+  let count = 0;
+  for (const key of selected) if (present(key)) count += 1;
   if (count === 0) return { visible: false, count };
-  let onScreen = false;
-  for (const key of selected) {
-    if (present(key)) {
-      onScreen = true;
-      break;
-    }
-  }
-  if (!onScreen) return { visible: false, count };
-  return { visible: count >= BATCH_BAR_MIN || promptOpen, count };
+  return { visible: selected.size >= BATCH_BAR_MIN || promptOpen, count };
 }
 
 export interface BatchBarProps {

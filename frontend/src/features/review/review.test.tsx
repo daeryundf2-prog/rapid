@@ -31,6 +31,7 @@ import {
   PROPAGATE_COMMAND,
   propagateReason,
   propagateTagsByHash,
+  propagationRows,
 } from "./gridTools";
 import { visibleTagNodes } from "./ReviewTagNodes";
 import { registerRowSource, resetRowSources } from "./rowSource";
@@ -526,6 +527,19 @@ describe("media blur, CSV notice, tag nodes", () => {
       "선택한 3행이 아직 불러오지 않은 페이지에 있습니다. 스크롤해 불러온 뒤 내보내세요.",
     );
     expect(CSV_COMMAND).toBe("grid.exportSelectionCsv");
+  });
+
+  it("leaves selected rows the filter hides out of the CSV and the tag propagation", () => {
+    const [shown, hidden] = [0, 1].map((n) =>
+      makeRow(makeRef("files", `/candidates/${n}`), { title: `f${n}` }),
+    );
+    if (!shown || !hidden) throw new Error("two rows expected");
+    const isShown = (key: string) => key === shown.rowKey;
+    registerRowSource({ getSelectedRows: () => [shown, hidden], isShown });
+    expect(propagationRows("selection")).toEqual([shown]);
+    const none = gridHost([hidden], { getSelectedRows: () => [hidden], isShown });
+    expect(csvReason(none)).toContain("지금 목록에 보이지 않습니다");
+    expect(csvReason(gridHost([shown], { getSelectedRows: () => [shown, hidden], isShown }))).toBeUndefined();
   });
 
   it("검토 tag nodes fall back to the review map's tags until the case tags are known", () => {

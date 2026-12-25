@@ -71,6 +71,15 @@ export function CaseDashboard({ runId }: { runId: string }) {
   };
 
   const evidenceLines = evidenceBriefing(briefing.data?.lines ?? []);
+  const briefingPending = !runFinished
+    ? "처리가 끝나면 브리핑이 표시됩니다."
+    : !completed
+      ? "처리가 끝까지 완료되지 않아 브리핑을 만들지 않았습니다."
+      : briefing.data !== undefined
+        ? null
+        : briefing.isError
+          ? `브리핑을 불러오지 못했습니다. ${briefing.error.message}`
+          : "브리핑을 불러오는 중입니다…";
   return (
     <div className="dash" data-testid="intake-pane">
       <div className="dash-head">
@@ -103,7 +112,7 @@ export function CaseDashboard({ runId }: { runId: string }) {
       <Briefing
         lines={evidenceLines}
         processLines={(briefing.data?.lines.length ?? 0) - evidenceLines.length}
-        ready={runFinished && briefing.data !== undefined}
+        pending={briefingPending}
         onOpen={(route) => {
           emit(intakeCardOpened(runId, "briefing"));
           navigate({

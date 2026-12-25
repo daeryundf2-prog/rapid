@@ -202,18 +202,20 @@ def build_aggregates(
     if histogram_spec is not None:
         histogram = _histogram_payload(buckets, histogram_spec, tz=tz, by_clock=by_clock, collapse=collapse, exact=exact, after_hours=after_hours)
         if gap_seconds is not None:
-            histogram["gaps"] = find_gaps(connection, gap_seconds, tz)
+            histogram["gaps"], histogram["gaps_truncated"] = find_gaps(connection, gap_seconds, tz)
     return facet_payload, histogram
 
 
-def find_gaps(connection: sqlite3.Connection, gap_seconds: int, tz: dt.tzinfo) -> list[dict[str, object]]:
-    """Silent stretches of at least ``gap_seconds`` between consecutive times of ``temp.m`` (SQL window)."""
+def find_gaps(connection: sqlite3.Connection, gap_seconds: int, tz: dt.tzinfo) -> tuple[list[dict[str, object]], bool]:
+    """Silent stretches of at least ``gap_seconds`` between consecutive times of ``temp.m`` (SQL window), earliest
+    ``MAX_GAPS`` first; and whether later ones were left out."""
     rows = connection.execute(
         "SELECT previous, ts FROM (SELECT ts, LAG(ts) OVER (ORDER BY ts) AS previous FROM (SELECT DISTINCT ts FROM temp.m WHERE ts IS NOT NULL)) "
         "WHERE previous IS NOT NULL AND ts - previous >= ? ORDER BY ts LIMIT ?",
-        (gap_seconds * 1000, MAX_GAPS),
+        (gap_seconds * 1000, MAX_GAPS + 1),
     ).fetchall()
-    return [{"start": ms_to_iso(int(a), tz), "end": ms_to_iso(int(b), tz), "seconds": (int(b) - int(a)) // 1000} for a, b in rows]
+    gaps = [{"start": ms_to_iso(int(a), tz), "end": ms_to_iso(int(b), tz), "seconds": (int(b) - int(a)) // 1000} for a, b in rows[:MAX_GAPS]]
+    return gaps, len(rows) > MAX_GAPS
 
 
 EMPTY_FACETS = {"domain": [], "collection": [], "artifact_type": [], "ts_kind": [], "actor": [], "computer": [], "unlisted_values": {}}

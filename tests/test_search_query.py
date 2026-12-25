@@ -6,9 +6,11 @@ import bisect
 import datetime as dt
 import random
 import re
+import sqlite3
 import tempfile
 import threading
 import unittest
+from contextlib import closing
 from pathlib import Path
 from unittest import mock
 
@@ -21,6 +23,7 @@ from rapidtriage.core.search_index.engine import (
     run_count,
     run_query,
 )
+from rapidtriage.core.search_index.engine.compiler import CompileContext, Compiler
 from rapidtriage.core.search_index.engine.values import resolve_time
 from rapidtriage.core.search_index.query import (
     MAX_CLAUSES,
@@ -31,7 +34,7 @@ from rapidtriage.core.search_index.query import (
     parse_query,
     required_literal,
 )
-from rapidtriage.core.search_index.schema import INDEX_FILE_NAME
+from rapidtriage.core.search_index.schema import INDEX_FILE_NAME, TOKENIZER_TRIGRAM
 from rapidtriage.core.search_index.textutil import ms_to_iso
 from tests.search_index_fixture import build_fixture_run
 
@@ -349,6 +352,19 @@ class QueryEngineTests(unittest.TestCase):
         self.assertEqual(hourly["bucket_seconds"], 3600)
         self.assertEqual(len(hourly["buckets"]), 24)
 
+    def test_gaps_past_the_limit_are_flagged(self) -> None:
+        full = self.run_q("gap:>=6h", collapse=False, histogram="auto")["histogram"]
+        self.assertFalse(full["gaps_truncated"])
+        with mock.patch.object(engine.aggregates, "MAX_GAPS", len(full["gaps"]) - 1):
+            cut = self.run_q("gap:>=6h", collapse=False, histogram="auto")["histogram"]
+        self.assertEqual(cut["gaps"], full["gaps"][:-1])
+        self.assertTrue(cut["gaps_truncated"])
+
+    def test_data_field_says_letters_outside_a_z_keep_their_case(self) -> None:
+        note = "영문자(A~Z)가 아닌 글자는"
+        self.assertTrue(any(note in warning for warning in self.run_q("data.TargetUserName:ÉMILE")["query"]["parsed"]["warnings"]))
+        self.assertFalse(any(note in warning for warning in self.run_q("data.TargetUserName:SY*")["query"]["parsed"]["warnings"]))
+
     def test_cursor_round_trip_and_previous_page(self) -> None:
         q = "in:(files, docs, artifacts, indicators, analysis)"
         for collapse, sort in ((True, "relevance"), (False, "ts"), (True, "-ts"), (True, "path")):
@@ -473,6 +489,28 @@ class QueryEngineTests(unittest.TestCase):
         self.assertTrue(stopped["truncated"])
         self.assertLess(stopped["done"], 3)
 
+    def test_count_terms_do_not_share_query_state(self) -> None:
+        hashset = Path(self.temp.name) / "count-terms-hide.db"
+        with closing(sqlite3.connect(hashset)) as connection:
+            connection.execute("CREATE TABLE hash_entry (algorithm TEXT NOT NULL, value TEXT NOT NULL, PRIMARY KEY (algorithm, value)) WITHOUT ROWID")
+            connection.execute("INSERT INTO hash_entry VALUES ('sha256', ?)", (self.fixture["exe_hashes"]["sha256"].lower(),))
+            connection.commit()
+        marks = [{"collection": "artifacts", "kind": "eventlog", "locator": "/artifacts/0", "status": "relevant", "tags": ["북마크"], "note": ""}]
+        options = SearchOptions(hide_hashsets=["hs-count-terms"])
+        terms = [{"q": q} for q in ("re:/AnyDesk/i", "re:/급여\\s*대장/", "review:relevant", "tag:북마크 OR review:relevant", "AnyDesk")]
+
+        def count(selected: list[dict[str, str]]) -> list[dict[str, object]]:
+            return run_count(
+                self.index, self.meta, selected, options, offset=0, budget=Budget(15),
+                review_provider=lambda: marks, hashset_resolver={"hs-count-terms": hashset}.get,
+            )["items"]
+
+        together = count(terms)
+        alone = [count([term])[0] for term in terms]
+        self.assertEqual([item.get("error") for item in together], [None] * len(terms))
+        self.assertEqual([item["count"] for item in together], [item["count"] for item in alone])
+        self.assertEqual(alone[1]["count"], 4)
+
     @unittest.skipUnless(HAS_FASTAPI, "fastapi is required")
     def test_concurrency_limit(self) -> None:
         limiter = QueryLimiter(4)
@@ -485,6 +523,39 @@ class QueryEngineTests(unittest.TestCase):
                 pass
         with limiter.slot("r"):
             pass
+
+
+class AroundReferenceTimeTests(unittest.TestCase):
+    def compile_around(self, times: list[int], q: str) -> tuple[set[int], CompileContext]:
+        connection = sqlite3.connect(":memory:")
+        self.addCleanup(connection.close)
+        connection.execute("CREATE TABLE search_doc (doc_id INTEGER PRIMARY KEY, group_id INTEGER, ts INTEGER, locator TEXT, collection TEXT, kind TEXT)")
+        connection.executemany(
+            "INSERT INTO search_doc VALUES (?, 1, ?, '/artifacts/0', 'artifacts', 'eventlog')", [(index + 1, ts) for index, ts in enumerate(times)]
+        )
+        ctx = CompileContext(connection=connection, tokenizer=TOKENIZER_TRIGRAM, tz=dt.timezone.utc, ref_ms=None, options=SearchOptions())
+        root = parse_query(q).root
+        assert root is not None
+        sql, params = Compiler(ctx).compile(root)
+        found = {int(row[0]) for row in connection.execute(f"SELECT doc_id FROM search_doc d WHERE {sql}", params)}
+        return found, ctx
+
+    def test_every_time_of_the_reference_row_is_searched(self) -> None:
+        hour = 3_600_000
+        times = [index * hour for index in range(40)]
+        for q in ("around:(1, 1m)", "around:(artifacts:eventlog/artifacts/0, 1m)"):
+            with self.subTest(q=q):
+                found, ctx = self.compile_around(times, q)
+                self.assertEqual(found, set(range(1, 41)))
+                self.assertEqual(ctx.time_range, (-60_000, 39 * hour + 60_000))
+                self.assertFalse(any(warning.startswith("around:") for warning in ctx.warnings))
+
+    def test_spans_past_the_limit_are_named(self) -> None:
+        hour = 3_600_000
+        with mock.patch.object(engine.compiler, "AROUND_MAX_SPANS", 3):
+            found, ctx = self.compile_around([0, 60_000, 5 * hour, 9 * hour, 13 * hour], "around:(1, 5m)")
+        self.assertEqual(found, {1, 2, 3, 4})
+        self.assertIn("around: 기준 시각 5개의 주변 구간 4개 중 이른 3개 구간만 찾습니다", ctx.warnings)
 
 
 if __name__ == "__main__":

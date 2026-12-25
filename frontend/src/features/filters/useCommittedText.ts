@@ -13,10 +13,10 @@ export function useCommittedText(
   const commitRef = useRef(onCommit);
   commitRef.current = onCommit;
   useEffect(() => {
-    if (value !== committed.current) {
-      committed.current = value;
-      setText(value);
-    }
+    const own = committed.current;
+    if (value === own || value === own.trim()) return;
+    committed.current = value;
+    setText(value);
   }, [value]);
   useEffect(() => {
     if (manual || text === committed.current) return;

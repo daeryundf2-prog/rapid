@@ -9,7 +9,7 @@ import {
   optimisticPatch,
   storeNotice,
 } from "../reviewActions";
-import type { GridCommandHost } from "./host";
+import { type GridCommandHost, shownSelectedRows } from "./host";
 
 /** The grid's own selection as the verdict scope's context (equal to the shell's mirror in the app). */
 export function gridScopeContext(host: GridCommandHost, ctx: CommandContext): CommandContext {
@@ -50,7 +50,7 @@ export async function runExtractRows(host: GridCommandHost, rows: GridRow[]): Pr
 
 /** Apply a batch mark with optimistic update + rollback and a Korean error toast. */
 export async function runBatch(host: GridCommandHost, action: BatchAction, tag?: string): Promise<boolean> {
-  return runMark(host, host.getSelectedRows(), action, tag);
+  return runMark(host, shownSelectedRows(host), action, tag);
 }
 
 async function runMark(
@@ -83,7 +83,7 @@ async function runMark(
 
 /** Batch note (X5): one note on every selected row, optimistic on `fields.note`. */
 export async function runNote(host: GridCommandHost, note: string): Promise<boolean> {
-  const rows = host.getSelectedRows();
+  const rows = shownSelectedRows(host);
   if (rows.length === 0 || !host.runId) return false;
   const text = note.trim();
   const rollback = host.patchRows(

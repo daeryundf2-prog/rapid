@@ -13,6 +13,11 @@ from .recovered_root import (
     recovered_inventory_fingerprint,
 )
 
+NATIVE_PARTITION_TOOL = "native-mbr-gpt"
+# WHY: which tool wrote the evidence copies of a folder, as its stage record states it.
+BUILT_IN_READER, SLEUTH_KIT, TOOL_UNKNOWN = "built-in", "sleuth-kit", "unknown"
+EARLIER_OUTPUT_PENDING = "earlier_output_pending"
+
 
 def build_tsk_recover_recovery_scope() -> dict[str, object]:
     """Document the explicit tsk_recover recovery scope used by every extraction.
@@ -94,6 +99,20 @@ def tsk_recover_tool_inputs_match(tool_inputs: Mapping[str, object]) -> bool:
     if list(recovery_scope.get("flags") or []) != list(TSK_RECOVER_SCOPE_FLAGS):
         return False
     return str(tool_inputs.get("recovery_tool") or "") == "tsk_recover"
+
+
+def recorded_tool(checkpoint: Mapping[str, object]) -> str:
+    """The tool ``checkpoint`` names for the files of its folder, ``TOOL_UNKNOWN`` when it names none."""
+    pending = checkpoint.get(EARLIER_OUTPUT_PENDING)
+    if pending:
+        return str(pending)
+    tool_inputs = checkpoint.get("tool_inputs")
+    if isinstance(tool_inputs, Mapping):
+        if tool_inputs.get("partition_tool") == NATIVE_PARTITION_TOOL:
+            return BUILT_IN_READER
+        if tool_inputs.get("recovery_tool") == "tsk_recover":
+            return SLEUTH_KIT
+    return TOOL_UNKNOWN
 
 
 def e01_checkpoint_resume_ready(
