@@ -732,9 +732,7 @@ class RecycleBinPathTests(unittest.TestCase):
         """libfsntfs: only Windows names "cannot end with a . (dot) or ' ' (space)"; a POSIX name such as "report.txt " can."""
         path = "C:\\data\\report.txt "
         name = (path + "\0").encode("utf-16le")
-        with tempfile.TemporaryDirectory() as tmp:
-            Path(tmp, "$IABCDEF.txt").write_bytes(struct.pack("<QQQI", 2, 8, synth.ticks(1), len(name) // 2) + name)
-            parsed = filesystem.recycle_bin.parse_recycle_bin_i_file(Path(tmp, "$IABCDEF.txt"))
+        parsed = filesystem.recycle_bin.parse_recycle_bin_i_data(struct.pack("<QQQI", 2, 8, synth.ticks(1), len(name) // 2) + name)
         self.assertEqual((parsed["original_path"], parsed["metadata_status"]), (path, "parsed"))
 
 

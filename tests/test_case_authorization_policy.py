@@ -12,6 +12,7 @@ from rapidtriage.core.artifact_export import ARTIFACT_EXPORT_MANIFEST_NAME
 from rapidtriage.core.jobs import RunJob, RunJobStore, RunRequest
 from rapidtriage.core.run import RunModeError
 from tests import crash_log_sandbox  # noqa: F401 - crash reports stay in a temp dir
+from tests.free_port import unused_port
 
 ENV = "RAPIDTRIAGE_CASE_ACCESS_FILE"
 OWN = "case-synthetic-a"
@@ -255,15 +256,15 @@ def test_remote_per_user_server_requires_case_policy_before_start(tmp_path, monk
     starts = []
     monkeypatch.setitem(sys.modules, "uvicorn", types.SimpleNamespace(run=lambda *a, **k: starts.append(k)))
     with pytest.raises(RuntimeError, match=ENV):
-        run_web_server("0.0.0.0", 8899, remote=True)
+        run_web_server("0.0.0.0", unused_port(), remote=True)
     grants = tmp_path / "case-grants.json"
     grants.write_text('{"cases":[]}', encoding="utf-8")
     monkeypatch.setenv(ENV, str(grants))
     with pytest.raises(RuntimeError, match=ENV):
-        run_web_server("0.0.0.0", 8899, remote=True)
+        run_web_server("0.0.0.0", unused_port(), remote=True)
     assert starts == []
     grants.write_text('{"cases":{}}', encoding="utf-8")
-    assert run_web_server("0.0.0.0", 8899, remote=True) == 0
+    assert run_web_server("0.0.0.0", unused_port(), remote=True) == 0
     assert len(starts) == 1
 
 def test_historic_link_without_source_binding_cannot_deliver_run_outputs(fixture):

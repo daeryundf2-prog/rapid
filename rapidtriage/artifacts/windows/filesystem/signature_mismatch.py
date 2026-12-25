@@ -5,6 +5,7 @@ from __future__ import annotations
 import datetime as dt
 from collections.abc import Iterable, Mapping
 from pathlib import Path
+from typing import NamedTuple
 
 from ....core import collection_index
 from ....core.content_signatures import (
@@ -62,7 +63,7 @@ def collect_signature_mismatch_artifacts(root: Path) -> Iterable[ArtifactRecord]
     refusals: list[ArtifactRecord] = []
     unreadable: list[Path] = []
     paths = sorted_evidence_files(root)
-    for checked, (path, source) in enumerate(read_ahead(paths, _scanned_source)):
+    for checked, (path, head) in enumerate(read_ahead(paths, _scanned_head)):
         if checked and checked % PROVIDER_SCAN_REPORT_EVERY == 0:
             # Mismatch rows are buffered until the totals are known: this message is the
             # scan's only progress (about an hour on a full Windows volume).
@@ -79,10 +80,10 @@ def collect_signature_mismatch_artifacts(root: Path) -> Iterable[ArtifactRecord]
             stats[skip_counter] += 1
             continue
         expected_kinds = _expected_kinds(path)
-        if source is None:
+        if head is None:
             unreadable.append(path)
             continue
-        blob, hashes, refused = source
+        blob, hashes, refused = head.source
         if not blob:
             stats["skipped_empty"] += 1
             continue
@@ -90,8 +91,7 @@ def collect_signature_mismatch_artifacts(root: Path) -> Iterable[ArtifactRecord]
             stats["skipped_recycle_bin_index_or_data"] += 1
             continue
         stats["files_scanned"] += 1
-        content = sniff_content_kind(blob)
-        mismatch_direction = _signature_mismatch_direction(actual_extension, expected_kinds, content)
+        content, mismatch_direction = head.content, head.mismatch_direction
         if not mismatch_direction:
             if expected_kinds is None:
                 stats["skipped_extension_without_rule"] += 1
@@ -129,19 +129,32 @@ def _expected_kinds(path: Path) -> frozenset[str] | None:
     return None if path.name.lower() in WINDOWS_MEMORY_FILE_NAMES else SIGNATURE_EXPECTED_KINDS_BY_EXTENSION.get(path.suffix.lower())
 
 
-def _scanned_source(path: Path) -> HashedPrefix | None:
-    """The head of a file to check, with the hashes of a mismatch from the same open; ``None`` when it cannot be opened."""
+class _Head(NamedTuple):
+    source: HashedPrefix
+    content: Mapping[str, object]
+    mismatch_direction: str
+
+
+def _scanned_head(path: Path) -> _Head | None:
+    """The start of a file to check and what it is, with the hashes of a mismatch from the same open; ``None`` when it cannot be opened."""
     extension = path.suffix.lower()
+    content: Mapping[str, object] = {}
+    direction = ""
     if _signature_skip_counter(path.name, extension):
-        return HashedPrefix(b"", {}, [])
+        return _Head(HashedPrefix(b"", {}, []), content, direction)
 
     def mismatched(blob: bytes) -> bool:
-        return bool(blob and _signature_mismatch_direction(extension, _expected_kinds(path), sniff_content_kind(blob)))
+        nonlocal content, direction
+        if blob:
+            content = sniff_content_kind(blob)
+            direction = _signature_mismatch_direction(extension, _expected_kinds(path), content)
+        return bool(direction)
 
     try:
-        return read_hashed_prefix(path, SIGNATURE_SCAN_LIMIT, wanted=mismatched)
+        source = read_hashed_prefix(path, SIGNATURE_SCAN_LIMIT, wanted=mismatched)
     except OSError:
         return None
+    return _Head(source, content, direction)
 
 
 def _signature_skip_counter(name: str, actual_extension: str) -> str:

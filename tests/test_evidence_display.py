@@ -107,7 +107,9 @@ def test_a_moved_run_shows_the_recorded_and_the_present_path_alike(tmp_path: Pat
     moved = {**summary, "root": source["analysis_root"], "recorded_output_dir": recorded, "source": source}
     display = EvidenceDisplay.for_run(moved)
     assert display.show(recorded + r"\_disk_image\filesystem\_deleted_mft\31-a_b.txt") == r"kim.dd › \Users\kim\a?b.txt"
-    assert display.show(f"{root.as_posix()}/_deleted_mft/31-a_b.txt") == "kim.dd › /Users/kim/a?b.txt"
+    # The volume is a Windows one: only a path that Windows itself wrote with "/" keeps it.
+    present = "/Users/kim/a?b.txt" if root.drive else r"\Users\kim\a?b.txt"
+    assert display.show(f"{root.as_posix()}/_deleted_mft/31-a_b.txt") == f"kim.dd › {present}"
 
 
 def test_the_console_view_names_every_recovered_copy_once(tmp_path: Path) -> None:
