@@ -16,7 +16,8 @@ import { ZoneTime } from "../../components/ZoneTime";
 import type { Route } from "../../router";
 import { useRoute, useTimezone } from "../../state/hooks";
 import { formatGridTime, zoneShort } from "../../utils/time";
-import { DERIVED_TABLE_IDS, type DerivedSort, type DerivedTableId, errorText, isDerivedTable } from "./api";
+import { errorText } from "../viewer/useAsync";
+import { DERIVED_TABLE_IDS, type DerivedSort, type DerivedTableId, isDerivedTable } from "./api";
 import { OriginalRows } from "./OriginalRows";
 import { useDerivedStore } from "./store";
 import {

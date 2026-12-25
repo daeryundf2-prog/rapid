@@ -17,6 +17,7 @@ import {
   updateCaseTag,
 } from "../../api/reviewTools";
 import { ensureRunCaseDb, notifyReviewApplied, onReviewApplied } from "../grid/reviewActions";
+import { errorText } from "../viewer/useAsync";
 import { currentReviewer } from "./author";
 
 export type TagLoadStatus = "idle" | "loading" | "ready" | "error";
@@ -56,10 +57,6 @@ export function sortTags(tags: readonly CaseTag[]): CaseTag[] {
     if (a.kind !== b.kind) return a.kind === "system" ? -1 : 1;
     return collator.compare(a.name, b.name);
   });
-}
-
-function errorText(error: unknown): string {
-  return error instanceof Error && error.message ? error.message : String(error);
 }
 
 const pending = new Map<string, Promise<CaseTag[]>>();
