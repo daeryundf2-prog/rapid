@@ -6,7 +6,7 @@
  */
 
 import { useMutation, useQueryClient } from "@tanstack/react-query";
-import { useId, useMemo, useState } from "react";
+import { useId, useState } from "react";
 import { announce } from "../../a11y";
 import { type AnalysisKind, startAnalysis } from "../../api/analyses";
 import { Icon } from "../../icons";
@@ -50,7 +50,7 @@ export function AnalysisDialog({
   }));
   const [touched, setTouched] = useState<Set<string>>(() => new Set(Object.keys(preset ?? {})));
   const [attempted, setAttempted] = useState(false);
-  const errors = useMemo(() => validateAnalysisForm(kind, form, { runId }), [kind, form, runId]);
+  const errors = validateAnalysisForm(kind, form, { runId });
   const locatorCount = formLocators(form).length;
   const maxItems = Number(typeof form.max_items === "string" ? form.max_items.trim() : "");
   // Server-side validation (422) per field, cleared once that field changes.

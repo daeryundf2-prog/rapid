@@ -6,7 +6,7 @@
  * applies them on the server where it can (artifacts · files · timeline).
  */
 
-import { useId, useMemo, useState } from "react";
+import { useId, useState } from "react";
 import { useTimezone } from "../../state/hooks";
 import { useAppStore } from "../../state/store";
 import { emit, filterApplied } from "../../telemetry/telemetry";
@@ -39,7 +39,7 @@ export function IncidentRange() {
   const { timezone } = useTimezone();
   // The analysis jobs the shell already polls (status-bar chip / tree): no request of our own.
   const analyses = useAnalysisStore((s) => (s.runId === runId ? s.analyses : null));
-  const incident = useMemo(() => incidentFromAnalyses(analyses ?? []), [analyses]);
+  const incident = incidentFromAnalyses(analyses ?? []);
   const [manual, setManual] = useState<string | null>(null);
   const [valid, setValid] = useState(true);
   const [span, setSpan] = useState(6);
