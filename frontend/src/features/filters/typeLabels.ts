@@ -40,6 +40,7 @@ export const UNLISTED_TYPE_LABELS: Readonly<Record<string, string>> = {
   "userassist-entry": "UserAssist 실행 기록",
   "srum-app-usage": "SRUM 앱 사용량",
   "srum-network-usage": "SRUM 네트워크 사용량",
+  "srum-app-resource-usage": "SRUM 앱 자원 사용량",
   "shellbag-native-candidate": "ShellBags 후보",
   "windows-account-lifecycle": "Windows 계정 수명 주기",
   "memory-minidump": "메모리 미니덤프",
