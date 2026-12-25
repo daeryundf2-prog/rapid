@@ -126,12 +126,12 @@ const INDEX_CHANGED = "검색 색인이 바뀌었습니다. 처음부터 다시 
 
 async function indexPage(
   runId: string,
-  q: string,
+  plan: IndexPlan,
   query: SearchPageQuery,
   signal: AbortSignal | undefined,
 ): Promise<{ readonly page: RawPage; readonly warnings: readonly string[] }> {
   try {
-    return await cursorPage(runId, q, query, signal);
+    return await cursorPage(runId, plan, query, signal);
   } catch (error) {
     const refused =
       error instanceof ApiError &&
