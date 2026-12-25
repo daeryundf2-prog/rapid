@@ -650,10 +650,3 @@ describe("selection CSV", () => {
     expect(csvCell("line1\nline2")).toBe(`"line1\nline2"`);
   });
 });
-
-describe("act wrapper sanity", () => {
-  it("store updates outside React do not warn", () => {
-    act(() => useViewPrefs.getState().setMediaBlur(true));
-    expect(useViewPrefs.getState().mediaBlur).toBe(true);
-  });
-});

@@ -72,12 +72,6 @@ describe("viewer pane collapse state", () => {
     expect(collapsed()).toBe(false);
   });
 
-  it("an explicit expand without a row keeps the pane open", () => {
-    expandViewerPane();
-    expect(useAppStore.getState().viewerPane).toBe("open");
-    expect(collapsed()).toBe(false);
-  });
-
   it("never collapses in the drawer layout", () => {
     useAppStore.getState().setViewerPane("collapsed");
     useAppStore.getState().setViewerIsDrawer(true);

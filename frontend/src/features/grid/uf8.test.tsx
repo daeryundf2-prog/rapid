@@ -135,6 +135,19 @@ describe("evidence tail (Q-F15)", () => {
     expect(text).toContain("windows-eventlog v2.1");
     expect(text).toContain(TAIL_REASONS.origin);
     for (const dd of within(block).getAllByRole("definition")) expect(dd.textContent?.trim()).not.toBe("—");
+
+    cleanup();
+    const unversioned = artifactRow("eventlog-event", {});
+    render(
+      <EvidenceTail
+        target={{ runId: "r1", ref: unversioned.ref, sourcePath: "C:/e/Security.evtx" }}
+        row={unversioned}
+        onOpenHex={() => {}}
+      />,
+    );
+    const missing = screen.getByTestId("evidence-info-empty");
+    expect(missing.querySelector("summary")?.textContent).toBe("값 없음 5/7");
+    expect(Array.from(missing.querySelectorAll("dt")).map((dt) => dt.textContent)).toContain("파서 버전");
   });
 
   it("a timeline row links to its source artifact row", () => {

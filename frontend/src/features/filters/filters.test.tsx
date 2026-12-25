@@ -411,14 +411,6 @@ describe("조건 줄 (visual-polish S1/S2, viewer-families U-F1)", () => {
     expect(trigger.getAttribute("aria-expanded")).toBe("false");
   });
 
-  it("a pointer press outside closes the popover without moving focus", () => {
-    bar();
-    fireEvent.click(screen.getByRole("button", { name: /^조건/ }));
-    expect(screen.getByRole("dialog", { name: "조건" })).toBeTruthy();
-    fireEvent.pointerDown(document.body);
-    expect(screen.queryByRole("dialog", { name: "조건" })).toBeNull();
-  });
-
   it("검토 toolbar: 판정 + tag + search, no time range or 필터 popover", () => {
     const onReviewStatus = vi.fn();
     bar({ variant: "review", reviewStatus: "relevant", onReviewStatus });

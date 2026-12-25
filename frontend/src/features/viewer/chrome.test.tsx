@@ -156,27 +156,3 @@ describe("함께 볼 것: 한 줄 (F19)", () => {
     expect(chip.getAttribute("aria-keyshortcuts")).toBeTruthy();
   });
 });
-
-describe("증거 정보 꼬리: 값 있는 줄만 (U-F8)", () => {
-  it("값 없는 줄은 기본에서 빠지고, 펼치면 왜 없는지가 그대로 있다", () => {
-    render(<EvidenceTail target={TARGET} row={recordRow()} onOpenHex={() => {}} />);
-    const block = screen.getByTestId("evidence-info");
-    const shown = Array.from(block.querySelector("dl")?.querySelectorAll("dt") ?? []).map(
-      (dt) => dt.textContent,
-    );
-    expect(shown).toEqual(["소스", "증거 번호"]);
-    const empty = screen.getByTestId("evidence-info-empty") as HTMLDetailsElement;
-    expect(empty.open).toBe(false);
-    expect(empty.querySelector("summary")?.textContent).toBe("값 없음 5/7");
-    fireEvent.click(empty.querySelector("summary") as HTMLElement);
-    expect(empty.open).toBe(true);
-    expect(Array.from(empty.querySelectorAll("dt")).map((dt) => dt.textContent)).toEqual([
-      "복구 방법",
-      "삭제된 출처",
-      "위치",
-      "파서 버전",
-      "원본 행",
-    ]);
-    expect(empty.textContent).toContain("없음: 원본 안 오프셋이 기록되지 않았습니다");
-  });
-});

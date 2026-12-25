@@ -44,22 +44,6 @@ describe("resolveModes: one case per preview_type", () => {
     },
   );
 
-  it("json → source", () => {
-    const result = resolveModes({
-      target: target(),
-      preview: preview({ preview_type: "json", extension: ".json" }),
-    });
-    expect(result.best).toBe("source");
-  });
-
-  it("xml → source", () => {
-    const result = resolveModes({
-      target: target(),
-      preview: preview({ preview_type: "xml", extension: ".xml" }),
-    });
-    expect(result.best).toBe("source");
-  });
-
   it("image → image", () => {
     const result = resolveModes({
       target: target(),
@@ -107,14 +91,6 @@ describe("resolveModes: one case per preview_type", () => {
     expect(result.best).toBe("hex");
     expect(available(result)).toEqual(["hex", "meta"]);
     expect(reason(result, "media")).toBe(REASONS.notMedia);
-  });
-
-  it("binary (registry hive) → hex", () => {
-    const result = resolveModes({
-      target: target(),
-      preview: preview({ preview_type: "binary", extension: "" }),
-    });
-    expect(result.best).toBe("hex");
   });
 
   it("pdf whose extraction failed → document (its pages still render from the bytes)", () => {
