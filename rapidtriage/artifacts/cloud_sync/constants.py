@@ -5,7 +5,7 @@ from __future__ import annotations
 import re
 
 PARSER = "cloud-sync-clients"
-PARSER_VERSION = "cloud-sync-clients-v2"
+PARSER_VERSION = "cloud-sync-clients-v4"
 
 CLIENT_LABELS: dict[str, str] = {
     "onedrive": "OneDrive",
@@ -84,11 +84,15 @@ BARE_DRIVE_RE = re.compile(r"^[A-Za-z]:\\?$")
 # checked in this order: a "DeleteUploadedFile" function is a delete; "SharedFolder" and "SharePoint"
 # are not a share; "Dehydrate" (free local space) is not a download; "RemoveFromCache" is not a delete.
 OPERATION_PATTERNS: tuple[tuple[str, re.Pattern[str]], ...] = (
-    ("share", re.compile(r"(?:un)?shar(?:e|es|ing)")),
+    ("share", re.compile(r"shar(?:e|es|ing)")),
     ("delete", re.compile(r"delete[ds]?|deleting|deletion|recycle[ds]?|recycling|remove[ds]?|removing|removal")),
     ("rename", re.compile(r"rename[ds]?|renaming|move[ds]?|moving")),
     ("upload", re.compile(r"upload(?:s|ed|ing|er)?")),
     ("download", re.compile(r"download(?:s|ed|ing|er)?|hydrat(?:e|es|ed|ing|ion)")),
+)
+# Sharing that ended, matched against the tokens joined by spaces: "UnshareItem", "StopSharing", "remove_share_link".
+ENDED_SHARING_RE = re.compile(
+    r"\b(?:unshar(?:e|es|ed|ing)|(?:stop(?:s|ped|ping)?|remov(?:e|es|ed|ing)|revok(?:e|es|ed|ing)|delet(?:e|es|ed|ing)) shar(?:e|es|ing))\b"
 )
 # Compound vendor words that would otherwise split into operation tokens.
 OPERATION_COMPOUNDS = re.compile(r"(?i)sharepoint|onedrive")

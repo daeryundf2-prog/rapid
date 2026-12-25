@@ -101,8 +101,10 @@
 - The log of the older Google Drive client (`sync_log.log` of Google Drive and Backup and Sync, with
   rotated files) gives rows for account sign-in and sign-out, files appearing, renamed or deleted in
   the sync folder, finished uploads, downloads and deletions, sharing set and ended, and uploads without a
-  recorded end, with the log's own time zone, the file's MD5 and modified time where logged. Lines in
-  an unknown format are counted on the client's inventory row.
+  recorded end, with the log's own time zone, the file's MD5 and modified time where logged. A deletion
+  in the folder and the use of the share menu name the later line that completed them (`completed_at`,
+  `linked_line`) or say that no completion is recorded. The account row has the first and last sign-in
+  and the sign-out. Lines in an unknown format are counted on the client's inventory row.
 - The FAT and exFAT reader was compared with Sleuth Kit on 17 public images of real sticks, camera cards
   and test volumes (7,363 files). From the NIST Data Leakage media it returns all 5 documents of the
   exFAT stick and all 17 deleted documents of the quick-formatted FAT32 stick, equal by SHA-1. See
@@ -1250,6 +1252,8 @@
   and the number is kept as text. The same goes for an infinite number, and for such a number in a CSV cell.
 - A cut or damaged AI chat export (`conversations.json`, `.jsonl`) was left out without a word. The messages before the
   break are kept, and a `collection-error` row names the file. A cut `$MFT` or `$UsnJrnl` JSON export keeps its rows too.
+- OneDrive log and Dropbox history events that end sharing were listed as 공유, or as 삭제 for a removed Dropbox
+  share. They are listed as 공유 해제.
 - Dropbox history events whose name RapidTriage does not know were left out. They are listed as 알 수 없는 동작 with
   their path and time, and the client's inventory row counts them by name.
 - The volume label of an exFAT or FAT card and `$BadBlockFile` of a Mac volume were listed as empty files.
