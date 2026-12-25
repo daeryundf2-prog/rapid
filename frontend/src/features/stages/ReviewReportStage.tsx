@@ -271,8 +271,6 @@ export function ReportPage() {
 
       <details
         className="stage-section report-outputs"
-        id="report-outputs"
-        tabIndex={-1}
         open={outputsOpen}
         onToggle={(event) => setOutputsOpen(event.currentTarget.open)}
       >

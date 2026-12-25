@@ -67,7 +67,7 @@
 }
 
 .dash-briefing-list {
-  columns: 2 26rem;
+  columns: 2 18rem;
   column-gap: var(--space-5);
   margin: 0;
   padding: 0;
@@ -78,9 +78,8 @@
   break-inside: avoid;
   padding-block-end: var(--space-2);
   display: flex;
-  flex-wrap: wrap;
-  align-items: center;
-  gap: var(--space-2) var(--space-3);
+  align-items: baseline;
+  gap: var(--space-3);
 }
 
 .dash-briefing-chip {
@@ -497,6 +496,10 @@ textarea.dash-input {
   margin: 0;
   color: var(--text-muted);
   font-size: var(--fs-table-aux);
+}
+
+.dash-case-evidence tbody th {
+  white-space: nowrap;
 }
 
 .dash-run-list,
