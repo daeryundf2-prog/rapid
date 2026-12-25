@@ -64,60 +64,6 @@ from ..viewer_core import (
 )
 
 
-def build_run_output_preview(*, run_id: str, output_name: str, output_path: Path) -> dict[str, object]:
-    payload = build_source_preview(run_id, output_path)
-    preview_limit = int(payload.get("viewer_sandbox", {}).get("max_inline_text_chars") or 20000)
-    payload.update(
-        {
-            "command": "run-output-preview",
-            "output_name": output_name,
-            "download_url": f"/api/runs/{run_id}/outputs/{quote(output_name)}/file",
-            "metadata_url": f"/api/runs/{run_id}/outputs/{quote(output_name)}/preview",
-            "search_url": "",
-            "viewer_actions": [
-                {
-                    "id": "download-output",
-                    "label": "Download output",
-                    "url": f"/api/runs/{run_id}/outputs/{quote(output_name)}/file",
-                    "purpose": "Open the run output file that backs this workflow stage.",
-                    "heavy": False,
-                },
-                {
-                    "id": "open-run-summary",
-                    "label": "Open run summary",
-                    "url": f"/api/runs/{run_id}/summary",
-                    "purpose": "Check workflow stage status and output provenance before citing this output.",
-                    "heavy": False,
-                },
-            ],
-            "output_preview_profile": {
-                "profile_version": "run-output-preview-v1",
-                "output_name": output_name,
-                "output_path": str(output_path),
-                "preview_type": payload.get("preview_type") or "binary",
-                "bounded": True,
-                "max_inline_text_chars": preview_limit,
-                "download_url": f"/api/runs/{run_id}/outputs/{quote(output_name)}/file",
-                "reportability_decision": {
-                    "decision": "run-output-preview-is-review-aid",
-                    "allowed_use": "analyst-output-verification-and-workflow-handoff",
-                    "required_before_report": [
-                        "verify source row or artifact provenance inside the output",
-                        "check workflow stage warning_messages and parser limitations",
-                        "cite source evidence rather than this preview when possible",
-                    ],
-                },
-            },
-        }
-    )
-    payload["viewer_limitations"] = [
-        "처리 결과 파일의 일부만 읽기 전용으로 보여 줍니다.",
-        "잘려 보이면 전체 파일을 내려받아 확인하세요.",
-        "보고서에는 이 미리보기가 아니라 원본 기록의 위치를 인용하세요.",
-    ]
-    return payload
-
-
 def _source_viewer_profiles(
     run_id: str, source_path: Path, *, suffix: str, mime_type: str, max_chars: int
 ) -> dict[str, object]:

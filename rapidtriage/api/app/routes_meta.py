@@ -4,21 +4,14 @@ from __future__ import annotations
 
 import datetime as dt
 import io
-from pathlib import Path
 from typing import Annotated
 
 from fastapi import APIRouter, HTTPException, Query
 from fastapi.responses import Response
 
 from ... import __version__
-from ...core.browse import BrowseError, browse_directory, foreign_path_message
-from ...core.crash import (
-    export_crash_report_bundle,
-    list_crash_reports,
-    read_crash_report,
-)
+from ...core.browse import BrowseError, browse_directory
 from ...core.doctor import WARN, DoctorCheck, run_doctor
-from ...core.evidence import identify_evidence, supported_evidence_formats
 from ...core.jobs import RunJobStore, job_progress_view
 from ...core.keyword_packs import (
     keyword_pack_library_assessment,
@@ -32,12 +25,9 @@ from ...core.support_bundle import (
     write_support_bundle,
 )
 from .analyses import browse_server_roots
-from .case_workspace import CaseWorkspace, checked_local_path
+from .case_workspace import CaseWorkspace
 from .evidence_response import EvidencePath
 from .helpers import get_job
-from .models import (
-    EvidenceIdentifyRequest,
-)
 
 
 def _run_list_checks(store: RunJobStore | None) -> list[DoctorCheck]:
@@ -72,7 +62,7 @@ def _register_support_bundle(router: APIRouter, store: RunJobStore, workspace: C
 
 
 def _register_status_routes(router: APIRouter, store: RunJobStore | None) -> None:
-    """Health, workbench contracts, readiness, doctor and crash reports."""
+    """Health and doctor."""
 
     @router.get("/api/health")
     def health() -> dict[str, str]:
@@ -84,34 +74,8 @@ def _register_status_routes(router: APIRouter, store: RunJobStore | None) -> Non
         return run_doctor(include_port_check=False, extra_checks=_run_list_checks(store))
 
 
-    @router.get("/api/crash-reports")
-    def crash_reports(limit: int = Query(50, ge=1, le=500)) -> dict[str, object]:
-        return list_crash_reports(limit=limit)
-
-
-    @router.get("/api/crash-reports/{crash_id}")
-    def crash_report_detail(crash_id: str) -> dict[str, object]:
-        try:
-            return read_crash_report(crash_id)
-        except FileNotFoundError as exc:
-            raise HTTPException(status_code=404, detail=str(exc)) from exc
-
-
-    @router.post("/api/crash-reports/{crash_id}/export")
-    def crash_report_export(crash_id: str) -> dict[str, object]:
-        try:
-            return export_crash_report_bundle(crash_id)
-        except FileNotFoundError as exc:
-            raise HTTPException(status_code=404, detail=str(exc)) from exc
-
-
-def _register_evidence_routes(router: APIRouter, store: RunJobStore | None) -> None:
-    """Evidence formats, folder browsing and evidence identification."""
-
-    @router.get("/api/evidence/formats")
-    def evidence_formats() -> dict[str, object]:
-        return {"formats": supported_evidence_formats()}
-
+def _register_browse_route(router: APIRouter, store: RunJobStore | None) -> None:
+    """Folder browsing."""
 
     @router.get("/api/browse")
     def browse_filesystem(
@@ -137,22 +101,6 @@ def _register_evidence_routes(router: APIRouter, store: RunJobStore | None) -> N
         try:
             return browse_directory(path, show_hidden=show_hidden)
         except BrowseError as exc:
-            raise HTTPException(status_code=400, detail=str(exc))
-
-
-    @router.post("/api/evidence/identify")
-    def identify_evidence_path(request: EvidenceIdentifyRequest) -> dict[str, object]:
-        foreign = foreign_path_message(request.path)
-        if foreign:
-            raise HTTPException(status_code=400, detail=foreign)
-        try:
-            result = identify_evidence(Path(checked_local_path(request.path, label="증거", confine_to_analysis_roots=True)))
-            return {
-                "command": "evidence.identify",
-                "result": result.to_dict(),
-                "formats": supported_evidence_formats(),
-            }
-        except OSError as exc:
             raise HTTPException(status_code=400, detail=str(exc))
 
 
@@ -184,6 +132,6 @@ def build_meta_router(store: RunJobStore | None = None, case_workspace: CaseWork
     _register_status_routes(router, store)
     if store is not None and case_workspace is not None:
         _register_support_bundle(router, store, case_workspace)
-    _register_evidence_routes(router, store)
+    _register_browse_route(router, store)
     _register_catalog_routes(router)
     return router

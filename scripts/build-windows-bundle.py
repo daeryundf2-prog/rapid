@@ -94,7 +94,7 @@ MAX_RELATIVE_PATH = 150
 
 SMOKE = """
 import json
-import duckdb, openpyxl, pyarrow.parquet, pyewf, uvicorn, yaml
+import openpyxl, pyarrow.parquet, pyewf, uvicorn, yaml
 import Crypto.Cipher.AES
 from PIL import Image
 import rapidtriage.api.app

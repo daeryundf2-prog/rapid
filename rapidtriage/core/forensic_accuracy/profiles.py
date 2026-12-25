@@ -34,7 +34,7 @@ def build_accuracy_profile(item: Mapping[str, object]) -> dict[str, object]:
             "hash_required": True,
             "timezone_or_timestamp_semantics_required": number in {
                 1, 3, 4, 6, 7, 8, 9, 10, 11, 12, 13, 15, 16, 17, 18, 20, 22, 23, 24, 26, 27, 29, 31, 32,
-                33, 34, 35, 36, 37, 38, 39, 40, 43, 44, 45, 49, 51, 55, 57, 58, 59, 64, 65, 66, 67,
+                33, 34, 35, 36, 37, 38, 39, 40, 43, 44, 45, 51, 55, 57, 58, 59, 64, 65, 66, 67,
                 86, 88, 89, 90, 91, 96, 97, 98, 101, 102, 103, 104, 105, 110, 111, 112, 113, 114,
             },
             "secret_redaction_required": number in {19, 26, 27, 28, 29, 30, 31, 32, 34, 35, 36, 40, 41, 42, 63, 105, 107},
@@ -87,4 +87,4 @@ def accuracy_profile_for_item(number: int) -> dict[str, object]:
     for item in CORE_FORENSIC_ACCURACY_ITEMS:
         if int(item["number"]) == number:
             return build_accuracy_profile(item)
-    raise KeyError(f"unknown #1-#120 forensic accuracy item: {number}")
+    raise KeyError(f"unknown forensic accuracy item: {number}")

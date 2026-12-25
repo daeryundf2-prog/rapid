@@ -23,7 +23,6 @@ from ..download_log import DownloadLog
 from ..evidence_response import DEFAULT_RESPONSE, install_evidence_errors
 from ..helpers import (
     job_output_dir,
-    resolve_case_catalog_path,
     resolve_case_db_path,
     server_actor,
     token_actor,
@@ -103,18 +102,15 @@ def _include_routers(
     def open_request_case_database(raw_path: str | Path) -> CaseDatabase:
         return open_case_database(resolve_case_db_path(store, raw_path, case_db_roots))
 
-    def resolve_request_catalog_path(raw_path: str | Path) -> Path:
-        return resolve_case_catalog_path(store, raw_path, case_db_roots)
-
     api.include_router(build_meta_router(store, case_workspace))
-    case_db_router = build_case_db_router(store, open_request_case_database, resolve_request_catalog_path)
+    case_db_router = build_case_db_router(store, open_request_case_database)
     api.include_router(case_db_router)
     api.include_router(build_actions_router(store, case_db_router))
     api.include_router(build_memory_router(store, case_db_router, case_workspace))
     api.include_router(build_runs_router(store, run_waits, case_workspace))
     api.include_router(build_run_plan_router(store))
     api.include_router(build_cases_router(store, case_workspace, run_waits))
-    api.include_router(build_flags_router(store))
+    api.include_router(build_flags_router())
     api.include_router(build_derived_router(store))
     api.include_router(build_user_activity_router(store))
     api.include_router(build_installed_programs_router(store))

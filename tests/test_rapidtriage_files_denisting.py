@@ -375,13 +375,11 @@ class FileKnownGoodSuppressionTests(unittest.TestCase):
                 run_summary,
                 ["known-good-note"],
                 include_ocr=False,
-                include_analysis=False,
             )
             hidden = run_unified_search(
                 run_summary,
                 ["known-good-note"],
                 include_ocr=False,
-                include_analysis=False,
                 hide_known_good=True,
             )
 

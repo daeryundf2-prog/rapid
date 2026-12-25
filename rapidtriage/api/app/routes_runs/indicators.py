@@ -2,16 +2,9 @@
 
 from __future__ import annotations
 
-from pathlib import Path
+from fastapi import APIRouter, Depends, Query
 
-from fastapi import APIRouter, Depends, HTTPException, Query
-
-from ....core.indicators import (
-    IndicatorSummaryError,
-    build_indicator_ti_enrichment_package,
-)
 from ....core.jobs import RunJobStore
-from ..case_workspace import checked_local_path
 from ..helpers import get_named_output
 from ..list_view import parse_view, project_page
 from ..pagination import DEFAULT_PAGE_LIMIT, MAX_PAGE_LIMIT, paginate_payload
@@ -27,7 +20,7 @@ from ..text_filter import (
 
 
 def register_indicator_routes(router: APIRouter, store: RunJobStore) -> None:
-    """Indicators and their threat-intelligence enrichment."""
+    """Indicators."""
 
     @router.get("/api/runs/{run_id}/indicators")
     def get_run_indicators(
@@ -63,25 +56,3 @@ def register_indicator_routes(router: APIRouter, store: RunJobStore) -> None:
         page["matched"] = pagination["matched"]
         page["pagination"] = pagination
         return with_applied_filters(project_page(page, "indicators") if list_view else page, applied_filters)
-
-
-    @router.get("/api/runs/{run_id}/indicators/ti-enrichment")
-    def get_run_indicator_ti_enrichment(
-        run_id: str,
-        ti_feed: list[str] = Query(default=[]),
-        include_unmatched: bool = Query(False),
-        limit: int = Query(250, ge=1, le=1000),
-    ) -> dict[str, object]:
-        payload = get_named_output(store, run_id, "indicators")
-        try:
-            return build_indicator_ti_enrichment_package(
-                payload,
-                ti_feeds=[
-                    Path(checked_local_path(path, label="TI 피드", confine_to_analysis_roots=True)).resolve()
-                    for path in ti_feed
-                ],
-                include_unmatched=include_unmatched,
-                limit=limit,
-            )
-        except IndicatorSummaryError as exc:
-            raise HTTPException(status_code=400, detail=str(exc))

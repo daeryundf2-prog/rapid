@@ -35,7 +35,7 @@ def source_analyst_workbench_profile(
     return {
         "profile_version": "analyst-workbench-source-review-v1",
         "commercial_batch_id": "commercial-uplift-051-060",
-        "item_numbers": list(range(51, 61)),
+        "item_numbers": list(range(51, 60)),
         "source_path": str(source_path),
         "viewer_family": viewer_family,
         "workflow_contract": {
@@ -99,11 +99,6 @@ def source_analyst_workbench_profile(
                 "item_number": 59,
                 "endpoint": "/api/runs/{run_id}/source-ocr-translation",
             },
-            "dedup_review": {
-                "implemented": True,
-                "item_number": 60,
-                "source": "analysis_analyst_review_profile.dedup_review",
-            },
         },
         "stage10_capability_matrix": stage10_matrix,
         "stage10_capability_matrix_hash": stable_payload_sha256(stage10_matrix),
@@ -113,7 +108,6 @@ def source_analyst_workbench_profile(
             "hex_preview_max_bytes": HEX_PREVIEW_MAX_BYTES,
             "full_file_download_is_explicit_action": True,
             "large_result_navigation": "cursor-or-bounded-preview-required",
-            "dedup_collapse_expected": True,
         },
         "reportability_decision": {
             "decision": "review-workbench-output-requires-source-citation-before-report",
@@ -129,7 +123,7 @@ def source_analyst_workbench_profile(
             "browser-e2e-workbench-validation-required",
             "persistent-compare-notes-not-yet-implemented",
             "role-based-review-server-not-yet-implemented",
-            "trusted-viewer-and-dedup-corpus-required",
+            "trusted-viewer-corpus-required",
         ],
     }
 
@@ -145,7 +139,7 @@ def source_stage10_capability_matrix(
     quoted_path: str,
     viewer_family: str,
 ) -> dict[str, object]:
-    """Expose the #51-#60 review/viewer workbench as one UI contract."""
+    """Expose the #51-#59 review/viewer workbench as one UI contract."""
     entries = [
         stage10_capability_entry_from_spec(
             spec,

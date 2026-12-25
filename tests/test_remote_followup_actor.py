@@ -1,7 +1,7 @@
 """Remote-use follow-up (audit GAP-5, PR #92 P3 leftovers): who did what, and token-file upkeep.
 
 Per-user tokens name the server's actor; the writes that used to record nobody (bookmarks,
-case report, reviewer bundle, original export, search history, saved-search edits, hash sets,
+case report, reviewer bundle, original export, search history, saved searches, hash sets,
 analyses, case-DB imports) now record that name, edits keep an append-only trail and
 regenerated reports keep the previous version. The tokens file is re-read when it changes,
 ``GET /api/whoami`` tells the console whose name it records, and run removals go to an
@@ -655,7 +655,7 @@ class CaseDbImportAttributionTests(_Sandbox):
 
 
 class SearchAttributionTests(unittest.TestCase):
-    """GAP-5: search history and saved-search edits/deletes name the server actor."""
+    """GAP-5: search history and saved searches name the server actor."""
 
     def setUp(self) -> None:
         temp = tempfile.TemporaryDirectory()
@@ -698,23 +698,6 @@ class SearchAttributionTests(unittest.TestCase):
             REQUEST_TOKEN_ACTOR.reset(reset)
         SEARCH_HISTORY.flush()
         self.assertEqual([entry["actor"] for entry in SEARCH_HISTORY.read(output_dir, 5)], ["local-user"])
-
-    def test_saved_search_update_and_delete_are_audited(self) -> None:
-        open_case_database(self.run_dir / "rapidtriage-case.db").create_case(case_id=f"run-{self.run_id}", name="t")
-        saved = self.kim.post(self.url("/search/saved"), json={"name": "급여", "q": "급여대장"})
-        self.assertEqual(saved.status_code, 201, saved.text)
-        saved_id = saved.json()["id"]
-        self.assertEqual(self.lee.put(self.url(f"/search/saved/{saved_id}"), json={"name": "급여 전부"}).status_code, 200)
-        self.assertEqual(self.lee.delete(self.url(f"/search/saved/{saved_id}")).status_code, 204)
-        with open_case_database(self.run_dir / "rapidtriage-case.db").connect() as connection:
-            rows = connection.execute(
-                "SELECT action, actor, params_json FROM audit_event WHERE action LIKE 'search.saved.%' ORDER BY id"
-            ).fetchall()
-        self.assertEqual([(row[0], row[1]) for row in rows],
-                         [("search.saved.create", "kim"), ("search.saved.update", "lee"), ("search.saved.delete", "lee")])
-        deleted = json.loads(rows[2][2])
-        # The hard delete keeps what was removed in the audit trail.
-        self.assertEqual((deleted["name"], deleted["created_by"]), ("급여 전부", "kim"))
 
     def test_case_db_saved_search_upsert_keeps_the_original_author(self) -> None:
         database = open_case_database(self.run_dir / "upsert.db")

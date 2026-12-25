@@ -155,20 +155,8 @@ class _Sandbox(unittest.TestCase):
 # --- ported audit tests ------------------------------------------------------------------
 
 
-class CaseDbAndCatalogRootsTests(_Sandbox):
-    """GAP-1: case-db / catalog roots included the server's cwd."""
-
-    def test_catalog_add_run_cannot_create_a_dotfile_in_the_server_cwd(self) -> None:
-        # The server was started from the account's home (default PowerShell / Terminal cwd).
-        _, run_output = self.own_run()
-        target = self.home / ".zshenv"
-        with chdir(self.home):
-            response = self.client.post(
-                "/api/case-catalog/add-run",
-                json={"catalog": str(target), "run_output": str(run_output), "case_id": "c1", "name": "n"},
-            )
-        self.assertIn(response.status_code, (400, 403, 422), response.text)
-        self.assertFalse(target.exists(), "remote token holder created a shell start-up file in the server account's home")
+class CaseDbRootsTests(_Sandbox):
+    """GAP-1: case-db roots included the server's cwd."""
 
     def test_case_db_paths_cannot_create_files_inside_an_evidence_root(self) -> None:
         # The server was started from the evidence folder's parent.
@@ -183,20 +171,9 @@ class CaseDbAndCatalogRootsTests(_Sandbox):
             self.assertIn(response.status_code, (400, 403, 404, 422), response.text)
         self.assertEqual(files_under(self.evidence), before, "case-db route created files inside the evidence root")
 
-    def test_catalog_cannot_be_written_inside_an_evidence_root(self) -> None:
-        _, run_output = self.own_run()
-        before = files_under(self.evidence)
-        with chdir(self.base):
-            response = self.client.post(
-                "/api/case-catalog/add-run",
-                json={"catalog": str(self.case_dir / "catalog.json"), "run_output": str(run_output), "case_id": "c1"},
-            )
-        self.assertIn(response.status_code, (400, 403, 422), response.text)
-        self.assertEqual(files_under(self.evidence), before)
-
 
 class ImportRunOutputConfinementTests(_Sandbox):
-    """GAP-2: import-run / add-run ``run_output`` was not confined."""
+    """GAP-2: the documents an imported run summary names are confined to the roots."""
 
     def _crafted_summary(self, folder: Path) -> Path:
         folder.mkdir(parents=True, exist_ok=True)
@@ -215,86 +192,23 @@ class ImportRunOutputConfinementTests(_Sandbox):
         with contextlib.closing(sqlite3.connect(database)) as connection:
             return [row[0] or "" for row in connection.execute("SELECT body FROM indexed_document")]
 
-    def test_import_run_does_not_index_files_outside_the_roots(self) -> None:
-        # A run summary planted anywhere the server can read (here: the account's home; in
-        # practice inside collected evidence) lists a server file as a document candidate.
-        _, run_output = self.own_run()
-        crafted = self._crafted_summary(self.home / "planted")
-        database = run_output / "audit-case.db"
+    def _import_and_ensure(self, folder: Path, database: Path, case_id: str) -> dict[str, object]:
+        imported = self.client.post("/api/runs/import", json={"output_dir": str(folder)})
+        self.assertEqual(imported.status_code, 201, imported.text)
         response = self.client.post(
-            "/api/case-db/import-run",
-            json={"database": str(database), "run_output": str(crafted), "case_id": "audit"},
+            f"/api/runs/{imported.json()['run_id']}/case-db/ensure", json={"database": str(database), "case_id": case_id}
         )
-        self.assertIn(response.status_code, (403, 422), response.text)
-        self.assertFalse(any(SECRET in body for body in self._indexed_bodies(database)), "server file outside the roots was indexed")
-
-    def test_run_output_is_not_a_file_existence_oracle(self) -> None:
-        _, run_output = self.own_run()
-        database = run_output / "audit-case.db"
-        answers = {}
-        for label, path in {"missing": self.home / "nope", "present": self.secret}.items():
-            response = self.client.post(
-                "/api/case-db/import-run", json={"database": str(database), "run_output": str(path), "case_id": "audit"}
-            )
-            answers[label] = (response.status_code, response.json().get("detail"))
-        self.assertEqual(answers["missing"], answers["present"], answers)
-
-    # --- new ---
+        self.assertEqual(response.status_code, 200, response.text)
+        return response.json()["import_result"]["summary"]
 
     def test_summary_planted_in_an_output_root_cannot_pull_outside_files_into_the_index(self) -> None:
         # Inside the output root (e.g. an extracted evidence file named like a summary): the
         # import is allowed, but the document outside the roots is never read or hashed.
         _, run_output = self.own_run()
         crafted = self._crafted_summary(run_output / "extract" / "planted")
-        outside_docs = self.home / "docs.json"
-        outside_docs.write_text(
-            f'{{"candidates": [{{"path": "{(crafted / "x.txt").as_posix()}", "kind": "text"}}], "note": "{SECRET}"}}',
-            encoding="utf-8",
-        )
         database = run_output / "planted.db"
-        response = self.client.post(
-            "/api/case-db/import-run",
-            json={"database": str(database), "run_output": str(crafted), "case_id": "planted"},
-        )
-        self.assertEqual(response.status_code, 200, response.text)
-        self.assertEqual(response.json()["summary"]["indexed_document_count"], 1)
+        self.assertEqual(self._import_and_ensure(crafted, database, "planted")["indexed_document_count"], 1)
         self.assertFalse(any(SECRET in body for body in self._indexed_bodies(database)))
-        search = self.client.post(
-            "/api/case-db/search", json={"database": str(database), "case_id": "planted", "keywords": [SECRET]}
-        )
-        self.assertNotIn(SECRET, search.text.replace(f'"{SECRET}"', ""))  # the echoed keyword aside
-        # A summary whose output file lies outside the roots: that output is dropped.
-        summary = crafted / "rapidtriage-run-summary.json"
-        summary.write_text(
-            f'{{"command": "run", "root": "{crafted.as_posix()}", "outputs": {{"docs": "{outside_docs.as_posix()}"}}}}',
-            encoding="utf-8",
-        )
-        response = self.client.post(
-            "/api/case-db/import-run",
-            json={"database": str(database), "run_output": str(crafted), "case_id": "planted2"},
-        )
-        self.assertEqual(response.status_code, 200, response.text)
-        self.assertEqual(response.json()["summary"]["indexed_document_count"], 0)
-
-    def test_add_run_run_output_is_confined_with_one_answer(self) -> None:
-        _, run_output = self.own_run()
-        catalog = run_output / "case-catalog.json"
-        legacy_like = self.base / "legacy-out"
-        legacy_like.mkdir()
-        (legacy_like / "rapidtriage-run-summary.json").write_text('{"outputs": {}}', encoding="utf-8")
-        answers = set()
-        for path in (self.home / "nope", self.secret, legacy_like, self.case_dir, self.output_root / "missing"):
-            response = self.client.post(
-                "/api/case-catalog/add-run", json={"catalog": str(catalog), "run_output": str(path), "case_id": "c"}
-            )
-            answers.add((response.status_code, response.json().get("detail")))
-        self.assertEqual(len(answers), 1, answers)
-        self.assertEqual(next(iter(answers))[0], 422)
-        self.assertFalse(catalog.exists())
-        ok = self.client.post(
-            "/api/case-catalog/add-run", json={"catalog": str(catalog), "run_output": str(run_output), "case_id": "c"}
-        )
-        self.assertEqual(ok.status_code, 200, ok.text)
 
     def test_load_run_summary_reads_only_bounded_regular_files(self) -> None:
         folder = self.output_root / "summaries"
@@ -311,17 +225,12 @@ class ImportRunOutputConfinementTests(_Sandbox):
             os.mkfifo(fifo_dir / "rapidtriage-run-summary.json")
             with self.assertRaises(search_module.SearchError):  # never opened (would block)
                 search_module.load_run_summary(fifo_dir)
-            response = self.client.post(
-                "/api/case-db/import-run",
-                json={"database": str(self.output_root / "f.db"), "run_output": str(fifo_dir), "case_id": "f"},
-            )
-            self.assertEqual(response.status_code, 422, response.text)
 
 
 class ImportLegacyRunTests(_Sandbox):
     """GAP-2b: a pre-roots run's outputs were re-imported past #91's confinement."""
 
-    def test_legacy_run_outside_the_roots_cannot_be_reimported_and_searched(self) -> None:
+    def test_legacy_run_outside_the_roots_cannot_be_reimported(self) -> None:
         (self.home / "docs").mkdir()
         (self.home / "docs" / "memo.txt").write_text(SECRET + " in the owner's own document\n", encoding="utf-8")
         with self.no_roots():
@@ -332,16 +241,9 @@ class ImportLegacyRunTests(_Sandbox):
             )
         self.assertEqual(legacy.status_code, 202, legacy.text)
         legacy_output = legacy.json()["summary"]["output_dir"]  # GET /api/runs lists it to every token holder
-        _, run_output = self.own_run()
-        database = run_output / "reimport.db"
-        imported = self.client.post(
-            "/api/case-db/import-run", json={"database": str(database), "run_output": legacy_output, "case_id": "re"}
-        )
-        search = self.client.post(
-            "/api/case-db/search", json={"database": str(database), "case_id": "re", "keywords": [SECRET]}
-        )
-        self.assertIn(imported.status_code, (403, 422), imported.text)
-        self.assertNotIn(SECRET, search.text.replace(f'"{SECRET}"', ""))
+        imported = self.client.post("/api/runs/import", json={"output_dir": legacy_output})
+        self.assertEqual(imported.status_code, 422, imported.text)
+        self.assertNotIn(SECRET, imported.text)
 
 
 class GetRoutesDoNotWriteTests(_Sandbox):
@@ -477,31 +379,23 @@ class MergeIntegrityTests(_Sandbox):
 
 
 class CaseDbRootsAndNamesTests(_Sandbox):
-    def _catalog(self, path: Path):
-        return self.client.get("/api/case-catalog", params={"catalog": str(path)})
-
     def _database(self, path: Path):
         return self.client.post("/api/case-db/saved-searches/list", json={"database": str(path), "case_id": "c1"})
 
     def test_cwd_and_the_rest_of_dot_rapidtriage_are_not_roots(self) -> None:
         plugins = self.home / ".rapidtriage" / "plugins"
         with chdir(self.home):
-            for path in (self.home / "case-catalog.json", plugins / "x.json", self.home / ".rapidtriage" / "c.json"):
-                with self.subTest(path=path):
-                    response = self._catalog(path)
-                    self.assertEqual(response.status_code, 403, response.text)
-                    self.assertIn("outside allowed case-db roots", response.json()["detail"])
             for path in (self.home / "case.db", plugins / "x.db"):
                 with self.subTest(path=path):
-                    self.assertEqual(self._database(path).status_code, 403)
+                    response = self._database(path)
+                    self.assertEqual(response.status_code, 403, response.text)
+                    self.assertIn("outside allowed case-db roots", response.json()["detail"])
         self.assertFalse(plugins.exists())
         self.assertFalse((self.home / "case.db").exists())
 
-    def test_dedicated_folder_default_catalog_and_run_outputs_are_allowed(self) -> None:
+    def test_dedicated_folder_and_run_outputs_are_allowed(self) -> None:
         _, run_output = self.own_run()
         cases = self.home / ".rapidtriage" / "cases"
-        self.assertEqual(self._catalog(cases / "office.json").status_code, 200)
-        self.assertEqual(self._catalog(self.home / ".rapidtriage" / "case-catalog.json").status_code, 200)
         for name in ("a.db", "b.sqlite", "c.SQLITE3", "rapidtriage-case.db"):
             with self.subTest(name=name):
                 self.assertEqual(self._database(cases / name).status_code, 200)
@@ -509,9 +403,6 @@ class CaseDbRootsAndNamesTests(_Sandbox):
 
     def test_file_names_are_restricted(self) -> None:
         cases = self.home / ".rapidtriage" / "cases"
-        for name in (".zshenv", ".hidden.json", "catalog.txt", "x.json.bat", "noext"):
-            with self.subTest(catalog=name):
-                self.assertEqual(self._catalog(cases / name).status_code, 403)
         for name in (".hidden.db", "case.json", "case.db.bat", "x.txt", "noext"):
             with self.subTest(database=name):
                 self.assertEqual(self._database(cases / name).status_code, 403)
@@ -521,19 +412,17 @@ class CaseDbRootsAndNamesTests(_Sandbox):
         cases = self.home / ".rapidtriage" / "cases"
         cases.mkdir(parents=True)
         try:
-            (cases / "ok.json").symlink_to(cases / ".zshenv")
+            (cases / "ok.db").symlink_to(cases / ".zshenv")
         except (OSError, NotImplementedError) as exc:
             self.skipTest(f"symlinks unavailable: {exc}")
-        self.assertEqual(self._catalog(cases / "ok.json").status_code, 403)
+        self.assertEqual(self._database(cases / "ok.db").status_code, 403)
 
     def test_case_db_roots_entry_over_evidence_is_still_refused_per_request(self) -> None:
         before = files_under(self.evidence)
         with mock.patch.dict(os.environ, {CASE_DB_ROOTS_ENV: str(self.evidence)}):
             response = self._database(self.case_dir / "x.db")
-            catalog = self._catalog(self.case_dir / "x.json")
         self.assertEqual(response.status_code, 403, response.text)
         self.assertIn("evidence root", response.json()["detail"])
-        self.assertEqual(catalog.status_code, 403, catalog.text)
         self.assertEqual(files_under(self.evidence), before)
 
     def test_ensure_of_a_legacy_run_in_evidence_is_refused(self) -> None:

@@ -19,7 +19,6 @@ Before any external run can become release evidence:
 2. Replace every placeholder path with controlled external storage records.
 3. Replace template tool versions and commands with real run records.
 4. Add real chain-of-custody records.
-5. Run `scripts/known-answer-qc.py`.
-6. Attach trusted/reference normalized outputs and `trusted-diff` results.
+5. Attach trusted/reference exports and `rapidtriage cross-tool-validate` results.
 
 Do not commit actual E01/Ex01 binaries, recovered outputs, customer data, secrets, or license-restricted vendor output to Git.

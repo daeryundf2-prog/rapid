@@ -93,7 +93,6 @@ macOS/Linux folder fixtures are allowed for plumbing checks only. They cannot pr
 3. Record tool name, version, command/options, host OS, run timestamp, and operator.
 4. Compute SHA-256 for every segment.
 5. Populate a truth manifest using `truth-manifest-schema-v1.schema.json`.
-6. Run `scripts/known-answer-qc.py` against the manifest.
 
 ## Ex01 Acquisition Procedure
 
@@ -103,29 +102,26 @@ macOS/Linux folder fixtures are allowed for plumbing checks only. They cannot pr
 4. Record tool name, version, command/options, host OS, run timestamp, and operator.
 5. Compute SHA-256 for every segment.
 6. Populate a truth manifest using `truth-manifest-schema-v1.schema.json`.
-7. Run `scripts/known-answer-qc.py` against the manifest.
 
 ## Trusted Tool Export
 
 1. Export independent reference results with approved trusted/reference tools.
 2. Do not treat a vendor tool as absolute truth by itself.
-3. Normalize exports with `scripts/normalize-trusted-export.py`.
-4. Store raw restricted exports outside public Git when license terms require it.
-5. Store normalized comparison JSON in the evidence bundle when policy allows.
+3. Store raw restricted exports outside public Git when license terms require it.
+4. Store the comparison JSON in the evidence bundle when policy allows.
 
 ## Rapid Run
 
 1. Run Rapid against the external E01/Ex01 image.
-2. Export normalized observed results.
-3. Capture logs, tool versions, host details, and exit code.
-4. Do not edit observed results except through documented normalization.
+2. Capture logs, tool versions, host details, and exit code.
+3. Do not edit the outputs.
+4. Compare them with the trusted export using `rapidtriage cross-tool-validate`.
 
 ## Pass/Fail Status
 
 | Gate | PASS | FAIL |
 | --- | --- | --- |
-| Manifest QC | Schema-valid and file/hash metadata complete. | Invalid schema or missing required metadata. |
-| Trusted normalization | Output validates against observed results schema. | Invalid output or unsupported export without approved exception. |
+| Manifest | File and hash metadata complete. | Missing required metadata. |
 | Trusted diff | No critical mismatches beyond approved expected limitations. | Critical mismatch without approved explanation. |
 | Bundle | No release-blocking policy issue. | Forbidden file, missing required artifact, or review gap. |
 
@@ -133,7 +129,7 @@ macOS/Linux folder fixtures are allowed for plumbing checks only. They cannot pr
 
 `designed -> implemented -> executed -> reviewed -> approved`
 
-This repository is currently at `designed` for real T1 E01/Ex01 execution. Tier 0 synthetic folder checks are implemented and executed only as engineering plumbing.
+This repository is currently at `designed` for real T1 E01/Ex01 execution.
 
 ## Procedure Status
 

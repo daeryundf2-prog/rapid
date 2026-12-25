@@ -25,7 +25,6 @@ from ..helpers import (
     server_actor,
 )
 from ..models import RunCaseNotesRequest
-from ..runops import build_run_output_preview
 from ..tree import build_run_tree
 
 
@@ -40,26 +39,6 @@ def register_result_routes(router: APIRouter, store: RunJobStore) -> None:
         except HTTPException:
             case_path = None
         return enrich_summary_counts(job.summary, case_path=case_path)
-
-
-    @router.get("/api/runs/{run_id}/outputs/{output_name}")
-    def get_run_output(run_id: str, output_name: str) -> dict[str, object]:
-        try:
-            return store.read_output(run_id, output_name)
-        except KeyError:
-            raise HTTPException(status_code=404, detail="처리 작업 출력을 찾을 수 없습니다")
-        except RuntimeError as exc:
-            raise HTTPException(status_code=409, detail=str(exc))
-        except PermissionError as exc:
-            raise HTTPException(status_code=403, detail=str(exc))
-        except FileNotFoundError as exc:
-            raise HTTPException(status_code=404, detail=str(exc))
-
-
-    @router.get("/api/runs/{run_id}/outputs/{output_name}/preview")
-    def preview_run_output(run_id: str, output_name: str) -> dict[str, object]:
-        path = get_output_path(store, run_id, output_name)
-        return build_run_output_preview(run_id=run_id, output_name=output_name, output_path=path)
 
 
     @router.get("/api/runs/{run_id}/output-files")

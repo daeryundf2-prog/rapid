@@ -112,7 +112,7 @@ class ResumeReviewLinkTests(unittest.TestCase):
 
     def found(self, keyword: str) -> int:
         summary = {"root": "C:/", "outputs": {**self.outputs, "case_db": str(self.database.path)}}
-        result = run_unified_search(summary, [keyword], include_ocr=False, include_analysis=False)
+        result = run_unified_search(summary, [keyword], include_ocr=False)
         self.assertEqual(result["backend"], "fts")
         return len(result["matches"])
 

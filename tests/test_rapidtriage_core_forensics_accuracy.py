@@ -9,9 +9,10 @@ from rapidtriage.core.forensic_accuracy import (
 
 
 class RapidTriageCoreForensicsAccuracyTests(unittest.TestCase):
-    def test_accuracy_profiles_cover_items_1_through_120_with_required_controls(self) -> None:
-        profiles = [accuracy_profile_for_item(number) for number in range(1, 121)]
-        self.assertEqual(len(CORE_FORENSIC_ACCURACY_ITEMS), 120)
+    def test_accuracy_profiles_have_required_controls(self) -> None:
+        numbers = [int(item["number"]) for item in CORE_FORENSIC_ACCURACY_ITEMS]
+        self.assertEqual(len(numbers), len(set(numbers)))
+        profiles = [accuracy_profile_for_item(number) for number in numbers]
 
         for profile in profiles:
             with self.subTest(item=profile["number"]):
@@ -35,11 +36,9 @@ class RapidTriageCoreForensicsAccuracyTests(unittest.TestCase):
         cloud_credential = accuracy_profile_for_item(41)
         browser_secret = accuracy_profile_for_item(42)
         mobile_correlation = accuracy_profile_for_item(43)
-        analysis_workbook = accuracy_profile_for_item(50)
         reviewer_workflow = accuracy_profile_for_item(51)
         hex_viewer = accuracy_profile_for_item(53)
         ocr_queue = accuracy_profile_for_item(58)
-        search_dedup = accuracy_profile_for_item(60)
         advanced_search = accuracy_profile_for_item(61)
         keyword_packs = accuracy_profile_for_item(62)
         ti_enrichment = accuracy_profile_for_item(63)
@@ -117,13 +116,11 @@ class RapidTriageCoreForensicsAccuracyTests(unittest.TestCase):
         self.assertTrue(browser_secret["accuracy_controls"]["legal_or_authority_gate_required"])
         self.assertIn("message-media linkage built", mobile_correlation["required_checks"])
         self.assertTrue(mobile_correlation["accuracy_controls"]["timezone_or_timestamp_semantics_required"])
-        self.assertIn("draft hypotheses generated", analysis_workbook["required_checks"])
         self.assertIn("assignment and priority captured", reviewer_workflow["required_checks"])
         self.assertTrue(reviewer_workflow["accuracy_controls"]["timezone_or_timestamp_semantics_required"])
         self.assertIn("byte offsets and hex offsets", hex_viewer["required_checks"])
         self.assertIn("sidecar import and hashes", ocr_queue["required_checks"])
         self.assertTrue(ocr_queue["accuracy_controls"]["timezone_or_timestamp_semantics_required"])
-        self.assertIn("duplicate fingerprint generation", search_dedup["required_checks"])
         self.assertIn("fuzzy/stemming/regex matching available", advanced_search["required_checks"])
         self.assertIn("trusted advanced-search query-hit diff pass", advanced_search["required_checks"])
         self.assertIn("custom JSON pack support", keyword_packs["required_checks"])

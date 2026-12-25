@@ -14,7 +14,6 @@
 #   windows-search-index-entry     artifacts/windows/search_index.py:1194-1216
 #   windows-search-indexed-*       artifacts/windows/search_index/file_items.py
 #   usn-journal-file               artifacts/windows/filesystem.py:1748-1800
-#   ntfs-logfile-transaction-cand. artifacts/windows/filesystem.py:1316-1355
 #   webcachev01-ese-file           artifacts/windows/browser.py:565-592
 #   desktop-cloud-sync-*           artifacts/windows/browser.py:731-795, 1741-1794
 #   webshell-source-candidate      artifacts/windows/system.py:3177-3205
@@ -813,18 +812,16 @@ families:
     label: 색인 파일
     format: path
   rules: []
-# 저널 '파일' 한 행(개별 변경 기록은 mft 계열의 usn-record, ntfs-logfile-transaction 계열에 있다).
+# 저널 '파일' 한 행(개별 변경 기록은 mft 계열의 usn-record에 있다).
 - id: ntfs-journal-file
-  label: NTFS 저널 파일($UsnJrnl·$LogFile)
+  label: NTFS 저널 파일($UsnJrnl)
   types:
   - usn-journal-file
-  - ntfs-logfile-transaction-candidate
   core_columns:
   - key: source_format
     label: 저널 종류
     value_labels:
       ntfs-usn-journal: USN 저널($UsnJrnl)
-      ntfs-logfile: 트랜잭션 로그($LogFile)
   - key: source_path
     semantic: path
     label: 파일 경로
@@ -846,9 +843,6 @@ families:
     value_labels:
       'true': 예(일부만 읽음)
       'false': 아니요
-  - key: path_candidates
-    semantic: path
-    label: 경로 후보($LogFile)
   - key: scan_bytes
     label: 검사한 바이트
     format: bytes
@@ -858,26 +852,16 @@ families:
     format: number
   - key: next_cursor_available
     label: 이어 읽기 가능
-  - key: transaction_operation_hints
-    label: 트랜잭션 작업 단서
-  - key: signature_counts
-    label: 서명 개수
-  - key: string_samples
-    label: 문자열 표본
   - key: recommended_parsers
     label: 권장 전용 파서
-  - key: risk_flags
-    label: 위험 표시
   - key: coverage_status
     label: 처리 상태
     value_labels:
       native-record-scan: USN 레코드 직접 읽기
-      ntfs-logfile-signature-and-string-pivot: 서명·문자열 피봇
   - key: reportability
     label: 보고 가능 범위
     value_labels:
       inventory-only: 목록만(사건 사실 근거 아님)
-      triage: 선별용
   rules: []
 # IE/Edge 계열 기록이 모여 있는 ESE DB. 전용 디코더 전 단계라 후보 열만 쓴다.
 - id: webcachev01-ese

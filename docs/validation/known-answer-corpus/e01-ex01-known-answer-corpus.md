@@ -207,8 +207,8 @@ rapidtriage cross-tool-validate \
   --json
 
 rapidtriage known-answer-qc \
-  --manifest /validation/E01-T1/truth-manifest.json \
-  --trusted-manifest /validation/E01-T1/trusted/truth-manifest-reviewed.json \
+  --manifest /validation/E01-T1/known-answer.json \
+  --trusted-manifest /validation/E01-T1/trusted/known-answer-reviewed.json \
   --output-dir /validation/E01-T1/qc \
   --overwrite \
   --json

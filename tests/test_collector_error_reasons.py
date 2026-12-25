@@ -372,7 +372,7 @@ class RunAggregationTests(unittest.TestCase):
         outputs = {
             name: Path(f"{name}.json")
             for name in (
-                "manifest", "docs", "docs_index", "files", "docs_extract_manifest",
+                "manifest", "docs", "files", "docs_extract_manifest",
                 "files_extract_manifest", "timeline", "timeline_report", "indicators",
             )
         }

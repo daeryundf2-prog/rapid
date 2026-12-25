@@ -91,7 +91,7 @@ def load_docs_payload(docs_path: Path) -> dict[str, object]:
     ``docs.json`` embeds the whole manifest, so the file can be tens of
     GB even though the members needed below are small.
     """
-    wanted = {"command", "root", "summary", "results", "candidates", "index", "scan_scope_root"}
+    wanted = {"command", "root", "summary", "results", "candidates", "scan_scope_root"}
     payload = stream_members(docs_path, wanted)
     missing = {"command", "summary", "results", "candidates"} - payload.keys()
     if missing:
@@ -282,6 +282,7 @@ def main() -> int:
 
     manifest_path = output_dir / "rapidtriage-manifest.json"
     docs_path = output_dir / "rapidtriage-docs.json"
+    # WHY: provenance: runs up to 2026-12-25 could write this word index; the audit hashes the file when the folder holds it.
     docs_index_path = output_dir / "rapidtriage-docs-index.json"
     files_path = output_dir / "rapidtriage-files.json"
     artifacts_dir = output_dir / "artifacts"

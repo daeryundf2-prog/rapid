@@ -1,15 +1,11 @@
-"""Run, source-file, and docs-index search API routes."""
+"""Run and source-file search API routes."""
 
 from __future__ import annotations
 
-import json
-from pathlib import Path
 from typing import Annotated
 
 from fastapi import APIRouter, Depends, HTTPException, Query
 
-from ...core.docs import DOCS_INDEX_HOW_TO_CREATE, query_docs_index
-from ...core.evidence_text import quote_path as quote
 from ...core.jobs import RunJobStore
 from ...core.keyword_packs import (
     KeywordPackError,
@@ -23,8 +19,6 @@ from .archive_entries import resolve_allowed_source_target
 from .evidence_response import EvidencePath
 from .finished_runs import get_finished_job
 from .helpers import (
-    get_job,
-    get_output_path,
     parse_source_preview_archive_request,
     resolve_allowed_source_file,
     viewer_scratch,
@@ -33,90 +27,8 @@ from .query_filters import strict_query_filters
 from .runops import (
     attach_search_result_source_actions,
     build_archived_source_search,
-    build_search_result_source_action_profile,
     build_source_search,
 )
-
-
-def docs_index_hits(store: RunJobStore, run_id: str, keyword: list[str], limit: int) -> dict[str, object]:
-    """Docs-index hits with the links and review note the console needs for each."""
-    get_job(store, run_id)
-    try:
-        index_path = get_output_path(store, run_id, "docs_index")
-    except HTTPException as exc:
-        if exc.status_code != 404:
-            raise
-        raise HTTPException(status_code=404, detail=f"이 처리 작업에는 문서 색인이 없습니다. {DOCS_INDEX_HOW_TO_CREATE}") from exc
-    try:
-        payload = query_docs_index(index_path, keyword, limit=limit)
-    except (OSError, json.JSONDecodeError, ValueError) as exc:
-        raise HTTPException(status_code=409, detail=str(exc))
-    query_terms = [
-        str(term)
-        for term in ((payload.get("query") or {}).get("terms") if isinstance(payload.get("query"), dict) else keyword)
-        if str(term).strip()
-    ]
-    keyword_query = "".join(f"&keyword={quote(term)}" for term in query_terms)
-    for index, result in enumerate(payload.get("results", [])):
-        if not isinstance(result, dict) or not result.get("path"):
-            continue
-        result["pointer"] = str(result.get("source_locator") or f"docs-index:/results/{index}")
-        result["source"] = "docs-index"
-        result["matched_keywords"] = [
-            item["term"]
-            for item in result.get("matched_terms", [])
-            if isinstance(item, dict) and item.get("term")
-        ]
-        matched_term_text = ", ".join(
-            f"{item.get('term')}:{item.get('count')}"
-            for item in result.get("matched_terms", [])
-            if isinstance(item, dict) and item.get("term")
-        )
-        review_note_text = (
-            f"Docs-index hit: {result.get('source_locator')} path={result.get('path')}\n"
-            f"Matched terms: {matched_term_text or ', '.join(query_terms)}\n"
-            f"Result hash: {result.get('result_hash') or ''}\n"
-            "Review hint: open source viewer and current-file source-search before report inclusion"
-        )
-        result["review_note_citation"] = {
-            "profile_version": "docs-index-review-note-citation-v1",
-            "source_locator": result.get("source_locator"),
-            "result_hash": result.get("result_hash"),
-            "text": review_note_text,
-            "ready_for_review_note": True,
-            "report_use_rule": "Docs-index hits are leads until source-search confirms hit context in the original source.",
-        }
-        result["source_viewer_url"] = (
-            f"/api/runs/{run_id}/source-preview?path={quote(str(result['path']))}"
-        )
-        result["source_search_url"] = (
-            f"/api/runs/{run_id}/source-search?path={quote(str(result['path']))}{keyword_query}"
-        )
-        result["source_viewer_action_profile"] = build_search_result_source_action_profile(
-            run_id,
-            {
-                "path": result.get("path"),
-                "pointer": result.get("pointer"),
-                "source": "docs-index",
-                "kind": result.get("kind") or "docs-index",
-                "title": Path(str(result.get("path") or "")).name,
-                "preview": review_note_text,
-                "matched_keywords": result.get("matched_keywords") or query_terms,
-                "search_result_id": result.get("result_hash") or result.get("source_locator") or "",
-            },
-            index=index,
-        )
-    payload["run_id"] = run_id
-    payload["api_profile"] = {
-        "profile_version": "docs-index-search-api-v1",
-        "output_name": "docs_index",
-        "gui_binding": "docs-index-sidecar-search",
-        "source_verification_required": True,
-        "reportability_warning": (
-            "Docs-index hits are fast leads only; open the source viewer or source-search hit context before reporting."
-        ),
-    }
-    return payload
 
 
 def build_search_router(
@@ -161,15 +73,6 @@ def build_search_router(
             )
 
 
-    @router.get("/api/runs/{run_id}/docs-index-search")
-    def search_run_docs_index(
-        run_id: str,
-        keyword: list[str] = Query(..., min_length=1),
-        limit: int = Query(500, ge=1, le=5000),
-    ) -> dict[str, object]:
-        return docs_index_hits(store, run_id, keyword, limit)
-
-
     # An undeclared query parameter is a Korean 422 (D26 #5: a dropped condition must not look applied).
     @router.get("/api/runs/{run_id}/search", dependencies=[Depends(strict_query_filters)])
     def search_run(
@@ -180,7 +83,6 @@ def build_search_router(
         source: list[str] = Query(default=[]),
         extension: list[str] = Query(default=[]),
         path_contains: str | None = Query(default=None),
-        analysis: bool = True,
         search_mode: str = Query("exact", pattern="^(exact|fuzzy|regex)$"),
         fuzzy_distance: int = Query(1, ge=0, le=2),
         proximity_window: int = Query(0, ge=0, le=100),
@@ -199,7 +101,6 @@ def build_search_router(
                 sources=source,
                 extensions=extension,
                 path_contains=path_contains,
-                include_analysis=analysis,
                 search_mode=search_mode,
                 fuzzy_distance=fuzzy_distance,
                 proximity_window=proximity_window,

@@ -850,7 +850,6 @@ class HardeningApiTests(unittest.TestCase):
         database = open_case_database(self.run_dir / "rapidtriage-case.db")
         database.create_case(case_id=f"run-{self.run_id}", name="hardening")
         self.client.post(self.url("/search/query"), json={"q": "AnyDesk"})
-        self.assertEqual(self.client.post(self.url("/search/saved"), json={"name": "x", "q": "AnyDesk"}).status_code, 201)
         SEARCH_HISTORY.flush()
         connection = sqlite3.connect(self.run_dir / "rapidtriage-case.db")
         try:
@@ -858,7 +857,6 @@ class HardeningApiTests(unittest.TestCase):
         finally:
             connection.close()
         self.assertNotIn("search.run", actions)
-        self.assertIn("search.saved.create", actions)
 
     def test_page_only_request_and_histogram_default(self) -> None:
         self.build()

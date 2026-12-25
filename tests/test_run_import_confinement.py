@@ -1,12 +1,10 @@
-"""Run import provenance and confinement (Codex audit 2026-11-29 items 3, 4 and 5).
+"""Run import provenance and confinement (Codex audit 2026-11-29 items 3 and 4).
 
 3. A re-import of changed summary bytes records who imported them, their digest and
    the digest they replaced, and keeps the replaced summary; an unchanged re-import
    records nothing.
 4. ``POST /api/runs/import`` rechecks the summary file inside the named folder (a link
    out of the output roots is refused) and reads it bounded (regular file, size cap).
-5. The default case catalog passes the same evidence-root check as a named one, and
-   ``--remote`` refuses to start when it lies inside an evidence root.
 
 Synthetic temporary folders only: evidence/, out/ (output root), home/ (server account).
 """
@@ -24,7 +22,6 @@ from unittest import mock
 from fastapi.testclient import TestClient
 
 from rapidtriage.api.app import create_app
-from rapidtriage.cli.web import require_server_roots
 from rapidtriage.core import run_summary_file
 from rapidtriage.core.jobs import IMPORT_REVISIONS_LOG_NAME, RunJobStore
 from tests import crash_log_sandbox  # noqa: F401 - crash reports stay in a temp dir
@@ -262,12 +259,6 @@ class GenericImportConfinementTests(_Sandbox):
         self.assertEqual(response.status_code, 422, response.text)
         self.assertNotIn(SECRET_MARK, response.text)
         self.assertEqual(self.store.list(), [])
-        case_db = self.client.post(
-            "/api/case-db/import-run",
-            json={"database": str(self.output_root / "n.db"), "run_output": str(nested.parent), "case_id": "n"},
-        )
-        self.assertEqual(case_db.status_code, 422, case_db.text)
-        self.assertFalse((self.output_root / "n.db").exists())
 
     def test_oversized_summary_is_refused_before_parsing(self) -> None:
         run_dir = self.output_root / "big"
@@ -322,7 +313,6 @@ class ImportedOutputPathConfinementTests(_Sandbox):
         job = self.store.get(run_id)
         self.assertEqual(job.output_dir(), self.run_dir.resolve())
         self.assert_refused(self.client.get(f"/api/runs/{run_id}/outputs/pw/file"))
-        self.assert_refused(self.client.get(f"/api/runs/{run_id}/outputs/pw/preview"))
         self.assertNotIn(SECRET_MARK, self.client.get(f"/api/runs/{run_id}/output-files").text)
 
     def test_output_symlink_out_of_the_run_folder_is_refused(self) -> None:
@@ -370,7 +360,7 @@ class ImportedOutputPathConfinementTests(_Sandbox):
         (self.run_dir / "extract" / "x" / "note.txt").write_text("synthetic", encoding="utf-8")
         run_id = self.import_run()
         client = self.legacy_catalog(origin="imported")
-        for url in ("outputs/report/file", "outputs/report/preview", "output-files", "extract/x/file"):
+        for url in ("outputs/report/file", "output-files", "extract/x/file"):
             with self.subTest(url=url):
                 response = client.get(f"/api/runs/{run_id}/{url}")
                 self.assertEqual(response.status_code, 403, response.text)
@@ -398,50 +388,6 @@ class ImportedOutputPathConfinementTests(_Sandbox):
         response = self.client.get(f"/api/runs/{run_id}/outputs/report/file")
         self.assertEqual(response.status_code, 200, response.text)
         self.assertEqual(response.text, "synthetic report")
-
-
-class DefaultCatalogInEvidenceTests(_Sandbox):
-    """Item 5: the implicit default catalog gets the evidence-root check of a named one."""
-
-    def setUp(self) -> None:
-        super().setUp()
-        # The service account's home lies inside the evidence root.
-        self.evidence_home = self.evidence / "svc-home"
-        self.evidence_home.mkdir()
-        env = mock.patch.dict(os.environ, {"HOME": str(self.evidence_home), "USERPROFILE": str(self.evidence_home)})
-        env.start()
-        self.addCleanup(env.stop)
-        self.default_catalog = self.evidence_home / ".rapidtriage" / "case-catalog.json"
-        self.run_dir = self.output_root / "run"
-        write_summary(self.run_dir, root=str(self.evidence))
-
-    def test_add_run_without_catalog_is_refused(self) -> None:
-        before = sorted(path.name for path in self.evidence.rglob("*"))
-        response = self.client.post(
-            "/api/case-catalog/add-run", json={"run_output": str(self.run_dir), "case_id": "c1"}
-        )
-        self.assertEqual(response.status_code, 403, response.text)
-        self.assertIn("evidence root", response.json()["detail"])
-        self.assertFalse(self.default_catalog.exists())
-        self.assertEqual(sorted(path.name for path in self.evidence.rglob("*")), before)
-        named = self.client.post(
-            "/api/case-catalog/add-run",
-            json={"catalog": str(self.default_catalog), "run_output": str(self.run_dir), "case_id": "c1"},
-        )
-        self.assertEqual(named.status_code, response.status_code, named.text)  # same answer either way
-
-    def test_list_without_catalog_is_refused(self) -> None:
-        self.default_catalog.parent.mkdir()
-        self.default_catalog.write_text(json.dumps({"cases": []}), encoding="utf-8")
-        response = self.client.get("/api/case-catalog")
-        self.assertEqual(response.status_code, 403, response.text)
-
-    def test_remote_start_refuses_a_default_catalog_in_evidence(self) -> None:
-        with self.assertRaises(RuntimeError) as raised:
-            require_server_roots("--remote")
-        self.assertIn("default case catalog", str(raised.exception))
-        with mock.patch.dict(os.environ, {"HOME": str(self.home), "USERPROFILE": str(self.home)}):
-            require_server_roots("--remote")
 
 
 class LegacyImportWriteConfinementTests(_Sandbox):

@@ -703,36 +703,6 @@ def row_provenance(row: Mapping[str, object], kind: str) -> dict[str, object]:
     return provenance
 
 
-def row_citations(
-    join: FlagsJoin, kind: str, record_index: int, row: Mapping[str, object] | None = None
-) -> list[dict[str, object]]:
-    """``[{id, version, citation: "<id>@<version>", grade, label, status, evidence, note?, provenance?, text}]`` of one row.
-
-    ``text`` = ``"<id>@<version> (<field>=<value>, …) [<recovery method>, <parser>@<parser version>, #<record_index>]"``
-    for a report citation; the bracket comes from ``row`` (the row as the grid serves it) when given.
-    """
-    provenance = row_provenance({**row, "record_index": record_index}, kind) if row is not None else None
-    cited: list[dict[str, object]] = []
-    for flag in join.flags_for(kind, record_index):
-        evidence = flag.get("evidence") if isinstance(flag.get("evidence"), Mapping) else {}
-        fields = ", ".join(f"{key}={value}" for key, value in evidence.items())
-        entry = {key: flag.get(key) for key in ("id", "version", "citation", "grade", "label", "status", "evidence")}
-        if flag.get("note"):
-            entry["note"] = flag["note"]
-        entry["text"] = f"{flag.get('citation')} ({fields})" if fields else str(flag.get("citation"))
-        if provenance is not None:
-            entry["provenance"] = provenance
-            parser = provenance.get("parser")
-            version = provenance.get("parser_version")
-            origin = [str(provenance["recovery_method"])]
-            if parser:
-                origin.append(f"{parser}@{version}" if version else str(parser))
-            origin.append(f"#{record_index}")
-            entry["text"] += f" [{', '.join(origin)}]"
-        cited.append(entry)
-    return cited
-
-
 def _invalidate_after_analysis(context) -> None:
     """Completion hook: a finished ``triage-flags`` analysis is joined at once (not after the source-cache TTL)."""
     if context.spec.kind == TRIAGE_ANALYSIS_KIND and context.state.get("status") == "completed":

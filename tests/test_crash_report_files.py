@@ -6,7 +6,6 @@ import json
 import os
 import tempfile
 import unittest
-import zipfile
 from pathlib import Path
 from unittest import mock
 
@@ -51,23 +50,13 @@ class CrashReportFileTests(unittest.TestCase):
             name = self.old(day, json.dumps({"exception": {"type": kind}, "context": {"path": f"/api/{day}"}, "local_only": True}))
             os.utime(self.root / name, (1_600_000_000 + day, 1_600_000_000 + day))
         os.utime(self.root / self.old(4, '{"exception": {"ty'), (1_700_000_000, 1_700_000_000))
-        listed = crash.list_crash_reports(output_dir=self.root)
-        self.assertEqual([report["api_path"] for report in listed["reports"]], ["/api/3", "/api/2", "/api/1"])
-        self.assertEqual((listed["summary"]["report_count"], listed["summary"]["exception_type_counts"]), (3, {"KeyError": 2, "OSError": 1}))
-        limited = crash.list_crash_reports(output_dir=self.root, limit=2)
-        self.assertEqual([report["api_path"] for report in limited["reports"]], ["/api/3", "/api/2"])
+        (self.root / "crash-notes.json").write_text("{}", encoding="utf-8")
+        listed = [report["context"]["path"] for _crash_id, report in crash.crash_reports(output_dir=self.root)]
+        self.assertEqual(listed, ["/api/3", "/api/2", "/api/1"])
+        limited = [crash_id for crash_id, _report in crash.crash_reports(output_dir=self.root, limit=2)]
+        self.assertEqual(limited, ["crash-20200103T000000Z-00000003", "crash-20200102T000000Z-00000002"])
 
-    def test_only_a_report_id_opens_a_file(self) -> None:
-        self.old(1)
-        (self.root / "crash-20200102T000000Z-00000002.json").write_text("{cut", encoding="utf-8")
-        (self.root / "secret.json").write_text("{}", encoding="utf-8")
-        for crash_id in ("secret", "../crash-20200101T000000Z-00000001", "crash-20200101T000000Z-00000001.json", "crash-20200101T000000Z-0000000G",
-                         "crash-20200109T000000Z-00000009", "crash-20200102T000000Z-00000002", ""):
-            with self.subTest(crash_id=crash_id), self.assertRaises(FileNotFoundError):
-                crash.read_crash_report(crash_id, output_dir=self.root)
-        self.assertEqual(crash.read_crash_report("crash-20200101T000000Z-00000001", output_dir=self.root)["payload"], {})
-
-    def test_secrets_are_masked_in_the_report_and_its_export(self) -> None:
+    def test_secrets_are_masked_in_the_report(self) -> None:
         deep: dict[str, object] = {"value": "end"}
         for _ in range(12):
             deep = {"next": deep}
@@ -76,17 +65,13 @@ class CrashReportFileTests(unittest.TestCase):
             "attempts": [{"db_password": "s3cr3t-c", "n": 1}], "credentials": ["s3cr3t-d"], "note": "x" * 501, "deep": deep,
         }
         written = crash.write_crash_report(ValueError("boom"), context=context, output_dir=self.root)
-        saved = json.loads(Path(written["path"]).read_text(encoding="utf-8"))["context"]
+        text = Path(written["path"]).read_text(encoding="utf-8")
+        saved = json.loads(text)["context"]
         self.assertEqual((saved["path"], saved["headers"], saved["attempts"]),
                          ("/api/run", {"Cookie": "<redacted>", "Accept": "json"}, [{"db_password": "<redacted>", "n": 1}]))
         self.assertEqual(saved["note"], "x" * 500 + "...<truncated>")
         self.assertIn("<truncated-depth>", json.dumps(saved["deep"]))
-        bundle = crash.export_crash_report_bundle(written["crash_id"], output_dir=self.root)
-        with zipfile.ZipFile(bundle["bundle_path"]) as archive:
-            text = b"".join(archive.read(name) for name in archive.namelist())
-            exported = json.loads(archive.read(f"{written['crash_id']}.json"))
-        self.assertEqual((exported["crash_id"], exported["context"]["attempts"]), (written["crash_id"], [{"db_password": "<redacted>", "n": 1}]))
-        self.assertNotIn(b"s3cr3t", text)
+        self.assertNotIn("s3cr3t", text)
 
 
 if __name__ == "__main__":

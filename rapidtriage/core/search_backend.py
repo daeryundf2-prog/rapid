@@ -41,36 +41,6 @@ def available_search_backends() -> list[dict[str, object]]:
             ],
         },
         {
-            "backend_id": "local-inverted-index-candidate",
-            "family": "lucene-tantivy-style-local-inverted-index",
-            "qc_prep_item_numbers": [48, 50],
-            "status": "functional-sidecar-prototype-not-default",
-            "default": False,
-            "requires_external_service": False,
-            "supports": {
-                "local_only": True,
-                "processed_text_sidecar_query": True,
-                "stores_full_text": False,
-                "segment_indexing": True,
-                "term_dictionary": True,
-                "stored_source_locator": True,
-                "million_row_target": "design-target-pending-benchmark",
-            },
-            "limits": {
-                "prototype_dependency_added": False,
-                "prototype_runtime_available": True,
-                "default_interactive_limit": 500,
-                "max_interactive_limit": 5000,
-                "packaging_review_required": True,
-                "parity_diff_required_before_enablement": True,
-            },
-            "commercial_blockers": [
-                "million-row-synthetic-benchmark-required",
-                "case-db-sqlite-parity-diff-required",
-                "packaging-and-index-corruption-recovery-review-required",
-            ],
-        },
-        {
             "backend_id": "elasticsearch-opensearch-optional",
             "family": "external-lab-search-service",
             "qc_prep_item_numbers": [48, 51],
@@ -120,7 +90,6 @@ def build_search_backend_contract(
     selected = select_search_backend(preferred_backend_id)
     candidates = available_search_backends()
     sqlite_plan = build_sqlite_fts_backend_plan(keywords=keywords, limit=limit, corpus_estimate=corpus_estimate or {})
-    local_candidate = build_local_inverted_candidate_evaluation(corpus_estimate=corpus_estimate or {})
     external_adapter = build_external_search_adapter_contract(corpus_estimate=corpus_estimate or {})
     index_schema = build_normalized_index_schema_contract()
     benchmark_generators = build_synthetic_benchmark_generator_manifest()
@@ -128,7 +97,7 @@ def build_search_backend_contract(
     virtualization_contract = build_ui_virtualization_contract()
     contract_core: dict[str, object] = {
         "profile_version": "search-backend-contract-v1",
-        "qc_prep_item_numbers": [48, 49, 50, 51, 52, 53, 54, 55],
+        "qc_prep_item_numbers": [48, 49, 51, 52, 53, 54, 55],
         "selected_backend_id": selected["backend_id"],
         "default_backend_id": DEFAULT_SEARCH_BACKEND_ID,
         "backend_abstraction_status": "implemented",
@@ -144,7 +113,6 @@ def build_search_backend_contract(
         "selected_backend": selected,
         "candidate_backends": candidates,
         "sqlite_fts_default_plan": sqlite_plan,
-        "local_inverted_candidate_evaluation": local_candidate,
         "external_search_adapter_contract": external_adapter,
         "normalized_index_schema_contract": index_schema,
         "synthetic_benchmark_generator_manifest": benchmark_generators,
@@ -154,7 +122,6 @@ def build_search_backend_contract(
         "commercial_blockers": sorted(
             set(selected.get("commercial_blockers") or [])
             | set(sqlite_plan.get("commercial_blockers") or [])
-            | set(local_candidate.get("commercial_blockers") or [])
             | set(external_adapter.get("commercial_blockers") or [])
             | set(index_schema.get("commercial_blockers") or [])
             | set(benchmark_generators.get("commercial_blockers") or [])
@@ -196,42 +163,6 @@ def build_sqlite_fts_backend_plan(
         ],
     }
     return {**plan_core, "plan_hash": stable_backend_sha256(plan_core)}
-
-
-def build_local_inverted_candidate_evaluation(*, corpus_estimate: Mapping[str, object]) -> dict[str, object]:
-    target_rows = int(corpus_estimate.get("target_rows") or 1_000_000)
-    evaluation_core = {
-        "profile_version": "local-inverted-index-candidate-evaluation-v1",
-        "qc_prep_item_number": 50,
-        "candidate_family": "lucene-tantivy-style-local-inverted-index",
-        "target_rows": target_rows,
-        "prototype_dependency_added": False,
-        "prototype_runtime_available": True,
-        "sidecar_query_command": "rapidtriage docs-index-search <docs-index.json> -k <keyword>",
-        "stores_full_text": False,
-        "enablement_scope": "processed-document-text-sidecar-only",
-        "enablement_status": "candidate-only-not-default",
-        "implemented_controls": [
-            "query existing docs-index sidecars without re-extracting document text",
-            "return source locators, text hashes, matched terms, scores, result hashes, and truncation state",
-            "cap interactive result windows at 5000 rows until benchmark evidence exists",
-            "force source-viewer verification because the sidecar stores no full text previews",
-        ],
-        "required_parity_tests": [
-            "same query returns same source locator set as SQLite FTS on known-answer corpus",
-            "index rebuild produces stable manifest and segment hashes",
-            "corrupt segment recovery does not hide missing rows",
-            "million-row ingest/search benchmark records p50/p95 latency and memory",
-        ],
-        "decision": "do-not-enable-before-benchmark-and-packaging-review",
-        "commercial_blockers": [
-            "million-row-synthetic-benchmark-required",
-            "sqlite-fts-parity-diff-required",
-            "index-corruption-recovery-test-required",
-            "packaging-review-for-new-search-dependency-required",
-        ],
-    }
-    return {**evaluation_core, "evaluation_hash": stable_backend_sha256(evaluation_core)}
 
 
 def build_external_search_adapter_contract(*, corpus_estimate: Mapping[str, object]) -> dict[str, object]:

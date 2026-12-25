@@ -6,7 +6,7 @@ Evidence plane — 로컬 전용 디지털 트리아지 (Digital Triage Beta).
 ## Do
 - 로컬 미디어/이미지 트리아지·복구 보조
 - source locator + row hash 기반 재현 가능 산출물
-- Tier 0 픽스처 엔지니어링 검증
+- 합성 픽스처 엔지니어링 검증
 
 ## Don't
 - commercial-grade 증거 주장 금지 — release evidence는 실물 E01/Windows 검증까지 보류

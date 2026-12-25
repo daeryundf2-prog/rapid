@@ -32,7 +32,6 @@ except ImportError:  # pragma: no cover
     HAS_FASTAPI = False
 
 from rapidtriage.core.analysis_state import TERMINAL_STATUSES
-from rapidtriage.core.case_db import open_case_database
 from rapidtriage.core.jobs import RunJobStore
 from rapidtriage.core.search_index.hashsets import DATA_DIR_ENV
 from rapidtriage.core.search_index.schema import INDEX_FILE_NAME
@@ -92,10 +91,6 @@ class SearchApiTests(unittest.TestCase):
         response = self.client.post(self.url("/search/query"), json={"q": q, **body})
         self.assertEqual(response.status_code, 200, response.text)
         return response.json()
-
-    def make_case_db(self) -> None:
-        database = open_case_database(self.run_dir / "rapidtriage-case.db")
-        database.create_case(case_id=f"run-{self.run_id}", name="search api test")
 
     # -- tests --------------------------------------------------------------
 
@@ -317,43 +312,13 @@ class SearchApiTests(unittest.TestCase):
         self.assertEqual(self.client.get(f"/api/hash-sets/{hash_set['id']}").status_code, 404)
         self.assertEqual(self.client.delete("/api/hash-sets/..%2Fx").status_code, 404)
 
-    def test_saved_search_records_the_server_actor(self) -> None:
-        # PR #92 review P2: the author was hard-coded web-ui and the audit actor local-user.
-        self.make_case_db()
-        with mock.patch.dict(os.environ, {"RAPIDTRIAGE_REVIEWER": "kim"}):
-            response = self.client.post(self.url("/search/saved"), json={"name": "급여", "q": "급여대장"})
-        self.assertEqual(response.status_code, 201, response.text)
-        with open_case_database(self.run_dir / "rapidtriage-case.db").connect() as connection:
-            created_by = connection.execute("SELECT created_by FROM saved_search").fetchall()
-            audit = connection.execute("SELECT actor FROM audit_event WHERE action = 'search.saved.create'").fetchall()
-        self.assertEqual([tuple(row) for row in created_by], [("kim",)])
-        self.assertEqual([tuple(row) for row in audit], [("kim",)])
-
-    def test_saved_searches_history_and_tree(self) -> None:
+    def test_history_and_tree(self) -> None:
         self.build_index()
-        self.assertEqual(self.client.get(self.url("/search/saved")).json()["saved"], [])
         self.assertEqual(self.client.get(self.url("/search/history")).json()["history"], [])
-        response = self.client.post(self.url("/search/saved"), json={"name": "급여", "q": "급여대장"})
-        self.assertEqual(response.status_code, 409)
-        self.assertIn("케이스 DB가 없습니다", response.json()["detail"])
-
-        self.make_case_db()
-        response = self.client.post(self.url("/search/saved"), json={"name": "급여", "q": "급여대장", "sort": "ts", "options": {"tz": "+09:00"}})
-        self.assertEqual(response.status_code, 201, response.text)
-        saved = response.json()
-        self.assertEqual((saved["name"], saved["q"], saved["sort"], saved["view"]), ("급여", "급여대장", "ts", "rows"))
-        duplicate = self.client.post(self.url("/search/saved"), json={"name": "급여", "q": "x"})
-        self.assertEqual(duplicate.status_code, 400)
-        self.assertEqual(duplicate.json()["detail"], "같은 이름의 저장 검색이 있습니다")
-        updated = self.client.put(self.url(f"/search/saved/{saved['id']}"), json={"name": "급여대장 전부"}).json()
-        self.assertEqual((updated["name"], updated["q"]), ("급여대장 전부", "급여대장"))
-        first = self.query("급여대장", saved_id=saved["id"], page={"limit": 2})
+        first = self.query("급여대장", page={"limit": 2})
         # A follow-up page is not a new search: no extra history entry.
         self.query("급여대장", page={"limit": 2, "cursor": first["page"]["next_cursor"]})
         self.query("SanDisk")
-        listed = self.client.get(self.url("/search/saved")).json()["saved"]
-        self.assertEqual(listed[0]["last_count"], 4)
-        self.assertEqual(self.client.get(self.url(f"/search/saved/{saved['id']}")).json()["last_count"], 4)
 
         history = self.client.get(self.url("/search/history?limit=50")).json()["history"]
         self.assertEqual([item["q"] for item in history], ["SanDisk", "급여대장"])
@@ -364,11 +329,6 @@ class SearchApiTests(unittest.TestCase):
         tree = self.client.get(self.url("/tree")).json()
         node = next(item for item in tree["nodes"] if item["id"] == "search")
         self.assertEqual(node["index_status"]["status"], "ready")
-        self.assertEqual(node["saved_searches"], [{"id": saved["id"], "name": "급여대장 전부", "q": "급여대장", "last_count": 4}])
-
-        self.assertEqual(self.client.delete(self.url(f"/search/saved/{saved['id']}")).status_code, 204)
-        self.assertEqual(self.client.get(self.url(f"/search/saved/{saved['id']}")).status_code, 404)
-        self.assertEqual(self.client.delete(self.url(f"/search/saved/{saved['id']}")).status_code, 404)
 
     def test_review_filter_without_case_db_warns(self) -> None:
         self.build_index()

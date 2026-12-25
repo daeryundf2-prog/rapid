@@ -45,7 +45,6 @@ COMMAND_GROUPS: tuple[tuple[str, tuple[tuple[str, str], ...]], ...] = (
             ("artifacts", "아티팩트 한 종류만 수집합니다"),
             ("files", "파일 목록과 의심 후보를 뽑습니다"),
             ("docs", "문서 본문에서 키워드를 찾습니다"),
-            ("docs-index-search", "저장해 둔 문서 색인에서 다시 찾습니다"),
             ("extract", "files/docs 결과에 나온 파일을 복사해 냅니다"),
             ("carve", "시그니처로 지워진 파일을 복구합니다"),
             ("ntfs-meta", "이미지에서 $MFT와 $UsnJrnl을 꺼냅니다"),

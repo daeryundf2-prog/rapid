@@ -23,7 +23,7 @@ def _extract_pdf_text(
     Each stream is inflated when it is Flate-compressed (raw otherwise) and
     only strings inside text objects are kept: scanning compressed bytes or
     font/image streams for ``(...)`` produced megabytes of binary noise per
-    PDF (and a multi-GB docs index) without adding readable text. A file
+    PDF without adding readable text. A file
     without any stream (rare hand-written PDFs) is still scanned whole.
     """
     data = read_document_bytes(path)

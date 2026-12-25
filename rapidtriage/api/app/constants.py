@@ -210,14 +210,6 @@ STAGE10_CAPABILITY_SPECS: tuple[dict[str, object], ...] = (
         "evidence_refs": ("image.ocr_translation_profile", "source-ocr-translation-review-manifest"),
         "blockers": ("korean-ocr-calibration-corpus-required", "certified-translation-review-required"),
     },
-    {
-        "item_number": 60,
-        "label": "search hit dedup review",
-        "primary_families": (),
-        "route_template": None,
-        "evidence_refs": ("analysis_analyst_review_profile.dedup_review", "search-analysis.duplicate_groups"),
-        "blockers": ("persistent-suppression-workflow-required", "trusted-duplicate-manifest-required"),
-    },
 )
 
 

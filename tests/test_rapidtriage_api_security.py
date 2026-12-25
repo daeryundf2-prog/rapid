@@ -233,12 +233,8 @@ class RapidTriageApiSecurityTests(unittest.TestCase):
             client = security_test_client(RunJobStore())
 
             response = client.post(
-                "/api/case-db/search",
-                json={
-                    "database": str(db_path),
-                    "case_id": "CASE-OUT-OF-ROOT",
-                    "keywords": ["password"],
-                },
+                "/api/case-db/saved-searches/list",
+                json={"database": str(db_path), "case_id": "CASE-OUT-OF-ROOT"},
             )
 
             self.assertEqual(response.status_code, 403, response.text)
