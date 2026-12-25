@@ -62,9 +62,10 @@ def build_unified_timeline_export(
     if limit < 0:
         raise TimelineExportError("limit must be 0 (every event) or a positive number of events")
     if reviewed_status:
+        # WHY: provenance: the timeline of a run is written before any review, so every event would count as unreviewed.
         raise TimelineExportError(
-            "reviewed_status cannot filter a run timeline: run timeline events carry no review marks "
-            "(marks are kept in the case); search the case by review status instead"
+            "a run timeline cannot be filtered by review status: its events carry no review marks, the case database "
+            "holds them (use case-search --review-status)"
         )
     for name, bound in (("start", start), ("end", end)):
         if bound and event_utc_ticks({"timestamp": bound}) is None:

@@ -42,7 +42,7 @@ class RapidTriageArtifactsCliTests(unittest.TestCase):
             # (Chrome, Edge and Firefox all emit ``browser-history`` rows).
             self.assertEqual(
                 payload["summary"]["artifact_type_counts"],
-                {"browser-history-downloads": 2, "browser-history": 5, "browser-download": 2, "browser-visit": 1},
+                {"browser-history-downloads": 3, "browser-history": 4, "browser-download": 2, "browser-visit": 1},
             )
             self.assertEqual(len(payload["artifacts"]), 10)
             self.assertEqual(payload["artifact_record_contract"]["schema"], "ArtifactRecordV1")

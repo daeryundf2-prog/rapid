@@ -165,7 +165,7 @@ def test_an_image_answers_with_the_files_of_the_evidence(image_run: Run) -> None
     assert any(row["path"].endswith("원격지원.exe:Zone.Identifier") for row in downloads)
 
     assert questions["exec"]["count"] == 0
-    assert questions["exec"]["remark"] == "손상된 프리패치 12개, 읽을 수 없는 바로 가기 10개만 있음"
+    assert questions["exec"]["remark"] == "읽지 못한 프리패치 12개, 읽을 수 없는 바로 가기 10개만 있음"
 
 
 def test_an_answer_spans_the_collectors_that_hold_it(folder_run: Run) -> None:
@@ -177,7 +177,7 @@ def test_an_answer_spans_the_collectors_that_hold_it(folder_run: Run) -> None:
     assert counts["mail"] == 7
     assert counts["photo"] == 2
     assert questions["photo"]["remark"] == "읽을 수 없는 사진 1개는 별도"
-    assert questions["exec"]["remark"] == "손상된 프리패치 2개는 별도"
+    assert questions["exec"]["remark"] == "읽지 못한 프리패치 2개는 별도"
     assert "remark" not in questions["usb"]
     assert questions["hidden"]["rows"]["collection"] == "files"
 

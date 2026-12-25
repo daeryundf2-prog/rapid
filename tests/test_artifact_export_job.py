@@ -123,11 +123,13 @@ class ArtifactExportJobTests(unittest.TestCase):
             finally:
                 workbook.close()
 
-    def _cover(self, source: dict[str, object], **summary_fields: object) -> dict[str, object]:
+    def _cover(self, source: dict[str, object], **recorded: object) -> dict[str, object]:
         with tempfile.TemporaryDirectory() as tmp_dir:
             root = Path(tmp_dir)
-            summary = {"output_dir": str(root), "outputs": {}, "root": "/cases/out/stage/fs", "source": source, **summary_fields}
-            (root / "rapidtriage-run-summary.json").write_text(json.dumps(summary), encoding="utf-8")
+            (root / "rapidtriage-run-summary.json").write_text(
+                json.dumps({"output_dir": str(root), "outputs": {}, "root": "/cases/out/stage/fs", "source": source, **recorded}),
+                encoding="utf-8",
+            )
             store = RunJobStore()
             result = build_run_artifact_export(store, store.import_completed_run(root).run_id, generated_by=None)
             workbook = load_workbook(result["output"])
@@ -155,13 +157,76 @@ class ArtifactExportJobTests(unittest.TestCase):
         cover = self._cover({"type": "folder", "source_path": "/cases/out/stage/fs"})
         self.assertEqual((cover["증거명"], cover["무결성 상태"]), ("fs", "미확인"))
 
-    def test_cover_time_basis_is_per_row_and_names_the_recorded_evidence_zone(self) -> None:
+    def test_cover_calls_no_run_utc_and_names_the_zone_of_the_evidence(self) -> None:
         zone = {"evidence_timezone": {"name": "Korea Standard Time", "utc_offset": "+09:00"}}
-        basis = self._cover({"type": "folder"}, disclosures={"timezone": zone})["시간 기준"]
-        self.assertFalse(basis.startswith("UTC."))
-        self.assertIn("행마다 다름", basis)
-        self.assertIn("증거 시스템 시간대: Korea Standard Time (+09:00)", basis)
-        self.assertIn("증거 시스템 시간대: 알 수 없음(기록 없음)", self._cover({"type": "folder"})["시간 기준"])
+        for disclosures, named in (({"timezone": zone}, "UTC+09:00)"), ({}, "증거에서 확인되지 않음")):
+            basis = self._cover({"type": "folder"}, disclosures=disclosures)["시간 기준"]
+            self.assertFalse(basis.startswith("UTC"), basis)
+            self.assertIn(f"{named}. 시각은 각 행에 기록된 표기 그대로", basis)
+
+    def test_every_detail_of_a_row_has_its_own_column(self) -> None:
+        with tempfile.TemporaryDirectory() as tmp_dir:
+            root = Path(tmp_dir)
+            stage = "D:\\out\\_disk_image"
+            evidence = f"{stage}\\filesystem"
+            details = {
+                "timestamp_utc": "2026-01-02T03:04:05Z",
+                "path": "HKLM\\SYSTEM\\USBSTOR",
+                "device": "\\Device\\HarddiskVolume3\\a.exe",
+                "command": f'open "{evidence}\\Users\\a.txt" {stage}2\\b.txt',
+                "stream": f"{stage}\\ads\\1.bin",
+                "volume": {"label": "증거", "source": f"{evidence}\\Users\\a.txt", "seen": None},
+                "_raw": 7,
+            }
+            rows = [
+                {"path": f"{evidence}\\SYSTEM", "details": details},
+                {"path": f"{evidence}\\SOFTWARE", "matched_rules": ["r"], "details": {"matched_rules": 2}},
+            ]
+            (root / "usb.json").write_text(json.dumps({"artifacts": rows}), encoding="utf-8")
+            source = {"source_path": "D:\\kim.dd", "analysis_root": evidence, "stage_dir": stage}
+            (root / "rapidtriage-run-summary.json").write_text(
+                json.dumps({"output_dir": str(root), "outputs": {"artifacts_usb": str(root / "usb.json")}, "root": evidence, "source": source}),
+                encoding="utf-8",
+            )
+            store = RunJobStore()
+            result = build_run_artifact_export(store, store.import_completed_run(root).run_id, generated_by=None)
+            workbook = load_workbook(result["output"])
+            try:
+                _, headers, first, second = workbook["usb"].values
+            finally:
+                workbook.close()
+            self.assertEqual(headers[:2], ("증거 경로", "시각(UTC)"))
+            self.assertEqual(len(set(headers)), len(headers))
+            cells = dict(zip(headers, first, strict=True))
+            self.assertEqual(cells["시각(UTC)"], details["timestamp_utc"])
+            self.assertEqual(cells["details.path"], details["path"])
+            self.assertEqual(cells["device"], details["device"], "a device path of the evidence is no path inside the image")
+            self.assertEqual(cells["command"], f'open "kim.dd › \\Users\\a.txt" {stage}2\\b.txt')
+            self.assertEqual(cells["stream"], "추출 사본\\ads\\1.bin")
+            self.assertEqual(json.loads(cells["volume"]), {"label": "증거", "source": "kim.dd › \\Users\\a.txt", "seen": None})
+            self.assertEqual(cells["_raw"], 7)
+            cells = dict(zip(headers, second, strict=True))
+            self.assertEqual((cells["matched_rules"], cells["details.matched_rules"]), ('["r"]', 2))
+
+    def test_details_past_the_column_limit_stay_together_in_one_cell(self) -> None:
+        with tempfile.TemporaryDirectory() as tmp_dir, patch("rapidtriage.core.artifact_export.MAX_DETAIL_COLUMNS", 2):
+            root = Path(tmp_dir)
+            rows = [{"details": {"rare": index, f"only{index}": index, "id": index, "name": "n"}} for index in range(3)]
+            del rows[1]["details"]["rare"]
+            (root / "ev.json").write_text(json.dumps({"artifacts": rows}), encoding="utf-8")
+            (root / "rapidtriage-run-summary.json").write_text(
+                json.dumps({"output_dir": str(root), "outputs": {"artifacts_ev": str(root / "ev.json")}}), encoding="utf-8",
+            )
+            store = RunJobStore()
+            result = build_run_artifact_export(store, store.import_completed_run(root).run_id, generated_by=None)
+            workbook = load_workbook(result["output"])
+            try:
+                _, headers, *values = workbook["ev"].values
+            finally:
+                workbook.close()
+            self.assertEqual(headers, ("그 밖의 세부 항목", "id", "이름"))
+            self.assertEqual([json.loads(row[0]) for row in values], [{"rare": 0, "only0": 0}, {"only1": 1}, {"rare": 2, "only2": 2}])
+            self.assertEqual([row[1:] for row in values], [(0, "n"), (1, "n"), (2, "n")])
 
     def test_missing_and_damaged_outputs_are_named_on_the_cover_and_hide_no_other_rows(self) -> None:
         with tempfile.TemporaryDirectory() as tmp_dir:

@@ -677,6 +677,21 @@ class LegacyChromiumDownloadTests(_Temp):
         self.assertEqual(row["started_at"], "2011-05-23T08:35:30+00:00")
         self.assertEqual((row["target_path"], row["source_url"]), ("/home/a/x.exe", "http://x.example/x.exe"))
 
+    def test_the_end_of_a_download_of_an_old_chrome_is_in_unix_seconds(self) -> None:
+        """download_database.cc of Chrome 16.0.912.77 to 25.0.1364.172 binds ``end_time.ToTimeT()``, 0 while a download runs."""
+        connection = sqlite3.connect(":memory:")
+        connection.row_factory = sqlite3.Row
+        connection.execute(
+            "CREATE TABLE downloads (id INTEGER PRIMARY KEY, full_path LONGVARCHAR NOT NULL, url LONGVARCHAR NOT NULL, "
+            "start_time INTEGER NOT NULL, received_bytes INTEGER NOT NULL, total_bytes INTEGER NOT NULL, state INTEGER NOT NULL, "
+            "end_time INTEGER NOT NULL, opened INTEGER NOT NULL)"
+        )
+        connection.executemany(
+            "INSERT INTO downloads VALUES (?, 'C:\\a.zip', 'https://dl.example/a.zip', ?, 10, 10, ?, ?, 0)",
+            [(1, UNIX_S - 60, 1, UNIX_S), (2, UNIX_S - 90, 0, 0)],
+        )
+        self.assertEqual([row["ended_at"] for row in extract_chromium_downloads(connection)], [INSTANT, None])
+
 
 if __name__ == "__main__":
     unittest.main()

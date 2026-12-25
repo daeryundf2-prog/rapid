@@ -1114,6 +1114,31 @@
   `main.db` name no messenger.
 - A ZIP, TAR, 7z or UFD/UFDR file given as the evidence path stops with "먼저 풀어서 나온 폴더를 지정하세요" instead of
   finishing with 0 files; `run` also refuses any other single file that is no disk image.
+- The Recycle Bin folder is read on Linux and macOS also when it is spelled `$RECYCLE.BIN`.
+- A compressed Prefetch file left undecoded by the run's 256 MiB limit is no longer called damaged; it is marked
+  `run-budget-exhausted`, its state not checked. AnyDesk and TeamViewer run times no longer disappear when the Prefetch
+  step used up that limit. The overview calls these files 읽지 못한 프리패치.
+- A ShimCache of Windows 10 or 11 with a later entry at offset 0x80 is no longer read as one of Windows 8.1, which lost its
+  first entries and gave wrong times.
+- The artifact workbook gives each recorded detail its own column instead of one cell of program text; when a type has
+  more than 256 details, the rarer ones share one cell. Its cover no longer calls every time UTC; it says that rows may
+  differ and names the time zone of the evidence.
+- Importing a run under a case ID with a space or another special character no longer fails with "case not found". A case ID
+  that would be stored like the one of another case ("CASE#1" and "CASE-1") is refused with the name of that case.
+- A judged row no longer comes back to a filtered list for a moment while its verdict is being stored, and a tag key
+  pressed again while the lists reload is no longer lost.
+- A ShimCache with a damaged header size keeps its entries, order and times, and its rows say so.
+- Damaged download records of a browser database no longer cost its visits, in the rows and on the timeline.
+- `timeline-export --reviewed-status` stops with an explanation instead of returning no events or all of them.
+- Reports of runs with very many photos or videos keep the program version, engines and source hash.
+- The SHA-256 in a usage-record export made on Windows matches the exported events file.
+- On Windows, `pffexport.exe` and `readpst.exe` get their own arguments. A tool that ends without writing a file counts as
+  failed, and the built-in reader reads the mailbox.
+- Firefox downloads appear in the profile summary on Windows and macOS, and on the macOS timeline. Unreadable download
+  details are reported and the history stays. Firefox visits are no longer on the Windows timeline twice; the Firefox
+  summary row is now `browser-history-downloads`.
+- Download end times of Chrome 16 to 25 are no longer shown as dates in 1601.
+- A Thunderbird message cut by the read limit is marked as cut (`message_truncated`).
 - File times of FAT, exFAT and ISO 9660 images extracted with Sleuth Kit were called UTC, so Korean local times were
   nine hours off in the timeline and the report, and the day of the last access became midnight UTC. They are the times
   the volume records now, as with the built-in reader: a zone only where exFAT records one. Affected were raw, split and
@@ -1145,35 +1170,9 @@
   means carries `participants_status`.
 - A Windows 7 sticky note whose text is cut off in the file says so, with both sizes.
 - A Google Drive permission change without a sharing state in the log is a permission change, not a share.
-- Windows parsers: a Recycle Bin folder spelled `$RECYCLE.BIN` (removable or non-system NTFS volumes) is now
-  found on case-sensitive hosts instead of yielding no `recycle-bin-entry` rows. An intact MAM Prefetch left
-  undecoded because the run's 256 MiB decode budget was spent is labelled `mam-not-decoded-run-budget`
-  (`prefetch_parse_status=run-budget-exhausted`) instead of corrupt, without the invalid-content and
-  signature-mismatch flags or the cluster-residue note. ShimCache picks the Windows 8/8.1/10/10-Creators layout
-  from the header-size DWORD (0x80/0x30/0x34), so a Windows 10 cache whose second entry starts at 0x80 is no
-  longer decoded as Windows 8.1 with its first entry dropped.
-- Report outputs: the whole-run artifact workbook gives each `details` field of an artifact row its own
-  column (labels and timestamp-first order apply; nested values are JSON, not Python text), and its cover
-  states that the time basis differs by row and names the evidence time zone the run recorded instead of
-  always saying UTC. A run import with a case ID such as `CASE 01` files its rows under the normalized
-  `CASE-01` case instead of failing. `timeline-export --reviewed-status` stops with an error instead of
-  silently filtering on review marks run timeline events never carry. Case reports read the run audit past
-  a long `provenance.media_hash_files` list, so the tool version and source hash are no longer reported as
-  unknown for runs with many hashed media files. The telemetry export writes `events.jsonl` as the exact
-  bytes its manifest hash covers on every platform.
-- Source reading: a Windows `pffexport.EXE`/`readpst.exe` gets its own arguments (it ran without `-f`/`-t`/`-o` and
-  the container was marked normalized with 0 messages), and a tool that exits 0 without writing any export file
-  is now `failed`, not `normalized`. A BOM-less UTF-8 or ANSI `REGEDIT4` export of even length is no longer read
-  as UTF-16 by the KakaoTalk collectors (DeviceInfo and user-ID values were lost). KakaoTalk database, picture and
-  macOS container detection reads folder names below the evidence root; the root's own folders count only as exact
-  KakaoTalk data folders (`Kakao\KakaoTalk`, `Local\Kakao`, `Roaming\Kakao`, `AppData`, the received-files folder, a
-  macOS container or `Application Support/KakaoTalk`), so a case folder such as `kakaotalk_2024` or `cases\Kakao` no
-  longer turns every `.db`/`.edb`/`.dat` or AppData picture into KakaoTalk data, while a root picked inside the
-  KakaoTalk folders still is. The Firefox profile summary (Windows and macOS) now carries the places.sqlite downloads
-  (`download_count`, `downloads`, unified timeline; unreadable download annotations add a parse-error row and keep
-  the history); on Windows it is then the `browser-history-downloads` aggregate, which the timeline skips beside the
-  per-row download records. Chrome 16–25 download end times (Unix seconds) are no longer read as WebKit times (1601
-  dates), and a Thunderbird mbox message cut by the read limit is marked `message_truncated`.
+- KakaoTalk: a UTF-8 or Korean code page `REGEDIT4` export is no longer read as UTF-16, which lost the DeviceInfo and
+  user-ID values. A case folder named after KakaoTalk (`kakaotalk_2024`, `cases\Kakao`) no longer turns every database or
+  AppData picture below it into KakaoTalk data; an evidence root picked inside the KakaoTalk folders is still read.
 - **Files stored compressed by NTFS could be extracted with a wrong end, and so with a wrong hash, without a warning.**
   The last part (up to 64 KB) stayed packed when its stored size was equal to the rest of the file; the file size was
   right. In the NIST "Hacking Case" this hit 212 of 2,203 compressed files. Affected were E01, raw and virtual disk images

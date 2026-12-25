@@ -17,7 +17,7 @@ from .common import (
     evidence_profile_folder,
     isoformat_from_timestamp,
 )
-from .prefetch import prefetch_header_hints
+from .prefetch import MamRunBudget, prefetch_header_hints, run_budget_fields
 from .recent_files import parse_lnk_metadata_from_bytes
 from .registry import (
     NativeRegistryHive,
@@ -49,7 +49,7 @@ from .system import (
     unique_strings,
 )
 
-PARSER_VERSION = "windows-remote-access-v5"
+PARSER_VERSION = "windows-remote-access-v6"
 RDP_CACHE_ROOT = ("AppData", "Local", "Microsoft", "Terminal Server Client", "Cache")
 RDP_DESTINATION_RE = re.compile(r"(?i)\\terminal server client\\(?:default|servers)\\(?P<destination>[^\\\]\"]+)")
 RDP_CLIENT_KEY = r"Software\Microsoft\Terminal Server Client"
@@ -263,6 +263,8 @@ def collect_third_party_remote_control_artifacts(root: Path) -> Iterable[Artifac
     candidates are only extracted from text logs; shortcuts and Prefetch
     files show installation/execution, not sessions.
     """
+    # WHY: evidence: collectors run side by side, so a budget shared with the Prefetch collector would cost this one run times.
+    budget = MamRunBudget()
     for path in sorted_evidence_files(root):
         product = remote_control_product_for_path(path)
         if not product:
@@ -291,8 +293,10 @@ def collect_third_party_remote_control_artifacts(root: Path) -> Iterable[Artifac
         risk_flags = [f"remote-control:{product}"]
         empty_profile = remote_control_session_profile(product, [], [], [])
         if suffix == ".pf":
-            header = prefetch_header_hints(path)
-            details.update(_prefetch_fields(header))
+            header = prefetch_header_hints(path, budget)
+            fields = _prefetch_fields(header)
+            risk_flags.extend(fields.pop("risk_flags", ()))
+            details.update(fields)
             if header.get("binary_format_detected"):
                 risk_flags.append("remote-control-executed")
             session_profile = empty_profile
@@ -366,7 +370,15 @@ def collect_third_party_remote_control_artifacts(root: Path) -> Iterable[Artifac
 
 
 def _prefetch_fields(header: Mapping[str, object]) -> dict[str, object]:
-    """Run evidence of a Prefetch file, or the marker for a ``.pf`` file without Prefetch content."""
+    """Run evidence of a Prefetch file, or why a ``.pf`` file gives none: its content, or the decompression limit."""
+    if undecoded := run_budget_fields(header):
+        return {
+            **undecoded,
+            "artifact_role": "prefetch-not-decoded",
+            "parser_confidence": "low",
+            "timestamp": "",
+            "timestamp_source": "none-prefetch-not-decoded",
+        }
     if not header.get("binary_format_detected"):
         return {
             "artifact_role": "prefetch-invalid-content",

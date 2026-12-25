@@ -198,6 +198,13 @@
         "artifact_count": 0
       },
       {
+        "name": "mobile-native-artifacts",
+        "description": "Phone databases of full file system extractions and unencrypted iTunes backups, read directly",
+        "target_platform": "mobile",
+        "supported": true,
+        "artifact_count": 0
+      },
+      {
         "name": "p2p-artifacts",
         "description": "BitTorrent clients (qBittorrent, uTorrent, FrostWire, .torrent) and eMule transfer / share / search records",
         "target_platform": "any",

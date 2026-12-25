@@ -265,15 +265,27 @@ def build_shimcache_string_candidate_record(
     )
 
 
-# WHY: header format: the first DWORD is the header size (0x80 Windows 8/8.1, 0x30 Windows 10, 0x34 since the Creators
-# Update) and selects the layout; the first entry's marker only confirms it and tells 8.0 from 8.1.
+# WHY: header format: the first DWORD is the header size, where the first entry starts (winreg-kb "Application compatibility
+# cache"); size and entry signature tell the release. A signature at 0x80 alone can be a later entry of a Windows 10 cache.
 SHIMCACHE_LAYOUTS = {
-    SHIMCACHE_WIN8_STATS_SIZE: ((b"00ts", "win8"), (b"10ts", "win8.1")),
-    SHIMCACHE_WIN10_STATS_SIZE: ((b"10ts", "win10"),),
-    SHIMCACHE_WIN10_STATS_SIZE + 4: ((b"10ts", "win10-creators-update"),),
+    (SHIMCACHE_WIN8_STATS_SIZE, b"00ts"): "win8",
+    (SHIMCACHE_WIN8_STATS_SIZE, b"10ts"): "win8.1",
+    (SHIMCACHE_WIN10_STATS_SIZE, b"10ts"): "win10",
+    (SHIMCACHE_WIN10_STATS_SIZE + 4, b"10ts"): "win10-creators-update",
 }
 # WHY: header format: only the Windows 10 and 11 headers count their entries (winreg-kb; AppCompatCacheParser ``ExpectedEntries``).
 WIN10_ENTRY_COUNT_OFFSETS = {"win10": 0x24, "win10-creators-update": 0x28}
+
+
+def layout_behind_damaged_header(data: bytes, header_size: int) -> tuple[int, str] | None:
+    """``(offset, format)`` of the first entry of a cache whose first DWORD names no layout, by the entry signature.
+
+    WHY: format: a later Windows 10 entry can start at 0x80, so the lowest offset wins, and a Windows 10 header size rules
+    out Windows 8.1, whose entries have the same signature."""
+    for (offset, signature), name in sorted(SHIMCACHE_LAYOUTS.items()):
+        if data[offset : offset + 4] == signature and not (name == "win8.1" and (header_size, b"10ts") in SHIMCACHE_LAYOUTS):
+            return offset, name
+    return None
 
 
 class EntryTableLayout(NamedTuple):
@@ -437,15 +449,20 @@ def decode_shimcache_value_data(data: bytes) -> tuple[list[dict[str, object]], d
     if magic in SHIMCACHE_ENTRY_TABLES:
         return decode_entry_table_cache(data, profile, *SHIMCACHE_ENTRY_TABLES[magic])
     position = magic
-    layout_name = next(
-        (name for marker, name in SHIMCACHE_LAYOUTS.get(magic, ()) if data[position : position + 4] == marker),
-        None,
-    )
-    if layout_name is None:
-        profile["decode_status"] = "unrecognized-magic"
+    layout = SHIMCACHE_LAYOUTS.get((position, data[position : position + 4]))
+    if layout is None:
         profile["magic_hex"] = hex(magic)
-        return [], profile
-    profile["format"] = layout_name
+        found = layout_behind_damaged_header(data, magic)
+        if found is None:
+            profile["decode_status"] = "unrecognized-magic"
+            return [], profile
+        position, layout = found
+        profile["header_status"] = "header-size-damaged"
+        profile["header_note_ko"] = (
+            f"캐시 헤더 손상: 헤더 크기 값({magic:#x})이 알려진 형식과 맞지 않아 {position:#x} 위치의 항목 서명으로 형식({layout})을 "
+            "정했습니다. 항목 값은 기록된 그대로이며, 다른 도구로 확인하십시오."
+        )
+    profile["format"] = layout
 
     entries: list[dict[str, object]] = []
     order = 0
@@ -544,6 +561,7 @@ def build_shimcache_schema_entry_record(
     stored_path = str(row.get("executable_path") or "")
     executable_path = "" if row.get("packaged_app") else win32_path(stored_path)
     timestamp = str(row.get("last_mod_date") or "")
+    header_damaged = bool(row.get("cache_header_status"))
     validation_checks = {
         "has_executable_path": bool(executable_path),
         "has_cache_order": True,
@@ -603,6 +621,11 @@ def build_shimcache_schema_entry_record(
             # WHY: evidence completeness: a cache that stops at a damaged entry has more entries than rows.
             "cache_decode_status": row.get("cache_decode_status", ""),
             "cache_stopped_at_offset": row.get("cache_stopped_at_offset", ""),
+            **(
+                {"cache_header_status": row["cache_header_status"], "cache_header_note_ko": row["cache_header_note_ko"]}
+                if header_damaged
+                else {}
+            ),
             "key_last_written_at": row.get("key_last_written_at", ""),
             "native_binary_layout_decoding_available": True,
             "evidence_strength": "program-presence-not-proof-of-execution",
@@ -627,7 +650,10 @@ def build_shimcache_schema_entry_record(
             ),
             "commercial_grade_ready": False,
             "commercial_grade_blockers": report_grade["blockers"],
-            "risk_flags": execution_risk_flags("shimcache-entry", executable_path, {}),
+            "risk_flags": [
+                *execution_risk_flags("shimcache-entry", executable_path, {}),
+                *(["shimcache-header-damaged"] if header_damaged else []),
+            ],
             "risk_score": min(100, len(execution_path_risk_flags(executable_path)) * 25 + 10),
             "raw_preview": stored_path,
         },
@@ -669,6 +695,8 @@ def decode_shimcache_schema_native(hive: object) -> tuple[list[dict[str, object]
                     "entry_decode_status": entry.get("entry_decode_status", "decoded"),
                     "cache_decode_status": value_profile.get("decode_status", ""),
                     "cache_stopped_at_offset": value_profile.get("stopped_at_offset", ""),
+                    "cache_header_status": value_profile.get("header_status", ""),
+                    "cache_header_note_ko": value_profile.get("header_note_ko", ""),
                     "key_last_written_at": node.last_written_at,  # type: ignore[attr-defined]
                 }
             )

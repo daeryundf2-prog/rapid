@@ -63,6 +63,7 @@ export const META_LABELS: Record<string, string> = {
   recovered_folder_file_count: "폴더에서 복구한 파일 수",
   recovered_folder_files: "폴더에서 복구한 파일",
   paired_payload_hash_note_ko: "$R 해시 설명",
+  cache_header_note_ko: "캐시 헤더 확인",
   index_note_ko: "검색 색인 안내",
   page_checksum: "색인 페이지 체크섬",
   page_checksum_note_ko: "체크섬 설명",

@@ -70,7 +70,7 @@ class BrowserVisitParityTests(unittest.TestCase):
                 "url",
                 "visit_time",
                 browser.chromium_history_row_reader,
-                "229cacd7b6038da421f452865475bf22f2667dd59cfe17d117e5f2f9bb68c6b9",
+                "ddcf7bb6f0e7e69e53fb14f46477c69e350296872ddfeda6e084b547784d9895",
             ),
             (
                 "firefox",
@@ -79,7 +79,7 @@ class BrowserVisitParityTests(unittest.TestCase):
                 "place_id",
                 "visit_date",
                 browser.firefox_places_reader,
-                "3106b504cced43bc41a0ddc8d4b704956f26ad393caab484fecd2fe4caa9f4e1",
+                "02d178e0187565da62dc65e7c317d8d726cff4a087fe1a6df8e00c9084a2fc42",
             ),
         ):
             with (
@@ -138,8 +138,8 @@ class BrowserOddUrlParityTests(unittest.TestCase):
         domains = [domain for _, domain in ODD_URL_DOMAINS]
         count = len(urls)
         expected_hashes = {  # captured from the unoptimized readers
-            "chromium": "1286ab2047617751705047ce702b31fc719f008e51e958b546de76e13d28c777",
-            "firefox": "ca0ebc34eecf651f36fcf582dabd49b8ae499db9772bc6604452955721b3465c",
+            "chromium": "6b8e76ff5e66b730ba3bba5d60d8064b257a96891110755ccc2d6a00330b178f",
+            "firefox": "cacdee9f2d2686991f96e05439c1721a5edcd21bc97ce32cab17c52d83c70bea",
         }
         for family, url_table, visit_table, url_id, stamp, reader in READERS:
             with self.subTest(browser=family), closing(sqlite3.connect(":memory:")) as db:

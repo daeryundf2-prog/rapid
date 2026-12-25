@@ -364,6 +364,12 @@
   "registry-default-browser": {
     "key_last_written_at": "UTC"
   },
+  "registry-network-card": {
+    "key_last_written_at": "UTC"
+  },
+  "email-client-account": {
+    "key_last_written_at": "UTC"
+  },
   "registry-install-state": {
     "install_date": "local-unknown",
     "key_last_written_at": "UTC"
@@ -493,6 +499,10 @@
     "modified_at": "UTC",
     "accessed_at": "UTC"
   },
+  "windows-search-missing-file": {
+    "created_at": "UTC",
+    "modified_at": "UTC"
+  },
   "usn-journal-inventory": {
     "timeline_review_candidates[].timestamp": "UTC",
     "usn_replay_inventory_profile.bounded_state_replay_preview.transitions[].timestamp": "UTC"
@@ -584,6 +594,9 @@
   "mobile-call": {
     "timestamp": ""
   },
+  "mobile-media": {
+    "trashed_at": "UTC"
+  },
   "mobile-location": {
     "timestamp": ""
   },
@@ -641,15 +654,5 @@
   "phone-link-photo": {
     "taken_at": "UTC",
     "updated_at": "UTC"
-  },
-  "registry-network-card": {
-    "key_last_written_at": "UTC"
-  },
-  "email-client-account": {
-    "key_last_written_at": "UTC"
-  },
-  "windows-search-missing-file": {
-    "created_at": "UTC",
-    "modified_at": "UTC"
   }
 }

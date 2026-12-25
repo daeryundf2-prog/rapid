@@ -19,6 +19,7 @@ from .field_map import (
     EVENTLOG_TYPES,
     TIMELINE_AGGREGATE_TYPES,
     TIMELINE_BUILD_STAMP_FIELDS,
+    TIMELINE_FILE_AGGREGATE_TYPES,
 )
 from .file_events import ListedMftRecords
 from .inventory import MAX_SUMMARY_LENGTH, InventoryKeyTimes
@@ -66,31 +67,9 @@ def iter_artifact_events(
 ) -> Iterator[dict[str, object]]:
     inventory = InventoryKeyTimes()
     kind = str(payload.get("kind", ""))
-    present_types = _payload_artifact_types(payload)
-    # JSONL-backed run payloads keep only a preview inline; stream every row
-    # (profile-expanded) from ``records_path`` instead. ``row_index`` matches
-    # the case DB's ``/artifacts/<row_index>`` locator.
-    row_count = payload_record_count(payload)
-    for row_index, artifact in enumerate(iter_payload_records(payload, payload_path=input_path)):
-        if row_index % STAGE_CHECK_EVENTS == 0 and stage_tick(
-            f"타임라인 만드는 중 · {kind or input_path.name} 행", row_index, row_count
-        ):
-            break
-        artifact_type = str(artifact.get("artifact_type", "artifact"))
+    for row_index, artifact_type, artifact, details in _event_rows(payload, input_path, kind, stats):
         artifact_path = str(artifact.get("path", ""))
         provider = str(artifact.get("provider", ""))
-        details = artifact.get("details")
-        if not isinstance(details, dict):
-            continue
-        if stats is not None:
-            if stats.evidence_timezone is None:
-                stats.evidence_timezone = detect_evidence_timezone(artifact_type, details)
-            stats.observe_row_truncation(kind, artifact_type, details)
-        superseded_by = TIMELINE_AGGREGATE_TYPES.get(artifact_type)
-        if superseded_by and present_types & set(superseded_by):
-            if stats is not None:
-                stats.aggregate_types_skipped[artifact_type] += 1
-            continue
         if stats is not None:
             for field_name in TIMELINE_BUILD_STAMP_FIELDS.get(artifact_type, ()):
                 if details.get(field_name) not in (None, "", 0):
@@ -184,6 +163,52 @@ def iter_artifact_events(
                     stats.label_merges[event_type] += len(event["labels"]) - 1
             yield event
     yield from inventory.events(stats)
+
+
+def _event_rows(
+    payload: Mapping[str, object], input_path: Path, kind: str, stats: TimelineStats | None
+) -> Iterator[tuple[int, str, Mapping[str, object], dict[str, object]]]:
+    """``(row index, type, row, details)`` of the rows whose times are events: all but the aggregates of other rows."""
+    present_types = _payload_artifact_types(payload)
+    superseded = {name: types for name, types in TIMELINE_AGGREGATE_TYPES.items() if not present_types.isdisjoint(types)}
+    file_aggregates = TIMELINE_FILE_AGGREGATE_TYPES & superseded.keys()
+    covered: set[tuple[str, str]] = set()
+    # WHY: evidence: a summary waits for a row of its file, which normally follows at once, or for the end of the payload.
+    waiting: dict[tuple[str, str], list[tuple[int, str, Mapping[str, object], dict[str, object]]]] = {}
+    # JSONL-backed run payloads keep only a preview inline; stream every row
+    # (profile-expanded) from ``records_path`` instead. ``row_index`` matches
+    # the case DB's ``/artifacts/<row_index>`` locator.
+    row_count = payload_record_count(payload)
+    for row_index, artifact in enumerate(iter_payload_records(payload, payload_path=input_path)):
+        if row_index % STAGE_CHECK_EVENTS == 0 and stage_tick(
+            f"타임라인 만드는 중 · {kind or input_path.name} 행", row_index, row_count
+        ):
+            return
+        artifact_type = str(artifact.get("artifact_type", "artifact"))
+        details = artifact.get("details")
+        if not isinstance(details, dict):
+            continue
+        if stats is not None:
+            if stats.evidence_timezone is None:
+                stats.evidence_timezone = detect_evidence_timezone(artifact_type, details)
+            stats.observe_row_truncation(kind, artifact_type, details)
+        path = str(artifact.get("path", ""))
+        for name in file_aggregates:
+            if artifact_type in superseded[name] and (name, path) not in covered:
+                covered.add((name, path))
+                skipped = waiting.pop((name, path), [])
+                if stats is not None and skipped:
+                    stats.aggregate_types_skipped[name] += len(skipped)
+        row = (row_index, artifact_type, artifact, details)
+        if artifact_type in file_aggregates and (artifact_type, path) not in covered:
+            waiting.setdefault((artifact_type, path), []).append(row)
+        elif artifact_type in superseded:
+            if stats is not None:
+                stats.aggregate_types_skipped[artifact_type] += 1
+        else:
+            yield row
+    for rows in waiting.values():
+        yield from rows
 
 
 def _payload_artifact_types(payload: Mapping[str, object]) -> set[str]:

@@ -14,7 +14,7 @@ import type { GridRow } from "../../contracts/collection";
 import { type BatchAction, optimisticPatch, restoredPatch } from "../grid/reviewActions/marks";
 import { markAddress, reviewTargetOf } from "../grid/reviewActions/rowTargets";
 import { type ExpectedVersions, ReviewConflictError } from "../grid/reviewActions/write";
-import { currentVersion, resolvePin } from "./markVersions";
+import { currentVersion, resolvePin, trackReviewWrite } from "./markVersions";
 
 export interface UndoEntry {
   runId: string;
@@ -142,6 +142,8 @@ function takeTurn(runId: string, rowKeys: readonly string[]): Turn {
     open = resolve;
   });
   tail = mine;
+  // The list of stored marks is not read until the marks and undos in the line are answered.
+  void trackReviewWrite(runId, mine);
   let left = false;
   const leave = () => {
     if (left) return;

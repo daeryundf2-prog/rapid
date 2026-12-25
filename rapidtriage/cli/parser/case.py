@@ -274,8 +274,7 @@ def register_case_report_commands(sub: argparse._SubParsersAction) -> None:
     timeline_export.add_argument("--source", help="Filter by event source")
     timeline_export.add_argument("--event-type", help="Filter by event type")
     timeline_export.add_argument(
-        "--reviewed-status",
-        help="Not supported: run timeline events carry no review marks, so giving it stops with an error",
+        "--reviewed-status", help="Refused: run timeline events carry no review marks; use case-search --review-status"
     )
     timeline_export.add_argument("--limit", type=int, default=0, help="Maximum events to include")
     timeline_export.add_argument(

@@ -14,6 +14,11 @@ from pathlib import Path
 from unittest.mock import patch
 
 from rapidtriage.artifacts import knowledgec, macos
+from tests.test_firefox_profile_rows import (
+    DOWNLOAD_ADDED,
+    DOWNLOAD_ENDED,
+    write_firefox_profile,
+)
 
 UNIX_S = 1_700_000_000
 MAC_S = 721_692_800
@@ -99,6 +104,51 @@ class BrowserEpochTests(_Temp):
         (row,) = macos.collect_macos_browsers(self.home)
         self.assertEqual(row.artifact_type, "macos-browser-storage-inventory")
         self.assertEqual((row.details["browser"], row.details["profile"], row.details["user"]), ("edge", "Profile 3", "sample"))
+
+
+class FirefoxDownloadTests(_Temp):
+    """DownloadHistory.sys.mjs keeps the target of a download and its state as annotations of the page in places.sqlite."""
+
+    def setUp(self) -> None:
+        super().setUp()
+        self.places = write_firefox_profile(self.home / SUPPORT / "Firefox/Profiles/ab12.default")
+
+    def collect(self) -> tuple[dict[str, object], list[dict[str, object]]]:
+        rows = list(macos.collect_macos_browsers(self.home))
+        (summary,) = [r.details for r in rows if r.artifact_type == "macos-browser-history-downloads"]
+        return summary, [r.details for r in rows if r.artifact_type == "browser-parse-error"]
+
+    def test_downloads_are_in_the_profile_summary(self) -> None:
+        summary, errors = self.collect()
+        self.assertEqual((summary["history_count"], summary["download_count"], errors), (2, 1, []))
+        (download,) = summary["downloads"]
+        self.assertEqual(
+            (download["source_url"], download["target_path"], download["started_at"], download["ended_at"], download["state_name"]),
+            ("https://dl.example/report.zip", r"C:\Users\t\Downloads\report.zip", DOWNLOAD_ADDED.isoformat(), DOWNLOAD_ENDED.isoformat(), "FINISHED"),
+        )
+        self.assertEqual([r["timestamp"] for r in summary["unified_timeline"] if r["timeline_type"] == "download"], [DOWNLOAD_ADDED.isoformat()])
+        (citation,) = summary["browser_history_download_citation_manifest"]["download_citations"]
+        self.assertEqual((citation["source_table"], citation["source_row_id"]), ("moz_annos", 1))
+
+    def test_unreadable_download_details_are_reported_and_the_download_stays(self) -> None:
+        with closing(sqlite3.connect(self.places)) as db:
+            db.execute("UPDATE moz_annos SET content = '{not json' WHERE anno_attribute_id = 2")
+            db.commit()
+        summary, errors = self.collect()
+        self.assertEqual([(r["target_path"], r["ended_at"]) for r in summary["downloads"]], [(r"C:\Users\t\Downloads\report.zip", None)])
+        self.assertEqual([r["reason"] for r in errors], ["다운로드 metaData JSON 파싱 실패"])
+
+    def test_damaged_annotations_leave_the_history(self) -> None:
+        """sqlite.org/fileformat2 1.6: the first byte of a b-tree page is its type, 0xff is none."""
+        with closing(sqlite3.connect(self.places)) as db:
+            page_size = db.execute("PRAGMA page_size").fetchone()[0]
+            page = db.execute("SELECT rootpage FROM sqlite_master WHERE name = 'moz_annos'").fetchone()[0]
+        with self.places.open("r+b") as handle:
+            handle.seek((page - 1) * page_size)
+            handle.write(b"\xff" * page_size)
+        summary, errors = self.collect()
+        self.assertEqual((summary["history_count"], summary["download_count"]), (2, 0))
+        self.assertEqual([r["error_type"] for r in errors], ["DownloadsUnreadableError"])
 
 
 class DamagedDatabaseTests(_Temp):

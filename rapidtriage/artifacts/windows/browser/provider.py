@@ -199,14 +199,14 @@ class WindowsBrowserArtifactsProvider:
         # files for cookies, forms and legacy downloads without places.sqlite.
         database_copy = DatabaseCopy()
         history_rows, download_rows = (
-            extract_firefox_history_and_downloads(places_path, database_copy=database_copy) if places_path.is_file() else ([], [])
+            extract_firefox_history_and_downloads(places_path, database_copy=database_copy)
+            if places_path.is_file()
+            else ([], [])
         )
         if history_rows or download_rows:
             yield from build_browser_artifacts(
                 provider=self.name,
-                # WHY: with downloads the summary is the history-downloads aggregate, which the timeline skips
-                # because the per-row source records below already carry every visit and download timestamp.
-                artifact_type="browser-history-downloads" if download_rows else "browser-history",
+                artifact_type="browser-history-downloads",
                 user=user_name,
                 browser="firefox",
                 profile=profile_dir.name,

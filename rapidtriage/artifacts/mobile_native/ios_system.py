@@ -226,7 +226,8 @@ def ios_install_log(source: SourceFile) -> Iterator[ArtifactRecord]:
 def _wall_clock(match: re.Match[str]) -> TimeCell:
     month, day, hour, minute, second, year = match.groups()
     try:
-        moment = dt.datetime(int(year), _MONTHS[month], int(day), int(hour), int(minute), int(second))
+        moment = dt.datetime(int(year), _MONTHS[month], int(day), int(hour), int(minute), int(second), tzinfo=dt.timezone.utc)
     except (KeyError, ValueError):
         return TimeCell(raw=match[0], status="unreadable")
-    return TimeCell(moment.isoformat(), "local-wall-clock", match[0])
+    # The log names no zone, so the text has none; UTC above only lets the calendar check the parts.
+    return TimeCell(moment.replace(tzinfo=None).isoformat(), "local-wall-clock", match[0])

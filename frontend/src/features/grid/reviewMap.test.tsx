@@ -3,9 +3,17 @@ import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import type { ReviewMapMark } from "../../api/caseDb";
 import type { CollectionQuery } from "../../contracts/collection";
 import { useAppStore } from "../../state/store";
+import { betweenReviewWrites, trackReviewWrite } from "../review/markVersions";
+import { reserveMark } from "../review/undoLog";
 import { COLLECTIONS } from "./columns";
 import { DataGrid } from "./DataGrid";
-import { buildReviewMap, overlayReview, rowReviewKey, useReviewMap } from "./reviewMap";
+import {
+  buildReviewMap,
+  invalidateReviewQueries,
+  overlayReview,
+  rowReviewKey,
+  useReviewMap,
+} from "./reviewMap";
 import {
   filesHandler,
   installFetch,
@@ -90,6 +98,90 @@ describe("review map overlay", () => {
     const { result } = renderHook(() => useCollectionQuery(q, { runId: "run-1" }), { wrapper });
     await waitFor(() => expect(result.current.loadedRows[2]?.reviewStatus).toBe("needs-review"));
     expect(result.current.loadedRows[1]?.reviewStatus).toBeNull();
+  });
+
+  it("a verdict stays on its row while its write is open, whatever the server lists meanwhile", async () => {
+    let stored = "needs-review";
+    const calls = installFetch({
+      "/files": filesHandler(5),
+      "/review-map": () => jsonResponse({ marks: [mark({ locator: "/candidates/2", status: stored })] }),
+    });
+    const loads = () => calls.filter((call) => call.url.includes("/review-map")).length;
+    const { client, wrapper } = queryWrapper();
+    const q: CollectionQuery = { ref: { id: "files" }, offset: 0, limit: PAGE_SIZE };
+    const { result } = renderHook(() => useCollectionQuery(q, { runId: "run-1" }), { wrapper });
+    const status = () => result.current.loadedRows[2]?.reviewStatus;
+    await waitFor(() => expect(status()).toBe("needs-review"));
+
+    let answer = () => {};
+    const key = result.current.loadedRows[2]?.rowKey as string;
+    act(() => {
+      result.current.patchRows([key], (row) => ({ ...row, reviewStatus: "relevant" }));
+    });
+    void trackReviewWrite("run-1", new Promise<void>((resolve) => (answer = resolve)));
+    let reloaded: Promise<void> = Promise.resolve();
+    await act(async () => {
+      reloaded = invalidateReviewQueries(client, "run-1");
+      await new Promise((resolve) => setTimeout(resolve, 0));
+    });
+    expect(loads()).toBe(1);
+    expect(status()).toBe("relevant");
+
+    stored = "relevant";
+    await act(async () => {
+      answer();
+      await reloaded;
+    });
+    expect(loads()).toBe(2);
+    expect(status()).toBe("relevant");
+  });
+
+  it("the mark list waits for a mark that still has its place in the line", async () => {
+    const place = reserveMark("run-queued", []);
+    let loaded = false;
+    const list = betweenReviewWrites("run-queued", false, async () => {
+      loaded = true;
+    });
+    await new Promise((resolve) => setTimeout(resolve, 0));
+    expect(loaded).toBe(false);
+    place.cancel();
+    await list;
+    expect(loaded).toBe(true);
+  });
+
+  it("a mark list that a write overtook is read again", async () => {
+    let loads = 0;
+    const list = await betweenReviewWrites("run-overtaken", false, async () => {
+      loads += 1;
+      if (loads === 1)
+        await trackReviewWrite("run-overtaken", Promise.reject(new Error("409"))).catch(() => {});
+      return loads;
+    });
+    expect(list).toEqual({ answer: 2, overtaken: false });
+  });
+
+  it("the first list loads while a verdict is being stored; other verdicts show and the own one stays", async () => {
+    let stored = [mark({ locator: "/candidates/1", status: "excluded" })];
+    installFetch({ "/files": filesHandler(5), "/review-map": () => jsonResponse({ marks: stored }) });
+    let answer = () => {};
+    void trackReviewWrite("run-1", new Promise<void>((resolve) => (answer = resolve)));
+    const { client, wrapper } = queryWrapper();
+    const q: CollectionQuery = { ref: { id: "files" }, offset: 0, limit: PAGE_SIZE };
+    const { result } = renderHook(() => useCollectionQuery(q, { runId: "run-1" }), { wrapper });
+    act(() => {
+      result.current.patchRows(["files:/candidates/2"], (row) => ({ ...row, reviewStatus: "relevant" }));
+    });
+    const status = (row: number) => result.current.loadedRows[row]?.reviewStatus;
+    await waitFor(() => expect(status(1)).toBe("excluded"));
+    expect(status(2)).toBe("relevant");
+
+    stored = [...stored, mark({ locator: "/candidates/2", status: "relevant" })];
+    // WHY: the list of verdicts is read again by itself; the reload the write asked for came while it still loaded.
+    act(() => answer());
+    await waitFor(() =>
+      expect(client.getQueryData<ReadonlyMap<string, unknown>>(["review-map", "run-1"])?.size).toBe(2),
+    );
+    expect([status(1), status(2)]).toEqual(["excluded", "relevant"]);
   });
 
   it("the review board lists case-DB marks (re-markable by row id) before case.json bookmarks", async () => {

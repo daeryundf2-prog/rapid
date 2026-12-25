@@ -4,7 +4,7 @@ from __future__ import annotations
 
 import re
 import sqlite3
-from collections.abc import Mapping
+from collections.abc import Iterable, Mapping
 from pathlib import Path
 from urllib.parse import unquote
 
@@ -17,9 +17,10 @@ from .cookies import firefox_cookie_reader
 from .form_values import browser_pii_value
 from .row_records import (
     BrowserRowContext,
-    browser_parse_error_record,
     browser_row_record,
     browser_sqlite_rows,
+    readable_downloads,
+    unreadable_part_records,
 )
 from .urls import extract_query_hint, normalize_host, safe_parse_url, search_term
 from .values import (
@@ -73,10 +74,6 @@ FIREFOX_BOOKMARK_ROOT_NAMES = {
 }
 FIREFOX_BOOKMARK_TYPES = {1: "bookmark", 2: "folder", 3: "separator"}
 FIREFOX_BOOKMARK_MAX_DEPTH = 64
-# WHY: per-row source record envelope keys; the summary's download rows carry only source_table/source_row_id and fields.
-FIREFOX_DOWNLOAD_ROW_ENVELOPE = frozenset(
-    {"parser", "parser_version", "coverage_status", "user", "browser", "profile", "timestamp", "timestamp_kind", "timestamp_timezone", "source_path"}
-)
 
 
 def extract_firefox_history_and_downloads(
@@ -89,7 +86,7 @@ def extract_firefox_history_and_downloads(
         with open_sqlite_snapshot(places_db, provenance=provenance, database_copy=database_copy) as connection:
             if not sqlite_table_exists(connection, "moz_places"):
                 return [], []
-            history_rows = []
+            history_rows: list[dict[str, object]] = []
             places: dict[int, tuple[str, str, str]] = {}
             for row in connection.execute(
                 """
@@ -128,13 +125,10 @@ def extract_firefox_history_and_downloads(
                         **unread,
                     }
                 )
-            download_rows: list[dict[str, object]] = []
-            try:
-                download_rows = firefox_download_summary_rows(connection, places_db, places)
-            except sqlite3.DatabaseError as exc:
-                # WHY: a damaged moz_annos page must not cost the history source records already read from this file.
-                if errors is not None:
-                    errors.append(exc)
+            unreadable: list[Exception] = []
+            download_rows = readable_downloads(lambda: extract_firefox_downloads(connection, places, errors=unreadable), unreadable)
+            if errors is not None:
+                errors.extend(unreadable)
             for download in download_rows:
                 download["sqlite_snapshot"] = provenance
             return history_rows, download_rows
@@ -142,20 +136,6 @@ def extract_firefox_history_and_downloads(
         if errors is not None:
             errors.append(exc)
         return [], []
-
-
-def firefox_download_summary_rows(
-    connection: sqlite3.Connection, source: Path, places: Mapping[int, tuple[str, str, str]]
-) -> list[dict[str, object]]:
-    """The ``browser-download`` rows of :func:`firefox_download_rows` and :func:`firefox_legacy_download_rows`
-    as profile-summary download rows (the Chromium ``downloads`` shape: ``source_table``, ``source_row_id``, fields)."""
-    context = BrowserRowContext(provider="", user="", browser="firefox", profile="")
-    records = [*firefox_download_rows(context, connection, source, places), *firefox_legacy_download_rows(context, connection, source)]
-    return [
-        {key: value for key, value in record.details.items() if key not in FIREFOX_DOWNLOAD_ROW_ENVELOPE}
-        for record in records
-        if record.artifact_type == "browser-download"
-    ]
 
 
 def firefox_places_reader(context: BrowserRowContext):
@@ -248,8 +228,11 @@ def firefox_places_reader(context: BrowserRowContext):
                         },
                     )
                 )
-        records.extend(firefox_download_rows(context, connection, source, places))
-        records.extend(firefox_legacy_download_rows(context, connection, source))
+        unreadable: list[Exception] = []
+        downloads = readable_downloads(lambda: extract_firefox_downloads(connection, places, errors=unreadable), unreadable)
+        legacy_downloads = readable_downloads(lambda: extract_firefox_legacy_downloads(connection), unreadable)
+        records.extend(unreadable_part_records(context, source, unreadable))
+        records.extend(firefox_download_records(context, source, [*downloads, *legacy_downloads]))
         records.extend(firefox_bookmark_rows(context, connection, source, places))
         return records
 
@@ -271,18 +254,13 @@ def firefox_file_uri_to_path(uri: str) -> str:
     return path.replace("/", "\\") if re.match(r"^[A-Za-z]:", path) else path
 
 
-def firefox_download_record(
-    context: BrowserRowContext,
-    source: Path,
-    *,
-    source_table: str,
-    source_row_id: object,
-    started_at: str | None,
-    fields: Mapping[str, object],
-) -> ArtifactRecord:
-    """A ``browser-download`` row with the Chromium download detail keys, so the
-    existing columns/sheets render Firefox downloads unchanged."""
-    base: dict[str, object] = {
+def firefox_download(
+    *, source_table: str, source_row_id: object, started_at: str | None, fields: Mapping[str, object]
+) -> dict[str, object]:
+    """A download with the Chromium download keys, so the existing columns/sheets render Firefox downloads unchanged."""
+    return {
+        "source_table": source_table,
+        "source_row_id": source_row_id,
         "source_url": "",
         "target_path": "",
         "tab_url": "",
@@ -309,33 +287,39 @@ def firefox_download_record(
         "by_extension_name": "",
         "http_method": "",
         "server_last_modified": "",
+        **fields,
     }
-    base.update(fields)
-    return browser_row_record(
-        context,
-        "browser-download",
-        source,
-        timestamp=started_at,
-        timestamp_kind="download-started",
-        source_table=source_table,
-        source_row_id=source_row_id,
-        fields=base,
-    )
 
 
-def firefox_download_rows(
-    context: BrowserRowContext,
-    connection: sqlite3.Connection,
-    source: Path,
-    places: Mapping[int, tuple[str, str, str]],
+def firefox_download_records(
+    context: BrowserRowContext, source: Path, downloads: Iterable[Mapping[str, object]]
 ) -> list[ArtifactRecord]:
+    return [
+        browser_row_record(
+            context,
+            "browser-download",
+            source,
+            timestamp=download["started_at"],
+            timestamp_kind="download-started",
+            source_table=download["source_table"],
+            source_row_id=download["source_row_id"],
+            fields={key: value for key, value in download.items() if key not in {"source_table", "source_row_id"}},
+        )
+        for download in downloads
+    ]
+
+
+def extract_firefox_downloads(
+    connection: sqlite3.Connection, places: Mapping[int, tuple[str, str, str]], *, errors: list[Exception]
+) -> list[dict[str, object]]:
     """Modern Firefox downloads: ``moz_annos`` carries ``downloads/destinationFileURI``
     (the target file URI) and ``downloads/metaData`` (JSON ``state``/``endTime``/
     ``fileSize``) against the ``moz_places`` row of the source URL.
 
     Units differ per field: ``moz_annos.dateAdded`` is PRTime (microseconds),
     while the ``endTime`` inside the metaData JSON is ``Date.now()``
-    milliseconds."""
+    milliseconds. Metadata that is not JSON is added to ``errors``; its
+    download stays."""
     if not sqlite_table_exists(connection, "moz_annos") or not sqlite_table_exists(connection, "moz_anno_attributes"):
         return []
     attributes = {str(row["name"] or ""): row_number(row["id"]) for row in connection.execute("SELECT id, name FROM moz_anno_attributes")}
@@ -362,7 +346,7 @@ def firefox_download_rows(
                 (FIREFOX_VISIT_TYPE_DOWNLOAD,),
             ).fetchall()
         )
-    records: list[ArtifactRecord] = []
+    downloads: list[dict[str, object]] = []
     for place_id in sorted(set(destinations) | set(metadata)):
         destination = destinations.get(place_id)
         meta_row = metadata.get(place_id)
@@ -371,9 +355,7 @@ def firefox_download_rows(
             try:
                 parsed = evidence_json(str(meta_row["content"]))
             except JSON_READ_ERRORS as exc:
-                records.append(
-                    browser_parse_error_record(context, source, reason="다운로드 metaData JSON 파싱 실패", error=exc)
-                )
+                errors.append(exc)
                 parsed = None
             if isinstance(parsed, Mapping):
                 payload = parsed
@@ -388,10 +370,8 @@ def firefox_download_rows(
         # WHY: the TRANSITION_DOWNLOAD visit carries the download start timestamp (the annotation date is the fallback);
         # a place's last_visit_date also moves with every later ordinary visit.
         started_at = unix_micros_to_iso(started.get(place_id)) or annotated_at
-        records.append(
-            firefox_download_record(
-                context,
-                source,
+        downloads.append(
+            firefox_download(
                 source_table="moz_annos",
                 source_row_id=browser_int(anchor["id"]),
                 started_at=started_at,
@@ -416,12 +396,10 @@ def firefox_download_rows(
                 },
             )
         )
-    return records
+    return downloads
 
 
-def firefox_legacy_download_rows(
-    context: BrowserRowContext, connection: sqlite3.Connection, source: Path
-) -> list[ArtifactRecord]:
+def extract_firefox_legacy_downloads(connection: sqlite3.Connection) -> list[dict[str, object]]:
     """Pre-Firefox-20 ``moz_downloads`` (downloads.sqlite); ``startTime``/``endTime``
     are PRTime microseconds."""
     if not sqlite_table_exists(connection, "moz_downloads"):
@@ -431,15 +409,13 @@ def firefox_legacy_download_rows(
         "moz_downloads",
         ("id", "name", "source", "target", "tempPath", "startTime", "endTime", "state", "referrer", "currBytes", "maxBytes", "mimeType", "guid"),
     )
-    records: list[ArtifactRecord] = []
+    downloads: list[dict[str, object]] = []
     for row in connection.execute(f"SELECT rowid AS source_rowid, {select} FROM moz_downloads ORDER BY startTime, source_rowid"):
         target_path = firefox_file_uri_to_path(str(row["target"] or ""))
         numbers, unread = read_numbers(total_bytes=row["maxBytes"], received_bytes=row["currBytes"], state=row["state"])
         state, total_bytes = numbers["state"], numbers["total_bytes"]
-        records.append(
-            firefox_download_record(
-                context,
-                source,
+        downloads.append(
+            firefox_download(
                 source_table="moz_downloads",
                 source_row_id=browser_int(row["id"]) if row["id"] is not None else browser_int(row["source_rowid"]),
                 started_at=unix_micros_to_iso(row["startTime"]),
@@ -461,7 +437,7 @@ def firefox_legacy_download_rows(
                 },
             )
         )
-    return records
+    return downloads
 
 
 def firefox_bookmark_rows(
@@ -590,7 +566,7 @@ def firefox_formhistory_reader(context: BrowserRowContext):
 
 def firefox_legacy_download_reader(context: BrowserRowContext):
     def reader(connection: sqlite3.Connection, source: Path) -> list[ArtifactRecord]:
-        return firefox_legacy_download_rows(context, connection, source)
+        return firefox_download_records(context, source, extract_firefox_legacy_downloads(connection))
 
     return reader
 

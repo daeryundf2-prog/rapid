@@ -119,11 +119,12 @@ export async function pressTagKey(
         )}`;
     announce(text);
     useAppStore.getState().showNotice(text);
-    await queryClient?.invalidateQueries({ predicate: (query) => query.queryKey.includes(runId) });
   } finally {
     place.cancel();
     inflight.delete(flightKey);
   }
+  // WHY: evidence: the row shows the stored tag by now, so a press during the reload takes it back instead of being lost.
+  await queryClient?.invalidateQueries({ predicate: (query) => query.queryKey.includes(runId) });
 }
 
 /**

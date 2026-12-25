@@ -49,6 +49,51 @@ function runMarks(runId: string): RunMarks {
   return marks;
 }
 
+interface OpenWrites {
+  started: number;
+  open: number;
+  settled: Promise<void>;
+}
+
+const openWrites = new Map<string, OpenWrites>();
+
+/** WHY: the grid shows a verdict from the key press on; its write is noted here until the server answers. */
+export function trackReviewWrite<T>(runId: string, write: Promise<T>): Promise<T> {
+  const writes = openWrites.get(runId) ?? { started: 0, open: 0, settled: Promise.resolve() };
+  openWrites.set(runId, writes);
+  writes.started += 1;
+  writes.open += 1;
+  const done = () => {
+    writes.open -= 1;
+  };
+  const before = writes.settled;
+  writes.settled = write.then(done, done).then(() => before);
+  return write;
+}
+
+/** WHY: a list that a verdict overtook is read again once the server has answered the open writes. */
+export async function reviewWritesSettled(runId: string): Promise<void> {
+  while ((openWrites.get(runId)?.open ?? 0) > 0) await openWrites.get(runId)?.settled;
+}
+
+/** WHY: a verdict list read before the stored verdicts would put the judged evidence rows back as they were, so
+ * `load` runs again until no write of `runId` was open while it ran. The first list of a run is taken as it comes
+ * (`overtaken`): the verdicts of other examiners must show, and a write needs their versions. */
+export async function betweenReviewWrites<T>(
+  runId: string,
+  first: boolean,
+  load: () => Promise<T>,
+): Promise<{ answer: T; overtaken: boolean }> {
+  for (;;) {
+    if (!first) await openWrites.get(runId)?.settled;
+    const started = openWrites.get(runId)?.started;
+    const open = (openWrites.get(runId)?.open ?? 0) > 0;
+    const answer = await load();
+    const overtaken = open || openWrites.get(runId)?.started !== started;
+    if (first || !overtaken) return { answer, overtaken };
+  }
+}
+
 /** The sequence number of the console's writes so far; a review-map load passes it to `rememberReviewMarks`. */
 export function markWriteSeq(): number {
   return writeSeq;

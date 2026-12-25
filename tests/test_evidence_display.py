@@ -137,7 +137,60 @@ def test_the_workbook_names_the_evidence_first_and_this_computer_last() -> None:
     assert with_evidence_paths([("path", "경로")], extracted=False)[-1] == ("path", "이 PC의 위치")
     [row] = rows_with_evidence_paths([{"path": stored, "name": "a.docx", "details": {"source_path": stored, "count": 1, "stream": "D:\\out\\_disk_image\\ads\\31.bin"}}], display)
     assert (row[EVIDENCE_PATH_KEY], row["path"]) == ("kim.dd › \\Users\\kim\\a.docx", stored)
-    assert "D:" not in str(row["details"]) and "'count': 1" in str(row["details"])
+    assert "D:" not in str(row["details"]) and '"count": 1' in str(row["details"])
+
+
+def test_the_workbook_keeps_a_command_line_of_an_examined_drive() -> None:
+    row = {"command": r'cmd /c "C:\Users\a.exe"', "nested": {"command": r'cmd /c "C:\Users\a.exe"'}}
+    [shown] = rows_with_evidence_paths([row], EvidenceDisplay("C:", ("C:\\",)))
+    assert shown["command"] == row["command"]
+    assert json.loads(str(shown["nested"])) == row["nested"]
+
+
+@pytest.mark.parametrize(
+    ("name", "stored", "shown"),
+    [
+        ("details.command_line", r"C:\Users\kim\AppData\a.exe /S /D=C:\x https://evil.test/p", None),
+        ("details.image_path", r"C:\Users\kim\svc.exe /S -k netsvcs", r"kim › \svc.exe /S -k netsvcs"),
+        ("details.source_path", r"C:\Users\kim\보고서 -최종.hwp", r"kim › \보고서 -최종.hwp"),
+        ("details.message", r"C:\Users\kim\a.db could not be read", None),
+        ("details.value", r"C:\Users\kim2\a.exe", None),
+        ("details.value", r"C:\Users\kim\AppData/mixed\a.exe", r"kim › \AppData/mixed\a.exe"),
+        ("details.profile_dir", "C:\\Users\\kim\\User Data\\", "kim › \\User Data\\"),
+        ("details.source_path", r"c:/users/KIM/Documents/퇴사 전 정리.docx", "kim › /Documents/퇴사 전 정리.docx"),
+        ("details.home_root", r"C:\Users\kim", "kim"),
+    ],
+)
+def test_the_workbook_replaces_only_the_evidence_folder_of_a_path(name: str, stored: str, shown: str | None) -> None:
+    display = EvidenceDisplay("kim", (r"C:\Users\kim",))
+    field = name.removeprefix("details.")
+    [row] = rows_with_evidence_paths([{name: stored, "details": {field: [stored], "evidence_refs": [f"source_path:{stored}"]}}], display)
+    assert row[name] == (shown or stored)
+    assert json.loads(str(row["details"]))[field] == [shown or stored]
+
+
+def test_the_workbook_never_shows_the_extraction_folder() -> None:
+    stage = r"D:\out\_disk_image"
+    file = stage + r"\filesystem\Users\kim\보고서 -최종.hwp"
+    row = {
+        "details.source_path": file,
+        "details.hive": stage + r"\filesystem\Users\kim\My Files\NTUSER.DAT",
+        "details.message": f"mail.pst:{file}\nread from {stage.upper()} and {stage}2\\x, not {stage}.old",
+        "details.command": f'"{stage.replace(chr(92), "/")}/ads/1.bin" /S https://evil.test/p',
+        "details.error": f"[Errno 2] No such file or directory: {file!r}",
+        "details": {"files": {file: 1, file.upper(): 2}, "note": f"\n{stage}\\filesystem"},
+    }
+    [shown] = rows_with_evidence_paths([row], EvidenceDisplay("kim.dd", (stage + r"\filesystem",), stage))
+    assert shown["details.source_path"] == r"kim.dd › \Users\kim\보고서 -최종.hwp"
+    assert shown["details.hive"] == r"kim.dd › \Users\kim\My Files\NTUSER.DAT"
+    assert shown["details.message"] == (
+        f"mail.pst:kim.dd › \\Users\\kim\\보고서 -최종.hwp\nread from 추출 사본 and {stage}2\\x, not {stage}.old"
+    )
+    assert shown["details.error"] == r"[Errno 2] No such file or directory: 'kim.dd › \\Users\\kim\\보고서 -최종.hwp'"
+    assert shown["details.command"] == '"추출 사본/ads/1.bin" /S https://evil.test/p'
+    assert json.loads(str(shown["details"])) == {
+        "files": {r"kim.dd › \Users\kim\보고서 -최종.hwp": 1, r"kim.dd › \USERS\KIM\보고서 -최종.HWP": 2}, "note": "\nkim.dd",
+    }
 
 
 def test_a_marked_record_is_named_as_the_report_names_it() -> None:

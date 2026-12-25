@@ -15,9 +15,12 @@ from unittest.mock import patch
 
 from rapidtriage.artifacts import clear_collect_cache
 from rapidtriage.artifacts.kakaotalk_messages import message_details
+from rapidtriage.artifacts.macos import collect_macos_browsers
+from rapidtriage.artifacts.windows.browser import WindowsBrowserArtifactsProvider
 from rapidtriage.core.artifacts import run_artifact_collection
 from rapidtriage.core.sqlite_salvage import readable_copy, source_damage_sink
 from rapidtriage.core.sqlite_snapshot import open_sqlite_snapshot
+from tests.test_firefox_profile_rows import write_firefox_profile
 
 DEEP_JSON = "[" * 200_000
 DEEP_OBJECT = '{"a":' * 200_000
@@ -63,6 +66,16 @@ def damage_leaf_pages(path: Path, table: str, *positions: int) -> None:
         page = (leaves[position] - 1) * page_size
         data[page : page + 16] = b"\xff" * 16
     path.write_bytes(data)
+
+
+def damage_root_page(path: Path, table: str) -> None:
+    """Overwrite the first page of ``table``: 0xff is no b-tree page type (sqlite.org/fileformat2 1.6)."""
+    with closing(sqlite3.connect(path)) as connection:
+        page_size = connection.execute("PRAGMA page_size").fetchone()[0]
+        root = connection.execute("SELECT rootpage FROM sqlite_master WHERE name = ?", (table,)).fetchone()[0]
+    with path.open("r+b") as handle:
+        handle.seek((root - 1) * page_size)
+        handle.write(b"\xff" * page_size)
 
 
 class DamagedEvidenceTest(unittest.TestCase):
@@ -219,6 +232,32 @@ class DamagedDatabaseTests(DamagedEvidenceTest):
             with self.subTest(kind):
                 details = message_details({"type": kind, "text": "t"}, result=result, source_sha256="")
                 self.assertEqual((details["message_type"], details["deleted_state"]), expected)
+
+    def test_unreadable_downloads_cost_no_visit(self) -> None:
+        downloads = "CREATE TABLE downloads(id INTEGER PRIMARY KEY, target_path, total_bytes, state, start_time, received_bytes)"
+        chrome_history(self.root, downloads, "INSERT INTO downloads VALUES(1, 'C:\\a.zip', 5, 1, 13300000000000000, 5)")
+        places = write_firefox_profile(self.root / "Users/kim/AppData/Roaming/Mozilla/Firefox/Profiles/x.default")
+        mac_home = self.base / "mac"
+        chrome_history(self.base / "copy", downloads)
+        mac_history = mac_home / "Library/Application Support/Google/Chrome/Default/History"
+        write(mac_history, (self.base / "copy" / CHROME).read_bytes())
+        for path, table in ((self.root / CHROME, "downloads"), (places, "moz_annos"), (mac_history, "downloads")):
+            damage_root_page(path, table)
+
+        rows = [record.to_dict() for record in WindowsBrowserArtifactsProvider().collect(self.root)]
+        mac_rows = [record.to_dict() for record in collect_macos_browsers(mac_home)]
+
+        def count(kind: str) -> Counter[str]:
+            return Counter(row["details"]["browser"] for row in rows if row["artifact_type"] == kind)
+
+        self.assertEqual(count("browser-visit"), {"chrome": 20, "firefox": 2})
+        self.assertEqual(count("browser-history"), {"chrome": 20, "firefox": 2})
+        self.assertEqual(count("browser-parse-error"), {"chrome": 1, "firefox": 1})
+        self.assertEqual({row["details"]["browser"]: row["details"]["history_count"] for row in rows if "history_count" in row["details"]}, {"chrome": 20, "firefox": 2})
+        [mac_summary] = [row["details"] for row in mac_rows if row["artifact_type"] == "macos-browser-history-downloads"]
+        self.assertEqual((mac_summary["history_count"], mac_summary["download_count"]), (20, 0))
+        errors = [row["details"] for row in [*rows, *mac_rows] if row["artifact_type"] == "browser-parse-error"]
+        self.assertEqual([(error["reason"], error["reason_code"]) for error in errors], [("방문 기록은 읽었으나 다운로드 기록은 읽지 못함", "corrupt")] * 3)
 
     def test_a_damaged_history_page_keeps_the_other_visits(self) -> None:
         chrome_history(

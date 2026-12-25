@@ -49,7 +49,7 @@ from .windows.browser.row_records import (
 )
 from .windows.common import open_sqlite_snapshot
 
-PARSER_VERSION = "macos-system-v3"
+PARSER_VERSION = "macos-system-v4"
 NATIVE_SCAN_LIMIT = 8 * 1024 * 1024
 MACOS_EPOCH = dt.datetime(2001, 1, 1, tzinfo=dt.timezone.utc)
 # WHY: evidence completeness: only the Shared folder is no home; a kept Guest home shows what the guest account did.
@@ -282,7 +282,9 @@ def collect_macos_browsers(user_root: Path) -> Iterable[ArtifactRecord]:
                 continue
             errors = []
             database_copy = DatabaseCopy()
-            history_rows, download_rows = extract_firefox_history_and_downloads(places_path, errors=errors, database_copy=database_copy)
+            history_rows, download_rows = extract_firefox_history_and_downloads(
+                places_path, errors=errors, database_copy=database_copy
+            )
             if history_rows or download_rows:
                 yield from browser_records(
                     user_root, "firefox", profile_dir.name, places_path, database_copy, history_rows, download_rows

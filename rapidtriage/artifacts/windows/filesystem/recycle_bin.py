@@ -38,6 +38,9 @@ from .constants import PARSER_VERSION, PROVIDER_NAME
 from .source_files import hashes_or_refusal, read_hashed_prefix
 from .values import filetime_to_iso
 
+# WHY: evidence: Windows names the bin of a removable or second volume "$RECYCLE.BIN", and a glob tells upper from lower case
+# on every system but Windows.
+RECYCLE_BIN_PATTERN = "$[rR][eE][cC][yY][cC][lL][eE].[bB][iI][nN]"
 RECOVERED_FILE_LIMIT = 100
 # WHY: evidence: the bytes of these $R files say nothing about the recycled file, so no hash of them is given.
 _NOT_THE_CONTENT = frozenset({"empty", "reused", "unreadable", "incomplete-copy"})
@@ -142,10 +145,6 @@ class _Volume:
     def incomplete_copy(self, path: Path) -> Mapping[str, object] | None:
         """The failure row of a file the image extraction could not copy in full."""
         return self._incomplete.get(normalize_relative_key(path.relative_to(self.root).as_posix())) if self._incomplete else None
-
-
-# WHY: a removable NTFS source spells the folder "$RECYCLE.BIN"; a case-sensitive glob on macOS/Linux dropped that evidence.
-RECYCLE_BIN_PATTERN = "$[rR][eE][cC][yY][cC][lL][eE].[bB][iI][nN]"
 
 
 def _index_files(root: Path) -> Iterator[_Index]:
