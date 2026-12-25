@@ -187,7 +187,8 @@ def build_srum_schema_row_record(
             # WHY: evidence completeness: rows of SRUDB.dat that stand only in its transaction logs are not in the table.
             "execution_caveat": (
                 "ESE transaction-log replay not performed; dirty-database tail rows may be missing. "
-                "Row counters are not standalone proof of execution."
+                "Row counters are not standalone proof of execution. What a table records is taken from its GUID; confirm that "
+                "meaning with a second tool."
             ),
             "evidence_strength": "srum-row-indicator-candidate" if record_decoded else "none-record-undecodable",
             "validation_required": True,

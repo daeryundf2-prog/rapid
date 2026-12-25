@@ -57,6 +57,7 @@ class RetiredDetailsTests(unittest.TestCase):
 
         apk = {"package": "a.b", "string_pivots": [], "dex_count": 1}
         plist = {"plist_name": "Info.plist", "metadata": {"device_name": "Phone", "available_key_count": 91}}
+        string = {"executable_path": "C:/a.exe", "source_offset": 22, "string_candidate_total": 40}
         rows = (
             (apk, {**apk, "string_scan_limit_bytes": 1048576, "string_scan_incomplete_entry_count": 1,
                    "string_scan_incomplete_entries": ["classes.dex"], "legal_limitations": ["x"]}, {**apk, "dex_count": 2}),
@@ -67,6 +68,8 @@ class RetiredDetailsTests(unittest.TestCase):
              {**plist, "metadata": {**plist["metadata"], "device_name": "Other"}}),
             ({"sqlite_schema_inventory": {"tables": [table]}}, {"sqlite_schema_inventory": {"tables": [{**table, **cut}]}},
              {"sqlite_schema_inventory": {"tables": [{**table, "table": "other"}]}}),
+            (string, {**string, "nearby_offsets": [0, 22], "nearby_string_count": 40, "cluster_window_bytes": 4096,
+                      "execution_caveat": "x", "legal_limitations": ["x"]}, {**string, "source_offset": 23}),
         )
         for earlier, written, other in rows:
             with self.subTest(written=written):

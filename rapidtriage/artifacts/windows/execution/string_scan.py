@@ -78,6 +78,19 @@ def cluster_texts(cluster: Mapping[str, object], field: str) -> list[str]:
     return [str(value) for value in values] if isinstance(values, list) else []
 
 
+def cluster_neighbourhood(cluster: Mapping[str, object], window_bytes: int) -> dict[str, object]:
+    """Where the strings around a candidate lie in the hive; the count tells whether the offset list is cut."""
+    return {
+        "nearby_offsets": cluster_offsets(cluster),
+        "nearby_string_count": int(cluster.get("nearby_string_count") or 0),
+        "cluster_window_bytes": window_bytes,
+    }
+
+
+def hive_string_scan_limitations() -> list[str]:
+    return [f"The string scan reads at most the first {MAX_HIVE_STRING_SCAN_BYTES // (1024 * 1024)} MiB of the hive."]
+
+
 def cluster_offsets(cluster: Mapping[str, object]) -> list[int]:
     offsets = cluster.get("nearby_offsets")
     return [int(value) for value in offsets if str(value).isdigit()][:25] if isinstance(offsets, list) else []
@@ -92,9 +105,7 @@ def string_candidate_fields(total: int) -> dict[str, object]:
         "string_candidate_total": total,
         "string_candidate_limit": STRING_CANDIDATE_LIMIT,
         "string_candidate_truncated": total > STRING_CANDIDATE_LIMIT,
-        "legal_limitations": [
-            f"The string scan reads at most the first {MAX_HIVE_STRING_SCAN_BYTES // (1024 * 1024)} MiB of the hive."
-        ],
+        "legal_limitations": hive_string_scan_limitations(),
         # WHY: evidence attribution: the scan covers the whole hive, so neither the key nor the entry of a string is known.
         "source_key": "",
         "source_key_status": "unknown-string-found-in-whole-hive-scan",

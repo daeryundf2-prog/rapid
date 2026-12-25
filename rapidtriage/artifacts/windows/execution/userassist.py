@@ -13,6 +13,7 @@ from .constants import (
     NTUSER_HIVE_NAME,
     PARSER_VERSION,
     PROVIDER_NAME,
+    USERASSIST_EXECUTION_CAVEAT,
     USERASSIST_GUID_PATH_MAPPINGS,
     USERASSIST_METADATA_NAMES,
 )
@@ -139,7 +140,7 @@ def build_userassist_schema_entry_record(
             "evidence_strength": "user-execution-indicator-candidate",
             "validation_required": True,
             "validation_checks": validation_checks,
-            "execution_caveat": "UserAssist records GUI launches through Explorer; it does not record other ways a program starts.",
+            "execution_caveat": USERASSIST_EXECUTION_CAVEAT,
             "risk_flags": execution_risk_flags("userassist-entry", display_path, {}),
             "risk_score": min(100, len(execution_path_risk_flags(executable_path or display_path)) * 25 + 10),
             "raw_preview": display_path,

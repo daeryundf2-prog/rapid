@@ -2,8 +2,7 @@
 
 A default listing page carries every row's whole ``details`` and the output's page-level
 blocks: on a case with about a million artifacts one ``GET /artifacts?limit=100`` was many MB, mostly
-per-row parser profiles / manifests / validation plans (``mft_full_parser_profile``,
-``ntfs_report_citation_manifest``, ``commercial_uplift_evidence`` …) and ``GET /files``
+nested per-row values (``evtx_binxml``, ``usn_replay_inventory_profile``, ``source_viewer_locator`` …) and ``GET /files``
 megabytes of duplicate-group blocks no grid column shows. ``view=list`` (opt in; the default
 response is unchanged for every other consumer) keeps what the console reads from a list:
 

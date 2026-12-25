@@ -26,6 +26,7 @@ from .constants import (
     PARSER_VERSION,
     PROVIDER_NAME,
     REGISTRY_EXPORT_EXT,
+    USERASSIST_EXECUTION_CAVEAT,
 )
 from .shimcache_evidence import (
     shimcache_entry_evidence,
@@ -252,10 +253,10 @@ def build_execution_registry_record(
             "evidence_strength": evidence_strength,
             "parser_confidence": metadata["parser_confidence"],
             "validation_required": metadata["validation_required"],
-            "validation_guidance": metadata.get("validation_guidance", ""),
+            "validation_guidance": metadata["validation_guidance"],
             "validation_checks": validation_checks,
             "artifact_family": metadata["artifact_family"],
-            "execution_caveat": metadata.get("execution_caveat", ""),
+            "execution_caveat": metadata["execution_caveat"],
             "values": dict(sorted(decoded_values.items())),
             "risk_flags": risk_flags,
             "risk_score": min(100, len(risk_flags) * 25),
@@ -289,7 +290,13 @@ def execution_artifact_metadata(artifact_type: str) -> dict[str, object]:
             "validation_guidance": "BAM/DAM values commonly indicate recent execution by user SID; correlate with Prefetch, SRUM, UserAssist, and event logs.",
             "execution_caveat": "BAM/DAM should be correlated with other execution artifacts for final conclusions.",
         }
-    return {"artifact_family": artifact_type, "parser_confidence": 0.74, "validation_required": False}
+    return {
+        "artifact_family": artifact_type,
+        "parser_confidence": 0.74,
+        "validation_required": False,
+        "validation_guidance": "",
+        "execution_caveat": USERASSIST_EXECUTION_CAVEAT,
+    }
 
 
 def extract_execution_fields(artifact_type: str, key: str, values: Mapping[str, str]) -> dict[str, object]:

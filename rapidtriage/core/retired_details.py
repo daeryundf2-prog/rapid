@@ -128,9 +128,9 @@ MANIFEST_HASHES = frozenset({
 """Hashes over blocks that rows keep; each block names its parser version or retired members, so its hash changes with them."""
 MOVED_VALUES = frozenset({
     "app_database_candidate_count", "app_database_candidates", "app_domain_count", "artifact_type_counts",
-    "available_keys_truncated", "binary_offset_references", "database_table_count", "execution_caveat", "legal_limitations",
-    "line_references",
-    "lnk_field_offsets", "nearby_offsets", "string_scan_incomplete_entries", "string_scan_incomplete_entry_count",
+    "available_keys_truncated", "binary_offset_references", "cluster_window_bytes", "database_table_count", "execution_caveat",
+    "legal_limitations", "line_references", "lnk_field_offsets", "nearby_offsets", "nearby_string_count",
+    "string_scan_incomplete_entries", "string_scan_incomplete_entry_count",
     "string_scan_limit_bytes", "tables_truncated",
 })
 """Values that stood inside a retired block and stand under ``details`` now: where the source file holds the row's values,
