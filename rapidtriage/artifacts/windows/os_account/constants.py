@@ -105,7 +105,6 @@ OS_ACCOUNT_REPORT_GRADE_BLOCKERS = [
     "security-secret-decryption-not-implemented",
     "domain-context-and-transaction-log-validation-required",
 ]
-OS_ACCOUNT_TRUSTED_TOOL_HINTS = ("recmd", "registryexplorer", "regripper", "windowsapi", "samparser", "secretsdump")
 QC_PREP_SAM_SECURITY_SYSTEM_ITEM = 21
 OS_ACCOUNT_DIFF_COMPARE_FIELDS = (
     "row_type",

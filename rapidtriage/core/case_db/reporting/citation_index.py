@@ -14,7 +14,6 @@ from ..helpers import stable_payload_sha256
 from ..review import build_source_review_handoff, source_citation_package_hash
 from ..validation_plans import external_slot, ready_slot
 from .candidate_citations import citation_source_reference_has_hash
-from .indexed_diff import indexed_trusted_diff
 from .uplift import case_report_commercial_uplift_evidence
 
 
@@ -388,35 +387,6 @@ def copy_safe_report_citation(*, citation_id: str, role: str, item: Mapping[str,
     if parser or parser_version:
         parts.append(f"parser={parser} {parser_version}".strip())
     return "; ".join(str(part) for part in parts if str(part).strip())
-
-
-def build_citation_manager_trusted_diff(
-    rapid_citations: Sequence[Mapping[str, object]],
-    trusted_citations: Sequence[Mapping[str, object]],
-    *,
-    trusted_tool: str = "citation-index-manifest",
-) -> dict[str, object]:
-    return indexed_trusted_diff(
-        {citation_diff_key(item): citation_diff_value(item) for item in rapid_citations},
-        {citation_diff_key(item): citation_diff_value(item) for item in trusted_citations},
-        profile="citation-manager-trusted-index-diff-v1",
-        item_number=64,
-        trusted_tool=trusted_tool,
-    )
-
-
-def citation_diff_key(item: Mapping[str, object]) -> str:
-    return str(item.get("citation_id") or "")
-
-
-def citation_diff_value(item: Mapping[str, object]) -> dict[str, object]:
-    source_reference = item.get("source_reference")
-    return {
-        "role": str(item.get("role") or ""),
-        "target_type": str(item.get("target_type") or ""),
-        "target_id": str(item.get("target_id") or ""),
-        "has_source_reference": isinstance(source_reference, Mapping) and bool(source_reference),
-    }
 
 
 def citation_manager_core_accuracy_gates(

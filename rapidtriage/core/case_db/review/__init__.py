@@ -20,7 +20,6 @@ from .values import (
 from .workflow import (
     build_case_search_review_workflow_summary,
     build_review_queue_source_viewer_locator,
-    build_reviewer_workflow_trusted_diff,
     review_workflow_assessment,
 )
 
@@ -28,7 +27,6 @@ __all__ = [
     "acquisition_metadata_to_dict",
     "build_case_search_review_workflow_summary",
     "build_review_queue_source_viewer_locator",
-    "build_reviewer_workflow_trusted_diff",
     "build_source_review_handoff",
     "load_review_target_match",
     "normalize_review_priority",

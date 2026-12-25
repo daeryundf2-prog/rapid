@@ -242,13 +242,9 @@ def is_page_content_candidate(
         return False
     if text in path_candidates or text in url_candidates:
         return False
-    if first_regex_match(text, WINDOWS_PATH_RE) or first_regex_match(text, URL_RE):
+    if WINDOWS_PATH_RE.search(text) or URL_RE.search(text):
         return False
     return not any(marker in lowered for markers in (table_markers or {}).values() for marker in markers)
-
-
-def first_regex_match(value: str, pattern: re.Pattern[str]) -> bool:
-    return bool(pattern.search(value))
 
 
 def int_from(blob: bytes, offset: int) -> int:

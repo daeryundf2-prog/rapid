@@ -12,16 +12,13 @@ from pathlib import Path
 from types import SimpleNamespace
 from unittest.mock import Mock, patch
 
+from rapidtriage.artifacts import all_providers
 from rapidtriage.artifacts.windows.recent_files import RECENT_ROOT
 from rapidtriage.cli.runops import apply_replay_audit
 from rapidtriage.core import artifacts, files, memscan, native_accel
 from rapidtriage.core.artifacts import run_artifact_collection
-from rapidtriage.core.run import (
-    all_providers,
-    provider_progress_key,
-    run_tool_build_identity,
-    run_triage_mode,
-)
+from rapidtriage.core.docs import provider_progress_key
+from rapidtriage.core.run import run_tool_build_identity, run_triage_mode
 from tests.windows_artifact_fixtures import _write_prefetch_fixture, build_minimal_lnk
 from tests.xpress_huffman_encoder import mam
 

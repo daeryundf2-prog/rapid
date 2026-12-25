@@ -9,7 +9,7 @@ from collections.abc import Callable
 from pathlib import Path
 
 from ..docs import write_result
-from ..evidence_text import PLAIN_ERRORS
+from ..evidence_text import PLAIN_ERRORS, json_sha256
 from .constants import SQLITE_WAL_PREVIEW_VERSION, SqliteWalPreviewError
 from .files import (
     file_row,
@@ -17,7 +17,6 @@ from .files import (
     missing_safe_copy,
     path_is_relative_to,
     sqlite_sidecar_paths,
-    stable_sqlite_wal_hash,
 )
 from .freelist import sqlite_freelist_profile
 from .schema import sqlite_database_header_profile, sqlite_schema_profile
@@ -123,7 +122,7 @@ def build_sqlite_wal_preview(
             "trusted-sqlite-dissect-xsqlite-diff-required",
         ],
     }
-    payload = {**payload_core, "manifest_sha256": stable_sqlite_wal_hash(payload_core)}
+    payload = {**payload_core, "manifest_sha256": json_sha256(payload_core)}
     if output_dir is not None:
         json_path = output_dir / "sqlite-wal-preview.json"
         markdown_path = output_dir / "sqlite-wal-preview.md"

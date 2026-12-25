@@ -252,11 +252,6 @@ def _irregular_term(term: str) -> dict[str, str | None]:
     return {} if term.casefold() == term else {term: _caseless_key(term)}
 
 
-def table_vocabulary(connection: sqlite3.Connection, db_path: Path, fts_table: str) -> str | None:
-    """The terms of :func:`_read_vocabulary`."""
-    return _read_vocabulary(connection, db_path, fts_table)[0]
-
-
 def _read_vocabulary(
     connection: sqlite3.Connection, db_path: Path, fts_table: str
 ) -> tuple[str | None, dict[str, str | None]]:

@@ -22,7 +22,7 @@ import sqlite3
 import tempfile
 import zlib
 from collections import Counter
-from collections.abc import Callable, Iterable, Iterator, Mapping, Sequence
+from collections.abc import Iterable, Iterator, Mapping, Sequence
 from contextlib import contextmanager
 from pathlib import Path
 from typing import BinaryIO
@@ -421,24 +421,6 @@ def carried_numbers(row: Mapping[str, object], *names: str) -> tuple[dict[str, i
 def normalize_key(value: object) -> str:
     """Lower-case letters and digits of a field name; any script's letters are kept."""
     return "".join(ch for ch in str(value).lower() if ch.isalnum())
-
-
-def normalized_diff_value(value: object) -> str:
-    return " ".join(str(value or "").strip().lower().replace("\\", "/").split())
-
-
-def trusted_field_reader(row: Mapping[str, object]) -> Callable[..., str]:
-    """Reader of a trusted-diff row: the first non-empty field among some aliases, normalized for comparison."""
-    normalized = {normalize_key(key): value for key, value in row.items()}
-
-    def field(*aliases: str) -> str:
-        for alias in aliases:
-            value = normalized.get(normalize_key(alias))
-            if value not in (None, ""):
-                return normalized_diff_value(value)
-        return ""
-
-    return field
 
 
 def stable_json_sha256(value: object) -> str:

@@ -15,6 +15,9 @@ SCAN_BUDGET_ENV = "RAPIDTRIAGE_SEARCH_SCAN_BUDGET_SECONDS"
 DEFAULT_SCAN_BUDGET_SECONDS = 20.0
 FINALIZE_RESERVE_FRACTION = 0.1
 FINALIZE_RESERVE_MAX_SECONDS = 2.0
+# WHY: evidence completeness: the Windows clock moves in steps of about 16 ms, so a shorter budget would look unspent and
+# the search would not say that it stopped early.
+CLOCK_STEP_SECONDS = time.get_clock_info("monotonic").resolution
 
 
 def resolve_scan_budget_seconds(value: float | None = None) -> float:
@@ -95,7 +98,7 @@ class SearchBudget:
         # The budget covers the whole request: source scans stop early enough
         # to leave time for building the response (enrichment, analysis).
         reserve = min(FINALIZE_RESERVE_MAX_SECONDS, seconds * FINALIZE_RESERVE_FRACTION)
-        self.deadline = self.started + seconds - reserve if seconds > 0 else None
+        self.deadline = self.started + seconds - reserve - CLOCK_STEP_SECONDS if seconds > 0 else None
         self.sources: dict[str, SourceScan] = {}
 
     def start_source(self, source: str, *, sources_left: int = 1) -> SourceScan:

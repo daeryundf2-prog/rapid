@@ -12,6 +12,7 @@ checkout so that ``rapidtriage`` is the installed wheel.
 from __future__ import annotations
 
 import hashlib
+import json
 import logging
 import os
 import struct
@@ -538,11 +539,11 @@ class InstalledEnginesTests(unittest.TestCase):
         self.assertEqual(textdup_engine.resolve_textdup_engine().active, "rust")
 
     def test_rust_evtx_scan_runs_and_matches_python(self) -> None:
-        self.assertEqual(native_accel.engine(), "pyo3-rapidcore")
+        self.assertIsNotNone(native_accel.extension())
         with tempfile.TemporaryDirectory() as tmp:
             path = Path(tmp) / "one.evtx"
             _write_one_record_evtx(path)
-            native = native_accel.scan_evtx(path)
+            native = json.loads(native_accel.extension().scan_evtx(str(path), 100_000))
             python = native_accel._scan_evtx_python(path, 100_000)
         self.assertEqual(native, python)
         self.assertEqual([(r["record_id"], r["allocation_status"]) for r in native["records"]], [(1, "allocated"), (9, "slack")])

@@ -24,38 +24,14 @@ from .constants import (
     VIEWER_WORKFLOW_GAP_IDS,
 )
 from .helpers import (
-    _media_transcript_diff_key,
-    _media_transcript_diff_values,
     optional_int_for_api,
     stable_payload_sha256,
 )
 from .viewer_core import (
-    build_viewer_trusted_diff_result,
     validation_slot_totals,
     viewer_workflow_commercial_uplift_evidence,
     viewer_workflow_reportability_decision,
 )
-
-
-def build_media_transcript_trusted_diff(
-    rapid_sidecars: Sequence[Mapping[str, object]],
-    trusted_sidecars: Sequence[Mapping[str, object]],
-    *,
-    trusted_tool: str,
-    comparison_id: str = "media-transcript-trusted-cue-diff",
-) -> dict[str, object]:
-    rapid_index = {_media_transcript_diff_key(row): _media_transcript_diff_values(row) for row in rapid_sidecars}
-    trusted_index = {_media_transcript_diff_key(row): _media_transcript_diff_values(row) for row in trusted_sidecars}
-    return build_viewer_trusted_diff_result(
-        profile_version="media-transcript-trusted-cue-diff-v1",
-        comparison_id=comparison_id,
-        rapid_index=rapid_index,
-        trusted_index=trusted_index,
-        trusted_tool=trusted_tool,
-        accepted_tools=MEDIA_TRANSCRIPT_TRUSTED_TOOLS,
-        blocker_id=MEDIA_TRANSCRIPT_TRUSTED_DIFF_BLOCKER,
-        compare_fields=("sha256", "cue_count", "cues_sha256", "preview_sha256"),
-    )
 
 
 def media_viewer_core_accuracy_gates(

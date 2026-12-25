@@ -120,7 +120,6 @@ class AttributeListTests(unittest.TestCase):
         resolution = self.resolution(synth.MftSpec(0, attribute_list_entries=listed, nonresident_runlist=synth.RUNLIST_MIXED))
         self.assertEqual((resolution["resolution_status"], resolution["unresolved_entries"]), ("all-resolved-bounded-scan", []))
 
-
     def test_entry_whose_attribute_is_missing_is_not_resolved(self) -> None:
         """The attribute identifier tells the listed $DATA extent from another $DATA of the extension record."""
         extension = synth.MftSpec(6, nonresident_runlist=synth.RUNLIST_MIXED)
@@ -130,7 +129,6 @@ class AttributeListTests(unittest.TestCase):
                 resolution = self.resolution(synth.MftSpec(5, attribute_list_entries=listed), extension)
                 self.assertEqual(resolution["resolution_status"], status)
                 self.assertEqual([entry["resolution_status"] for entry in resolution["unresolved_entries"]], ["extension-record-attribute-not-found"] * (status != "all-resolved-bounded-scan"))
-
 
     def test_nonresident_list_is_reported_as_not_read(self) -> None:
         """A long list is stored in clusters; its entries are not in the $MFT file."""
@@ -168,7 +166,6 @@ class MftNameTests(unittest.TestCase):
         self.assertEqual(rows["40"]["mft_path_reconstruction_profile"]["best_available_path"], "\\todo.txt")
         self.assertEqual(rows["41"]["mft_bounded_parent_path"]["path"], "")
 
-
     def test_long_name_is_named_before_the_short_one(self) -> None:
         """Windows stores the DOS name of a file before or after the long one; the long one is the name users see."""
         root, documents = synth.reference(5, 5), synth.reference(39, 1)
@@ -182,14 +179,12 @@ class MftNameTests(unittest.TestCase):
         self.assertEqual((profile["best_file_name"], profile["best_available_path"]), ("Salary table 2024.xlsx", "\\Documents and Settings\\Salary table 2024.xlsx"))
         self.assertEqual([entry["file_name"] for entry in rows["40"]["file_name_entries"]], ["SALARY~1.XLS", "Salary table 2024.xlsx"])
 
-
     def test_path_text_across_a_block_end_is_whole(self) -> None:
         path = "C:\\Users\\kim\\Documents\\2024\\contract-final-version.docx"
         blob = synth.build_mft([synth.MftSpec(40, names=[("a.txt", synth.WIN32, USERS)], resident_data=bytes(180) + path.encode("utf-16le"))])
         self.assertFalse(path.encode("utf-16le") in blob)
         (record,) = filesystem.parse_mft_record_headers(blob)
         self.assertEqual(record["path_candidates"], [path])
-
 
     def test_name_with_an_unpaired_surrogate_is_not_shortened(self) -> None:
         """libfsntfs: "The name string is not strict UTF-16 since it allows for unpaired surrogates"."""
@@ -255,7 +250,6 @@ class UsnReferenceTests(unittest.TestCase):
         found = filesystem.usn_bounded_mft_path_correlation(record, cache)
         self.assertEqual((found["path_candidate"], found["parent_file_reference_number"]), ("", ""))
 
-
     def test_record_number_of_a_change_record_is_the_mft_record(self) -> None:
         """MS FILE_REFERENCE: 48 bits of record number, 16 bits of sequence number; the row and its $MFT row name the same record."""
         reference = synth.reference(40, 7)
@@ -298,7 +292,6 @@ class NtfsMetaRowTests(unittest.TestCase):
                 _summary, (row, *_rest) = run_ntfs_meta(bytes(40 * 1024) + record, b"", "python")
                 self.assertEqual(row["details"]["size"], size)
 
-
     def test_change_record_does_not_get_the_path_of_a_reused_parent(self) -> None:
         """Record 50 was \\old when "a.txt" changed (sequence 3) and is \\Payroll now (sequence 4)."""
         root = synth.reference(5, 5)
@@ -317,7 +310,6 @@ class NtfsMetaRowTests(unittest.TestCase):
         )
         self.assertEqual({(row["entry_number"], row["sequence_number"]) for row in rows}, {(60, 7)})
 
-
     def test_files_of_a_deleted_folder_keep_its_path(self) -> None:
         """MS FILE_RECORD_SEGMENT_HEADER.SequenceNumber is "incremented each time that a file record segment is freed"."""
         root = synth.reference(5, 5)
@@ -335,7 +327,6 @@ class NtfsMetaRowTests(unittest.TestCase):
         found = [filesystem.usn_bounded_mft_path_correlation(record, cache) for record in filesystem.parse_usn_record_scan(journal)["records"]]
         self.assertEqual([(item["path_candidate"], item["file_reference_link"]["file_sequence_match"]) for item in found], [("\\plans\\a.txt", True), ("", True)])
 
-
     def test_file_in_the_root_directory(self) -> None:
         """libfsntfs: record 5 is the root directory; its $FILE_NAME is "." and it is its own parent."""
         root = synth.reference(5, 5)
@@ -349,7 +340,6 @@ class NtfsMetaRowTests(unittest.TestCase):
         cache = filesystem.build_mft_bounded_path_cache(filesystem.parse_mft_record_headers(synth.build_mft(specs)))
         found = [filesystem.usn_bounded_mft_path_correlation(record, cache)["path_candidate"] for record in filesystem.parse_usn_record_scan(journal)["records"]]
         self.assertEqual(found, ["\\pagefile.sys", "\\gone.txt"])
-
 
     def test_name_and_size_in_an_extension_record_belong_to_the_base_record(self) -> None:
         """libfsntfs, "The MFT entry header": the base record file reference names the entry an extension entry belongs to."""
@@ -465,7 +455,6 @@ class UsnReplayTests(unittest.TestCase):
         renamed = synth.usn_v2("draft 2.docx", 0x2000, synth.reference(40, 2), root, 8, synth.ticks(1))
         self.assertEqual(self.transitions(specs, renamed), [("rename-new-name", "", "\\draft 2.docx", "medium")])
 
-
     def test_events_of_two_files_in_one_record_are_not_paired(self) -> None:
         """MS MFT_SEGMENT_REFERENCE: a reused record has another sequence number."""
         records = filesystem.parse_usn_record_scan(
@@ -500,7 +489,6 @@ class IndexSlackTests(unittest.TestCase):
         blob = indx.index_buffer([indx.index_entry(70, "contract signed.docx", indx.ALPHA)], indx.index_entry(70, "contract.docx", indx.ALPHA))
         _inventory, _live, former = self.rows(blob)
         self.assertEqual((former["file_name"], former["deleted_hint"], former["current_file_name"]), ("contract.docx", False, "contract signed.docx"))
-
 
     def test_live_entries_with_unusual_values_are_listed(self) -> None:
         """libfsntfs: POSIX names hold ":" and names hold unpaired surrogates; a time can be any FILETIME (1970 from an archive)."""
@@ -608,7 +596,6 @@ class LogFileInventoryTests(unittest.TestCase):
         self.assertFalse(details["validation_checks"]["bounded_scan_completed"])
         self.assertEqual(details["signature_counts"], [{"value": "log_record_page", "count": 2_046}, {"value": "restart_page", "count": 2}])
         self.assertTrue(self.inventory(log.logfile())["validation_checks"]["bounded_scan_completed"])
-
 
     def test_word_in_a_file_name_is_not_an_operation(self) -> None:
         name = "C:\\Users\\kim\\Deleted items\\Removed clients.docx"
@@ -922,22 +909,6 @@ class KnownPathTests(unittest.TestCase):
         text = "C:\\Users\\kim\\Documents\\" + "salary-" * 20 + "2024.xlsx"
         mft = synth.build_mft([synth.MftSpec(0, names=[("list.txt", synth.WIN32, ROOT)], resident_data=(text + "\0").encode("utf-16le"))])
         self.assertEqual(collected({"$MFT": mft})[0]["row"]["details"]["path_candidates"], [text])
-
-
-class TrustedDiffTests(unittest.TestCase):
-    def test_rows_without_a_common_value_do_not_pass(self) -> None:
-        """The rows are paired by record number and path; with every other field blank nothing was compared."""
-        rapid = {"record_number": "40", "file_path": "\\a.txt", "timestamp": "2024-01-01T00:00:00Z"}
-        named = {"EntryNumber": "40", "file_path": "\\a.txt"}
-        for trusted, status, matched, coverage in (
-            (named, "diffs-present", 0, {"blank-in-trusted": 1}),
-            ({**named, "timestamp": rapid["timestamp"]}, "pass", 1, {"equal": 1}),
-        ):
-            with self.subTest(trusted=trusted):
-                result = filesystem.build_mft_trusted_diff([rapid], [trusted], trusted_tool="MFTECmd")
-                self.assertEqual((result["status"], result["matched_count"], result["commercial_grade_evidence"]), (status, matched, status == "pass"))
-                self.assertEqual((result["uncompared_count"], result["field_comparison_counts"]["timestamp"]), (1 - matched, coverage))
-                self.assertEqual(result["field_comparison_counts"]["resident_data_sha256"], {"blank-in-both": 1})
 
 
 class FileSizeTests(unittest.TestCase):

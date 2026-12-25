@@ -13,6 +13,7 @@ from pathlib import Path
 from unittest.mock import patch
 
 from rapidtriage.cli import main
+from rapidtriage.core import search_budget
 from rapidtriage.core.case_db import CaseDatabase
 from rapidtriage.core.run.persist import CASE_DB_FILE_NAME, build_run_case_db
 from rapidtriage.core.search import run_unified_search
@@ -88,6 +89,14 @@ class IndexScanParityTests(unittest.TestCase):
                 summary.write_text(json.dumps(self.summary), encoding="utf-8")
                 main(["search", str(self.output_dir), "-k", "cardz", "--no-ocr", "--output", str(self.output_dir / "search.json")])
                 self.assertEqual(shown, "시간 제한" in output.getvalue(), output.getvalue())
+
+    def test_a_budget_below_one_clock_step_is_spent_at_once(self) -> None:
+        """Windows: ``time.monotonic`` stands still for about 16 ms."""
+        with patch.object(search_budget, "CLOCK_STEP_SECONDS", 0.015625), patch.object(search_budget.time, "monotonic", return_value=100.0):
+            for seconds, scanned in ((0.000001, False), (0, True), (20, True)):
+                with self.subTest(seconds=seconds):
+                    budget = search_budget.SearchBudget(seconds)
+                    self.assertEqual((budget.start_source("files").tick(), budget.truncated), (scanned, not scanned))
 
     def test_a_name_that_is_not_valid_unicode_is_found_and_told_from_its_plain_text(self) -> None:
         for index in (True, False):

@@ -645,6 +645,15 @@
   "p2p-shared-file": {
     "file_date": "UTC"
   },
+  "network-http-request": {
+    "timestamp": "UTC"
+  },
+  "network-dns-query": {
+    "first_seen_at": "UTC"
+  },
+  "network-conversation": {
+    "first_seen_at": "UTC"
+  },
   "browser-analytics-cookie": {
     "current_visit_at": "UTC",
     "previous_visit_at": "UTC",

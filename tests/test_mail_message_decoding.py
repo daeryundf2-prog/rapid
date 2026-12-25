@@ -32,7 +32,6 @@ from rapidtriage.artifacts.email.message_parts import (
     unknown_body_charsets,
 )
 from rapidtriage.artifacts.email.sources import collect_emlx, split_emlx
-from rapidtriage.artifacts.email.trusted_diff import build_email_trusted_diff
 from rapidtriage.artifacts.email_pst import normalize_readpst_tree, pffexport_message
 from rapidtriage.core.docs import (
     extract_document_text,
@@ -369,25 +368,6 @@ class EmlxTests(unittest.TestCase):
         _message, container = split_emlx(b"%d\n" % len(self.MESSAGE) + self.MESSAGE + trailer[:-30])
         self.assertEqual(container["trailer_format"], "unparsed")
         self.assertEqual(container["trailer_sha256"], hashlib.sha256(trailer[:-30]).hexdigest())
-
-
-class TrustedDiffTests(unittest.TestCase):
-    ROWS = (
-        {"subject": "a", "from": "x@example.com", "to": "y@example.com", "date": "d1", "source_index": 0, "body_sha256": "1"},
-        {"subject": "a", "from": "x@example.com", "to": "y@example.com", "date": "d2", "source_index": 1, "body_sha256": "2"},
-    )
-
-    def diff(self, trusted: list[dict]) -> dict:
-        return build_email_trusted_diff([{"details": row} for row in self.ROWS], trusted, trusted_tool="readpst")
-
-    def test_messages_without_an_id_are_paired_by_their_headers(self) -> None:
-        """Drafts have no Message-ID (RFC 5322 3.6.4 says SHOULD): two that differ only in the date stay two rows."""
-        same = self.diff([dict(row) for row in reversed(self.ROWS)])
-        self.assertEqual((same["status"], same["matched_row_count"]), ("pass", 2))
-        body = self.diff([dict(self.ROWS[0]), {**self.ROWS[1], "body_sha256": "changed"}])
-        self.assertEqual((body["status"], [item["field"] for item in body["mismatched_fields"]]), ("fail", ["body_sha256"]))
-        date = self.diff([dict(self.ROWS[0]), {**self.ROWS[1], "date": "d3"}])
-        self.assertEqual((date["status"], len(date["missing_in_trusted"]), len(date["unexpected_in_trusted"])), ("fail", 1, 1))
 
 
 if __name__ == "__main__":

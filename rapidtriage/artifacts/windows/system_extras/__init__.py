@@ -62,7 +62,6 @@ from .ssh import (
     parse_public_key_line,
     parse_winscp_ini,
 )
-from .startup import collect_startup_folder_items
 from .values import (
     base_details,
     decode_text,
@@ -90,7 +89,6 @@ __all__ = [
     "base_details",
     "classify_private_key",
     "collect_ntfs_volume_information",
-    "collect_startup_folder_items",
     "collect_system_extras",
     "collect_walk_dispatched",
     "decode_text",

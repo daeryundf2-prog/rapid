@@ -16,7 +16,11 @@ from types import SimpleNamespace
 from unittest.mock import patch
 
 from rapidtriage.core import files, hash_cache, run
-from rapidtriage.core.native_engines import ENGINES
+from rapidtriage.core.native_engines import (
+    ENGINES,
+    engine_statuses,
+    package_source_identity,
+)
 
 FIXTURES = Path(__file__).parent / "fixtures"
 EPOCH = 1781524800
@@ -82,7 +86,7 @@ def run_case(root: Path, output: Path, engine: str, mode: str = "fraud", *, cros
         hash_cache.reset_hash_cache()
         stack.enter_context(patch.object(run.artifact_collection, "artifact_scheduler_workers", lambda _kinds: 1))
         run.run_triage_mode(root, mode=mode, output_dir=output, read_only=True, overwrite=True)
-        expected_statuses = run.engine_statuses() if cross_revision else None
+        expected_statuses = engine_statuses() if cross_revision else None
         if engine in ("python", "rust") and scan_calls != set(operations):
             raise AssertionError(f"collection did not run both {engine} index operations: {scan_calls}")
 
@@ -116,7 +120,7 @@ def run_case(root: Path, output: Path, engine: str, mode: str = "fraud", *, cros
     if cross_revision:
         # Different checkouts report their own source digest and installed builds.
         for key in ("package_source_sha256", "package_source_file_count"):
-            if build.pop(key) != run.package_source_identity()[key]:
+            if build.pop(key) != package_source_identity()[key]:
                 raise AssertionError(f"incorrect tool build {key}")
         for status in statuses:
             for key in ("loaded", "version", "abi_version", "source_digest", "path", "sha256"):

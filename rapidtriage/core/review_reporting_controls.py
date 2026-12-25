@@ -1,12 +1,8 @@
 from __future__ import annotations
 
-import hashlib
-import json
 from collections.abc import Mapping, Sequence
 
-
-def stable_review_qc_sha256(payload: object) -> str:
-    return hashlib.sha256(json.dumps(payload, ensure_ascii=False, sort_keys=True).encode("utf-8", "backslashreplace")).hexdigest()
+from .evidence_text import json_sha256
 
 
 def build_evidence_tray_state_contract(*, selected_count: int = 0, pinned_count: int = 0, compared_count: int = 0, report_candidate_count: int = 0) -> dict[str, object]:
@@ -43,7 +39,7 @@ def build_evidence_tray_state_contract(*, selected_count: int = 0, pinned_count:
             "multi-user-selection-conflict-test-required",
         ],
     }
-    return {**contract_core, "contract_hash": stable_review_qc_sha256(contract_core)}
+    return {**contract_core, "contract_hash": json_sha256(contract_core)}
 
 
 def build_review_state_contract(*, review_marks: Sequence[Mapping[str, object]] = ()) -> dict[str, object]:
@@ -81,7 +77,7 @@ def build_review_state_contract(*, review_marks: Sequence[Mapping[str, object]] 
             "review-state-browser-e2e-required",
         ],
     }
-    return {**contract_core, "contract_hash": stable_review_qc_sha256(contract_core)}
+    return {**contract_core, "contract_hash": json_sha256(contract_core)}
 
 
 def build_compare_notes_contract(*, note_count: int = 0, report_candidate_link_count: int = 0) -> dict[str, object]:
@@ -114,7 +110,7 @@ def build_compare_notes_contract(*, note_count: int = 0, report_candidate_link_c
             "trusted-compare-note-export-diff-required",
         ],
     }
-    return {**contract_core, "contract_hash": stable_review_qc_sha256(contract_core)}
+    return {**contract_core, "contract_hash": json_sha256(contract_core)}
 
 
 def build_report_citation_manager_contract(*, citation_index: Sequence[Mapping[str, object]] = ()) -> dict[str, object]:
@@ -154,7 +150,7 @@ def build_report_citation_manager_contract(*, citation_index: Sequence[Mapping[s
             "trusted-citation-index-diff-required",
         ],
     }
-    return {**contract_core, "contract_hash": stable_review_qc_sha256(contract_core)}
+    return {**contract_core, "contract_hash": json_sha256(contract_core)}
 
 
 def build_selected_evidence_history_contract(*, history_rows: Sequence[Mapping[str, object]] = ()) -> dict[str, object]:
@@ -196,7 +192,7 @@ def build_selected_evidence_history_contract(*, history_rows: Sequence[Mapping[s
             "database-trigger-enforcement-review-required",
         ],
     }
-    return {**contract_core, "contract_hash": stable_review_qc_sha256(contract_core)}
+    return {**contract_core, "contract_hash": json_sha256(contract_core)}
 
 
 def build_review_reporting_contract(
@@ -240,4 +236,4 @@ def build_review_reporting_contract(
             {blocker for contract in contracts for blocker in contract.get("commercial_blockers", [])}
         ),
     }
-    return {**contract_core, "contract_hash": stable_review_qc_sha256(contract_core)}
+    return {**contract_core, "contract_hash": json_sha256(contract_core)}

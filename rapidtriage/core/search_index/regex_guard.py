@@ -35,7 +35,7 @@ can hold a worker (and the GIL) for minutes. The guard has two layers:
    longer than the overlap that crosses a window boundary is not found
    (documented limit).
 
-:func:`required_literal` derives the FTS prefilter literal from the same
+:func:`analyze_regex` derives the FTS prefilter literal from the same
 parse tree (``\\x44``, ``\\u…``, ``\\N{…}``, octal, ``{,n}``, ``(?x)``,
 classes with ``]`` are all handled by the parser itself).
 """
@@ -423,15 +423,6 @@ def _literal_from_tree(data: list[tuple[object, object]], flags: int) -> str:
     walk(data)
     flush()
     return best
-
-
-def required_literal(pattern: str, flags: str = "") -> str:
-    """Longest literal every match of ``pattern`` must contain (``""`` when unknown or unparsable)."""
-    try:
-        data, effective = _parse(pattern, re.IGNORECASE if "i" in flags else 0)
-    except (re.error, RecursionError, OverflowError):
-        return ""
-    return _literal_from_tree(data, effective)
 
 
 # ---------------------------------------------------------------------------

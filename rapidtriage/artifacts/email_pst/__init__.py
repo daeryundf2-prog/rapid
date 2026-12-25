@@ -13,7 +13,7 @@ from __future__ import annotations
 
 from ...core.triage_rules.email import folder_is_deleted
 from .calendar import fallback_utc_offset, parse_ics_events, parse_ics_time
-from .constants import DST_TZ_RULES, EXPORT_ITEM_LIMIT, MAX_TOOL_TIMEOUT
+from .constants import DST_TZ_RULES, MAX_TOOL_TIMEOUT
 from .containers import collect_ics_file, collect_outlook_container
 from .external import external_tools_enabled, tool_timeout
 from .inventory import container_inventory, damage_text
@@ -31,7 +31,6 @@ from .values import HEADER_POLICY, parse_tool_time, safe_folder
 
 __all__ = [
     "DST_TZ_RULES",
-    "EXPORT_ITEM_LIMIT",
     "HEADER_POLICY",
     "MAX_TOOL_TIMEOUT",
     "base_details",

@@ -2,9 +2,6 @@
 
 from __future__ import annotations
 
-import hashlib
-import json
-
 COURT_EXHIBIT_EXPORT_GAP_ID = "#94"
 TAMPER_EVIDENT_AUDIT_BUNDLE_GAP_ID = "#100"
 BUNDLE_MEMBERS = (
@@ -54,12 +51,6 @@ TAMPER_EVIDENT_REPORT_GRADE_BLOCKERS = [
     "signing-key-custody-record-required",
     "long-term-verification-policy-required",
 ]
-
-
-def stable_payload_sha256(payload: object) -> str:
-    return hashlib.sha256(
-        json.dumps(payload, ensure_ascii=False, sort_keys=True, separators=(",", ":"), default=str).encode("utf-8", "backslashreplace")
-    ).hexdigest()
 
 
 class BundleError(ValueError):

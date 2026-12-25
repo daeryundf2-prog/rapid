@@ -2,7 +2,6 @@ from __future__ import annotations
 
 import contextlib
 import datetime as dt
-import hashlib
 import json
 import logging
 import os
@@ -14,6 +13,7 @@ from pathlib import Path, PureWindowsPath
 
 from .case_db import SCHEMA_VERSION, CaseDatabase, CaseDatabaseError
 from .case_db.audit_trail import record_audit_heads
+from .evidence_text import json_sha256
 from .forensic_accuracy import build_accuracy_gate
 from .hash_cache import compute_hashes_fresh
 from .sqlite_files import (
@@ -25,7 +25,6 @@ from .sqlite_files import (
     open_read_only,
     sidecar,
 )
-from .trusted_diff import canonical_mismatches, trusted_diff_result
 from .validation_state import move_unrecorded_slots
 from .write_probe import probe_write
 
@@ -594,33 +593,6 @@ def missing_backup_restore_trusted_diff() -> dict[str, object]:
     }
 
 
-def build_backup_restore_trusted_diff(
-    rapid_payload: Mapping[str, object],
-    trusted_payload: Mapping[str, object],
-    *,
-    trusted_tool: str = "backup-restore-rehearsal-log",
-) -> dict[str, object]:
-    compared_fields = [
-        "hash_verified",
-        "schema",
-        "migration_readiness",
-        "files",
-        "backup_restore_evidence_manifest_hash",
-        "backup_restore_evidence_matrix_hash",
-        "backup_restore_continuity_manifest_hash",
-        "backup_restore_report_grade_validation_plan_hash",
-        "rehearsal_evidence_slots",
-    ]
-    return trusted_diff_result(
-        trusted_tools=BACKUP_RESTORE_TRUSTED_TOOLS,
-        gap_id=BACKUP_RESTORE_MIGRATION_GAP_ID,
-        blocker=BACKUP_RESTORE_TRUSTED_DIFF_BLOCKER_111,
-        trusted_tool=trusted_tool,
-        compared_fields=compared_fields,
-        mismatches=canonical_mismatches(rapid_payload, trusted_payload, compared_fields),
-    )
-
-
 def build_backup_restore_report_grade_validation_plan(
     *,
     payload: Mapping[str, object],
@@ -643,7 +615,7 @@ def build_backup_restore_report_grade_validation_plan(
             "slot_id": "backup-restore-command-payload-json",
             "status": "ready",
             "evidence_ref": f"rapidtriage {command} --json",
-            "evidence_hash": stable_backup_sha256(
+            "evidence_hash": json_sha256(
                 {
                     "command": command,
                     "restored": restored,
@@ -670,19 +642,19 @@ def build_backup_restore_report_grade_validation_plan(
             "slot_id": "backup-restore-file-hash-inventory",
             "status": "ready",
             "evidence_ref": f"{command}.backup_restore_continuity_manifest.file_hashes",
-            "evidence_hash": stable_backup_sha256(file_hashes) if file_hashes else "",
+            "evidence_hash": json_sha256(file_hashes) if file_hashes else "",
         },
         {
             "slot_id": "backup-restore-schema-migration-readiness",
             "status": "ready",
             "evidence_ref": f"{command}.schema + {command}.migration_readiness",
-            "evidence_hash": stable_backup_sha256({"schema": schema, "migration_readiness": migration_readiness}),
+            "evidence_hash": json_sha256({"schema": schema, "migration_readiness": migration_readiness}),
         },
         {
             "slot_id": "backup-restore-hash-verification-boundary",
             "status": "ready" if restored and hash_verified else "ready-with-backup-only-boundary",
             "evidence_ref": f"{command}.hash_verified",
-            "evidence_hash": stable_backup_sha256({"restored": restored, "hash_verified": hash_verified}),
+            "evidence_hash": json_sha256({"restored": restored, "hash_verified": hash_verified}),
         },
         {
             "slot_id": "backup-restore-rehearsal-evidence-matrix",
@@ -694,7 +666,7 @@ def build_backup_restore_report_grade_validation_plan(
             "slot_id": "trusted-backup-restore-diff-boundary",
             "status": "ready" if trusted_diff.get("status") == "pass" else "ready-with-blocker",
             "evidence_ref": f"{command}.trusted_backup_restore_diff",
-            "evidence_hash": stable_backup_sha256(trusted_diff),
+            "evidence_hash": json_sha256(trusted_diff),
         },
     ]
     blocking_slots = []
@@ -759,8 +731,8 @@ def build_backup_restore_report_grade_validation_plan(
         "restored": restored,
         "hash_verified": hash_verified,
         "file_hash_count": len(file_hashes),
-        "schema_snapshot_hash": stable_backup_sha256(schema),
-        "migration_readiness_hash": stable_backup_sha256(migration_readiness),
+        "schema_snapshot_hash": json_sha256(schema),
+        "migration_readiness_hash": json_sha256(migration_readiness),
         "backup_restore_evidence_manifest_hash": str(evidence_manifest.get("manifest_hash") or ""),
         "backup_restore_continuity_manifest_hash": str(continuity_manifest.get("manifest_hash") or ""),
         "backup_restore_evidence_matrix_hash": str(evidence_manifest.get("rehearsal_evidence_matrix_hash") or ""),
@@ -778,12 +750,8 @@ def build_backup_restore_report_grade_validation_plan(
             "and independent review evidence."
         ),
     }
-    plan["validation_plan_hash"] = stable_backup_sha256(plan)
+    plan["validation_plan_hash"] = json_sha256(plan)
     return plan
-
-
-def stable_backup_sha256(payload: object) -> str:
-    return hashlib.sha256(json.dumps(payload, ensure_ascii=False, sort_keys=True, default=str).encode("utf-8", "backslashreplace")).hexdigest()
 
 
 def build_backup_restore_continuity_manifest(
@@ -822,9 +790,9 @@ def build_backup_restore_continuity_manifest(
         "shm_present": "shm" in labels,
         "hash_verified": bool(hash_verified),
         "schema_snapshot": dict(schema),
-        "schema_snapshot_hash": stable_backup_sha256(schema),
+        "schema_snapshot_hash": json_sha256(schema),
         "migration_readiness": dict(migration_readiness),
-        "migration_readiness_hash": stable_backup_sha256(migration_readiness),
+        "migration_readiness_hash": json_sha256(migration_readiness),
         "continuity_controls": {
             "source_backup_hash_linked": any(item.get("sha256") for item in file_hashes),
             "restore_hash_verification_recorded": command == "case-restore",
@@ -839,7 +807,7 @@ def build_backup_restore_continuity_manifest(
         ],
         "validation_status": "implemented-usable-external-rehearsal-required",
     }
-    manifest["manifest_hash"] = stable_backup_sha256(manifest)
+    manifest["manifest_hash"] = json_sha256(manifest)
     return manifest
 
 
@@ -882,8 +850,8 @@ def build_backup_restore_evidence_manifest(
         "commercial_claim_allowed": False,
         "command": payload.get("command"),
         "copied_or_verified_file_count": len(files),
-        "schema_snapshot_hash": stable_backup_sha256(schema),
-        "migration_readiness_hash": stable_backup_sha256(payload.get("migration_readiness", {})),
+        "schema_snapshot_hash": json_sha256(schema),
+        "migration_readiness_hash": json_sha256(payload.get("migration_readiness", {})),
         "restored": restored,
         "hash_verified": hash_verified,
         "rehearsal_evidence_slots": rehearsal_evidence_slots,
@@ -893,7 +861,7 @@ def build_backup_restore_evidence_manifest(
         "trusted_diff_blocker": trusted_diff.get("blocker"),
         "blockers": [BACKUP_RESTORE_TRUSTED_DIFF_BLOCKER_111],
     }
-    manifest["manifest_hash"] = stable_backup_sha256(manifest)
+    manifest["manifest_hash"] = json_sha256(manifest)
     return manifest
 
 
@@ -909,14 +877,14 @@ def build_backup_restore_rehearsal_evidence_matrix(
             "status": slot.get("status", ""),
             "attached": slot.get("status") not in {"not-attached", "missing", ""},
             "required_before_commercial_claim": bool(slot.get("required_before_commercial_claim")),
-            "expected_material_hash": stable_backup_sha256(slot.get("expected_material", "")),
+            "expected_material_hash": json_sha256(slot.get("expected_material", "")),
         }
-        rows.append({**row_core, "row_hash": stable_backup_sha256(row_core)})
+        rows.append({**row_core, "row_hash": json_sha256(row_core)})
     matrix: dict[str, object] = {
         "profile_version": "backup-restore-rehearsal-evidence-matrix-v1",
         "item_number": 111,
         "command": payload.get("command"),
-        "payload_hash": stable_backup_sha256(
+        "payload_hash": json_sha256(
             {
                 "command": payload.get("command"),
                 "schema": payload.get("schema", {}),
@@ -934,5 +902,5 @@ def build_backup_restore_rehearsal_evidence_matrix(
         "rows": rows,
         "commercial_claim_allowed": False,
     }
-    matrix["matrix_hash"] = stable_backup_sha256(matrix)
+    matrix["matrix_hash"] = json_sha256(matrix)
     return matrix

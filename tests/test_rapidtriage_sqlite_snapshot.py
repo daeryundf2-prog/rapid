@@ -20,7 +20,6 @@ try:
     from rapidtriage.api.app.sqlite import (
         build_sqlite_preview,
         build_sqlite_table_page,
-        first_sqlite_table_name,
         search_sqlite_file,
     )
 except ModuleNotFoundError as exc:
@@ -112,7 +111,6 @@ class SqliteSnapshotTests(unittest.TestCase):
             self.assertEqual(1, len(matches))
             self.assertEqual(self.path.name, matches[0]["source_path"])
             self.assertTrue(metadata["sqlite_snapshot"]["wal_included"])
-            self.assertEqual("urls", first_sqlite_table_name(self.path))
             preview = build_sqlite_preview(self.path)
             metadata = preview["sqlite"]["database_metadata"]
             self.assertTrue(metadata["sqlite_snapshot"]["wal_included"])
@@ -127,7 +125,7 @@ class SqliteSnapshotTests(unittest.TestCase):
             self.assertEqual("wal-only-marker", page["rows"][0]["values"]["title"])
             matches, _, _ = search_sqlite_file(self.path, ["wal-only-marker"], limit=1, context=20)
             self.assertEqual(1, len(matches))
-        self.assertEqual(8, len(destinations))
+        self.assertEqual(7, len(destinations))
         self.assert_clean(before)
 
     def test_no_wal_and_without_rowid(self) -> None:

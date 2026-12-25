@@ -24,9 +24,6 @@ from .constants import (
 from .performance import performance_commercial_uplift_evidence
 
 __all__ = [
-    "build_checkpoint_resume_trusted_diff",
-    "checkpoint_diff_key",
-    "checkpoint_diff_value",
     "checkpoint_integrity_profile",
     "checkpoint_record_hash",
     "checkpoint_resume_assessment",
@@ -537,48 +534,6 @@ def checkpoint_resume_assessment(
             decision_manifest_hash=str((decision_manifest or {}).get("manifest_hash") or ""),
             validation_plan=plan,
         ),
-    }
-
-
-def build_checkpoint_resume_trusted_diff(
-    rapid_checkpoints: Sequence[Mapping[str, object]],
-    trusted_checkpoints: Sequence[Mapping[str, object]],
-    *,
-    trusted_tool: str = "checkpoint-resume-manifest",
-) -> dict[str, object]:
-    rapid_index = {checkpoint_diff_key(item): checkpoint_diff_value(item) for item in rapid_checkpoints}
-    trusted_index = {checkpoint_diff_key(item): checkpoint_diff_value(item) for item in trusted_checkpoints}
-    missing = sorted(key for key in trusted_index if key not in rapid_index)
-    unexpected = sorted(key for key in rapid_index if key not in trusted_index)
-    mismatched = [
-        {"stage": key, "rapid": rapid_index[key], "trusted": trusted_index[key]}
-        for key in sorted(set(rapid_index).intersection(trusted_index))
-        if rapid_index[key] != trusted_index[key]
-    ]
-    status = "pass" if trusted_checkpoints and not missing and not unexpected and not mismatched else "fail"
-    return {
-        "profile": "checkpoint-resume-trusted-manifest-diff-v1",
-        "item_number": 70,
-        "trusted_tool": trusted_tool,
-        "status": status,
-        "missing": missing,
-        "unexpected": unexpected,
-        "mismatched": mismatched,
-        "commercial_gap_ids": [CHECKPOINT_RESUME_GAP_ID],
-        "commercial_claim_allowed": status == "pass",
-    }
-
-
-def checkpoint_diff_key(item: Mapping[str, object]) -> str:
-    return str(item.get("stage") or "")
-
-
-def checkpoint_diff_value(item: Mapping[str, object]) -> dict[str, object]:
-    return {
-        "status": str(item.get("status") or ""),
-        "exists": bool(item.get("exists", True)),
-        "reused": bool(item.get("reused")),
-        "size_bytes": int(item.get("size_bytes") or 0),
     }
 
 

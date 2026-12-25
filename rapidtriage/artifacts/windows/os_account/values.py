@@ -8,7 +8,6 @@ import re
 
 from ..._shared import parse_hex_bytes
 from ..registry import filetime_to_iso_ticks
-from ..registry_depth import decode_export_bytes
 
 CIM_DATETIME = re.compile(r"[0-9]{14}\.[0-9*]{6}(?:([+-])([0-9]{3}|\*{3}))?")
 
@@ -145,10 +144,6 @@ def extract_utf16le_strings(raw: bytes, *, min_chars: int, limit: int) -> list[s
         if decoded and decoded not in strings:
             strings.append(decoded)
     return strings[:limit]
-
-
-def decode_reg_export(raw: bytes) -> str:
-    return decode_export_bytes(raw)
 
 
 def parse_timestamp_value(value: str) -> str:

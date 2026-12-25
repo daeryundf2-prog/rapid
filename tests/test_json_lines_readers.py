@@ -16,7 +16,6 @@ from rapidtriage.artifacts.windows.browser.ai_export_rows import (
 )
 from rapidtriage.artifacts.windows.filesystem import imports as filesystem_imports
 from rapidtriage.core import frametrace_import
-from rapidtriage.core.worker import parse_jsonl_records
 
 
 class LineSeparatorTests(unittest.TestCase):
@@ -25,11 +24,10 @@ class LineSeparatorTests(unittest.TestCase):
         text = "".join(json.dumps(row, ensure_ascii=False) + "\r\n" for row in rows)
         self.assertEqual(parse_ai_export_payloads(text, suffix=".jsonl"), rows)
         self.assertEqual(list(ExportRows(io.BytesIO(text.encode()), ".jsonl")), rows)
-        self.assertEqual(parse_jsonl_records(text), (rows, []))
         with tempfile.TemporaryDirectory() as tmp:
             path = Path(tmp) / "pslist.jsonl"
             path.write_bytes(text.encode())
-            self.assertEqual(list(filesystem_imports.iter_json_rows(path)), rows)
+            self.assertEqual(list(filesystem_imports._import_rows(path, io.BytesIO(text.encode()))), rows)
             with path.open("rb") as handle:
                 self.assertEqual(volatility.load_rows(path, handle), rows)
             index = Path(tmp) / frametrace_import.VIDEO_JSONL_NAME

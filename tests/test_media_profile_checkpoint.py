@@ -9,12 +9,10 @@ from unittest.mock import patch
 
 from rapidtriage.artifacts import media
 from rapidtriage.core.artifact_profiles import iter_payload_records
-from rapidtriage.core.run import (
-    build_stage_reuse_binding,
-    run_stage_reuse_bindings,
-    run_triage_mode,
-)
+from rapidtriage.core.run import run_triage_mode
+from rapidtriage.core.run.incremental_indexing import build_stage_reuse_binding
 from rapidtriage.core.run.plan import MEMORY_RESIDUE_TASK
+from rapidtriage.core.run.stage_reuse import run_stage_reuse_bindings
 
 
 class MediaCheckpointTests(unittest.TestCase):

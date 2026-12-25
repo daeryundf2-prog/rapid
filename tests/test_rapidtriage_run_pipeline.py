@@ -21,14 +21,9 @@ from rapidtriage.core.docs import (
     provider_progress_key,
 )
 from rapidtriage.core.input_root import resolve_input_root
-from rapidtriage.core.run import (
-    RUN_PROFILES,
-    RUN_PROGRESS_FILE_NAME,
-    RunModeError,
-    RunProgress,
-    collect_artifact_stages,
-    run_triage_mode,
-)
+from rapidtriage.core.run import RUN_PROFILES, RunModeError, run_triage_mode
+from rapidtriage.core.run.artifact_collection import collect_artifact_stages
+from rapidtriage.core.run.progress import RUN_PROGRESS_FILE_NAME, RunProgress
 from tests.test_rapidtriage_run import build_run_fixture
 
 
@@ -119,8 +114,8 @@ class RunPipelineTests(unittest.TestCase):
             build_run_fixture(root)
             writes: dict[str, list[str]] = {}
             cache_states: list[bool] = []
-            original_write = run_module.write_result
-            original_timed = run_module.timed_artifact_collection
+            original_write = run_module.stages.write_result
+            original_timed = run_module.artifact_collection.timed_artifact_collection
 
             def recording_write(payload, path):
                 original_write(payload, path)
@@ -231,7 +226,7 @@ class RunPipelineTests(unittest.TestCase):
             kinds = ("windows-registry", "eventlog")
             barrier = threading.Barrier(len(kinds), timeout=30)
             running_seen: list[int] = []
-            original_timed = run_module.timed_artifact_collection
+            original_timed = run_module.artifact_collection.timed_artifact_collection
 
             def rendezvous(input_root, *, kind, rule_set, **kwargs):
                 barrier.wait()

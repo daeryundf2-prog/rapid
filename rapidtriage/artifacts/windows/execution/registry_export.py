@@ -8,11 +8,11 @@ from collections.abc import Iterable, Mapping
 from pathlib import Path
 
 from ....core.models import ArtifactRecord
-from ..._shared import file_hashes, normalize_key, parse_hex_bytes
+from ..._shared import normalize_key, parse_hex_bytes
 from ..._walk import iter_evidence_paths
 from ..common import build_forensic_review
-from ..os_account import decode_reg_export
 from ..registry.values import filetime_to_iso_ticks
+from ..registry_depth import decode_export_bytes
 from ..row_values import first_value
 from .amcache_evidence import (
     amcache_entry_evidence,
@@ -76,14 +76,10 @@ def collect_execution_reg_exports(root: Path) -> Iterable[ArtifactRecord]:
             raw = path.read_bytes()
         except OSError:
             continue
-        text = decode_reg_export(raw)
+        text = decode_export_bytes(raw)
         if not any(token.lower() in text.lower() for tokens in EXECUTION_KEYWORDS.values() for token in tokens):
             continue
         yield from reg_export_records(path, {"sha256": hashlib.sha256(raw).hexdigest()}, text)
-
-
-def parse_execution_reg_export(path: Path, text: str) -> Iterable[ArtifactRecord]:
-    return reg_export_records(path, file_hashes(path), text)
 
 
 def reg_export_records(path: Path, source_hashes: Mapping[str, str], text: str) -> Iterable[ArtifactRecord]:
