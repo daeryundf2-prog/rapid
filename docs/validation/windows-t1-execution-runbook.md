@@ -102,7 +102,6 @@ Creating, formatting, mounting, or detaching disks requires operator approval. S
 3. Store segments under `<external_corpus_root>/images/e01/`.
 4. Record acquisition command, version, operator, host, timestamp, and SHA-256.
 5. Populate a truth manifest under `<external_corpus_root>/manifests/`.
-6. Run `scripts/known-answer-qc.py` against the manifest.
 
 ## Ex01 Acquisition Procedure
 
@@ -111,7 +110,6 @@ Creating, formatting, mounting, or detaching disks requires operator approval. S
 3. Store Ex01 artifacts under `<external_corpus_root>/images/ex01/`.
 4. Record acquisition command, version, operator, host, timestamp, and SHA-256.
 5. Populate a truth manifest under `<external_corpus_root>/manifests/`.
-6. Run `scripts/known-answer-qc.py` against the manifest.
 
 ## Hash Recording
 
@@ -120,49 +118,29 @@ Record:
 - Source file SHA-256 and size.
 - Image segment SHA-256 and size.
 - Trusted/reference export SHA-256.
-- Rapid observed result SHA-256.
+- Rapid output SHA-256.
 - Diff result SHA-256.
-- Bundle manifest SHA-256.
+- SHA-256 of every file in the bundle.
 
 ## Trusted Tool Export
 
-Trusted/reference tools must not be treated as absolute truth. Export results outside Git, normalize allowed outputs, and document license restrictions.
-
-## Normalized Observed Results
-
-Use:
-
-```powershell
-python scripts/normalize-trusted-export.py --tool <tool> --input <trusted_export> --out <trusted_results_json>
-```
-
-Placeholder normalizers are not sufficient for release evidence until the real parser is implemented and reviewed.
+Trusted/reference tools must not be treated as absolute truth. Export results outside Git as CSV, JSON or JSONL, and document license restrictions.
 
 ## Rapid Run
 
-Run Rapid against the external E01/Ex01 images only after operator approval. Export normalized observed results and logs to `<external_corpus_root>/rapid-results/` and `<external_corpus_root>/logs/`.
-
-## Known-Answer QC
-
-```powershell
-python scripts/known-answer-qc.py --manifest <manifest_json>
-```
-
-Use `--check-files` only with approved extracted synthetic source files, never by pointing at raw E01/Ex01 binaries.
+Run Rapid against the external E01/Ex01 images only after operator approval. Write the outputs and logs to `<external_corpus_root>/rapid-results/` and `<external_corpus_root>/logs/`.
 
 ## Trusted Diff
 
 ```powershell
-python scripts/trusted-diff.py --manifest <manifest_json> --rapid-results <rapid_results_json> --trusted-results <trusted_results_json> --out <diff_json> --summary <diff_summary_md>
+python -m rapidtriage cross-tool-validate --rapid-output <rapid_output_json> --reference-output "<tool>=<trusted_export>" --output <diff_json> --json
 ```
 
 Critical differences require review before any release decision.
 
 ## Evidence Bundle
 
-```powershell
-python scripts/build-evidence-bundle.py --root <bundle_root> --out <bundle_manifest_json> --summary <bundle_summary_md>
-```
+Lay out the bundle as in `release-evidence-bundle-structure.md`.
 
 The bundle root must not contain raw image binaries, recovered outputs, customer data, secrets, or license-restricted vendor output.
 

@@ -45,11 +45,11 @@ release-evidence-bundle/
 | Directory | Contents | Required Before Release Claim |
 | --- | --- | --- |
 | `manifests/` | Truth manifests and case manifests. | Yes |
-| `schemas/` | Frozen schema copies used for validation. | Yes |
+| `schemas/` | Frozen copy of the truth manifest schema. | Yes |
 | `validation-results/` | `known-answer-qc` JSON and logs. | Yes |
-| `rapid-results/` | Normalized Rapid observed results. | Yes |
-| `trusted-results/` | Normalized independent reference results. | Yes |
-| `diffs/` | `trusted-diff` machine-readable outputs. | Yes |
+| `rapid-results/` | Rapid outputs that were compared. | Yes |
+| `trusted-results/` | Independent reference results. | Yes |
+| `diffs/` | `cross-tool-validate` JSON reports. | Yes |
 | `summaries/` | Human-readable summaries. | Yes |
 | `logs/` | Execution logs with timestamps and host details. | Yes |
 | `hashes/` | SHA-256 checksum manifests for all bundle artifacts. | Yes |
@@ -76,6 +76,4 @@ Do not place these in Git or a public release evidence bundle:
 
 ## Current In-Repo Boundary
 
-The repository may contain tiny synthetic JSON, Markdown, and text fixtures used to validate the bundle plumbing. The repository must not contain real E01, Ex01, raw, dd, img, VHD/VHDX, AFF, split-image, or recovered evidence binaries.
-
-Use `scripts/build-evidence-bundle.py` to produce an engineering manifest for small synthetic artifacts. A passing engineering manifest is not release approval.
+The repository must not contain real E01, Ex01, raw, dd, img, VHD/VHDX, AFF, split-image, or recovered evidence binaries.

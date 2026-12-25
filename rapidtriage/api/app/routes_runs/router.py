@@ -7,7 +7,7 @@ from fastapi import APIRouter
 from ....core.jobs import RunJobStore
 from ..case_workspace import CaseWorkspace
 from ..run_wait import RunWaits
-from .artifacts import register_artifact_routes, register_columnar_routes
+from .artifacts import register_artifact_routes
 from .documents import register_document_routes
 from .extract import register_extract_routes
 from .files import register_file_routes
@@ -30,7 +30,6 @@ def build_runs_router(
     register_indicator_routes(router, store)
     register_artifact_routes(router, store)
     register_extract_routes(router, store)
-    register_columnar_routes(router, store)
     register_file_routes(router, store)
     register_document_routes(router, store)
     return router

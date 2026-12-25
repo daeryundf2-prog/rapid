@@ -2,7 +2,7 @@
 
 from __future__ import annotations
 
-from typing import Any, Literal
+from typing import Literal
 
 from pydantic import BaseModel, ConfigDict, Field
 
@@ -56,7 +56,6 @@ class SearchQueryBody(_Body):
     highlight: bool = True
     view: Literal["rows", "timeline"] = "rows"
     aggregates: bool = Field(default=True, description="false: 첫 페이지만 빠르게(total·facets·histogram은 null)")
-    saved_id: int | None = Field(default=None, ge=1, description="저장 검색에서 실행했을 때 그 id (건수 배지를 갱신)")
 
 
 class CountTerm(_Body):
@@ -75,22 +74,6 @@ class HashesBody(_Body):
     hashset_id: str | None = Field(default=None, max_length=64)
     algorithms: list[Literal["md5", "sha1", "sha256"]] = Field(default_factory=list)
     docs_per_hash: int = Field(default=50, ge=1, le=50)
-
-
-class SavedBody(_Body):
-    name: str = Field(..., min_length=1, max_length=200)
-    q: str = Field(..., min_length=1, max_length=4000)
-    options: dict[str, Any] = Field(default_factory=dict)
-    sort: Literal["relevance", "ts", "-ts", "path"] = "relevance"
-    view: Literal["rows", "timeline"] = "rows"
-
-
-class SavedUpdateBody(_Body):
-    name: str | None = Field(default=None, min_length=1, max_length=200)
-    q: str | None = Field(default=None, min_length=1, max_length=4000)
-    options: dict[str, Any] | None = None
-    sort: Literal["relevance", "ts", "-ts", "path"] | None = None
-    view: Literal["rows", "timeline"] | None = None
 
 
 class HashSetJsonBody(_Body):

@@ -6867,8 +6867,8 @@
               "loss_locations": [],
               "damaged_page_count": 0,
               "damaged_page_locations": [],
-              "suspect_page_count": 0,
               "unchecked_page_count": 0,
+              "suspect_page_count": 0,
               "undecodable_record_count": 0,
               "undecodable_records": [],
               "catalog_anomaly_count": 0,
@@ -14999,7 +14999,7 @@
           "supported": true,
           "details": {
             "parser": "windows-ads-stream-inventory",
-            "parser_version": "windows-filesystem-v10",
+            "parser_version": "windows-filesystem-v11",
             "coverage_status": "ads-export-file-inventory",
             "reportability": "triage",
             "source_path": "<ROOT>/Users/alice/Downloads/report.zip.Zone.Identifier",
@@ -17017,9 +17017,9 @@
               "catalog_record_failure_count": 0,
               "catalog_anomaly_count": 0,
               "catalog_incomplete_tables": [],
-              "catalog_unchecked_pages": [],
               "catalog_unreadable_pages": [],
               "catalog_damaged_pages": [],
+              "catalog_unchecked_pages": [],
               "table_count": 0
             },
             "parser_confidence": 0.65,
@@ -17958,9 +17958,9 @@
               "items_without_row": {},
               "items_over_limit": {},
               "unreadable_items": 0,
-              "unchecked_pages": 0,
               "unreadable_pages": 0,
               "damaged_pages": 0,
+              "unchecked_pages": 0,
               "unreadable_values": {},
               "limitations": [
                 "색인이 정상 종료되지 않았고 트랜잭션 로그는 반영하지 않음: 마지막 변경이 빠졌을 수 있음"

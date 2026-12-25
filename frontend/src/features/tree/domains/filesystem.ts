@@ -114,11 +114,10 @@ export const FILESYSTEM_DOMAIN: DomainDef = {
     {
       id: "fs-ntfs-records",
       label: "NTFS 레코드(처리 작업)",
-      target: a("windows-filesystem", ["mft-record", "usn-record", "ntfs-logfile-transaction-candidate"]),
+      target: a("windows-filesystem", ["mft-record", "usn-record"]),
       typeLabels: {
         "mft-record": "MFT 레코드",
         "usn-record": "USN 레코드",
-        "ntfs-logfile-transaction-candidate": "$LogFile 트랜잭션 후보",
       },
     },
     // 디렉터리 인덱스($I30): 노드 슬랙에 남은 삭제 파일 이름 + 사용 중 항목.

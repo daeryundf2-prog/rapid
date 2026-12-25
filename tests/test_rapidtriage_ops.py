@@ -2830,7 +2830,7 @@ class RapidTriageOpsTests(unittest.TestCase):
                 payload["crash_report_grade_validation_plan"]["validation_plan_hash"],
             )
             self.assertGreaterEqual(payload["crash_report_grade_ready_slot_count"], 6)
-            self.assertGreaterEqual(payload["crash_report_grade_blocking_slot_count"], 8)
+            self.assertGreaterEqual(payload["crash_report_grade_blocking_slot_count"], 7)
             self.assertIn("release-host-crash-export-smoke-required", payload["blockers"])
             self.assertTrue(
                 payload["functional_priority_profile"]["implemented_controls"]["crash_no_upload_manifest_emitted"]
@@ -2951,14 +2951,13 @@ class RapidTriageOpsTests(unittest.TestCase):
     @unittest.skipIf(os.name == "nt", "symlinks need privileges on Windows")
     def test_crash_report_listing_skips_a_report_pruned_while_it_is_listed(self) -> None:
         """A dangling entry is what glob() sees when pruning removes the file before stat()."""
-        from rapidtriage.core.crash import list_crash_reports
+        from rapidtriage.core.crash import crash_reports
 
         with tempfile.TemporaryDirectory() as tmp_dir:
             report_dir = Path(tmp_dir)
             report = write_crash_report(RuntimeError("boom"), output_dir=report_dir)
             (report_dir / "crash-20200101T000000Z-0000abcd.json").symlink_to(report_dir / "gone.json")
-            listing = list_crash_reports(output_dir=report_dir)
-            self.assertEqual([item["crash_id"] for item in listing["reports"]], [report["crash_id"]])
+            self.assertEqual([crash_id for crash_id, _report in crash_reports(output_dir=report_dir)], [report["crash_id"]])
 
     def test_case_backup_and_restore_commands_copy_database_with_hashes(self) -> None:
         with tempfile.TemporaryDirectory() as tmp_dir:

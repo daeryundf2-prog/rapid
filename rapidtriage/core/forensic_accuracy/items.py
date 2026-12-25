@@ -1,4 +1,4 @@
-"""Accuracy requirements of backlog items #1-#120."""
+"""Accuracy requirements of the numbered backlog items."""
 
 from __future__ import annotations
 
@@ -679,81 +679,6 @@ CORE_FORENSIC_ACCURACY_ITEMS: tuple[dict[str, object], ...] = (
         ),
     },
     {
-        "number": 46,
-        "title": "Large-result clustering",
-        "surface": "search result clusters by source, artifact kind, extension, folder, keyword, and representative hits",
-        "corpus": "large search-result fixtures with repeated documents, OCR hits, web/log rows, and noise clusters",
-        "oracle": "hand-labeled cluster membership, reviewer triage outcomes, and performance/cursor validation logs",
-        "required_checks": (
-            "bounded cluster generation",
-            "representative match links",
-            "source and keyword grouping",
-            "truncation disclosure",
-            "review-state limitation warning",
-            "trusted cluster review diff pass",
-        ),
-    },
-    {
-        "number": 47,
-        "title": "Entity view for people/accounts/email/phone/IP/domain",
-        "surface": "normalized entity pivots, source counts, match references, risk flags, and merge/split limitations",
-        "corpus": "search fixtures with emails, URLs/domains, public IPs, hashes, phone numbers, people, and account hints",
-        "oracle": "hand-labeled entity set, false-positive list, and analyst-reviewed merge/split decisions",
-        "required_checks": (
-            "entity extraction across supported types",
-            "source and path references",
-            "match reference links",
-            "risk flag assignment",
-            "merge/split limitation warning",
-            "trusted entity review diff pass",
-        ),
-    },
-    {
-        "number": 48,
-        "title": "Graph view for account-file-URL-time relationships",
-        "surface": "bounded graph nodes/edges connecting matches, paths, keywords, entities, URLs, and source citations",
-        "corpus": "search fixtures with known account-file-URL relationships, graph truncation boundaries, and source citations",
-        "oracle": "hand-labeled relationship graph and source-row citation review",
-        "required_checks": (
-            "match/path/keyword/entity nodes",
-            "relationship edges built",
-            "source citation references",
-            "graph paging/truncation disclosure",
-            "causal-proof limitation warning",
-            "trusted graph source-citation diff pass",
-        ),
-    },
-    {
-        "number": 49,
-        "title": "Unified timeline correlation",
-        "surface": "timestamp extraction, UTC normalization, date buckets, timeline events, and source match anchors",
-        "corpus": "multi-source search fixtures with filesystem, browser, event log, mobile, cloud, and timezone edge cases",
-        "oracle": "hand-labeled chronological order, source timestamp semantics, and timezone/skew validation notes",
-        "required_checks": (
-            "timestamp extraction",
-            "UTC normalization",
-            "source match anchors",
-            "date bucket generation",
-            "timezone/skew limitation warning",
-            "trusted timeline known-answer diff pass",
-        ),
-    },
-    {
-        "number": 50,
-        "title": "Incident hypothesis/workbook feature",
-        "surface": "draft hypotheses, evidence cluster links, review tasks, questions, next actions, and report-readiness flags",
-        "corpus": "case-search fixtures with credential, web/AI, execution, and network/cloud investigation scenarios",
-        "oracle": "analyst workbook rubric, hand-labeled hypothesis/evidence attachments, and report section review",
-        "required_checks": (
-            "draft hypotheses generated",
-            "evidence cluster links",
-            "review tasks and questions",
-            "report-readiness flag",
-            "persistence/versioning limitation warning",
-            "trusted workbook rubric diff pass",
-        ),
-    },
-    {
         "number": 51,
         "title": "Reviewer assignment/status workflow",
         "surface": "review marks, reviewer/assignee, priority, due dates, verification status, report inclusion, and history",
@@ -886,21 +811,6 @@ CORE_FORENSIC_ACCURACY_ITEMS: tuple[dict[str, object], ...] = (
             "confidence/engine metadata",
             "human translation validation warning",
             "trusted Korean OCR/translation review diff pass",
-        ),
-    },
-    {
-        "number": 60,
-        "title": "Search hit deduplication",
-        "surface": "duplicate groups by hash or normalized preview, representative hits, source/path links, and suppression warnings",
-        "corpus": "search-result fixtures with exact hash duplicates, repeated previews, OCR duplicates, and near-duplicate noise",
-        "oracle": "hand-labeled duplicate groups, hash manifests, and reviewer suppression decisions",
-        "required_checks": (
-            "duplicate fingerprint generation",
-            "duplicate group counts",
-            "representative hit links",
-            "source/path references",
-            "near-duplicate limitation warning",
-            "trusted duplicate manifest diff pass",
         ),
     },
     {

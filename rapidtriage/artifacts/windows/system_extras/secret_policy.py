@@ -1,4 +1,4 @@
-"""Secret-bearing files: which are withheld, and the text policy for docs output, docs index and case DB."""
+"""Secret-bearing files: which are withheld, and the text policy for docs output and case DB."""
 
 from __future__ import annotations
 

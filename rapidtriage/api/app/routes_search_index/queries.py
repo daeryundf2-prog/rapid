@@ -35,7 +35,6 @@ from ..search_index_service import (
     ReviewMarks,
     completed_run,
     index_status,
-    record_saved_count,
     submit_build,
 )
 from .bodies import HashesBody, IndexBuildBody, SearchCountBody, SearchQueryBody
@@ -66,9 +65,9 @@ def record_search_telemetry(run_id: str, q: str, result: dict[str, object]) -> N
 
 
 def _record_first_page(
-    job: RunJob, run_id: str, output_dir: Path, body: SearchQueryBody, result: dict[str, object], build_id: object
+    run_id: str, output_dir: Path, body: SearchQueryBody, result: dict[str, object], build_id: object
 ) -> None:
-    """Queue the telemetry, history entry and saved-search count of a search's first page."""
+    """Queue the telemetry and history entry of a search's first page."""
     page = result["page"] if isinstance(result.get("page"), dict) else {}
     # Telemetry keeps the query's shape only; written off the event loop in this request's context.
     context = contextvars.copy_context()
@@ -86,13 +85,9 @@ def _record_first_page(
             "total_exact": page.get("total_exact"),
             "elapsed_ms": result.get("elapsed_ms"),
             "build_id": build_id,
-            "saved_id": body.saved_id,
         },
         truncated=bool(result.get("truncated")),
     )
-    if body.saved_id is not None and page.get("total") is not None:
-        saved_id, total, exact = body.saved_id, int(page.get("total") or 0), bool(page.get("total_exact"))
-        SEARCH_HISTORY.submit(lambda: record_saved_count(job, run_id, saved_id, total, exact))
 
 
 def _add_source_paths(job: RunJob, rows: object) -> None:
@@ -148,7 +143,7 @@ async def answer_query(store: RunJobStore, run_id: str, body: SearchQueryBody, r
     except QueryError as exc:
         return query_error(exc)
     if not body.page.cursor:
-        _record_first_page(job, run_id, output_dir, body, result, built.get("build_id"))
+        _record_first_page(run_id, output_dir, body, result, built.get("build_id"))
     return {"run_id": run_id, **result}
 
 

@@ -179,7 +179,7 @@ class WholeRunImportTests(unittest.TestCase):
 
     def case_search(self, handle: dict[str, str]) -> tuple[int, bool]:
         """Hits on the three files, and whether the answer says that an import did not finish."""
-        found = self.client.post("/api/case-db/search", json={**handle, "keywords": ["memo"], "sources": ["files"]}).json()
+        found = open_case_database(self.database).search_case(case_id=handle["case_id"], keywords=["memo"], sources=["files"])
         return found["summary"]["match_count"], any("가져오기가 끝나지 않은" in warning for warning in found["warnings"])
 
     def test_a_stopped_import_of_an_earlier_version_is_completed_and_keeps_its_verdicts(self) -> None:

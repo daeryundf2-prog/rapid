@@ -1,4 +1,4 @@
-"""Accuracy profiles and gates for backlog items #1-#120."""
+"""Accuracy profiles and gates for the numbered backlog items."""
 
 from __future__ import annotations
 

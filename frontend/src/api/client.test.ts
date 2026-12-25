@@ -108,7 +108,7 @@ describe("api", () => {
   });
 });
 
-describe("422 details (D1 /flags/row, review follow-up)", () => {
+describe("422 details (D1 review follow-up)", () => {
   it("surfaces the Korean detail string and validation message lists", async () => {
     const { errorMessageFromDetail, api, ApiError } = await import("./client");
     expect(errorMessageFromDetail("알 수 없는 kind입니다: zzz")).toBe("알 수 없는 kind입니다: zzz");
@@ -125,7 +125,7 @@ describe("422 details (D1 /flags/row, review follow-up)", () => {
           }),
       ),
     );
-    const error = await api("/api/runs/r/flags/row?kind=zzz&record_index=0").catch((e: unknown) => e);
+    const error = await api("/api/runs/r/artifacts?kind=zzz").catch((e: unknown) => e);
     expect(error).toBeInstanceOf(ApiError);
     expect((error as Error).message).toBe("알 수 없는 kind입니다: zzz");
     expect((error as InstanceType<typeof ApiError>).status).toBe(422);

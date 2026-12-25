@@ -31,7 +31,6 @@ from rapidtriage.core.case_db.search import search_indexed_documents
 from rapidtriage.core.docs import (
     build_docs_size_cap_disclosure,
     extract_document_text,
-    search_docs_index_payload,
 )
 from rapidtriage.core.files import run_files_scan
 from rapidtriage.core.indicators import build_indicator_summary
@@ -543,17 +542,6 @@ class DocumentTextR2Tests(unittest.TestCase):
 
 
 class KoreanSubstringSearchTests(unittest.TestCase):
-    def test_docs_index_matches_two_character_terms_inside_tokens(self) -> None:
-        index = {
-            "documents": [{"id": 0, "path": "C:/e/a.hwp"}, {"id": 1, "path": "C:/e/b.hwp"}],
-            "terms": {"근로계약서를": [{"document_id": 0, "count": 2}], "계약": [{"document_id": 1, "count": 1}]},
-        }
-        result = search_docs_index_payload(index, ["계약"])
-        self.assertEqual({item["document_id"] for item in result["results"]}, {0, 1})
-        self.assertEqual(result["summary"]["match_mode"], "token+substring")
-        self.assertIn("recall_note", result["summary"])
-        self.assertEqual(result["summary"]["missing_terms"], [])
-
     def test_case_db_two_character_korean_term_finds_compounds(self) -> None:
         connection = sqlite3.connect(":memory:")
         connection.row_factory = sqlite3.Row

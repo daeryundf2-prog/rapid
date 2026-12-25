@@ -321,7 +321,7 @@ class RunPipelineTests(unittest.TestCase):
 
 class BitLockerKeyDocumentTextTests(unittest.TestCase):
     """R3 follow-up: the 48-digit key of a recognised key file never reaches the document text,
-    the docs output, the docs index or the case DB (it is masked like the artifact row)."""
+    the docs output or the case DB (it is masked like the artifact row)."""
 
     def test_extract_text_masks_the_key_of_a_recognised_key_file(self) -> None:
         from rapidtriage.core.docs import extract_document_text, extract_text
@@ -359,7 +359,7 @@ class BitLockerKeyDocumentTextTests(unittest.TestCase):
             (documents / "memo.txt").write_text("password reset memo", encoding="utf-8")
             output_dir = Path(temp) / "run-out"
             # R3 review A2: with --extract the key files are skipped (manifest reason + hash).
-            summary = run_triage_mode(root, mode="hacking", output_dir=output_dir, extract_enabled=True, docs_index=True)
+            summary = run_triage_mode(root, mode="hacking", output_dir=output_dir, extract_enabled=True)
             manifests = [json.loads(path.read_text(encoding="utf-8")) for path in output_dir.rglob("*extract*manifest*.json")]
             secret_skips = [item for manifest in manifests for item in manifest.get("skipped", []) if item.get("reason") == "secret-redacted"]
             self.assertTrue(secret_skips, [path.name for path in output_dir.rglob("*")][:40])
@@ -368,13 +368,9 @@ class BitLockerKeyDocumentTextTests(unittest.TestCase):
             docs = json.loads((output_dir / "rapidtriage-docs.json").read_text(encoding="utf-8"))
             docs_text = json.dumps(docs, ensure_ascii=False)
             self.assertIn(f"BitLocker Recovery Key {fx.KEY_ID}.TXT", docs_text)
-            index = json.loads((output_dir / "rapidtriage-docs-index.json").read_text(encoding="utf-8"))
-            key_docs = [item for item in index["documents"] if "BitLocker" in str(item["path"])]
+            key_docs = [item for item in docs["candidates"] if "BitLocker" in str(item["path"])]
             self.assertEqual(len(key_docs), 2)
             self.assertTrue(all(int(item["text_length"]) > 0 for item in key_docs))  # indexed, masked
-            for term in index["terms"]:
-                self.assertFalse(any(group in term for group in groups), term)
-            self.assertIn(mask_recovery_password(fx.RECOVERY_PASSWORD).casefold(), index["terms"])
 
             db_path = output_dir / "rapidtriage-case.db"
             self.assertTrue(db_path.is_file(), summary.get("steps"))

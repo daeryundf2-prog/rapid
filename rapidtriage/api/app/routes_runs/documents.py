@@ -1,14 +1,13 @@
-"""Document row and text report routes."""
+"""Document row routes."""
 
 from __future__ import annotations
 
 from typing import Literal
 
 from fastapi import APIRouter, Depends, HTTPException, Query
-from fastapi.responses import PlainTextResponse
 
 from ....core.jobs import RunJobStore
-from ..helpers import get_named_output, get_output_path
+from ..helpers import get_named_output
 from ..pagination import (
     DEFAULT_PAGE_LIMIT,
     DOCS_MATCHED_REQUIRES_ALL,
@@ -27,7 +26,7 @@ from ..text_filter import (
 
 
 def register_document_routes(router: APIRouter, store: RunJobStore) -> None:
-    """Document rows and the text report."""
+    """Document rows."""
 
     @router.get("/api/runs/{run_id}/docs")
     def get_run_docs(
@@ -83,9 +82,3 @@ def register_document_routes(router: APIRouter, store: RunJobStore) -> None:
         page["pagination"] = pagination
         page["omitted_fields"] = list(omitted)
         return with_applied_filters(page, applied_filters)
-
-
-    @router.get("/api/runs/{run_id}/report", response_class=PlainTextResponse)
-    def get_run_report(run_id: str) -> str:
-        path = get_output_path(store, run_id, "report")
-        return path.read_text(encoding="utf-8")

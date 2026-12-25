@@ -117,30 +117,3 @@ def source_name_warnings(source: Path) -> list[str]:
             "Source display name matches a common host folder. Confirm the selected path belongs to the evidence, not the analysis machine."
         )
     return warnings
-
-
-def supported_evidence_formats() -> list[dict[str, object]]:
-    return [
-        {
-            "adapter": adapter.name,
-            "suffixes": list(adapter.supported_suffixes),
-            "support_level": adapter_support_level(adapter),
-        }
-        for adapter in ADAPTERS
-    ]
-
-
-def adapter_support_level(adapter: EvidenceAdapter) -> str:
-    if isinstance(adapter, EwfAdapter):
-        return "direct-extract-when-tools-present"
-    if isinstance(adapter, RawImageAdapter):
-        return "direct-extract-when-tools-present"
-    if isinstance(adapter, IsoAdapter):
-        return "direct-extract-when-tools-present"
-    if isinstance(adapter, VirtualDiskAdapter):
-        return "direct-extract-when-tools-present"
-    if isinstance(adapter, FolderAdapter):
-        return "direct-folder"
-    if isinstance(adapter, MemoryDumpAdapter):
-        return "import-tool-output"
-    return "detected-only"

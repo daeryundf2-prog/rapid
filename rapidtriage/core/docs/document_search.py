@@ -16,7 +16,6 @@ from ..models import DocumentCandidate, DocumentMatch
 from ..provider_progress import (
     PROVIDER_SCAN_REPORT_EVERY,
     CountMessage,
-    StageCancelled,
     stage_cancelled,
 )
 from ..pst.mailbox import MAILBOX_SUFFIXES, split_item_path
@@ -34,10 +33,8 @@ from .formats import (
     SUPPORTED_DOC_EXTS,
     TextExtractionTooLarge,
 )
-from .inverted_index import build_docs_index
 from .mailbox_members import MailboxScan
 from .manifest import build_manifest, build_manifest_summary
-from .result_writer import write_result
 
 DocsProgress = Callable[[int, str], None]
 """``(documents extracted so far, Korean phase message)`` of a docs search (run progress)."""
@@ -210,7 +207,6 @@ def run_docs_search(
     *,
     input_kind: str | None = None,
     rule_set: RuleSet | None = None,
-    index_output: Path | None = None,
     manifest: Mapping[str, object] | None = None,
     text_sink: Callable[[str, str, str], None] | None = None,
     on_progress: DocsProgress | None = None,
@@ -221,13 +217,12 @@ def run_docs_search(
     ``text_sink(path, text, extraction_error)`` receives every candidate's
     extracted text in candidate order (the run pipeline spools it for the
     persist step's case DB so documents are not extracted twice).
-    ``on_progress(documents_done, message)`` reports the candidate walk, the
-    text extraction and the index build (minutes each on a full volume).
+    ``on_progress(documents_done, message)`` reports the candidate walk and
+    the text extraction (minutes each on a full volume).
 
-    Texts are kept in memory only for ``index_output`` (every document) or
-    ``rule_set`` (keyword hits, the rows the rules read). When the run stage
-    is cancelled, the documents not read yet stay listed with ``text_status``
-    ``cancelled`` and no index is written."""
+    Texts are kept in memory only for ``rule_set`` (keyword hits, the rows the
+    rules read). When the run stage is cancelled, the documents not read yet
+    stay listed with ``text_status`` ``cancelled``."""
     input_root = resolve_input_root(root, kind=input_kind)
     normalized = [normalize_search_text(item) for item in keywords]
     archives, archive_scan, mailbox_scan = ContainerDocuments(), ArchiveScan(), MailboxScan()
@@ -287,8 +282,6 @@ def run_docs_search(
         if result.not_indexed and not extraction_error:
             # Not an exception, but the document was not (fully) indexed: say so.
             extraction_error = result.not_indexed
-        if index_output is not None:
-            text_by_path[candidate.path] = text
         if text_sink is not None:
             text_sink(candidate.path, text, extraction_error)
         haystack = normalize_search_text(text) if normalized else ""
@@ -353,13 +346,6 @@ def run_docs_search(
         payload["summary"]["candidate_listing_complete"] = False
     if rule_set is not None:
         annotate_docs_payload(payload, rule_set, text_by_path=text_by_path)
-    if index_output is not None and not (unread_count or listing_cancelled):
-        if on_progress is not None:
-            on_progress(len(candidates), f"문서 검색 색인 만드는 중 · 문서 {len(candidates):,}개")
-        try:
-            payload["index"] = _write_docs_index(input_root, candidates, text_by_path, index_output)
-        except StageCancelled:
-            index_output.unlink(missing_ok=True)
     return payload
 
 
@@ -371,24 +357,6 @@ def build_attachment_summary(candidates: Sequence[DocumentCandidate]) -> dict[st
         "count": indexed + statuses.total(),
         "indexed_count": indexed,
         "not_indexed_status_counts": dict(sorted(statuses.items())),
-    }
-
-
-def _write_docs_index(
-    input_root: InputRoot, candidates: Sequence[DocumentCandidate], text_by_path: dict[str, str], index_output: Path
-) -> dict[str, object]:
-    """Write the inverted index beside the docs output; the ``index`` block of the docs payload."""
-    index_payload = build_docs_index(input_root, candidates, text_by_path)
-    # Machine-read inverted index: written compact (C JSON encoder);
-    # the indented writer took minutes on large cases.
-    write_result(index_payload, index_output, indent=None)
-    return {
-        "command": "docs-index",
-        "path": str(index_output),
-        "strategy": index_payload["strategy"],
-        "version": index_payload["version"],
-        "document_count": index_payload["summary"]["indexed_document_count"],
-        "term_count": index_payload["summary"]["term_count"],
     }
 
 

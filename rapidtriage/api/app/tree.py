@@ -690,10 +690,9 @@ def build_run_tree(store: RunJobStore, run_id: str) -> dict[str, Any]:
     # --- 문서 / 타임라인 / 지표 / 리뷰 선별 / 검증 이슈 -----------------------
     nodes.extend(_output_count_nodes(store, run_id, counts))
 
-    # 검색 결과 (plan search §3.3): index status + saved searches with their last counts.
     from .search_index_service import tree_search_node
 
-    nodes.append(tree_search_node(job, run_id))
+    nodes.append(tree_search_node(job))
 
     bookmark_count = _case_bookmark_count(store, run_id)
     nodes.append(_node("review", "리뷰 선별", bookmark_count, collection="review"))

@@ -88,7 +88,6 @@ class SearchIndexRunTests(unittest.TestCase):
 
     def search(self, keywords, **kwargs):
         kwargs.setdefault("include_ocr", False)
-        kwargs.setdefault("include_analysis", False)
         return run_unified_search(self.summary, keywords, **kwargs)
 
     def test_persist_step_builds_case_db_and_records_progress(self) -> None:
@@ -238,10 +237,10 @@ class ReviewedRunResumeTests(unittest.TestCase):
             bookmark, = review_mark_bookmarks(self.database.path, self.case_id, resumed["outputs"], output_dir=self.output)
             self.assertEqual(bookmark["reference"]["pointer"], self.location["locator"])
             self.assertTrue(bookmark["review"]["include_in_report"])
-            updated = self.database.mark_review(
-                case_id=self.case_id, target_type="file_record", target_id=self.target_id,
-                expected_version=self.mark["version"], note="second review",
-            )
+            updated, = self.database.mark_reviews_batch(
+                case_id=self.case_id, note="second review", keep_tags=True,
+                targets=[{"target_type": "file_record", "target_id": self.target_id, "expected_version": self.mark["version"]}],
+            )["marks"]
             self.assertEqual(updated["version"], self.mark["version"] + 1)
             self.assertEqual(reader.execute("SELECT note FROM review_mark").fetchone()[0], "second review")
 
@@ -441,7 +440,7 @@ class CollectionAttributionTests(unittest.TestCase):
 
     def paths(self, summary: dict, *, use_case_db: bool) -> tuple[str, list[tuple[str, str]]]:
         out = run_unified_search(
-            summary, ["sharedword"], sources=["artifacts"], include_analysis=False,
+            summary, ["sharedword"], sources=["artifacts"],
             include_ocr=False, use_case_db=use_case_db,
         )
         return out["backend"], [(match["path"], match["pointer"]) for match in out["matches"]]
@@ -500,7 +499,7 @@ class MidWordIndexParityTests(unittest.TestCase):
 
     def paths(self, keywords: list[str], *, use_case_db: bool, **kwargs) -> tuple[str, list[str]]:
         out = run_unified_search(
-            self.summary, keywords, sources=["artifacts"], include_analysis=False,
+            self.summary, keywords, sources=["artifacts"],
             include_ocr=False, use_case_db=use_case_db, **kwargs,
         )
         return out["backend"], [match["path"] for match in out["matches"]]
@@ -621,7 +620,7 @@ class ScanBudgetTests(unittest.TestCase):
         with tempfile.TemporaryDirectory() as tmp_dir:
             summary = write_synthetic_run(Path(tmp_dir), events=5000, needle_every=10)
             payload = run_unified_search(
-                summary, ["needle"], limit=2, sources=["timeline"], include_ocr=False, include_analysis=False
+                summary, ["needle"], limit=2, sources=["timeline"], include_ocr=False
             )
             self.assertEqual(payload["backend"], "scan")
             self.assertEqual(set(payload["scanned"]), {"timeline"})
@@ -634,7 +633,7 @@ class ScanBudgetTests(unittest.TestCase):
     def test_limit_left_after_earlier_sources_carries_over(self) -> None:
         with tempfile.TemporaryDirectory() as tmp_dir:
             summary = write_synthetic_run(Path(tmp_dir), events=200, needle_every=10)
-            payload = run_unified_search(summary, ["needle"], limit=3, include_ocr=False, include_analysis=False)
+            payload = run_unified_search(summary, ["needle"], limit=3, include_ocr=False)
             self.assertEqual([m["source"] for m in payload["matches"]], ["files", "timeline", "timeline"])
             self.assertEqual(payload["scanned"]["timeline"]["rows"], 30)
 
@@ -647,7 +646,6 @@ class ScanBudgetTests(unittest.TestCase):
                 limit=1000,
                 sources=["timeline"],
                 include_ocr=False,
-                include_analysis=False,
                 scan_budget_seconds=1e-9,
             )
             self.assertTrue(payload["truncated"])
@@ -660,7 +658,6 @@ class ScanBudgetTests(unittest.TestCase):
                 limit=1000,
                 sources=["timeline"],
                 include_ocr=False,
-                include_analysis=False,
                 scan_budget_seconds=0,
             )
             self.assertFalse(unbounded["truncated"])

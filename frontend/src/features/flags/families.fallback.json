@@ -1,5 +1,5 @@
 {
- "version": "0f7cfd3a3adf5ce1",
+ "version": "4fdb2443cceeb245",
  "families": [
   {
    "id": "sam-account",
@@ -17923,18 +17923,16 @@
   },
   {
    "id": "ntfs-journal-file",
-   "label": "NTFS 저널 파일($UsnJrnl·$LogFile)",
+   "label": "NTFS 저널 파일($UsnJrnl)",
    "types": [
-    "usn-journal-file",
-    "ntfs-logfile-transaction-candidate"
+    "usn-journal-file"
    ],
    "core_columns": [
     {
      "key": "source_format",
      "label": "저널 종류",
      "value_labels": {
-      "ntfs-usn-journal": "USN 저널($UsnJrnl)",
-      "ntfs-logfile": "트랜잭션 로그($LogFile)"
+      "ntfs-usn-journal": "USN 저널($UsnJrnl)"
      }
     },
     {
@@ -17971,11 +17969,6 @@
      }
     },
     {
-     "key": "path_candidates",
-     "semantic": "path",
-     "label": "경로 후보($LogFile)"
-    },
-    {
      "key": "scan_bytes",
      "label": "검사한 바이트",
      "format": "bytes"
@@ -17992,39 +17985,21 @@
      "label": "이어 읽기 가능"
     },
     {
-     "key": "transaction_operation_hints",
-     "label": "트랜잭션 작업 단서"
-    },
-    {
-     "key": "signature_counts",
-     "label": "서명 개수"
-    },
-    {
-     "key": "string_samples",
-     "label": "문자열 표본"
-    },
-    {
      "key": "recommended_parsers",
      "label": "권장 전용 파서"
-    },
-    {
-     "key": "risk_flags",
-     "label": "위험 표시"
     },
     {
      "key": "coverage_status",
      "label": "처리 상태",
      "value_labels": {
-      "native-record-scan": "USN 레코드 직접 읽기",
-      "ntfs-logfile-signature-and-string-pivot": "서명·문자열 피봇"
+      "native-record-scan": "USN 레코드 직접 읽기"
      }
     },
     {
      "key": "reportability",
      "label": "보고 가능 범위",
      "value_labels": {
-      "inventory-only": "목록만(사건 사실 근거 아님)",
-      "triage": "선별용"
+      "inventory-only": "목록만(사건 사실 근거 아님)"
      }
     }
    ],

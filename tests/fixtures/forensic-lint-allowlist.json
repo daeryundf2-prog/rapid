@@ -147,10 +147,6 @@
     1,
     "Bounded header inventory records a whole-file digest; a streaming snapshot must retain the prefix limit."
   ],
-  "split-open|rapidtriage/artifacts/windows/filesystem/logfile.py|build_ntfs_logfile_inventory_record|f773b0d6997b67cf5141": [
-    1,
-    "Bounded header inventory records a whole-file digest; a streaming snapshot must retain the prefix limit."
-  ],
   "split-open|rapidtriage/artifacts/windows/filesystem/mft_rows.py|build_mft_inventory_record|ba221e87593bf62b098f": [
     1,
     "Bounded header inventory records a whole-file digest; a streaming snapshot must retain the prefix limit."

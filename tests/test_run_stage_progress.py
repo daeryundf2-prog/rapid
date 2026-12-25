@@ -130,7 +130,7 @@ class WindowsFilesystemProgressTests(unittest.TestCase):
 
 
 class DocsProgressTests(unittest.TestCase):
-    def test_docs_search_reports_walk_extraction_and_index_phases(self) -> None:
+    def test_docs_search_reports_walk_and_extraction_phases(self) -> None:
         calls: list[tuple[int, str]] = []
         with tempfile.TemporaryDirectory() as tmp_dir, mock.patch.object(docs_module.document_search, "PROVIDER_SCAN_REPORT_EVERY", 1):
             root = Path(tmp_dir) / "evidence"
@@ -141,7 +141,6 @@ class DocsProgressTests(unittest.TestCase):
             payload = run_docs_search(
                 root,
                 ["memo"],
-                index_output=Path(tmp_dir) / "docs-index.json",
                 manifest={},
                 on_progress=lambda rows, message: calls.append((rows, message)),
             )
@@ -150,7 +149,7 @@ class DocsProgressTests(unittest.TestCase):
         self.assertTrue(any(message.startswith("문서 후보 찾는 중 · 파일 ") for message in messages))
         self.assertIn((0, "문서 텍스트 추출 중 · 0/3개"), calls)
         self.assertIn((2, "문서 텍스트 추출 중 · 2/3개"), calls)
-        self.assertEqual(calls[-1], (3, "문서 검색 색인 만드는 중 · 문서 3개"))
+        self.assertEqual(calls[-1], (3, "문서 텍스트 추출 중 · 3/3개"))
 
 
 class PersistProgressTests(unittest.TestCase):

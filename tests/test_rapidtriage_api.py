@@ -59,12 +59,11 @@ if HAS_FASTAPI:
 from rapidtriage import __version__
 from rapidtriage.cli import build_web_parser
 from rapidtriage.core import collection_index, sqlite_snapshot
-from rapidtriage.core.crash import write_crash_report
+from rapidtriage.core.case_db import CaseDatabase
 from rapidtriage.core.jobs import RunJobStore
 from rapidtriage.core.keyword_packs import (
     keyword_pack_core_accuracy_gates,
 )
-from rapidtriage.core.run import run_triage_mode
 from rapidtriage.core.submission import REPORT_MAX_ITEMS
 from tests.schema_validation import validate
 from tests.test_rapidtriage_run import build_run_fixture
@@ -103,7 +102,7 @@ class RapidTriageApiTests(unittest.TestCase):
             store = RunJobStore()
             run_id = store.import_completed_run(run_dir).run_id
             client = api_test_client(store)
-            params = {"ocr": "false", "analysis": "false", "search_mode": "regex"}
+            params = {"ocr": "false", "search_mode": "regex"}
             rejected = client.get(f"/api/runs/{run_id}/search", params={**params, "keyword": r"(a+)+$"})
             self.assertEqual(rejected.status_code, 400, rejected.text)
             self.assertIn("정규식이 너무 복잡합니다", rejected.json()["detail"])
@@ -1318,59 +1317,6 @@ class RapidTriageApiTests(unittest.TestCase):
         self.assertEqual(favicon_response.status_code, 200)
         self.assertEqual(favicon_response.headers["content-type"].split(";")[0], "image/svg+xml")
 
-    def test_crash_report_api_lists_details_and_exports_local_bundle(self) -> None:
-        with tempfile.TemporaryDirectory() as tmp_dir:
-            with patch.dict("os.environ", {"RAPIDTRIAGE_CRASH_LOG_DIR": tmp_dir}, clear=False):
-                report = write_crash_report(
-                    RuntimeError("api boom"),
-                    context={
-                        "component": "unit-test",
-                        "path": "/api/example",
-                        "auth_token": "secret-token",
-                    },
-                )
-                client = api_test_client(RunJobStore())
-
-                listing_response = client.get("/api/crash-reports")
-                self.assertEqual(listing_response.status_code, 200)
-                listing = listing_response.json()
-                self.assertEqual(listing["command"], "crash-reports")
-                self.assertIn("#105", listing["commercial_gap_ids"])
-                self.assertTrue(listing["local_only"])
-                self.assertFalse(listing["upload_enabled"])
-                self.assertEqual(listing["summary"]["report_count"], 1)
-                self.assertEqual(listing["crash_trend_dashboard"]["report_count"], 1)
-                self.assertTrue(listing["crash_trend_dashboard"]["export_ui_available"])
-                self.assertEqual(listing["reports"][0]["crash_id"], report["crash_id"])
-                self.assertGreaterEqual(listing["reports"][0]["redacted_key_count"], 1)
-                self.assertEqual(len(listing["reports"][0]["crash_report_grade_validation_plan_hash"]), 64)
-                self.assertGreaterEqual(listing["crash_trend_dashboard"]["redacted_key_total"], 1)
-
-                detail_response = client.get(f"/api/crash-reports/{report['crash_id']}")
-                self.assertEqual(detail_response.status_code, 200)
-                detail = detail_response.json()
-                self.assertEqual(detail["summary"]["crash_id"], report["crash_id"])
-                self.assertEqual(detail["payload"]["crash_id"], report["crash_id"])
-                self.assertNotIn("secret-token", json.dumps(detail, ensure_ascii=False))
-
-                export_response = client.post(f"/api/crash-reports/{report['crash_id']}/export")
-                self.assertEqual(export_response.status_code, 200)
-                exported = export_response.json()
-                self.assertEqual(exported["profile_version"], "crash-export-ui-bundle-manifest-v1")
-                self.assertTrue(exported["local_only"])
-                self.assertFalse(exported["automatic_upload_enabled"])
-                self.assertEqual(
-                    exported["crash_report_grade_validation_plan_hash"],
-                    detail["payload"]["crash_report_grade_validation_plan_hash"],
-                )
-                bundle_path = Path(exported["bundle_path"])
-                self.assertTrue(bundle_path.exists())
-                self.assertEqual(hash_file(bundle_path, "sha256"), exported["bundle_sha256"])
-                with zipfile.ZipFile(bundle_path) as bundle:
-                    names = set(bundle.namelist())
-                    self.assertIn("crash-export-manifest.json", names)
-                    self.assertIn(f"{report['crash_id']}.json", names)
-
     def test_sample_case_api_creates_and_imports_practice_run(self) -> None:
         with tempfile.TemporaryDirectory() as tmp_dir:
             client = api_test_client(RunJobStore())
@@ -1596,43 +1542,6 @@ class RapidTriageApiTests(unittest.TestCase):
             self.assertTrue(package["implemented_controls"]["trusted_diff_pass_recorded"])
             self.assertEqual(package["diff_inventory"]["usn_state_replay_diff_pass_count"], 1)
 
-    def test_evidence_identify_api_reports_extended_container_support(self) -> None:
-        with tempfile.TemporaryDirectory() as tmp_dir:
-            source = Path(tmp_dir) / "phone-export.ad1"
-            source.write_bytes(b"fixture")
-            client = api_test_client(RunJobStore())
-
-            response = client.post("/api/evidence/identify", json={"path": str(source)})
-
-            self.assertEqual(response.status_code, 200, response.text)
-            payload = response.json()
-            self.assertEqual(payload["command"], "evidence.identify")
-            self.assertEqual(payload["result"]["adapter"], "forensic-container")
-            self.assertEqual(payload["result"]["detected_format"], "ad1")
-            self.assertEqual(payload["result"]["supported"], True)
-            self.assertEqual(payload["result"]["can_extract"], False)
-            self.assertTrue(any(".ad1" in item["suffixes"] for item in payload["formats"]))
-
-    def test_evidence_identify_api_marks_budget_cut_snapshot_scan_unknown(self) -> None:
-        from rapidtriage.core import evidence as evidence_module
-
-        with tempfile.TemporaryDirectory() as tmp_dir:
-            root = Path(tmp_dir)
-            for index in range(20):
-                (root / f"dir-{index:02d}").mkdir()
-            (root / "zzz" / "Volume Shadow Copies").mkdir(parents=True)
-            client = api_test_client(RunJobStore())
-
-            with patch.object(evidence_module.recovery_unlock, "SNAPSHOT_SCAN_ENTRY_BUDGET", 5):
-                response = client.post("/api/evidence/identify", json={"path": str(root)})
-
-            self.assertEqual(response.status_code, 200, response.text)
-            result = response.json()["result"]
-            workflow = result["recovery_unlock_profile"]["snapshot_workflow"]
-            self.assertEqual(workflow["status"], "unknown-scan-limit")
-            self.assertTrue(workflow["scan_truncated"])
-            self.assertTrue(any("탐색 제한" in warning for warning in result["warnings"]))
-
     def test_run_evidence_check_does_not_identify_folders(self) -> None:
         # Folders always run; identifying one walked up to 5,000 entries and threw the result away.
         from rapidtriage.api.app.helpers import validate_run_evidence_source
@@ -1721,7 +1630,6 @@ class RapidTriageApiTests(unittest.TestCase):
                     "mode": "fraud",
                     "output_dir": str(output_dir),
                     "read_only": True,
-                    "docs_index": True,
                     "wait": True,
                 },
             )
@@ -1740,116 +1648,17 @@ class RapidTriageApiTests(unittest.TestCase):
                 f"/api/runs/{run_id}/search",
                 params={"keyword": "password", "ocr": "false", "keyword_pack": "credentials"},
             )
-            docs_index_search_response = client.get(
-                f"/api/runs/{run_id}/docs-index-search",
-                params={"keyword": "password", "limit": 5},
-            )
 
             self.assertEqual(summary_response.status_code, 200)
             self.assertEqual(files_response.status_code, 200)
             self.assertEqual(timeline_response.status_code, 200)
             self.assertEqual(indicators_response.status_code, 200)
             self.assertEqual(search_response.status_code, 200)
-            self.assertEqual(docs_index_search_response.status_code, 200, docs_index_search_response.text)
-            docs_index_payload = docs_index_search_response.json()
-            self.assertEqual(docs_index_payload["command"], "docs-index-search")
-            self.assertEqual(docs_index_payload["api_profile"]["gui_binding"], "docs-index-sidecar-search")
-            self.assertGreaterEqual(docs_index_payload["summary"]["matched_document_count"], 1)
-            self.assertFalse(docs_index_payload["summary"]["stores_full_text"])
-            self.assertIn("source_viewer_url", docs_index_payload["results"][0])
-            self.assertIn("keyword=password", docs_index_payload["results"][0]["source_search_url"])
-            self.assertEqual(docs_index_payload["results"][0]["source"], "docs-index")
-            self.assertTrue(docs_index_payload["results"][0]["pointer"].startswith("docs-index://document/"))
-            self.assertEqual(
-                docs_index_payload["results"][0]["source_viewer_action_profile"]["profile_version"],
-                "search-result-source-viewer-actions-v1",
-            )
-            self.assertEqual(
-                docs_index_payload["results"][0]["review_note_citation"]["profile_version"],
-                "docs-index-review-note-citation-v1",
-            )
-            self.assertIn("Docs-index hit:", docs_index_payload["results"][0]["review_note_citation"]["text"])
-            self.assertIn("Result hash:", docs_index_payload["results"][0]["review_note_citation"]["text"])
-            docs_index_actions = {
-                action["id"]: action
-                for action in docs_index_payload["results"][0]["source_viewer_action_profile"]["actions"]
-            }
-            self.assertIn("keyword=password", docs_index_actions["search-inside-source"]["url"])
-            self.assertEqual(docs_index_actions["search-inside-source"]["keywords"], ["password"])
-            self.assertFalse(docs_index_actions["save-review"]["enabled"])
-            self.assertIn(
-                "bookmark-source-mapping-required",
-                docs_index_payload["results"][0]["source_viewer_action_profile"]["blockers"],
-            )
-            output_preview_response = client.get(f"/api/runs/{run_id}/outputs/report/preview")
-            self.assertEqual(output_preview_response.status_code, 200, output_preview_response.text)
-            output_preview = output_preview_response.json()
-            self.assertEqual(output_preview["command"], "run-output-preview")
-            self.assertEqual(output_preview["output_name"], "report")
-            self.assertEqual(output_preview["preview_type"], "text")
-            self.assertIn("rapidtriage-run-report", output_preview["path"])
-            self.assertIn("/outputs/report/file", output_preview["download_url"])
-            self.assertEqual(output_preview["output_preview_profile"]["profile_version"], "run-output-preview-v1")
-            self.assertTrue(output_preview["output_preview_profile"]["bounded"])
-            self.assertEqual(
-                output_preview["output_preview_profile"]["reportability_decision"]["allowed_use"],
-                "analyst-output-verification-and-workflow-handoff",
-            )
             self.assertEqual(files_response.json()["command"], "files")
             self.assertEqual(timeline_response.json()["command"], "timeline")
             self.assertEqual(indicators_response.json()["command"], "indicators")
             self.assertEqual(indicators_response.json()["pagination"]["collection"], "indicators")
             self.assertGreaterEqual(indicators_response.json()["summary"]["indicator_count"], 1)
-            ti_feed_path = Path(tmp_dir) / "local-ti-feed.json"
-            ti_feed_path.write_text(
-                json.dumps(
-                    {
-                        "plugin": {"name": "api-local-feed", "version": "2026.05"},
-                        "indicators": [
-                            {
-                                "type": "domain",
-                                "value": "download.example",
-                                "severity": "medium",
-                                "source": "api-fixture",
-                                "note": "Known download pivot for API review.",
-                            }
-                        ],
-                    }
-                ),
-                encoding="utf-8",
-            )
-            ti_response = client.get(
-                f"/api/runs/{run_id}/indicators/ti-enrichment",
-                params={"ti_feed": str(ti_feed_path), "limit": 10},
-            )
-            self.assertEqual(ti_response.status_code, 200, ti_response.text)
-            ti_payload = ti_response.json()
-            self.assertEqual(ti_payload["command"], "indicator-ti-enrichment")
-            self.assertEqual(ti_payload["profile_version"], "ioc-ti-enrichment-review-package-v1")
-            self.assertTrue(ti_payload["local_only"])
-            self.assertTrue(ti_payload["no_external_calls"])
-            self.assertEqual(ti_payload["summary"]["ti_feed_count"], 1)
-            self.assertGreaterEqual(ti_payload["summary"]["matched_indicator_count"], 1)
-            self.assertEqual(ti_payload["ti_feed_sources"][0]["name"], "api-local-feed")
-            self.assertEqual(ti_payload["ti_feed_sources"][0]["version"], "2026.05")
-            self.assertEqual(len(ti_payload["ti_feed_sources"][0]["sha256"]), 64)
-            self.assertEqual(ti_payload["core_accuracy_gates"][0]["gap_id"], "#63")
-            self.assertIn("offline feed provenance", ti_payload["core_accuracy_gates"][0]["satisfied_checks"])
-            self.assertIn("ioc-ti enrichment manifest", ti_payload["core_accuracy_gates"][0]["satisfied_checks"])
-            self.assertEqual(
-                ti_payload["ioc_ti_enrichment_manifest_hash"],
-                ti_payload["ioc_ti_enrichment_manifest"]["manifest_hash"],
-            )
-            self.assertGreaterEqual(ti_payload["ioc_ti_enrichment_manifest"]["indicator_row_hash_count"], 1)
-            self.assertEqual(
-                ti_payload["ti_feed_sources"][0]["ti_feed_manifest_hash"],
-                ti_payload["ti_feed_sources"][0]["ti_feed_manifest"]["manifest_hash"],
-            )
-            self.assertEqual(
-                ti_payload["reportability_decision"]["allowed_use"],
-                "offline-ioc-ti-triage-pivot",
-            )
-            self.assertTrue(any(item.get("ti_review_status") == "feed-match-review-required" for item in ti_payload["indicators"]))
             indicator_bookmark_response = client.post(
                 f"/api/runs/{run_id}/bookmarks",
                 json={
@@ -2058,7 +1867,7 @@ class RapidTriageApiTests(unittest.TestCase):
             self.assertIn("#51", preview_payload["review_workflow"]["commercial_gap_ids"])
             self.assertIn("#52", preview_payload["compare_workflow"]["commercial_gap_ids"])
             self.assertEqual(preview_payload["analyst_workbench_profile"]["commercial_batch_id"], "commercial-uplift-051-060")
-            self.assertEqual(preview_payload["analyst_workbench_profile"]["item_numbers"], list(range(51, 61)))
+            self.assertEqual(preview_payload["analyst_workbench_profile"]["item_numbers"], list(range(51, 60)))
             self.assertTrue(
                 preview_payload["analyst_workbench_profile"]["workflow_contract"]["current_file_search"]["implemented"]
             )
@@ -2074,8 +1883,8 @@ class RapidTriageApiTests(unittest.TestCase):
             )
             stage10_matrix = preview_payload["analyst_workbench_profile"]["stage10_capability_matrix"]
             self.assertEqual(stage10_matrix["profile_version"], "stage10-review-viewer-capability-matrix-v1")
-            self.assertEqual(stage10_matrix["implemented_count"], 10)
-            self.assertEqual(stage10_matrix["capability_count"], 10)
+            self.assertEqual(stage10_matrix["implemented_count"], 9)
+            self.assertEqual(stage10_matrix["capability_count"], 9)
             self.assertEqual(len(preview_payload["analyst_workbench_profile"]["stage10_capability_matrix_hash"]), 64)
             by_item = {entry["item_number"]: entry for entry in stage10_matrix["entries"]}
             self.assertTrue(by_item[51]["implemented"])
@@ -2087,8 +1896,6 @@ class RapidTriageApiTests(unittest.TestCase):
             self.assertTrue(by_item[57]["implemented"])
             self.assertTrue(by_item[58]["implemented"])
             self.assertTrue(by_item[59]["implemented"])
-            self.assertTrue(by_item[60]["implemented"])
-            self.assertIn("trusted-duplicate-manifest-required", by_item[60]["commercial_blockers"])
             self.assertEqual(
                 stage10_matrix["reportability_decision"]["decision"],
                 "do-not-claim-stage10-commercial-grade-without-trusted-viewer-corpora",
@@ -3288,7 +3095,7 @@ class RapidTriageApiTests(unittest.TestCase):
             persisted = json.loads((output_dir / "rapidtriage-run-summary.json").read_text(encoding="utf-8"))
             self.assertEqual(persisted["mode"], "fraud")
 
-            report_response = client.get(f"/api/runs/{run_id}/report")
+            report_response = client.get(f"/api/runs/{run_id}/outputs/report/file")
             artifacts_response = client.get(f"/api/runs/{run_id}/artifacts")
             paged_artifacts_response = client.get(f"/api/runs/{run_id}/artifacts", params={"offset": 0, "limit": 1})
 
@@ -3810,7 +3617,7 @@ class RapidTriageApiTests(unittest.TestCase):
         self.assertEqual(payload["summary"]["signature_mismatch_count"], 1)
         self.assertEqual(payload["signature_mismatch_candidates"][0]["name"], "holiday.jpg")
 
-    def test_case_db_api_imports_searches_and_marks_review(self) -> None:
+    def test_case_db_api_imports_saves_searches_and_marks_review(self) -> None:
         with tempfile.TemporaryDirectory() as tmp_dir:
             root = Path(tmp_dir) / "case-root"
             output_dir = Path(tmp_dir) / "run-out"
@@ -3831,141 +3638,33 @@ class RapidTriageApiTests(unittest.TestCase):
             )
             self.assertEqual(run_response.status_code, 202, run_response.text)
 
+            run_id = run_response.json()["run_id"]
             import_response = client.post(
-                "/api/case-db/import-run",
-                json={
-                    "database": str(db_path),
-                    "run_output": str(output_dir),
-                    "case_id": "CASE-API-DB",
-                    "name": "API Case DB",
-                },
+                f"/api/runs/{run_id}/case-db/ensure",
+                json={"database": str(db_path), "case_id": "CASE-API-DB", "name": "API Case DB"},
             )
             self.assertEqual(import_response.status_code, 200, import_response.text)
-            self.assertGreaterEqual(import_response.json()["summary"]["indexed_document_count"], 1)
+            self.assertGreaterEqual(import_response.json()["storage"]["summary"]["indexed_document_count"], 1)
 
-            search_response = client.post(
-                "/api/case-db/search",
-                json={
-                    "database": str(db_path),
-                    "case_id": "CASE-API-DB",
-                    "keywords": ["password"],
-                    "sources": ["documents"],
-                    "save_as": "Password review",
-                },
-            )
-            self.assertEqual(search_response.status_code, 200, search_response.text)
-            search_payload = search_response.json()
-            self.assertGreaterEqual(search_payload["summary"]["match_count"], 1)
-            self.assertEqual(search_payload["saved_search"]["name"], "Password review")
-            self.assertIn("#51", search_payload["review_workflow_summary"]["commercial_gap_ids"])
-            self.assertEqual(
-                search_payload["review_workflow_summary"]["profile_version"],
-                "case-search-review-workflow-summary-v1",
-            )
-            self.assertGreaterEqual(search_payload["review_workflow_summary"]["review_queue_count"], 1)
-            self.assertIn(
-                "assignment queue metadata emitted",
-                search_payload["review_workflow_summary"]["core_accuracy_gates"][0]["satisfied_checks"],
-            )
-            first_page_response = client.post(
-                "/api/case-db/search",
-                json={
-                    "database": str(db_path),
-                    "case_id": "CASE-API-DB",
-                    "keywords": ["password"],
-                    "sources": ["documents"],
-                    "limit": 1,
-                },
-            )
-            self.assertEqual(first_page_response.status_code, 200, first_page_response.text)
-            first_page = first_page_response.json()
-            self.assertEqual(first_page["summary"]["returned_count"], 1)
-            self.assertTrue(first_page["summary"]["has_more"])
-            first_manifest = first_page["case_search_result_window_manifest"]
-            self.assertEqual(first_manifest["profile_version"], "case-search-result-window-manifest-v1")
-            self.assertEqual(first_manifest["cursor"]["offset"], 0)
-            self.assertEqual(first_manifest["cursor"]["page_size"], 1)
-            self.assertEqual(first_manifest["counts"]["returned_count"], 1)
-            self.assertEqual(first_manifest["query_scope_hash"], first_page["summary"]["cursor_api"]["scope_hash"])
-            self.assertEqual(
-                first_page["summary"]["case_search_result_window_manifest_hash"],
-                first_manifest["manifest_hash"],
-            )
-            self.assertEqual(len(first_manifest["manifest_hash"]), 64)
-            self.assertEqual(len(first_manifest["page_window_hash"]), 64)
-            self.assertGreaterEqual(len(first_manifest["match_rows"]), 1)
-            self.assertEqual(first_manifest["match_rows"][0]["window_position"], 1)
-            self.assertEqual(first_manifest["match_rows"][0]["source_viewer_locator"]["viewer"], "case-review-source")
-            second_page_response = client.post(
-                "/api/case-db/search",
-                json={
-                    "database": str(db_path),
-                    "case_id": "CASE-API-DB",
-                    "keywords": ["password"],
-                    "sources": ["documents"],
-                    "limit": 1,
-                    "cursor": first_page["summary"]["next_cursor"],
-                },
-            )
-            self.assertEqual(second_page_response.status_code, 200, second_page_response.text)
-            second_page = second_page_response.json()
-            self.assertEqual(second_page["summary"]["cursor_api"]["offset"], 1)
-            self.assertEqual(second_page["summary"]["returned_count"], 1)
-            second_manifest = second_page["case_search_result_window_manifest"]
-            self.assertEqual(second_manifest["cursor"]["offset"], 1)
-            self.assertEqual(second_manifest["query_scope_hash"], first_manifest["query_scope_hash"])
-            self.assertNotEqual(second_manifest["page_window_hash"], first_manifest["page_window_hash"])
-            self.assertEqual(second_manifest["match_rows"][0]["window_position"], 2)
-            self.assertNotEqual(
-                first_page["matches"][0]["citation_id"],
-                second_page["matches"][0]["citation_id"],
-            )
+            database = CaseDatabase(db_path)
+            search_payload = database.search_case(case_id="CASE-API-DB", keywords=["password"], sources=["documents"])
             target = search_payload["matches"][0]
             metadata_filter = "fixture_marker=api-roundtrip"
 
-            metadata_search_response = client.post(
-                "/api/case-db/search",
-                json={
-                    "database": str(db_path),
-                    "case_id": "CASE-API-DB",
-                    "keywords": ["password"],
-                    "sources": ["documents"],
-                    "metadata_filters": [metadata_filter],
-                    "save_as": "Password metadata review",
-                },
-            )
-            self.assertEqual(metadata_search_response.status_code, 200, metadata_search_response.text)
-            metadata_payload = metadata_search_response.json()
             filter_key, filter_value = metadata_filter.split("=", 1)
-            self.assertEqual(metadata_payload["options"]["metadata"], {filter_key: filter_value})
-            self.assertEqual(metadata_payload["saved_search"]["filters"]["metadata"], {filter_key: filter_value})
-            self.assertEqual(metadata_payload["case_search_result_window_manifest"]["filters"]["metadata"], {filter_key: filter_value})
-            self.assertTrue(metadata_payload["case_search_result_window_manifest"]["filters"]["post_retrieval_filtering"])
-
-            review_response = client.post(
-                "/api/case-db/review",
-                json={
-                    "database": str(db_path),
-                    "case_id": "CASE-API-DB",
-                    "target_type": target["target_type"],
-                    "target_id": target["target_id"],
-                    "status": "relevant",
-                    "verification_status": "source_opened",
-                    "tags": ["credential"],
-                    "note": "Opened in viewer.",
-                    "reviewer": "api-test",
-                    "assignee": "analyst-a",
-                    "priority": "high",
-                    "due_at": "2026-04-30T09:00:00+09:00",
-                    "include_in_report": True,
-                },
-            )
-            self.assertEqual(review_response.status_code, 200, review_response.text)
-            self.assertEqual(review_response.json()["verification_status"], "source_opened")
-            self.assertEqual(review_response.json()["assignee"], "analyst-a")
-            self.assertEqual(review_response.json()["priority"], "high")
-            self.assertEqual(review_response.json()["due_at"], "2026-04-30T09:00:00+09:00")
-            self.assertIn("#51", review_response.json()["review_workflow"]["commercial_gap_ids"])
+            for name, metadata_filters in (("Password review", None), ("Password metadata review", [metadata_filter])):
+                saved_response = client.post(
+                    "/api/case-db/saved-searches",
+                    json={
+                        "database": str(db_path),
+                        "case_id": "CASE-API-DB",
+                        "name": name,
+                        "keywords": ["password"],
+                        "sources": ["documents"],
+                        "metadata_filters": metadata_filters,
+                    },
+                )
+                self.assertEqual(saved_response.status_code, 200, saved_response.text)
 
             saved_searches_response = client.post(
                 "/api/case-db/saved-searches/list",
@@ -3998,6 +3697,7 @@ class RapidTriageApiTests(unittest.TestCase):
                     "reviewer": "api-test",
                     "assignee": "lead-reviewer",
                     "priority": "urgent",
+                    "due_at": "2026-04-30T09:00:00+09:00",
                     "include_in_report": True,
                 },
             )
@@ -4005,6 +3705,8 @@ class RapidTriageApiTests(unittest.TestCase):
             self.assertEqual(batch_response.json()["updated_count"], 1)
             self.assertEqual(batch_response.json()["marks"][0]["assignee"], "lead-reviewer")
             self.assertEqual(batch_response.json()["marks"][0]["priority"], "urgent")
+            self.assertEqual(batch_response.json()["marks"][0]["due_at"], "2026-04-30T09:00:00+09:00")
+            self.assertEqual(batch_response.json()["marks"][0]["verification_status"], "verified")
             self.assertTrue(batch_response.json()["marks"][0]["review_workflow"]["assignment_present"])
 
             export_response = client.post(
@@ -4038,19 +3740,13 @@ class RapidTriageApiTests(unittest.TestCase):
                 64,
             )
 
-            filtered_response = client.post(
-                "/api/case-db/search",
-                json={
-                    "database": str(db_path),
-                    "case_id": "CASE-API-DB",
-                    "keywords": ["password"],
-                    "sources": ["documents"],
-                    "review_status": "relevant",
-                    "verification_status": "verified",
-                },
+            filtered_payload = database.search_case(
+                case_id="CASE-API-DB",
+                keywords=["password"],
+                sources=["documents"],
+                review_status="relevant",
+                verification_status="verified",
             )
-            self.assertEqual(filtered_response.status_code, 200, filtered_response.text)
-            filtered_payload = filtered_response.json()
             self.assertGreaterEqual(filtered_payload["summary"]["match_count"], 1)
             self.assertEqual(filtered_payload["matches"][0]["review"]["status"], "relevant")
 
@@ -4107,17 +3803,10 @@ class RapidTriageApiTests(unittest.TestCase):
                 first_payload["storage"]["summary"]["indexed_document_count"],
             )
 
-            search_response = client.post(
-                "/api/case-db/search",
-                json={
-                    "database": second_payload["database"],
-                    "case_id": second_payload["case_id"],
-                    "keywords": ["password"],
-                    "sources": ["documents"],
-                },
+            found = CaseDatabase(db_path).search_case(
+                case_id="CASE-DEFAULT-WORKFLOW", keywords=["password"], sources=["documents"]
             )
-            self.assertEqual(search_response.status_code, 200, search_response.text)
-            self.assertGreaterEqual(search_response.json()["summary"]["match_count"], 1)
+            self.assertGreaterEqual(found["summary"]["match_count"], 1)
 
     def test_imported_summary_cannot_expose_files_outside_output_dir(self) -> None:
         with tempfile.TemporaryDirectory() as tmp_dir:
@@ -4190,7 +3879,7 @@ class RapidTriageApiTests(unittest.TestCase):
             self.assertEqual(import_response.status_code, 201, import_response.text)
             run_id = import_response.json()["run_id"]
 
-            status_response = client.get(f"/api/runs/{run_id}/outputs/e01_smoke_stage_status")
+            status_response = client.get(f"/api/runs/{run_id}/outputs/e01_smoke_stage_status/file")
             self.assertEqual(status_response.status_code, 200, status_response.text)
             served = status_response.json()
             self.assertEqual(served["schema"], "rapidforensic-e01-workflow-stage-status-v1")
@@ -4200,76 +3889,6 @@ class RapidTriageApiTests(unittest.TestCase):
             self.assertEqual(files_response.status_code, 200, files_response.text)
             output_names = {row["name"] for row in files_response.json().get("files", [])}
             self.assertIn("e01_smoke_stage_status", output_names)
-
-    def test_columnar_artifacts_endpoint_serves_sidecar_with_pagination(self) -> None:
-        from rapidtriage.core.columnar_store import columnar_capabilities
-
-        if not columnar_capabilities().get("duckdb_query_available"):
-            self.skipTest("duckdb from the columnar extra is not installed")
-        with tempfile.TemporaryDirectory() as tmp_dir:
-            root = Path(tmp_dir) / "case-root"
-            output_dir = Path(tmp_dir) / "run-output"
-            build_run_fixture(root)
-            run_triage_mode(
-                root,
-                mode="hacking",
-                output_dir=output_dir,
-                read_only=True,
-                overwrite=True,
-                columnar_store=True,
-            )
-            store = RunJobStore()
-            job = store.import_completed_run(output_dir)
-            client = api_test_client(store)
-
-            response = client.get(f"/api/runs/{job.run_id}/columnar-artifacts", params={"limit": 2})
-            self.assertEqual(response.status_code, 200, response.text)
-            payload = response.json()
-            self.assertEqual(payload["profile_version"], "columnar-artifacts-query-v1")
-            self.assertEqual(payload["status"], "queried")
-            self.assertEqual(payload["engine"], "duckdb")
-            self.assertGreater(payload["total_count"], 0)
-            self.assertLessEqual(payload["returned_count"], 2)
-            self.assertTrue(payload["has_more"])
-            self.assertEqual(payload["next_offset"], 2)
-            self.assertIn("reportability_warning", payload)
-
-            next_response = client.get(
-                f"/api/runs/{job.run_id}/columnar-artifacts",
-                params={"limit": 2, "offset": payload["next_offset"]},
-            )
-            self.assertEqual(next_response.status_code, 200, next_response.text)
-            next_payload = next_response.json()
-            self.assertEqual(next_payload["offset"], 2)
-
-            family_response = client.get(
-                f"/api/runs/{job.run_id}/columnar-artifacts",
-                params={"artifact_family": "generic-documents", "keyword": "wire"},
-            )
-            self.assertEqual(family_response.status_code, 200, family_response.text)
-            family_payload = family_response.json()
-            self.assertEqual(family_payload["status"], "queried")
-            self.assertGreaterEqual(family_payload["total_count"], 0)
-
-    def test_columnar_artifacts_endpoint_404s_without_sidecar(self) -> None:
-        with tempfile.TemporaryDirectory() as tmp_dir:
-            root = Path(tmp_dir) / "case-root"
-            output_dir = Path(tmp_dir) / "run-output"
-            build_run_fixture(root)
-            run_triage_mode(
-                root,
-                mode="hacking",
-                output_dir=output_dir,
-                read_only=True,
-                overwrite=True,
-            )
-            store = RunJobStore()
-            job = store.import_completed_run(output_dir)
-            client = api_test_client(store)
-
-            response = client.get(f"/api/runs/{job.run_id}/columnar-artifacts")
-            self.assertEqual(response.status_code, 404, response.text)
-            self.assertIn("columnar_artifacts", response.json()["detail"])
 
     def test_browse_lists_roots_and_directories(self) -> None:
         client = api_test_client()
@@ -4356,12 +3975,11 @@ class RapidTriageApiTests(unittest.TestCase):
             database = ensure.json()["database"]
             for target_id, status, include in (("x/0", "relevant", True), ("x/1", "relevant", False), ("x/2", "excluded", False)):
                 marked = client.post(
-                    "/api/case-db/review",
+                    "/api/case-db/review-batch",
                     json={
                         "database": database,
                         "case_id": "run-out",
-                        "target_type": "analysis_row",
-                        "target_id": target_id,
+                        "targets": [{"target_type": "analysis_row", "target_id": target_id}],
                         "status": status,
                         "include_in_report": include,
                     },

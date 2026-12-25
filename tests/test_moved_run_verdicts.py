@@ -155,9 +155,9 @@ class MovedRunVerdictTests(unittest.TestCase):
         client.post(f"/api/runs/{first}/case-db/ensure", json={"case_id": "run-0123456789ab"}).raise_for_status()
         with closing(sqlite3.connect(folder / CASE_DB_FILE_NAME)) as connection:
             target = connection.execute("SELECT MIN(id) FROM file_record WHERE case_id = 'run-0123456789ab'").fetchone()[0]
-        client.post("/api/case-db/review", json={
-            "database": str(folder / CASE_DB_FILE_NAME), "case_id": "run-0123456789ab", "target_type": "file_record",
-            "target_id": str(target), "status": "excluded",
+        client.post("/api/case-db/review-batch", json={
+            "database": str(folder / CASE_DB_FILE_NAME), "case_id": "run-0123456789ab",
+            "targets": [{"target_type": "file_record", "target_id": str(target)}], "status": "excluded",
         }).raise_for_status()
         moved = self.base / "moved"
         folder.rename(moved)
@@ -187,7 +187,7 @@ class MovedRunVerdictTests(unittest.TestCase):
         (copied / "rapidtriage-files.json").unlink()
         client = self.client()
         run_id = self.open(client, copied)
-        answer = client.get(f"/api/runs/{run_id}/outputs/files")
+        answer = client.get(f"/api/runs/{run_id}/outputs/files/file")
         self.assertEqual((answer.status_code, str(folder) in answer.text), (404, False))
 
 

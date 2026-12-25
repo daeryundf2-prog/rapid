@@ -26,8 +26,8 @@ def build_columnar_artifacts_sidecar(
     per-row ``artifact_record`` (ArtifactRecordV1) values, stages them into
     one JSONL file, and converts to Parquet when pyarrow is installed.
     JSONL remains the canonical audit format; the Parquet sidecar is a
-    derived index for large-case query (DuckDB) use. Failures mark the
-    sidecar ``skipped``/``failed`` without failing the run.
+    derived index. Failures mark the sidecar
+    ``skipped``/``failed`` without failing the run.
     """
     manifest_core: dict[str, object] = {
         "profile_version": "columnar-artifacts-sidecar-manifest-v1",

@@ -103,7 +103,7 @@ class StageCancelRunTests(unittest.TestCase):
             mock.patch.object(document_search, "_extract_candidate_text", extract),
             mock.patch.object(document_search, "READERS", 1),
         ):
-            summary = self.run_mode(docs_index=True)
+            summary = self.run_mode()
         docs = self.output("docs")
         validate(docs, load_schema("docs.schema.json"))
         statuses = [row["text_status"] for row in docs["candidates"]]
@@ -111,9 +111,6 @@ class StageCancelRunTests(unittest.TestCase):
         self.assertEqual(set(statuses[3:]), {"cancelled"})
         self.assertEqual(docs["summary"]["unread_document_count"], len(statuses) - 3)
         self.assert_task_partial(summary, "docs", 3)
-        self.assertNotIn("index", docs)
-        self.assertNotIn("docs_index", summary["outputs"])
-        self.assertFalse((self.output_dir / "rapidtriage-docs-index.json").exists())
         self.assertIn("docs", self.output("timeline")["partial_kinds"])
         self.assert_resume_completes("docs")
         self.assertNotIn("unread_document_count", self.output("docs")["summary"])

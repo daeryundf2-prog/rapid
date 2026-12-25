@@ -42,10 +42,6 @@ from ..review import (
     review_mark_to_dict,
     saved_search_to_dict,
 )
-from ..review_conflict import (
-    EXPECTED_UPDATED_AT_KEY,
-    EXPECTED_VERSION_KEY,
-)
 from ..review_verdict import CarriedReviewOrigin
 from ..run_attribution import (
     mixed_evidence_warning,
@@ -707,30 +703,20 @@ class CaseDatabase(RunImports):
         priority: str | None = None,
         due_at: str | None = None,
         source_citation_package: Mapping[str, object] | None = None,
-        expected_updated_at: str | None = None,
-        expected_version: int | None = None,
         carry_origin: CarriedReviewOrigin | None = None,
     ) -> dict[str, object]:
         """Create or update the case's one mark on a target (``tags`` replaces, ``add_tags`` merges).
 
         The read of the current mark and the write run in one ``BEGIN IMMEDIATE``
         transaction, so concurrent marks on the same target neither lose tags nor
-        insert a second mark. ``expected_version`` (the mark's version token the caller
-        last read; ``0`` = no mark) refuses the write with :class:`ReviewConflictError`
-        when the stored mark changed since (F14); ``expected_updated_at`` is the older
-        clock-text form of the same check. ``None`` skips the check. The returned mark
-        carries its new ``version`` and the ``previous_version`` it replaced.
+        insert a second mark. The returned mark carries its new ``version`` and the
+        ``previous_version`` it replaced.
         """
-        target: dict[str, object] = {"target_type": target_type, "target_id": target_id}
-        if expected_updated_at is not None:
-            target[EXPECTED_UPDATED_AT_KEY] = expected_updated_at
-        if expected_version is not None:
-            target[EXPECTED_VERSION_KEY] = expected_version
         with self.write_transaction() as connection:
             return write_review_marks(
                 connection,
                 normalize_identifier(case_id, fallback="case"),
-                [target],
+                [{"target_type": target_type, "target_id": target_id}],
                 status=status,
                 verification_status=verification_status,
                 tags=tags,

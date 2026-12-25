@@ -24,7 +24,6 @@ from rapidtriage.artifacts.windows.system.sqlite_inventory import (
 )
 from rapidtriage.artifacts.windows.system.web_logs import normalize_web_log_time
 from rapidtriage.artifacts.windows.system.wer import wer_time_to_iso
-from rapidtriage.core.analysis.correlated_timeline import normalize_timestamp
 from rapidtriage.core.case_db.time_analysis import parse_event_timestamp
 from rapidtriage.core.cross_tool.event_logs import evtx_timestamp_identity
 from rapidtriage.core.docs import extract_text
@@ -106,7 +105,7 @@ class IsoTimeTests(unittest.TestCase):
             with self.subTest(value=value):
                 for reader in (epoch_to_iso, parse_event_timestamp, parse_iso_utc, parse_timestamp, parse_time):
                     self.assertIsNone(reader(value), reader)
-                self.assertEqual((wer_time_to_iso(value), normalize_timestamp(value)), ("", ""))
+                self.assertEqual(wer_time_to_iso(value), "")
                 self.assertEqual(normalize_sqlite_time_value(value), {"iso8601": None, "parse_status": "iso8601-out-of-range"})
                 self.assertEqual(normalize_web_log_time({"time": value}), {"raw": value, "iso8601": None, "parse_status": "json-iso8601-out-of-range"})
                 self.assertTrue(evtx_timestamp_identity(value))
