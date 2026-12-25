@@ -65,7 +65,6 @@ const tab = (name: string) => screen.getByRole("tab", { name });
 const live = () => (screen.getByTestId("live-polite").textContent ?? "").trim();
 /** Menu holding each viewer command (review #6): one "⋯" 더보기 menu. */
 const MENU_OF: Record<string, string> = {
-  "viewer.open-original": "더보기",
   "viewer.hash": "더보기",
   "viewer.copy-path": "더보기",
   "viewer.cite": "더보기",
@@ -401,7 +400,7 @@ describe("Viewer: toolbar actions", () => {
       { "source-file": () => jsonResponse({ detail: "denied" }, 403) },
     );
     fireEvent.click(screen.getByRole("button", { name: "원본 받기" }));
-    await waitFor(() => expect(live()).toContain("원본 열기 실패"));
+    await waitFor(() => expect(live()).toContain("원본 받기 실패"));
     const requests = calls.filter(({ url }) => url.pathname.endsWith("/source-file"));
     expect(requests).toHaveLength(1);
     expect(requests[0]?.url.pathname).toBe("/api/runs/run-1/source-file");

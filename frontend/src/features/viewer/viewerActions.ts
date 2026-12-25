@@ -10,7 +10,6 @@ import { applyMark, buildCitation, MARK_LABELS } from "./citation";
 import { type ViewerController, writeClipboard } from "./commands";
 import { layoutFields } from "./fieldSheets";
 import { PARTIAL_COPY_REASON } from "./fullRecord";
-import { targetKey } from "./history";
 import { baseName } from "./targetTitle";
 import { errorText } from "./useAsync";
 
@@ -20,7 +19,6 @@ interface ViewerActionsInput {
   highlight: ViewerTarget["highlight"];
   partial: boolean;
   ensureSha256: () => Promise<string | null>;
-  onMarked: (key: string, label: string) => void;
 }
 
 type HistoryActions = "back" | "forward" | "canBack" | "canForward";
@@ -31,7 +29,6 @@ export function viewerActions({
   highlight,
   partial,
   ensureSha256,
-  onMarked,
 }: ViewerActionsInput): Omit<ViewerController, HistoryActions> {
   return {
     getTarget: () => target,
@@ -52,7 +49,7 @@ export function viewerActions({
         setTimeout(() => URL.revokeObjectURL(url), 60_000);
         announce(`원본 다운로드 요청: ${anchor.download}`);
       } catch (error) {
-        announce(`원본 열기 실패: ${errorText(error)}`);
+        announce(`원본 받기 실패: ${errorText(error)}`);
       }
     },
     copyHash: async () => {
@@ -126,7 +123,6 @@ export function viewerActions({
       if (!target) return;
       try {
         const result = await applyMark(target, action, row);
-        onMarked(targetKey(target), MARK_LABELS[action]);
         announce(`표시됨: ${MARK_LABELS[action]}${storeNotice(result)}`);
         // The viewer window (U-F2) tells the main window to refresh its grid's review data.
         window.dispatchEvent(

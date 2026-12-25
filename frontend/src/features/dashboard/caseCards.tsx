@@ -139,7 +139,7 @@ export function CaseEvidenceCard({ detail, currentRunId }: { detail: CaseDetail;
           증거를 추가하면 증거마다 처리 작업을 시작할 수 있습니다.
         </CardEmpty>
       ) : (
-        <table className="data-table dash-table" aria-label="증거 목록">
+        <table className="data-table" aria-label="증거 목록">
           <thead>
             <tr>
               <th scope="col">번호</th>
@@ -255,7 +255,6 @@ export function SnapshotCard({ snapshot, plan }: { snapshot: ProcessingSnapshot;
   );
   const rows = summarizeRunRequest(body.request ?? null, names);
   const keywords = body.profile?.keywords ?? [];
-  const kinds = body.profile?.artifacts_kinds ?? [];
   // The full table renders only while open: the folded card reads one line (and one copy of each
   // value, so the summary is the only "처리 모드" on screen).
   const [open, setOpen] = useState(false);
@@ -268,8 +267,6 @@ export function SnapshotCard({ snapshot, plan }: { snapshot: ProcessingSnapshot;
         {open ? (
           <>
             <dl className="detail-grid">
-              <dt>기록한 시각</dt>
-              <dd>{formatTimestamp(snapshot.captured_at, timezone)}</dd>
               {body.evidence?.evidence_number ? (
                 <>
                   <dt>증거</dt>
@@ -290,12 +287,6 @@ export function SnapshotCard({ snapshot, plan }: { snapshot: ProcessingSnapshot;
                   <dd>{[...keywords].sort(koCompare).join(", ")}</dd>
                 </>
               ) : null}
-              {kinds.length ? (
-                <>
-                  <dt>수집 항목</dt>
-                  <dd>{formatCount(kinds.length)}종</dd>
-                </>
-              ) : null}
               {body.file ? (
                 <>
                   <dt>기록 파일</dt>
@@ -303,7 +294,7 @@ export function SnapshotCard({ snapshot, plan }: { snapshot: ProcessingSnapshot;
                 </>
               ) : null}
             </dl>
-            <table className="data-table dash-table" aria-label="처리 설정">
+            <table className="data-table" aria-label="처리 설정">
               <tbody>
                 {rows.map((row) => (
                   <tr key={row.key} data-key={row.key}>
@@ -325,9 +316,7 @@ export function SnapshotCard({ snapshot, plan }: { snapshot: ProcessingSnapshot;
 export function ProblemsCard({ runId, problems }: { runId: string; problems: RunProblems }) {
   const openDialog = useCaseDialogs((s) => s.openDialog);
   if (problems.total === 0) {
-    return (
-      <CardEmpty title="기록된 처리 문제 없음">경고·파서 오류·실패 단계가 기록되지 않았습니다.</CardEmpty>
-    );
+    return <CardEmpty title="기록된 처리 문제(경고·파서 오류·실패 단계) 없음" />;
   }
   return (
     <ul className="dash-problems" aria-label="처리 문제 사유별" data-testid="problems">
@@ -371,9 +360,7 @@ export function ProblemsCard({ runId, problems }: { runId: string; problems: Run
 // WHY: mirrors the run_problems.py unanalyzed schema (reason_id, label_ko, count, missing_ko) as-is.
 export function UnanalyzedCard({ unanalyzed }: { unanalyzed: UnanalyzedSummary }) {
   if (unanalyzed.total === 0) {
-    return (
-      <CardEmpty title="읽지 못했다고 기록된 데이터 없음">읽지 못한 데이터가 기록되지 않았습니다.</CardEmpty>
-    );
+    return <CardEmpty title="읽지 못했다고 기록된 데이터 없음" />;
   }
   return (
     <ul className="dash-unanalyzed" aria-label="분석 못 한 데이터 사유별" data-testid="unanalyzed">
@@ -491,17 +478,13 @@ export function CaseMemoCard({
             placeholder="분석관"
             onChange={(event) => setAuthor(event.target.value)}
           />
-          <ReasonButton
-            type="submit"
-            className="button primary"
-            reason={add.isPending ? "추가 중입니다" : reason}
-          >
+          <ReasonButton type="submit" className="button" reason={add.isPending ? "추가 중입니다" : reason}>
             {add.isPending ? "추가 중…" : "메모 추가"}
           </ReasonButton>
         </div>
       </form>
       {add.isError ? (
-        <p className="error-banner">
+        <p className="error-text">
           추가하지 못했습니다: {add.error instanceof Error ? add.error.message : ""}
         </p>
       ) : null}

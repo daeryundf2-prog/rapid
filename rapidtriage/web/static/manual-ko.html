@@ -87,8 +87,10 @@ th { background: var(--soft); }
 </table></div>
 <ul>
 <li>위쪽에는 케이스 선택, 전체 검색, <strong>설정</strong>(톱니바퀴)이 있습니다. 설정에서 색상 모드, 검토자 이름, 사용 기록을 바꾸고 버전과 이 설명서, <strong>지원 파일 받기</strong>를 봅니다.</li>
-<li>아래쪽 줄에는 처리 상태, <strong>검토자</strong>, 표시 시간대가 있습니다. 시각은 여기서 고른 시간대로 보입니다. 보고서를 쓰기 전에 시간대를 확인하세요.</li>
+<li>아래쪽 줄에는 처리 상태, <strong>검토자</strong>, 표시 시간대가 있습니다. 시간대(<code>UTC+09:00</code>)를 누르면 다른 시간대로 바꿉니다. 시각은 여기서 고른 시간대로 보입니다. 보고서를 쓰기 전에 시간대를 확인하세요. 창이 좁으면 검토자는 사람 그림으로 접힙니다.</li>
 <li><code>Ctrl+K</code>를 누르면 명령을 이름으로 찾는 <strong>명령 팔레트</strong>가 열립니다. <code>?</code>를 누르면 단축키 표가 열립니다.</li>
+<li>검은 단추는 그 화면에서 가장 먼저 할 일입니다. 검은 단추가 없는 화면도 있습니다. 바탕색이 없고 옅은 점선이 둘린 단추는 지금 쓸 수 없는 단추입니다. 마우스를 올리면 이유가 나옵니다.</li>
+<li>불러오지 못한 목록에는 이유와 <strong>다시 불러오기</strong>가 나옵니다. 이때 건수는 0건이 아니라 <strong>확인 못 함</strong>입니다.</li>
 </ul>
 <h2 id="4-케이스-만들기와-증거-추가">4. 케이스 만들기와 증거 추가</h2>
 <p>첫 화면에서 <strong>케이스 만들기</strong>를 누르고 세 단계를 채웁니다.</p>
@@ -151,11 +153,11 @@ th { background: var(--soft); }
 <h3 id="45-증거와-처리-작업-더하기">4.5 증거와 처리 작업 더하기</h3>
 <p>나중에 증거를 더하려면 접수 화면의 <strong>증거 목록</strong>에서 <strong>증거 추가</strong>를 누른 뒤 그 증거의 <strong>처리 작업 추가</strong>를 누릅니다. 케이스를 만들지 않고 빨리 보려면 첫 화면의 <strong>케이스 없이 바로 처리</strong>을 쓰고, 나중에 <strong>케이스에 연결</strong>로 사건에 붙일 수 있습니다.</p>
 <h2 id="5-진행-확인-취소-이어서-실행">5. 진행 확인, 취소, 이어서 실행</h2>
-<p>처리 단계의 <strong>처리 계획</strong>에서 묶음별 상태, 건수, 걸린 시간을 봅니다.</p>
+<p>처리 단계의 <strong>처리 계획</strong> 표에서 묶음별 상태, 건수, 걸린 시간을 봅니다. 묶음 이름을 누르면 안의 단계가 펼쳐집니다.</p>
 <div class="table"><table>
 <thead><tr><th scope="col">하고 싶은 일</th><th scope="col">방법</th></tr></thead>
 <tbody>
-<tr><td>한 묶음만 멈추기</td><td>그 줄 오른쪽 끝의 × 단추</td></tr>
+<tr><td>한 묶음만 멈추기</td><td>그 줄 오른쪽 끝의 × 단추. 처리하는 동안에만 보입니다</td></tr>
 <tr><td>지금까지의 결과로 끝내기</td><td><strong>마치기</strong>. 기다리는 일만 취소하고 요약과 보고서를 만듭니다</td></tr>
 <tr><td>전부 멈추기</td><td><strong>모두 취소</strong>. 그때까지 읽은 내용은 남습니다</td></tr>
 <tr><td>취소, 실패, 중단된 작업 계속하기</td><td><strong>이어서 실행</strong>. 끝난 부분은 다시 쓰고 나머지만 처리합니다</td></tr>
@@ -169,7 +171,7 @@ th { background: var(--soft); }
 </ul>
 <p>실패했거나 일부만 끝난 처리 작업은 첫 화면의 목록, 접수 화면, 처리 화면에 원인과 할 일이 나옵니다. 단계가 하나라도 실패하면 <strong>일부 완료</strong>로 표시하고, 어느 단계 때문에 결과에 무엇이 빠졌는지 알려 줍니다. 목록의 <strong>처리 문제</strong>에 적힌 오류와 경고 건수를 누르면 처리 화면으로 갑니다.</p>
 <p>처리가 끝나면 같은 화면의 <strong>처리 문제</strong>를 반드시 확인하세요. <strong>오류</strong>는 읽지 못한 것, <strong>경고</strong>는 결과를 줄이거나 놓칠 수 있는 한계, <strong>알림</strong>은 결과를 읽을 때 알아 둘 점입니다. 첫 화면, 접수 화면의 <strong>먼저 할 일</strong>, 처리 화면이 같은 건수를 쓰고, 문장은 보고서의 처리 한계와 같습니다. 접수 화면의 <strong>분석 못 한 데이터</strong>에도 요약이 있습니다. 여기에 있는 내용은 검색 결과에 없으므로, 결과가 없다고 쓰기 전에 꼭 봐야 합니다.</p>
-<p>화면 아래의 <strong>추가 분석</strong>에서는 <strong>카빙</strong>, <strong>볼륨 섀도우</strong>, <strong>NTFS 메타(MFT/USN)</strong>, <strong>OCR 일괄</strong> 등을 따로 실행할 수 있습니다. <strong>OCR 일괄</strong>에는 Tesseract가 필요합니다.</p>
+<p>같은 화면의 <strong>추가 분석</strong> 표에는 <strong>카빙</strong>, <strong>볼륨 섀도우</strong>, <strong>NTFS 메타(MFT/USN)</strong>, <strong>OCR 일괄</strong> 등이 한 줄씩 있습니다. 찾는 것과 마지막 결과를 보고 줄 끝의 <strong>실행…</strong>을 누릅니다. 지금 실행할 수 없으면 그 줄이나 표 위에 이유가 나옵니다. 분석 이름을 누르면 설명과 지난 실행이 펼쳐집니다. <strong>OCR 일괄</strong>에는 Tesseract가 필요합니다.</p>
 <h2 id="6-찾기">6. 찾기</h2>
 <h3 id="61-전체-검색">6.1 전체 검색</h3>
 <p>위쪽 검색 칸에 단어를 넣고 <code>Enter</code>를 누르면 이 처리 작업 전체에서 찾아 <strong>검색 결과</strong>에 보여 줍니다. 검색한 단어는 칩으로 남아 다시 고를 수 있고, <strong>함께 보기</strong>로 여러 검색을 합치거나 <strong>검색 비교</strong>로 나란히 볼 수 있습니다.</p>
@@ -179,8 +181,9 @@ th { background: var(--soft); }
 <li><strong>검색 범위</strong>, 확장자, 경로, OCR 글자 포함 여부</li>
 <li><strong>질문으로 시작</strong>: 자주 하는 질문을 고르면 검색어를 채워 줍니다</li>
 <li><strong>키워드 팩</strong>: 미리 만든 검색어 묶음</li>
-<li><strong>현재 검색 저장</strong>: 검색 조건에 이름을 붙여 저장</li>
+<li><strong>현재 검색 저장</strong>: 이름을 적고 <strong>저장</strong>을 누르면 지금 검색어와 검색 범위를 저장</li>
 </ul>
+<p>바꾼 조건은 바로 적용되며, <strong>기본값</strong>을 누르면 처음 상태로 돌아갑니다.</p>
 <p>검색 색인이 없다는 안내가 나오면 <strong>색인 만들기</strong>를 누르세요. 색인이 없으면 느리고 결과가 일부만 나올 수 있습니다.</p>
 <h3 id="62-목록에서-찾기">6.2 목록에서 찾기</h3>
 <p>탐색 단계의 왼쪽 <strong>탐색 트리</strong>에서 종류를 고르면 가운데에 목록이 나옵니다. 숫자가 없는 종류는 이번 처리에서 결과가 없었거나 분석하지 않은 것입니다. <code>T</code>를 누르면 이유와 함께 표시합니다.</p>
@@ -190,10 +193,18 @@ th { background: var(--soft); }
 <li><code>F</code>를 누르면 <strong>조건</strong> 창이 열립니다. <strong>시간 범위</strong>, 요일, 유형, 상태, 태그, 확장자, 경로, <strong>특이사항</strong>으로 좁힙니다. 자주 쓰는 조건은 <strong>조건 저장</strong>으로 남깁니다.</li>
 <li>열 제목을 누르면 정렬합니다. 목록 아래에 불러온 행만 정렬했다는 안내가 나오면 전체 순서가 아닙니다.</li>
 <li><strong>열 설정</strong>에서 보일 열을 고릅니다.</li>
-<li>목록 위 단추로 <strong>열 보기</strong>, <strong>썸네일 보기</strong>, <strong>대화 보기</strong>, <strong>히스토그램 보기</strong> 등을 바꿉니다. 쓸 수 없는 보기는 이유가 표시됩니다.</li>
+<li>목록 위 단추로 <strong>열 보기</strong>, <strong>썸네일 보기</strong>, <strong>대화 보기</strong>, <strong>히스토그램 보기</strong> 등을 바꿉니다. 지금 목록에서 쓸 수 있는 보기만 나옵니다.</li>
 </ul>
 <p>목록 아래에 결과가 잘렸다는 안내가 나오면 조건을 좁혀 다시 찾으세요.</p>
-<h3 id="63-원본-확인">6.3 원본 확인</h3>
+<h3 id="63-모아-보는-표">6.3 모아 보는 표</h3>
+<p>탐색 트리에는 여러 흔적을 한 표로 모은 항목이 있습니다.</p>
+<ul>
+<li><strong>통합 보기</strong>: 사람, 장치, 경로, 첨부, 자격 증명, URL을 값마다 한 줄로 모읍니다. 값을 고르면 오른쪽에 그 값이 나온 원본 행이 나옵니다. <strong>연결 그래프</strong>를 누르면 같은 원본 행에 나온 다른 값까지 선으로 이어 보여 줍니다.</li>
+<li><strong>사용자 행위</strong>: 파일 열람, 프로그램 실행 같은 행위를 시각과 함께 보여 줍니다. <strong>직접/추정</strong> 열은 사용자를 기록에서 읽었는지 미루어 정했는지를 알려 줍니다.</li>
+<li><strong>설치 프로그램</strong>: 설치와 제거 기록을 실행 흔적과 함께 보여 줍니다. 숨긴 시스템 구성요소의 수가 표 위에 나오고, 누르면 함께 보입니다.</li>
+<li><strong>특이사항</strong>: 강한 단서부터 A, B, C로 나눕니다. 목록의 등급을 누르면 근거와 오탐 주의가 열립니다. 검토 단계 왼쪽에서도 A와 B 이상을 바로 엽니다.</li>
+</ul>
+<h3 id="64-원본-확인">6.4 원본 확인</h3>
 <p>행을 고르면 오른쪽 뷰어에 내용이 나옵니다. 탭으로 <strong>메타</strong>, <strong>원본</strong>, <strong>헥스</strong>, <strong>SQLite</strong>, <strong>이미지</strong>, <strong>문서</strong>, <strong>이메일</strong>, <strong>미디어</strong>, <strong>압축</strong> 보기를 바꿉니다.</p>
 <ul>
 <li>뷰어 위의 <strong>함께 볼 것</strong>에서 앞뒤 5분의 기록, 같은 대상, 같은 원본 파일의 행으로 이동합니다.</li>
@@ -224,16 +235,17 @@ th { background: var(--soft); }
 <tr><td><strong>보고서 포함</strong></td><td><code>Shift+R</code></td><td>보고서에 넣음</td></tr>
 </tbody>
 </table></div>
+<p>목록에서는 판정을 체크 칸 옆의 그림으로 보여 줍니다. 채운 마름모는 관련 있음, 반만 채운 원은 재검토, 빗금 원은 제외, 책갈피는 북마크, 종이는 보고서 포함입니다. 검토 단계의 표에는 판정이 글자로도 나옵니다.</p>
 <blockquote><p><strong>관련 있음</strong>만으로는 보고서에 들어가지 않습니다. 보고서에 넣을 행에는 <code>Shift+R</code>을 눌러 <strong>보고서 포함</strong>을 표시하세요.</p></blockquote>
 <ul>
 <li>여러 행을 <code>Space</code>로 고른 뒤 판정하면 고른 행에 한꺼번에 적용됩니다.</li>
 <li><code>Z</code>를 누르면 직전 판정을 되돌립니다. 되돌리기 목록은 이 브라우저 탭에만 있고 새로고침하면 사라집니다.</li>
-<li>숫자 키 <code>1</code>부터 <code>9</code>까지는 태그를 붙입니다. 태그는 검토 단계의 <strong>태그 관리…</strong>에서 만듭니다.</li>
+<li>숫자 키 <code>1</code>부터 <code>9</code>까지는 태그를 붙입니다. 태그는 검토 단계의 <strong>태그 관리…</strong>에서 <strong>새 태그</strong>로 만듭니다. <strong>기본</strong>이라고 표시된 태그는 이름을 바꾸거나 지울 수 없습니다.</li>
 <li>메모는 뷰어 더보기 메뉴의 <strong>메모…</strong>로 씁니다. 누가 언제 바꿨는지는 명령 팔레트의 <strong>메모·이력…</strong>에서 봅니다.</li>
 <li>사건 전체에 대한 메모는 접수 화면의 <strong>케이스 메모</strong>에 씁니다.</li>
 </ul>
 <p>판정에는 작업자 이름이 함께 남습니다. 이름이 없으면 첫 판정이나 메모를 남길 때 <strong>검토자 이름</strong>을 한 번 묻고 이 브라우저에 기억합니다. <strong>이름 없이 기록</strong>을 고를 수도 있습니다. 화면 아래의 <strong>검토자</strong>에서 지금 이름을 확인하고, 위쪽 <strong>설정</strong>에서 바꿉니다.</p>
-<p>다른 사람이 같은 행을 먼저 바꿨으면 알림 창이 나옵니다. <strong>그대로 두기</strong>를 고르면 그 사람의 판정이 남습니다.</p>
+<p>다른 사람이 같은 행을 먼저 바꿨으면 알림 창에 누가 언제 무엇으로 바꿨는지 나옵니다. <strong>그대로 두기</strong>를 고르면 그 사람의 판정이 남고, <strong>내 판정으로 바꾸기</strong>를 고르면 내 판정을 저장합니다.</p>
 <h2 id="8-보고서와-제출-파일">8. 보고서와 제출 파일</h2>
 <p>보고 단계는 위에서 아래로 확인합니다.</p>
 <ol>
@@ -269,7 +281,7 @@ th { background: var(--soft); }
 <tr><td>브라우저의 다운로드 폴더</td><td>내려받은 보고서와 원본 파일</td></tr>
 </tbody>
 </table></div>
-<p>결과 폴더의 정확한 위치는 처리 단계의 <strong>처리 설정</strong>에서 <strong>출력 폴더</strong> 줄을 보면 됩니다. 프로그램 폴더에는 아무것도 저장하지 않습니다.</p>
+<p>결과 폴더의 정확한 위치는 처리 단계의 <strong>처리 설정</strong>에서 <strong>설정 전체 보기</strong>를 펼치면 <strong>출력 폴더</strong> 줄에 있습니다. 프로그램 폴더에는 아무것도 저장하지 않습니다.</p>
 <p>이 폴더들에는 증거 내용과 사람 이름이 들어 있습니다. 증거와 같은 수준으로 보호하세요. Rapid는 파일을 암호화하지 않으므로 BitLocker로 보호한 드라이브를 권합니다.</p>
 <h3 id="92-백업과-복원">9.2 백업과 복원</h3>
 <ol>

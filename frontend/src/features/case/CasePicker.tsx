@@ -3,6 +3,8 @@ import { koCompare, listCases } from "../../api/cases";
 import { deleteRun, listRuns, type RunListItem, shownRunStatus } from "../../api/runs";
 import { statusLabel } from "../../components/Badge";
 import { RunIssues } from "../../components/RunFailure";
+import { WaitPanel } from "../../components/WaitPanel";
+import { useRuns } from "../../state/hooks";
 import { navigate } from "../tree/adapter";
 import { useCaseDialogs } from "./dialogs";
 import { ErrorText } from "./ErrorText";
@@ -36,15 +38,17 @@ function RunRow({
       <button
         type="button"
         className="button"
+        aria-label={`${label} · ${statusLabel(shownRunStatus(run))}`}
         aria-current={run.run_id === currentRunId ? "true" : undefined}
         onClick={() => {
           navigate({ runId: run.run_id, collection: "intake" });
           onClose();
         }}
       >
-        {label} · {statusLabel(shownRunStatus(run))}
+        {runLabel(run)} · {statusLabel(shownRunStatus(run))}
       </button>
       <ReasonButton
+        className="button ghost"
         aria-label={`${label} 삭제`}
         reason={runDeleteBlockedReason(run.status)}
         onClick={() => confirmDelete(run.run_id)}
@@ -75,7 +79,7 @@ export function CasePicker({ currentRunId, onClose }: { currentRunId: string | n
 
   return (
     <Modal title="케이스 전환" onClose={onClose} wide>
-      {loading && <p aria-busy="true">케이스 목록을 불러오는 중…</p>}
+      {loading && <WaitPanel label="케이스 목록을 불러오는 중…" />}
       {runs.isError && <ErrorText>처리 작업 목록을 불러오지 못했습니다.</ErrorText>}
       {cases.isError && <ErrorText>케이스 목록을 불러오지 못했습니다.</ErrorText>}
       {!loading && sortedCases.length === 0 && loose.length === 0 && (
@@ -89,11 +93,11 @@ export function CasePicker({ currentRunId, onClose }: { currentRunId: string | n
                 <p className="case-tree-case">
                   <strong>{item.case_number}</strong> {item.name !== item.case_number ? item.name : ""}
                   <span className="case-reason">
-                    {" "}
-                    · 증거 {item.evidence_count} · 처리 작업 {item.run_count}
+                    증거 {item.evidence_count} · 처리 작업 {item.run_count}
                   </span>
                 </p>
                 <ReasonButton
+                  className="button ghost"
                   aria-label={`케이스 ${item.case_number} 지우기`}
                   data-testid="case-remove"
                   reason={
@@ -186,6 +190,7 @@ export function DeleteCaseDialog({
   onNotice?: (message: string) => void;
 }) {
   const queryClient = useQueryClient();
+  const run = useRuns().runs.find((item) => item.run_id === runId);
   const mutation = useMutation({
     mutationFn: () => deleteRun(runId),
     onSuccess: () => {
@@ -196,7 +201,31 @@ export function DeleteCaseDialog({
     },
   });
   return (
-    <Modal title="처리 작업 삭제" onClose={onClose}>
+    <Modal
+      title="처리 작업 삭제"
+      onClose={onClose}
+      footer={
+        <>
+          <button type="button" className="button roomy" onClick={onClose}>
+            취소
+          </button>
+          <button
+            type="button"
+            className="button danger roomy"
+            aria-disabled={mutation.isPending || undefined}
+            onClick={() => {
+              if (!mutation.isPending) mutation.mutate();
+            }}
+          >
+            삭제
+          </button>
+        </>
+      }
+    >
+      <p>
+        <strong>{run ? runLabel(run) : "처리 작업"}</strong> · 처리 ID{" "}
+        <span className="mono">{runId.slice(0, 8)}</span>
+      </p>
       <p>
         이 처리 작업을 목록에서 지웁니다. 증거와 출력 폴더의 파일은 삭제되지 않으며, 같은 폴더를 불러오기로
         다시 열 수 있습니다.
@@ -206,21 +235,6 @@ export function DeleteCaseDialog({
           {mutation.error instanceof Error ? mutation.error.message : "삭제하지 못했습니다."}
         </ErrorText>
       )}
-      <div className="case-actions">
-        <button type="button" className="button" onClick={onClose}>
-          취소
-        </button>
-        <button
-          type="button"
-          className="button primary"
-          aria-disabled={mutation.isPending || undefined}
-          onClick={() => {
-            if (!mutation.isPending) mutation.mutate();
-          }}
-        >
-          삭제
-        </button>
-      </div>
     </Modal>
   );
 }

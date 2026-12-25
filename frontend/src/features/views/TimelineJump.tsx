@@ -6,6 +6,7 @@
 import { useId, useState } from "react";
 import { Icon } from "../../icons";
 import { type TimezoneChoice, zoneShort } from "../../utils/time";
+import { ErrorText } from "../case/ErrorText";
 import { applyRange, rangeText } from "./timelineCommands";
 import { jumpRange, parseJumpTime } from "./timelineRange";
 
@@ -49,9 +50,9 @@ export function TimelineJump({ tz }: { tz: TimezoneChoice }) {
         onChange={(event) => setJumpText(event.target.value)}
       />
       {jumpError ? (
-        <span id={errorId} className="tl-strip-error" role="alert">
+        <ErrorText key={jumpError} id={errorId}>
           {jumpError}
-        </span>
+        </ErrorText>
       ) : null}
     </form>
   );

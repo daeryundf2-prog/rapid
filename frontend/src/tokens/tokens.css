@@ -1,7 +1,7 @@
 /* Design tokens — the only palette/scale in the v2 console ("Forensic Slate",
    visual-polish plan U-V1/U-V2/U-V8).
-   Colour budget: ≤ 40 per mode (here 38): 4 surfaces, 2 lines,
-   3 text, 4 accent (accent / hover / active / on-accent), 2 disabled, 1 scrim,
+   Colour budget: ≤ 40 per mode (here 37): 4 surfaces, 2 lines,
+   3 text, 3 accent (accent / hover / on-accent), 2 disabled, 1 scrim,
    4 semantic status, 5 review statuses + 5 "on" foregrounds, 8 tags.
    Aliases (--bg, --bg-panel, --bg-raised, --focus) point at those
    tokens and add no colours (--bg-selected / --bg-hover are color-mix tints);
@@ -55,13 +55,13 @@
   --row-h-roomy: 32px;
   --row-h: var(--row-h-default);
 
-  /* Controls (U-V3): 28 default / 32 roomy, radius 6. */
+  /* Controls (U-V3): 28 default / 32 roomy. */
   --control-h: 28px;
   --control-h-roomy: 32px;
-  /* Radius scale (review #16): sm 4 chips/badges, 6 controls/cards, lg 10 dialogs/popovers/landing. */
-  --radius-sm: 4px;
-  --radius: 6px;
-  --radius-lg: 10px;
+  /* Radius scale (review #16): sm 6 chips/badges, 8 controls/cards, lg 12 panes/dialogs/popovers. */
+  --radius-sm: 6px;
+  --radius: 8px;
+  --radius-lg: 12px;
 
   /* Focus + motion (U-V8). */
   --focus-width: 2px;
@@ -69,9 +69,8 @@
   --motion: 160ms;
   --button-press: 80ms;
   --button-progress: 900ms;
-  --button-edge: var(--line);
+  --button-edge: var(--quiet-edge);
   --button-delete-edge: var(--danger);
-  --button-review-edge: var(--status-excluded);
   --ease: ease-out;
 }
 
@@ -104,7 +103,6 @@
 
   --accent: #61a4fa;
   --accent-hover: #79b2fb;
-  --accent-active: #5794e1;
   --on-accent: #0b1117;
   --scrim: #000000;
 
@@ -145,31 +143,27 @@
 /* 라이트 — the default on a light OS. */
 :root[data-theme="light"] {
   color-scheme: light;
-  --surface-0: #f3f5f8;
+  --surface-0: #f2f4f6;
   --surface-1: #ffffff;
-  --surface-2: #eaeef3;
+  --surface-2: #eef0f2;
   --surface-3: #ffffff;
-  --line: #737f8c;
-  --line-subtle: #dde2e8;
-  --text: #121820;
-  --text-muted: #4b5663;
-  --text-subtle: #5a6572;
-  --disabled-bg: #eaeef3;
-  --disabled-text: #4f5a66;
-  /* Light rows sit on surface-1 (white, review #23): the 12% accent tint goes over that surface
-     (over surface-0 the info/accent text on a selected row lands at 4.50:1, under the gate). */
-  --bg-selected: color-mix(in srgb, var(--accent) 12%, var(--surface-1));
+  --line: #7a8189;
+  --line-subtle: #eceef0;
+  --text: #14171a;
+  --text-muted: #474d54;
+  --text-subtle: #585f67;
+  --disabled-bg: #eef0f2;
+  --disabled-text: #5c636b;
 
-  --accent: #2063d5;
-  --accent-hover: #1c57bb;
-  --accent-active: #184ba2;
+  --accent: #16191d;
+  --accent-hover: #33383f;
   --on-accent: #ffffff;
   --scrim: #000000;
 
   --ok: #3e531f;
   --warn: #7b5812;
   --danger: #ba2c31;
-  --info: #2063d5;
+  --info: #45505c;
 
   --tag-1: #c42626;
   --tag-2: #7b5715;
@@ -210,10 +204,10 @@
   --text-subtle: #c7cfd8;
   --disabled-bg: #191d23;
   --disabled-text: #bcc4ce;
+  --quiet-edge: var(--line);
 
   --accent: #96bcf2;
   --accent-hover: #a6c6f4;
-  --accent-active: #87a9da;
   --on-accent: #000000;
   --scrim: #000000;
 
@@ -261,11 +255,10 @@
   --text-subtle: #2e3640;
   --disabled-bg: #e3e7ec;
   --disabled-text: #343c46;
-  --bg-selected: color-mix(in srgb, var(--accent) 12%, var(--surface-1));
+  --quiet-edge: var(--line);
 
   --accent: #03123c;
   --accent-hover: #031035;
-  --accent-active: #020e2e;
   --on-accent: #ffffff;
   --scrim: #000000;
 
@@ -318,7 +311,6 @@
 
   --accent: #80c5fc;
   --accent-hover: #93cefc;
-  --accent-active: #73b1e3;
   --on-accent: #000000;
   --scrim: #000000;
 
@@ -369,7 +361,6 @@
 
   --accent: #009f90;
   --accent-hover: #26ada1;
-  --accent-active: #008f82;
   --on-accent: #100e0c;
   --scrim: #000000;
 
@@ -418,25 +409,24 @@
     --selection-bg: color-mix(in srgb, var(--accent) 35%, transparent);
     --surface-0: #ffffff;
     --surface-1: #ffffff;
-    --surface-2: #eaeef3;
+    --surface-2: #eef0f2;
     --surface-3: #ffffff;
-    --line: #737f8c;
-    --line-subtle: #dde2e8;
-    --text: #121820;
-    --text-muted: #4b5663;
-    --text-subtle: #5a6572;
-    --disabled-bg: #eaeef3;
-    --disabled-text: #4f5a66;
-    --bg-selected: color-mix(in srgb, var(--accent) 12%, var(--surface-1));
-    --accent: #2063d5;
-    --accent-hover: #1c57bb;
-    --accent-active: #184ba2;
+    --line: #7a8189;
+    --line-subtle: #eceef0;
+    --text: #14171a;
+    --text-muted: #474d54;
+    --text-subtle: #585f67;
+    --disabled-bg: #eef0f2;
+    --disabled-text: #5c636b;
+    --quiet-edge: transparent;
+    --accent: #16191d;
+    --accent-hover: #33383f;
     --on-accent: #ffffff;
     --scrim: #000000;
     --ok: #3e531f;
     --warn: #7b5812;
     --danger: #ba2c31;
-    --info: #2063d5;
+    --info: #45505c;
     --tag-1: #c42626;
     --tag-2: #7b5715;
     --tag-3: #547711;
@@ -461,12 +451,14 @@
 
 /* Aliases — same values, older names (no new colours). Derived tints are colour-mix of
    theme tokens (no literal colour of their own; scripts/check-contrast.mjs resolves them):
-   selected row/tree item = accent 12% over surface-0; hover = text 4% over whatever is below.
+   selected row = text 8% over surface-1; hover = text 4% over whatever is below.
    Component tints (badges, text selection, search hit and highlights) live here too, so the
    contrast gate checks the text drawn on them in every mode (review #109). */
 :root {
-  --bg-selected: color-mix(in srgb, var(--accent) 12%, var(--surface-0));
+  --bg-selected: color-mix(in srgb, var(--text) 8%, var(--surface-1));
   --bg-hover: color-mix(in srgb, var(--text) 4%, transparent);
+  /* Page behind a dialog or drawer. */
+  --backdrop: color-mix(in srgb, var(--scrim) 40%, transparent);
   /* Caution box in dialogs (review #4): 10% warn over the dialog surface. */
   --caution-bg: color-mix(in srgb, var(--warn) 10%, var(--surface-1));
   /* Input / select / textarea edge (F5): the full control line, ≥ 3:1 on every surface. */
@@ -484,6 +476,13 @@
      transparent tint fell under the text minimum on hovered rows in light, 저조도 and dark high
      contrast). */
   --badge-info-bg: color-mix(in srgb, var(--info) 12%, var(--surface-1));
+  /* Notice boxes (미검증 증거, 레코드 경고 · 오류): the same tint of the notice's own colour. */
+  --badge-warn-bg: color-mix(in srgb, var(--warn) 12%, var(--surface-1));
+  --badge-danger-bg: color-mix(in srgb, var(--danger) 12%, var(--surface-1));
+  /* The one filled button of a screen: near-black on white, near-white on dark. */
+  --key: var(--text);
+  --key-hover: color-mix(in srgb, var(--key) 92%, var(--surface-1));
+  --quiet-edge: transparent;
   --bg: var(--surface-0);
   --bg-panel: var(--surface-1);
   --bg-raised: var(--surface-2);

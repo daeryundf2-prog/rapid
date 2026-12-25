@@ -171,7 +171,7 @@ export function LongValue({ field }: { field: RecordField }) {
       <span className="meta-longvalue-actions">
         <button
           type="button"
-          className="viewer-button"
+          className="button"
           aria-expanded={open}
           aria-label={open ? `${field.key} 접기` : `${field.key} 전체 보기 (${count}자)`}
           data-focus-key={focusKey}

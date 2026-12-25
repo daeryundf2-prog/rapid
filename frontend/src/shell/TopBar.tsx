@@ -28,8 +28,15 @@ function GlobalSearch() {
   // submitted, so the request never mixes the old query with the new question (D30-5).
   const draft = useSearchState((s) => (s.runId === route.runId ? s.keywords : null));
   // Another case starts with its own (empty) field: case A's question never waits in case B's box.
-  // biome-ignore lint/correctness/useExhaustiveDependencies: reset on every case switch too
-  useEffect(() => setValue(routedQuery), [routedQuery, route.runId]);
+  useEffect(() => {
+    setValue(routedQuery);
+    if (!routedQuery || !route.runId) return;
+    // WHY: a shared link or 뒤로 brings a query nobody typed here; what is saved is the evidence search the field shows.
+    const { keywords, options, runId, submitQuery } = useSearchState.getState();
+    const shown = parseSearchQuery(routedQuery, options.mode);
+    if (runId !== route.runId || JSON.stringify(keywords) !== JSON.stringify(shown))
+      submitQuery(routedQuery, route.runId);
+  }, [routedQuery, route.runId]);
   useEffect(() => {
     if (!draft?.length) return;
     setValue((current) =>

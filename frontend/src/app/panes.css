@@ -28,17 +28,82 @@
   background: var(--bg-raised);
 }
 
-.error-banner {
-  margin: var(--space-3);
-  padding: var(--space-2) var(--space-3);
-  border: 1px solid var(--danger);
+/* --- the three states every pane shares ------------------------------------
+   Waiting: components/WaitPanel (controls.css). Empty and failed: features/views/ViewState, a card in
+   place of the content, or `.is-banner`, one row above content that is still there. A failure
+   beside one field or button: `.error-text`, one line. */
+
+.view-state {
+  margin: var(--space-6) auto;
+  max-width: 440px;
+  padding: var(--space-5);
+  text-align: center;
+  background: var(--bg-panel);
+  border: 1px solid var(--quiet-edge);
   border-radius: var(--radius);
+}
+
+.view-state-title {
+  margin: 0 0 var(--space-2);
+  font-size: var(--fs-panel-title);
+  overflow-wrap: anywhere;
+}
+
+.view-state-hint {
+  margin: 0;
+  color: var(--text-muted);
+}
+
+.view-state.wait-panel {
+  flex-wrap: wrap;
+  justify-content: center;
+}
+
+.view-state.is-error {
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  gap: var(--space-3);
+}
+
+.view-state.is-error > .icon {
+  flex: none;
   color: var(--danger);
+}
+
+.view-state.is-error > .view-state-title {
+  margin: 0;
+  color: var(--danger);
+}
+
+.view-state.is-banner {
+  flex-direction: row;
+  flex: none;
+  max-width: none;
+  margin: 0;
+  padding: var(--space-2) var(--space-3);
+  border: 0;
+  border-bottom: 1px solid var(--line-subtle);
+  border-radius: 0;
+  text-align: start;
+}
+
+.view-state.is-banner > .view-state-title {
+  flex: 1;
+  min-width: 0;
   font-size: var(--fs-table-aux);
 }
 
-/* Legacy v2 panes (item-table, detail-panel) — removed with those panes
-   once S2/S3 register the viewer/grid slots. */
+.error-text {
+  margin: 0;
+  color: var(--danger);
+  font-size: var(--fs-table-aux);
+  word-break: keep-all;
+  overflow-wrap: anywhere;
+}
+
+/* The one table style. :where() keeps it at element weight, so a cell class (.mono, .tag-desc)
+   wins whichever stylesheet loads last. Virtual lists (role="grid") are not tables: grid.css. */
 
 .data-table {
   width: 100%;
@@ -46,43 +111,67 @@
   font-size: var(--fs-table-aux);
 }
 
-.data-table th,
-.data-table td {
+:where(.data-table) :is(th, td) {
   height: var(--row-h);
-  padding: 0 var(--space-2);
-  text-align: left;
+  padding: var(--space-1) var(--space-2);
   border-bottom: 1px solid var(--line-subtle);
-  overflow: hidden;
-  text-overflow: ellipsis;
-  white-space: nowrap;
+  text-align: start;
+  vertical-align: top;
+  overflow-wrap: anywhere;
 }
 
-.data-table th {
+:where(.data-table) thead th {
   position: sticky;
   top: 0;
-  background: var(--bg-panel);
-  font-weight: 600;
-  color: var(--text-muted);
   z-index: 1;
+  background: var(--bg-panel);
+  color: var(--text-muted);
+  font-weight: 600;
 }
 
-.data-table tbody tr {
-  cursor: pointer;
+:where(.data-table) tbody th {
+  font-weight: 500;
 }
 
-.data-table tbody tr:hover {
-  background: var(--bg-raised);
+.data-table .num {
+  text-align: end;
+  white-space: nowrap;
 }
 
 .data-table tbody tr.selected {
   background: var(--bg-selected);
 }
 
+/* Dense: long lists of short values (runs, coordinates, registry and event values). Controls in
+   a row are 24px, the smallest pointer target (WCAG 2.5.8), so they do not make it taller. */
+:where(.data-table.is-dense) :is(th, td) {
+  height: auto;
+  padding-block: 2px;
+  vertical-align: middle;
+}
+
+.data-table.is-dense :is(.button, .icon-btn) {
+  height: 24px;
+}
+
+.data-table.is-dense :is(.button.icon-only, .icon-btn) {
+  width: 24px;
+}
+
+/* A box that scrolls sideways keeps each row on one line. */
+.table-scroll {
+  overflow: auto;
+}
+
+:where(.table-scroll) :is(th, td) {
+  white-space: nowrap;
+}
+
 .detail-grid {
   display: grid;
   grid-template-columns: auto 1fr;
   gap: var(--space-1) var(--space-3);
-  padding: var(--space-3);
+  margin: var(--space-2) 0 0;
   font-size: var(--fs-table-aux);
 }
 
@@ -99,48 +188,6 @@
   word-break: break-all;
 }
 
-/* A long value in a table cell (an output folder) wraps inside the cell instead of pushing the
-   table past its card: the cell's nowrap + ellipsis would otherwise beat .break-all. */
-.data-table td.break-all {
-  white-space: normal;
-}
-
-/* Card and dialog tables wrap instead of clipping at the card edge (the shared .data-table is
-   one-line for the legacy panes): long settings values and hash words stay readable (F6).
-   Global, not in dashboard.css: the case wizard and run dialog use them before any dashboard
-   chunk has loaded, and their summary then ran past the dialog. */
-.dash-table {
-  inline-size: 100%;
-  table-layout: auto;
-}
-
-.dash-table .num {
-  text-align: end;
-  font-variant-numeric: tabular-nums;
-}
-
-.data-table.dash-table th,
-.data-table.dash-table td {
-  block-size: auto;
-  min-block-size: var(--row-h);
-  padding-block: var(--space-1);
-  overflow: visible;
-  white-space: normal;
-  overflow-wrap: anywhere;
-  vertical-align: top;
-}
-
-/* Search options (S4) open as a dropdown under their trigger (inside the search field, S7). */
-.search-options-anchor > .search-options-popover {
-  position: absolute;
-  top: calc(100% + var(--space-1));
-  right: 0;
-  z-index: 650;
-  max-height: 70vh;
-  overflow: auto;
-  box-shadow: 0 12px 32px color-mix(in srgb, var(--scrim) 40%, transparent);
-}
-
 .help-table tr.muted td {
   color: var(--text-muted);
 }
@@ -152,29 +199,4 @@
   justify-content: center;
   min-height: 120px;
   padding: var(--space-4);
-}
-
-.error-boundary .view-state {
-  margin: 0 auto;
-  max-width: 440px;
-  padding: var(--space-5);
-  text-align: center;
-  background: var(--bg-panel);
-  border: 1px solid var(--line-subtle);
-  border-radius: var(--radius);
-}
-
-.error-boundary .view-state-title {
-  margin: 0 0 var(--space-3);
-  color: var(--danger);
-  font-size: var(--fs-panel-title);
-}
-
-.error-boundary .view-link {
-  padding: var(--space-1) var(--space-3);
-  border: 1px solid var(--line);
-  border-radius: var(--radius);
-  background: var(--bg);
-  color: var(--accent);
-  cursor: pointer;
 }

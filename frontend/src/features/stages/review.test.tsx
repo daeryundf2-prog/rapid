@@ -168,7 +168,7 @@ describe("dialog bounds mirror the backend Field limits (3)", () => {
       max_carve_bytes: [1, 1024, "50"], // le=1 GiB, DEFAULT_MAX_CARVE_BYTES = 50 MiB
       max_candidates: [1, 100_000, "250"],
     },
-    "vsc-discover": { max_depth: [0, 1, "1"] }, // Field(1, ge=0, le=1)
+    "vsc-discover": {},
     "vsc-compare": { max_records: [1, 1_000_000, "10000"] },
     "vsc-extract": { max_file_count: [1, 100_000, "1000"], max_total_bytes: [1, 256 * 1024, "2048"] },
     "ntfs-meta": { partition_start_sector: [0, undefined, ""] },
@@ -199,11 +199,9 @@ describe("dialog bounds mirror the backend Field limits (3)", () => {
       const errors = validateAnalysisForm(kind as keyof typeof ANALYSIS_FIELDS, defaults);
       for (const key of Object.keys(expected)) expect(errors[key], `${kind}.${key} valid`).toBeUndefined();
     }
-    // vsc-discover: the old default 3 (max 8) was a guaranteed 422.
-    expect(validateAnalysisForm("vsc-discover", { max_depth: "2" }).max_depth).toMatch(/0~1 사이/);
-    expect(buildAnalysisOptions("vsc-discover", defaultForm("vsc-discover"))).toEqual({ max_depth: 1 });
+    expect(buildAnalysisOptions("vsc-discover", defaultForm("vsc-discover"))).toEqual({});
     const helps = Object.values(ANALYSIS_FIELDS).flatMap((fields) => fields.map((f) => f.help));
-    expect(helps.some((h) => h.includes("0이면 제한하지 않습니다"))).toBe(false);
+    expect(helps.some((h) => h?.includes("0이면 제한하지 않습니다"))).toBe(false);
   });
 
   it("list fields mirror min_length / max_length (status, languages ≥1; case_ids 1~20 others)", () => {

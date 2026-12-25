@@ -34,6 +34,7 @@ export const ANALYSIS_TYPE_LABELS: Readonly<Record<string, string>> = {
  * ("artifact-amcache-entry-last-written") in the 이벤트 column.
  */
 export const UNLISTED_TYPE_LABELS: Readonly<Record<string, string>> = {
+  "collection-error": "수집 오류",
   "amcache-entry": "Amcache 항목",
   "shimcache-entry": "ShimCache 항목",
   "bam-entry": "BAM 실행 기록",

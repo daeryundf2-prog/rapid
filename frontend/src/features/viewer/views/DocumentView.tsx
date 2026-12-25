@@ -96,7 +96,7 @@ function ExtractedText({
       />
       {preview.truncated ? (
         <p className="viewer-note">
-          추출 텍스트는 처음 {text.length.toLocaleString("ko-KR")}자만 표시합니다. 전체 문서는 원본 열기로
+          추출 텍스트는 처음 {text.length.toLocaleString("ko-KR")}자만 표시합니다. 전체 문서는 원본 받기로
           확인하세요.
         </p>
       ) : null}

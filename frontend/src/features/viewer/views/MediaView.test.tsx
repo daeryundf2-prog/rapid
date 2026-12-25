@@ -78,7 +78,7 @@ describe("media evidence preview", () => {
       true,
     );
     fireEvent.click(screen.getByRole("button", { name: /Past EOF fixture cue/ }));
-    expect(screen.getByRole("status").textContent).toContain("길이를 벗어납니다");
+    expect(screen.getByText(/길이를 벗어납니다/)).toBeTruthy();
     expect(media.currentTime).toBe(1.5);
     fireEvent.click(screen.getByRole("button", { name: "00:00:10,000 구간 인용 복사" }));
     await waitFor(() => expect(onCopy).toHaveBeenCalledWith("Synthetic cue citation", expect.any(String)));
@@ -91,7 +91,7 @@ describe("media evidence preview", () => {
     installFetch({ "source-file": () => jsonResponse({ detail: "fixture failure" }, 503) });
     const { onOpenOriginal } = showMedia();
     expect(await screen.findByText(/미디어를 불러오지 못했습니다/)).toBeTruthy();
-    fireEvent.click(screen.getByRole("button", { name: "원본 열기" }));
+    fireEvent.click(screen.getByRole("button", { name: "원본 받기" }));
     expect(onOpenOriginal).toHaveBeenCalledTimes(1);
   });
 

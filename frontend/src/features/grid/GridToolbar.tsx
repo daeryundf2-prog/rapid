@@ -3,7 +3,7 @@ import { DisabledReason } from "../../a11y/primitives";
 import { Popover } from "../../components/Popover";
 import type { GridRow, ReviewStatus } from "../../contracts/collection";
 import { Icon } from "../../icons";
-import { FilterBar, type FilterBarVariant } from "../filters/FilterBar";
+import { FilterBar, type FilterBarVariant, type ResultCount } from "../filters/FilterBar";
 import type { DisplaySettings } from "../filters/FilterPopover";
 import { fieldLabel } from "../viewer/fieldSheets/keyLabels";
 import { isGovernanceKey } from "../viewer/fieldSheets/keys";
@@ -36,7 +36,7 @@ export interface GridToolbarProps {
   extra?: ReactNode;
   /** 열 구성 / 밀도 inside the 조건 panel (U-F1). */
   display?: DisplaySettings;
-  resultCount?: { count: number | null; loading: boolean; atLeast?: boolean };
+  resultCount?: ResultCount;
   /** Row end overflow: the 열 설정 menu (열 선택 · 열 필터). */
   trailing?: ReactNode;
   /** Event-log channel group labels of the run for the 채널 chip. */
@@ -48,7 +48,7 @@ export function DocsMatchedToggle({ on, onChange }: { on: boolean; onChange: (on
   return (
     <button
       type="button"
-      className="grid-btn"
+      className="button"
       aria-pressed={on}
       data-testid="docs-matched-toggle"
       title={
@@ -230,7 +230,7 @@ export function ColumnMenu(props: ColumnMenuProps) {
       <button
         ref={buttonRef}
         type="button"
-        className="grid-colmenu-button"
+        className="icon-btn sm"
         aria-label="열 설정"
         aria-haspopup="dialog"
         aria-expanded={open}
@@ -259,7 +259,7 @@ export function ColumnMenu(props: ColumnMenuProps) {
           <div className="popover-section">
             <button
               type="button"
-              className="grid-btn grid-colfilter-toggle"
+              className="button grid-colfilter-toggle"
               aria-pressed={props.columnFilters.open}
               data-testid="grid-colfilter-toggle"
               onClick={props.columnFilters.onToggle}
@@ -270,7 +270,7 @@ export function ColumnMenu(props: ColumnMenuProps) {
             {props.onReport ? (
               <button
                 type="button"
-                className="grid-btn grid-colfilter-toggle"
+                className="button grid-colfilter-toggle"
                 data-testid="report-open"
                 onClick={() => {
                   setOpen(false);
@@ -292,7 +292,7 @@ export function ColumnMenu(props: ColumnMenuProps) {
               return (
                 <button
                   type="button"
-                  className="grid-btn"
+                  className="button"
                   data-testid="grid-aux-columns"
                   aria-pressed={allOn}
                   onClick={() => aux.onToggleAll(!allOn)}
@@ -359,8 +359,8 @@ export interface GridFooterProps {
   canLoadMore: boolean;
   onLoadMore: () => void;
   loading: boolean;
-  /** Sentence shown while the first page loads (the grid itself shows skeleton rows). */
-  loadingText?: string;
+  /** WHY: a list that could not be read has no loaded count; "불러온 0건" would read as no such evidence. */
+  failed: boolean;
   /** Scope line for category nodes ("범주: 운영 체제 (5 유형)"). */
   scope?: string;
 }
@@ -377,19 +377,23 @@ export const timeUndecidedNotice = (rows: number, atLeast = false) =>
   `시간대가 기록되지 않아 시간 범위 안인지 정할 수 없는 ${formatCount(rows)}행${atLeast ? " 이상" : ""}을 목록과 건수에서 뺐습니다.`;
 
 export function GridFooter(props: GridFooterProps) {
+  const uncounted = props.total === null && !props.failed;
+  if (
+    !uncounted &&
+    !props.scope &&
+    !props.filtering &&
+    !props.sorting &&
+    !props.truncated &&
+    !props.timeUndecidedRows &&
+    !props.canLoadMore
+  )
+    return null;
   return (
     <div className="grid-footer">
       {props.scope ? <span className="grid-scope">{props.scope}</span> : null}
-      <span data-testid="grid-footer-total">
-        {props.total !== null
-          ? `총 ${formatCount(props.total)}건`
-          : props.loading
-            ? "총 세는 중…"
-            : `불러온 ${formatCount(props.loadedCount)}건`}
-      </span>
-      {props.loading ? (
-        <span className="grid-note" data-testid="grid-footer-loading">
-          {props.loadingText ?? "불러오는 중…"}
+      {uncounted ? (
+        <span data-testid="grid-footer-total">
+          {props.loading ? "총 세는 중…" : `불러온 ${formatCount(props.loadedCount)}건`}
         </span>
       ) : null}
       {props.filtering ? (
@@ -414,7 +418,7 @@ export function GridFooter(props: GridFooterProps) {
         </span>
       ) : null}
       {props.canLoadMore ? (
-        <button type="button" className="grid-btn" onClick={props.onLoadMore} disabled={props.loading}>
+        <button type="button" className="button" onClick={props.onLoadMore} disabled={props.loading}>
           다음 페이지 불러오기
         </button>
       ) : null}

@@ -30,6 +30,7 @@ export function hiddenColumnNotes(
 export function gridStatusLines(
   cq: CollectionQueryResult,
   ntfsJoin: ReturnType<typeof ntfsJoinOf>,
+  shownCount: number | null,
 ): { id: string; text: string }[] {
   const statusLines: { id: string; text: string }[] = [];
   if (cq.clientColumnFilters) {
@@ -37,7 +38,11 @@ export function gridStatusLines(
       id: "colfilter",
       text: `열 필터: ${formatCount(cq.total ?? 0)}건 / 불러온 ${formatCount(cq.loadedCount)}행 기준`,
     });
-  } else if (cq.serverColumnFilters && cq.serverMatched !== undefined) {
+  } else if (
+    cq.serverColumnFilters &&
+    cq.serverMatched !== undefined &&
+    (cq.serverMatched === null || cq.serverMatched !== shownCount)
+  ) {
     statusLines.push({
       id: "colfilter",
       text:
@@ -69,6 +74,7 @@ export function gridEmptyState({
   clientTextFilter,
   compactMode,
   emptyText,
+  folderOnly,
 }: {
   runId: string | null;
   ref: CollectionRef;
@@ -78,6 +84,7 @@ export function gridEmptyState({
   clientTextFilter: boolean;
   compactMode: boolean;
   emptyText: string | undefined;
+  folderOnly: boolean;
 }): GridEmptyState {
   if (!runId) {
     return {
@@ -114,6 +121,12 @@ export function gridEmptyState({
   }
   if (compactMode) {
     return { icon: "filter", text: "조건에 맞는 행이 없습니다. 불러온 행 안에서만 필터합니다." };
+  }
+  if (folderOnly) {
+    return {
+      icon: "folder",
+      text: "이 폴더에 바로 든 파일이 없습니다. '하위 폴더 포함'을 켜면 아래 폴더의 파일도 보입니다.",
+    };
   }
   return { icon: "inbox", text: emptyText ?? "이 노드에는 표시할 행이 없습니다." };
 }

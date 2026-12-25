@@ -90,5 +90,5 @@ export function CardEmpty({ title, children }: { title?: string; children?: Reac
 
 export function CardError({ error }: { error: unknown }) {
   const message = error instanceof Error ? error.message : String(error ?? "");
-  return <p className="error-banner">불러오지 못했습니다: {message}</p>;
+  return <p className="error-text">불러오지 못했습니다: {message}</p>;
 }

@@ -21,14 +21,14 @@ export function WholeFileFindPanel({ source, query }: { source: WholeFileSource;
     <section className="viewer-find-all" aria-label={`${source.scope}에서 찾기`}>
       <div className="viewer-find-all-bar">
         {running ? (
-          <button type="button" className="viewer-button" data-testid="find-all-cancel" onClick={stop}>
+          <button type="button" className="button" data-testid="find-all-cancel" onClick={stop}>
             찾기 취소
           </button>
         ) : (
           <DisabledReason reason={keyword ? undefined : "본문에서 찾기에 검색어를 입력하세요."}>
             <button
               type="button"
-              className="viewer-button"
+              className="button"
               data-testid="find-all-start"
               onClick={() => keyword && start(keyword)}
             >
@@ -39,7 +39,7 @@ export function WholeFileFindPanel({ source, query }: { source: WholeFileSource;
         {resumable ? (
           <button
             type="button"
-            className="viewer-button"
+            className="button"
             data-testid="find-all-resume"
             onClick={() => void resume(find)}
           >
@@ -62,7 +62,7 @@ export function WholeFileFindPanel({ source, query }: { source: WholeFileSource;
           글자로 읽지 못한 바이트가 {find.undecodableBytes.toLocaleString("ko-KR")}개 있어 그 안의 일치는 찾지
           못했을 수 있습니다.{" "}
           {onOpenHex && firstUndecodable != null ? (
-            <button type="button" className="viewer-button" onClick={() => onOpenHex(firstUndecodable)}>
+            <button type="button" className="button" onClick={() => onOpenHex(firstUndecodable)}>
               첫 위치를 헥스로 열기
             </button>
           ) : (
@@ -82,7 +82,7 @@ export function WholeFileFindPanel({ source, query }: { source: WholeFileSource;
               {hit.offset_hex && onOpenHex ? (
                 <button
                   type="button"
-                  className="viewer-button mono"
+                  className="button mono"
                   title="헥스 보기에서 이 위치를 강조해 엽니다."
                   onClick={() => onOpenHex(hit.offset, hit.byte_length)}
                 >

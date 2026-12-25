@@ -60,7 +60,7 @@ export function findSentence(find: WholeFileFind, scope: string): string {
     case "cut":
       return find.hits.length >= FIND_HITS_PER_RUN
         ? `${word} 일치가 많아 처음 ${count}건만 표시합니다 · 검색어를 더 길게 입력하세요`
-        : `${word} 일치 ${count}건 · 서버가 앞부분만 확인했습니다 · 나머지는 원본 열기로 확인하세요`;
+        : `${word} 일치 ${count}건 · 서버가 앞부분만 확인했습니다 · 나머지는 원본 받기로 확인하세요`;
     case "cancelled":
       return `${word} 찾기를 멈췄습니다 · ${find.size ? `${covered} · ` : ""}일치 ${count}건 · 나머지는 확인하지 않았습니다`;
     default:

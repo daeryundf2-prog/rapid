@@ -119,8 +119,13 @@ export function SearchCompare({ id, runId, searches, totals, indexQuery, onShow 
   const ranked = rankedDomains(totals);
   const domains = ranked.slice(0, DOMAIN_COLUMNS);
   return (
-    <section id={id} className="search-compare" aria-label="검색 비교" data-testid="search-compare">
-      <table>
+    <section
+      id={id}
+      className="table-scroll search-compare"
+      aria-label="검색 비교"
+      data-testid="search-compare"
+    >
+      <table className="data-table is-dense">
         <caption className="visually-hidden">
           검색별 전체 건수, 그 검색에만 있는 건수, 다른 검색과 함께 일치하는 건수, 영역별 건수
         </caption>

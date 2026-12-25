@@ -22,9 +22,10 @@ import {
 } from "./timelineHistogramQuery";
 import { clipToPlot, extentOf, rangeFromBounds, stripBars } from "./timelineRange";
 import { useElementWidth } from "./useViewRows";
+import { ErrorState } from "./ViewState";
 
 /** Room one axis label needs ("10-18", "06시" plus spacing). */
-const AXIS_LABEL_PX = 64;
+const AXIS_LABEL_PX = 88;
 
 export function TimelineStrip({ runId }: { runId: string }) {
   const { conditions, basis, clientFilters, timezone: tz, zone, openRows } = useTimelineHistogramScope();
@@ -77,7 +78,7 @@ export function TimelineStrip({ runId }: { runId: string }) {
   const axisWidth = useElementWidth(axis, 960);
   // A label too close to the right edge would be cut: it stays off (the header names the end).
   const ticks = axisTicks(buckets, tz, Math.max(2, Math.floor(axisWidth / AXIS_LABEL_PX))).filter(
-    (tick) => (tick.index / buckets.length) * axisWidth + AXIS_LABEL_PX * 0.75 <= axisWidth,
+    (tick) => (tick.index / buckets.length) * axisWidth + AXIS_LABEL_PX <= axisWidth,
   );
   // A keyboard range needs two ends: the first activation anchors a bar, the second closes it.
   // The anchor is the bar's time span, not its index: the bars change under it (range, zoom data,
@@ -97,15 +98,12 @@ export function TimelineStrip({ runId }: { runId: string }) {
   if (histogram.error || displayed.error) {
     // An error is not an empty range: say it, and offer the retry the strip otherwise lacks.
     return (
-      <div className="tl-strip tl-strip-error" role="status">
-        <span>시간 개요를 불러오지 못했습니다.</span>
-        <button
-          type="button"
-          className="tl-strip-retry"
-          onClick={() => void (histogram.error ? histogram : displayed).refetch()}
-        >
-          다시 시도
-        </button>
+      <div className="tl-strip tl-strip-error">
+        <ErrorState
+          banner
+          message="시간 개요를 불러오지 못했습니다."
+          onRetry={() => void (histogram.error ? histogram : displayed).refetch()}
+        />
       </div>
     );
   }
@@ -182,7 +180,7 @@ export function TimelineStrip({ runId }: { runId: string }) {
         </span>
         <button
           type="button"
-          className="grid-btn icon-btn tl-strip-fold"
+          className="icon-btn tl-strip-fold"
           aria-expanded={!folded}
           aria-controls={bodyId}
           aria-label={folded ? "시간 개요 펼치기" : "시간 개요 접기"}
@@ -194,7 +192,7 @@ export function TimelineStrip({ runId }: { runId: string }) {
         <span className="tl-strip-actions">
           <button
             type="button"
-            className="grid-btn icon-btn"
+            className="icon-btn"
             aria-label="이전 구간"
             title={`이전 구간 (${keyLabel(KEY_MAP.timelinePrev)})`}
             disabled={!range}
@@ -204,7 +202,7 @@ export function TimelineStrip({ runId }: { runId: string }) {
           </button>
           <button
             type="button"
-            className="grid-btn icon-btn"
+            className="icon-btn"
             aria-label="다음 구간"
             title={`다음 구간 (${keyLabel(KEY_MAP.timelineNext)})`}
             disabled={!range}
@@ -214,7 +212,7 @@ export function TimelineStrip({ runId }: { runId: string }) {
           </button>
           <button
             type="button"
-            className="grid-btn"
+            className="button"
             title={`범위 넓히기 (${keyLabel(KEY_MAP.timelineZoomOut)})`}
             disabled={!range}
             onClick={() => void runCommand("timeline.zoom-out")}
@@ -223,7 +221,7 @@ export function TimelineStrip({ runId }: { runId: string }) {
           </button>
           <button
             type="button"
-            className="grid-btn"
+            className="button"
             disabled={!range}
             onClick={() => applyRange(null, "전체 기간을 봅니다")}
           >

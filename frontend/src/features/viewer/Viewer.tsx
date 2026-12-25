@@ -132,9 +132,6 @@ export function Viewer({ drawer = false }: { drawer?: boolean } = {}) {
   }, [fileKey, metaSize, metaShown]);
   const history = useViewerHistory(target, row);
 
-  // ---- session marks ------------------------------------------------------
-  const [marks, setMarks] = useState<Record<string, string[]>>({});
-
   const commands = useViewerCommands({
     ...viewerActions({
       target,
@@ -142,11 +139,6 @@ export function Viewer({ drawer = false }: { drawer?: boolean } = {}) {
       highlight,
       partial: Boolean(partialRecord),
       ensureSha256,
-      onMarked: (markKey, label) =>
-        setMarks((current) => ({
-          ...current,
-          [markKey]: [...(current[markKey] || []).filter((m) => m !== label), label],
-        })),
     }),
     ...history,
   });
@@ -262,7 +254,7 @@ export function Viewer({ drawer = false }: { drawer?: boolean } = {}) {
           <DisabledReason reason={history.canBack() ? undefined : "이전에 본 대상이 없습니다."}>
             <button
               type="button"
-              className="viewer-icon-button"
+              className="icon-btn sm"
               aria-label="이전 대상 (Alt+←)"
               title={history.canBack() ? "이전 대상 (Alt+←)" : undefined}
               onClick={() => runCommand(byId(VIEWER_COMMAND_IDS.back))}
@@ -273,7 +265,7 @@ export function Viewer({ drawer = false }: { drawer?: boolean } = {}) {
           <DisabledReason reason={history.canForward() ? undefined : "다음 대상이 없습니다."}>
             <button
               type="button"
-              className="viewer-icon-button"
+              className="icon-btn sm"
               aria-label="다음 대상 (Alt+→)"
               title={history.canForward() ? "다음 대상 (Alt+→)" : undefined}
               onClick={() => runCommand(byId(VIEWER_COMMAND_IDS.forward))}
@@ -307,7 +299,7 @@ export function Viewer({ drawer = false }: { drawer?: boolean } = {}) {
         {drawer ? null : (
           <button
             type="button"
-            className="viewer-icon-button"
+            className="icon-btn sm"
             aria-label="뷰어를 새 창으로 (Ctrl+Shift+V)"
             aria-keyshortcuts="Control+Shift+V"
             title="뷰어를 새 창으로 (Ctrl+Shift+V): 듀얼 모니터"
@@ -320,7 +312,7 @@ export function Viewer({ drawer = false }: { drawer?: boolean } = {}) {
         {drawer ? null : (
           <button
             type="button"
-            className="viewer-icon-button"
+            className="icon-btn sm"
             aria-label="뷰어 접기"
             title="뷰어 접기"
             data-testid="viewer-collapse"
@@ -391,7 +383,6 @@ export function Viewer({ drawer = false }: { drawer?: boolean } = {}) {
             metadataError={metaState.status === "error" ? metaState.error : hashError}
             hashBusy={hashBusy}
             row={row}
-            sessionMarks={key ? marks[key] || [] : []}
             terms={terms}
             onComputeHash={() => {
               ensureSha256().catch((error: unknown) => announce(`해시 계산 실패: ${errorText(error)}`));

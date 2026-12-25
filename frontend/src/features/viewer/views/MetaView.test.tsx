@@ -88,7 +88,6 @@ describe("MetaView file section", () => {
         metadataError={null}
         hashBusy={false}
         row={folder}
-        sessionMarks={[]}
         onComputeHash={() => {}}
         onOpenHex={() => undefined}
       />,
@@ -603,10 +602,43 @@ describe("값 없는 줄은 그리지 않는다 (440px chrome)", () => {
     const file = screen.getByRole("region", { name: "파일 정보" });
     expect(Array.from(file.querySelectorAll("dt")).map((dt) => dt.textContent)).toEqual(["경로"]);
     expect(file.textContent).not.toContain("—");
+    expect(screen.getByRole("region", { name: "컨테이너 파일 해시" }).textContent).toContain(
+      "아직 해시를 계산하지 않았습니다",
+    );
+    expect(screen.queryByTestId("viewer-validation")).toBeNull();
+    expect(screen.queryByRole("region", { name: "리뷰 상태" })).toBeNull();
+  });
+
+  it("원본 경로가 없는 기록은 해시 상태를 검증 상태에 남긴다", () => {
+    const row: GridRow = {
+      rowKey: "artifacts:derived:/artifacts/9",
+      ref: { collection: "artifacts", kind: "derived", locator: "/artifacts/9" },
+      title: "파생 기록",
+      timestamp: null,
+      artifactType: null,
+      provider: null,
+      sha256: null,
+      sourcePath: "",
+      reviewStatus: "relevant",
+      tags: ["북마크"],
+      fields: {},
+    };
+    render(
+      <MetaView
+        target={{ ref: row.ref, runId: "r1", sourcePath: "" }}
+        preview={null}
+        metadata={null}
+        metadataError={null}
+        hashBusy={false}
+        row={row}
+        onComputeHash={() => {}}
+        onOpenHex={() => undefined}
+      />,
+    );
     const checked = screen.getByTestId("viewer-validation");
     expect(checked.hasAttribute("open")).toBe(false);
-    expect(Array.from(checked.querySelectorAll("dt")).map((dt) => dt.textContent)).toEqual(["해시 상태"]);
+    expect(checked.querySelector("dl")?.textContent).toBe("해시 상태미계산");
     const review = screen.getByRole("region", { name: "리뷰 상태" });
-    expect(Array.from(review.querySelectorAll("dt")).map((dt) => dt.textContent)).toEqual(["상태"]);
+    expect(Array.from(review.querySelectorAll("dt")).map((dt) => dt.textContent)).toEqual(["태그"]);
   });
 });

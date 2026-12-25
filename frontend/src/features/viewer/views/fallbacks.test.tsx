@@ -19,11 +19,10 @@ afterEach(() => {
   vi.unstubAllGlobals();
 });
 
-/** The "cannot show here" block: a reason and the 원본 열기 button. */
 const unavailable = () => document.querySelector(".viewer-unavailable");
 
 describe("ImageView: a format the browser cannot decode", () => {
-  it("shows the server's JPEG instead, then 원본 열기 when that cannot be shown either", async () => {
+  it("shows the server's JPEG instead, then 원본 받기 when that cannot be shown either", async () => {
     const calls = installFetch({
       "source-file": () => new Response("II*"),
       "source-thumbnail": () => new Response("jpeg"),
@@ -67,7 +66,7 @@ describe("ImageView: a format the browser cannot decode", () => {
     fireEvent.error(served);
     expect(unavailable()).not.toBeNull();
     expect(screen.queryByAltText("scan.tiff")).toBeNull();
-    fireEvent.click(screen.getByRole("button", { name: "원본 열기" }));
+    fireEvent.click(screen.getByRole("button", { name: "원본 받기" }));
     expect(onOpenOriginal).toHaveBeenCalledTimes(1);
   });
 });
@@ -159,7 +158,7 @@ describe("ImageView: a server without an image decoder", () => {
 });
 
 describe("MediaView: a codec the browser cannot play", () => {
-  it("replaces the player with the reason and 원본 열기", async () => {
+  it("replaces the player with the reason and 원본 받기", async () => {
     installFetch({ "source-file": () => new Response("mp4v") });
     const onOpenOriginal = vi.fn();
     render(
@@ -182,7 +181,7 @@ describe("MediaView: a codec the browser cannot play", () => {
     fireEvent.error(player);
     expect(unavailable()).not.toBeNull();
     expect(screen.queryByLabelText("clip.mp4 재생")).toBeNull();
-    fireEvent.click(screen.getByRole("button", { name: "원본 열기" }));
+    fireEvent.click(screen.getByRole("button", { name: "원본 받기" }));
     expect(onOpenOriginal).toHaveBeenCalledTimes(1);
   });
 });
@@ -221,7 +220,7 @@ describe("SourceView: a text file the server previewed as bytes (over its size l
     installFetch({ "source-text": () => jsonResponse({ detail: "원본 파일이 없습니다" }, 404) });
     render(<SourceView runId="run-1" preview={oversized} terms={[]} onOpenHex={() => undefined} />);
     await waitFor(() =>
-      expect(document.querySelector(".viewer-error")?.textContent).toContain("원본 파일이 없습니다"),
+      expect(document.querySelector(".error-text")?.textContent).toContain("원본 파일이 없습니다"),
     );
     expect(document.querySelector(".viewer-empty")).toBeNull();
   });
@@ -254,7 +253,7 @@ describe("SourceView: secrets in the text views", () => {
         onOpenHex={() => undefined}
       />,
     );
-    expect((await screen.findByTestId("source-redacted-note")).textContent).toContain("원본 열기");
+    expect((await screen.findByTestId("source-redacted-note")).textContent).toContain("원본 받기");
     expect(screen.getByText(`복구 키: ${MASKED_KEY}`)).toBeTruthy();
     expect(calls.map((call) => call.url.pathname)).toEqual(["/api/runs/run-1/source-text"]);
   });
