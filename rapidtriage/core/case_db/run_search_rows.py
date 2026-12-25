@@ -17,6 +17,7 @@ import json
 import sqlite3
 import zlib
 from collections.abc import Iterable, Iterator, Mapping
+from datetime import datetime, timezone
 from pathlib import Path
 
 from ..docs.archive_members import split_member_path
@@ -166,6 +167,89 @@ def upgrade_run_import(connection: sqlite3.Connection, evidence_source_id: int, 
         _add_shared_values(connection, evidence_source_id, outputs)
         index_run_rows(connection, evidence_source_id, outputs)
     return True
+
+
+def confirm_imported_rows(connection: sqlite3.Connection, evidence_source_id: int, outputs: Mapping[str, object], imported_at: str) -> bool:
+    """Whether the outputs hold the rows of an import, in their order; its search index is then made anew.
+
+    WHY: provenance: an import of an earlier version did not record which files it read. Equal names, times, sizes, digests
+    and values of every row say that a place in the files is the row of that number; a file listed with its path and size
+    alone must not have been written after the import (``imported_at``). ``False`` changes nothing."""
+    try:
+        with all_or_nothing(connection):
+            _check_files(connection, evidence_source_id, outputs, _time(imported_at))
+            _check_other_rows(connection, evidence_source_id, outputs)
+            _add_shared_values(connection, evidence_source_id, outputs)
+            index_run_rows(connection, evidence_source_id, outputs)
+    except (CaseDatabaseError, KeyError, ValueError):
+        return False
+    return True
+
+
+def _time(value: object) -> datetime | None:
+    try:
+        moment = datetime.fromisoformat(str(value))
+    except ValueError:
+        return None
+    return moment if moment.tzinfo is not None else moment.replace(tzinfo=timezone.utc)
+
+
+def _check_files(connection: sqlite3.Connection, evidence_source_id: int, outputs: Mapping[str, object], imported_at: datetime | None) -> None:
+    from .run_locator import ShownFile
+
+    stored = connection.execute(
+        "SELECT normalized_path, size_bytes, created_at, modified_at, hash_md5, hash_sha1, hash_sha256 FROM file_record "
+        "WHERE evidence_source_id = ? ORDER BY id",
+        (evidence_source_id,),
+    )
+    names = [column[0] for column in stored.description]
+    seen: set[str] = set()
+    for member in ("candidates", "inventory"):
+        for row in _output_rows(outputs, "files", member):
+            shown = ShownFile.of(row)
+            if member == "inventory" and shown.path in seen:
+                continue
+            seen.add(shown.path)
+            values = stored.fetchone()
+            record = dict(zip(names, values)) if values is not None else None
+            if record is None or shown.differs_from(record):
+                raise _changed("files")
+            written = None if shown.is_record(record) else _time(row.get("source_file_mtime"))
+            if written is not None and (imported_at is None or written > imported_at):
+                raise _changed("files")
+
+
+def _check_other_rows(connection: sqlite3.Connection, evidence_source_id: int, outputs: Mapping[str, object]) -> None:
+    documents = connection.execute(
+        "SELECT f.normalized_path FROM indexed_document d LEFT JOIN file_record f ON f.id = d.file_record_id "
+        "WHERE d.evidence_source_id = ? AND d.source_type = 'document' ORDER BY d.id",
+        (evidence_source_id,),
+    )
+    for document, row in itertools.zip_longest(documents, _output_rows(outputs, "docs", "candidates")):
+        if document is None or row is None or document[0] != normalize_path_for_db(str(row.get("path") or "")):
+            raise _changed("docs")
+    descriptions = connection.execute("SELECT description FROM event WHERE evidence_source_id = ? ORDER BY id", (evidence_source_id,))
+    events = (row for row in _output_rows(outputs, "timeline", "events") if str(row.get("timestamp") or ""))
+    for description, event in itertools.zip_longest(descriptions, events):
+        if description is None or event is None or plain_text(str(event.get("summary") or "")) != description[0]:
+            raise _changed("timeline")
+    connection.row_factory = sqlite3.Row
+    indicators = (
+        json.loads(artifact_row_data_json(record)).get("details") or {}
+        for record in connection.execute(
+            f"SELECT {artifact_data_select_sql(connection)} FROM artifact WHERE evidence_source_id = ? AND parser_name = 'rapidtriage-indicators' ORDER BY id",
+            (evidence_source_id,),
+        )
+    )
+    present = itertools.chain.from_iterable(enumerate(_output_rows(outputs, "indicators", member)) for member in ("indicators", "ioc_scanner_hits"))
+    for imported, shown_row in itertools.zip_longest(indicators, present):
+        if imported is None or shown_row is None or not _same_indicator(imported, *shown_row):
+            raise _changed("indicators")
+
+
+def _same_indicator(imported: Mapping[str, object], index: int, row: Mapping[str, object]) -> bool:
+    raw = imported.get("raw")
+    return imported.get("source_index") == index and isinstance(raw, Mapping) and all(raw.get(name) == row.get(name) for name in ("type", "value", "rule_id"))
 
 
 @contextlib.contextmanager

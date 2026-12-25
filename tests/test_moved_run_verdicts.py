@@ -145,6 +145,9 @@ class MovedRunVerdictTests(unittest.TestCase):
             {"case_db": {**summary["case_db"], "counts": {"file_record_count": 99}}},
         ):
             with self.subTest(change=list(change)):
+                if "case_db" in change:
+                    with (moved / "rapidtriage-files.json").open("a", encoding="utf-8") as files:
+                        files.write(" ")
                 self.assertEqual(find_run_case({**summary, **change}, "new").case_id, "run-new")
 
     def test_verdicts_an_earlier_version_kept_apart_are_both_accounted_for(self) -> None:

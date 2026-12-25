@@ -1,0 +1,133 @@
+"""What the run output files an import reads hold, as one short mark per file.
+
+An import receipt records these marks. The files of one output folder keep their names when the folder is processed
+again, so a path alone does not say that the case DB still holds the rows of a file.
+"""
+
+from __future__ import annotations
+
+import hashlib
+import json
+import threading
+from collections.abc import Mapping
+from datetime import datetime
+from pathlib import Path
+
+from ..audit import compute_sha256
+from ..report_run_record import RUN_AUDIT_NAME
+from ..run_summary_file import RUN_SUMMARY_NAME, read_run_summary_bytes
+
+ROW_OUTPUTS = ("files", "docs", "indicators", "timeline")
+"""With every ``artifacts_*`` output, the outputs an import reads rows from."""
+WHOLE_BYTES = 1 << 20
+_EDGE_BYTES = 1 << 18
+_SAMPLES = 16
+_PROVED: dict[tuple[str, str, str, str], bool] = {}
+_PROVED_MAX = 256
+_PROVING = threading.Lock()
+_SAMPLE_BYTES = 1 << 14
+
+
+def row_files(outputs: Mapping[str, object]) -> dict[str, tuple[Path, ...]]:
+    """The files each row output consists of: the file it names, and the row file beside it."""
+    found = {}
+    for name, value in outputs.items():
+        if value and (name in ROW_OUTPUTS or str(name).startswith("artifacts_")):
+            path = Path(str(value)).expanduser()
+            rows = path.with_suffix(".jsonl")
+            found[str(name)] = (path, rows) if rows != path and rows.is_file() else (path,)
+    return found
+
+
+def output_contents(outputs: Mapping[str, object]) -> dict[str, str]:
+    """``{output name: mark of its content}``: the sizes and a SHA-256 over the files, or over parts of a large one."""
+    return {name: _content(paths) for name, paths in row_files(outputs).items()}
+
+
+def same_contents(imported: Mapping[str, str], present: Mapping[str, str]) -> bool:
+    """Whether an import with these marks read every row output that is there now."""
+    # WHY: evidence: a file that is gone shows no rows, so it cannot name a wrong one.
+    return all(imported.get(name) == mark for name, mark in present.items() if not mark.startswith("missing-"))
+
+
+def outputs_id(contents: Mapping[str, str]) -> str:
+    """One mark for all row outputs of a run."""
+    return hashlib.sha256(json.dumps(dict(contents), sort_keys=True).encode()).hexdigest()[:32]
+
+
+def _content(paths: tuple[Path, ...]) -> str:
+    digest = hashlib.sha256()
+    sizes = []
+    for path in paths:
+        try:
+            with path.open("rb") as handle:
+                size = handle.seek(0, 2)
+                sizes.append(str(size))
+                handle.seek(0)
+                if size <= WHOLE_BYTES:
+                    digest.update(handle.read())
+                    continue
+                digest.update(handle.read(_EDGE_BYTES))
+                for number in range(1, _SAMPLES + 1):
+                    handle.seek(size * number // (_SAMPLES + 1))
+                    digest.update(handle.read(_SAMPLE_BYTES))
+                handle.seek(size - _EDGE_BYTES)
+                digest.update(handle.read(_EDGE_BYTES))
+        except OSError:
+            sizes.append("missing")
+    return f"{'+'.join(sizes)}-{digest.hexdigest()[:32]}"
+
+
+def import_proved_by_run(
+    output_dir: Path, outputs: Mapping[str, object], present: Mapping[str, str], case_id: str, receipt: Mapping[str, object], imported_at: str
+) -> bool:
+    """:func:`built_from_present_outputs` for the run in ``output_dir``, answered once per state of its outputs."""
+    key = (str(output_dir), outputs_id(present), case_id, imported_at)
+    with _PROVING:
+        if key not in _PROVED:
+            try:
+                summary = json.loads(read_run_summary_bytes(output_dir / RUN_SUMMARY_NAME))
+            except (OSError, ValueError):
+                summary = {}
+            case_db = summary.get("case_db") if isinstance(summary, dict) else None
+            _PROVED[key] = built_from_present_outputs({"case_db": case_db, "outputs": outputs, "output_dir": str(output_dir)}, case_id, receipt, imported_at)
+            while len(_PROVED) > _PROVED_MAX:
+                _PROVED.pop(next(iter(_PROVED)))
+        return _PROVED[key]
+
+
+def built_from_present_outputs(summary: Mapping[str, object], case_id: str, receipt: Mapping[str, object], imported_at: str) -> bool:
+    """Whether an import without content marks read the outputs the run has now.
+
+    WHY: provenance: the run summary names the case DB its last step built and when, and the audit file of the run lists
+    the SHA-256 of every output. Without both, or with another digest, nothing says which rows the import read."""
+    built = summary.get("case_db")
+    outputs = summary.get("outputs")
+    if not isinstance(built, Mapping) or not isinstance(outputs, Mapping):
+        return False
+    if built.get("status") != "completed" or built.get("case_id") != case_id or not _same_counts(built, receipt):
+        return False
+    if not built.get("reused") and not _during(built, imported_at):
+        return False
+    try:
+        audit = json.loads((Path(str(summary.get("output_dir") or "")) / RUN_AUDIT_NAME).read_bytes())
+        listed = {Path(str(row["path"]).replace("\\", "/")).name: row["sha256"] for row in audit["integrity"]["generated_outputs"]}
+        files = [path for paths in row_files(outputs).values() for path in paths]
+        return bool(files) and all(listed.get(path.name) == compute_sha256(path) for path in files)
+    except (OSError, ValueError, KeyError, TypeError):
+        return False
+
+
+def _same_counts(built: Mapping[str, object], receipt: Mapping[str, object]) -> bool:
+    here, there = built.get("counts"), receipt.get("counts")
+    if not isinstance(here, Mapping) or not isinstance(there, Mapping):
+        return False
+    return all(here[name] == there[name] for name in here.keys() & there.keys())
+
+
+def _during(built: Mapping[str, object], imported_at: str) -> bool:
+    try:
+        started, at, completed = (datetime.fromisoformat(str(value)) for value in (built["started_at"], imported_at, built["completed_at"]))
+        return started <= at <= completed
+    except (KeyError, ValueError, TypeError):
+        return False

@@ -186,13 +186,15 @@ class WholeRunImportTests(unittest.TestCase):
         handle = self.leave_a_stopped_import()
         self.assertEqual((self.search()["backend"], self.search()["summary"]["match_count"]), ("scan", 3))
         self.assertEqual(self.case_search(handle), (3, True))
-        marked = self.client.post(
-            "/api/case-db/review-batch",
-            json={
-                "database": handle["database"], "case_id": handle["case_id"], "run_id": self.run_id, "note": "판정 메모",
-                "targets": [{"collection": "files", "locator": "/candidates/1"}], "status": "relevant", "include_in_report": True,
-            },
-        )
+        with closing(sqlite3.connect(handle["database"])) as connection:
+            [(first,)] = connection.execute("SELECT MIN(id) FROM file_record").fetchall()
+        body = {
+            "database": handle["database"], "case_id": handle["case_id"], "run_id": self.run_id, "note": "판정 메모",
+            "targets": [{"collection": "files", "locator": "/candidates/1"}], "status": "relevant", "include_in_report": True,
+        }
+        self.assertEqual(self.client.post("/api/case-db/review-batch", json=body).status_code, 409)
+        body["targets"] = [{"target_type": "file_record", "target_id": str(first + 1)}]
+        marked = self.client.post("/api/case-db/review-batch", json=body)
         self.assertEqual(marked.status_code, 200, marked.text)
 
         answer = self.ensure().json()

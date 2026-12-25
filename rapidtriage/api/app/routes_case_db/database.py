@@ -31,6 +31,7 @@ from ..models import (
     CaseDbSavedSearchRequest,
     RunCaseDbEnsureRequest,
 )
+from ..present_outputs import run_outputs_id
 
 
 def _mark_counts(database_path: Path, case_id: str) -> tuple[dict[str, int], int, int]:
@@ -153,6 +154,7 @@ def ensure_case_database(
             "database": str(database_path),
             "case_id": case_id,
             "case_name": case_name,
+            "outputs_id": run_outputs_id(job),
             "imported": not already_imported,
             "import_result": import_result,
             "storage": storage,

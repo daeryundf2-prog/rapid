@@ -464,12 +464,10 @@ class CollectionAttributionTests(unittest.TestCase):
             self.assertEqual(backend, "scan")
             self.assertEqual(indexed, [("first.txt", "/artifacts/0")])
 
-    def test_a_single_legacy_source_of_the_same_root_still_uses_the_index(self) -> None:
+    def test_a_legacy_source_that_does_not_say_what_it_read_is_not_searched(self) -> None:
         with tempfile.TemporaryDirectory() as tmp_dir:
             summaries = self.import_two(Path(tmp_dir), ("first",), legacy=True)
-            self.assertEqual(self.paths(summaries["first"], use_case_db=True), ("fts", [("first.txt", "/artifacts/0")]))
-            moved = {**summaries["first"], "root": str(Path(tmp_dir) / "elsewhere")}
-            self.assertEqual(self.paths(moved, use_case_db=True)[0], "scan")
+            self.assertEqual(self.paths(summaries["first"], use_case_db=True), ("scan", [("first.txt", "/artifacts/0")]))
 
 
 class MidWordIndexParityTests(unittest.TestCase):
