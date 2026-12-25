@@ -15,6 +15,7 @@ import hashlib
 import io
 import json
 import lzma
+import math
 import mmap
 import re
 import shutil
@@ -337,6 +338,23 @@ def decode_utf16le_string(blob: bytes) -> str:
         return ""
 
 
+def wide_text_strings(blob: bytes, *, min_chars: int, start: int = 0) -> Iterator[str]:
+    """UTF-16LE strings of any language in the two-byte units from ``start`` on: a control character other than tab,
+    LF and CR, a surrogate or U+FFFE/U+FFFF ends one. ``min_chars`` counts the trimmed text."""
+    first: int | None = None
+    end = start + (len(blob) - start) // 2 * 2
+    for cursor in range(start, end + 2, 2):
+        value = int.from_bytes(blob[cursor : cursor + 2], "little") if cursor < end else 0
+        if value in (9, 10, 13) or 32 <= value <= 0xD7FF or 0xE000 <= value <= 0xFFFD:
+            if first is None:
+                first = cursor
+        elif first is not None:
+            text = decode_utf16le_string(blob[first:cursor])
+            if len(text) >= min_chars:
+                yield text
+            first = None
+
+
 def counter_items(counter: Counter[str], limit: int = 25) -> list[dict[str, object]]:
     return [{"value": value, "count": count} for value, count in counter.most_common(limit)]
 
@@ -472,6 +490,25 @@ def regex_candidates(strings: Sequence[str], pattern: re.Pattern[str]) -> list[s
             if candidate not in candidates:
                 candidates.append(candidate)
     return candidates
+
+
+def unique_non_empty(values: Iterable[str]) -> list[str]:
+    """Distinct non-empty values, verbatim and in first-seen order."""
+    return list(dict.fromkeys(value for value in values if value))
+
+
+def int_or_none(value: object) -> int | None:
+    """Whole number of an export or database cell; None for a truth value, a non-finite number and other text."""
+    if isinstance(value, bool) or value is None:
+        return None
+    if isinstance(value, int):
+        return value
+    if isinstance(value, float):
+        return int(value) if math.isfinite(value) else None
+    try:
+        return int(str(value).strip())
+    except ValueError:
+        return None
 
 
 def local_name(tag: str) -> str:

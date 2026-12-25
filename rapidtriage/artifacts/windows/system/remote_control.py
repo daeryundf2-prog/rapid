@@ -7,8 +7,8 @@ import re
 from collections.abc import Mapping, Sequence
 from pathlib import Path
 
+from ..._shared import unique_non_empty
 from .strings import IP_RE
-from .values import unique_preserve_order
 
 REMOTE_CONTROL_SCAN_LIMIT = 2 * 1024 * 1024
 REMOTE_CONTROL_TIMESTAMP_RE = re.compile(
@@ -152,7 +152,7 @@ def remote_control_risk_flags(product: str, profile: Mapping[str, object]) -> li
         flags.append("remote-control-file-transfer-candidate")
     if profile.get("ip_candidates"):
         flags.append("remote-control-ip-candidate")
-    return unique_preserve_order(flags)
+    return unique_non_empty(flags)
 
 
 def remote_control_product_for_path(path: Path) -> str:

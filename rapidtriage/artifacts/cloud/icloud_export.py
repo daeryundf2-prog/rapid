@@ -1,81 +1,27 @@
-"""iCloud export review profile and parser manifest."""
+"""iCloud export review profile and row pivots."""
 
 from __future__ import annotations
 
 from collections.abc import Mapping
 
-from .._shared import mapping_field, optional_text, stable_text_or_json_sha256
-from .values import present_pivots, text_fields
+from .values import present_pivots
 
-
-def build_icloud_export_parser_manifest(
-    *,
-    artifact_type: str,
-    service: str,
-    source_index: int,
-    source_hashes: Mapping[str, str],
-    source_path: str,
-    details: Mapping[str, object],
-) -> dict[str, object]:
-    """Apple/iCloud export source manifest."""
-    review_profile = mapping_field(details, "icloud_export_review_profile")
-    product_family = optional_text(review_profile.get("product_family")) or icloud_product_family(
-        service=service,
-        artifact_type=artifact_type,
-        source_path=source_path,
-    )
-    row_pivots = text_fields(
-        details,
-        (
-            "account_email",
-            "account_name",
-            "file_id",
-            "file_name",
-            "message_id",
-            "subject",
-            "timestamp",
-            "mime_type",
-            "owner",
-            "url_sha256",
-            "archive_entry_name",
-            "archive_json_row_index",
-            "archive_csv_row_index",
-            "csv_row_index",
-        ),
-    )
-    row_payload = {
-        "artifact_type": artifact_type,
-        "service": service,
-        "product_family": product_family,
-        "source_index": source_index,
-        "source_path": source_path,
-        "source_sha256": source_hashes.get("sha256", ""),
-        "row_pivots": row_pivots,
-        "body_sha256": optional_text(details.get("body_sha256")),
-        "url_sha256": optional_text(details.get("url_sha256")),
-    }
-    manifest: dict[str, object] = {
-        "manifest_version": "icloud-export-parser-manifest-v1",
-        "artifact_type": artifact_type,
-        "service": service or "unknown",
-        "product_family": product_family,
-        "source_path": source_path,
-        "source_index": source_index,
-        "source_sha256": source_hashes.get("sha256", ""),
-        "row_citation": {
-            **row_payload,
-            "row_hash": stable_text_or_json_sha256(row_payload),
-            "source_viewer_locator": {
-                "viewer": "icloud-export-product-row",
-                "source_path": source_path,
-                "source_index": source_index,
-                "product_family": product_family,
-                "row_pivots": row_pivots,
-            },
-        },
-    }
-    manifest["manifest_sha256"] = stable_text_or_json_sha256(manifest)
-    return manifest
+ICLOUD_EXPORT_ROW_PIVOTS = (
+    "account_email",
+    "account_name",
+    "file_id",
+    "file_name",
+    "message_id",
+    "subject",
+    "timestamp",
+    "mime_type",
+    "owner",
+    "url_sha256",
+    "archive_entry_name",
+    "archive_json_row_index",
+    "archive_csv_row_index",
+    "csv_row_index",
+)
 
 
 def icloud_export_review_profile(

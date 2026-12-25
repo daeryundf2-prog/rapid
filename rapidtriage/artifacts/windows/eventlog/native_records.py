@@ -16,6 +16,7 @@ from ....core.models import ArtifactRecord
 from ..._shared import (
     counter_items,
     file_hashes,
+    filetime_to_iso,
     mapping_field,
     read_u16,
     read_u64,
@@ -106,7 +107,6 @@ from .values import (
     evtx_filetime_status,
     extract_utf16le_strings,
     filetime_now_plus_one_day,
-    filetime_to_iso,
     filetime_to_iso_100ns,
     list_field,
     normalize_timestamp,

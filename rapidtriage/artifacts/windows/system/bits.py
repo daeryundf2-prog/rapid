@@ -10,7 +10,13 @@ from pathlib import Path
 
 from ....core.models import ArtifactRecord
 from ....core.sqlite_snapshot import DatabaseCopy
-from ..._shared import hashed_source_or_refusal, read_prefix, regex_candidates
+from ..._shared import (
+    hashed_source_or_refusal,
+    read_prefix,
+    regex_candidates,
+    sqlite_table_names,
+    unique_non_empty,
+)
 from ..._walk import sorted_evidence_files
 from ..common import isoformat_from_timestamp, open_sqlite_snapshot
 from .constants import PROVIDER_NAME
@@ -26,7 +32,7 @@ from .strings import (
     extract_utf16_strings,
     unique_strings,
 )
-from .values import source_details, unique_preserve_order
+from .values import source_details
 
 BITS_QMGR_SCAN_LIMIT = 16 * 1024 * 1024
 BITS_QMGR_CANDIDATE_LIMIT = 200
@@ -154,13 +160,7 @@ def bits_qmgr_sqlite_profile(path: Path, database_copy: DatabaseCopy) -> tuple[d
     try:
         with open_sqlite_snapshot(path, database_copy=database_copy) as connection:
             blob = read_prefix(database_copy.path, BITS_QMGR_SCAN_LIMIT)
-            table_names = [
-                str(row[0])
-                for row in connection.execute(
-                    "SELECT name FROM sqlite_master WHERE type='table' AND name NOT LIKE 'sqlite!_%' ESCAPE '!' ORDER BY name"
-                ).fetchall()
-                if safe_sqlite_identifier(str(row[0]))
-            ][:BITS_QMGR_SQLITE_TABLE_LIMIT]
+            table_names = [name for name in sqlite_table_names(connection) if safe_sqlite_identifier(name)][:BITS_QMGR_SQLITE_TABLE_LIMIT]
             candidates: list[dict[str, object]] = []
             table_profiles = []
             for table_name in table_names:
@@ -228,8 +228,8 @@ def bits_qmgr_row_candidate(table_name: str, selected: list[str], row: sqlite3.R
         "rowid": int(rowid),
         "columns": selected,
         "values": row_values,
-        "url_candidates": unique_preserve_order([*url_columns, *regex_candidates([row_text], URL_RE)])[:10],
-        "path_candidates": unique_preserve_order([*path_columns, *regex_candidates([row_text], WINDOWS_PATH_RE)])[:10],
+        "url_candidates": unique_non_empty([*url_columns, *regex_candidates([row_text], URL_RE)])[:10],
+        "path_candidates": unique_non_empty([*path_columns, *regex_candidates([row_text], WINDOWS_PATH_RE)])[:10],
         "owner_candidates": bits_column_values(row_values, ("owner", "user", "account", "sid")),
         "state_candidates": bits_column_values(row_values, ("state", "status", "priority", "type")),
         "job_id_candidates": bits_column_values(row_values, ("job", "id", "name", "display")),

@@ -8,6 +8,7 @@ from pathlib import Path
 
 from ....core.audit import compute_sha256
 from ....core.models import ArtifactRecord
+from ..._shared import unique_non_empty
 from ..._walk import sorted_evidence_files
 from ..common import isoformat_from_timestamp
 from ..registry_depth import unescape_reg_string
@@ -15,7 +16,7 @@ from .constants import (
     PROVIDER_NAME,
 )
 from .source_references import with_source_references
-from .values import read_bounded_text, read_lines, source_details, unique_preserve_order
+from .values import read_bounded_text, read_lines, source_details
 
 DEFENDER_SUPPORT_ROOT = ("ProgramData", "Microsoft", "Windows Defender", "Support")
 DEFENDER_POLICY_SCAN_LIMIT = 1024 * 1024
@@ -227,7 +228,7 @@ def defender_policy_risk_flags(profile: Mapping[str, object]) -> list[str]:
         flags.append("defender-protection-disabled-candidate")
     if profile.get("tamper_entries"):
         flags.append("defender-tamper-setting-candidate")
-    return unique_preserve_order(flags)
+    return unique_non_empty(flags)
 
 
 DEFENDER_INTERESTING_EXCERPT_LIMIT = 25

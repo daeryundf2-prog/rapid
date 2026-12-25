@@ -9,7 +9,8 @@ from ..constants import (
     EXTENDED_MESSENGER_REVIEW_SERVICES,
 )
 from ..helpers import (
-    classify_extended_messenger_attachment,
+    EXTENDED_MESSENGER_MEDIA_CLASSES,
+    classify_media,
     extended_messenger_source_track,
     first_value,
 )
@@ -64,7 +65,7 @@ def extended_messenger_message_review_profile(
         "account_or_actor_attribution_present": bool(account_or_actor),
         "recipient_or_peer_attribution_present": bool(recipient_or_peer),
         "attachment_metadata_present": bool(media_reference or attachment_name),
-        "attachment_class": classify_extended_messenger_attachment(media_reference, attachment_name),
+        "attachment_class": classify_media(media_reference, attachment_name, EXTENDED_MESSENGER_MEDIA_CLASSES),
         "attachment_local_bytes_verified": False,
         "reaction_present": bool(reaction),
         "read_state_present": bool(read_state),

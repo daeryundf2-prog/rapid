@@ -2,11 +2,9 @@
 
 from __future__ import annotations
 
-from collections.abc import Mapping, Sequence
+from collections.abc import Mapping
 
 from .field_aliases import BROWSER_STORAGE_FIELD_ALIASES, BROWSER_TIMELINE_FIELD_ALIASES
-from .field_diff import build_field_index, compare_ntfs_field_indexes
-from .limits import MAX_BROWSER_FIELD_DIFF_ROWS
 from .normalize import (
     first_value,
     normalize_boolish,
@@ -17,15 +15,6 @@ from .normalize import (
     ntfs_int_value,
     ntfs_path_value,
 )
-
-
-def browser_storage_field_index(rows: Sequence[Mapping[str, object]]) -> dict[str, dict[str, str]]:
-    return build_field_index(
-        rows,
-        limit=MAX_BROWSER_FIELD_DIFF_ROWS,
-        key_variants=browser_storage_key_variants,
-        normalized_fields=browser_storage_normalized_fields,
-    )
 
 
 def browser_storage_key_variants(row: Mapping[str, object]) -> list[str]:
@@ -65,15 +54,6 @@ def browser_storage_normalized_fields(row: Mapping[str, object]) -> dict[str, st
     return fields
 
 
-def browser_timeline_field_index(rows: Sequence[Mapping[str, object]]) -> dict[str, dict[str, str]]:
-    return build_field_index(
-        rows,
-        limit=MAX_BROWSER_FIELD_DIFF_ROWS,
-        key_variants=browser_timeline_key_variants,
-        normalized_fields=browser_timeline_normalized_fields,
-    )
-
-
 def browser_timeline_key_variants(row: Mapping[str, object]) -> list[str]:
     browser = normalize_windows_identity(first_value(row, BROWSER_TIMELINE_FIELD_ALIASES["browser"]))
     profile = normalize_windows_identity(first_value(row, BROWSER_TIMELINE_FIELD_ALIASES["profile"]))
@@ -109,31 +89,3 @@ def browser_timeline_normalized_fields(row: Mapping[str, object]) -> dict[str, s
         if value:
             fields[canonical] = value
     return fields
-
-
-def compare_browser_storage_fields(
-    rapid_dataset: Mapping[str, object],
-    reference_dataset: Mapping[str, object],
-) -> dict[str, object]:
-    return compare_ntfs_field_indexes(
-        rapid_dataset,
-        reference_dataset,
-        index_key="browser_storage_field_index",
-        mode="browser-cache-session-extension-sync-storage-field-diff",
-        key_name="browser_storage_key",
-        row_limit=MAX_BROWSER_FIELD_DIFF_ROWS,
-    )
-
-
-def compare_browser_timeline_fields(
-    rapid_dataset: Mapping[str, object],
-    reference_dataset: Mapping[str, object],
-) -> dict[str, object]:
-    return compare_ntfs_field_indexes(
-        rapid_dataset,
-        reference_dataset,
-        index_key="browser_timeline_field_index",
-        mode="browser-unified-timeline-field-diff",
-        key_name="browser_timeline_key",
-        row_limit=MAX_BROWSER_FIELD_DIFF_ROWS,
-    )

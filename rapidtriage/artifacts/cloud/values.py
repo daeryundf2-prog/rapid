@@ -250,6 +250,17 @@ def text_fields(source: Mapping[str, object], keys: Iterable[str]) -> dict[str, 
     return {key: text for key in keys if (text := optional_text(source.get(key)))}
 
 
+ARCHIVE_ENTRY_FIELDS = (
+    "source_format", "archive_entry_name", "archive_entry_index",
+    "archive_entry_crc32", "archive_entry_size", "archive_entry_modified_at",
+)
+
+
+def archive_entry_fields(row: Mapping[str, object], *index_fields: str) -> dict[str, object]:
+    """The archive entry a row was read from and its place there, as far as the row names them."""
+    return {field: row[field] for field in (*ARCHIVE_ENTRY_FIELDS, *index_fields) if field in row}
+
+
 def present_pivots(details: Mapping[str, object], expected: Iterable[str]) -> list[str]:
     return [
         pivot

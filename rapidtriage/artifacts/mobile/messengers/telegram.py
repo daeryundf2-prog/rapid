@@ -5,7 +5,7 @@ from __future__ import annotations
 from collections.abc import Mapping, Sequence
 
 from ..._shared import optional_text
-from ..helpers import classify_telegram_media, first_value
+from ..helpers import TELEGRAM_MEDIA_CLASSES, classify_media, first_value
 
 
 def telegram_message_review_profile(
@@ -38,7 +38,7 @@ def telegram_message_review_profile(
         "dialog_id_present": bool(dialog_id),
         "author_present": bool(author),
         "media_cache_metadata_present": bool(media_reference or attachment_name),
-        "media_class": classify_telegram_media(media_reference, attachment_name),
+        "media_class": classify_media(media_reference, attachment_name, TELEGRAM_MEDIA_CLASSES),
         "media_local_bytes_verified": False,
         "reaction_present": bool(reaction),
         "edited_state_present": bool(edit_state),

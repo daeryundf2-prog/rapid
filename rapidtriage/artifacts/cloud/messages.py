@@ -10,6 +10,7 @@ from ..email.values import strip_html
 from .classification import service_from_path
 from .row_checks import cloud_text_risk_flags, cloud_validation_checks
 from .values import (
+    archive_entry_fields,
     cloud_time_fields,
     first_value,
     flag_value,
@@ -253,20 +254,7 @@ def normalize_cloud_message(row: Mapping[str, object], *, source_path: str, orde
     reaction_profile = teams_reaction_review_profile(row)
     message_profile = teams_message_review_profile(row, source_path=source_path, order=order)
     collaboration_profile = collaboration_message_review_profile(row, service=service, source_path=source_path)
-    archive_fields = {
-        key: row[key]
-        for key in (
-            "source_format",
-            "archive_entry_name",
-            "archive_entry_index",
-            "archive_entry_crc32",
-            "archive_entry_size",
-            "archive_entry_modified_at",
-            "archive_json_row_index",
-            "archive_csv_row_index",
-        )
-        if key in row
-    }
+    archive_fields = archive_entry_fields(row, "archive_json_row_index", "archive_csv_row_index")
     validation_checks = cloud_validation_checks(row, required=("createdDateTime", "messageText", "body", "id"))
     validation_checks.update(
         {

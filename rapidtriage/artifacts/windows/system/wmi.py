@@ -9,7 +9,7 @@ from pathlib import Path
 from ....core.audit import compute_sha256
 from ....core.models import ArtifactRecord
 from ....core.wmi import WMI_COMMAND
-from ..._shared import read_prefix, regex_candidates
+from ..._shared import read_prefix, regex_candidates, unique_non_empty
 from ..._walk import sorted_evidence_files
 from ..common import isoformat_from_timestamp
 from ..execution import (
@@ -23,7 +23,7 @@ from .constants import (
 )
 from .source_references import with_source_references
 from .strings import URL_RE, WINDOWS_PATH_RE, unique_strings
-from .values import source_details, unique_preserve_order
+from .values import source_details
 
 WMI_REPOSITORY_ROOT = ("Windows", "System32", "wbem", "Repository")
 WMI_REPOSITORY_NAMES = {"OBJECTS.DATA", "INDEX.BTR", "MAPPING.VER"}
@@ -126,7 +126,7 @@ def collect_wmi_repository(root: Path) -> Iterable[ArtifactRecord]:
                 "persistence_candidate_shown": len(shown),
                 "persistence_candidate_limit": WMI_PERSISTENCE_CANDIDATE_LIMIT,
                 "persistence_candidate_truncated": len(candidates) > WMI_PERSISTENCE_CANDIDATE_LIMIT,
-                "persistence_marker_kinds": unique_preserve_order([str(row["marker_kind"]) for row in candidates]),
+                "persistence_marker_kinds": unique_non_empty([str(row["marker_kind"]) for row in candidates]),
                 "note": "WMI repository file inventoried with bounded string pivots for persistence review; validate findings with a dedicated WMI repository parser.",
             }),
         )
@@ -300,7 +300,7 @@ def wmi_persistence_candidates(occurrences: Sequence[Mapping[str, object]]) -> l
                 "property_marker_hits": properties,
                 "nearby_strings": [value[:WMI_PERSISTENCE_PREVIEW_CHARS] for value in window[:WMI_PERSISTENCE_NEARBY_LIMIT]],
                 "nearby_string_count": len(window),
-                "risk_flags": unique_preserve_order(risk_flags),
+                "risk_flags": unique_non_empty(risk_flags),
                 "parser_confidence": "high" if (wql or commands or script) else ("medium" if properties else "low"),
             }
         )
@@ -338,7 +338,7 @@ def wmi_repository_pivots(
     path_candidates = regex_candidates(strings, WINDOWS_PATH_RE)[:50]
     url_candidates = regex_candidates(strings, URL_RE)[:50]
     risk_flags = [f"wmi-string:{term}" for term in WMI_PERSISTENCE_TERMS if any(term in value.lower() for value in strings)]
-    marker_kinds = unique_preserve_order([str(row.get("marker_kind") or "") for row in candidates])
+    marker_kinds = unique_non_empty([str(row.get("marker_kind") or "") for row in candidates])
     risk_flags.extend(f"wmi-persistence:{kind}" for kind in marker_kinds if kind)
     validation_checks = {
         "repository_file_readable": bool(blob),

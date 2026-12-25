@@ -19,7 +19,7 @@ from rapidtriage.artifacts.windows.browser import (
     collect_webcachev01_artifacts,
 )
 from rapidtriage.artifacts.windows.browser_cache import (
-    CacheBudget,
+    EntryBudget,
     chromium_cache_directories,
     decode_blockfile_directory,
     decode_simple_cache_directory,
@@ -88,7 +88,7 @@ class SimpleCacheTests(unittest.TestCase):
         with tempfile.TemporaryDirectory() as temp:
             directory = Path(temp) / "Cache_Data"
             expected = write_simple_cache(directory)
-            result = decode_simple_cache_directory(directory, CacheBudget(), cache_format="chromium-simple")
+            result = decode_simple_cache_directory(directory, EntryBudget(), cache_format="chromium-simple")
             self.assertEqual(result.error_count, 0, result.error_samples)
             self.assertEqual(len(result.entries), 10)
             entries = {entry["url"]: entry for entry in result.entries}
@@ -110,7 +110,7 @@ class SimpleCacheTests(unittest.TestCase):
         with tempfile.TemporaryDirectory() as temp:
             directory = Path(temp) / "cache"
             expected = write_cache_storage(directory)
-            result = decode_simple_cache_directory(directory, CacheBudget(), cache_format="chromium-cachestorage")
+            result = decode_simple_cache_directory(directory, EntryBudget(), cache_format="chromium-cachestorage")
             (entry,) = result.entries
             self.assertEqual(entry["url"], expected["url"])
             self.assertEqual(entry["http_status"], 200)
@@ -132,7 +132,7 @@ class BlockfileTests(unittest.TestCase):
         with tempfile.TemporaryDirectory() as temp:
             directory = Path(temp) / "Cache_Data"
             expected = write_blockfile_cache(directory)
-            result = decode_blockfile_directory(directory, CacheBudget())
+            result = decode_blockfile_directory(directory, EntryBudget())
             self.assertEqual(result.error_count, 0, result.error_samples)
             self.assertEqual(len(result.entries), 10)
             entries = {entry["url"]: entry for entry in result.entries}
@@ -165,7 +165,7 @@ class BlockfileTests(unittest.TestCase):
             expected = write_blockfile_cache(directory)
             external = next(directory.glob("f_*"))
             external.write_bytes(external.read_bytes()[:100])
-            result = decode_blockfile_directory(directory, CacheBudget())
+            result = decode_blockfile_directory(directory, EntryBudget())
             entry = next(item for item in result.entries if item["url"] == expected[3]["url"])
             self.assertIsNone(entry["body_sha256"])
             self.assertEqual(entry["body_hash_scope"], f"short-read-100-of-{expected[3]['body_size']}-bytes")
@@ -176,7 +176,7 @@ class BlockfileTests(unittest.TestCase):
             write_blockfile_cache(directory)
             (directory / "index").write_bytes(b"\x00" * 16)
             self.assertTrue(browser_cache.is_blockfile_directory(directory))
-            result = decode_blockfile_directory(directory, CacheBudget())
+            result = decode_blockfile_directory(directory, EntryBudget())
             self.assertEqual(len(result.entries), 10)
             self.assertTrue(all(entry["recovery_method"] == "carved" for entry in result.entries))
             self.assertEqual(result.error_count, 1)  # the unreadable index itself
@@ -187,7 +187,7 @@ class CapsAndCorruptionTests(unittest.TestCase):
         with tempfile.TemporaryDirectory() as temp:
             write_simple_cache(Path(temp) / "a")
             write_blockfile_cache(Path(temp) / "b")
-            budget = CacheBudget(cap=12)
+            budget = EntryBudget(cap=12)
             first = decode_simple_cache_directory(Path(temp) / "a", budget, cache_format="chromium-simple")
             second = decode_blockfile_directory(Path(temp) / "b", budget)
             self.assertEqual((len(first.entries), len(second.entries)), (10, 2))
@@ -199,7 +199,7 @@ class CapsAndCorruptionTests(unittest.TestCase):
             directory = Path(temp) / "c"
             write_simple_cache(directory)
             with mock.patch.object(browser_cache, "MAX_BODY_READ_BYTES", 16):
-                result = decode_simple_cache_directory(directory, CacheBudget(), cache_format="chromium-simple")
+                result = decode_simple_cache_directory(directory, EntryBudget(), cache_format="chromium-simple")
             entry = result.entries[0]
             self.assertIsNone(entry["body_sha256"])
             self.assertIsNotNone(entry["body_prefix_sha256"])
@@ -215,7 +215,7 @@ class CapsAndCorruptionTests(unittest.TestCase):
             path = directory / names[1]
             path.write_bytes(path.read_bytes()[:-10])  # truncated EOF
             (directory / "ffffffffffffffff_0").write_bytes(b"short")
-            result = decode_simple_cache_directory(directory, CacheBudget(), cache_format="chromium-simple")
+            result = decode_simple_cache_directory(directory, EntryBudget(), cache_format="chromium-simple")
             self.assertEqual(len(result.entries), 8)
             self.assertEqual(result.error_count, 3)
             self.assertEqual(len(result.error_samples), 3)
@@ -232,7 +232,7 @@ class CapsAndCorruptionTests(unittest.TestCase):
             (directory / "data_1").write_bytes(bytes(data1))
             index[368 + 4 * 200 : 368 + 4 * 201] = (0x80000000 | (2 << 28) | (1 << 16) | garbage_block).to_bytes(4, "little")
             (directory / "index").write_bytes(bytes(index))
-            result = decode_blockfile_directory(directory, CacheBudget())
+            result = decode_blockfile_directory(directory, EntryBudget())
             self.assertEqual(len(result.entries), 10)
             self.assertEqual(result.error_count, 1)
 
@@ -620,7 +620,7 @@ class R2FixRegressionTests(unittest.TestCase):
             offset = 8192 + (head & 0xFFFF) * 256
             struct.pack_into("<i", data1, offset + 20, 99)  # implausible state on the chain head
             (directory / "data_1").write_bytes(bytes(data1))
-            result = decode_blockfile_directory(directory, CacheBudget())
+            result = decode_blockfile_directory(directory, EntryBudget())
             urls = {entry["url"] for entry in result.entries}
             self.assertEqual(result.error_count, 1)
             self.assertNotIn(expected[1]["url"], urls)
@@ -731,7 +731,7 @@ class R2FixRegressionTests(unittest.TestCase):
             padded = meta + b"\x00" * (browser_cache.MAX_STREAM0_BYTES + 10)
             padded = struct.pack("<I", len(padded) - 4) + padded[4:]
             (directory / "0000000000000003_0").write_bytes(simple_entry("https://c.example.com/x", padded, b"body"))
-            result = decode_simple_cache_directory(directory, CacheBudget(), cache_format="chromium-simple")
+            result = decode_simple_cache_directory(directory, EntryBudget(), cache_format="chromium-simple")
             self.assertEqual(result.error_count, 0, result.error_samples)
             entries = {str(entry["url"])[:22]: entry for entry in result.entries}
             self.assertEqual(entries["https://a.example.com/"]["body_size"], 4)
@@ -747,7 +747,7 @@ class R2FixRegressionTests(unittest.TestCase):
             long_url = "https://long.example.com/" + "p" * 300
             write_blockfile_cache(directory, urls=["https://short.example.com/", long_url])
             (directory / "index").write_bytes(b"\x00" * 16)
-            result = decode_blockfile_directory(directory, CacheBudget())
+            result = decode_blockfile_directory(directory, EntryBudget())
             self.assertEqual({entry["url"] for entry in result.entries}, {"https://short.example.com/", long_url})
 
     def test_cache_storage_under_webstorage_buckets_is_discovered(self) -> None:

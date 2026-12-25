@@ -31,76 +31,16 @@ if hasattr(_sys.stderr, "reconfigure"):
     _sys.stderr.reconfigure(encoding="utf-8")
 
 import argparse
-import json
 import sys
-from collections import Counter
 from pathlib import Path
 
 REPO_ROOT = Path(__file__).resolve().parents[1]
 if str(REPO_ROOT) not in sys.path:
     sys.path.insert(0, str(REPO_ROOT))
 
-from rapidtriage.artifacts.windows.ese_native import EseDatabase
 from rapidtriage.core.audit import compute_sha256
-from scripts.ese_row_diff import canon_row, compare_table_rows
-
-MAX_COMPARE_ROWS_PER_TABLE = 250_000
-
-
-def rapid_side(path: Path) -> dict[str, object]:
-    blob = path.read_bytes()
-    db = EseDatabase(blob)
-    tables: dict[str, dict[str, object]] = {}
-    for table in db.tables:
-        column_names = [column.name for column in table.columns]
-        datetime_columns = {column.name for column in table.columns if column.coltyp == 8}
-        rows: Counter[str] = Counter()
-        count = 0
-        truncated = False
-        for node, row, _markers in db.iter_table_rows(table):
-            if count >= MAX_COMPARE_ROWS_PER_TABLE:
-                truncated = True
-                break
-            rows[canon_row(row, column_names, datetime_columns)] += 1
-            count += 1
-        tables[table.name] = {"rows": rows, "row_count": count, "truncated": truncated}
-    return {
-        "tables": tables,
-        "page_size": db.page_size,
-        "page_count": db.page_count,
-        "limitations": list(db.limitations),
-        "errors": list(db.errors),
-    }
-
-
-def trusted_side(path: Path) -> dict[str, object]:
-    from dissect.esedb import EseDB
-
-    tables: dict[str, dict[str, object]] = {}
-    table_errors: list[dict[str, str]] = []
-    with path.open("rb") as handle:
-        db = EseDB(handle)
-        for table in db.tables():
-            name = table.name
-            column_names = list(table.column_names)
-            datetime_columns = {
-                column.name for column in table.columns if getattr(getattr(column, "type", None), "value", None) == 8
-            }
-            rows: Counter[str] = Counter()
-            count = 0
-            truncated = False
-            try:
-                for record in table.records():
-                    if count >= MAX_COMPARE_ROWS_PER_TABLE:
-                        truncated = True
-                        break
-                    row = {column: record.get(column) for column in column_names}
-                    rows[canon_row(row, column_names, datetime_columns)] += 1
-                    count += 1
-            except Exception as exc:
-                table_errors.append({"name": name, "error": repr(exc)[:160]})
-            tables[name] = {"rows": rows, "row_count": count, "truncated": truncated}
-    return {"tables": tables, "table_errors": table_errors}
+from scripts.ese_row_diff import compare_table_rows, rapid_tables, trusted_tables
+from scripts.reference_rows import read_side, write_report
 
 
 def main(argv: list[str] | None = None) -> int:
@@ -113,16 +53,8 @@ def main(argv: list[str] | None = None) -> int:
     digest = compute_sha256(args.edb)
 
     errors: list[str] = []
-    try:
-        rapid = rapid_side(args.edb)
-    except Exception as exc:
-        errors.append(f"rapid: {exc!r}"[:200])
-        rapid = {"tables": {}, "limitations": [], "errors": []}
-    try:
-        trusted = trusted_side(args.edb)
-    except Exception as exc:
-        errors.append(f"trusted: {exc!r}"[:200])
-        trusted = {"tables": {}, "table_errors": []}
+    rapid = read_side("rapid", lambda: rapid_tables(args.edb), {"tables": {}, "limitations": [], "errors": []}, errors)
+    trusted = read_side("trusted", lambda: trusted_tables(args.edb), {"tables": {}, "table_errors": []}, errors)
 
     table_reports, matched_rows, trusted_total, rapid_total = compare_table_rows(rapid["tables"], trusted["tables"])
 
@@ -154,18 +86,12 @@ def main(argv: list[str] | None = None) -> int:
         "row_field_agreement": round(matched_rows / trusted_total, 6) if trusted_total else None,
         "errors": errors,
     }
-    args.output.parent.mkdir(parents=True, exist_ok=True)
-    args.output.write_text(json.dumps(report, ensure_ascii=False, indent=2) + "\n", encoding="utf-8")
-    if args.json:
-        print(json.dumps(report, ensure_ascii=False, indent=2))
-    else:
-        print(
-            f"tables={report['table_count_rapid']}/{report['table_count_trusted']} "
-            f"rows={rapid_total}/{trusted_total} matched={matched_rows} "
-            f"agreement={report['row_field_agreement']}"
-        )
-        print(f"-> {args.output}")
-    return 0
+    return write_report(
+        report, args.output, args.json,
+        f"tables={report['table_count_rapid']}/{report['table_count_trusted']} "
+        f"rows={rapid_total}/{trusted_total} matched={matched_rows} "
+        f"agreement={report['row_field_agreement']}",
+    )
 
 
 if __name__ == "__main__":

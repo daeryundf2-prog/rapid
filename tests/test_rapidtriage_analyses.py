@@ -1433,7 +1433,7 @@ class AnalysisApiTests(unittest.TestCase):
     def test_join_index_single_flight_and_too_large(self) -> None:
         state = self.run_ntfs()
         rows_path = self.run_dir / "analyses" / state["analysis_id"] / "rows.jsonl"
-        cache = files_ntfs.NtfsIndexCache()
+        cache = files_ntfs.NtfsIndexCache(1)
         real_build = files_ntfs.build_ntfs_index
         gate = threading.Event()
 
@@ -1442,7 +1442,7 @@ class AnalysisApiTests(unittest.TestCase):
             return real_build(*args)
 
         results: list[object] = []
-        with patch.object(files_ntfs, "build_ntfs_index", slow_build):
+        with patch.object(files_ntfs, "build_ntfs_index", side_effect=slow_build) as build:
             threads = [threading.Thread(target=lambda: results.append(cache.get("r", "a", rows_path))) for _ in range(4)]
             for thread in threads:
                 thread.start()
@@ -1450,7 +1450,7 @@ class AnalysisApiTests(unittest.TestCase):
             gate.set()
             for thread in threads:
                 thread.join(10)
-        self.assertEqual(cache.builds, 1)
+        self.assertEqual(build.call_count, 1)
         self.assertEqual(len({id(item) for item in results}), 1)
         with patch.object(files_ntfs, "INDEX_MAX_BYTES", 10):
             join = self.client.get(f"/api/runs/{self.run_id}/files", params={"limit": 5}).json()["ntfs_join"]

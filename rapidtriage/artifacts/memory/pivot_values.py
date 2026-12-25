@@ -127,13 +127,6 @@ def printable_preview(value: str) -> str:
     return " ".join(redacted.split())[:320]
 
 
-def trim_indicator(value: bytes) -> bytes:
-    for separator in (b"\x00", b'"', b"'", b"<", b">", b" "):
-        if separator in value:
-            value = value.split(separator, 1)[0]
-    return value.rstrip(b".,);]")
-
-
 def redact_secret(value: str) -> str:
     if len(value) <= 13:
         return "***"
@@ -318,12 +311,6 @@ def valid_ipv4(value: str) -> bool:
     except ValueError:
         return False
     return address.version == 4
-
-
-def byte_context_preview(data: bytes, start: int, end: int) -> str:
-    context_start = max(0, start - MEMORY_URL_CONTEXT_CHARS)
-    context_end = min(len(data), end + MEMORY_URL_CONTEXT_CHARS)
-    return printable_preview(data[context_start:context_end].decode("latin-1", errors="ignore"))
 
 
 def text_context_preview(text: str, start: int, end: int) -> str:

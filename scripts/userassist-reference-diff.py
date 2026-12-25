@@ -29,7 +29,6 @@ if hasattr(_sys.stderr, "reconfigure"):
 
 import argparse
 import hashlib
-import json
 import sys
 from pathlib import Path
 
@@ -38,7 +37,7 @@ if str(REPO_ROOT) not in sys.path:
     sys.path.insert(0, str(REPO_ROOT))
 
 from rapidtriage.artifacts.windows.execution import build_native_userassist_records
-from scripts.reference_rows import canon_utc_ms
+from scripts.reference_rows import canon_utc_ms, read_side, write_report
 
 
 def _canon_name(value: object) -> str:
@@ -97,16 +96,8 @@ def main(argv: list[str] | None = None) -> int:
     digest = hashlib.sha256(args.ntuser.read_bytes()).hexdigest()
 
     errors: list[str] = []
-    try:
-        rapid = rapid_side(args.ntuser)
-    except Exception as exc:
-        errors.append(f"rapid: {exc!r}"[:200])
-        rapid = {"rows": {}}
-    try:
-        trusted = trusted_side(args.ntuser)
-    except Exception as exc:
-        errors.append(f"trusted: {exc!r}"[:200])
-        trusted = {"rows": {}, "raw_count": 0}
+    rapid = read_side("rapid", lambda: rapid_side(args.ntuser), {"rows": {}}, errors)
+    trusted = read_side("trusted", lambda: trusted_side(args.ntuser), {"rows": {}, "raw_count": 0}, errors)
 
     rapid_rows: dict[str, dict[str, object]] = rapid["rows"]
     trusted_rows: dict[str, dict[str, object]] = trusted["rows"]
@@ -157,18 +148,12 @@ def main(argv: list[str] | None = None) -> int:
         "timestamp_normalization": "utc millisecond truncation",
         "errors": errors,
     }
-    args.output.parent.mkdir(parents=True, exist_ok=True)
-    args.output.write_text(json.dumps(report, ensure_ascii=False, indent=2) + "\n", encoding="utf-8")
-    if args.json:
-        print(json.dumps(report, ensure_ascii=False, indent=2))
-    else:
-        print(
-            f"trusted_raw={trusted.get('raw_count', 0)} trusted_deduped={len(trusted_rows)} "
-            f"rapid_rows={len(rapid_rows)} recall={report['row_recall']} "
-            f"precision={report['row_precision']} field_matched={matched}"
-        )
-        print(f"-> {args.output}")
-    return 0
+    return write_report(
+        report, args.output, args.json,
+        f"trusted_raw={trusted.get('raw_count', 0)} trusted_deduped={len(trusted_rows)} "
+        f"rapid_rows={len(rapid_rows)} recall={report['row_recall']} "
+        f"precision={report['row_precision']} field_matched={matched}",
+    )
 
 
 if __name__ == "__main__":

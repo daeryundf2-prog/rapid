@@ -11,14 +11,13 @@ from ..artifacts.email_external import (
 )
 from ..artifacts.media import MediaImageProvider
 from ..core.artifacts import media_hash_audit_files
-from ..core.audit import audit_path_for, write_audit_record
 from ..core.compare import CompareError, compare_many_paths, compare_paths
-from ..core.docs import build_manifest, run_docs_search, write_result
+from ..core.docs import build_manifest, run_docs_search
 from ..core.extract import DEFAULT_EXTRACT_MANIFEST_NAME, ExtractError, run_extract
 from ..core.files import FileScanError, build_known_good_index_payload, run_files_scan
 from ..core.input_root import resolve_input_root
 from ..core.textnorm import normalize_search_text
-from .helpers import print_json, resolved_path
+from .helpers import print_json, resolved_path, write_audited_result
 
 
 def _manifest_media_audit(manifest):
@@ -42,10 +41,8 @@ def handle_docs(args: argparse.Namespace, parser: argparse.ArgumentParser, rule_
             rule_set=rule_set,
             manifest=manifest,
         )
-        write_result(payload, output)
-        audit_output = audit_path_for(output)
-        write_audit_record(
-            audit_output,
+        audit_output = write_audited_result(
+            payload, output,
             command="docs",
             media_hash_files=_manifest_media_audit(manifest),
             options={
@@ -72,10 +69,8 @@ def handle_manifest(args: argparse.Namespace, parser: argparse.ArgumentParser, r
         output = resolved_path(args.output)
         profile = args.media_hash_profile or "evidence"
         payload = build_manifest(input_root, [], media_hash_profile=profile)
-        write_result(payload, output)
-        audit_output = audit_path_for(output)
-        write_audit_record(
-            audit_output,
+        audit_output = write_audited_result(
+            payload, output,
             command="manifest",
             media_hash_files=_manifest_media_audit(payload),
             options={"keywords": [], "output": str(output), "input_kind": args.input_kind, "media_hash_profile": profile},
@@ -110,10 +105,8 @@ def handle_files(args: argparse.Namespace, parser: argparse.ArgumentParser, rule
             )
         except FileScanError as exc:
             parser.error(str(exc))
-        write_result(payload, output)
-        audit_output = audit_path_for(output)
-        write_audit_record(
-            audit_output,
+        audit_output = write_audited_result(
+            payload, output,
             command="files",
             options={
                 "categories": args.category or [],
@@ -166,10 +159,8 @@ def handle_extract(args: argparse.Namespace, parser: argparse.ArgumentParser, ru
             )
         except ExtractError as exc:
             parser.error(str(exc))
-        write_result(payload, manifest_output)
-        audit_output = audit_path_for(manifest_output)
-        write_audit_record(
-            audit_output,
+        audit_output = write_audited_result(
+            payload, manifest_output,
             command="extract",
             options={
                 "manifest": str(manifest_output),
@@ -233,10 +224,8 @@ def handle_compare(args: argparse.Namespace, parser: argparse.ArgumentParser, ru
                 )
         except CompareError as exc:
             parser.error(str(exc))
-        write_result(payload, output)
-        audit_output = audit_path_for(output)
-        write_audit_record(
-            audit_output,
+        audit_output = write_audited_result(
+            payload, output,
             command="compare",
             options={
                 "paths": [str(path) for path in compare_paths_input],
@@ -277,10 +266,8 @@ def handle_known_good_index(args: argparse.Namespace, parser: argparse.ArgumentP
             payload = build_known_good_index_payload([Path(feed) for feed in args.feed])
         except FileScanError as exc:
             parser.error(str(exc))
-        write_result(payload, output)
-        audit_output = audit_path_for(output)
-        write_audit_record(
-            audit_output,
+        audit_output = write_audited_result(
+            payload, output,
             command="known-good-index",
             options={
                 "feeds": [str(resolved_path(feed)) for feed in args.feed],

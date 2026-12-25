@@ -9,7 +9,7 @@ from pathlib import Path
 from ....core.audit import compute_sha256
 from ....core.models import ArtifactRecord
 from ....core.safe_xml import UnsafeXmlError, safe_xml_parse
-from ..._shared import local_name, unreadable_source_record
+from ..._shared import local_name, unique_non_empty, unreadable_source_record
 from ..._walk import sorted_evidence_files
 from ..common import isoformat_from_timestamp
 from .constants import PROVIDER_NAME
@@ -22,7 +22,6 @@ from .values import (
     parse_bool_text,
     preview_text,
     source_details,
-    unique_preserve_order,
 )
 
 TASKS_ROOT = ("Windows", "System32", "Tasks")
@@ -200,7 +199,7 @@ def task_scheduler_risk_flags(command: str, arguments: str, working_directory: s
         flags.append("task-user-writable-path")
     if uri.lower().startswith(r"\microsoft\windows") and "task-user-writable-path" in flags:
         flags.append("task-microsoft-path-user-payload")
-    return unique_preserve_order(flags)
+    return unique_non_empty(flags)
 
 
 def task_action_details(root: ET.Element) -> list[dict[str, object]]:

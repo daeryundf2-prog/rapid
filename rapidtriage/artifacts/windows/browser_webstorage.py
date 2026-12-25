@@ -51,7 +51,7 @@ host, a NUL terminator, a decodable key), so corrupt or random bytes produce a
 parse-error row and no entry rows.
 
 Caps: ``MAX_WEB_STORAGE_ENTRIES`` entry candidates per provider run (shared
-:class:`WebStorageBudget`), ``MAX_WEB_STORAGE_FILES_PER_STORE`` files per store,
+:class:`EntryBudget`), ``MAX_WEB_STORAGE_FILES_PER_STORE`` files per store,
 ``MAX_WEB_STORAGE_FILE_BYTES`` per file, ``MAX_WEB_STORAGE_VALUE_CHARS`` of
 preview text per value. Every cap sets a ``*_truncated`` flag on the rows.
 """
@@ -64,6 +64,7 @@ from collections.abc import Iterator
 from pathlib import Path
 
 from ...core.link_safe_walk import RootLinkGuard
+from .browser_cache import EntryBudget
 from .leveldb import (
     MAX_TABLE_DECOMPRESSED,
     LevelDBError,
@@ -83,7 +84,7 @@ LOCAL_STORAGE = "local-storage"
 SESSION_STORAGE = "session-storage"
 INDEXEDDB = "indexeddb"
 
-# Entry candidates kept for one provider run (shared budget, like CacheBudget).
+# WHY: evidence limit: entry candidates kept for one provider run (shared :class:`EntryBudget`).
 MAX_WEB_STORAGE_ENTRIES = 20_000
 MAX_WEB_STORAGE_FILES_PER_STORE = 400
 MAX_WEB_STORAGE_FILE_BYTES = 64 * 1024 * 1024
@@ -121,24 +122,6 @@ LOCAL_STORAGE_VERSION_KEY = b"VERSION"
 LOCAL_STORAGE_SCAN_RE = re.compile(rb"_[a-z][a-z0-9+.\-]{0,31}://")
 # V8 string tags (v8/src/objects/value-serializer.cc): one-byte, two-byte, UTF-8.
 V8_STRING_TAGS = frozenset({0x22, 0x63, 0x53})
-
-
-class WebStorageBudget:
-    """Entry-candidate cap shared by every web-storage directory of one provider run."""
-
-    __slots__ = ("cap", "capped", "used")
-
-    def __init__(self, cap: int = MAX_WEB_STORAGE_ENTRIES) -> None:
-        self.cap = cap
-        self.used = 0
-        self.capped = False
-
-    def take(self) -> bool:
-        if self.used >= self.cap:
-            self.capped = True
-            return False
-        self.used += 1
-        return True
 
 
 class WebStorageResult:
@@ -479,7 +462,7 @@ def _iter_records(data: bytes, path: Path, stats: ReadStats) -> Iterator[LevelDB
 
 
 def decode_web_storage_directory(
-    directory: Path, store_kind: str, budget: WebStorageBudget, *, guard: RootLinkGuard | None = None
+    directory: Path, store_kind: str, budget: EntryBudget, *, guard: RootLinkGuard | None = None
 ) -> WebStorageResult:
     """Entry candidates and per-origin summaries of one Local Storage / Session Storage / IndexedDB store."""
 
@@ -551,7 +534,7 @@ def _consume(
     path: Path,
     source_format: str,
     result: WebStorageResult,
-    budget: WebStorageBudget,
+    budget: EntryBudget,
     map_origins: dict[str, str],
     pending: list[tuple[str, dict[str, object]]],
 ) -> bool:
@@ -638,7 +621,7 @@ def _consume(
 
 
 def _scan_local_storage(
-    data: bytes, path: Path, source_format: str, result: WebStorageResult, budget: WebStorageBudget
+    data: bytes, path: Path, source_format: str, result: WebStorageResult, budget: EntryBudget
 ) -> None:
     """Local Storage key signatures in a file whose LevelDB framing could not be read.
 

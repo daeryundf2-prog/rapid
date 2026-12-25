@@ -28,7 +28,7 @@ from ..core.source_reader import (
 )
 from ..core.timeline import TimelineError, build_timeline_report, run_timeline
 from ..core.timeline_export import TimelineExportError, build_unified_timeline_export
-from .helpers import optional_path, print_json, resolved_path
+from .helpers import optional_path, print_json, resolved_path, write_audited_result
 
 
 def _run_summary_file(run_output: Path) -> Path:
@@ -181,10 +181,8 @@ def handle_search(args: argparse.Namespace, parser: argparse.ArgumentParser, rul
                 )
         except SearchError as exc:
             parser.error(str(exc))
-        write_result(payload, output)
-        audit_output = audit_path_for(output)
-        write_audit_record(
-            audit_output,
+        audit_output = write_audited_result(
+            payload, output,
             command="search",
             options={
                 "keywords": resolved_keywords,
@@ -225,10 +223,8 @@ def handle_source_read(args: argparse.Namespace, parser: argparse.ArgumentParser
             )
         except SourceReadError as exc:
             parser.error(str(exc))
-        write_result(payload, output)
-        audit_output = audit_path_for(output)
-        write_audit_record(
-            audit_output,
+        audit_output = write_audited_result(
+            payload, output,
             command="source-read",
             options={
                 "path": args.path,
@@ -271,10 +267,8 @@ def handle_source_search(args: argparse.Namespace, parser: argparse.ArgumentPars
             )
         except SourceReadError as exc:
             parser.error(str(exc))
-        write_result(payload, output)
-        audit_output = audit_path_for(output)
-        write_audit_record(
-            audit_output,
+        audit_output = write_audited_result(
+            payload, output,
             command="source-search",
             options={
                 "path": args.path,
@@ -321,10 +315,8 @@ def handle_ocr_queue(args: argparse.Namespace, parser: argparse.ArgumentParser, 
             )
         except OcrQueueError as exc:
             parser.error(str(exc))
-        write_result(payload, output)
-        audit_output = audit_path_for(output)
-        write_audit_record(
-            audit_output,
+        audit_output = write_audited_result(
+            payload, output,
             command="ocr-queue",
             options={
                 "root": str(root),
@@ -358,10 +350,8 @@ def handle_indicators(args: argparse.Namespace, parser: argparse.ArgumentParser,
             )
         except IndicatorSummaryError as exc:
             parser.error(str(exc))
-        write_result(payload, output)
-        audit_output = audit_path_for(output)
-        write_audit_record(
-            audit_output,
+        audit_output = write_audited_result(
+            payload, output,
             command="indicators",
             options={
                 "output": str(output),

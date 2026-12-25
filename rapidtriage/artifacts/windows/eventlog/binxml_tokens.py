@@ -9,8 +9,18 @@ from collections import Counter
 from collections.abc import Mapping, Sequence
 from dataclasses import dataclass, field
 
-from ..._shared import counter_items, decode_utf16le_string, read_u16, read_u32
-from .binxml_decoder import EVTX_ENTITY_REFERENCES, _evtx_utf16_text
+from ..._shared import (
+    counter_items,
+    decode_utf16le_string,
+    filetime_to_iso,
+    read_u16,
+    read_u32,
+)
+from .binxml_decoder import (
+    EVTX_ENTITY_REFERENCES,
+    EVTX_FIXED_VALUE_SIZES,
+    _evtx_utf16_text,
+)
 from .binxml_values import (
     binxml_value_field_map,
     binxml_value_type_counts,
@@ -29,7 +39,6 @@ from .constants import (
     is_lone_surrogate,
     lone_surrogate_reference_text,
 )
-from .values import filetime_to_iso
 
 # WHY: MS-EVEN6 2.2.12 format: AttributeCharData = 0*(ValueText / Substitution / CharRef / EntityRef); 0x07 is CDATA.
 _CHARACTER_DATA_TOKENS = frozenset({0x05, 0x07, 0x08, 0x09, 0x0D, 0x0E})
@@ -480,24 +489,6 @@ def parse_binxml_misc_token(blob: bytes, offset: int, *, current_path: str) -> d
 
 
 _TRUNCATED_STRING_TYPES = {0x01: "truncated-string", 0x02: "truncated-ansi-string"}
-_INLINE_FIXED_VALUE_SIZES = {
-    0x03: 1,
-    0x04: 1,
-    0x05: 2,
-    0x06: 2,
-    0x07: 4,
-    0x08: 4,
-    0x09: 8,
-    0x0A: 8,
-    0x0B: 4,
-    0x0C: 8,
-    0x0D: 4,
-    0x0F: 16,
-    0x11: 8,
-    0x12: 16,
-    0x14: 4,
-    0x15: 8,
-}
 
 
 def read_inline_binxml_value_detail(blob: bytes, offset: int) -> dict[str, object]:
@@ -537,7 +528,7 @@ def read_inline_binxml_value_detail(blob: bytes, offset: int) -> dict[str, objec
         text, _ = decode_binxml_template_value(blob[start:end], value_type)
         return {"text": text, "next_offset": end, "value_type": value_type_name}
 
-    byte_count = _INLINE_FIXED_VALUE_SIZES.get(value_type)
+    byte_count = EVTX_FIXED_VALUE_SIZES.get(value_type)
     if byte_count is None:
         return {"text": "", "next_offset": offset + 2, "value_type": f"unsupported-type-0x{value_type:02x}"}
     start = offset + 2

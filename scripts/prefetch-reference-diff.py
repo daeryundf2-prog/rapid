@@ -24,7 +24,6 @@ if hasattr(_sys.stderr, "reconfigure"):
     _sys.stderr.reconfigure(encoding="utf-8")
 
 import argparse
-import json
 import sys
 from datetime import datetime, timezone
 from pathlib import Path
@@ -34,7 +33,7 @@ if str(REPO_ROOT) not in sys.path:
     sys.path.insert(0, str(REPO_ROOT))
 
 from rapidtriage.artifacts.windows.prefetch import prefetch_header_hints
-from scripts.reference_rows import listing_hash
+from scripts.reference_rows import listing_hash, write_report
 
 COMPARE_FIELDS = ("prefetch_version", "executable_name", "run_count")
 
@@ -220,18 +219,12 @@ def main(argv: list[str] | None = None) -> int:
         "timestamp_normalization": "truncated-to-milliseconds",
         "per_file_diffs": [item for item in per_file if item["status"] != "match"],
     }
-    args.output.parent.mkdir(parents=True, exist_ok=True)
-    args.output.write_text(json.dumps(report, ensure_ascii=False, indent=2) + "\n", encoding="utf-8")
-    if args.json:
-        print(json.dumps(report, ensure_ascii=False, indent=2))
-    else:
-        print(
-            f"files={totals['files']} matched={totals['matched']} mismatch={totals['mismatch']} "
-            f"one_sided={totals['one_sided']} rapid_fail={totals['rapid_failures']} "
-            f"trusted_fail={totals['trusted_failures']}"
-        )
-        print(f"-> {args.output}")
-    return 0
+    return write_report(
+        report, args.output, args.json,
+        f"files={totals['files']} matched={totals['matched']} mismatch={totals['mismatch']} "
+        f"one_sided={totals['one_sided']} rapid_fail={totals['rapid_failures']} "
+        f"trusted_fail={totals['trusted_failures']}",
+    )
 
 
 if __name__ == "__main__":

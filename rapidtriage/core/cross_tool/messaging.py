@@ -3,7 +3,7 @@
 from __future__ import annotations
 
 import re
-from collections.abc import Mapping, Sequence
+from collections.abc import Mapping
 
 from .field_aliases import (
     AI_TRANSCRIPT_FIELD_ALIASES,
@@ -12,8 +12,6 @@ from .field_aliases import (
     CLOUD_EXPORT_FIELD_ALIASES,
     EMAIL_FIELD_ALIASES,
 )
-from .field_diff import build_field_index, compare_ntfs_field_indexes
-from .limits import MAX_MESSAGING_FIELD_DIFF_ROWS
 from .normalize import (
     first_value,
     normalize_email_message_id,
@@ -25,56 +23,6 @@ from .normalize import (
     normalize_ntfs_list,
     normalized_fields_by_alias,
 )
-
-
-def chat_app_field_index(rows: Sequence[Mapping[str, object]]) -> dict[str, dict[str, str]]:
-    return build_field_index(
-        rows,
-        limit=MAX_MESSAGING_FIELD_DIFF_ROWS,
-        signal=has_chat_app_signal,
-        key_variants=chat_app_key_variants,
-        normalized_fields=chat_app_normalized_fields,
-    )
-
-
-def email_field_index(rows: Sequence[Mapping[str, object]]) -> dict[str, dict[str, str]]:
-    return build_field_index(
-        rows,
-        limit=MAX_MESSAGING_FIELD_DIFF_ROWS,
-        signal=has_email_signal,
-        key_variants=email_key_variants,
-        normalized_fields=email_normalized_fields,
-    )
-
-
-def cloud_export_field_index(rows: Sequence[Mapping[str, object]]) -> dict[str, dict[str, str]]:
-    return build_field_index(
-        rows,
-        limit=MAX_MESSAGING_FIELD_DIFF_ROWS,
-        signal=has_cloud_export_signal,
-        key_variants=cloud_export_key_variants,
-        normalized_fields=cloud_export_normalized_fields,
-    )
-
-
-def cloud_api_field_index(rows: Sequence[Mapping[str, object]]) -> dict[str, dict[str, str]]:
-    return build_field_index(
-        rows,
-        limit=MAX_MESSAGING_FIELD_DIFF_ROWS,
-        signal=has_cloud_api_signal,
-        key_variants=cloud_api_key_variants,
-        normalized_fields=cloud_api_normalized_fields,
-    )
-
-
-def ai_transcript_field_index(rows: Sequence[Mapping[str, object]]) -> dict[str, dict[str, str]]:
-    return build_field_index(
-        rows,
-        limit=MAX_MESSAGING_FIELD_DIFF_ROWS,
-        signal=has_ai_transcript_signal,
-        key_variants=ai_transcript_key_variants,
-        normalized_fields=ai_transcript_normalized_fields,
-    )
 
 
 def has_chat_app_signal(row: Mapping[str, object]) -> bool:
@@ -286,73 +234,3 @@ def ai_transcript_normalized_fields(row: Mapping[str, object]) -> dict[str, str]
     if source_hashes:
         fields["source_sha256s"] = source_hashes
     return fields
-
-
-def compare_chat_app_fields(
-    rapid_dataset: Mapping[str, object],
-    reference_dataset: Mapping[str, object],
-) -> dict[str, object]:
-    return compare_ntfs_field_indexes(
-        rapid_dataset,
-        reference_dataset,
-        index_key="chat_app_field_index",
-        mode="messenger-chat-app-field-diff",
-        key_name="chat_app_key",
-        row_limit=MAX_MESSAGING_FIELD_DIFF_ROWS,
-    )
-
-
-def compare_email_fields(
-    rapid_dataset: Mapping[str, object],
-    reference_dataset: Mapping[str, object],
-) -> dict[str, object]:
-    return compare_ntfs_field_indexes(
-        rapid_dataset,
-        reference_dataset,
-        index_key="email_field_index",
-        mode="email-mailbox-field-diff",
-        key_name="email_key",
-        row_limit=MAX_MESSAGING_FIELD_DIFF_ROWS,
-    )
-
-
-def compare_cloud_export_fields(
-    rapid_dataset: Mapping[str, object],
-    reference_dataset: Mapping[str, object],
-) -> dict[str, object]:
-    return compare_ntfs_field_indexes(
-        rapid_dataset,
-        reference_dataset,
-        index_key="cloud_export_field_index",
-        mode="cloud-provider-export-field-diff",
-        key_name="cloud_export_key",
-        row_limit=MAX_MESSAGING_FIELD_DIFF_ROWS,
-    )
-
-
-def compare_cloud_api_fields(
-    rapid_dataset: Mapping[str, object],
-    reference_dataset: Mapping[str, object],
-) -> dict[str, object]:
-    return compare_ntfs_field_indexes(
-        rapid_dataset,
-        reference_dataset,
-        index_key="cloud_api_field_index",
-        mode="cloud-api-response-field-diff",
-        key_name="cloud_api_key",
-        row_limit=MAX_MESSAGING_FIELD_DIFF_ROWS,
-    )
-
-
-def compare_ai_transcript_fields(
-    rapid_dataset: Mapping[str, object],
-    reference_dataset: Mapping[str, object],
-) -> dict[str, object]:
-    return compare_ntfs_field_indexes(
-        rapid_dataset,
-        reference_dataset,
-        index_key="ai_transcript_field_index",
-        mode="ai-service-transcript-qa-field-diff",
-        key_name="ai_transcript_key",
-        row_limit=MAX_MESSAGING_FIELD_DIFF_ROWS,
-    )

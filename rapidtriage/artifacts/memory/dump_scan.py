@@ -3,7 +3,8 @@
 from __future__ import annotations
 
 import json
-from collections.abc import Callable
+import re
+from collections.abc import Callable, Iterator, Sequence
 from pathlib import Path
 
 from ...core.text_runs import UTF16_SURROGATE_HIGH_BYTES
@@ -31,7 +32,6 @@ from .constants import (
 from .pivot_values import (
     add_environment_pivot,
     add_memory_pivot,
-    byte_context_preview,
     collect_environment_pivots,
     command_line_indicators,
     decode_ansi_memory_text,
@@ -42,7 +42,6 @@ from .pivot_values import (
     is_printf_template,
     printable_preview,
     text_context_preview,
-    trim_indicator,
 )
 from .web_urls import classify_memory_url
 
@@ -209,87 +208,18 @@ def collect_memory_pivots(
 ) -> None:
     """Pivots of ``data`` that start in the file range ``owned`` (all of ``data`` by default)."""
     owned = owned or (data_offset, data_offset + len(data))
-    first, last = owned[0] - data_offset, owned[1] - data_offset
-    for match in BITLOCKER_RECOVERY_KEY_RE.finditer(data):
-        if not first <= match.start() < last:
-            continue
-        value = match.group(0).decode("ascii", errors="ignore")
-        add_memory_pivot(
-            pivots,
-            seen,
-            pivot_type="bitlocker-recovery-key",
-            value=value,
-            offset=data_offset + match.start(),
-            evidence_strength="strong",
-            sensitive=True,
-        )
-    latin_text = data.decode("latin-1")
-    latin_folded = fold_case(latin_text)
-    for term in MEMORY_SUSPICIOUS_TERMS:
-        index = first_non_environment_index(term, latin_text, latin_folded, first, last)
-        if index >= 0:
-            add_memory_pivot(
-                pivots,
-                seen,
-                pivot_type="suspicious-string",
-                value=term,
-                offset=data_offset + index,
-                evidence_strength="triage" if term in MEMORY_HIGH_SIGNAL_TERMS else "weak",
-                sensitive=False,
-            )
-    collect_environment_pivots(data, data_offset, pivots, seen, owned)
-    for match in URL_RE.finditer(data):
-        if not first <= match.start() < last:
-            continue
-        value = trim_indicator(match.group(0)).decode("latin-1", errors="ignore")
-        if is_printf_template(value):
-            continue
-        context = byte_context_preview(data, match.start(), match.end())
-        add_memory_pivot(
-            pivots,
-            seen,
-            pivot_type="url",
-            value=value,
-            offset=data_offset + match.start(),
-            evidence_strength="triage",
-            sensitive=False,
-            context_preview=context,
-            classification=classify_memory_url(value, context),
-        )
-    for match in IP_RE.finditer(data):
-        if not first <= match.start() < last:
-            continue
-        value = match.group(0).decode("ascii", errors="ignore")
-        before = data[max(0, match.start() - 1) : match.start()].decode("latin-1")
-        after = data[match.end() : match.end() + 2].decode("latin-1")
-        context = data[max(0, match.start() - 48) : match.start()].decode("latin-1")
-        following = data[match.end() : match.end() + 48].decode("latin-1")
-        strength = ipv4_indicator_strength(value, before, after, context=context, following=following)
-        if strength:
-            add_memory_pivot(
-                pivots,
-                seen,
-                pivot_type="ip",
-                value=value,
-                offset=data_offset + match.start(),
-                evidence_strength=strength,
-                sensitive=False,
-            )
-    for match in EMAIL_RE.finditer(data):
-        if not first <= match.start() < last:
-            continue
-        value = match.group(0).decode("ascii", errors="ignore")
-        context = byte_context_preview(data, match.start(), match.end())
-        add_memory_pivot(
-            pivots,
-            seen,
-            pivot_type="email",
-            value=value,
-            offset=data_offset + match.start(),
-            evidence_strength="triage",
-            sensitive=True,
-            context_preview=context,
-        )
+    _add_pivots(
+        # WHY: format: latin-1 gives one character per byte, so match offsets in ``data`` are also indexes of this text.
+        data.decode("latin-1"),
+        [pattern.finditer(data) for pattern in (BITLOCKER_RECOVERY_KEY_RE, URL_RE, IP_RE, EMAIL_RE)],
+        pivots,
+        seen,
+        base=data_offset,
+        owned=owned,
+        char_bytes=1,
+        add_environment=lambda: collect_environment_pivots(data, data_offset, pivots, seen, owned),
+        url_end="'",
+    )
     collect_utf16_memory_pivots(data, data_offset, pivots, seen, owned)
 
 
@@ -302,84 +232,85 @@ def collect_utf16_memory_pivots(
 ) -> None:
     owned = owned or (data_offset, data_offset + len(data))
     text, base = utf16_aligned_text(data, data_offset)
-    # WHY: ``text`` holds one character per two bytes from ``base``, so file offsets become character indexes.
-    first, last = (owned[0] - base + 1) // 2, (owned[1] - base + 1) // 2
-    for match in BITLOCKER_RECOVERY_KEY_TEXT_RE.finditer(text):
-        if not first <= match.start() < last:
-            continue
+
+    def add_environment() -> None:
+        for match in ENVIRONMENT_TEXT_RE.finditer(text):
+            offset = base + match.start() * 2
+            if owned[0] <= offset < owned[1]:
+                add_environment_pivot(pivots, seen, match.group(1), match.group(2), offset, "utf-16le")
+
+    _add_pivots(
+        text,
+        [
+            pattern.finditer(text)
+            for pattern in (BITLOCKER_RECOVERY_KEY_TEXT_RE, URL_TEXT_RE, IP_TEXT_RE, EMAIL_TEXT_RE)
+        ],
+        pivots,
+        seen,
+        base=base,
+        owned=owned,
+        char_bytes=2,
+        add_environment=add_environment,
+    )
+
+
+def _add_pivots(
+    text: str,
+    matches: Sequence[Iterator[re.Match]],
+    pivots: list[dict[str, object]],
+    seen: set[tuple[str, str, int]],
+    *,
+    base: int,
+    owned: tuple[int, int],
+    char_bytes: int,
+    add_environment: Callable[[], None],
+    url_end: str | None = None,
+) -> None:
+    """Add the recovery key, URL, address and mail ``matches`` in ``text`` and its suspicious terms.
+
+    The character ``text[i]`` is at the file offset ``base + i * char_bytes``. A URL stops at ``url_end``.
+    """
+    first, last = ((edge - base + char_bytes - 1) // char_bytes for edge in owned)
+    keys, urls, addresses, mails = (
+        (match.span() for match in found if first <= match.start() < last) for found in matches
+    )
+
+    def add(pivot_type: str, value: str, start: int, strength: str, **fields: object) -> None:
         add_memory_pivot(
             pivots,
             seen,
-            pivot_type="bitlocker-recovery-key",
-            value=match.group(0),
-            offset=base + (match.start() * 2),
-            evidence_strength="strong",
-            sensitive=True,
+            pivot_type=pivot_type,
+            value=value,
+            offset=base + start * char_bytes,
+            evidence_strength=strength,
+            sensitive=pivot_type in {"bitlocker-recovery-key", "email"},
+            **fields,
         )
+
+    for start, end in keys:
+        add("bitlocker-recovery-key", text[start:end], start, "strong")
     folded = fold_case(text)
     for term in MEMORY_SUSPICIOUS_TERMS:
         index = first_non_environment_index(term, text, folded, first, last)
         if index >= 0:
-            add_memory_pivot(
-                pivots,
-                seen,
-                pivot_type="suspicious-string",
-                value=term,
-                offset=base + (index * 2),
-                evidence_strength="triage" if term in MEMORY_HIGH_SIGNAL_TERMS else "weak",
-                sensitive=False,
-            )
-    for match in ENVIRONMENT_TEXT_RE.finditer(text):
-        if not first <= match.start() < last:
-            continue
-        add_environment_pivot(pivots, seen, match.group(1), match.group(2), base + match.start() * 2, "utf-16le")
-    for match in URL_TEXT_RE.finditer(text):
-        if not first <= match.start() < last or is_printf_template(match.group(0)):
-            continue
-        context = text_context_preview(text, match.start(), match.end())
-        add_memory_pivot(
-            pivots,
-            seen,
-            pivot_type="url",
-            value=match.group(0).rstrip(".,);]"),
-            offset=base + (match.start() * 2),
-            evidence_strength="triage",
-            sensitive=False,
-            context_preview=context,
-            classification=classify_memory_url(match.group(0).rstrip(".,);]"), context),
-        )
-    for match in IP_TEXT_RE.finditer(text):
-        if not first <= match.start() < last:
-            continue
-        value = match.group(0)
+            add("suspicious-string", term, index, "triage" if term in MEMORY_HIGH_SIGNAL_TERMS else "weak")
+    add_environment()
+    for start, end in urls:
+        value = text[start:end].split(url_end, 1)[0] if url_end else text[start:end]
+        value = value.rstrip(".,);]")
+        if not is_printf_template(value):
+            context = text_context_preview(text, start, end)
+            add("url", value, start, "triage", context_preview=context, classification=classify_memory_url(value, context))
+    for start, end in addresses:
+        value = text[start:end]
         strength = ipv4_indicator_strength(
             value,
-            text[max(0, match.start() - 1) : match.start()],
-            text[match.end() : match.end() + 2],
-            context=text[max(0, match.start() - 48) : match.start()],
-            following=text[match.end() : match.end() + 48],
+            text[max(0, start - 1) : start],
+            text[end : end + 2],
+            context=text[max(0, start - 48) : start],
+            following=text[end : end + 48],
         )
         if strength:
-            add_memory_pivot(
-                pivots,
-                seen,
-                pivot_type="ip",
-                value=value,
-                offset=base + (match.start() * 2),
-                evidence_strength=strength,
-                sensitive=False,
-            )
-    for match in EMAIL_TEXT_RE.finditer(text):
-        if not first <= match.start() < last:
-            continue
-        context = text_context_preview(text, match.start(), match.end())
-        add_memory_pivot(
-            pivots,
-            seen,
-            pivot_type="email",
-            value=match.group(0),
-            offset=base + (match.start() * 2),
-            evidence_strength="triage",
-            sensitive=True,
-            context_preview=context,
-        )
+            add("ip", value, start, strength)
+    for start, end in mails:
+        add("email", text[start:end], start, "triage", context_preview=text_context_preview(text, start, end))

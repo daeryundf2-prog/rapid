@@ -1,84 +1,30 @@
-"""Google Takeout review profile and parser manifest."""
+"""Google Takeout review profile and row pivots."""
 
 from __future__ import annotations
 
 from collections.abc import Mapping
 
-from .._shared import mapping_field, optional_text, stable_text_or_json_sha256
-from .values import present_pivots, text_fields
+from .values import present_pivots
 
-
-def build_google_takeout_parser_manifest(
-    *,
-    artifact_type: str,
-    service: str,
-    source_index: int,
-    source_hashes: Mapping[str, str],
-    source_path: str,
-    details: Mapping[str, object],
-) -> dict[str, object]:
-    """Google Takeout/Gmail/Drive/Activity source manifest."""
-    review_profile = mapping_field(details, "google_takeout_review_profile")
-    product_family = optional_text(review_profile.get("product_family")) or google_takeout_product_family(
-        service=service,
-        artifact_type=artifact_type,
-        source_path=source_path,
-    )
-    row_pivots = text_fields(
-        details,
-        (
-            "message_id",
-            "thread_root_id",
-            "thread_parent_id",
-            "normalized_thread_subject",
-            "subject",
-            "file_id",
-            "file_name",
-            "timestamp",
-            "latitude",
-            "longitude",
-            "title",
-            "account_email",
-            "archive_entry_name",
-            "archive_message_index",
-            "archive_json_row_index",
-            "archive_csv_row_index",
-            "csv_row_index",
-        ),
-    )
-    row_payload = {
-        "artifact_type": artifact_type,
-        "service": service,
-        "product_family": product_family,
-        "source_index": source_index,
-        "source_path": source_path,
-        "source_sha256": source_hashes.get("sha256", ""),
-        "row_pivots": row_pivots,
-        "body_sha256": optional_text(details.get("body_sha256")),
-        "url_sha256": optional_text(details.get("url_sha256")),
-    }
-    manifest: dict[str, object] = {
-        "manifest_version": "google-takeout-parser-manifest-v1",
-        "artifact_type": artifact_type,
-        "service": service or "unknown",
-        "product_family": product_family,
-        "source_path": source_path,
-        "source_index": source_index,
-        "source_sha256": source_hashes.get("sha256", ""),
-        "row_citation": {
-            **row_payload,
-            "row_hash": stable_text_or_json_sha256(row_payload),
-            "source_viewer_locator": {
-                "viewer": "google-takeout-product-row",
-                "source_path": source_path,
-                "source_index": source_index,
-                "product_family": product_family,
-                "row_pivots": row_pivots,
-            },
-        },
-    }
-    manifest["manifest_sha256"] = stable_text_or_json_sha256(manifest)
-    return manifest
+GOOGLE_TAKEOUT_ROW_PIVOTS = (
+    "message_id",
+    "thread_root_id",
+    "thread_parent_id",
+    "normalized_thread_subject",
+    "subject",
+    "file_id",
+    "file_name",
+    "timestamp",
+    "latitude",
+    "longitude",
+    "title",
+    "account_email",
+    "archive_entry_name",
+    "archive_message_index",
+    "archive_json_row_index",
+    "archive_csv_row_index",
+    "csv_row_index",
+)
 
 
 def google_takeout_review_profile(

@@ -9,13 +9,13 @@ from pathlib import Path
 from ....core.audit import compute_sha256
 from ....core.filetime import UNDECLARED_WALL_CLOCK_TIMEZONE
 from ....core.models import ArtifactRecord
-from ..._shared import mapping_field
+from ..._shared import mapping_field, unique_non_empty
 from ..._walk import iter_evidence_paths
 from ..common import isoformat_from_timestamp
 from .constants import PARSER_VERSION, PROVIDER_NAME
 from .profile_attribution import ProfileAttributions, windows_user_profile_attribution
 from .sqlite_inventory import TIMELINE_ROW_LIMIT, sqlite_schema_inventory
-from .values import safe_child_names, source_details, unique_preserve_order
+from .values import safe_child_names, source_details
 
 INVENTORY_SAMPLE_LIMIT = 10
 
@@ -241,7 +241,7 @@ def activity_style_row_details(
         "coverage_status": "sqlite-timeline-row-candidate",
         "reportability": "triage",
         "parser_confidence": "medium",
-        "risk_flags": unique_preserve_order(risk_flags),
+        "risk_flags": unique_non_empty(risk_flags),
         "validation_required": True,
         "validation_guidance": (
             "Row is promoted from a schema-guided Activities/Notifications SQLite timeline sample. Validate table "

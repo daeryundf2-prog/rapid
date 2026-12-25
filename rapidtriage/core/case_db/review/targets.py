@@ -3,19 +3,11 @@
 from __future__ import annotations
 
 import sqlite3
-from pathlib import Path
 
 from ...evidence_text import flagged, stored_path
 from ..constants import ANALYSIS_ID_RE, ANALYSIS_ROW_TARGET, REVIEW_TARGET_TABLES
-from ..helpers import (
-    artifact_match_source,
-    artifact_search_metadata,
-    artifact_source_path,
-    compact_text,
-    optional_int,
-    optional_str,
-    parse_json_object,
-)
+from ..helpers import compact_text, optional_int
+from ..row_matches import artifact_match, event_match, file_match
 from ..schema import (
     EVENT_TARGET_KEY_SQL,
     artifact_data_select_sql,
@@ -35,7 +27,10 @@ def load_review_target_match(
         numeric_id = int(target_id)
     except ValueError:
         return None
-    return load(connection, case_id, numeric_id) if load is not None else None
+    match = load(connection, case_id, numeric_id) if load is not None else None
+    if match is not None:
+        match.pop("matched_keywords", None)
+    return match
 
 
 def _indexed_document_match(connection: sqlite3.Connection, case_id: str, row_id: int) -> dict[str, object] | None:
@@ -117,27 +112,7 @@ def _file_record_match(connection: sqlite3.Connection, case_id: str, row_id: int
     ).fetchone()
     if row is None:
         return None
-    path = stored_path(str(row["path"] or ""), str(row["normalized_path"]))
-    match: dict[str, object] = {
-        "source": "files",
-        "citation_id": str(row["citation_id"]),
-        "target_type": "file_record",
-        "target_id": str(row["id"]),
-        "title": Path(path).name,
-        "kind": str(row["extension"] or ""),
-        "path": path,
-        "preview": str(row["path"] or ""),
-        "metadata": {
-            "size_bytes": optional_int(row["size_bytes"]),
-            "modified_at": optional_str(row["modified_at"]),
-            "source_hashes": {
-                key: str(row[column])
-                for key, column in (("md5", "hash_md5"), ("sha1", "hash_sha1"), ("sha256", "hash_sha256"))
-                if row[column]
-            },
-        },
-    }
-    return flagged(match, path)
+    return file_match(row, [], str(row["path"]))
 
 
 def _artifact_match(connection: sqlite3.Connection, case_id: str, row_id: int) -> dict[str, object] | None:
@@ -151,19 +126,7 @@ def _artifact_match(connection: sqlite3.Connection, case_id: str, row_id: int) -
     ).fetchone()
     if row is None:
         return None
-    artifact_row = parse_json_object(artifact_row_data_json(row))
-    metadata = artifact_search_metadata(artifact_row)
-    return {
-        "source": artifact_match_source(str(row["artifact_type"])),
-        "citation_id": str(row["citation_id"]),
-        "target_type": "artifact",
-        "target_id": str(row["id"]),
-        "title": str(row["title"] or row["artifact_type"]),
-        "kind": str(row["artifact_type"]),
-        "path": artifact_source_path(artifact_row),
-        "preview": str(row["summary"] or row["artifact_type"]),
-        "metadata": metadata,
-    }
+    return artifact_match(row, artifact_row_data_json(row), [], str(row["summary"] or row["artifact_type"]))
 
 
 def _event_match(connection: sqlite3.Connection, case_id: str, row_id: int) -> dict[str, object] | None:
@@ -177,23 +140,12 @@ def _event_match(connection: sqlite3.Connection, case_id: str, row_id: int) -> d
     ).fetchone()
     if row is None:
         return None
-    path = stored_path(str(row["target"] or ""), str(row["target_key"] or ""))
-    match: dict[str, object] = {
-        "source": "timeline",
-        "citation_id": str(row["citation_id"]),
-        "target_type": "event",
-        "target_id": str(row["id"]),
-        "title": str(row["description"] or row["event_type"]),
-        "kind": str(row["event_type"]),
-        "timestamp": str(row["timestamp"]),
-        "path": path,
-        "preview": str(row["description"] or row["target"] or row["event_type"]),
-        "metadata": {
-            "timestamp": str(row["timestamp"] or ""),
-            "timeline_source": str(row["source"] or ""),
-        },
-    }
-    return flagged(match, path)
+    return event_match(
+        row,
+        [],
+        str(row["description"] or row["target"] or row["event_type"]),
+        {"timestamp": str(row["timestamp"] or ""), "timeline_source": str(row["source"] or "")},
+    )
 
 
 _TARGET_MATCHES = {

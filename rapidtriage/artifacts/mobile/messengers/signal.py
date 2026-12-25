@@ -5,7 +5,7 @@ from __future__ import annotations
 from collections.abc import Mapping, Sequence
 
 from ..._shared import optional_text
-from ..helpers import classify_signal_attachment, first_value
+from ..helpers import SIGNAL_MEDIA_CLASSES, classify_media, first_value
 
 
 def signal_message_review_profile(
@@ -38,7 +38,7 @@ def signal_message_review_profile(
         "recipient_id_present": bool(recipient_id),
         "sender_present": bool(sender),
         "attachment_metadata_present": bool(media_reference or attachment_name),
-        "attachment_class": classify_signal_attachment(media_reference, attachment_name),
+        "attachment_class": classify_media(media_reference, attachment_name, SIGNAL_MEDIA_CLASSES),
         "attachment_local_bytes_verified": False,
         "reaction_present": bool(reaction),
         "quoted_message_present": bool(quoted_id),

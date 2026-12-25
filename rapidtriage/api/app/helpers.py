@@ -409,10 +409,12 @@ def get_job_payload(store: RunJobStore, run_id: str, *, include_summary: bool) -
     return payload
 
 
-def get_named_output(store: RunJobStore, run_id: str, output_name: str) -> dict[str, object]:
+@contextmanager
+def output_errors(*, unknown: type[Exception] | tuple[()] = ()) -> Iterator[None]:
+    """404 for a run output that is missing or was not recorded (``unknown``), 409 when it is not ready, 403 outside the run folder."""
     try:
-        return store.read_output(run_id, output_name)
-    except KeyError:
+        yield
+    except unknown:
         raise HTTPException(status_code=404, detail="처리 작업 출력을 찾을 수 없습니다")
     except RuntimeError as exc:
         raise HTTPException(status_code=409, detail=str(exc))
@@ -420,19 +422,16 @@ def get_named_output(store: RunJobStore, run_id: str, output_name: str) -> dict[
         raise HTTPException(status_code=403, detail=str(exc))
     except FileNotFoundError as exc:
         raise HTTPException(status_code=404, detail=str(exc))
+
+
+def get_named_output(store: RunJobStore, run_id: str, output_name: str) -> dict[str, object]:
+    with output_errors(unknown=KeyError):
+        return store.read_output(run_id, output_name)
 
 
 def get_output_path(store: RunJobStore, run_id: str, output_name: str) -> Path:
-    try:
+    with output_errors(unknown=KeyError):
         return store.output_path(run_id, output_name)
-    except KeyError:
-        raise HTTPException(status_code=404, detail="처리 작업 출력을 찾을 수 없습니다")
-    except RuntimeError as exc:
-        raise HTTPException(status_code=409, detail=str(exc))
-    except PermissionError as exc:
-        raise HTTPException(status_code=403, detail=str(exc))
-    except FileNotFoundError as exc:
-        raise HTTPException(status_code=404, detail=str(exc))
 
 
 SOURCE_NOT_FOUND_MESSAGE = "허용된 증거 루트에서 원본 파일을 찾을 수 없습니다"

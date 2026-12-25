@@ -24,7 +24,7 @@ separators).
 Bodies are **never stored**: only their size, SHA-256 (full body up to
 ``MAX_BODY_READ_BYTES``; above that a prefix digest marked as such), a SHA-256 of the
 first 256 bytes and a magic-byte type label. Caps: ``MAX_CACHE_ENTRIES`` entries per
-provider run (shared :class:`CacheBudget`), bounded key / metadata / chain reads. A
+provider run (shared :class:`EntryBudget`), bounded key / metadata / chain reads. A
 corrupt entry is isolated (an error item, the directory keeps decoding).
 """
 
@@ -116,8 +116,8 @@ class MissingCacheFile(CacheEntryError):
         self.name = name
 
 
-class CacheBudget:
-    """Entry cap shared by every cache directory of one provider run."""
+class EntryBudget:
+    """Entry cap shared by every cache or web-storage directory of one provider run."""
 
     __slots__ = ("cap", "capped", "used")
 
@@ -615,7 +615,7 @@ def decode_simple_entry(path: Path) -> dict[str, object]:
     return entry
 
 
-def decode_simple_cache_directory(directory: Path, budget: CacheBudget, *, cache_format: str) -> CacheDirectoryResult:
+def decode_simple_cache_directory(directory: Path, budget: EntryBudget, *, cache_format: str) -> CacheDirectoryResult:
     result = CacheDirectoryResult(directory, cache_format)
     try:
         names = sorted(child.name for child in directory.iterdir() if SIMPLE_ENTRY_NAME.fullmatch(child.name))
@@ -844,7 +844,7 @@ def decode_entry_store(files: BlockFiles, addr: int) -> tuple[dict[str, object],
     return entry, next_addr
 
 
-def decode_blockfile_directory(directory: Path, budget: CacheBudget) -> CacheDirectoryResult:
+def decode_blockfile_directory(directory: Path, budget: EntryBudget) -> CacheDirectoryResult:
     result = CacheDirectoryResult(directory, "chromium-blockfile")
     files = BlockFiles(directory)
     try:
@@ -1015,7 +1015,7 @@ def sorted_children(directory: Path) -> list[Path]:
         return []
 
 
-def decode_cache_directory(directory: Path, layout: str, budget: CacheBudget) -> CacheDirectoryResult:
+def decode_cache_directory(directory: Path, layout: str, budget: EntryBudget) -> CacheDirectoryResult:
     if layout == "chromium-blockfile":
         return decode_blockfile_directory(directory, budget)
     return decode_simple_cache_directory(directory, budget, cache_format=layout)

@@ -27,7 +27,6 @@ if hasattr(_sys.stderr, "reconfigure"):
     _sys.stderr.reconfigure(encoding="utf-8")
 
 import argparse
-import json
 import sys
 from datetime import datetime, timedelta, timezone
 from pathlib import Path
@@ -41,7 +40,7 @@ from rapidtriage.artifacts.windows.registry import (
     MAX_HIVE_CELL_SCAN_BYTES,
     collect_registry_hive,
 )
-from scripts.reference_rows import listing_hash, truncate_iso_ms
+from scripts.reference_rows import listing_hash, truncate_iso_ms, write_report
 
 HIVE_NAMES = {"NTUSER.DAT", "USRCLASS.DAT", "SYSTEM", "SOFTWARE", "SAM", "SECURITY", "DEFAULT", "COMPONENTS"}
 
@@ -270,23 +269,19 @@ def main(argv: list[str] | None = None) -> int:
         "errors": errors,
         "results": results,
     }
-    args.output.parent.mkdir(parents=True, exist_ok=True)
-    args.output.write_text(json.dumps(report, ensure_ascii=False, indent=2) + "\n", encoding="utf-8")
-    if args.json:
-        print(json.dumps(report, ensure_ascii=False, indent=2))
-    else:
-        for item in results:
-            print(
-                f"{item['hive']}: rapid_keys={item['rapid_keys']} trusted_keys={item['trusted_keys']} "
-                f"common={item['common_keys']} coverage={item['key_coverage_vs_reference']} "
-                f"vals_consistent={item['common_key_value_name_consistent']} "
-                f"vals_conflict={item['common_key_value_name_conflicts']} "
-                f"ts_match={item['common_key_timestamp_match']} "
-                f"rapid_only_reachable={len(item['rapid_only_keys_root_reachable'])} "
-                f"header_diffs={len(item['header_diffs'])}"
-            )
-        print(f"-> {args.output}")
-    return 0
+    return write_report(
+        report, args.output, args.json,
+        *(
+            f"{item['hive']}: rapid_keys={item['rapid_keys']} trusted_keys={item['trusted_keys']} "
+            f"common={item['common_keys']} coverage={item['key_coverage_vs_reference']} "
+            f"vals_consistent={item['common_key_value_name_consistent']} "
+            f"vals_conflict={item['common_key_value_name_conflicts']} "
+            f"ts_match={item['common_key_timestamp_match']} "
+            f"rapid_only_reachable={len(item['rapid_only_keys_root_reachable'])} "
+            f"header_diffs={len(item['header_diffs'])}"
+            for item in results
+        ),
+    )
 
 
 if __name__ == "__main__":
