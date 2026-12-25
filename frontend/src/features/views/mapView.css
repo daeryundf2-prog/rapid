@@ -11,7 +11,7 @@
   flex: 1;
   min-height: 0;
   display: grid;
-  grid-template-columns: minmax(220px, 320px) 1fr;
+  grid-template-columns: minmax(200px, 28%) minmax(0, 1fr);
   overflow: hidden;
 }
 
@@ -63,8 +63,12 @@
   color: var(--text-muted);
 }
 
+/* Fixed columns: the path takes what is left and shortens in its middle, so 열기 never leaves the
+   pane. */
 .map-table {
   width: 100%;
+  min-width: 460px;
+  table-layout: fixed;
   border-collapse: collapse;
   font-size: var(--fs-table-aux);
 }
@@ -88,9 +92,21 @@
 }
 
 .map-path {
-  max-width: 420px;
   overflow: hidden;
   text-overflow: ellipsis;
+}
+
+.map-table .map-col-coord {
+  width: 92px;
+  text-align: right;
+}
+
+.map-col-time {
+  width: 172px;
+}
+
+.map-col-open {
+  width: 52px;
 }
 
 @media (max-width: 720px) {

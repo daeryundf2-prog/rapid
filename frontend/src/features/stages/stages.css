@@ -144,7 +144,8 @@
   margin-left: auto;
 }
 
-.stage-link .badge ~ .badge {
+.stage-link .badge ~ .badge,
+.stage-link .status-chip ~ .badge {
   margin-left: 0;
 }
 
@@ -217,13 +218,11 @@
 }
 
 summary.process-plan-head {
-  display: list-item;
-  cursor: pointer;
+  gap: var(--space-1);
 }
 
 .stage-page summary.process-plan-head > h3 {
-  display: inline;
-  margin-inline: var(--space-1) var(--space-2);
+  margin-inline-end: var(--space-2);
 }
 
 .process-plan-tally {
@@ -573,10 +572,7 @@ summary.process-plan-head {
 }
 
 .stage-page .report-outputs > summary {
-  cursor: pointer;
   min-height: var(--control-h);
-  display: flex;
-  align-items: center;
   font-size: var(--fs-panel-title);
   font-weight: 600;
 }

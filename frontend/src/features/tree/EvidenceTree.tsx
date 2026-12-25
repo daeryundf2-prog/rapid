@@ -8,6 +8,7 @@ import { openList } from "../filters/filterStore";
 import { ErrorState } from "../views/ViewState";
 import { navigate } from "./adapter";
 import { LiveRunBanner } from "./LiveRunBanner";
+import { GAP_LABEL } from "./model/questions";
 import type { TreeModelNode } from "./model/types";
 import { TreeItem } from "./TreeItem";
 import { useTreePrefs } from "./treePrefs";
@@ -146,6 +147,12 @@ export function EvidenceTree({ runId }: { runId: string }) {
         <div className="case-tree-error" data-testid="tree-error">
           <ErrorState message={`트리를 불러오지 못했습니다: ${error.message}`} onRetry={refetch} />
         </div>
+      ) : null}
+      {visible.some((entry) => entry.node.marker === GAP_LABEL.partial) ? (
+        <p className="case-tree-legend" data-testid="tree-partial-legend">
+          <Icon name="partition" />
+          <span>{GAP_LABEL.partial}: 이 표시가 있으면 0건이어도 없다고 단정할 수 없습니다.</span>
+        </p>
       ) : null}
       {view.searching && visible.length === 0 ? (
         <p className="case-tree-reason">일치하는 노드가 없습니다.</p>

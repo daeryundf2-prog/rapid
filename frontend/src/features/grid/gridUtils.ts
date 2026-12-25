@@ -90,13 +90,27 @@ export function indexFromRef(ref: RowRef): number | null {
  */
 export function fitColumnWidths(
   widths: readonly number[],
-  options: { grow: number; available: number; shrink?: readonly { index: number; min: number }[] },
+  options: {
+    grow: number;
+    available: number;
+    shrink?: readonly { index: number; min: number }[];
+    shareWith?: { index: number; upTo: number };
+  },
 ): number[] {
   const out = [...widths];
-  const { grow, available, shrink = [] } = options;
+  const { grow, available, shrink = [], shareWith } = options;
   if (!(available > 0) || out.length === 0) return out;
   const total = out.reduce((sum, w) => sum + w, 0);
-  if (total < available && grow >= 0 && grow < out.length) out[grow] = (out[grow] ?? 0) + (available - total);
+  if (total < available && grow >= 0 && grow < out.length) {
+    const slack = available - total;
+    const second = shareWith ? out[shareWith.index] : undefined;
+    const shared =
+      shareWith && second !== undefined
+        ? Math.max(0, Math.min(Math.floor(slack / 2), shareWith.upTo - second))
+        : 0;
+    if (shareWith && second !== undefined) out[shareWith.index] = second + shared;
+    out[grow] = (out[grow] ?? 0) + slack - shared;
+  }
   let over = total - available;
   for (const { index, min } of shrink) {
     if (over <= 0) break;

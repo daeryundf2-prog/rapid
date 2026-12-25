@@ -3,7 +3,7 @@
 import { act, cleanup, configure, fireEvent, render, screen, waitFor } from "@testing-library/react";
 import { afterEach, beforeEach, expect, it, vi } from "vitest";
 import { resetCommandRegistry } from "../../commands/registry";
-import { resetAppStore } from "../../state/store";
+import { resetAppStore, useAppStore } from "../../state/store";
 import { useFilterStore } from "../filters/filterStore";
 import { useGridLocalStore } from "../grid/adapter";
 import { installFetch, jsonResponse, mockLayout, queryWrapper, resetGridStore } from "../grid/testSupport";
@@ -280,6 +280,31 @@ it("a sent message without a sender name is the device owner's, not from an unkn
   const sent = await screen.findByRole("listitem", { name: /m2/ });
   expect(sent.textContent).toContain("기기 사용자(발신)");
   expect(screen.getByRole("listitem", { name: /m1/ }).textContent).toContain("발신자 미상");
+});
+
+it("message times read in the console's display zone, like the grid, with the source text on hover", async () => {
+  useAppStore.setState({ timezone: "Asia/Seoul" });
+  useGridLocalStore.setState((s) => ({
+    route: { ...s.route, collection: { id: "artifacts", kind: "mobile-export" } },
+  }));
+  installFetch({
+    "/artifacts": () =>
+      jsonResponse({
+        artifacts: {
+          "mobile-export": {
+            artifacts: [chatRow("room", "2026-03-01T16:15:51.460000+00:00", "안녕")],
+            total: 1,
+          },
+        },
+      }),
+  });
+  show(<ChatView />);
+  const bubble = await screen.findByRole("listitem", { name: /2026-03-02 01:15:51 KST/ });
+  const time = bubble.querySelector("time");
+  expect(time?.textContent).toBe("2026-03-02 01:15:51 KST");
+  expect(time?.title).toContain("원문 2026-03-01T16:15:51.460000+00:00");
+  expect(screen.getByRole("option").textContent).toContain("2026-03-02 01:15:51 KST");
+  useAppStore.setState({ timezone: null });
 });
 
 it("a message page that fails does not search forever", async () => {

@@ -23,6 +23,7 @@ export interface UserActivityColumn {
   id: string;
   header: string;
   width: number;
+  minWidth: number;
   mono?: boolean;
   zoneInHeader?: boolean;
   text: (row: UserActivityRow, timezone: string) => string;
@@ -33,6 +34,7 @@ export const USER_ACTIVITY_COLUMNS: readonly UserActivityColumn[] = [
     id: "time",
     header: "시각",
     width: 180,
+    minWidth: 150,
     zoneInHeader: true,
     text: (row, timezone) => (row.time ? formatGridTime(row.time, timezone, row.time_zone) : ""),
   },
@@ -40,18 +42,21 @@ export const USER_ACTIVITY_COLUMNS: readonly UserActivityColumn[] = [
     id: "user",
     header: "사용자",
     width: 140,
+    minWidth: 88,
     text: (row) => row.user || "",
   },
   {
     id: "action",
     header: "행위",
-    width: 120,
+    width: 100,
+    minWidth: 88,
     text: (row) => row.action_label,
   },
   {
     id: "target",
     header: "대상",
-    width: 260,
+    width: 380,
+    minWidth: 190,
     mono: true,
     text: (row) => row.target || "",
   },
@@ -59,26 +64,30 @@ export const USER_ACTIVITY_COLUMNS: readonly UserActivityColumn[] = [
     id: "app",
     header: "앱",
     width: 140,
+    minWidth: 96,
     text: (row) => row.app || "",
   },
   {
     id: "direct",
     header: "직접/추정",
     width: 90,
+    minWidth: 80,
     // WHY: evidence attribution: a row without any user is unknown, not inferred.
     text: (row) => (row.direct ? "직접" : row.user ? "추정" : "미상"),
   },
   {
     id: "basis",
     header: "근거",
-    width: 220,
+    width: 130,
+    minWidth: 96,
     mono: true,
     text: (row) => row.basis || "",
   },
   {
     id: "other_time",
     header: "참고 시각",
-    width: 320,
+    width: 300,
+    minWidth: 270,
     text: (row, timezone) =>
       row.other_time
         ? `${row.other_time_label ?? ""} ${formatGridTime(row.other_time, timezone, row.other_time_zone)}`.trim()

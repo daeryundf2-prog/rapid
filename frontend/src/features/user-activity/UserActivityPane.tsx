@@ -4,6 +4,7 @@ import { useQuery } from "@tanstack/react-query";
 import { useId } from "react";
 import { ReadOnlyGrid } from "../../components/ReadOnlyGrid";
 import { useRoute, useTimezone } from "../../state/hooks";
+import { zoneShort } from "../../utils/time";
 import {
   directInferredChipText,
   USER_ACTIVITY_COLUMNS,
@@ -72,8 +73,9 @@ export function UserActivityPane() {
               ) : (
                 <>
                   <span className="derived-tab-count">{item.count.toLocaleString("ko-KR")}</span>
-                  {" · "}
-                  {directInferredChipText(item.direct_count, item.inferred_count, item.unknown_count)}
+                  {item.count > 0
+                    ? ` · ${directInferredChipText(item.direct_count, item.inferred_count, item.unknown_count)}`
+                    : null}
                 </>
               )}
             </button>
@@ -94,6 +96,7 @@ export function UserActivityPane() {
         rowKey={(row) => `${row.time}:${row.user}:${row.action}:${row.target}:${row.basis}`}
         cellText={(col, row) => col.text(row, timezone)}
         cellTitle={(col, row) => (col.id === "user" ? userCellTooltip(row) : col.text(row, timezone))}
+        zone={zoneShort(timezone, new Date())}
         busy={rows.isFetching}
       >
         {rows.isPending ? (

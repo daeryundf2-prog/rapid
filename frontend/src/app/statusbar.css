@@ -24,6 +24,15 @@
   font-size: inherit;
 }
 
+/* Korean phrases read in the UI face (mono spaces open gaps between the words); ids, offsets and
+   counts stay mono. */
+.status-hint,
+.status-actor,
+.status-connection-wrap,
+.status-tz > select {
+  font-family: var(--font-ui);
+}
+
 .statusbar .button {
   height: 22px;
   padding: 0 var(--space-2);

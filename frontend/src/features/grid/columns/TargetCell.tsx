@@ -1,4 +1,4 @@
-import type { ReactNode } from "react";
+import { createElement, type ReactNode } from "react";
 import type { GridRow } from "../../../contracts/collection";
 import { str } from "./common";
 import { pathCell } from "./PathCell";
@@ -10,5 +10,5 @@ import { pathCell } from "./PathCell";
  */
 export function targetCell(row: GridRow): ReactNode {
   if (str(row.fields.targetKind) === "path") return pathCell(row.title);
-  return str(row.fields.targetDisplay) || row.title;
+  return createElement("span", { className: "grid-cell-text" }, str(row.fields.targetDisplay) || row.title);
 }

@@ -38,6 +38,7 @@ import {
   exactBytes,
   formatBytes,
   isRecord,
+  readableMinWidth,
 } from "./common";
 import { folderName, MAIL_TIME_HINT, mailTimeMeaning, mailTimeZone, peopleText } from "./mail";
 import { shownPathCell } from "./PathCell";
@@ -308,7 +309,7 @@ function derivedCatalogColumn(def: CatalogColumn & { derive: string }, aux: bool
     id: familyColumnId(def.key),
     header: def.label,
     width: def.width ?? 150,
-    minWidth: 60,
+    minWidth: readableMinWidth(def.label),
     presets: aux ? [] : ["analysis", "axiom"],
     fieldKeys: [],
     value: (row) => {
@@ -421,7 +422,7 @@ export function catalogColumn(def: CatalogColumn, aux = false): ColumnSpec {
     id: familyColumnId(def.key),
     header: def.label,
     width: def.width ?? (def.format === "time" ? 170 : def.format === "path" ? 260 : 150),
-    minWidth: def.format === "path" ? 110 : 60,
+    minWidth: Math.max(def.format === "path" ? 110 : 0, readableMinWidth(def.label, def.format === "time")),
     presets: aux ? [] : ["analysis", "axiom"],
     ...(MONO_FORMATS.has(def.format ?? "") ? { mono: true } : {}),
     ...(numeric ? { align: "right" as const, filterKind: "number" as const } : {}),

@@ -15,7 +15,7 @@ export function RunFailureNote({ run, inList = false }: { run: FailedRun; inList
       </p>
       <p className="run-failure-action">{failure.action}</p>
       {inList ? null : <SupportFile runId={run.run_id} />}
-      <details>
+      <details className="fold">
         <summary>오류 코드</summary>
         <p className="mono">{failure.code}</p>
         {run.error ? <p className="run-failure-raw">프로그램이 남긴 문장: {run.error}</p> : null}

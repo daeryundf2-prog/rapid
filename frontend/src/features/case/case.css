@@ -183,6 +183,14 @@
   min-inline-size: 280px;
 }
 
+.search-options-popover label:has(> input[type="checkbox"]) {
+  display: flex;
+  align-items: center;
+  gap: var(--space-2);
+  min-height: 24px;
+  font-weight: 400;
+}
+
 /* --- landing (visual-polish S10 / U-V6) ------------------------------------ */
 
 .landing-frame {
@@ -276,7 +284,7 @@
 
 .landing-case-remove {
   position: absolute;
-  top: var(--space-2);
+  bottom: var(--space-2);
   right: var(--space-2);
   display: inline-flex;
   align-items: center;
@@ -315,8 +323,8 @@
   grid-template-columns: minmax(0, 1fr) auto;
   column-gap: var(--space-3);
   row-gap: 2px;
-  /* Right padding leaves the remove button its own 26px without covering the status badge. */
-  padding: var(--space-2) calc(var(--space-3) + 30px) var(--space-2) var(--space-3);
+  /* The remove button has the row's bottom-right corner, so the status badge keeps the edge. */
+  padding: var(--space-2) var(--space-3);
   color: var(--text);
   text-decoration: none;
 }
@@ -503,8 +511,8 @@
   gap: var(--space-2);
 }
 
-.case-tree,
-.case-tree ul {
+.case-outline,
+.case-outline ul {
   display: grid;
   gap: var(--space-1);
   margin: 0;
@@ -512,7 +520,7 @@
   list-style: none;
 }
 
-.case-tree ul {
+.case-outline ul {
   padding-inline-start: var(--space-4);
   border-inline-start: 1px solid var(--line);
 }

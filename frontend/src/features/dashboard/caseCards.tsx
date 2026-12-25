@@ -263,7 +263,11 @@ export function SnapshotCard({ snapshot, plan }: { snapshot: ProcessingSnapshot;
     <div className="dash-snapshot" data-testid="snapshot">
       <p className="dash-snapshot-summary">{snapshotSummary(snapshot, timezone)}</p>
       <p className="dash-note">{ORIGIN_NOTE[String(body.origin)] ?? ORIGIN_NOTE["run-request"]}</p>
-      <details className="dash-details" open={open} onToggle={(event) => setOpen(event.currentTarget.open)}>
+      <details
+        className="dash-details fold"
+        open={open}
+        onToggle={(event) => setOpen(event.currentTarget.open)}
+      >
         <summary>설정 전체 보기 ({formatCount(rows.length)}항목)</summary>
         {open ? (
           <>
@@ -333,7 +337,7 @@ export function ProblemsCard({ runId, problems }: { runId: string; problems: Run
     <ul className="dash-problems" aria-label="처리 문제 사유별" data-testid="problems">
       {problems.groups.map((group) => (
         <li key={group.reason_id} className="dash-problem">
-          <details>
+          <details className="fold">
             <summary>
               <ToneChip tone={LEVEL_TONE[group.level] ?? ""}>
                 {LEVEL_LABEL[group.level] ?? group.level}

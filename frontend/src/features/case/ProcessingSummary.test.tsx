@@ -33,7 +33,9 @@ it("shows processing counts and only the file types present, never a rule or sea
   expect(screen.getByTestId("summary-collected").textContent).toContain("98,765개");
   expect(screen.getByTestId("summary-collected").textContent).toContain("지운 파일 321개 포함");
   expect(screen.getByTestId("summary-reviewable").textContent).toContain("16개");
-  expect(screen.getByTestId("summary-reviewable").textContent).toContain("문서 12 · 이미지 3 · 이메일 1");
+  expect(screen.getByTestId("summary-reviewable").textContent).toContain(
+    "문서\u00a012 · 이미지\u00a03 · 이메일\u00a01",
+  );
   expect(screen.getByTestId("summary-reviewable").textContent).not.toContain("동영상");
   expect(screen.getByTestId("summary-records").textContent).toContain("5,678건");
   expect(screen.getByTestId("summary-timeline").textContent).toContain("90건");

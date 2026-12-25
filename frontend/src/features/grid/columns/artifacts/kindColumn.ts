@@ -5,7 +5,7 @@ import { clipValue } from "../../../../utils/flatValue";
 import { exactEvidenceTime, formatGridTime } from "../../../../utils/time";
 import { riskFlagsText } from "../../../filters/riskFlagLabels";
 import type { ColumnSpec } from "../../types";
-import { currentTimezone, exactBytes, formatBytes, isRecord } from "../common";
+import { currentTimezone, exactBytes, formatBytes, isRecord, readableMinWidth } from "../common";
 
 /** An ISO 8601 date-time as the parsers write it ("2026-10-13T01:51:39.506937+00:00"). */
 const ISO_DATETIME = /^\d{4}-\d{2}-\d{2}T\d{2}:\d{2}(:\d{2}(\.\d+)?)?(Z|[+-]\d{2}:?\d{2})?$/;
@@ -74,7 +74,7 @@ export function kindColumn(def: KindColumnDef): ColumnSpec {
     id: `d:${def.keys[0]}`,
     header: def.header,
     width: def.width ?? 150,
-    minWidth: 60,
+    minWidth: readableMinWidth(def.header, def.time),
     presets: def.presets ?? ["analysis", "axiom"],
     ...(def.mono ? { mono: true } : {}),
     ...(def.time

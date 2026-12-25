@@ -61,7 +61,7 @@ export function ProcessingSummary({ runId, name }: { runId: string; name: string
   const categories = (body?.file_category_counts ?? {}) as Record<string, unknown>;
   const byType = FILE_CATEGORY_LABEL.flatMap(([key, label]) => {
     const value = categories[key];
-    return typeof value === "number" && value > 0 ? [`${label} ${value.toLocaleString("ko-KR")}`] : [];
+    return typeof value === "number" && value > 0 ? [`${label}\u00a0${value.toLocaleString("ko-KR")}`] : [];
   });
   const image = data?.source?.recovered_root_manifest?.native_extraction_stats;
   const scope = scanScope(data?.root, data?.scan_scope_root);

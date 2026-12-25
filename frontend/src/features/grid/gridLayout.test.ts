@@ -12,6 +12,18 @@ describe("fitColumnWidths (항목 flexes; shrink columns give back width)", () =
     expect(out.reduce((a, b) => a + b, 0)).toBe(1000);
   });
 
+  it("shares the slack with the path column until the path is readable, the rest to the flexing one", () => {
+    expect(fitColumnWidths(base, { grow: 2, available: 1000, shareWith: { index: 3, upTo: 480 } })).toEqual([
+      140, 130, 331, 311, 88,
+    ]);
+    expect(fitColumnWidths(base, { grow: 2, available: 2000, shareWith: { index: 3, upTo: 480 } })).toEqual([
+      140, 130, 1162, 480, 88,
+    ]);
+    expect(fitColumnWidths(base, { grow: 2, available: 1000, shareWith: { index: -1, upTo: 480 } })).toEqual([
+      140, 130, 442, 200, 88,
+    ]);
+  });
+
   it("never shrinks a column it was not given when the pane is narrower (the grid scrolls instead)", () => {
     expect(fitColumnWidths(base, { grow: 2, available: 500 })).toEqual(base);
   });

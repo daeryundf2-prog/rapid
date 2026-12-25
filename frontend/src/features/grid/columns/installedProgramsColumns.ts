@@ -22,6 +22,7 @@ export interface InstalledProgramColumn {
   id: string;
   header: string;
   width: number;
+  minWidth: number;
   mono?: boolean;
   number?: boolean;
   zoneInHeader?: boolean;
@@ -29,14 +30,21 @@ export interface InstalledProgramColumn {
 }
 
 export const INSTALLED_PROGRAMS_COLUMNS: readonly InstalledProgramColumn[] = [
-  { id: "name", header: "이름", width: 220, text: (row) => row.name },
-  { id: "risk_tags", header: "위험 태그", width: 240, text: (row) => row.risk_tags.join(", ") },
-  { id: "category", header: "범주", width: 120, text: (row) => row.category },
-  { id: "status", header: "상태", width: 90, text: (row) => row.status },
+  { id: "name", header: "이름", width: 260, minWidth: 150, text: (row) => row.name },
+  {
+    id: "risk_tags",
+    header: "위험 태그",
+    width: 130,
+    minWidth: 72,
+    text: (row) => row.risk_tags.join(", "),
+  },
+  { id: "category", header: "범주", width: 90, minWidth: 60, text: (row) => row.category },
+  { id: "status", header: "상태", width: 90, minWidth: 64, text: (row) => row.status },
   {
     id: "install_time",
     header: "설치 시각",
     width: 170,
+    minWidth: 150,
     zoneInHeader: true,
     text: (row, timezone) => (row.install_time ? formatGridTime(row.install_time, timezone) : ""),
   },
@@ -44,6 +52,7 @@ export const INSTALLED_PROGRAMS_COLUMNS: readonly InstalledProgramColumn[] = [
     id: "uninstall_time",
     header: "제거 시각",
     width: 170,
+    minWidth: 150,
     zoneInHeader: true,
     text: (row, timezone) => (row.uninstall_time ? formatGridTime(row.uninstall_time, timezone) : ""),
   },
@@ -51,13 +60,15 @@ export const INSTALLED_PROGRAMS_COLUMNS: readonly InstalledProgramColumn[] = [
     id: "last_run",
     header: "마지막 실행",
     width: 170,
+    minWidth: 150,
     zoneInHeader: true,
     text: (row, timezone) => (row.last_run ? formatGridTime(row.last_run, timezone) : ""),
   },
   {
     id: "run_count",
     header: "실행 횟수",
-    width: 160,
+    width: 130,
+    minWidth: 104,
     number: true,
     text: (row) => {
       const counts = Object.entries(row.run_counts ?? {});
@@ -66,11 +77,12 @@ export const INSTALLED_PROGRAMS_COLUMNS: readonly InstalledProgramColumn[] = [
         : String(row.run_count ?? "");
     },
   },
-  { id: "publisher", header: "게시자", width: 200, text: (row) => row.publisher },
+  { id: "publisher", header: "게시자", width: 170, minWidth: 88, text: (row) => row.publisher },
   {
     id: "linked_trace_count",
     header: "연결된 흔적",
     width: 100,
+    minWidth: 84,
     number: true,
     text: (row) => String(row.linked_trace_count),
   },

@@ -274,14 +274,6 @@
   display: none;
 }
 
-/* Rows fit the pane and the drawer: left to its content the tree's grid grows to its longest row
-   (a long label beside a 처리 중 marker), the pane scrolls sideways and the counts fall off the
-   right edge. */
-.case-tree,
-.case-tree ul {
-  grid-template-columns: minmax(0, 1fr);
-}
-
 @keyframes tree-drawer-in {
   from {
     opacity: 0;

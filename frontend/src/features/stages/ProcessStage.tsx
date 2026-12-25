@@ -159,7 +159,7 @@ export function ProcessPage() {
         ) : null}
         {run ? <RunFailureNote run={run} /> : null}
         {run ? (
-          <details className="stage-details" data-testid="process-run-more">
+          <details className="stage-details fold" data-testid="process-run-more">
             <summary>자세히</summary>
             <dl className="stage-dl">
               <dt>처리 ID</dt>

@@ -407,6 +407,24 @@ describe("EvidenceTree (탐색 domain tree)", () => {
   });
 });
 
+it("a partly read image explains its zero counts once, not on every question", async () => {
+  mockFetch({
+    ...routes(),
+    "GET /api/runs/r1/summary": {
+      summary: { counts },
+      plan: { groups: [{ tasks: [{ id: "image-extract", status: "partial" }] }] },
+    },
+  });
+  renderWithQuery(<EvidenceTree runId="r1" />);
+  const legend = await screen.findByTestId("tree-partial-legend");
+  expect(legend.textContent).toContain("일부만 처리");
+  const exec = questionItem("exec") as HTMLElement;
+  expect(exec.getAttribute("aria-label")).toBe("실행 (일부만 처리), 0건");
+  expect(exec.textContent).toBe("실행0");
+  expect(exec.querySelector(".case-tree-partial")).toBeTruthy();
+  expect(questionItem("logon")?.querySelector(".case-tree-partial")).toBeNull();
+});
+
 describe("tree commands", () => {
   it("keeps ids unique when two partitions share a number (0-based GPT table)", () => {
     const partition = {

@@ -3,10 +3,23 @@
 import { useVirtualizer } from "@tanstack/react-virtual";
 import { type ReactNode, useRef } from "react";
 import { observeScrollRect } from "../features/derived/virtualRect";
+import { MiddlePath } from "./MiddlePath";
+import { ZoneTime } from "./ZoneTime";
 
 const ROW_HEIGHT = 28;
+const ABSOLUTE_PATH = /^(?:[A-Za-z]:[\\/]|[\\/])/;
 
-export function ReadOnlyGrid<Row, Column extends { id: string; header: string; mono?: boolean }>({
+export interface ReadOnlyColumn {
+  id: string;
+  header: string;
+  width: number;
+  minWidth: number;
+  mono?: boolean;
+  number?: boolean;
+  zoneInHeader?: boolean;
+}
+
+export function ReadOnlyGrid<Row, Column extends ReadOnlyColumn>({
   "aria-label": label,
   testId,
   columns,
@@ -15,6 +28,7 @@ export function ReadOnlyGrid<Row, Column extends { id: string; header: string; m
   rowKey,
   cellText,
   cellTitle = cellText,
+  zone,
   busy,
   children,
 }: {
@@ -26,6 +40,7 @@ export function ReadOnlyGrid<Row, Column extends { id: string; header: string; m
   rowKey: (row: Row) => string;
   cellText: (column: Column, row: Row) => string;
   cellTitle?: (column: Column, row: Row) => string;
+  zone: string;
   busy: boolean;
   children?: ReactNode;
 }) {
@@ -38,7 +53,7 @@ export function ReadOnlyGrid<Row, Column extends { id: string; header: string; m
     observeElementRect: observeScrollRect,
     initialRect: { width: 1000, height: 600 },
   });
-  const gridTemplateColumns = columns.map(() => "1fr").join(" ");
+  const gridTemplateColumns = columns.map((col) => `minmax(${col.minWidth}px, ${col.width}fr)`).join(" ");
   return (
     <div ref={scrollRef} className="derived-grid-wrap">
       <div
@@ -53,8 +68,12 @@ export function ReadOnlyGrid<Row, Column extends { id: string; header: string; m
       >
         <div role="row" aria-rowindex={1} className="derived-row derived-row-head">
           {columns.map((col) => (
-            <div key={col.id} role="columnheader" className="derived-cell derived-head-cell">
-              {col.header}
+            <div
+              key={col.id}
+              role="columnheader"
+              className={`derived-cell derived-head-cell${col.number ? " derived-num" : ""}`}
+            >
+              {col.zoneInHeader ? `${col.header} (${zone})` : col.header}
             </div>
           ))}
         </div>
@@ -74,16 +93,27 @@ export function ReadOnlyGrid<Row, Column extends { id: string; header: string; m
                   transform: `translateY(${item.start}px)`,
                 }}
               >
-                {columns.map((col) => (
-                  <div
-                    key={col.id}
-                    role="cell"
-                    className={`derived-cell${col.mono ? " derived-mono" : ""}`}
-                    title={cellTitle(col, row)}
-                  >
-                    {cellText(col, row) || <span className="grid-cell-empty">—</span>}
-                  </div>
-                ))}
+                {columns.map((col) => {
+                  const text = cellText(col, row);
+                  return (
+                    <div
+                      key={col.id}
+                      role="cell"
+                      className={`derived-cell${col.mono ? " derived-mono" : ""}${col.number ? " derived-num" : ""}`}
+                      title={cellTitle(col, row)}
+                    >
+                      {text && col.mono && ABSOLUTE_PATH.test(text) ? (
+                        <MiddlePath path={text} whole />
+                      ) : text ? (
+                        <span className="derived-cell-text">
+                          {col.zoneInHeader ? <ZoneTime text={text} zone={zone} /> : text}
+                        </span>
+                      ) : (
+                        <span className="grid-cell-empty">—</span>
+                      )}
+                    </div>
+                  );
+                })}
               </div>
             );
           })}

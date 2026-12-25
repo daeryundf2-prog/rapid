@@ -3,6 +3,7 @@ import { useQuery } from "@tanstack/react-query";
 import { useId, useState } from "react";
 import { ReadOnlyGrid } from "../../components/ReadOnlyGrid";
 import { useRoute, useTimezone } from "../../state/hooks";
+import { zoneShort } from "../../utils/time";
 import { InstalledProgramsSystemToggle } from "../grid/columns/InstalledProgramsSystemToggle";
 import { INSTALLED_PROGRAMS_COLUMNS } from "../grid/columns/installedProgramsColumns";
 import {
@@ -78,6 +79,7 @@ export function InstalledProgramsPane() {
         total={paged.total}
         rowKey={(row) => `${row.name}:${row.publisher}:${row.match_basis}`}
         cellText={(col, row) => col.text(row, timezone)}
+        zone={zoneShort(timezone, new Date())}
         busy={rows.isFetching}
       >
         {rows.isPending ? (

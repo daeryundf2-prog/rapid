@@ -150,6 +150,11 @@
   margin-left: auto;
 }
 
+/* The gap already sets the key cap apart; its own margin pushed ⋯ onto a line of its own. */
+.viewer-verdict > .keycap {
+  margin-left: 0;
+}
+
 /* One verdict button per key: text + key cap; pressed = filled with the status colour
    (components/status.css `[data-status-button][aria-pressed]`). */
 .viewer-verdict {
@@ -157,7 +162,7 @@
   align-items: center;
   gap: var(--space-1);
   height: 28px;
-  padding: 0 var(--space-2);
+  padding: 0 6px;
   border: 1px solid var(--line);
   border-radius: var(--radius);
   background: transparent;

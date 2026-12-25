@@ -126,7 +126,7 @@ export function RunPlanTable({ runId, plan }: { runId: string; plan: RunPlan }) 
 
   return (
     <details
-      className="stage-section process-plan run-plan"
+      className="stage-section process-plan run-plan fold"
       aria-labelledby="run-plan-title"
       open={!settled}
       data-testid="run-plan"

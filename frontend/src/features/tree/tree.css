@@ -1,3 +1,11 @@
+/* The tree fills its pane, so its foot (.case-tree-empty-toggle) sits at the pane's bottom edge
+   however few nodes are open. */
+.case-tree {
+  flex: 1 0 auto;
+  display: flex;
+  flex-direction: column;
+}
+
 .case-tree ul {
   list-style: none;
   margin: 0;
@@ -81,10 +89,13 @@
 }
 
 .case-tree-reason {
-  min-height: 1.2em;
   margin: var(--space-2);
   color: var(--text-muted);
   font-size: var(--fs-aux);
+}
+
+.case-tree-reason:empty {
+  display: none;
 }
 
 /* Twisty (16) + icon (16) slots are always reserved so leaves never out-dent their parent. */
@@ -109,13 +120,33 @@
   font-weight: 400;
 }
 
+/* A state word in the count's place: plain text like the counts, so a run with many unfinished
+   nodes does not fill the column with outlined boxes. */
 .case-tree-marker {
   flex: none;
-  padding-inline: var(--space-1);
-  border: 1px solid var(--accent);
-  border-radius: var(--radius);
-  color: var(--accent);
+  color: var(--text-muted);
   font-size: var(--fs-aux);
+}
+
+/* 일부만 처리: the same sign on every such node, spelled out once above the tree. */
+.case-tree-partial {
+  flex: none;
+  color: var(--warn);
+}
+
+.case-tree-legend {
+  display: flex;
+  align-items: flex-start;
+  gap: var(--space-1);
+  margin: 0 var(--space-3) var(--space-2);
+  color: var(--text-muted);
+  font-size: var(--fs-aux);
+  word-break: keep-all;
+}
+
+.case-tree-legend > .icon {
+  margin-top: 1px;
+  color: var(--warn);
 }
 
 /* Counts: one plain style (review #7) — no padding, tabular figures, 0 dimmer than the rest.
@@ -171,22 +202,32 @@
 
 /* U-F7: "결과 없는 계열 n개 표시/숨김" at the foot of the tree. */
 .case-tree-empty-toggle {
-  display: inline-flex;
+  position: sticky;
+  bottom: 0;
+  z-index: 1;
+  display: flex;
+  flex: none;
   align-items: center;
-  gap: var(--space-1);
-  margin: var(--space-2) var(--space-2) 0;
-  padding: 2px var(--space-2);
-  border: 1px solid var(--line);
-  border-radius: var(--radius-sm);
-  background: transparent;
-  color: var(--text-subtle);
+  gap: var(--space-2);
+  min-height: 32px;
+  margin: auto 0 0;
+  padding: 0 var(--space-3);
+  border: 0;
+  border-top: 1px solid var(--line-subtle);
+  background: var(--surface-0);
+  color: var(--text-muted);
   font-size: var(--fs-aux);
+  text-align: left;
   cursor: pointer;
 }
 
 .case-tree-empty-toggle:hover {
-  background: var(--bg-hover);
+  background: var(--surface-2);
   color: var(--text);
+}
+
+.case-tree-empty-toggle:focus-visible {
+  outline-offset: calc(-1 * var(--focus-width));
 }
 
 .case-tree-empty-toggle[aria-pressed="true"] {

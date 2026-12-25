@@ -60,6 +60,10 @@ export function gridStatusLines(
   return statusLines;
 }
 
+export function isFolderListing(ref: CollectionRef): boolean {
+  return ref.id === "files" && ref.dir !== undefined && !ref.recursive && !ref.special;
+}
+
 export function gridEmptyState({
   runId,
   ref,
@@ -115,5 +119,6 @@ export function gridEmptyState({
   if (compactMode) {
     return { icon: "filter", text: "조건에 맞는 행이 없습니다. 불러온 행 안에서만 필터합니다." };
   }
+  if (isFolderListing(ref)) return { icon: "folder", text: "이 폴더에 바로 들어 있는 파일이 없습니다." };
   return { icon: "inbox", text: emptyText ?? "이 노드에는 표시할 행이 없습니다." };
 }

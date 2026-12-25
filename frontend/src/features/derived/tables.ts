@@ -126,6 +126,7 @@ export interface DerivedColumn {
   width: string;
   text: (row: DerivedRow, tz: string) => string;
   mono?: boolean;
+  path?: boolean;
   numeric?: boolean;
   /** Time column: the header names the display zone once, the cells leave it out (the cell
    *  tooltip, row name and citation keep it), like the grid's `zoneInHeader`. */
@@ -140,19 +141,19 @@ const sources = (row: DerivedRow) =>
 const time = (value: string | null, tz: string) => (value ? formatGridTime(value, tz) : "");
 
 const COMMON_TAIL: DerivedColumn[] = [
-  { id: "count", header: "건수", width: "84px", numeric: true, text: count },
-  { id: "families", header: "출처 계열", width: "minmax(180px, 1.4fr)", text: sources },
+  { id: "count", header: "건수", width: "72px", numeric: true, text: count },
+  { id: "families", header: "출처 계열", width: "minmax(120px, 1.4fr)", text: sources },
   {
     id: "first",
     header: "처음 본 시각",
-    width: "160px",
+    width: "152px",
     zoneInHeader: true,
     text: (row, tz) => time(row.first_seen, tz),
   },
   {
     id: "last",
     header: "마지막 본 시각",
-    width: "160px",
+    width: "152px",
     zoneInHeader: true,
     text: (row, tz) => time(row.last_seen, tz),
   },
@@ -188,7 +189,14 @@ export const DERIVED_COLUMNS: Record<DerivedTableId, DerivedColumn[]> = {
     ...COMMON_TAIL,
   ],
   paths: [
-    { id: "value", header: "경로", width: "minmax(240px, 2fr)", mono: true, text: (row) => row.value },
+    {
+      id: "value",
+      header: "경로",
+      width: "minmax(260px, 3fr)",
+      mono: true,
+      path: true,
+      text: (row) => row.value,
+    },
     ...COMMON_TAIL,
   ],
   attachments: [

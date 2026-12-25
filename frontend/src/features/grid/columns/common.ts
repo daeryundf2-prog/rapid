@@ -186,6 +186,14 @@ export function makeRow(
   };
 }
 
+/** WHY: a column narrower than this cuts its heading or drops the time of day from an evidence timestamp. */
+export function readableMinWidth(header: string, time = false): number {
+  const text = time ? `${header} (KST)` : header;
+  let width = 16;
+  for (const char of text) width += /[ㄱ-힣]/.test(char) ? 11.5 : char === " " ? 3.5 : 7.5;
+  return Math.max(time ? 144 : 56, Math.min(168, Math.ceil(width)));
+}
+
 /** Shared columns so widths and labels stay uniform across collections. */
 export const col = {
   title(header = "항목", width = 280): ColumnSpec {

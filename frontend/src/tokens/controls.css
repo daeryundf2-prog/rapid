@@ -484,6 +484,37 @@ input[type="radio"]:disabled:checked {
   }
 }
 
+/* --- folds (<details>): one chevron instead of the browser's ▶ marker ------------ */
+
+:is(.fold, .viewer-details, .flag-banner) > summary {
+  display: flex;
+  align-items: center;
+  gap: var(--space-1);
+  min-height: 24px;
+  list-style: none;
+  cursor: pointer;
+}
+
+:is(.fold, .viewer-details, .flag-banner) > summary::-webkit-details-marker {
+  display: none;
+}
+
+:is(.fold, .viewer-details, .flag-banner) > summary::before {
+  content: "";
+  flex: none;
+  width: 14px;
+  height: 14px;
+  background: var(--text-muted);
+  mask:
+    url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 24 24' fill='none' stroke='black' stroke-width='2' stroke-linecap='round' stroke-linejoin='round'%3E%3Cpath d='M9 6l6 6-6 6'/%3E%3C/svg%3E")
+    center / contain no-repeat;
+  transition: transform var(--motion) var(--ease);
+}
+
+:is(.fold, .viewer-details, .flag-banner)[open] > summary::before {
+  transform: rotate(90deg);
+}
+
 /* --- segmented control (columns / thumbnails / chat / histogram; viewer modes) --- */
 
 .segmented {

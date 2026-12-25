@@ -1123,6 +1123,15 @@
 
 ### Fixed
 
+- "케이스 만들기…", "불러오기…" and "전환/삭제…" in the case list of the top bar open their windows again. A click only
+  closed the list.
+- Lists of the console show whole times and column names. A narrow list hides its least important columns (the column menu
+  brings them back) instead of cutting every column. Paths and file names that do not fit end with "…".
+- Messages in the chat view and key times in the registry explorer are shown in the chosen time zone; the recorded text is
+  in the tooltip.
+- 일부만 처리 in the evidence tree is a small mark beside the count with one explanation above the tree. An empty folder says so
+  and offers the files of its subfolders. The check boxes of the search options are no longer stretched, and "열기" of the map
+  list stays visible in a narrow window.
 - Reports and 처리 문제 say that no antivirus or YARA engine scanned the files, so that a result without malware is not read
   as evidence without malware. The missing YARA program was named as having no effect on the result.
 - Settings files of a phone no longer turn into calls, apps, pages, contacts or files. A row of a mobile export needs

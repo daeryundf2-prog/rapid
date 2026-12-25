@@ -282,10 +282,14 @@ for (const state of RUN_STATES) {
       const problems = await barProblems(bar, width);
       // WHY: 검토자 names who records each verdict, so it yields with "…" but never to a bare label.
       if (width > 720) {
-        const [label = 0, name = 0] = await bar
-          .getByTestId("status-actor")
-          .evaluate((n) => [...n.children].map((child) => child.getBoundingClientRect().width));
-        if (!(label > 40 && name >= 12)) problems.push(`${width}: 검토자 squeezed to ${label}+${name}px`);
+        const [label, name] = await bar.getByTestId("status-actor").evaluate((n) =>
+          [...n.children].map((child) => ({
+            width: child.getBoundingClientRect().width,
+            whole: child.scrollWidth <= Math.ceil(child.getBoundingClientRect().width),
+          })),
+        );
+        if (!(label?.whole && label.width > 30 && name && name.width >= 12))
+          problems.push(`${width}: 검토자 squeezed to ${label?.width}+${name?.width}px`);
       }
       // WHY: a red dot alone would carry the state by colour only (https://www.w3.org/TR/WCAG21/#use-of-color).
       if (base === "offline") {

@@ -4,6 +4,7 @@ import type { FlatNode } from "./model";
 import { UNKNOWN_COUNT } from "./model/analysisCounts";
 import { CHECKED_EMPTY_LABEL } from "./model/domainNodes";
 import { flagCountsText } from "./model/flags";
+import { GAP_LABEL } from "./model/questions";
 import type { TreeModelNode } from "./model/types";
 
 const DAMAGED_ONLY = "손상된 기록만 있음";
@@ -57,6 +58,7 @@ export function TreeItem({
   const { node, level, posInSet, setSize } = entry;
   // 특이사항 badge (U-F4): strongest grade and its rows; the full split is in the name.
   const top = topFlag(node.flagCounts);
+  const partial = node.marker === GAP_LABEL.partial;
   return (
     // biome-ignore lint/a11y/useKeyWithClickEvents: keyboard handled by the tree root (arrows/Enter/Space)
     <li
@@ -83,7 +85,7 @@ export function TreeItem({
         node.disabledReason ??
         (emptyReason
           ? `결과 없음: ${emptyReason}`
-          : (node.note ?? (node.checkedEmpty ? CHECKED_EMPTY_LABEL : undefined)))
+          : (node.note ?? (node.checkedEmpty ? CHECKED_EMPTY_LABEL : node.label)))
       }
       className={`case-tree-item${isSelected ? " selected" : ""}${node.disabledReason ? " disabled" : ""}${node.count === 0 ? " is-empty" : ""}${node.checkedEmpty ? " is-checked-empty" : ""}${node.dimmed || emptyReason ? " is-dimmed" : ""}`}
       style={{ paddingInlineStart: `calc(var(--space-2) + ${level - 1} * var(--space-4))` }}
@@ -121,7 +123,9 @@ export function TreeItem({
           </span>
         ) : null}
       </span>
-      {node.marker ? (
+      {partial ? (
+        <Icon name="partition" className="case-tree-partial" />
+      ) : node.marker ? (
         <span className="case-tree-marker" aria-hidden="true">
           {node.marker}
         </span>
@@ -141,7 +145,7 @@ export function TreeItem({
         </span>
       ) : (
         node.count !== undefined &&
-        !(node.count === 0 && node.marker) &&
+        !(node.count === 0 && node.marker && !partial) &&
         showCount && (
           <span
             className={`badge muted${node.strongCount && node.count !== 0 ? " strong" : ""}`}

@@ -184,7 +184,7 @@ describe("eventlog grid rows", () => {
   });
 
   it("keeps 계정·명령줄 on a narrow grid while 레코드 ID goes", async () => {
-    await renderEventlog(700);
+    await renderEventlog(760);
     await waitFor(() => expect(hasHeader("레코드 ID")).toBe(false));
     expect(hasHeader("주체 계정")).toBe(true);
     expect(hasHeader("명령줄")).toBe(true);

@@ -59,6 +59,19 @@ function textLengthOf(raw: Record<string, unknown>): number | null {
   return !status && raw.text_length > 0 ? raw.text_length : null;
 }
 
+const DOCS_PRIORITY = [
+  "title",
+  "matched",
+  "keywords",
+  "textStatus",
+  "kind",
+  "textLength",
+  "review",
+  "path",
+  "size",
+  "preview",
+] as const;
+
 export const docsCollection: CollectionDef = {
   id: "docs",
   label: "문서",
@@ -117,8 +130,8 @@ export const docsCollection: CollectionDef = {
     );
   },
   columns: [
-    { ...col.title("이름", 260), render: fileNameCell },
-    col.review(),
+    { ...col.title("이름", 260), minWidth: 200, render: fileNameCell },
+    { ...col.review(), width: 88, minWidth: 88 },
     col.field("kind", "형식", 80, ["analysis", "compact"], (r) => fieldStr(r, "kindLabel"), {
       tooltip: (r) => fieldStr(r, "kind"),
     }),
@@ -165,12 +178,15 @@ export const docsCollection: CollectionDef = {
         },
       },
     ),
-    col.field("keywords", "일치 키워드", 180, ["analysis"], (r) => fieldStr(r, "keywords")),
-    col.field("preview", "미리보기", 360, ["analysis"], (r) => fieldStr(r, "preview")),
+    col.field("keywords", "일치 키워드", 180, ["analysis"], (r) => fieldStr(r, "keywords"), {
+      minWidth: 120,
+    }),
+    col.field("preview", "미리보기", 360, ["analysis"], (r) => fieldStr(r, "preview"), { minWidth: 160 }),
     col.field("size", "크기", 90, ["analysis", "compact"], (r) => (r.fields.size as number | null) ?? null, {
       align: "right",
       format: (r) => formatBytes(r.fields.size),
     }),
     col.path(420),
   ],
+  widthPriority: () => DOCS_PRIORITY,
 };

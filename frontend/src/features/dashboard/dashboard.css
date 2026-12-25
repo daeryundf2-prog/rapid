@@ -417,7 +417,6 @@ button.dash-figure:disabled {
 .dash-details summary {
   color: var(--text-muted);
   font-size: var(--fs-table-aux);
-  cursor: pointer;
 }
 
 .dash-issues {
@@ -536,10 +535,6 @@ textarea.dash-input {
 .dash-problem details {
   flex: 1;
   min-inline-size: 0;
-}
-
-.dash-problem summary {
-  cursor: pointer;
 }
 
 .dash-memo-item {

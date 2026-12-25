@@ -123,6 +123,10 @@
   font-size: var(--fs-table-aux);
 }
 
+.record-head-more > summary {
+  min-height: var(--row-h);
+}
+
 .record-head-more > .record-head-lines {
   padding-top: var(--space-1);
 }
