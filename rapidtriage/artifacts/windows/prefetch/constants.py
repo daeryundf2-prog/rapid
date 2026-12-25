@@ -124,7 +124,6 @@ PREFETCH_REPORT_GRADE_BLOCKERS = [
     "known-answer-prefetch-corpus-required",
     "prefetch-trusted-parser-diff-required",
 ]
-PREFETCH_TRUSTED_TOOLS = {"pecmd", "winprefetchview", "velociraptor", "prefetchparser"}
 
 
 EXECUTABLE_SUFFIXES = (".exe", ".com", ".scr")

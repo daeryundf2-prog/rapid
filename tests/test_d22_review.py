@@ -16,18 +16,15 @@ import hashlib
 import json
 import os
 import re
-import shutil
-import sqlite3
 import tempfile
 import unittest
-from contextlib import closing
-from datetime import datetime, timedelta, timezone
+from datetime import timedelta
 from html import unescape
 from pathlib import Path
 from xml.etree import ElementTree
 from zipfile import ZipFile
 
-from rapidtriage.artifacts.windows import browser, system
+from rapidtriage.artifacts.windows import system
 from rapidtriage.artifacts.windows.pca import (
     MAX_PCA_MESSAGE_CHARS,
     collect_pca_text_files,
@@ -52,8 +49,6 @@ from rapidtriage.core.timeline import run_timeline, write_timeline_result
 from rapidtriage.core.timeline_export import build_unified_timeline_export
 from tests.report_pdf_reader import ReadPdf
 from tests.test_d12_eventlog import START, collect, session_event
-from tests.test_d14_artefacts import build_wal_only_history
-from tests.test_d16_run import browser_aggregate
 from tests.test_d16_time import BookmarkRowIdentityTests, _write_evtx
 from tests.test_parser_quality_eventlog import filetime
 
@@ -163,93 +158,6 @@ class BookmarkPointerReresolutionTests(unittest.TestCase):
         self.timeline.write_text(json.dumps(document), encoding="utf-8")
         manifest = build_submission_manifest(self.case, allowed_roots=[self.root])
         self.assertEqual([item["reason"] for item in manifest["skipped"]], ["reference-row-ambiguous"])
-
-
-class BrowserAcquisitionVerdictTests(unittest.TestCase):
-    """#4 and #11: acquisition identity decides the verdict and pairs repeated rows."""
-
-    @classmethod
-    def setUpClass(cls) -> None:
-        cls.temp = tempfile.TemporaryDirectory()
-        base = Path(cls.temp.name)
-        seeds = []
-        for number in range(2):
-            context = base / f"seed-{number}"
-            context.mkdir()
-            build_wal_only_history(context, ("profile-a",))
-            database = next((context / "inputs").rglob("History"))
-            with closing(sqlite3.connect(database)) as connection:
-                connection.execute("CREATE TABLE sample_revision (revision INTEGER)")
-                connection.execute("INSERT INTO sample_revision VALUES (?)", (number,))
-                connection.commit()
-            seeds.append((sha256_file(database), context / "inputs"))
-        # Folder labels sort opposite to the database checksums: ordering each side
-        # on its own (rapid by hash, reference by path) would cross the pairs.
-        cls.rapid: list[dict] = []
-        cls.reference: list[dict] = []
-        for label, (digest, inputs) in zip(("alpha", "beta"), sorted(seeds, reverse=True)):
-            local = base / label
-            shutil.copytree(inputs, local)
-            cls.rapid.append(browser_aggregate(local)["unified_timeline"][0])
-            database = next(local.rglob("History"))
-            with closing(sqlite3.connect(f"{database.as_uri()}?immutable=1", uri=True)) as connection:
-                row_id, url, title, visits, stamp = connection.execute(
-                    "SELECT id, url, title, visit_count, last_visit_time FROM urls"
-                ).fetchone()
-            cls.reference.append(
-                {
-                    "user": "profile-a",
-                    "browser": "chrome",
-                    "profile": "Default",
-                    "timeline_type": "visit",
-                    "timestamp": (datetime(1601, 1, 1, tzinfo=timezone.utc) + timedelta(microseconds=stamp)).isoformat(),
-                    "title": title,
-                    "url": url,
-                    "visit_count": visits,
-                    "source_table": "urls",
-                    # Resolved like the collector's path (Windows temp dirs use 8.3 short names).
-                    "source_path": str(database.resolve()),
-                    "source_row_id": row_id,
-                    "source_sha256": digest,
-                }
-            )
-        cls.path_only = [{k: v for k, v in row.items() if k != "source_sha256"} for row in cls.reference]
-
-    @classmethod
-    def tearDownClass(cls) -> None:
-        cls.temp.cleanup()
-
-    def diff(self, rapid: list[dict], trusted: list[dict]) -> dict:
-        return browser.build_browser_timeline_trusted_diff(rapid, trusted, trusted_tool="sqlite")
-
-    def test_two_correct_acquisitions_pass_by_path_and_by_hash_in_either_order(self) -> None:
-        for label, trusted in (
-            ("path", self.path_only),
-            ("path reversed", self.path_only[::-1]),
-            ("hash", self.reference),
-            ("hash reversed", self.reference[::-1]),
-        ):
-            with self.subTest(label):
-                result = self.diff(self.rapid, trusted)
-                self.assertEqual((result["status"], result["matched_count"]), ("pass", 2))
-                self.assertTrue(result["commercial_grade_evidence"])
-                self.assertEqual(result["mismatches"], [])
-
-    def test_one_acquisition_twice_still_fails_against_both(self) -> None:
-        for trusted in (self.path_only, self.reference):
-            result = self.diff([self.rapid[0], self.rapid[0]], trusted)
-            self.assertEqual(result["status"], "diffs-present")
-            self.assertFalse(result["commercial_grade_evidence"])
-
-    def test_reference_row_without_acquisition_is_unresolved_not_pass(self) -> None:
-        unnamed = {k: v for k, v in self.path_only[0].items() if k != "source_path"}
-        result = self.diff(self.rapid[:1], [unnamed])
-        self.assertEqual(result["status"], "acquisition-identity-unresolved")
-        self.assertFalse(result["commercial_grade_evidence"])
-        self.assertEqual(result["acquisition_identity"]["unresolved_count"], 1)
-        self.assertIn("browser-acquisition-identity-unresolved", result["reportability_decision"]["blockers"])
-        named = self.diff(self.rapid[:1], self.path_only[:1])
-        self.assertEqual((named["status"], named["commercial_grade_evidence"]), ("pass", True))
 
 
 class ReportFileNameEncodingTests(unittest.TestCase):

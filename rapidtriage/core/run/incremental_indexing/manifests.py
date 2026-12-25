@@ -394,51 +394,6 @@ def incremental_indexing_assessment(
     }
 
 
-def build_incremental_indexing_trusted_diff(
-    rapid_fingerprint: Mapping[str, object],
-    trusted_fingerprint: Mapping[str, object],
-    *,
-    trusted_tool: str = "incremental-reuse-manifest",
-) -> dict[str, object]:
-    rapid_value = incremental_fingerprint_diff_value(rapid_fingerprint)
-    trusted_value = incremental_fingerprint_diff_value(trusted_fingerprint)
-    mismatched = [
-        {"field": key, "rapid": rapid_value[key], "trusted": trusted_value[key]}
-        for key in sorted(set(rapid_value).union(trusted_value))
-        if rapid_value.get(key) != trusted_value.get(key)
-    ]
-    status = "pass" if trusted_fingerprint and not mismatched else "fail"
-    return {
-        "profile": "incremental-indexing-trusted-reuse-diff-v1",
-        "item_number": 68,
-        "trusted_tool": trusted_tool,
-        "status": status,
-        "mismatched": mismatched,
-        "commercial_gap_ids": [INCREMENTAL_INDEXING_GAP_ID],
-        "commercial_claim_allowed": status == "pass",
-    }
-
-
-def incremental_fingerprint_diff_value(item: Mapping[str, object]) -> dict[str, object]:
-    summary = item.get("summary") if isinstance(item.get("summary"), Mapping) else {}
-    manifest = item.get("incremental_indexing_manifest") if isinstance(item.get("incremental_indexing_manifest"), Mapping) else {}
-    decision_manifest = (
-        item.get("incremental_reuse_decision_manifest")
-        if isinstance(item.get("incremental_reuse_decision_manifest"), Mapping)
-        else {}
-    )
-    return {
-        "fingerprint": str(item.get("fingerprint") or ""),
-        "scanned_file_count": int(summary.get("scanned_file_count") or 0),
-        "total_size_bytes": int(summary.get("total_size_bytes") or 0),
-        "truncated": bool(summary.get("truncated")),
-        "file_record_head_hash": str(manifest.get("file_record_head_hash") or ""),
-        "incremental_manifest_hash": str(manifest.get("manifest_hash") or ""),
-        "reuse_decision_manifest_hash": str(decision_manifest.get("manifest_hash") or ""),
-        "reuse_decision_row_head_hash": str(decision_manifest.get("decision_row_head_hash") or ""),
-    }
-
-
 def incremental_indexing_core_accuracy_gates(
     *,
     scanned_files: int,

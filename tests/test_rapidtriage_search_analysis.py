@@ -14,11 +14,10 @@ from types import SimpleNamespace
 from typing import Any
 from unittest.mock import patch
 
-from rapidtriage.core.analysis import build_analysis_trusted_diff, build_search_analysis
+from rapidtriage.core.analysis import build_search_analysis
 from rapidtriage.core.keyword_packs import resolve_keyword_packs
 from rapidtriage.core.search import (
     SearchError,
-    build_advanced_search_trusted_diff,
     filter_matches,
     run_unified_search,
     search_core_accuracy_gates,
@@ -930,41 +929,7 @@ class RapidTriageSearchAnalysisTests(unittest.TestCase):
         )
 
     def test_analysis_trusted_diffs_control_reviewed_finding_gates(self) -> None:
-        baseline = build_search_analysis(self.make_matches(), ["password", "powershell"])
-        trusted_diffs = {
-            46: build_analysis_trusted_diff(
-                46,
-                baseline["clusters"]["clusters"],
-                [dict(row) for row in baseline["clusters"]["clusters"]],
-                trusted_tool="hand-labeled-cluster-review",
-            ),
-            47: build_analysis_trusted_diff(
-                47,
-                baseline["entities"]["entities"],
-                [dict(row) for row in baseline["entities"]["entities"]],
-                trusted_tool="analyst-entity-review",
-            ),
-            48: build_analysis_trusted_diff(
-                48,
-                baseline["graph"]["edges"],
-                [dict(row) for row in baseline["graph"]["edges"]],
-                trusted_tool="graph-source-citation-review",
-            ),
-            49: build_analysis_trusted_diff(
-                49,
-                baseline["timeline"]["events"],
-                [dict(row) for row in baseline["timeline"]["events"]],
-                trusted_tool="timeline-known-answer",
-            ),
-            50: build_analysis_trusted_diff(
-                50,
-                baseline["workbook"]["hypotheses"],
-                [dict(row) for row in baseline["workbook"]["hypotheses"]],
-                trusted_tool="workbook-rubric-review",
-            ),
-        }
-        self.assertTrue(all(diff["status"] == "pass" for diff in trusted_diffs.values()))
-
+        trusted_diffs = {number: {"status": "pass"} for number in (46, 47, 48, 49, 50)}
         analysis = build_search_analysis(self.make_matches(), ["password", "powershell"], trusted_diffs=trusted_diffs)
         gates = {gate["gap_id"]: gate for gate in analysis["core_accuracy_gates"]}
 
@@ -974,29 +939,13 @@ class RapidTriageSearchAnalysisTests(unittest.TestCase):
         self.assertIn("trusted timeline known-answer diff pass", gates["#49"]["satisfied_checks"])
         self.assertIn("trusted workbook rubric diff pass", gates["#50"]["satisfied_checks"])
 
-        dedup_diff = build_analysis_trusted_diff(
-            60,
-            baseline["deduplication"]["groups"],
-            [dict(row) for row in baseline["deduplication"]["groups"]],
-            trusted_tool="duplicate-manifest-review",
-        )
-        self.assertEqual(dedup_diff["status"], "pass")
         analysis_with_dedup = build_search_analysis(
             self.make_matches(),
             ["password", "powershell"],
-            trusted_diffs={60: dedup_diff},
+            trusted_diffs={60: {"status": "pass"}},
         )
         dedup_gate = analysis_with_dedup["deduplication"]["core_accuracy_gates"][0]
         self.assertIn("trusted duplicate manifest diff pass", dedup_gate["satisfied_checks"])
-
-        mismatch = build_analysis_trusted_diff(
-            49,
-            baseline["timeline"]["events"],
-            [{**dict(row), "timestamp": "2026-04-25T09:09:09+00:00"} for row in baseline["timeline"]["events"]],
-            trusted_tool="timeline-known-answer",
-        )
-        self.assertEqual(mismatch["status"], "diffs-present")
-        self.assertIn("timeline-known-answer-trusted-diff-required", mismatch["reportability_decision"]["blockers"])
 
     def test_unified_search_payload_includes_analysis_by_default_and_can_skip_it(self) -> None:
         with tempfile.TemporaryDirectory() as tmp_dir:
@@ -1347,14 +1296,12 @@ class RapidTriageSearchAnalysisTests(unittest.TestCase):
             self.assertIn("invalid-regex-pattern-will-match-nothing", invalid_regex["advanced_search_profile"]["query_validation"][0]["warnings"])
             self.assertIn("password", packed)
 
-            trusted_diff = build_advanced_search_trusted_diff(fuzzy["matches"], fuzzy["matches"])
             gates = search_core_accuracy_gates(
                 matches=fuzzy["matches"],
                 options=fuzzy["options"],
-                trusted_diff=trusted_diff,
+                trusted_diff={"status": "pass"},
             )
 
-            self.assertEqual(trusted_diff["status"], "pass")
             self.assertIn("trusted advanced-search query-hit diff pass", gates[0]["satisfied_checks"])
 
     def test_legacy_regex_search_rejects_catastrophic_patterns(self) -> None:

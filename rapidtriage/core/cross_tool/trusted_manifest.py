@@ -439,10 +439,6 @@ def file_integrity(path: Path) -> dict[str, object]:
     }
 
 
-def file_sha256(path: Path) -> str:
-    return str(file_integrity(path)["sha256"])
-
-
 def infer_format(path: Path) -> str:
     suffix = path.suffix.lower()
     if suffix == ".json":

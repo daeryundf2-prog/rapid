@@ -63,14 +63,6 @@ def artifact_family(path: Path) -> str:
     return ""
 
 
-def iter_json_rows(path: Path) -> Iterable[Mapping[str, object]]:
-    try:
-        text = path.read_text(encoding="utf-8-sig")
-    except (OSError, UnicodeError):
-        return
-    yield from _json_rows(_json_layout(path, text), text)
-
-
 def _json_layout(path: Path, text: str) -> Path:
     """``path``, named as JSON Lines when a ``.json`` file holds one object per line, as MFTECmd ``--json`` writes it."""
     try:

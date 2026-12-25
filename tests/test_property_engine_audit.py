@@ -57,7 +57,7 @@ class EngineAuditProperties(unittest.TestCase):
             patch.dict(os.environ, {"RAPIDTRIAGE_E01_EXTRACT_ENGINE": request}),
             patch.object(native_engines, "load_engine", return_value=build),
         ):
-            entries = run.run_tool_build_identity(executed=run.native_engine_executions(manifest))[
+            entries = run.run_tool_build_identity(executed=run.receipt.native_engine_executions(manifest))[
                 "native_engines"
             ]
         by_engine = {entry["engine"]: entry for entry in entries}

@@ -13,7 +13,6 @@ from ...core.validation_state import move_unrecorded_slots
 from .constants import (
     PAGINATION_CURSOR_REPORT_GRADE_VALIDATION_PLAN_VERSION,
     PAGINATION_TRUSTED_DIFF_BLOCKER_78,
-    PAGINATION_TRUSTED_TOOLS,
     VIEWER_WORKFLOW_GAP_IDS,
 )
 from .helpers import ascii_json_sha256
@@ -430,55 +429,6 @@ def pagination_assessment(
         "core_accuracy_gates": core_gates,
         "blockers": blockers,
     }
-
-
-def build_pagination_trusted_diff(
-    rapid_page: Mapping[str, object],
-    trusted_page: Mapping[str, object],
-    *,
-    trusted_tool: str = "pagination-cursor-manifest",
-) -> dict[str, object]:
-    rapid_pagination = extract_pagination_manifest(rapid_page)
-    trusted_pagination = extract_pagination_manifest(trusted_page)
-    compared_fields = [
-        "collection",
-        "offset",
-        "limit",
-        "returned",
-        "total",
-        "next_cursor",
-        "previous_cursor",
-        "has_more",
-        "page_window_id",
-        "manifest_hash",
-    ]
-    mismatches = [
-        {"field": field, "rapid": rapid_pagination.get(field), "trusted": trusted_pagination.get(field)}
-        for field in compared_fields
-        if rapid_pagination.get(field) != trusted_pagination.get(field)
-    ]
-    status = "pass" if trusted_page and not mismatches and trusted_tool in PAGINATION_TRUSTED_TOOLS else "fail"
-    return {
-        "status": status,
-        "trusted_tool": trusted_tool,
-        "commercial_gap_ids": [VIEWER_WORKFLOW_GAP_IDS["pagination"]],
-        "compared_fields": compared_fields,
-        "mismatches": mismatches,
-        "blocker": None if status == "pass" else PAGINATION_TRUSTED_DIFF_BLOCKER_78,
-    }
-
-
-def extract_pagination_manifest(page: Mapping[str, object]) -> Mapping[str, object]:
-    pagination = page.get("pagination")
-    if isinstance(pagination, Mapping):
-        pagination_manifest = pagination.get("pagination_manifest")
-        if isinstance(pagination_manifest, Mapping):
-            return pagination_manifest
-        return pagination
-    pagination_manifest = page.get("pagination_manifest")
-    if isinstance(pagination_manifest, Mapping):
-        return pagination_manifest
-    return page
 
 
 def encode_pagination_cursor(offset: int) -> str:

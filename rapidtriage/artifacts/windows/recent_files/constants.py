@@ -28,8 +28,6 @@ JUMPLIST_COMMERCIAL_BLOCKERS = [
     "application-id-hash-to-application-name-map-not-bundled",
     "jumplist-destlist-trusted-diff-required",
 ]
-JUMPLIST_TRUSTED_TOOLS = {"jlecmd", "lnkecmd", "lecmd", "jumplistexplorer", "velociraptor"}
-LNK_TRUSTED_TOOLS = {"lecmd", "lnkecmd", "windows shell", "shell properties", "velociraptor"}
 QC_PREP_JUMPLIST_ITEM = 29
 QC_PREP_LNK_ITEM = 32
 QC_PREP_LNK_GOAL = (

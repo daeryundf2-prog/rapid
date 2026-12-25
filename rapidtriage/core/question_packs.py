@@ -19,12 +19,12 @@
 
 from __future__ import annotations
 
-import hashlib
 import json
 import os
 from collections.abc import Mapping, Sequence
 from pathlib import Path
 
+from .evidence_text import json_sha256
 from .keyword_packs import BUILTIN_KEYWORD_PACKS
 from .question_catalog import BUILTIN_QUESTION_PACKS
 
@@ -46,10 +46,6 @@ COLLECTIONS = frozenset(
 
 class QuestionPackError(ValueError):
     """질문 팩 입력을 읽을 수 없을 때."""
-
-
-def stable_question_pack_sha256(payload: object) -> str:
-    return hashlib.sha256(json.dumps(payload, ensure_ascii=False, sort_keys=True).encode("utf-8", "backslashreplace")).hexdigest()
 
 
 def normalize_question_pack(raw: Mapping[str, object], *, source_ref: str) -> dict[str, object]:
@@ -84,7 +80,7 @@ def normalize_question_pack(raw: Mapping[str, object], *, source_ref: str) -> di
     }
     pack["expanded_keywords"] = expand_keywords(pack)
     pack["keyword_count"] = len(pack["expanded_keywords"])
-    pack["pack_sha256"] = stable_question_pack_sha256({k: v for k, v in pack.items() if k != "source_ref"})
+    pack["pack_sha256"] = json_sha256({k: v for k, v in pack.items() if k != "source_ref"})
     return pack
 
 
@@ -165,7 +161,7 @@ def question_pack_catalog(extra_paths: Sequence[str | Path] | None = None) -> di
         "limits": list(QUESTION_PACK_LIMITS),
         "pack_hashes": [str(pack["pack_sha256"]) for pack in packs],
     }
-    return {**core, "packs": packs, "catalog_sha256": stable_question_pack_sha256(core)}
+    return {**core, "packs": packs, "catalog_sha256": json_sha256(core)}
 
 
 def _user_pack_files(extra_paths: Sequence[str | Path] | None) -> list[Path]:

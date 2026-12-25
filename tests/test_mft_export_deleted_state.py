@@ -13,7 +13,6 @@ from collections.abc import Mapping
 from pathlib import Path
 
 from rapidtriage.artifacts.windows.filesystem.imports import build_filesystem_record
-from rapidtriage.artifacts.windows.filesystem.trusted_diff import index_mft_rows
 from rapidtriage.core.cross_tool.ntfs import compare_mft_fields, mft_field_index
 
 
@@ -84,12 +83,11 @@ class ComparedRowTests(unittest.TestCase):
             with self.subTest(in_use=in_use):
                 self.assertEqual(compare_mft_fields(rapid, reference)["mismatch_count"], mismatches)
 
-    def test_both_comparisons_read_the_same_state(self) -> None:
+    def test_the_comparison_reads_the_state(self) -> None:
         for row, expected in self.CASES:
             with self.subTest(row=row):
                 (cross_tool,) = {fields["deleted"] for fields in mft_field_index([{"EntryNumber": "50", **row}]).values()}
-                (trusted,) = index_mft_rows([{"EntryNumber": "50", **row}]).values()
-                self.assertEqual((cross_tool, trusted["deleted"]), (expected, expected))
+                self.assertEqual(cross_tool, expected)
 
 
 if __name__ == "__main__":

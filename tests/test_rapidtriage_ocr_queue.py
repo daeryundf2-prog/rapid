@@ -10,7 +10,6 @@ from pathlib import Path
 from rapidtriage.cli import build_parser, main
 from rapidtriage.core.ocr_queue import (
     build_ocr_queue,
-    build_ocr_queue_trusted_diff,
     ocr_queue_core_accuracy_gates,
 )
 
@@ -192,28 +191,16 @@ class RapidTriageOcrQueueTests(unittest.TestCase):
             "language_hint": "ko+en",
             "confidence": 0.91,
         }
-        ocr_diff = build_ocr_queue_trusted_diff(58, [row], [dict(row)], trusted_tool="ocr-engine-log")
-        translation_diff = build_ocr_queue_trusted_diff(59, [row], [dict(row)], trusted_tool="korean-ocr-review")
-        self.assertEqual(ocr_diff["status"], "pass")
-        self.assertEqual(translation_diff["status"], "pass")
 
         gates = ocr_queue_core_accuracy_gates(
             items=[row],
             root=Path("/case"),
-            trusted_diffs={"58": ocr_diff, "59": translation_diff},
+            trusted_diffs={"58": {"status": "pass"}, "59": {"status": "pass"}},
         )
         by_gap = {gate["gap_id"]: gate for gate in gates}
         self.assertIn("trusted OCR queue engine/sidecar diff pass", by_gap["#58"]["satisfied_checks"])
         self.assertIn("trusted Korean OCR/translation review diff pass", by_gap["#59"]["satisfied_checks"])
 
-        mismatch = build_ocr_queue_trusted_diff(
-            58,
-            [row],
-            [{**row, "status": "queued"}],
-            trusted_tool="ocr-engine-log",
-        )
-        self.assertEqual(mismatch["status"], "diffs-present")
-        self.assertIn("ocr-queue-trusted-engine-log-diff-required", mismatch["reportability_decision"]["blockers"])
 
 
 if __name__ == "__main__":

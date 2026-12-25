@@ -262,20 +262,6 @@ class RustWorkerClient:
         return build_worker_jsonl_pipeline_result(result, write_result)
 
 
-def parse_jsonl_records(text: str) -> tuple[list[dict[str, object]], list[dict[str, object]]]:
-    records: list[dict[str, object]] = []
-    errors: list[dict[str, object]] = []
-    for line_number, raw_line in enumerate(text.split("\n"), start=1):
-        record, error = parse_jsonl_record_line(raw_line, line_number)
-        if error is not None:
-            errors.append(error)
-            continue
-        if record is None:
-            continue
-        records.append(record)
-    return records, errors
-
-
 def parse_jsonl_record_line(raw_line: str, line_number: int) -> tuple[dict[str, object] | None, dict[str, object] | None]:
     line = raw_line.strip()
     if not line:

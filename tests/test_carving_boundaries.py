@@ -10,7 +10,7 @@ import tempfile
 import unittest
 from pathlib import Path
 
-from rapidtriage.core.carving import carve_buffer
+from rapidtriage.core.carving import SIGNATURES, _scan_source
 
 try:
     from PIL import Image
@@ -23,9 +23,11 @@ SLACK = b"\xe5" * 300
 def carve(data: bytes, kind: str) -> list[tuple[int, int, str]]:
     """``(start, end, status)`` of the candidates of one kind."""
     with tempfile.TemporaryDirectory() as temp:
-        entries = carve_buffer(
-            data, source_path=Path("unallocated.bin"), output_dir=Path(temp), extract=False,
-            max_carve_bytes=1 << 24, remaining=50,
+        path = Path(temp) / "unallocated.bin"
+        path.write_bytes(data)
+        entries, _scanned = _scan_source(
+            path, read_limit=len(data), source_root=path.parent, output_dir=path.parent, extract=False,
+            max_carve_bytes=1 << 24, remaining=50, signatures=SIGNATURES,
         )
     return [(entry["offset"], entry["end_offset"], entry["status"]) for entry in entries if entry["kind"] == kind]
 

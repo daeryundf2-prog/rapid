@@ -10,7 +10,6 @@ from pathlib import Path
 from rapidtriage.cli import build_parser, main
 from rapidtriage.core.case_report import build_case_report_markdown
 from rapidtriage.core.compare import (
-    build_compare_trusted_diff,
     compare_core_accuracy_gates,
 )
 from rapidtriage.core.submission import build_submission_manifest
@@ -274,19 +273,10 @@ class RapidTriageCompareTests(unittest.TestCase):
             "left": {"label": "baseline", "path": "a.txt", "hashes": {"sha256": "left-hash"}},
             "right": {"label": "suspect", "path": "b.txt", "hashes": {"sha256": "right-hash"}},
         }
-        diff = build_compare_trusted_diff([result], [dict(result)], trusted_tool="expected-diff-manifest")
 
-        self.assertEqual(diff["status"], "pass")
-        gate = compare_core_accuracy_gates(results=[result], mode="pair", trusted_diff=diff)[0]
+        gate = compare_core_accuracy_gates(results=[result], mode="pair", trusted_diff={"status": "pass"})[0]
         self.assertIn("trusted A/B/C comparison expected diff pass", gate["satisfied_checks"])
 
-        mismatch = build_compare_trusted_diff(
-            [result],
-            [{**result, "status": "same"}],
-            trusted_tool="expected-diff-manifest",
-        )
-        self.assertEqual(mismatch["status"], "fail")
-        self.assertEqual(mismatch["blocker_id"], "compare-trusted-expected-diff-required")
 
 
 if __name__ == "__main__":

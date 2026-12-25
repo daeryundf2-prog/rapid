@@ -17,7 +17,7 @@ from rapidtriage.core.ntfs_logfile import (
 )
 from rapidtriage.core.ntfs_timestamps import (
     FULL_PATH_STATUS,
-    REASON_CODES,
+    REASON_LABELS,
     in_os_folder,
     mismatch_reasons,
     mismatch_row,
@@ -91,7 +91,7 @@ class TimestampMismatchTests(unittest.TestCase):
             for name in ("created_at", "modified_at", "accessed_at", "mft_modified_at"):
                 self.assertTrue(row[f"{prefix}_{name}"], f"{prefix}_{name}")
         self.assertIn("$SI 생성이 $FN 생성보다 앞섬", row["reason"])
-        self.assertEqual(set(REASON_CODES), {"si_created_before_fn", "zero_subsecond", "fn_after_si_modified", "future_time", "wiped_time"})
+        self.assertEqual(set(REASON_LABELS), {"si_created_before_fn", "zero_subsecond", "fn_after_si_modified", "future_time", "wiped_time"})
 
     def test_wiped_time_needs_a_created_modified_or_accessed_time(self) -> None:
         wiped = "1601-01-01T00:00:00.001000+00:00"

@@ -21,11 +21,11 @@ from rapidtriage.artifacts.windows.os_account.provider import (
 from rapidtriage.artifacts.windows.os_account.reg_hints import parse_registry_hints
 from rapidtriage.artifacts.windows.os_account.values import (
     decode_reg_expand_sz,
-    decode_reg_export,
     decode_sid_list,
     parse_reg_binary,
     parse_timestamp_value,
 )
+from rapidtriage.artifacts.windows.registry_depth import decode_export_bytes
 
 UNIX_EPOCH_FILETIME = 116_444_736_000_000_000  # WHY: [MS-DTYP] FILETIME timestamp of 1970-01-01
 
@@ -94,12 +94,12 @@ class ExportEncodingTests(unittest.TestCase):
     def test_text_without_a_bom_is_not_read_as_utf16(self) -> None:
         text = "REGEDIT4\r\n\r\n[HKEY_LOCAL_MACHINE\\X]\r\n"
         self.assertEqual(len(text) % 2, 0)
-        self.assertEqual(decode_reg_export(text.encode()), text)
+        self.assertEqual(decode_export_bytes(text.encode()), text)
         korean = text.replace("X", "한글")
         for encoding in ("cp949", "utf-8", "utf-8-sig", "utf-16"):
             with self.subTest(encoding=encoding):
-                self.assertEqual(decode_reg_export(korean.encode(encoding)), korean)
-        self.assertEqual(decode_reg_export(text.encode("utf-16-le")), text)
+                self.assertEqual(decode_export_bytes(korean.encode(encoding)), korean)
+        self.assertEqual(decode_export_bytes(text.encode("utf-16-le")), text)
 
     def test_expand_string_octets_of_an_ansi_export(self) -> None:
         path = "%SystemRoot%\\한글.exe"

@@ -54,33 +54,6 @@ def execution_first_value(row: Mapping[str, object], *keys: str) -> object:
     return ""
 
 
-def normalize_int_text(value: object) -> str:
-    if value in (None, ""):
-        return ""
-    text = str(value).strip()
-    if not text:
-        return ""
-    try:
-        return str(int(text, 0))
-    except ValueError:
-        return text.lower()
-
-
-def normalize_number_text(value: object) -> str:
-    if value in (None, ""):
-        return ""
-    text = str(value).strip()
-    if not text:
-        return ""
-    try:
-        number = float(text)
-    except ValueError:
-        return text.lower()
-    if number.is_integer():
-        return str(int(number))
-    return format(number, "g")
-
-
 def counter_items_from_mapping(values: Mapping[str, int]) -> list[dict[str, object]]:
     return [
         {"value": key, "count": int(count)}

@@ -2,14 +2,12 @@
 
 from __future__ import annotations
 
-import hashlib
-import json
 from collections.abc import Mapping, Sequence
 from pathlib import Path
 
+from ..compare import stable_payload_sha256
 from ..forensic_accuracy import build_accuracy_gate
 from ..report_grade import validation_slot
-from ..trusted_diff import compare_trusted_rows
 
 OCR_QUEUE_NATIVE_CAPABILITIES = {
     "retryable_queue_manifest": True,
@@ -545,11 +543,6 @@ def ocr_queue_item_core_accuracy_gates(*, item_context: Mapping[str, object]) ->
     )
 
 
-def stable_payload_sha256(value: object) -> str:
-    encoded = json.dumps(value, ensure_ascii=False, sort_keys=True, separators=(",", ":"), default=str).encode("utf-8", "backslashreplace")
-    return hashlib.sha256(encoded).hexdigest()
-
-
 def missing_ocr_queue_trusted_diffs() -> dict[str, dict[str, object]]:
     return {
         str(number): {
@@ -564,59 +557,6 @@ def missing_ocr_queue_trusted_diffs() -> dict[str, dict[str, object]]:
 def trusted_ocr_queue_diff_passed(trusted_diffs: Mapping[str, object], number: int) -> bool:
     diff = trusted_diffs.get(str(number)) if isinstance(trusted_diffs.get(str(number)), Mapping) else {}
     return diff.get("status") == "pass"
-
-
-def build_ocr_queue_trusted_diff(
-    number: int,
-    rapid_rows: Sequence[Mapping[str, object]],
-    trusted_rows: Sequence[Mapping[str, object]],
-    *,
-    trusted_tool: str,
-) -> dict[str, object]:
-    blocker = OCR_QUEUE_TRUSTED_DIFF_BLOCKERS.get(number, "ocr-queue-trusted-diff-required")
-    rapid_index = index_ocr_queue_trusted_rows(number, rapid_rows)
-    trusted_index = index_ocr_queue_trusted_rows(number, trusted_rows)
-    return compare_trusted_rows(
-        rapid_index,
-        trusted_index,
-        trusted_tool=trusted_tool,
-        recognized_tools=OCR_QUEUE_TRUSTED_TOOLS,
-        mode="ocr-queue-trusted-diff-v1",
-        key_label="row_key",
-        failed_decision="do-not-use-ocr-output-as-engine-validated-finding",
-        blockers=[blocker],
-        identity=(),
-        gap_id=f"#{number}",
-        every_field=True,
-    )
-
-
-def index_ocr_queue_trusted_rows(number: int, rows: Sequence[Mapping[str, object]]) -> dict[str, dict[str, str]]:
-    indexed: dict[str, dict[str, str]] = {}
-    for row in rows:
-        key_source = str(row.get("queue_id") or row.get("source_path") or "")
-        if not key_source:
-            continue
-        key = hashlib.sha256(key_source.encode("utf-8", errors="replace")).hexdigest()[:16]
-        sidecar = row.get("sidecar") if isinstance(row.get("sidecar"), Mapping) else {}
-        translation = row.get("translation_sidecar") if isinstance(row.get("translation_sidecar"), Mapping) else {}
-        if number == 58:
-            metadata = sidecar.get("metadata") if isinstance(sidecar.get("metadata"), Mapping) else {}
-            indexed[key] = {
-                "source_sha256": str(row.get("source_sha256") or ""),
-                "status": str(row.get("status") or ""),
-                "sidecar_sha256": str(sidecar.get("sha256") or ""),
-                "text_sha256": str(sidecar.get("text_sha256") or ""),
-                "engine": str(metadata.get("engine") or ""),
-            }
-        else:
-            indexed[key] = {
-                "language_hint": str(row.get("language_hint") or ""),
-                "confidence": str(row.get("confidence") or ""),
-                "translation_sha256": str(translation.get("sha256") or ""),
-                "translation_text_sha256": str(translation.get("text_sha256") or ""),
-            }
-    return indexed
 
 
 def ocr_queue_report_grade_assessment() -> dict[str, object]:

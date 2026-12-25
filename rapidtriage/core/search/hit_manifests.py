@@ -2,17 +2,12 @@
 
 from __future__ import annotations
 
-import hashlib
-import json
 from collections.abc import Mapping, Sequence
 
+from ..evidence_text import json_sha256
 from .matching import SEARCH_FEATURE_GAP_ID
 
 SEARCH_TRUSTED_DIFF_BLOCKER_61 = "trusted-advanced-search-query-hit-diff-missing"
-
-
-def stable_search_sha256(payload: object) -> str:
-    return hashlib.sha256(json.dumps(payload, ensure_ascii=False, sort_keys=True).encode("utf-8", "backslashreplace")).hexdigest()
 
 
 def enrich_unified_search_matches(
@@ -54,7 +49,7 @@ def build_advanced_search_hit_manifest(
         "pointer": str(match.get("pointer") or ""),
         "matched_keywords": [str(item) for item in match.get("matched_keywords") or []],
         "matched_keyword_hashes": [
-            stable_search_sha256({"keyword": str(item)}) for item in match.get("matched_keywords") or []
+            json_sha256({"keyword": str(item)}) for item in match.get("matched_keywords") or []
         ],
         "search_mode": str(search_options.get("search_mode") or ""),
         "fuzzy_distance": int(search_options.get("fuzzy_distance") or 0),
@@ -73,7 +68,7 @@ def build_advanced_search_hit_manifest(
         "blockers": advanced_search_hit_report_blockers(match, source_sha256=source_sha256),
         "commercial_claim_allowed": False,
     }
-    row_hash = stable_search_sha256(
+    row_hash = json_sha256(
         {
             "search_result_id": manifest_core["search_result_id"],
             "source": manifest_core["source"],
@@ -85,7 +80,7 @@ def build_advanced_search_hit_manifest(
         }
     )
     manifest_core["hit_row_hash"] = row_hash
-    return {**manifest_core, "manifest_hash": stable_search_sha256(manifest_core)}
+    return {**manifest_core, "manifest_hash": json_sha256(manifest_core)}
 
 
 def advanced_search_hit_report_blockers(match: Mapping[str, object], *, source_sha256: str) -> list[str]:
@@ -138,7 +133,7 @@ def build_advanced_search_query_hit_manifest(
         "manifest_version": "advanced-search-query-hit-manifest-v1",
         "item_number": 61,
         "commercial_gap_ids": [SEARCH_FEATURE_GAP_ID],
-        "query_hash": stable_search_sha256(
+        "query_hash": json_sha256(
             {
                 "keywords": list(keywords),
                 "search_mode": str(options.get("search_mode") or ""),
@@ -156,7 +151,7 @@ def build_advanced_search_query_hit_manifest(
         "source_locator_count": sum(1 for row in hit_rows if row.get("source_viewer_locator")),
         "proximity_matched_count": sum(1 for row in hit_rows if row.get("proximity_matched")),
         "hits": hit_rows,
-        "query_result_head_hash": stable_search_sha256(hit_rows),
+        "query_result_head_hash": json_sha256(hit_rows),
         "report_use_boundary": "advanced search output is a triage manifest; report candidates still require source viewer verification and trusted diff evidence",
         "blockers": [
             "multilingual-relevance-corpus",
@@ -166,7 +161,7 @@ def build_advanced_search_query_hit_manifest(
         ],
         "commercial_claim_allowed": False,
     }
-    return {**manifest_core, "manifest_hash": stable_search_sha256(manifest_core)}
+    return {**manifest_core, "manifest_hash": json_sha256(manifest_core)}
 
 
 def search_match_source_verification_profile(match: Mapping[str, object]) -> dict[str, object]:
@@ -244,58 +239,4 @@ def search_source_verification_summary(matches: Sequence[Mapping[str, object]]) 
             for key, value in sorted(blockers.items(), key=lambda item: (-item[1], item[0]))
         ],
         "commercial_grade_ready": False,
-    }
-
-
-def build_advanced_search_trusted_diff(
-    rapid_rows: Sequence[Mapping[str, object]],
-    trusted_rows: Sequence[Mapping[str, object]],
-    *,
-    trusted_tool: str = "query-hit-manifest",
-) -> dict[str, object]:
-    rapid_index = {advanced_search_diff_key(row): advanced_search_diff_value(row) for row in rapid_rows}
-    trusted_index = {advanced_search_diff_key(row): advanced_search_diff_value(row) for row in trusted_rows}
-    missing = sorted(key for key in trusted_index if key not in rapid_index)
-    unexpected = sorted(key for key in rapid_index if key not in trusted_index)
-    mismatched = [
-        {"key": key, "rapid": rapid_index[key], "trusted": trusted_index[key]}
-        for key in sorted(set(rapid_index).intersection(trusted_index))
-        if rapid_index[key] != trusted_index[key]
-    ]
-    status = "pass" if trusted_rows and not missing and not unexpected and not mismatched else "fail"
-    return {
-        "profile": "advanced-search-trusted-query-hit-diff-v1",
-        "item_number": 61,
-        "trusted_tool": trusted_tool,
-        "status": status,
-        "rapid_count": len(rapid_index),
-        "trusted_count": len(trusted_index),
-        "missing": missing,
-        "unexpected": unexpected,
-        "mismatched": mismatched,
-        "commercial_gap_ids": [SEARCH_FEATURE_GAP_ID],
-        "commercial_claim_allowed": status == "pass",
-    }
-
-
-def advanced_search_diff_key(row: Mapping[str, object]) -> str:
-    return "|".join(
-        [
-            str(row.get("source") or ""),
-            str(row.get("path") or row.get("title") or ""),
-            str(row.get("pointer") or row.get("offset") or ""),
-            ",".join(str(item) for item in row.get("matched_keywords") or row.get("keywords") or []),
-        ]
-    )
-
-
-def advanced_search_diff_value(row: Mapping[str, object]) -> dict[str, object]:
-    search_match = row.get("search_match")
-    search_match_map = search_match if isinstance(search_match, Mapping) else {}
-    proximity = search_match_map.get("proximity")
-    return {
-        "mode": str(search_match_map.get("mode") or row.get("mode") or ""),
-        "matched_by": str(search_match_map.get("matched_by") or row.get("matched_by") or ""),
-        "proximity_matched": bool(proximity.get("matched")) if isinstance(proximity, Mapping) else bool(row.get("proximity_matched")),
-        "preview": str(row.get("preview") or "")[:160],
     }

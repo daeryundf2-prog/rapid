@@ -30,7 +30,6 @@ from .regex_guard import (
     RegexInfo,
     RegexRejected,
     analyze_regex,
-    required_literal,
 )
 from .textutil import nfc
 
@@ -40,7 +39,7 @@ MAX_LIST_ITEMS = 256
 MAX_DEPTH = 32
 LOWERCASE_OPERATORS = frozenset({"or", "and", "not"})
 
-__all__ = ["MAX_REGEX_CHARS", "QueryError", "parse_query", "required_literal", "validate_regex"]
+__all__ = ["MAX_REGEX_CHARS", "QueryError", "parse_query", "validate_regex"]
 
 # Fields implemented in S1 (and the cheap S2 event fields).
 S1_FIELDS = frozenset(

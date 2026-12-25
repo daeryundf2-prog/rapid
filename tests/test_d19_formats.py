@@ -13,10 +13,7 @@ from datetime import datetime, timedelta, timezone
 from pathlib import Path
 
 from rapidtriage.artifacts.windows.execution import WindowsExecutionProvider
-from rapidtriage.artifacts.windows.prefetch import (
-    WindowsPrefetchProvider,
-    build_prefetch_trusted_diff,
-)
+from rapidtriage.artifacts.windows.prefetch import WindowsPrefetchProvider
 from rapidtriage.artifacts.windows.recent_files import (
     RECENT_ROOT,
     WindowsRecentFilesProvider,
@@ -101,16 +98,14 @@ def prefetch_acquisition(root: Path, run_count: int) -> tuple[dict[str, object],
     path.write_bytes(wrapped)
     rapid = next(r.to_dict() for r in WindowsPrefetchProvider().collect(root) if r.artifact_type == "prefetch-file")
     reference = {
-        "executable": inner[16:76].decode("utf-16le").rstrip("\0"),
-        "prefetch_hash": f"{struct.unpack_from('<I', inner, 0x4C)[0]:08X}",
         "run_count": struct.unpack_from("<I", inner, 0xD0)[0],
         "source_sha256": hashlib.sha256(wrapped).hexdigest(),
     }
     return rapid, reference
 
 
-class PrefetchAcquisitionDiffTests(unittest.TestCase):
-    """D19-2: two acquisitions of one Prefetch file are compared one by one."""
+class PrefetchAcquisitionTests(unittest.TestCase):
+    """D19-2: two acquisitions of one Prefetch file keep their own values."""
 
     @classmethod
     def setUpClass(cls) -> None:
@@ -123,54 +118,11 @@ class PrefetchAcquisitionDiffTests(unittest.TestCase):
     def tearDownClass(cls) -> None:
         cls._tmp.cleanup()
 
-    def diff(self, rapid: list, trusted: list) -> dict[str, object]:
-        return build_prefetch_trusted_diff(rapid, trusted, trusted_tool="PECmd")
-
-    def test_fixture_acquisitions_differ(self) -> None:
-        self.assertEqual((self.ref_a["run_count"], self.ref_b["run_count"]), (1, 2))
+    def test_each_row_has_the_values_of_its_own_file(self) -> None:
+        for row, reference in ((self.a, self.ref_a), (self.b, self.ref_b)):
+            details = row["details"]
+            self.assertEqual((details["run_count"], details["source_hashes"]["sha256"]), (reference["run_count"], reference["source_sha256"]))
         self.assertNotEqual(self.ref_a["source_sha256"], self.ref_b["source_sha256"])
-
-    def test_both_acquisitions_match_in_either_order(self) -> None:
-        for trusted in ([self.ref_a, self.ref_b], [self.ref_b, self.ref_a]):
-            for rapid in ([self.a, self.b], [self.b, self.a]):
-                out = self.diff(rapid, trusted)
-                self.assertEqual((out["status"], out["matched_count"]), ("pass", 2))
-                self.assertEqual(out["acquisition_identity"]["compared_by_sha256"], 2)
-
-    def test_missing_acquisition_fails_regardless_of_reference_order(self) -> None:
-        for rapid in ([self.a], [self.b]):
-            for trusted in ([self.ref_a, self.ref_b], [self.ref_b, self.ref_a]):
-                out = self.diff(rapid, trusted)
-                self.assertEqual(out["status"], "diffs-present")
-                self.assertFalse(out["commercial_grade_evidence"])
-                self.assertGreaterEqual(out["extra_in_trusted_count"] + out["mismatch_count"], 1)
-                self.assertEqual(out["rapid_indexed_count"], 1)
-                self.assertEqual(out["trusted_indexed_count"], 2)
-                self.assertLess(out["matched_count"], 2)
-
-    def test_same_bytes_twice_do_not_stand_in_for_two_acquisitions(self) -> None:
-        out = self.diff([self.a, self.a], [self.ref_a, self.ref_b])
-        self.assertEqual(out["status"], "diffs-present")
-
-    def test_single_controls(self) -> None:
-        self.assertEqual(self.diff([self.b], [self.ref_b])["status"], "pass")
-        self.assertEqual(self.diff([self.a], [self.ref_b])["status"], "diffs-present")
-
-    def test_duplicate_rows_without_source_identity_are_not_a_pass(self) -> None:
-        def anonymous(row: dict[str, object]) -> dict[str, object]:
-            return {key: value for key, value in row.items() if key != "source_sha256"}
-
-        def rapid_anonymous(row: dict[str, object]) -> dict[str, object]:
-            details = {k: v for k, v in dict(row["details"]).items() if k not in ("source_hashes", "source_path")}
-            return {"details": details}
-
-        out = self.diff(
-            [rapid_anonymous(self.a), rapid_anonymous(self.a)],
-            [anonymous(self.ref_a), anonymous(self.ref_a)],
-        )
-        self.assertEqual(out["status"], "acquisition-identity-unresolved")
-        self.assertFalse(out["commercial_grade_evidence"])
-        self.assertEqual(out["acquisition_identity"]["ambiguous_unresolved_count"], 2)
 
 
 class UcoAcquisitionGraphTests(unittest.TestCase):

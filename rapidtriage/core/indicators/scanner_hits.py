@@ -4,10 +4,11 @@ from __future__ import annotations
 
 from collections.abc import Iterable, Mapping, MutableMapping, Sequence
 
+from ..evidence_text import json_sha256
 from ..json_stream import ARRAY_TYPES, StoredArray
 from ..rules import RuleSet
 from .row_walk import context_from_mapping, escape_pointer
-from .ti_policy import IOC_TI_GAP_ID, stable_ioc_ti_sha256
+from .ti_policy import IOC_TI_GAP_ID
 from .tokens import HASH_RE
 
 
@@ -138,7 +139,7 @@ def finalize_ioc_scanner_hits(
             "ready_for_court_report": False,
             "report_use_boundary": "local IOC/rule hit is a triage pivot; verify source artifact before reporting maliciousness",
         }
-        hit["ioc_scanner_row_hash"] = stable_ioc_ti_sha256(
+        hit["ioc_scanner_row_hash"] = json_sha256(
             {
                 "rule_id": hit["rule_id"],
                 "type": hit["type"],
@@ -204,7 +205,7 @@ def build_ioc_scanner_source_viewer_locator(hit: Mapping[str, object]) -> dict[s
         "output": str(first_source.get("output") or ""),
         "output_path": str(first_source.get("output_path") or ""),
         "pointer": str(first_source.get("pointer") or ""),
-        "value_hash": stable_ioc_ti_sha256(
+        "value_hash": json_sha256(
             {
                 "rule_id": str(hit.get("rule_id") or ""),
                 "type": str(hit.get("type") or ""),
@@ -231,7 +232,7 @@ def build_ioc_scanner_manifest(
         "rule_count": len(rule_ids),
         "matched_rule_ids": rule_ids,
         "hit_row_hash_count": len(hit_row_hashes),
-        "hit_row_hashes_head_hash": stable_ioc_ti_sha256(hit_row_hashes),
+        "hit_row_hashes_head_hash": json_sha256(hit_row_hashes),
         "source_output_counts": dict(source_output_counts),
         "rule_set_path": rule_set.path if rule_set else "",
         "rule_set_format": rule_set.format if rule_set else "",
@@ -251,4 +252,4 @@ def build_ioc_scanner_manifest(
             "scanner-scale-benchmark",
         ],
     }
-    return {**manifest_core, "manifest_hash": stable_ioc_ti_sha256(manifest_core)}
+    return {**manifest_core, "manifest_hash": json_sha256(manifest_core)}

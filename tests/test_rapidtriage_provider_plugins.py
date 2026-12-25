@@ -18,7 +18,7 @@ from rapidtriage.core.artifacts import (
     UNREADABLE_PARTIAL_STATUS,
     run_artifact_collection,
 )
-from rapidtriage.core.run import artifact_payload_progress_status
+from rapidtriage.core.run.artifact_collection import artifact_payload_progress_status
 
 VALID_PLUGIN = '''\
 from pathlib import Path

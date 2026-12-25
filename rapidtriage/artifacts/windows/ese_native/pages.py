@@ -8,7 +8,6 @@ from collections.abc import Iterable
 from .constants import (
     COLUMN_TYPES,
     PAGE_FLAG_LEAF,
-    PAGE_FLAG_NEW_CHECKSUM_FORMAT,
     PAGE_FLAG_ROOT,
     TAG_FLAG_COMPRESSED,
     TAG_FLAG_DELETED,
@@ -45,11 +44,6 @@ def page_checksum_residual(num: int, buf: bytes) -> tuple[int, ...]:
         ^ read_u32(buf, 32 + 8 * index if index else 0)
         for index in range(parts)
     )
-
-
-def page_checksum_matches(num: int, buf: bytes) -> bool:
-    """Whether the page checksum holds; True for a page in the older format, which is not checked."""
-    return not read_u32(buf, 36) & PAGE_FLAG_NEW_CHECKSUM_FORMAT or not any(page_checksum_residual(num, buf))
 
 
 class EseColumn:
@@ -89,10 +83,6 @@ class EseColumn:
     @property
     def is_variable(self) -> bool:
         return 127 < self.identifier <= 255
-
-    @property
-    def is_text(self) -> bool:
-        return self.coltyp in (10, 12)
 
 
 class EseTag:

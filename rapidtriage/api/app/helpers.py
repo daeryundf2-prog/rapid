@@ -6,7 +6,7 @@ import json
 import mimetypes
 import os
 import stat
-from collections.abc import Callable, Iterable, Iterator, Mapping, Sequence
+from collections.abc import Callable, Iterable, Iterator, Mapping
 from contextlib import contextmanager
 from contextvars import ContextVar
 from pathlib import Path
@@ -852,66 +852,6 @@ def stable_source_queue_id(path: Path) -> str:
     return hashlib.sha256(str(path.resolve()).encode("utf-8", errors="replace")).hexdigest()[:16]
 
 
-def _hex_viewer_diff_key(row: Mapping[str, object]) -> str:
-    return str(row.get("offset_hex") or row.get("offset") or "")
-
-
-def _hex_viewer_diff_values(row: Mapping[str, object]) -> dict[str, object]:
-    return {
-        "offset": optional_int_for_api(row.get("offset")) or 0,
-        "offset_hex": str(row.get("offset_hex") or ""),
-        "hex": str(row.get("hex") or ""),
-        "ascii": str(row.get("ascii") or ""),
-    }
-
-
-def _sqlite_viewer_diff_key(row: Mapping[str, object]) -> str:
-    return str(row.get("name") or "")
-
-
-def _sqlite_viewer_diff_values(row: Mapping[str, object]) -> dict[str, object]:
-    columns = row.get("columns") if isinstance(row.get("columns"), Sequence) else []
-    rows = row.get("rows") if isinstance(row.get("rows"), Sequence) else []
-    return {
-        "name": str(row.get("name") or ""),
-        "row_count": optional_int_for_api(row.get("row_count")),
-        "schema_sha256": hashlib.sha256(str(row.get("schema_sql") or "").encode("utf-8", errors="replace")).hexdigest(),
-        "columns_sha256": stable_json_sha256(list(columns)),
-        "sample_rows_sha256": stable_json_sha256(list(rows)),
-    }
-
-
-def _email_thread_diff_key(row: Mapping[str, object]) -> str:
-    return str(row.get("thread_id") or row.get("subject") or "")
-
-
-def _email_thread_diff_values(row: Mapping[str, object]) -> dict[str, object]:
-    participants = row.get("participants") if isinstance(row.get("participants"), Sequence) else []
-    order = row.get("message_order") if isinstance(row.get("message_order"), Sequence) else []
-    return {
-        "subject": str(row.get("subject") or ""),
-        "message_count": optional_int_for_api(row.get("message_count")) or 0,
-        "participants_sha256": stable_json_sha256(sorted(str(item) for item in participants)),
-        "message_order_sha256": stable_json_sha256(list(order)),
-        "attachment_count": optional_int_for_api(row.get("attachment_count")) or 0,
-    }
-
-
-def _media_transcript_diff_key(row: Mapping[str, object]) -> str:
-    return str(row.get("path") or row.get("name") or "")
-
-
-def _media_transcript_diff_values(row: Mapping[str, object]) -> dict[str, object]:
-    cues = row.get("cues") if isinstance(row.get("cues"), Sequence) else []
-    preview = str(row.get("preview") or "")
-    return {
-        "sha256": str(row.get("sha256") or ""),
-        "cue_count": optional_int_for_api(row.get("cue_count")) or len(cues),
-        "cues_sha256": stable_json_sha256(list(cues)),
-        "preview_sha256": hashlib.sha256(preview.encode("utf-8", errors="replace")).hexdigest() if preview else "",
-    }
-
-
 def read_json_object(path: Path) -> dict[str, object] | None:
     """The JSON object in ``path``; ``None`` when it is unreadable or not an object."""
     try:
@@ -919,10 +859,6 @@ def read_json_object(path: Path) -> dict[str, object] | None:
     except (OSError, ValueError):
         return None
     return payload if isinstance(payload, dict) else None
-
-
-def stable_json_sha256(value: object) -> str:
-    return hashlib.sha256(json.dumps(value, ensure_ascii=False, sort_keys=True, default=str).encode("utf-8", "backslashreplace")).hexdigest()
 
 
 def ascii_json_sha256(value: object) -> str:

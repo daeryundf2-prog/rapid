@@ -8,7 +8,6 @@ from typing import Any
 
 from .constants import (
     CATALOG_COLUMNS,
-    COLUMN_TYPES,
     ESE_CATALOG_OBJID,
     ESE_CATALOG_PAGE,
     ESE_CLEAN_SHUTDOWN,
@@ -590,67 +589,3 @@ class EseDatabase:
             if node.page_num in self.damaged_pages or self.damaged_page_uses != damaged_page_uses:
                 markers.append(PAGE_CHECKSUM_MISMATCH)
             yield node, row, markers
-
-
-def decode_ese_database(blob: bytes, *, max_rows_per_table: int = 250_000) -> dict[str, object]:
-    """Decode an ESE database blob into a structured profile + row map.
-
-    Returns a dict with table metadata, per-table decoded rows (bounded),
-    and explicit limitation markers. Rows are keyed by column name.
-    """
-    db = EseDatabase(blob)
-    result: dict[str, object] = {
-        "page_size": db.page_size,
-        "page_count": db.page_count,
-        "format_major": db.format_major,
-        "format_minor": db.format_minor,
-        "limitations": list(db.limitations),
-        "errors": list(db.errors),
-        "tables": [],
-    }
-    for table in db.tables:
-        table_entry: dict[str, object] = {
-            "name": table.name,
-            "root_page": table.root_page,
-            "columns": [
-                {
-                    "identifier": c.identifier,
-                    "name": c.name,
-                    "coltyp": c.coltyp,
-                    "coltyp_name": COLUMN_TYPES.get(c.coltyp, ("Unknown", None))[0],
-                    "class": "fixed" if c.is_fixed else "variable" if c.is_variable else "tagged",
-                }
-                for c in table.columns
-            ],
-            "lv_root_page": table.lv_root_page,
-            "catalog_incomplete": list(table.catalog_incomplete),
-            "rows": [],
-            "row_count": 0,
-            "truncated": False,
-            "marker_counts": {},
-        }
-        marker_counts: dict[str, int] = {}
-        count = 0
-        failure_start = len(db.page_failures)
-        record_failure_start = len(db.record_failures)
-        for _node, row, markers in db.iter_table_rows(table):
-            count += 1
-            for marker in markers:
-                marker_counts[marker] = marker_counts.get(marker, 0) + 1
-            if len(table_entry["rows"]) < max_rows_per_table:
-                serializable = {
-                    key: (value.hex() if isinstance(value, (bytes, bytearray)) else value)
-                    for key, value in row.items()
-                }
-                table_entry["rows"].append(serializable)
-        table_entry["row_count"] = count
-        table_entry["truncated"] = count > max_rows_per_table
-        table_entry["marker_counts"] = marker_counts
-        table_entry["unreadable_pages"] = db.page_failure_locations(failure_start)
-        table_entry["undecodable_records"] = db.record_failure_locations(record_failure_start)
-        result["tables"].append(table_entry)
-    result["unreadable_pages"] = db.page_failure_locations()
-    result["damaged_pages"] = sorted(db.damaged_pages)
-    result["unchecked_pages"] = sorted(db.unchecked_pages)
-    result["undecodable_records"] = db.record_failure_locations()
-    return result

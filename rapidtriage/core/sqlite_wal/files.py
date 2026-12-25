@@ -2,8 +2,6 @@
 
 from __future__ import annotations
 
-import hashlib
-import json
 from pathlib import Path
 
 from ..artifact_store import sha256_file as file_sha256
@@ -46,7 +44,3 @@ def missing_file_row(path: Path) -> dict[str, object]:
 def file_row(path: Path) -> dict[str, object]:
     stat = path.stat()
     return {"path": str(path), "exists": True, "size_bytes": stat.st_size, "sha256": file_sha256(path)}
-
-
-def stable_sqlite_wal_hash(payload: object) -> str:
-    return hashlib.sha256(json.dumps(payload, ensure_ascii=False, sort_keys=True, default=str).encode("utf-8", "backslashreplace")).hexdigest()

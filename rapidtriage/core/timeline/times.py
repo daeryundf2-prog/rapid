@@ -219,12 +219,3 @@ def event_sort_key(event: Mapping[str, object]) -> tuple[int, int, str, str, str
         str(event.get("source", "")),
         str(event.get("path", "")),
     )
-
-
-def timestamp_to_epoch(value: str) -> float:
-    if not value:
-        return float("-inf")
-    parsed = parse_iso_utc(value)
-    if parsed is None:
-        return float("-inf")
-    return (parsed - dt.datetime(1970, 1, 1, tzinfo=dt.timezone.utc)).total_seconds()

@@ -105,20 +105,6 @@ MOBILE_REPORT_GRADE_BLOCKERS = [
 ]
 
 
-MOBILE_TRUSTED_TOOLS = {
-    "cellebrite",
-    "ufed",
-    "physical analyzer",
-    "xry",
-    "msab",
-    "graykey",
-    "axiom",
-    "magnet axiom",
-    "ileapp",
-    "idevicebackup",
-    "ios backup manifest",
-    "keychain-dumper",
-}
 
 
 MOBILE_TRUSTED_DIFF_BLOCKERS = {
@@ -599,26 +585,6 @@ CHAT_APP_NATIVE_CAPABILITIES = {
 }
 
 
-CHAT_APP_TRUSTED_TOOLS = {
-    "kakaotalk export",
-    "validated kakaotalk sqlite",
-    "whatsapp export",
-    "validated msgstore",
-    "telegram export",
-    "telegram desktop export",
-    "signal export",
-    "validated signal sqlite",
-    "line export",
-    "discord export",
-    "instagram export",
-    "facebook messenger export",
-    "service export",
-    "vendor tool export",
-    "cellebrite",
-    "xry",
-    "graykey",
-    "axiom",
-}
 
 
 CHAT_APP_TRUSTED_DIFF_CHECKS = {

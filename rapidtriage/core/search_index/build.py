@@ -100,7 +100,6 @@ from .staleness import (
 )
 from .textutil import format_offset
 from .writer import (
-    BuildCancelled,
     BuildHooks,
     IndexWriter,
     _collect_doc_meta,
@@ -114,7 +113,6 @@ from .writer import (
 __all__ = [
     "SEARCH_INDEX_KIND",
     "SWAP_FAILED_STATUS",
-    "BuildCancelled",
     "BuildHooks",
     "IndexSwapFailed",
     "build_search_index",
@@ -256,8 +254,7 @@ def build_search_index(
 
     ``summary`` is the run summary (its ``outputs`` name the files read). ``source_allowed(path)``
     (API builds under server roots) gates every file read on the summary's word: outputs and documents.
-    Raises :class:`BuildCancelled` when ``hooks.check_cancel`` raises it, and
-    re-raises whatever else ``check_cancel`` raises (the analysis runner's
+    Re-raises what ``hooks.check_cancel`` raises (the analysis runner's
     ``AnalysisCancelled``); a cancelled full build removes its ``.building`` file.
     """
     hooks = hooks or BuildHooks()

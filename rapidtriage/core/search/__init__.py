@@ -3,7 +3,6 @@
 from __future__ import annotations
 
 from .filters import filter_matches, is_known_good_search_match
-from .hit_manifests import build_advanced_search_trusted_diff, stable_search_sha256
 from .matching import (
     build_keyword_match_plan,
     build_search_match_metadata,
@@ -29,7 +28,6 @@ __all__ = [
     "IMAGE_EXTS",
     "MatchLimit",
     "SearchError",
-    "build_advanced_search_trusted_diff",
     "build_keyword_match_plan",
     "build_search_match_metadata",
     "compact_json_preview",
@@ -43,5 +41,4 @@ __all__ = [
     "search_core_accuracy_gates",
     "search_docs",
     "search_ocr",
-    "stable_search_sha256",
 ]

@@ -27,11 +27,9 @@ from .constants import (
 
 __all__ = [
     "build_parser_crash_isolation_ledger",
-    "build_parser_crash_trusted_diff",
     "isolated_parser_error_payload",
     "isolated_parser_error_record",
     "parser_crash_continuation_manifest",
-    "parser_crash_diff_errors",
     "parser_crash_isolation_assessment",
     "parser_crash_isolation_manifest",
     "parser_crash_report_grade_validation_plan",
@@ -503,45 +501,6 @@ def parser_error_inventory_profile(errors: Sequence[Mapping[str, object]]) -> di
         "head_hash": head_hash,
         "commercial_gap_ids": [PARSER_CRASH_ISOLATION_GAP_ID],
         "commercial_claim_allowed": False,
-    }
-
-
-def build_parser_crash_trusted_diff(
-    rapid_payload: Mapping[str, object],
-    trusted_payload: Mapping[str, object],
-    *,
-    trusted_tool: str = "parser-crash-corpus-manifest",
-) -> dict[str, object]:
-    rapid_errors = parser_crash_diff_errors(rapid_payload)
-    trusted_errors = parser_crash_diff_errors(trusted_payload)
-    missing = sorted(key for key in trusted_errors if key not in rapid_errors)
-    unexpected = sorted(key for key in rapid_errors if key not in trusted_errors)
-    status = "pass" if trusted_payload and not missing and not unexpected else "fail"
-    return {
-        "profile": "parser-crash-trusted-corpus-diff-v1",
-        "item_number": 71,
-        "trusted_tool": trusted_tool,
-        "status": status,
-        "missing": missing,
-        "unexpected": unexpected,
-        "commercial_gap_ids": [PARSER_CRASH_ISOLATION_GAP_ID],
-        "commercial_claim_allowed": status == "pass",
-    }
-
-
-def parser_crash_diff_errors(payload: Mapping[str, object]) -> set[str]:
-    errors = payload.get("parser_errors") if isinstance(payload.get("parser_errors"), Sequence) else []
-    return {
-        "|".join(
-            [
-                str(error.get("kind") or ""),
-                str(error.get("error_type") or ""),
-                str(error.get("error_hash") or ""),
-                str(bool(error.get("isolated"))),
-            ]
-        )
-        for error in errors
-        if isinstance(error, Mapping)
     }
 
 

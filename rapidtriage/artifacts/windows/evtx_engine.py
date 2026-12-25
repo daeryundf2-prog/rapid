@@ -34,10 +34,9 @@ from ...core.native_engines import (
 )
 
 EVTX_ENGINE_ENV = "RAPIDTRIAGE_EVTX_ENGINE"
-EVTX_ENGINE_AUTO = AUTO
 EVTX_ENGINE_PYTHON = "python"
 EVTX_ENGINE_RUST = "rust"
-EVTX_ENGINES = (EVTX_ENGINE_AUTO, EVTX_ENGINE_PYTHON, EVTX_ENGINE_RUST)
+EVTX_ENGINES = (AUTO, EVTX_ENGINE_PYTHON, EVTX_ENGINE_RUST)
 
 # Status codes of ``rapidcore_native.EvtxChunkDecoder.decode_record``.
 _NATIVE_DECODED = 0
@@ -181,7 +180,7 @@ def resolve_evtx_engine(option: str | None) -> EvtxEngineSelection:
     if requested == EVTX_ENGINE_PYTHON:
         return EvtxEngineSelection(requested, EVTX_ENGINE_PYTHON)
     module, reason = load_native_evtx_decoder()
-    if module is None and requested == EVTX_ENGINE_AUTO:
+    if module is None and requested == AUTO:
         warn_auto_fallback("EVTX", reason)
         return EvtxEngineSelection(requested, EVTX_ENGINE_PYTHON)
     if module is None:

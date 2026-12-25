@@ -9,6 +9,7 @@ from pathlib import Path
 from unittest.mock import patch
 
 from rapidtriage.core import mediascan_engine, run
+from rapidtriage.core.native_engines import package_source_identity
 from tests.test_d16_run import run_cli
 
 
@@ -22,7 +23,7 @@ class MediaReplayBuildTests(unittest.TestCase):
             output = root / "original"
             audit = output / "rapidtriage-run-audit.json"
             profile = replace(run.RUN_PROFILES["fraud"], artifacts_kinds=("media-image",))
-            current = run.package_source_identity()
+            current = package_source_identity()
             old = dict(current, package_source_sha256="a" * 64, python_version="3.0.synthetic")
             args = ("--mode", "fraud", "--read-only", "--no-case-db")
             with (

@@ -3,7 +3,6 @@
 from __future__ import annotations
 
 import hashlib
-import io
 from collections.abc import Callable, Mapping, Sequence
 from pathlib import Path
 
@@ -24,7 +23,6 @@ from .signatures import (
     CARVED_FAMILIES,
     HEADER_PROBE_BYTES,
     PREWALK_BYTES,
-    SIGNATURES,
     STATUS_BOUNDED_HEADER,
     STATUS_BOUNDED_NO_FOOTER,
     STATUS_FOOTER_VALIDATED,
@@ -34,7 +32,6 @@ from .signatures import (
     STATUS_TEXT_BOUNDARY,
     CarvingSignature,
 )
-from .zip_members import ZipMembers
 
 # Rejections that mean "the bytes after this offset are the same unterminated header block":
 # the rejected range is claimed so every following header line is not re-parsed (quadratic).
@@ -227,59 +224,6 @@ def _status_confidence(status: str) -> str:
     if status in (STATUS_LENGTH_FIELD_TRUNCATED, STATUS_TEXT_BOUNDARY):
         return CONFIDENCE_MEDIUM
     return CONFIDENCE_LOW
-
-
-def carve_buffer(
-    data: bytes,
-    *,
-    source_path: Path,
-    output_dir: Path,
-    extract: bool,
-    max_carve_bytes: int,
-    remaining: int,
-    signatures: Sequence[CarvingSignature] | None = None,
-) -> list[dict[str, object]]:
-    """Carve candidates out of an in-memory buffer.
-
-    Kept for callers that already hold bytes (tests, memory dumps). The
-    file-scanning path uses ``_scan_source`` so chunk boundaries are
-    handled by overlapping windows instead of whole-file reads. Same
-    validators, walkers, range claims and silent drops as ``_scan_source``.
-    """
-    selected = list(signatures or SIGNATURES)
-    entries: list[dict[str, object]] = []
-    claims = _Claims()
-    handle = io.BytesIO(data)
-    zip_members = ZipMembers(lambda at, size: data[at : at + size], len(data))
-    # Same rules as ``_scan_source`` (range claims only; no per-signature resume point), so
-    # the in-memory and the chunked file scan report the same candidates.
-    for offset, _tie, index in _buffer_matches(data, 0, selected):
-        if remaining <= 0:
-            break
-        signature = selected[index]
-        if claims.covers(signature.group, offset):
-            continue
-        if signature.group == "zip" and zip_members.belongs_to_seen_archive(offset, generic=signature.fallback):
-            continue
-        entry = _build_candidate_entry(
-            handle,
-            path=source_path,
-            file_size=len(data),
-            offset=offset,
-            signature=signature,
-            output_dir=output_dir,
-            extract=extract,
-            max_carve_bytes=max_carve_bytes,
-        )
-        if entry is None:
-            continue
-        claims.claim(signature, entry)
-        if signature.group == "zip" and entry.get("status") != STATUS_REJECTED:
-            zip_members.cover(int(entry["end_offset"]))  # type: ignore[call-overload]
-        entry.pop(_CLAIM_END, None)
-        entries.append(entry)
-        remaining -= 1
-    return sorted(entries, key=lambda item: (str(item["source_path"]), int(item["offset"])))
 
 
 _RECOVERY_BY_STATUS: dict[str, tuple[str, str, str, str]] = {
