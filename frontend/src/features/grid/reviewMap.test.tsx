@@ -162,7 +162,7 @@ describe("review map overlay", () => {
     expect(status(2)).toBe("relevant");
 
     stored = [...stored, mark({ locator: "/candidates/2", status: "relevant" })];
-    // The list is read again by itself: the reload the write asked for came while the first list still loaded.
+    // WHY: the list of verdicts is read again by itself; the reload the write asked for came while it still loaded.
     act(() => answer());
     await waitFor(() =>
       expect(client.getQueryData<ReadonlyMap<string, unknown>>(["review-map", "run-1"])?.size).toBe(2),
