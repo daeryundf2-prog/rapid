@@ -278,7 +278,7 @@ def checked_run_inputs(
     feeds = tuple(
         checked_run_input_file(
             path.strip(),
-            label="known-good 해시 피드",
+            label="알려진 정상 해시 목록",
             roots=file_roots,
             suffixes=KNOWN_GOOD_FEED_FILE_SUFFIXES,
             allow_dir=True,

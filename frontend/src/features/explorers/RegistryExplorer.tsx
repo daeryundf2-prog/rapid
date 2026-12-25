@@ -22,10 +22,13 @@ import {
   type RegistryValue,
   type RegistryValues,
 } from "../../api/explorers";
+import { WaitPanel } from "../../components/WaitPanel";
 import { Icon } from "../../icons";
-import { useRoute } from "../../state/hooks";
+import { useRoute, useTimezone } from "../../state/hooks";
+import { formatTimestamp, zoneShort } from "../../utils/time";
 import { writeClipboard } from "../viewer/commands";
 import { errorText } from "../viewer/useAsync";
+import { ErrorState } from "../views/ViewState";
 import { ExplorerTree } from "./ExplorerTree";
 import type { ExplorerChildPage, ExplorerTreeItem } from "./explorerTreeRows";
 import "./explorers.css";
@@ -104,7 +107,10 @@ function ValueTable({ data }: { data: RegistryValues }) {
   }
   return (
     <div className="explorer-table-wrap">
-      <table className="explorer-table" aria-label={`${data.key.name} 값 ${n(data.value_total)}개`}>
+      <table
+        className="data-table is-dense explorer-table"
+        aria-label={`${data.key.name} 값 ${n(data.value_total)}개`}
+      >
         <colgroup>
           <col className="col-name" />
           <col className="col-type" />
@@ -132,7 +138,7 @@ function ValueTable({ data }: { data: RegistryValues }) {
                   <span className="explorer-muted"> ({n(value.data_size)} B)</span>
                 ) : null}
               </td>
-              <td className="explorer-decoded">{decodedText(value)}</td>
+              <td>{decodedText(value)}</td>
             </tr>
           ))}
         </tbody>
@@ -179,6 +185,7 @@ function LinkedRows({ data, onJump }: { data: RegistryValues; onJump: (row: Regi
 
 function KeyDetails({ runId, hive, keyPath }: { runId: string; hive: RegistryHive; keyPath: string }) {
   const { navigate } = useRoute();
+  const { timezone } = useTimezone();
   const [copied, setCopied] = useState("");
   const values = useQuery({
     queryKey: ["registry-values", runId, hive.id, keyPath],
@@ -206,12 +213,13 @@ function KeyDetails({ runId, hive, keyPath }: { runId: string; hive: RegistryHiv
       setCopied(`복사하지 못했습니다: ${errorText(error)}`);
     }
   };
-  if (values.isLoading) return <p className="explorer-note">값을 불러오는 중…</p>;
+  if (values.isLoading) return <WaitPanel className="explorer-note" label="값을 불러오는 중…" />;
   if (values.error || !values.data) {
     return (
-      <p className="explorer-note is-error" role="alert">
-        값을 불러오지 못했습니다: {errorText(values.error)}
-      </p>
+      <ErrorState
+        message={`값을 불러오지 못했습니다: ${errorText(values.error)}`}
+        onRetry={() => void values.refetch()}
+      />
     );
   }
   const data = values.data;
@@ -226,7 +234,11 @@ function KeyDetails({ runId, hive, keyPath }: { runId: string; hive: RegistryHiv
         </div>
         <div>
           <dt>마지막 기록</dt>
-          <dd>{data.key.last_written_at ?? "알 수 없음"}</dd>
+          <dd title={data.key.last_written_at ?? undefined}>
+            {data.key.last_written_at
+              ? `${formatTimestamp(data.key.last_written_at, timezone)} ${zoneShort(timezone, new Date(data.key.last_written_at))}`
+              : "알 수 없음"}
+          </dd>
         </div>
         <div>
           <dt>값</dt>
@@ -341,9 +353,10 @@ export function RegistryExplorer() {
     );
   } else if (hives.error) {
     tree = (
-      <p className="explorer-note is-error" role="alert">
-        레지스트리 트리를 불러오지 못했습니다: {errorText(hives.error)}
-      </p>
+      <ErrorState
+        message={`레지스트리 트리를 불러오지 못했습니다: ${errorText(hives.error)}`}
+        onRetry={() => void hives.refetch()}
+      />
     );
   } else if (hiveList.length === 0) {
     tree = (

@@ -7,6 +7,7 @@ import {
   type SourcePreview,
   THUMBNAIL_DEFAULT_SIZE,
 } from "../../../api/viewer";
+import { WaitPanel } from "../../../components/WaitPanel";
 import "../../review/review.css";
 import { useViewPrefs } from "../../review/viewPrefs";
 import { errorText, useAsync } from "../useAsync";
@@ -89,13 +90,13 @@ export function ImageView({ runId, preview, onOpenPath, onOpenOriginal }: ImageV
             renditionNote={
               <p className="viewer-note">
                 브라우저가 이 형식을 직접 표시하지 못해 서버가 만든 {RENDITION_SIZE}px 이하 미리보기를 보여
-                줍니다. 원본 화질은 원본 열기로 확인하세요.
+                줍니다. 원본 화질은 원본 받기로 확인하세요.
               </p>
             }
           >
             <Unavailable onOpenOriginal={onOpenOriginal}>
               브라우저와 서버 모두 이 이미지를 표시하지 못했습니다. 헥스 탭에서 바이트를 확인하거나 원본
-              열기로 내려받으세요.
+              받기로 내려받으세요.
             </Unavailable>
           </EvidenceImage>
           <figcaption className="viewer-note">
@@ -149,7 +150,7 @@ export function ImageView({ runId, preview, onOpenPath, onOpenOriginal }: ImageV
               ) : null}
             </>
           ) : ocrFailure ? (
-            <p className="viewer-error" data-testid="ocr-failed">
+            <p className="error-text" data-testid="ocr-failed">
               {ocrFailure.batch
                 ? "최근 OCR 일괄 작업이 실패했습니다"
                 : "최근 OCR 일괄에서 이 이미지를 읽지 못했습니다"}
@@ -162,17 +163,17 @@ export function ImageView({ runId, preview, onOpenPath, onOpenOriginal }: ImageV
             </p>
           )}
           {translation.status === "error" ? (
-            <p className="viewer-error">번역 검토를 불러오지 못했습니다: {translation.error}</p>
+            <p className="error-text">번역 검토를 불러오지 못했습니다: {translation.error}</p>
           ) : null}
           {sides.length ? (
             <p className="viewer-note">OCR·번역은 원본 이미지와 대조한 뒤 인용하세요(검수 서명 필요).</p>
           ) : null}
           {inArchive ? null : (
-            <button type="button" className="viewer-button" onClick={loadQueue} disabled={queue.busy}>
+            <button type="button" className="button" onClick={loadQueue} disabled={queue.busy}>
               {queue.busy ? "대기열 확인 중…" : "폴더 OCR 대기열 확인"}
             </button>
           )}
-          {queue.error ? <p className="viewer-error">OCR 대기열 실패: {queue.error}</p> : null}
+          {queue.error ? <p className="error-text">OCR 대기열 실패: {queue.error}</p> : null}
           {queue.data ? (
             <p className="viewer-note">
               후보 {queue.data.summary?.candidate_count ?? queue.data.items?.length ?? 0}개 · 사이드카 반영{" "}
@@ -186,9 +187,9 @@ export function ImageView({ runId, preview, onOpenPath, onOpenOriginal }: ImageV
       </div>
       {inArchive ? null : (
         <section className="image-gallery" aria-label="같은 폴더의 이미지">
-          {gallery.status === "loading" ? <p className="viewer-note">갤러리 불러오는 중…</p> : null}
+          {gallery.status === "loading" ? <WaitPanel label="갤러리 불러오는 중…" /> : null}
           {gallery.status === "error" ? (
-            <p className="viewer-error">갤러리를 불러오지 못했습니다: {gallery.error}</p>
+            <p className="error-text">갤러리를 불러오지 못했습니다: {gallery.error}</p>
           ) : null}
           {gallery.status === "ok" ? (
             <>
@@ -224,7 +225,7 @@ export function ImageView({ runId, preview, onOpenPath, onOpenOriginal }: ImageV
               <div className="viewer-row">
                 <button
                   type="button"
-                  className="viewer-button"
+                  className="button"
                   disabled={galleryOffset === 0}
                   onClick={() => setGalleryOffset(Math.max(0, galleryOffset - GALLERY_PAGE))}
                 >
@@ -232,7 +233,7 @@ export function ImageView({ runId, preview, onOpenPath, onOpenOriginal }: ImageV
                 </button>
                 <button
                   type="button"
-                  className="viewer-button"
+                  className="button"
                   disabled={!gallery.data.has_next}
                   onClick={() => setGalleryOffset(gallery.data.next_offset ?? galleryOffset + GALLERY_PAGE)}
                 >

@@ -31,6 +31,7 @@ import { filesCollection } from "./columns/files";
 import { DataGrid } from "./DataGrid";
 import { buildGridCommands, buildViewerTarget, OPEN_OTHER_CASE_COMMAND } from "./gridCommands";
 import { ROW_MENU_CONTEXTUAL_IDS } from "./RowMenu";
+import { draftRow } from "./reportDraft";
 import { optimisticPatch, resetCaseDbHandles } from "./reviewActions";
 import { overlayReview } from "./reviewMap";
 import {
@@ -116,17 +117,33 @@ describe("jsonPaged reads pagination.total (Q: 총 250건, never paged past 250)
     expect((await fetchIndicatorsPage(RUN, 0, 250)).total).toBe(900);
   });
 
-  it("the files grid footer says 총 4,770건 and the next page loads on scroll", async () => {
+  it("the files toolbar says 4,770건 and, while the next page loads on scroll, 불러오는 중…", async () => {
     setRoute(`#/case/${RUN}/explore/files`);
-    const calls = installFetch({ "/files": paginatedFiles(4770) });
+    let release: () => void = () => {};
+    const gate = new Promise<void>((resolve) => {
+      release = resolve;
+    });
+    const calls = installFetch({
+      "/files": async (url) => {
+        if (url.searchParams.get("offset") === "1000") await gate;
+        return paginatedFiles(4770)(url);
+      },
+    });
     renderWithClient(<DataGrid />);
-    await waitFor(() => expect(screen.getByTestId("grid-footer-total").textContent).toBe("총 4,770건"));
+    await waitFor(() => expect(screen.getByTestId("filter-result-count").textContent).toBe("4,770건"));
     const grid = screen.getByRole("grid");
     expect(grid.getAttribute("aria-rowcount")).toBe(String(4770 + 1));
     // Scroll to the end of page 1: page 2 (offset=250) is requested.
     Object.defineProperty(grid, "scrollTop", { configurable: true, value: 240 * 28 });
     fireEvent.scroll(grid);
     await waitFor(() => expect(calls.some((c) => c.url.includes("offset=250"))).toBe(true));
+    await waitFor(() => expect(screen.queryByTestId("grid-loading-more")).toBeNull());
+    Object.defineProperty(grid, "scrollTop", { configurable: true, value: 1100 * 28 });
+    fireEvent.scroll(grid);
+    expect((await screen.findByTestId("grid-loading-more")).textContent).toBe("불러오는 중…");
+    expect(document.querySelector(".grid-footer")).toBeNull();
+    release();
+    await waitFor(() => expect(screen.queryByTestId("grid-loading-more")).toBeNull());
   }, 20_000);
 });
 
@@ -141,18 +158,17 @@ describe("loading state while a server filter scans (16)", () => {
       },
     });
     renderWithClient(<DataGrid />);
-    // Skeleton rows in the grid; the sentence sits in the footer (review #11).
     expect((await screen.findByTestId("grid-loading")).querySelectorAll(".grid-skeleton-row")).toHaveLength(
       8,
     );
     expect(screen.getByTestId("grid-footer-total").textContent).toBe("총 세는 중…");
-    expect(screen.getByTestId("grid-footer-loading").textContent).toContain("불러오는 중");
     // Once the load is no longer instant: what is loading and for how long, over the skeleton.
     expect((await screen.findByTestId("grid-wait")).querySelector(".wait-panel-elapsed")).toBeTruthy();
     release();
     await waitFor(() => expect(screen.queryByTestId("grid-loading")).toBeNull());
     expect(screen.queryByTestId("grid-wait")).toBeNull();
-    expect(screen.getByTestId("grid-footer-total").textContent).toBe("총 3건");
+    expect(screen.getByTestId("filter-result-count").textContent).toBe("3건");
+    expect(document.querySelector(".grid-footer")).toBeNull();
   });
 });
 
@@ -270,6 +286,69 @@ describe("cross-case navigation (Q-P1-11)", () => {
   });
 });
 
+function sharedPhoneRow(): GridRow {
+  const occurrence = (run: string, stored: string, over: Record<string, unknown> = {}) => ({
+    case_id: run,
+    run_id: run,
+    citation_id: `${run}-A1`,
+    evidence: `${run}.E01`,
+    artifact_type: "mobile-contact",
+    stored_value: stored,
+    target: { collection: "artifacts", kind: "mobile-export", locator: "/artifacts/4" },
+    ...over,
+  });
+  return analysisCollection.mapRow(
+    {
+      artifact_type: "cross-case-row",
+      details: {
+        indicator: "+821012345678",
+        kind: "phone",
+        common: false,
+        meaning: "같은 값이 양쪽 기록에 있다는 뜻입니다. 같은 사람이라는 뜻은 아닙니다.",
+        cases: [RUN, "run-2"],
+        occurrence_count: 7,
+        occurrences: [
+          occurrence(RUN, "+82 10-1234-5678"),
+          occurrence("run-2", "010-1234-5678", { target: null }),
+        ],
+      },
+    },
+    0,
+    { ref: { id: "analysis", kind: "cross-case", analysisId: "cc1" } } as never,
+  );
+}
+
+describe("the same phone number in two cases", () => {
+  it("names the kind in Korean, also in the report draft, which says what an equal value means", () => {
+    const columns = analysisColumnsForKind("cross-case");
+    const row = sharedPhoneRow();
+    expect(columns.find((c) => c.header === "지표 종류")?.format?.(row)).toBe("전화번호");
+    expect(columns.find((c) => c.header === "모든 케이스에 많은 값")?.format?.(row)).toBe("아니요");
+    expect(draftRow(row, RUN).summary).toBe(
+      "전화번호: +821012345678 · 같은 값이 양쪽 기록에 있다는 뜻입니다. 같은 사람이라는 뜻은 아닙니다.",
+    );
+  });
+
+  it("lists both records with their stored values, says what an equal value means and what is not shown", async () => {
+    setRoute(`#/case/${RUN}/explore/analysis/cross-case?id=cc1`);
+    const row = sharedPhoneRow();
+    installViewerFetch({});
+    render(<Viewer />);
+    act(() => setViewerTarget(buildViewerTarget(RUN, row), row));
+    const section = await screen.findByTestId("cross-case-links");
+    expect(section.textContent).toContain("같은 사람이라는 뜻은 아닙니다");
+    expect(section.textContent).toContain("기록 7건 가운데 2건만 보입니다");
+    const links = [...section.querySelectorAll("a")];
+    expect(links).toHaveLength(4);
+    expect(links[1]?.textContent).toBe("모바일 연락처: +82 10-1234-5678");
+    expect(links[1]?.getAttribute("href")).toMatch(
+      new RegExp(`^#/case/${RUN}/explore/artifacts/mobile-export`),
+    );
+    expect(links[3]?.textContent).toContain("010-1234-5678");
+    expect(links[3]?.getAttribute("href")).toMatch(/run-2.*010-1234-5678/);
+  });
+});
+
 // --- review toggles ------------------------------------------------------------
 
 describe("pressed review toggles clear the mark (4)", () => {
@@ -293,7 +372,7 @@ describe("pressed review toggles clear the mark (4)", () => {
     act(() => setViewerTarget(target({ sourcePath: row.sourcePath, ref: row.ref }), row));
     // 재검토 is a header verdict button with its key (F20); pressed = this row is 재검토.
     const item = () => {
-      const el = document.querySelector<HTMLElement>('.viewer-verdict[data-status-button="needs-review"]');
+      const el = document.querySelector<HTMLElement>('.viewer-actions [data-status-button="needs-review"]');
       if (!el) throw new Error("no verdict button");
       return el;
     };

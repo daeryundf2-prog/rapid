@@ -39,13 +39,11 @@
   margin-top: var(--space-1);
 }
 
-.run-failure.is-row .run-failure-cause {
+.run-issue-cause {
   max-width: 100%;
-  font-size: var(--fs-table-aux);
-}
-
-.run-failure.is-row:not(:has(details[open])) .run-failure-cause {
+  margin: 0;
   overflow: hidden;
+  font-size: var(--fs-table-aux);
   text-overflow: ellipsis;
   white-space: nowrap;
 }
@@ -91,8 +89,4 @@
 
 .case-tree-run > .run-issues {
   flex-basis: 100%;
-}
-
-.stage-section > .run-failure {
-  margin-block: var(--space-3);
 }

@@ -312,6 +312,15 @@ The sample JSON uses a few placeholders so the examples stay stable across machi
 
 - `devices[].indicators_status` is `read`, `missing` (the run has no indicators output) or `unreadable` (cut, not UTF-8, or not a list). The zero counts of a `missing` or `unreadable` run say nothing about that device; the other runs are still compared.
 
+### `cross-case-correlation.json`
+
+- Written by `cross-case-correlate` and by the `cross-case` analysis. The lists `shared_hashes`, `shared_paths`, `shared_artifact_identifiers` and `correlated_scope_pairs`, their counts and `report_hash` are unchanged by the additions below. `shared_artifact_identifiers` leaves out records without a title and records titled by their own type (a scan status).
+- `shared_contacts`: the same phone number, mail address or postal address in at least two evidences (of one case or of several). Each entry has `kind` (`phone`, `mail`, `address`), `value` (the compared form), `common` (true: at least 20 records in every compared case), `occurrences`, `occurrence_count` (all records), `scope_count` (cases) and `evidence_count`. Values that are not common come first, then by number of cases, evidences and records.
+- `shared_contacts[].occurrences[]` (at most 50, taken in turn from each evidence): `database`, `case_id`, `scope`, `evidence_id` (citation id of the evidence source), `evidence` (its name), `citation_id` (of the record), `artifact_type` (kind of record), `field` and `stored_value` (as the record holds it, at most 200 characters).
+- `shared_contacts_coverage`: `note` (what an equal value means), `shared_value_total` and per kind `shared_value_totals` (before the limit, which holds for each kind), `common_min_records_per_case`, `max_occurrences_per_value`, `not_compared` (sentences) and `scopes[]` with `scope`, `status` (`compared`, `no-values`, `no-contact-records`, `no-record-data`), `note`, `evidence_count`, `artifact_count`, `records_read`, `records_without_data`, `value_count` and `masked_value_count` (values stored masked, such as browser form values; they are not compared).
+- `summary` gains `shared_contact_count`, `shared_contact_counts` (per kind) and `shared_contacts_truncated`; `truncated` is also true when this list was cut. `shared_contacts_sha256` is the SHA-256 of the list as sorted JSON.
+- Rows of the `cross-case` analysis have `details.kind` `phone`, `mail` or `address` for these values, with `common`, `evidence_count` and `meaning`. `GET /api/runs/{id}/analyses/{analysis_id}/rows?indicator_kind=` keeps the rows of the given kinds (`md5`, `sha1`, `sha256`, `path`, `artifact`, `phone`, `mail`, `address`).
+
 ### SQLite WAL byte order
 
 - `header.endianness` (`sqlite-wal-preview`) and `sidecar_state_profile.sidecars.wal.header.endian` (source viewer) name the byte order of the WAL checksums: `little-endian` for magic `0x377f0682`, `big-endian` for `0x377f0683`.

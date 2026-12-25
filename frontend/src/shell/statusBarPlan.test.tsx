@@ -45,8 +45,8 @@ function run(over: Partial<RunWithProgress> = {}): RunWithProgress {
   };
 }
 
-function renderBar(item: RunWithProgress) {
-  resetAppStore({ route: { runId: RUN, collection: "process" } });
+function renderBar(item: RunWithProgress, collection: "intake" | "process" = "intake") {
+  resetAppStore({ route: { runId: RUN, collection } });
   useAppStore.getState().setRuns([item]);
   const client = new QueryClient();
   registerCommands(caseCommands(client));
@@ -101,6 +101,24 @@ describe("status bar plan progress (R4 V1)", () => {
     expect(screen.getByRole("progressbar", { name: "처리 진행률" }).getAttribute("value")).toBe("19");
     expect(screen.getByTestId("run-plan-open").getAttribute("href")).toBe(`#/case/${RUN}/process`);
     expect(screen.getByTestId("run-cancel")).toBeTruthy();
+  });
+
+  it("offers no 진행 상세… on the 처리 screen it leads to; 취소 stays", () => {
+    renderBar(run(), "process");
+    expect(screen.getByTestId("status-run").textContent).toContain("19/36 · 실행 중");
+    expect(screen.queryByTestId("run-plan-open")).toBeNull();
+    expect(screen.getByTestId("run-cancel")).toBeTruthy();
+  });
+
+  it("names the zone as UTC+09:00 on the bar and changes it from the menu", () => {
+    renderBar(run());
+    act(() => useAppStore.getState().setTimezone("Asia/Seoul"));
+    const trigger = screen.getByRole("button", { name: "표시 시간대: UTC+09:00" });
+    expect(trigger.textContent).toBe("UTC+09:00");
+    fireEvent.click(trigger);
+    expect(screen.getByRole("menuitemcheckbox", { name: /서울/ }).getAttribute("aria-checked")).toBe("true");
+    fireEvent.click(screen.getByRole("menuitemcheckbox", { name: "UTC" }));
+    expect(useAppStore.getState().timezone).toBe("utc");
   });
 
   it("a stale run says 응답 없음 instead of a progress bar; narrow bars keep the age in its tooltip (#121 P2)", () => {

@@ -29,7 +29,7 @@ export function EvidenceImage(props: EvidenceImageProps) {
   );
   if (!decodable) return <ServerRendition {...props} />;
   if (original.status === "error")
-    return <span className="viewer-error">이미지를 불러오지 못했습니다: {original.error}</span>;
+    return <span className="error-text">이미지를 불러오지 못했습니다: {original.error}</span>;
   if (!original.url) return <ViewerSkeleton label={alt ? "이미지 불러오는 중…" : ""} shape="media" />;
   return frame(
     <img src={original.url} alt={alt} className={className} onError={() => setDecodable(false)} />,

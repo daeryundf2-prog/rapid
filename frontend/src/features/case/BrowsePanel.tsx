@@ -1,6 +1,7 @@
 import { useQuery } from "@tanstack/react-query";
 import { useState } from "react";
 import { type BrowseEntry, type BrowseScope, browseDirectory } from "../../api/browse";
+import { WaitPanel } from "../../components/WaitPanel";
 import { Icon } from "../../icons";
 import { ErrorText } from "./ErrorText";
 
@@ -38,7 +39,7 @@ export function BrowsePanel({
     retry: false,
   });
 
-  if (listing.isPending) return <p className="pane-empty">폴더를 불러오는 중…</p>;
+  if (listing.isPending) return <WaitPanel label="폴더를 불러오는 중…" />;
   if (listing.isError) {
     return (
       <div className="case-browse-wrap">

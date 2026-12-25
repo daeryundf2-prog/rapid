@@ -333,7 +333,7 @@ describe("파일 시스템 탐색기", () => {
     expect(await screen.findByText(/폴더에 놓을 파일이 없습니다/)).toBeTruthy();
     cleanup();
     setup({ "": () => jsonResponse({ detail: "완료된 처리 작업이 아닙니다" }, 409) });
-    expect((await screen.findByRole("alert")).textContent).toContain("완료된 처리 작업이 아닙니다");
+    expect((await screen.findByTestId("error-state")).textContent).toContain("완료된 처리 작업이 아닙니다");
   });
 
   it("switches to the inventory list", async () => {

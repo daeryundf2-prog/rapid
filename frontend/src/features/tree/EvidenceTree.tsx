@@ -143,9 +143,12 @@ export function EvidenceTree({ runId }: { runId: string }) {
       />
       {noResults ? <p className="case-tree-reason">끝까지 처리하지 못해 볼 결과가 없습니다.</p> : null}
       {error && !liveTree ? (
-        <div className="case-tree-error" data-testid="tree-error">
-          <ErrorState message={`트리를 불러오지 못했습니다: ${error.message}`} onRetry={refetch} />
-        </div>
+        <ErrorState
+          banner
+          testId="tree-error"
+          message={`트리를 불러오지 못했습니다: ${error.message}`}
+          onRetry={refetch}
+        />
       ) : null}
       {view.searching && visible.length === 0 ? (
         <p className="case-tree-reason">일치하는 노드가 없습니다.</p>

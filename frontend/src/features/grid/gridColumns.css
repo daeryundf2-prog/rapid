@@ -14,27 +14,12 @@
   align-items: center;
   height: 20px;
   padding: 0 var(--space-2);
-  border: 1px solid var(--line);
+  border: 1px solid var(--line-subtle);
   border-radius: var(--radius-sm);
   background: var(--bg-raised);
   color: var(--text);
   font-size: var(--fs-table-aux);
   white-space: nowrap;
-}
-
-/* 유형: colour dot + text (visual-polish S4). */
-.grid-type {
-  display: inline-flex;
-  align-items: center;
-  gap: var(--space-2);
-  min-width: 0;
-}
-
-.grid-type-dot {
-  flex: none;
-  width: 8px;
-  height: 8px;
-  border-radius: 50%;
 }
 
 .grid-type-text {
@@ -67,7 +52,7 @@
    fill them, one wrapping line above the table. Each column name re-shows its column. */
 .grid-colnote {
   margin: 0;
-  padding: 0 var(--space-2);
+  padding: var(--space-1) var(--space-2);
   font-size: var(--fs-table-aux);
   color: var(--text-muted);
 }
@@ -97,7 +82,7 @@
   text-overflow: ellipsis;
   white-space: nowrap;
   background: transparent;
-  border: 1px solid var(--line);
+  border: 1px solid var(--line-subtle);
   border-radius: var(--radius-sm);
   color: var(--text);
   font: inherit;
@@ -122,7 +107,7 @@
    reads without colour alone; text stays --text over --bg-selected (checked by check:contrast). */
 .search-hit {
   padding: 0 1px;
-  border-radius: 2px;
+  border-radius: var(--radius-sm);
   background: var(--bg-selected);
   color: var(--text);
   font-weight: 600;
@@ -139,8 +124,9 @@
 }
 
 .search-before {
-  flex: 0 3 auto;
+  flex: 0 1 auto;
   min-width: 0;
+  max-width: 50%;
   overflow: hidden;
   text-overflow: ellipsis;
   white-space: pre;
@@ -150,7 +136,7 @@
 }
 
 .search-after {
-  flex: 0 1 auto;
+  flex: 1 1 0;
   min-width: 0;
   overflow: hidden;
   text-overflow: ellipsis;
@@ -298,22 +284,10 @@
   transform: translateX(-50%);
 }
 
-/* Error card (review #11): replaces the empty state, centred like it. */
-.grid-error-card {
+/* The failed list: the shared error card, where the empty state would stand. */
+.grid-failed {
   position: absolute;
   inset: 32px 0 auto;
-  display: flex;
-  flex-direction: column;
-  align-items: center;
-  gap: var(--space-3);
-  margin: 0;
-  padding: var(--space-6) var(--space-4);
-  color: var(--text-muted);
-  text-align: center;
-}
-
-.grid-error-card .grid-empty-icon {
-  color: var(--danger);
 }
 
 /* Catalogue time cells (viewer-families U-F3): the time in full, then its kind as a chip. A column too
@@ -321,7 +295,7 @@
 .ts-cell {
   display: flex;
   align-items: center;
-  gap: 4px;
+  gap: var(--space-1);
   min-width: 0;
   width: 100%;
   container-type: inline-size;
@@ -343,8 +317,8 @@
   min-width: 0;
   overflow: hidden;
   text-overflow: ellipsis;
-  padding: 0 4px;
-  border: 1px solid var(--line);
+  padding: 0 var(--space-1);
+  border: 1px solid var(--line-subtle);
   border-radius: var(--radius-sm);
   color: var(--text-muted);
   font-size: var(--fs-aux);

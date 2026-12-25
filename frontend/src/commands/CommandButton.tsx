@@ -24,6 +24,7 @@ export interface CommandButtonProps {
   command: string;
   /** Visible text; defaults to the command label. Icon-only when `iconOnly`. */
   label?: string;
+  accessibleName?: string;
   iconOnly?: boolean;
   variant?: "default" | "primary" | "ghost" | "danger";
   className?: string;
@@ -65,6 +66,7 @@ type Feedback = keyof typeof FEEDBACK_ICONS;
 function CommandButtonView({
   command,
   label,
+  accessibleName,
   iconOnly,
   variant = "default",
   className,
@@ -108,7 +110,7 @@ function CommandButtonView({
   const text = label ?? cmd?.label ?? command;
   const icon = cmd?.icon && isIconName(cmd.icon) ? cmd.icon : undefined;
   const feedbackIcon = FEEDBACK_ICONS[feedback];
-  const hint = cmd?.shortcut ? `${text} (${keyLabel(cmd.shortcut)})` : text;
+  const hint = cmd?.shortcut ? `${text} (${keyLabel(cmd.shortcut)})` : (accessibleName ?? text);
   const classes = [
     "button",
     variant !== "default" ? variant : "",
@@ -129,7 +131,7 @@ function CommandButtonView({
         aria-busy={feedback === "pending" || undefined}
         aria-disabled={feedback === "pending" || undefined}
         data-testid={testId}
-        aria-label={iconOnly ? text : undefined}
+        aria-label={accessibleName ?? (iconOnly ? text : undefined)}
         aria-keyshortcuts={cmd?.shortcut}
         title={disabledReason ? undefined : hint}
         onClick={activate}

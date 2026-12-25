@@ -14,6 +14,7 @@ import { registerCommands, resetCommandRegistry } from "../../commands/registry"
 import { EMPTY_ROUTE, parseHash } from "../../router";
 import { useAppStore } from "../../state/store";
 import { installFetch, jsonResponse } from "../grid/testSupport";
+import { ProcessPanel } from "./ProcessPanel";
 import { ProcessPage } from "./ProcessStage";
 import { RunPlanTable } from "./RunPlanTable";
 import { groupAriaLabel, groupedTasks } from "./runPlanModel";
@@ -349,13 +350,20 @@ describe("처리 계획표 (RunPlanTable)", () => {
     expect(screen.getByTestId("run-plan").hasAttribute("open")).toBe(true);
   });
 
-  it("a finished run: every row control says the run is not running", () => {
+  it("a finished run has no row controls, and the arrow keys still walk its rows", () => {
     renderWithClient(<RunPlanTable runId={RUN} plan={fixture({ run_status: "completed" })} />);
-    for (const name of ["이벤트 로그 그룹 취소", "웹 브라우저 그룹 건너뛰기"]) {
-      expect(screen.getByRole("button", { name }).getAttribute("data-disabled-reason")).toBe(
-        "실행 중인 처리 작업이 아닙니다",
-      );
-    }
+    expect(screen.queryByRole("button", { name: /취소$|건너뛰기$/ })).toBeNull();
+    expect(screen.queryByRole("columnheader", { name: "동작" })).toBeNull();
+    const first = screen.getByTestId("run-plan-group-prepare");
+    act(() => first.focus());
+    fireEvent.keyDown(first, { key: "ArrowRight" });
+    fireEvent.keyDown(first, { key: "ArrowRight" });
+    const task = document.activeElement as HTMLElement;
+    expect(task.dataset.testid).toBe("run-plan-task-prepare");
+    fireEvent.keyDown(task, { key: "ArrowRight" });
+    expect(document.activeElement).toBe(task);
+    fireEvent.keyDown(task, { key: "ArrowLeft" });
+    expect(document.activeElement).toBe(first);
   });
 
   it("announces a finished group once (polite) and refreshes the tree and artifact pages", () => {
@@ -445,6 +453,46 @@ describe("처리 page with a plan", () => {
     await waitFor(() => expect(useAppStore.getState().route.runId).toBe("run-2"));
     expect(useAppStore.getState().route.collection).toBe("process");
     expect(window.location.hash).toContain("run-2");
+  });
+
+  it.each([
+    ["completed", {}, false],
+    ["interrupted", {}, true],
+    ["failed", {}, true],
+    ["completed", { elapsed_ms: null }, true],
+  ])("a %s run with plan %o shows its own 소요: %s", async (status, over, shown) => {
+    setRun({
+      status,
+      created_at: "2026-10-01T00:00:00Z",
+      updated_at: "2026-10-01T00:05:00Z",
+      request: { root: "C:/ev/case1", mode: "fraud" },
+    });
+    installFetch({
+      "/plan": () => jsonResponse(fixture({ run_status: status, elapsed_ms: 300_000, ...over })),
+      "/analyses": () => jsonResponse({ analyses: [] }),
+    });
+    renderWithClient(<ProcessPage />);
+    await screen.findByTestId("run-plan");
+    const lead = screen.getByTestId("process-run-status").closest("section") as HTMLElement;
+    expect([...lead.querySelectorAll("dt")].some((dt) => dt.textContent === "소요")).toBe(shown);
+  });
+
+  it("the run list links to the problems of other runs, not of the finished one that is open", () => {
+    setRun({ status: "completed", request: { root: "C:/ev/case1", mode: "fraud" } });
+    installFetch({ "/analyses": () => jsonResponse({ analyses: [] }) });
+    const counted = (run_id: string, status: string) =>
+      ({
+        run_id,
+        status,
+        request: { root: `C:/ev/${run_id}` },
+        problem_counts: { error: 2 },
+      }) as RunWithProgress;
+    useAppStore.setState({ runs: [counted(RUN, "completed"), counted("run-2", "completed")] });
+    renderWithClient(<ProcessPanel />);
+    const links = () => screen.getAllByTestId("run-problem-link").map((a) => a.getAttribute("href"));
+    expect(links()).toEqual(["#/case/run-2/process"]);
+    act(() => useAppStore.setState({ runs: [counted(RUN, "running"), counted("run-2", "completed")] }));
+    expect(links()).toEqual([`#/case/${RUN}/process`, "#/case/run-2/process"]);
   });
 
   it("says when the plan cannot be loaded (not a 404) instead of falling back silently", async () => {

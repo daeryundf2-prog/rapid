@@ -37,6 +37,13 @@ const SEARCH_DEBOUNCE_MS = 200;
 /** Toolbar of a stage (visual-polish S2): 탐색 = full filter popover, 검토 / 보고 = their own controls. */
 export type FilterBarVariant = "explore" | "review" | "report";
 
+export interface ResultCount {
+  count: number | null;
+  loading: boolean;
+  loadingMore?: boolean;
+  atLeast?: boolean;
+}
+
 export interface FilterBarProps {
   filterRef: RefObject<HTMLInputElement | null>;
   query: string;
@@ -55,7 +62,7 @@ export interface FilterBarProps {
   /** 열 구성 / 밀도, set inside the 조건 panel (U-F1). */
   display?: DisplaySettings;
   /** Result count at the row's end. */
-  resultCount?: { count: number | null; loading: boolean; atLeast?: boolean };
+  resultCount?: ResultCount;
   /** Overflow at the row's end (열 선택 · 열 필터). */
   trailing?: ReactNode;
   /** Event-log channel group labels of the run (`/tree` `channel_groups`) for the 채널 chip. */
@@ -155,7 +162,7 @@ export function FilterBar(props: FilterBarProps) {
     : result.count === null
       ? result.loading
         ? "세는 중…"
-        : ""
+        : "확인 못 함"
       : `${result.count.toLocaleString("ko-KR")}건${result.atLeast ? " 이상" : ""}`;
 
   const openPanel = () => setPopoverOpen(true);
@@ -268,7 +275,7 @@ export function FilterBar(props: FilterBarProps) {
           <button
             ref={triggerRef}
             type="button"
-            className="grid-btn filter-trigger"
+            className="button filter-trigger"
             aria-haspopup="dialog"
             aria-expanded={popoverOpen}
             aria-controls={popoverOpen ? popoverId : undefined}
@@ -328,41 +335,10 @@ export function FilterBar(props: FilterBarProps) {
             ) : null}
             {display ? <DisplaySection display={display} /> : null}
             {statusText ? <p className="filter-status">{statusText}</p> : null}
-            {/* Sticky footer (review #10): conditions apply as they change (URL stays the
-                source of truth); 적용 (N) closes with the count, 초기화 clears them. */}
             <div className="popover-actions filter-popover-footer">
-              {variant === "explore" ? (
-                <button
-                  type="button"
-                  className="button ghost"
-                  onClick={() => {
-                    setFilters({
-                      ...filters,
-                      from: undefined,
-                      to: undefined,
-                      statuses: [],
-                      types: own.types.length ? [] : filters.types,
-                      tags: [],
-                      ext: [],
-                      path: "",
-                      flags: [],
-                      flagGrade: undefined,
-                      weekdays: undefined,
-                      hours: undefined,
-                      offhours: undefined,
-                      partial: undefined,
-                      content: undefined,
-                      geo: undefined,
-                    });
-                    emitFilterApplied("clear", 0);
-                  }}
-                >
-                  초기화
-                </button>
-              ) : null}
               <button
                 type="button"
-                className="button primary"
+                className="button"
                 data-testid="filter-apply"
                 onClick={() => {
                   setPopoverOpen(false);
@@ -430,7 +406,7 @@ export function FilterBar(props: FilterBarProps) {
         {variant === "explore" && filtersActive ? (
           <button
             type="button"
-            className="grid-btn grid-btn-quiet"
+            className="button ghost push-end"
             data-testid="filter-save"
             title="지금 조건을 저장해 조건 패널의 '저장한 조건'에서 다시 적용합니다"
             onClick={() => {
@@ -449,7 +425,7 @@ export function FilterBar(props: FilterBarProps) {
         {anyActive ? (
           <button
             type="button"
-            className="grid-btn grid-btn-quiet filter-reset"
+            className="button ghost push-end filter-reset"
             onClick={() => {
               clear();
               setText("");
@@ -465,6 +441,11 @@ export function FilterBar(props: FilterBarProps) {
           {resultText ? (
             <span className="filter-result" title={statusText || undefined} data-testid="filter-result-count">
               {resultText}
+            </span>
+          ) : null}
+          {result?.loadingMore ? (
+            <span className="filter-result" data-testid="grid-loading-more">
+              불러오는 중…
             </span>
           ) : null}
           {props.trailing}

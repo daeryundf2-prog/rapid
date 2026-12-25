@@ -111,7 +111,7 @@ const mixedColumns = (): ColumnSpec[] => {
   return [
     time as ColumnSpec,
     { ...typeColumn, width: 130, minWidth: 130 },
-    { ...col.title("항목", 220), minWidth: 200 },
+    { ...col.title("항목", 220), minWidth: 150 },
     flagsColumn(["analysis", "compact"]),
     ...summary,
     { ...col.review(), width: 88, minWidth: 88 },

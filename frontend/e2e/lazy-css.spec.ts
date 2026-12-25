@@ -41,12 +41,12 @@ test("meta view: path buttons and hashes stay monospace at the surrounding size"
   const row = encodeURIComponent("files||/candidates/2||");
   await loadRoute(page, `#/case/${runId}/explore/files?row=${row}&mode=meta`);
   const panel = page.locator("#viewer-panel-meta");
-  const pathButton = panel.locator("button.viewer-button.mono").first();
+  const pathButton = panel.locator("button.button.mono").first();
   const button = await styleOf(pathButton, PROPS);
   expect(button["font-family"]).toMatch(/^"?JetBrains Mono/);
   expect(pick(button, ["font-size", "background-color", "border-top-width"])).toEqual({
     "font-size": "14px",
-    "background-color": "rgb(234, 238, 243)",
+    "background-color": "rgb(238, 240, 242)",
     "border-top-width": "1px",
   });
   const hash = await styleOf(panel.locator(".meta-hash-text").first(), PROPS);
@@ -56,7 +56,7 @@ test("meta view: path buttons and hashes stay monospace at the surrounding size"
 
 test("timeline strip: ‹ › stay borderless 32px icon buttons", async ({ page }) => {
   await loadRoute(page, `#/case/${runId}/explore/timeline`);
-  const buttons = page.locator(".tl-strip-actions > button.grid-btn.icon-btn");
+  const buttons = page.locator(".tl-strip-actions > button.icon-btn");
   await expect(buttons).toHaveCount(2);
   for (const button of await buttons.all()) {
     expect(pick(await styleOf(button, PROPS), PROPS.slice(2, 8))).toEqual({
@@ -81,11 +81,11 @@ test("timeline strip at phone width: the fold button is a borderless icon button
   });
 });
 
-test("evidence tree: muted count badges keep their fill; the tree region is positioned", async ({ page }) => {
+test("evidence tree: muted count badges have no fill; the tree region is positioned", async ({ page }) => {
   await loadRoute(page, `#/case/${runId}/explore/files`);
   const badge = page.locator(".case-tree-item .badge.muted").first();
   expect(pick(await styleOf(badge, PROPS), ["background-color", "padding-left"])).toEqual({
-    "background-color": "rgb(234, 238, 243)",
+    "background-color": "rgba(0, 0, 0, 0)",
     "padding-left": "0px",
   });
   // On a stage without the tree chunk, too (the wait pill anchors to it).

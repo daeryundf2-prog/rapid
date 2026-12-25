@@ -309,7 +309,7 @@ class WordingTests(unittest.TestCase):
 
     def test_steps_that_found_nothing_are_one_sentence(self) -> None:
         text = report()
-        self.assertIn("그 밖에 3개 항목은 확인했으나 해당 기록이 없었습니다.", text)
+        self.assertEqual(text.count("개 항목은 확인했으나"), 1)
         steps = text.partition("## 부록 1.")[2].partition("## 부록 2.")[0]
         self.assertNotIn("Linux", steps)
         (absent,) = [line for line in text.splitlines() if line.startswith("다음 3개 항목은")]

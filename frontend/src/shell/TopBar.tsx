@@ -7,6 +7,7 @@ import { focusGridWhenReady, GLOBAL_SEARCH_ID } from "../commands/paneFocus";
 import { useCommandState } from "../commands/registry";
 import { SearchOptionsButton } from "../features/case/SearchOptionsPopover";
 import { formatSearchQuery, parseSearchQuery, useSearchState } from "../features/case/searchState";
+import { useHashListNames, usesHashList } from "../features/search/hashLists";
 import { Icon } from "../icons";
 import { keyLabel } from "../shortcuts";
 import { useRoute } from "../state/hooks";
@@ -20,7 +21,9 @@ function GlobalSearch() {
   const { route, openCollection } = useRoute();
   const showNotice = useAppStore((s) => s.showNotice);
   const routedQuery = route.collection === "search" ? (route.q ?? "") : "";
-  const [value, setValue] = useState(routedQuery);
+  const byList = usesHashList(routedQuery);
+  const { searchText } = useHashListNames(byList);
+  const [value, setValue] = useState(byList ? "" : routedQuery);
   const hintId = useId();
   const mode = useSearchState((s) => s.options.mode);
 
@@ -28,10 +31,17 @@ function GlobalSearch() {
   // submitted, so the request never mixes the old query with the new question (D30-5).
   const draft = useSearchState((s) => (s.runId === route.runId ? s.keywords : null));
   // Another case starts with its own (empty) field: case A's question never waits in case B's box.
-  // biome-ignore lint/correctness/useExhaustiveDependencies: reset on every case switch too
-  useEffect(() => setValue(routedQuery), [routedQuery, route.runId]);
   useEffect(() => {
-    if (!draft?.length) return;
+    setValue(usesHashList(routedQuery) ? "" : routedQuery);
+    if (!routedQuery || !route.runId) return;
+    // WHY: a shared link or 뒤로 brings a query nobody typed here; what is saved is the evidence search the field shows.
+    const { keywords, options, runId, submitQuery } = useSearchState.getState();
+    const shown = parseSearchQuery(routedQuery, options.mode);
+    if (runId !== route.runId || JSON.stringify(keywords) !== JSON.stringify(shown))
+      submitQuery(routedQuery, route.runId);
+  }, [routedQuery, route.runId]);
+  useEffect(() => {
+    if (!draft?.length || draft.some(usesHashList)) return;
     setValue((current) =>
       JSON.stringify(parseSearchQuery(current, mode)) === JSON.stringify(draft)
         ? current
@@ -73,7 +83,13 @@ function GlobalSearch() {
           aria-label="이 처리 작업 전체에서 검색"
           aria-describedby={hintId}
           aria-disabled={route.runId ? undefined : true}
-          placeholder={route.runId ? "이 처리 작업 전체에서 검색 (Enter)" : NO_RUN_REASON}
+          placeholder={
+            byList
+              ? searchText(routedQuery)
+              : route.runId
+                ? "이 처리 작업 전체에서 검색 (Enter)"
+                : NO_RUN_REASON
+          }
           onChange={(event) => setValue(event.target.value)}
         />
         <span id={hintId} className="visually-hidden">

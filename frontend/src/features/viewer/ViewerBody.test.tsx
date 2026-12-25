@@ -29,7 +29,6 @@ function showHex(body: SourcePreview, overrides: Partial<ViewerBodyProps> = {}) 
       metadataError={null}
       hashBusy={false}
       row={null}
-      sessionMarks={[]}
       terms={[]}
       onComputeHash={() => undefined}
       onOpenHex={() => undefined}
@@ -54,12 +53,12 @@ const spreadsheet = (overrides: Partial<SourcePreview> = {}) =>
   });
 
 describe("ViewerBody: hex as the fallback for a type with no viewer", () => {
-  it("puts the notice, the file facts and 원본 열기 above the hex grid", () => {
+  it("puts the notice, the file facts and 원본 받기 above the hex grid", () => {
     const onOpenOriginal = showHex(spreadsheet());
     expect(notice()).not.toBeNull();
     expect(facts()).toEqual(["XLS", "application/vnd.ms-excel", "6,000바이트 (5.9 KB)"]);
     expect(screen.getByRole("grid")).toBeTruthy();
-    fireEvent.click(screen.getByRole("button", { name: "원본 열기" }));
+    fireEvent.click(screen.getByRole("button", { name: "원본 받기" }));
     expect(onOpenOriginal).toHaveBeenCalledTimes(1);
   });
 
@@ -78,7 +77,7 @@ describe("ViewerBody: hex as the fallback for a type with no viewer", () => {
     showHex(preview({ name: "notes.txt", extension: ".txt", preview_type: "text", text: "x" }));
     expect(screen.getByRole("grid")).toBeTruthy();
     expect(notice()).toBeNull();
-    expect(screen.queryByRole("button", { name: "원본 열기" })).toBeNull();
+    expect(screen.queryByRole("button", { name: "원본 받기" })).toBeNull();
   });
 
   it("shows the grid alone when hex opens on a record's byte range", () => {

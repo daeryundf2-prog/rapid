@@ -6,6 +6,7 @@ import {
 } from "@tanstack/react-table/legacy";
 import { type Dispatch, type SetStateAction, useEffect, useMemo } from "react";
 import type { GridRow } from "../../contracts/collection";
+import { WALL_CLOCK_ZONES } from "../../utils/time";
 import { useGridLocalStore } from "./adapter";
 import {
   AXIOM_PINNED,
@@ -16,6 +17,9 @@ import {
 } from "./gridMetrics";
 import { compareValues, fitColumnWidths } from "./gridUtils";
 import type { CellValue, ColumnSpec, GridPreset } from "./types";
+
+// WHY: fits "2026-04-24 09:11:00 현지(미확정)", the written wall-clock timestamp with its mark, at the table size.
+const WALL_CLOCK_WIDTH = 224;
 
 interface RowValueReader {
   getValue: (id: string) => unknown;
@@ -95,11 +99,21 @@ export function useGridTable({
     () => visibleColumns.map((c) => specById.get(c.id)).filter((c): c is ColumnSpec => !!c),
     [visibleColumns, specById],
   );
-  // 항목 flexes into the pane width. Too wide (분석 기본 preset): default-width columns give back
-  // width down to their minimum, lowest priority first, before anything is cut at the pane edge;
-  // a narrower grid hides default columns by priority (see autoHidden). Widths the user dragged
-  // stay as dragged.
+  // WHY: 현지(미확정) stands after the timestamp (formatGridTime), where an ordinary time column cuts it off.
+  const wallClockIds = useMemo(
+    () =>
+      new Set(
+        columns
+          .filter((spec) =>
+            loadedRows.some((row) => Object.hasOwn(WALL_CLOCK_ZONES, spec.sourceZone?.(row) ?? "")),
+          )
+          .map((spec) => spec.id),
+      ),
+    [columns, loadedRows],
+  );
   const widths = useMemo(() => {
+    const floorOf = (id: string) =>
+      wallClockIds.has(id) && columnSizing[id] === undefined ? WALL_CLOCK_WIDTH : 0;
     const shrink = widthPriority
       ? [...widthPriority]
           .reverse()
@@ -108,17 +122,23 @@ export function useGridTable({
             ({ index, spec }) =>
               index >= 0 && spec?.minWidth !== undefined && columnSizing[spec.id] === undefined,
           )
-          .map(({ index, spec }) => ({ index, min: spec?.minWidth ?? 0 }))
+          .map(({ index, spec }) => ({
+            index,
+            min: Math.max(spec?.minWidth ?? 0, floorOf(spec?.id ?? "")),
+          }))
       : [];
     return fitColumnWidths(
-      visibleColumns.map((c) => c.getSize()),
+      visibleColumns.map((c) => Math.max(c.getSize(), floorOf(c.id))),
       {
-        grow: columnSizing.title === undefined ? specs.findIndex((s) => s.id === "title") : -1,
+        grow: ["title", "path"]
+          .filter((id) => columnSizing[id] === undefined)
+          .map((id) => specs.findIndex((s) => s.id === id))
+          .filter((index) => index >= 0),
         available: paneWidth - SELECT_COL_WIDTH,
         shrink,
       },
     );
-  }, [visibleColumns, widthPriority, specById, columnSizing, specs, paneWidth]);
+  }, [visibleColumns, widthPriority, specById, columnSizing, specs, paneWidth, wallClockIds]);
   // Publish the shown column ids (the meta tab's "기본 열에 이미 표시됩니다" checks them).
   const visibleSig = specs.map((s) => s.id).join("\n");
   useEffect(() => {

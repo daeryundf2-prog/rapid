@@ -158,31 +158,37 @@ export function ReportDialog({
           </div>
         ) : null}
       </div>
-      <div className="case-field">
-        <label className="case-label" htmlFor="report-format">
-          파일 형식
-        </label>
-        <select id="report-format" value={format} onChange={(e) => setFormat(e.target.value as ReportFormat)}>
-          {FORMATS.map((f) => (
-            <option key={f.id} value={f.id}>
-              {f.label}
-            </option>
-          ))}
-        </select>
-      </div>
-      {COVER_FIELDS.map(({ key, label, expertLabel }) => (
-        <div className="case-field" key={key}>
-          <label className="case-label" htmlFor={`report-${key}`}>
-            {(expert && expertLabel) || label} (선택)
+      <div className="case-pairs">
+        <div className="case-field">
+          <label className="case-label" htmlFor="report-format">
+            파일 형식
           </label>
-          <input
-            id={`report-${key}`}
-            type="text"
-            value={meta[key]}
-            onChange={(e) => setTyped({ ...typed, [key]: e.target.value })}
-          />
+          <select
+            id="report-format"
+            value={format}
+            onChange={(e) => setFormat(e.target.value as ReportFormat)}
+          >
+            {FORMATS.map((f) => (
+              <option key={f.id} value={f.id}>
+                {f.label}
+              </option>
+            ))}
+          </select>
         </div>
-      ))}
+        {COVER_FIELDS.map(({ key, label, expertLabel }) => (
+          <div className="case-field" key={key}>
+            <label className="case-label" htmlFor={`report-${key}`}>
+              {(expert && expertLabel) || label} (선택)
+            </label>
+            <input
+              id={`report-${key}`}
+              type="text"
+              value={meta[key]}
+              onChange={(e) => setTyped({ ...typed, [key]: e.target.value })}
+            />
+          </div>
+        ))}
+      </div>
       <p className="case-help">
         비워 둔 칸은 케이스에 적은 값으로 채우고, 없으면 손으로 적을 빈 줄로 남깁니다.{" "}
         {expert ? "감정인" : "분석관"} 칸은 검토한 사람의 이름으로 채웁니다.

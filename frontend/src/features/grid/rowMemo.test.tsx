@@ -36,7 +36,7 @@ describe("DataGrid RowView memoization", () => {
     const rowMarkSpy = vi.spyOn(common, "rowMark");
 
     renderWithClient(<DataGrid />);
-    await waitFor(() => expect(screen.getByTestId("grid-footer-total").textContent).toBe("총 20건"));
+    await waitFor(() => expect(screen.getByTestId("filter-result-count").textContent).toBe("20건"));
     const beforeTexts = rowTexts();
     expect(beforeTexts.length).toBeGreaterThanOrEqual(10);
 
@@ -54,7 +54,7 @@ describe("DataGrid RowView memoization", () => {
     const rowMarkSpy = vi.spyOn(common, "rowMark");
 
     renderWithClient(<DataGrid />);
-    await waitFor(() => expect(screen.getByTestId("grid-footer-total").textContent).toBe("총 20건"));
+    await waitFor(() => expect(screen.getByTestId("filter-result-count").textContent).toBe("20건"));
     const beforeTexts = rowTexts();
     expect(beforeTexts.length).toBeGreaterThanOrEqual(10);
 
@@ -76,7 +76,7 @@ describe("DataGrid RowView memoization", () => {
     const rowMarkSpy = vi.spyOn(common, "rowMark");
 
     renderWithClient(<DataGrid />);
-    await waitFor(() => expect(screen.getByTestId("grid-footer-total").textContent).toBe("총 20건"));
+    await waitFor(() => expect(screen.getByTestId("filter-result-count").textContent).toBe("20건"));
 
     const sizeBtn = screen.getByRole("button", { name: /^크기/ });
     fireEvent.click(sizeBtn);

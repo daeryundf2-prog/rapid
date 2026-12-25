@@ -123,14 +123,13 @@ describe("tag manager dialog", () => {
       .map((row) => row.querySelector("th span span:nth-child(2)")?.textContent);
     // System tags first (their own order), then user tags by Korean collation.
     expect(names.slice(-2)).toEqual(["가 태그", "하 태그"]);
-    // System tags: delete is focusable but disabled with its reason.
-    const systemDelete = within(dialog).getByRole("button", { name: "북마크 태그 삭제" });
-    expect(systemDelete.getAttribute("aria-disabled")).toBe("true");
-    expect(systemDelete.getAttribute("title")).toBe(SYSTEM_TAG_REASON);
+    expect(within(dialog).queryByRole("button", { name: "북마크 태그 삭제" })).toBeNull();
+    expect(within(dialog).getByRole("button", { name: "가 태그 태그 삭제" })).toBeTruthy();
+    expect(within(dialog).getAllByText(SYSTEM_TAG_REASON)).toHaveLength(1);
 
     fireEvent.click(within(dialog).getByTestId("tag-new"));
     const form = within(dialog).getByRole("form", { name: "새 태그" });
-    const save = within(form).getByTestId("tag-save");
+    const save = within(dialog).getByTestId("tag-save");
     expect(save.getAttribute("title")).toBe("태그 이름을 입력하세요");
     fireEvent.change(within(form).getByLabelText("이름"), { target: { value: "  DLP   유출 후보 " } });
     fireEvent.click(within(form).getByLabelText("자주"));
@@ -157,6 +156,21 @@ describe("tag manager dialog", () => {
     view.unmount();
     expect(document.activeElement).toBe(opener);
     opener.remove();
+  });
+
+  it("shows the console's default author as 이름 없음, never its stored name", async () => {
+    mockFetch(
+      caseRoutes([
+        tag({ id: 9, name: "Alpha", created_by: "web-ui" }),
+        tag({ id: 10, name: "Beta", created_by: "김검토" }),
+      ]),
+    );
+    renderWithQuery(<TagManagerDialog runId="r1" onClose={() => {}} />);
+    const authors = (await screen.findAllByTestId("tag-row")).map(
+      (r) => r.querySelectorAll("td")[3]?.textContent,
+    );
+    expect(authors).toEqual(["이름 없음", "김검토"]);
+    expect(screen.getByLabelText(/^작성자/).getAttribute("placeholder")).toBe("이름 없음");
   });
 
   it("draft validation is Korean and case-insensitive", () => {

@@ -9,7 +9,7 @@ export function ErrorText({ children, id }: { children: ReactNode; id?: string }
     if (text) announce(text, { politeness: "assertive" });
   }, []);
   return (
-    <p ref={ref} id={id} className="case-error">
+    <p ref={ref} id={id} className="error-text">
       {children}
     </p>
   );

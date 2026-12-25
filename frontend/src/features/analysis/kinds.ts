@@ -1,12 +1,3 @@
-/**
- * Analysis workbench catalogue (plan analysis-workbench-p1 §2 U-P1-1, §3.2).
- *
- * Analysis nodes (처리 cards `#/case/{run}/process/{node}`, results `#/case/{run}/explore/analysis/{node}`) and the API
- * job kinds they run. One node may run several kinds (볼륨 섀도우 = discover → compare →
- * extract). Jobs run from the 처리 stage cards; results open in the 탐색 domain tree
- * (console-ia §3). Web logs / web shells are domain nodes (침해사고), not jobs.
- */
-
 import {
   type AnalysisKind,
   type AnalysisState,
@@ -27,7 +18,7 @@ export type AnalysisNodeId =
 export interface AnalysisNodeDef {
   id: AnalysisNodeId;
   label: string;
-  /** One sentence under the pane title. */
+  finds: string;
   description: string;
   /** API kinds this node runs (empty: link node). */
   kinds: AnalysisKind[];
@@ -37,6 +28,7 @@ export const ANALYSIS_NODES: readonly AnalysisNodeDef[] = [
   {
     id: "carve",
     label: "카빙",
+    finds: "파일 서명으로 찾은 파일의 위치와 해시",
     description:
       "처리 작업의 파일에서 알려진 파일 서명(JPEG·PNG·PDF·ZIP·오디오·동영상·Office·HWP·EML·PE·EVTX 등)을 찾아 위치와 해시를 기록합니다.",
     kinds: ["carve"],
@@ -44,12 +36,14 @@ export const ANALYSIS_NODES: readonly AnalysisNodeDef[] = [
   {
     id: "vsc",
     label: "볼륨 섀도우",
+    finds: "이전 시점 복사본과 그 뒤 바뀐 파일",
     description: "볼륨 섀도우 복사본을 찾고(탐색), 현재 파일과 비교하고(비교), 바뀐 파일을 꺼냅니다(추출).",
     kinds: ["vsc-discover", "vsc-compare", "vsc-extract"],
   },
   {
     id: "ntfs-meta",
     label: "NTFS 메타(MFT/USN)",
+    finds: "MFT 시각, $SI·$FN 불일치, $LogFile 기록",
     description:
       "$MFT와 USN 저널을 읽어 생성·접근·MFT 수정 시각과 MFT 엔트리 번호를 파일 목록에 채우고, $SI·$FN 타임스탬프 불일치와 $LogFile 트랜잭션을 기록합니다.",
     kinds: ["ntfs-meta"],
@@ -57,25 +51,30 @@ export const ANALYSIS_NODES: readonly AnalysisNodeDef[] = [
   {
     id: "ocr-batch",
     label: "OCR 일괄",
+    finds: "이미지 속 글자",
     description: "이미지에서 글자를 한꺼번에 읽습니다. 결과는 뷰어의 이미지 OCR 모드가 그대로 재사용합니다.",
     kinds: ["ocr-batch"],
   },
   {
     id: "memory-import",
     label: "메모리",
+    finds: "Volatility 출력의 메모리 기록",
     description: "Volatility 출력 폴더를 가져와 메모리 분석 레코드로 보여 줍니다.",
     kinds: ["memory-import"],
   },
   {
     id: "cross-case",
     label: "교차 케이스",
-    description: "여러 케이스에 함께 나타난 지표(해시·도메인·IP 등)를 찾습니다.",
+    finds: "다른 케이스에도 나온 해시·경로·전화번호·주소",
+    description:
+      "여러 케이스에 함께 나타난 해시, 파일 경로, 아티팩트 이름, 전화번호, 메일 주소, 우편 주소를 찾습니다.",
     kinds: ["cross-case"],
   },
   {
     // R5 L3: carved-url-candidate rows (URL only, never page bodies).
     id: "url-carve",
     label: "URL 카빙",
+    finds: "페이지 파일·미할당·메모리 덤프 속 URL",
     description:
       "페이지 파일·미할당 영역 덤프·메모리 덤프에서 http(s) URL 문자열(ASCII·UTF-16LE)을 찾아 URL 분류와 함께 기록합니다. 주변 바이트(페이지 본문)는 저장하지 않습니다.",
     kinds: ["url-carve"],
@@ -119,7 +118,7 @@ export const KIND_CAUTION: Record<AnalysisKind, string> = {
   carve:
     "소스 파일마다 최대 스캔 바이트까지 읽습니다. 파일이 많으면 수 분 이상 걸릴 수 있고, 추출을 켜면 처리 작업 출력 폴더에 파일을 씁니다.",
   "vsc-discover":
-    "처리 작업 루트 아래 폴더를 최대 깊이까지 훑어 스냅샷처럼 보이는 폴더를 찾습니다. 파일 내용은 읽지 않습니다.",
+    "처리 작업 루트 아래 폴더를 한 단계 아래까지 훑어 스냅샷처럼 보이는 폴더를 찾습니다. 파일 내용은 읽지 않습니다.",
   "vsc-compare":
     "선택한 스냅샷과 현재 파일 인덱스를 비교합니다. 해시를 켜면 파일 내용을 모두 읽으므로 오래 걸립니다.",
   "vsc-extract":

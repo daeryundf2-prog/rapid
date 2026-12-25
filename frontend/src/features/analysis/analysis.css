@@ -19,7 +19,7 @@
 
 .analysis-head h2 {
   margin: 0;
-  font-size: 1rem;
+  font-size: var(--fs-screen-title);
 }
 
 .analysis-desc,
@@ -44,45 +44,21 @@
   align-items: center;
 }
 
+.cross-case-summary {
+  display: grid;
+  justify-items: start;
+  gap: var(--space-1);
+}
+
+.cross-case-summary ul {
+  margin: 0;
+  padding-left: var(--space-4);
+}
+
 .analysis-history-wrap {
   flex: none;
   max-height: 160px;
-  overflow: auto;
   border-bottom: 1px solid var(--line-subtle);
-}
-
-.analysis-history {
-  width: 100%;
-  border-collapse: collapse;
-  font-size: var(--fs-table-aux);
-}
-
-.analysis-history th,
-.analysis-history td {
-  padding: 2px var(--space-2);
-  text-align: left;
-  border-bottom: 1px solid var(--line-subtle);
-  white-space: nowrap;
-}
-
-.analysis-history th {
-  position: sticky;
-  top: 0;
-  background: var(--bg-panel);
-  color: var(--text-muted);
-  font-weight: normal;
-}
-
-.analysis-history .is-right {
-  text-align: right;
-}
-
-.analysis-history tr.is-selected td {
-  background: var(--bg-raised);
-}
-
-.analysis-history .grid-btn {
-  height: 22px;
 }
 
 .analysis-error-text {
@@ -108,9 +84,13 @@
 
 /* Run dialogs (review #4) -------------------------------------------------- */
 
-.analysis-form {
-  display: grid;
-  gap: var(--space-4); /* 16px between fields */
+.analysis-fields {
+  grid-template-columns: repeat(auto-fit, minmax(200px, 1fr));
+  align-items: start;
+}
+
+.analysis-fields > :not(:has(> .analysis-number)) {
+  grid-column: 1 / -1;
 }
 
 /* Caution: a warn bar on the left + icon on a 10% warn tint; only the title is bold. */
@@ -147,13 +127,21 @@ fieldset.analysis-field {
   margin: 0;
   padding: 0;
   border: 0;
-  border-radius: 0;
 }
 
 .analysis-choices {
   display: flex;
   flex-wrap: wrap;
   gap: var(--space-2) var(--space-3);
+}
+
+.analysis-choices:has(> label:nth-child(9)) {
+  display: grid;
+  grid-template-columns: repeat(auto-fill, minmax(140px, 1fr));
+}
+
+fieldset.analysis-field > legend {
+  margin-bottom: var(--space-1);
 }
 
 .analysis-choices > label,
@@ -178,11 +166,6 @@ fieldset.analysis-field {
   text-align: right;
 }
 
-.analysis-unit {
-  color: var(--text-muted);
-  font-size: var(--fs-table-aux);
-}
-
 .analysis-input-row {
   display: flex;
   align-items: center;
@@ -200,7 +183,7 @@ fieldset.analysis-field {
 .status-analysis-text {
   display: inline-flex;
   align-items: center;
-  gap: 4px;
+  gap: var(--space-1);
   max-width: 420px;
   overflow: hidden;
   text-overflow: ellipsis;

@@ -53,7 +53,7 @@ export function buildViewerCommands(controller: ViewerController): Command[] {
   const commands: Command[] = [
     {
       id: VIEWER_COMMAND_IDS.openOriginal,
-      label: "원본 열기",
+      label: "원본 받기",
       group: "viewer",
       icon: "external",
       disabledReason: needsPath,

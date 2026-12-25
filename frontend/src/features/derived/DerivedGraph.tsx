@@ -14,9 +14,11 @@
 import { useQuery } from "@tanstack/react-query";
 import { type KeyboardEvent, useMemo, useRef, useState } from "react";
 import { announce } from "../../a11y";
+import { WaitPanel } from "../../components/WaitPanel";
 import type { Route } from "../../router";
 import { formatGridTime } from "../../utils/time";
 import { errorText } from "../viewer/useAsync";
+import { ErrorState } from "../views/ViewState";
 import type { DerivedTableId } from "./api";
 import {
   clipLabel,
@@ -69,13 +71,9 @@ export function DerivedGraph({
   // node still has one tab stop).
   const current = active ?? layout?.columns[0][0] ?? layout?.nodes[0];
 
-  if (graph.isPending) return <p className="derived-hint">연결 그래프를 만드는 중…</p>;
+  if (graph.isPending) return <WaitPanel label="연결 그래프를 만드는 중…" />;
   if (graph.isError)
-    return (
-      <p className="derived-notice" role="alert">
-        {errorText(graph.error)}
-      </p>
-    );
+    return <ErrorState message={errorText(graph.error)} onRetry={() => void graph.refetch()} />;
   if (!layout || !graph.data) return null;
   const data = graph.data;
 

@@ -72,7 +72,7 @@ function HelpDialog() {
           </button>
         </div>
         <AdvanceSetting />
-        <table className="help-table">
+        <table className="data-table is-dense help-table">
           <caption className="visually-hidden">단축키와 동작</caption>
           <thead>
             <tr>

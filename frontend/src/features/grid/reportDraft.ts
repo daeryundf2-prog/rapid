@@ -2,6 +2,7 @@ import type { ExportContext } from "../../api/reviewTools";
 import type { GridRow } from "../../contracts/collection";
 import { citedPath } from "../../state/evidenceView";
 import { preciseTimeOf } from "../../utils/time";
+import { INDICATOR_KIND_LABELS } from "../filters/filterModel";
 import { type CatalogFamily, type FamilyCatalog, familyForType } from "../flags/catalog";
 import { flagCitation, isProvisional, rowFlags } from "../flags/flags";
 import { CSV_BOM, CSV_MAX_ROWS, csvCell, itemIdOf, parserVersionOf } from "../review/csv";
@@ -398,6 +399,9 @@ export function draftRow(row: GridRow, runId: string, context?: ExportContext, c
     name = "지표 후보";
     who = row.title;
     what = join(pair("분류", f.classification), pair("건수", f.count), pair("출처 수", f.sourceCount));
+  } else if (f.kind === "cross-case" && scalar(d.meaning)) {
+    name = "교차 케이스 지표";
+    what = join(pair(INDICATOR_KIND_LABELS[scalar(d.kind)] ?? "값", d.indicator), scalar(d.meaning));
   } else if (!profile) {
     // WHY: Without a report profile, exporting free text from an artifact title could expose a recovered message.
     what = join(pair("신뢰도", f.confidence), "전용 요약 없음 · 원문 대조");

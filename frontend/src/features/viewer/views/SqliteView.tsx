@@ -80,11 +80,11 @@ function WalBanner({
           : ""}
       </p>
       {sidecars.wal?.exists ? (
-        <button type="button" className="viewer-button" onClick={load} disabled={wal.busy}>
+        <button type="button" className="button" onClick={load} disabled={wal.busy}>
           {wal.busy ? "WAL 읽는 중…" : "WAL 프레임 미리보기"}
         </button>
       ) : null}
-      {wal.error ? <p className="viewer-error">WAL 미리보기 실패: {wal.error}</p> : null}
+      {wal.error ? <p className="error-text">WAL 미리보기 실패: {wal.error}</p> : null}
       {wal.data ? (
         <div className="sqlite-wal-frames">
           <p className="viewer-note">
@@ -102,7 +102,7 @@ function WalBanner({
               체크섬이 맞지 않는 프레임부터는 SQLite가 적용하지 않습니다(손상되었거나 이전 WAL의 남은 내용).
             </p>
           ) : null}
-          <table className="viewer-table">
+          <table className="data-table viewer-table">
             <thead>
               <tr>
                 <th scope="col">프레임</th>
@@ -224,7 +224,7 @@ export function SqliteView({ runId, preview, highlight, record }: SqliteViewProp
             ) : null}
             {page.status === "loading" ? <ViewerSkeleton label="행을 불러오는 중…" shape="table" /> : null}
             {page.status === "error" ? (
-              <p className="viewer-error">테이블을 읽지 못했습니다: {page.error}</p>
+              <p className="error-text">테이블을 읽지 못했습니다: {page.error}</p>
             ) : null}
             {page.status === "ok" ? (
               <>
@@ -242,7 +242,7 @@ export function SqliteView({ runId, preview, highlight, record }: SqliteViewProp
                   <button
                     data-testid="sqlite-view.button.set-offset"
                     type="button"
-                    className="viewer-button"
+                    className="button"
                     disabled={offset === 0}
                     onClick={() => setOffset(Math.max(0, offset - SQLITE_PAGE_SIZE))}
                   >
@@ -251,7 +251,7 @@ export function SqliteView({ runId, preview, highlight, record }: SqliteViewProp
                   <button
                     data-testid="sqlite-view.button.set-offset-2"
                     type="button"
-                    className="viewer-button"
+                    className="button"
                     disabled={!page.data.pagination.has_next}
                     onClick={() => setOffset(page.data.pagination.next_offset ?? offset + SQLITE_PAGE_SIZE)}
                   >
@@ -263,7 +263,7 @@ export function SqliteView({ runId, preview, highlight, record }: SqliteViewProp
                   구분합니다. 숫자의 단위나 시각 형식은 앱 스키마를 확인하세요.
                 </p>
                 <div className="viewer-table-wrap">
-                  <table className="viewer-table">
+                  <table className="data-table viewer-table">
                     <thead>
                       <tr>
                         <th scope="col">rowid</th>

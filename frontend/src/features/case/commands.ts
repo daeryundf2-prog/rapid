@@ -161,6 +161,12 @@ export function buildCaseCommands(facts: CaseCommandFacts): Command[] {
       },
     },
     {
+      id: "search.hash-lists",
+      label: "해시 목록…",
+      group: "search",
+      run: () => dialogs().openDialog("hash-lists"),
+    },
+    {
       id: "search.save",
       label: "현재 검색 저장…",
       group: "search",

@@ -23,6 +23,7 @@ export interface SearchOptions {
   proximityWindow: number;
   ocr: boolean;
   hideKnownGood: boolean;
+  hideHashLists: string[];
   keywordPacks: string[];
   limit: number;
 }
@@ -36,6 +37,7 @@ export const DEFAULT_SEARCH_OPTIONS: SearchOptions = {
   proximityWindow: 0,
   ocr: true,
   hideKnownGood: false,
+  hideHashLists: [],
   keywordPacks: [],
   limit: 500,
 };

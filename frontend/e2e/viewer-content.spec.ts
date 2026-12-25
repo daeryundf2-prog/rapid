@@ -133,7 +133,9 @@ test("the WAV cue seeks in the actual audio player", async ({ page }) => {
 test("unplayable video offers the original instead of broken controls", async ({ page }) => {
   const viewer = await openFile(page, "broken.mp4", "videos");
   await expect(viewer.getByText(/브라우저가 재생하지 못하는 형식/)).toBeVisible();
-  await expect(viewer.getByRole("button", { name: "원본 열기" })).toBeVisible();
+  await expect(
+    viewer.locator(".viewer-unavailable").getByRole("button", { name: "원본 받기" }),
+  ).toBeVisible();
   await expect(viewer.locator("video")).toHaveCount(0);
 });
 

@@ -44,7 +44,7 @@ if (!container) throw new Error("missing #root container");
 
 createRoot(container).render(
   <StrictMode>
-    <ErrorBoundary label="화면">
+    <ErrorBoundary label="화면" outermost>
       <QueryClientProvider client={queryClient}>{popout ? <PopoutApp /> : <App />}</QueryClientProvider>
     </ErrorBoundary>
   </StrictMode>,

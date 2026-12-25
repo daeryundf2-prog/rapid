@@ -18,7 +18,7 @@ export function MediaBlurToggle() {
   return (
     <button
       type="button"
-      className="view-link"
+      className="button ghost"
       aria-pressed={blur}
       aria-keyshortcuts={KEY_MAP.mediaBlur}
       title={`미디어 흐리게 (${keyLabel(KEY_MAP.mediaBlur)})`}

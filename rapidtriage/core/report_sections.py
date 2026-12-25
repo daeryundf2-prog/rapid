@@ -333,8 +333,6 @@ def step_table(run_summary: Mapping[str, object], disclosures: RunDisclosures) -
             ]
         )
     lines = table(("단계", "상태", "건수", "걸린 시간"), body)
-    if disclosures.absent:
-        lines += [f"그 밖에 {len(disclosures.absent)}개 항목은 확인했으나 해당 기록이 없었습니다.", ""]
     if upkeep:
         lines += [f"준비와 저장 단계({', '.join(upkeep)})는 모두 끝났습니다.", ""]
     return lines

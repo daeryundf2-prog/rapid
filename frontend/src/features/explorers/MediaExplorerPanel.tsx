@@ -23,6 +23,7 @@ import {
   type SimilarMediaItem,
 } from "../../api/explorers";
 import { getRelatedMedia } from "../../api/reviewTools";
+import { WaitPanel } from "../../components/WaitPanel";
 import { errorText } from "../viewer/useAsync";
 import { similarityLabel } from "../viewer/views/imageLabels";
 import "./explorers.css";
@@ -241,9 +242,9 @@ export function MediaExplorerPanel(props: MediaPanelProps) {
           </label>
           {groups.data ? <span className="explorer-muted">그룹 {n(list.length)}개</span> : null}
         </div>
-        {groups.isLoading ? <p className="explorer-note">그룹을 불러오는 중…</p> : null}
+        {groups.isLoading ? <WaitPanel className="explorer-note" label="그룹을 불러오는 중…" /> : null}
         {groups.error ? (
-          <p className="explorer-note is-error">그룹을 불러오지 못했습니다: {errorText(groups.error)}</p>
+          <p className="explorer-note error-text">그룹을 불러오지 못했습니다: {errorText(groups.error)}</p>
         ) : null}
         {list.length ? (
           <ul className="media-group-list" aria-label="그룹">
@@ -266,7 +267,7 @@ export function MediaExplorerPanel(props: MediaPanelProps) {
         ) : groups.data ? (
           <p className="explorer-note">이미지 아티팩트가 없어 묶을 그룹이 없습니다.</p>
         ) : null}
-        {members.error ? <p className="explorer-note is-error">{errorText(members.error)}</p> : null}
+        {members.error ? <p className="explorer-note error-text">{errorText(members.error)}</p> : null}
         {memberSet ? (
           <SetActions set={memberSet} loadedKeys={loadedKeys} onNarrow={onNarrow} onSelect={onSelect} />
         ) : null}
@@ -316,7 +317,7 @@ export function MediaExplorerPanel(props: MediaPanelProps) {
                 <span className="explorer-muted">(케이스 DB 해시)</span>
               ) : null}
             </h4>
-            {sameHash.error ? <p className="explorer-note is-error">{errorText(sameHash.error)}</p> : null}
+            {sameHash.error ? <p className="explorer-note error-text">{errorText(sameHash.error)}</p> : null}
             <ItemList
               label="같은 해시 파일"
               items={hashPaths.map((path) => ({

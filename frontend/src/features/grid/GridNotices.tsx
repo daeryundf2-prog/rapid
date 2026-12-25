@@ -37,12 +37,12 @@ export function GridNotices({
       ))}
 
       {reviewMapError ? (
-        <div className="grid-review-error" data-testid="grid-review-map-error">
-          <ErrorState
-            message={`검토 판정 상태를 불러오지 못했습니다. 판정 표시가 비어 있을 수 있습니다. (${reviewMapError.message})`}
-            onRetry={onRetryReviewMap}
-          />
-        </div>
+        <ErrorState
+          banner
+          testId="grid-review-map-error"
+          message={`검토 판정 상태를 불러오지 못했습니다. 판정 표시가 비어 있을 수 있습니다. (${reviewMapError.message})`}
+          onRetry={onRetryReviewMap}
+        />
       ) : null}
     </>
   );
