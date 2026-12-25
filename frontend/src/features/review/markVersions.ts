@@ -71,6 +71,11 @@ export function trackReviewWrite<T>(runId: string, write: Promise<T>): Promise<T
   return write;
 }
 
+/** WHY: a list that a verdict overtook is read again once the server has answered the open writes. */
+export async function reviewWritesSettled(runId: string): Promise<void> {
+  while ((openWrites.get(runId)?.open ?? 0) > 0) await openWrites.get(runId)?.settled;
+}
+
 /** WHY: a verdict list read before the stored verdicts would put the judged evidence rows back as they were, so
  * `load` runs again until no write of `runId` was open while it ran. The first list of a run is taken as it comes
  * (`overtaken`): the verdicts of other examiners must show, and a write needs their versions. */

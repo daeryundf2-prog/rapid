@@ -9,7 +9,13 @@ import { type QueryClient, useQuery, useQueryClient } from "@tanstack/react-quer
 import { useEffect } from "react";
 import { getReviewMap, type MarkVersionEntry, type ReviewMapMark } from "../../api/caseDb";
 import type { GridRow } from "../../contracts/collection";
-import { betweenReviewWrites, markWriteSeq, rememberReviewMarks, reviewKey } from "../review/markVersions";
+import {
+  betweenReviewWrites,
+  markWriteSeq,
+  rememberReviewMarks,
+  reviewKey,
+  reviewWritesSettled,
+} from "../review/markVersions";
 import { toReviewStatus } from "./columns/common";
 import { onReviewApplied, reviewLocatorTarget } from "./reviewActions";
 
@@ -24,6 +30,8 @@ const hiddenVersions = new WeakMap<ReviewMap, ReadonlyMap<string, number>>();
 
 /** WHY: the first list of a run is shown even when a verdict was being stored while it loaded; it may not hold that verdict. */
 const overtakenMaps = new WeakSet<ReviewMap>();
+/** WHY: of those, the lists that still have to be read again for the verdict they may miss. */
+const unreadVerdicts = new WeakSet<ReviewMap>();
 
 /** WHY: a verdict given before any list was loaded still stands over such a `map`. */
 export function mayMissFirstVerdicts(map: ReviewMap | undefined): boolean {
@@ -113,17 +121,28 @@ export function useReviewMap(runId: string | null, enabled = true): ReviewMapSta
       const complete = payload.truncated !== true && payload.hidden_truncated !== true;
       rememberReviewMarks(runId as string, [...marks, ...hidden], !complete, since);
       const map = buildReviewMap(marks, complete, hidden);
-      if (overtaken) overtakenMaps.add(map);
+      if (overtaken) {
+        overtakenMaps.add(map);
+        unreadVerdicts.add(map);
+      }
       return map;
     },
     enabled: enabled && runId !== null,
     staleTime: 30_000,
     retry: false,
   });
+  const map = query.data;
+  useEffect(() => {
+    // WHY: the reload each stored verdict asks for is lost while the first list still loads.
+    if (runId === null || !map || !unreadVerdicts.delete(map)) return;
+    void reviewWritesSettled(runId).then(() =>
+      queryClient.invalidateQueries({ queryKey: reviewMapKey(runId) }),
+    );
+  }, [queryClient, runId, map]);
   const error =
     query.error instanceof Error ? query.error : query.error ? new Error(String(query.error)) : null;
   return {
-    map: query.data,
+    map,
     error,
     refetch: () => {
       void query.refetch();

@@ -526,7 +526,8 @@ class _Places:
 
 def _folder_pattern(folder: str) -> re.Pattern[str]:
     """``folder`` in any text, with either slash and in any case, but not as a part of a longer folder name."""
-    written = r"[\\/]".join(map(re.escape, re.split(r"[\\/]", folder)))
+    # WHY: format: the message of a read error writes each backslash of the path twice.
+    written = r"[\\/]+".join(map(re.escape, re.split(r"[\\/]", folder)))
     return re.compile(rf"(?<![A-Za-z0-9._-]){written}(?![A-Za-z0-9_]|[.-]\w)", re.IGNORECASE)
 
 

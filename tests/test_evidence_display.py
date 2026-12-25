@@ -175,6 +175,7 @@ def test_the_workbook_never_shows_the_extraction_folder() -> None:
         "details.hive": stage + r"\filesystem\Users\kim\My Files\NTUSER.DAT",
         "details.message": f"mail.pst:{file}\nread from {stage.upper()} and {stage}2\\x, not {stage}.old",
         "details.command": f'"{stage.replace(chr(92), "/")}/ads/1.bin" /S https://evil.test/p',
+        "details.error": f"[Errno 2] No such file or directory: {file!r}",
         "details": {"files": {file: 1, file.upper(): 2}, "note": f"\n{stage}\\filesystem"},
     }
     [shown] = rows_with_evidence_paths([row], EvidenceDisplay("kim.dd", (stage + r"\filesystem",), stage))
@@ -183,6 +184,7 @@ def test_the_workbook_never_shows_the_extraction_folder() -> None:
     assert shown["details.message"] == (
         f"mail.pst:kim.dd › \\Users\\kim\\보고서 -최종.hwp\nread from 추출 사본 and {stage}2\\x, not {stage}.old"
     )
+    assert shown["details.error"] == r"[Errno 2] No such file or directory: 'kim.dd › \\Users\\kim\\보고서 -최종.hwp'"
     assert shown["details.command"] == '"추출 사본/ads/1.bin" /S https://evil.test/p'
     assert json.loads(str(shown["details"])) == {
         "files": {r"kim.dd › \Users\kim\보고서 -최종.hwp": 1, r"kim.dd › \USERS\KIM\보고서 -최종.HWP": 2}, "note": "\nkim.dd",

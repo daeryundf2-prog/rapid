@@ -162,10 +162,11 @@ describe("review map overlay", () => {
     expect(status(2)).toBe("relevant");
 
     stored = [...stored, mark({ locator: "/candidates/2", status: "relevant" })];
-    await act(async () => {
-      answer();
-      await invalidateReviewQueries(client, "run-1");
-    });
+    // The list is read again by itself: the reload the write asked for came while the first list still loaded.
+    act(() => answer());
+    await waitFor(() =>
+      expect(client.getQueryData<ReadonlyMap<string, unknown>>(["review-map", "run-1"])?.size).toBe(2),
+    );
     expect([status(1), status(2)]).toEqual(["excluded", "relevant"]);
   });
 
