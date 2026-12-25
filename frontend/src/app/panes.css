@@ -66,14 +66,6 @@
   z-index: 1;
 }
 
-.data-table tbody tr {
-  cursor: pointer;
-}
-
-.data-table tbody tr:hover {
-  background: var(--bg-raised);
-}
-
 .data-table tbody tr.selected {
   background: var(--bg-selected);
 }
@@ -131,16 +123,6 @@
 }
 
 /* Search options (S4) open as a dropdown under their trigger (inside the search field, S7). */
-.search-options-anchor > .search-options-popover {
-  position: absolute;
-  top: calc(100% + var(--space-1));
-  right: 0;
-  z-index: 650;
-  max-height: 70vh;
-  overflow: auto;
-  box-shadow: 0 12px 32px color-mix(in srgb, var(--scrim) 40%, transparent);
-}
-
 .help-table tr.muted td {
   color: var(--text-muted);
 }
