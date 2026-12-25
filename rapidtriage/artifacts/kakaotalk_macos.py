@@ -26,8 +26,7 @@ from ..core.spreadsheet_cells import spreadsheet_csv_cell
 from ..core.submission import compute_hashes
 from ._shared import JSON_READ_ERRORS, PLIST_READ_ERRORS
 from .kakaotalk_windows import companion_files, inspect_sqlite_database
-from .review import build_forensic_review
-from .windows.common import open_sqlite_snapshot
+from .windows.common import build_forensic_review, open_sqlite_snapshot
 
 PARSER_VERSION = "kakaotalk-macos-db-inventory-v2"
 KAKAO_MAC_MAX_FILES = 900

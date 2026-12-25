@@ -12,7 +12,7 @@ from ..core.sqlite_snapshot import open_sqlite_snapshot
 from ..core.submission import compute_hashes
 from ._walk import iter_evidence_paths, sorted_evidence_files
 from .memory import MEMORY_DUMP_SCAN_LIMIT, build_scan_ranges, is_memory_dump_candidate
-from .review import build_forensic_review
+from .windows.common import build_forensic_review
 from .windows.ese import build_ese_page_map, build_ese_string_pivots
 from .windows.registry import (
     REGISTRY_HIVE_NAMES,

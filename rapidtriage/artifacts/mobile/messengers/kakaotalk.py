@@ -235,6 +235,7 @@ def build_kakaotalk_parser_manifest(
             "encrypted-store-authority-workflow-required",
         ],
         table_inventory_count=len(table_inventory),
+        cites_title=True,
     )
 
 
