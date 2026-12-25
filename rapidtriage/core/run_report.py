@@ -127,12 +127,20 @@ def build_run_report(
     return "\n".join(lines).rstrip("\n") + "\n"
 
 
+def phone_evidence_unread(summary: Mapping[str, object]) -> list[str]:
+    """The sentences on phone databases and packages of the evidence that no collector read."""
+    checks = rows(mapping(summary.get("silent_failure_detection")).get("checks"))
+    return [str(check.get("message")) for check in checks if str(check.get("id") or "").startswith("phone-")]
+
+
 def run_outcome(summary: Mapping[str, object]) -> str:
     """Whether every stage ran to its end; otherwise which one did not and what the results lack."""
     plan = settled_run_plan(summary)
     outcome = str(plan.get("outcome") or "") if plan else ""
     if not outcome:
         return ""
+    if outcome == "complete" and phone_evidence_unread(summary):
+        return "모든 단계를 실행했지만 휴대폰 원본 일부를 읽지 못했습니다. 아래 ‘확인할 점’에 무엇이 빠졌는지 있습니다."
     text = PLAN_OUTCOME_TEXT.get(outcome, outcome)
     return text if outcome in ("complete", "cancelled") else f"{text}. {partial_result_failure(unfinished_tasks(plan or {}))['cause']}"
 

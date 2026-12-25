@@ -27,6 +27,9 @@ import {
 import { useAnalyses } from "./store";
 import "./analysis.css";
 
+export const JOBS_LOADING = "분석 이력을 불러오는 중…";
+export const JOBS_UNREAD = "분석 이력을 읽지 못해 실행 여부를 알 수 없습니다";
+
 export function lastStateText(
   job: AnalysisState | undefined,
   timezone: string,
@@ -133,7 +136,9 @@ function SnapshotActions({ job }: { job: AnalysisState }) {
 }
 
 function NodePane({ runId, node, routedId }: { runId: string; node: AnalysisNodeDef; routedId?: string }) {
-  const { analyses, unavailable, error } = useAnalyses(runId);
+  const { analyses, loading, unavailable, error } = useAnalyses(runId);
+  // WHY: evidence completeness: An unread job list says nothing about whether the analysis ran.
+  const unread = analyses.length === 0 && (loading || error !== null);
   const { timezone } = useTimezone();
   const patchRoute = useAppStore((s) => s.patchRoute);
   const jobs = analyses.filter((a) => (node.kinds as string[]).includes(a.kind));
@@ -204,7 +209,11 @@ function NodePane({ runId, node, routedId }: { runId: string; node: AnalysisNode
         <p className="pane-empty" data-testid="analysis-empty">
           {unavailable
             ? "이 서버는 분석 작업을 지원하지 않습니다."
-            : "아직 실행하지 않았습니다 · 처리 단계의 추가 분석에서 시작하세요."}
+            : unread
+              ? loading
+                ? JOBS_LOADING
+                : JOBS_UNREAD
+              : "아직 실행하지 않았습니다 · 처리 단계의 추가 분석에서 시작하세요."}
         </p>
       )}
     </section>

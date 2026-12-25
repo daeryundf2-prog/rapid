@@ -11,19 +11,26 @@
  */
 
 import { announce } from "../../a11y";
-import { type ExportContext, getExportContext, postTagBatch, requireCsvExport } from "../../api/reviewTools";
+import {
+  type ExportContext,
+  getExportContext,
+  postTagBatch,
+  requireCsvExport,
+  type TagBatchResult,
+} from "../../api/reviewTools";
 import { NO_RUN_REASON } from "../../commands/reasons";
 import type { GridRow } from "../../contracts/collection";
 import type { Command } from "../../contracts/command";
 import { useAppStore } from "../../state/store";
 import type { GridCommandHost } from "../grid/gridCommands";
 import { shownSelectedRows } from "../grid/gridCommands/host";
-import { notifyReviewApplied, rememberWrite, reviewTargetOf } from "../grid/reviewActions";
+import { notifyReviewApplied, refuseReplacedRun, rememberWrite, reviewTargetOf } from "../grid/reviewActions";
 import { targetAsGridRow } from "../viewer/reviewTarget";
 import { currentReviewer } from "./author";
 import { buildSelectionCsv, CSV_MAX_ROWS, downloadCsv } from "./csv";
 import { currentRowSource } from "./rowSource";
 import { loadCaseTags, tagHandle, useCaseTagStore } from "./tagStore";
+import { type MarkPlace, PROPAGATED_UNDO_REASON, recordMark, reserveMark } from "./undoLog";
 
 export const PROPAGATE_COMMAND = "review.tags.propagateByHash";
 export const CSV_COMMAND = "grid.exportSelectionCsv";
@@ -99,6 +106,35 @@ export function propagateReason(
   return undefined;
 }
 
+async function spreadTags(
+  runId: string,
+  rows: readonly GridRow[],
+  names: readonly string[],
+  place: MarkPlace,
+): Promise<{ result: TagBatchResult; label: string }> {
+  const tags = await loadCaseTags(runId, { force: true });
+  const byName = new Map(tags.map((tag) => [tag.name.toLocaleLowerCase(), tag]));
+  const chosen = names.map((name) => byName.get(name.toLocaleLowerCase())).filter((tag) => tag !== undefined);
+  if (chosen.length === 0) throw new Error(NO_TAGS_TO_PROPAGATE);
+  const targets = rows.map(reviewTargetOf).filter((target) => target !== null);
+  const label = chosen.map((tag) => `'${tag.name}'`).join(", ");
+  const { result } = await recordMark(
+    { runId, rows, action: "tag", label: `태그 ${label} 전파`, blocked: PROPAGATED_UNDO_REASON, place },
+    async () => {
+      const handle = await tagHandle(runId);
+      refuseReplacedRun(runId, place.seen);
+      const answer = await postTagBatch(handle, runId, targets, {
+        tag_ids: chosen.map((tag) => tag.id),
+        propagate_by_hash: true,
+        reviewer: currentReviewer(),
+      });
+      rememberWrite(runId, { marks: answer.marks });
+      return { result: answer };
+    },
+  );
+  return { result, label };
+}
+
 /** Runs the propagation of `names` (default: the rows' user tags); returns the notice text. */
 export async function propagateTagsByHash(
   runId: string | null,
@@ -108,21 +144,16 @@ export async function propagateTagsByHash(
   if (!runId) throw new Error(NO_CASE);
   const reason = propagateReason(runId, rows, names);
   if (reason) throw new Error(reason);
-  const tags = await loadCaseTags(runId, { force: true });
-  const byName = new Map(tags.map((tag) => [tag.name.toLocaleLowerCase(), tag]));
-  const chosen = names.map((name) => byName.get(name.toLocaleLowerCase())).filter((tag) => tag !== undefined);
-  if (chosen.length === 0) throw new Error(NO_TAGS_TO_PROPAGATE);
-  const handle = await tagHandle(runId);
-  const targets = rows.map(reviewTargetOf).filter((target) => target !== null);
-  const result = await postTagBatch(handle, runId, targets, {
-    tag_ids: chosen.map((tag) => tag.id),
-    propagate_by_hash: true,
-    reviewer: currentReviewer(),
-  });
-  rememberWrite(runId, { marks: result.marks });
+  const place = reserveMark(runId, rows);
+  let answer: { result: TagBatchResult; label: string };
+  try {
+    answer = await spreadTags(runId, rows, names, place);
+  } finally {
+    place.cancel();
+  }
+  const { result, label } = answer;
   notifyReviewApplied(runId);
   currentRowSource()?.refetch?.();
-  const label = chosen.map((tag) => `'${tag.name}'`).join(", ");
   const hashless = result.propagation?.hashless_targets ?? 0;
   const tail = hashless ? ` (해시가 없는 행 ${hashless.toLocaleString("ko-KR")}건은 그 행에만 적용)` : "";
   return `같은 해시 행 ${result.applied_count.toLocaleString("ko-KR")}건에 태그 ${label}을(를) 전파했습니다${tail}`;

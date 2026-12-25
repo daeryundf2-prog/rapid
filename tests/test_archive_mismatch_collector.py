@@ -36,8 +36,9 @@ class ArchiveMismatchCollectorTests(unittest.TestCase):
         hits = collector_rule_hits(records, "archives.ext_mismatch_container")
         self.assertEqual({Path(records[i].path).name for i in hits}, {"zip.jpg", "rar.pdf", "seven.png", "gzip.gif", "packed.jpg"})
 
-    def test_a_header_of_the_file_that_took_the_storage_is_no_disguise(self):
-        """The first clusters of two deleted files hold the archive another file wrote there."""
+    def test_a_header_of_the_file_that_took_the_storage_is_noted_and_stays_a_disguise_candidate(self):
+        """The first clusters of two deleted files hold the archive another file wrote there. The traces that say so can be
+        forged, so they are added to the rows and clear none."""
         names = ["10-notes.txt", "11-setup.exe"]
         with tempfile.TemporaryDirectory() as temp:
             swept = Path(temp) / "fs" / "_deleted_mft"
@@ -50,6 +51,8 @@ class ArchiveMismatchCollectorTests(unittest.TestCase):
                 write_deleted_log(Path(temp), "mft", rows)
                 records = list(collect_signature_mismatch_artifacts(swept.parent))
                 self.assertEqual(len(records), 2)
+                noted = ["signature-mismatch-class:storage-reused" in record.details["risk_flags"] for record in records]
+                self.assertEqual(noted, [content == "reused"] * 2)
                 return [len(collector_rule_hits(records, rule)) for rule in ("archives.ext_mismatch_container", "archives.sfx_exe")]
 
-            self.assertEqual((hits("free"), hits("reused")), ([2, 1], [0, 0]))
+            self.assertEqual((hits("free"), hits("reused")), ([2, 1], [2, 1]))

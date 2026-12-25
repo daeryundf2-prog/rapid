@@ -16,14 +16,13 @@ RAW_IMAGE_NATIVE_CAPABILITIES = {
     "whole_image_fallback": True,
     "native_partition_filesystem_parser": False,
     "encrypted_volume_unlock_workflow": False,
-    "volume_shadow_native_handling": False,
+    "volume_shadow_native_handling": True,
     "large_known_answer_validation_corpus": False,
 }
 RAW_IMAGE_REPORT_GRADE_BLOCKERS = [
     "native-partition-filesystem-parser-not-implemented",
     "split-image-gap-and-damaged-set-known-answer-validation-required",
     "encrypted-volume-unlock-workflow-not-implemented",
-    "volume-shadow-native-handling-not-implemented",
     "large-raw-image-known-answer-corpus-required",
 ]
 

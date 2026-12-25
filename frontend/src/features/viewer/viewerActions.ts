@@ -12,6 +12,7 @@ import { layoutFields } from "./fieldSheets";
 import { PARTIAL_COPY_REASON } from "./fullRecord";
 import { baseName } from "./targetTitle";
 import { errorText } from "./useAsync";
+import { announceViewerMark } from "./viewerMarked";
 
 interface ViewerActionsInput {
   target: ViewerTarget | null;
@@ -124,10 +125,8 @@ export function viewerActions({
       try {
         const result = await applyMark(target, action, row);
         announce(`표시됨: ${MARK_LABELS[action]}${storeNotice(result)}`);
-        // The viewer window (U-F2) tells the main window to refresh its grid's review data.
-        window.dispatchEvent(
-          new CustomEvent("rapidtriage:viewer-marked", { detail: { runId: target.runId } }),
-        );
+        // WHY: evidence view: The main window refreshes its lists; the viewer window (U-F2) asks the main window to.
+        announceViewerMark(target.runId);
       } catch (error) {
         announce(`표시 실패: ${errorText(error)}`);
       }

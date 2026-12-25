@@ -11,6 +11,7 @@ from rapidtriage.artifacts.windows.filesystem import (
     build_native_usn_record,
     collect_native_ntfs_artifacts,
 )
+from rapidtriage.artifacts.windows.filesystem.source_files import read_hashed_prefix
 from rapidtriage.core import hash_cache
 from rapidtriage.core.hash_cache import (
     compute_hashes_cached,
@@ -65,17 +66,15 @@ class Stage5SourceHashCallCountTests(unittest.TestCase):
             root = Path(temp)
             (root / "$MFT").write_bytes(_minimal_mft_blob(5))
             calls: list[str] = []
-            real_file_hashes = __import__(
-                "rapidtriage.artifacts.windows.filesystem", fromlist=["file_hashes"]
-            ).file_hashes
 
-            def counting(path):
+            def counting(path, *args, **kwargs):
                 calls.append(str(path))
-                return real_file_hashes(path)
+                return read_hashed_prefix(path, *args, **kwargs)
 
             with (
-                patch("rapidtriage.artifacts.windows.filesystem.provider.file_hashes", side_effect=counting),
-                patch("rapidtriage.artifacts.windows.filesystem.mft_rows.file_hashes", side_effect=counting),
+                patch("rapidtriage.artifacts.windows.filesystem.provider.read_hashed_prefix", side_effect=counting),
+                patch("rapidtriage.artifacts.windows.filesystem.mft_rows.read_hashed_prefix", side_effect=counting),
+                patch("rapidtriage.artifacts.windows.filesystem.mft_rows.file_hashes", side_effect=AssertionError("another read for the hash")),
             ):
                 artifacts = list(collect_native_ntfs_artifacts(root))
 

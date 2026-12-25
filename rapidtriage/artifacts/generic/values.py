@@ -11,7 +11,12 @@ from pathlib import Path
 
 from ...core.sqlite_snapshot import DatabaseCopy
 from ...core.submission import compute_hashes
-from .._shared import normalize_key, quote_sqlite_identifier, sha256_text
+from .._shared import (
+    normalize_key,
+    open_zone_labels,
+    quote_sqlite_identifier,
+    sha256_text,
+)
 from .constants import LARGE_FILE_HASH_DEFER_BYTES
 
 UNIX_EPOCH = dt.datetime(1970, 1, 1, tzinfo=dt.timezone.utc)
@@ -25,6 +30,7 @@ SQLITE_TIME_EPOCHS = (
     (-11_644_473_600, 10_000_000),
     (-62_135_596_800, 10_000_000),
 )
+UTC_DEFAULTS = frozenset({"CURRENT_TIMESTAMP", "DATETIME'NOW'"})
 W3CDTF_ZONE_RE = re.compile(r"(?:Z|[+-]\d{2}:?\d{2})$")
 
 
@@ -76,6 +82,21 @@ def sqlite_count_rows(connection: sqlite3.Connection, table_name: str) -> int | 
 def sqlite_table_columns(connection: sqlite3.Connection, table_name: str) -> list[str]:
     rows = connection.execute(f"PRAGMA table_info({quote_sqlite_identifier(table_name)})").fetchall()
     return [str(row[1]) for row in rows]
+
+
+def sqlite_utc_default_columns(connection: sqlite3.Connection, table_name: str) -> set[str]:
+    """Columns that SQLite itself fills with the current time: ``CURRENT_TIMESTAMP`` and ``datetime('now')`` are UTC."""
+    rows = connection.execute(f"PRAGMA table_info({quote_sqlite_identifier(table_name)})").fetchall()
+    return {str(row[1]) for row in rows if re.sub(r"[\s()]", "", str(row[4] or "")).upper() in UTC_DEFAULTS}
+
+
+def created_at_zone(created_at: str, *, utc_default: bool) -> dict[str, str]:
+    """Zone fields of an offset-free ``created_at``: UTC when the column's default writes UTC in this notation, else unknown."""
+    labels = open_zone_labels({"created_at": created_at}, ("created_at",))
+    # WHY: provenance: an app can also write the column itself, so the row names what the zone rests on.
+    if labels and utc_default and re.fullmatch(r"\d{4}-\d{2}-\d{2} \d{2}:\d{2}:\d{2}", created_at):
+        return {"created_at_timezone": "UTC", "created_at_timezone_basis": "sqlite-column-default-current-timestamp"}
+    return labels
 
 
 def sqlite_rows_query(table_name: str, columns: Iterable[str]) -> str:

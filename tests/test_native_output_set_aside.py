@@ -27,6 +27,7 @@ from tests.test_rapidtriage_stage3_integrity import _fake_e01_runner
 
 FAT_LOG = Path("_system") / "fat_entries.jsonl"
 CATALOG = "catalog.jsonl"
+POSSIBLY_REUSED = "deleted-possibly-reused.json"
 LAZY_PLAN = "rapidtriage-lazy-tree.sqlite"
 
 
@@ -454,9 +455,10 @@ class NativeOutputSetAsideTests(unittest.TestCase):
         self.assertEqual(earlier_output(self.stage, extract_dir, sleuth_kit), "unknown")
         (self.stage / CATALOG).write_text("built-in record", encoding="utf-8")
         ads_map.write_text(json.dumps({"source_id": "native-ads-stream"}), encoding="utf-8")
+        (self.stage / POSSIBLY_REUSED).write_text('{"files": []}', encoding="utf-8")
 
         set_aside_earlier_output(self.stage, extract_dir, "built-in")
-        for name in ("ads-map.json", "ads", CATALOG):
+        for name in ("ads-map.json", "ads", POSSIBLY_REUSED, CATALOG):
             with self.subTest(name):
                 self.assertTrue((self.aside / name).exists())
                 self.assertFalse((self.stage / name).exists())

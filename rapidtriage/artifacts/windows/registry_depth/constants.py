@@ -3,7 +3,7 @@
 from __future__ import annotations
 
 DEPTH_PARSER = "windows-registry-depth"
-DEPTH_PARSER_VERSION = "registry-depth-v2"
+DEPTH_PARSER_VERSION = "registry-depth-v3"
 MAX_DEPTH_ROWS_PER_TYPE = 50_000
 MAX_EXPORT_BYTES = 256 * 1024 * 1024
 # One ``.reg`` value (after joining ``\`` continuation lines); a larger value is dropped and disclosed.

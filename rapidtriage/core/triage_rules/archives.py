@@ -43,9 +43,6 @@ def archive_encrypted(row: RowView) -> bool:
 
 
 def mismatch_archive_kind(row: RowView) -> str | None:
-    # WHY: the evidence of a deleted file whose storage another file uses now is that file's header, not a disguise.
-    if row.text("mismatch_class") == "storage-reused":
-        return None
     kind = row.text("detected_signature_kind").lower()
     if kind in ARCHIVE_CONTENT_KINDS:
         return kind
@@ -127,7 +124,7 @@ class HighEntropyNoSignature(Rule):
     def apply(self, row: RowView, ctx: FlagContext) -> RuleResult | None:
         entropy = row.number("entropy", "shannon_entropy", "content_entropy")
         size = row.number("size", "source_size", "size_bytes")
-        if entropy is None or size is None or row.text("mismatch_class") == "storage-reused":
+        if entropy is None or size is None:
             return None
         if entropy < float(self.param("min_entropy", 7.9)) or size < float(self.param("min_bytes", 1024 * 1024)) or int(size) % 64:
             return None

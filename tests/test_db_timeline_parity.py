@@ -180,8 +180,9 @@ build_run_case_db(Path(sys.argv[1]), json.loads(sys.argv[2]), root=sys.argv[1])
                 for record in (details.get("source_record"), *details.get("also_in", ()), *details.get("key_rows", ())):
                     if isinstance(record, dict) and "input_file" in record:
                         record["input_file"] = Path(record["input_file"]).name
-            # WHY: this summary key was added after the digest was recorded; every other byte still has to match it.
+            # WHY: these summary keys were added after the digest was recorded; every other byte still has to match it.
             result["summary"].pop("merged_event_type_counts")
+            result["summary"]["timezone"].pop("time_reading_version")
             golden_file = root / "relative-timeline.json"
             write_timeline_result(result, golden_file)
             data = golden_file.read_bytes()

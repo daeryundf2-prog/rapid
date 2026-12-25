@@ -74,9 +74,10 @@ class SlowCollector:
     description = "slow test provider"
     target_platform = "windows"
 
-    def __init__(self, kind: str, rows: int, delay: float = 0.002) -> None:
+    def __init__(self, kind: str, rows: int, delay: float = 0.002, until: Callable[[], bool] | None = None) -> None:
         self.collector_kind = kind
         self.rows = rows
+        self.until = until
         self.delay = delay
 
     def supported(self) -> bool:
@@ -84,6 +85,8 @@ class SlowCollector:
 
     def collect(self, root: Path) -> Iterator[ArtifactRecord]:
         for index in range(self.rows):
+            if self.until is not None and self.until():
+                return
             time.sleep(self.delay)
             yield ArtifactRecord(
                 provider=self.name,
@@ -95,12 +98,15 @@ class SlowCollector:
 
 
 @contextlib.contextmanager
-def slow_provider(kind: str = "eventlog", rows: int = 200_000, *, single_worker: bool = True) -> Iterator[None]:
+def slow_provider(
+    kind: str = "eventlog", rows: int = 200_000, *, single_worker: bool = True, until: Callable[[], bool] | None = None
+) -> Iterator[None]:
+    """``kind`` yields ``rows`` slowly, or fewer when ``until`` turns true."""
     real = core_artifacts.get_artifact_collector
 
     def fake(name: str):
         if name.strip().lower() == kind:
-            return SlowCollector(kind, rows)
+            return SlowCollector(kind, rows, until=until)
         return real(name)
 
     with contextlib.ExitStack() as stack:
@@ -192,7 +198,7 @@ class PlanConstructionTests(unittest.TestCase):
         plan = build_run_plan(mode="hacking", skip_groups=["messaging"], skip_tasks=["eventlog"], actor="web")
         messaging = [group for group in plan["groups"] if group["id"] == "messaging"][0]
         self.assertEqual(messaging["status"], "skipped")
-        self.assertEqual(messaging["counts"]["skipped"], 6)  # R5 L1: + email-clients
+        self.assertEqual(messaging["counts"]["skipped"], 7)
         self.assertTrue(all(task["reason"] == "실행 전 제외" for task in messaging["tasks"]))
         self.assertEqual(find_task(plan, "eventlog")["requested_by"]["actor"], "web")
         with self.assertRaisesRegex(PlanTargetError, "알 수 없는 그룹입니다: nope"):
@@ -325,7 +331,7 @@ class RunControlPipelineTests(unittest.TestCase):
         self.assertEqual(plan["outcome"], "complete")
         messaging = [group for group in plan["groups"] if group["id"] == "messaging"][0]
         self.assertEqual(messaging["status"], "skipped")
-        self.assertEqual(messaging["counts"], {**messaging["counts"], "total": 6, "skipped": 6, "completed": 0})
+        self.assertEqual(messaging["counts"], {**messaging["counts"], "total": 7, "skipped": 7, "completed": 0})
         for kind in ("email", "kakaotalk-windows", "windows-messenger", "email-clients"):
             self.assertFalse((self.output_dir / "artifacts" / f"rapidtriage-artifacts-{kind}.json").exists())
             self.assertNotIn(f"artifacts_{kind}", summary["outputs"])
@@ -500,7 +506,12 @@ class RunControlPipelineTests(unittest.TestCase):
         self.assertEqual(sorted(self.output_dir.rglob("*.tmp")), [])
 
     def test_finish_cancels_queued_providers_and_finishes_later_stages(self) -> None:
-        with slow_provider(rows=2500):
+        def finish_applied() -> bool:
+            progress = read_run_progress(self.output_dir) or {}
+            return bool(progress["plan"]["control"].get("finish_at"))
+
+        # WHY: evidence fixture: The provider ends by itself after the run took the request, however slow the computer is.
+        with slow_provider(until=finish_applied):
             thread = control_when_running(self.output_dir, "eventlog", "finish", actor="web")
             summary = run_triage_mode(self.root, mode="hacking", output_dir=self.output_dir)
             thread.join(5)

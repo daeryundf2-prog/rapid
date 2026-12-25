@@ -47,6 +47,8 @@ const EVIDENCE: Record<string, string[]> = {
     "windows-os-version",
     "windows-control-set",
     "windows-network-interface",
+    "registry-network-card",
+    "email-client-account",
     "windows-profile-list-entry",
     "windows-installed-program",
     "registry-persistence-entry",
@@ -144,6 +146,12 @@ const EVIDENCE: Record<string, string[]> = {
     "phone-link-parse-error",
   ],
   "media-player": ["media-player-recent", "media-player-inventory", "media-player-parse-error"],
+  "network-capture": [
+    "network-capture-file",
+    "network-conversation",
+    "network-dns-query",
+    "network-http-request",
+  ],
   "windows-search-index": [
     "email-message",
     "email-attachment",
@@ -199,6 +207,19 @@ const REACHABLE: Record<string, string[]> = {
   "memory-volatility": ["memory-process", "process-string-candidate"],
 };
 
+const MOBILE_NATIVE = [
+  "mobile-message",
+  "mobile-call",
+  "mobile-contact",
+  "mobile-app",
+  "mobile-account",
+  "mobile-media",
+  "mobile-wifi",
+  "mobile-bluetooth",
+  "browser-visit",
+  "browser-search",
+];
+
 const NON_EVIDENCE: Record<string, string[]> = {
   "windows-execution": ["amcache-string-candidate", "shimcache-string-candidate", "bam-string-candidate"],
   "windows-registry": ["registry-hive-string-candidate"],
@@ -236,6 +257,12 @@ describe("domain mapping table (parser-quality r1)", () => {
       });
     }
   }
+
+  it("rows of the phone databases read directly each have one primary node", () => {
+    for (const type of MOBILE_NATIVE) {
+      expect(primaryNodes("mobile-native", type), type).toHaveLength(1);
+    }
+  });
 
   it("string candidates resolve to one dimmed non-evidence node each", () => {
     for (const [kind, types] of Object.entries(NON_EVIDENCE)) {
@@ -440,12 +467,14 @@ describe("domain mapping table (parser-quality r1)", () => {
       "이메일",
       "이메일 사본(Windows 검색 색인)",
       // R5 L1: desktop mail clients and the Phone Link SMS rows.
-      "이메일 클라이언트(Thunderbird·Windows 메일)",
+      "이메일 클라이언트(Thunderbird·Windows 메일·Outlook Express)",
       // kakaotalk-memory 종류를 받는 노드가 없어 그 행들이 트리로 도달되지 않았다.
       "카카오톡 메모리 분석",
       "카카오톡(macOS)",
       "카카오톡(Windows)",
+      "휴대폰 원본 메시지",
       "휴대폰과 연결 문자(Phone Link)",
+      "Outlook Express 계정(레지스트리)",
       // R3 O3: a server-filtered (rank 3) view of the carve analysis, after the evidence nodes.
       "이메일(EML) 복구됨(카빙)",
     ]);

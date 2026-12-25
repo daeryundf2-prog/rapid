@@ -30,6 +30,7 @@ export function usePendingRange() {
 }
 
 export function useRangeSelection({
+  listing,
   cq,
   selectRaw,
   selectedKeys,
@@ -46,6 +47,8 @@ export function useRangeSelection({
   publishNow,
   virtualizer,
 }: {
+  /** WHY: evidence order: Identity of the list and its order: row numbers mean other rows once it changes. */
+  listing: string;
   cq: CollectionQueryResult;
   selectRaw: (keys: string[]) => void;
   selectedKeys: ReadonlySet<string>;
@@ -131,6 +134,15 @@ export function useRangeSelection({
   useEffect(() => {
     if (pendingRange.current && pendingRange.current.applied !== selectedKeys) cancelRange();
   }, [selectedKeys, cancelRange, pendingRange]);
+
+  // WHY: evidence order: Before the re-apply below: a range drawn on one list never selects the rows another filter or sort put at the same numbers, and the next Shift range starts from a row of the new list.
+  const drawnOn = useRef(listing);
+  useEffect(() => {
+    if (drawnOn.current === listing) return;
+    drawnOn.current = listing;
+    anchorRef.current = null;
+    cancelRange();
+  }, [listing, anchorRef, cancelRange]);
 
   // A Shift range that crossed unloaded pages is re-applied as each page arrives, so the
   // selection ends up covering the whole (capped) span instead of the first loaded page only.

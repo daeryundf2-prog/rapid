@@ -12,7 +12,15 @@ from .values import unique_preserve_order
 
 REMOTE_CONTROL_SCAN_LIMIT = 2 * 1024 * 1024
 REMOTE_CONTROL_TIMESTAMP_RE = re.compile(
-    r"(?P<timestamp>\d{4}[/-]\d{2}[/-]\d{2}[ T]\d{2}:\d{2}:\d{2}(?:\.\d+)?)"
+    r"(?P<clock>\d{4}[/-]\d{2}[/-]\d{2}[ T]\d{2}:\d{2}:\d{2}(?:\.\d+|,(?:\d{6}|\d{3})(?!\d))?)"
+    r"(?:"
+    # WHY: evidence: " Z:\share" after a time is a drive, and "UTC+09:00" is not UTC.
+    r"(?P<z>[Zz])(?![\w:])"
+    r"|\s?(?:UTC|GMT)(?P<named>[+-]\d{1,2}(?::?\d{2})?|\s[+-]\d{2}:\d{2})(?![\w:]|\.\d)"
+    r"|\s?(?P<offset>[+-]\d{2}:?\d{2})(?![\w:]|\.\d)"
+    r"|(?P<hours>[+-]\d{2})(?![\w:]|\.\d)"
+    r"|\s?(?P<utc>UTC|GMT)(?!\w|\s?[+-]\s?\d)"
+    r")?"
 )
 REMOTE_CONTROL_ID_RE = re.compile(
     r"(?i)(?:remote\s*id|client\s*id|peer\s*id|desk\s*id|alias|id)\s*[:=#-]?\s*([A-Z0-9][A-Z0-9 _.-]{4,40})"
@@ -73,6 +81,45 @@ def teamviewer_connection_sessions(path: Path, blob: bytes) -> list[dict[str, ob
     return sessions
 
 
+def _log_offset(match: re.Match[str]) -> str:
+    """``+00:00`` / ``+09:00`` of a log time that names its zone, else ``""``; digits that are no offset in use name none."""
+    if match["z"] or match["utc"]:
+        return "+00:00"
+    text = (match["named"] or match["offset"] or match["hours"] or "").strip()
+    if not text:
+        return ""
+    digits = text[1:].replace(":", "")
+    hours, minutes = (int(digits), 0) if len(digits) <= 2 else (int(digits[:-2]), int(digits[-2:]))
+    east = (hours * 60 + minutes) * (-1 if text[0] == "-" else 1)
+    # WHY: offsets in use are UTC-12:00 to UTC+14:00 at :00, :30 or :45; " -1234" after a time is another number.
+    if minutes not in (0, 30, 45) or not -12 * 60 <= east <= 14 * 60:
+        return ""
+    return f"{text[0]}{hours:02d}:{minutes:02d}"
+
+
+def log_time_texts(text: str) -> list[str]:
+    """Every time in log text as written, with the zone it names."""
+    return [match.group() if _log_offset(match) else match["clock"] for match in REMOTE_CONTROL_TIMESTAMP_RE.finditer(text)]
+
+
+def remote_control_log_time(product: str, path: Path, text: str) -> tuple[str, str]:
+    """``(ISO time, zone label)`` of a time found in log text (:data:`REMOTE_CONTROL_TIMESTAMP_RE`); ``""`` when nothing states the zone."""
+    match = REMOTE_CONTROL_TIMESTAMP_RE.fullmatch(text)
+    if match is None:
+        return text, ""
+    # WHY: format: TeamViewer log lines write 2026/05/14, which no reader of ISO times takes for a date.
+    clock = match["clock"].replace("/", "-").replace(",", ".")
+    if offset := _log_offset(match):
+        return clock + offset, "UTC" if offset == "+00:00" else offset
+    # WHY: AnyDesk writes the times of ad.trace and ad_svc.trace in UTC without saying so. Four readers of the format
+    # agree and none was found that says local time: Dissect (anydesk.py: "do not carry a time zone designator but are
+    # in fact UTC"), Velociraptor (Windows.Applications.RemoteAccessTools), the RULER project ("Log Timezone: UTC") and
+    # sootmark-winlogs. A test of AnyDesk 9.8.0 on a UTC+09:00 machine (zenn.dev/attack_anatomy) found the log 9 h behind.
+    if product == "anydesk" and path.suffix.lower() == ".trace":
+        return clock, "UTC"
+    return clock, ""
+
+
 def remote_control_session_profile(
     product: str,
     strings: Sequence[str],
@@ -87,7 +134,7 @@ def remote_control_session_profile(
     transfer_terms = ("file transfer", "download", "upload", "transferred", "sent file", "received file", "clipboard")
     for value in strings[:300]:
         lowered = value.lower()
-        timestamps = [match.group("timestamp") for match in REMOTE_CONTROL_TIMESTAMP_RE.finditer(value)]
+        timestamps = log_time_texts(value)
         for timestamp in timestamps:
             if timestamp not in timestamp_candidates:
                 timestamp_candidates.append(timestamp)

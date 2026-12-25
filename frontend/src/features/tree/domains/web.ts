@@ -12,6 +12,18 @@ export const WEB_DOMAIN: DomainDef = {
       target: a("browser", ["browser-history", "browser-visit"]),
       typeLabels: { "browser-history": "방문 URL", "browser-visit": "방문 기록" },
     },
+    {
+      id: "web-phone-history",
+      label: "휴대폰 방문 기록",
+      target: a("mobile-native", ["browser-history", "browser-visit"]),
+      typeLabels: { "browser-history": "방문 URL", "browser-visit": "방문 기록" },
+    },
+    { id: "web-phone-search", label: "휴대폰 검색어", target: a("mobile-native", ["browser-search"]) },
+    {
+      id: "web-phone-downloads",
+      label: "휴대폰 다운로드",
+      target: a("mobile-native", ["browser-download"]),
+    },
     { id: "web-downloads", label: "다운로드", target: a("browser", ["browser-download"]) },
     {
       id: "web-downloads-macos",
@@ -57,7 +69,15 @@ export const WEB_DOMAIN: DomainDef = {
       detail: true,
       typeLabels: { "browser-acquisition-anomaly": "취득 이상", "browser-parse-error": "파싱 오류" },
     },
-    { id: "web-cache", label: "캐시(WebCache)", target: a("browser", ["webcachev01-ese-file"]) },
+    {
+      id: "web-cache",
+      label: "IE 기록 파일(WebCache·index.dat)",
+      target: a("browser", ["webcachev01-ese-file", "msiecf-file"]),
+      typeLabels: {
+        "webcachev01-ese-file": "WebCacheV01.dat 파일",
+        "msiecf-file": "index.dat 파일(IE 4~9)",
+      },
+    },
     // r2 M3: decoded Chromium Simple Cache / blockfile / CacheStorage entries and WebCache Content rows.
     { id: "web-cache-entries", label: "캐시 항목", target: a("browser", ["browser-cache-entry"]) },
     // Local Storage / Session Storage / IndexedDB key-value candidates: where a web app
@@ -77,7 +97,7 @@ export const WEB_DOMAIN: DomainDef = {
       // WebCacheV01 container rows reuse the browser row types: a server-filtered view
       // (`browser=ie-edge-legacy`), counted from `/tree` field_type_counts.browser.
       id: "web-legacy-ie",
-      label: "레거시 Edge/IE(WebCache)",
+      label: "레거시 Edge/IE(WebCache·index.dat)",
       target: {
         ...a("browser", ["browser-history", "browser-cache-entry", "browser-cookie", "browser-download"]),
         cols: ["details.webcache_container"],
@@ -169,6 +189,30 @@ export const WEB_DOMAIN: DomainDef = {
           label: "읽기 오류",
           target: a("p2p", ["p2p-parse-error"]),
           detail: true,
+        },
+      ],
+    },
+    {
+      id: "web-network-capture",
+      label: "네트워크 캡처(pcap)",
+      target: a("network-capture"),
+      children: [
+        {
+          id: "web-network-http",
+          label: "HTTP 요청",
+          target: a("network-capture", ["network-http-request"]),
+          lead: true,
+        },
+        { id: "web-network-dns", label: "DNS 질의", target: a("network-capture", ["network-dns-query"]) },
+        {
+          id: "web-network-conversations",
+          label: "통신 상대",
+          target: a("network-capture", ["network-conversation"]),
+        },
+        {
+          id: "web-network-files",
+          label: "캡처 파일",
+          target: a("network-capture", ["network-capture-file"]),
         },
       ],
     },

@@ -36,6 +36,8 @@ from ...core.report_text import (
     parser_error_text,
     step_label,
 )
+from ...core.run.summary import earlier_extraction_warnings
+from ...core.timeline.timezones import outdated_times_notice
 from .helpers import allowed_source_roots, get_job, get_output_path
 from .tree import read_output_key
 from .unanalyzed import build_unanalyzed_summary
@@ -74,6 +76,7 @@ FIXED_REASONS = {
     "no-rows": "확인했으나 기록이 없는 항목",
     "internal-code": "내부 코드 (제조사 문의용)",
     "output-unreadable": "읽지 못한 산출물",
+    "outdated-times": "이전 규칙으로 읽은 시각",
     "run-failed": "처리 작업 실패",
     "run-cancelled": "처리 작업 취소됨",
     "other-error": "그 밖의 오류",
@@ -154,6 +157,11 @@ def summary_problem_items(summary: Mapping[str, object]) -> list[dict[str, Any]]
     found = collect_disclosures(summary)
     unread = {str(step.get("name")) for step in _rows(summary.get("steps")) if step.get("parser_error_count")}
     items = [*_failed_step_items(summary, unread), *_unsaid_warnings(summary)]
+    items += [_item("other-warning", "warning", str(warning["message"]), source="warning") for warning in earlier_extraction_warnings(summary)]
+    disclosures = summary.get("disclosures")
+    timezone = disclosures.get("timezone") if isinstance(disclosures, Mapping) else None
+    if isinstance(timezone, Mapping) and timezone and (notice := outdated_times_notice(timezone)):
+        items.append(_item("outdated-times", "warning", notice, step="timeline", source="output"))
     for check in failure_checks(summary):
         level = _level(check.get("level"))
         kind = str(check.get("id") or "").removeprefix(PARSER_CHECK)

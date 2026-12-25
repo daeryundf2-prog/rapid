@@ -1,6 +1,7 @@
 import { fetchReviewRows, type RawRow } from "../../../api/collections";
 import type { GridRow } from "../../../contracts/collection";
 import { shownName } from "../../../state/evidenceView";
+import { rowTimeZone } from "../../../utils/evidenceZone";
 import { formatGridTime, formatMinute } from "../../../utils/time";
 import { artifactTypeLabel } from "../../filters/typeLabels";
 import { reviewerLabel, undoText } from "../../review/author";
@@ -20,7 +21,6 @@ import {
   isRecord,
   makeRef,
   makeRow,
-  rowTimeZone,
   sha256Of,
   str,
   strOrNull,

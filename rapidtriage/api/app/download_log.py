@@ -25,8 +25,8 @@ DOWNLOAD_LOG_NAME = "evidence-downloads.jsonl"
 # WHY: a player asks for one film in many byte ranges, so one person's repeats of a file within this time are one record.
 REPEAT_SECONDS = 60.0
 REPEATS_KEPT = 1024
-# WHY: these query values choose one file inside the evidence file that ``path`` names, or the byte range of it taken.
-# ``within`` repeats: the attachment numbers that lead to an attached mail.
+# WHY: these query values choose one file inside the evidence file that ``path`` names, or the byte range of it
+# taken. ``within`` repeats: the attachment numbers that lead to an attached mail.
 _PART_DEFAULTS = {
     "/api/runs/{run_id}/source-email-attachment": {
         "message_index": "1", "attachment_index": "1", "within": "", "include_content": "false", "download": "false",

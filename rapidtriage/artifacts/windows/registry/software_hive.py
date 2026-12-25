@@ -7,7 +7,7 @@ from collections.abc import Iterable
 
 from ....core.models import ArtifactRecord
 from ....core.windows_versions import windows_os_name
-from .hive import NativeRegistryKey
+from .hive import NativeRegistryHive, NativeRegistryKey, NativeRegistryValue
 from .hive_rows import NativeHiveRowContext
 from .indicators import executable_hint, suspicious_value_flags
 from .values import (
@@ -45,6 +45,8 @@ def software_hive_records(context: NativeHiveRowContext) -> Iterable[ArtifactRec
         os_name = windows_os_name(product_name, current_build)
         explorer = hive.open_key(r"Microsoft\Internet Explorer")
         explorer_values = hive.values_dict(explorer) if explorer is not None else {}
+        install_date = registry_unix_time_iso(values.get("InstallDate"))
+        install_time = registry_filetime_from_bytes(values.get("InstallTime"))
         yield context.row(
             "windows-os-version",
             label="운영체제 정보",
@@ -64,8 +66,10 @@ def software_hive_records(context: NativeHiveRowContext) -> Iterable[ArtifactRec
                 "internet_explorer_version": registry_text(explorer_values.get("svcVersion") or explorer_values.get("Version")),
                 "registered_owner": registry_text(values.get("RegisteredOwner")),
                 "registered_organization": registry_text(values.get("RegisteredOrganization")),
-                "install_date": registry_unix_time_iso(values.get("InstallDate")),
-                "install_time": registry_filetime_from_bytes(values.get("InstallTime")),
+                "install_date": install_date,
+                "install_time": install_time,
+                # WHY: format: both are UTC; Windows before 10 has only InstallDate, in whole seconds.
+                "installed_at": install_time or install_date,
             },
             raw_preview=f"{os_name} {registry_text(values.get('DisplayVersion'))}"
             + (f" (ProductName: {product_name})" if os_name != product_name else ""),
@@ -138,16 +142,13 @@ def persistence_records(context: NativeHiveRowContext, *, prefix: str) -> Iterab
     hive = context.hive
     for suffix in RUN_KEY_SUFFIXES:
         relative = f"{prefix}{suffix}"
-        key = hive.open_key(relative)
-        if key is None:
-            continue
-        for value in hive.values(key):
+        for key_path, key, value in _run_values(hive, relative):
             command = registry_text(hive.value_data(value))
             name = str(value.name) or "(default)"
             yield context.row(
                 "registry-persistence-entry",
                 label="자동 실행(Run/RunOnce)",
-                relative_key=relative,
+                relative_key=key_path,
                 key=key,
                 fields={
                     "persistence_category": suffix.rsplit("\\", 1)[-1],
@@ -161,6 +162,28 @@ def persistence_records(context: NativeHiveRowContext, *, prefix: str) -> Iterab
                 raw_preview=f"{name} = {command}",
                 risk_flags=suspicious_value_flags(command),
             )
+
+
+def _run_values(
+    hive: NativeRegistryHive, relative: str
+) -> Iterable[tuple[str, NativeRegistryKey, NativeRegistryValue]]:
+    """Values of a Run key with the path and key of each.
+
+    ``RunOnceEx`` keeps its commands in a subkey per section and the libraries of a section in the ``Depend`` key below it;
+    the unnamed value of a section is its title.
+    """
+    key = hive.open_key(relative)
+    if key is None:
+        return
+    for value in hive.values(key):
+        yield relative, key, value
+    if not relative.endswith("\\RunOnceEx"):
+        return
+    for section in hive.subkeys(key):
+        for path, holder in ((f"{relative}\\{section.name}", section), (f"{relative}\\{section.name}\\Depend", hive.subkey(section, "Depend"))):
+            for value in hive.values(holder) if holder is not None else []:
+                if value.name:
+                    yield path, holder, value
 
 
 def winlogon_records(context: NativeHiveRowContext, relative: str, key: NativeRegistryKey) -> Iterable[ArtifactRecord]:

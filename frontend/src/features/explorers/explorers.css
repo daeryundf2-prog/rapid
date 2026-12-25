@@ -99,6 +99,10 @@
   color: var(--accent);
 }
 
+.explorer-tree-more.is-error .case-tree-label {
+  color: var(--danger);
+}
+
 /* No weight: a note that is a failure takes .error-text's colour (app/panes.css). */
 :where(.explorer-note, .explorer-tree-status) {
   color: var(--text-muted);

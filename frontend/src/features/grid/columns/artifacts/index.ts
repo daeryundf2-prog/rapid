@@ -12,7 +12,7 @@ export {
   messageSortHint,
 } from "./layouts";
 export { registryCellDetail } from "./registryCells";
-export { artifactRowTime, TIME_KEYS } from "./rowTime";
+export { artifactRowTime } from "./rowTime";
 export {
   artifactColumnTypes,
   artifactTypeFamily,

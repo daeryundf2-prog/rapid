@@ -75,7 +75,7 @@ def run_bounded_carving(
     kinds: Sequence[str] | None = None,
     resume: bool = False,
 ) -> dict[str, object]:
-    input_root = resolve_input_root(root)
+    input_root = resolve_input_root(root, allow_packed=True)
     source_root = input_root.root_path.resolve()
     if source_root.is_file():
         source_root = _directory_entry_path(source_root, allow_unlisted_parent=True)

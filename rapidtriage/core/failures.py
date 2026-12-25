@@ -45,6 +45,8 @@ UNKNOWN = "unknown"
 INTERRUPTED = "interrupted"
 NOT_RECORDED = "not_recorded"
 PARTIAL_RESULT = "partial_result"
+PACKED_INPUT = "packed_input"
+SINGLE_FILE_INPUT = "single_file_input"
 
 _TEXT: dict[str, tuple[str, str]] = {
     DISK_FULL: (
@@ -66,6 +68,14 @@ _TEXT: dict[str, tuple[str, str]] = {
     PATH_MISSING: (
         "필요한 파일이나 폴더를 찾지 못했습니다.",
         "입력 경로와 출력 폴더가 옮겨지거나 지워지지 않았는지 확인한 뒤 다시 실행하세요.",
+    ),
+    PACKED_INPUT: (
+        "증거 경로로 압축 파일이나 전용 추출물(ZIP·TAR·UFD 등)을 지정했습니다. 이 파일은 바로 읽지 못합니다.",
+        "압축을 먼저 풀어서 나온 폴더를 증거 경로로 지정하세요. 전용 추출물은 그 도구에서 CSV나 XLSX로 내보낸 폴더를 지정하세요.",
+    ),
+    SINGLE_FILE_INPUT: (
+        "증거 경로로 파일 하나를 지정했습니다. 디스크 이미지가 아닌 파일은 하나만 따로 분석하지 못합니다.",
+        "그 파일이 든 폴더를 증거 경로로 지정하세요.",
     ),
     PATH_TOO_LONG: (
         "파일 경로가 너무 길어 Windows가 처리하지 못했습니다.",
@@ -177,6 +187,8 @@ def _os_error_code(exc: OSError) -> str | None:
 def _failure_code(exc: BaseException) -> str | None:
     if getattr(exc, "code", None) == "memory-cap":
         return MEMORY_CAP
+    if (code := getattr(exc, "code", None)) in (PACKED_INPUT, SINGLE_FILE_INPUT):
+        return code
     if isinstance(exc, MemoryError):
         return OUT_OF_MEMORY
     if getattr(exc, "missing_tools", None) or isinstance(exc, ImportError):

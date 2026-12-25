@@ -1,5 +1,5 @@
 {
- "version": "4189c5cf8218e28d",
+ "version": "cd09f0985f4d1f88",
  "families": [
   {
    "id": "sam-account",
@@ -1342,6 +1342,14 @@
    ],
    "aux_columns": [
     {
+     "key": "record_deleted_flag",
+     "label": "지워진 기록",
+     "value_labels": {
+      "true": "지워진 기록",
+      "false": "산 기록"
+     }
+    },
+    {
      "key": "tab_url",
      "semantic": "url",
      "label": "탭 URL",
@@ -1443,6 +1451,14 @@
      "semantic": "url",
      "label": "주소 (URL)",
      "format": "url"
+    },
+    {
+     "key": "record_deleted_flag",
+     "label": "지워진 기록",
+     "value_labels": {
+      "true": "지워진 기록",
+      "false": "산 기록"
+     }
     },
     {
      "key": "title",
@@ -1564,6 +1580,14 @@
     }
    ],
    "aux_columns": [
+    {
+     "key": "record_deleted_flag",
+     "label": "지워진 기록",
+     "value_labels": {
+      "true": "지워진 기록",
+      "false": "산 기록"
+     }
+    },
     {
      "key": "value_encrypted",
      "label": "값 암호화"
@@ -1713,6 +1737,14 @@
      "semantic": "url",
      "label": "주소 (URL)",
      "format": "url"
+    },
+    {
+     "key": "record_deleted_flag",
+     "label": "지워진 기록",
+     "value_labels": {
+      "true": "지워진 기록",
+      "false": "산 기록"
+     }
     },
     {
      "key": "title",
@@ -2042,6 +2074,14 @@
     }
    ],
    "aux_columns": [
+    {
+     "key": "record_deleted_flag",
+     "label": "지워진 기록",
+     "value_labels": {
+      "true": "지워진 기록",
+      "false": "산 기록"
+     }
+    },
     {
      "key": "content_length",
      "label": "콘텐츠 길이 (Content-Length)",
@@ -3696,6 +3736,34 @@
      "key": "source_locator",
      "label": "원본 위치",
      "format": "mono"
+    },
+    {
+     "key": "first_seen_at",
+     "label": "로그의 첫 로그인",
+     "format": "time",
+     "width": 170
+    },
+    {
+     "key": "last_signed_in_at",
+     "label": "로그의 마지막 로그인",
+     "format": "time",
+     "width": 170
+    },
+    {
+     "key": "sign_out_requested_at",
+     "label": "마지막 로그아웃 시작",
+     "format": "time",
+     "width": 170
+    },
+    {
+     "key": "signed_out_at",
+     "label": "마지막 로그아웃 완료",
+     "format": "time",
+     "width": 170
+    },
+    {
+     "key": "log_utc_offset",
+     "label": "로그 속 시간대"
     }
    ],
    "rules": [
@@ -3859,6 +3927,37 @@
     {
      "key": "event_note",
      "label": "이벤트 안내"
+    },
+    {
+     "key": "requested_at",
+     "label": "공유 메뉴를 쓴 시각",
+     "format": "time",
+     "width": 170
+    },
+    {
+     "key": "detected_at",
+     "label": "PC에서 삭제를 감지한 시각",
+     "format": "time",
+     "width": 170
+    },
+    {
+     "key": "completed_at",
+     "label": "완료 시각",
+     "format": "time",
+     "width": 170
+    },
+    {
+     "key": "linked_line",
+     "label": "이어진 로그 줄",
+     "format": "mono"
+    },
+    {
+     "key": "log_local_time",
+     "label": "로그에 적힌 시각"
+    },
+    {
+     "key": "log_utc_offset",
+     "label": "로그 속 시간대"
     }
    ],
    "rules": [
@@ -9705,6 +9804,11 @@
       "live-row": "활성 행",
       "false": "활성",
       "deleted": "삭제됨",
+      "recently-deleted": "최근 삭제됨",
+      "trashed": "휴지통",
+      "retracted": "전송 취소",
+      "partly-retracted": "일부 전송 취소",
+      "deleted-by-sender": "보낸 사람이 삭제",
       "true": "삭제됨",
       "deleted-or-recovered-candidate": "삭제·복구 후보",
       "candidate-marker-present": "삭제 표식 후보",
@@ -10551,6 +10655,9 @@
     "mobile-export",
     "mobile-export-source",
     "mobile-correlation-summary",
+    "mobile-wifi",
+    "mobile-bluetooth",
+    "mobile-native-source",
     "ios-backup",
     "ios-backup-source",
     "ios-backup-file",
@@ -10561,6 +10668,7 @@
    ],
    "kinds": [
     "mobile-export",
+    "mobile-native",
     "android-apk"
    ],
    "core_columns": [
@@ -10623,7 +10731,17 @@
     },
     {
      "key": "deleted_state",
-     "label": "삭제 여부"
+     "label": "삭제 여부",
+     "value_labels": {
+      "live": "활성",
+      "deleted": "삭제됨",
+      "unknown": "불명",
+      "recently-deleted": "최근 삭제됨",
+      "trashed": "휴지통",
+      "retracted": "전송 취소",
+      "partly-retracted": "일부 전송 취소",
+      "deleted-by-sender": "보낸 사람이 삭제"
+     }
     }
    ],
    "aux_columns": [
@@ -10645,6 +10763,23 @@
      "aliases": [
       "product_version"
      ]
+    },
+    {
+     "key": "ssid",
+     "label": "와이파이 이름"
+    },
+    {
+     "key": "is_duplicate",
+     "label": "다른 원본과 중복"
+    },
+    {
+     "key": "read_status",
+     "label": "읽기 상태",
+     "value_labels": {
+      "read": "읽음",
+      "partial": "일부만 읽음",
+      "duplicate-file": "같은 파일이 또 있음"
+     }
     }
    ],
    "rules": [
@@ -10826,6 +10961,439 @@
       "name-collision": "이름 충돌(이미 있는 사본)",
       "cap": "상한 도달"
      }
+    }
+   ],
+   "rules": []
+  },
+  {
+   "id": "network-capture-file",
+   "label": "네트워크 캡처 파일",
+   "types": [
+    "network-capture-file"
+   ],
+   "core_columns": [
+    {
+     "key": "first_packet_at",
+     "label": "첫 패킷",
+     "format": "time",
+     "ts_kind": "first-packet",
+     "width": 170
+    },
+    {
+     "key": "last_packet_at",
+     "label": "마지막 패킷",
+     "format": "time",
+     "ts_kind": "last-packet",
+     "width": 170
+    },
+    {
+     "key": "display_name",
+     "label": "파일 이름"
+    },
+    {
+     "key": "packet_count",
+     "label": "패킷 수",
+     "format": "number"
+    },
+    {
+     "key": "conversation_count",
+     "label": "통신 수",
+     "format": "number"
+    },
+    {
+     "key": "encrypted_conversation_count",
+     "label": "암호화된 통신",
+     "format": "number"
+    },
+    {
+     "key": "http_request_count",
+     "label": "HTTP 요청",
+     "format": "number"
+    },
+    {
+     "key": "dns_query_count",
+     "label": "DNS 질의",
+     "format": "number"
+    },
+    {
+     "key": "http_hosts",
+     "label": "접속한 웹 서버(요청 수)",
+     "width": 260
+    },
+    {
+     "key": "limits_ko",
+     "label": "빠진 것",
+     "width": 260
+    }
+   ],
+   "aux_columns": [
+    {
+     "key": "reading_note_ko",
+     "label": "읽는 범위"
+    },
+    {
+     "key": "user_agents",
+     "label": "브라우저·기기(User-Agent)"
+    },
+    {
+     "key": "capture_format",
+     "label": "형식",
+     "format": "mono"
+    },
+    {
+     "key": "read_status",
+     "label": "읽기 결과",
+     "value_labels": {
+      "read": "읽음",
+      "not-read": "읽지 않는 형식"
+     }
+    },
+    {
+     "key": "duration_seconds",
+     "label": "기간(초)",
+     "format": "number"
+    },
+    {
+     "key": "link_types",
+     "label": "연결 종류"
+    },
+    {
+     "key": "protocol_counts",
+     "label": "프로토콜별 패킷 수"
+    },
+    {
+     "key": "not_decoded_counts",
+     "label": "풀지 않은 프레임"
+    },
+    {
+     "key": "captured_bytes",
+     "label": "저장된 크기",
+     "format": "bytes"
+    },
+    {
+     "key": "damaged_packet_count",
+     "label": "손상된 패킷",
+     "format": "number"
+    },
+    {
+     "key": "damaged_place_count",
+     "label": "손상된 곳",
+     "format": "number"
+    },
+    {
+     "key": "skipped_bytes",
+     "label": "건너뛴 크기",
+     "format": "bytes"
+    },
+    {
+     "key": "source_path",
+     "semantic": "path",
+     "label": "원본",
+     "format": "path"
+    },
+    {
+     "key": "parser_version",
+     "label": "파서 버전",
+     "format": "mono"
+    }
+   ],
+   "rules": []
+  },
+  {
+   "id": "network-conversation",
+   "label": "네트워크 통신",
+   "types": [
+    "network-conversation"
+   ],
+   "core_columns": [
+    {
+     "key": "first_seen_at",
+     "label": "시작",
+     "format": "time",
+     "ts_kind": "connection-start",
+     "width": 170
+    },
+    {
+     "key": "client_address",
+     "semantic": "device",
+     "label": "보낸 쪽 주소",
+     "format": "mono"
+    },
+    {
+     "key": "client_port",
+     "label": "보낸 쪽 포트",
+     "format": "number",
+     "width": 80
+    },
+    {
+     "key": "server_address",
+     "semantic": "device",
+     "label": "받은 쪽 주소",
+     "format": "mono"
+    },
+    {
+     "key": "server_port",
+     "label": "받은 쪽 포트",
+     "format": "number",
+     "width": 80
+    },
+    {
+     "key": "protocol",
+     "label": "프로토콜",
+     "width": 80
+    },
+    {
+     "key": "service_by_port",
+     "label": "포트로 본 서비스(추정)"
+    },
+    {
+     "key": "bytes_sent",
+     "label": "보낸 크기",
+     "format": "bytes"
+    },
+    {
+     "key": "bytes_received",
+     "label": "받은 크기",
+     "format": "bytes"
+    },
+    {
+     "key": "encryption",
+     "label": "암호화",
+     "width": 80
+    }
+   ],
+   "aux_columns": [
+    {
+     "key": "last_seen_at",
+     "label": "마지막 패킷",
+     "format": "time",
+     "ts_kind": "last-packet"
+    },
+    {
+     "key": "duration_seconds",
+     "label": "기간(초)",
+     "format": "number"
+    },
+    {
+     "key": "packets_sent",
+     "label": "보낸 패킷",
+     "format": "number"
+    },
+    {
+     "key": "packets_received",
+     "label": "받은 패킷",
+     "format": "number"
+    },
+    {
+     "key": "content_note_ko",
+     "label": "내용 안내"
+    },
+    {
+     "key": "packet_number",
+     "label": "첫 패킷 번호",
+     "format": "number"
+    },
+    {
+     "key": "source_path",
+     "semantic": "path",
+     "label": "원본",
+     "format": "path"
+    },
+    {
+     "key": "parser_version",
+     "label": "파서 버전",
+     "format": "mono"
+    }
+   ],
+   "rules": []
+  },
+  {
+   "id": "network-dns-query",
+   "label": "DNS 질의",
+   "types": [
+    "network-dns-query"
+   ],
+   "core_columns": [
+    {
+     "key": "first_seen_at",
+     "label": "첫 질의",
+     "format": "time",
+     "ts_kind": "dns-query",
+     "width": 170
+    },
+    {
+     "key": "query_name",
+     "label": "찾은 이름",
+     "width": 260
+    },
+    {
+     "key": "query_type",
+     "label": "종류",
+     "width": 80
+    },
+    {
+     "key": "answers",
+     "label": "응답",
+     "width": 220
+    },
+    {
+     "key": "response_code_ko",
+     "label": "응답 결과"
+    },
+    {
+     "key": "client_address",
+     "semantic": "device",
+     "label": "물어본 기기",
+     "format": "mono"
+    },
+    {
+     "key": "query_count",
+     "label": "횟수",
+     "format": "number",
+     "width": 80
+    }
+   ],
+   "aux_columns": [
+    {
+     "key": "last_seen_at",
+     "label": "마지막 질의·응답",
+     "format": "time",
+     "ts_kind": "last-packet"
+    },
+    {
+     "key": "server_address",
+     "semantic": "device",
+     "label": "DNS 서버",
+     "format": "mono"
+    },
+    {
+     "key": "packet_number",
+     "label": "첫 패킷 번호",
+     "format": "number"
+    },
+    {
+     "key": "source_path",
+     "semantic": "path",
+     "label": "원본",
+     "format": "path"
+    },
+    {
+     "key": "parser_version",
+     "label": "파서 버전",
+     "format": "mono"
+    }
+   ],
+   "rules": []
+  },
+  {
+   "id": "network-http-request",
+   "label": "HTTP 요청(네트워크 캡처)",
+   "types": [
+    "network-http-request"
+   ],
+   "core_columns": [
+    {
+     "key": "timestamp",
+     "label": "요청 시각",
+     "format": "time",
+     "ts_kind": "http-request",
+     "width": 170
+    },
+    {
+     "key": "method",
+     "label": "방식",
+     "width": 80
+    },
+    {
+     "key": "host",
+     "label": "웹 서버"
+    },
+    {
+     "key": "url",
+     "semantic": "url",
+     "label": "주소(URL)",
+     "format": "url",
+     "width": 320
+    },
+    {
+     "key": "user_agent",
+     "label": "브라우저·기기(User-Agent)",
+     "width": 260
+    },
+    {
+     "key": "client_address",
+     "semantic": "device",
+     "label": "요청한 기기",
+     "format": "mono"
+    },
+    {
+     "key": "cookie_present",
+     "label": "쿠키 있음",
+     "width": 80
+    }
+   ],
+   "aux_columns": [
+    {
+     "key": "path",
+     "label": "경로"
+    },
+    {
+     "key": "referer",
+     "semantic": "url",
+     "label": "이전 페이지(Referer)",
+     "format": "url"
+    },
+    {
+     "key": "authorization_present",
+     "label": "로그인 정보 있음"
+    },
+    {
+     "key": "client_hints",
+     "label": "기기 정보 머리글"
+    },
+    {
+     "key": "content_type",
+     "label": "보낸 내용 종류"
+    },
+    {
+     "key": "content_length",
+     "label": "보낸 내용 크기"
+    },
+    {
+     "key": "header_complete",
+     "label": "머리글 전체가 캡처됨"
+    },
+    {
+     "key": "client_port",
+     "label": "요청한 쪽 포트",
+     "format": "number"
+    },
+    {
+     "key": "server_address",
+     "semantic": "device",
+     "label": "서버 주소",
+     "format": "mono"
+    },
+    {
+     "key": "server_port",
+     "label": "서버 포트",
+     "format": "number"
+    },
+    {
+     "key": "packet_number",
+     "label": "패킷 번호",
+     "format": "number"
+    },
+    {
+     "key": "source_path",
+     "semantic": "path",
+     "label": "원본",
+     "format": "path"
+    },
+    {
+     "key": "parser_version",
+     "label": "파서 버전",
+     "format": "mono"
     }
    ],
    "rules": []
@@ -11439,20 +12007,22 @@
     },
     {
      "key": "recycle_body_status",
-     "label": "$R 파일 상태",
+     "label": "본문 상태",
      "value_labels": {
-      "present": "대응 $R 본문 있음",
+      "present": "대응 본문 있음",
       "missing": "대응 본문 없음",
-      "empty": "대응 $R 파일이 비어 있음",
-      "zero-filled": "대응 $R 파일의 내용이 전부 0",
-      "size-mismatch": "대응 $R 파일의 크기가 $I 기록과 다름",
-      "reused": "대응 $R 파일의 저장 자리를 지금 다른 파일이 씀(원래 내용 아님)",
-      "partly-reused": "대응 $R 파일의 저장 자리 일부를 지금 다른 파일이 씀(그 부분은 원래 내용 아님)",
-      "unconfirmed": "대응 $R 파일을 복구했지만 원래 내용인지 확인하지 못함",
-      "incomplete-copy": "대응 $R 파일을 이미지에서 끝까지 꺼내지 못함(사본이 불완전함)",
+      "empty": "대응 본문 파일이 비어 있음",
+      "zero-filled": "대응 본문 파일의 내용이 전부 0",
+      "size-mismatch": "대응 본문 파일의 크기가 삭제 기록과 다름",
+      "reused": "대응 본문 파일의 저장 자리를 나중에 다른 파일이 씀(원래 내용 아님)",
+      "partly-reused": "대응 본문 파일의 저장 자리 일부를 나중에 다른 파일이 씀(그 부분은 원래 내용 아님)",
+      "possibly-reused": "대응 본문 파일이 덮였을 가능성(다른 삭제 파일과 저장 자리가 겹침, 순서 확인 안 됨)",
+      "unconfirmed": "대응 본문 파일을 복구했지만 원래 내용인지 확인하지 못함",
+      "incomplete-copy": "대응 본문 파일을 이미지에서 끝까지 꺼내지 못함(사본이 불완전함)",
       "folder-files": "지워진 폴더 안에 있던 파일을 복구함",
-      "unreadable": "대응 $R 파일을 읽지 못함",
-      "ambiguous": "이름이 같은 $I나 $R가 여럿이라 어느 파일의 본문인지 알 수 없음"
+      "unreadable": "대응 본문 파일을 읽지 못함",
+      "ambiguous": "이름이 같은 $I나 $R가 여럿이라 어느 파일의 본문인지 알 수 없음",
+      "unknown": "확인 불가"
      }
     },
     {
@@ -11791,7 +12361,10 @@
      "key": "shadow_copy_contents_status",
      "label": "내용 읽기",
      "value_labels": {
-      "discovery-only": "발견만(과거 시점 파일 내용은 복원하지 않음)"
+      "compared": "읽음(지금 볼륨과 비교해 다른 파일을 목록에 넣음)",
+      "not-read": "읽지 못함(이유는 블록 재매핑 설명)",
+      "limit": "상한에 걸려 읽지 않음",
+      "discovery-only": "발견만(안의 파일은 읽지 않음)"
      }
     },
     {
@@ -11967,15 +12540,177 @@
      "format": "path"
     },
     {
+     "key": "shadow_deleted_file_count",
+     "label": "지금은 없는 파일 수",
+     "format": "number"
+    },
+    {
+     "key": "shadow_changed_file_count",
+     "label": "내용이 달라진 파일 수",
+     "format": "number"
+    },
+    {
+     "key": "shadow_moved_file_count",
+     "label": "이름·위치만 바뀐 파일 수(목록에 없음)",
+     "format": "number"
+    },
+    {
+     "key": "shadow_uncompared_file_count",
+     "label": "달라졌는지 알 수 없는 파일 수(목록에 없음)",
+     "format": "number"
+    },
+    {
      "key": "block_remap_status",
      "label": "블록 재매핑",
      "value_labels": {
-      "block-remap-not-implemented": "구현하지 않음(발견·생성 시각까지만)"
+      "decoded": "블록 목록을 읽음",
+      "not-read": "읽지 않음"
      }
     },
     {
      "key": "block_remap_note",
      "label": "블록 재매핑 설명"
+    },
+    {
+     "key": "evidence_note",
+     "label": "참고"
+    }
+   ],
+   "rules": []
+  },
+  {
+   "id": "vss-file",
+   "label": "쉐도 복사본의 옛 파일",
+   "types": [
+    "vss-file"
+   ],
+   "core_columns": [
+    {
+     "key": "shadow_copy_created_at",
+     "label": "쉐도 복사본 생성 시각",
+     "format": "time",
+     "ts_kind": "created"
+    },
+    {
+     "key": "shadow_file_status",
+     "label": "지금 볼륨과 비교",
+     "value_labels": {
+      "deleted": "지금은 없음",
+      "changed": "내용이 다름",
+      "unknown": "지금 기록이 손상돼 비교 못 함"
+     }
+    },
+    {
+     "key": "original_path",
+     "semantic": "path",
+     "label": "그때의 경로",
+     "format": "path"
+    },
+    {
+     "key": "size_bytes",
+     "label": "그때의 크기",
+     "format": "bytes"
+    },
+    {
+     "key": "old_modified_at",
+     "label": "그때의 수정 시각",
+     "format": "time",
+     "ts_kind": "modified"
+    },
+    {
+     "key": "shadow_content_status",
+     "label": "옛 내용",
+     "value_labels": {
+      "copied": "꺼냄",
+      "not-kept": "Windows가 보관하지 않음",
+      "clusters-reused": "다른 파일이 쓰는 자리",
+      "not-proven": "옛 내용인지 확인 불가",
+      "stored-elsewhere": "내용이 다른 곳에 있음",
+      "image-damaged": "이미지 손상",
+      "unreadable": "읽지 못함",
+      "not-written": "출력 폴더에 쓰지 못함",
+      "too-large": "크기 상한 초과",
+      "limit": "전체 크기 상한",
+      "no-space": "여유 공간 부족"
+     }
+    },
+    {
+     "key": "current_modified_at",
+     "label": "지금 파일의 수정 시각",
+     "format": "time",
+     "ts_kind": "modified"
+    },
+    {
+     "key": "current_size_bytes",
+     "label": "지금 파일의 크기",
+     "format": "bytes"
+    }
+   ],
+   "aux_columns": [
+    {
+     "key": "file_name",
+     "label": "파일 이름"
+    },
+    {
+     "key": "old_created_at",
+     "label": "그때의 생성 시각",
+     "format": "time",
+     "ts_kind": "created"
+    },
+    {
+     "key": "old_changed_at",
+     "label": "그때의 MFT 수정 시각",
+     "format": "time",
+     "ts_kind": "si-mft-modified"
+    },
+    {
+     "key": "old_accessed_at",
+     "label": "그때의 접근 시각",
+     "format": "time",
+     "ts_kind": "accessed"
+    },
+    {
+     "key": "current_path",
+     "semantic": "path",
+     "label": "지금 경로",
+     "format": "path"
+    },
+    {
+     "key": "also_in_shadow_copies",
+     "label": "같은 파일이 든 더 오래된 복사본"
+    },
+    {
+     "key": "shadow_content_note",
+     "label": "옛 내용 참고"
+    },
+    {
+     "key": "shadow_encrypted",
+     "label": "암호화(EFS)",
+     "value_labels": {
+      "true": "암호화됨(사본은 암호문)",
+      "false": "아니오"
+     }
+    },
+    {
+     "key": "extracted_path",
+     "semantic": "path",
+     "label": "꺼낸 사본",
+     "format": "path"
+    },
+    {
+     "key": "store_identifier",
+     "label": "쉐도 복사본 식별자(스토어 GUID)",
+     "format": "mono"
+    },
+    {
+     "key": "mft_record_number",
+     "label": "MFT 레코드 번호",
+     "format": "number"
+    },
+    {
+     "key": "mft_sequence_number",
+     "label": "MFT 순번",
+     "format": "number"
     },
     {
      "key": "evidence_note",
@@ -12008,6 +12743,7 @@
       "corrupt-block-header": "카탈로그 블록 머리말 손상",
       "unexpected-block-record-type": "예상과 다른 블록 레코드 종류",
       "truncated-last-block": "마지막 블록이 잘림",
+      "lost-entries": "항목 일부가 사라짐(중간이 비었거나 짝이 없음)",
       "empty-store-identifier": "스토어 식별자가 비어 있어 중단",
       "catalog-not-read-from-image": "$Boot는 VSS 사용을 확인했으나 카탈로그 파일을 수집하지 않아 목록 미확인",
       "vss-enabled-no-catalog": "VSS는 켜져 있으나 저장된 쉐도 복사본 없음(카탈로그 없음)"
@@ -12137,13 +12873,6 @@
      "semantic": "path",
      "label": "VSS 볼륨 헤더 원본($Boot)",
      "format": "path"
-    },
-    {
-     "key": "block_remap_status",
-     "label": "블록 재매핑",
-     "value_labels": {
-      "block-remap-not-implemented": "구현하지 않음(발견·생성 시각까지만)"
-     }
     },
     {
      "key": "evidence_note",
@@ -15792,6 +16521,42 @@
    "rules": []
   },
   {
+   "id": "network-card",
+   "label": "네트워크 카드(랜카드)",
+   "types": [
+    "registry-network-card"
+   ],
+   "core_columns": [
+    {
+     "key": "card_description",
+     "semantic": "device",
+     "label": "카드 이름"
+    },
+    {
+     "key": "interface_guid",
+     "label": "인터페이스 GUID",
+     "format": "mono"
+    },
+    {
+     "key": "key_last_written_at",
+     "label": "키 마지막 기록",
+     "format": "time",
+     "ts_kind": "last-written"
+    }
+   ],
+   "aux_columns": [
+    {
+     "key": "key_path",
+     "label": "키 경로",
+     "aliases": [
+      "key"
+     ],
+     "format": "path"
+    }
+   ],
+   "rules": []
+  },
+  {
    "id": "network-share",
    "label": "네트워크 공유·매핑 드라이브",
    "types": [
@@ -18007,6 +18772,46 @@
      "value_labels": {
       "inventory-only": "목록만(사건 사실 근거 아님)"
      }
+    }
+   ],
+   "rules": []
+  },
+  {
+   "id": "msiecf",
+   "label": "IE 기록 파일(index.dat)",
+   "types": [
+    "msiecf-file"
+   ],
+   "core_columns": [
+    {
+     "key": "source_path",
+     "semantic": "path",
+     "label": "파일 경로",
+     "format": "path"
+    },
+    {
+     "key": "user",
+     "semantic": "account",
+     "label": "사용자 프로필"
+    },
+    {
+     "key": "record_counts",
+     "label": "기록 종류별 개수"
+    },
+    {
+     "key": "url_list",
+     "label": "리디렉션 주소(시각 없음)"
+    },
+    {
+     "key": "size",
+     "label": "크기",
+     "format": "bytes"
+    }
+   ],
+   "aux_columns": [
+    {
+     "key": "format_version",
+     "label": "형식 버전"
     }
    ],
    "rules": []

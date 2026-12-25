@@ -5,6 +5,7 @@ import { macosSummary } from "./macos";
 import { mailSummary } from "./mail";
 import { memorySummary } from "./memory";
 import { messengerSummary } from "./messengers";
+import { networkSummary } from "./network";
 import { p2pRemoteSummary } from "./p2pRemote";
 import { systemLogSummary } from "./systemLogs";
 import { traceSummary } from "./traces";
@@ -17,6 +18,7 @@ const SUMMARIZERS = [
   mailSummary,
   macosSummary,
   p2pRemoteSummary,
+  networkSummary,
   messengerSummary,
   cloudMobileSummary,
   memorySummary,

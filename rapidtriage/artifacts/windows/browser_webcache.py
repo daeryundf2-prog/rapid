@@ -122,7 +122,9 @@ def split_user_url(url: str) -> tuple[str, str]:
 def host_of(url: str) -> str:
     """Lower-case host of ``url`` (``www.`` kept, like the Chromium cache and upload rows)."""
     try:
-        return (urlsplit(url if "://" in url else f"http://{url}").hostname or "").lower()
+        # WHY: format: a daily and weekly history also lists each visited site as ":Host: <name>".
+        site = url.removeprefix(":Host: ")
+        return (urlsplit(site if "://" in site else f"http://{site}").hostname or "").lower()
     except ValueError:
         return ""
 
@@ -229,16 +231,20 @@ def hash_content_file(path: Path) -> dict[str, object]:
     }
 
 
+# (artifact_type, timestamp, timestamp_kind, fields, source_table, source_row_id)
+MappedRow = tuple[str, str | None, str, dict[str, object], str, object]
+
+
 class WebCacheDecode:
-    __slots__ = ("containers", "errors", "limitations", "rows", "truncated")
+    __slots__ = ("containers", "errors", "limitations", "rows", "truncated", "unreadable_pages")
 
     def __init__(self) -> None:
-        # (artifact_type, timestamp, timestamp_kind, fields, source_table, source_row_id)
-        self.rows: list[tuple[str, str | None, str, dict[str, object], str, object]] = []
+        self.rows: list[MappedRow] = []
         self.containers: list[dict[str, object]] = []
         self.errors: list[str] = []
         self.limitations: list[str] = []
         self.truncated = False
+        self.unreadable_pages = 0
 
     def summary(self) -> dict[str, object]:
         counts: dict[str, int] = {}
@@ -278,8 +284,9 @@ def decode_webcache(path: Path, *, max_rows: int = MAX_WEBCACHE_ROWS) -> WebCach
     result.errors.extend(database.errors)
     result.limitations.extend(database.limitations)
     _decode_containers(path, database, result, max_rows=max_rows)
-    if pages := len({number for number, _reason in database.page_failures}):
-        result.limitations.append(f"{pages} pages unreadable or with a wrong checksum: rows may be missing or wrong")
+    result.unreadable_pages = len({number for number, _reason in database.page_failures})
+    if result.unreadable_pages:
+        result.limitations.append(f"{result.unreadable_pages} pages unreadable or with a wrong checksum: rows may be missing or wrong")
     if database.unchecked_pages:
         result.limitations.append(
             f"{len(database.unchecked_pages)} pages have no checksum (older page format, or written over): missing or wrong rows cannot be told"

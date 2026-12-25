@@ -13,6 +13,7 @@ from ..core import telemetry as _telemetry
 from ..core.evidence_text import PLAIN_ERRORS
 from ..core.failures import explain_failure as _explain_failure
 from ..core.failures import failure_text as _failure_text
+from ..core.input_root import PackedInputError
 from ..core.rules import RuleConfigError, load_rule_set
 from . import (
     analyze,
@@ -87,7 +88,10 @@ def main(argv=None) -> int:
 
     handler = HANDLERS.get(args.command)
     if handler is not None:
-        return handler(args, parser, rule_set)
+        try:
+            return handler(args, parser, rule_set)
+        except PackedInputError as exc:
+            parser.error(str(exc))
     parser.error(f"unknown command: {args.command}")
     return 2
 

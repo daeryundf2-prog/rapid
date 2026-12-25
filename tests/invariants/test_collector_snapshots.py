@@ -30,6 +30,7 @@ from rapidtriage.artifacts.windows.os_account import WindowsOsAccountProvider
 from rapidtriage.core import artifacts, collection_index, files, sqlite_snapshot
 from rapidtriage.core.native_engines import ENGINES
 from tests.collection_patch import patch_lookup
+from tests.test_network_capture import pcap, tcp
 from tests.test_parser_quality_prefetch_lnk import build_scca
 from tests.test_parser_quality_registry import REG_SZ, HiveWriter, Key, sz
 from tests.windows_artifact_fixtures import build_minimal_lnk
@@ -142,7 +143,7 @@ CASES = {
     "macos-system": ("Library/LaunchAgents/sample.plist", lambda m: plistlib.dumps({"Label": m})),
     "media-image": ("sample.png", media_image),
     "memory-volatility": ("pslist.json", text_bytes('[{"PID":1,"ImageFileName":"MARKER"}]')),
-    "mobile-export": ("Messages.csv", text_bytes("Service,Body\nSMS,MARKER\n")),
+    "mobile-export": ("Messages.csv", text_bytes("Service,Timestamp,Body\nSMS,2025-01-02T03:04:05Z,MARKER\n")),
     "orca-bots": ("Users/sample/.orca/bots/sample/MEMORY.md", text_bytes("MARKER")),
     "recent-files": ("Users/sample/Desktop/sample.lnk", shortcut),
     "synthetic-media": ("sample.txt", text_bytes("MARKER")),
@@ -197,11 +198,15 @@ SQLITE_CASES = {
         ("CREATE TABLE history_visits (id INTEGER PRIMARY KEY, history_item INTEGER, visit_time REAL)",
          "CREATE TABLE history_items (id INTEGER PRIMARY KEY, url TEXT)"),
         "INSERT INTO history_items VALUES (1, ?)", lambda m: f"https://example.test/{m}")),
+    "mobile-native:telephony": ("data/data/com.android.providers.telephony/databases/mmssms.db", database(
+        "CREATE TABLE sms (_id INTEGER PRIMARY KEY, thread_id INTEGER, address TEXT, date INTEGER, type INTEGER, body TEXT)",
+        "INSERT INTO sms VALUES (1, 1, '01000000000', 1700000000000, 1, ?)")),
     "mobile-export:ios-manifest": ("backup/Manifest.db", database(
         "CREATE TABLE Files (fileID TEXT, domain TEXT, relativePath TEXT, flags INTEGER)",
         "INSERT INTO Files VALUES ('0', 'HomeDomain', ?, 1)")),
 }
 CASES.update(SQLITE_CASES)
+CASES["network-capture"] = ("captures/sniffed", lambda marker: pcap([tcp(b"GET / HTTP/1.1\r\nHost: %s\r\n\r\n" % marker.encode(), 1)]))
 CASES["windows-registry:native-hive"] = (USER / "NTUSER.DAT", user_hive)
 # WHY: the "unreadable" phase denies the CASES file and needs a second evidence file of the same
 # provider, which must still be collected with its own digest.

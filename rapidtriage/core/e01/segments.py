@@ -8,7 +8,7 @@ from pathlib import Path
 
 from ..audit import compute_sha256
 from ..e01_native.media import is_ewf_file
-from ..ewf_chunks import acquisition_error_facts
+from ..ewf_chunks import acquisition_error_facts, ewf_end_missing
 from .contract import (
     DIRECT_IMAGE_HASH_LIMIT_BYTES,
     E01_SUFFIXES,
@@ -251,11 +251,12 @@ def stored_acquisition_hashes(source_path: Path) -> dict[str, str] | None:
     try:
         handle.open([str(path) for path in segments])
         try:
-            return {str(name).lower(): str(value).lower() for name, value in dict(handle.get_hash_values() or {}).items() if value}
+            stored = {str(name).lower(): str(value).lower() for name, value in dict(handle.get_hash_values() or {}).items() if value}
         finally:
             handle.close()
     except OSError:
         return None
+    return stored if stored or not ewf_end_missing(segments[-1]) else None
 
 
 def describe_source_integrity(path: Path, *, max_hash_bytes: int = DIRECT_IMAGE_HASH_LIMIT_BYTES) -> dict[str, object]:

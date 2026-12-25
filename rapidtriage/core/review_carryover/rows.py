@@ -19,6 +19,7 @@ from ..submission import iter_reference_rows
 from .comparison import (
     _COMPARISON_DETAIL_KEYS,
     _FILE_ATTRIBUTE_KEYS,
+    _NAME_TIME_KEYS,
     _canonical_json,
     _copy_time_form,
     _event_payload_field,
@@ -144,7 +145,7 @@ class _Rows:
                 ]
             normalized = {**normalized, self.details_key: kept}
         if isinstance(normalized, dict) and normalized.get("time_origin") == "acquisition-copy":
-            normalized = {key: value for key, value in normalized.items() if key not in _FILE_ATTRIBUTE_KEYS}
+            normalized = {key: value for key, value in normalized.items() if key not in _FILE_ATTRIBUTE_KEYS and key not in _NAME_TIME_KEYS}
         return hashlib.sha256(_canonical_json(normalized).encode("utf-8", "backslashreplace")).digest()
 
     def local(self, raw: str) -> Path:

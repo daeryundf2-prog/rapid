@@ -18,6 +18,7 @@ export {
   tagActionOf,
   type UnmarkAction,
   unmarkActionOf,
+  verdictLabel,
 } from "./marks";
 export { bookmarkTarget, reviewLocatorTarget, reviewTargetOf } from "./rowTargets";
 export {

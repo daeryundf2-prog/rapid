@@ -410,11 +410,19 @@ class FatFamilyVolume:
         method = "contiguous-recorded" if node.contiguous else "contiguous-assumed" if len(runs) < 2 else "next-free-assumed"
         return runs, taken, method
 
-    def deleted_content(self, node: FatNode) -> tuple[Iterator[bytes], int, str]:
-        """``(content, bytes, method)`` of a deleted ``node``; no bytes when nothing of it is left."""
+    def deleted_content(self, node: FatNode) -> tuple[Iterator[bytes], int, str, list[tuple[int, int]]]:
+        """``(content, bytes, method, clusters it is taken to have written)`` of a deleted ``node``; no bytes when nothing of it is left."""
         runs, clusters, method = self.recoverable_runs(node)
         size = min(node.size, clusters * self.cluster_size)
-        return self.read_runs(runs, size if node.valid_size is None else min(size, node.valid_size)), size, method
+        written = size if node.valid_size is None else min(size, node.valid_size)
+        stored = []
+        left = self.clusters_for(written) if written else 0
+        for start, count in runs:
+            if left <= 0:
+                break
+            stored.append((start, min(count, left)))
+            left -= count
+        return self.read_runs(runs, written), size, method, stored
 
     def earlier_entries(self) -> Iterator[EarlierEntry]:
         """Files that only an older state of the volume shows; FAT and exFAT keep none."""

@@ -250,9 +250,12 @@ class RustEngineParityTests(EngineParityBase):
         self.assert_same(python, rust)
         self.assertTrue(rust[0]["extract_engine"]["rerun_reason"])
 
-    def test_undecodable_compressed_file_is_identical(self) -> None:
-        image = Path(self.temp.name) / "bad-lznt1.raw"
-        build_disk_image(image, bulk_files=0, bulk_dirs=1, seed=1)
+    def test_bytes_behind_a_full_compression_unit_are_not_decoded(self) -> None:
+        # WHY: evidence fixture: With this seed the cluster slack behind the last chunk of a unit looks like another, broken chunk.
+        image = Path(self.temp.name) / "slack-lznt1.raw"
+        builder = ntfs_volume_gen.VolumeBuilder(1)
+        build_disk_image(image, bulk_files=0, bulk_dirs=1, seed=1, builder=builder)
+        expected = next(entry.data for entry in builder.entries.values() if entry.links and entry.links[0].name == "compressed.log")
         original, type(self).image = type(self).image, image
         try:
             python = self.run_engine("python")
@@ -260,7 +263,9 @@ class RustEngineParityTests(EngineParityBase):
         finally:
             type(self).image = original
         self.assert_same(python, rust)
-        self.assertNotIn("Users/alice/Documents/compressed.log", python[1]["files"])
+        digest = hashlib.sha256(expected).hexdigest()
+        self.assertEqual(python[1]["files"]["Users/alice/Documents/compressed.log"], (len(expected), digest))
+        self.assertEqual(python[0]["stats"]["undecoded_compressed_files"], 0)
         self.assertIsNone(rust[0]["extract_engine"]["rerun_reason"])
 
     def test_oversized_metadata_reads_are_refused_not_allocated(self) -> None:

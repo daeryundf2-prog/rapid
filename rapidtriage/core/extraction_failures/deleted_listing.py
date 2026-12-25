@@ -17,16 +17,21 @@ from pathlib import Path
 
 from ..evidence_text import JSON_ERRORS
 from .stage_files import (
+    DELETED_POSSIBLY_REUSED_NAME,
     DELETED_SWEEP_DIR,
     E01_EXTRACT_DIR_NAME,
     E01_LEGACY_EXTRACT_DIR_NAMES,
     SYSTEM_DIR_NAME,
+    _load_json,
+    _write_json,
     extended_length_path,
     normalize_relative_key,
 )
 
 DELETED_FILE_LOG_NAME = "deleted_files.jsonl"
-DELETED_FILE_LOG_VERSION = "deleted-files-v1"
+DELETED_FILE_LOG_VERSION = "deleted-files-v2"
+_LOG_WITHOUT_NAME_TIMES = "deleted-files-v1"
+"""Its rows have ``name_times`` only where the $STANDARD_INFORMATION times were reset; a row without them says nothing of the name."""
 SOURCE_MFT = "mft"
 SOURCE_FLS = "fls"
 
@@ -49,6 +54,8 @@ class DeletedListing:
 
     source: str = ""
     rows: Mapping[str, str] = field(default_factory=dict)
+    names_compared: bool = True
+    """Whether a row without ``name_times`` means that the times of the file name are those of the row."""
 
     @property
     def covers_volume(self) -> bool:
@@ -93,11 +100,27 @@ def load_deleted_listing(root: Path) -> DeletedListing:
         return DeletedListing()
     with log.open(encoding="utf-8") as lines:
         header = json.loads(next(lines, "{}"))
-        if header.get("log") != DELETED_FILE_LOG_VERSION:
+        if header.get("log") not in (DELETED_FILE_LOG_VERSION, _LOG_WITHOUT_NAME_TIMES):
             return DeletedListing()
         # WHY: a parsed row takes about three times the memory of its JSONL line, and a volume can hold a million.
         rows = {normalize_relative_key(json.loads(line)["output_path"]): line for line in lines}
-    return DeletedListing(str(header["source"]), rows)
+    return DeletedListing(str(header["source"]), rows, names_compared=header["log"] == DELETED_FILE_LOG_VERSION)
+
+
+def write_possibly_reused(stage: Path, rows: list[dict[str, object]]) -> None:
+    """Keep, for the collectors, the recovered deleted files of a FAT volume on whose clusters another deleted file may have
+    written later (``name`` in the deleted-file folder); the log of an NTFS volume says so in its own rows."""
+    (stage / DELETED_POSSIBLY_REUSED_NAME).unlink(missing_ok=True)
+    if rows:
+        _write_json(stage / DELETED_POSSIBLY_REUSED_NAME, {"files": rows})
+
+
+def load_possibly_reused(stage: Path) -> frozenset[str]:
+    """Keys, like those of :func:`load_deleted_listing`, of the files :func:`write_possibly_reused` kept."""
+    rows = (_load_json(stage / DELETED_POSSIBLY_REUSED_NAME) or {}).get("files")
+    return frozenset(
+        normalize_relative_key(f"{DELETED_SWEEP_DIR}/{row['name']}") for row in (rows if isinstance(rows, list) else ()) if isinstance(row, Mapping)
+    )
 
 
 def scan_deleted_folder(root: Path) -> Iterator[tuple[int, str]]:

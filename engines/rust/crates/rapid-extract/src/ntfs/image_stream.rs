@@ -3,7 +3,6 @@
 use std::rc::Rc;
 
 use super::raw::{u16_at, u32_at, u64_at};
-use super::stream::Kind;
 use super::{collection_open, Attr, AttrMap, Media, Ntfs, Record, Res, Stream};
 
 impl<M: Media> Ntfs<M> {
@@ -171,13 +170,7 @@ impl<M: Media> Ntfs<M> {
         if !first.resident && next_vcn * self.cluster_size < size {
             return Err("incomplete data stream".into());
         }
-        let mut stream = collection_open(self, &data)?;
-        if let Kind::Compressed {
-            classify_full_unit, ..
-        } = &mut stream.kind
-        {
-            *classify_full_unit = true;
-        }
+        let stream = collection_open(self, &data)?.with_valid_length(initialized);
         Ok((stream, initialized))
     }
 }

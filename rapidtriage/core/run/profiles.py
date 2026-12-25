@@ -122,6 +122,8 @@ RUN_PROFILES: dict[str, RunProfile] = {
             "cloud-export",
             "cloud-sync",
             "mobile-export",
+            "mobile-native",
+            "network-capture",
             "kakaotalk-macos",
             "kakaotalk-windows",
             "android-apk",

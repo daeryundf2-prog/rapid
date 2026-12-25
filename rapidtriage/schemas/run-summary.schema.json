@@ -237,6 +237,9 @@
         "docs_index": {
           "type": "boolean"
         },
+        "verify_image_hash": {
+          "type": "boolean"
+        },
         "max_extract_size_bytes": {
           "type": "integer"
         },

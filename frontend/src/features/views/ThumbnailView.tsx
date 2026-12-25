@@ -24,6 +24,7 @@ import {
   type MouseEvent,
   useEffect,
   useId,
+  useLayoutEffect,
   useMemo,
   useRef,
   useState,
@@ -52,15 +53,18 @@ import { SelectionBar } from "./SelectionBar";
 import { Tile } from "./ThumbTile";
 import { useThumbsOff } from "./thumbnailBlobs";
 import { gridMove, isTileRow, sortThumbs, THUMB_SORT_LABELS, type ThumbSort } from "./thumbnails";
+import { useItemCursor } from "./useItemCursor";
 import { useThumbRowSource } from "./useThumbRowSource";
 import { useThumbScan } from "./useThumbScan";
 import { useElementWidth, useViewRows } from "./useViewRows";
-import { EmptyState, ErrorState, LoadingCard } from "./ViewState";
+import { EmptyState, ErrorState, LoadingCard, PartialLoadError } from "./ViewState";
 
 /** Tile height for a tile edge: the frame is square, the caption line adds 20 px. */
 function tileHeightFor(tile: number): number {
   return tile + 20;
 }
+
+const rowKeyOf = (row: GridRow) => row.rowKey;
 
 const MEDIA_IMAGE_REF: CollectionRef = { id: "artifacts", kind: "media-image" };
 
@@ -121,19 +125,41 @@ export function ThumbnailView() {
   });
   const virtualRows = virtualizer.getVirtualItems();
   const lastVisibleRow = virtualRows.at(-1)?.index ?? 0;
-  const [active, setActive] = useState(0);
-  const activeIndex = Math.min(active, Math.max(sorted.length - 1, 0));
+  const [activeIndex, setActive] = useItemCursor(sorted, rowKeyOf);
   const pendingFocus = useRef<number | null>(null);
+  // WHY: evidence view: A page that sorts in before the focused tile re-creates it in another grid row: focus follows it. A tile scrolled out of the window is gone too, but there the examiner left it: nothing follows.
+  const focusInside = scroller?.contains(document.activeElement) ?? false;
+  const drawn = useRef(sorted);
+  const followsTile = useRef(false);
+  useLayoutEffect(() => {
+    if (drawn.current === sorted) return;
+    drawn.current = sorted;
+    if (!focusInside || document.activeElement !== document.body) return;
+    pendingFocus.current = activeIndex;
+    followsTile.current = true;
+  });
 
   const wantMore = sorted.length < (lastVisibleRow + 3) * columns;
-  const { capped, scanned, fetching, paging, loadMoreAll } = useThumbScan(cq, media, withArtifacts, wantMore);
+  const { capped, scanned, fetching, paging, error, retry, loadMoreAll } = useThumbScan(
+    cq,
+    media,
+    withArtifacts,
+    wantMore,
+  );
 
   // Move DOM focus onto the target tile once it is rendered (tiles are virtualized).
   useEffect(() => {
     if (pendingFocus.current === null) return;
+    // WHY: evidence view: Focus went elsewhere before the tile came back: it is never pulled out of there.
+    if (followsTile.current && document.activeElement !== document.body) {
+      followsTile.current = false;
+      pendingFocus.current = null;
+      return;
+    }
     const el = scroller?.querySelector<HTMLElement>(`[data-thumb-index="${pendingFocus.current}"]`);
     if (el) {
       pendingFocus.current = null;
+      followsTile.current = false;
       el.focus();
     }
   });
@@ -209,12 +235,23 @@ export function ThumbnailView() {
     () => sorted.filter((r) => selectedKeys.has(r.rowKey)),
     [sorted, selectedKeys],
   );
+  // WHY: evidence view: Tiles of the files listing come from two queries; each patches the rows it holds.
+  const patchRows: typeof cq.patchRows = (keys, patch) => {
+    const undo = [cq.patchRows(keys, patch), ...(withArtifacts ? [media.patchRows(keys, patch)] : [])];
+    return () => {
+      for (const rollback of undo) rollback();
+    };
+  };
   // Shell review tools (같은 해시 행에 태그 전파, digit tag keys) act on this selection too, and
   // J / K from the viewer walk the gallery: with a picture open big, the next key is the next
   // picture. Without moveFocus those keys were disabled here ("행 목록이 열려 있지 않습니다").
   useThumbRowSource({
     selectedRows,
-    cq,
+    patchRows,
+    refetch: () => {
+      cq.refetch();
+      if (withArtifacts) media.refetch();
+    },
     sorted,
     activeIndex,
     // Unscanned rows remain: a stop at the loaded end must not announce "none left".
@@ -240,6 +277,14 @@ export function ThumbnailView() {
   if (allSorted.length === 0) {
     if (paging) {
       return <LoadingCard label={`이미지를 찾는 중… (${scanned.toLocaleString("ko-KR")}행 검사)`} />;
+    }
+    if (error) {
+      return (
+        <ErrorState
+          message={`이미지를 끝까지 찾지 못했습니다(${scanned.toLocaleString("ko-KR")}행 검사). ${errorText(error)}`}
+          onRetry={retry}
+        />
+      );
     }
     return (
       <EmptyState
@@ -272,7 +317,7 @@ export function ThumbnailView() {
   const narrowTo = (set: MediaSet | null) => {
     setNarrow(set);
     // Keep the tile the examiner was on when it is part of the new set.
-    setActive(narrowedActiveIndex(allSorted, set, activeRow?.sourcePath));
+    setActive(narrowedActiveIndex(shown, set, activeRow?.sourcePath), narrowRows(shown, set));
     announce(
       set ? `격자를 ${set.label} ${set.paths.length}건으로 좁혔습니다` : "격자에 모든 이미지를 표시합니다",
     );
@@ -325,6 +370,7 @@ export function ThumbnailView() {
         <span className="view-count" title={`${scanned.toLocaleString("ko-KR")}행 검사`}>
           이미지 {sorted.length.toLocaleString("ko-KR")}건{fetching ? " · 불러오는 중…" : ""}
         </span>
+        {error ? <PartialLoadError message={errorText(error)} onRetry={retry} /> : null}
         {unreadable ? (
           <button
             type="button"
@@ -407,7 +453,7 @@ export function ThumbnailView() {
           />
         </div>
       ) : null}
-      <SelectionBar runId={runId} rows={selectedRows} patchRows={cq.patchRows} onClear={() => select([])} />
+      <SelectionBar runId={runId} rows={selectedRows} patchRows={patchRows} onClear={() => select([])} />
       {sorted.length === 0 ? (
         <p className="explorer-note" data-testid="media-narrow-empty">
           이 묶음의 이미지가 아직 격자에 불러와지지 않았습니다. "모두 보기"로 돌아가거나 더 불러오세요.

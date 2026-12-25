@@ -159,6 +159,12 @@ class SearchIndex:
         count = summary.get("zone_undetermined_count") if isinstance(summary, Mapping) else None
         return count if isinstance(count, int) else 0
 
+    @property
+    def recorded_days(self) -> int:
+        summary = self.meta.get("summary")
+        count = summary.get("recorded_day_count") if isinstance(summary, Mapping) else None
+        return count if isinstance(count, int) else 0
+
     def hash_coverage(self, algorithms: Iterable[str], warnings: list[str]) -> dict[str, int]:
         counts = {}
         for algorithm in sorted(set(algorithms)):
@@ -210,6 +216,7 @@ class SearchIndex:
             review_provider=review_provider,
             hashset_resolver=hashset_resolver,
             zone_undetermined=self.zone_undetermined,
+            recorded_days=self.recorded_days,
             fixed_offset_note="" if options.tz else str(self.meta.get("tz_note") or ""),
             connection_aliases=self.hashset_aliases,
         )
@@ -292,14 +299,14 @@ class SearchIndex:
         connection = self.connection
         connection.execute(f"DROP TABLE IF EXISTS temp.{table}")
         connection.execute(
-            f"CREATE TEMP TABLE {table} (doc_id INTEGER PRIMARY KEY, group_id INTEGER, ts INTEGER, domain TEXT, "
+            f"CREATE TEMP TABLE {table} (doc_id INTEGER PRIMARY KEY, group_id INTEGER, ts INTEGER, ts_day INTEGER, domain TEXT, "
             "collection TEXT, artifact_type TEXT, ts_kind TEXT, actor TEXT, computer TEXT, first INTEGER)"
         )
         try:
             # ``first``: the group's representative row in this result (the primary row when it matched).
             connection.execute(
-                f"INSERT INTO temp.{table} (doc_id, group_id, ts, domain, collection, artifact_type, ts_kind, actor, computer, first) "
-                "SELECT d.doc_id, d.group_id, d.ts, d.domain, d.collection, d.artifact_type, d.ts_kind, d.actor, d.computer, d.doc_id = d.group_id "
+                f"INSERT INTO temp.{table} (doc_id, group_id, ts, ts_day, domain, collection, artifact_type, ts_kind, actor, computer, first) "
+                "SELECT d.doc_id, d.group_id, d.ts, d.ts_day, d.domain, d.collection, d.artifact_type, d.ts_kind, d.actor, d.computer, d.doc_id = d.group_id "
                 f"FROM search_doc d WHERE {where} LIMIT ?",
                 [*params, TOTAL_CAP + 1],
             )

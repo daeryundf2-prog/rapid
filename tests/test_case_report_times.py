@@ -93,3 +93,16 @@ def test_the_timeline_counts_the_times_it_merged_into_other_events(tmp_path: Pat
     assert payload["summary"]["event_type_counts"] == {"file-created": 2, "file-modified": 1}
     assert payload["summary"]["merged_event_type_counts"] == {"file-modified": 1}
     assert "- `file-modified`: 1 (같은 시각의 다른 종류 이벤트에 합쳐진 1건 별도)" in build_timeline_report(payload)
+
+
+def test_file_name_times_that_differ_are_shown_without_a_verdict(tmp_path: Path) -> None:
+    times = {f"fn_{name}_at": "2015-03-24T18:48:41+00:00" for name in ("created", "modified", "mft_modified", "accessed")}
+    row = {"path": "/e/a.docx", "name": "a.docx", "categories": ["documents"], "fs_created_at": "2015-03-24T18:48:41+00:00", **times}
+    label = "NTFS 파일 이름 기록($FILE_NAME)의 시각"
+    for differ in ("만든 시각, 접근 시각", "수정 시각, 접근 시각", ""):
+        report = _report(tmp_path, {"command": "files", "candidates": [{**row, "fn_times_differ_ko": differ}]}, "/candidates/0", {})
+        shown = _facts(report).get(label, "")
+        assert bool(shown) == ("만든 시각" in differ)
+        if shown:
+            assert "기본 시각과 다른 것: 만든 시각, 접근 시각" in shown
+            assert "조작했다고 볼 수 없습니다" in shown

@@ -39,6 +39,21 @@ export function EmptyState({
   );
 }
 
+/** WHY: evidence view: A later page failed: what is on screen stays, and the view says it is not everything. */
+export function PartialLoadError({ message, onRetry }: { message: string; onRetry: () => void }) {
+  useEffect(() => {
+    announce(`일부를 불러오지 못했습니다: ${message}`, { politeness: "assertive" });
+  }, [message]);
+  return (
+    <span className="view-message error-text">
+      일부를 불러오지 못해 빠진 항목이 있을 수 있습니다: {message}{" "}
+      <button type="button" className="view-link" onClick={onRetry}>
+        다시 불러오기
+      </button>
+    </span>
+  );
+}
+
 export function EmptyNote({ text }: { text: string }) {
   return (
     <div className="view-state">

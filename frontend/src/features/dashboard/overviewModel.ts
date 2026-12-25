@@ -7,7 +7,7 @@
 import type { ReviewCounts, ReviewMapMark } from "../../api/caseDb";
 import type { RunProblems } from "../../api/cases";
 import type { BriefingLine } from "../../api/dashboard";
-import type { CanonicalCounts, RunSummary } from "../../api/runs";
+import type { CanonicalCounts } from "../../api/runs";
 import { problemCountText } from "../../components/RunFailure";
 import {
   formatTimestamp,

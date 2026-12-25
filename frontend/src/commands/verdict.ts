@@ -21,29 +21,27 @@ import type { GridRow } from "../contracts/collection";
 import { type CommandContext, KEY_MAP } from "../contracts/command";
 import type { MarkAction } from "../contracts/viewer";
 import { useGridLocalStore } from "../features/grid/adapter";
-import { baseName, currentTimezone, rowTimeZone } from "../features/grid/columns/common";
+import { baseName, currentTimezone } from "../features/grid/columns/common";
 import { isMailMessage } from "../features/grid/columns/mail";
 import {
   type ApplyResult,
   applyReviewAction,
   type BatchAction,
-  type ExpectedVersions,
   optimisticPatch,
-  ReviewConflictError,
-  refuseReplacedRun,
-  replacementsOf,
   restoredPatch,
   restoreReviewState,
   reviewTargetOf,
   storeNotice,
+  verdictLabel,
 } from "../features/grid/reviewActions";
 import { reviewerLabel } from "../features/review/author";
-import { trackReviewWrite } from "../features/review/markVersions";
 import { withSubject } from "../features/review/reviewConflict";
 import { currentRowSource, type RowFocusResult } from "../features/review/rowSource";
+import { undoLastMark, undoReason } from "../features/review/undoLog";
 import { targetAsGridRow } from "../features/viewer/reviewTarget";
 import { readStored, writeStored } from "../state/storage";
 import { useAppStore } from "../state/store";
+import { rowTimeZone } from "../utils/evidenceZone";
 import { formatGridTime } from "../utils/time";
 import { NO_RUN_REASON } from "./reasons";
 import { getCommand } from "./registry";
@@ -273,21 +271,6 @@ export function advanceStopText(result: RowFocusResult, mode: AdvanceMode): stri
 
 // --- verdict labels ----------------------------------------------------------
 
-const VERDICT_LABELS: Partial<Record<BatchAction, string>> = {
-  relevant: "관련 있음",
-  "needs-review": "재검토",
-  excluded: "제외",
-  bookmark: "북마크",
-  "include-in-report": "보고서 포함",
-  "clear-review": "판정 해제",
-  "remove-from-report": "보고서 포함 해제",
-};
-
-export function verdictLabel(action: BatchAction, tag?: string): string {
-  if (action === "tag") return tag ? `태그 '${tag}'` : "태그";
-  return VERDICT_LABELS[action] ?? action;
-}
-
 const VERDICT_KEYS: Partial<Record<string, string>> = {
   relevant: KEY_MAP.markRelevant,
   "needs-review": KEY_MAP.markNeedsReview,
@@ -300,30 +283,6 @@ export function verdictShortcut(action: string): string | undefined {
   return getCommand(`review.mark.${action}`)?.shortcut ?? VERDICT_KEYS[action];
 }
 
-// --- undo stack --------------------------------------------------------------
-
-interface UndoEntry {
-  runId: string;
-  action: BatchAction;
-  label: string;
-  /** Row snapshots taken before the verdict. */
-  before: GridRow[];
-  /**
-   * Per row of `before`, the version the verdict stored (`ApplyResult.versions`): Z expects it, so
-   * a row someone else changed since conflicts instead of being overwritten (review P1-1).
-   */
-  written?: ExpectedVersions;
-  /** The list's focused row when the verdict was given (Z returns there). */
-  focusKey: string | null;
-  /**
-   * A barrier, not a batch: a verdict written through the conflict prompt has no snapshot Z could
-   * trust, so Z stops here (says why) instead of undoing an older batch (review P2-2).
-   */
-  blocked?: string;
-}
-
-export const CONFLICT_WRITE_UNDO_REASON = "충돌 창에서 저장한 판정은 Z로 되돌릴 수 없습니다";
-
 /** "lee가 바꾼 2건은 그대로 둠": rows Z left because their mark changed since and the examiner kept it. */
 export function keptByOthersText(kept: readonly ReviewConflict[]): string {
   if (kept.length === 0) return "";
@@ -332,63 +291,19 @@ export function keptByOthersText(kept: readonly ReviewConflict[]): string {
   return `${withSubject(who)} 바꾼 ${kept.length.toLocaleString("ko-KR")}건은 그대로 둠`;
 }
 
-/** Last verdict batches, newest last; Z pops one. */
-export const UNDO_LIMIT = 20;
-
-interface UndoState {
-  entries: UndoEntry[];
-  push: (entry: UndoEntry) => void;
-  pop: () => UndoEntry | undefined;
-  clear: () => void;
-  dropRun: (runId: string) => void;
-}
-
-export const useVerdictUndo = create<UndoState>((set, get) => ({
-  entries: [],
-  push: (entry) => set({ entries: [...get().entries, entry].slice(-UNDO_LIMIT) }),
-  pop: () => {
-    const entries = get().entries;
-    const last = entries.at(-1);
-    if (last) set({ entries: entries.slice(0, -1) });
-    return last;
-  },
-  clear: () => set({ entries: [] }),
-  dropRun: (runId) => set({ entries: get().entries.filter((entry) => entry.runId !== runId) }),
-}));
-
-export const NOTHING_TO_UNDO_REASON = "되돌릴 판정이 없습니다";
-
 /** Why Z cannot run: nothing recorded for the open run. */
 export function undoDisabledReason(runId: string | null): string | undefined {
   if (!runId) return NO_RUN_REASON;
-  const last = useVerdictUndo.getState().entries.at(-1);
-  return last && last.runId === runId ? undefined : NOTHING_TO_UNDO_REASON;
-}
-
-function snapshot(row: GridRow): GridRow {
-  return { ...row, tags: [...row.tags], fields: { ...row.fields } };
+  return undoReason(runId);
 }
 
 async function refresh(queryClient: QueryClient | null, runId: string): Promise<void> {
   await queryClient?.invalidateQueries({ predicate: (query) => query.queryKey.includes(runId) });
 }
 
-let writeChain: Promise<unknown> = Promise.resolve();
-
-/**
- * Verdict and undo writes go out one at a time: each pins the versions it expects when it is sent,
- * so a key pressed before the previous write answered (R, K, X on one row) expects the version
- * that write stored, not the one before it (a 409 against the examiner's own verdict otherwise).
- * The list moves at once; only the requests queue.
- */
-function queued<T>(runId: string, seen: number, write: () => Promise<T>): Promise<T> {
-  const guarded = () => {
-    refuseReplacedRun(runId, seen);
-    return write();
-  };
-  const next = writeChain.then(guarded, guarded);
-  writeChain = next.catch(() => undefined);
-  return trackReviewWrite(runId, next);
+/** WHY: verdict undo: The list on screen, while it shows `runId` (an answer can come after another case was opened). */
+function listOf(runId: string) {
+  return useAppStore.getState().route.runId === runId ? currentRowSource() : null;
 }
 
 function tell(text: string): void {
@@ -433,7 +348,6 @@ export async function runVerdict(
     throw new Error(scope.hidden > 0 ? ALL_SELECTED_HIDDEN_REASON : NO_ROW_REASON);
   const runId = scope.runId;
   const source = currentRowSource();
-  const before = scope.rows.map(snapshot);
   const focusKey =
     scope.kind === "row"
       ? (scope.rows[0]?.rowKey ?? null)
@@ -448,48 +362,23 @@ export async function runVerdict(
   const rollback = scope.restorable
     ? (source?.patchRows?.(keys, optimisticPatch(action, options.tag)) ?? (() => {}))
     : () => {};
-  const seen = replacementsOf(runId);
   let result: ApplyResult;
   try {
-    result = await queued(runId, seen, () =>
-      applyReviewAction(runId, scope.rows, action, options.tag ? { tag: options.tag } : {}),
-    );
+    result = await applyReviewAction(runId, scope.rows, action, {
+      ...(options.tag ? { tag: options.tag } : {}),
+      focusKey,
+    });
   } catch (error) {
     rollback();
     keepSelection?.();
     // The write failed: the selection and the cursor go back too, so the analyst retries the same
     // rows (review P3-3).
     if (moves && mode !== "stay") {
-      if (scope.kind === "selection") source?.setSelection?.(selectedKeys);
-      if (focusKey) source?.moveFocus?.({ key: focusKey, domFocus: !focusInViewer() });
-    }
-    // Refused (409): whatever the conflict prompt then writes ("내 판정으로 바꾸기", or the rows
-    // that did not conflict) is outside this batch, so Z must not reach past it (review P2-2).
-    if (error instanceof ReviewConflictError) {
-      const conflicted = error.conflicts.length;
-      void error.choice.then((choice) => {
-        if (choice === "keep" && conflicted >= scope.rows.length) return;
-        useVerdictUndo.getState().push({
-          runId,
-          action,
-          label: verdictLabel(action, options.tag),
-          before: [],
-          focusKey: null,
-          blocked: CONFLICT_WRITE_UNDO_REASON,
-        });
-      });
+      const list = listOf(runId);
+      if (scope.kind === "selection") list?.setSelection?.(selectedKeys);
+      if (focusKey) list?.moveFocus?.({ key: focusKey, domFocus: !focusInViewer() });
     }
     throw error;
-  }
-  if (scope.restorable && replacementsOf(runId) === seen) {
-    useVerdictUndo.getState().push({
-      runId,
-      action,
-      label: verdictLabel(action, options.tag),
-      before,
-      ...(result.versions ? { written: result.versions } : {}),
-      focusKey,
-    });
   }
   const count = scope.rows.length.toLocaleString("ko-KR");
   const tail = [
@@ -504,44 +393,35 @@ export async function runVerdict(
 }
 
 /**
- * Z: put the last verdict batch back (status / report flag / tags as they were). Each row expects
- * the version the verdict wrote; a row another examiner changed since opens the conflict prompt,
- * and "그대로 두기" leaves it (announced). The entry is used up either way: a second Z never
- * retries over a kept change (review P1-1).
+ * WHY: verdict undo: Z: put the last mark back (status / report flag / tags as they were). Each row expects the
+ * version the mark wrote; a row another examiner changed since opens the conflict prompt, and
+ * "그대로 두기" leaves it (announced). The entry is used up either way: a second Z never retries
+ * over a kept change (review P1-1). A Z that waited for a save can run after another case was
+ * opened: it still writes to its own case, and leaves the list on screen alone.
  */
-export async function undoLastVerdict(queryClient: QueryClient | null): Promise<string> {
-  const entry = useVerdictUndo.getState().pop();
-  if (!entry) throw new Error(NOTHING_TO_UNDO_REASON);
-  if (entry.blocked) {
-    tell(entry.blocked);
-    return entry.blocked;
-  }
-  const source = currentRowSource();
-  const byKey = new Map(entry.before.map((row) => [row.rowKey, row]));
-  const rollback =
-    source?.patchRows?.([...byKey.keys()], (row) => {
-      const before = byKey.get(row.rowKey);
-      return before ? restoredPatch(before, entry.action)(row) : row;
-    }) ?? (() => {});
-  const seen = replacementsOf(entry.runId);
-  let kept: ReviewConflict[];
-  try {
-    ({ kept } = await queued(entry.runId, seen, () =>
-      restoreReviewState(entry.runId, entry.before, entry.action, entry.written),
-    ));
-  } catch (error) {
-    rollback();
-    // Keep the entry: the analyst can press Z again once the server answers.
-    if (replacementsOf(entry.runId) === seen) useVerdictUndo.getState().push(entry);
-    throw error;
-  }
-  // Back to the row that was judged, so the right key can follow at once.
-  if (entry.focusKey) source?.moveFocus?.({ key: entry.focusKey, domFocus: !focusInViewer() });
-  const undone = entry.before.length - kept.length;
-  const text = [`되돌림: ${entry.label} ${undone.toLocaleString("ko-KR")}건`, keptByOthersText(kept)]
-    .filter(Boolean)
-    .join(" · ");
+export async function undoLastVerdict(queryClient: QueryClient | null, runId: string): Promise<string> {
+  const text = await undoLastMark(runId, async (entry) => {
+    if (entry.blocked) return { text: entry.blocked, kept: 0 };
+    const byKey = new Map(entry.before.map((row) => [row.rowKey, row]));
+    const rollback =
+      listOf(runId)?.patchRows?.([...byKey.keys()], (row) => {
+        const before = byKey.get(row.rowKey);
+        return before ? restoredPatch(before, entry.action)(row) : row;
+      }) ?? (() => {});
+    let kept: ReviewConflict[];
+    try {
+      ({ kept } = await restoreReviewState(entry.runId, entry.before, entry.action, entry.written));
+    } catch (error) {
+      rollback();
+      throw error;
+    }
+    // Back to the row that was judged, so the right key can follow at once.
+    if (entry.focusKey) listOf(runId)?.moveFocus?.({ key: entry.focusKey, domFocus: !focusInViewer() });
+    const undone = entry.before.length - kept.length;
+    const done = [`되돌림: ${entry.label} ${undone.toLocaleString("ko-KR")}건`, keptByOthersText(kept)];
+    return { text: done.filter(Boolean).join(" · "), kept: kept.length };
+  });
   tell(text);
-  await refresh(queryClient, entry.runId);
+  await refresh(queryClient, runId);
   return text;
 }

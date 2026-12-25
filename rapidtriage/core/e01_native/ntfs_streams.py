@@ -13,8 +13,10 @@ from collections.abc import Iterator
 from dataclasses import dataclass
 from pathlib import Path
 
+from ..ntfs_unalloc import NtfsUnallocError
 from ..ntfs_volume import apply_fixups, ntfs_name
 from .media import NativeImageError
+from .ntfs_compressed import CompressedStream
 from .ntfs_volume_facts import (
     _ATTR_ATTRIBUTE_LIST,
     _ATTR_DATA,
@@ -46,6 +48,8 @@ class NtfsStream:
     valid_size: int
     content: bytes | None
     runs: tuple[tuple[int | None, int], ...]
+    unit_clusters: int = 0
+    """Clusters per compression unit; 0 for a stream that is not compressed."""
 
 
 def _file_names(attributes: list[_Attribute]) -> Iterator[tuple[int, str]]:
@@ -58,6 +62,25 @@ def _file_names(attributes: list[_Attribute]) -> Iterator[tuple[int, str]]:
                 yield int.from_bytes(value[:6], "little"), name
 
 
+def written_runs(attribute: _Attribute, cluster_size: int, end: int | None = None) -> Iterator[tuple[int, int]]:
+    """``(first cluster, count)`` stored by a non-resident ``attribute``, up to cluster ``end`` of its stream.
+
+    WHY: clusters behind the valid data length were given to the file but still hold what was there before."""
+    try:
+        runs = attribute.runs()
+    except NtfsUnallocError:
+        return
+    position = attribute.first_cluster()
+    if end is None and position == 0:
+        unit = 1 << attribute.raw[0x22]
+        end = -(-attribute.valid_data_length() // (cluster_size * unit)) * unit
+    for lcn, count in runs:
+        used = count if end is None else min(count, end - position)
+        position += count
+        if lcn is not None and used > 0:
+            yield lcn, used
+
+
 class NtfsMetadataStreams(NtfsVolumeFacts):
     """Opens and copies single streams of the volume by MFT record number."""
 
@@ -67,8 +90,19 @@ class NtfsMetadataStreams(NtfsVolumeFacts):
             raise NativeImageError(f"MFT 레코드 #{number}가 올바른 FILE 레코드가 아닙니다")
         return list(record_attributes(record))
 
-    def open_stream(self, number: int, name: str = "") -> NtfsStream | None:
-        """The ``$DATA`` stream ``name`` of MFT record ``number``, or ``None`` when it has none."""
+    def whole_record(self, number: int) -> list[_Attribute]:
+        """The attributes of MFT record ``number`` and of all its extension records."""
+        attributes = self.record(number)
+        listing = next((a for a in attributes if a.type_code == _ATTR_ATTRIBUTE_LIST), None)
+        if listing is not None:
+            size = min(listing.data_size(), _MAX_ATTRIBUTE_LIST_BYTES)
+            content = listing.value() if listing.resident else self._read_runs(listing.runs(), 0, size)
+            for extension in sorted(self._extension_records(content) - {number}):
+                attributes += self.record(extension)
+        return attributes
+
+    def _data_parts(self, number: int, name: str) -> list[_Attribute]:
+        """The ``$DATA`` attributes of the stream ``name`` in MFT record ``number`` and its extension records."""
         attributes = self.record(number)
         listing = next((a for a in attributes if a.type_code == _ATTR_ATTRIBUTE_LIST), None)
         if listing is not None:
@@ -76,7 +110,24 @@ class NtfsMetadataStreams(NtfsVolumeFacts):
             content = listing.value() if listing.resident else self._read_runs(listing.runs(), 0, size)
             for extension in sorted(self._extension_records(content, name) - {number}):
                 attributes += self.record(extension)
-        parts = [a for a in attributes if a.type_code == _ATTR_DATA and a.name() == name]
+        return [a for a in attributes if a.type_code == _ATTR_DATA and a.name() == name]
+
+    def content_clusters(self, number: int) -> tuple[list[tuple[int, int]], bool]:
+        """``(first cluster, count)`` that the content of MFT record ``number`` is read from, none when resident, and
+        whether the first of them holds the first byte of the file (a sparse file can start with a hole)."""
+        parts = sorted((a for a in self._data_parts(number, "") if not a.resident), key=lambda part: part.first_cluster())
+        if not parts:
+            return [], False
+        first = parts[0]
+        unit = 1 << first.raw[0x22]  # WHY: format: a compressed stream is stored in units of this many clusters.
+        end = -(-min(first.data_size(), first.valid_data_length()) // (self.cluster_size * unit)) * unit
+        runs = [run for part in parts for run in written_runs(part, self.cluster_size, end)]
+        pieces = first.runs()
+        return runs, not first.first_cluster() and bool(pieces) and pieces[0][0] is not None
+
+    def open_stream(self, number: int, name: str = "") -> NtfsStream | None:
+        """The ``$DATA`` stream ``name`` of MFT record ``number``, or ``None`` when it has none."""
+        parts = self._data_parts(number, name)
         resident = next((a for a in parts if a.resident), None)
         if resident is not None:
             value = resident.value()
@@ -85,8 +136,6 @@ class NtfsMetadataStreams(NtfsVolumeFacts):
             return None
         parts.sort(key=lambda part: part.first_cluster())
         first, runs, next_vcn = parts[0], [], 0
-        if first.raw[0x0C] & 1:
-            raise NativeImageError(f"MFT 레코드 #{number}의 스트림이 압축되어 있어 읽지 못합니다")
         for part in parts:
             if part.first_cluster() != next_vcn:
                 raise NativeImageError(f"MFT 레코드 #{number}의 스트림 조각이 이어지지 않습니다(확장 레코드 손상)")
@@ -94,7 +143,8 @@ class NtfsMetadataStreams(NtfsVolumeFacts):
             runs += pieces
             next_vcn += sum(count for _lcn, count in pieces)
         valid = self._mft_valid if number == MFT_RECORD and not name else first.valid_data_length()
-        return NtfsStream(first.data_size(), valid, None, tuple(runs))
+        unit_clusters = 1 << first.raw[0x22] if first.raw[0x0C] else 0
+        return NtfsStream(first.data_size(), valid, None, tuple(runs), unit_clusters)
 
     def cluster_bytes(self, stream: NtfsStream, limit: int) -> bytes:
         """The first ``limit`` bytes the clusters of ``stream`` hold, also behind its valid data length."""
@@ -102,7 +152,8 @@ class NtfsMetadataStreams(NtfsVolumeFacts):
         return stream.content[:size] if stream.content is not None else self._read_runs(list(stream.runs), 0, size)
 
     @staticmethod
-    def _extension_records(listing: bytes, name: str) -> set[int]:
+    def _extension_records(listing: bytes, name: str | None = None) -> set[int]:
+        """The records ``listing`` names for the ``$DATA`` stream ``name``, or for every attribute."""
         found: set[int] = set()
         offset = 0
         while offset + 26 <= len(listing):
@@ -110,22 +161,26 @@ class NtfsMetadataStreams(NtfsVolumeFacts):
             if length < 26:
                 break
             entry_name = listing[offset + name_offset : offset + name_offset + 2 * name_length]
-            if type_code == _ATTR_DATA and ntfs_name(entry_name) == name:
+            if name is None or (type_code == _ATTR_DATA and ntfs_name(entry_name) == name):
                 found.add(int.from_bytes(listing[offset + 16 : offset + 22], "little"))
             offset += length
         return found
 
-    def iter_records(self) -> Iterator[tuple[int, bytes]]:
-        """``(record number, record)`` of every readable ``FILE`` record in use."""
+    def iter_records(self, *, deleted: bool = False, damaged: list[int] | None = None) -> Iterator[tuple[int, bytes]]:
+        """``(record number, record)`` of every readable ``FILE`` record in use, or of every ``deleted`` one.
+
+        ``damaged`` receives the numbers of those that cannot be read."""
         step = max(_COPY_BYTES // self.record_size, 1) * self.record_size
         for start in range(0, self.mft_size, step):
             chunk = self.read_mft(start, step)
             for offset in range(0, len(chunk) - self.record_size + 1, self.record_size):
                 raw = chunk[offset : offset + self.record_size]
-                if raw[:4] == b"FILE" and raw[0x16] & 1:
+                if raw[:4] == b"FILE" and (not raw[0x16] & 1) == deleted:
                     record = apply_fixups(raw)
                     if record is not None:
                         yield (start + offset) // self.record_size, record
+                    elif damaged is not None:
+                        damaged.append((start + offset) // self.record_size)
 
     def path_of(self, attributes: list[_Attribute]) -> str:
         """Path of a record from its Win32 name up to the root; ``?`` stands for a parent that is gone."""
@@ -197,6 +252,9 @@ class NtfsMetadataStreams(NtfsVolumeFacts):
         if stream.content is not None:
             yield 0, stream.content
             return
+        if stream.unit_clusters:
+            yield from self._decoded_pieces(stream)
+            return
         offset = 0
         for lcn, count in stream.runs:
             end = min(offset + count * self.cluster_size, stream.size)
@@ -220,3 +278,18 @@ class NtfsMetadataStreams(NtfsVolumeFacts):
                 offset += size
         if offset < stream.size:
             yield offset, "데이터 런이 스트림 크기보다 짧습니다"
+
+    def _decoded_pieces(self, stream: NtfsStream) -> Iterator[tuple[int, bytes | str]]:
+        """``_pieces`` of a compressed stream."""
+        source = CompressedStream(
+            self._reader, stream.runs, size=stream.size, valid=min(stream.valid_size, stream.size),
+            cluster_size=self.cluster_size, unit_clusters=stream.unit_clusters,
+        )
+        for offset in range(0, stream.size, _COPY_BYTES):
+            data = source.read(_COPY_BYTES)
+            damaged = source.first_undecoded_offset
+            if damaged is not None:
+                yield offset, data[: damaged - offset]
+                yield damaged, "압축 자료를 풀지 못했습니다(손상되었거나 이미지에 없음)"
+                return
+            yield offset, data

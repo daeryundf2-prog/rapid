@@ -112,6 +112,7 @@ def _row_payload(
         "ts": ms_to_iso(ts, dt.timedelta(0)) if ts is not None else None,
         "ts_local": ms_to_iso(ts, tz) if ts is not None else None,
         "ts_wall": row["ts_wall"] or None,
+        "ts_zone": "UTC" if row["ts_day"] is not None else None,
         "ts_kind": row["ts_kind"] or None,
         "ts_kinds": ts_kinds if ts_kinds is not None else ([row["ts_kind"]] if row["ts_kind"] else []),
         "actor": row["actor"],

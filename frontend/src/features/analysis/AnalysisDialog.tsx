@@ -66,6 +66,11 @@ export function AnalysisDialog({
       void queryClient.invalidateQueries({ queryKey: analysesQueryKey(runId) });
       // From the 처리 stage the card shows progress; elsewhere open the results view.
       const store = useAppStore.getState();
+      // WHY: evidence scope: The answer can come after another case was opened: its screen stays as it is.
+      if (store.route.runId !== null && store.route.runId !== runId) {
+        onClose();
+        return;
+      }
       const node = nodeOfKind(kind)?.id ?? kind;
       if (store.route.collection === "process") store.navigate({ runId, collection: "process", kind: node });
       else if (store.route.collection === "intake" && store.route.runId === runId)

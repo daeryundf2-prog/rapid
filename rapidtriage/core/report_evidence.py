@@ -7,6 +7,12 @@ from collections.abc import Mapping
 from pathlib import Path
 
 from ..artifacts.windows.registry.timezone import TIME_ZONE_KO_LABELS
+from .acquisition_check import (
+    COMPARED,
+    MISMATCHED,
+    NO_STORED_HASH,
+    NOT_CHECKED,
+)
 from .report_markdown import LINE_BREAK, markdown_code, markdown_text
 from .report_run_record import HASH_STATUS_TEXT, UNKNOWN, mapping, rows
 from .report_text import SOURCE_KIND_LABELS
@@ -183,6 +189,10 @@ def _hash_facts(
         facts.append((label, value))
     if kind == "e01":
         facts.append(("이미지에 저장된 취득 해시", _stored_hash_cell(recorded)))
+    facts += _log_facts(run_summary)
+    check = _acquisition_check(run_summary)
+    if check_computed := mapping(check.get("computed")):
+        facts.append(("다시 계산한 디스크 내용의 해시", _digest_lines(check_computed)))
     computed = {name: value for name, value in mapping(intake.get("hashes")).items() if value}
     if expected := intake.get("hash_expected"):
         facts.append(("의뢰 때 받은 해시", markdown_code(expected)))
@@ -199,7 +209,10 @@ def _hash_facts(
     reference = "이미지에 저장된 취득 해시" if intake.get("hash_reference") == "ewf_embedded" else "의뢰 때 받은 해시"
     # WHY: what an E01 stores is the digest of the disk; without its subject the sentence read as one about the row above it.
     subject = "디스크 내용의 해시가 " if kind == "e01" else ""
-    if status == "matched":
+    in_run = acquisition_check_text(run_summary)
+    if status not in ("matched", "mismatched") and in_run:
+        text = markdown_text(in_run)
+    elif status == "matched":
         text = f"{subject}{reference}({algorithm})와 일치합니다."
     elif status == "mismatched":
         text = f"{subject}{reference}({algorithm})와 일치하지 않습니다. 증거를 다시 확인해야 합니다."
@@ -209,11 +222,71 @@ def _hash_facts(
         text = "분석할 때 이미지 파일을 읽어 계산한 값입니다. 취득 당시 해시와 비교한 기록은 없습니다."
     else:
         text = "계산한 해시가 없어 취득 당시 이미지와 같은지 확인하지 못했습니다."
+    if status == "matched" and check.get("status") == MISMATCHED:
+        text += f"{LINE_BREAK}{markdown_text(in_run)}"
     facts.append(("해시 확인", text))
-    checked = time_cell(intake.get("hash_checked_at")) if status in ("matched", "mismatched") else ""
+    checked = time_cell(intake.get("hash_checked_at") if status in ("matched", "mismatched") else check.get("checked_at"))
     if checked:
         facts.append(("해시 확인 시각", checked))
     return facts if parts else [*facts, *_inventory_facts(run_audit)]
+
+
+def acquisition_check_text(run_summary: Mapping[str, object]) -> str:
+    """What the run found when it compared the image with the digests stored for it, in plain text; empty without a record."""
+    check = _acquisition_check(run_summary)
+    status = check.get("status")
+    if status in COMPARED:
+        parts = []
+        for matched, verdict in ((False, "다릅니다"), (True, "같습니다")):
+            found: dict[str, list[str]] = {}
+            for row in rows(check.get("compared")):
+                if row.get("matched") is matched:
+                    algorithm = str(row.get("algorithm")).upper().replace("SHA", "SHA-")
+                    found.setdefault(_reference_name(check, str(row.get("source"))), []).append(algorithm)
+            if found:
+                named = ", ".join(f"{name}의 취득 해시({', '.join(algorithms)})" for name, algorithms in found.items())
+                parts.append(f"이미지에서 다시 계산한 디스크 내용의 해시가 {named}와 {verdict}.")
+        if status == MISMATCHED:
+            if damaged := check.get("damaged_sector_count"):
+                parts.append(f"이미지의 손상된 섹터 {damaged:,}개는 0으로 읽었습니다.")
+            parts.append("이미지 파일이 취득한 뒤 바뀌었거나 손상되었을 수 있고, 저장된 값이 다른 이미지의 것일 수도 있습니다. 증거를 다시 확인해야 합니다.")
+        return " ".join(parts)
+    size = size_text(check.get("media_size_bytes"))
+    if status == NOT_CHECKED:
+        reason = "비교하던 중에 멈췄습니다." if check.get("cancelled") else (
+            f"디스크 내용이 {size}로 커서 실행할 때 고르지 않으면 다시 읽지 않습니다. 명령줄에서는 --verify-image-hash로 비교합니다."
+        )
+        return f"저장된 취득 해시와 비교하지 않았습니다. {reason}"
+    if status == NO_STORED_HASH:
+        return "이미지에 저장된 취득 해시도, 같은 폴더의 FTK Imager 기록 파일(이미지 이름.txt)도 없어 비교하지 못했습니다."
+    if not status:
+        return ""
+    if check.get("cut_short"):
+        return (
+            "E01 파일의 끝이 잘렸거나 손상되어 안에 저장된 취득 해시를 읽지 못했고, 비교하지도 못했습니다. "
+            "복사가 끝나지 않은 파일일 수 있으니 원본 이미지를 확인하세요."
+        )
+    reason = f" 이유: {check['error']}" if check.get("error") else ""
+    return f"이미지를 끝까지 읽지 못해 저장된 취득 해시와 비교하지 못했습니다.{reason}"
+
+
+def _acquisition_check(run_summary: Mapping[str, object]) -> Mapping[str, object]:
+    return mapping(mapping(run_summary.get("source")).get("acquisition_hash_check"))
+
+
+def _reference_name(check: Mapping[str, object], source: str) -> str:
+    if source == "ewf":
+        return "E01 안"
+    log = next((file_name(item.get("file")) for item in rows(check.get("references")) if item.get("source") == source), "")
+    return f"FTK Imager 기록 {log}"
+
+
+def _log_facts(run_summary: Mapping[str, object]) -> list[tuple[str, str]]:
+    return [
+        ("FTK Imager 기록의 취득 해시", f"{_digest_lines(mapping(item.get('hashes')))}{LINE_BREAK}{markdown_code(file_name(item.get('file')))}에 적힌 값입니다.")
+        for item in rows(_acquisition_check(run_summary).get("references"))
+        if item.get("source") == "ftk-imager-log"
+    ]
 
 
 def _stored_hash_cell(recorded: list[Mapping[str, object]]) -> str:

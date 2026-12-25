@@ -86,6 +86,13 @@ def decode_export_value(raw: str, *, ansi: bool = False) -> object:
     return value
 
 
+def is_cut_string(literal: str) -> bool:
+    """A quoted ``.reg`` string without its closing quote: the text goes on in lines that are not read."""
+    value = literal.strip()
+    body = value[1:].removesuffix('"')
+    return value.startswith('"') and (len(value) < 2 or not value.endswith('"') or (len(body) - len(body.rstrip("\\"))) % 2 == 1)
+
+
 def iter_logical_lines(lines: Sequence[str]) -> Iterable[tuple[int, str | None]]:
     """``(line number, text)`` of a ``.reg`` text with ``\\`` continuation lines joined into their value.
 
@@ -122,6 +129,11 @@ def iter_logical_lines(lines: Sequence[str]) -> Iterable[tuple[int, str | None]]
         yield number, "".join(parts) if parts_chars <= MAX_EXPORT_VALUE_CHARS else None
 
 
+def is_ansi_export(lines: Sequence[str]) -> bool:
+    """A ``REGEDIT4`` file, whose string octets are in the ANSI code page."""
+    return next((line.strip() for line in lines if line.strip()), "") == "REGEDIT4"
+
+
 def iter_export_keys(
     lines: Sequence[str], stats: DepthStats | None = None
 ) -> Iterable[tuple[str, dict[str, object], int]]:
@@ -132,7 +144,7 @@ def iter_export_keys(
     current = ""
     current_line = 0
     values: dict[str, object] = {}
-    ansi = next((line.strip() for line in lines if line.strip()), "") == "REGEDIT4"
+    ansi = is_ansi_export(lines)
     for number, stripped in iter_logical_lines(lines):
         if stripped is None:
             if stats is not None:
@@ -158,6 +170,8 @@ def iter_export_keys(
             continue
         if literal.strip() == "-":
             continue
+        if stats is not None and is_cut_string(literal):
+            stats.cut_values.append(f"{current}:{name}:{number}"[:300])
         values[name] = decode_export_value(literal, ansi=ansi)
     if current:
         yield current, values, current_line

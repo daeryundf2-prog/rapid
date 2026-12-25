@@ -7,6 +7,7 @@ from collections import defaultdict
 from collections.abc import Mapping, Sequence
 from pathlib import Path
 
+from ....core.command_terms import command_terms
 from ....core.models import ArtifactRecord
 from ..._shared import mapping_field
 from .constants import EVTX_NATIVE_PARSER, PARSER_VERSION
@@ -26,7 +27,7 @@ from .provider_identity import (
 )
 from .values import decoded_event_fields, event_order_ticks, event_record
 
-BUILTIN_RULEPACK_VERSION = "eventlog-builtin-rules-v2"
+BUILTIN_RULEPACK_VERSION = "eventlog-builtin-rules-v3"
 
 BUILTIN_EVENT_RULES = (
     {
@@ -124,8 +125,8 @@ BUILTIN_EVENT_RULES = (
         "providers": {PROVIDER_SECURITY_AUDITING},
         "title": "Security group membership changed",
         "level": "medium",
-        "event_ids": {"4728", "4732"},
-        "categories": {"group-member-added", "local-group-member-added"},
+        "event_ids": {"4728", "4732", "4756"},
+        "categories": {"group-member-added", "local-group-member-added", "universal-group-member-added"},
         "mitre_tags": ["attack.persistence", "attack.privilege-escalation", "attack.t1098"],
         "risk_flags": ["group-member-added"],
         "description": "A member was added to a security group; inspect target group, subject account, and business justification.",
@@ -401,8 +402,7 @@ BUILTIN_EVENT_RULES = (
         "level": "critical",
         "event_ids": {"4103", "4104", "4688", "1"},
         "categories": {"powershell-module", "powershell-script-block", "process-created", "sysmon-process-created"},
-        # WHY: process creation evidence holds the image as its parent typed it: with .exe, and with a closing quote.
-        "terms": {"vssadmin delete shadows", "vssadmin.exe delete shadows", 'vssadmin.exe" delete shadows'},
+        "terms": {"vssadmin delete shadows"},
         "mitre_tags": ["attack.impact", "attack.t1490"],
         "risk_flags": ["vsc-deletion-command"],
         "description": "Command text indicates volume shadow copy deletion; correlate with VSC deltas and ransomware indicators.",
@@ -466,9 +466,9 @@ def builtin_rule_matches(rule: Mapping[str, object], details: Mapping[str, objec
         haystack = " ".join(
             str(details.get(key) or "")
             for key in ("command_line", "script_block_text", "process_name", "new_process_name", "raw_preview")
-        ).lower()
-        haystack = f"{haystack} {json.dumps(decoded_event_fields(details.get('data') or {}), ensure_ascii=False, sort_keys=True, default=str).lower()}"
-        if not any(term in haystack for term in terms):
+        )
+        haystack = f"{haystack} {json.dumps(decoded_event_fields(details.get('data') or {}), ensure_ascii=False, sort_keys=True, default=str)}"
+        if not command_terms(haystack, terms):
             return False
 
     return True
@@ -605,7 +605,7 @@ def rule_matched_fields(rule: Mapping[str, object], details: Mapping[str, object
     if terms:
         for field in ("command_line", "script_block_text", "process_name", "new_process_name", "raw_preview", "data"):
             value = details.get(field)
-            text = json.dumps(value, ensure_ascii=False, sort_keys=True).lower() if isinstance(value, Mapping) else str(value or "").lower()
-            if any(term in text for term in terms):
+            text = json.dumps(value, ensure_ascii=False, sort_keys=True) if isinstance(value, Mapping) else str(value or "")
+            if command_terms(text, terms):
                 fields.append(field)
     return sorted(set(fields))

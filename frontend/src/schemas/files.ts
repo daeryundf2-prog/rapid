@@ -156,6 +156,11 @@ fs_changed_at?: (string | number | boolean | {
 [k: string]: unknown | undefined
 } | unknown[] | null)
 fs_timezone?: string
+fn_created_at?: (string | null)
+fn_modified_at?: (string | null)
+fn_mft_modified_at?: (string | null)
+fn_accessed_at?: (string | null)
+fn_times_differ_ko?: string
 attributes?: unknown[]
 attributes_origin?: (string | null)
 is_deleted?: (string | number | boolean | {

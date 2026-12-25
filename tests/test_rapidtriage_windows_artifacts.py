@@ -4489,7 +4489,7 @@ class RapidTriageWindowsArtifactsTests(unittest.TestCase):
                 ]
             )
             self.assertFalse(usn_files[0]["details"]["commercial_grade_ready"])
-            self.assertEqual(native_usn[0]["details"]["file_path"], "deleted.txt")
+            self.assertEqual(native_usn[0]["details"]["file_path"], "\\deleted.txt")
             self.assertEqual(native_usn[0]["details"]["validation_status"], "valid")
             self.assertEqual(native_usn[0]["details"]["parser_confidence"], 0.85)
             self.assertTrue(native_usn[0]["details"]["deleted_hint"])
@@ -4553,7 +4553,7 @@ class RapidTriageWindowsArtifactsTests(unittest.TestCase):
             usn_manifest = native_usn[0]["details"]["usn_timeline_depth_manifest"]
             self.assertEqual(usn_manifest["manifest_version"], "usn-timeline-depth-manifest-v1")
             self.assertEqual(usn_manifest["gap_id"], "#13")
-            self.assertEqual(usn_manifest["record_identity"]["file_name"], "deleted.txt")
+            self.assertEqual(usn_manifest["record_identity"]["file_name"], "\\deleted.txt")
             self.assertTrue(usn_manifest["record_layout_validation"]["record_cursor_progresses"])
             self.assertTrue(usn_manifest["record_layout_validation"]["filename_utf16_valid"])
             self.assertIn("FILE_DELETE", usn_manifest["change_semantics"]["reason_flags"])
@@ -4603,7 +4603,7 @@ class RapidTriageWindowsArtifactsTests(unittest.TestCase):
             self.assertEqual(len(usn_locator["source_sha256"]), 64)
             self.assertEqual(native_usn[0]["details"]["source_viewer_locator"], usn_locator)
             self.assertEqual(native_usn[1]["details"]["major_version"], 3)
-            self.assertEqual(native_usn[1]["details"]["file_path"], "renamed.txt")
+            self.assertEqual(native_usn[1]["details"]["file_path"], "\\renamed.txt")
             self.assertEqual(native_usn[1]["details"]["rename_hint"], "rename-new-name")
             self.assertIn("CLOSE", native_usn[1]["details"]["reason_flags"])
             self.assertEqual(native_usn[1]["details"]["file_reference_number_decoded"]["format"], "file-id-128")

@@ -6,7 +6,7 @@ import os
 import shutil
 import tempfile
 from collections.abc import Mapping
-from pathlib import Path
+from pathlib import Path, PureWindowsPath
 
 from ...core.models import ArtifactRecord
 from .constants import (
@@ -93,7 +93,8 @@ def external_tool_rows(
         tool = str(selected.get("tool") or "")  # type: ignore[union-attr]
         status = str(payload.get("status") or "")
         export_dir = work / "out" / "export"
-        family = Path(tool).name.lower()
+        # WHY: readpst and pffexport write different export formats; a resolved Windows path (C:\Tools\READPST.exe) is still readpst.
+        family = PureWindowsPath(tool).stem.lower()
         base = base_details(
             source_path=path.resolve(),
             source_sha256=source_sha256,

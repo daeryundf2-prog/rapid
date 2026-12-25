@@ -74,6 +74,12 @@ class CsvEventTests(TemporaryRoot):
         self.assertGreater(len(rows), 0)
         self.assertEqual([row["record_id"] for row in rows], [str(number) for number in range(len(rows))])
 
+    def test_utf8_cut_inside_its_last_letter_is_not_read_as_cp949(self) -> None:
+        rows, stats = self.collect("EventID,TargetUserName\r\n4624,문서\r\n4624,총무부".encode()[:-1])
+        self.assertEqual(rows[0]["user_name"], "문서")
+        self.assertEqual(stats["error_type"], "UnicodeDecodeError")
+        self.assertNotIn("source_encoding", stats)
+
     def test_table_without_an_event_identity_column_is_not_an_event_log(self) -> None:
         rows, stats = self.collect(b"name,version,license\r\nevents,1.0,MIT\r\n")
         self.assertEqual((rows, stats["skipped_reason"]), ([], "no-event-identity-in-header"))
@@ -242,6 +248,18 @@ class ExportEncodingTests(TemporaryRoot):
         self.write("windows-search/export.csv", b"\xff\xfe" + "DocID,Path\r\n1,C:\\자료\\a.txt\r\n".encode("utf-16-le"))
         [row] = [record.details for record in WindowsSearchIndexProvider().collect(self.root) if record.artifact_type == "windows-search-index-entry"]
         self.assertEqual((row["item_path"], row["source_encoding"]), ("C:\\자료\\a.txt", "utf-16"))
+
+    def test_event_log_exports_in_every_encoding(self) -> None:
+        row = {"EventID": "4624", "Channel": "Security", "TargetUserName": "홍길동"}
+        for encoding, mark, name in self.ENCODINGS:
+            for suffix, collect in ((".csv", collect_csv_events), (".json", collect_json_like_events), (".jsonl", collect_json_like_events)):
+                with self.subTest(encoding=name, suffix=suffix):
+                    text = json.dumps(row, ensure_ascii=False) if suffix != ".csv" else ",".join(row) + "\r\n" + ",".join(row.values()) + "\r\n"
+                    stats: dict[str, object] = {}
+                    path = self.write(f"events{suffix}", mark + text.encode(encoding))
+                    self.assertEqual([record.details["user_name"] for record in collect(path, stats=stats)], ["홍길동"])
+                    self.assertNotIn("error_type", stats)
+                    self.assertEqual(stats.get("source_encoding"), None if name.startswith("utf-8") else name)
 
     def test_an_export_that_cannot_be_read_is_reported(self) -> None:
         cases = {

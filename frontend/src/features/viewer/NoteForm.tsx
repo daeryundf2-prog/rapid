@@ -3,10 +3,13 @@ import { useEffect, useRef, useState } from "react";
 /** Inline 메모 form: textarea (the row's current note, which a save replaces) + 저장/취소, Esc cancels. */
 export function NoteForm({
   initial,
+  onEdit,
   onSave,
   onCancel,
 }: {
   initial: string;
+  /** WHY: verdict notes: Every change of the text (the unsaved draft). */
+  onEdit: (text: string) => void;
   onSave: (text: string) => void;
   onCancel: () => void;
 }) {
@@ -28,7 +31,10 @@ export function NoteForm({
           ref={ref}
           value={text}
           placeholder="이 항목에 대한 메모"
-          onChange={(event) => setText(event.target.value)}
+          onChange={(event) => {
+            setText(event.target.value);
+            onEdit(event.target.value);
+          }}
           onKeyDown={(event) => {
             if (event.key === "Escape") {
               event.preventDefault();

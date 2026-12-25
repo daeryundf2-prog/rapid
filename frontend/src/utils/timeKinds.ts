@@ -140,6 +140,12 @@ export const TIMESTAMP_KIND_LABELS: Readonly<Record<string, string>> = {
   received: "수신",
   message: "메시지",
   call: "통화",
+  // WHY: artifact kinds: Phone databases read directly (artifacts/mobile_native).
+  recorded: "기록",
+  downloaded: "내려받음",
+  uninstalled: "앱 삭제",
+  "last-seen": "마지막으로 봄",
+  trashed: "휴지통으로 옮김",
   located: "위치 기록",
   edited: "편집",
   server: "서버 수신",
@@ -207,6 +213,11 @@ export const TIMESTAMP_KIND_LABELS: Readonly<Record<string, string>> = {
   "file-date": "파일 날짜",
   "member-modified": "백업 항목 수정",
   "last-seen-complete": "완전 소스 마지막 확인",
+  "first-packet": "첫 패킷",
+  "last-packet": "마지막 패킷",
+  "connection-start": "통신 시작",
+  "dns-query": "DNS 질의",
+  "http-request": "HTTP 요청",
   // Timeline canonical forms (core/timeline.py canonical_label strips the type noun:
   // p2p-transfer "transfer-completed" -> "completed", phone-link-photo "photo-synced" -> "synced",
   // cloud-sync-event "cloud-delete" -> "delete").

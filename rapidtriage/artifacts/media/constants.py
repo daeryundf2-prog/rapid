@@ -8,7 +8,7 @@ import re
 from ...core.hash_cache import HASH_ALGORITHMS
 
 PROVIDER_NAME = "media-image-artifacts"
-PARSER_VERSION = "media-image-v6"  # v6: derived color_signature (rgb-mean-2x2)
+PARSER_VERSION = "media-image-v7"  # WHY: evidence rows by version: v6: derived color_signature (rgb-mean-2x2); v7: listed HEIF Exif item, no place at 0, 0, overwritten deleted files
 # WHY: media checkpoints must refresh WebP evidence decoded without Pillow.
 DERIVED_SEMANTICS_VERSION = "media-derived-v4"
 IMAGE_EXTENSIONS = {
@@ -71,7 +71,7 @@ MP4_BOX_INVENTORY_LIMIT = 40
 EXIF_MAX_IFD_ENTRIES = 1024
 EXIF_MAX_VALUE_BYTES = 1024 * 1024
 HEIF_EXIF_SCAN_BYTES = 8 * 1024 * 1024
-TIFF_TYPE_SIZES = {1: 1, 2: 1, 3: 2, 4: 4, 5: 8, 6: 1, 7: 1, 8: 2, 9: 4, 10: 8, 11: 4, 12: 8}
+TIFF_TYPE_SIZES = {1: 1, 2: 1, 3: 2, 4: 4, 5: 8, 6: 1, 7: 1, 8: 2, 9: 4, 10: 8, 11: 4, 12: 8, 13: 4}
 VIDEO_EXTENSIONS = {".mp4", ".mov", ".avi", ".mkv", ".wmv", ".m4v", ".webm", ".3gp"}
 AUDIO_EXTENSIONS = {".wav", ".mp3", ".m4a", ".aac", ".flac", ".ogg", ".wma", ".amr"}
 THUMBNAIL_MAX_DIMENSION = 128

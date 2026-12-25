@@ -4,6 +4,7 @@ import type { ReviewMapMark } from "../../api/caseDb";
 import type { CollectionQuery } from "../../contracts/collection";
 import { useAppStore } from "../../state/store";
 import { betweenReviewWrites, trackReviewWrite } from "../review/markVersions";
+import { reserveMark } from "../review/undoLog";
 import { COLLECTIONS } from "./columns";
 import { DataGrid } from "./DataGrid";
 import {
@@ -133,6 +134,19 @@ describe("review map overlay", () => {
     });
     expect(loads()).toBe(2);
     expect(status()).toBe("relevant");
+  });
+
+  it("the mark list waits for a mark that still has its place in the line", async () => {
+    const place = reserveMark("run-queued", []);
+    let loaded = false;
+    const list = betweenReviewWrites("run-queued", false, async () => {
+      loaded = true;
+    });
+    await new Promise((resolve) => setTimeout(resolve, 0));
+    expect(loaded).toBe(false);
+    place.cancel();
+    await list;
+    expect(loaded).toBe(true);
   });
 
   it("a mark list that a write overtook is read again", async () => {

@@ -1,0 +1,267 @@
+# Triage catalogue: packet captures found in the evidence (artifacts/network_capture): the file, who talked to whom,
+# names asked for, and unencrypted HTTP requests.
+families:
+- id: network-capture-file
+  label: 네트워크 캡처 파일
+  types:
+  - network-capture-file
+  core_columns:
+  - key: first_packet_at
+    label: 첫 패킷
+    format: time
+    ts_kind: first-packet
+    width: 170
+  - key: last_packet_at
+    label: 마지막 패킷
+    format: time
+    ts_kind: last-packet
+    width: 170
+  - key: display_name
+    label: 파일 이름
+  - key: packet_count
+    label: 패킷 수
+    format: number
+  - key: conversation_count
+    label: 통신 수
+    format: number
+  - key: encrypted_conversation_count
+    label: 암호화된 통신
+    format: number
+  - key: http_request_count
+    label: HTTP 요청
+    format: number
+  - key: dns_query_count
+    label: DNS 질의
+    format: number
+  - key: http_hosts
+    label: 접속한 웹 서버(요청 수)
+    width: 260
+  - key: limits_ko
+    label: 빠진 것
+    width: 260
+  aux_columns:
+  - key: reading_note_ko
+    label: 읽는 범위
+  - key: user_agents
+    label: 브라우저·기기(User-Agent)
+  - key: capture_format
+    label: 형식
+    format: mono
+  - key: read_status
+    label: 읽기 결과
+    value_labels:
+      read: 읽음
+      not-read: 읽지 않는 형식
+  - key: duration_seconds
+    label: 기간(초)
+    format: number
+  - key: link_types
+    label: 연결 종류
+  - key: protocol_counts
+    label: 프로토콜별 패킷 수
+  - key: not_decoded_counts
+    label: 풀지 않은 프레임
+  - key: captured_bytes
+    label: 저장된 크기
+    format: bytes
+  - key: damaged_packet_count
+    label: 손상된 패킷
+    format: number
+  - key: damaged_place_count
+    label: 손상된 곳
+    format: number
+  - key: skipped_bytes
+    label: 건너뛴 크기
+    format: bytes
+  - key: source_path
+    semantic: path
+    label: 원본
+    format: path
+  - key: parser_version
+    label: 파서 버전
+    format: mono
+  rules: []
+- id: network-conversation
+  label: 네트워크 통신
+  types:
+  - network-conversation
+  core_columns:
+  - key: first_seen_at
+    label: 시작
+    format: time
+    ts_kind: connection-start
+    width: 170
+  - key: client_address
+    semantic: device
+    label: 보낸 쪽 주소
+    format: mono
+  - key: client_port
+    label: 보낸 쪽 포트
+    format: number
+    width: 80
+  - key: server_address
+    semantic: device
+    label: 받은 쪽 주소
+    format: mono
+  - key: server_port
+    label: 받은 쪽 포트
+    format: number
+    width: 80
+  - key: protocol
+    label: 프로토콜
+    width: 80
+  - key: service_by_port
+    label: 포트로 본 서비스(추정)
+  - key: bytes_sent
+    label: 보낸 크기
+    format: bytes
+  - key: bytes_received
+    label: 받은 크기
+    format: bytes
+  - key: encryption
+    label: 암호화
+    width: 80
+  aux_columns:
+  - key: last_seen_at
+    label: 마지막 패킷
+    format: time
+    ts_kind: last-packet
+  - key: duration_seconds
+    label: 기간(초)
+    format: number
+  - key: packets_sent
+    label: 보낸 패킷
+    format: number
+  - key: packets_received
+    label: 받은 패킷
+    format: number
+  - key: content_note_ko
+    label: 내용 안내
+  - key: packet_number
+    label: 첫 패킷 번호
+    format: number
+  - key: source_path
+    semantic: path
+    label: 원본
+    format: path
+  - key: parser_version
+    label: 파서 버전
+    format: mono
+  rules: []
+- id: network-dns-query
+  label: DNS 질의
+  types:
+  - network-dns-query
+  core_columns:
+  - key: first_seen_at
+    label: 첫 질의
+    format: time
+    ts_kind: dns-query
+    width: 170
+  - key: query_name
+    label: 찾은 이름
+    width: 260
+  - key: query_type
+    label: 종류
+    width: 80
+  - key: answers
+    label: 응답
+    width: 220
+  - key: response_code_ko
+    label: 응답 결과
+  - key: client_address
+    semantic: device
+    label: 물어본 기기
+    format: mono
+  - key: query_count
+    label: 횟수
+    format: number
+    width: 80
+  aux_columns:
+  - key: last_seen_at
+    label: 마지막 질의·응답
+    format: time
+    ts_kind: last-packet
+  - key: server_address
+    semantic: device
+    label: DNS 서버
+    format: mono
+  - key: packet_number
+    label: 첫 패킷 번호
+    format: number
+  - key: source_path
+    semantic: path
+    label: 원본
+    format: path
+  - key: parser_version
+    label: 파서 버전
+    format: mono
+  rules: []
+- id: network-http-request
+  label: HTTP 요청(네트워크 캡처)
+  types:
+  - network-http-request
+  core_columns:
+  - key: timestamp
+    label: 요청 시각
+    format: time
+    ts_kind: http-request
+    width: 170
+  - key: method
+    label: 방식
+    width: 80
+  - key: host
+    label: 웹 서버
+  - key: url
+    semantic: url
+    label: 주소(URL)
+    format: url
+    width: 320
+  - key: user_agent
+    label: 브라우저·기기(User-Agent)
+    width: 260
+  - key: client_address
+    semantic: device
+    label: 요청한 기기
+    format: mono
+  - key: cookie_present
+    label: 쿠키 있음
+    width: 80
+  aux_columns:
+  - key: path
+    label: 경로
+  - key: referer
+    semantic: url
+    label: 이전 페이지(Referer)
+    format: url
+  - key: authorization_present
+    label: 로그인 정보 있음
+  - key: client_hints
+    label: 기기 정보 머리글
+  - key: content_type
+    label: 보낸 내용 종류
+  - key: content_length
+    label: 보낸 내용 크기
+  - key: header_complete
+    label: 머리글 전체가 캡처됨
+  - key: client_port
+    label: 요청한 쪽 포트
+    format: number
+  - key: server_address
+    semantic: device
+    label: 서버 주소
+    format: mono
+  - key: server_port
+    label: 서버 포트
+    format: number
+  - key: packet_number
+    label: 패킷 번호
+    format: number
+  - key: source_path
+    semantic: path
+    label: 원본
+    format: path
+  - key: parser_version
+    label: 파서 버전
+    format: mono
+  rules: []

@@ -22,6 +22,7 @@ export const CHAT_KINDS: readonly string[] = [
   "kakaotalk-windows",
   "kakaotalk-macos",
   "mobile-export",
+  "mobile-native",
   // r2 M1: Teams·Slack·Discord·… desktop apps (`chat-message` rows; chat.ts reads them).
   "windows-messenger",
 ];

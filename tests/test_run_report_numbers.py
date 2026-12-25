@@ -222,7 +222,22 @@ class DisclosureTests(unittest.TestCase):
         for expected in ("파일 17개는 후보 목록에 넣지 않았습니다", "지표 후보 600건 중 상한까지만", "현지 시각 4건은", "tshark: 없음"):
             with self.subTest(expected=expected):
                 self.assertIn(expected, shown)
-        self.assertNotIn("YARA", shown)
+        self.assertNotIn("YARA 엔진이 없어", shown)
+
+    def test_every_run_says_that_no_malware_scan_was_made(self) -> None:
+        missing = {"yara": {"available": False, "note": "없음"}, "sleuthkit": {"available": True}}
+        for rule_count, installed in ((0, False), (0, True), (3, False)):
+            with self.subTest(rule_count=rule_count, installed=installed):
+                found = self.found(
+                    indicators={"rule_count": rule_count},
+                    missing_tools={**missing, "yara": {"available": installed}},
+                )
+                [note] = [line for line in found.reading if "악성코드를 검사하지 않았습니다" in line]
+                self.assertEqual("규칙 3개" in note, rule_count == 3)
+                self.assertNotIn("YARA", found.idle_tools)
+        report = run_report(disclosures={**DISCLOSURES, "indicators": {"rule_count": 0}, "missing_tools": missing})
+        self.assertIn("악성코드를 검사하지 않았습니다", report)
+        self.assertNotIn("이번 증거의 결과에는 영향이 없습니다", report)
 
     def test_evidence_path_in_a_collection_note_adds_no_line(self) -> None:
         # WHY: a damaged shadow copy catalog is reported with its evidence path; only Windows refuses a line break in a folder name.

@@ -29,6 +29,10 @@ from tests.search_index_fixture import build_fixture_run, write_kind
 QUESTIONS = {"exec", "usb", "logon", "hidden", "photo", "docs", "mail", "browser", "download", "time"}
 
 
+# WHY: evidence fixture: with Sleuth Kit on the computer a raw image is read by it, which has other limits and lists empty files apart.
+BUILT_IN_READER = patch("rapidtriage.core.disk_image.extraction.missing_raw_image_tools", return_value=["tsk_recover"])
+
+
 def docx(text: str) -> bytes:
     data = BytesIO()
     with zipfile.ZipFile(data, "w") as package:
@@ -98,7 +102,8 @@ def image_run(tmp_path_factory: pytest.TempPathFactory) -> Run:
     )
     image = folder / "kim.dd"
     gen.build_disk_image(image, bulk_files=2, bulk_dirs=1, builder=volume)
-    run_triage_mode(image, mode="fraud", output_dir=folder / "out")
+    with BUILT_IN_READER:
+        run_triage_mode(image, mode="fraud", output_dir=folder / "out")
     return Run(folder / "out")
 
 
@@ -225,7 +230,7 @@ def test_written_documents_and_mail_come_before_text_and_log_files() -> None:
 def test_an_image_that_could_not_be_copied_whole_is_never_reported_as_complete(tmp_path: Path) -> None:
     image = tmp_path / "kim.dd"
     gen.build_disk_image(image, bulk_files=2, bulk_dirs=1)
-    with patch.dict(os.environ, {"RAPIDTRIAGE_NATIVE_MIN_FREE_GB": "99999999"}):
+    with BUILT_IN_READER, patch.dict(os.environ, {"RAPIDTRIAGE_NATIVE_MIN_FREE_GB": "99999999"}):
         summary = run_triage_mode(image, mode="fraud", output_dir=tmp_path / "out")
     assert summary["plan"]["outcome"] == "partial"
     limits = "\n".join(finding.text for finding in collect_disclosures(summary).affecting)

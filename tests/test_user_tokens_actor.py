@@ -31,6 +31,7 @@ from rapidtriage.core.user_tokens import (
     load_user_tokens,
 )
 from tests import no_browser  # noqa: F401 - no test opens a real browser
+from tests.free_port import unused_port
 
 HAS_FASTAPI = True
 try:
@@ -166,13 +167,13 @@ class UserTokenFileTests(unittest.TestCase):
         ):
             with mock.patch.dict(sys.modules, {"uvicorn": fake_uvicorn}):
                 with contextlib.redirect_stdout(out), contextlib.redirect_stderr(err):
-                    self.assertEqual(run_web_server("0.0.0.0", 8899, remote=True), 0)
+                    self.assertEqual(run_web_server("0.0.0.0", unused_port(), remote=True), 0)
             # No single token was generated or exported next to the per-user tokens.
             self.assertNotIn("RAPIDTRIAGE_AUTH_TOKEN", os.environ)
             with self.assertRaisesRegex(RuntimeError, "replaces the single API token"):
-                run_web_server("127.0.0.1", 8899, auth_token="shared-token")
+                run_web_server("127.0.0.1", unused_port(), auth_token="shared-token")
             with self.assertRaisesRegex(RuntimeError, "needs API authentication"):
-                run_web_server("127.0.0.1", 8899, allow_remote_without_auth=True)
+                run_web_server("127.0.0.1", unused_port(), allow_remote_without_auth=True)
         self.assertEqual(captured["host"], "0.0.0.0")
         printed = out.getvalue() + err.getvalue()
         self.assertIn("per-user tokens for 3 users", printed)

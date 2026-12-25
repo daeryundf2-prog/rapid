@@ -250,6 +250,29 @@ export const KIND_COLUMNS: Record<string, KindColumnDef[]> = {
     { header: "이벤트 유형", keys: ["event_type"], width: 130 },
     { header: "출처 도구", keys: ["source_tool"], width: 130 },
   ],
+  "mobile-native": [
+    {
+      header: "내용",
+      keys: [
+        "message_text_preview",
+        "contact_name",
+        "phone_number",
+        "app_name",
+        "ssid",
+        "device_name",
+        "url",
+        "file_name",
+      ],
+      width: 320,
+    },
+    {
+      header: "상대·식별자",
+      keys: ["counterpart", "phone_number", "package", "account_name", "address"],
+      width: 200,
+    },
+    { header: "방향", keys: ["call_type", "direction"], width: 110 },
+    { header: "원본 표", keys: ["source_table"], width: 130 },
+  ],
   "cloud-export": [
     { header: "서비스", keys: ["service"], width: 140 },
     { header: "이벤트 유형", keys: ["event_type"], width: 140 },
@@ -309,6 +332,14 @@ export const KIND_COLUMNS: Record<string, KindColumnDef[]> = {
     { header: "저장 경로", keys: ["save_path", "incoming_dir"], width: 240 },
     { header: "크기", keys: ["total_size", "file_size"], width: 110, bytes: true },
     { header: "올린 바이트", keys: ["uploaded_bytes", "all_time_uploaded_bytes"], width: 110, bytes: true },
+  ],
+  // WHY: evidence rows (artifacts/network_capture): 요청·질의·통신·파일이 한 kind 에 섞인다.
+  "network-capture": [
+    { header: "보낸 쪽", keys: ["client_address"], width: 140 },
+    { header: "받은 쪽", keys: ["server_address"], width: 140 },
+    { header: "브라우저·기기", keys: ["user_agent"], width: 260 },
+    { header: "암호화", keys: ["encryption"], width: 90 },
+    { header: "안내", keys: ["content_note_ko"], width: 240 },
   ],
   // 원격 접속 (windows/remote_access.py): .rdp 설정·캐시·레지스트리 접속 대상·타사 원격 제어.
   // 항목 열이 접속 대상/제품이므로 여기서는 역할·사용자·상대 ID 후보·위험.

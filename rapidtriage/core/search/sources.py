@@ -10,6 +10,7 @@ from ..doc_text.decoding import decode_text_bytes
 from ..docs import build_preview, extract_text
 from ..docs.mail_text import document_hit
 from ..files import CATEGORY_RULES
+from ..files.categories import OTHER_CATEGORY
 from ..image_io import imread_unicode_safe
 from ..search_budget import SourceScan
 from ..textnorm import json_search_text
@@ -195,8 +196,44 @@ def search_files(
             },
         )
         if reached:
+            return matches
+    for index, row in enumerate(iter_output_array(outputs, "files", "inventory", scan=scan)):
+        if not isinstance(row, Mapping):
+            continue
+        if scan is not None and not scan.tick():
+            break
+        match = inventory_match(row, index, keywords, search_options=search_options, plan=plan, scan=scan)
+        if match is not None and bound.add(matches, match):
             break
     return matches
+
+
+def inventory_match(
+    row: Mapping[str, object],
+    index: int,
+    keywords: Sequence[str],
+    *,
+    search_options: Mapping[str, object] | None,
+    plan: Sequence[Mapping[str, object]],
+    scan: SourceScan | None,
+) -> dict[str, object] | None:
+    """The match of a file outside the selected categories: only its path is searched, which is what the case DB indexes of it."""
+    path = str(row.get("path", ""))
+    haystack = json_search_text(json.dumps(path, ensure_ascii=False))
+    matched = match_keywords(haystack, keywords, search_options=search_options, plan=plan, scan=scan)
+    if not matched:
+        return None
+    return {
+        "source": "files",
+        "kind": ",".join(str(item) for item in row.get("categories") or []) or OTHER_CATEGORY,
+        "path": path,
+        "title": str(row.get("name") or Path(path).name),
+        "matched_keywords": matched,
+        "preview": path,
+        "search_match": build_search_match_metadata(haystack, keywords, search_options=search_options),
+        "pointer": f"/inventory/{index}",
+        "metadata": dict(row),
+    }
 
 
 def search_artifacts(

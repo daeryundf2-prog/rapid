@@ -38,6 +38,11 @@ export const FILE_CORE: FieldDef[] = [
   t(["fs_modified_at"], "수정(파일 시스템)", "modified"),
   t(["fs_accessed_at"], "접근(파일 시스템)", "accessed"),
   t(["fs_changed_at"], "MFT 변경", "mft-modified"),
+  t(["fn_created_at"], "$FN 생성", "fn-created"),
+  t(["fn_modified_at"], "$FN 수정", "fn-modified"),
+  t(["fn_accessed_at"], "$FN 접근", "fn-accessed"),
+  t(["fn_mft_modified_at"], "$FN MFT 수정", "fn-mft-modified"),
+  { key: ["fn_times_differ_ko"], label: "$FN과 다른 시각(이름을 만들거나 옮길 때만 바뀌므로 흔함)" },
   t(["modified_at"], "수정(원천 표시 참고)", "modified"),
   { key: ["modified_at_origin", "time_origin"], label: "시각 출처" },
   { key: ["is_deleted", "deletionState"], label: "삭제 여부" },
@@ -133,11 +138,6 @@ export const ZONE_CORE: FieldDef[] = [
   t(["modified_at"], "스트림 수정", "modified"),
 ];
 
-/**
- * 볼륨 쉐도 복사본(VSS) 발견: \System Volume Information의 카탈로그가 알려주는 과거 시점 목록.
- * 블록 재매핑(diff area)은 구현하지 않아 과거 파일 내용은 복원되지 않으며, 그 사실이
- * `block_remap_status` / `shadow_copy_contents_status`로 레코드에 남는다.
- */
 export const VSS_SHADOW_COPY_CORE: FieldDef[] = [
   t(["shadow_copy_created_at"], "쉐도 복사본 생성", "created"),
   { key: ["store_identifier"], label: "쉐도 복사본 식별자(스토어 GUID)", format: "mono" },
@@ -155,9 +155,31 @@ export const VSS_SHADOW_COPY_CORE: FieldDef[] = [
   { key: ["creation_time_status"], label: "생성 시각 해석 상태" },
   { key: ["store_information_status"], label: "스토어 정보 해석 상태" },
   { key: ["shadow_copy_contents_status"], label: "내용 읽기" },
+  { key: ["shadow_deleted_file_count"], label: "지금은 없는 파일 수", format: "number" },
+  { key: ["shadow_changed_file_count"], label: "내용이 달라진 파일 수", format: "number" },
+  { key: ["shadow_uncompared_file_count"], label: "달라졌는지 알 수 없는 파일 수", format: "number" },
   { key: ["block_remap_status"], label: "블록 재매핑" },
   { key: ["block_remap_note"], label: "블록 재매핑 설명" },
   { key: ["catalog_path"], label: "카탈로그 파일", format: "path" },
+];
+
+/** WHY: 증거 출처: 쉐도 복사본에만 있는 옛 파일이 지금 파일과 섞이지 않게 그때와 지금의 값을 따로 적는다. */
+export const VSS_FILE_CORE: FieldDef[] = [
+  t(["shadow_copy_created_at"], "쉐도 복사본 생성", "created"),
+  { key: ["shadow_file_status"], label: "지금 볼륨과 비교" },
+  { key: ["original_path"], label: "그때의 경로", format: "path" },
+  { key: ["size_bytes"], label: "그때의 크기", format: "bytes" },
+  t(["old_modified_at"], "그때의 수정", "modified"),
+  t(["old_created_at"], "그때의 생성", "created"),
+  t(["old_accessed_at"], "그때의 접근", "accessed"),
+  { key: ["shadow_content_status"], label: "옛 내용" },
+  { key: ["shadow_content_note"], label: "옛 내용 참고" },
+  { key: ["shadow_encrypted"], label: "암호화(EFS)" },
+  { key: ["extracted_path"], label: "꺼낸 사본", format: "path" },
+  { key: ["also_in_shadow_copies"], label: "같은 파일이 든 더 오래된 복사본" },
+  { key: ["current_path"], label: "지금 경로", format: "path" },
+  { key: ["current_size_bytes"], label: "지금 크기", format: "bytes" },
+  t(["current_modified_at"], "지금 파일의 수정", "modified"),
 ];
 
 export const VSS_CATALOG_CORE: FieldDef[] = [

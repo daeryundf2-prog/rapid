@@ -56,7 +56,7 @@ STATIC_EXTENSIONS = frozenset(
     }
 )
 REDACTED_CACHE_FIELDS = ("url", "cache_key", "location", "webcache_url_raw", "source_url")
-REDACTED_ROW_PARSERS = frozenset({CACHE_PARSER, "windows-webcachev01-rows"})
+REDACTED_ROW_PARSERS = frozenset({CACHE_PARSER, "windows-webcachev01-rows", "windows-msiecf-index-dat"})
 
 
 class UploadPatternError(ValueError):

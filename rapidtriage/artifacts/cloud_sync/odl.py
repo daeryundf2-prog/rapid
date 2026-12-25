@@ -11,6 +11,7 @@ from collections.abc import Iterator, Mapping
 from .constants import (
     ASCII_RUN_RE,
     CACHE_TOKENS,
+    ENDED_SHARING_RE,
     FILE_NAME_RE,
     GZIP_MAGIC,
     LOG_KEYWORDS,
@@ -185,9 +186,15 @@ def operation_tokens(text: str) -> list[str]:
     return [token.lower() for token in OPERATION_TOKEN_RE.findall(flattened)]
 
 
+def ends_sharing(tokens: list[str]) -> bool:
+    return ENDED_SHARING_RE.search(" ".join(tokens)) is not None
+
+
 def classify_operation(text: str) -> str | None:
     tokens = operation_tokens(text)
     cache_context = any(token in CACHE_TOKENS for token in tokens)
+    if ends_sharing(tokens):
+        return None if cache_context else "unshare"
     for operation, pattern in OPERATION_PATTERNS:
         if operation == "delete" and cache_context:
             continue  # RemoveFromCache / dehydration frees local space; the cloud item stays

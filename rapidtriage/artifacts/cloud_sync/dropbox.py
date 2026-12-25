@@ -21,6 +21,7 @@ from .constants import (
     MAX_SQLITE_BYTES,
     OPERATION_LABELS,
 )
+from .odl import ends_sharing, operation_tokens
 from .sqlite_schema import (
     find_column,
     find_table,
@@ -55,6 +56,8 @@ def dropbox_host_root(data: bytes) -> str | None:
 
 
 def dropbox_operation(event: str, direction: str) -> str | None:
+    if ends_sharing(operation_tokens(event)):
+        return "unshare"
     text = f"{event} {direction}".lower()
     if "delete" in text or "remove" in text:
         return "delete"

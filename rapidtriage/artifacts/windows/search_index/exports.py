@@ -8,6 +8,7 @@ from pathlib import Path
 
 from ....core.models import ArtifactRecord
 from ..._shared import normalize_key
+from ..._text_encoding import encoding_fields
 from ..row_values import first_value
 from .citation import windows_edb_report_citation_manifest
 from .constants import PARSER_VERSION, PROVIDER_NAME, WINDOWS_SEARCH_CAPABILITIES
@@ -71,7 +72,7 @@ def build_search_index_entry(
         "reportability": "triage",
         "source_path": source_path,
         "source_format": source_format,
-        "source_encoding": source_encoding,
+        **encoding_fields(source_encoding),
         "source_hashes": dict(source_hashes),
         "source_index": index,
         "entry_id": entry_id,

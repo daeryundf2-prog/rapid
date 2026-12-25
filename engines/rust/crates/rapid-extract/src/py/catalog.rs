@@ -55,7 +55,7 @@ fn catalog_options(include_deleted: bool) -> Options<'static> {
 /// sweep (`_deleted_mft/...` rows), named exactly as `extract_tree`'s own
 /// `include_deleted=True` names them (the same [`Options`]/`Walker` code both go through).
 /// Writes one JSON Lines row per file to `out_path` and returns
-/// `{"files": int, "bytes": int, "errors": int, "seconds": float}`.
+/// `{"files": int, "bytes": int, "errors": int, "undecoded_compressed_files": int, "seconds": float}`.
 #[pyfunction]
 #[pyo3(signature = (segments, partition_offset, partition_size, out_path, threads=8, include_deleted=false, hash_limit=None))]
 #[allow(clippy::too_many_arguments)]
@@ -89,6 +89,8 @@ pub(super) fn catalog(
     dict.set_item("files", i64::try_from(stats.files).unwrap_or(i64::MAX))?;
     dict.set_item("bytes", i64::try_from(stats.bytes).unwrap_or(i64::MAX))?;
     dict.set_item("errors", i64::try_from(stats.errors).unwrap_or(i64::MAX))?;
+    let undecoded = i64::try_from(stats.undecoded_compressed_files).unwrap_or(i64::MAX);
+    dict.set_item("undecoded_compressed_files", undecoded)?;
     dict.set_item("seconds", stats.seconds)?;
     Ok(dict.unbind())
 }

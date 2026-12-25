@@ -5,7 +5,7 @@ from __future__ import annotations
 import contextlib
 from collections.abc import Mapping, Sequence
 from pathlib import Path
-from urllib.parse import parse_qs, unquote_plus, urlparse
+from urllib.parse import parse_qs, urlparse
 
 from ..._shared import carried_numbers
 from .constants import (
@@ -141,12 +141,12 @@ def classify_url(parsed, title: str, ai_service: str) -> str:
 
 
 def extract_query_hint(url: str) -> str:
-    query = parse_qs(safe_parse_url(url).query, keep_blank_values=False)
+    query = _query_fields(safe_parse_url(url).query)
     for key in QUERY_HINT_KEYS:
         values = query.get(key)
         if not values:
             continue
-        value = unquote_plus(str(values[0])).strip()
+        value = values[0].strip()
         if value:
             return value[:240]
     return ""

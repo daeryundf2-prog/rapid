@@ -60,7 +60,7 @@ SMALL_TYPE_LIST_MAX_ITEMS = 1000
 
 DOC_COLUMNS = (
     "doc_id, group_id, collection, kind, locator, analysis_id, domain, artifact_type, title, path, path_fold, path2, path2_fold, "
-    "ext, size, ts, ts_wall, ts_kind, ts_family, ts_labels, actor, actor_sid, computer, md5, sha1, sha256, text, fields_json, deleted, "
+    "ext, size, ts, ts_wall, ts_day, ts_kind, ts_family, ts_labels, actor, actor_sid, computer, md5, sha1, sha256, text, fields_json, deleted, "
     "sig_mismatch, in_archive, pii_count, truncated"
 )
 DOC_INSERT = f"INSERT INTO search_doc ({DOC_COLUMNS}) VALUES ({', '.join('?' for _ in DOC_COLUMNS.split(','))})"
@@ -112,7 +112,7 @@ class IndexWriter:
         if is_invalid_unicode(display_path):
             fields = {INVALID_UNICODE_FIELD: True, ORIGINAL_PATH_FIELD: display_path, **fields}
         fields_json = json_text(fields, default=str)[:FIELDS_MAX_CHARS] if fields else "{}"
-        for position, (millis, label, labels, wall) in enumerate(times):
+        for position, (millis, label, labels, wall, day) in enumerate(times):
             doc_id = self.next_id
             self.next_id += 1
             extra = [item for item in labels if item != label]
@@ -135,6 +135,7 @@ class IndexWriter:
                     doc.size,
                     millis,
                     wall[:64],
+                    day,
                     label,
                     ts_family(label) if label else "",
                     ",".join(extra),

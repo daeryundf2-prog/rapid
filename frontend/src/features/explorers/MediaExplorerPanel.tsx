@@ -103,6 +103,16 @@ function SetActions({
   );
 }
 
+/** WHY: evidence completeness: The server caps a set: the list, "격자에 이 묶음만" and the selection hold only its first images. */
+function TruncatedNote({ total, shown }: { total: number | undefined; shown: number }) {
+  if (total === undefined || total <= shown) return null;
+  return (
+    <p className="explorer-note" role="note">
+      이미지 {n(total)}건 중 앞 {n(shown)}건만 표시하고 고릅니다.
+    </p>
+  );
+}
+
 function ItemList({
   items,
   label,
@@ -268,6 +278,7 @@ export function MediaExplorerPanel(props: MediaPanelProps) {
           <p className="explorer-note">이미지 아티팩트가 없어 묶을 그룹이 없습니다.</p>
         ) : null}
         {members.error ? <p className="explorer-note error-text">{errorText(members.error)}</p> : null}
+        {memberSet ? <TruncatedNote total={members.data?.path_total} shown={memberSet.paths.length} /> : null}
         {memberSet ? (
           <SetActions set={memberSet} loadedKeys={loadedKeys} onNarrow={onNarrow} onSelect={onSelect} />
         ) : null}
@@ -346,6 +357,7 @@ export function MediaExplorerPanel(props: MediaPanelProps) {
           {similar.data && near.length === 0 ? (
             <p className="explorer-note">거리 {wantedDistance} 이내의 다른 이미지가 없습니다.</p>
           ) : null}
+          <TruncatedNote total={similar.data?.counts.matched} shown={items.length} />
           <ItemList
             label={mode === "related" ? "pHash 근접 이미지" : "유사 사진"}
             items={near.map((item) => ({

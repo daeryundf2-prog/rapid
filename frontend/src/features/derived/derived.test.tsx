@@ -265,8 +265,8 @@ describe("RDP direction · EXIF state · auto logon", () => {
       // + R5 L3 (11: location-url-candidate, browser-analytics-cookie, carved-url-candidate, 6 p2p, 2 android-backup).
       // + R5 L2 (15: startup, banner, Office x2, SSH x5, VM, wallet, AV, wallpaper, credential stores, NTFS volume)
       // + R6 S2 lane A (1: av-product-presence)
-      // + 메모리 분석 행·페이지파일을 크래시 덤프에서 떼어낸 것 (3: memory-row, disk-memory-file, kakaotalk-memory).
-      expect(FALLBACK_CATALOG.families).toHaveLength(180);
+      // WHY: evidence rows: + 메모리 분석 행·페이지파일을 크래시 덤프에서 떼어낸 것 (3: memory-row, disk-memory-file, kakaotalk-memory) + Windows XP (2: network-card, msiecf) + network captures (4) + old files of shadow copies (1: vss-file).
+      expect(FALLBACK_CATALOG.families).toHaveLength(187);
       // 메모리 행은 프로세스·PID·명령줄·연결 주소를 열로 갖고, 덤프 전용 예외 키는 갖지 않는다.
       const memoryCore = familyById("memory-row")?.core_columns.map((c) => c.key) ?? [];
       expect(memoryCore).toContain("process_name");
@@ -522,7 +522,7 @@ describe("DerivedPane (Q-X5 / Q-X12)", () => {
       selected: null,
       loadMore: null,
       focusRows: null,
-      rebuilding: null,
+      rebuilding: {},
       active: null,
     });
     setCatalog(FALLBACK_CATALOG, "server");
@@ -823,7 +823,7 @@ describe("DerivedPane (Q-X5 / Q-X12)", () => {
       expect(calls.some((call) => call.method === "POST" && call.url.endsWith("/analyses"))).toBe(true),
     );
     expect(calls.find((call) => call.method === "POST")?.body).toEqual({ kind: "derived", options: {} });
-    await waitFor(() => expect(useDerivedStore.getState().rebuilding).toBe("a-1"));
+    await waitFor(() => expect(useDerivedStore.getState().rebuilding).toEqual({ [RUN]: "a-1" }));
     expect(getCommand("derived.rebuild")?.disabledReason?.({} as never)).toBe("통합 보기를 만드는 중입니다");
   });
 

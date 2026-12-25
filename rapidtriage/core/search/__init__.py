@@ -18,6 +18,7 @@ from .review_evidence import search_core_accuracy_gates
 from .sources import (
     IMAGE_EXTS,
     MatchLimit,
+    inventory_match,
     normalize_document_extraction_error,
     search_docs,
     search_ocr,
@@ -32,6 +33,7 @@ __all__ = [
     "build_search_match_metadata",
     "compact_json_preview",
     "filter_matches",
+    "inventory_match",
     "is_known_good_search_match",
     "load_run_summary",
     "match_keywords",

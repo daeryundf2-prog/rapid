@@ -126,9 +126,13 @@ class FileCandidate:
     attributes: list[str] = field(default_factory=list)
     attributes_origin: str = ""
     is_deleted: bool | None = None
+    # WHY: Record format: NTFS keeps four more times beside the name. ``fs_*`` are those of $STANDARD_INFORMATION; empty when
+    # the evidence has no $MFT or its record has no $STANDARD_INFORMATION.
+    file_name_times: dict[str, str | None] = field(default_factory=dict)
 
     def to_dict(self) -> dict[str, object]:
         row = asdict(self)
+        row.update(row.pop("file_name_times"))
         if not self.fs_timezone:
             del row["fs_timezone"]
         return flagged(row, self.path)

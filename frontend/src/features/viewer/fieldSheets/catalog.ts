@@ -31,6 +31,7 @@ import {
   MFT_CORE,
   SIGNATURE_MISMATCH_CORE,
   VSS_CATALOG_CORE,
+  VSS_FILE_CORE,
   VSS_SHADOW_COPY_CORE,
   ZONE_CORE,
 } from "./files";
@@ -417,7 +418,7 @@ export const FIELD_SHEETS: readonly FieldSheet[] = [
     id: "mobile",
     label: "통화·단말 기록",
     types: ["mobile-call", "mobile-contact", "mobile-app-usage", "phone-link-call", "phone-link-contact"],
-    kinds: ["mobile-export", "android-apk"],
+    kinds: ["mobile-export", "mobile-native", "android-apk"],
     core: MOBILE_CORE,
   },
   {
@@ -455,6 +456,13 @@ export const FIELD_SHEETS: readonly FieldSheet[] = [
     types: ["vss-shadow-copy"],
     core: VSS_SHADOW_COPY_CORE,
     recordId: ["store_identifier"],
+  },
+  {
+    id: "vss-file",
+    label: "쉐도 복사본의 옛 파일",
+    types: ["vss-file"],
+    core: VSS_FILE_CORE,
+    recordId: ["mft_record_number"],
   },
   {
     id: "vss-store-catalog",

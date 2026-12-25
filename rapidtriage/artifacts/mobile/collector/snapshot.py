@@ -11,7 +11,9 @@ from pathlib import Path
 from typing import BinaryIO
 
 from ....core import collection_index
+from ..._text_encoding import codec_and_errors, detect_text_encoding
 from ..loaders import load_rows
+from ..workbooks import ExportTable, read_sheets
 
 
 class _SourcePath(type(Path())):  # type: ignore[misc]
@@ -71,15 +73,28 @@ class _ExportSnapshot:
         self.path = path
         # WHY: A run-scoped evidence path can cache its resolved target even after the link changes.
         self.target = Path(path).resolve()
+        self.read_errors: list[str] = []
+        self.encoding = ""
+        is_workbook = path.suffix.lower() == ".xlsx"
+        if not is_workbook:
+            self.encoding = detect_text_encoding(lambda: collection_index.open_content(path))
+            codec, codec_errors = codec_and_errors(self.encoding)
         with _open_export(path, self.target) as (stream, self.version):
             reader = _HashingReader(stream)
-            newline = "" if path.suffix.lower() == ".csv" else None
-            with io.TextIOWrapper(io.BufferedReader(reader), encoding="utf-8-sig", errors="replace", newline=newline) as text:
-                self.read_errors: list[str] = []
-                self.rows = load_rows(path, stream=text, errors=self.read_errors)
-                # WHY: rows of an export that breaks half-way must still cite the digest of the whole evidence file.
-                for _chunk in iter(lambda: text.buffer.read(1024 * 1024), b""):
+            if is_workbook:
+                for _chunk in iter(lambda: reader.read(1024 * 1024), b""):
                     pass
+                stream.seek(0)
+                self.tables = read_sheets(stream, self.read_errors)
+                self.rows = [row for table in self.tables for row in table.rows]
+            else:
+                newline = "" if path.suffix.lower() in (".csv", ".tsv") else None
+                with io.TextIOWrapper(io.BufferedReader(reader), encoding=codec, errors=codec_errors, newline=newline) as text:
+                    self.rows = load_rows(path, stream=text, errors=self.read_errors)
+                    # WHY: rows of an export that breaks half-way must still cite the digest of the whole evidence file.
+                    for _chunk in iter(lambda: text.buffer.read(1024 * 1024), b""):
+                        pass
+                self.tables = [ExportTable(rows=self.rows, row_count=len(self.rows))]
             self.hashes = {hasher.name: hasher.hexdigest() for hasher in reader.hashers}
         self.checked_version = self.version
         self.matches = True

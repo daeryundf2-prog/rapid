@@ -9,6 +9,7 @@ from .counts import (
     derive_counts,
 )
 from .disclosures import build_run_disclosures
+from .earlier_extraction import earlier_extraction_warnings
 from .highlights import (
     collect_preferred_candidates,
     summarize_document_hits,
@@ -40,6 +41,7 @@ __all__ = [
     "count_matched_keywords",
     "count_warning_levels",
     "derive_counts",
+    "earlier_extraction_warnings",
     "infer_processing_profile_label",
     "streaming_parser_stage_row",
     "summarize_document_hits",

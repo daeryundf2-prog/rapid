@@ -18,6 +18,8 @@ import type { GridRow } from "../../../contracts/collection";
 import type { ViewerMode, ViewerTarget } from "../../../contracts/viewer";
 import type { Theme } from "../../../state/slices/prefs";
 import { readStoredJson, writeStored } from "../../../state/storage";
+import type { WrittenMark } from "../../review/markVersions";
+import type { UndoEntry } from "../../review/undoLog";
 
 export const POPOUT_CHANNEL = "rapidforensic.viewer";
 export const POPOUT_WINDOW_NAME = "rapidforensic-viewer";
@@ -44,6 +46,8 @@ export const FORWARDED_COMMANDS: ReadonlySet<string> = new Set([
   "review.mark.needs-review",
   "review.mark.bookmark",
   "review.mark.include-in-report",
+  // WHY: verdict windows: A pressed verdict button pressed again (판정 해제).
+  "review.clear",
   // "같은 출처의 다른 행" from the window's toolbar: the main grid filters.
   "navigate.rows-for-source",
 ]);
@@ -63,7 +67,18 @@ export interface PopoutState {
   outputs?: { outputs_id?: string };
 }
 
-export type MainToPopout = PopoutState | { type: "main-closed" } | { type: "run-replaced"; runId: string };
+/** WHY: verdict windows: Mark versions one window wrote: without them the other takes its next write for a conflict. */
+export interface WrittenMessage {
+  type: "written";
+  runId: string;
+  marks: WrittenMark[];
+}
+
+export type MainToPopout =
+  | PopoutState
+  | WrittenMessage
+  | { type: "main-closed" }
+  | { type: "run-replaced"; runId: string };
 
 export interface WindowBounds {
   left: number;
@@ -78,6 +93,10 @@ export type PopoutToMain =
   | { type: "mode"; mode: ViewerMode | undefined }
   | { type: "command"; id: string }
   | { type: "invalidate"; runId: string }
+  | WrittenMessage
+  /** WHY: verdict windows: A mark the window is saving, then its undo entry (null = not saved): one Z line for both windows. */
+  | { type: "marking"; seq: number; runId: string }
+  | { type: "marked"; seq: number; entry: UndoEntry | null }
   /** A route link clicked inside the window (`#/case/…`): the main window opens it. */
   | { type: "navigate"; hash: string }
   | { type: "return" }
@@ -94,9 +113,25 @@ function isTarget(value: unknown): value is ViewerTarget | null {
   );
 }
 
+function isWritten(value: Record<string, unknown>): boolean {
+  return (
+    typeof value.runId === "string" &&
+    Array.isArray(value.marks) &&
+    value.marks.every(
+      (mark) =>
+        isRecord(mark) &&
+        typeof mark.target_type === "string" &&
+        typeof mark.target_id === "string" &&
+        typeof mark.previous_version === "number" &&
+        typeof mark.version === "number",
+    )
+  );
+}
+
 export function isMainToPopout(value: unknown): value is MainToPopout {
   if (!isRecord(value)) return false;
   if (value.type === "main-closed") return true;
+  if (value.type === "written") return isWritten(value);
   if (value.type === "run-replaced") return typeof value.runId === "string";
   return value.type === "state" && isTarget(value.target) && typeof value.tz === "string";
 }
@@ -116,6 +151,21 @@ export function isPopoutToMain(value: unknown): value is PopoutToMain {
       return typeof value.id === "string" && FORWARDED_COMMANDS.has(value.id);
     case "invalidate":
       return typeof value.runId === "string";
+    case "written":
+      return isWritten(value);
+    case "marking":
+      return typeof value.seq === "number" && typeof value.runId === "string";
+    case "marked":
+      return (
+        typeof value.seq === "number" &&
+        (value.entry === null ||
+          (isRecord(value.entry) &&
+            typeof value.entry.runId === "string" &&
+            typeof value.entry.action === "string" &&
+            typeof value.entry.label === "string" &&
+            Array.isArray(value.entry.before) &&
+            Array.isArray(value.entry.after)))
+      );
     case "navigate":
       return isRouteHash(value.hash);
     default:

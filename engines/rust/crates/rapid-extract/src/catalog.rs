@@ -16,7 +16,7 @@ use std::time::Instant;
 
 use crate::extract;
 use crate::extract::{Job, Options};
-use crate::ntfs::{DirectReader, Media, Ntfs};
+use crate::ntfs::{DirectReader, Media, Ntfs, Undecoded};
 use prefetch::read_job;
 use row::{finish_row, Hashers, MAX_PE_HEAD};
 
@@ -32,13 +32,16 @@ pub struct Stats {
     pub files: i128,
     pub bytes: i128,
     pub errors: i128,
+    /// Files whose row has `undecoded_compressed_bytes`.
+    pub undecoded_compressed_files: i128,
     pub seconds: f64,
 }
 
 /// What the single reader sends a hashing worker about one file, in file order.
 enum Piece {
     Data(usize, Vec<u8>),
-    End(usize, Result<(), String>),
+    /// Whether the read succeeded, with the bytes of the file that could not be decoded.
+    End(usize, Result<i128, String>),
 }
 
 /// Queued pieces per hashing worker; with [`STREAM_CHUNK`]-sized pieces this bounds the memory the
@@ -174,6 +177,7 @@ pub fn run<M: Media>(
             let mut out = BufWriter::new(file);
             let mut stats = Stats::default();
             for row in row_rx {
+                stats.undecoded_compressed_files += i128::from(row.undecoded_bytes != 0);
                 if row.error.is_none() {
                     stats.files += 1;
                     stats.bytes += row.size;
@@ -203,6 +207,7 @@ pub fn run<M: Media>(
             base: direct.base,
             size: direct.size,
             refused: None,
+            undecoded: Undecoded::default(),
         };
         for (index, job) in jobs.iter().enumerate() {
             let tx = &senders[index % workers];
@@ -211,10 +216,12 @@ pub fn run<M: Media>(
             } else {
                 job.size
             };
+            reader.undecoded = Undecoded::default();
             let outcome = read_job(&job.stream, read_size, cluster, &mut reader, |chunk| {
                 // A closed worker only happens after the writer failed; its error is reported.
                 let _ = tx.send(Piece::Data(index, chunk.to_vec()));
-            });
+            })
+            .map(|()| reader.undecoded.bytes);
             if tx.send(Piece::End(index, outcome)).is_err() {
                 break;
             }

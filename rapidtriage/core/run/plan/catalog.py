@@ -57,11 +57,11 @@ GROUP_CATALOG: tuple[tuple[str, str, tuple[str, ...]], ...] = (
     ("execution", "실행 흔적", ("windows-execution", "windows-prefetch", "recent-files", *AI_AGENT_LABELS)),
     ("eventlog", "이벤트 로그", ("eventlog",)),
     ("filesystem", "파일시스템·검색 색인", ("windows-filesystem", "windows-search-index")),
-    ("web", "웹·브라우저", ("browser", "p2p")),
+    ("web", "웹·브라우저", ("browser", "p2p", "network-capture")),
     (
         "messaging",
         "메신저·메일",
-        ("email", "kakaotalk-windows", "kakaotalk-macos", "windows-messenger", "mobile-export", "email-clients"),
+        ("email", "kakaotalk-windows", "kakaotalk-macos", "windows-messenger", "mobile-export", "mobile-native", "email-clients"),
     ),
     ("cloud", "클라우드", ("cloud-export", "cloud-sync")),
     ("media-docs", "미디어·문서", ("media-image", "generic-documents", "synthetic-media", "media-player")),

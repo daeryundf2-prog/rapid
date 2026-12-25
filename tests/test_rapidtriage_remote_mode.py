@@ -10,6 +10,7 @@ from unittest.mock import patch
 
 from rapidtriage.cli import build_parser, main, run_web_server
 from tests import no_browser  # noqa: F401 - no test opens a real browser
+from tests.free_port import unused_port
 
 TOKEN_ENV_KEYS = (
     "RAPIDTRIAGE_TOKEN",
@@ -55,7 +56,7 @@ class RemoteModeFlagTests(unittest.TestCase):
     def test_remote_without_token_errors(self) -> None:
         with _clean_token_env():
             with self.assertRaises(RuntimeError) as raised:
-                run_web_server("0.0.0.0", 8899, remote=True)
+                run_web_server("0.0.0.0", unused_port(), remote=True)
         self.assertIn("--remote requires an API token", str(raised.exception))
 
     def test_remote_without_token_cli_errors(self) -> None:
@@ -73,7 +74,7 @@ class RemoteModeFlagTests(unittest.TestCase):
         with _clean_token_env():
             with patch.dict(sys.modules, {"uvicorn": _fake_uvicorn(captured)}):
                 with contextlib.redirect_stderr(stderr):
-                    result = run_web_server("0.0.0.0", 8899, remote=True, auth_token="remote-token")
+                    result = run_web_server("0.0.0.0", unused_port(), remote=True, auth_token="remote-token")
             self.assertEqual(result, 0)
             self.assertEqual(captured["kwargs"]["host"], "0.0.0.0")
             self.assertEqual(os.environ.get("RAPIDTRIAGE_AUTH_TOKEN"), "remote-token")
@@ -91,7 +92,7 @@ class RemoteModeFlagTests(unittest.TestCase):
                 with _clean_token_env(**environment), patch.dict(sys.modules, {"uvicorn": _fake_uvicorn({})}):
                     with contextlib.redirect_stderr(stderr):
                         result = run_web_server(
-                            "0.0.0.0", 8899, remote=True, auth_token=token if source == "argument" else None
+                            "0.0.0.0", unused_port(), remote=True, auth_token=token if source == "argument" else None
                         )
                 self.assertEqual(result, 0)
                 self.assertEqual("easy to guess" in stderr.getvalue(), warned)
@@ -101,30 +102,30 @@ class RemoteModeFlagTests(unittest.TestCase):
         with _clean_token_env(RAPIDTRIAGE_TOKEN="env-remote-token"):
             with patch.dict(sys.modules, {"uvicorn": _fake_uvicorn(captured)}):
                 with contextlib.redirect_stderr(io.StringIO()):
-                    result = run_web_server("0.0.0.0", 8899, remote=True)
+                    result = run_web_server("0.0.0.0", unused_port(), remote=True)
             self.assertEqual(result, 0)
             self.assertEqual(os.environ.get("RAPIDTRIAGE_AUTH_TOKEN"), "env-remote-token")
 
     def test_remote_rejects_allow_remote_without_auth(self) -> None:
         with _clean_token_env():
             with self.assertRaises(RuntimeError) as raised:
-                run_web_server("0.0.0.0", 8899, remote=True, allow_remote_without_auth=True)
+                run_web_server("0.0.0.0", unused_port(), remote=True, allow_remote_without_auth=True)
         self.assertIn("mutually exclusive", str(raised.exception))
 
     def test_default_refusal_unchanged_without_remote(self) -> None:
         with _clean_token_env():
             with self.assertRaises(RuntimeError) as raised:
-                run_web_server("0.0.0.0", 8899)
+                run_web_server("0.0.0.0", unused_port())
         self.assertIn("non-localhost", str(raised.exception))
 
     def test_loopback_remote_still_requires_token(self) -> None:
         with _clean_token_env():
             with self.assertRaises(RuntimeError):
-                run_web_server("127.0.0.1", 8899, remote=True)
+                run_web_server("127.0.0.1", unused_port(), remote=True)
         captured: dict[str, object] = {}
         with _clean_token_env():
             with patch.dict(sys.modules, {"uvicorn": _fake_uvicorn(captured)}):
-                result = run_web_server("127.0.0.1", 8899, remote=True, auth_token="t")
+                result = run_web_server("127.0.0.1", unused_port(), remote=True, auth_token="t")
             self.assertEqual(result, 0)
 
 

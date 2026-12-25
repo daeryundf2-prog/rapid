@@ -1783,7 +1783,7 @@ BUILTIN_QUESTION_PACKS: list[dict[str, object]] = [
         "category": "모바일",
         "keywords": ["통화 목록", "발신", "수신", "부재중", "통화 시간", "연락처"],
         "collections": ["artifacts", "timeline"],
-        "artifact_kinds": ["mobile-android-artifacts", "mobile-ios-backup", "contact", "chat-contact"],
+        "artifact_kinds": ["mobile-call", "mobile-contact", "mobile-android-artifacts", "mobile-ios-backup", "contact", "chat-contact"],
         "references": [
             "MITRE ATT&CK Mobile T1636.002 Protected User Data: Call Log",
             "Android calllog.db / contacts2.db (com.android.providers.contacts)",
@@ -1798,7 +1798,7 @@ BUILTIN_QUESTION_PACKS: list[dict[str, object]] = [
         "keywords": ["갤러리", "사진", "촬영 시각", "스크린샷", "gps"],
         "collections": ["files", "artifacts", "derived"],
         "extensions": ["jpg", "jpeg", "heic", "png", "mp4"],
-        "artifact_kinds": ["media-image", "exif-gps", "mobile-android-artifacts", "mobile-ios-backup"],
+        "artifact_kinds": ["mobile-media", "media-image", "exif-gps", "mobile-android-artifacts", "mobile-ios-backup"],
         "references": [
             "Android /sdcard/DCIM 및 MediaStore 데이터베이스",
             "iOS Photos.sqlite (Media Domain)",
@@ -1826,7 +1826,7 @@ BUILTIN_QUESTION_PACKS: list[dict[str, object]] = [
         "category": "모바일",
         "keywords": ["앱 사용", "실행 시간", "설치", "삭제한 앱", "사용 기록"],
         "collections": ["artifacts", "timeline"],
-        "artifact_kinds": ["android-apk", "android-app-data", "mobile-ios-backup", "chat-app-inventory"],
+        "artifact_kinds": ["mobile-app", "android-apk", "android-app-data", "mobile-ios-backup", "chat-app-inventory"],
         "references": [
             "Android usagestats XML (/data/system/usagestats)",
             "iOS knowledgeC.db App In Focus 이벤트",
@@ -1881,7 +1881,7 @@ BUILTIN_QUESTION_PACKS: list[dict[str, object]] = [
         "keyword_packs": ["network"],
         "keywords": ["검색", "방문 기록", "사파리", "크롬", "북마크", "시크릿"],
         "collections": ["artifacts", "search", "timeline"],
-        "artifact_kinds": ["browser-history", "mobile-ios-backup", "android-app-data"],
+        "artifact_kinds": ["browser-history", "browser-visit", "browser-search", "mobile-ios-backup", "android-app-data"],
         "references": [
             "iOS Safari History.db",
             "Android Chrome History SQLite (com.android.chrome)",

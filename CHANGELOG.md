@@ -4,6 +4,62 @@
 
 ### Added
 
+- The files inside the volume shadow copies of an NTFS image are read (쉐도 복사본의 옛 파일). An extraction compares every shadow
+  copy with the volume as it is now and lists the files that are gone or have other content now, with their path, size, times
+  and SHA-256 of that moment, the time the shadow copy was made, and the present file beside it. The old content is copied to a
+  folder of its own (`_system/vss/files`), never into the tree of present files, and its path is shown with the shadow copy it
+  comes from. Its times are not put on the timeline. Content is given only where it is certain that it is the old one: a block
+  that Windows did not keep, or whose place another file uses now, is listed with the reason and without content. A block
+  list that is damaged, has a gap or lies on sectors the E01 names as damaged or unread leaves that shadow copy and every older
+  one unread, and the run says so. Damaged file records and files that cannot be compared are counted, and encrypted (EFS) files
+  are marked: their copy is cipher text. Limits: the newest 64 shadow copies,
+  20,000 listed files, 1 GiB per file, 4 GiB together. Images extracted by an earlier version need a new output folder.
+- Packet captures (`pcap`, `pcapng`) are recognized by their content, whatever the file name, and read without another tool
+  (`network-capture`, 네트워크 캡처): period, who talked to whom (address, port, size), DNS queries with their answers, and
+  unencrypted HTTP requests with server, address, browser or device (User-Agent) and whether a cookie was sent. Cookie values
+  and tokens are not written. Encrypted conversations are named as unreadable. Damaged places cost only the packets in them, and
+  the report says what is missing. Network Monitor and snoop files are named as captures that are not read.
+- Every file of an NTFS image shows the four times beside its name in the `$MFT` (`$FILE_NAME`: `fn_created_at`,
+  `fn_modified_at`, `fn_mft_modified_at`, `fn_accessed_at`), existing and deleted, without the separate NTFS analysis, and which of
+  them differ from its other four times. The file view says that a difference is common and no proof that times were changed; the
+  report has these times only where the creation times differ. Verdicts made before this release stay with their files.
+- The change journal (`$UsnJrnl`) is searched to its end for created and deleted files, not only for renamed ones: everything in
+  the folders of users and the folder for burning discs, and documents, pictures and programs in application data. Rows show the
+  full path the file had at that moment, also in folders that were renamed or deleted later. Up to 5,000 creations and deletions
+  and 5,000 renames are listed per journal, and the notes say when more were found. Renames in user folders are listed whatever
+  the file type, so the renames of a wiping program appear.
+- A run compares an E01 or raw image with the MD5 and SHA-1 the imaging tool stored for it, inside the E01 or in the FTK Imager
+  text file beside the image (`disk.E01.txt`, `disk.001.txt`), and the report says 같습니다, 다릅니다 or 비교하지 않았습니다.
+  Images up to 128 MiB are always compared; larger ones only with `rapidtriage run --verify-image-hash`, because the whole
+  image is read again. A difference is listed under the limits of the result. So is an E01 whose end is cut off, with the
+  stored hashes in the missing part.
+- Phone databases are read directly from a full file system extraction or an unencrypted iTunes
+  backup (`mobile-native`, 휴대폰 원본 데이터베이스). Android: SMS and MMS (`mmssms.db`), the call
+  log (`calllog.db`) and contacts (`contacts2.db`). iOS: iMessage and SMS (`sms.db`, text kept only
+  in `attributedBody` included), calls and FaceTime (`CallHistory.storedata`) and contacts
+  (`AddressBook.sqlitedb`). Each row names its database, table, row id and the epoch of its time;
+  rows that are only in the WAL are read from a private copy. An unknown direction or other side
+  stays marked unknown. A message or call that a second database of the same phone copied is marked
+  (`is_duplicate`), and one that a vendor export of the evidence holds too (`also_in_export`), so it is
+  not counted twice; records of two phones are never marked as copies of each other. Rows linked by
+  their row number that say something else are no copies: both name the other row and the fields that
+  differ (`content_differs`). A row of Google Messages whose number is not in `mmssms.db` says that it
+  may have been deleted there (`provider_row_status: absent`).
+  iMessage: an unsent message is shown as withdrawn, and the texts before an edit are listed.
+  A password-protected backup, a database that cannot be read, one without a column every known version
+  has and one whose write-ahead log is damaged are named in the run report.
+  Google Messages (`bugle_db`: SMS, MMS and RCS) and Facebook Messenger (`threads_db2`; `msys_database`
+  follows the schema ALEAPP documents and was not checked on a phone) are read as well.
+  Also read are, on Android, installed apps (`packages.xml` and `package-restrictions.xml`, as text
+  or binary XML), the Play Store's list, which shows apps that are no longer installed
+  (`localappstate.db`), saved Wi-Fi networks and names left over from removed ones
+  (`WifiConfigStore.xml`), Bluetooth devices (`bt_config.conf`), accounts, Chrome history and
+  WhatsApp (`msgstore.db`); on iOS, the photo library with capture time, place and trash state
+  (`Photos.sqlite`), Safari visits and searches, known Wi-Fi networks, Bluetooth devices, accounts
+  (`Accounts3.sqlite`), app installs and removals (`mobile_installation.log`) and WhatsApp
+  (`ChatStorage.sqlite`). Samsung Messages, the Samsung call log and the Samsung recycle bins follow
+  the schema ALEAPP documents and were not checked on a Samsung phone; their rows say so. Wi-Fi
+  passwords, Bluetooth link keys and account tokens are never written to a row.
 - A browser or other SQLite database that was copied while a write was unfinished is read instead of
   being refused as damaged. The unfinished write is undone on a private copy, and only when its journal
   is shown to belong to that database; else the stored state is read. The row, the SQLite view, 처리 문제
@@ -42,6 +98,24 @@
   the reviewer bundle's SHA-256 is shown where it is made. `GET /api/runs` adds `problem_counts`;
   `failure` is also set for partial and interrupted runs. 처리 문제 counts each item by its own level:
   a failed result check is an error, and notices are no longer counted as warnings.
+- A `$MFT`, `$I30`, change journal, Recycle Bin or exported stream file that cannot be opened is an error row, no
+  longer an empty result; files the signature check could not open are counted and named.
+- Deleted visits, cookies and searches of `index.dat` and WebCache are marked as deleted records in the timeline, the user
+  activity and the browser tables; a search is dated by a live record when there is one. Missing or damaged `index.dat`
+  records are reported, and one damaged file no longer ends the file system collection.
+- Image extraction recovers the Recycle Bin, user registries, Internet Explorer history and Outlook Express stores of Windows XP
+  before the file limit is spent, as it does for later versions.
+- Search finds files of every category by name, not only those of the selected ones, and `rapidtriage search` prints why a
+  result is not complete (time limit, unread documents) next to the number of matches.
+- Registry: network cards by name, Outlook Express accounts (servers, user name, address; never the password), and the
+  installation time of Windows XP to 8.1 in the timeline.
+- Internet Explorer 4 to 9 `index.dat`: visits, cookies and cache entries, also deleted ones. Weekly history has the local time
+  of the computer only and is shown without a time zone.
+- Recycle Bin of Windows XP and older (`INFO2`, `INFO`): original path, deletion time (UTC), the file in the bin, and whether
+  the item was restored or removed.
+- Collection notes name the stores of old Windows programs that are not read (Outlook Express `.dbx` and `.wab`, Internet
+  Explorer 3 caches, Windows 95-Me registries and `.pwl`), and Chrome or Thunderbird folders at their Windows XP place.
+  Outlook Express folders are listed with their mail folders and newsgroups, not reported as a missing mail client.
 - The viewer finds a word in a whole text file, not only in the 2 MB it shows
   (파일 전체에서 찾기), with progress, cancel and resume; a hit opens in hex at its
   byte offset. `GET /source-search` decodes text files over 2 MB as the viewer
@@ -95,8 +169,10 @@
 - The log of the older Google Drive client (`sync_log.log` of Google Drive and Backup and Sync, with
   rotated files) gives rows for account sign-in and sign-out, files appearing, renamed or deleted in
   the sync folder, finished uploads, downloads and deletions, sharing set and ended, and uploads without a
-  recorded end, with the log's own time zone, the file's MD5 and modified time where logged. Lines in
-  an unknown format are counted on the client's inventory row.
+  recorded end, with the log's own time zone, the file's MD5 and modified time where logged. A deletion
+  in the folder and the use of the share menu name the later line that completed them (`completed_at`,
+  `linked_line`) or say that no completion is recorded. The account row has the first and last sign-in
+  and the sign-out. Lines in an unknown format are counted on the client's inventory row.
 - The FAT and exFAT reader was compared with Sleuth Kit on 17 public images of real sticks, camera cards
   and test volumes (7,363 files). From the NIST Data Leakage media it returns all 5 documents of the
   exFAT stick and all 17 deleted documents of the quick-formatted FAT32 stick, equal by SHA-1. See
@@ -569,6 +645,8 @@
   나누어 색인합니다. 검색 결과와 출력 행은 이전과 같습니다. 실행, 파일 시스템, 메일 행도 Rust로
   기록합니다(`RAPIDTRIAGE_ROW_ENGINE=python`으로 끔). numpy가 CPU 수만큼 예약하던 메모리는
   스레드 하나 몫으로 줄였습니다(`OPENBLAS_NUM_THREADS`를 정하면 그 값을 씁니다).
+- 진행 파일 `rapidtriage-run-progress.json`을 들여쓰기 없이 한 줄로 씁니다. 내용은 같고, 작은 실행의 CPU
+  시간이 약 4분의 1 줄었습니다.
 - 실행 중인 단계가 최근 1분의 속도와 그 단계의 남은 시간을 보여 줍니다. 전체 수를 모르거나 진행이 멈추면
   남은 시간을 적지 않습니다. `rapidtriage run`은 콘솔에서 이 내용을 한 줄로 보여 주고, 진행 파일은
   실행 중인 작업의 `phase`에 수치를 적습니다.
@@ -1058,6 +1136,33 @@
 
 ### Fixed
 
+- Reports and 처리 문제 say that no antivirus or YARA engine scanned the files, so that a result without malware is not read
+  as evidence without malware. The missing YARA program was named as having no effect on the result.
+- Settings files of a phone no longer turn into calls, apps, pages, contacts or files. A row of a mobile export needs
+  columns that belong together: `duration`, `package`, `url` or `path` alone proves nothing. CSV, JSON and XLSX files in
+  the system folders of an Android or iPhone file system are not read as export tables, JSON of an app only for messages,
+  contacts and calls that its own fields show; their number is in the notes of the run. On the public Pixel 3 image 70
+  calls, 33 pages and 28 apps that never existed are gone.
+- The file system of an iPhone (`private/var/mobile`) is recognized as a phone instead of "모바일 추출물 없음".
+- A run says which databases and settings files of a phone nobody read, with their number and names, under 확인할 점, in
+  처리 문제 and on the command line, and its result is no longer 전부 완료. The same holds for an iTunes backup with a
+  password (now `encrypted` instead of `encrypted-or-unknown`) and for `.ufdr`, `.xry`, `.mfdb` and packed UFED dumps.
+- Cellebrite tables name the other side: `Party` / `Parties` with one or more `From:` and `To:` people. A call whose
+  sides stay open is marked `direction-unrecorded` instead of guessed. The XLSX reports of Cellebrite are read sheet by
+  sheet (`sheet_name`, `sheet_row`) and known by their columns, also without a `.ufd` or a metadata file beside them;
+  sheets that are not read are named. Korean column names with one clear meaning (`발신자`, `전화번호`, `통화 시간`) are read.
+- A table named after messages that has only a text and a messaging service (`SMS`, `iMessage`, `WhatsApp`) is read as
+  messages; a JSON named after messages, calls or contacts whose rows give no kind is named in the notes with its columns.
+- MD-RED workbooks are recognized. Only the account sheet has columns known from public material; the other sheets are
+  named with their columns in the notes and are not guessed at.
+- ALEAPP and iLEAPP reports (`_TSV Exports`) are read, with their `Message Timestamp`, `Message Date`, `Call Date`,
+  `Date (UTC)` and similar columns and the people columns of their message modules. A time column with an unknown name is
+  kept in `timestamp_unread_raw` with the status `time-column-unrecognized` instead of leaving the time blank.
+- Facebook Messenger's `threads_db2` was shown as Instagram, and Session as Messenger. The longest app name now decides,
+  and `threads` or `direct messages` alone names no app. In a path of the phone, common words such as `session.db` or
+  `main.db` name no messenger.
+- A ZIP, TAR, 7z or UFD/UFDR file given as the evidence path stops with "먼저 풀어서 나온 폴더를 지정하세요" instead of
+  finishing with 0 files; `run` also refuses any other single file that is no disk image.
 - The Recycle Bin folder is read on Linux and macOS also when it is spelled `$RECYCLE.BIN`.
 - A compressed Prefetch file left undecoded by the run's 256 MiB limit is no longer called damaged; it is marked
   `run-budget-exhausted`, its state not checked. AnyDesk and TeamViewer run times no longer disappear when the Prefetch
@@ -1122,6 +1227,73 @@
   means carries `participants_status`.
 - A Windows 7 sticky note whose text is cut off in the file says so, with both sizes.
 - A Google Drive permission change without a sharing state in the log is a permission change, not a share.
+- KakaoTalk: a UTF-8 or Korean code page `REGEDIT4` export is no longer read as UTF-16, which lost the DeviceInfo and
+  user-ID values. A case folder named after KakaoTalk (`kakaotalk_2024`, `cases\Kakao`) no longer turns every database or
+  AppData picture below it into KakaoTalk data; an evidence root picked inside the KakaoTalk folders is still read.
+- **Files stored compressed by NTFS could be extracted with a wrong end, and so with a wrong hash, without a warning.**
+  The last part (up to 64 KB) stayed packed when its stored size was equal to the rest of the file; the file size was
+  right. In the NIST "Hacking Case" this hit 212 of 2,203 compressed files. Affected were E01, raw and virtual disk images
+  read by the built-in readers (Rust and Python), deleted files and the on-demand tree included, not images extracted
+  with Sleuth Kit. Process such an image again without `--resume` before you rely on the content or hash of a compressed
+  file. The console says so in the 공개 사항 of runs made before. A part that cannot be decoded (damage, or a deleted file
+  that was overwritten) no longer drops the file or shifts what follows: it reads as zeros, and the report and
+  `native_undecoded_compressed` name the file. Compressed alternate data streams are recovered too. A compressed
+  stream whose list of clusters is damaged is left out and counted as an error; the rest of the image is extracted.
+- Windows event logs: group and account management events (4729, 4733, 4799, 4767 and others) name who acted, not the
+  group or account that was changed; lock and unlock (4800, 4801), task registration (106) and Defender detection (1116)
+  rows name their account, 4697 the account the service runs as, and 4740 the calling computer as the workstation instead
+  of as a domain. Event exports in UTF-16 or the Korean code page (CSV, JSON, JSONL) are read.
+- Suspicious commands are found as Windows records them: encoded PowerShell with `.exe`, a path or other options
+  before `-enc` (also `-e`, `-ec`), `IEX(` and `vssadmin.exe`, in event detections and in the typed PowerShell
+  history; the encoded text has to decode. A member added to a universal group (4756, for example Enterprise Admins)
+  is a detection like the other groups.
+- Registry: USB disks that use UASP (most external SSDs) are listed as USB devices with their serial number, and their
+  drive letter where the registry records the device path. A `.reg` string cut at a line break is marked. Autostart
+  commands stored as expandable text in a `.reg` file are shown as text and scored; commands below `RunOnceEx`
+  sections are listed. Windows XP hives give the drive letter of a USB stick, the user of a hive below `Documents and
+  Settings`, the file dialog history and the Search Assistant terms. UserAssist paths of 32-bit Windows show
+  `%PROGRAMFILES%`.
+- Remote Desktop: the computers a user connected to are read from `NTUSER.DAT`, and `.reg` files also give the typed
+  computers and the user name of each server. Older `setupapi.dev.<date>.log` files are read as well.
+- Browsers: WebCache rows lost to damage or limits are reported beside the rows that were read; host entries of the
+  Internet Explorer history name their site; search terms keep `+`, `%` and Korean letters.
+- Mobile exports in the Korean code page or UTF-16 keep their letters, and a mobile, cloud or event export cut inside
+  its last letter is read up to there. Exports that read as UTF-8 and as Korean code page text are marked as
+  uncertain. Use `--resume` to correct the rows of an earlier run.
+- Times that name less than an instant. A document time stored without an offset (LibreOffice, some PDF writers) was shown
+  as UTC, nine hours off in Korea; it now stays the clock the document wrote, also in earlier results. A slash date in an
+  imported event log or Windows Search export (`03/05/2024 10:00:00`) became 5 March UTC in the timeline: an open
+  day/month order is now counted as unreadable, a certain one (`05/25/2024`, `25/05/2024`) is a local time. An offset written as `+09` is applied once.
+  `timeline-export` and the CASE/UCO export no longer turn a recorded day into its midnight, and digits in a time column
+  of an analysis (`20240115`) are no day in the search index. In the chat view a message without a time no longer leaves
+  the others out of order.
+  Times without an offset in remote-control logs, local AI app databases and mailboxes inside a ZIP export, and the local
+  visit time of Internet Explorer, are shown as local instead of UTC; an offset in a log line is applied, and the AnyDesk
+  trace files and columns SQLite fills with `CURRENT_TIMESTAMP` are UTC; TeamViewer log times (`2026/05/14`) reach the
+  timeline. "±5분" and "same time" actions are no longer offered around a day without a time of day.
+  A recorded day now means the same everywhere: a time range that overlaps the day includes it (also `time:` in the
+  search, when the zone of the day is known), it sorts first among the times of that day, and `timeline-export` writes its date (`zone_status: date-only`). The console and the server read the
+  zone of a time from the same declarations, also in earlier results. A timeline made by an earlier version keeps its old
+  times: the run's problem list and `timeline-export` say so, and processing the evidence again applies the new rules. A
+  search index made by an earlier version asks to be rebuilt.
+- Console: undo (Z) takes back the last mark wherever it was made (picture grid selection bar, viewer menu and
+  viewer window, report page, tag menu and tag keys), also one still being saved; before, it undid an older
+  verdict. A mark it cannot take back (earlier state unknown, tag spread by hash, viewer window
+  closed before the answer) is said instead. The viewer window and the main window no longer take each
+  other's marks for another examiner's. A verdict from the separate viewer window marks
+  only the row that window shows, and can be cleared there. A Shift range no longer carries over to other
+  rows after a filter or sort change. Marks from the viewer menu show in the list at once.
+- Console: messages that name only the other party (Android SMS) are one conversation per person and
+  phone, however the number is written, no longer one conversation named after the export file. An outgoing message no longer shows its recipient as the sender.
+  A known account is no longer matched to a SID of another domain by its last number, and the rebuilt event XML
+  shows the process and account that wrote the record. GPS coordinates keep all their digits, a stored NT hash
+  is not hidden behind a missing LM hash, and an uninstall command is not shown as the install location.
+- Console: changing the case closes the analysis dialog and clears the viewer history of the case before.
+  Unsaved viewer notes are kept when the row changes, a saved search opens its results from the tree, and
+  rebuilding the combined view updates its counts, citation and graph.
+- Console: lists that cannot be read say so, with a retry, where they said "not run", "no steps", "not
+  reviewed" or kept searching: analysis history, processing steps, notable items, pictures, chats, folder and
+  registry branches, hex blocks. File extensions the carving dialog cannot use are named instead of dropped.
 - Search: counting several queries in one `search/count` request no longer adds the regex hits of an
   earlier query to a later one or fails on the second query with a hidden hash set or a review condition.
   An incremental index update changes `index.generation` in query and count answers, so result pages,
@@ -1151,15 +1323,29 @@
   Explorer version, volume labels with their serial numbers, and the files that shadow copies and backups
   leave out.
 - A `$R` file of the Recycle Bin is no longer called the content of the deleted file when it is empty, holds only
-  zeros, has another size than recorded, or lies in space that other files use now. The timeline, the run report and
+  zeros, has another size than recorded, or lies in space that other files have used since. The timeline, the run report and
   the case report say which of these it is, and whether other files use all or a part of that space. An emptied folder is
   named by its recovered files, and a file the image extraction cut is an incomplete copy, not an empty one.
-  A header that belongs to the newer file is not a sign of a disguise. Content that was itself deleted and recovered is
+  Content that was itself deleted and recovered is
   named also for an item still in the bin, and a folder that only recovered files brought back is not called there again.
 - A database page of `Windows.edb`, `WebCacheV01.dat`, `SRUDB.dat` or a Windows Mail store that other data was written
   over is reported as unreadable, and each of them says how many of its pages have no checksum.
 - A run says when a copied evidence folder has a `$MFT` but no change journal (`$UsnJrnl`), and names a file system
   it cannot read instead of reporting that `ewfmount` failed.
+- A deleted file whose space a later file took is named. This covers files that were stored compressed, and space of an NTFS volume that a later file used and was then
+  deleted from, when the file times and the order of deletions agree (124 instead of 60 files in the NIST "Data Leakage Case").
+  Where they do not agree, on a volume whose `$LogFile` was reset, on FAT and exFAT, and where only the end of a picture or
+  PDF still fits its extension, the file is marked as possibly overwritten. An overwritten deleted file with content of
+  another kind is marked so and stays a sign of a disguise. The file list, the Recycle Bin rows and the picture, sound and
+  video rows say so on each such file. Deleted files that the built-in reader recovered from NTFS are now listed as
+  deleted; the list called them allocated files of unknown state.
+- A program, picture, PDF, registry hive, event log or gzip archive behind a text, sound or video extension is called a sign of
+  a disguise, as Office files and other archives were. The capture time, camera and place of a HEIC or AVIF picture are found
+  wherever the file keeps them, also past its first 8 MB, and those of a TIFF whose directory pointers have the type IFD.
+  A picture whose camera wrote zeros for lack of a position is no longer put on the map at 0, 0.
+- A carved ZIP or 7z archive ends where its own directory or header says. It ran on to the carving limit, so its size and hash were
+  not those of the archive and most programs could not open the ZIP.
+- A photo recovered without its end has a thumbnail of the part that is there, and a 16-bit grey picture no longer has a white one.
 - The artifact workbook writes a whole number past 15 digits as text also when the source stored it as a decimal number;
   Excel showed zeros for its last digits.
 - A OneDrive or Google Drive folder that holds the evidence copy made every database of the evidence a sync database, and
@@ -1182,6 +1368,8 @@
   and the number is kept as text. The same goes for an infinite number, and for such a number in a CSV cell.
 - A cut or damaged AI chat export (`conversations.json`, `.jsonl`) was left out without a word. The messages before the
   break are kept, and a `collection-error` row names the file. A cut `$MFT` or `$UsnJrnl` JSON export keeps its rows too.
+- OneDrive log and Dropbox history events that end sharing were listed as 공유, or as 삭제 for a removed Dropbox
+  share. They are listed as 공유 해제.
 - Dropbox history events whose name RapidTriage does not know were left out. They are listed as 알 수 없는 동작 with
   their path and time, and the client's inventory row counts them by name.
 - The volume label of an exFAT or FAT card and `$BadBlockFile` of a Mac volume were listed as empty files.

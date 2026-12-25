@@ -53,6 +53,8 @@ class DatabaseRowTests(unittest.TestCase):
             [row["created_at"] for row in rows],
             ["2024-03-05T00:53:20+00:00", "2024-03-05T00:53:20.500000+00:00", "2024-03-05T00:53:20+00:00", "2024-03-05 09:53:20", ""],
         )
+        # WHY: the text names no offset, so 09:53:20 is no UTC time; the numbers are instants.
+        self.assertEqual([row.get("created_at_timezone") for row in rows], [None, None, None, "local-unknown", None])
 
     def test_prompt_and_response_columns_name_the_writer(self) -> None:
         rows = database_rows(

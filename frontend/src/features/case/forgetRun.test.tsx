@@ -1,7 +1,7 @@
 import { useQuery } from "@tanstack/react-query";
 import { cleanup, renderHook, waitFor } from "@testing-library/react";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
-import { NOTHING_TO_UNDO_REASON, undoDisabledReason, useVerdictUndo } from "../../commands/verdict";
+import { undoDisabledReason } from "../../commands/verdict";
 import type { Route } from "../../router";
 import { resetAppStore, useAppStore } from "../../state/store";
 import { derivedOriginOf, useDerivedStore } from "../derived/store";
@@ -13,6 +13,7 @@ import { getSessionNote, noteKey, setSessionNote, useSessionNote } from "../grid
 import { installFetch, jsonResponse, queryWrapper } from "../grid/testSupport";
 import { currentVersion, rememberReviewMarks, resetMarkVersions } from "../review/markVersions";
 import { useReviewToolsUi } from "../review/uiStore";
+import { NOTHING_TO_UNDO_REASON, recordMark, resetUndoLog, undoLastMark } from "../review/undoLog";
 import { fetchSearchPage, resetSearchCursors } from "../search/rows";
 import { rememberRoute, stageRoute } from "../stages/stages";
 import { getViewerTarget, setViewerTarget } from "../viewer/adapter";
@@ -30,7 +31,7 @@ beforeEach(() => {
   resetCaseDbHandles();
   resetMarkVersions();
   resetSearchCursors();
-  useVerdictUndo.getState().clear();
+  resetUndoLog();
 });
 afterEach(() => {
   cleanup();
@@ -89,14 +90,35 @@ describe.each(REIMPORTS)("after a %s", (change) => {
       false,
     );
     useReviewToolsUi.getState().openNotePanel({ runId: RUN, row });
-    useVerdictUndo
-      .getState()
-      .push({ runId: RUN, action: "relevant", label: "관련 있음", before: [row], focusKey: null });
+    await recordMark({ runId: RUN, rows: [row], action: "relevant", label: "관련 있음" }, async () => ({}));
     expect(undoDisabledReason(RUN)).toBeUndefined();
     await replaceRun(change, wrapper);
     expect(undoDisabledReason(RUN)).toBe(NOTHING_TO_UNDO_REASON);
     expect(useReviewToolsUi.getState().noteTarget).toBeNull();
     expect(currentVersion(RUN, target)).toBeUndefined();
+  });
+
+  it("a mark being saved, a Z waiting for it and a mark behind it reach no row of the new result", async () => {
+    installFetch({ "/runs/import": () => jsonResponse(importedJob("first")) });
+    const { wrapper } = mountApp();
+    const mark = { runId: RUN, rows: [row], action: "relevant" as const, label: "관련 있음" };
+    let stored = () => {};
+    const saving = recordMark(
+      mark,
+      () =>
+        new Promise<object>((resolve) => {
+          stored = () => resolve({});
+        }),
+    );
+    const restore = vi.fn(async () => ({ text: "", kept: 0 }));
+    const undo = expect(undoLastMark(RUN, restore)).rejects.toThrow("다시 가져와");
+    const write = vi.fn(async () => ({}));
+    const behind = expect(recordMark(mark, write)).rejects.toThrow("다시 판정");
+    await replaceRun(change, wrapper);
+    stored();
+    await Promise.all([saving, undo, behind]);
+    expect([restore.mock.calls.length, write.mock.calls.length]).toEqual([0, 0]);
+    expect(undoDisabledReason(RUN)).toBe(NOTHING_TO_UNDO_REASON);
   });
 
   it("a note of this session is not shown at the record now in its place", async () => {

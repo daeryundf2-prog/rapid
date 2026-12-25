@@ -49,15 +49,15 @@ def classify_user_activity_key(value: str) -> dict[str, str] | None:
     return None
 
 
-def decode_user_activity_values(key: str, values: Mapping[str, str]) -> dict[str, object]:
+def decode_user_activity_values(key: str, values: Mapping[str, str], *, ansi: bool = False) -> dict[str, object]:
     decoded: dict[str, object] = {}
     lowered_key = key.lower()
     positions = export_mru_positions(lowered_key, values)
     for name, raw_value in sorted(values.items()):
         if name.casefold() in MRU_LIST_NAMES:
             continue
-        cleaned = clean_reg_value(raw_value)
-        payload_bytes = reg_export_hex_to_bytes(cleaned)
+        cleaned = clean_reg_value(raw_value, ansi=ansi)
+        payload_bytes = reg_export_hex_to_bytes(raw_value)
         payload_strings = extract_utf16le_strings(payload_bytes)[:8] if payload_bytes else []
         item: dict[str, object] = {
             "raw": cleaned,

@@ -57,6 +57,7 @@ STATUS_LENGTH_FIELD = "length-field"
 STATUS_LENGTH_FIELD_TRUNCATED = "length-field-truncated"
 STATUS_FOOTER_VALIDATED = "footer-validated"
 STATUS_BOUNDED_NO_FOOTER = "bounded-no-footer"
+STATUS_BOUNDED_HEADER = "bounded-header-candidate"
 STATUS_TEXT_BOUNDARY = "text-boundary"
 
 SILENT_PREFIXES: tuple[str, ...] = ("other-subtype:", "no-structure:")
@@ -665,15 +666,27 @@ def walk_zip(window: bytes) -> Boundary | str:
     """
     eocd = _zip_eocd(window)
     if eocd is not None:
-        position, cd_offset, comment_length = eocd
-        if not _starts_archive(window, cd_offset, position):
+        if not _starts_archive(window, eocd[1], eocd[0]):
             return "no-structure:zip-member-inside-archive"
-        end = position + 22 + comment_length
-        return (end if end <= len(window) else position + 22), STATUS_FOOTER_VALIDATED, "zip-eocd"
+        return _eocd_boundary(window, eocd)
     _names, _contents, complete, last_end, cd_start = _zip_walk(window, ZIP_WALK_MEMBER_LIMIT)
     if complete and cd_start >= 0 and not _starts_archive(window, cd_start, len(window)):
         return "no-structure:zip-member-inside-archive"
     return len(window), STATUS_BOUNDED_NO_FOOTER, "zip-eocd", last_end  # type: ignore[return-value]
+
+
+def _eocd_boundary(window: bytes, eocd: tuple[int, int, int]) -> Boundary:
+    position, _cd_offset, comment_length = eocd
+    end = position + 22 + comment_length
+    return (end if end <= len(window) else position + 22), STATUS_FOOTER_VALIDATED, "zip-eocd"
+
+
+def walk_plain_zip(window: bytes) -> Boundary:
+    """End of any archive by its EOCD; the whole window when it has none, or when the start of the archive is lost."""
+    eocd = _zip_eocd(window)
+    if eocd is not None and _starts_archive(window, eocd[1], eocd[0]):
+        return _eocd_boundary(window, eocd)
+    return len(window), STATUS_BOUNDED_HEADER, "header-only-bounded"
 
 
 def _starts_archive(window: bytes, cd_offset: int, end: int) -> bool:

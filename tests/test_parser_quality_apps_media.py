@@ -14,6 +14,7 @@ import re
 import struct
 import sys
 import tempfile
+import time
 import unittest
 from pathlib import Path
 from unittest.mock import patch
@@ -28,6 +29,7 @@ from rapidtriage.artifacts.media import (
     sniff_image_format,
     steganography_suspicion_profile,
 )
+from rapidtriage.artifacts.media.tiff import parse_tiff_exif
 from rapidtriage.artifacts.synthetic_media import SyntheticMediaProvider
 
 # 8x8 baseline JPEG (APP0 JFIF) generated once with Pillow and frozen here.
@@ -343,6 +345,61 @@ class MediaImageRecordTests(unittest.TestCase):
         self.assertEqual(record.artifact_type, "media-image")
         self.assertEqual(details["decode_status"], "decoder-unsupported-format")
         self.assertTrue(HANGUL_RE.search(details["decode_reason"]))
+
+    def test_the_exif_item_a_heif_file_lists_is_read_wherever_it_lies(self) -> None:
+        """Encoders that store the TIFF block without "Exif\\0\\0", or behind the pixels of a large picture, are valid HEIF."""
+        tiff = camera_tiff(">")
+        ftyp = struct.pack(">I", 0x1C) + b"ftypheic" + b"\x00\x00\x00\x00" + b"mif1heicmiaf"
+        entries = bmff_box(b"infe", b"\x02\x00\x00\x00" + struct.pack(">HH", 1, 0) + b"hvc1\x00") + bmff_box(
+            b"infe", b"\x02\x00\x00\x01" + struct.pack(">HH", 2, 0) + b"Exif\x00"
+        )
+        iinf = bmff_box(b"iinf", b"\x00" * 4 + struct.pack(">H", 2) + entries)
+        for pixels, prefix, item_list in ((100, b"", True), (9 << 20, b"Exif\x00\x00", True), (100, b"", False)):
+            with self.subTest(pixels=pixels, item_list=item_list), tempfile.TemporaryDirectory() as tmp_dir:
+                exif = struct.pack(">I", len(prefix)) + prefix + tiff
+
+                def meta(start: int, items: bytes = iinf if item_list else b"", exif: bytes = exif, pixels: int = pixels) -> bytes:
+                    rows = struct.pack(">HHHII", 1, 0, 1, start, pixels) + struct.pack(">HHHII", 2, 0, 1, start + pixels, len(exif))
+                    return bmff_box(b"meta", b"\x00" * 4 + items + bmff_box(b"iloc", b"\x00" * 4 + b"\x44\x00" + struct.pack(">H", 2) + rows))
+
+                path = Path(tmp_dir) / "photo.heic"
+                path.write_bytes(ftyp + meta(len(ftyp) + len(meta(0)) + 8) + bmff_box(b"mdat", bytes(pixels) + exif))
+                structure = scan_image_structure(path)
+                self.assertEqual(structure["exif_locator"], "heif-exif-item" if item_list else "")
+                if item_list:
+                    self.assertEqual(structure["exif"]["fields"]["datetime_original"], "2024:08:21 22:55:34")
+
+    def test_an_item_list_of_counts_without_fields_does_not_stall(self) -> None:
+        """666 bytes took eight seconds: 100 items of 65,535 extents of no bytes each."""
+        ftyp = struct.pack(">I", 0x1C) + b"ftypheic" + b"\x00\x00\x00\x00" + b"mif1heicmiaf"
+        iinf = bmff_box(b"iinf", b"\x00" * 6)
+        iloc = bmff_box(b"iloc", b"\x00" * 6 + struct.pack(">H", 60_000) + struct.pack(">HHH", 1, 0, 0xFFFF) * 60_000)
+        with tempfile.TemporaryDirectory() as tmp_dir:
+            path = Path(tmp_dir) / "photo.heic"
+            path.write_bytes(ftyp + bmff_box(b"meta", b"\x00" * 4 + iinf + iloc))
+            started = time.process_time()
+            self.assertEqual(scan_image_structure(path)["exif_locator"], "")
+            self.assertLess(time.process_time() - started, 5)
+
+    def test_gps_fields_a_camera_left_at_zero_are_no_place(self) -> None:
+        zero = [(0, 1), (0, 1), (0, 1)]
+        for longitude, status in ((zero, "gps-coordinates-zero-no-fix"), ([(6, 1), (0, 1), (0, 1)], "parsed")):
+            tiff = build_tiff("<", [(0x010F, 2, "Cam")], gps=[(1, 2, "N"), (2, 5, zero), (3, 2, "E"), (4, 5, longitude)])
+            with self.subTest(status=status), tempfile.TemporaryDirectory() as tmp_dir:
+                path = Path(tmp_dir) / "photo.jpg"
+                path.write_bytes(jpeg_with_exif(tiff))
+                details = build_image_record(path).details
+                self.assertEqual(details["exif_gps_profile"]["status"], status)
+                self.assertEqual("gps_latitude" in details, status == "parsed")
+                self.assertEqual("exif-gps-location-candidate" in details["risk_flags"], status == "parsed")
+
+    def test_exif_and_gps_directories_behind_ifd_type_pointers_are_read(self) -> None:
+        """libtiff writes these pointers as type 13 (IFD), not as LONG."""
+        tiff = camera_tiff("<")
+        for tag in (0x8769, 0x8825):
+            tiff = tiff.replace(struct.pack("<HH", tag, 4), struct.pack("<HH", tag, 13))
+        parsed = parse_tiff_exif(tiff, 0, len(tiff))
+        self.assertEqual((parsed["fields"]["datetime_original"], parsed["gps"]["latitude_ref"]), ("2024:08:21 22:55:34", "S"))
 
     def test_non_image_content_is_the_only_unreadable_case(self) -> None:
         with tempfile.TemporaryDirectory() as tmp_dir:

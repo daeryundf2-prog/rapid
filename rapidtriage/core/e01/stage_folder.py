@@ -18,6 +18,7 @@ from ..extraction_failures import (
 from ..extraction_failures.fat_listing import FAT_ENTRY_LOG_NAME, SYSTEM_DIR_NAME
 from ..extraction_failures.stage_files import (
     ADS_DIR_NAME,
+    DELETED_POSSIBLY_REUSED_NAME,
     EXTRACTION_FAILURES_NAME,
     EXTRACTION_INODE_MAP_NAME,
     FLS_LISTING_NAME,
@@ -31,7 +32,7 @@ from .checkpoint import BUILT_IN_READER, SLEUTH_KIT, TOOL_UNKNOWN, recorded_tool
 from .contract import E01ExtractionError
 from .partitions import default_mmls_partition
 
-_BUILT_IN_RECORDS = (E01_CATALOG_FILE_NAME, PLAN_FILE_NAME, STATS_FILE_NAME, SERVER_LOG_NAME)
+_BUILT_IN_RECORDS = (E01_CATALOG_FILE_NAME, DELETED_POSSIBLY_REUSED_NAME, PLAN_FILE_NAME, STATS_FILE_NAME, SERVER_LOG_NAME)
 # WHY: they describe the evidence copies of the folder, whichever tool wrote both, so they go where the copies go.
 _STAGE_RECORDS = (
     SYSTEM_DIR_NAME, ADS_MAP_NAME, ADS_DIR_NAME, LONG_PATH_MAP_NAME, LONG_PATH_DIR_NAME, ZERO_BYTE_LISTING_NAME,

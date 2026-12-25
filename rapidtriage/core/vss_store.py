@@ -19,9 +19,8 @@ learns *that an image carries past points in time* and *when they were taken*:
 * store information of a store metadata file: shadow copy / shadow copy set
   identifier, snapshot context, attribute flags, operating and service machine.
 
-What it does **not** do: the store block list (diff area table) is not decoded,
-so no previous version of a file is reconstructed here. Every row says so in
-``block_remap_status`` -- an empty value is always explained, never guessed.
+The store block list (diff area table) and the old state of the volume are read in
+``core.vss_snapshot``, from the disk image only.
 
 Format reference: libyal libvshadow, "Volume Shadow Snapshot (VSS) format"
 0.0.17 (sections "Volume header", "Catalog", "Catalog entry type 0x02/0x03",
@@ -85,6 +84,9 @@ CONTENT_ZERO_STATUS = "content-all-zero"
 _VSS_COPY_FOLDER = ("_system", "vss")
 VSS_COPY_INDEX_NAME = "vss-metadata.json"
 CATALOG_COPY_NAME = "catalog.bin"
+SHADOW_FILE_LOG_NAME = "shadow_files.jsonl"
+SHADOW_FILE_LOG_VERSION = "shadow-files-v1"
+SHADOW_FILES_DIR = "files"
 
 CATALOG_FILE_NAME_RE = re.compile(r"^\{?3808876b-c176-4e48-b7ae-04046e6cc752\}?$", re.IGNORECASE)
 STORE_FILE_NAME_RE = re.compile(
@@ -128,11 +130,11 @@ ATTRIBUTE_FLAGS = (
     (0x02000000, "VSS_VOLSNAP_ATTR_TXF_RECOVERY"),
 )
 
-# The block list (diff area table) is not decoded: discovery only.
-BLOCK_REMAP_STATUS = "block-remap-not-implemented"
+BLOCK_REMAP_NOT_READ = "not-read"
+BLOCK_REMAP_DECODED = "decoded"
 BLOCK_REMAP_NOTE = (
     "이 행은 쉐도 복사본의 존재와 생성 시각만 확인한 것입니다. "
-    "스토어 블록 목록(diff area table) 디코딩은 구현하지 않았으므로 과거 시점 파일 내용은 복원되지 않습니다."
+    "복사본 안의 파일은 원본 디스크 이미지를 새 출력 폴더로 분석할 때만 읽습니다."
 )
 
 _MIN_PLAUSIBLE_FILETIME = datetime_to_filetime(MIN_PLAUSIBLE)
@@ -320,6 +322,7 @@ def parse_vss_catalog(data: bytes, *, max_shadow_copies: int = MAX_SHADOW_COPIES
             volume_offset = _u64(data, pos + 32)
             file_offsets[volume_offset] = None if volume_offset in file_offsets else pos
     visited: set[int] = set()
+    lost_entries = False
     offset = 0
     while offset + RECORD_BYTES <= scan_length:
         visited.add(offset)
@@ -338,6 +341,7 @@ def parse_vss_catalog(data: bytes, *, max_shadow_copies: int = MAX_SHADOW_COPIES
         result.block_count += 1
         if _parse_catalog_block(block, offset, result, by_identifier, max_shadow_copies):
             break
+        lost_entries = lost_entries or _has_lost_entries(block, by_identifier)
         next_volume_offset = _u64(block, 40)
         if next_volume_offset == 0:
             # Retain the malformed trailing-header diagnostic, without decoding
@@ -354,9 +358,24 @@ def parse_vss_catalog(data: bytes, *, max_shadow_copies: int = MAX_SHADOW_COPIES
             result.status = "truncated-linked-block"
             break
         offset = next_offset
+    if result.status == "parsed" and lost_entries:
+        result.status = "lost-entries"
     if result.status == "parsed" and not result.shadow_copies:
         result.status = "no-shadow-copies"
     return result
+
+
+def _has_lost_entries(block: bytes, by_identifier: Mapping[str, CatalogEntry]) -> bool:
+    """Whether zeros stand between the entries of ``block`` (an unused entry has a type of its own), or a store is located that
+    no entry describes: a sector of the catalog is gone."""
+    ended = False
+    for offset in range(RECORD_BYTES, len(block) - RECORD_BYTES + 1, RECORD_BYTES):
+        entry_type = _u64(block, offset)
+        if entry_type == ENTRY_TYPE_EMPTY:
+            ended = True
+        elif ended or (entry_type == ENTRY_TYPE_STORE_LOCATION and _guid(block, offset + 16) not in by_identifier):
+            return True
+    return False
 
 
 def _parse_catalog_block(
@@ -374,7 +393,7 @@ def _parse_catalog_block(
         absolute = block_offset + entry_offset
         entry_offset += RECORD_BYTES
         if entry_type == ENTRY_TYPE_EMPTY:
-            return False  # trailing empty entries: rest of the block is unused
+            continue
         if entry_type == ENTRY_TYPE_UNUSED:
             result.unused_entry_count += 1
             continue
@@ -605,6 +624,8 @@ class VssVolumeCopy:
     store_paths: Mapping[str, Path]
     method: str
     reason: str
+    shadow_files: Mapping[str, object] | None
+    """What came of reading the files inside the shadow copies; None in the output of an earlier version."""
 
 
 def load_vss_volume_copy(root: Path) -> VssVolumeCopy | None:
@@ -620,4 +641,5 @@ def load_vss_volume_copy(root: Path) -> VssVolumeCopy | None:
         store_paths={identifier: folder / name for identifier, name in index["stores"].items()},
         method=index["method"],
         reason=index["reason"],
+        shadow_files=index.get("shadow_files"),
     )

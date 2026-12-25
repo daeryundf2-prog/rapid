@@ -127,6 +127,10 @@ export const TYPE_LABEL_OVERRIDES: Readonly<Record<string, string>> = {
   "p2p-search-term": "P2P 검색어",
   "p2p-client-config": "P2P 클라이언트 설정",
   "p2p-parse-error": "P2P 읽기 오류",
+  "network-capture-file": "네트워크 캡처 파일",
+  "network-conversation": "네트워크 통신",
+  "network-dns-query": "DNS 질의",
+  "network-http-request": "HTTP 요청(네트워크 캡처)",
   // 실제 사건 수집에서 행이 나왔는데 유형 열에 기계 ID 가 그대로 찍히던 것들.
   // 뜻은 전부 수집기 소스에서 확인했다.
   "desktop-ai-app-artifact": "데스크톱 AI 앱 흔적", // generic.py:2460 desktop-ai-app-inventory

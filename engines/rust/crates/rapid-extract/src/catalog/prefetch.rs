@@ -2,7 +2,7 @@
 
 use std::collections::VecDeque;
 
-use crate::ntfs::{Res, Run, Stream, VolRead};
+use crate::ntfs::{Res, Run, Stream, Undecoded, VolRead};
 
 /// Largest single prefetch read [`merge_within`] will produce.
 pub const MAX_MERGE: i128 = 64 << 20;
@@ -94,6 +94,10 @@ impl<V: VolRead> VolRead for Prefetched<'_, V> {
 
     fn refuse(&mut self, message: String) -> String {
         self.inner.refuse(message)
+    }
+
+    fn undecoded(&mut self) -> &mut Undecoded {
+        self.inner.undecoded()
     }
 }
 
@@ -224,7 +228,7 @@ mod tests {
         assert_eq!(merged, vec![(0, MAX_MERGE), (MAX_MERGE, 10)]);
     }
 
-    struct Mem(Vec<u8>);
+    struct Mem(Vec<u8>, Undecoded);
 
     impl VolRead for Mem {
         fn vread(&mut self, offset: i128, len: i128, _metadata: bool) -> Res<Vec<u8>> {
@@ -238,13 +242,16 @@ mod tests {
         fn refuse(&mut self, message: String) -> String {
             message
         }
+        fn undecoded(&mut self) -> &mut Undecoded {
+            &mut self.1
+        }
     }
 
     /// `read_job` (the merged/prefetched path) must return byte-for-byte what `Stream::read`
     /// itself returns, for every data-run shape the extraction walk meets: contiguous, fragmented,
     /// sparse, and a run that reaches past the volume (truncation at the volume's end).
     fn assert_matches_stream_read(runs: Vec<Run>, size: i128, cluster: i128, media: Vec<u8>) {
-        let mut vol = Mem(media);
+        let mut vol = Mem(media, Undecoded::default());
         let stream = Stream::runlist(runs, size, cluster);
         let expected = stream.read(&mut vol, 0, size).unwrap();
         let mut out = Vec::new();

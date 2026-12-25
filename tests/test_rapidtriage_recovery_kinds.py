@@ -40,7 +40,11 @@ from rapidtriage.core.recovery import (
     normalize_candidate_kind,
     recovery_record_from_payload,
 )
-from rapidtriage.core.timeline.artifact_events import extract_artifact_events
+from rapidtriage.core.timeline.artifact_events import (
+    build_artifact_summary,
+    extract_artifact_events,
+)
+from rapidtriage.core.timeline.report import ActivityCounts
 from rapidtriage.core.triage_rules.catalog import load_catalog
 
 RECYCLE_BODY_LABELS = next(
@@ -331,6 +335,30 @@ class FilesystemRecoveryTests(unittest.TestCase):
             self.assertIn(said, details["paired_payload_hash_note_ko"])
             self.assertIn(said, RECYCLE_BODY_LABELS[status])
 
+    def test_a_body_that_another_deleted_file_may_have_overwritten_says_so_everywhere(self) -> None:
+        original = "C:\\Users\\kim\\flower.jpg"
+        cases = ((b"twelve bytes", "free", "possibly-reused"), (bytes(12), "free", "zero-filled"), (b"short", "free", "size-mismatch"), (b"twelve bytes", "partly-reused", "partly-reused"))
+        for body, content, status in cases:
+            with self.subTest(status), tempfile.TemporaryDirectory() as tmp_dir:
+                index = (1).to_bytes(8, "little") + (12).to_bytes(8, "little") + (130_717_015_020_000_000).to_bytes(8, "little")
+                swept = Path(tmp_dir) / "fs" / "_deleted_mft"
+                swept.mkdir(parents=True)
+                (swept / "74757-$IKXD1U3.jpg").write_bytes(index + original.encode("utf-16le").ljust(520, b"\x00"))
+                (swept / "74700-$RKXD1U3.jpg").write_bytes(body)
+                write_deleted_log(Path(tmp_dir), "mft", [logged("74700-$RKXD1U3.jpg", content=content, possibly_reused_clusters=1)])
+                [record] = collect_recycle_bin_artifacts(swept.parent)
+                row = record.details
+                self.assertEqual(row["recycle_body_status"], status)
+                counts = ActivityCounts()
+                counts.add({"details": {**row, "artifact_type": "recycle-bin-entry"}})
+                texts = (
+                    RECYCLE_BODY_LABELS[status],
+                    build_artifact_summary("recycle-bin-entry", record.path, row),
+                    "\n".join(counts.lines()),
+                )
+                self.assertEqual(["덮였을 가능성" in text for text in texts], [status == "possibly-reused"] * 3)
+                self.assertEqual("may have written it last" in row["recovery"]["limitations"][0], status == "possibly-reused")
+
     def test_an_unreadable_index_does_not_make_an_empty_body_present(self) -> None:
         for body, status in ((b"", "empty"), (bytes(9), "zero-filled"), (b"something", "present")):
             with self.subTest(status=status), tempfile.TemporaryDirectory() as tmp_dir:
@@ -497,7 +525,7 @@ class FilesystemRecoveryTests(unittest.TestCase):
             self.assertEqual((row["recycle_body_status"], row["recovered_folder_file_count"], row["paired_payload_path"]), ("folder-files", 4, ""))
             self.assertIn("파일 4개를 복구함", row["said"])
             self.assertNotIn("본문 있음", row["said"])
-            for said in ("(원래 내용 아님) 1개", "일부를 다른 파일이 쓰는 것 1개", "확인하지 못한 것 1개"):
+            for said in ("(원래 내용 아님) 1개", "일부를 나중에 다른 파일이 쓴 것 1개", "확인하지 못한 것 1개"):
                 self.assertIn(said, row["said"])
 
         def with_a_live_file(root: Path) -> None:

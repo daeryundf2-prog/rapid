@@ -40,6 +40,7 @@ from rapidtriage.core.docs import scan_document_candidates
 from rapidtriage.core.files import iter_evidence_paths
 from rapidtriage.core.jobs import RunJobStore
 from tests import no_browser  # noqa: F401 - no test opens a real browser
+from tests.free_port import unused_port
 
 TOKEN = "remote-path-test-token"
 ROOTS_ENV = "RAPIDTRIAGE_ANALYSIS_ROOTS"
@@ -729,7 +730,7 @@ class RemoteModeRequiresRootsTests(unittest.TestCase):
 
     def test_remote_without_roots_refuses_to_start(self) -> None:
         with self.assertRaises(RuntimeError) as raised:
-            run_web_server("127.0.0.1", 8899, remote=True, auth_token="t" * 32)
+            run_web_server("127.0.0.1", unused_port(), remote=True, auth_token="t" * 32)
         self.assertIn(ROOTS_ENV, str(raised.exception))
         self.assertIn(OUTPUT_ROOTS_ENV, str(raised.exception))
 
@@ -737,7 +738,7 @@ class RemoteModeRequiresRootsTests(unittest.TestCase):
         os.environ[ROOTS_ENV] = "relative/evidence"
         os.environ[OUTPUT_ROOTS_ENV] = str(self.base)
         with self.assertRaises(RuntimeError) as raised:
-            run_web_server("127.0.0.1", 8899, remote=True, auth_token="t" * 32)
+            run_web_server("127.0.0.1", unused_port(), remote=True, auth_token="t" * 32)
         self.assertIn(ROOTS_ENV, str(raised.exception))
         self.assertNotIn(OUTPUT_ROOTS_ENV, str(raised.exception))
 
@@ -755,7 +756,7 @@ class RemoteModeRequiresRootsTests(unittest.TestCase):
             contextlib.redirect_stdout(io.StringIO()),
             contextlib.redirect_stderr(io.StringIO()),
         ):
-            self.assertEqual(run_web_server(host, 8899, **kwargs), 0)
+            self.assertEqual(run_web_server(host, unused_port(), **kwargs), 0)
         return captured["host"]
 
     def test_every_non_loopback_bind_without_roots_refuses_to_start(self) -> None:

@@ -21,7 +21,13 @@ export interface ViewerSession {
 }
 
 function fresh(): ViewerSession {
-  return { history: new TargetHistory(), rows: new Map(), userMode: null, restoredMode: false, find: null };
+  return {
+    history: new TargetHistory(),
+    rows: new Map(),
+    userMode: null,
+    restoredMode: false,
+    find: null,
+  };
 }
 
 let session = fresh();

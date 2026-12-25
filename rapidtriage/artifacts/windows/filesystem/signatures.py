@@ -48,13 +48,15 @@ CONTENT_MAGIC_RULES: tuple[tuple[str, int, tuple[bytes, ...]], ...] = (
 )
 
 
+_KINDS_WITH_LETTERS = frozenset({WINDOWS_PE_KIND, "windows-registry-hive", "windows-minidump"})
 # WHY: File format: the header of a PDF is a line of its own; "%PDF-" alone also stands in scripts and documents about PDF.
 PDF_HEADER_LINE = re.compile(rb"%PDF-[12]\.\d[ \t]*[\r\n]")
 
 
-def is_text_that_starts_with_mz(sample: bytes) -> bool:
-    # WHY: File format: an MZ header has 64 bytes with binary fields, so a text that begins with "MZ" is no program.
-    return sample[:2] == b"MZ" and len(sample) > 2 and looks_like_text(sample)
+def is_text_with_a_binary_magic(sample: bytes) -> bool:
+    # WHY: File format: a program, a registry hive and a minidump have headers with binary fields, so a text that begins
+    # with these letters is none of them.
+    return any(sample.startswith(magic) and len(sample) > len(magic) for magic in (b"MZ", b"regf", b"MDMP")) and looks_like_text(sample)
 
 
 def sniff_content_kind(blob: bytes) -> dict[str, object]:
@@ -69,10 +71,10 @@ def sniff_content_kind(blob: bytes) -> dict[str, object]:
     if not length:
         return {"kind": "empty", "basis": "heuristic", "signature_hex": "", "entropy": 0.0, "zero_ratio": 0.0}
     zero_ratio = round(sample.count(0) / length, 4)
-    text = is_text_that_starts_with_mz(sample)
+    text = is_text_with_a_binary_magic(sample)
     for kind, offset, magics in CONTENT_MAGIC_RULES:
         for magic in magics:
-            if sample[offset : offset + len(magic)] == magic and not (text and kind == WINDOWS_PE_KIND):
+            if sample[offset : offset + len(magic)] == magic and not (text and kind in _KINDS_WITH_LETTERS):
                 return {
                     "kind": kind,
                     "basis": "magic",
@@ -175,7 +177,7 @@ def _blob_stats_native() -> object | None:
 
 
 def detect_file_signature(blob: bytes) -> dict[str, object] | None:
-    if is_text_that_starts_with_mz(blob):
+    if is_text_with_a_binary_magic(blob):
         return None
     for entry in FILE_SIGNATURES:
         signatures = entry["signature"]

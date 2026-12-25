@@ -21,6 +21,7 @@ from .case_db.schema import artifact_row_data_json, get_schema_version
 from .docs import write_result
 from .evidence_text import flagged, stored_path
 from .filetime import LOCAL_TIMEZONE_LABELS, is_date_only
+from .timeline.times import DATE_ONLY_NOTE
 
 __all__ = [
     "CASE_UCO_CONTEXT",
@@ -182,7 +183,11 @@ def _event_node(row: Mapping[str, object]) -> dict[str, object]:
     }
     timestamp = _iso_literal(row["timestamp"])
     if timestamp:
-        node["uco-action:startTime"] = timestamp
+        # WHY: evidence time: the case database keeps a recorded day as its midnight; only the timeline's note tells it from a recorded 00:00.
+        if DATE_ONLY_NOTE.strip() in str(row["description"] or "") and timestamp["@value"][10:19] == "T00:00:00":
+            node["rapidtriage:startDate"] = {"@type": "xsd:date", "@value": timestamp["@value"][:10]}
+        else:
+            node["uco-action:startTime"] = timestamp
         # The time's zone basis travels with it: a wall clock of undetermined zone
         # (local-unknown) is written as recorded and must not be read as UTC.
         zone = str(row.get("timezone") or "")

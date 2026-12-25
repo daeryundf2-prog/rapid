@@ -142,6 +142,14 @@ def isolated_rows(
         )
 
 
+def isolated_files(
+    provider: str, paths: Iterable[Path], collect: Callable[[Path], Iterable[ArtifactRecord]], *, subject_ko: str = "이 파일을"
+) -> Iterator[ArtifactRecord]:
+    """:func:`isolated_rows` of ``collect(path)`` for every path: a file that fails is one row, and the next one is read."""
+    for path in paths:
+        yield from isolated_rows(provider, path, lambda path=path: collect(path), subject_ko=subject_ko)
+
+
 def collect_homes(
     provider: str,
     parent: Path,

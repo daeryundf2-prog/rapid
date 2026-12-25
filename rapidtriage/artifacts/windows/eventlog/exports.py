@@ -3,12 +3,15 @@
 from __future__ import annotations
 
 import csv
+import hashlib
+import io
 import itertools
 import json
 import re
 import xml.etree.ElementTree as ET
 from collections.abc import Iterable, Mapping
 from pathlib import Path
+from typing import BinaryIO
 
 from ....core.evidence_json import evidence_json
 from ....core.json_safe import escape_lone_surrogates
@@ -19,6 +22,13 @@ from ....core.safe_xml import (
     safe_xml_parse,
 )
 from ..._shared import CSV_EXTRA_FIELDS_KEY, JSON_READ_ERRORS, file_hashes, local_name
+from ..._text_encoding import (
+    UNCERTAIN_UTF8,
+    codec_and_errors,
+    detect_stream_encoding,
+    encoding_fields,
+    is_damaged,
+)
 from ..legacy_evt import EvtFormatError, iter_evt_records
 from .constants import (
     EVENT_EXPORT_IDENTITY_PROBE_ROWS,
@@ -309,10 +319,15 @@ def collect_csv_events(
 ) -> Iterable[ArtifactRecord]:
     """Rows of an exported CSV file; a read/decode error is recorded in ``stats``."""
     stats = stats if stats is not None else {}
-    source_hashes = file_hashes(path)
     try:
-        with path.open("r", encoding="utf-8-sig", newline="") as handle:
-            reader = csv.DictReader(handle, restkey=CSV_EXTRA_FIELDS_KEY)
+        with path.open("rb") as stream:
+            digest = hashlib.sha256()
+            for chunk in iter(lambda: stream.read(1024 * 1024), b""):
+                digest.update(chunk)
+            source_hashes = {"sha256": digest.hexdigest()}
+            encoding = _export_encoding(stream, stats)
+            stream.seek(0)
+            reader = csv.DictReader(io.TextIOWrapper(stream, encoding=encoding, newline=""), restkey=CSV_EXTRA_FIELDS_KEY)
             # JSON 쪽과 같은 이유: 머리글에 이벤트 신원이 하나도 없으면 이벤트 내보내기가 아니다.
             if reader.fieldnames and not mapping_has_event_identity(dict.fromkeys(reader.fieldnames)):
                 stats["skipped_without_event_identity"] = True
@@ -333,6 +348,18 @@ def collect_csv_events(
                 yield event_record(path, artifact_type, details)
     except (OSError, UnicodeError, csv.Error) as exc:
         record_export_read_error(stats, exc)
+
+
+def _export_encoding(stream: BinaryIO, stats: dict[str, object]) -> str:
+    """Codec of an exported text file; what it is, if not certainly UTF-8, is recorded in ``stats``.
+
+    A damaged file is read up to the damage, which the strict codec reports.
+    """
+    encoding = detect_stream_encoding(stream)
+    codec, _errors = codec_and_errors(encoding)
+    if codec != "utf-8-sig" or encoding == UNCERTAIN_UTF8:
+        stats["source_encoding"] = codec if is_damaged(encoding) else encoding
+    return codec
 
 
 def record_export_read_error(stats: dict[str, object], exc: BaseException) -> None:
@@ -388,6 +415,8 @@ def build_eventlog_export_file_record(path: Path, *, stats: Mapping[str, object]
         "export_missing_row_count": None if error_type else failed,
         "export_missing_row_count_status": "unknown-read-error" if error_type else "exact",
     }
+    if stats.get("source_encoding"):
+        details.update(encoding_fields(str(stats["source_encoding"])))
     xml_shape = str(stats.get("xml_shape") or "")
     # An .xml that is not an event log at all stays apart from an event log
     # export that is damaged (ParseError): both are reported, for different
@@ -430,13 +459,15 @@ def iter_json_rows(path: Path, stats: dict[str, object]) -> Iterable[tuple[int |
     no rows, as when it is read whole.
     """
     try:
-        if error := utf8_error(path):
+        with path.open("rb") as stream:
+            encoding = _export_encoding(stream, stats)
+        if encoding == "utf-8-sig" and (error := utf8_error(path)):
             stats.update(error_type="UnicodeDecodeError", error=error)
             return
         if path.suffix.lower() in {".jsonl", ".ndjson"}:
-            yield from _iter_json_lines(path, stats)
+            yield from _iter_json_lines(path, stats, encoding)
             return
-        rows = _event_list(path)
+        rows = _event_list(path, encoding)
         for element, row in enumerate(rows):
             if isinstance(row, Mapping):
                 yield None, row
@@ -464,8 +495,8 @@ def _names_other_fields(text: str) -> bool:
     return bool(keys) and EVENT_IDENTITY_KEYS.isdisjoint(keys)
 
 
-def _iter_json_lines(path: Path, stats: dict[str, object]) -> Iterable[tuple[int, Mapping[str, object]]]:
-    with path.open("r", encoding="utf-8-sig") as handle:
+def _iter_json_lines(path: Path, stats: dict[str, object], encoding: str) -> Iterable[tuple[int, Mapping[str, object]]]:
+    with path.open("r", encoding=encoding) as handle:
         for line_number, line in enumerate(handle, 1):
             line = line.strip()
             if not line:
@@ -482,14 +513,14 @@ def _iter_json_lines(path: Path, stats: dict[str, object]) -> Iterable[tuple[int
                 record_export_row_failure(stats, {"line": line_number, "error": "not a JSON object"})
 
 
-def _event_list(path: Path) -> Iterable[object]:
+def _event_list(path: Path, encoding: str) -> Iterable[object]:
     """The event elements of a JSON export; small, damaged or listless files are parsed whole."""
-    if path.stat().st_size > JSON_WHOLE_READ_BYTES:
+    if encoding == "utf-8-sig" and path.stat().st_size > JSON_WHOLE_READ_BYTES:
         try:
             return iter_event_list(path, find_event_list(path))
         except NotStreamable:
             pass
-    payload = evidence_json(path.read_text(encoding="utf-8-sig"))
+    payload = evidence_json(path.read_text(encoding=encoding))
     if isinstance(payload, list):
         return payload
     if isinstance(payload, Mapping):

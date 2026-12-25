@@ -16,11 +16,12 @@ from ....core.recovery import (
     CANDIDATE_KIND_EXISTING,
     build_recovery_record,
 )
+from ..._coverage import isolated_files
 from ..._shared import flag_names
 from ..._walk import sorted_evidence_files
 from ..common import build_forensic_review
 from .constants import NTFS_FILE_ATTRIBUTE_NAMES, PARSER_VERSION, PROVIDER_NAME
-from .source_files import file_hashes, read_prefix
+from .source_files import read_hashed_prefix
 
 INDX_SCAN_LIMIT = 64 * 1024 * 1024
 INDX_ENTRY_LOCATOR_MIN_BYTES = 0x52  # entry header + $FILE_NAME header: enough to see the entry
@@ -55,25 +56,26 @@ def indx_directory_name(path: Path) -> str:
 
 def collect_ntfs_indx_artifacts(root: Path) -> Iterable[ArtifactRecord]:
     """``$I30`` index buffers: allocated entries plus the deleted names left in node slack."""
-    for path in sorted_evidence_files(root):
-        if not path.is_file() or not is_native_indx_path(path):
-            continue
-        try:
-            source_size = path.stat().st_size
-        except OSError:
-            continue
-        blob = read_prefix(path, INDX_SCAN_LIMIT)
-        source_hashes = file_hashes(path)
-        directory_name = indx_directory_name(path)
-        if not has_indx_signature(blob):
-            empty = IndxScan(source_size=source_size, scan_bytes=len(blob))
-            empty.scan_truncated = source_size > len(blob)
-            yield build_indx_inventory_record(path, [], empty, source_hashes, directory_name)
-            continue
-        rows, scan = parse_indx_blob(blob, source_size=source_size)
-        yield build_indx_inventory_record(path, rows, scan, source_hashes, directory_name)
-        for index, row in enumerate(rows):
-            yield build_indx_entry_record(path, row, index, scan, source_hashes, directory_name)
+    yield from isolated_files(PROVIDER_NAME, filter(is_native_indx_path, sorted_evidence_files(root)), _indx_file_rows)
+
+
+def _indx_file_rows(path: Path) -> Iterable[ArtifactRecord]:
+    if not path.is_file():
+        return
+    source_size = path.stat().st_size
+    blob, source_hashes, refusals = read_hashed_prefix(path, INDX_SCAN_LIMIT)
+    directory_name = indx_directory_name(path)
+    if not has_indx_signature(blob):
+        empty = IndxScan(source_size=source_size, scan_bytes=len(blob))
+        empty.scan_truncated = source_size > len(blob)
+        yield build_indx_inventory_record(path, [], empty, source_hashes, directory_name)
+        yield from refusals
+        return
+    rows, scan = parse_indx_blob(blob, source_size=source_size)
+    yield build_indx_inventory_record(path, rows, scan, source_hashes, directory_name)
+    for index, row in enumerate(rows):
+        yield build_indx_entry_record(path, row, index, scan, source_hashes, directory_name)
+    yield from refusals
 
 
 def indx_name_left_index(row: Mapping[str, object]) -> bool:

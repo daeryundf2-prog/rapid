@@ -28,6 +28,21 @@ export function hasEventRecord(
   return text(fields.event_id) !== "" || eventDataOf(fields) !== null;
 }
 
+// WHY: evidence: `process_id` / `user_sid` name the process and account the event is about; System/Execution and System/Security name the ones that logged it, which the parser keeps apart as `record_*` (artifacts/windows/eventlog/record_subject.py).
+function recordProcessId(fields: Record<string, unknown>): string {
+  const writer = text(fields.record_process_id);
+  if (writer) return writer;
+  const source = text(fields.process_id_source);
+  return source && source !== "record-header" ? "" : text(fields.process_id);
+}
+
+function recordUserSid(fields: Record<string, unknown>): string {
+  const writer = text(fields.record_user_sid);
+  if (writer) return writer;
+  const sid = text(fields.user_sid);
+  return Object.values(eventDataOf(fields) ?? {}).some((value) => text(value) === sid) ? "" : sid;
+}
+
 /** Event XML of the decoded record; lines are indented two spaces. */
 export function eventRecordXml(fields: Record<string, unknown>): string {
   const lines: string[] = [
@@ -57,7 +72,7 @@ export function eventRecordXml(fields: Record<string, unknown>): string {
   element("EventRecordID", fields.record_id ?? fields.event_record_id);
   const activity = text(fields.activity_id);
   if (activity) lines.push(`    <Correlation ActivityID="${esc(activity)}" />`);
-  const pid = text(fields.process_id);
+  const pid = recordProcessId(fields);
   const tid = text(fields.thread_id);
   if (pid || tid) {
     const attrs = [pid ? `ProcessID="${esc(pid)}"` : "", tid ? `ThreadID="${esc(tid)}"` : ""].filter(Boolean);
@@ -65,7 +80,7 @@ export function eventRecordXml(fields: Record<string, unknown>): string {
   }
   element("Channel", fields.channel);
   element("Computer", fields.computer);
-  const sid = text(fields.user_sid);
+  const sid = recordUserSid(fields);
   if (sid) lines.push(`    <Security UserID="${esc(sid)}" />`);
   lines.push("  </System>");
   const data = eventDataOf(fields);

@@ -1,6 +1,6 @@
 from __future__ import annotations
 
-PARSER_VERSION = "mobile-export-v5"
+PARSER_VERSION = "mobile-export-v9"
 
 
 FUNCTIONAL_SOURCE_BATCH_ID = "commercial-uplift-046-050"
@@ -9,7 +9,7 @@ FUNCTIONAL_SOURCE_BATCH_ID = "commercial-uplift-046-050"
 FUNCTIONAL_EXPANSION_BATCH_ID = "commercial-uplift-051-055"
 
 
-MOBILE_EXPORT_SUFFIXES = {".csv", ".json", ".jsonl", ".ndjson"}
+MOBILE_EXPORT_SUFFIXES = {".csv", ".tsv", ".xlsx", ".json", ".jsonl", ".ndjson"}
 
 
 MAX_ROWS_PER_SOURCE = 50_000
@@ -199,6 +199,8 @@ VENDOR_HINTS = {
     "xry": ("xry", "msab"),
     "graykey": ("graykey", "grayshift"),
     "axiom": ("axiom", "magnet"),
+    "md-red": ("md-red", "mdred", "gmdsoft"),
+    "leapp": ("aleapp", "ileapp"),
 }
 
 
@@ -232,6 +234,7 @@ VENDOR_SCHEMA_REGISTRY = {
 
 MESSAGE_KEYS = {
     "body",
+    "messagecontent",
     "content",
     "message",
     "messagebody",
@@ -245,7 +248,7 @@ MESSAGE_KEYS = {
 CONTACT_KEYS = {"contact", "contactname", "displayname", "fullname", "name", "phone", "phonenumber", "email"}
 
 
-CALL_KEYS = {"calltype", "duration", "durationseconds", "endtime", "answered", "missed"}
+CALL_KEYS = {"calltype", "calldirection", "duration", "durationseconds", "durationinsecs", "callduration", "endtime", "answered", "missed"}
 
 
 APP_KEYS = {"app", "appname", "application", "bundleid", "bundleidentifier", "package", "packagename", "version"}
@@ -400,7 +403,24 @@ VENDOR_ARTIFACT_MAPPER_KEYS = {
 }
 
 
-MESSAGE_TEXT_KEYS = ("messagetext", "messagebody", "body", "message", "content", "text", "snippet", "chat")
+MESSAGE_TEXT_KEYS = ("messagetext", "messagebody", "body", "message", "messagecontent", "content", "text", "snippet", "chat")
+
+
+# WHY: format: column names of the Telephony and vendor exports, then those of the ALEAPP and iLEAPP modules ("Message Sender",
+# "Sending Party JID", "From Phone Number"). A column that names only the other side says nothing about who sent.
+SENDER_KEYS = (
+    "sender", "from", "fromphone", "author", "messagesender", "sendingparty", "sendername", "senderusername", "sendingpartyjid",
+    "senderjid", "fromaddress", "fromphonenumber", "fromid", "senderid",
+)  # fmt: skip
+
+
+RECIPIENT_KEYS = ("recipient", "to", "tophone", "destination", "recipients", "toaddress", "toid", "dmrecipients")
+
+
+COUNTERPART_KEYS = (
+    "address", "partner", "partnerjid", "otherparticipantjid", "otherparticipant", "otherparticipantconversationname",
+    "otherparticipantwausername", "keyremotejid", "number", "contactnumber",
+)  # fmt: skip
 
 
 MESSAGE_ID_KEYS = {"guid", "id", "messageid", "msgid", "rowid", "serverid"}
@@ -462,17 +482,17 @@ CHAT_APP_PROFILES: tuple[dict[str, object], ...] = (
     },
     {
         "service": "Instagram",
-        "aliases": ("instagram", "threads", "com.instagram", "direct.db", "direct messages"),
+        "aliases": ("instagram", "com.instagram", "direct.db"),
         "message_tables": ("messages", "threads", "users", "direct"),
     },
     {
         "service": "iMessage",
-        "aliases": ("imessage", "sms.db", "ichat", "com.apple.messages", "apple messages"),
+        "aliases": ("imessage", "sms.db", "library/sms/sms.db", "ichat", "com.apple.messages", "apple messages"),
         "message_tables": ("message", "chat", "handle", "attachment", "chat_message_join"),
     },
     {
         "service": "Facebook Messenger",
-        "aliases": ("facebook messenger", "messenger", "orca", "com.facebook.orca", "fb_messenger"),
+        "aliases": ("facebook messenger", "messenger", "orca", "com.facebook.orca", "com.facebook.mlite", "fb_messenger", "threads_db2"),
         "message_tables": ("messages", "threads", "participants", "attachments"),
     },
     {
@@ -502,7 +522,7 @@ CHAT_APP_PROFILES: tuple[dict[str, object], ...] = (
     },
     {
         "service": "X/Twitter",
-        "aliases": ("twitter", "x.com", "x twitter", "com.twitter", "direct messages"),
+        "aliases": ("twitter", "x.com", "x twitter", "com.twitter"),
         "message_tables": ("messages", "conversations", "participants"),
     },
     {
@@ -541,6 +561,13 @@ CHAT_APP_PROFILES: tuple[dict[str, object], ...] = (
         "message_tables": ("messages", "conversations", "users"),
     },
 )
+
+
+# WHY: format: these names are also everyday words or file names of other apps; in a path of a device they need the app's own name beside them.
+COMMON_WORD_CHAT_ALIASES = frozenset({
+    "line", "signal", "signal.db", "session", "wire", "matrix", "element", "teams", "messenger", "snap", "memories", "orca",
+    "main.db", "message.db", "direct.db", "sms.db", "x.com",
+})  # fmt: skip
 
 
 CHAT_APP_GAP_IDS = {
@@ -767,8 +794,21 @@ QC_PREP_CHAT_APP_CONTRACTS = {
 }
 
 
+# WHY: such a column states the zone in its name: "Date (UTC)", "Timestamp (UTC)" of ALEAPP and iLEAPP.
+UTC_TIMESTAMP_KEYS = ("timestamputc", "dateutc", "timeutc", "datetimeutc", "messagetimestamputc")
+
+
 TIMESTAMP_KEYS = (
     "timestamp",
+    # WHY: format: column names of the ALEAPP and iLEAPP modules: the time of the message or call, before a time of sync or storage.
+    "messagetimestamp",
+    "messagedate",
+    "messagetime",
+    "calltimestamp",
+    "calldate",
+    "calltime",
+    "callstarttimestamp",
+    "callstarttime",
     "time",
     "date",
     "datetime",
@@ -780,6 +820,22 @@ TIMESTAMP_KEYS = (
     "received",
     "receivedtime",
     "starttime",
+    "startdate",
+    "sendtime",
+    "sentdate",
+    "senttimestamp",
+    "timestampsent",
+    "datesent",
+    "receivedtimestamp",
+    "receiveddate",
+    "datereceived",
+    "eventtimestamp",
+    "eventtime",
+    "createdat",
+    "createdtimestamp",
+    "creationtimestamp",
+    "creationtime",
+    "creationdate",
 )
 
 

@@ -177,7 +177,7 @@ class LocationOutlier(Rule):
 class TimeEpochMismatch(Rule):
     """Raw timestamp whose digit count differs from the majority of its database (seconds vs nanoseconds mixed)."""
 
-    selector = select(kinds={"mobile-export"})
+    selector = select(kinds={"mobile-export", "mobile-native"})
 
     def __init__(self, params=None) -> None:
         super().__init__(params)
@@ -205,7 +205,7 @@ class TimeEpochMismatch(Rule):
 class FactoryResetGap(Rule):
     """Data of one export only after a gap longer than ``gap_days`` (reset/migration point)."""
 
-    selector = select(kinds={"mobile-export"})
+    selector = select(kinds={"mobile-export", "mobile-native"})
 
     def __init__(self, params=None) -> None:
         super().__init__(params)

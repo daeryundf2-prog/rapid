@@ -43,10 +43,26 @@ def _media_hash_unavailable(reason: str) -> dict[str, object]:
     }
 
 
+def ewf_media_size(segment_paths: Sequence[Path]) -> int | None:
+    """Bytes of the disk in an EWF image; ``None`` when libewf cannot open it."""
+    if pyewf is None:
+        return None
+    handle = pyewf.handle()
+    try:
+        handle.open([str(path) for path in segment_paths])
+        try:
+            return int(handle.get_media_size())
+        finally:
+            handle.close()
+    except OSError:
+        return None
+
+
 def compute_ewf_media_hash(
     segment_paths: Sequence[Path],
     *,
     chunk_size: int = EWF_MEDIA_HASH_CHUNK_SIZE,
+    algorithms: Iterable[str] = DEFAULT_E01_HASH_ALGORITHMS,
     on_progress: Callable[[float], None] | None = None,
 ) -> dict[str, object]:
     """Decode the EWF media (disk) stream and hash it, alongside the acquisition tool's own embedded hash.
@@ -69,7 +85,7 @@ def compute_ewf_media_hash(
             str(name).lower(): str(value).lower() for name, value in raw_hash_values.items() if value
         }
         media_size = int(handle.get_media_size())
-        hashers = {name: hashlib.new(name) for name in DEFAULT_E01_HASH_ALGORITHMS}
+        hashers = {name: hashlib.new(name) for name in algorithms}
         bytes_read = 0
         while bytes_read < media_size:
             chunk = handle.read(min(chunk_size, media_size - bytes_read))

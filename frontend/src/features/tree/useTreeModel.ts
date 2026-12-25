@@ -3,11 +3,13 @@ import { useEffect, useMemo, useRef } from "react";
 import { getReviewCounts, listSavedSearches } from "../../api/caseDb";
 import { getRunDashboard } from "../../api/dashboard";
 import { getRunSummary, getRunTree, type RunTreeLive } from "../../api/runs";
+import { focusGridWhenReady } from "../../commands/paneFocus";
 import { useRunWithoutResults } from "../../state/hooks";
+import { useAppStore } from "../../state/store";
 import { useAnalyses } from "../analysis/store";
-import { useSearchState } from "../case/searchState";
+import { formatSearchQuery, useSearchState } from "../case/searchState";
 import { useCatalog } from "../flags/catalog";
-import { navigate, useRunLive } from "./adapter";
+import { useRunLive } from "./adapter";
 import { buildTreeModel } from "./model";
 import type { TreeModelNode } from "./model/types";
 
@@ -91,7 +93,11 @@ export function useTreeData(runId: string | null) {
   };
   return {
     live,
-    analyses: analyses.unavailable || analyses.loading ? undefined : analyses.analyses,
+    // WHY: evidence tree: An unread list says nothing: the server tree's own states stand in.
+    analyses:
+      analyses.unavailable || analyses.loading || (analyses.error && analyses.analyses.length === 0)
+        ? undefined
+        : analyses.analyses,
     summary: summary.data,
     tree: tree.data,
     review: review.data,
@@ -137,7 +143,12 @@ export function useTreeState(runId: string | null): {
         onOpenSavedSearch: (search) => {
           if (!runId) return;
           applySavedSearch(search, runId);
-          navigate({ runId, collection: "search" });
+          // WHY: evidence tree: The routed `q` is what the search list runs; the draft alone shows an empty list.
+          useAppStore.getState().openCollection("search", {
+            runId,
+            q: formatSearchQuery((search.keywords ?? []).map(String)) || undefined,
+          });
+          focusGridWhenReady();
         },
       }),
     [

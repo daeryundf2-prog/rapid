@@ -27,7 +27,7 @@ from .._shared import (
     SNAPSHOT_MEMORY_LIMIT,
     hashed_source_or_refusal,
 )
-from .._text_encoding import REPLACED_UTF8
+from .._text_encoding import encoding_fields, is_damaged
 from .._written_time import DayMonthOrder
 from .activity import (
     normalize_account,
@@ -344,7 +344,7 @@ def _json_document_rows(
             source_encoding=encoding,
             **fields,
         )
-    if row_count is not None and encoding == REPLACED_UTF8:
+    if row_count is not None and is_damaged(encoding):
         yield _undecodable_record(path, label_ko, encoding, fields)
     return row_count is not None or bool(error)
 
@@ -373,7 +373,7 @@ def _csv_disclosures(
             source_encoding=rows.encoding,
             **fields,
         )
-    if rows.encoding == REPLACED_UTF8:
+    if is_damaged(rows.encoding):
         yield _undecodable_record(path, label_ko, rows.encoding, fields)
     if rows.total > rows.read:
         yield truncated_source_record(
@@ -585,7 +585,7 @@ def collect_cloud_tabular_rows(
         except ROW_ERRORS as exc:
             failures.add(index, exc)
             continue
-        record.details["source_encoding"] = rows.encoding
+        record.details.update(encoding_fields(rows.encoding))
         yield record
     yield from failures.records(path, source_path, source_hashes)
     return True
@@ -650,7 +650,7 @@ def collect_cloud_json_payload(
             failures.add(index, exc)
             continue
         count += 1
-        record.details["source_encoding"] = encoding
+        record.details.update(encoding_fields(encoding))
         yield record
     yield from failures.records(path, source_path, source_hashes)
     if archive_context and len(rows) > CLOUD_ROW_LIMIT:

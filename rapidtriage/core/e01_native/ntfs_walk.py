@@ -11,6 +11,7 @@ from types import MappingProxyType
 from typing import Any
 
 from .limits import ExtractSpaceGuard, native_extract_file_limit
+from .ntfs_compressed import CompressedStream
 from .output_names import _OutputEntry, _safe_component
 
 # Recovered files carry their record's last access / modification times, so a parser that reads a
@@ -54,6 +55,9 @@ def _restore_record_times(rec: Any, path: Path, stats: dict[str, int]) -> None:
     stats["time_restore_skips"] = stats.get("time_restore_skips", 0) + 1
 
 
+_COMPRESSION_FLAGS = 0x00FF  # WHY: format: attribute flags that name a compression method
+
+
 class _ValidDataStream:
     """An NTFS stream whose bytes behind the valid data length ("initialized size") read as zeros, as
     Windows and The Sleuth Kit return them; dissect returns what the clusters held before the file."""
@@ -76,12 +80,18 @@ class _ValidDataStream:
         return data if len(data) < stored else data + bytes(length - stored)
 
 
+def _lead_header(data: Any) -> Any:
+    """The attribute header that states the sizes of the stream ``data``; None for resident data."""
+    if data[0].header.resident:
+        return None
+    return min((attr.header for attr in data if not attr.header.resident), key=lambda header: header.lowest_vcn)
+
+
 def _valid_data_length(rec: Any, size: int) -> int:
     """The valid data length of ``rec``'s unnamed $DATA; ``size`` for resident data and a length outside the stream."""
-    data = rec.attributes.find("", 0x80)
-    if data[0].header.resident:
+    lead = _lead_header(rec.attributes.find("", 0x80))
+    if lead is None:
         return size
-    lead = min((attr.header for attr in data if not attr.header.resident), key=lambda header: header.lowest_vcn)
     valid = int(lead.header.Form.Nonresident.ValidDataLength)
     # WHY: a $MFT whose own record states no valid data at all is damaged evidence, not an empty table.
     lowest = 1 if rec.segment == 0 else 0
@@ -91,6 +101,14 @@ def _valid_data_length(rec: Any, size: int) -> int:
 def _open_valid_data(rec: Any, size: int) -> tuple[Any, int]:
     """``rec``'s unnamed $DATA with zeros behind its valid data length, and that length."""
     valid = _valid_data_length(rec, size)
+    data = rec.attributes.find("", 0x80)
+    lead = _lead_header(data)
+    if lead is not None and lead.flags & _COMPRESSION_FLAGS:
+        stream = CompressedStream(
+            rec.ntfs.fh, data.dataruns(), size=size, valid=valid,
+            cluster_size=int(rec.ntfs.cluster_size), unit_clusters=1 << int(lead.compression_unit),
+        )
+        return stream, valid
     stream = rec.open()
     return (stream if valid >= size else _ValidDataStream(stream, size, valid)), valid
 
@@ -152,6 +170,9 @@ def _dump_ntfs_record(rec: Any, entry: _OutputEntry, stats: dict[str, int], guar
     if valid < size:
         stats["uninitialized_tail_files"] = stats.get("uninitialized_tail_files", 0) + 1
         names.uninitialized_tail(entry, size, valid)
+    if isinstance(src, CompressedStream) and src.undecoded_bytes:
+        stats["undecoded_compressed_files"] = stats.get("undecoded_compressed_files", 0) + 1
+        names.undecoded_compressed(entry, size, src.undecoded_bytes, src.first_undecoded_offset)
 
 
 ExtractProgress = Callable[[Mapping[str, int]], None]
@@ -271,6 +292,16 @@ PRIORITY_RECOVERY_PATHS: tuple[str, ...] = (
     "Users/*/AppData/Roaming/Microsoft/Windows/Recent",
     "Users/*/AppData/Roaming/Microsoft/Windows/PowerShell/PSReadLine",
     "$Recycle.Bin",
+    # WHY: format: Windows XP and older. Later versions have a junction without entries at "Documents and Settings".
+    "RECYCLER",
+    "Documents and Settings/*/NTUSER.DAT",
+    "Documents and Settings/*/NTUSER.DAT.LOG",
+    "Documents and Settings/*/Local Settings/Application Data/Microsoft/Windows/UsrClass.dat",
+    "Documents and Settings/*/Recent",
+    "Documents and Settings/*/Cookies",
+    "Documents and Settings/*/Local Settings/History",
+    "Documents and Settings/*/Local Settings/Temporary Internet Files/Content.IE5/index.dat",
+    "Documents and Settings/*/Local Settings/Application Data/Identities",
 )
 
 

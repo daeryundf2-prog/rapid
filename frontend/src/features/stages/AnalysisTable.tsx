@@ -251,7 +251,9 @@ function AnalysisRows({
 }
 
 export function AnalysisTable({ runId, selectedId }: { runId: string; selectedId: string | undefined }) {
-  const { analyses, error } = useAnalyses(runId);
+  const { analyses, loading, error } = useAnalyses(runId);
+  // WHY: evidence completeness: an unread job list says nothing about whether an analysis ran.
+  const idle = analyses.length === 0 && loading ? "확인 중" : error ? "알 수 없음" : "미실행";
   const reasonOf: ReasonOf = (kind) => runDisabledReason(kind, { runId });
   const reasons = new Set(ANALYSIS_NODES.flatMap((node) => node.kinds).map(reasonOf));
   const sharedReason = reasons.size === 1 ? [...reasons][0] : undefined;
@@ -278,7 +280,7 @@ export function AnalysisTable({ runId, selectedId }: { runId: string; selectedId
             node={node}
             jobs={analyses.filter((job) => (node.kinds as string[]).includes(job.kind))}
             selected={selectedId === node.id}
-            idle={error ? "알 수 없음" : "미실행"}
+            idle={idle}
             reasonOf={reasonOf}
             sharedReason={sharedReason}
           />

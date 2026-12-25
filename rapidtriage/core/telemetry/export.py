@@ -51,5 +51,5 @@ def export_bundle(out_dir: Path, *, source_dir: Path | None = None) -> dict[str,
         "events_sha256": hashlib.sha256(body).hexdigest(),
         "salt_included": False,
     }
-    (out_dir / BUNDLE_MANIFEST).write_text(json.dumps(manifest, indent=2) + "\n", encoding="utf-8")
+    (out_dir / BUNDLE_MANIFEST).write_text(json.dumps(manifest, indent=2) + "\n", encoding="utf-8", newline="\n")
     return manifest

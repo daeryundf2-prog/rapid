@@ -658,6 +658,7 @@ class ExecutionTypeTests(unittest.TestCase):
         import codecs
 
         count.value(codecs.encode("{6D809377-6AF0-444B-8957-A3773F02200E}\\Tool\\tool.exe", "rot_13"), REG_BINARY, bytes(record))
+        count.value(codecs.encode("{905E63B6-C1BF-494E-B29C-65B732D3D21A}\\Tool\\tool32.exe", "rot_13"), REG_BINARY, bytes(record))
         with tempfile.TemporaryDirectory() as tmp:
             base = Path(tmp)
             write_hive(base, "Windows/System32/config/SYSTEM", build_system_hive())
@@ -674,7 +675,10 @@ class ExecutionTypeTests(unittest.TestCase):
         self.assertEqual(bam["user_sid"], "S-1-5-21-1-2-3-1001")
         self.assertEqual(bam["timestamp"], "2025-05-29T23:30:00.0000003+00:00")
         self.assertEqual(bam["timestamp_label"], "last_execution")
-        assist = next(record.details for record in records if record.artifact_type == "userassist-schema-entry")
+        # WHY: format: Known folder of a program on 32-bit Windows (FOLDERID_ProgramFiles) and on 64-bit Windows (FOLDERID_ProgramFilesX64).
+        assists = [record.details for record in records if record.artifact_type == "userassist-schema-entry"]
+        self.assertEqual({row["display_path"] for row in assists}, {"%PROGRAMFILES%\\Tool\\tool.exe", "%PROGRAMFILES%\\Tool\\tool32.exe"})
+        assist = assists[0]
         self.assertEqual(assist["layout"], "win7-plus")
         self.assertTrue(assist["known_folder_resolved"])
         self.assertTrue(assist["display_path"].startswith("%PROGRAMFILES%\\Tool"))

@@ -40,8 +40,10 @@ const ENGINE_KINDS = [
   "media-player",
   "memory-volatility",
   "mobile-export",
+  "mobile-native",
   // R5 L3
   "p2p",
+  "network-capture",
   "recent-files",
   "synthetic-media",
   "windows-execution",

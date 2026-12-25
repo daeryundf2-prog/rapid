@@ -59,6 +59,7 @@ ARTIFACT_DOMAIN_TABLE: tuple[tuple[str, str, tuple[str, ...] | None], ...] = (
     ("media", "synthetic-media", None),
     ("media", "generic-documents", None),
     ("mobile", "mobile-export", None),
+    ("mobile", "mobile-native", None),
     ("mobile", "android-apk", None),
     ("devices", "windows-remote-access", None),
     ("memory", "memory-volatility", None),
@@ -88,6 +89,7 @@ ARTIFACT_DOMAIN_TABLE: tuple[tuple[str, str, tuple[str, ...] | None], ...] = (
             # Network interface configuration is OS configuration (frontend
             # domains.ts "os-sysinfo"), not a connected device.
             "windows-network-interface",
+            "registry-network-card",
         ),
     ),
     # Amcache extended inventory (parser-quality r2): devices/drivers.
@@ -104,17 +106,22 @@ ARTIFACT_DOMAIN_TABLE: tuple[tuple[str, str, tuple[str, ...] | None], ...] = (
     ("execution", "windows-registry", ("execution-pca", "execution-feature-usage", "recent-apps-entry", "recent-apps-item")),
     ("anti-forensics", "windows-filesystem", ("ads-stream-candidate", "zone-identifier")),
     ("messaging", "mobile-export", ("mobile-message", "mobile-chat-database")),
+    ("messaging", "mobile-native", ("mobile-message",)),
+    ("web", "mobile-native", ("browser-history", "browser-visit", "browser-search", "browser-download")),
     ("location", "mobile-export", ("mobile-location",)),
     ("location", "cloud-export", ("cloud-location",)),
     ("web", "macos-system", ("macos-browser-history-downloads",)),
     # --- R5 L1: communication and media apps --------------------------------
     ("messaging", "email-clients", None),
+    # WHY: format: Outlook Express keeps its accounts in the user registry hive.
+    ("messaging", "windows-registry", ("email-client-account",)),
     ("media", "media-player", None),
     ("messaging", "windows-search-index", ("email-message", "email-attachment")),
     ("mobile", "windows-phone-link", None),
     ("messaging", "windows-phone-link", ("phone-link-message",)),
     # --- R5 L3 (web · URL classes · archives · P2P · recovery) -------------
     ("web", "p2p", None),
+    ("web", "network-capture", None),
     # --- R5 L2 (OS, system, policy presence): windows-system defaults to os, windows-registry
     # to registry; these rows route the SSH / VM / wallet / AV / Office Backstage types.
     ("os", "windows-registry", ("startup-item", "desktop-wallpaper")),

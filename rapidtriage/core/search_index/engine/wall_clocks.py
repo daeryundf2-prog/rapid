@@ -104,5 +104,5 @@ def undecided_count_sql(windows: Sequence[Window], limit: int) -> tuple[str, lis
             for low, high in limits:
                 parts.append(_range("ts_wall", form))
                 params.extend([low, high])
-    where = f"{any_of(parts)} AND sx_wall(ts_wall, ?) IS NULL"
+    where = f"ts_day IS NULL AND {any_of(parts)} AND sx_wall(ts_wall, ?) IS NULL"
     return f"SELECT COUNT(*) FROM (SELECT 1 FROM search_doc WHERE {where} LIMIT ?)", [*params, json.dumps(windows), limit]

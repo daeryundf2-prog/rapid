@@ -38,17 +38,8 @@ import "./derived.css";
 const SEARCH_DEBOUNCE_MS = 250;
 const collator = new Intl.Collator("ko");
 
-function useDebounced(value: string, delay: number): string {
-  const [debounced, setDebounced] = useState(value);
-  useEffect(() => {
-    const timer = setTimeout(() => setDebounced(value), delay);
-    return () => clearTimeout(timer);
-  }, [value, delay]);
-  return debounced;
-}
-
 /**
- * One pane per (run, table): switching tables remounts it, so the search box, its debounced value
+ * WHY: evidence set: One pane per (run, table): switching tables remounts it, so the search box, its pending text
  * and the kind chip never carry the previous table's search into the new table's URL (`q=`).
  */
 export function DerivedPane() {
@@ -66,9 +57,28 @@ function DerivedTablePane() {
   const headingId = useId();
   const rowsHeadingId = useId();
 
-  const [search, setSearch] = useState(route.q ?? "");
-  const q = useDebounced(search.trim(), SEARCH_DEBOUNCE_MS);
+  // WHY: evidence set: The URL's `q` is the search (refresh / copied link keep it); the box writes it once typing settles.
+  const q = route.q ?? "";
+  const [search, setSearch] = useState(q);
   const [kind, setKind] = useState<string | undefined>(undefined);
+  const [shownQ, setShownQ] = useState(q);
+  if (shownQ !== q) {
+    setShownQ(q);
+    // WHY: evidence set: Another search opened this table (a graph value, back / forward): the box follows it.
+    if (q !== search.trim()) {
+      setSearch(q);
+      setKind(undefined);
+    }
+  }
+  useEffect(() => {
+    const next = search.trim();
+    if (next === q) return;
+    const timer = setTimeout(
+      () => patchRoute({ q: next || undefined }, { replace: true }),
+      SEARCH_DEBOUNCE_MS,
+    );
+    return () => clearTimeout(timer);
+  }, [search, q, patchRoute]);
   const [sort, setSort] = useState<DerivedSort>("count");
   const [focusIdx, setFocusIdx] = useState(0);
   const scrollRef = useRef<HTMLDivElement>(null);
@@ -92,13 +102,6 @@ function DerivedTablePane() {
     if (!current || current.runId !== runId || current.table !== table) select(null);
   }, [table, runId]);
 
-  // `q` rides in the URL (refresh / copied link keep the search) once the debounce settles — never
-  // the previous table's search while the box has just been reset.
-  const settled = search.trim() === q;
-  useEffect(() => {
-    if (settled && (route.q ?? "") !== q) patchRoute({ q: q || undefined }, { replace: true });
-  }, [settled, q, route.q, patchRoute]);
-
   const { meta, source, summary, pages, rows, matched, total, loadMore } = useDerivedPages({
     runId,
     table,
@@ -108,6 +111,15 @@ function DerivedTablePane() {
     sort,
   });
   const clampedFocus = rows.length ? Math.min(focusIdx, rows.length - 1) : -1;
+
+  // WHY: evidence set: A rebuilt set counts again: the chosen value (panel, citation) takes the new set's row, and is dropped when the new list does not show it — never cited with the old set's count.
+  const analysisId = source?.analysis_id;
+  const listed = pages.isSuccess;
+  useEffect(() => {
+    if (!selectedHere || !analysisId || !listed || selectedHere.analysisId === analysisId) return;
+    const row = rows.find((item) => item.normalized === selectedHere.row.normalized);
+    select(row ? { runId, table, row, analysisId } : null);
+  }, [rows, listed, analysisId, selectedHere, runId, table, select]);
 
   const setFocusRows = useDerivedStore((s) => s.setFocusRows);
   useEffect(() => {
@@ -135,9 +147,9 @@ function DerivedTablePane() {
 
   const chooseRow = (index: number) => {
     const row = rows[index];
-    if (!row) return;
+    if (!row || !analysisId) return;
     setFocusIdx(index);
-    select({ runId, table, row });
+    select({ runId, table, row, analysisId });
   };
 
   const { virtualizer, virtualItems, onRowKey } = useDerivedCursor({

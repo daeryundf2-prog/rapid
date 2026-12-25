@@ -214,7 +214,7 @@ TIMELINE_FIELD_MAP: dict[str, tuple[TimelineField, ...]] = {
     "registry-persistence-entry": (F("key_last_written_at", "last-written"),),
     "windows-installed-program": (F("install_date", "installed", timezone="local-unknown"), F("key_last_written_at", "last-written")),
     "windows-profile-list-entry": (F("key_last_written_at", "last-written"),),
-    "windows-os-version": (F("install_time", "os-installed"),),
+    "windows-os-version": (F("installed_at", "os-installed"),),
     "windows-account-lifecycle": (
         F("last_logon_at", "last-logon"),
         F("password_last_set_at", "password-set"),
@@ -255,6 +255,8 @@ TIMELINE_FIELD_MAP: dict[str, tuple[TimelineField, ...]] = {
     "registry-office-mru": (F("last_opened_at", "last-opened"),),
     "registry-known-dll": (F("key_last_written_at", "last-written", scope="key"),),
     "registry-default-browser": (F("key_last_written_at", "last-written"),),
+    "registry-network-card": (F("key_last_written_at", "last-written"),),
+    "email-client-account": (F("key_last_written_at", "last-written"),),
     "registry-install-state": (F("install_date", "installed", timezone="local-unknown"), F("key_last_written_at", "last-written")),
     "execution-pca": (F("last_run_at", "run"), F("event_at", "pca-event"), F("key_last_written_at", "last-written", scope="key")),
     "execution-feature-usage": (F("key_last_written_at", "last-written", scope="key"),),
@@ -345,6 +347,8 @@ TIMELINE_FIELD_MAP: dict[str, tuple[TimelineField, ...]] = {
     # 오르므로 여기 적지 않는다. 여기 빈 튜플로 적는 것은 "시각이 없는 것이 맞다" 는 선언이고,
     # 보고서의 '타임라인 미반영' 집계에서 '매핑 없음' 이 아니라 '설계상 제외' 로 세어진다.
     "vss-store-catalog": (),
+    # WHY: 증거 시각: 쉐도 복사본 속 옛 파일의 시각은 지금 파일의 시각과 섞이면 안 된다. 행의 old_*_at 으로만 보인다.
+    "vss-file": (),
     # 썸네일 캐시 항목에는 자체 시각이 없다(thumbcache-entry-has-no-embedded-timestamp).
     # 캐시 파일 mtime 을 항목 시각처럼 올리면 거짓 사건이 된다.
     "thumbcache-entry": (),
@@ -392,6 +396,7 @@ TIMELINE_FIELD_MAP: dict[str, tuple[TimelineField, ...]] = {
         F("cloud_archive_manifest.entry_manifest[].modified_at", "archive-entry-modified", timezone="local-unknown"),
     ),
     "mobile-call": (F("timestamp", "call", timezone=""),),
+    "mobile-media": (F("trashed_at", "trashed"),),
     "mobile-location": (F("timestamp", "located", timezone=""),),
     "mobile-message": (F("message_timestamp", "message"), F("sent_at", "message"), F("edited_at", "edited")),
     "cloud-message": (F("timestamp", "message", timezone=""),),
@@ -435,6 +440,9 @@ TIMELINE_FIELD_MAP: dict[str, tuple[TimelineField, ...]] = {
         F("last_seen_complete_at", "last-seen-complete"),
     ),
     "p2p-shared-file": (F("file_date", "file-date"),),
+    "network-http-request": (F("timestamp", "http-request"),),
+    "network-dns-query": (F("first_seen_at", "dns-query"),),
+    "network-conversation": (F("first_seen_at", "connection-start"),),
     "browser-analytics-cookie": (
         F("current_visit_at", "ga-current-visit"),
         F("previous_visit_at", "ga-previous-visit"),
@@ -459,6 +467,9 @@ TIMELINE_EXCLUDED_TYPES: frozenset[str] = frozenset(
         "eventlog-summary",
         "windows-execution-summary",
         "mobile-correlation-summary",
+        "mobile-native-source",
+        # WHY: evidence rows: the first and last packet of a capture are those of its conversations.
+        "network-capture-file",
         "kakaotalk-windows-correlation-summary",
         "kakaotalk-memory-analysis-summary",
         "synthetic-media-scan-status",

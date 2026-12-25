@@ -35,6 +35,7 @@ from rapidtriage.core.case_db import CaseDatabase, apply_schema
 from rapidtriage.core.case_db.review_tools import list_case_tags
 from rapidtriage.core.jobs import RunJobStore
 from tests import no_browser  # noqa: F401 - no test opens a real browser
+from tests.free_port import unused_port
 
 TOKEN = "audit-token-0123456789abcdef"
 ROOTS_ENV = "RAPIDTRIAGE_ANALYSIS_ROOTS"
@@ -395,7 +396,7 @@ class WebServerLimitsTests(unittest.TestCase):
                 os.environ.pop("RAPIDTRIAGE_LIMIT_CONCURRENCY", None)
             with mock.patch.dict(sys.modules, {"uvicorn": fake_uvicorn}), mock.patch("rapidtriage.cli.web.resource", resource):
                 with redirect_stdout(out), redirect_stderr(io.StringIO()):
-                    self.assertEqual(run_web_server("127.0.0.1", 8899, auth_token="local-token"), 0)
+                    self.assertEqual(run_web_server("127.0.0.1", unused_port(), auth_token="local-token"), 0)
         return captured, out.getvalue()
 
     def test_uvicorn_gets_connection_cap_and_timeouts(self) -> None:

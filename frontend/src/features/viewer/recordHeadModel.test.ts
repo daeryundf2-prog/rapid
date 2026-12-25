@@ -97,7 +97,10 @@ describe("같은 대상 count (F19)", () => {
     vi.stubGlobal(
       "fetch",
       vi.fn(async (input: string) => {
-        urls.push(new URL(String(input), "http://x"));
+        const url = new URL(String(input), "http://x");
+        if (url.pathname.endsWith("/search/count"))
+          return new Response(JSON.stringify({ detail: "검색 색인이 없습니다" }), { status: 404 });
+        urls.push(url);
         const matches = Array.from({ length: 62 }, (_, i) => ({ id: i }));
         return new Response(JSON.stringify({ matches, summary: { match_count: 62 }, backend: "fts" }), {
           headers: { "content-type": "application/json" },
@@ -110,6 +113,31 @@ describe("같은 대상 count (F19)", () => {
     expect(count).toEqual({ count: 62, capped: false });
     expect(urls[0]?.searchParams.getAll("keyword")).toEqual(["https://bank.example.test/account"]);
     expect(urls[0]?.searchParams.get("limit")).toBe(String(SEARCH_LIST_LIMIT));
+  });
+});
+
+describe("같은 대상 count on a run with a search index", () => {
+  it("asks the index the list will be read from, not the scan", async () => {
+    const asked: string[] = [];
+    vi.stubGlobal(
+      "fetch",
+      vi.fn(async (input: RequestInfo | URL) => {
+        const url = new URL(String(input), "http://x");
+        asked.push(url.pathname);
+        return new Response(
+          JSON.stringify(
+            url.pathname.endsWith("/search/count")
+              ? { items: [{ count: 75, count_exact: true, by_domain: {} }] }
+              : { matches: [{ id: 1 }] },
+          ),
+          { headers: { "content-type": "application/json" } },
+        );
+      }),
+    );
+    const pivot = recordPivots(timelineRow, "r1", "utc", decoded).find((p) => p.id === "same-target");
+    const count = await countPivot(pivot as never, timelineRow, "r1", new AbortController().signal);
+    expect(count).toEqual({ count: 75, capped: false });
+    expect(asked).toEqual(["/api/runs/r1/search/count"]);
   });
 });
 

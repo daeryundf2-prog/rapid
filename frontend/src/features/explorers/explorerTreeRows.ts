@@ -38,7 +38,16 @@ export type Row =
       pos: number;
       size: number;
     }
-  | { type: "more"; id: string; parentId: string; level: number; remaining: number; busy: boolean }
+  | {
+      type: "more";
+      id: string;
+      parentId: string;
+      level: number;
+      remaining: number;
+      busy: boolean;
+      /** WHY: evidence completeness: The page failed: the row says why and asks for it again. */
+      error?: string;
+    }
   | { type: "status"; id: string; level: number; text: string; error?: boolean; parentId: string };
 
 export const MORE_PREFIX = "more:";
@@ -88,12 +97,13 @@ export function explorerTreeRows(
         });
       } else if (branch.status === "error") {
         out.push({
-          type: "status",
-          id: `status:${item.id}`,
-          level: level + 1,
-          text: `불러오지 못했습니다: ${branch.error ?? ""}`,
-          error: true,
+          type: "more",
+          id: `${MORE_PREFIX}${item.id}`,
           parentId: item.id,
+          level: level + 1,
+          remaining: Math.max(0, branch.total - branch.items.length),
+          busy: false,
+          error: branch.error ?? "",
         });
       } else if (branch.nextAfter) {
         out.push({

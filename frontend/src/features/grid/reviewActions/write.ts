@@ -15,8 +15,8 @@ import type { GridRow } from "../../../contracts/collection";
 import { currentReviewer, nameReviewerOnce } from "../../review/author";
 import {
   currentVersion,
+  noteOwnWrite,
   noteSeenVersion,
-  noteWrittenMarks,
   resolvePin,
   reviewKey,
   trackReviewWrite,
@@ -127,7 +127,7 @@ export function rememberWrite(
         : null;
     written.push({ target_type: type, target_id: id, previous_version: previous, version, locatorKey });
   });
-  noteWrittenMarks(runId, written);
+  noteOwnWrite(runId, written);
   return written;
 }
 

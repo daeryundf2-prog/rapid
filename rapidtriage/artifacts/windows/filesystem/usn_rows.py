@@ -31,7 +31,7 @@ from .review import (
     ntfs_validation_matrix,
     usn_journal_replay_profile,
 )
-from .source_files import file_hashes, read_prefix
+from .source_files import HashedPrefix, file_hashes, read_hashed_prefix
 from .usn_paths import (
     usn_bounded_mft_path_correlation,
     usn_record_number_from_record,
@@ -50,16 +50,22 @@ def build_usn_journal_inventory_record(
     path: Path,
     mft_path_cache: Mapping[int, Mapping[str, object]] | None = None,
     *,
-    source_hashes: Mapping[str, str] | None = None,
+    source: HashedPrefix | None = None,
+    event_paths: Mapping[object, object] | None = None,
 ) -> ArtifactRecord:
-    resolved_source_hashes = dict(source_hashes) if source_hashes is not None else file_hashes(path)
+    """``event_paths``: the path at that moment by ``record_offset``, for the records that have one."""
+    source = source or read_hashed_prefix(path, NATIVE_SCAN_LIMIT)
+    resolved_source_hashes = dict(source.hashes)
     stat_result = path.stat()
-    blob, scan = scan_usn_journal(path, read_prefix(path, NATIVE_SCAN_LIMIT))
+    blob, scan = scan_usn_journal(path, source.data)
     scan["scan_truncated"] = stat_result.st_size > scan["scan_end_offset"]
     if scan["scan_truncated"] and not scan["next_cursor_available"]:
         scan.update(next_cursor_offset=scan["last_scanned_offset"], resume_start_offset=scan["last_scanned_offset"], next_cursor_available=True)
         scan["cursor_window_profile"] = usn_scan_cursor_window_profile(scan)
     records = list(scan["records"])
+    for record in records:
+        if event_paths and record["record_offset"] in event_paths:
+            record["event_path"] = event_paths[record["record_offset"]]
     scan_metadata = {key: value for key, value in scan.items() if key != "records"}
     replay_inventory = usn_replay_inventory_profile(records, scan_metadata, mft_path_cache or {})
     strings = extract_utf16_strings(blob)
@@ -232,7 +238,10 @@ def build_native_usn_record(
     source_path_text = resolved_source_path or str(path.resolve())
     bounded_mft_path = usn_bounded_mft_path_correlation(record, mft_path_cache or {})
     file_name = str(record.get("file_name") or "")
-    file_path = str(bounded_mft_path["path_candidate"]) if bounded_mft_path["complete_within_bounded_mft_cache"] else file_name
+    if "event_path" in record:
+        file_path = str(record["event_path"]) or file_name
+    else:
+        file_path = str(bounded_mft_path["path_candidate"]) if bounded_mft_path["complete_within_bounded_mft_cache"] else file_name
     record_number = usn_record_number_from_record(record, "file_reference_number_decoded", "file_reference_number")
     details = {
         "parser": "windows-usn-native",

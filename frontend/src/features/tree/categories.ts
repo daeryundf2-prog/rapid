@@ -67,6 +67,7 @@ export const KIND_CATEGORY: Readonly<Record<string, KindMeta>> = {
   browser: { category: "web", icon: "globe" },
   // R5 L3: BitTorrent clients / .torrent / eMule.
   p2p: { category: "web", icon: "globe" },
+  "network-capture": { category: "web", icon: "globe" },
   "kakaotalk-windows": { category: "communication", icon: "message" },
   "kakaotalk-macos": { category: "communication", icon: "message" },
   "windows-messenger": { category: "communication", icon: "message" },
@@ -99,6 +100,7 @@ export const KIND_CATEGORY: Readonly<Record<string, KindMeta>> = {
   "memory-volatility": { category: "operating-system", icon: "layers" },
   "windows-os-account": { category: "encryption-login", icon: "key" },
   "mobile-export": { category: "connected-devices", icon: "smartphone" },
+  "mobile-native": { category: "connected-devices", icon: "smartphone" },
 };
 
 const BY_ID = new Map(ARTIFACT_CATEGORIES.map((category) => [category.id, category]));

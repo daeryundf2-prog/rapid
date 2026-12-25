@@ -127,7 +127,12 @@ export function HexView({ runId, path, size: declaredSize, highlight }: HexViewP
   // Load the chunks covering the rendered window.
   const renderStart = Math.max(0, firstRow - OVERSCAN_ROWS);
   const renderEnd = Math.min(totalRows, firstRow + visibleRows + OVERSCAN_ROWS);
-  const { byteAt, hits: visibleHits } = useHexChunks(runId, path, size, renderStart, renderEnd);
+  const {
+    byteAt,
+    hits: visibleHits,
+    error: readError,
+    retry: readAgain,
+  } = useHexChunks(runId, path, size, renderStart, renderEnd);
   const hitByOffset = new Map<number, SignatureHit>();
   for (const hit of visibleHits) for (let i = 0; i < hit.length; i++) hitByOffset.set(hit.offset + i, hit);
 
@@ -198,6 +203,9 @@ export function HexView({ runId, path, size: declaredSize, highlight }: HexViewP
 
   const cursorRow = Math.floor(cursor / BYTES_PER_ROW);
   const cursorValue = byteAt(cursor);
+  useEffect(() => {
+    if (readError) announce(`이 구간의 바이트를 읽지 못했습니다: ${readError}`, { politeness: "assertive" });
+  }, [readError]);
   // Polite cursor read-out (F26) through the one app announcer: offset, value, character and
   // signature / record edges, once the analyst moves the cursor.
   const cursorSentence = moved
@@ -285,6 +293,14 @@ export function HexView({ runId, path, size: declaredSize, highlight }: HexViewP
       {gotoError ? (
         <p className="error-text" id="hex-goto-error">
           {gotoError}
+        </p>
+      ) : null}
+      {readError ? (
+        <p className="viewer-error">
+          이 구간의 바이트를 읽지 못했습니다: {readError}{" "}
+          <button type="button" className="viewer-button" onClick={readAgain}>
+            다시 읽기
+          </button>
         </p>
       ) : null}
       <div className="hex-scroll" ref={scrollRef} onScroll={onScroll} data-testid="hex-scroll">

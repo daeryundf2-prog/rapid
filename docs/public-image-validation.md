@@ -530,7 +530,7 @@ The tables above describe commit `4a538c439`. A full run of 24 December 2026 fou
 - The ShimCache of Windows 7 is decoded.
 - The messages of the OST file, the mails that exist only in `Windows.edb` and the Google Drive log are read, each with its own comparison below.
 - The files of media 2 and 3 are read, and deleted ones are labelled with their times. See "USB sticks, camera cards and discs" below.
-- The run report says when only the start of the $MFT was read. A run still delivers the first 5,000 records of the $MFT. From the $UsnJrnl it delivers the renames of user files, searched in the whole journal, and the first 5,000 other records; see "Existing NTFS files and the change journal" below. The NTFS metadata analysis (`rapidtriage ntfs-meta`) reads both in full.
+- The run report says when only the start of the $MFT was read. A run still delivers the first 5,000 records of the $MFT. From the $UsnJrnl it delivers the renames, creations and deletions of user files, searched in the whole journal, and the first 5,000 other records; see "Existing NTFS files and the change journal" below. The NTFS metadata analysis (`rapidtriage ntfs-meta`) reads both in full.
 
 ## Outlook mailboxes (PST and OST)
 
@@ -696,7 +696,7 @@ The same partition, extracted on 2026-12-23 with the built-in engine, against th
 | File rows of the file stage, by exact path | 80,081 of 80,081 | The 349 above count as equal; 8 more rows differ from `fls` in the case of the path only |
 | `$UsnJrnl:$J`, stored part | 36,737,024 bytes | Same SHA-256 as the reference copy |
 
-Reading the names and times took 7.0 s and copying the journal 0.6 s of an extraction of 210 s; peak memory (560 MB) was reached before, while the files were copied. The first 5,000 of the 317,137 journal records cover less than one second. The search of the rest finds 995 renames of user files, among them all 48 records of the answer key.
+Reading the names and times took 7.0 s and copying the journal 0.6 s of an extraction of 210 s; peak memory (560 MB) was reached before, while the files were copied. The first 5,000 of the 317,137 journal records cover less than one second. The search of the rest finds 995 renames of user files, among them all 48 records of the answer key. A run of 2026-12-25 lists 1,199 creations and deletions (of 59,277 and 50,173) and 1,091 renames of the rest, with the folder names of that moment.
 
 ## Deleted NTFS files (NIST data leakage PC)
 
@@ -754,7 +754,8 @@ NIST publishes 60 questions on this case with possible answers ([revision 1.32](
 | 42 | Windows Search switched on | Right |
 | 43, 44, 45, 46 | Windows Search index content | Right |
 | 47 | Volume shadow copy and its time | Right |
-| 48, 49 | Files inside the shadow copy | Stated |
+| 48 | Google Drive files inside the shadow copy | Stated |
+| 49 | Deleted rows of a database inside the shadow copy | Stated |
 | 50 | Files excluded from shadow copies | Right |
 | 51 | Emptied Recycle Bin | Right |
 | 52 | Anti-forensic activity | Stated |
@@ -766,12 +767,39 @@ Another part of the product answers these questions now. Each has its own compar
 - **21:** the built-in reader reads the messages of the OST file. See "Outlook mailboxes".
 - **23:** a normal run reads the change journal and lists the 48 renames. See "Existing NTFS files and the change journal".
 - **30, 31 and 43 to 46:** the reader of that branch for `sync_log.log` and its row reader for `Windows.edb` were not kept. The published answers were checked with the readers that are in the product. See "Mail copies in the Windows Search index and the Google Drive log" and "Files, pages and notes in the Windows Search index".
-- **36:** a normal run now lists the recorded times of existing and deleted files. The document of this question was not checked again.
 - **56, 57:** the disc is read. See "USB sticks, camera cards and discs".
 
-Questions 48 and 49 still need another tool: the run gives the creation time and the store of a shadow copy, not its content.
+- **1:** the MD5 and SHA-1 calculated from the image equal the values stored in it. A run compares them with `--verify-image-hash`, or by itself for images up to 128 MiB. Checked with the function of the run, not in a full run of this image.
+- **34:** the run lists creation and deletion of the files in the folder for discs to be burned, with their paths, for example `Burn\Burn\de\winter_storm.amr`.
+- **36:** the file rows also have the four `$FILE_NAME` times. For the resignation letter they are 2015-03-24 18:48:40 UTC (created) and 18:59:30 UTC (the other three), equal to the times in `$STANDARD_INFORMATION`.
+- **52:** the run lists the deletion of `ccsetup504.exe` and `Eraser 6.2.0.2962.exe` (2015-03-25 15:15:45 UTC) and the renames with which Eraser wiped the Internet Explorer installer (15:13:48 UTC).
 
-Further facts from the same measurement at `ec3bd008e`:
+The rows for 34, 36 and 52 come from a run of the PC image with the file system and web groups on. Programs and libraries were listed but not written out.
+
+- **48:** the run lists the files of the shadow copy that are gone or different now. `snapshot.db` (20,480 bytes) and `sync_config.db` (11,264 bytes) are only in the copy, and its `sync_log.log` ends at 2015-03-23 20:47:56 UTC with 349,702 bytes; the present one has 408,238. See "Files inside a volume shadow copy".
+
+Question 49 is answered in part: the old `snapshot.db` is taken out and can be opened, but its `cloud_entry` table is empty but for the root folder. The two deleted rows are in the free space of a page (file offsets 0x702 and 0x77A), which no reader of Rapid turns into rows.
+
+## Files inside a volume shadow copy
+
+Checked on 2026-12-25 with the NIST data leakage PC image, which has one shadow copy (2015-03-25 14:57:27 UTC, Windows 7), against libvshadow 20260714 and libfsntfs 20260827, installed outside the product:
+
+- **Volume:** all 21,367,881,728 bytes of the old volume are the same in both readers. 111,349,760 of them come from the store, 13,891,121,152 are still on the volume, and 7,365,410,816 were not in use and read as zeros.
+- **Files:** 887 files are gone (751) or different (136). The SHA-256 of every copy equals that of the same file read with the two libraries, and none equals the present file. The run counts two more files it cannot compare, `pagefile.sys` and `hiberfil.sys`: Windows did not keep all of their old blocks.
+- **Nothing left out:** both libraries walked all 80,725 files of the old volume and 80,101 of the present one. Every file that is gone or has another size, time or record is in the list, except the store of an older shadow copy, two files that only changed their name or place, and ten whose content is the same.
+- **Several shadow copies and moved blocks:** this image has neither. 4,500 generated volumes with one to three stores and random block lists were given to both. Rapid refuses 2,508 of them because a list contradicts itself. In the other 1,992 no sector differs where Rapid gives content. Rapid is stricter in two cases, where it gives no content and libvshadow does: blocks that no shadow copy had to keep, when read through a newer store, and blocks that moved away and came back.
+
+## Hash, malware and network capture (NIST Hacking Case)
+
+A run of `4Dell Latitude CPi.E01` on 2026-12-25 with `--mode hacking --verify-image-hash`, without the messaging, cloud, memory, mobile, media, cross-platform and derived groups:
+
+- **Question 1:** the calculated MD5 is `aee4fcd9301c03b3b054623ca261959a`, the value stored in the image.
+- **Questions 23 to 25:** `interception` in the folder of Mr. Evil, a file without an extension, is recognized as a pcap capture: 459 packets (the same number as tcpdump), 37 conversations and 40 HTTP requests. The User-Agent names Windows CE on a Pocket PC, and the servers include `mobile.msn.com`.
+- **Question 31:** the report says that no malware scan was made. It does not name the virus in this image.
+
+## Further facts (NIST data leakage PC)
+
+From the measurement at `ec3bd008e`:
 
 - Of the ten `$R` files that came back from the emptied Recycle Bin, nine had no content. The run calls them empty, not present.
 - Of 17 deleted Office files on medium 2 with a text, media or other false extension, 15 got a row for the mismatch. The other two are an Office file named `.zip`, which it also is, and an old Excel file named `.db`, as Windows names its own `Thumbs.db`.

@@ -36,7 +36,9 @@ def peak_bytes(call: Callable[[], object]) -> int:
 def whole_file_rows(path: Path, stats: dict[str, object]) -> list[tuple[int | None, object]]:
     """The reader's contract: the rows and errors of parsing the file's whole text at once."""
     try:
-        text = path.read_text(encoding="utf-8-sig")
+        with path.open("rb") as stream:
+            encoding = exports._export_encoding(stream, stats)
+        text = path.read_text(encoding=encoding)
     except UnicodeError as exc:
         exports.record_export_read_error(stats, exc)
         return []

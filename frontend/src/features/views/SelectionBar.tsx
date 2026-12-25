@@ -42,7 +42,7 @@ export function SelectionBar({
     );
     try {
       const result = await applyReviewAction(runId, rows, action);
-      const text = `${LABELS[action]}: ${result.applied}건 처리했습니다.${storeNotice(result)}`;
+      const text = `${LABELS[action]}: ${result.applied}건 처리했습니다. Z로 되돌릴 수 있습니다.${storeNotice(result)}`;
       setMessage({ text, tone: "info" });
       announce(text);
     } catch (error) {

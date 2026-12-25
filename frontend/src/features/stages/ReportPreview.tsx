@@ -1,8 +1,9 @@
 import type { GridRow } from "../../contracts/collection";
 import { citedPath } from "../../state/evidenceView";
 import { useTimezone } from "../../state/hooks";
+import { rowTimeZone } from "../../utils/evidenceZone";
 import { formatGridTime } from "../../utils/time";
-import { REVIEW_LABELS, rowTimeZone } from "../grid/columns/common";
+import { REVIEW_LABELS } from "../grid/columns/common";
 import { hasVerdict } from "../grid/columns/review";
 import { formatCount } from "../grid/gridUtils";
 import { FILE_TIME_QUALIFIER } from "../review/ReviewBoardCells";

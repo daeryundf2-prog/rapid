@@ -480,9 +480,8 @@ describe("AnalysisPane: history selection loads that job's rows", () => {
     installFetch({ "/analyses": () => jsonResponse({ analyses: [] }) });
     offCommands = registerAnalysisCommands(new QueryClient());
     renderWithClient(<AnalysisPane />);
-    expect((await screen.findByTestId("analysis-empty")).textContent).toMatch(
-      /아직 실행하지 않았습니다.*처리 단계/,
-    );
+    const empty = await screen.findByTestId("analysis-empty");
+    await waitFor(() => expect(empty.textContent).toMatch(/아직 실행하지 않았습니다.*처리 단계/));
     expect(screen.queryByTestId("analysis-last")).toBeNull();
     expect(screen.getByTestId("analysis-process-link").getAttribute("href")).toBe(
       `#/case/${RUN}/process/ntfs-meta`,

@@ -334,9 +334,12 @@ pub fn collection_open<M: Media>(ntfs: &Ntfs<M>, attrs: &[Rc<Attr>]) -> Res<Stre
         if lead.compression_unit > 32 {
             return Err("compression unit out of range".into());
         }
+        if runs.iter().any(|(_, count)| *count <= 0) {
+            return Err("compressed runlist with a run of no or negative length".into());
+        }
         // dissect splits every run into compression-unit pieces up front, so corrupt run lengths
         // hang it and exhaust memory: refuse runs no volume or file of this size holds.
-        let clusters: i128 = runs.iter().map(|(_, count)| (*count).max(0)).sum();
+        let clusters: i128 = runs.iter().map(|(_, count)| *count).sum();
         let per_cu = 1i128 << lead.compression_unit;
         let volume_clusters = ntfs.vol.borrow().size() as i128 / ntfs.cluster_size;
         let file_clusters = lead.file_size.max(0) / ntfs.cluster_size + 1;

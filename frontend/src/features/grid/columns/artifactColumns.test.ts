@@ -1,9 +1,10 @@
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import type { GridRow } from "../../../contracts/collection";
+import { TIME_KEYS } from "../../../utils/evidenceZone";
 import { EMPTY_CATALOG_FOR_TESTS, setCatalog } from "../../flags/catalog";
 import { matchesFilter } from "../gridUtils";
 import { summarizeArtifact } from "./artifactSummary";
-import { artifactColumnsForKind, KIND_COLUMNS, SORT_LIST_REASON, TIME_KEYS } from "./artifacts";
+import { artifactColumnsForKind, KIND_COLUMNS, SORT_LIST_REASON } from "./artifacts";
 import {
   colsToKeys,
   discoverFields,
@@ -1031,11 +1032,25 @@ describe("한 파일·한 DB 에서 나온 행들이 항목 열에서 서로 구
     ).toEqual({ title: "계약서.docx", detail: "김민수 · PC-01" });
   });
 
+  it("네트워크 캡처의 행은 파일 이름이 아니라 요청·질의·통신 상대가 제목이다", () => {
+    const title = (type: string, details: Record<string, unknown>) =>
+      summarizeArtifact(type, details, "C:/x/capture").title;
+    expect(title("network-http-request", { method: "GET", url: "http://a.example/b" })).toBe(
+      "GET · http://a.example/b",
+    );
+    expect(title("network-dns-query", { query_name: "a.example" })).toBe("a.example");
+    expect(title("network-conversation", { display_name: "10.0.0.5:1 → 10.0.0.9:80 (TCP)" })).toBe(
+      "10.0.0.5:1 → 10.0.0.9:80 (TCP)",
+    );
+    expect(title("network-capture-file", { packet_count: 3 })).toBe("capture");
+  });
+
   it("새로 더한 KIND_COLUMNS 는 항목 열이 쓰는 키를 다시 열로 두지 않는다", () => {
     const titleKeys: Record<string, string[]> = {
       "email-clients": ["subject", "account", "store_name", "profile_name"],
       "macos-system": ["service", "label", "source_relative_path", "data_url", "origin_url"],
       p2p: ["name", "file_name", "term", "nick"],
+      "network-capture": ["url", "query_name", "display_name"],
       "windows-remote-access": ["destination", "entry_name", "product"],
       "windows-phone-link": ["message_text_preview", "contact_name", "file_name", "device_name"],
       "memory-volatility": ["process_name", "pid", "command_line", "local_address", "foreign_address"],

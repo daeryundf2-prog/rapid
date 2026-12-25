@@ -156,6 +156,11 @@ class ActionApiTests(unittest.TestCase):
                 related(**fields)
             self.assertEqual(refused.exception.status_code, 422)
             self.assertIn("시간대를 알 수 없어", refused.exception.detail)
+        # WHY: evidence time: a password change date (shadow counts days) has no minutes before and after its midnight.
+        events.append({"event_type": "d", "timestamp": "2025-05-28T00:00:00+00:00", "timezone": "UTC", "details": {"time_precision": "date"}})
+        with self.assertRaises(HTTPException) as refused:
+            related(anchor={"collection": "timeline", "locator": "/events/3"})
+        self.assertIn("날짜만", refused.exception.detail)
         self.assertEqual(related(anchor={"collection": "timeline", "locator": "/events/2"}), [0, 2])
         self.assertEqual(related(at="2025-05-28T19:00:30+09:00"), [0, 2])
         whole = actions.resolve_selection(actions.ActionSelection.model_validate({"timeline": {}}), lambda: events)

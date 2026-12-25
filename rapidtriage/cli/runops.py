@@ -35,6 +35,7 @@ from ..core.files import MOBILE_INNER_DIR_NAME, path_is_within
 from ..core.input_root import resolve_input_root
 from ..core.jobs import default_run_output_dir
 from ..core.keyword_packs import keyword_pack_library_assessment, list_keyword_packs
+from ..core.report_evidence import acquisition_check_text
 from ..core.report_text import TEXT_STATUS_LABELS, counts_text, step_label
 from ..core.review_carryover import CARRYOVER_FILE_NAME, carry_review_decisions
 from ..core.rules import RuleConfigError, load_rule_set
@@ -56,7 +57,11 @@ from ..core.run.plan import (
     unfinished_tasks,
 )
 from ..core.run.progress import active_run_progress, load_run_progress_view
-from ..core.run_report import PLAN_OUTCOME_TEXT, document_index_counts
+from ..core.run_report import (
+    PLAN_OUTCOME_TEXT,
+    document_index_counts,
+    phone_evidence_unread,
+)
 from ..core.worker import RustWorkerClient, WorkerError
 from .helpers import (
     eventlog_collector_options,
@@ -291,7 +296,7 @@ def _load_run_audit(audit_path: Path, parser: argparse.ArgumentParser) -> tuple[
 def _apply_recorded_options(args: argparse.Namespace, parser: argparse.ArgumentParser, options: Mapping[str, object]) -> None:
     args.mode = options.get("mode")
     args.input_kind = options.get("input_kind")
-    for name in ("dry_run", "read_only", "extract", "overwrite", "hide_known_good", "columnar_store", "carve"):
+    for name in ("dry_run", "read_only", "extract", "overwrite", "hide_known_good", "columnar_store", "carve", "verify_image_hash"):
         setattr(args, name, bool(options.get(name)))
     args.case_db = bool(options.get("case_db", True))
     # WHY: Older audit receipts omit the profile but used the full digest set.
@@ -643,6 +648,8 @@ def _report_run_result(payload: Mapping[str, object], replay_of: Mapping[str, ob
     if payload.get("audit"):
         print(f"감사 기록(JSON): {payload['audit']}")
     print(format_scan_scope_line(payload))
+    if check := acquisition_check_text(payload):
+        print(f"취득 해시 확인: {check}")
     memory_complete = True
     if replay_of:
         comparison = payload.get("replay_input_comparison")
@@ -657,6 +664,8 @@ def _report_run_result(payload: Mapping[str, object], replay_of: Mapping[str, ob
         print(f"처리 결과: {PLAN_OUTCOME_TEXT.get(outcome, outcome)} (처리 계획: {payload['outputs'].get('plan')})")
     if outcome not in {"complete", "cancelled"}:
         print(failure_text(partial_result_failure(unfinished_tasks(plan))))
+    for sentence in phone_evidence_unread(payload):
+        print(f"확인할 점: {sentence}")
     stuck = [item for item in plan.get("stuck_providers") or [] if isinstance(item, Mapping)]
     if stuck:
         print(
@@ -744,6 +753,7 @@ def _run_from_arguments(args: argparse.Namespace, parser: argparse.ArgumentParse
                 columnar_store=args.columnar_store,
                 media_hash_profile=args.media_hash_profile,
                 carve=getattr(args, "carve", False),
+                verify_image_hash=getattr(args, "verify_image_hash", False),
                 collector_options=collector_options,
                 case_db=getattr(args, "case_db", True),
                 skip_groups=skip_groups,

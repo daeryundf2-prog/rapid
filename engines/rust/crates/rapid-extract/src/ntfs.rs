@@ -39,6 +39,27 @@ pub trait VolRead {
     fn vread(&mut self, offset: i128, len: i128, metadata: bool) -> Res<Vec<u8>>;
     /// Record that a read was refused (see [`MAX_READ`]) and return `message` as its error.
     fn refuse(&mut self, message: String) -> String;
+    /// What compressed streams read through this reader could not decode; the caller takes it per file.
+    fn undecoded(&mut self) -> &mut Undecoded;
+}
+
+/// Bytes of a compressed file that read as zeros because the evidence for them cannot be decoded.
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
+pub struct Undecoded {
+    pub bytes: i128,
+    /// File offset of the first such byte (0 while `bytes` is 0).
+    pub first: i128,
+}
+
+impl Undecoded {
+    fn add(&mut self, start: i128, end: i128) {
+        if start < end {
+            if self.bytes == 0 {
+                self.first = start;
+            }
+            self.bytes += end - start;
+        }
+    }
 }
 
 /// Largest single stream read this engine serves. dissect reads whatever size corrupt metadata

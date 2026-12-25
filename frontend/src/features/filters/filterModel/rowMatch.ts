@@ -1,6 +1,6 @@
 import type { GridRow } from "../../../contracts/collection";
 import { shownPath } from "../../../state/evidenceView";
-import { dateOnlyOf, parseInstant } from "../../../utils/time";
+import { DAY_MS, dateOnlyOf, parseInstant } from "../../../utils/time";
 import { rowMatchesFlagFilter } from "../../flags/flags";
 import { rowMatchesConditions, rowWallClock, timeWindow, wallClockInWindow } from "../rowConditions";
 import { type FilterState, hasActiveFilters, normalizeExt } from "./state";
@@ -36,9 +36,12 @@ export function rowMatchesFilters(row: GridRow, filters: FilterState, tz = "utc"
   if (from !== null || until !== null) {
     const at = parseInstant(row.timestamp)?.getTime() ?? null;
     if (at === null) return false;
+    const day = dateOnlyOf(row.timestamp) !== null;
+    // WHY: evidence time: a recorded day of a known zone is in every range that overlaps it (row_conditions.py matches_moment).
+    const last = day ? at + DAY_MS - 1 : at;
     if (rowWallClock(row)) {
-      if (!wallClockInWindow(at, dateOnlyOf(row.timestamp) !== null, window)) return false;
-    } else if ((from !== null && at < from) || (until !== null && at >= until)) return false;
+      if (!wallClockInWindow(at, day, window)) return false;
+    } else if ((from !== null && last < from) || (until !== null && at >= until)) return false;
   }
   if (filters.statuses.length) {
     const ok = filters.statuses.some((s) =>

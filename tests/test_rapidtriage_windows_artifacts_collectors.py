@@ -3216,7 +3216,9 @@ class RapidTriageWindowsArtifactsCollectorTests(unittest.TestCase):
                     for artifact in value_recovery
                 )
             )
-            run_key = next(artifact for artifact in registry_provider["artifacts"] if artifact["artifact_type"] == "registry-run-key")
+            run_keys = [artifact for artifact in registry_provider["artifacts"] if artifact["artifact_type"] == "registry-run-key"]
+            self.assertEqual({artifact["details"]["key"].rsplit("\\", 1)[1] for artifact in run_keys}, {"Run", "RunOnce"})
+            run_key = next(artifact for artifact in run_keys if artifact["details"]["key"].endswith("\\Run"))
             run_key_locator = run_key["details"]["source_viewer_locator"]
             self.assertEqual(run_key_locator["profile_version"], "registry-record-source-viewer-locator-v1")
             self.assertEqual(run_key_locator["key_path"], run_key["details"]["key"])
@@ -3272,7 +3274,7 @@ class RapidTriageWindowsArtifactsCollectorTests(unittest.TestCase):
             self.assertGreaterEqual(summary["details"]["key_recovery_candidate_count"], 2)
             self.assertGreaterEqual(summary["details"]["value_recovery_candidate_count"], 2)
             self.assertGreaterEqual(summary["details"]["user_activity_count"], 5)
-            self.assertEqual(summary["details"]["persistence_entries"][0]["value_name"], "SecurityUpdater")
+            self.assertEqual({entry["value_name"] for entry in summary["details"]["persistence_entries"]}, {"SecurityUpdater", "OneShot"})
             self.assertEqual(summary["details"]["usb_devices"][0]["friendly_name"], "Test USB Device")
             self.assertTrue(summary["details"]["hive_string_hits"])
             self.assertEqual(summary["details"]["hive_cell_hits"], [])

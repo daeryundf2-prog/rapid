@@ -4,6 +4,7 @@
  */
 
 import type { GridRow } from "../../contracts/collection";
+import { parseInstant } from "../../utils/time";
 
 export const IMAGE_EXTENSIONS: ReadonlySet<string> = new Set([
   "jpg",
@@ -95,9 +96,7 @@ export const THUMB_SORT_LABELS: Record<ThumbSort, string> = {
 };
 
 function timeOf(row: GridRow): number | null {
-  if (!row.timestamp) return null;
-  const ms = Date.parse(row.timestamp);
-  return Number.isNaN(ms) ? null : ms;
+  return parseInstant(row.timestamp)?.getTime() ?? null;
 }
 
 /** Stable sort; rows without the sort value go last in either direction. */

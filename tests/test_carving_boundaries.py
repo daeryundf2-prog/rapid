@@ -1,4 +1,4 @@
-"""Ends of carved JPEG, GIF, PDF, SQLite and RAR candidates, against files made by other encoders."""
+"""Ends of carved JPEG, GIF, PDF, SQLite, RAR, ZIP and 7z candidates, against files made by other encoders."""
 
 from __future__ import annotations
 
@@ -6,8 +6,11 @@ import contextlib
 import io
 import random
 import sqlite3
+import struct
 import tempfile
 import unittest
+import zipfile
+import zlib
 from pathlib import Path
 
 from rapidtriage.core.carving import SIGNATURES, _scan_source
@@ -174,3 +177,26 @@ class SqliteTests(unittest.TestCase):
                     with contextlib.closing(sqlite3.connect(path)) as connection:
                         self.assertEqual(connection.execute("SELECT a FROM t").fetchall(), [("kept",)])
                 self.assertEqual(carve(old + SLACK, "sqlite"), [(0, len(old) + len(SLACK), "bounded-header-candidate")])
+
+
+class ArchiveEndTests(unittest.TestCase):
+    def test_a_zip_ends_at_its_end_record(self) -> None:
+        buffer = io.BytesIO()
+        with zipfile.ZipFile(buffer, "w") as archive:
+            archive.writestr("a.txt", b"first" * 50)
+            archive.writestr("b.txt", b"second" * 50)
+            archive.comment = b"note"
+        data = buffer.getvalue()
+        self.assertEqual(carve(data + SLACK, "zip"), [(0, len(data), "footer-validated")])
+        for name, rest in (("end lost", data[: data.index(b"PK\x01\x02")]), ("start lost", data[data.index(b"PK\x03\x04", 4) :])):
+            with self.subTest(name):
+                self.assertEqual(carve(rest + SLACK, "zip"), [(0, len(rest) + len(SLACK), "bounded-header-candidate")])
+
+    def test_a_7z_ends_behind_its_end_header(self) -> None:
+        body, end_header = bytes(range(200)), b"\x01\x04\x06" + bytes(40)
+        place = struct.pack("<QQI", len(body), len(end_header), zlib.crc32(end_header))
+        start = b"7z\xbc\xaf\x27\x1c\x00\x04"
+        data = start + struct.pack("<I", zlib.crc32(place)) + place + body + end_header
+        self.assertEqual(carve(data + SLACK, "7z"), [(0, len(data), "length-field")])
+        damaged = start + bytes(4) + data[12:]
+        self.assertEqual(carve(damaged + SLACK, "7z"), [(0, len(data) + len(SLACK), "bounded-header-candidate")])

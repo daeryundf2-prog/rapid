@@ -107,6 +107,14 @@ class CloudExportValueTests(unittest.TestCase):
         ((_, row),) = self.rows()
         self.assertEqual((row["timestamp"], row["actor"], "timestamp_timezone" in row), ("2024-01-15T01:30:00+00:00", "kim@c.com", False))
 
+    def test_an_export_cut_inside_a_korean_letter_keeps_the_rows_before_it(self) -> None:
+        record = {"CreationTime": "2024-01-15T01:30:00", "Operation": "FileDownloaded", "UserId": "김민수", "Workload": "OneDrive", "RecordType": 6}
+        text = json.dumps([record, record], ensure_ascii=False)
+        (self.root / "a.json").write_bytes(text[: text.rindex("수") + 1].encode("cp949")[:-1])
+        rows = self.rows()
+        self.assertEqual([(row["actor"], row["source_encoding"]) for kind, row in rows if kind == "cloud-audit"], [("김민수", "cp949-replace")])
+        self.assertTrue([row for kind, row in rows if kind != "cloud-audit"])
+
     def test_a_file_that_is_not_deleted(self) -> None:
         (self.root / "Export Summary 1.csv").write_text("a,b\n1,2\n", encoding="utf-8")
         cells = {"1": "False", "2": "True", "3": "2024-01-15T01:30:00Z", "4": "", "5": "0"}

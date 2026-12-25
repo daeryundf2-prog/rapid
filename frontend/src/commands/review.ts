@@ -13,16 +13,13 @@ import { announce } from "../a11y";
 import type { CaseTag } from "../api/reviewTools";
 import { type Command, KEY_MAP } from "../contracts/command";
 import type { MarkAction, ViewerTarget } from "../contracts/viewer";
-import { applyReviewAction, type BatchAction, storeNotice } from "../features/grid/reviewActions";
 import { currentRowSource } from "../features/review/rowSource";
 import {
-  type ContextRow,
   captureContextRow,
   NO_CONTEXT_ROW_REASON,
-  resolveTagKey,
+  pressTagKey,
   TAG_KEY_DIGITS,
   tagKeyReason,
-  toggleCaseTagOnContextRow,
 } from "../features/review/tagKeys";
 import { useCaseTagStore } from "../features/review/tagStore";
 import { markDisabledReason } from "../features/viewer/reviewTarget";
@@ -112,34 +109,14 @@ export function verdictFlowCommands(queryClient: QueryClient | null): Command[] 
       shortcut: KEY_MAP.undoVerdict,
       icon: "refresh",
       disabledReason: (ctx) => undoDisabledReason(ctx.runId),
-      run: async () => {
-        await undoLastVerdict(queryClient);
+      run: async (ctx) => {
+        if (ctx.runId) await undoLastVerdict(queryClient, ctx.runId);
       },
     },
     ...advance,
     rowStepCommand(1),
     rowStepCommand(-1),
   ];
-}
-
-/** Apply a mark or tag to `context` (captured at the key press); refreshes cached grid pages of the run on success. */
-export async function applyToContextRow(
-  queryClient: QueryClient | null,
-  { target, row }: ContextRow,
-  action: BatchAction,
-  label: string,
-  tag?: string,
-): Promise<void> {
-  const result = await applyReviewAction(target.runId, [row], action, {
-    ...(tag ? { tag } : {}),
-    surface: "shortcut",
-  });
-  const text = `${label}: 1건 처리했습니다${storeNotice(result)}`;
-  announce(text);
-  useAppStore.getState().showNotice(text);
-  await queryClient?.invalidateQueries({
-    predicate: (query) => query.queryKey.includes(target.runId),
-  });
 }
 
 /** Command id of digit `level`'s tag key (review.priority.1–5 kept for 1–5). */
@@ -237,9 +214,7 @@ export function reviewCommands(queryClient: QueryClient | null): Command[] {
       // The row is fixed at the key press: the bindings load below may outlast a cursor move.
       const context = captureContextRow();
       if (!context) throw new Error(NO_CONTEXT_ROW_REASON);
-      const resolved = await resolveTagKey(context.target.runId, level);
-      if (resolved.tag) await toggleCaseTagOnContextRow(queryClient, resolved.tag, context);
-      else await applyToContextRow(queryClient, context, "tag", `태그 '${resolved.name}'`, resolved.name);
+      await pressTagKey(queryClient, level, context);
     },
   });
   const priorities = PRIORITY_LEVELS.map((level) => tagKey(level, tagKeyCommandId(level)));
