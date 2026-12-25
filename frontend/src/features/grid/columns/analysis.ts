@@ -316,7 +316,7 @@ export function analysisColumnsForKind(kind: string | undefined, family?: Catalo
     ...head,
     ...defs.map((def) =>
       kind === "cross-case" && def.keys[0] === "cases"
-        ? { ...kindColumn(def), render: crossCaseCasesCell }
+        ? { ...kindColumn(def), render: crossCaseCasesCell, keepUniform: true }
         : kindColumn(def),
     ),
     typeColumn,

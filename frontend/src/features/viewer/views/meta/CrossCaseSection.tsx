@@ -39,6 +39,7 @@ export function CrossCaseSection({ row, runId }: { row: GridRow | null; runId: s
         <ul className="meta-case-links">
           {others.map((id) => {
             const hits = occurrences.filter((o) => o.runId === id);
+            const scopes = new Set(hits.map((hit) => hit.caseScope));
             return (
               <li key={id}>
                 <a href={caseHref(details, id)} className="meta-link">
@@ -57,7 +58,9 @@ export function CrossCaseSection({ row, runId }: { row: GridRow | null; runId: s
                           {occurrenceText(hit)}
                         </a>
                         {hit.evidence ? <span className="meta-hint"> · 증거 {hit.evidence}</span> : null}
-                        {hit.caseScope ? <span className="meta-hint"> · 범위 {hit.caseScope}</span> : null}
+                        {hit.caseScope && scopes.size > 1 ? (
+                          <span className="meta-hint"> · 범위 {hit.caseScope}</span>
+                        ) : null}
                       </li>
                     ))}
                   </ul>
