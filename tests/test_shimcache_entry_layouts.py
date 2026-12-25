@@ -124,6 +124,37 @@ class DamagedEntryTests(unittest.TestCase):
             ],
         )
 
+    def test_a_damaged_header_size_keeps_the_entries_and_is_named(self) -> None:
+        """winreg-kb: the first DWORD is the header size; the "00ts" and "10ts" entries behind it are whole without it."""
+        win8, win10 = (win8_entry, {"flags": 0x2}), (win10_entry, {})
+        cases = [("win8", WIN8_HEADER, win8_entry, {"flags": 0x2, "signature": b"00ts"}), ("win8.1", WIN8_HEADER, *win8)]
+        cases += [(name, header, *win10) for name, header in WIN10_HEADERS.items()]
+        for name, header, build, options in cases:
+            # WHY: format: the second Windows 10 entry starts at 0x80, where the first of Windows 8.1 is.
+            first = "C:\\a.exe" if header is WIN8_HEADER else "C:\\".ljust((0x80 - len(header) - len(win10_entry(""))) // 2, "a")
+            body = build(first, **options) + build("C:\\b.exe", **options)
+            sizes = [0, 0xFFFFFFFF, *([0x30] if name == "win10-creators-update" else [])]
+            for size in sizes:
+                with self.subTest(name=name, size=hex(size)):
+                    rows = self.rows(struct.pack("<I", size) + header[4:] + body)
+                    self.assertEqual(
+                        [(row["value_format"], row["cache_order"], row["executable_path"], row["timestamp"]) for row in rows],
+                        [(name, 0, first, MODIFIED_TEXT), (name, 1, "C:\\b.exe", MODIFIED_TEXT)],
+                    )
+                    self.assertEqual({row["cache_header_status"] for row in rows}, {"header-size-damaged"})
+                    self.assertTrue(all("shimcache-header-damaged" in row["risk_flags"] and hex(size) in row["cache_header_note_ko"] for row in rows))
+            for row in self.rows(header + body):
+                self.assertFalse({"cache_header_status", "cache_header_note_ko"} & set(row))
+                self.assertNotIn("shimcache-header-damaged", row["risk_flags"])
+
+    def test_a_whole_windows_10_header_is_never_read_as_windows_8_1(self) -> None:
+        """Its first entry is damaged, and the "10ts" at 0x80 is the second one."""
+        for name, header in WIN10_HEADERS.items():
+            with self.subTest(name=name):
+                value = header + (b"\xff" * (0x80 - len(header))) + win10_entry("C:\\b.exe")
+                rows, profile = decode_shimcache_value_data(value)
+                self.assertEqual((rows, profile["format"], profile["decode_status"]), ([], "unknown", "unrecognized-magic"))
+
     def test_packaged_app_fields_are_not_a_path(self) -> None:
         """First packaged entry of ``Win10.bin`` (AppCompatCacheParser): package fields, no file time."""
         stored = "0000000b\t0006000200000000\t000a000000000000\t8664\twindows.immersivecontrolpanel\tcw5n1h2txyewy\tneutral"

@@ -921,7 +921,7 @@ What a collector could not read, or read only in part, is stated in the output. 
 
 ### Windows execution rows
 
-- `shimcache-*`: `size_bytes`, `cache_entry_updated_at` (Windows XP), `packaged_app`, `exec_flag`, `exec_flag_source`, `entry_decode_status`, `cache_decode_status` (`decoded`, `fewer-entries-than-header`, ...), `cache_stopped_at_offset`.
+- `shimcache-*`: `size_bytes`, `cache_entry_updated_at` (Windows XP), `packaged_app`, `exec_flag`, `exec_flag_source`, `entry_decode_status`, `cache_decode_status` (`decoded`, `fewer-entries-than-header`, ...), `cache_stopped_at_offset`; `cache_header_status` (`header-size-damaged`) and `cache_header_note_ko` only when the header size names no known layout and the entries were found by their signature.
 - `amcache-*`: `file_modified_at`, `file_created_at`, `sha1_note` (the SHA-1 covers only the first part of a large file).
 - `srum-schema-row`: `app_id_text`, `app_id_status` and `user_id_status` (what the stored number led to; an unresolved number is not shown as a name), `unreadable_fields`.
 - `srum-database-file`: `schema_row_total`, `schema_row_limit`, `schema_rows_truncated`, `schema_row_tables_cut[]` (`table_name`, `row_count`, `emitted_row_count`). The limit is shared between the tables.

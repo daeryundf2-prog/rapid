@@ -17,10 +17,10 @@ from .cookies import firefox_cookie_reader
 from .form_values import browser_pii_value
 from .row_records import (
     BrowserRowContext,
-    browser_parse_error_record,
     browser_row_record,
     browser_sqlite_rows,
-    sqlite_failure_reason,
+    readable_downloads,
+    unreadable_part_records,
 )
 from .urls import extract_query_hint, normalize_host, safe_parse_url, search_term
 from .values import (
@@ -125,13 +125,8 @@ def extract_firefox_history_and_downloads(
                         **unread,
                     }
                 )
-            download_rows: list[dict[str, object]] = []
             unreadable: list[Exception] = []
-            try:
-                download_rows = extract_firefox_downloads(connection, places, errors=unreadable)
-            except sqlite3.DatabaseError as exc:
-                # WHY: evidence: a damaged moz_annos page leaves moz_places readable, so the visits stay.
-                unreadable.append(exc)
+            download_rows = readable_downloads(lambda: extract_firefox_downloads(connection, places, errors=unreadable), unreadable)
             if errors is not None:
                 errors.extend(unreadable)
             for download in download_rows:
@@ -234,9 +229,10 @@ def firefox_places_reader(context: BrowserRowContext):
                     )
                 )
         unreadable: list[Exception] = []
-        downloads = extract_firefox_downloads(connection, places, errors=unreadable)
-        records.extend(browser_parse_error_record(context, source, reason=sqlite_failure_reason(error), error=error) for error in unreadable)
-        records.extend(firefox_download_records(context, source, [*downloads, *extract_firefox_legacy_downloads(connection)]))
+        downloads = readable_downloads(lambda: extract_firefox_downloads(connection, places, errors=unreadable), unreadable)
+        legacy_downloads = readable_downloads(lambda: extract_firefox_legacy_downloads(connection), unreadable)
+        records.extend(unreadable_part_records(context, source, unreadable))
+        records.extend(firefox_download_records(context, source, [*downloads, *legacy_downloads]))
         records.extend(firefox_bookmark_rows(context, connection, source, places))
         return records
 

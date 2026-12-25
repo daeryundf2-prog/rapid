@@ -381,7 +381,7 @@ describe("domain mapping table (parser-quality r1)", () => {
       detail: true,
     });
     expect(primaryNodes("windows-prefetch", "prefetch-invalid-content")[0]?.label).toBe(
-      "손상/비정상 Prefetch",
+      "읽지 못한 Prefetch",
     );
     expect(primaryNodes("recent-files", "shell-shortcut-invalid-content")[0]?.label).toBe("비정상 바로가기");
   });

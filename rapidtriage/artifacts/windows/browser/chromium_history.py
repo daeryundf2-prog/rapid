@@ -14,7 +14,12 @@ from ..common import (
     isoformat_from_webkit_micros,
     open_sqlite_snapshot,
 )
-from .row_records import BrowserRowContext, browser_row_record
+from .row_records import (
+    BrowserRowContext,
+    browser_row_record,
+    readable_downloads,
+    unreadable_part_records,
+)
 from .urls import extract_query_hint, normalize_host, safe_parse_url
 from .values import (
     browser_int,
@@ -169,9 +174,10 @@ def extract_chromium_history_and_downloads(
                     **unread,
                 })
 
-            download_rows: list[dict[str, object]] = []
-            if sqlite_table_exists(connection, "downloads"):
-                download_rows = extract_chromium_downloads(connection)
+            unreadable: list[Exception] = []
+            download_rows = readable_downloads(lambda: extract_chromium_downloads(connection), unreadable)
+            if errors is not None:
+                errors.extend(unreadable)
             for row in [*history_rows, *download_rows]:
                 row["sqlite_snapshot"] = provenance
             return history_rows, download_rows
@@ -265,20 +271,21 @@ def chromium_history_row_reader(context: BrowserRowContext):
         records = chromium_url_rows(context, connection, source, urls)
         records.extend(chromium_visit_rows(context, connection, source, urls))
         records.extend(chromium_search_rows(context, connection, source, urls))
-        if sqlite_table_exists(connection, "downloads"):
-            for download in extract_chromium_downloads(connection):
-                records.append(
-                    browser_row_record(
-                        context,
-                        "browser-download",
-                        source,
-                        timestamp=download.get("started_at"),
-                        timestamp_kind="download-started",
-                        source_table="downloads",
-                        source_row_id=download.get("source_row_id"),
-                        fields={key: value for key, value in download.items() if key not in {"source_table", "source_row_id"}},
-                    )
+        unreadable: list[Exception] = []
+        for download in readable_downloads(lambda: extract_chromium_downloads(connection), unreadable):
+            records.append(
+                browser_row_record(
+                    context,
+                    "browser-download",
+                    source,
+                    timestamp=download.get("started_at"),
+                    timestamp_kind="download-started",
+                    source_table="downloads",
+                    source_row_id=download.get("source_row_id"),
+                    fields={key: value for key, value in download.items() if key not in {"source_table", "source_row_id"}},
                 )
+            )
+        records.extend(unreadable_part_records(context, source, unreadable))
         return records
 
     return reader

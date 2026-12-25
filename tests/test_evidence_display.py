@@ -145,6 +145,27 @@ def test_the_workbook_keeps_a_command_line_of_an_examined_drive() -> None:
     assert json.loads(str(shown["nested"])) == row["nested"]
 
 
+@pytest.mark.parametrize(
+    ("name", "stored", "shown"),
+    [
+        ("details.command_line", r"C:\Users\kim\AppData\a.exe /S /D=C:\x https://evil.test/p", None),
+        ("details.image_path", r"C:\Users\kim\svc.exe /S -k netsvcs", None),
+        ("details.message", r"C:\Users\kim\a.db could not be read", None),
+        ("details.value", r"C:\Users\kim2\a.exe", None),
+        ("details.value", r"C:\Users\kim\AppData/mixed\a.exe", r"kim › \AppData/mixed\a.exe"),
+        ("details.profile_dir", "C:\\Users\\kim\\User Data\\", "kim › \\User Data\\"),
+        ("details.source_path", r"c:/users/KIM/Documents/퇴사 전 정리.docx", "kim › /Documents/퇴사 전 정리.docx"),
+        ("details.home_root", r"C:\Users\kim", "kim"),
+    ],
+)
+def test_the_workbook_replaces_only_the_evidence_folder_of_a_path(name: str, stored: str, shown: str | None) -> None:
+    display = EvidenceDisplay("kim", (r"C:\Users\kim",))
+    field = name.removeprefix("details.")
+    [row] = rows_with_evidence_paths([{name: stored, "details": {field: [stored], "evidence_refs": [f"source_path:{stored}"]}}], display)
+    assert row[name] == (shown or stored)
+    assert json.loads(str(row["details"]))[field] == [shown or stored]
+
+
 def test_a_marked_record_is_named_as_the_report_names_it() -> None:
     mail = {"artifact_type": "email-message", "path": "D:\\x\\kim.pst", "details": {"subject": "회의 일정", "sent_at": "2026-01-06T05:10:00+00:00"}}
     assert record_heading(mail, "email") == ("회의 일정", "2026-01-06T05:10:00+00:00")

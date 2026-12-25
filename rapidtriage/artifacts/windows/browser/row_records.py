@@ -3,7 +3,7 @@
 from __future__ import annotations
 
 import sqlite3
-from collections.abc import Mapping
+from collections.abc import Callable, Iterable, Mapping
 from pathlib import Path
 
 from ....core.collector_errors import classify_collector_error
@@ -77,7 +77,25 @@ def browser_row_record(
     )
 
 
+class DownloadsUnreadableError(sqlite3.DatabaseError):
+    """The downloads of a history database could not be read; its visits could."""
+
+
+def readable_downloads(read: Callable[[], list[dict[str, object]]], errors: list[Exception]) -> list[dict[str, object]]:
+    try:
+        return read()
+    except sqlite3.DatabaseError as exc:
+        # WHY: evidence: a damaged page of the download tables leaves the visit tables of the same file readable.
+        unreadable = DownloadsUnreadableError(str(exc))
+        if (code := getattr(exc, "sqlite_errorcode", None)) is not None:
+            unreadable.sqlite_errorcode = code
+        errors.append(unreadable)
+        return []
+
+
 def sqlite_failure_reason(error: Exception) -> str:
+    if isinstance(error, DownloadsUnreadableError):
+        return "방문 기록은 읽었으나 다운로드 기록은 읽지 못함"
     if isinstance(error, JSON_READ_ERRORS):
         return "다운로드 metaData JSON 파싱 실패"
     return "changed during collection" if isinstance(error, SqliteSourceChangedError) else "SQLite 스냅숏/질의 실패"
@@ -112,6 +130,10 @@ def browser_parse_error_record(
         supported=True,
         details=details,
     )
+
+
+def unreadable_part_records(context: BrowserRowContext, source_path: Path, errors: Iterable[Exception]) -> list[ArtifactRecord]:
+    return [browser_parse_error_record(context, source_path, reason=sqlite_failure_reason(error), error=error) for error in errors]
 
 
 def browser_acquisition_anomaly_record(

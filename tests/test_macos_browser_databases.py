@@ -148,7 +148,7 @@ class FirefoxDownloadTests(_Temp):
             handle.write(b"\xff" * page_size)
         summary, errors = self.collect()
         self.assertEqual((summary["history_count"], summary["download_count"]), (2, 0))
-        self.assertEqual([r["error_type"] for r in errors], ["DatabaseError"])
+        self.assertEqual([r["error_type"] for r in errors], ["DownloadsUnreadableError"])
 
 
 class DamagedDatabaseTests(_Temp):
