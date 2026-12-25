@@ -70,7 +70,7 @@ export function ImageStage({ width, height, label, children }: ImageStageProps) 
       <div className="image-stage-tools" role="toolbar" aria-label={`${label} 보기 조작`}>
         <button
           type="button"
-          className="viewer-button"
+          className="button"
           data-testid="image-zoom-out"
           onClick={() => zoomTo(nextImageZoom(zoom, -1))}
           disabled={zoom <= IMAGE_ZOOM_MIN}
@@ -83,7 +83,7 @@ export function ImageStage({ width, height, label, children }: ImageStageProps) 
         </span>
         <button
           type="button"
-          className="viewer-button"
+          className="button"
           data-testid="image-zoom-in"
           onClick={() => zoomTo(nextImageZoom(zoom, 1))}
           disabled={zoom >= IMAGE_ZOOM_MAX}
@@ -93,7 +93,7 @@ export function ImageStage({ width, height, label, children }: ImageStageProps) 
         </button>
         <button
           type="button"
-          className="viewer-button"
+          className="button"
           data-testid="image-fit"
           onClick={() => zoomTo(1)}
           disabled={zoom === 1}
@@ -102,7 +102,7 @@ export function ImageStage({ width, height, label, children }: ImageStageProps) 
         </button>
         <button
           type="button"
-          className="viewer-button"
+          className="button"
           data-testid="image-rotate"
           onClick={() => setTurns((value) => (value + 1) % 4)}
           title="시계 방향으로 90도 회전 (보기만 바뀌고 원본은 그대로입니다)"

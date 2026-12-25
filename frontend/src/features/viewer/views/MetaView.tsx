@@ -7,7 +7,6 @@ import { shownPath } from "../../../state/evidenceView";
 import { useTimezone } from "../../../state/hooks";
 import { rowTimeZone } from "../../../utils/evidenceZone";
 import { evidenceTime } from "../../../utils/time";
-import { REVIEW_LABELS } from "../../grid/columns/common";
 import { NTFS_EMPTY_HINT, NTFS_RUN_COMMAND } from "../../grid/columns/files";
 import { EmptyHintLink } from "../../grid/EmptyHintLink";
 import { noteKey, useSessionNote } from "../../grid/sessionNotes";
@@ -19,7 +18,7 @@ import { CrossCaseSection } from "./meta/CrossCaseSection";
 import { TimeValue } from "./meta/EntryValue";
 import { EvidenceTail } from "./meta/EvidenceTail";
 import { Fact } from "./meta/Fact";
-import { FileFacts, HashFacts, ValidationFacts } from "./meta/fileFacts";
+import { FileFacts, HashFacts, PREVIEW_STATUS } from "./meta/fileFacts";
 import { usePromotedColumns } from "./meta/promotedColumns";
 import { ntfsProvenance, provenanceEntries } from "./meta/provenance";
 import { GovernanceSection, RecordBanners, RecordSection } from "./meta/RecordSection";
@@ -31,7 +30,6 @@ interface MetaViewProps {
   metadataError: string | null;
   hashBusy: boolean;
   row: GridRow | null;
-  sessionMarks: string[];
   onComputeHash: () => void;
   onOpenHex: (offset: number) => void;
 }
@@ -43,7 +41,6 @@ export function MetaView({
   metadataError,
   hashBusy,
   row,
-  sessionMarks,
   onComputeHash,
   onOpenHex,
 }: MetaViewProps) {
@@ -60,6 +57,8 @@ export function MetaView({
     if (sourceMissing) announce("원본 파일이 이 PC에 없습니다", { politeness: "assertive" });
   }, [sourceMissing]);
   const hashes = metadata?.hashes;
+  const previewStatus = preview?.viewer_metadata?.preview_status;
+  const limitations = preview?.viewer_limitations ?? [];
   const ntfs = ntfsProvenance(row, formatTime);
   const ntfsHintId = useId();
   const layout = recordLayout(row);
@@ -140,7 +139,7 @@ export function MetaView({
         <h3 className="viewer-subtitle">파일</h3>
         <FileFacts target={target} preview={preview} metadata={metadata} />
         {metadataError ? (
-          <p className="viewer-error">메타데이터를 불러오지 못했습니다: {metadataError}</p>
+          <p className="error-text">메타데이터를 불러오지 못했습니다: {metadataError}</p>
         ) : null}
       </section>
       {target.sourcePath ? (
@@ -152,7 +151,7 @@ export function MetaView({
             <p className="viewer-note">
               {hashBusy ? "해시 계산 중…" : "아직 해시를 계산하지 않았습니다."}{" "}
               {!hashBusy ? (
-                <button type="button" className="viewer-button" onClick={onComputeHash}>
+                <button type="button" className="button" onClick={onComputeHash}>
                   지금 계산
                 </button>
               ) : null}
@@ -163,46 +162,51 @@ export function MetaView({
           ) : null}
         </section>
       ) : null}
-      <details
-        className="viewer-details"
-        data-testid="viewer-validation"
-        key={`validation:${locatorText(target)}`}
-      >
-        <summary>검증 상태</summary>
-        <ValidationFacts preview={preview} metadata={metadata} />
-        {preview?.viewer_limitations?.length ? (
-          <details className="viewer-details">
-            <summary>뷰어 한계 {preview.viewer_limitations.length}건</summary>
-            <ul>
-              {preview.viewer_limitations.map((item) => (
-                <li key={item}>{item}</li>
-              ))}
-            </ul>
-          </details>
-        ) : null}
-      </details>
-      <section aria-label="리뷰 상태">
-        <h3 className="viewer-subtitle">리뷰</h3>
-        <dl className="viewer-dl">
-          <Fact term="상태">
-            {!row
-              ? "알 수 없음 — 목록의 행으로 연 항목이 아닙니다"
-              : row.reviewStatus
-                ? REVIEW_LABELS[row.reviewStatus]
-                : "미검토"}
-          </Fact>
-          {row?.tags.length ? <Fact term="태그">{row.tags.join(", ")}</Fact> : null}
-          {note ? (
-            <>
-              <dt>메모</dt>
-              <dd className="viewer-break" data-testid="meta-note">
-                {note}
-              </dd>
-            </>
+      {previewStatus || limitations.length || !target.sourcePath ? (
+        <details
+          className="viewer-details"
+          data-testid="viewer-validation"
+          key={`validation:${locatorText(target)}`}
+        >
+          <summary>검증 상태</summary>
+          {previewStatus || !target.sourcePath ? (
+            <dl className="viewer-dl">
+              {previewStatus ? (
+                <Fact term="미리보기">{PREVIEW_STATUS[previewStatus] ?? previewStatus}</Fact>
+              ) : null}
+              {target.sourcePath ? null : (
+                <Fact term="해시 상태">{metadata?.hash_status === "computed" ? "계산됨" : "미계산"}</Fact>
+              )}
+            </dl>
           ) : null}
-          {sessionMarks.length ? <Fact term="이번 세션 표시">{sessionMarks.join(", ")}</Fact> : null}
-        </dl>
-      </section>
+          {limitations.length ? (
+            <details className="viewer-details">
+              <summary>뷰어 한계 {limitations.length}건</summary>
+              <ul>
+                {limitations.map((item) => (
+                  <li key={item}>{item}</li>
+                ))}
+              </ul>
+            </details>
+          ) : null}
+        </details>
+      ) : null}
+      {row?.tags.length || note ? (
+        <section aria-label="리뷰 상태">
+          <h3 className="viewer-subtitle">리뷰</h3>
+          <dl className="viewer-dl">
+            {row?.tags.length ? <Fact term="태그">{row.tags.join(", ")}</Fact> : null}
+            {note ? (
+              <>
+                <dt>메모</dt>
+                <dd className="viewer-break" data-testid="meta-note">
+                  {note}
+                </dd>
+              </>
+            ) : null}
+          </dl>
+        </section>
+      ) : null}
       {/* U-F8 fixed tail: the same seven evidence facts on every row, "없음" with a reason. */}
       <EvidenceTail target={target} row={row} onOpenHex={onOpenHex} />
       <GovernanceSection layout={layout} row={row} runId={target.runId} />

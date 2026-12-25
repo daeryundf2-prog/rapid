@@ -41,7 +41,6 @@ it("a mark made or taken back in the viewer's menu refreshes the lists of its ru
         highlight: undefined,
         partial: false,
         ensureSha256: async () => null,
-        onMarked: () => {},
       }).mark("include-in-report"),
     () => verdicts.result.current.unmark("relevant"),
   ]) {

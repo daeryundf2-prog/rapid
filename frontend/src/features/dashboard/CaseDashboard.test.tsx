@@ -253,7 +253,7 @@ describe("CaseDashboard (접수)", () => {
     ]);
   });
 
-  it("explains empty cards while the run is still processing", async () => {
+  it("says once that results come after processing, and leaves the sections without results out", async () => {
     await renderDashboard({
       "GET /api/runs/r1": {
         run_id: "r1",
@@ -269,8 +269,38 @@ describe("CaseDashboard (접수)", () => {
         exports: [],
       },
     });
-    expect(card("분석 못 한 데이터").textContent).toContain("처리 작업이 완료되면 표시됩니다.");
-    expect(card("키워드 일치").textContent).toContain("처리 작업이 완료되면 표시됩니다.");
+    expect(screen.getByTestId("dash-todo").textContent).toContain("처리가 끝나면");
+    for (const title of ["브리핑", "사건 개요", "분석 못 한 데이터"])
+      expect(screen.queryByRole("heading", { name: title }), title).toBeNull();
+    expect(card("키워드 일치").textContent).toContain("끝까지 처리된 작업에서만 셉니다.");
+  });
+
+  it.each(["failed", "cancelled", "interrupted"])("a %s run never promises results later", async (status) => {
+    await renderDashboard({
+      "GET /api/runs/r1": {
+        run_id: "r1",
+        status,
+        request: { root: "D:/ev/case1.E01", mode: "fraud" },
+        progress: { status },
+      },
+    });
+    expect(screen.getByTestId("dash-briefing").textContent).toContain(
+      "끝까지 처리되지 않아 브리핑이 없습니다.",
+    );
+    expect(screen.getByTestId("overview-failed")).toBeTruthy();
+    expect(card("분석 못 한 데이터")).toBeTruthy();
+    expect(screen.getByTestId("intake-pane").textContent).not.toMatch(/끝나면|완료되면/);
+  });
+
+  it("a briefing that could not be read says so", async () => {
+    await renderDashboard({
+      "GET /api/runs/r1/briefing": new Response(JSON.stringify({ detail: "합성 오류" }), { status: 500 }),
+    });
+    await waitFor(() =>
+      expect(screen.getByTestId("dash-briefing").textContent).toContain(
+        "브리핑을 불러오지 못했습니다: 합성 오류",
+      ),
+    );
   });
 });
 
@@ -481,7 +511,7 @@ describe("CaseDashboard 사건 개요 (F6/F7/F9)", () => {
       },
     });
     const briefing = screen.getByTestId("dash-briefing");
-    expect(briefing.textContent).toContain("처리가 끝까지 완료되지 않아 브리핑을 만들지 않았습니다.");
+    expect(briefing.textContent).toContain("끝까지 처리되지 않아 브리핑이 없습니다.");
     expect(briefing.textContent).not.toContain("처리가 끝나면");
   });
 
@@ -496,7 +526,7 @@ describe("CaseDashboard 사건 개요 (F6/F7/F9)", () => {
     });
     const briefing = screen.getByTestId("dash-briefing");
     await waitFor(() =>
-      expect(briefing.textContent).toContain("브리핑을 불러오지 못했습니다. briefing exploded"),
+      expect(briefing.textContent).toContain("브리핑을 불러오지 못했습니다: briefing exploded"),
     );
   });
 

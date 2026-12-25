@@ -164,18 +164,13 @@ it("the answer to one row's note leaves the note form of the next row open", asy
   expect(open().value).toBe("A 메모");
 });
 
-it("the review state of a row the list has not given is unknown, not 미검토", async () => {
+it("a row the list has not given is never called 미검토", async () => {
   bin();
   render(<Viewer />);
   act(() => setViewerTarget(at("source:C:/evidence/file.bin"), null));
   fireEvent.click(await screen.findByRole("tab", { name: "메타" }));
-  const review = await screen.findByRole("region", { name: "리뷰 상태" });
-  expect(review.textContent).not.toContain("미검토");
-  act(() => setViewerTarget(at("/candidates/7"), files("/candidates/7")));
-  fireEvent.click(screen.getByRole("tab", { name: "메타" }));
-  await waitFor(() =>
-    expect(screen.getByRole("region", { name: "리뷰 상태" }).textContent).toContain("미검토"),
-  );
+  await screen.findByRole("region", { name: "파일 정보" });
+  expect(screen.getByRole("region", { name: "원본 뷰어" }).textContent).not.toContain("미검토");
 });
 
 it("a hex block that failed to load can be read again", async () => {

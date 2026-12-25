@@ -1,10 +1,3 @@
-/**
- * Run dialog of one analysis kind (plan analysis-workbench-p1 §4): kind-specific form
- * (numbers, toggles, server path picker, snapshot dropdown from discover results, case
- * checkboxes), every field labelled with help text and an inline validation message, the
- * expected scope / caution note, and a submit that says why it cannot run yet.
- */
-
 import { useMutation, useQueryClient } from "@tanstack/react-query";
 import { useId, useState } from "react";
 import { announce } from "../../a11y";
@@ -23,6 +16,7 @@ import {
   type FormValue,
   firstAnalysisError,
   formLocators,
+  shownFields,
   validateAnalysisForm,
 } from "./analysisForm";
 import { openAnalysis, runDisabledReason } from "./commands";
@@ -121,7 +115,7 @@ export function AnalysisDialog({
     >
       <form
         id={formId}
-        className="analysis-form"
+        className="case-form analysis-fields"
         noValidate
         onSubmit={(event) => {
           event.preventDefault();
@@ -144,15 +138,15 @@ export function AnalysisDialog({
           </p>
         ) : null}
         {kind === "ocr-batch" && errors.locators ? (
-          <p className="case-error" role="alert" data-testid="analysis-target-warning">
-            {errors.locators}
-          </p>
+          <div data-testid="analysis-target-warning">
+            <ErrorText key={errors.locators}>{errors.locators}</ErrorText>
+          </div>
         ) : kind === "ocr-batch" && locatorCount && maxItems > 0 && maxItems < locatorCount ? (
           <p className="analysis-help" data-testid="analysis-target-warning">
             최대 이미지 수가 선택보다 적어 앞의 {maxItems.toLocaleString("ko-KR")}장만 처리합니다.
           </p>
         ) : null}
-        {ANALYSIS_FIELDS[kind].map((field) => (
+        {shownFields(kind, form).map((field) => (
           <Field
             key={field.key}
             field={field}

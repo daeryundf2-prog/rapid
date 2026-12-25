@@ -6,6 +6,7 @@ import { normalizeRunStatus, shownRunStatus } from "../../api/runs";
 import { CommandButton } from "../../commands/CommandButton";
 import { StatusBadge } from "../../components/Badge";
 import { RunFailureNote } from "../../components/RunFailure";
+import { WaitPanel } from "../../components/WaitPanel";
 import type { ReviewStatus } from "../../contracts/collection";
 import { Icon, type IconName } from "../../icons";
 import { useRoute } from "../../state/hooks";
@@ -32,7 +33,8 @@ import type { RunDetail } from "./useDashboardData";
 export function DashStatus({ run, caseDetail }: { run: RunDetail; caseDetail: CaseDetail | undefined }) {
   const status = shownRunStatus(run);
   const showStatus = status !== "completed";
-  if (!showStatus && !caseDetail) return null;
+  const closed = caseDetail?.status === "closed";
+  if (!showStatus && !closed) return null;
   return (
     <dl className="dash-status" data-testid="dash-status">
       {showStatus ? (
@@ -43,10 +45,10 @@ export function DashStatus({ run, caseDetail }: { run: RunDetail; caseDetail: Ca
           </dd>
         </div>
       ) : null}
-      {caseDetail ? (
+      {closed ? (
         <div>
           <dt>사건</dt>
-          <dd>{caseDetail.status === "closed" ? "종결" : "진행 중"}</dd>
+          <dd>종결</dd>
         </div>
       ) : null}
     </dl>
@@ -64,21 +66,21 @@ const BRIEFING_ICON: Record<BriefingSeverity, IconName> = {
 export function Briefing({
   lines,
   processLines,
-  pending,
+  notice = null,
   onOpen,
 }: {
   lines: BriefingLine[];
   /** WHY: processing lines are no evidence findings; their count is said, not hidden. */
   processLines: number;
-  pending: string | null;
+  notice?: string | null;
   onOpen: (route: BriefingRoute) => void;
 }) {
   const headingId = useId();
   return (
     <section className="dash-briefing" aria-labelledby={headingId} data-testid="dash-briefing">
       <h2 id={headingId}>브리핑</h2>
-      {pending !== null ? (
-        <p className="dash-note">{pending}</p>
+      {notice ? (
+        <p className="dash-note">{notice}</p>
       ) : lines.length ? (
         <ul className="dash-briefing-list">
           {lines.map((line) => (
@@ -138,6 +140,8 @@ export function TodoList({
   const headingId = useId();
   const rehash = useRehash(caseId ?? "");
   const targets = todoRehashTargets(seal);
+  // WHY: a run that ended without evidence results has one key action, 이어서 실행 in 사건 개요 (OverviewFigures).
+  const keyed = waiting || completed;
   const act = (item: TodoItem) => {
     if (item.id === "hash" && caseId && targets.length) rehash.mutate(targets);
     else onAction(item);
@@ -152,7 +156,7 @@ export function TodoList({
               <Icon name={TODO_ICON[item.severity]} size={16} className="dash-todo-icon" />
               <span className="dash-todo-text">{item.text}</span>
               <ReasonButton
-                className={index === 0 ? "button primary" : "button"}
+                className={keyed && index === 0 ? "button primary" : "button"}
                 reason={item.id === "hash" && rehash.isPending ? "요청 중입니다" : undefined}
                 onClick={() => act(item)}
               >
@@ -214,7 +218,7 @@ function FigureList({
           value: activity.busiestHour
             ? `${clock(activity.busiestHour.startMs)}~${clock(activity.busiestHour.endMs - 60_000)}`
             : busiest.label,
-          pop: `${busiest.label} · ${formatCount(activity.busiestHour?.count ?? busiest.count)}건 (시각이 확정된 ${formatCount(activity.total)}건의 ${shareText(activity.busiestHour?.count ?? busiest.count, activity.total)})${undetermined ? ` · 시간대 미확정 ${formatCount(undetermined)}건 제외` : ""}`,
+          pop: `${activity.busiestHour ? `${busiest.label} · ` : ""}${formatCount(activity.busiestHour?.count ?? busiest.count)}건 (시각이 확정된 ${formatCount(activity.total)}건의 ${shareText(activity.busiestHour?.count ?? busiest.count, activity.total)})${undetermined ? ` · 시간대 미확정 ${formatCount(undetermined)}건 제외` : ""}`,
         }
       : events === undefined || histogram.isPending
         ? { value: "…", pop: "날짜별 활동을 불러오는 중입니다" }
@@ -302,7 +306,7 @@ function FigureList({
               aria-label={`가장 붐빈 시각 ${busiestText.value} (${busiestText.pop}) 타임라인 열기`}
               aria-describedby={busiest ? undefined : `${headingId}-busiest-reason`}
             >
-              <span className="dash-figure-value is-time">{busiestText.value}</span>
+              <span className="dash-figure-value">{busiestText.value}</span>
               <span className="dash-figure-label">가장 붐빈 시각</span>
               <span className="dash-figure-pop" id={busiest ? undefined : `${headingId}-busiest-reason`}>
                 {busiestText.pop}
@@ -406,8 +410,7 @@ export function OverviewFigures({
   const { openCollection } = useRoute();
   const status = normalizeRunStatus(run.status);
   const failed = status === "failed" || status === "cancelled" || status === "interrupted";
-  const active = status === "queued" || status === "running";
-  const range = useActivity(run.run_id ?? "", !failed && !active && Boolean(events));
+  const range = useActivity(run.run_id ?? "", !failed && Boolean(events));
   let body: ReactNode;
   if (failed) {
     body = (
@@ -429,14 +432,8 @@ export function OverviewFigures({
         </div>
       </div>
     );
-  } else if (active) {
-    body = (
-      <p className="dash-note" data-testid="overview-waiting">
-        처리 중입니다. 끝나면 사건 숫자가 채워집니다.
-      </p>
-    );
   } else if (error) {
-    body = <p className="error-banner">사건 숫자를 불러오지 못했습니다: {error}</p>;
+    body = <p className="error-text">사건 숫자를 불러오지 못했습니다: {error}</p>;
   } else if (empty) {
     body = (
       <div className="dash-state" data-testid="overview-empty">
@@ -454,7 +451,7 @@ export function OverviewFigures({
       </div>
     );
   } else if (!cards) {
-    body = <p className="dash-note">사건 숫자를 불러오는 중입니다…</p>;
+    body = <WaitPanel label="사건 숫자를 불러오는 중…" />;
   } else {
     body = (
       <FigureList

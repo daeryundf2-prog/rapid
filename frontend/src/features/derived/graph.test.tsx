@@ -189,6 +189,6 @@ describe("DerivedGraph", () => {
         wrapper: queryWrapper().wrapper,
       },
     );
-    expect((await screen.findByRole("alert")).textContent).toContain("없는 값");
+    expect((await screen.findByTestId("error-state")).textContent).toContain("없는 값");
   });
 });

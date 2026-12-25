@@ -31,7 +31,6 @@ from .report_sections import (
 )
 from .report_text import (
     CATEGORY_LABELS,
-    MODE_LABELS,
     STATUS_LABELS,
     label,
     labels,
@@ -153,7 +152,6 @@ def _summary(summary: Mapping[str, object], disclosures: RunDisclosures, timelin
     lines = fact_table(
         [
             *evidence_facts(summary, None),
-            ("분석 모드", markdown_text(label(MODE_LABELS, summary.get("mode") or ""))),
             ("분석 시각", time_cell(summary.get("generated_at"))),
             ("처리 결과", markdown_text(run_outcome(summary))),
             ("누락 위험 점검", check_result(summary)),

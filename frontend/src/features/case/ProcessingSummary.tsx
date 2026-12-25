@@ -124,7 +124,7 @@ export function ProcessingSummary({ runId, name }: { runId: string; name: string
         >
           <Label name="timeline" />
           <b>{count(counts?.timeline_events, "건")}</b>
-          <small>시각이 있어 시간순으로 볼 수 있는 기록</small>
+          <small>시각이 있는 기록만</small>
         </button>
       </div>
       {summary.isError ? (

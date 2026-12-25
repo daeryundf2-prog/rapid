@@ -6,12 +6,17 @@ import { type ButtonHTMLAttributes, type Ref, useId } from "react";
  */
 export function ReasonButton({
   reason,
+  quiet = false,
   onClick,
   children,
   className = "button",
   ref,
   ...rest
-}: { reason?: string; ref?: Ref<HTMLButtonElement> } & ButtonHTMLAttributes<HTMLButtonElement>) {
+}: {
+  reason?: string;
+  quiet?: boolean;
+  ref?: Ref<HTMLButtonElement>;
+} & ButtonHTMLAttributes<HTMLButtonElement>) {
   const id = useId();
   return (
     <>
@@ -34,7 +39,7 @@ export function ReasonButton({
         {children}
       </button>
       {reason && (
-        <span id={id} className="case-reason" data-testid="disabled-reason">
+        <span id={id} className={quiet ? "visually-hidden" : "case-reason"} data-testid="disabled-reason">
           {reason}
         </span>
       )}

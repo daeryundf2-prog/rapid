@@ -71,7 +71,7 @@ export function SkipLink({
         padding: "8px 12px",
         background: "var(--accent)",
         color: "var(--on-accent)",
-        borderRadius: 4,
+        borderRadius: "var(--radius-sm)",
       }
     : visuallyHiddenStyle;
   return (
@@ -222,7 +222,7 @@ export function DisabledReason({
                 background: "var(--bg-raised)",
                 color: "var(--text)",
                 border: "1px solid var(--line)",
-                borderRadius: 4,
+                borderRadius: "var(--radius-sm)",
                 fontSize: "var(--fs-table-aux)",
                 whiteSpace: "normal",
                 overflowWrap: "break-word",

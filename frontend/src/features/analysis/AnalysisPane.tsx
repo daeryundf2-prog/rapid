@@ -1,10 +1,3 @@
-/**
- * Analysis results in the 탐색 stage (plan analysis-workbench-p1 §4, console-ia §3): header
- * (label, description, last state, a link to the 처리 card that runs it), run history
- * (select a job to load its rows) and the result rows in the one DataGrid
- * (`collection: analysis`). Running / cancelling lives on the 처리 stage cards.
- */
-
 import { useMemo } from "react";
 import type { AnalysisState } from "../../api/analyses";
 import { isAnalysisActive } from "../../api/analyses";
@@ -81,8 +74,8 @@ export function History({
   const { timezone } = useTimezone();
   if (jobs.length === 0) return null;
   return (
-    <div className="analysis-history-wrap">
-      <table className="analysis-history" aria-label="실행 이력">
+    <div className="table-scroll analysis-history-wrap">
+      <table className="data-table is-dense" aria-label="실행 이력">
         <thead>
           <tr>
             <th scope="col">결과</th>
@@ -98,11 +91,11 @@ export function History({
             const selected = job.analysis_id === selectedId;
             const started = job.started_at ?? job.created_at;
             return (
-              <tr key={job.analysis_id} className={selected ? "is-selected" : undefined}>
+              <tr key={job.analysis_id} className={selected ? "selected" : undefined}>
                 <td>
                   <button
                     type="button"
-                    className="grid-btn"
+                    className="button"
                     aria-pressed={selected}
                     aria-label={`${kindLabel(job.kind)} ${started ? formatTimestamp(started, timezone) : ""} 결과 보기`}
                     data-analysis-id={job.analysis_id}
@@ -121,7 +114,7 @@ export function History({
                 </td>
                 <td>{started ? formatTimestamp(started, timezone) : "—"}</td>
                 <td>{isAnalysisActive(job) ? progressText(job) || "—" : formatDuration(job.elapsed_s)}</td>
-                <td className="is-right">{formatCount(job.row_count)}</td>
+                <td className="num">{formatCount(job.row_count)}</td>
               </tr>
             );
           })}
@@ -168,27 +161,25 @@ function NodePane({ runId, node, routedId }: { runId: string; node: AnalysisNode
         <p className="analysis-desc">{node.description}</p>
         {/* The header describes the job whose rows are shown: an older selected job (a capped
             compare, say) gets its own summary / truncated reason, and the newest one a short line. */}
-        <p className="analysis-last" data-testid="analysis-last">
-          <Icon name={nodeStateIcon((viewingOlder ? selected : last)?.status ?? null)} />
-          {unavailable
-            ? "이 서버는 분석 작업을 지원하지 않습니다"
-            : unread
-              ? loading
-                ? JOBS_LOADING
-                : JOBS_UNREAD
+        {collection ? (
+          <p className="analysis-last" data-testid="analysis-last">
+            <Icon name={nodeStateIcon((viewingOlder ? selected : last)?.status ?? null)} />
+            {unavailable
+              ? "이 서버는 분석 작업을 지원하지 않습니다"
               : viewingOlder
                 ? lastStateText(selected, timezone, { prefix: "보고 있는 실행", withError: false })
                 : lastStateText(last, timezone, {
                     // The selected failed job's reason has its own line below the history.
                     withError: last?.analysis_id !== selected?.analysis_id,
                   })}
-        </p>
+          </p>
+        ) : null}
         {!unavailable && viewingOlder && last ? (
           <p className="analysis-desc" data-testid="analysis-latest">
             {lastStateText(last, timezone, { prefix: "최신 실행" })}
           </p>
         ) : null}
-        {error ? <p className="case-error">분석 목록을 불러오지 못했습니다: {error.message}</p> : null}
+        {error ? <p className="error-text">분석 목록을 불러오지 못했습니다: {error.message}</p> : null}
         <div className="analysis-actions">
           <a
             className="stage-link"
@@ -208,7 +199,7 @@ function NodePane({ runId, node, routedId }: { runId: string; node: AnalysisNode
         }
       />
       {selected && selected.status === "failed" && selected.error ? (
-        <p className="case-error analysis-failed">실패 사유: {selected.error}</p>
+        <p className="error-text analysis-failed">실패 사유: {selected.error}</p>
       ) : null}
       {collection ? (
         <div className="analysis-grid">
@@ -222,7 +213,7 @@ function NodePane({ runId, node, routedId }: { runId: string; node: AnalysisNode
               ? loading
                 ? JOBS_LOADING
                 : JOBS_UNREAD
-              : "아직 실행하지 않았습니다 · 처리 단계의 추가 분석 카드에서 시작하세요."}
+              : "아직 실행하지 않았습니다 · 처리 단계의 추가 분석에서 시작하세요."}
         </p>
       )}
     </section>

@@ -59,17 +59,21 @@ export function SelectionBar({
     <div className="view-selection-bar" role="toolbar" aria-label="선택 항목 작업">
       <span className="view-selection-count">{rows.length.toLocaleString("ko-KR")}개 선택</span>
       {ACTIONS.map((action) => (
-        <button key={action} type="button" disabled={busy || !runId} onClick={() => void run(action)}>
+        <button
+          key={action}
+          type="button"
+          className="button"
+          disabled={busy || !runId}
+          onClick={() => void run(action)}
+        >
           {LABELS[action]}
         </button>
       ))}
-      <button type="button" className="view-link" onClick={onClear}>
+      <button type="button" className="button ghost" onClick={onClear}>
         선택 해제
       </button>
       {message ? (
-        <span className={message.tone === "error" ? "view-message view-message-error" : "view-message"}>
-          {message.text}
-        </span>
+        <span className={message.tone === "error" ? "error-text" : "view-message"}>{message.text}</span>
       ) : null}
     </div>
   );

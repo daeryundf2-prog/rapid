@@ -16,8 +16,8 @@ export interface Choice {
 interface BaseField {
   key: string;
   label: string;
-  /** Help line under the field (aria-describedby). */
-  help: string;
+  help?: string;
+  when?: (form: AnalysisFormState) => boolean;
 }
 
 export type FieldSpec =
@@ -89,13 +89,17 @@ export const OCR_LANGUAGES: Choice[] = [
   { id: "chi_sim", label: "중국어(간체)" },
 ];
 
+// WHY: the url-carve request schema takes image options with this source only and refuses them otherwise (422).
+const readsImage = (form: AnalysisFormState) =>
+  Array.isArray(form.sources) && form.sources.includes("image-unallocated");
+
 export const ANALYSIS_FIELDS: Record<AnalysisKind, FieldSpec[]> = {
   carve: [
     {
       key: "ext",
       type: "text",
       label: "소스 확장자",
-      help: "쉼표로 구분합니다(예: .bin, .dat). 비우면 모든 파일을 훑습니다.",
+      help: "쉼표로 구분합니다. 비우면 모든 파일을 훑습니다.",
       optional: true,
       placeholder: ".bin, .dat",
     },
@@ -113,7 +117,6 @@ export const ANALYSIS_FIELDS: Record<AnalysisKind, FieldSpec[]> = {
       min: 1,
       max: 16384,
       label: "파일당 최대 스캔 크기 (MB)",
-      help: "소스 파일 하나에서 읽는 최대 크기입니다.",
     },
     {
       key: "max_carve_bytes",
@@ -122,7 +125,6 @@ export const ANALYSIS_FIELDS: Record<AnalysisKind, FieldSpec[]> = {
       min: 1,
       max: 1024,
       label: "후보당 최대 크기 (MB)",
-      help: "잘라 낸 후보 하나의 최대 크기입니다.",
     },
     {
       key: "max_candidates",
@@ -130,43 +132,31 @@ export const ANALYSIS_FIELDS: Record<AnalysisKind, FieldSpec[]> = {
       min: 1,
       max: 100_000,
       label: "최대 후보 수",
-      help: "이 수에 이르면 멈춥니다.",
     },
     {
       key: "extract",
       type: "bool",
       label: "후보 파일 추출",
-      help: "켜면 잘라 낸 바이트를 처리 작업 출력 폴더 analyses/ 아래에 씁니다.",
+      help: "처리 작업 출력 폴더의 analyses/ 아래에 씁니다.",
     },
     {
       key: "include_rejected",
       type: "bool",
       label: "검증에 실패한 후보도 행으로 남기기",
-      help: "끄면 서명 뒤 구조 검증에 실패한 후보는 개수(요약의 거부 건수)만 기록하고 결과 행에서 뺍니다.",
+      help: "끄면 구조 검증에 실패한 후보는 건수만 기록합니다.",
     },
   ],
-  "vsc-discover": [
-    {
-      key: "max_depth",
-      type: "int",
-      min: 0,
-      max: 1,
-      label: "최대 깊이",
-      help: "스캔 루트의 상위 폴더에서 몇 단계 아래까지 살펴볼지 정합니다(0~1, 서버는 한 단계까지만 탐색합니다).",
-    },
-  ],
+  "vsc-discover": [],
   "vsc-compare": [
     {
       key: "snapshot_root",
       type: "snapshot",
       label: "스냅샷",
-      help: "볼륨 섀도우 탐색 결과에서 비교할 스냅샷을 고릅니다.",
     },
     {
       key: "hash",
       type: "bool",
       label: "해시로 수정 여부 판단",
-      help: "공통 파일의 내용을 해시합니다. 오래 걸립니다.",
     },
     { key: "case_sensitive", type: "bool", label: "경로 대소문자 구분", help: "윈도 증거는 보통 끕니다." },
     {
@@ -175,7 +165,6 @@ export const ANALYSIS_FIELDS: Record<AnalysisKind, FieldSpec[]> = {
       min: 1,
       max: 1_000_000,
       label: "최대 변경 기록 수",
-      help: "보고할 변경 기록의 상한입니다(1~1,000,000).",
     },
   ],
   "vsc-extract": [
@@ -183,13 +172,11 @@ export const ANALYSIS_FIELDS: Record<AnalysisKind, FieldSpec[]> = {
       key: "snapshot_root",
       type: "snapshot",
       label: "스냅샷",
-      help: "볼륨 섀도우 탐색 결과에서 파일을 꺼낼 스냅샷을 고릅니다.",
     },
     {
       key: "status",
       type: "multi",
       label: "꺼낼 변경 상태",
-      help: "하나 이상 고르세요.",
       choices: VSC_STATUSES,
       minCount: 1,
     },
@@ -199,7 +186,6 @@ export const ANALYSIS_FIELDS: Record<AnalysisKind, FieldSpec[]> = {
       min: 1,
       max: 100_000,
       label: "최대 파일 수",
-      help: "복사할 파일 수의 상한입니다(1~100,000).",
     },
     {
       key: "max_total_bytes",
@@ -208,7 +194,6 @@ export const ANALYSIS_FIELDS: Record<AnalysisKind, FieldSpec[]> = {
       min: 1,
       max: 262_144,
       label: "최대 총 크기 (MB)",
-      help: "복사할 원본 크기의 상한입니다(1~262,144 MB).",
     },
     {
       key: "output_dir",
@@ -216,13 +201,12 @@ export const ANALYSIS_FIELDS: Record<AnalysisKind, FieldSpec[]> = {
       roots: "output",
       optional: true,
       label: "추출 폴더",
-      help: "비우면 처리 작업 출력 폴더의 analyses/ 아래에 씁니다. 처리 작업 출력 폴더나 서버 출력 허용 루트(RAPIDTRIAGE_ANALYSIS_OUTPUT_ROOTS) 밖이면 거부됩니다(403). 입력 허용 루트(RAPIDTRIAGE_ANALYSIS_ROOTS)·증거 경로에는 쓸 수 없습니다.",
+      help: "비우면 처리 작업 출력 폴더의 analyses/ 아래에 씁니다. 증거 경로와 서버가 허용하지 않은 폴더에는 쓸 수 없습니다.",
     },
     {
       key: "overwrite",
       type: "bool",
       label: "기존 파일 덮어쓰기",
-      help: "같은 이름의 추출 파일이 있으면 덮어씁니다.",
     },
   ],
   "ntfs-meta": [
@@ -232,7 +216,7 @@ export const ANALYSIS_FIELDS: Record<AnalysisKind, FieldSpec[]> = {
       pick: "file",
       optional: true,
       label: "증거 이미지 또는 $MFT 파일",
-      help: "E01/raw 디스크 이미지나 이미 추출한 $MFT 파일을 고릅니다. 폴더로 실행한 처리 작업은 지정해야 하고, 비우면 처리 작업의 소스 이미지를 씁니다(입력 허용 루트 아래).",
+      help: "비우면 처리 작업의 소스 이미지를 씁니다. 폴더로 실행한 처리 작업은 지정해야 합니다.",
     },
     {
       key: "source",
@@ -243,7 +227,7 @@ export const ANALYSIS_FIELDS: Record<AnalysisKind, FieldSpec[]> = {
         { id: "image", label: "디스크 이미지($MFT·USN·$LogFile을 꺼내 파싱)" },
         { id: "mft", label: "추출한 $MFT 파일(바로 파싱)" },
       ],
-      help: "자동 감지는 파일 첫 레코드가 FILE 서명이면 $MFT로 읽습니다. $MFT 파일에는 USN 저널이 없어 MFT 행만 나옵니다.",
+      help: "$MFT 파일에는 USN 저널이 없어 MFT 행만 나옵니다.",
     },
     {
       key: "partition_start_sector",
@@ -251,13 +235,13 @@ export const ANALYSIS_FIELDS: Record<AnalysisKind, FieldSpec[]> = {
       min: 0,
       optional: true,
       label: "파티션 시작 섹터",
-      help: "비우면 처리 작업이 쓴 파티션을 자동으로 고릅니다.",
+      help: "비우면 처리 작업이 쓴 파티션을 고릅니다.",
     },
     {
       key: "full_journal",
       type: "bool",
       label: "USN 저널 전체",
-      help: "희소 구간까지 포함한 $J 전체를 씁니다. 크기가 매우 클 수 있습니다.",
+      help: "희소 구간까지 포함한 $J 전체를 씁니다. 매우 클 수 있습니다.",
     },
   ],
   "ocr-batch": [
@@ -267,13 +251,11 @@ export const ANALYSIS_FIELDS: Record<AnalysisKind, FieldSpec[]> = {
       min: 1,
       max: OCR_MAX_ITEMS,
       label: "최대 이미지 수",
-      help: "대상 이미지 중 이 수만큼 처리합니다(1~1,000).",
     },
     {
       key: "languages",
       type: "multi",
       label: "언어",
-      help: "하나 이상 고르세요.",
       choices: OCR_LANGUAGES,
       minCount: 1,
     },
@@ -289,7 +271,6 @@ export const ANALYSIS_FIELDS: Record<AnalysisKind, FieldSpec[]> = {
       key: "volatility_output_dir",
       type: "path",
       label: "Volatility 출력 폴더",
-      help: "서버 설정의 허용 루트 아래 폴더여야 합니다.",
     },
   ],
   "cross-case": [
@@ -299,7 +280,7 @@ export const ANALYSIS_FIELDS: Record<AnalysisKind, FieldSpec[]> = {
       minCount: 1,
       maxCount: 20,
       label: "비교할 케이스",
-      help: "현재 케이스와 비교할 다른 케이스를 1~20개 고르세요. 현재 케이스는 항상 포함됩니다(처리 ID로 보냅니다).",
+      help: "20개까지 고를 수 있습니다.",
     },
     {
       key: "max_shared",
@@ -307,7 +288,7 @@ export const ANALYSIS_FIELDS: Record<AnalysisKind, FieldSpec[]> = {
       min: 1,
       max: 5000,
       label: "최대 공유 지표 수",
-      help: "구역마다 보고할 공유 지표의 상한입니다.",
+      help: "구역마다 이 수까지 보고합니다.",
     },
   ],
   "url-carve": [
@@ -315,12 +296,11 @@ export const ANALYSIS_FIELDS: Record<AnalysisKind, FieldSpec[]> = {
       key: "sources",
       type: "multi",
       label: "소스 종류",
-      help: "pagefile.sys·swapfile.sys, 이름에 unalloc/blkls가 든 미할당 덤프, .dmp/.mem 메모리 덤프, 디스크 이미지(E01/raw) NTFS 볼륨의 미할당 클러스터 중 고르세요.",
       choices: [
-        { id: "pagefile", label: "페이지 파일" },
-        { id: "unallocated", label: "미할당 영역 덤프" },
-        { id: "memory-dump", label: "메모리 덤프" },
-        { id: "image-unallocated", label: "이미지 미할당 영역" },
+        { id: "pagefile", label: "페이지 파일 (pagefile.sys·swapfile.sys)" },
+        { id: "unallocated", label: "미할당 영역 덤프 (이름에 unalloc·blkls)" },
+        { id: "memory-dump", label: "메모리 덤프 (.dmp·.mem)" },
+        { id: "image-unallocated", label: "이미지 미할당 영역 (E01·raw의 NTFS)" },
       ],
       minCount: 1,
     },
@@ -330,7 +310,8 @@ export const ANALYSIS_FIELDS: Record<AnalysisKind, FieldSpec[]> = {
       pick: "file",
       optional: true,
       label: "디스크 이미지",
-      help: "'이미지 미할당 영역'을 고를 때만 씁니다. E01/raw 이미지를 고르고, 비우면 처리 작업의 소스 이미지를 씁니다($Bitmap 기준 미할당 클러스터만 읽음).",
+      help: "비우면 처리 작업의 소스 이미지를 씁니다. $Bitmap 기준 미할당 클러스터만 읽고, 최대 스캔 크기는 그 합계에 적용합니다.",
+      when: readsImage,
     },
     {
       key: "partition_start_sector",
@@ -338,7 +319,8 @@ export const ANALYSIS_FIELDS: Record<AnalysisKind, FieldSpec[]> = {
       min: 0,
       optional: true,
       label: "파티션 시작 섹터",
-      help: "'이미지 미할당 영역'을 고를 때만 씁니다. 비우면 NTFS 파티션을 자동으로 찾습니다.",
+      help: "비우면 NTFS 파티션을 자동으로 찾습니다.",
+      when: readsImage,
     },
     {
       key: "max_scan_bytes",
@@ -346,31 +328,31 @@ export const ANALYSIS_FIELDS: Record<AnalysisKind, FieldSpec[]> = {
       min: 1,
       max: 65536,
       unit: "MB",
-      label: "파일당 최대 스캔(MB)",
-      help: "파일마다 앞에서부터 이 크기까지 읽습니다. '이미지 미할당 영역'은 이 값이 미할당 클러스터 전체에서 읽는 총량입니다(넘으면 일부만 스캔).",
+      label: "파일당 최대 스캔 크기 (MB)",
     },
     {
       key: "max_candidates",
       type: "int",
       min: 1,
       max: 500000,
-      label: "최대 URL 후보 수",
-      help: "중복을 뺀 URL 수의 상한입니다.",
+      label: "최대 URL 후보 수 (중복 제외)",
     },
     {
       key: "ascii_urls",
       type: "bool",
-      label: "ASCII URL",
-      help: "ASCII·UTF-8 바이트로 쓰인 URL을 찾습니다.",
+      label: "ASCII·UTF-8 URL",
     },
     {
       key: "utf16_urls",
       type: "bool",
-      label: "UTF-16LE URL",
-      help: "Windows 메모리에 흔한 UTF-16LE URL을 찾습니다.",
+      label: "UTF-16LE URL (Windows 메모리에 흔함)",
     },
   ],
 };
+
+export function shownFields(kind: AnalysisKind, form: AnalysisFormState): FieldSpec[] {
+  return ANALYSIS_FIELDS[kind].filter((field) => field.when?.(form) ?? true);
+}
 
 /** Selected OCR targets of a form (grid "선택 행 OCR 실행" preset), blanks dropped. */
 export function formLocators(form: Partial<AnalysisFormState>): string[] {
@@ -398,7 +380,7 @@ export function defaultForm(
         include_rejected: false,
       };
     case "vsc-discover":
-      return { max_depth: "1" };
+      return {};
     case "vsc-compare":
       return { snapshot_root: "", hash: false, case_sensitive: false, max_records: "10000" };
     case "vsc-extract":
@@ -459,22 +441,7 @@ export function validateAnalysisForm(
       errors.locators = `대상: 한 번에 ${OCR_MAX_ITEMS.toLocaleString("ko-KR")}장까지 OCR할 수 있습니다(선택 ${count.toLocaleString("ko-KR")}장).`;
     }
   }
-  if (kind === "url-carve") {
-    // R6 S2: the image options only apply to the image-unallocated source (the server says 422 otherwise).
-    const sources = Array.isArray(form.sources) ? form.sources : [];
-    // The message goes on the field that holds the value (aria-invalid / describedby there).
-    if (!sources.includes("image-unallocated")) {
-      const filled = (key: string) => typeof form[key] === "string" && (form[key] as string).trim() !== "";
-      if (filled("image_path")) {
-        errors.image_path = "디스크 이미지: 소스 종류에서 '이미지 미할당 영역'을 고를 때만 씁니다.";
-      }
-      if (filled("partition_start_sector")) {
-        errors.partition_start_sector =
-          "파티션 시작 섹터: 소스 종류에서 '이미지 미할당 영역'을 고를 때만 씁니다.";
-      }
-    }
-  }
-  for (const field of ANALYSIS_FIELDS[kind]) {
+  for (const field of shownFields(kind, form)) {
     const value = form[field.key];
     switch (field.type) {
       case "int": {
@@ -574,7 +541,7 @@ export function buildAnalysisOptions(
   ctx: AnalysisFormContext = {},
 ): Record<string, unknown> {
   const options: Record<string, unknown> = {};
-  for (const field of ANALYSIS_FIELDS[kind]) {
+  for (const field of shownFields(kind, form)) {
     const value = form[field.key];
     switch (field.type) {
       case "int": {

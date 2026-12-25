@@ -6,12 +6,13 @@
  * visible line + one assertive sentence (ErrorText); results go through the polite announcer.
  */
 
-import { useId } from "react";
+import { type KeyboardEvent, useId } from "react";
 import { TAG_COLOR_LABELS, TAG_COLOR_TOKENS } from "../../api/reviewTools";
+import { WaitPanel } from "../../components/WaitPanel";
 import { ErrorText } from "../case/ErrorText";
 import { Modal } from "../case/Modal";
 import { ReasonButton } from "../case/ReasonButton";
-import { setReviewer } from "./author";
+import { reviewerLabel, setReviewer, UNNAMED_REVIEWER_LABEL } from "./author";
 import { SYSTEM_TAG_REASON, useTagManager } from "./useTagManager";
 import "./review.css";
 
@@ -42,6 +43,11 @@ export function TagManagerDialog({ runId, onClose }: { runId: string; onClose: (
   const shortcutId = useId();
   const descriptionId = useId();
   const authorId = useId();
+  const escapeForm = (event: KeyboardEvent) => {
+    if (event.key !== "Escape") return;
+    event.stopPropagation();
+    closeForm();
+  };
 
   return (
     <Modal
@@ -49,9 +55,42 @@ export function TagManagerDialog({ runId, onClose }: { runId: string; onClose: (
       wide
       onClose={onClose}
       footer={
-        <button type="button" className="button roomy" onClick={onClose}>
-          닫기
-        </button>
+        <>
+          {draft ? (
+            <>
+              <button type="button" className="button roomy" onKeyDown={escapeForm} onClick={closeForm}>
+                취소
+              </button>
+              <ReasonButton
+                type="submit"
+                form={formId}
+                className="button primary roomy"
+                reason={saveReason}
+                data-testid="tag-save"
+                onKeyDown={escapeForm}
+              >
+                {draft.id === null ? "태그 만들기" : "저장"}
+              </ReasonButton>
+            </>
+          ) : (
+            <>
+              <button type="button" className="button roomy" onClick={onClose}>
+                닫기
+              </button>
+              {confirmDelete ? null : (
+                <button
+                  ref={manager.newButtonRef}
+                  type="button"
+                  className="button primary roomy"
+                  onClick={() => manager.startEdit(null)}
+                  data-testid="tag-new"
+                >
+                  새 태그
+                </button>
+              )}
+            </>
+          )}
+        </>
       }
     >
       <div className="tag-manager" data-testid="tag-manager">
@@ -61,7 +100,7 @@ export function TagManagerDialog({ runId, onClose }: { runId: string; onClose: (
             id={authorId}
             type="text"
             value={author}
-            placeholder="web-ui"
+            placeholder={UNNAMED_REVIEWER_LABEL}
             maxLength={60}
             onChange={(event) => setAuthor(event.target.value)}
             onBlur={() => setReviewer(author)}
@@ -69,7 +108,7 @@ export function TagManagerDialog({ runId, onClose }: { runId: string; onClose: (
         </div>
         {error ? <ErrorText key={error}>{error}</ErrorText> : null}
         {state.status === "loading" && tags.length === 0 ? (
-          <p className="case-help">태그를 불러오는 중…</p>
+          <WaitPanel label="태그를 불러오는 중…" />
         ) : state.status === "error" ? (
           <ErrorText>태그를 불러오지 못했습니다. {state.error}</ErrorText>
         ) : !state.exists ? (
@@ -77,12 +116,14 @@ export function TagManagerDialog({ runId, onClose }: { runId: string; onClose: (
             이 처리 작업에는 아직 케이스 DB가 없습니다. 새 태그를 만들면 케이스 DB를 준비한 뒤 저장합니다.
           </p>
         ) : null}
-        <table className="tag-table" aria-label="케이스 태그">
+        <table className="data-table is-dense" aria-label="케이스 태그">
           <thead>
             <tr>
               <th scope="col">이름</th>
               <th scope="col">단축키</th>
-              <th scope="col">행</th>
+              <th scope="col" className="num">
+                행
+              </th>
               <th scope="col">설명</th>
               <th scope="col">작성자</th>
               <th scope="col">
@@ -106,7 +147,7 @@ export function TagManagerDialog({ runId, onClose }: { runId: string; onClose: (
                 <td>{tag.shortcut ?? "—"}</td>
                 <td className="num">{tag.count.toLocaleString("ko-KR")}</td>
                 <td className="tag-desc">{tag.description || "—"}</td>
-                <td>{tag.created_by || "—"}</td>
+                <td>{tag.created_by ? reviewerLabel(tag.created_by) : "—"}</td>
                 <td className="tag-actions">
                   <button
                     type="button"
@@ -117,20 +158,23 @@ export function TagManagerDialog({ runId, onClose }: { runId: string; onClose: (
                   >
                     편집
                   </button>
-                  <ReasonButton
-                    className="button ghost"
-                    aria-label={`${tag.name} 태그 삭제`}
-                    reason={tag.kind === "system" ? SYSTEM_TAG_REASON : undefined}
-                    data-testid="tag-manager-dialog.button.remember"
-                    onClick={() => manager.askDelete(tag)}
-                  >
-                    삭제
-                  </ReasonButton>
+                  {tag.kind === "system" ? null : (
+                    <button
+                      type="button"
+                      className="button ghost"
+                      aria-label={`${tag.name} 태그 삭제`}
+                      data-testid="tag-manager-dialog.button.remember"
+                      onClick={() => manager.askDelete(tag)}
+                    >
+                      삭제
+                    </button>
+                  )}
                 </td>
               </tr>
             ))}
           </tbody>
         </table>
+        <p className="tag-note">{SYSTEM_TAG_REASON}</p>
         {confirmDelete ? (
           <fieldset className="tag-confirm">
             <legend className="visually-hidden">태그 삭제 확인</legend>
@@ -144,7 +188,7 @@ export function TagManagerDialog({ runId, onClose }: { runId: string; onClose: (
                 취소
               </button>
               <ReasonButton
-                className="button primary"
+                className="button danger"
                 reason={busy ? "처리하는 중입니다" : undefined}
                 onClick={() => manager.remove(confirmDelete)}
               >
@@ -162,13 +206,7 @@ export function TagManagerDialog({ runId, onClose }: { runId: string; onClose: (
               event.preventDefault();
               if (!saveReason) manager.save();
             }}
-            onKeyDown={(event) => {
-              if (event.key === "Escape") {
-                // Close the form, not the dialog.
-                event.stopPropagation();
-                closeForm();
-              }
-            }}
+            onKeyDown={escapeForm}
           >
             <div className="case-field">
               <label htmlFor={nameId}>이름</label>
@@ -238,33 +276,8 @@ export function TagManagerDialog({ runId, onClose }: { runId: string; onClose: (
                 onChange={(event) => setDraft({ ...draft, description: event.target.value })}
               />
             </div>
-            <div className="case-actions">
-              <button type="button" className="button" onClick={closeForm}>
-                취소
-              </button>
-              <ReasonButton
-                type="submit"
-                className="button primary"
-                reason={saveReason}
-                data-testid="tag-save"
-              >
-                {draft.id === null ? "태그 만들기" : "저장"}
-              </ReasonButton>
-            </div>
           </form>
-        ) : (
-          <div className="case-actions">
-            <button
-              ref={manager.newButtonRef}
-              type="button"
-              className="button primary"
-              onClick={() => manager.startEdit(null)}
-              data-testid="tag-new"
-            >
-              새 태그
-            </button>
-          </div>
-        )}
+        ) : null}
       </div>
     </Modal>
   );

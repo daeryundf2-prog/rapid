@@ -28,7 +28,11 @@ export function ReportPreview({
   const { timezone } = useTimezone();
   return (
     <>
-      <table className="report-preview" aria-label="보고서에 들어갈 항목" data-testid="report-preview">
+      <table
+        className="data-table report-preview"
+        aria-label="보고서에 들어갈 항목"
+        data-testid="report-preview"
+      >
         <thead>
           <tr>
             <th scope="col">판정</th>

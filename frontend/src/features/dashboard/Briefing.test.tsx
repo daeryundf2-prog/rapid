@@ -18,7 +18,7 @@ describe("Briefing", () => {
       },
       { severity: "정상", text: "분석 완료: 오류 없음", route: null },
     ];
-    render(<Briefing lines={lines} processLines={0} pending={null} onOpen={onOpen} />);
+    render(<Briefing lines={lines} processLines={0} onOpen={onOpen} />);
     expect(screen.getByText("이벤트 로그 삭제(1102/104) 4건")).toBeTruthy();
     expect(screen.getByText("경고")).toBeTruthy();
     expect(screen.getByText("분석 완료: 오류 없음")).toBeTruthy();
@@ -37,7 +37,6 @@ describe("Briefing", () => {
       <Briefing
         lines={[{ severity: "정상", text: "분석 완료: 오류 없음", route: null }]}
         processLines={0}
-        pending={null}
         onOpen={onOpen}
       />,
     );
@@ -47,17 +46,22 @@ describe("Briefing", () => {
   });
 
   it("states no conclusion when no line is about evidence, and counts the processing lines left out", () => {
-    render(<Briefing lines={[]} processLines={2} pending={null} onOpen={() => {}} />);
+    render(<Briefing lines={[]} processLines={2} onOpen={() => {}} />);
     expect(
       screen.getByText(/증거에 관한 브리핑 문장이 없습니다\.\s*처리 상태에 관한 2건은 처리 화면에서 봅니다/),
     ).toBeTruthy();
   });
 
-  it("shows the pending note instead of the empty sentence until the briefing settles", () => {
+  it("shows why the briefing is missing instead of the empty sentence", () => {
     render(
-      <Briefing lines={[]} processLines={0} pending="처리가 끝나면 브리핑이 표시됩니다." onOpen={() => {}} />,
+      <Briefing
+        lines={[]}
+        processLines={0}
+        notice="끝까지 처리되지 않아 브리핑이 없습니다."
+        onOpen={() => {}}
+      />,
     );
     expect(screen.queryByText(/브리핑 문장이 없습니다/)).toBeNull();
-    expect(screen.getByText("처리가 끝나면 브리핑이 표시됩니다.")).toBeTruthy();
+    expect(screen.getByText("끝까지 처리되지 않아 브리핑이 없습니다.")).toBeTruthy();
   });
 });

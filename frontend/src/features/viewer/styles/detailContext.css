@@ -1,8 +1,7 @@
 /* 상세 머리 (craft-study S3): the verdict history line and the list position, one row under the
    header (wraps on a narrow pane); the unfolded history below it. */
 .detail-context {
-  padding: var(--space-1) var(--space-3);
-  border-bottom: 1px solid var(--line-subtle);
+  padding: 0 var(--space-3);
   font-size: var(--fs-table-aux);
 }
 
@@ -24,12 +23,6 @@
   overflow-wrap: anywhere;
 }
 
-.detail-history-toggle {
-  display: inline-flex;
-  align-items: center;
-  gap: 4px;
-}
-
 .detail-position {
   display: inline-flex;
   align-items: center;
@@ -42,11 +35,6 @@
   color: var(--text);
   font-variant-numeric: tabular-nums;
   white-space: nowrap;
-}
-
-.detail-position .viewer-icon-button[aria-disabled="true"] {
-  color: var(--disabled-text);
-  cursor: not-allowed;
 }
 
 .detail-history {

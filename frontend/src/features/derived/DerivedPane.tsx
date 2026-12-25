@@ -12,11 +12,13 @@
 
 import { useEffect, useId, useRef, useState } from "react";
 import { CommandButton } from "../../commands/CommandButton";
+import { WaitPanel } from "../../components/WaitPanel";
 import { ZoneTime } from "../../components/ZoneTime";
 import type { Route } from "../../router";
 import { useRoute, useTimezone } from "../../state/hooks";
 import { formatGridTime, zoneShort } from "../../utils/time";
 import { errorText } from "../viewer/useAsync";
+import { EmptyNote, ErrorState } from "../views/ViewState";
 import { DERIVED_TABLE_IDS, type DerivedSort, type DerivedTableId, isDerivedTable } from "./api";
 import { OriginalRows } from "./OriginalRows";
 import { useDerivedStore } from "./store";
@@ -191,7 +193,7 @@ function DerivedTablePane() {
         <h2 id={headingId} className="derived-title">
           통합 보기 · {label}
         </h2>
-        <p className="derived-hint">통합 보기를 불러오는 중…</p>
+        <WaitPanel className="derived-hint" label="통합 보기를 불러오는 중…" />
       </section>
     );
   }
@@ -403,16 +405,12 @@ function DerivedTablePane() {
               })}
             </div>
           </div>
-          {pages.isPending ? <p className="derived-hint">값을 불러오는 중…</p> : null}
+          {pages.isPending ? <WaitPanel className="derived-hint" label="값을 불러오는 중…" /> : null}
           {pages.isError ? (
-            <p className="derived-notice" role="alert">
-              {errorText(pages.error)}
-            </p>
+            <ErrorState banner message={errorText(pages.error)} onRetry={() => void pages.refetch()} />
           ) : null}
           {!pages.isPending && !pages.isError && rows.length === 0 ? (
-            <p className="derived-hint">
-              {q || kind ? "조건에 맞는 값이 없습니다." : "이 표에는 값이 없습니다."}
-            </p>
+            <EmptyNote text={q || kind ? "조건에 맞는 값이 없습니다." : "이 표에는 값이 없습니다."} />
           ) : null}
           <div ref={sentinelRef} className="derived-sentinel" aria-hidden="true" />
           {pages.hasNextPage ? (

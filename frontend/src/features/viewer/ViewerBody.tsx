@@ -43,13 +43,11 @@ export interface ViewerBodyProps {
   metadataError: string | null;
   hashBusy: boolean;
   row: ReturnType<typeof useViewerRowContext>;
-  sessionMarks: string[];
   terms: string[];
   onComputeHash: () => void;
   onOpenHex: (offset: number, length?: number) => void;
   onOpenPath: (path: string) => void;
   onCopy: (text: string, sentence: string) => void;
-  /** Download the original (the viewer's 원본 열기 command): the way out of a view that cannot show the file. */
   onOpenOriginal: () => void;
   onRetry?: () => void;
 }
@@ -82,7 +80,6 @@ export function ViewerBody(props: ViewerBodyProps) {
         metadataError={props.metadataError}
         hashBusy={props.hashBusy}
         row={props.row}
-        sessionMarks={props.sessionMarks}
         onComputeHash={props.onComputeHash}
         onOpenHex={props.onOpenHex}
       />
@@ -94,7 +91,7 @@ export function ViewerBody(props: ViewerBodyProps) {
       // snapshot file), say so — never an endless "확인하는 중".
       if (props.metadataError) {
         return (
-          <div className="viewer-error" data-testid="viewer-hex-error">
+          <div data-testid="viewer-hex-error">
             <ErrorState
               message={`원본을 불러오지 못했습니다: ${previewState.error} · 파일 정보: ${props.metadataError}`}
               onRetry={props.onRetry}
@@ -116,7 +113,7 @@ export function ViewerBody(props: ViewerBodyProps) {
   }
   if (previewState.status === "error" || !preview) {
     return (
-      <div className="viewer-error" data-testid="viewer-preview-error">
+      <div data-testid="viewer-preview-error">
         <ErrorState message={`원본을 불러오지 못했습니다: ${previewState.error}`} onRetry={props.onRetry} />
       </div>
     );

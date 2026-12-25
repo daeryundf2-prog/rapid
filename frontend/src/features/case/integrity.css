@@ -12,9 +12,9 @@
   gap: var(--space-1);
   height: var(--control-h);
   padding: 0 var(--space-2);
-  border: 1px solid var(--line);
+  border: 1px solid var(--quiet-edge);
   border-radius: var(--radius);
-  background: var(--surface-2);
+  background: var(--surface-1);
   color: var(--text);
   font: inherit;
   font-size: var(--fs-body);
@@ -37,13 +37,18 @@
   outline-offset: var(--focus-offset);
 }
 
-/* Broken: the frame itself turns to the error colour; computed: a dashed frame (not a match). */
+/* Not verified is never quiet; broken: the frame turns to the error colour; computed: a dashed frame (not a match). */
+.integrity-seal[data-seal="unverified"] {
+  background: var(--badge-warn-bg);
+  font-weight: 600;
+}
+
 .integrity-seal[data-seal="broken"] {
   border-color: var(--danger);
 }
 
 .integrity-seal[data-seal="computed"] {
-  border-style: dashed;
+  border: 1px dashed var(--line);
 }
 
 .seal-glyph {

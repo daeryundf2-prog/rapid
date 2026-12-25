@@ -9,6 +9,7 @@ import { useEffect, useRef } from "react";
 import { announce } from "../../a11y";
 import { cancelAnalysis, isAnalysisActive } from "../../api/analyses";
 import { WaitPanel, waitText } from "../../components/WaitPanel";
+import { ErrorText } from "../case/ErrorText";
 import { formatCount } from "../grid/gridUtils";
 import { useNow } from "../stages/useNow";
 import { useSearchActivity } from "./activity";
@@ -192,11 +193,7 @@ export function SearchStatus({ runId }: { runId: string }) {
           </button>
         </p>
       ) : null}
-      {build.error ? (
-        <p className="search-status-line search-status-error" role="alert">
-          색인을 만들지 못했습니다. {build.error.message}
-        </p>
-      ) : null}
+      {build.error ? <ErrorText>색인을 만들지 못했습니다. {build.error.message}</ErrorText> : null}
       {warnings.map((warning) => (
         <p key={warning} className="search-status-line" role="note">
           {warning}

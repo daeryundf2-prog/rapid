@@ -798,10 +798,12 @@ describe("DerivedPane (Q-X5 / Q-X12)", () => {
     await waitFor(() => expect(within(grid).getAllByRole("row")).toHaveLength(2));
     fireEvent.keyDown(within(grid).getAllByRole("row")[1] as HTMLElement, { key: "Enter" });
     const panel = screen.getByTestId("derived-rows");
-    expect((await within(panel).findByRole("alert")).textContent).toContain("원본 행 목록을 읽지 못했습니다");
+    expect((await within(panel).findByTestId("error-state")).textContent).toContain(
+      "원본 행 목록을 읽지 못했습니다",
+    );
     fireEvent.click(screen.getByRole("button", { name: "연결 그래프" }));
-    expect((await within(panel).findByRole("alert")).textContent).toContain("그래프 원본이 없습니다");
-    expect(within(panel).getAllByRole("alert")).toHaveLength(1);
+    expect((await within(panel).findByTestId("error-state")).textContent).toContain("그래프 원본이 없습니다");
+    expect(within(panel).getAllByTestId("error-state")).toHaveLength(1);
     expect(panel.textContent).not.toContain("원본 행 목록을 읽지 못했습니다");
     useDerivedStore.setState({ graphMode: false });
   });

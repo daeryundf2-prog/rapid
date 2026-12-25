@@ -1,5 +1,5 @@
 import { useQuery } from "@tanstack/react-query";
-import { useId, useState } from "react";
+import { useEffect, useId, useState } from "react";
 import { announce } from "../../a11y";
 import { MiddlePath } from "../../components/MiddlePath";
 import { pushToast } from "../../components/toastStore";
@@ -7,6 +7,7 @@ import type { GridRow } from "../../contracts/collection";
 import { shownPath } from "../../state/evidenceView";
 import { useTimezone } from "../../state/hooks";
 import { useAppStore } from "../../state/store";
+import { ErrorText } from "../case/ErrorText";
 import { Modal } from "../case/Modal";
 import { notifyReviewApplied } from "../grid/reviewActions";
 import { currentReviewer, nameReviewerOnce } from "../review/author";
@@ -164,13 +165,13 @@ export function ActionDialog({ target, onClose }: { target: ActionDialogTarget; 
           </>
         ) : null}
 
-        <section className="action-profile" aria-live="polite" aria-busy={profile.isFetching}>
+        <section className="action-profile" aria-busy={profile.isFetching}>
           {selection === null ? (
             <p className="action-note">{applyReason}</p>
           ) : profile.error ? (
-            <p className="action-error" role="alert">
+            <ErrorText>
               {profile.error instanceof Error ? profile.error.message : String(profile.error)}
-            </p>
+            </ErrorText>
           ) : data ? (
             <ProfileView profile={data} />
           ) : (
@@ -200,11 +201,7 @@ export function ActionDialog({ target, onClose }: { target: ActionDialogTarget; 
             </button>
           ) : null}
         </div>
-        {error ? (
-          <p className="action-error" role="alert">
-            {error}
-          </p>
-        ) : null}
+        {error ? <ErrorText key={error}>{error}</ErrorText> : null}
       </div>
     </Modal>
   );
@@ -213,6 +210,10 @@ export function ActionDialog({ target, onClose }: { target: ActionDialogTarget; 
 function ProfileView({ profile }: { profile: SelectionProfile }) {
   const { timezone } = useTimezone();
   const lines = summarize(profile, timezone);
+  const spoken = lines
+    .map((line) => `${line.label} ${line.paths?.map((entry) => entry.path).join(", ") ?? line.value}`)
+    .join(". ");
+  useEffect(() => void announce(spoken), [spoken]);
   return (
     <dl className="action-facts">
       {lines.map((line) => (

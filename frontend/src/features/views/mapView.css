@@ -7,6 +7,10 @@
   border-bottom: 1px solid var(--line-subtle);
 }
 
+.map-view > .view-toolbar {
+  border-bottom: 0;
+}
+
 .map-body {
   flex: 1;
   min-height: 0;
@@ -18,7 +22,6 @@
 .map-clusters,
 .map-table-wrap {
   min-height: 0;
-  overflow: auto;
   padding: var(--space-2) var(--space-3);
 }
 
@@ -41,20 +44,33 @@
   gap: var(--space-1);
 }
 
-.view-pane .map-cluster {
+.map-cluster {
   display: grid;
   grid-template-columns: 1fr auto;
   gap: 2px var(--space-2);
   width: 100%;
+  padding: var(--space-1) var(--space-2);
+  border: 1px solid transparent;
+  border-radius: var(--radius);
+  background: transparent;
+  color: var(--text);
+  font: inherit;
+  font-size: var(--fs-table-aux);
   text-align: left;
+  cursor: pointer;
 }
 
-.view-pane .map-cluster[aria-pressed="true"] {
+.map-cluster:hover {
+  background: var(--bg-hover);
+}
+
+.map-cluster[aria-pressed="true"] {
   border-color: var(--accent);
+  background: var(--bg-selected);
 }
 
 .map-cluster-count {
-  font-weight: 700;
+  font-weight: 600;
   text-align: right;
 }
 
@@ -63,34 +79,11 @@
   color: var(--text-muted);
 }
 
-.map-table {
-  width: 100%;
-  border-collapse: collapse;
-  font-size: var(--fs-table-aux);
-}
-
-.map-table th,
-.map-table td {
-  padding: 2px var(--space-2);
-  border-bottom: 1px solid var(--line-subtle);
-  text-align: left;
-  white-space: nowrap;
-}
-
-.map-table th {
-  color: var(--text-muted);
-  font-weight: 600;
-}
-
-.map-table .num {
-  text-align: right;
-  font-variant-numeric: tabular-nums;
-}
-
 .map-path {
-  max-width: 420px;
-  overflow: hidden;
-  text-overflow: ellipsis;
+  /* WHY: the file name ends the path and names the evidence, so the middle is elided, not the end. */
+  width: 100%;
+  min-width: 200px;
+  max-width: 0;
 }
 
 @media (max-width: 720px) {

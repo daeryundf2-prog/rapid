@@ -70,7 +70,7 @@ export function CaseNotesCard({ runId, notes }: { runId: string; notes: CaseNote
       <div className="dash-notes-foot">
         <button
           type="submit"
-          className="button primary"
+          className="button"
           aria-disabled={save.isPending || !dirty || undefined}
           aria-describedby={save.isPending || !dirty ? noteStateId : undefined}
         >
@@ -86,7 +86,7 @@ export function CaseNotesCard({ runId, notes }: { runId: string; notes: CaseNote
         </span>
       </div>
       {save.isError ? (
-        <p className="error-banner">
+        <p className="error-text">
           저장하지 못했습니다: {save.error instanceof Error ? save.error.message : String(save.error)}
         </p>
       ) : null}
@@ -110,9 +110,6 @@ export function EvidenceCard({
   const selected = source.partitions.find((partition) => partition.selected);
   return (
     <div className="dash-evidence">
-      <p className="dash-evidence-name">
-        <span className="mono break-all">{source.name}</span>
-      </p>
       <dl className="detail-grid">
         <dt>유형</dt>
         <dd>{source.kind === "image" ? "디스크 이미지" : source.kind === "file" ? "파일" : "폴더"}</dd>
@@ -124,13 +121,13 @@ export function EvidenceCard({
         <dd>
           {items !== undefined
             ? `${formatCount(items)} (파일 후보 ${formatCount(counts?.files ?? 0)} + 아티팩트 ${formatCount(counts?.artifacts ?? 0)})`
-            : "처리 작업이 완료되면 표시됩니다"}
+            : "끝까지 처리된 작업에서만 셉니다"}
         </dd>
         <dt>선택 파티션</dt>
         <dd>{selected ? partitionLabel(selected) : source.partitions.length ? "선택 기록 없음" : "—"}</dd>
       </dl>
       {source.partitions.length ? (
-        <table className="data-table dash-table" aria-label="파티션">
+        <table className="data-table" aria-label="파티션">
           <thead>
             <tr>
               <th scope="col">번호</th>
@@ -222,7 +219,7 @@ export function KeywordCard({
     );
   }
   return (
-    <table className="data-table dash-table" aria-label="키워드별 일치 건수">
+    <table className="data-table" aria-label="키워드별 일치 건수">
       <thead>
         <tr>
           <th scope="col">키워드</th>

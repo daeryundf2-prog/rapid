@@ -324,6 +324,7 @@ export const timelineCollection: CollectionDef = {
     }),
     col.field("eventType", "이벤트", 160, ["analysis", "compact"], (r) => r.artifactType, {
       format: timelineEventLabel,
+      minWidth: 110,
       tooltip: (r) => r.artifactType ?? "",
     }),
     // 대상 (F10): the whole target is the value (copy / filter / CSV); the cell shows it short; the full target and the

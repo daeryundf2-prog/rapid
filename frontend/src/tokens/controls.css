@@ -187,8 +187,8 @@ select:not([multiple]):not([size]) {
   height: 16px;
   margin: 0;
   border: 1px solid var(--line);
-  border-radius: var(--radius-sm);
-  background: var(--surface-0);
+  border-radius: calc(var(--radius-sm) - 2px);
+  background: var(--surface-1);
   vertical-align: -3px;
   cursor: pointer;
   transition:
@@ -257,7 +257,7 @@ input[type="radio"]:disabled:checked {
   display: inline-block;
   height: 4px;
   border: 0;
-  border-radius: 2px;
+  border-radius: var(--radius-sm);
   background: var(--surface-3);
   color: var(--accent);
   overflow: hidden;
@@ -266,18 +266,18 @@ input[type="radio"]:disabled:checked {
 
 :where(progress)::-webkit-progress-bar {
   background: var(--surface-3);
-  border-radius: 2px;
+  border-radius: var(--radius-sm);
 }
 
 :where(progress)::-webkit-progress-value {
   background: var(--accent);
-  border-radius: 2px;
+  border-radius: var(--radius-sm);
   transition: width var(--motion) var(--ease);
 }
 
 :where(progress)::-moz-progress-bar {
   background: var(--accent);
-  border-radius: 2px;
+  border-radius: var(--radius-sm);
 }
 
 /* --- buttons ------------------------------------------------------------------ */
@@ -308,6 +308,11 @@ input[type="radio"]:disabled:checked {
     color var(--button-press) var(--ease);
 }
 
+/* Quiet actions sit at the end of their row (조건 지우기, 닫기). */
+.push-end {
+  margin-left: auto;
+}
+
 .button svg,
 .icon-btn svg {
   flex: none;
@@ -317,13 +322,17 @@ input[type="radio"]:disabled:checked {
 
 /* secondary is the default; the class is accepted for clarity. */
 .button:hover:where(:not(:disabled, [aria-disabled="true"])) {
-  border-color: var(--line);
-  background: var(--surface-3);
+  background: linear-gradient(var(--bg-hover), var(--bg-hover)), var(--surface-2);
 }
 
 .button:active:where(:not(:disabled, [aria-disabled="true"])) {
   background: var(--surface-1);
   box-shadow: inset 0 0 0 1px currentColor;
+}
+
+/* A path or an offset as a button: `font: inherit` above must not undo .mono. */
+.button.mono {
+  font-family: var(--font-mono);
 }
 
 .button.roomy {
@@ -332,20 +341,20 @@ input[type="radio"]:disabled:checked {
 }
 
 .button.primary {
-  border-color: var(--accent);
-  background: var(--accent);
+  border-color: var(--key);
+  background: var(--key);
   color: var(--on-accent);
   font-weight: 600;
 }
 
 .button.primary:hover:where(:not(:disabled, [aria-disabled="true"])) {
-  border-color: var(--accent-hover);
-  background: var(--accent-hover);
+  border-color: var(--key-hover);
+  background: var(--key-hover);
 }
 
 .button.primary:active:where(:not(:disabled, [aria-disabled="true"])) {
-  border-color: var(--accent-active);
-  background: var(--accent-active);
+  border-color: var(--key);
+  background: var(--key);
 }
 
 .button.ghost,
@@ -366,8 +375,7 @@ input[type="radio"]:disabled:checked {
   box-shadow: inset 0 0 0 1px currentColor;
 }
 
-/* A quiet outline for destructive commands. Exclusion retains its grey verdict
-   colour (and the existing selected chip fill). */
+/* A quiet outline for destructive commands. */
 .button:is(.danger, [data-command="case.delete"]):where(:not(:disabled, [aria-disabled="true"])) {
   border-color: var(--button-delete-edge);
   background: var(--surface-1);
@@ -376,12 +384,6 @@ input[type="radio"]:disabled:checked {
 
 .button:is(.danger, [data-command="case.delete"]):hover:where(:not(:disabled, [aria-disabled="true"])) {
   background: var(--surface-2);
-}
-
-.button:is([data-command="review.undo"], [data-command$=".excluded"], [data-status-button="excluded"]):where(
-  :not(:disabled, [aria-disabled="true"], [aria-pressed="true"])
-) {
-  border-color: var(--button-review-edge);
 }
 
 /* Toggle buttons (aria-pressed) — status toggles keep status.css's fill. */
@@ -405,7 +407,9 @@ input[type="radio"]:disabled:checked {
   color: var(--text-muted);
 }
 
-.icon-btn:hover:where(:not(:disabled, [aria-disabled="true"])) {
+.icon-btn:hover:where(:not(:disabled, [aria-disabled="true"])),
+.icon-btn[aria-expanded="true"] {
+  background: var(--surface-2);
   color: var(--text);
 }
 
@@ -415,12 +419,12 @@ input[type="radio"]:disabled:checked {
 }
 
 /* Disabled (review #4): an outline, never a fill — an enabled button is filled (surface-2 /
-   accent), a disabled one is a dashed outline on the bare surface with --disabled-text, so the
+   accent), a disabled one is a faint dashed outline on the bare surface with --disabled-text, so the
    two never read alike (on dark, --disabled-bg equals the enabled surface-2 fill). */
 .button:is(:disabled, [aria-disabled="true"]):where(:not([aria-busy="true"])),
 .button:is(.primary, .danger, .ghost):is(:disabled, [aria-disabled="true"]):where(:not([aria-busy="true"])),
 .icon-btn:is(:disabled, [aria-disabled="true"]) {
-  border-color: var(--line);
+  border-color: var(--line-subtle);
   border-style: dashed;
   background: transparent;
   color: var(--disabled-text);
@@ -492,10 +496,9 @@ input[type="radio"]:disabled:checked {
   gap: 2px;
   height: var(--control-h);
   padding: 2px;
-  /* --line is the 3:1 control border (1.4.11); --line-subtle is 1.6:1 in dark themes. */
-  border: 1px solid var(--line);
+  border: 1px solid var(--quiet-edge);
   border-radius: var(--radius);
-  background: var(--surface-0);
+  background: var(--surface-2);
 }
 
 .segmented > button,
@@ -506,7 +509,7 @@ input[type="radio"]:disabled:checked {
   align-items: center;
   gap: 6px;
   height: 100%;
-  padding: 0 10px;
+  padding: 0 var(--space-2);
   border: 1px solid transparent;
   border-radius: var(--radius-sm);
   background: transparent;
@@ -530,9 +533,10 @@ input[type="radio"]:disabled:checked {
 .segmented > [aria-selected="true"],
 .segmented > [aria-checked="true"],
 .segmented > [aria-current="page"] {
-  border-color: var(--line);
-  background: var(--surface-3);
+  border-color: var(--quiet-edge);
+  background: var(--surface-1);
   color: var(--text);
+  font-weight: 600;
 }
 
 .segmented > :disabled,
@@ -570,7 +574,7 @@ input[type="radio"]:disabled:checked {
   place-content: center;
   width: 16px;
   height: 16px;
-  margin-right: -4px;
+  margin-right: calc(-1 * var(--space-1));
   padding: 0;
   border: 0;
   border-radius: 50%;
@@ -813,7 +817,7 @@ input[type="radio"]:disabled:checked {
   min-width: min(240px, 100%);
   max-width: 100%;
   flex: none;
-  padding: 10px var(--space-3);
+  padding: var(--space-3);
   border: 1px solid var(--line-subtle);
   border-radius: var(--radius);
   background: var(--surface-3);
@@ -862,7 +866,7 @@ input[type="radio"]:disabled:checked {
 .toast > .icon-btn {
   width: 20px;
   height: 20px;
-  margin: 0 -4px 0 0;
+  margin: 0 calc(-1 * var(--space-1)) 0 0;
 }
 
 /* --- popover surface + motion (U-V8: fade + 2px, --motion ease-out) ------------ */

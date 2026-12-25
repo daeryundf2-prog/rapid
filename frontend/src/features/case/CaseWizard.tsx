@@ -68,39 +68,42 @@ export function CaseWizard({
   const footer = (
     <>
       {error ? <ErrorText>{error}</ErrorText> : null}
-      <div className="case-actions">
-        {step > 0 ? (
-          <button type="button" className="button" disabled={busy} onClick={wizard.back}>
-            이전
-          </button>
-        ) : null}
-        <button type="button" className="button" onClick={onClose}>
-          취소
+      {step > 0 ? (
+        <button type="button" className="button roomy" disabled={busy} onClick={wizard.back}>
+          이전
         </button>
-        {step < 2 ? (
-          <ReasonButton
-            className="button primary"
-            reason={wizard.nextReason}
-            onClick={next}
-            data-testid="wizard-next"
-          >
-            다음
-          </ReasonButton>
-        ) : (
-          <ReasonButton
-            className="button primary"
-            reason={submitReason}
-            onClick={() => void submit()}
-            data-testid="wizard-submit"
-          >
-            {busy
-              ? "실행 중…"
-              : toRun.length
-                ? `실행 (처리 작업 ${toRun.length}개)`
-                : "케이스만 만들기 (처리 작업 없음)"}
-          </ReasonButton>
-        )}
-      </div>
+      ) : null}
+      <button type="button" className="button roomy" onClick={onClose}>
+        취소
+      </button>
+      {step < 2 ? (
+        <ReasonButton
+          className="button primary roomy"
+          reason={wizard.nextReason}
+          quiet
+          onMouseDown={wizard.showErrors}
+          onKeyDown={(event) => {
+            if (event.key === "Enter" || event.key === " ") wizard.showErrors();
+          }}
+          onClick={next}
+          data-testid="wizard-next"
+        >
+          다음
+        </ReasonButton>
+      ) : (
+        <ReasonButton
+          className="button primary roomy"
+          reason={submitReason}
+          onClick={() => void submit()}
+          data-testid="wizard-submit"
+        >
+          {busy
+            ? "실행 중…"
+            : toRun.length
+              ? `실행 (처리 작업 ${toRun.length}개)`
+              : "케이스만 만들기 (처리 작업 없음)"}
+        </ReasonButton>
+      )}
     </>
   );
 
@@ -163,7 +166,7 @@ export function CaseWizard({
               />
             </RunOptionsFields>
             {outputDirProblem ? (
-              <p className="case-error" data-testid="wizard-output-dir-problem">
+              <p className="error-text" data-testid="wizard-output-dir-problem">
                 {outputDirProblem}
               </p>
             ) : null}
@@ -174,7 +177,7 @@ export function CaseWizard({
                 처리 작업은 시작하지 않습니다.
               </p>
             ) : null}
-            <table className="data-table dash-table" aria-label="증거 요약">
+            <table className="data-table" aria-label="증거 요약">
               <thead>
                 <tr>
                   <th scope="col" style={{ whiteSpace: "nowrap" }}>

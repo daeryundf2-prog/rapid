@@ -64,8 +64,8 @@
 }
 
 .search-chip.chip[data-shown] {
-  border-color: var(--accent);
   background: var(--bg-selected);
+  font-weight: 600;
 }
 
 .search-chip.chip > .chip-open,
@@ -86,7 +86,7 @@
   gap: var(--space-1);
   min-width: 0;
   padding: 0 var(--space-1) 0 var(--space-2);
-  border-radius: var(--radius-sm) 0 0 var(--radius-sm);
+  border-radius: var(--radius-sm);
 }
 
 .search-chip.chip > .chip-remove {
@@ -94,7 +94,7 @@
   justify-content: center;
   width: var(--search-chip-h);
   margin: 0;
-  border-radius: 0 var(--radius-sm) var(--radius-sm) 0;
+  border-radius: var(--radius-sm);
   color: var(--text-muted);
 }
 
@@ -109,15 +109,13 @@
   background: var(--surface-3);
 }
 
-/* The check keeps its slot in both states, so selecting a chip never changes its width. */
 .search-chip-check {
   flex: none;
-  color: var(--accent);
-  opacity: 0;
+  color: var(--text-muted);
 }
 
 .search-chip[data-shown] .search-chip-check {
-  opacity: 1;
+  color: var(--accent);
 }
 
 .search-chip-text {
@@ -151,6 +149,11 @@
   align-items: center;
   gap: var(--space-2);
   margin-left: auto;
+}
+
+.search-bar-controls > .button[aria-expanded="true"],
+.search-bar-controls > :not(.segmented) > .button[aria-expanded="true"] {
+  background: var(--bg-selected);
 }
 
 /* --- status line: what a search is doing, the index state ----------------------------------- */
@@ -191,10 +194,6 @@
   overflow-wrap: anywhere;
 }
 
-.search-status-error {
-  color: var(--danger);
-}
-
 /* --- compare table --------------------------------------------------------------------------- */
 
 .search-compare-note {
@@ -210,28 +209,27 @@
   flex: none;
   /* The two header rows and six searches; more scroll inside this box, never the pane. */
   max-height: min(calc(8 * var(--row-h)), 40%);
-  overflow: auto;
   border-bottom: 1px solid var(--line-subtle);
   background: var(--bg-panel);
 }
 
 .search-compare table {
-  border-collapse: collapse;
-  font-size: var(--fs-table-aux);
+  width: auto;
 }
 
-.search-compare th,
-.search-compare td {
+.search-compare :is(th, td):first-child {
+  padding-left: var(--space-3);
+}
+
+.search-compare :is(th, td) {
   height: var(--row-h);
-  padding: 0 var(--space-2);
-  border-bottom: 1px solid var(--line-subtle);
-  text-align: right;
-  white-space: nowrap;
+  padding-block: 0;
+  text-align: end;
 }
 
+/* Two header rows cannot both stick to the top. */
 .search-compare thead th {
-  color: var(--text-muted);
-  font-weight: 500;
+  position: static;
 }
 
 .search-compare th[scope="colgroup"] {

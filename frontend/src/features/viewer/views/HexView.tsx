@@ -270,7 +270,7 @@ export function HexView({ runId, path, size: declaredSize, highlight }: HexViewP
             spellCheck={false}
           />
         </label>
-        <button type="submit" className="viewer-button">
+        <button type="submit" className="button">
           이동
         </button>
         <span className="hex-status">
@@ -283,7 +283,7 @@ export function HexView({ runId, path, size: declaredSize, highlight }: HexViewP
         </span>
         <button
           type="button"
-          className="viewer-button hex-ascii-toggle"
+          className="button hex-ascii-toggle"
           aria-pressed={showAscii}
           onClick={() => setShowAscii((value) => !value)}
         >
@@ -291,7 +291,7 @@ export function HexView({ runId, path, size: declaredSize, highlight }: HexViewP
         </button>
       </form>
       {gotoError ? (
-        <p className="viewer-error" id="hex-goto-error">
+        <p className="error-text" id="hex-goto-error">
           {gotoError}
         </p>
       ) : null}

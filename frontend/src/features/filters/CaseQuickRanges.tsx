@@ -89,10 +89,7 @@ export function CaseQuickRanges() {
   let rangeBody: ReactNode;
   if (!onTimeline)
     rangeBody = (
-      <span className="filter-empty">
-        사건 기간 빠른 범위(사건 전체·날짜별)는 타임라인 목록에서 씁니다. 타임라인 이벤트의 시각으로 센 범위라
-        이 목록의 행 시각과 맞지 않습니다.
-      </span>
+      <span className="filter-empty">사건 기간 범위는 시각 기준이 달라 타임라인 목록에서 씁니다.</span>
     );
   else if (histogram.isPending) rangeBody = <span className="filter-empty">사건 기간을 읽는 중…</span>;
   else if (histogram.isError) rangeBody = <span className="filter-empty">사건 기간을 읽지 못했습니다.</span>;

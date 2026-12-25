@@ -74,9 +74,6 @@ export function ReviewPanel() {
   const reviewers = useMemo(() => (rows ? reviewerCounts(rows) : []), [rows]);
   const leftOut = useMemo(() => (rows ? reportChecklist(rows).relevantLeftOut.length : 0), [rows]);
   if (!runId) return <p className="pane-empty">케이스를 먼저 선택하세요.</p>;
-  const total = counts.data
-    ? Object.values(counts.data.by_status ?? {}).reduce((sum, value) => sum + value, 0)
-    : undefined;
   const onBoard = route.collection === "review";
   const reviewerOn = onBoard ? route.cf?.find((f) => f.col === "reviewer")?.value : undefined;
   const leftOutOn =
@@ -105,7 +102,7 @@ export function ReviewPanel() {
             "검토 보드 전체",
             serializeRoute({ runId, collection: "review" }),
             onBoard && !route.status && !route.tags?.length && !route.notes && !route.cf?.length,
-            total,
+            rows?.length,
           )}
         </li>
         {statusNodes.map(({ status, label }) => (

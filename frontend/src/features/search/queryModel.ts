@@ -208,7 +208,7 @@ export function searchPlan(spec: RoutedSpec, extensions: readonly string[] = [])
     return { kind: "scan", reason: "유사 일치·정규식 방식은 색인 대신 원본을 스캔합니다." };
   }
   if (spec.hideKnownGood) {
-    return { kind: "scan", reason: "known-good 숨기기는 원본 스캔에서만 적용됩니다." };
+    return { kind: "scan", reason: "알려진 정상 항목 숨기기는 원본 스캔에서만 적용됩니다." };
   }
   if (spec.pathContains || spec.proximityWindow || spec.ocr === false || spec.keywordPacks?.length) {
     return {

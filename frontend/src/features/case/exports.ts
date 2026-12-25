@@ -18,8 +18,9 @@ export interface ExportAction {
   label: string;
   /** Needs at least one include-in-report row (plan 4.3: "보고 후보 0건"). */
   needsCandidates: boolean;
-  /** One line: who the file is for and what is in it (보고 page, F16). */
   audience: string;
+  contents: string;
+  file: string;
 }
 
 export const REPORT_ACTION: ExportAction = {
@@ -27,7 +28,9 @@ export const REPORT_ACTION: ExportAction = {
   commandId: "export.open",
   label: "보고서",
   needsCandidates: true,
-  audience: "보고 수신자(검사·수사관)용: 보고서에 포함한 항목과 근거를 문서 하나로 (HTML·Word·PDF·Markdown)",
+  audience: "보고 수신자(검사·수사관)",
+  contents: "보고서에 포함한 항목과 근거",
+  file: "PDF·Word·HTML·Markdown",
 };
 
 export const OTHER_EXPORT_ACTIONS: ExportAction[] = [
@@ -36,32 +39,41 @@ export const OTHER_EXPORT_ACTIONS: ExportAction[] = [
     commandId: "export.reviewer-bundle",
     label: "리뷰어 번들",
     needsCandidates: true,
-    audience:
-      "다른 검수자용: 보고서 초안과 포함 항목의 경로·해시·검토 기록을 ZIP 하나로. 증거 파일은 들어 있지 않고, 해시로 확인되는 것은 만든 뒤 파일이 바뀌지 않았다는 것까지이며 만든 사람은 증명하지 않습니다",
+    audience: "다른 검수자",
+    contents: "보고서 초안과 포함 항목의 경로·해시·검토 기록",
+    file: "ZIP",
   },
   {
     kind: "submission-manifest",
     commandId: "export.submission-manifest",
     label: "제출 매니페스트",
     needsCandidates: true,
-    audience: "제출 담당자용: 제출하는 항목과 그 해시 목록 (JSON)",
+    audience: "제출 담당자",
+    contents: "제출하는 항목과 그 해시",
+    file: "JSON",
   },
   {
     kind: "validation-package",
     commandId: "export.validation-package",
     label: "검증 패키지",
     needsCandidates: false,
-    audience: "처리 검증용: 이 처리 작업의 처리 과정·도구·해시 기록 (JSON), 보고 항목이 없어도 만듭니다",
+    audience: "처리 검증 담당자",
+    contents: "처리 과정·도구·해시 기록 (보고 항목이 없어도 만듦)",
+    file: "JSON",
   },
   {
     kind: "artifact-export",
     commandId: "export.artifact-export",
     label: "전체 아티팩트",
     needsCandidates: false,
-    audience:
-      "제출·검토용: 이 처리 작업의 모든 아티팩트를 유형별 시트의 엑셀 하나로 (xlsx), 해시 매니페스트(CSV) 함께",
+    audience: "제출·검토 담당자",
+    contents: "모든 아티팩트를 유형별 시트로, 해시 목록은 CSV로",
+    file: "XLSX·CSV",
   },
 ];
+
+export const BUNDLE_LIMIT =
+  "리뷰어 번들에는 증거 파일이 없습니다. 해시로 확인되는 것은 만든 뒤 파일이 바뀌지 않았다는 것까지이며, 만든 사람은 증명하지 않습니다.";
 
 export type ReportFormat = "md" | "html" | "docx" | "pdf";
 

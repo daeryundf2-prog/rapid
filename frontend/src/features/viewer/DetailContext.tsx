@@ -15,8 +15,9 @@ import { keyLabel } from "../../shortcuts";
 import { useTimezone } from "../../state/hooks";
 import { formatMinute } from "../../utils/time";
 import { type ListPosition, useGridLocalStore } from "../grid/adapter";
-import { currentTimezone, rowMark, toReviewStatus } from "../grid/columns/common";
+import { currentTimezone, REVIEW_LABELS, rowMark, toReviewStatus } from "../grid/columns/common";
 import { reviewLocatorTarget } from "../grid/reviewActions";
+import { rowReviewKey } from "../grid/reviewMap";
 import { reviewerLabel, undoText } from "../review/author";
 import { currentVersion } from "../review/markVersions";
 import { HistoryItem } from "../review/NotePanel";
@@ -124,6 +125,9 @@ export function DetailContext({ row, runId }: { row: GridRow; runId: string }) {
   const [open, setOpen] = useState(false);
   const historyId = useId();
   const mark = rowReviewMark(row);
+  const locator = rowReviewKey(row);
+  const neverJudged =
+    !mark && row.fields.markVersion === 0 && !(locator && currentVersion(runId, { locator }));
   const target = mark ? `${mark.target_type}:${mark.target_id}` : null;
   const line = verdictLine(row, timezone, target ? currentVersion(runId, { target }) : undefined);
   /**
@@ -148,7 +152,12 @@ export function DetailContext({ row, runId }: { row: GridRow; runId: string }) {
   else if (line.by) words.push(line.by, line.at);
   if (line.undoBy) words.push(`Z로 되돌림(${line.undoBy})`);
   if (line.changes > 0) words.push(`변경 ${n(line.changes)}회`);
-  const summary = [line.status?.label ?? "판정 없음", ...words.filter(Boolean)].join(" · ");
+  const alsoReported = row.fields.includeInReport === true && line.status?.id !== "include-in-report";
+  const summary = [
+    line.status?.label ?? "판정 없음",
+    ...(alsoReported ? [REVIEW_LABELS["include-in-report"]] : []),
+    ...words.filter(Boolean),
+  ].join(" · ");
 
   return (
     <div className="detail-context" data-testid="detail-context">
@@ -157,10 +166,10 @@ export function DetailContext({ row, runId }: { row: GridRow; runId: string }) {
           {line.status && isVerdictStatus(line.status.id) ? <VerdictShape status={line.status.id} /> : null}
           <span>{summary}</span>
         </p>
-        {historyTarget ? (
+        {historyTarget && !neverJudged ? (
           <button
             type="button"
-            className="viewer-button detail-history-toggle"
+            className="button"
             aria-expanded={open}
             aria-controls={open ? historyId : undefined}
             onClick={() => setOpen(!open)}
@@ -247,7 +256,7 @@ function StepButton(props: {
   return (
     <button
       type="button"
-      className="viewer-icon-button"
+      className="icon-btn sm"
       aria-label={props.label}
       aria-disabled={props.reason ? true : undefined}
       aria-describedby={props.reason ? reasonId : undefined}

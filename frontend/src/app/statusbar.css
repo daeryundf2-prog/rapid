@@ -7,8 +7,6 @@
   gap: var(--space-3);
   height: 28px;
   padding: 0 var(--space-3);
-  background: var(--bg-panel);
-  border-top: 1px solid var(--line-subtle);
   font-family: var(--font-mono);
   font-size: var(--fs-aux);
   color: var(--text-muted);
@@ -30,7 +28,7 @@
 }
 
 /* The bar's menus and the 검토자 popover open above the tree and viewer drawers (z-index 700,
-   #121 review round 1): under them the zone menu that replaced the select below 1280 was hidden. */
+   #121 review round 1): under them the zone menu was hidden. */
 .statusbar .popover,
 .statusbar .menu {
   z-index: 750;
@@ -211,7 +209,6 @@
 }
 
 .status-connection-wrap,
-.status-tz,
 .status-tz-menu {
   flex: none;
 }
@@ -232,8 +229,19 @@
   flex: none;
 }
 
+.statusbar:has(.status-analysis) > .statusbar-spacer {
+  flex: 1;
+}
+
 .status-hint > * {
   flex: none;
+}
+
+.status-hint > :last-child {
+  flex: 0 1 auto;
+  min-width: 0;
+  overflow: hidden;
+  text-overflow: ellipsis;
 }
 
 .status-hint-where {
@@ -245,13 +253,6 @@
   font-weight: 600;
 }
 
-/* The timezone menu replaces the inline select below 1280 px (F22, #121 review): the select and
-   its "시간대 UTC+09:00" label took 274 px a running run's facts need; the trigger still names the
-   zone ("+09:00"). */
-.status-tz-menu {
-  display: none;
-}
-
 .statusbar .status-tz-trigger {
   gap: var(--space-1);
   height: 22px;
@@ -261,39 +262,23 @@
 }
 
 /* The status bar folds by priority as it narrows (#121 review P2): the plan line yields first (at
-   any width), then below 1280 the zone select and the heartbeat age (its tooltip keeps it), below
-   1024 the run id (the case picker names the case), the elapsed time and 진행 상세, and on phones
-   the plan line, "서버 재시작", 검토자 as text and the action labels. The run's status, 오류 n,
+   any width), then below 1280 the heartbeat age (its tooltip keeps it), below 1024
+   the run id (the case picker names the case), the elapsed time and 진행 상세, and on phones the
+   plan line, "서버 재시작", 검토자 as text and the action labels. The run's status, 오류 n,
    its action (취소 / 이어서 실행 / 재시도), 검토자, the zone and the connection state stay. A
    running analysis chip folds the bar one step earlier (round 2 N1): its buttons need the room. */
-@media (max-width: 1439.98px) {
-  .statusbar:has(.status-analysis) .status-tz {
-    display: none;
-  }
-
-  .statusbar:has(.status-analysis) .status-tz-menu {
-    display: inline-flex;
-  }
-}
-
 @media (max-width: 1279.98px) {
-  .statusbar .status-tz,
   .status-run .status-stale-age {
     display: none;
   }
 
-  .statusbar .status-tz-menu {
-    display: inline-flex;
-  }
-
   /* Below 1280 a running analysis (#121 review rounds 1–2) folds into its two icons: 분석 보기's
-     spinner and 분석 취소's stop, like the run actions on phones; the chip text, the labels, the
-     zone's offset and "연결됨" stay for screen readers and leave the bar to them (the dot and the
-     clock stay). */
+     spinner and 분석 취소's stop, like the run actions on phones; the chip text, the labels
+     and "연결됨" stay for screen readers (the dot stays). WHY: every time on the page is read in the
+     zone the bar names, so its offset stays written. */
   .statusbar .status-analysis-text,
   .statusbar .status-analysis .button > span,
-  .statusbar:has(.status-analysis) .status-connection.ok,
-  .statusbar:has(.status-analysis) .status-tz-trigger > span {
+  .statusbar:has(.status-analysis) .status-connection.ok {
     position: absolute;
     width: 1px;
     height: 1px;
@@ -310,8 +295,24 @@
 
 @media (max-width: 1023.98px) {
   .status-run .status-elapsed,
-  .status-run [data-testid="run-plan-open"] {
+  .status-run [data-testid="run-plan-open"],
+  .statusbar:has(.status-analysis) .status-actions .keycap {
     display: none;
+  }
+
+  /* WHY: 검토자 names who records a verdict and the offset names the zone of every time, so the run action gives its text to both while an analysis runs. */
+  .statusbar:has(.status-analysis) .status-actions .button {
+    width: 22px;
+    padding: 0;
+    justify-content: center;
+  }
+
+  .statusbar:has(.status-analysis) .status-actions .button > span {
+    position: absolute;
+    width: 1px;
+    height: 1px;
+    overflow: hidden;
+    clip-path: inset(50%);
   }
 }
 
@@ -334,6 +335,14 @@
 
   .statusbar .status-actor-compact {
     display: inline-flex;
+  }
+
+  .statusbar:has(.status-analysis) .status-tz-trigger > span {
+    position: absolute;
+    width: 1px;
+    height: 1px;
+    overflow: hidden;
+    clip-path: inset(50%);
   }
 
   .status-hint + .statusbar-spacer {
@@ -386,13 +395,7 @@
 
 /* Key caps on buttons (F15): the key that runs the same command, always visible (commands/CommandButton KeyCap). */
 .keycap {
-  display: inline-block;
-  min-width: 1.5em;
   margin-left: var(--space-1);
-  padding: 0 var(--space-1);
-  border: 1px solid var(--line);
-  border-radius: var(--radius);
-  background: var(--bg-raised);
   color: var(--text-muted);
   font-family: var(--font-mono);
   font-size: var(--fs-aux);
@@ -402,8 +405,7 @@
   white-space: nowrap;
 }
 
-/* A filled (pressed / primary) button keeps the cap readable on its own surface. */
 [aria-pressed="true"] > .keycap,
 .button.primary > .keycap {
-  color: var(--text);
+  color: inherit;
 }

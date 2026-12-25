@@ -503,7 +503,7 @@ describe("DataGrid filter", () => {
     await waitFor(() => expect(screen.getByText(/전체 결과에서 검색/)).toBeTruthy());
     await waitFor(() => expect(rows().length).toBe(1));
     expect(document.querySelector('[data-row-key="files:/candidates/512"]')).toBeTruthy();
-    expect(screen.getByTestId("grid-footer-total").textContent).toContain("1건");
+    expect(screen.getByText(/필터 결과 1건/)).toBeTruthy();
     expect(screen.queryByText(/서버 필터 미지원/)).toBeNull();
     expect(screen.queryByText(/불러온 [0-9]+행에서만/)).toBeNull();
     fireEvent.change(input, { target: { value: "" } });
@@ -614,9 +614,9 @@ describe("grid chrome (visual-polish S3 / §0)", () => {
     expect(bar.parentElement?.classList.contains("grid-frame")).toBe(true);
     expect(grid.compareDocumentPosition(bar) & Node.DOCUMENT_POSITION_FOLLOWING).toBeTruthy();
     expect(screen.getByRole("region", { name: /그리드$/ }).hasAttribute("data-batch")).toBe(true);
-    // 관련 있음 is the one primary review action; the rest are ghost buttons.
-    expect(within(bar).getByRole("button", { name: "관련 있음" }).classList.contains("primary")).toBe(true);
-    expect(within(bar).getByRole("button", { name: "제외" }).classList.contains("ghost")).toBe(true);
+    // WHY: no verdict is recommended over another.
+    expect(within(bar).getByRole("button", { name: "관련 있음" }).className).toBe("button");
+    expect(within(bar).getByRole("button", { name: "제외" }).className).toBe("button");
   });
 });
 
@@ -745,7 +745,7 @@ describe("DataGrid batch commands", () => {
     fireEvent.keyDown(rowAt(0), { key: " " });
     fireEvent.keyDown(rowAt(0), { key: "ArrowDown", shiftKey: true });
     fireEvent.click(screen.getByRole("button", { name: "추출" }));
-    const panel = await screen.findByRole("status", { name: "추출 결과" });
+    const panel = await screen.findByRole("region", { name: "추출 결과" });
     expect(panel.textContent).toContain("추출 1건 / 선택 1건");
     expect(panel.textContent).toContain("건너뜀 1건");
     expect(within(panel).getByRole("button", { name: "ZIP 내려받기" })).toBeTruthy();
@@ -877,7 +877,7 @@ describe("DataGrid scale", () => {
     await waitFor(() => expect(calls.length).toBeGreaterThanOrEqual(1));
     expect(calls.length).toBeLessThanOrEqual(2);
     expect(calls.every((c) => /offset=(0|250)&limit=250/.test(c.url))).toBe(true);
-    await waitFor(() => expect(screen.getByText(/총 281,595건/)).toBeTruthy());
+    await waitFor(() => expect(screen.getByText("281,595건")).toBeTruthy());
   });
 });
 
