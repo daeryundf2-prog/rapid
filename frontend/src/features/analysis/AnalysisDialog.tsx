@@ -1,10 +1,3 @@
-/**
- * Run dialog of one analysis kind (plan analysis-workbench-p1 §4): kind-specific form
- * (numbers, toggles, server path picker, snapshot dropdown from discover results, case
- * checkboxes), an inline validation message per field, the expected scope / caution note, and a
- * submit that says why it cannot run yet.
- */
-
 import { useMutation, useQueryClient } from "@tanstack/react-query";
 import { useId, useState } from "react";
 import { announce } from "../../a11y";

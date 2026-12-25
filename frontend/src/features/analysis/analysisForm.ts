@@ -89,7 +89,7 @@ export const OCR_LANGUAGES: Choice[] = [
   { id: "chi_sim", label: "중국어(간체)" },
 ];
 
-// WHY: url-carve reads $Bitmap free clusters of an E01/raw image only for this source; the server answers 422 to image options without it.
+// WHY: the url-carve request schema takes image options with this source only and refuses them otherwise (422).
 const readsImage = (form: AnalysisFormState) =>
   Array.isArray(form.sources) && form.sources.includes("image-unallocated");
 
