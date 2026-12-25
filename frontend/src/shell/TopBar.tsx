@@ -21,7 +21,6 @@ function GlobalSearch() {
   const { route, openCollection } = useRoute();
   const showNotice = useAppStore((s) => s.showNotice);
   const routedQuery = route.collection === "search" ? (route.q ?? "") : "";
-  // A hash list is found by an id nobody types: its name stands in the empty field.
   const byList = usesHashList(routedQuery);
   const { searchText } = useHashListNames(byList);
   const [value, setValue] = useState(byList ? "" : routedQuery);
