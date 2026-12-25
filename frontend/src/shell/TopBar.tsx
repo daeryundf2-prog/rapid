@@ -105,23 +105,14 @@ function PaletteButton() {
   );
 }
 
-/**
- * The search-options dropdown (S4) is transient: it closes when the route changes (a press
- * outside is handled by the shared Popover), so it never lingers over the panes.
- */
-function useSearchOptionsDismissal(): void {
-  const routeKey = useAppStore((s) => `${s.route.runId}|${s.route.collection}|${s.route.kind ?? ""}`);
-  // biome-ignore lint/correctness/useExhaustiveDependencies: close on every route change
-  useEffect(() => {
-    useSearchState.getState().setPopoverOpen(false);
-  }, [routeKey]);
-  // A press outside, Tab trapping and Esc are the shared Popover's (SearchOptionsPopover).
-}
-
 export function TopBar() {
   // Landing (no case open): nothing to search yet, so the search field is not offered (review #14).
   const hasCase = useAppStore((s) => Boolean(s.route.runId));
-  useSearchOptionsDismissal();
+  // The search-options dropdown is transient: it closes when the route changes (a press outside and
+  // Esc are the shared Popover's), so it never lingers over the panes.
+  const routeKey = useAppStore((s) => `${s.route.runId}|${s.route.collection}|${s.route.kind ?? ""}`);
+  // biome-ignore lint/correctness/useExhaustiveDependencies: close on every route change
+  useEffect(() => useSearchState.getState().setPopoverOpen(false), [routeKey]);
   return (
     <header className="topbar" data-testid="topbar">
       <Brand />
