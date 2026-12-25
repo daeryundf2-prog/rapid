@@ -7,7 +7,7 @@ from collections.abc import Mapping
 from .._shared import optional_text, sha256_text
 from .._written_time import DayMonthOrder
 from .classification import service_from_path
-from .row_checks import cloud_blockers, cloud_file_risk_flags, cloud_validation_checks
+from .row_checks import cloud_file_risk_flags, cloud_validation_checks
 from .values import (
     cloud_time_fields,
     first_value,
@@ -85,10 +85,6 @@ def m365_file_permission_review_profile(row: Mapping[str, object]) -> dict[str, 
             if first_value(row, (key,))
         ],
         "metadata_collapsed_by_default": True,
-        "commercial_blockers": [
-            "sharepoint-permission-graph-provider-diff-required",
-            "sharing-link-expiration-and-scope-validation-required",
-        ],
     }
 
 
@@ -129,10 +125,6 @@ def m365_file_state_review_profile(row: Mapping[str, object], order: DayMonthOrd
             if first_value(row, (key,))
         ],
         "metadata_collapsed_by_default": True,
-        "commercial_blockers": [
-            "sharepoint-version-history-provider-diff-required",
-            "deleted-recycle-bin-retention-state-validation-required",
-        ],
     }
 
 
@@ -184,7 +176,6 @@ def normalize_cloud_file(row: Mapping[str, object], *, source_path: str, order: 
         "url_sha256": sha256_text(url) if url else "",
         "risk_flags": cloud_file_risk_flags(name, url),
         "validation_checks": validation_checks,
-        "commercial_grade_blockers": cloud_blockers("cloud-file"),
         **m365_file_fields,
         "raw": dict(row),
     }

@@ -1,11 +1,11 @@
-"""Limits, layouts, name tables and capability blocks shared by the LNK and Jump List parsers."""
+"""Limits, layouts and name tables shared by the LNK and Jump List parsers."""
 
 from __future__ import annotations
 
 from collections.abc import Sequence
 
 RECENT_ROOT = ("AppData", "Roaming", "Microsoft", "Windows", "Recent")
-PARSER_VERSION = "windows-recent-files-v10"
+PARSER_VERSION = "windows-recent-files-v11"
 MAX_JUMPLIST_INLINE_DESTINATIONS = 256
 MAX_OLE_STREAMS = 128
 MAX_OLE_STREAM_BYTES = 8 * 1024 * 1024
@@ -21,52 +21,6 @@ MAX_DESTLIST_ENTRIES = 128
 MAX_DESTLIST_CANDIDATE_TIMES = 8
 MAX_DESTLIST_NUMERIC_CANDIDATES = 12
 DESTLIST_HEADER_SIZE = 32
-JUMPLIST_COMMERCIAL_BLOCKERS = [
-    "destlist-os-version-specific-field-validation-required",
-    "destlist-deleted-entry-recovery-not-implemented",
-    "destlist-account-metadata-not-fully-decoded",
-    "application-id-hash-to-application-name-map-not-bundled",
-    "jumplist-destlist-trusted-diff-required",
-]
-QC_PREP_JUMPLIST_ITEM = 29
-QC_PREP_LNK_ITEM = 32
-QC_PREP_LNK_GOAL = (
-    "Deepen LNK ShellLinkHeader, LinkInfo, StringData, ExtraData, "
-    "TrackerDataBlock, and target/source citation."
-)
-QC_PREP_LNK_CONTRACT = {
-    "item_number": QC_PREP_LNK_ITEM,
-    "goal": QC_PREP_LNK_GOAL,
-    "implemented_outputs": [
-        "ShellLinkHeader flags, attributes, timestamps, size, show command, and hotkey fields",
-        "LinkInfo local/common path candidates and StringData target context",
-        "ExtraData block inventory with TrackerDataBlock and property-store candidate preservation",
-        "target context citation profile with source field offsets, block bounds, and stable identity hash",
-        "depth manifest with source hash, target identity hash, citation refs, and report blockers",
-    ],
-    "commercial_blockers": [
-        "complete shell item semantic decoding",
-        "full property-store schema validation",
-        "LinkInfo/network-provider OS-version validation",
-        "LECmd/known-answer trusted diff evidence for critical shortcuts",
-    ],
-}
-JUMPLIST_CAPABILITIES = {
-    "lnk_header_decode": True,
-    "lnk_linkinfo_decode": True,
-    "lnk_tracker_block_candidate_decode": True,
-    "lnk_property_store_block_candidate_decode": True,
-    "ole_stream_inventory": True,
-    "embedded_lnk_destination_extraction": True,
-    "destlist_header_candidate_decode": True,
-    "destlist_entry_candidate_decode": True,
-    "full_shell_item_property_store_decode": False,
-    "destlist_deleted_entry_recovery": False,
-    "destlist_account_metadata_decode": False,
-    # 증거 속 실행 파일 경로를 CRC-64 로 해싱해 AppID 를 역매칭한다(core/appid.py).
-    # 그 경로를 증거에서 보지 못한 AppID 는 이름이 비고, 행이 그 사실을 적는다.
-    "appid_hash_mapping": True,
-}
 # WHY: evidence from Office has names like "report.docx.LNK", and a glob tells upper from lower case on every system but Windows.
 SHORTCUT_PATTERN = "*.[lL][nN][kK]"
 RECENT_PATTERNS: tuple[tuple[str, str, Sequence[str]], ...] = (

@@ -11,6 +11,7 @@ from ..artifact_store import (
     evidence_details,
     without_copy_host_times,
 )
+from ..retired_details import without_retired_details, without_retired_indicator_values
 
 # Row fields that differ between two copies of the same selection: digests the
 # parsers derive over row text that includes absolute paths, and the host
@@ -34,6 +35,11 @@ _XML_SYSTEM_PROVIDER = re.compile(
 )
 _XML_GUID_ATTRIBUTE = re.compile(r'\sGuid="([^"]*)"')
 _SHA256 = re.compile(r"[0-9a-f]{64}")
+# WHY: members of the stored ArtifactRecordV1 envelope that repeat the program's statements or the row's own ``details``.
+_ENVELOPE_STATEMENTS = frozenset({
+    "commercial_grade_blockers", "commercial_grade_ready", "fields", "fields_source", "legal_limitations", "parser_version",
+    "validation_required",
+})
 # WHY: every details key _without_keys_added_since can drop from a row identity (it also drops a poster's reason).
 _COMPARISON_DETAIL_KEYS = ADDED_PROVENANCE_DETAIL_KEYS | {"provider_guid"}
 
@@ -176,13 +182,6 @@ def _legacy_evtx_comparison(
             legacy_details[profile_key] = {
                 **profile, "source_field_values": {**fields, "event_created_at": legacy_time},
             }
-    manifest_key = "evtx_report_citation_manifest"
-    manifest = details.get(manifest_key)
-    identity = manifest.get("row_identity") if isinstance(manifest, Mapping) else None
-    display_time = details.get("timestamp")
-    if isinstance(display_time, str) and isinstance(identity, Mapping) and identity.get("timestamp") == display_time:
-        # WHY: full-detail citations repeat the timestamp; only the comparison copy may change.
-        legacy_details[manifest_key] = {**manifest, "row_identity": {**identity, "timestamp": legacy_time}}
     # WHY: whole-row equality still requires the digest and byte locator to agree.
     return {**row, "details": legacy_details}, "same-evtx-record-display-time-corrected"
 
@@ -207,10 +206,19 @@ def _without_added_poster_reasons(details: Mapping, before: Mapping) -> Mapping:
 
 def _without_engine_provenance(row: object) -> object:
     """``row`` without the keys of its ``details`` naming the engine that decoded it (another
-    installation may run the other engine) and without the host times of the copy that was read:
-    provenance, not content, left out where artifact ids leave it out. Evidence values nested deeper (EventData names) keep counting."""
-    details = evidence_details(row) if isinstance(row, Mapping) and "details" in row else None
+    installation may run the other engine), without the host times of the copy that was read and
+    without what the program says about the row: provenance and statements, not content, left out where
+    artifact ids leave them out. Evidence values nested deeper (EventData names) keep counting."""
+    if not isinstance(row, Mapping):
+        return row
+    if "details" not in row:
+        return without_retired_indicator_values(row)
+    details = evidence_details(row)
     if not isinstance(details, Mapping):
         return row
     kept = {key: value for key, value in details.items() if not str(key).startswith(ARTIFACT_ID_ENGINE_PROVENANCE_PREFIXES)}
-    return {**row, "details": without_copy_host_times(kept)}
+    compared = {**row, "details": without_retired_details(without_copy_host_times(kept))}
+    envelope = row.get("artifact_record")
+    if isinstance(envelope, Mapping):
+        compared["artifact_record"] = {key: value for key, value in envelope.items() if key not in _ENVELOPE_STATEMENTS}
+    return compared

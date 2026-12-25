@@ -253,7 +253,6 @@ def correlate_case_databases(
         "shared_paths": shared_paths,
         "shared_artifact_identifiers": shared_artifacts,
         "correlated_scope_pairs": correlated_pairs,
-        "commercial_claim_allowed": False,
     }
     report["report_hash"] = hashlib.sha256(
         json.dumps(

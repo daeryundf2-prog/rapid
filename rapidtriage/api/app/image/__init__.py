@@ -1,4 +1,4 @@
-"""Image source viewer: preview, gallery page, OCR review and their evidence manifests."""
+"""Image source viewer: preview, gallery page and OCR review."""
 
 from __future__ import annotations
 

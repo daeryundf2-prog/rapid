@@ -140,19 +140,13 @@ class TablePageTests(_DatabaseCase):
             self.page("sqlite_master")
         self.assertEqual(raised.exception.status_code, 404)
 
-    def test_values_are_shown_by_type_and_a_changed_cell_changes_the_row_hash(self) -> None:
+    def test_values_are_shown_by_type(self) -> None:
         self.create("CREATE TABLE t (b BLOB, long TEXT, n)", "t", [(b"abc", "가" * 241, None), (b"", "가" * 240, -2.5)])
         page = self.page("t")
         first, second = (row["values"] for row in page["rows"])
         self.assertEqual(first["b"], f"<blob 3 bytes sha256={ABC_SHA256_PREFIX}>")
         self.assertEqual((first["long"], first["n"]), ("가" * 240 + "...[truncated]", None))
         self.assertEqual((second["long"], second["n"]), ("가" * 240, -2.5))
-        before = [row["row_hash"] for row in page["sqlite_table_page_manifest"]["rows"]]
-        with closing(sqlite3.connect(self.path)) as connection:
-            connection.execute("UPDATE t SET n = -2.25 WHERE rowid = 2")
-            connection.commit()
-        after = [row["row_hash"] for row in self.page("t")["sqlite_table_page_manifest"]["rows"]]
-        self.assertEqual((before[0] == after[0], before[1] == after[1]), (True, False))
 
 
 class KeywordSearchTests(_DatabaseCase):
@@ -215,8 +209,6 @@ class KeywordSearchTests(_DatabaseCase):
                 self.assertIn("gone", tables["b_broken"]["rows_error"])
                 self.assertIn("CREATE VIEW", tables["b_broken"]["schema_sql"])
                 self.assertEqual([row["values"] for row in tables["z_notes"]["rows"]], [{"body": "last"}])
-                recorded = result["sqlite"]["sqlite_preview_manifest"]["tables"]
-                self.assertEqual([table.get("rows_status") for table in recorded], [None, "error", "time-budget-exceeded", None])
 
     def test_every_column_with_text_affinity_is_searched(self) -> None:
         """https://www.sqlite.org/datatype3.html 3.1: CHAR, CLOB or TEXT anywhere in the type; Chromium's urls.url is LONGVARCHAR."""
@@ -229,7 +221,6 @@ class KeywordSearchTests(_DatabaseCase):
         self.assertEqual({m["column"] for m in search_sqlite_source(self.path, ["needle"], relative_path="u.db", limit=50, context=10)[0]}, set(columns))
         preview = build_sqlite_preview(self.path)["sqlite"]
         self.assertEqual(preview["table_profiles"][0]["text_columns"], columns)
-        self.assertEqual(preview["large_sqlite_fts_optimization"]["searchable_text_column_count"], len(columns))
 
     def test_text_is_found_in_a_column_of_any_declared_type(self) -> None:
         """https://www.sqlite.org/datatype3.html 3: any column can store any type; only the value's storage class counts."""

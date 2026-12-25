@@ -4,7 +4,6 @@ from __future__ import annotations
 
 import hashlib
 import io
-import json
 import os
 import pickle
 import tempfile
@@ -85,24 +84,6 @@ class WorkerHandOverTests(unittest.TestCase):
             hash_cache.absorb_hash_cache_records(records)
             with mock.patch.object(hash_cache, "compute_hashes_fresh", side_effect=AssertionError("read again")):
                 self.assertEqual(hash_cache.compute_hashes_cached(path), hashes)
-
-    def test_a_manifest_names_what_a_worker_hashed_of_its_own_case_only(self) -> None:
-        self.addCleanup(hash_cache.reset_hash_cache)
-        with tempfile.TemporaryDirectory() as temp:
-            cases = [Path(temp).resolve() / name for name in ("case-a", "case-b")]
-            hash_cache.reset_hash_cache()
-            for case in cases:
-                case.mkdir()
-                (case / f"{case.name}.bin").write_bytes(b"evidence")
-                hash_cache.compute_hashes_cached(case / f"{case.name}.bin")
-            records = pickle.loads(pickle.dumps(hash_cache.drain_hash_cache_records({})))
-            hash_cache.reset_hash_cache()
-            hash_cache.absorb_hash_cache_records(records)
-            manifest = hash_cache.build_hash_cache_manifest(scope=cases[0])
-        self.assertEqual((manifest["entry_count"], manifest["event_count"]), (1, 1))
-        named = json.dumps(manifest)
-        self.assertIn("case-a.bin", named)
-        self.assertNotIn("case-b.bin", named)
 
     def test_a_count_message_keeps_its_counts_between_processes(self) -> None:
         message = CountMessage("파일", 3, 10)

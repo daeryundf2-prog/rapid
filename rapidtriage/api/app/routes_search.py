@@ -25,7 +25,6 @@ from .helpers import (
 )
 from .query_filters import strict_query_filters
 from .runops import (
-    attach_search_result_source_actions,
     build_archived_source_search,
     build_source_search,
 )
@@ -109,9 +108,7 @@ def build_search_router(
             payload["keyword_pack_selection_profile"] = keyword_pack_selection_profile(
                 pack_names=selected_pack_names,
                 keyword_count=len(keywords),
-                expanded_keywords=keywords,
             )
-            attach_search_result_source_actions(payload, run_id)
             # v1 scan search stays for the global box when a run has no index (plan search §3.3).
             payload["deprecated"] = True
             payload["successor"] = f"/api/runs/{run_id}/search/query"

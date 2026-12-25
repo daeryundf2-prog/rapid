@@ -57,9 +57,9 @@ class SrumExportCountersTests(unittest.TestCase):
         self.assertEqual(zero["srum_counter_presence"]["bytes_sent"], "present")
         self.assertTrue(zero["validation_checks"]["has_network_counters"])
         self.assertEqual(zero["srum_usage_evidence"]["counter_fields_present"], ["bytes_received", "bytes_sent"])
-        # A reported 0 is cited; it is not dropped as "not reported".
-        cited = zero["srum_report_citation_manifest"]["row_identity"]["counter_values"]
-        self.assertEqual(cited, {"bytes_sent": 0, "bytes_received": 0, "bytes_total": 0})
+        # WHY: file format: a reported 0 is a value; it is not dropped as "not reported".
+        values = zero["srum_usage_evidence"]["counter_values"]
+        self.assertEqual((values["bytes_sent"], values["bytes_received"], values["cpu_time"]), (0, 0, ""))
         self.assertEqual(rows["C"]["bytes_total"], 5)
 
     def test_integer_counters_sum_exactly_past_float_precision(self) -> None:
@@ -69,8 +69,6 @@ class SrumExportCountersTests(unittest.TestCase):
         self.assertIs(type(row["bytes_sent"]), int)
         self.assertEqual(row["bytes_sent"], 9_007_199_254_740_993)
         self.assertEqual(row["bytes_total"], 9_007_199_254_740_994)
-        cited = row["srum_report_citation_manifest"]["row_identity"]["counter_values"]
-        self.assertEqual(cited["bytes_total"], 9_007_199_254_740_994)
 
     def test_absent_zero_large_and_invalid_counters_have_distinct_meanings(self) -> None:
         self.write_export(

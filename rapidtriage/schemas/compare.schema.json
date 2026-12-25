@@ -74,6 +74,12 @@
         }
       }
     },
+    "review_notes": {
+      "type": "array",
+      "items": {
+        "type": "string"
+      }
+    },
     "compare_native_capabilities": {
       "type": "object",
       "additionalProperties": {

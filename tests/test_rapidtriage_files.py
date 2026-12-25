@@ -9,15 +9,8 @@ from datetime import datetime, timezone
 from pathlib import Path
 
 from rapidtriage.cli import main
-from rapidtriage.core.files import (
-    build_duplicate_content_manifest,
-    duplicate_content_core_accuracy_gates,
-    duplicate_detection_assessment,
-)
 from rapidtriage.core.hash_cache import (
-    build_hash_cache_manifest,
     compute_hashes_cached,
-    hash_cache_assessment,
     reset_hash_cache,
 )
 
@@ -59,58 +52,6 @@ class RapidTriageFilesTests(unittest.TestCase):
             self.assertEqual(payload["summary"]["candidate_count"], 11)
             self.assertIn("duplicate_group_count", payload["summary"])
             self.assertIn("duplicate_content_groups", payload)
-            self.assertIn("#76", payload["summary"]["commercial_gap_ids"])
-            self.assertIn("#77", payload["summary"]["commercial_gap_ids"])
-            self.assertEqual(payload["hash_cache_manifest"]["profile"], "hash-cache-manifest-v1")
-            self.assertEqual(payload["hash_cache_manifest"]["profile_version"], "hash-cache-manifest-v1")
-            self.assertIn("manifest_hash", payload["hash_cache_manifest"])
-            self.assertIn("cache_session_id", payload["hash_cache_manifest"])
-            self.assertIn("entries_head_hash", payload["hash_cache_manifest"])
-            self.assertIn("events_head_hash", payload["hash_cache_manifest"])
-            self.assertEqual(payload["hash_cache_manifest"]["policy"]["scope"], "process-local-with-explicit-snapshot")
-            self.assertTrue(payload["hash_cache_manifest"]["policy"]["persistent_across_restarts"])
-            self.assertEqual(
-                payload["hash_cache_manifest"]["persistence_manifest"]["profile_version"],
-                "hash-cache-persistence-manifest-v1",
-            )
-            self.assertRegex(payload["hash_cache_manifest"]["persistence_manifest_hash"], r"^[0-9a-f]{64}$")
-            self.assertTrue(payload["hash_cache_manifest"]["policy"]["export_import_contract_declared"])
-            self.assertIn("#76", payload["hash_cache_assessment"]["commercial_gap_ids"])
-            self.assertIn("#77", payload["duplicate_detection_assessment"]["commercial_gap_ids"])
-            self.assertEqual(payload["hash_cache_assessment"]["core_accuracy_gates"][0]["gap_id"], "#76")
-            self.assertIn(
-                "hash-cache manifest hash emitted",
-                payload["hash_cache_assessment"]["core_accuracy_gates"][0]["satisfied_checks"],
-            )
-            hash_plan = payload["hash_cache_assessment"]["hash_cache_report_grade_validation_plan"]
-            self.assertEqual(hash_plan["profile_version"], "hash-cache-report-grade-validation-plan-v1")
-            self.assertEqual(
-                payload["hash_cache_assessment"]["hash_cache_report_grade_validation_plan_hash"],
-                hash_plan["validation_plan_hash"],
-            )
-            self.assertEqual(hash_plan["ready_slot_count"], 5)
-            self.assertEqual(hash_plan["blocking_slot_count"], 7)
-            self.assertIn("cache-key-policy", {slot["slot_id"] for slot in hash_plan["ready_slots"]})
-            self.assertIn("large-case-hit-ratio", {slot["slot_id"] for slot in hash_plan["blocking_slots"]})
-            self.assertIn(
-                "hash cache report-grade validation plan emitted",
-                payload["hash_cache_assessment"]["core_accuracy_gates"][0]["satisfied_checks"],
-            )
-            self.assertEqual(payload["hash_cache_assessment"]["trusted_hash_cache_diff"]["status"], "missing")
-            self.assertIn(
-                "trusted-hash-cache-manifest-diff-missing",
-                payload["hash_cache_assessment"]["blockers"],
-            )
-            self.assertEqual(payload["duplicate_detection_assessment"]["core_accuracy_gates"][0]["gap_id"], "#77")
-            self.assertEqual(
-                payload["duplicate_detection_assessment"]["trusted_duplicate_content_diff"]["status"],
-                "missing",
-            )
-            self.assertIn(
-                "trusted-duplicate-file-manifest-diff-missing",
-                payload["duplicate_detection_assessment"]["blockers"],
-            )
-            self.assertEqual({gate["gap_id"] for gate in payload["core_accuracy_gates"]}, {"#76", "#77"})
             category_counts = payload["summary"]["category_counts"]
             self.assertGreaterEqual(category_counts["documents"], 1)
             self.assertGreaterEqual(category_counts["archives"], 1)
@@ -199,81 +140,9 @@ class RapidTriageFilesTests(unittest.TestCase):
             self.assertIn("group_fingerprint", duplicate_group)
             self.assertEqual(duplicate_group["report_suppression_status"], "not-suppressed")
             self.assertFalse(duplicate_group["suppression_policy"]["safe_to_auto_suppress"])
-            self.assertIn("#77", duplicate_group["commercial_gap_ids"])
             duplicate_manifest = payload["duplicate_content_manifest"]
-            self.assertEqual(duplicate_manifest["profile"], "duplicate-content-manifest-v1")
             self.assertEqual(duplicate_manifest["profile_version"], "duplicate-content-manifest-v1")
             self.assertEqual(duplicate_manifest["group_count"], 1)
-            self.assertIn("manifest_hash", duplicate_manifest)
-            self.assertRegex(duplicate_manifest["group_head_hash"], r"^[0-9a-f]{64}$")
-            self.assertFalse(duplicate_manifest["suppression_policy"]["auto_suppression_enabled"])
-            suppression_manifest = payload["duplicate_detection_assessment"]["duplicate_suppression_manifest"]
-            self.assertEqual(suppression_manifest["profile_version"], "duplicate-suppression-manifest-v1")
-            self.assertEqual(suppression_manifest["item_number"], 33)
-            self.assertEqual(suppression_manifest["gap_id"], "#33")
-            self.assertEqual(suppression_manifest["duplicate_content_manifest_hash"], duplicate_manifest["manifest_hash"])
-            self.assertEqual(len(suppression_manifest["manifest_hash"]), 64)
-            self.assertEqual(len(suppression_manifest["review_matrix_hash"]), 64)
-            self.assertTrue(suppression_manifest["review_decision_required_for_each_group"])
-            self.assertEqual(suppression_manifest["review_matrix"][0]["required_decision"], "include-representative-or-keep-all-with-note")
-            self.assertEqual(
-                payload["duplicate_detection_assessment"]["duplicate_suppression_manifest_hash"],
-                suppression_manifest["manifest_hash"],
-            )
-            duplicate_plan = payload["duplicate_detection_assessment"][
-                "duplicate_content_report_grade_validation_plan"
-            ]
-            self.assertEqual(
-                duplicate_plan["profile_version"],
-                "duplicate-content-report-grade-validation-plan-v1",
-            )
-            self.assertEqual(
-                payload["duplicate_detection_assessment"][
-                    "duplicate_content_report_grade_validation_plan_hash"
-                ],
-                duplicate_plan["validation_plan_hash"],
-            )
-            self.assertEqual(duplicate_plan["ready_slot_count"], 6)
-            self.assertEqual(duplicate_plan["blocking_slot_count"], 6)
-            self.assertIn("exact-hash-grouping", {slot["slot_id"] for slot in duplicate_plan["ready_slots"]})
-            self.assertIn(
-                "perceptual-media-similarity",
-                {slot["slot_id"] for slot in duplicate_plan["blocking_slots"]},
-            )
-            duplicate_profile = payload["duplicate_detection_assessment"]["functional_priority_profile"]
-            self.assertEqual(duplicate_profile["item_number"], 33)
-            self.assertEqual(duplicate_profile["batch_id"], "commercial-uplift-031-035")
-            self.assertEqual(duplicate_profile["controls"]["duplicate_group_count"], 1)
-            self.assertEqual(
-                duplicate_profile["controls"]["suppression_manifest_hash"],
-                suppression_manifest["manifest_hash"],
-            )
-            self.assertEqual(
-                duplicate_profile["controls"]["review_matrix_hash"],
-                suppression_manifest["review_matrix_hash"],
-            )
-            self.assertFalse(duplicate_profile["controls"]["collapse_by_default_in_ui"])
-            self.assertFalse(duplicate_profile["controls"]["auto_suppression_enabled"])
-            self.assertIn(
-                "duplicate-content manifest hash emitted",
-                payload["duplicate_detection_assessment"]["core_accuracy_gates"][0]["satisfied_checks"],
-            )
-            self.assertIn(
-                "duplicate-suppression manifest hash emitted",
-                payload["duplicate_detection_assessment"]["core_accuracy_gates"][0]["satisfied_checks"],
-            )
-            self.assertIn(
-                "duplicate review matrix hash emitted",
-                payload["duplicate_detection_assessment"]["core_accuracy_gates"][0]["satisfied_checks"],
-            )
-            self.assertIn(
-                "fuzzy text duplicate candidate grouping",
-                payload["duplicate_detection_assessment"]["core_accuracy_gates"][0]["satisfied_checks"],
-            )
-            self.assertIn(
-                "duplicate content report-grade validation plan emitted",
-                payload["duplicate_detection_assessment"]["core_accuracy_gates"][0]["satisfied_checks"],
-            )
 
     def test_files_command_groups_fuzzy_text_duplicate_candidates_without_auto_suppression(self) -> None:
         with tempfile.TemporaryDirectory() as tmp_dir:
@@ -295,62 +164,7 @@ class RapidTriageFilesTests(unittest.TestCase):
             self.assertTrue(group["analyst_review_required"])
             self.assertFalse(group["suppression_policy"]["safe_to_auto_suppress"])
             manifest = payload["duplicate_content_manifest"]
-            self.assertTrue(manifest["fuzzy_text_grouping"])
             self.assertEqual(manifest["fuzzy_text_group_count"], 1)
-            self.assertFalse(manifest["perceptual_media_grouping"])
-            suppression = payload["duplicate_detection_assessment"]["duplicate_suppression_manifest"]
-            self.assertTrue(suppression["near_duplicate_text_supported"])
-            self.assertFalse(suppression["perceptual_media_similarity_supported"])
-            self.assertEqual(suppression["review_matrix"][0]["group_kind"], "fuzzy-text")
-            self.assertEqual(
-                suppression["review_matrix"][0]["required_decision"],
-                "review-near-duplicate-text-before-collapse-or-suppression",
-            )
-            self.assertEqual(
-                payload["duplicate_detection_assessment"]["functional_priority_profile"]["controls"][
-                    "fuzzy_text_duplicate_group_count"
-                ],
-                1,
-            )
-
-    def test_hash_cache_and_duplicate_trusted_diffs_promote_core_gates(self) -> None:
-        with tempfile.TemporaryDirectory() as tmp_dir:
-            path = Path(tmp_dir) / "same.bin"
-            path.write_bytes(b"hash me once")
-
-            first = compute_hashes_cached(path)
-            second = compute_hashes_cached(path)
-
-            self.assertEqual(first, second)
-
-            hash_manifest = build_hash_cache_manifest()
-            self.assertEqual(hash_manifest["entry_count"], 1)
-            self.assertEqual(hash_manifest["stats"]["misses"], 1)
-            self.assertEqual(hash_manifest["stats"]["hits"], 1)
-            self.assertEqual(hash_manifest["entries"][0]["name"], "same.bin")
-            self.assertIn("path_hash", hash_manifest["entries"][0])
-            self.assertRegex(hash_manifest["cache_session_id"], r"^[0-9a-f]{64}$")
-            self.assertRegex(hash_manifest["entries_head_hash"], r"^[0-9a-f]{64}$")
-            self.assertRegex(hash_manifest["events_head_hash"], r"^[0-9a-f]{64}$")
-            self.assertRegex(hash_manifest["persistence_manifest_hash"], r"^[0-9a-f]{64}$")
-            self.assertEqual(hash_manifest["persistence_manifest"]["row_count"], 1)
-            self.assertEqual(
-                hash_manifest["persistence_manifest"]["rows"][0]["content_address_key"],
-                first["sha256"],
-            )
-
-        hash_assessment = hash_cache_assessment(cache_manifest=hash_manifest)
-        hash_plan = hash_assessment["hash_cache_report_grade_validation_plan"]
-        self.assertEqual(hash_plan["hit_count"], 1)
-        self.assertEqual(hash_plan["miss_count"], 1)
-        self.assertEqual(hash_plan["ready_slot_count"], 5)
-        self.assertIn("same-path-invalidation-proof", {slot["slot_id"] for slot in hash_plan["blocking_slots"]})
-        promoted_hash = hash_cache_assessment(trusted_diff={"status": "pass"})
-
-        self.assertIn(
-            "trusted hash-cache manifest diff pass",
-            promoted_hash["core_accuracy_gates"][0]["satisfied_checks"],
-        )
 
     def test_hash_cache_invalidates_same_path_when_file_changes(self) -> None:
         with tempfile.TemporaryDirectory() as tmp_dir:
@@ -359,50 +173,8 @@ class RapidTriageFilesTests(unittest.TestCase):
             before = compute_hashes_cached(path)
             path.write_text("after", encoding="utf-8")
             after = compute_hashes_cached(path)
-            manifest = build_hash_cache_manifest()
 
         self.assertNotEqual(before["sha256"], after["sha256"])
-        self.assertEqual(manifest["stats"]["invalidations"], 1)
-        self.assertEqual(manifest["entry_count"], 1)
-        self.assertEqual(manifest["invalidation_proof"]["invalidations"], 1)
-        self.assertEqual(manifest["invalidation_proof"]["same_path_invalidation_events"], 1)
-        self.assertEqual(manifest["invalidation_proof"]["latest_invalidation_event"]["action"], "invalidated")
-        self.assertTrue(any(event["action"] == "invalidated" for event in manifest["recent_events"]))
-
-        groups = [
-            {
-                "group_id": "dup-" + "a" * 16,
-                "sha256": "a" * 64,
-                "group_fingerprint": "b" * 64,
-                "file_count": 2,
-                "size": 12,
-                "representative_path": "/case/a.txt",
-                "representative_name": "a.txt",
-                "paths": ["/case/a.txt", "/case/b.txt"],
-                "report_suppression_status": "not-suppressed",
-            }
-        ]
-        duplicate_manifest = build_duplicate_content_manifest(groups)
-        promoted_duplicate = duplicate_detection_assessment(
-            groups,
-            duplicate_manifest=duplicate_manifest,
-            trusted_diff={"status": "pass"},
-        )
-        promoted_gates = duplicate_content_core_accuracy_gates(
-            groups,
-            duplicate_manifest=duplicate_manifest,
-            trusted_diff={"status": "pass"},
-        )
-
-        self.assertEqual(duplicate_manifest["profile"], "duplicate-content-manifest-v1")
-        duplicate_plan = promoted_duplicate["duplicate_content_report_grade_validation_plan"]
-        self.assertEqual(duplicate_plan["trusted_duplicate_manifest_diff_status"], "pass")
-        self.assertEqual(duplicate_plan["ready_slot_count"], 6)
-        self.assertIn(
-            "trusted duplicate file manifest diff pass",
-            promoted_duplicate["core_accuracy_gates"][0]["satisfied_checks"],
-        )
-        self.assertIn("trusted duplicate file manifest diff pass", promoted_gates[0]["satisfied_checks"])
 
 
 if __name__ == "__main__":

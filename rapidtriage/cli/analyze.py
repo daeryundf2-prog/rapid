@@ -86,7 +86,6 @@ def handle_timeline(args: argparse.Namespace, parser: argparse.ArgumentParser, r
         return 0
 
 
-
 def handle_timeline_export(args: argparse.Namespace, parser: argparse.ArgumentParser, rule_set) -> int:
         try:
             payload = build_unified_timeline_export(
@@ -111,7 +110,6 @@ def handle_timeline_export(args: argparse.Namespace, parser: argparse.ArgumentPa
             if payload["summary"]["omitted_by_limit_count"]:
                 print(f"Left out by --limit: {payload['summary']['omitted_by_limit_count']}")
         return 0
-
 
 
 def handle_search_index(args: argparse.Namespace, parser: argparse.ArgumentParser, rule_set) -> int:
@@ -153,7 +151,6 @@ def handle_search_index(args: argparse.Namespace, parser: argparse.ArgumentParse
         return 0
 
 
-
 def handle_search(args: argparse.Namespace, parser: argparse.ArgumentParser, rule_set) -> int:
         run_output = resolved_path(args.run_output)
         output = resolved_path(args.output)
@@ -181,7 +178,6 @@ def handle_search(args: argparse.Namespace, parser: argparse.ArgumentParser, rul
                     pack_names=args.keyword_pack or [],
                     keyword_count=len(resolved_keywords),
                     custom_file_count=len(args.keyword_pack_file or []),
-                    expanded_keywords=resolved_keywords,
                 )
         except SearchError as exc:
             parser.error(str(exc))
@@ -209,7 +205,6 @@ def handle_search(args: argparse.Namespace, parser: argparse.ArgumentParser, rul
         print(f"Saved audit JSON: {audit_output}")
         print(f"Matches: {payload['summary']['match_count']}")
         return 0
-
 
 
 def handle_source_read(args: argparse.Namespace, parser: argparse.ArgumentParser, rule_set) -> int:
@@ -257,7 +252,6 @@ def handle_source_read(args: argparse.Namespace, parser: argparse.ArgumentParser
         else:
             print(render_source_read_text(payload))
         return 0
-
 
 
 def handle_source_search(args: argparse.Namespace, parser: argparse.ArgumentParser, rule_set) -> int:
@@ -314,7 +308,6 @@ def handle_source_search(args: argparse.Namespace, parser: argparse.ArgumentPars
         return 0
 
 
-
 def handle_ocr_queue(args: argparse.Namespace, parser: argparse.ArgumentParser, rule_set) -> int:
         root = resolved_path(args.root)
         output = resolved_path(args.output)
@@ -350,7 +343,6 @@ def handle_ocr_queue(args: argparse.Namespace, parser: argparse.ArgumentParser, 
             print(f"Saved audit JSON: {audit_output}")
             print(f"Candidates: {payload['summary']['candidate_count']}")
         return 0
-
 
 
 def handle_indicators(args: argparse.Namespace, parser: argparse.ArgumentParser, rule_set) -> int:
@@ -390,7 +382,6 @@ def handle_indicators(args: argparse.Namespace, parser: argparse.ArgumentParser,
         return 0
 
 
-
 def handle_evidence(args: argparse.Namespace, parser: argparse.ArgumentParser, rule_set) -> int:
         payload = identify_evidence(Path(args.source)).to_dict()
         if args.output:
@@ -418,15 +409,12 @@ def handle_evidence(args: argparse.Namespace, parser: argparse.ArgumentParser, r
                     print(f"- {warning}")
             if args.output:
                 print(f"Saved: {resolved_path(args.output)}")
-            runbook = payload.get("ingest_workflow", {}).get("operator_runbook") if isinstance(payload.get("ingest_workflow"), dict) else None
-            if isinstance(runbook, dict):
-                commands = runbook.get("recommended_commands") if isinstance(runbook.get("recommended_commands"), dict) else {}
-                if commands:
-                    print("Recommended commands:")
-                    for name, command in commands.items():
-                        print(f"- {name}: {command}")
+            commands = payload.get("recommended_commands")
+            if commands:
+                print("Recommended commands:")
+                for name, command in commands.items():
+                    print(f"- {name}: {command}")
         return 0
-
 
 
 __all__ = ["HANDLERS"]

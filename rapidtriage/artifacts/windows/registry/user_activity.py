@@ -189,23 +189,6 @@ def registry_user_activity_profile(
     source_hashes = as_mapping(metadata.get("source_hashes"))
     return {
         "profile_version": "registry-user-activity-normalization-v1",
-        "commercial_batch_id": "commercial-uplift-011-015",
-        "item_number": 11,
-        "target_artifacts": [
-            "UserAssist",
-            "RecentDocs",
-            "RunMRU",
-            "TypedURLs",
-            "TypedPaths",
-            "OpenSavePidlMRU",
-            "LastVisitedPidlMRU",
-            "MUICache",
-            "Clipboard",
-            "ShellBags",
-            "MountPoints2",
-            "Network",
-            "ComDlg32",
-        ],
         "activity_category": category,
         "activity_label": str(classification.get("label") or ""),
         "matched_pattern": str(classification.get("matched_pattern") or ""),
@@ -213,53 +196,17 @@ def registry_user_activity_profile(
         "current_decode_level": "normalized-values" if reg_export else "native-hive-string-pivot",
         "decoded_value_count": decoded_count,
         "normalized_activity_row_count": len(normalized_rows),
-        "normalized_activity_schema": {
-            "fields": [
-                "activity_family",
-                "activity_label",
-                "key",
-                "value_name",
-                "display_value",
-                "mru_position",
-                "binary_payload_sha256",
-                "citation",
-            ],
-            "safe_for_search_index": True,
-            "binary_payload_policy": "hash-and-bounded-string-scan-only",
-        },
         "target_artifact_coverage": user_activity_target_coverage(category, key, decoded_values),
         "source_integrity": {
             "source_sha256": source_hashes.get("sha256", ""),
             "regf_valid": regf_valid,
             "key_or_string_present": bool(key),
         },
-        "reportability_decision": {
-            "decision": "review-grade-user-activity-pivot" if reg_export else "do-not-report-as-final-user-activity",
-            "allowed_use": "searchable-user-activity-row",
-            "validation_required": not reg_export,
-            "required_before_report": [
-                "replay NTUSER.DAT/UsrClass.dat LOG transaction files when present",
-                "decode binary UserAssist/ShellBag/MRU payloads with source offsets",
-                "cross-check timestamps and user attribution against profile path and account SID",
-                "diff critical rows against RECmd/ShellBagsExplorer/UserAssist parser output",
-            ],
-        },
         "large_data_controls": {
             "normalized_row_is_small": True,
             "raw_binary_payloads_are_not_expanded": True,
             "safe_for_case_db_indexing": True,
         },
-        "analyst_wording": (
-            "Registry export row normalized into a user activity artifact."
-            if reg_export
-            else "Hive string pivot only; treat as a lead until a native key/value parser confirms the path and values."
-        ),
-        "commercial_grade_ready": False,
-        "commercial_grade_blockers": [
-            "native-user-hive-binary-payload-decode-required",
-            "ntuser-usrclass-transaction-log-replay-required",
-            "trusted-user-activity-parser-diff-required",
-        ],
     }
 
 

@@ -7,12 +7,10 @@ from pathlib import Path
 
 from ....core import collection_index
 from ....core.models import ArtifactRecord
-from ..constants import MAX_ROWS_PER_SOURCE
+from ..constants import EXPORT_NOT_EXAMINED, MAX_ROWS_PER_SOURCE
 from ..correlation import build_mobile_correlation_summary
 from ..detect import detect_artifact_type, detect_source_tool
-from ..gates import build_mobile_export_source_profile
 from ..helpers import (
-    mobile_export_blockers,
     normalize_keys,
     source_format_for,
     source_record_id,
@@ -21,8 +19,7 @@ from ..helpers import (
 from ..normalize import normalize_mobile_row
 from ..times import ExportTimes
 from ..vendor import (
-    build_mobile_vendor_export_report_grade_validation_plan,
-    build_mobile_vendor_schema_mapper_manifest,
+    build_mobile_export_source_profile,
     build_vendor_export_manifest_profile,
 )
 from .records import PROVIDER_NAME, build_record
@@ -52,7 +49,6 @@ def collect_mobile_export(path: Path, *, hint: Path | None = None, source_tool: 
     detected_types: set[str] = set()
     detected_type_counts: dict[str, int] = {}
     normalized_details: list[Mapping[str, object]] = []
-    schema_matrix_cache: dict[object, tuple[dict[str, object], tuple[object, bytes] | None]] = {}
     times = ExportTimes(hint_path, rows)
     for index, row in enumerate(rows):
         if emitted >= MAX_ROWS_PER_SOURCE:
@@ -81,7 +77,6 @@ def collect_mobile_export(path: Path, *, hint: Path | None = None, source_tool: 
             source_format=source_format,
             source_tool=source_tool,
             details=details,
-            schema_matrix_cache=schema_matrix_cache,
         )
     if snapshot.read_errors and not emitted:
         name = str(path.absolute())
@@ -110,27 +105,6 @@ def collect_mobile_export(path: Path, *, hint: Path | None = None, source_tool: 
             detected_types=detected_types,
             vendor_manifest_profile=vendor_manifest_profile,
         )
-        mapper_manifest = build_mobile_vendor_schema_mapper_manifest(
-            path=path,
-            source_format=source_format,
-            source_tool=source_tool,
-            source_hashes=source_hashes,
-            rows=rows,
-            detected_type_counts=detected_type_counts,
-            source_profile=source_profile,
-            vendor_manifest_profile=vendor_manifest_profile,
-        )
-        validation_plan = build_mobile_vendor_export_report_grade_validation_plan(
-            path=path,
-            source_format=source_format,
-            source_tool=source_tool,
-            source_hashes=source_hashes,
-            rows=rows,
-            detected_type_counts=detected_type_counts,
-            source_profile=source_profile,
-            vendor_manifest_profile=vendor_manifest_profile,
-            mapper_manifest=mapper_manifest,
-        )
         yield build_record(
             path,
             artifact_type="mobile-export-source",
@@ -144,14 +118,12 @@ def collect_mobile_export(path: Path, *, hint: Path | None = None, source_tool: 
                 "row_count": emitted,
                 "input_row_count": len(rows),
                 "artifact_types": sorted(detected_types),
+                "artifact_type_counts": [
+                    {"artifact_type": name, "row_count": count} for name, count in sorted(detected_type_counts.items())
+                ],
                 "coverage_status": "partial" if snapshot.read_errors else "vendor-export-import",
                 **({"source_read_errors": snapshot.read_errors} if snapshot.read_errors else {}),
-                "commercial_grade_ready": False,
                 "mobile_export_source_profile": source_profile,
-                "mobile_vendor_schema_mapper_manifest": mapper_manifest,
-                "mobile_vendor_schema_mapper_manifest_hash": mapper_manifest["manifest_sha256"],
-                "mobile_vendor_export_validation_plan": validation_plan,
-                "mobile_vendor_export_validation_plan_hash": validation_plan["manifest_sha256"],
                 "validation_checks": source_validation_checks(
                     source_format,
                     source_tool,
@@ -161,8 +133,8 @@ def collect_mobile_export(path: Path, *, hint: Path | None = None, source_tool: 
                     vendor_manifest_profile=vendor_manifest_profile,
                 ),
                 "vendor_export_manifest_profile": vendor_manifest_profile,
-                "commercial_grade_blockers": mobile_export_blockers(source_tool),
                 "reporting_guidance": "Validate source export settings and original device/acquisition hashes before final reporting.",
+                "legal_limitations": [EXPORT_NOT_EXAMINED],
                 "legal_warning": "Import only exports produced from authorized mobile acquisitions. RapidTriage preserves row text for review but does not validate proprietary extraction fidelity.",
                 "risk_flags": ["mobile-export"],
             },

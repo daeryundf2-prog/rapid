@@ -518,7 +518,7 @@ class RunControlPipelineTests(unittest.TestCase):
 
 
 class JobStoreTests(unittest.TestCase):
-    def test_imported_canceled_plan_exposes_partial_outputs(self) -> None:
+    def test_imported_canceled_plan_is_a_cancelled_outcome(self) -> None:
         with tempfile.TemporaryDirectory() as tmp:
             folder = Path(tmp)
             summary = folder / "rapidtriage-run-summary.json"
@@ -528,10 +528,7 @@ class JobStoreTests(unittest.TestCase):
             self.addCleanup(store._executor.shutdown)
 
             row = store.import_completed_run(folder).to_dict(include_summary=True)
-            self.assertEqual(
-                (row["status"], row["plan_outcome"], row["partial_output_policy"]["partial_outputs_possible"]),
-                ("completed", "cancelled", True),
-            )
+            self.assertEqual((row["status"], row["plan_outcome"]), ("completed", "cancelled"))
             self.assertEqual(row["summary"]["plan"]["outcome"], "canceled")
             self.assertEqual(summary.read_bytes(), original)
 

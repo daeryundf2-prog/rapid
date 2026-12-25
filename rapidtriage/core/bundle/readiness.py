@@ -11,10 +11,13 @@ from ..independent_reference import not_validated
 from ..submission import compute_hashes
 from .constants import (
     SUBMISSION_CITATION_TRUSTED_DIFF_BLOCKER_64,
+    SUBMISSION_COURT_EXHIBIT_BLOCKERS_94,
+    SUBMISSION_NO_EXHIBITS_BLOCKERS_94,
     SUBMISSION_PROVENANCE_EXTERNAL_BLOCKER_90,
     SUBMISSION_READINESS_ITEM_NUMBERS,
     SUBMISSION_READINESS_PROFILE_VERSION,
     SUBMISSION_REPRODUCIBILITY_BLOCKER_89,
+    SUBMISSION_TAMPER_EVIDENT_BLOCKERS_100,
 )
 
 
@@ -45,18 +48,8 @@ def build_submission_readiness_matrix(
         court_exhibit_index=court_exhibit_index,
         tamper_audit_bundle=tamper_audit_bundle,
     )
-    court_blocker_values = court_exhibit_index.get("blockers")
-    tamper_blocker_values = tamper_audit_bundle.get("blockers")
-    court_blockers = [
-        str(blocker)
-        for blocker in (court_blocker_values if isinstance(court_blocker_values, list) else [])
-        if blocker
-    ]
-    tamper_blockers = [
-        str(blocker)
-        for blocker in (tamper_blocker_values if isinstance(tamper_blocker_values, list) else [])
-        if blocker
-    ]
+    court_summary = court_exhibit_index.get("summary")
+    exhibit_item_count = court_summary.get("exhibit_item_count") if isinstance(court_summary, Mapping) else 0
     rows = [
         build_submission_readiness_row(
             item_number=64,
@@ -101,14 +94,12 @@ def build_submission_readiness_matrix(
             control="court-exhibit-zip",
             status="external-evidence-required",
             evidence={
-                "exhibit_item_count": (court_exhibit_index.get("summary") or {}).get("exhibit_item_count")
-                if isinstance(court_exhibit_index.get("summary"), Mapping)
-                else 0,
+                "exhibit_item_count": exhibit_item_count,
                 "court_exhibit_manifest_hash": str(court_exhibit_index.get("court_exhibit_manifest_hash") or ""),
                 "archive_sha256": str(archive_hashes.get("sha256") or ""),
                 "signing_slot_status": detached_signature_slots["court_exhibit_index_signature"]["status"],
             },
-            blockers=court_blockers,
+            blockers=[*SUBMISSION_COURT_EXHIBIT_BLOCKERS_94, *([] if exhibit_item_count else SUBMISSION_NO_EXHIBITS_BLOCKERS_94)],
         ),
         build_submission_readiness_row(
             item_number=100,
@@ -122,7 +113,7 @@ def build_submission_readiness_matrix(
                 "verification_matrix_hash": str(tamper_audit_bundle.get("verification_matrix_hash") or ""),
                 "signing_slot_status": detached_signature_slots["tamper_audit_bundle_signature"]["status"],
             },
-            blockers=tamper_blockers,
+            blockers=SUBMISSION_TAMPER_EVIDENT_BLOCKERS_100,
         ),
     ]
     external_blockers = sorted(

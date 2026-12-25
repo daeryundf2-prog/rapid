@@ -36,10 +36,10 @@ from ...core.audit import compute_sha256
 from ...core.models import ArtifactRecord
 from .._coverage import isolated_rows
 from .._shared import read_prefix
-from .common import build_forensic_review, isoformat_from_timestamp
+from .common import isoformat_from_timestamp
 
 PARSER = "windows-superfetch-candidate-scan"
-PARSER_VERSION = "superfetch-candidate-v1"
+PARSER_VERSION = "superfetch-candidate-v2"
 SUPERFETCH_ROOT = ("Windows", "Prefetch")
 # ``Ag*.db`` plus the ``Ag*.db.trx`` transaction files of the same service.
 SUPERFETCH_NAME_PREFIX = "ag"
@@ -89,25 +89,6 @@ SUPERFETCH_VALIDATION_GUIDANCE = (
     "횟수는 이 행만으로 주장하지 말고 Prefetch·Amcache·SRUM·BAM·UserAssist·EVTX·$MFT/$UsnJrnl 와 "
     "교차 검증하거나 libagdb(agdbinfo) 같은 전용 파서로 재확인하십시오."
 )
-SUPERFETCH_BLOCKERS = [
-    "superfetch-database-record-decoding-not-implemented",
-    "superfetch-volume-and-file-information-entry-mapping-required",
-    "superfetch-candidate-to-record-attribution-required",
-    "superfetch-trusted-parser-diff-required",
-]
-SUPERFETCH_CAPABILITIES = {
-    "file_inventory": True,
-    "container_detection": True,
-    "mam_xpress_huffman_decompression": True,
-    "mem0_xpress_huffman_decompression": True,
-    "memo_lznt1_decompression": False,
-    "bounded_utf16le_path_candidate_scan": True,
-    "native_database_record_decode": False,
-    "native_timestamp_decode": False,
-    "native_run_count_decode": False,
-}
-
-
 def is_superfetch_candidate(path: Path) -> bool:
     """``Ag*.db`` / ``Ag*.db.trx`` by name (the SysMain naming documented by libagdb)."""
     name = path.name.casefold()
@@ -168,26 +149,6 @@ def superfetch_records(path: Path) -> Iterable[ArtifactRecord]:
             "path_candidate_rows": len(emitted),
             "path_candidate_rows_truncated": len(path_candidates) > MAX_SUPERFETCH_PATH_ROWS,
             "path_candidate_row_cap": MAX_SUPERFETCH_PATH_ROWS,
-            "commercial_grade_ready": False,
-            "commercial_grade_blockers": list(SUPERFETCH_BLOCKERS),
-            "superfetch_native_capabilities": dict(SUPERFETCH_CAPABILITIES),
-            "forensic_review": build_forensic_review(
-                gap_id="superfetch",
-                artifact_goal="SuperFetch/SysMain Ag*.db execution leads when Prefetch is disabled or wiped",
-                primary_evidence=[
-                    f"container={profile['container_format']}",
-                    f"decompression_status={profile['decompression_status']}",
-                    f"scanned_bytes={profile['scanned_bytes']}",
-                    f"path_candidates={profile['path_candidate_count']}",
-                    f"volume_device_candidates={len(profile['volume_device_candidates'])}",
-                ],
-                validation_required=True,
-                blockers=SUPERFETCH_BLOCKERS,
-                caveats=[
-                    "Undocumented, build-specific format: rows carry string candidates, never decoded records.",
-                    "No run count and no run time are available from this parser; use Prefetch/Amcache/SRUM/UserAssist.",
-                ],
-            ),
             "note": (
                 "SuperFetch(Ag*.db) 파일을 인벤토리하고 압축 해제 후 경계 있는 문자열 후보만 추출했습니다. "
                 "레코드 구조는 해석하지 않습니다."

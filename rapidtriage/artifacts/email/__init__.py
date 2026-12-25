@@ -1,12 +1,8 @@
-"""Mail messages, mailboxes and Outlook containers: records, attachments and review evidence."""
+"""Mail messages, mailboxes and Outlook containers: records, attachments and citations."""
 
 from __future__ import annotations
 
-from .constants import (
-    EMAIL_FORMAT_PROFILES,
-    EMAIL_REQUIRED_TOOLS_BY_FORMAT,
-    EMAIL_TRUSTED_DIFF_TOOLS,
-)
+from .constants import EMAIL_REQUIRED_TOOLS_BY_FORMAT
 from .message_parts import (
     attachment_payloads,
     attachment_summaries,
@@ -18,9 +14,7 @@ from .provider import EmailArtifactsProvider
 from .sources import collect_mbox, is_maildir_message, plausible_mbox_name
 
 __all__ = [
-    "EMAIL_FORMAT_PROFILES",
     "EMAIL_REQUIRED_TOOLS_BY_FORMAT",
-    "EMAIL_TRUSTED_DIFF_TOOLS",
     "EmailArtifactsProvider",
     "attachment_payloads",
     "attachment_summaries",

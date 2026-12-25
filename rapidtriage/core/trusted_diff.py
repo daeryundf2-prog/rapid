@@ -5,16 +5,6 @@ from __future__ import annotations
 from collections.abc import Collection, Mapping, Sequence
 
 
-def missing_trusted_diff(gap_id: str, blocker: str, *, trusted_tool: str) -> dict[str, object]:
-    return {
-        "status": "missing",
-        "trusted_tool": None,
-        "commercial_gap_ids": [gap_id],
-        "blocker": blocker,
-        "required_trusted_tool": trusted_tool,
-    }
-
-
 def compare_trusted_rows(
     rapid_index: Mapping[str, Mapping[str, str]],
     trusted_index: Mapping[str, Mapping[str, str]],

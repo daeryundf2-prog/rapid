@@ -29,7 +29,6 @@ from ..constants import (
     CASE_SEARCH_CURSOR_VERSION,
 )
 from ..fts import (
-    case_db_fts_optimization_assessment,
     case_db_search_index_health,
     rebuild_case_db_search_indexes,
 )
@@ -197,7 +196,6 @@ class CaseDatabase(RunImports):
                 "path": str(self.path),
                 "schema_version": get_schema_version(connection),
                 "tables": list_tables(connection),
-                "large_sqlite_fts_optimization": case_db_fts_optimization_assessment(connection),
             }
 
     def search_index_health(self, case_id: str) -> dict[str, object]:
@@ -495,7 +493,6 @@ class CaseDatabase(RunImports):
             has_more=has_more,
             next_cursor=next_cursor,
             large_case_search_plan=large_case_search_plan,
-            review_workflow_summary=review_workflow_summary,
         )
         reportability_decision = case_search_reportability_decision(
             result_window_manifest=result_window_manifest,
@@ -547,7 +544,6 @@ class CaseDatabase(RunImports):
                         "review_status",
                         "verification_status",
                     ],
-                    "commercial_gap_ids": ["#78", "#79"],
                 },
                 "case_search_result_window_manifest_hash": result_window_manifest["manifest_hash"],
             },

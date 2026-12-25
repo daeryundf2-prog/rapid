@@ -555,10 +555,5 @@ def build_web_server_log_record(
                 "All rows of the server log are counted; requests, lines and times are samples of the first ones. "
                 "Timezone handling and request-to-file correlation are required before report-grade conclusions."
             ),
-            "commercial_grade_ready": False,
-            "commercial_grade_blockers": [
-                "iis-apache-nginx-field-parser-required",
-                "webshell-source-log-correlation-required",
-            ],
         },
     )

@@ -1074,7 +1074,6 @@ class MergedFreeCellTests(CollectorTestCase):
         self.assertEqual([row["name"] for row in summary["deleted_cell_candidates"]], ["Old0", "Old1", "Old2"])
         self.assertEqual([row["value_type"] for row in summary["value_recovery_candidates"]], ["REG_DWORD"] * 3)
         self.assertEqual(summary["summary_list_totals"]["value_recovery_candidates"], 3)
-        self.assertEqual([item["count"] for item in summary["native_report_grade_status_counts"]], [3])
 
 
 class CollectorLimitTests(CollectorTestCase):

@@ -13,8 +13,6 @@ from .constants import (
     MAX_COMPONENTS_RECOVERY_CELLS,
     PARSER_VERSION,
     PROVIDER_NAME,
-    REGISTRY_NATIVE_CAPABILITIES,
-    REGISTRY_REPORT_GRADE_BLOCKERS,
 )
 
 SUMMARY_LIST_LIMIT = 100
@@ -51,9 +49,6 @@ def registry_summary_input(record: ArtifactRecord) -> ArtifactRecord:
     if record.artifact_type not in RECOVERY_ROW_TYPES:
         return record
     details = {field: record.details[field] for field in RECOVERY_SUMMARY_FIELDS if field in record.details}
-    assessment = as_mapping(record.details.get("registry_report_grade_assessment"))
-    if assessment:
-        details["registry_report_grade_assessment"] = {"status": assessment.get("status")}
     return ArtifactRecord(record.provider, record.artifact_type, record.path, record.supported, details)
 
 
@@ -77,7 +72,6 @@ def build_registry_summary(
     suspicious_entries: list[dict[str, object]] = []
     hive_string_hits: list[dict[str, object]] = []
     rows: dict[str, list[dict[str, object]]] = {artifact_type: [] for artifact_type in SUMMARY_ROW_BUILDERS}
-    report_grade_status_counts: Counter[str] = Counter()
 
     for record in records:
         details = record.details
@@ -91,10 +85,6 @@ def build_registry_summary(
             for item in details.get("suspicious_strings") or []:
                 if isinstance(item, Mapping):
                     hive_string_hits.append({"source_path": details.get("source_path", record.path), **item})
-        elif record.artifact_type in {"registry-key-recovery-candidate", "registry-value-recovery-candidate"}:
-            report_grade = as_mapping(details.get("registry_report_grade_assessment"))
-            if report_grade:
-                report_grade_status_counts[str(report_grade.get("status") or "unknown")] += 1
         build_row = SUMMARY_ROW_BUILDERS.get(record.artifact_type)
         if build_row is not None:
             rows[record.artifact_type].append({"source_path": details.get("source_path", record.path), **build_row(details)})
@@ -148,9 +138,6 @@ def build_registry_summary(
         "artifact_type_counts": counter_items(artifact_type_counts),
         "source_format_counts": counter_items(source_format_counts),
         "hive_counts": counter_items(hive_counts),
-        "native_capabilities": REGISTRY_NATIVE_CAPABILITIES,
-        "native_report_grade_status_counts": counter_items(report_grade_status_counts),
-        "native_report_grade_blockers": REGISTRY_REPORT_GRADE_BLOCKERS,
         "hive_files": rows["registry-hive"][:SUMMARY_LIST_LIMIT],
         "hive_string_hits": sorted(hive_string_hits, key=lambda item: len(item.get("risk_flags", [])), reverse=True)[
             :SUMMARY_LIST_LIMIT
@@ -256,7 +243,6 @@ def _key_recovery_row(details: Mapping[str, object]) -> dict[str, object]:
         "cell_offset": details.get("cell_offset", 0),
         "risk_flags": list(details.get("risk_flags") or []),
         "validation_required": details.get("validation_required", True),
-        "report_grade_status": as_mapping(details.get("registry_report_grade_assessment")).get("status", ""),
     }
 
 
@@ -271,7 +257,6 @@ def _value_recovery_row(details: Mapping[str, object]) -> dict[str, object]:
         "cell_offset": details.get("cell_offset", 0),
         "risk_flags": list(details.get("risk_flags") or []),
         "validation_required": details.get("validation_required", True),
-        "report_grade_status": as_mapping(details.get("registry_report_grade_assessment")).get("status", ""),
     }
 
 

@@ -9,10 +9,6 @@ import zipfile
 from pathlib import Path
 
 from rapidtriage.cli import build_parser, main
-from rapidtriage.core.bundle import (
-    court_exhibit_core_accuracy_gates,
-    tamper_evident_bundle_core_accuracy_gates,
-)
 from rapidtriage.core.sample_case import run_sample_workflow
 from rapidtriage.core.validation import (
     build_known_answer_trusted_diff,
@@ -348,49 +344,11 @@ class RapidTriageFinalRoadmapTests(unittest.TestCase):
                 submission_readiness["source_hash_completeness"]["selected_item_count"],
             )
             self.assertEqual(court_exhibit["command"], "court-exhibit-index")
-            self.assertIn("#94", court_exhibit["commercial_gap_ids"])
-            self.assertEqual(court_exhibit["core_accuracy_gates"][0]["gap_id"], "#94")
             self.assertTrue(court_exhibit["output_hashes"])
             self.assertEqual(court_exhibit["court_exhibit_manifest"]["profile_version"], "court-exhibit-package-manifest-v1")
             self.assertEqual(len(court_exhibit["court_exhibit_manifest_hash"]), 64)
             self.assertTrue(court_exhibit["court_exhibit_manifest"]["selected_evidence_manifest_hash"])
             self.assertTrue(all(len(item["exhibit_row_hash"]) == 64 for item in court_exhibit["exhibits"]))
-            self.assertEqual(
-                court_exhibit["court_exhibit_report_grade_validation_plan"]["profile_version"],
-                "court-exhibit-report-grade-validation-plan-v1",
-            )
-            self.assertEqual(
-                court_exhibit["court_exhibit_report_grade_validation_plan_hash"],
-                court_exhibit["court_exhibit_report_grade_validation_plan"]["validation_plan_sha256"],
-            )
-            self.assertGreaterEqual(court_exhibit["court_exhibit_report_grade_ready_slot_count"], 7)
-            self.assertGreaterEqual(court_exhibit["court_exhibit_report_grade_blocking_slot_count"], 6)
-            self.assertIn(
-                "exhibit-rows-and-row-hashes",
-                {slot["slot_id"] for slot in court_exhibit["court_exhibit_report_grade_validation_plan"]["ready_slots"]},
-            )
-            self.assertIn(
-                "signed-or-notarized-exhibit-manifest",
-                {slot["slot_id"] for slot in court_exhibit["court_exhibit_report_grade_validation_plan"]["blocking_slots"]},
-            )
-            self.assertIn("external_signature", court_exhibit["signing_slots"])
-            self.assertEqual(court_exhibit["trusted_court_exhibit_diff"]["status"], "missing")
-            self.assertIn("trusted-court-exhibit-manifest-diff-missing", court_exhibit["blockers"])
-            self.assertIn("signed-or-notarized-exhibit-manifest-required", court_exhibit["blockers"])
-            court_gates = court_exhibit_core_accuracy_gates(
-                exhibits=court_exhibit["exhibits"],
-                output_hashes=court_exhibit["output_hashes"],
-                exhibit_manifest=court_exhibit["court_exhibit_manifest"],
-                trusted_diff={"status": "pass"},
-                report_grade_validation_plan=court_exhibit["court_exhibit_report_grade_validation_plan"],
-            )
-            self.assertIn("court exhibit package manifest hash emitted", court_gates[0]["satisfied_checks"])
-            self.assertIn("court exhibit report-grade validation plan", court_gates[0]["satisfied_checks"])
-            self.assertIn("external signing slot emitted", court_gates[0]["satisfied_checks"])
-            self.assertIn("trusted court exhibit manifest diff pass", court_gates[0]["satisfied_checks"])
-            self.assertIn("#100", tamper_bundle["commercial_gap_ids"])
-            self.assertIn("#100", tamper_bundle["summary"]["commercial_gap_ids"])
-            self.assertEqual(tamper_bundle["core_accuracy_gates"][0]["gap_id"], "#100")
             self.assertTrue(tamper_bundle["summary"]["head_hash"])
             self.assertEqual(tamper_bundle["tamper_evident_manifest"]["profile_version"], "tamper-evident-audit-manifest-v1")
             self.assertEqual(len(tamper_bundle["tamper_evident_manifest_hash"]), 64)
@@ -403,36 +361,22 @@ class RapidTriageFinalRoadmapTests(unittest.TestCase):
                 tamper_bundle["tamper_evident_manifest"]["verification_matrix"]["profile_version"],
                 "tamper-verification-matrix-v1",
             )
-            self.assertIn("external_signature", tamper_bundle["signing_slots"])
-            self.assertEqual(
-                tamper_bundle["tamper_evident_report_grade_validation_plan"]["profile_version"],
-                "tamper-evident-report-grade-validation-plan-v1",
-            )
-            self.assertEqual(
-                tamper_bundle["tamper_evident_report_grade_validation_plan_hash"],
-                tamper_bundle["tamper_evident_report_grade_validation_plan"]["validation_plan_sha256"],
-            )
-            self.assertGreaterEqual(tamper_bundle["tamper_evident_report_grade_ready_slot_count"], 7)
-            self.assertGreaterEqual(tamper_bundle["tamper_evident_report_grade_blocking_slot_count"], 6)
-            self.assertIn("detached-signature-required", tamper_bundle["blockers"])
-            self.assertEqual(tamper_bundle["trusted_tamper_evident_diff"]["status"], "missing")
-            self.assertIn("trusted-tamper-signature-attestation-diff-missing", tamper_bundle["blockers"])
-            tamper_gates = tamper_evident_bundle_core_accuracy_gates(
-                entries=tamper_bundle["entries"],
-                head_hash=tamper_bundle["summary"]["head_hash"],
-                tamper_manifest=tamper_bundle["tamper_evident_manifest"],
-                report_grade_validation_plan=tamper_bundle["tamper_evident_report_grade_validation_plan"],
-                trusted_diff={"status": "pass"},
-            )
-            self.assertIn("tamper-evident manifest hash emitted", tamper_gates[0]["satisfied_checks"])
-            self.assertIn("tamper verification matrix hash emitted", tamper_gates[0]["satisfied_checks"])
-            self.assertIn("external signing slot emitted", tamper_gates[0]["satisfied_checks"])
-            self.assertIn("tamper-evident report-grade validation plan", tamper_gates[0]["satisfied_checks"])
-            self.assertIn("trusted tamper signature attestation diff pass", tamper_gates[0]["satisfied_checks"])
             self.assertIn("reviewer", payload["outputs"])
             selected = json.loads((bundle_dir / "rapidtriage-selected-evidence.json").read_text(encoding="utf-8"))
             self.assertEqual(selected["items"][0]["hash_status"], "hashed")
             self.assertIn("note", selected["items"][0])
+
+            empty_dir = root / "empty-bundle"
+            empty_case = root / "empty-case.json"
+            with contextlib.redirect_stdout(io.StringIO()):
+                self.assertEqual(main(["case", str(empty_case), "--title", "Nothing selected"]), 0)
+                self.assertEqual(main(["bundle", str(empty_case), "--allowed-root", str(root), "--output-dir", str(empty_dir), "--json"]), 0)
+            missing = {"exhibit-rows-and-row-hashes-not-recorded", "selected-exhibits-required"}
+            for folder, expected in ((bundle_dir, set()), (empty_dir, missing)):
+                readiness = json.loads((folder / "rapidtriage-submission-readiness.json").read_text(encoding="utf-8"))
+                exhibit_row = next(row for row in readiness["rows"] if row["item_number"] == 94)
+                self.assertEqual(missing & set(exhibit_row["blockers"]), expected)
+
 
 if __name__ == "__main__":
     unittest.main()

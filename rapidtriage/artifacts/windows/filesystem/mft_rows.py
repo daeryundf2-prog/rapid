@@ -16,16 +16,12 @@ from ....core.recovery import (
     build_recovery_record,
 )
 from ..._shared import mapping_field
-from ..common import build_forensic_review
 from .constants import (
     MFT_RECORD_SCAN_LIMIT,
-    MFT_REPORT_GRADE_BLOCKERS,
     NATIVE_SCAN_LIMIT,
-    NTFS_FILESYSTEM_CAPABILITIES,
     PARSER_VERSION,
     PROVIDER_NAME,
 )
-from .manifests import attach_record_review
 from .mft_attributes import mft_data_size
 from .mft_paths import (
     mft_path_reconstruction_profile,
@@ -38,13 +34,7 @@ from .mft_records import (
     unreadable_mft_slots,
 )
 from .mft_timestamps import mft_timestamp_stomping_analysis, si_modified_before_created
-from .review import (
-    mft_full_parser_profile,
-    ntfs_commercial_uplift_evidence,
-    ntfs_core_accuracy_gates,
-    ntfs_report_grade_assessment,
-    ntfs_validation_matrix,
-)
+from .record_locator import ntfs_record_source_viewer_locator
 from .source_files import file_hashes, read_prefix
 from .values import (
     count_many,
@@ -89,13 +79,6 @@ def build_mft_inventory_record(
         "full_nonresident_runlist_decode_available": False,
         "full_volume_path_reconstruction_available": False,
     }
-    validation_matrix = ntfs_validation_matrix(validation_checks)
-    report_grade = ntfs_report_grade_assessment(
-        validation_matrix,
-        validation_required=True,
-        gap_ids=["#12"],
-        blockers=MFT_REPORT_GRADE_BLOCKERS,
-    )
     return ArtifactRecord(
         provider=PROVIDER_NAME,
         artifact_type="mft-file",
@@ -140,47 +123,6 @@ def build_mft_inventory_record(
             "recommended_parsers": ["MFTECmd", "analyzeMFT", "The Sleuth Kit/fls-icat"],
             "validation_required": True,
             "validation_checks": validation_checks,
-            "core_accuracy_gates": ntfs_core_accuracy_gates(
-                "mft-file",
-                {
-                    "source_path": source_path,
-                    "source_hashes": dict(resolved_source_hashes),
-                    "record_header_samples": mft_records[:50],
-                    "path_candidates": path_candidates[:50],
-                    "validation_checks": validation_checks,
-                },
-            ),
-            "ntfs_validation_matrix": validation_matrix,
-            "ntfs_report_grade_assessment": report_grade,
-            "ntfs_native_capabilities": NTFS_FILESYSTEM_CAPABILITIES,
-            "mft_full_parser_profile": mft_full_parser_profile(
-                artifact_scope="inventory",
-                details={
-                    "source_path": source_path,
-                    "source_hashes": dict(resolved_source_hashes),
-                    "native_record_count": len(mft_records),
-                    "scan_bytes": len(blob),
-                    "record_validation_counts": record_validation_counts,
-                    "native_attribute_type_counts": attribute_type_counts,
-                    "path_candidates": path_candidates[:50],
-                    "validation_checks": validation_checks,
-                    "ntfs_report_grade_assessment": report_grade,
-                },
-            ),
-            "commercial_uplift_evidence": ntfs_commercial_uplift_evidence(
-                "mft",
-                {
-                    "source_path": source_path,
-                    "source_hashes": dict(resolved_source_hashes),
-                    "artifact_type": "mft-file",
-                    "ntfs_validation_matrix": validation_matrix,
-                    "ntfs_report_grade_assessment": report_grade,
-                    "native_record_count": len(mft_records),
-                    "scan_bytes": len(blob),
-                },
-            ),
-            "commercial_grade_ready": False,
-            "commercial_grade_blockers": report_grade["blockers"],
             "note": "Native $MFT is inventoried with bounded FILE record, attribute, timestamp, sequence-fixup, and string pivots; validate report findings with a dedicated parser.",
         },
     )
@@ -333,25 +275,6 @@ def build_native_mft_record(
         "validation_status": str(record.get("validation_status") or "unknown"),
         "validation_warnings": list(record.get("validation_warnings") or []),
         "validation_checks": dict(record.get("validation_checks") or {}),
-        "core_accuracy_gates": ntfs_core_accuracy_gates(
-            "mft-record",
-            {
-                "source_path": source_path_text,
-                "source_hashes": dict(resolved_source_hashes),
-                "source_index": index,
-                "file_path": file_path,
-                "parent_reference": str(parent_reference or ""),
-                "timestamp": timestamp,
-                "timestamp_source": timestamp_source,
-                "sequence_validation": dict(record.get("sequence_validation") or {}),
-                "usa_fixup_application": dict(record.get("usa_fixup_application") or {}),
-                "attribute_types": list(record.get("attribute_types") or []),
-                "attribute_list_entries": list(record.get("attribute_list_entries") or [])[:25],
-                "data_attributes": list(record.get("data_attributes") or [])[:10],
-                "file_name_entries": file_name_entries[:10],
-                "validation_checks": dict(record.get("validation_checks") or {}),
-            },
-        ),
         "parser_confidence": record.get("parser_confidence", 0.0),
         "mft_record_evidence": mft_record_evidence(record, file_path),
         "mft_bounded_parent_path": bounded_parent_path,
@@ -360,34 +283,11 @@ def build_native_mft_record(
         "mft_data_run_summary": mft_data_run_summary(record),
         "evidence_strength": "ntfs-mft-native-attribute-metadata",
         "validation_required": True,
-        "commercial_grade_ready": False,
-        "commercial_grade_blockers": [
-            "bounded-native-mft-scan-not-full-volume-validated",
-            "attribute-list-extension-record-resolution-not-implemented",
-            "nonresident-data-run-decoding-not-report-grade-validated",
-        ],
         "validation_guidance": "Native MFT rows decode bounded FILE record headers, common attributes, FILETIME fields, and update-sequence fixup metadata for triage. Validate parent paths, attribute-list extension records, data runs, and critical timestamps with MFTECmd/analyzeMFT or another dedicated parser before final testimony.",
         "raw": dict(record),
         "raw_preview": json.dumps(record, ensure_ascii=False, sort_keys=True)[:2000],
     }
-    attach_record_review("mft", details)
-    details["forensic_review"] = build_forensic_review(
-        gap_id="#12",
-        artifact_goal="$MFT native FILE record evidence",
-        primary_evidence=[
-            f"record={details['record_number']}" if details.get("record_number") else "",
-            f"path={details['file_path']}" if details.get("file_path") else "",
-            f"timestamp={details['timestamp']}" if details.get("timestamp") else "",
-            f"attributes={details['attribute_count']}",
-        ],
-        validation_required=True,
-        report_grade_assessment=details["ntfs_report_grade_assessment"],
-        commercial_grade_ready=False,
-        caveats=[
-            "Attribute-list extension resolution is not complete.",
-            "Full-volume parent path reconstruction is not validated.",
-        ],
-    )
+    details["source_viewer_locator"] = details["ntfs_record_locator_profile"] = ntfs_record_source_viewer_locator("mft", details)
     return ArtifactRecord(
         provider=PROVIDER_NAME,
         artifact_type="mft-record",
@@ -499,16 +399,6 @@ def mft_attribute_list_profile(record: Mapping[str, object]) -> dict[str, object
         or ("extension-record-resolution-not-implemented" if present else "not-present-in-record")
     )
     resolved = resolution_status == "all-resolved-bounded-scan"
-    blockers = set(str(item) for item in bounded_resolution.get("blockers") or [])
-    if present:
-        blockers.update(
-            {
-                "mft-attribute-list-trusted-diff-required",
-                "mft-full-volume-attribute-list-resolution-required",
-            }
-        )
-    if present and not resolved:
-        blockers.add("mft-attribute-list-extension-record-resolution-required")
     return {
         "profile_version": "mft-attribute-list-v1",
         "present": present,
@@ -519,14 +409,11 @@ def mft_attribute_list_profile(record: Mapping[str, object]) -> dict[str, object
         "bounded_resolution_profile": dict(bounded_resolution),
         "resolved_entry_count": int(bounded_resolution.get("resolved_entry_count") or 0),
         "unresolved_entry_count": int(bounded_resolution.get("unresolved_entry_count") or 0),
-        "trusted_diff_required": bool(present),
         "extension_record_references": [
             dict(item.get("extension_reference_decoded") or {})
             for item in entries
             if item.get("extension_reference_decoded")
         ][:25],
-        "commercial_grade_ready": False,
-        "blockers": sorted(blockers),
     }
 
 
@@ -552,6 +439,4 @@ def mft_data_run_summary(record: Mapping[str, object]) -> dict[str, object]:
         "decode_statuses": count_values(str(item.get("runlist_decode_status") or "") for item in nonresident),
         "warning_count": warning_count,
         "preview_limited": bool(nonresident),
-        "commercial_grade_ready": False,
-        "blockers": ["mft-full-nonresident-runlist-validation-required"] if nonresident else [],
     }

@@ -12,12 +12,6 @@ from ...core.image_io import IMAGE_MAX_SOURCE_BYTES
 from ...core.models import ArtifactRecord
 from ...core.submission import compute_hashes
 from .._shared import mapping_field, open_zone_labels
-from .accuracy import (
-    media_core_accuracy_gates,
-    media_image_commercial_uplift_evidence,
-    media_report_grade_assessment,
-    missing_media_trusted_diffs,
-)
 from .av_container import (
     build_waveform_preview,
     media_container_profile,
@@ -34,7 +28,6 @@ from .constants import (
     DECODABLE_IMAGE_FORMATS,
     EXTENSION_FORMATS,
     MEDIA_HASH_PROFILES,
-    MEDIA_NATIVE_CAPABILITIES,
     METADATA_ONLY_DECODE_STATUSES,
     PARSER_VERSION,
     PIXELS_NOT_READ_STATUSES,
@@ -46,13 +39,7 @@ from .exif_profile import (
     image_exif_top_level_fields,
 )
 from .hashing import media_hash_algorithms
-from .image_review import (
-    build_image_gallery_manifest,
-    build_korean_ocr_translation_report_grade_validation_plan,
-    build_ocr_and_classifier_validation,
-    classify_image,
-    image_gallery_review_mode,
-)
+from .image_review import build_ocr_and_classifier_validation, classify_image
 from .pixels import (
     COLOR_SIGNATURE_METHOD,
     average_hash,
@@ -107,9 +94,6 @@ def build_media_av_record(
         "container_profile": container_profile,
         "container_parse_status": container_profile.get("parse_status", "unknown"),
         "reportability": "triage",
-        "commercial_grade_ready": False,
-        "commercial_gap_ids": ["#57"],
-        "media_native_capabilities": dict(MEDIA_NATIVE_CAPABILITIES),
         "transcript_sidecars": transcript_sidecars,
         "transcript_sidecar_count": len(transcript_sidecars),
         "transcript_cue_sample_count": len(transcript_cues),
@@ -132,12 +116,6 @@ def build_media_av_record(
             "Video/audio file is inventoried and transcript/codec metadata sidecars are linked when present. Safe playback, waveform/"
             "thumbnail extraction, codec sandboxing, and transcript cue validation are required before report-grade media claims."
         ),
-        "commercial_grade_blockers": [
-            "safe-media-playback-sandbox-not-implemented",
-            "waveform-thumbnail-generation-not-implemented",
-            "transcript-cue-known-answer-validation-required",
-            "codec-metadata-sidecar-must-be-provenanced-or-regenerated-by-trusted-tool",
-        ],
     }
     details.update(media_container_timestamp_fields(container_profile))
     return ArtifactRecord(
@@ -255,11 +233,6 @@ def _decoded_image_fields(image, decoder: str) -> dict[str, object]:
         "color_signature": safe_color_signature(image),
         "color_signature_method": COLOR_SIGNATURE_METHOD,
         "ocr_candidate": True,
-        "gallery_review_mode": image_gallery_review_mode(
-            perceptual_hash=perceptual_hash,
-            similarity_bucket=perceptual_hash[:8],
-            decoded=True,
-        ),
         "visual_classification": classify_image(width=int(width), height=int(height), channel_count=channel_count),
         "thumbnail_preview": safe_thumbnail_preview(image),
     }
@@ -295,25 +268,8 @@ def build_image_record(
         "source_file_mtime": iso_utc_from_epoch(stat_result.st_mtime),
         "parser_confidence": 0.72,
         "parser_confidence_basis": "content signature, native container/EXIF parse, bounded decoder/OCR sidecar validation",
-        "commercial_grade_ready": False,
-        "commercial_gap_ids": ["#56", "#58", "#59"],
-        "media_native_capabilities": dict(MEDIA_NATIVE_CAPABILITIES),
-        "media_report_grade_assessment": media_report_grade_assessment(),
     }
     details.update(build_ocr_and_classifier_validation(resolved))
-    details["media_trusted_diffs"] = missing_media_trusted_diffs()
-    details["korean_ocr_translation_report_grade_validation_plan"] = build_korean_ocr_translation_report_grade_validation_plan(
-        context="media-image-details",
-        source_path=resolved,
-        source_hashes=details["hashes"] if isinstance(details.get("hashes"), Mapping) else {},
-        workflow=mapping_field(details, "korean_ocr_translation_workflow"),
-        ocr_sidecar=mapping_field(details, "ocr_sidecar"),
-        translation_sidecar=mapping_field(details, "translation_sidecar"),
-        trusted_diffs=details["media_trusted_diffs"],
-    )
-    details["korean_ocr_translation_report_grade_validation_plan_hash"] = details[
-        "korean_ocr_translation_report_grade_validation_plan"
-    ]["validation_plan_sha256"]
     structure = scan_image_structure(resolved)
     details.update(image_format_fields(resolved, structure))
     if isinstance(structure.get("psd"), Mapping):
@@ -372,10 +328,6 @@ def build_image_record(
         authenticity_profile=authenticity_profile,
         exif_gps_profile=exif_gps_profile,
     )
-    details["image_gallery_manifest"] = build_image_gallery_manifest(details=details, source_path=resolved)
-    details["image_gallery_manifest_hash"] = details["image_gallery_manifest"]["manifest_hash"]
-    details["core_accuracy_gates"] = media_core_accuracy_gates(details=details, source_path=resolved)
-    details["commercial_uplift_evidence"] = media_image_commercial_uplift_evidence(details=details, source_path=resolved)
     return mediascan_engine.ScannedImageRecord(
         scan_build=scan_provenance,
         provider=PROVIDER_NAME,

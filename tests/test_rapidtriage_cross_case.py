@@ -231,7 +231,6 @@ class RapidTriageCrossCaseTests(unittest.TestCase):
                     "shared_paths",
                     "shared_artifact_identifiers",
                     "correlated_scope_pairs",
-                    "commercial_claim_allowed",
                     "report_hash",
                 },
             )

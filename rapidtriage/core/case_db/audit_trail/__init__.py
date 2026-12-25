@@ -1,4 +1,4 @@
-"""Immutable audit chains and report defensibility assessments."""
+"""Audit hash chain, and the limitation notes and validation warnings of report items."""
 
 from __future__ import annotations
 

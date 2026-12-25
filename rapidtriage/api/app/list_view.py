@@ -17,8 +17,7 @@ response is unchanged for every other consumer) keeps what the console reads fro
   full row (plain ``kind=&offset=<record_index>&limit=1``) for a row that has
   ``details_omitted``, and says so until it has it.
 * Page: flat values, the row list and the control blocks of :data:`PAGE_BLOCKS_KEPT`
-  (``pagination`` without its report-grade manifests); every page key or ``pagination``
-  member left out is named in ``view_omitted`` (``pagination.<name>`` for the latter). Pages
+  (``pagination`` whole); every page key left out is named in ``view_omitted``. Pages
   report ``view: "list"``.
 """
 
@@ -68,14 +67,6 @@ PAGE_BLOCKS_KEPT = frozenset(
         "applied_filters",
     }
 )
-# Report-grade manifests of ``pagination`` (~30 KB per page; no listing client reads them).
-PAGINATION_MANIFESTS = (
-    "pagination_manifest",
-    "cursor_endpoint_coverage_manifest",
-    "pagination_cursor_report_grade_validation_plan",
-    "functional_priority_profile",
-)
-
 _SCALARS = (str, int, float, bool, type(None))
 
 
@@ -145,9 +136,6 @@ def project_page(
     for key, value in page.items():
         if key == rows_key:
             projected[key] = [project_row(row) for row in value] if project_row is not None and isinstance(value, list) else value
-        elif key == "pagination" and isinstance(value, Mapping):
-            projected[key] = {name: item for name, item in value.items() if name not in PAGINATION_MANIFESTS}
-            omitted.extend(f"pagination.{name}" for name in value if name in PAGINATION_MANIFESTS)
         elif _flat(value) or key in PAGE_BLOCKS_KEPT:
             projected[key] = value
         else:

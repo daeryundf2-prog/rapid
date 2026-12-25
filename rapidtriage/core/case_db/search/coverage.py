@@ -5,7 +5,6 @@ from __future__ import annotations
 import sqlite3
 from collections.abc import Collection, Mapping, Sequence
 
-from ...forensic_accuracy import build_accuracy_gate
 from ..constants import (
     CASE_DB_SEARCH_MIN_SCAN_ROWS,
     CASE_DB_SEARCH_SCAN_OVERSAMPLE,
@@ -183,7 +182,6 @@ def build_case_search_execution_plan(
         },
         "sources": sources,
         "search_index_health": search_index_health,
-        "commercial_gap_ids": ["#61", "#74", "#78", "#79"],
         "status": "validated-local-search-plan-validation-required"
         if search_index_health["status"] == "healthy"
         else "search-index-rebuild-required-before-absence-claims",
@@ -255,7 +253,6 @@ def build_case_search_result_window_manifest(
     has_more: bool,
     next_cursor: str,
     large_case_search_plan: Mapping[str, object],
-    review_workflow_summary: Mapping[str, object],
 ) -> dict[str, object]:
     source_plan_rows = [
         row for row in large_case_search_plan.get("sources", []) if isinstance(row, Mapping)
@@ -284,24 +281,8 @@ def build_case_search_result_window_manifest(
         "page_size": page_size,
         "match_row_hashes": [str(row.get("row_hash") or "") for row in match_rows],
     }
-    satisfied = [
-        "opaque cursor scope hash emitted",
-        "page window row hashes emitted",
-        "source viewer locators emitted",
-        "source backend plan emitted",
-        "bounded scan partial coverage disclosure emitted",
-        "review workflow manifest linked",
-    ]
-    if next_cursor:
-        satisfied.append("next cursor emitted for continued pagination")
-    if not partial_sources:
-        satisfied.append("no bounded source reported scan cap truncation")
-    if filter_after_retrieval:
-        satisfied.append("post-retrieval filter disclosure emitted")
-
     manifest_core: dict[str, object] = {
         "profile_version": "case-search-result-window-manifest-v1",
-        "commercial_gap_ids": ["#61", "#74", "#78", "#79"],
         "case_id": case_id,
         "query_scope_hash": cursor_scope,
         "query_hash": stable_payload_sha256(
@@ -353,38 +334,8 @@ def build_case_search_result_window_manifest(
             "bounded_window_rows": len(match_rows),
             "bounded_window_limit": 200,
             "window_truncated": len(returned_matches) > len(match_rows),
-            "review_assignment_manifest_hash": str(review_workflow_summary.get("review_assignment_manifest_hash") or ""),
         },
         "match_rows": match_rows,
-        "core_accuracy_gates": [
-            build_accuracy_gate(
-                61,
-                satisfied_checks=satisfied,
-                evidence_refs=[
-                    f"query_scope_hash:{cursor_scope}",
-                    f"page_window_hash:{stable_payload_sha256(page_core)}",
-                    f"returned_count:{len(returned_matches)}",
-                ],
-            ),
-            build_accuracy_gate(
-                78,
-                satisfied_checks=satisfied,
-                evidence_refs=[
-                    f"cursor_offset:{page_offset}",
-                    f"page_size:{page_size}",
-                    f"has_more:{bool(has_more)}",
-                ],
-            ),
-            build_accuracy_gate(
-                79,
-                satisfied_checks=satisfied,
-                evidence_refs=[
-                    f"bounded_window_rows:{len(match_rows)}",
-                    f"window_truncated:{len(returned_matches) > len(match_rows)}",
-                    "ui:virtualized-table-compatible-window",
-                ],
-            ),
-        ],
         "ready_for_court_absence_claim": not partial_sources and not filter_after_retrieval,
         "operator_warning": (
             "Use manifest_hash, page_window_hash, source locators, and source-plan warnings when moving search hits "
@@ -415,7 +366,6 @@ def case_search_reportability_decision(
     partial_sources = [str(item) for item in large_case_controls.get("partial_sources", [])]
     blockers: list[str] = [
         "open-source-viewer-and-record-review-mark-before-report",
-        "trusted-parser-or-known-answer-validation-required-before-court-use",
     ]
     if partial_sources:
         blockers.append("bounded-or-stale-search-source-partial-coverage")
@@ -439,7 +389,6 @@ def case_search_reportability_decision(
         "match_count": len(returned_matches),
         "ready_for_review_queue": bool(returned_matches),
         "ready_for_absence_claim": ready_for_absence_claim,
-        "ready_for_court_report": False,
         "source_plan_status": str(large_case_search_plan.get("status") or ""),
         "result_window_manifest_hash": str(result_window_manifest.get("manifest_hash") or ""),
         "search_index_health_status": str(search_index_health.get("status") or "unknown"),
@@ -450,8 +399,6 @@ def case_search_reportability_decision(
             "open the source viewer for selected hits",
             "record review status and analyst note",
             "carry citation/source locator into report item",
-            "attach trusted validation evidence before court/report-grade claims",
         ],
-        "commercial_gap_ids": ["#52", "#61", "#64", "#65", "#74", "#78", "#79"],
     }
     return {**core, "decision_hash": stable_payload_sha256(core)}

@@ -237,8 +237,7 @@ class SearchIndexMailTests(unittest.TestCase):
                 rows = WindowsSearchIndexProvider().collect(Path(tmp))
                 inventory = next(row.details for row in rows if row.artifact_type == "windows-search-edb-file")
                 claims = [inventory[part]["row_level_decoding_available"] for part in ("native_validation", "validation_checks")]
-                strengths = inventory["search_index_report_grade_assessment"]["validated_strengths"]
-                self.assertEqual((claims, "row-level-decoding-available" in strengths), ([decoded, decoded], decoded))
+                self.assertEqual(claims, [decoded, decoded])
 
     def test_an_index_that_cannot_be_read_is_named_not_silent(self) -> None:
         for name, data in (("Windows.edb", b"\x00" * 9000), ("Windows.edb", b""), ("Windows.db", b"SQLite format 3\x00" + b"\xff" * 4096)):

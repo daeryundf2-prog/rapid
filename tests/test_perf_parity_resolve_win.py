@@ -329,8 +329,6 @@ def _shellbag_entry_record(
             "shellitem_value_present": bagmru_root or item_value is not None,
             "shellitem_decoded": decoded_ok,
         },
-        "commercial_grade_ready": False,
-        "commercial_grade_blockers": list(SHELLBAG_BLOCKERS),
         "raw_preview": shell_path or full_key_path,
     }
     return ArtifactRecord(

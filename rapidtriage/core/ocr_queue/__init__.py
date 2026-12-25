@@ -3,14 +3,8 @@
 from __future__ import annotations
 
 from .queue import OcrQueueError, build_ocr_queue
-from .review_evidence import (
-    build_ocr_queue_report_grade_validation_plan,
-    ocr_queue_core_accuracy_gates,
-)
 
 __all__ = [
     "OcrQueueError",
     "build_ocr_queue",
-    "build_ocr_queue_report_grade_validation_plan",
-    "ocr_queue_core_accuracy_gates",
 ]

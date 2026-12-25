@@ -18,7 +18,6 @@ from ..failures import (
 from ..files import DEFAULT_KNOWN_GOOD_MAX_HASH_BYTES
 from ..run.plan import settled_run_plan, unfinished_tasks
 from ..run_summary_file import confine_imported_output_dir
-from .cancel_retry_evidence import cancellation_retry_assessment
 from .output_dirs import (
     declared_import_dir,
     default_run_output_dir,
@@ -27,16 +26,13 @@ from .output_dirs import (
     run_output_dir,
     summary_evidence_root,
 )
-from .profiles import (
-    job_partial_output_policy,
-    job_persistence_manifest,
-    job_queue_execution_manifest,
-    job_retry_lineage_profile,
-    job_transition_log_profile,
-)
-from .queue_evidence import job_queue_assessment
 from .statuses import _normalize_record_spelling, normalize_run_status
-from .steps import build_job_transition_record, default_job_steps, now_iso
+from .steps import (
+    build_job_transition_record,
+    default_job_steps,
+    job_transition_log_profile,
+    now_iso,
+)
 
 
 def string_tuple(value: object) -> tuple[str, ...]:
@@ -233,12 +229,6 @@ class RunJob:
             "superseded_by": self.superseded_by,
             "transition_log": self.transition_log,
             "transition_log_profile": job_transition_log_profile(self.transition_log),
-            "retry_lineage_profile": job_retry_lineage_profile(self),
-            "partial_output_policy": job_partial_output_policy(self),
-            "job_persistence_manifest": job_persistence_manifest(self),
-            "job_queue_execution_manifest": job_queue_execution_manifest(self),
-            "job_queue_assessment": job_queue_assessment(self),
-            "cancellation_retry_assessment": cancellation_retry_assessment(self),
         }
         if self.summary:
             outputs = self.summary.get("outputs", {})

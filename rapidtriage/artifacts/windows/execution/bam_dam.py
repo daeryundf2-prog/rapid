@@ -7,31 +7,21 @@ from pathlib import Path
 
 from ....core.models import ArtifactRecord
 from ..._shared import file_hashes
-from ..common import build_forensic_review
 from ..registry.values import filetime_to_iso_ticks
 from .bam_dam_evidence import (
-    bam_dam_decode_profile,
     bam_dam_entry_evidence,
-    bam_dam_report_citation_manifest,
-    bam_dam_row_cluster_evidence,
-    bam_dam_row_manifest,
     collect_bam_dam_candidate_clusters,
 )
 from .constants import (
-    EXECUTION_NATIVE_CAPABILITIES,
-    MAX_NATIVE_BAM_DAM_SCAN_BYTES,
+    MAX_HIVE_STRING_SCAN_BYTES,
     PARSER_VERSION,
     PROVIDER_NAME,
     STRING_CANDIDATE_LIMIT,
     SYSTEM_HIVE_NAME,
 )
 from .hives import collect_hive_records, decode_native_hive, native_control_sets
-from .review import (
-    execution_analyst_review_profile,
-    execution_commercial_uplift_evidence,
-    execution_core_accuracy_gates,
-)
 from .string_scan import (
+    cluster_offsets,
     cluster_texts,
     iter_registry_like_string_occurrences,
     string_candidate_fields,
@@ -39,9 +29,7 @@ from .string_scan import (
 from .validation import (
     execution_correlation_targets,
     execution_path_risk_flags,
-    execution_report_grade_assessment,
     execution_risk_flags,
-    execution_validation_matrix,
 )
 from .values import execution_device_path
 
@@ -54,7 +42,7 @@ def build_native_bam_dam_records(path: Path, *, hive: object = None) -> Iterable
     try:
         stat_result = path.stat()
         with path.open("rb") as handle:
-            blob = handle.read(min(stat_result.st_size, MAX_NATIVE_BAM_DAM_SCAN_BYTES))
+            blob = handle.read(min(stat_result.st_size, MAX_HIVE_STRING_SCAN_BYTES))
     except OSError:
         return
 
@@ -109,68 +97,6 @@ def build_bam_dam_string_candidate_record(
         "native_binary_layout_decoding_available": False,
         "correlation_targets": execution_correlation_targets("bam-entry"),
     }
-    validation_matrix = execution_validation_matrix(validation_checks)
-    report_grade = execution_report_grade_assessment(
-        validation_matrix,
-        validation_required=True,
-        gap_ids=["#9"],
-        extra_blockers=["native-system-hive-bam-decoding-required", "bam-dam-filetime-row-validation-required"],
-    )
-    row_cluster_evidence = bam_dam_row_cluster_evidence(cluster)
-    decode_profile = bam_dam_decode_profile(
-        validation_checks=validation_checks,
-        report_grade=report_grade,
-        executable_path=executable_path,
-        user_sid=user_sid,
-        timestamp=timestamp,
-        timestamp_source=timestamp_source,
-        source_format=source_format,
-    )
-    manifest = bam_dam_row_manifest(
-        source_path=source_path,
-        source_hashes=source_hashes,
-        source_format=source_format,
-        source_key=source_key,
-        source_index=index,
-        executable_path=executable_path,
-        user_sid=user_sid,
-        timestamp=timestamp,
-        timestamp_source=timestamp_source,
-        source_offset=source_offset,
-        row_cluster_evidence=row_cluster_evidence,
-        decode_profile=decode_profile,
-        report_grade=report_grade,
-    )
-    core_accuracy_gates = execution_core_accuracy_gates(
-        "bam-entry",
-        {
-            "source_path": source_path,
-            "source_hashes": source_hashes,
-            "source_index": index,
-            "source_format": source_format,
-            "source_key": source_key,
-            "executable_path": executable_path,
-            "device_path": executable_path,
-            "user_sid": user_sid,
-            "timestamp": timestamp,
-            "bam_dam_row_manifest_hash": manifest["manifest_sha256"],
-            "validation_checks": validation_checks,
-        },
-    )
-    citation_manifest = bam_dam_report_citation_manifest(
-        source_path=source_path,
-        source_hashes=source_hashes,
-        source_format=source_format,
-        source_key=source_key,
-        source_index=index,
-        executable_path=executable_path,
-        user_sid=user_sid,
-        timestamp=timestamp,
-        timestamp_source=timestamp_source,
-        source_offset=source_offset,
-        row_cluster_evidence=row_cluster_evidence,
-        report_grade=report_grade,
-    )
     return ArtifactRecord(
         provider=PROVIDER_NAME,
         artifact_type="bam-string-candidate",
@@ -193,6 +119,7 @@ def build_bam_dam_string_candidate_record(
             "nearby_sid_candidates": cluster_texts(cluster, "nearby_sid_candidates"),
             "nearby_timestamp_candidates": cluster_texts(cluster, "timestamp_candidates"),
             "nearby_metadata_candidates": metadata_candidates,
+            "nearby_offsets": cluster_offsets(cluster),
             "bam_dam_evidence": bam_dam_entry_evidence(
                 key=source_key,
                 executable_path=executable_path,
@@ -204,47 +131,12 @@ def build_bam_dam_string_candidate_record(
                 source_offset=source_offset,
                 nearby_metadata_candidates=metadata_candidates,
             ),
-            "bam_dam_decode_profile": decode_profile,
             "bam_dam_schema_decode": schema_decode_profile,
-            "bam_dam_row_manifest": manifest,
-            "bam_dam_row_manifest_hash": manifest["manifest_sha256"],
-            "bam_dam_report_citation_manifest": citation_manifest,
-            "bam_dam_report_citation_manifest_hash": citation_manifest["manifest_sha256"],
             "parser_confidence": float(cluster.get("parser_confidence") or 0.54),
             "validation_required": True,
             "validation_checks": validation_checks,
-            "execution_validation_matrix": validation_matrix,
-            "execution_report_grade_assessment": report_grade,
-            "core_accuracy_gates": core_accuracy_gates,
-            "commercial_uplift_evidence": execution_commercial_uplift_evidence(
-                "bam-entry",
-                {
-                    "source_path": source_path,
-                    "source_hashes": source_hashes,
-                    "source_index": index,
-                    "source_format": source_format,
-                    "bam_dam_row_manifest_hash": manifest["manifest_sha256"],
-                    "execution_validation_matrix": validation_matrix,
-                    "execution_report_grade_assessment": report_grade,
-                },
-            ),
-            "execution_analyst_review_profile": execution_analyst_review_profile(
-                artifact_type="bam-entry",
-                source_format=source_format,
-                validation_checks=validation_checks,
-                report_grade=report_grade,
-                risk_flags=risk_flags,
-                evidence_fields={
-                    "executable_path": executable_path,
-                    "device_path": device_path,
-                    "source_offset": source_offset,
-                },
-            ),
-            "execution_native_capabilities": EXECUTION_NATIVE_CAPABILITIES,
             "execution_caveat": "BAM/DAM should be correlated with other execution artifacts for final conclusions.",
             "validation_guidance": "Native SYSTEM hive scan preserves BAM/DAM path/SID/timestamp pivots only; validate binary FILETIME row decoding before report-grade execution claims.",
-            "commercial_grade_ready": False,
-            "commercial_grade_blockers": report_grade["blockers"],
             "risk_flags": risk_flags,
             "risk_score": min(100, len(execution_path_risk_flags(executable_path)) * 25 + 25),
             "raw_preview": executable_path,
@@ -277,13 +169,6 @@ def build_bam_dam_schema_entry_record(
         "correlation_targets": execution_correlation_targets("bam-entry"),
     }
     source_path = str(path.resolve())
-    validation_matrix = execution_validation_matrix(validation_checks)
-    report_grade = execution_report_grade_assessment(
-        validation_matrix,
-        validation_required=True,
-        gap_ids=["#9"],
-        extra_blockers=["bam-dam-filetime-row-validation-required"],
-    )
     control_set = str(row.get("control_set") or "")
     service = str(row.get("service") or "bam")
     source_key = (
@@ -324,25 +209,6 @@ def build_bam_dam_schema_entry_record(
             "evidence_strength": "recent-execution-indicator-candidate",
             "validation_required": True,
             "validation_checks": validation_checks,
-            "execution_validation_matrix": validation_matrix,
-            "execution_report_grade_assessment": report_grade,
-            "forensic_review": build_forensic_review(
-                gap_id="#9",
-                artifact_goal="BAM/DAM per-user execution row reconstruction",
-                primary_evidence=[
-                    f"path={executable_path}" if executable_path else "",
-                    f"sid={user_sid}" if user_sid else "",
-                    f"timestamp={timestamp}" if timestamp else "",
-                ],
-                validation_required=True,
-                report_grade_assessment=report_grade,
-                caveats=[
-                    "BAM/DAM value FILETIME semantics (last-execution vs activity window) require trusted-tool confirmation",
-                    "correlate with Prefetch/ShimCache before execution claims",
-                ],
-            ),
-            "commercial_grade_ready": False,
-            "commercial_grade_blockers": report_grade["blockers"],
             "risk_flags": execution_risk_flags("bam-entry", executable_path, {}),
             "risk_score": min(100, len(execution_path_risk_flags(executable_path)) * 25 + 25),
             "raw_preview": executable_path,

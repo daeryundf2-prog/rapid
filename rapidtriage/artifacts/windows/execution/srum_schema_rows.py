@@ -3,13 +3,11 @@
 from __future__ import annotations
 
 from collections.abc import Iterable, Mapping
-from functools import lru_cache
 from pathlib import Path
 
 from ....core.models import ArtifactRecord
 from ..._coverage import truncated_source_record
 from ..._shared import file_hashes
-from ..common import build_forensic_review
 from ..ese_native import RECORD_STRUCTURE_INVALID, TABLE_CATALOG_INCOMPLETE
 from ..os_account import decode_sid
 from ..srum_ese import (
@@ -21,7 +19,6 @@ from ..srum_ese import (
 from .constants import MAX_NATIVE_SRUM_SCHEMA_ROWS, PARSER_VERSION, PROVIDER_NAME
 from .srum_evidence import srum_candidate_risk_flags
 from .srum_export import SRUM_APP_RESOURCE_COUNTERS
-from .validation import execution_report_grade_assessment, execution_validation_matrix
 from .values import looks_like_executable_path, numeric_total
 
 # WHY: evidence format: SRUDB.dat (libyal esedb-kb, SRUM): network data usage and application resource usage. Their
@@ -103,23 +100,6 @@ def build_srum_schema_row_records(path: Path, inventory_details: Mapping[str, ob
         )
 
 
-@lru_cache(maxsize=256)
-def _row_assessment(checks: tuple[tuple[str, bool], ...]) -> tuple[list[dict[str, object]], dict[str, object]]:
-    """Validation matrix and report grade of a set of check results, shared by the rows that have the same results."""
-    matrix = execution_validation_matrix(dict(checks))
-    grade = execution_report_grade_assessment(
-        matrix,
-        validation_required=True,
-        gap_ids=["#10"],
-        extra_blockers=[
-            "ese-transaction-log-replay-not-performed",
-            "srum-table-semantic-mapping-required",
-            "trusted-srum-parser-diff-required",
-        ],
-    )
-    return matrix, grade
-
-
 def build_srum_schema_row_record(
     path: Path,
     source_hashes: Mapping[str, str],
@@ -166,7 +146,6 @@ def build_srum_schema_row_record(
     }
     in_use = record_decoded and not entry.get("deleted")
     artifact_type = USAGE_TABLE_TYPES.get(table_name.upper(), "srum-schema-row") if in_use else "srum-schema-row"
-    validation_matrix, report_grade = _row_assessment(tuple(validation_checks.items()))
     return ArtifactRecord(
         provider=PROVIDER_NAME,
         artifact_type=artifact_type,
@@ -205,30 +184,14 @@ def build_srum_schema_row_record(
             # row_fields; the reference key and failure location live here.
             "unreadable_fields": dict(entry.get("unreadable_values") or {}),
             "row_level_decoding_available": record_decoded and catalog_complete,
+            # WHY: evidence completeness: rows of SRUDB.dat that stand only in its transaction logs are not in the table.
+            "execution_caveat": (
+                "ESE transaction-log replay not performed; dirty-database tail rows may be missing. "
+                "Row counters are not standalone proof of execution."
+            ),
             "evidence_strength": "srum-row-indicator-candidate" if record_decoded else "none-record-undecodable",
             "validation_required": True,
             "validation_checks": validation_checks,
-            "execution_validation_matrix": validation_matrix,
-            "execution_report_grade_assessment": report_grade,
-            "forensic_review": build_forensic_review(
-                gap_id="#10",
-                artifact_goal="SRUM ESE row-level decode",
-                primary_evidence=[
-                    f"table={table_name}",
-                    f"identity={app_identity}" if app_identity else "",
-                    f"user_sid={user_sid}" if user_sid else "",
-                    f"timestamp={timestamp}" if timestamp else "",
-                ],
-                validation_required=True,
-                report_grade_assessment=report_grade,
-                caveats=[
-                    "ESE transaction-log replay not performed; dirty-database tail rows may be missing",
-                    "SRUM table GUID/semantic mapping requires independent validation",
-                    "row counters are not standalone proof of execution",
-                ],
-            ),
-            "commercial_grade_ready": False,
-            "commercial_grade_blockers": report_grade["blockers"],
             "risk_flags": srum_candidate_risk_flags(artifact_type, app_identity),
             "risk_score": 30,
             "raw_preview": repr(row)[:2000],

@@ -6,7 +6,6 @@ from ..._shared import file_hashes
 from .constants import WINDOWS_SEARCH_TABLE_MARKERS
 from .inventory import probe_edb_native_catalog
 from .provider import WindowsSearchIndexProvider, iter_search_index_candidates
-from .review import windows_search_core_accuracy_gates
 from .row_candidates import build_search_row_candidates
 
 __all__ = [
@@ -16,5 +15,4 @@ __all__ = [
     "file_hashes",
     "iter_search_index_candidates",
     "probe_edb_native_catalog",
-    "windows_search_core_accuracy_gates",
 ]

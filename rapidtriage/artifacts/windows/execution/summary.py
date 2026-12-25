@@ -9,13 +9,10 @@ from pathlib import Path
 from ....core.models import ArtifactRecord
 from ..._coverage import COLLECTION_ERROR_TYPE
 from .constants import (
-    EXECUTION_NATIVE_CAPABILITIES,
-    EXECUTION_REPORT_GRADE_BLOCKERS,
     PARSER_VERSION,
     PROVIDER_NAME,
 )
 from .values import (
-    counter_items_from_mapping,
     counter_items_from_sequence,
     display_name_for_execution_key,
     normalize_execution_path,
@@ -27,22 +24,12 @@ class ExecutionSummaryBuilder:
 
     def __init__(self) -> None:
         self._groups: dict[str, dict[str, object]] = {}
-        self._report_grade_status_counts: dict[str, int] = {}
 
     def observe(self, record: ArtifactRecord) -> None:
         if record.artifact_type == COLLECTION_ERROR_TYPE:
             return
         groups = self._groups
-        report_grade_status_counts = self._report_grade_status_counts
         details = record.details
-        assessment = (
-            details.get("execution_report_grade_assessment")
-            if isinstance(details.get("execution_report_grade_assessment"), Mapping)
-            else {}
-        )
-        if assessment:
-            status = str(assessment.get("status") or "unknown")
-            report_grade_status_counts[status] = report_grade_status_counts.get(status, 0) + 1
         key = execution_group_key(record.artifact_type, details)
         if not key:
             return
@@ -53,12 +40,10 @@ class ExecutionSummaryBuilder:
     def build(self, root: Path) -> ArtifactRecord | None:
         if not self._groups:
             return None
-        return _execution_summary_record(root, self._groups, self._report_grade_status_counts)
+        return _execution_summary_record(root, self._groups)
 
 
-def _execution_summary_record(
-    root: Path, groups: Mapping[str, Mapping[str, object]], report_grade_status_counts: Mapping[str, int]
-) -> ArtifactRecord:
+def _execution_summary_record(root: Path, groups: Mapping[str, Mapping[str, object]]) -> ArtifactRecord:
     normalized_groups = [normalize_execution_group(group) for group in groups.values()]
     normalized_groups.sort(key=lambda item: (-int(item["signal_count"]), str(item["display_name"]).lower()))
     correlation_profile = execution_summary_correlation_profile(normalized_groups)
@@ -76,9 +61,6 @@ def _execution_summary_record(
             "group_count": len(normalized_groups),
             "groups": normalized_groups,
             "execution_correlation_profile": correlation_profile,
-            "native_capabilities": EXECUTION_NATIVE_CAPABILITIES,
-            "report_grade_status_counts": counter_items_from_mapping(report_grade_status_counts),
-            "report_grade_blockers": EXECUTION_REPORT_GRADE_BLOCKERS,
             "reporting_note": "Summary groups execution-related signals; review each source artifact before concluding proof of execution.",
         },
     )
@@ -197,7 +179,6 @@ def normalize_execution_group(group: Mapping[str, object]) -> dict[str, object]:
             "standalone_execution_claim_allowed": correlation_status == "multi-signal-corroborated"
             and validation_required_count == 0,
             "needs_review": validation_required_count > 0 or correlation_status != "multi-signal-corroborated",
-            "blockers": execution_group_correlation_blockers(signal_types, validation_required_count),
         },
     }
 
@@ -214,18 +195,6 @@ def execution_group_correlation_status(signal_types: Sequence[str]) -> str:
     if len(signals) >= 2:
         return "multi-signal-review-required"
     return "single-signal-correlation-required"
-
-
-def execution_group_correlation_blockers(signal_types: Sequence[str], validation_required_count: int) -> list[str]:
-    blockers: set[str] = set()
-    signals = independent_signals(signal_types)
-    if len(signals) < 2:
-        blockers.add("execution-cross-artifact-correlation-required")
-    if "shimcache-entry" in signals:
-        blockers.add("shimcache-is-not-standalone-execution-proof")
-    if validation_required_count:
-        blockers.add("source-artifact-validation-required")
-    return sorted(blockers)
 
 
 def execution_summary_correlation_profile(groups: Sequence[Mapping[str, object]]) -> dict[str, object]:
@@ -248,11 +217,4 @@ def execution_summary_correlation_profile(groups: Sequence[Mapping[str, object]]
         "review_required_count": len(review_required),
         "reportable_candidates": reportable_candidates[:25],
         "review_required": review_required[:25],
-        "commercial_grade_ready": False,
-        "blockers": [
-            "execution-known-answer-correlation-corpus-required",
-            "execution-artifact-trusted-diff-required",
-            "eventlog-prefetch-mft-correlation-required",
-        ],
-        "analyst_warning": "Treat summary correlation as a review aid; final execution conclusions require source artifact validation and trusted-tool/known-answer correlation.",
     }

@@ -66,12 +66,6 @@ def collect_desktop_ai_app_inventory(root: Path) -> Iterable[ArtifactRecord]:
                 "message_table_candidates": message_tables,
                 "coverage_status": "desktop-ai-app-file-inventory",
                 "validation_required": True,
-                "commercial_grade_ready": False,
-                "commercial_grade_blockers": [
-                    "desktop-ai-app-schema-version-not-validated",
-                    "prompt-history-db-parser-not-complete",
-                    "service-export-diff-required",
-                ],
                 "risk_flags": desktop_ai_app_risk_flags(path, sqlite_profile),
             },
         )
@@ -174,12 +168,6 @@ def collect_desktop_ai_conversation_candidates(
                         ),
                         "coverage_status": "desktop-ai-sqlite-message-row-candidate",
                         "validation_required": True,
-                        "commercial_grade_ready": False,
-                        "commercial_grade_blockers": [
-                            "desktop-ai-app-schema-version-not-validated",
-                            "service-export-diff-required",
-                            "conversation-thread-pairing-not-complete",
-                        ],
                         "risk_flags": desktop_ai_conversation_risk_flags(direction, content),
                     },
                 )
@@ -307,11 +295,6 @@ def desktop_ai_conversation_review_profile(
             "complete-service-side-transcript",
             "message-delivery-or-read-state",
             "conversation-thread-completeness",
-        ],
-        "report_blockers": [
-            "desktop-app-version-schema-fixture-required",
-            "service-export-diff-required",
-            "thread-pairing-validation-required",
         ],
     }
 

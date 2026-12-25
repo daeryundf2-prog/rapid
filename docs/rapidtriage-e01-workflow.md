@@ -99,20 +99,7 @@ You can also save the same preflight/runbook JSON before running the case:
 rapidtriage evidence .\case.E01 --output .\case-run\rapidtriage-evidence-preflight.json
 ```
 
-The saved JSON includes `ingest_workflow.operator_runbook` with:
-
-- exact command templates for `evidence`, `run`, and web review
-- GUI-oriented steps from E01 selection through report export
-- expected output files such as `rapidtriage-e01.json` and `rapidtriage-run-summary.json`
-- large-case controls for `--resume`, extraction caps, cursor tables, and virtualized review
-- explicit limitations so direct E01 orchestration is not overstated as native commercial EWF parsing
-
-The same evidence JSON also includes two report-limiting readiness objects:
-
-- `e01_validation_plan` records the #22 E01/Ex01 report-grade evidence slots, including segment inventory, dependency preflight, partition selection, corrupt/encrypted corpus requirements, recovered-root hashes, trusted workflow diff requirements, and large-case controls.
-- `image_stress_workflow_profile` records the normalized corrupt/encrypted/large known-answer workflow for image-like inputs. For E01/Ex01 it calls out clean, split, missing-segment, corrupt, encrypted/locked-volume, and large-image cases; for RAW, VM disks, and proprietary forensic containers the same field is reused with their own stress matrix.
-
-These fields are deliberately conservative. They make the UI and reports show what can be triaged now, what requires a lawful unlock or externally decrypted export, and which corpus/trusted-tool evidence is still missing before commercial-grade or court-report claims.
+The saved JSON includes `recommended_commands`: the exact command lines for the preflight, the run and the web review.
 
 ## NTFS Metadata Extraction (`ntfs-meta`)
 
@@ -177,22 +164,6 @@ Direct extraction also writes a durable stage checkpoint at:
 The checkpoint records dependency preflight, mount, partition enumeration, filesystem recovery, command history, source signature, selected partition, recovered-root hash manifest, and resume readiness. If filesystem recovery already completed and the source signature plus requested partition still match, a later run can reuse the recovered filesystem instead of running the external tools again.
 
 The recovered-root manifest is intentionally bounded for large cases. It records relative path, size, mtime, SHA-256 for files under the configured hash limit, skipped-large-file counters, truncation state, and per-file errors. Use it as triage provenance, then preserve full acquisition hashes and trusted-tool logs for report-grade evidence.
-
-Both the extraction metadata (`rapidtriage-e01.json`) and direct E01 run summary now include `e01_ex01_workflow_manifest`.
-This is the stable #22 single-case contract that the GUI, API, and reports can read:
-
-- `select-e01`: source path, hash status, segment count, selected-first-segment status.
-- `dependency-preflight`: available/missing `ewfmount`, `mmls`, and `tsk_recover` details.
-- `partition-selection`: selected, requested, and recommended start sector plus partition counts.
-- `filesystem-extraction`: command-history count, recovered-file count, checkpoint/resume state.
-- `artifact-analysis`: run output keys and artifact output count once the full run completes.
-- `unified-search-indexing`: docs and files search outputs.
-- `review-workflow`: source-viewer and Case DB review requirements.
-- `report-export`: summary/report output keys, source-hash requirement, and trusted-tool diff requirement.
-
-The manifest carries `profile_version=e01-ex01-integrated-workflow-manifest-v1`, `gap_id=#22`, `item_number=22`, large-data controls, a reportability decision, explicit commercial blockers, and a stable `manifest_sha256`. It should be treated as workflow evidence and UI state, not proof that Rapid has a complete native EWF parser.
-
-`image_stress_workflow_profile` carries `profile_version=image-stress-known-answer-workflow-v1` and a stable `manifest_sha256`. Treat it as the compact analyst-facing gate for E01/RAW/VM/container image readiness: it is useful for routing work, warning about large/deferred hashes, and blocking overclaiming, but it does not replace source acquisition hashes, trusted-tool diffs, or external corrupt/encrypted corpus validation.
 
 Failure guidance is normalized so the operator sees the likely class of problem instead of a raw command failure only:
 

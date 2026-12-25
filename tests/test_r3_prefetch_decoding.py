@@ -265,8 +265,6 @@ class PrefetchFullDecodeTests(unittest.TestCase):
         self.assertTrue(checks["full_volume_table_decoded"])
         self.assertTrue(checks["trace_chains_counted"])
         self.assertTrue(checks["compressed_prefetch_decompressed"])
-        self.assertTrue(details["prefetch_native_capabilities"]["compressed_prefetch_decompression"])
-        self.assertEqual(details["prefetch_native_capabilities"]["compressed_prefetch_decompression_platform"], "pure-python-any-host")
         self.assertNotIn("compressed-not-decompressed", str(details["prefetch_section_bounds_profile"]))
         references = [row.details for row in rows if row.artifact_type == "prefetch-reference"]
         self.assertEqual([item["referenced_path"] for item in references], paths)

@@ -12,7 +12,6 @@ from ..._shared import (
 )
 from ..._shared import stable_json_sha256_lossy as stable_registry_json_sha256
 from ..registry_depth import RegistryValueMap
-from .analyst_review import registry_analyst_review_profile
 from .cells import (
     iter_registry_cell_candidates,
     parse_registry_nk_cell,
@@ -94,7 +93,6 @@ __all__ = [
     "read_u16",
     "read_u32",
     "read_u64",
-    "registry_analyst_review_profile",
     "registry_hive_mount",
     "registry_native_summary_facts",
     "registry_neighbor_cell_summary",

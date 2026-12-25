@@ -5,12 +5,11 @@ from __future__ import annotations
 from ..._shared import file_hashes
 from .amcache import build_native_amcache_records
 from .amcache_evidence import (
-    amcache_row_manifest,
     amcache_schema_version_profile,
     collect_amcache_candidate_clusters,
 )
 from .bam_dam import build_native_bam_dam_records
-from .bam_dam_evidence import bam_dam_row_manifest, collect_bam_dam_candidate_clusters
+from .bam_dam_evidence import collect_bam_dam_candidate_clusters
 from .constants import POWERSHELL_HISTORY, SUSPICIOUS_COMMAND_TERMS
 from .powershell_history import collect_powershell_history
 from .provider import WindowsExecutionProvider
@@ -19,7 +18,6 @@ from .shimcache import build_native_shimcache_records
 from .shimcache_evidence import (
     collect_shimcache_candidate_clusters,
     shimcache_layout_profile,
-    shimcache_row_manifest,
 )
 from .srum_database import (
     build_srum_database_inventory_record,
@@ -44,9 +42,7 @@ __all__ = [
     "POWERSHELL_HISTORY",
     "SUSPICIOUS_COMMAND_TERMS",
     "WindowsExecutionProvider",
-    "amcache_row_manifest",
     "amcache_schema_version_profile",
-    "bam_dam_row_manifest",
     "build_native_amcache_records",
     "build_native_bam_dam_records",
     "build_native_shimcache_records",
@@ -69,6 +65,5 @@ __all__ = [
     "occurrence_window_lookup",
     "parse_reg_value",
     "shimcache_layout_profile",
-    "shimcache_row_manifest",
     "srum_schema_row_identity",
 ]

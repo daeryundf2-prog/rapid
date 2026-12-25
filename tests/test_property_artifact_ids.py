@@ -20,7 +20,7 @@ class ArtifactIdentityProperties(unittest.TestCase):
             {"artifacts": [{"artifact_type": "eventlog-event", "path": "sample.evtx", "details": row} for row in details]},
             kind="eventlog", root=".", include_fields=False,
         )
-        self.assertEqual(payload["artifact_record_contract"]["artifact_id_scheme"], "content-sha256-v4")
+        self.assertEqual(payload["artifact_record_contract"]["artifact_id_scheme"], "content-sha256-v5")
         return payload["artifacts"]
 
     @settings(max_examples=45, derandomize=True, database=None)

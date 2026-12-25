@@ -435,7 +435,6 @@ impl EventlogTriageProjector {
         let sequence = as_mapping(details.get_item("evtx_record_sequence")?)?;
         let indicators = as_mapping(details.get_item("native_indicators")?)?;
         let chunk_context = as_mapping(details.get_item("evtx_chunk_context")?)?;
-        let report_grade = as_mapping(details.get_item("evtx_report_grade_assessment")?)?;
         let chunk_offset: Option<i64> = match mapping_get(&chunk_context, "chunk_offset")? {
             None => None,
             Some(value) => match kind(&value) {
@@ -485,10 +484,6 @@ impl EventlogTriageProjector {
                 mapping_get(&chunk_context, "chunk_boundary_status")?,
                 "unknown",
             )?,
-        )?;
-        slim.set_item(
-            "evtx_report_grade_status",
-            text_or(py, mapping_get(&report_grade, "status")?, "unknown")?,
         )?;
         if let Some(offset) = chunk_offset {
             if offset >= self.file_header_size {

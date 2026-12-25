@@ -14,22 +14,17 @@ from ..._shared import (
     normalize_key,
 )
 from ..._walk import sorted_evidence_files
-from ..common import build_forensic_review
 from ..row_values import first_value
 from .constants import (
-    EXECUTION_NATIVE_CAPABILITIES,
     PARSER_VERSION,
     PROVIDER_NAME,
     SRUM_IMPORT_SUFFIXES,
     SUSPICIOUS_COMMAND_TERMS,
 )
-from .review import execution_analyst_review_profile, execution_core_accuracy_gates
 from .srum_evidence import (
     srum_execution_caveat,
-    srum_report_citation_manifest,
     srum_usage_evidence,
 )
-from .validation import execution_report_grade_assessment, execution_validation_matrix
 from .values import looks_like_executable_path, number_value, numeric_total
 
 SRUM_APP_COLUMNS = ("app", "appid", "application", "applicationname", "executable", "executablepath")
@@ -166,62 +161,6 @@ def build_srum_record(
         "counter_fields_normalized": "invalid" not in counter_presence.values(),
         "source_tool_export_validation_required": True,
     }
-    validation_matrix = execution_validation_matrix(validation_checks)
-    report_grade = execution_report_grade_assessment(
-        validation_matrix,
-        validation_required=False,
-        gap_ids=["#10"],
-        extra_blockers=["source-tool-export-validation-required"],
-    )
-    srum_manifest = srum_report_citation_manifest(
-        source_path=source_path,
-        source_hashes=source_hashes,
-        artifact_type=artifact_type,
-        artifact_scope="source-tool-export",
-        source_format=source_format,
-        source_index=index,
-        table_family=table_family,
-        app_id=app_id,
-        timestamp=timestamp,
-        counters={
-            "bytes_sent": bytes_sent,
-            "bytes_received": bytes_received,
-            "bytes_total": bytes_total,
-            "cpu_time": cpu_time,
-            "energy_usage": energy,
-            **{name: item["value"] for name, item in app_resource_counters.items()},
-        },
-        source_offset=0,
-        row_cluster_evidence={},
-        report_grade=report_grade,
-        user=user,
-        interface_luid=interface_luid,
-        network_profile=network_profile,
-        reported_counters=[
-            *(name for name, state in counter_presence.items() if state == "present"),
-            *(["bytes_total"] if bytes_total != "" else []),
-        ],
-    )
-    core_accuracy_gates = execution_core_accuracy_gates(
-        artifact_type,
-        {
-            "source_path": source_path,
-            "source_hashes": source_hashes,
-            "source_index": index,
-            "source_format": source_format,
-            "app_id": app_id,
-            "executable_path": executable_path,
-            "user": user,
-            "timestamp": timestamp,
-            "bytes_sent": bytes_sent,
-            "bytes_received": bytes_received,
-            "energy_usage": energy,
-            "cpu_time": cpu_time,
-            "validation_checks": validation_checks,
-            "srum_report_citation_manifest_hash": srum_manifest["manifest_sha256"],
-            "execution_caveat": execution_caveat,
-        },
-    )
     details = {
         "parser": "windows-srum-import",
         "parser_version": PARSER_VERSION,
@@ -261,48 +200,11 @@ def build_srum_record(
             network_profile=network_profile,
             counter_presence=counter_presence,
         ),
-        "srum_report_citation_manifest": srum_manifest,
-        "srum_report_citation_manifest_hash": srum_manifest["manifest_sha256"],
         "execution_caveat": execution_caveat,
         "parser_confidence": 0.82,
         "evidence_strength": "application-resource-usage-indicator",
         "validation_required": False,
         "validation_checks": validation_checks,
-        "execution_validation_matrix": validation_matrix,
-        "execution_report_grade_assessment": report_grade,
-        "core_accuracy_gates": core_accuracy_gates,
-        "execution_native_capabilities": EXECUTION_NATIVE_CAPABILITIES,
-        "execution_analyst_review_profile": execution_analyst_review_profile(
-            artifact_type=artifact_type,
-            source_format=source_format,
-            validation_checks=validation_checks,
-            report_grade=report_grade,
-            risk_flags=risk_flags,
-            evidence_fields={
-                "app_id": app_id,
-                "executable_path": executable_path,
-                "user": user,
-                "timestamp": timestamp,
-                "bytes_total": bytes_total,
-                "network_profile": network_profile,
-            },
-        ),
-        "forensic_review": build_forensic_review(
-            gap_id="#10",
-            artifact_goal="SRUM source-tool usage export",
-            primary_evidence=[
-                f"app={app_id}" if app_id else "",
-                f"timestamp={timestamp}" if timestamp else "",
-                f"bytes_total={bytes_total}" if bytes_total != "" else "",
-                f"user={user}" if user else "",
-            ],
-            validation_required=False,
-            report_grade_assessment=report_grade,
-            commercial_grade_ready=False,
-            caveats=["Source-tool SRUM exports still require provenance validation for testimony."],
-        ),
-        "commercial_grade_ready": False,
-        "commercial_grade_blockers": report_grade["blockers"],
         "risk_flags": risk_flags,
         "risk_score": min(100, len(risk_flags) * 20),
         "raw": dict(row),

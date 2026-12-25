@@ -64,12 +64,6 @@ def usn_replay_transition_profile(
         ),
         "requires_previous_state": transition in {"delete", "rename-old-name", "rename-new-name"},
         "full_journal_context_required": True,
-        "commercial_grade_ready": False,
-        "blockers": [
-            "usn-full-frn-path-cache-required",
-            "usn-complete-journal-ordering-required",
-            "usn-rename-pair-validation-required",
-        ],
     }
 
 
@@ -77,7 +71,6 @@ def usn_replay_inventory_profile(
     records: Sequence[Mapping[str, object]],
     scan_metadata: Mapping[str, object],
     mft_path_cache: Mapping[int, Mapping[str, object]] | None = None,
-    trusted_diff: Mapping[str, object] | None = None,
 ) -> dict[str, object]:
     path_cache = mft_path_cache or {}
     transition_counts = count_values(usn_transition_class(record) for record in records)
@@ -92,11 +85,6 @@ def usn_replay_inventory_profile(
         records=records,
         bounded_replay_preview=bounded_replay_preview,
         path_cache_profile=path_cache_profile,
-    )
-    state_validation_profile = usn_state_replay_validation_profile(
-        state_replay_preview=state_replay_preview,
-        trusted_diff=trusted_diff,
-        path_reliability_profile=path_reliability_profile,
     )
     timeline_review_candidates = usn_timeline_review_candidates(
         rename_pair_preview=rename_pair_preview,
@@ -126,19 +114,12 @@ def usn_replay_inventory_profile(
         "bounded_mft_replay_preview": bounded_replay_preview,
         "mft_bounded_path_cache_profile": path_cache_profile,
         "usn_path_reliability_profile": path_reliability_profile,
-        "usn_state_replay_validation_profile": state_validation_profile,
         "rename_pair_preview": rename_pair_preview,
         "delete_lifecycle_preview": delete_lifecycle_preview,
         "bounded_state_replay_preview": state_replay_preview,
         "timeline_review_candidates": timeline_review_candidates,
         "timeline_review_candidate_count": len(timeline_review_candidates),
         "full_frn_path_cache_replay_done": False,
-        "commercial_grade_ready": False,
-        "blockers": [
-            "usn-full-frn-path-cache-required",
-            "usn-complete-journal-ordering-required",
-            "usn-large-journal-pagination-proof-required",
-        ],
     }
 
 
@@ -194,11 +175,8 @@ def usn_bounded_state_replay_preview(
             "reason_flags": list(record.get("reason_flags") or []),
             "reportability": "bounded-usn-state-replay-transition",
             "validation_required": True,
-            "blockers": [
-                "usn-full-frn-path-cache-required",
-                "usn-complete-journal-ordering-required",
-                "usn-trusted-state-replay-diff-required",
-            ],
+            # WHY: evidence completeness: the timeline report prints these limits with the event.
+            "blockers": ["usn-full-frn-path-cache-required", "usn-complete-journal-ordering-required"],
         }
         if "FILE_CREATE" in flags:
             previous_path = state.get(file, "")
@@ -253,14 +231,7 @@ def usn_bounded_state_replay_preview(
         "transitions": transitions[:50],
         "sample_limit": 50,
         "complete_journal_replay": False,
-        "commercial_grade_ready": False,
         "reportability": "bounded-usn-state-replay-preview",
-        "blockers": [
-            "usn-full-frn-path-cache-required",
-            "usn-complete-journal-ordering-required",
-            "usn-large-journal-pagination-proof-required",
-            "usn-trusted-state-replay-diff-required",
-        ],
     }
 
 
@@ -333,10 +304,8 @@ def usn_timeline_candidate(
         "source_index": source_index,
         "reportability": "bounded-usn-timeline-review-candidate",
         "validation_required": True,
-        "blockers": [
-            "usn-complete-journal-ordering-required",
-            "usn-trusted-timeline-diff-required",
-        ],
+        # WHY: evidence completeness: the timeline report prints this limit with the event.
+        "blockers": ["usn-complete-journal-ordering-required"],
     }
 
 
@@ -405,12 +374,6 @@ def usn_delete_lifecycle_preview(
         "candidates": candidates[:25],
         "sample_limit": 25,
         "complete_journal_replay": False,
-        "commercial_grade_ready": False,
-        "blockers": [
-            "usn-complete-journal-ordering-required",
-            "usn-delete-state-machine-validation-required",
-            "usn-trusted-delete-diff-required",
-        ],
     }
 
 
@@ -501,12 +464,6 @@ def usn_rename_pair_preview(
         "pairs": pairs[:25],
         "sample_limit": 25,
         "complete_journal_replay": False,
-        "commercial_grade_ready": False,
-        "blockers": [
-            "usn-complete-journal-ordering-required",
-            "usn-rename-state-machine-validation-required",
-            "usn-trusted-rename-diff-required",
-        ],
     }
 
 
@@ -549,13 +506,6 @@ def usn_bounded_mft_replay_preview(
         "sample_limit": 25,
         "complete_journal_replay": False,
         "reportability": "bounded-mft-cache-usn-review-preview",
-        "commercial_grade_ready": False,
-        "blockers": [
-            "usn-full-frn-path-cache-required",
-            "usn-complete-journal-ordering-required",
-            "usn-rename-delete-state-machine-validation-required",
-            "usn-large-journal-pagination-proof-required",
-        ],
     }
 
 
@@ -604,70 +554,5 @@ def usn_path_reliability_profile(
             if correlated_count > 0
             else "No reliable bounded MFT path correlation was available for this USN scan window."
         ),
-        "commercial_grade_ready": False,
         "reportability": "bounded-usn-path-reliability-assessment",
-        "blockers": [
-            "usn-full-frn-path-cache-required",
-            "mft-trusted-path-diff-required",
-            "usn-trusted-state-replay-diff-required",
-        ],
-    }
-
-
-def usn_state_replay_validation_profile(
-    *,
-    state_replay_preview: Mapping[str, object],
-    trusted_diff: Mapping[str, object] | None = None,
-    state_replay_diff: Mapping[str, object] | None = None,
-    path_reliability_profile: Mapping[str, object] | None = None,
-) -> dict[str, object]:
-    diff = trusted_diff if isinstance(trusted_diff, Mapping) else {}
-    replay_diff = state_replay_diff if isinstance(state_replay_diff, Mapping) else {}
-    reliability = path_reliability_profile if isinstance(path_reliability_profile, Mapping) else {}
-    transition_count = int(state_replay_preview.get("transition_count") or 0)
-    record_level_passed = diff.get("status") == "pass"
-    has_transitions = transition_count > 0
-    reliability_label = str(reliability.get("reliability") or "")
-    replay_validated = replay_diff.get("status") == "pass"
-    blockers = []
-    if not record_level_passed:
-        blockers.append("usn-trusted-timeline-diff-required")
-    if has_transitions and not replay_validated:
-        blockers.append("usn-trusted-state-replay-diff-required")
-    elif not has_transitions:
-        blockers.append("usn-state-replay-transition-corpus-required")
-    if reliability_label in {"low-bounded-review-confidence", "no-path-correlation", ""}:
-        blockers.append("usn-path-reliability-validation-required")
-    return {
-        "profile_version": "usn-state-replay-validation-profile-v1",
-        "record_level_trusted_diff_passed": record_level_passed,
-        "state_replay_diff_passed": replay_validated,
-        "trusted_tool": str(diff.get("trusted_tool") or ""),
-        "trusted_tool_recognized": bool(diff.get("trusted_tool_recognized")),
-        "trusted_diff_status": str(diff.get("status") or "not-attached"),
-        "trusted_diff_matched_count": int(diff.get("matched_count") or 0),
-        "state_replay_diff_status": str(replay_diff.get("status") or "not-attached"),
-        "state_replay_diff_matched_count": int(replay_diff.get("matched_count") or 0),
-        "state_replay_trusted_tool": str(replay_diff.get("trusted_tool") or ""),
-        "transition_count": transition_count,
-        "path_reliability": reliability_label,
-        "validation_status": (
-            "record-and-state-replay-diffs-passed"
-            if record_level_passed and replay_validated
-            else
-            "record-level-diff-passed-state-replay-validation-required"
-            if record_level_passed and has_transitions
-            else "trusted-diff-and-state-replay-validation-required"
-        ),
-        "commercial_grade_ready": record_level_passed and replay_validated and reliability_label not in {"low-bounded-review-confidence", "no-path-correlation", ""},
-        "reportability": "usn-state-replay-validation-gate",
-        "blockers": blockers,
-        "safe_report_wording": (
-            "USN record-level and state replay diffs passed against trusted validation rows; still preserve source hashes and full-corpus scope limits in reports."
-            if record_level_passed and replay_validated
-            else
-            "USN records matched a trusted parser export, but the derived state replay remains a bounded review aid until a state-machine replay diff is attached."
-            if record_level_passed
-            else "USN state replay has not been validated against a trusted parser export or state-machine replay corpus."
-        ),
     }

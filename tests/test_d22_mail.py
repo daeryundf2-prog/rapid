@@ -106,7 +106,7 @@ class ForwardedMessageApiViewerTests(unittest.TestCase):
     """D22-5 follow-up: viewer preview and attachment export number and hash attachments like the collector."""
 
     def assert_viewer_matches_collector(self, source: Path, suffix: str, rows: list[dict], data: bytes) -> None:
-        preview = build_email_preview(source, suffix, run_id="run-d22")
+        preview = build_email_preview(source, suffix)
         self.assertEqual(len(preview["email"]["messages"]), len(rows))
         for message_index, (summary, row) in enumerate(zip(preview["email"]["messages"], rows), start=1):
             collected = row["details"]["attachments"]

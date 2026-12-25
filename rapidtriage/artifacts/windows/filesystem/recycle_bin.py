@@ -255,11 +255,6 @@ def collect_recycle_bin_artifacts(root: Path, notes: list[str] | None = None) ->
                     + (PRESENCE_LIMITATIONS[presence.state] if presence is not None else ""),
                 ),
                 "risk_flags": ["deleted-file-recycle-bin"],
-                "commercial_grade_ready": False,
-                "commercial_grade_blockers": [
-                    "recycle-bin-known-answer-fixture-required",
-                    "mft-usn-delete-correlation-required",
-                ],
             },
         )
     if unreadable and notes is not None:

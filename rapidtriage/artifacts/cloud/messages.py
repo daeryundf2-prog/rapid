@@ -8,7 +8,7 @@ from .._shared import normalize_key, optional_text, sha256_text
 from .._written_time import DayMonthOrder
 from ..email.values import strip_html
 from .classification import service_from_path
-from .row_checks import cloud_blockers, cloud_text_risk_flags, cloud_validation_checks
+from .row_checks import cloud_text_risk_flags, cloud_validation_checks
 from .values import (
     cloud_time_fields,
     first_value,
@@ -67,10 +67,6 @@ def teams_attachment_review_profile(row: Mapping[str, object]) -> dict[str, obje
             if first_value(row, (key,))
         ],
         "metadata_collapsed_by_default": True,
-        "commercial_blockers": [
-            "teams-attachment-file-content-export-required",
-            "sharepoint-onedrive-file-permission-diff-required",
-        ],
     }
 
 
@@ -99,10 +95,6 @@ def teams_reaction_review_profile(row: Mapping[str, object]) -> dict[str, object
             key for key in ("reactions", "reactionSummary", "likes") if first_value(row, (key,))
         ],
         "metadata_collapsed_by_default": True,
-        "commercial_blockers": [
-            "teams-reaction-provider-diff-required",
-            "teams-reaction-actor-attribution-validation-required",
-        ],
     }
 
 
@@ -140,10 +132,6 @@ def teams_message_review_profile(row: Mapping[str, object], *, source_path: str,
             "purview_or_ediscovery_path": "purview" in source_path.lower() or "ediscovery" in source_path.lower(),
         },
         "metadata_collapsed_by_default": True,
-        "commercial_blockers": [
-            "teams-exchange-compliance-record-reconciliation-required",
-            "teams-edited-deleted-state-provider-diff-required",
-        ],
     }
 
 
@@ -253,12 +241,6 @@ def collaboration_message_review_profile(
             ),
         },
         "metadata_collapsed_by_default": True,
-        "commercial_blockers": [
-            "workspace-export-scope-validation-required",
-            "thread-reaction-edit-delete-provider-diff-required",
-            "file-sharing-version-state-provider-diff-required",
-            "known-answer-collaboration-export-corpus-required",
-        ],
     }
 
 
@@ -353,7 +335,6 @@ def normalize_cloud_message(row: Mapping[str, object], *, source_path: str, orde
         **collaboration_fields,
         "risk_flags": ["cloud-message"] + cloud_text_risk_flags("", text),
         "validation_checks": validation_checks,
-        "commercial_grade_blockers": cloud_blockers("cloud-message"),
         **archive_fields,
         "raw": dict(row),
     }

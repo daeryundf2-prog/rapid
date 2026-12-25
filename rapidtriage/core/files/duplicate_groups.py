@@ -13,8 +13,6 @@ from ..hash_cache import HASH_ALGORITHMS, compute_hashes_cached, store_hashes
 from ..models import FileCandidate
 from ..provider_progress import StageCancelled, stage_tick
 
-DEDUPLICATE_CONTENT_GAP_ID = "#77"
-
 
 def _duplicate_report_path(candidate: FileCandidate, report_root: Path | None) -> str:
     """Identify a delta-scope file by its path in the evidence for reporting and hashing group membership."""
@@ -155,7 +153,6 @@ def build_duplicate_content_groups(
                 "representative_name": sorted_bucket[0].name,
                 "paths": paths,
                 "truncated_paths": len(sorted_bucket) > 20,
-                "commercial_gap_ids": [DEDUPLICATE_CONTENT_GAP_ID],
                 "duplicate_resolution_status": "hash-identical-candidate",
                 "report_suppression_status": "not-suppressed",
                 "analyst_review_required": True,

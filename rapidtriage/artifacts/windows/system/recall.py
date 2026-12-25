@@ -97,14 +97,6 @@ def build_windows_recall_database_record(path: Path, profile_attribution: Mappin
             "Windows account attribution, snapshot linkage, protected-store state, and source hashes against a real "
             "Windows 11 Recall corpus before using content as evidence."
         ),
-        "commercial_grade_ready": False,
-        "commercial_grade_blockers": [
-            "real-windows-11-recall-corpus-required",
-            "recall-schema-version-diff-required",
-            "protected-store-unlock-and-authority-workflow-required",
-            "snapshot-ocr-app-window-linkage-required",
-            "trusted-parser-or-manual-sqlite-diff-required",
-        ],
     }
     return ArtifactRecord(
         provider=PROVIDER_NAME,
@@ -151,12 +143,6 @@ def build_windows_recall_snapshot_record(path: Path, profile_attribution: Mappin
             "Snapshot candidate is inventoried by path/signature/hash only. Validate DB linkage, timestamp semantics, "
             "account attribution, and acquisition authority before preview/report use."
         ),
-        "commercial_grade_ready": False,
-        "commercial_grade_blockers": [
-            "snapshot-to-db-linkage-required",
-            "real-recall-snapshot-corpus-required",
-            "privacy-scope-approval-required",
-        ],
     }
     return ArtifactRecord(
         provider=PROVIDER_NAME,

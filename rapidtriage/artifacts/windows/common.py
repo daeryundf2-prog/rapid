@@ -10,9 +10,6 @@ from ...core.sqlite_snapshot import (
     open_sqlite_snapshot,  # noqa: F401 - re-exported for artifact modules.
 )
 from .._coverage import collect_homes
-from ..review import (
-    build_forensic_review,  # noqa: F401 - re-exported for Windows artifact modules.
-)
 
 WINDOWS_USERS_DIRNAME = "Users"
 # WHY: an evidence timestamp outside 1980-01-01 .. 2100-01-01 comes from a wrong unit or damaged bytes.

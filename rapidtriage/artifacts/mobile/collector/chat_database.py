@@ -11,8 +11,6 @@ from ....core.submission import compute_hashes
 from ..constants import MAX_SQLITE_TABLES
 from ..detect import chat_profile_message_tables, detect_chat_service, service_family
 from ..helpers import (
-    chat_app_blockers,
-    chat_app_gap_ids,
     chat_table_is_message_candidate,
     sqlite_columns,
     sqlite_row_count,
@@ -20,9 +18,6 @@ from ..helpers import (
 )
 from ..messengers import (
     chat_app_issue_matrix,
-    chat_app_native_capabilities,
-    chat_app_report_grade_assessment,
-    chat_app_scope_profile,
     extended_messenger_database_review_payload,
     kakaotalk_compatibility_payload,
     kakaotalk_database_review_payload,
@@ -98,13 +93,8 @@ def collect_chat_app_database_inventory(path: Path, *, hint: Path | None = None)
             **signal_database_review_payload(service, table_summaries),
             **extended_messenger_database_review_payload(service, table_summaries),
             "validation_checks": validation,
-            "chat_app_gap_ids": chat_app_gap_ids(service),
-            "chat_app_report_grade_assessment": chat_app_report_grade_assessment(service),
-            "chat_app_native_capabilities": chat_app_native_capabilities(service),
-            "chat_app_scope_profile": chat_app_scope_profile(service),
             "chat_app_issue_matrix": chat_app_issue_matrix(service, artifact_type="mobile-chat-database", app_version=""),
             **kakaotalk_compatibility_payload(service, ""),
-            "commercial_grade_blockers": chat_app_blockers(service),
             "legal_warning": (
                 "Authorized export/backup inventory only. RapidTriage does not bypass app encryption, decrypt protected stores, "
                 "or expose secret material from chat databases."

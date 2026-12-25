@@ -74,15 +74,11 @@ def run_case(root: Path, output: Path, engine: str, mode: str = "fraud", *, cros
         stack.enter_context(patch.object(time, "perf_counter", lambda: 1.0))
         for module in ("derived.stage", "derived.engine", "triage_rules.stage", "triage_rules.engine"):
             stack.enter_context(patch(f"rapidtriage.core.{module}.time", fixed_timers))
-        for module in ("memory", "summary.large_data_profiles"):
-            stack.enter_context(patch(f"rapidtriage.core.run.{module}.current_memory_rss_bytes", lambda: 4096))
+        stack.enter_context(patch("rapidtriage.core.run.memory.current_memory_rss_bytes", lambda: 4096))
         stack.enter_context(patch("rapidtriage.core.run.plan.owner.boot_id", lambda: 1))
-        stack.enter_context(patch.object(hash_cache, "_HASH_CACHE_SESSION_SEQUENCE", 0))
         for name in ("_HASH_CACHE", "_HASH_CACHE_PATH_INDEX"):
             stack.enter_context(patch.dict(getattr(hash_cache, name), clear=True))
         stack.enter_context(patch.dict(hash_cache._HASH_CACHE_STATS))
-        stack.enter_context(patch.object(hash_cache, "_HASH_CACHE_EVENTS", []))
-        stack.enter_context(patch.object(hash_cache, "_HASH_CACHE_SESSION_ID", ""))
         hash_cache.reset_hash_cache()
         stack.enter_context(patch.object(run.artifact_collection, "artifact_scheduler_workers", lambda _kinds: 1))
         run.run_triage_mode(root, mode=mode, output_dir=output, read_only=True, overwrite=True)
@@ -180,7 +176,7 @@ class CollectionParityTests(unittest.TestCase):
             shutil.rmtree(output)
             actual = run_case(root, output, engine)
             # WHY: one stamp and one tolerant check spanning both runs (N22 evidence: re-stamping
-            # between runs perturbed the sqlite FTS optimization output); never touch the files again.
+            # between runs perturbed an output); never touch the files again.
             self._assert_atime_untouched_or_updated_during(
                 root, future_ns, read_started_ns=read_started_ns, read_finished_ns=time.time_ns()
             )

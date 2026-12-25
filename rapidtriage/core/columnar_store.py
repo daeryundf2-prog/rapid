@@ -78,14 +78,6 @@ def convert_jsonl_to_parquet(
         "manifest_path": str(manifest_path),
         "capabilities": columnar_capabilities(),
         "resource_usage": current_resource_usage(),
-        "commercial_readiness": {
-            "storage_path_ready": result.record_count > 0 and result.rejected_count == 0,
-            "commercial_gap_ids": ["#66", "#74"],
-            "blockers": [
-                "requires-validation-of-source-parser-records",
-                "requires-large-case-query-benchmark-before-commercial-performance-claim",
-            ],
-        },
     }
     manifest_path.write_text(json.dumps(payload, ensure_ascii=False, indent=2) + "\n", encoding="utf-8", errors="backslashreplace")
     return payload

@@ -234,11 +234,6 @@ def account_security_context(
         "lsa_sensitive_location_count": len(lsa_locations),
         "requires_native_sam_alias_validation": bool(group_rows),
         "requires_lsa_policy_validation": bool(privileges or lsa_locations),
-        "commercial_grade_ready": False,
-        "commercial_grade_blockers": [
-            "native-sam-alias-member-binary-decoding-required",
-            "lsa-policy-native-validation-required",
-        ],
     }
 
 

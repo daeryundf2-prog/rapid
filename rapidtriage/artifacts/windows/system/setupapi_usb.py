@@ -79,12 +79,6 @@ def collect_setupapi_usb_artifacts(root: Path) -> Iterable[ArtifactRecord]:
                     "SetupAPI USB rows identify install-context device IDs. Correlate with USBSTOR, Enum USB, "
                     "MountedDevices, and MFT/USN for first/last connection and drive-letter conclusions."
                 ),
-                "commercial_grade_ready": False,
-                "commercial_grade_blockers": [
-                    "usbstor-enum-mounteddevices-correlation-required",
-                    "first-last-connect-timestamp-validation-required",
-                    "trusted-usb-forensics-diff-required",
-                ],
             },
         )
         # One row per device, beside the log-level summary above. The registry row

@@ -8,16 +8,10 @@ from pathlib import Path
 
 from ....core.models import ArtifactRecord
 from ..._shared import read_u64
-from .citations import native_evtx_recovery_report_citation_manifest
 from .constants import (
     MAX_NATIVE_EVTX_STRINGS,
     NATIVE_EVTX_BINXML_STATUS,
-    NATIVE_EVTX_CAPABILITIES,
     PARSER_VERSION,
-)
-from .evtx_profiles import (
-    native_evtx_commercial_uplift_evidence,
-    native_evtx_core_accuracy_gates,
 )
 from .evtx_regions import (
     NativeEvtxRecordCandidate,
@@ -30,9 +24,7 @@ from .recovery import (
     native_evtx_recovery_context,
     native_evtx_recovery_evidence,
     native_evtx_recovery_validation_profile,
-    native_evtx_report_grade_assessment,
     native_evtx_validation_checks,
-    native_evtx_validation_matrix,
 )
 from .values import event_record, extract_utf16le_strings, filetime_to_iso
 
@@ -84,8 +76,6 @@ def native_evtx_record_candidate_record(
         "evtx_recovery_status": recovery_context["status"],
         "evtx_allocation_status": recovery_context["allocation_status"],
         "evtx_validation_checks": validation_checks,
-        "evtx_validation_matrix": native_evtx_validation_matrix(integrity, chunk_context, recovery_context, {}),
-        "evtx_native_capabilities": NATIVE_EVTX_CAPABILITIES,
         "parser_confidence": recovery_context["confidence"],
         "validation_required": True,
         "caution_labels": recovery_context["caution_labels"],
@@ -97,15 +87,6 @@ def native_evtx_record_candidate_record(
             "context before relying on it in a report."
         ),
     }
-    details["evtx_report_grade_assessment"] = native_evtx_report_grade_assessment(details)
-    details["core_accuracy_gates"] = native_evtx_core_accuracy_gates(details)
-    details["commercial_uplift_evidence"] = native_evtx_commercial_uplift_evidence(details)
-    details["evtx_recovery_report_citation_manifest"] = native_evtx_recovery_report_citation_manifest(details)
-    details["evtx_recovery_report_citation_manifest_hash"] = details["evtx_recovery_report_citation_manifest"][
-        "manifest_sha256"
-    ]
-    details["commercial_grade_ready"] = False
-    details["commercial_grade_blockers"] = list(details["evtx_report_grade_assessment"]["blockers"])
     return event_record(path, "eventlog-record-candidate", details)
 
 

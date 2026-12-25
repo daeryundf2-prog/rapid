@@ -13,10 +13,7 @@ from ... import __version__
 from ...core.browse import BrowseError, browse_directory
 from ...core.doctor import WARN, DoctorCheck, run_doctor
 from ...core.jobs import RunJobStore, job_progress_view
-from ...core.keyword_packs import (
-    keyword_pack_library_assessment,
-    list_keyword_packs,
-)
+from ...core.keyword_packs import list_keyword_packs
 from ...core.question_packs import QuestionPackError, question_pack_catalog
 from ...core.support_bundle import (
     PrivateValues,
@@ -112,7 +109,6 @@ def _register_catalog_routes(router: APIRouter) -> None:
         return {
             "command": "keyword-packs",
             "packs": list_keyword_packs(),
-            "keyword_pack_library_assessment": keyword_pack_library_assessment(),
         }
 
 
@@ -123,8 +119,6 @@ def _register_catalog_routes(router: APIRouter) -> None:
             return {"command": "question-packs", **question_pack_catalog()}
         except QuestionPackError as exc:
             raise HTTPException(status_code=400, detail=str(exc))
-
-
 
 
 def build_meta_router(store: RunJobStore | None = None, case_workspace: CaseWorkspace | None = None) -> APIRouter:

@@ -850,8 +850,6 @@ class ReplayHandOffTests(unittest.TestCase):
                     if header_only:
                         self.assertEqual(row["details"]["timestamp_source"], "System/TimeCreated")
                     if detail == "full" and kind == "eventlog-event":
-                        manifest = row["details"]["evtx_report_citation_manifest"]
-                        self.assertEqual(manifest["row_identity"]["timestamp"], legacy_time)
                         fields = row["details"]["event_semantics_profile"]["source_field_values"]
                         self.assertEqual(fields["event_created_at"], legacy_time)
                     pointer = f"/artifacts/{index}"
@@ -883,8 +881,6 @@ class ReplayHandOffTests(unittest.TestCase):
                         if header_only:
                             self.assertEqual(new_row["details"]["evtx_binxml_status"], "decoded")
                         if detail == "full" and kind == "eventlog-event":
-                            manifest = new_row["details"]["evtx_report_citation_manifest"]
-                            self.assertEqual(manifest["row_identity"]["timestamp"], replay_time)
                             fields = new_row["details"]["event_semantics_profile"]["source_field_values"]
                             self.assertEqual(fields["event_created_at"], replay_time)
                         before = old_rows[kind][1]["details"]

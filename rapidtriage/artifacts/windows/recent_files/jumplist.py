@@ -7,10 +7,8 @@ from pathlib import Path
 
 from ....core.appid import appid_candidates, appid_folder_matches
 from ..._shared import file_hashes
-from ..common import build_forensic_review
 from .cfb import CFB_SIGNATURE, parse_ole_compound_streams
 from .constants import (
-    JUMPLIST_CAPABILITIES,
     MAX_JUMPLIST_INLINE_DESTINATIONS,
     MAX_OLE_STREAMS,
 )
@@ -18,18 +16,12 @@ from .destlist import (
     enrich_destinations_with_destlist_candidates,
     parse_destlist_metadata,
 )
-from .jumplist_review import (
-    jumplist_analyst_review_profile,
-    jumplist_commercial_blockers,
-    jumplist_commercial_uplift_evidence,
-    jumplist_core_accuracy_gates,
-    jumplist_destlist_depth_manifest,
+from .jumplist_summary import (
     jumplist_evidence,
     jumplist_parser_confidence,
     jumplist_validation_checks,
 )
 from .lnk import lnk_structural_length, parse_lnk_metadata_from_bytes
-from .report_grade import recent_report_grade_assessment, recent_validation_matrix
 from .values import extract_windows_paths, find_lnk_offsets, sha256_bytes
 
 
@@ -111,35 +103,16 @@ def jump_list_metadata(
     ]
     stream_summaries_truncated = len(ole_streams) > MAX_OLE_STREAMS
     validation_checks = jumplist_validation_checks(data, ole_streams, destinations, destlist_metadata)
-    validation_matrix = recent_validation_matrix(validation_checks)
-    report_grade = recent_report_grade_assessment(
-        validation_matrix,
-        validation_required=True,
-        gap_ids=["#14"],
-        blockers=jumplist_commercial_blockers(destlist_metadata),
-    )
     evidence = jumplist_evidence(path, artifact_type, data, stream_summaries, destinations, destlist_metadata)
     source_path = str(path.resolve())
     source_hashes = file_hashes(path)
     application_id_hash = path.stem.split(".", 1)[0]
-    core_accuracy_gates = jumplist_core_accuracy_gates(
-        {
-            "source_path": source_path,
-            "source_hashes": source_hashes,
-            "application_id_hash": application_id_hash,
-            "ole_streams": stream_summaries,
-            "destinations": destinations,
-            "destlist_metadata": destlist_metadata,
-            "validation_checks": validation_checks,
-        }
-    )
     details = {
         "jump_list_parse_status": "parsed-ole-stream-lnk" if ole_streams and destinations else "parsed-embedded-lnk" if destinations else "inventory",
         "coverage_status": "native-destlist-candidate" if destlist_metadata.get("destlist_parse_status") == "parsed-candidate" else "mapped",
         "reportability": "triage",
         "parser_confidence": jumplist_parser_confidence(destinations, destlist_metadata),
         "evidence_strength": "jumplist-destination-candidate" if destinations else "jumplist-container-presence",
-        "commercial_grade_ready": False,
         "source_path": source_path,
         "source_hashes": source_hashes,
         "artifact_type": artifact_type,
@@ -161,51 +134,13 @@ def jump_list_metadata(
         "destinations_total": len(destinations),
         "jumplist_evidence": evidence,
         "validation_checks": validation_checks,
-        "core_accuracy_gates": core_accuracy_gates,
-        "recent_validation_matrix": validation_matrix,
-        "recent_report_grade_assessment": report_grade,
-        "recent_native_capabilities": JUMPLIST_CAPABILITIES,
-        "commercial_uplift_evidence": jumplist_commercial_uplift_evidence(
-            {
-                "source_path": source_path,
-                "source_hashes": source_hashes,
-                "artifact_type": artifact_type,
-                "application_id_hash": application_id_hash,
-                "recent_validation_matrix": validation_matrix,
-                "recent_report_grade_assessment": report_grade,
-                "destination_count": len(destinations),
-                "ole_stream_count": len(ole_streams),
-                "destlist_parse_status": destlist_metadata.get("destlist_parse_status", ""),
-            }
-        ),
-        "forensic_review": build_forensic_review(
-            gap_id="#14",
-            artifact_goal="JumpList DestList and embedded LNK destination evidence",
-            primary_evidence=[
-                f"app_id_hash={application_id_hash}",
-                f"destinations={len(destinations)}",
-                f"streams={len(ole_streams)}",
-                f"destlist={destlist_metadata.get('destlist_parse_status', '')}",
-            ],
-            validation_required=True,
-            report_grade_assessment=report_grade,
-            commercial_grade_ready=False,
-            caveats=[
-                "DestList fields are candidate-level and OS-version validation is incomplete.",
-                "Deleted JumpList entry recovery is not report-grade.",
-            ],
-        ),
         "validation_guidance": (
             "Jump List rows recover OLE stream provenance, embedded Shell Link destinations, and bounded DestList metadata candidates. "
             "Validate OS-version-specific DestList field semantics, deleted entries, and account context with a dedicated Jump List parser before final testimony."
         ),
-        "commercial_grade_blockers": report_grade["blockers"],
         **destlist_metadata,
         "note": "OLE Jump List streams are traversed when recoverable; DestList rows are exposed as metadata candidates and embedded Shell Link/path extraction is provided for triage search.",
     }
-    details["jumplist_analyst_review_profile"] = jumplist_analyst_review_profile(details)
-    details["jumplist_destlist_depth_manifest"] = jumplist_destlist_depth_manifest(details)
-    details["jumplist_destlist_depth_manifest_hash"] = details["jumplist_destlist_depth_manifest"]["manifest_sha256"]
     details["_jumplist_entries"] = jumplist_entry_payloads(artifact_type, destlist_entries_all, destinations)
     return details
 

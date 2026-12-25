@@ -171,10 +171,6 @@ class Stage3RecoveryScopeTests(unittest.TestCase):
             self.assertNotIn("-a", recover_command)
             metadata = result.to_dict()
             self.assertEqual(metadata["recovery_scope"]["flags"], ["-e"])
-            plan_commands = metadata["report_grade_validation_plan"]["validation_commands"]
-            plan_recover = next(row for row in plan_commands if row["id"] == "read-only-recovery")
-            self.assertIn("-e", plan_recover["argv"])
-            self.assertNotIn("-a", plan_recover["argv"])
 
 
 class Stage3E01ResumeIntegrityTests(unittest.TestCase):

@@ -20,7 +20,6 @@ from .values import (
 from .workflow import (
     build_case_search_review_workflow_summary,
     build_review_queue_source_viewer_locator,
-    review_workflow_assessment,
 )
 
 __all__ = [
@@ -36,7 +35,6 @@ __all__ = [
     "normalize_verification_status",
     "review_mark_to_dict",
     "review_target_exists",
-    "review_workflow_assessment",
     "saved_search_to_dict",
     "source_citation_package_hash",
 ]

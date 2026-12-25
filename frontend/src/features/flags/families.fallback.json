@@ -1,5 +1,5 @@
 {
- "version": "4189c5cf8218e28d",
+ "version": "28ab53400b3668dd",
  "families": [
   {
    "id": "sam-account",
@@ -3426,8 +3426,8 @@
      "label": "문답 쌍"
     },
     {
-     "key": "commercial_grade_blockers",
-     "label": "보고 등급 제약"
+     "key": "legal_limitations",
+     "label": "읽은 범위와 한계"
     }
    ],
    "rules": []

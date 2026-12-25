@@ -5,7 +5,6 @@ from __future__ import annotations
 import csv
 from pathlib import Path
 
-from .btree import sqlite_deleted_record_candidate_profile, sqlite_freeblock_profile
 from .wal_frames import iter_wal_page_profiles
 
 
@@ -167,38 +166,3 @@ def trusted_row_names_other_rowid(trusted_row: dict[str, str], rowid: str, colum
 
 def normalize_match_text(value: str) -> str:
     return str(value or "").strip().lower()
-
-
-def sqlite_deleted_candidate_false_positive_profile(*, sample_count: int = 32, page_size: int = 1024) -> dict[str, object]:
-    total_candidates = 0
-    sample_rows = []
-    for index in range(sample_count):
-        page = bytearray(b"\x00" * page_size)
-        freeblock_offset = 100
-        block_size = 64
-        page[0] = 0x0D
-        page[1:3] = freeblock_offset.to_bytes(2, "big")
-        page[5:7] = (900).to_bytes(2, "big")
-        page[freeblock_offset : freeblock_offset + 2] = (0).to_bytes(2, "big")
-        page[freeblock_offset + 2 : freeblock_offset + 4] = block_size.to_bytes(2, "big")
-        page[freeblock_offset + 4 : freeblock_offset + block_size] = bytes([0x80]) * (block_size - 4)
-        freeblock_profile = sqlite_freeblock_profile(page=bytes(page), page_size=page_size, first_freeblock_offset=freeblock_offset, header_offset=0)
-        candidate_profile = sqlite_deleted_record_candidate_profile(
-            page=bytes(page),
-            page_size=page_size,
-            freeblock_profile=freeblock_profile,
-            header_offset=0,
-            cell_count=0,
-        )
-        candidate_count = int(candidate_profile.get("candidate_count") or 0)
-        total_candidates += candidate_count
-        sample_rows.append({"sample_index": index, "candidate_count": candidate_count, "freeblock_sha256": freeblock_profile["blocks"][0]["content_sha256"]})
-    return {
-        "profile_version": "sqlite-deleted-candidate-false-positive-stress-v1",
-        "status": "passed-zero-candidates" if total_candidates == 0 else "candidates-observed",
-        "sample_count": sample_count,
-        "deterministic_pattern": "0x80 repeated varint-continuation bytes inside valid freeblock bodies",
-        "candidate_count": total_candidates,
-        "false_positive_rate": total_candidates / sample_count if sample_count else None,
-        "samples": sample_rows[:10],
-    }

@@ -39,7 +39,6 @@ from ...core.e01 import (
 )
 from ...core.e01_lazy import on_demand_problem
 from ...core.evidence import identify_evidence
-from ...core.forensic_accuracy import build_accuracy_gate
 from ...core.jobs import (
     UNCONFINED_IMPORT_MESSAGE,
     RunJob,
@@ -731,53 +730,6 @@ def model_to_dict(model: BaseModel) -> dict[str, object]:
     return model.dict()
 
 
-def preview_sandbox_core_accuracy_gates(
-    *,
-    source_path: Path,
-    active_content_blocked: bool,
-    max_chars: int,
-    policy_profile: Mapping[str, object] | None = None,
-    trusted_diff: Mapping[str, object] | None = None,
-    validation_plan: Mapping[str, object] | None = None,
-) -> list[dict[str, object]]:
-    satisfied = [
-        "read-only bounded preview",
-        "active content execution blocked",
-        "external network access disabled",
-        "preview caps recorded",
-        "OS sandbox limitation warning",
-        "preview sandbox policy profile emitted",
-    ]
-    if policy_profile and policy_profile.get("renderer_strategy"):
-        satisfied.append("escaped bounded renderer strategy recorded")
-    if policy_profile and policy_profile.get("source_path_sha256"):
-        satisfied.append("preview policy row hashes emitted")
-    validation_plan = validation_plan if isinstance(validation_plan, Mapping) else {}
-    if validation_plan.get("validation_plan_sha256"):
-        satisfied.append("preview sandbox report-grade validation plan emitted")
-        satisfied.append("preview sandbox report-grade ready slots emitted")
-    evidence_refs = [
-        f"source_path:{source_path}",
-        f"active_content_blocked:{active_content_blocked}",
-        f"max_inline_text_chars:{max_chars}",
-    ]
-    if validation_plan.get("validation_plan_sha256"):
-        evidence_refs.append(f"preview_sandbox_report_grade_validation_plan_sha256:{validation_plan.get('validation_plan_sha256')}")
-        evidence_refs.append(f"preview_sandbox_report_grade_ready_slot_count:{validation_plan.get('ready_slot_count', 0)}")
-        evidence_refs.append(f"preview_sandbox_report_grade_blocking_slot_count:{validation_plan.get('blocking_slot_count', 0)}")
-    trusted_diff = trusted_diff if isinstance(trusted_diff, Mapping) else {}
-    if trusted_diff.get("status") == "pass":
-        satisfied.append("trusted preview sandbox/no-exec diff pass")
-        evidence_refs.append(f"trusted_tool:{trusted_diff.get('trusted_tool', '')}")
-    return [
-        build_accuracy_gate(
-            73,
-            satisfied_checks=satisfied,
-            evidence_refs=evidence_refs,
-        )
-    ]
-
-
 def is_probably_binary(source_path: Path, *, sample_size: int = 4096) -> bool:
     try:
         with source_path.open("rb") as handle:
@@ -825,11 +777,6 @@ def read_json_object(path: Path) -> dict[str, object] | None:
     except (OSError, ValueError):
         return None
     return payload if isinstance(payload, dict) else None
-
-
-def ascii_json_sha256(value: object) -> str:
-    """SHA-256 of ``value`` as key-sorted ASCII JSON (the digest of the viewer manifests and plans)."""
-    return hashlib.sha256(json.dumps(value, sort_keys=True).encode("utf-8", "backslashreplace")).hexdigest()
 
 
 def optional_int_for_api(value: object) -> int | None:

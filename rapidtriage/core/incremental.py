@@ -28,11 +28,7 @@ from pathlib import Path
 from .collector_errors import parser_error_reason_summary
 from .docs import write_result
 from .eventlog_channels import CHANNEL_COUNTS_KEY, EVENTLOG_KIND, ChannelCounter
-from .files import (
-    DEDUPLICATE_CONTENT_GAP_ID,
-    bind_fuzzy_comparison_coverage,
-    duplicate_detection_assessment,
-)
+from .files import build_duplicate_content_manifest
 from .hash_cache import invalidate_hash_cache_paths
 from .mediascan_engine import image_row_id
 
@@ -236,7 +232,6 @@ def build_evidence_delta(
         "scope_paths": scope_paths,
         "unchanged_paths": unchanged,
         "delta_model": "unchanged rows reused; added/changed files recollected inside a materialized scope directory",
-        "commercial_claim_allowed": False,
     }
 
 
@@ -307,7 +302,6 @@ def materialize_delta_scope(
         "truncated": truncated,
         "entries": entries,
         "skipped": skipped,
-        "commercial_claim_allowed": False,
     }
     write_result(manifest, scope_dir.parent / EVIDENCE_DELTA_SCOPE_MANIFEST_NAME)
     return manifest
@@ -523,7 +517,6 @@ def merge_delta_artifact_payload(
         "reused_scope_independent_count": reused_scope_independent,
         "replaced_scope_independent_count": replaced_scope_independent,
         "note": "rows bound to unchanged evidence paths were reused; the delta scope was recollected",
-        "commercial_claim_allowed": False,
     }
     return merged
 
@@ -552,20 +545,13 @@ def _scope_duplicate_report(
         "current_candidate_count": len(payload["candidates"]),
         "covers_current_candidates": covers_current_candidates,
     }
-    manifest = bind_fuzzy_comparison_coverage(manifest, {**coverage, "comparison_scope": scope})
-    prior_assessment = payload.get("duplicate_detection_assessment") or {}
-    assessment = duplicate_detection_assessment(
-        payload.get("duplicate_content_groups") or [],
-        fuzzy_text_groups=payload.get("fuzzy_text_duplicate_groups") or [],
-        duplicate_manifest=manifest,
-        trusted_diff=prior_assessment.get("trusted_duplicate_content_diff"),
-    )
-    payload["duplicate_content_manifest"] = manifest
-    payload["duplicate_detection_assessment"] = assessment
-    payload["core_accuracy_gates"] = [
-        *(gate for gate in payload.get("core_accuracy_gates") or [] if gate.get("gap_id") != DEDUPLICATE_CONTENT_GAP_ID),
-        *assessment["core_accuracy_gates"],
-    ]
+    payload["duplicate_content_manifest"] = {
+        **build_duplicate_content_manifest(
+            payload.get("duplicate_content_groups") or [],
+            fuzzy_text_groups=payload.get("fuzzy_text_duplicate_groups") or [],
+        ),
+        "fuzzy_text_comparison_coverage": {**coverage, "comparison_scope": scope},
+    }
 
 
 def qualify_legacy_delta_report(payload: dict[str, object], current_fingerprint: str) -> None:
@@ -680,10 +666,8 @@ def merge_delta_files_payload(
             "signature_mismatch_candidates",
             "known_good_suppression_profile",
             "known_good_suppressed_candidates",
-            "duplicate_detection_assessment",
         ],
         "note": "duplicate/signature/known-good aggregates reflect the delta scope plus reused rows",
-        "commercial_claim_allowed": False,
     }
     return merged
 
@@ -730,7 +714,6 @@ def build_evidence_delta_manifest(
         "artifacts_delta_enabled": bool(context and context.artifacts_delta_enabled),
         "scope_manifest": dict(context.scope_manifest) if context else {},
         "stages": stage_entries,
-        "commercial_claim_allowed": False,
     }
     manifest["manifest_hash"] = hashlib.sha256(
         json.dumps(manifest, sort_keys=True).encode("utf-8", "backslashreplace")

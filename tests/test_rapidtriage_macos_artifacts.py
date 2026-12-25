@@ -212,17 +212,6 @@ class RapidTriageMacOsArtifactsTests(unittest.TestCase):
                 download_timeline[0]["source_database"],
                 "com.apple.LaunchServices.QuarantineEventsV2",
             )
-            browser_gates = {gate["gap_id"]: gate for gate in browser["details"]["core_accuracy_gates"]}
-            self.assertIn("macOS Safari quarantine download correlation", browser_gates["#20"]["satisfied_checks"])
-            self.assertTrue(browser["details"]["browser_timeline_depth_manifest"]["native_depth"]["macos_safari_quarantine_downloads"])
-            citation_manifest = browser["details"]["browser_history_download_citation_manifest"]
-            self.assertEqual(citation_manifest["download_row_count"], 1)
-            self.assertIn("com.apple.LaunchServices.QuarantineEventsV2", citation_manifest["download_citations"][0]["source_viewer_locator"]["source_path"])
-            self.assertEqual(citation_manifest["download_citations"][0]["source_database"], "com.apple.LaunchServices.QuarantineEventsV2")
-            self.assertIn(
-                "macos-safari-quarantine-downloads-correlated",
-                browser["details"]["commercial_uplift_evidence"]["functional_priority_profiles"][0]["passed_validation_check_ids"],
-            )
 
             quarantine = next(item for item in payload["artifacts"] if item["artifact_type"] == "macos-quarantine-event")
             self.assertEqual(quarantine["details"]["agent_name"], "Safari")
@@ -259,7 +248,6 @@ class RapidTriageMacOsArtifactsTests(unittest.TestCase):
             self.assertEqual(ai_export["details"]["profile"], "ChatGPT")
             self.assertEqual(ai_export["details"]["complete_pair_count"], 1)
             self.assertEqual(ai_export["details"]["transcript_pairs"][0]["question"], "How do we preserve citations?")
-            self.assertIn("ai_service_export_parser_manifest", ai_export["details"])
 
     def test_macos_system_collector_is_wired_into_run_outputs(self) -> None:
         with tempfile.TemporaryDirectory() as tmp_dir:
@@ -324,16 +312,10 @@ class RapidTriageMacOsArtifactsTests(unittest.TestCase):
             self.assertTrue(details["conversation_candidates"][0]["source_json_pointer"])
             self.assertTrue(details["conversation_candidates"][0]["row_citation_hash"])
             self.assertTrue(details["conversation_candidates"][0]["text_sha256"])
-            self.assertEqual(
-                details["ai_service_export_parser_manifest"]["source_format"],
-                "zip-json-entry",
-            )
-            self.assertEqual(details["ai_service_export_parser_manifest"]["json_pointer_locator_count"], 2)
-            self.assertEqual(
-                details["ai_service_export_parser_manifest"]["archive_context"]["archive_entry_name"],
-                "conversations.json",
-            )
             self.assertIn("archive completeness", details["validation_guidance"])
+            self.assertEqual(details["source_format"], "zip-json-entry")
+            self.assertEqual(details["source_storage_summary"]["json_pointer_count"], 2)
+            self.assertEqual(details["archive_context"]["archive_entry_name"], "conversations.json")
 
     def test_macos_system_collector_parses_takeout_ai_export_with_json_pointer_locators(self) -> None:
         with tempfile.TemporaryDirectory() as tmp_dir:
@@ -387,19 +369,10 @@ class RapidTriageMacOsArtifactsTests(unittest.TestCase):
             self.assertTrue(all(row["text_sha256"] for row in details["conversation_candidates"]))
             self.assertTrue(all(row["row_citation_hash"] for row in details["conversation_candidates"]))
             self.assertEqual(details["source_storage_summary"]["json_pointer_count"], 2)
-            self.assertEqual(details["ai_transcript_candidate_manifest"]["json_pointer_locator_count"], 2)
-            self.assertEqual(details["ai_service_export_parser_manifest"]["json_pointer_locator_count"], 2)
-            self.assertEqual(
-                details["ai_transcript_candidate_manifest"]["export_schema_id_counts"][0]["value"],
-                "gemini:conversation-container",
-            )
-            pair_citation = details["ai_transcript_candidate_manifest"]["pair_citations"][0]
-            self.assertEqual(pair_citation["source_viewer_locators"][0]["viewer"], "json-pointer")
-            self.assertTrue(pair_citation["question_source_json_pointer"])
-            gates = {gate["gap_id"]: gate for gate in details["core_accuracy_gates"]}
-            self.assertIn("JSON pointer source locators", gates["#21"]["satisfied_checks"])
-            self.assertIn("row/text hashes for transcript candidates", gates["#21"]["satisfied_checks"])
-            self.assertIn("service export schema profile", gates["#21"]["satisfied_checks"])
+            self.assertEqual(details["source_storage_summary"]["export_schema_id_counts"][0]["value"], "gemini:conversation-container")
+            pairing = details["transcript_pairs"][0]["pairing_evidence"]
+            self.assertTrue(pairing["question_source_json_pointer"])
+            self.assertTrue(all(row["text_sha256"] for row in details["conversation_candidates"]))
 
     def test_kakaotalk_macos_collector_reports_db_openability_and_message_tables(self) -> None:
         with tempfile.TemporaryDirectory() as tmp_dir:

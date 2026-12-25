@@ -14,11 +14,9 @@ from ..registry import (
     parse_registry_hive_header,
 )
 from .constants import (
-    OS_ACCOUNT_NATIVE_CAPABILITIES,
     PARSER_VERSION,
     PROVIDER_NAME,
     SAM_BUILTIN_GROUP_RIDS,
-    SAM_BUILTIN_GROUP_SIDS,
     SAM_HIVE_NAME,
 )
 from .keys import (
@@ -30,13 +28,7 @@ from .keys import (
     is_sam_group_key_name,
 )
 from .native_sam import collect_native_sam_records
-from .review import (
-    account_privilege_deep_parse_profile,
-    os_account_report_grade_assessment,
-    os_account_validation_matrix,
-)
 from .risk import sam_account_risk_flags, sam_group_risk_flags
-from .rows import row_review
 from .values import rid_decimal
 
 
@@ -122,41 +114,6 @@ def sam_account_candidate_details(
         "native_sam_fv_decoding_available": False,
         "requires_second_parser_validation": True,
     }
-    report_grade = os_account_report_grade_assessment(
-        os_account_validation_matrix(validation_checks),
-        validation_required=True,
-        gap_ids=["#6"],
-        extra_blockers=["native-sam-account-fv-binary-decoding-required"],
-    )
-    review = row_review(
-        row_type="account",
-        artifact_scope="native-sam-account-key-candidate",
-        source_path=source_path,
-        source_hashes=source_hashes,
-        validation_checks=validation_checks,
-        report_grade=report_grade,
-        identity={
-            "user_name": user_name,
-            "rid": rid_decimal(rid_hex),
-            "rid_hex": rid_hex,
-            "cell_offset": candidate.get("cell_offset", 0),
-            "cell_size": candidate.get("cell_size", 0),
-            "allocation_status": candidate.get("allocation_status", ""),
-        },
-        evidence={
-            "candidate_role": candidate_role,
-            "nearby_rid_cell_offset": nearby_offset,
-            "last_written_at": candidate.get("last_written_at", ""),
-            "native_sam_fv_report_grade": False,
-        },
-        evidence_fields={
-            "user_name_candidate": user_name,
-            "rid_hex": rid_hex,
-            "cell_offset": candidate.get("cell_offset", 0),
-            "allocation_status": str(candidate.get("allocation_status") or ""),
-        },
-        gate_fields={"cell_offset": candidate.get("cell_offset", 0), "user_name": user_name, "rid": rid_hex},
-    )
     return {
         "parser": "windows-sam-hive-native-account-scan",
         "parser_version": PARSER_VERSION,
@@ -182,20 +139,6 @@ def sam_account_candidate_details(
         "evidence_strength": "sam-hive-key-candidate",
         "validation_required": True,
         "validation_checks": validation_checks,
-        **review,
-        "os_account_native_capabilities": OS_ACCOUNT_NATIVE_CAPABILITIES,
-        "account_privilege_deep_parse_profile": account_privilege_deep_parse_profile(
-            artifact_scope="native-sam-account-key-candidate",
-            validation_checks=validation_checks,
-            report_grade=report_grade,
-            evidence_fields={
-                "user_name_candidate": user_name,
-                "rid_hex": rid_hex,
-                "allocation_status": str(candidate.get("allocation_status") or ""),
-            },
-        ),
-        "commercial_grade_ready": False,
-        "commercial_grade_blockers": report_grade["blockers"],
         "validation_guidance": "Native SAM rows identify account-name/RID key candidates only; validate full F/V account attributes with a dedicated SAM parser before final testimony.",
         "risk_flags": risk_flags,
         "risk_score": min(100, len(risk_flags) * 20 + (20 if user_name.lower() in {"administrator", "admin"} else 0)),
@@ -228,47 +171,6 @@ def sam_group_candidate_details(
         "native_membership_reconstruction_available": False,
         "requires_sam_alias_member_binary_decoding": True,
     }
-    report_grade = os_account_report_grade_assessment(
-        os_account_validation_matrix(validation_checks),
-        validation_required=True,
-        gap_ids=["#6"],
-        extra_blockers=["native-sam-alias-member-binary-decoding-required"],
-    )
-    review = row_review(
-        row_type="group",
-        artifact_scope="native-sam-group-alias-candidate",
-        source_path=source_path,
-        source_hashes=source_hashes,
-        validation_checks=validation_checks,
-        report_grade=report_grade,
-        identity={
-            "group_name": group_name,
-            "rid": rid_decimal(alias_rid_hex),
-            "alias_rid_hex": alias_rid_hex,
-            "cell_offset": candidate.get("cell_offset", 0),
-            "cell_size": candidate.get("cell_size", 0),
-            "allocation_status": candidate.get("allocation_status", ""),
-        },
-        evidence={
-            "candidate_role": candidate_role,
-            "nearby_alias_rid_cell_offset": nearby_offset,
-            "native_membership_reconstruction_available": False,
-        },
-        evidence_fields={
-            "group_name_candidate": group_name,
-            "alias_rid_hex": alias_rid_hex,
-            "cell_offset": candidate.get("cell_offset", 0),
-            "allocation_status": str(candidate.get("allocation_status") or ""),
-        },
-        gate_fields={
-            "cell_offset": candidate.get("cell_offset", 0),
-            "group_name": group_name,
-            "rid": alias_rid_hex,
-            "group_sid_candidates": [SAM_BUILTIN_GROUP_SIDS[group_name]]
-            if group_name in SAM_BUILTIN_GROUP_SIDS
-            else [],
-        },
-    )
     return {
         "parser": "windows-sam-hive-native-group-scan",
         "parser_version": PARSER_VERSION,
@@ -293,21 +195,7 @@ def sam_group_candidate_details(
         "evidence_strength": "sam-hive-group-key-candidate",
         "validation_required": True,
         "validation_checks": validation_checks,
-        **review,
-        "os_account_native_capabilities": OS_ACCOUNT_NATIVE_CAPABILITIES,
-        "account_privilege_deep_parse_profile": account_privilege_deep_parse_profile(
-            artifact_scope="native-sam-group-alias-candidate",
-            validation_checks=validation_checks,
-            report_grade=report_grade,
-            evidence_fields={
-                "group_name_candidate": group_name,
-                "alias_rid_hex": alias_rid_hex,
-                "allocation_status": str(candidate.get("allocation_status") or ""),
-            },
-        ),
         "validation_guidance": "Native SAM group rows identify group/alias key candidates only; validate membership from alias member binary attributes with a dedicated SAM parser before final testimony.",
-        "commercial_grade_ready": False,
-        "commercial_grade_blockers": report_grade["blockers"],
         "risk_flags": risk_flags,
         "risk_score": min(100, len(risk_flags) * 20 + (20 if is_privileged_group_name(group_name) else 0)),
         "raw_preview": " ".join(part for part in [group_name, alias_rid_hex] if part),

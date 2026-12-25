@@ -10,42 +10,26 @@ from pathlib import Path
 from ....core.models import ArtifactRecord
 from ..._shared import normalize_key, parse_hex_bytes
 from ..._walk import iter_evidence_paths
-from ..common import build_forensic_review
 from ..registry.values import filetime_to_iso_ticks
 from ..registry_depth import decode_export_bytes
 from ..row_values import first_value
 from .amcache_evidence import (
     amcache_entry_evidence,
-    amcache_report_citation_manifest,
-    amcache_row_manifest,
-    amcache_schema_profile,
     amcache_schema_version_profile,
 )
 from .amcache_rows import amcache_file_id_sha1
 from .bam_dam_evidence import (
-    bam_dam_decode_profile,
     bam_dam_entry_evidence,
-    bam_dam_report_citation_manifest,
-    bam_dam_row_manifest,
 )
 from .constants import (
     EXECUTION_KEYWORDS,
-    EXECUTION_NATIVE_CAPABILITIES,
     PARSER_VERSION,
     PROVIDER_NAME,
     REGISTRY_EXPORT_EXT,
 )
-from .review import (
-    execution_analyst_review_profile,
-    execution_commercial_uplift_evidence,
-    execution_core_accuracy_gates,
-)
 from .shimcache_evidence import (
     shimcache_entry_evidence,
-    shimcache_execution_caveat_profile,
     shimcache_layout_profile,
-    shimcache_report_citation_manifest,
-    shimcache_row_manifest,
 )
 from .userassist import (
     build_userassist_schema_entry_record,
@@ -53,12 +37,8 @@ from .userassist import (
     userassist_reg_export_rows,
 )
 from .validation import (
-    execution_gap_ids,
-    execution_report_grade_assessment,
-    execution_review_goal,
     execution_risk_flags,
     execution_validation_checks,
-    execution_validation_matrix,
 )
 from .values import (
     display_name_for_execution_key,
@@ -149,22 +129,10 @@ BAM_METADATA_NAMES = frozenset({"@", "version", "sequencenumber"})
 # WHY: .reg evidence rows share one schema: all three families in this order, blank where the key is another's.
 REG_EXPORT_FAMILY_FIELDS = (
     "amcache_evidence",
-    "amcache_schema_profile",
     "amcache_schema_version_profile",
-    "amcache_row_manifest",
-    "amcache_row_manifest_hash",
-    "amcache_report_citation_manifest",
     "shimcache_evidence",
     "shimcache_layout_profile",
-    "shimcache_row_manifest",
-    "shimcache_row_manifest_hash",
-    "shimcache_execution_caveat_profile",
-    "shimcache_report_citation_manifest",
     "bam_dam_evidence",
-    "bam_dam_decode_profile",
-    "bam_dam_row_manifest",
-    "bam_dam_row_manifest_hash",
-    "bam_dam_report_citation_manifest",
 )
 
 
@@ -186,100 +154,38 @@ def execution_key_type(key: str) -> tuple[str, str]:
     return "", ""
 
 
-def amcache_reg_export_fields(
-    citation: Mapping[str, object],
+def reg_export_family_fields(
+    artifact_type: str,
+    key: str,
+    *,
+    executable_path: str,
+    timestamp: str,
+    timestamp_source: str,
+    user_sid: str,
     execution_fields: Mapping[str, object],
     decoded_values: Mapping[str, str],
-    validation_checks: Mapping[str, object],
 ) -> dict[str, object]:
-    """Amcache details of a .reg row; ``citation`` holds the row identity its manifests share."""
-    sha1 = str(execution_fields.get("sha1") or "")
-    entry = {name: citation[name] for name in ("source_format", "source_key", "executable_path", "timestamp_source")}
-    schema_version = amcache_schema_version_profile(
-        **entry,
-        execution_fields=execution_fields,
-        decoded_values=decoded_values,
-        row_cluster_evidence={},
-    )
-    manifest = amcache_row_manifest(**citation, sha1_candidates=[sha1], schema_version_profile=schema_version)
-    return {
-        "amcache_evidence": amcache_entry_evidence(
+    """``REG_EXPORT_FAMILY_FIELDS`` of a .reg row, filled for the family of ``artifact_type``."""
+    fields: dict[str, object] = {name: {} for name in REG_EXPORT_FAMILY_FIELDS}
+    entry = {"executable_path": executable_path, "timestamp_source": timestamp_source, "decoded_values": decoded_values}
+    if artifact_type == "amcache-entry":
+        entry.update(source_format="reg", source_key=key, execution_fields=execution_fields)
+        fields["amcache_evidence"] = amcache_entry_evidence(**entry, timestamp=timestamp)
+        fields["amcache_schema_version_profile"] = amcache_schema_version_profile(**entry, row_cluster_evidence={})
+    elif artifact_type == "shimcache-entry":
+        fields["shimcache_evidence"] = shimcache_entry_evidence(**entry, key=key, timestamp=timestamp)
+        fields["shimcache_layout_profile"] = shimcache_layout_profile(
             **entry,
-            execution_fields=execution_fields,
-            timestamp=citation["timestamp"],
-            decoded_values=decoded_values,
-        ),
-        "amcache_schema_profile": amcache_schema_profile(
-            source_format=citation["source_format"],
-            timestamp_source=citation["timestamp_source"],
-            validation_checks=validation_checks,
-            report_grade=citation["report_grade"],
-            executable_path=citation["executable_path"],
-            sha1=sha1,
-        ),
-        "amcache_schema_version_profile": schema_version,
-        "amcache_row_manifest": manifest,
-        "amcache_row_manifest_hash": manifest["manifest_sha256"],
-        "amcache_report_citation_manifest": amcache_report_citation_manifest(**citation, sha1_candidates=[sha1]),
-    }
-
-
-def shimcache_reg_export_fields(
-    citation: Mapping[str, object],
-    decoded_values: Mapping[str, str],
-    validation_checks: Mapping[str, object],
-) -> dict[str, object]:
-    """ShimCache details of a .reg row; ``citation`` holds the row identity its manifests share."""
-    entry = {name: citation[name] for name in ("executable_path", "timestamp", "timestamp_source")}
-    layout_profile = shimcache_layout_profile(
-        **entry,
-        source_format=citation["source_format"],
-        source_key=citation["source_key"],
-        source_offset=citation["source_offset"],
-        cache_order=None,
-        nearby_metadata_candidates=[],
-        decoded_values=decoded_values,
-    )
-    manifest = shimcache_row_manifest(**citation, cache_order=None, layout_profile=layout_profile)
-    return {
-        "shimcache_evidence": shimcache_entry_evidence(**entry, key=citation["source_key"], decoded_values=decoded_values),
-        "shimcache_layout_profile": layout_profile,
-        "shimcache_row_manifest": manifest,
-        "shimcache_row_manifest_hash": manifest["manifest_sha256"],
-        "shimcache_execution_caveat_profile": shimcache_execution_caveat_profile(
-            validation_checks=validation_checks,
-            report_grade=citation["report_grade"],
-            executable_path=citation["executable_path"],
-            timestamp=citation["timestamp"],
-        ),
-        "shimcache_report_citation_manifest": shimcache_report_citation_manifest(**citation, cache_order=None),
-    }
-
-
-def bam_dam_reg_export_fields(
-    citation: Mapping[str, object],
-    user_sid: str,
-    decoded_values: Mapping[str, str],
-    validation_checks: Mapping[str, object],
-) -> dict[str, object]:
-    """BAM/DAM details of a .reg row; ``citation`` holds the row identity its manifests share."""
-    entry = {name: citation[name] for name in ("executable_path", "timestamp", "timestamp_source")}
-    decode_profile = bam_dam_decode_profile(
-        **entry,
-        user_sid=user_sid,
-        validation_checks=validation_checks,
-        report_grade=citation["report_grade"],
-    )
-    manifest = bam_dam_row_manifest(**citation, user_sid=user_sid, decode_profile=decode_profile)
-    return {
-        "bam_dam_evidence": bam_dam_entry_evidence(
-            **entry, key=citation["source_key"], user_sid=user_sid, decoded_values=decoded_values
-        ),
-        "bam_dam_decode_profile": decode_profile,
-        "bam_dam_row_manifest": manifest,
-        "bam_dam_row_manifest_hash": manifest["manifest_sha256"],
-        "bam_dam_report_citation_manifest": bam_dam_report_citation_manifest(**citation, user_sid=user_sid),
-    }
+            timestamp=timestamp,
+            source_format="reg",
+            source_key=key,
+            source_offset=0,
+            cache_order=None,
+            nearby_metadata_candidates=[],
+        )
+    elif artifact_type == "bam-entry":
+        fields["bam_dam_evidence"] = bam_dam_entry_evidence(**entry, key=key, user_sid=user_sid, timestamp=timestamp)
+    return fields
 
 
 def build_execution_registry_record(
@@ -310,37 +216,6 @@ def build_execution_registry_record(
     metadata = execution_artifact_metadata(artifact_type)
     risk_flags = execution_risk_flags(artifact_type, executable_path, decoded_values)
     validation_checks = execution_validation_checks(artifact_type, executable_path, timestamp, decoded_values)
-    validation_matrix = execution_validation_matrix(validation_checks)
-    gap_ids = execution_gap_ids(artifact_type)
-    report_grade = execution_report_grade_assessment(
-        validation_matrix,
-        validation_required=bool(metadata["validation_required"]),
-        gap_ids=gap_ids,
-        extra_blockers=[str(item) for item in metadata.get("commercial_grade_blockers", [])],
-    )
-    citation = {
-        "source_path": source_path,
-        "source_hashes": source_hashes,
-        "source_format": "reg",
-        "source_key": key,
-        "source_index": index,
-        "executable_path": executable_path,
-        "timestamp": timestamp,
-        "timestamp_source": timestamp_source,
-        "source_offset": 0,
-        "row_cluster_evidence": {},
-        "report_grade": report_grade,
-    }
-    family_fields: dict[str, object] = {
-        name: "" if name.endswith("_hash") else {} for name in REG_EXPORT_FAMILY_FIELDS
-    }
-    if artifact_type == "amcache-entry":
-        family_fields.update(amcache_reg_export_fields(citation, execution_fields, decoded_values, validation_checks))
-    elif artifact_type == "shimcache-entry":
-        family_fields.update(shimcache_reg_export_fields(citation, decoded_values, validation_checks))
-    elif artifact_type == "bam-entry":
-        family_fields.update(bam_dam_reg_export_fields(citation, user_sid, decoded_values, validation_checks))
-    manifest_hashes = {name: value for name, value in family_fields.items() if name.endswith("_hash")}
     return ArtifactRecord(
         provider=PROVIDER_NAME,
         artifact_type=artifact_type,
@@ -364,79 +239,21 @@ def build_execution_registry_record(
             **identity,
             "file_description": execution_fields.get("file_description", ""),
             "product_name": execution_fields.get("product_name", ""),
-            **family_fields,
+            **reg_export_family_fields(
+                artifact_type,
+                key,
+                executable_path=executable_path,
+                timestamp=timestamp,
+                timestamp_source=timestamp_source,
+                user_sid=user_sid,
+                execution_fields=execution_fields,
+                decoded_values=decoded_values,
+            ),
             "evidence_strength": evidence_strength,
             "parser_confidence": metadata["parser_confidence"],
             "validation_required": metadata["validation_required"],
             "validation_guidance": metadata.get("validation_guidance", ""),
             "validation_checks": validation_checks,
-            "execution_validation_matrix": validation_matrix,
-            "execution_report_grade_assessment": report_grade,
-            "core_accuracy_gates": execution_core_accuracy_gates(
-                artifact_type,
-                {
-                    "source_path": source_path,
-                    "source_hashes": source_hashes,
-                    "source_key": key,
-                    "source_index": index,
-                    "source_format": "reg",
-                    "executable_path": executable_path,
-                    "device_path": device_path,
-                    "user_sid": user_sid,
-                    "timestamp": timestamp,
-                    "timestamp_source": timestamp_source,
-                    **identity,
-                    **manifest_hashes,
-                    "validation_checks": validation_checks,
-                    "decoded_values": decoded_values,
-                },
-            ),
-            "commercial_uplift_evidence": execution_commercial_uplift_evidence(
-                artifact_type,
-                {
-                    "source_path": source_path,
-                    "source_hashes": source_hashes,
-                    "source_key": key,
-                    "source_index": index,
-                    "source_format": "reg",
-                    **manifest_hashes,
-                    "execution_validation_matrix": validation_matrix,
-                    "execution_report_grade_assessment": report_grade,
-                },
-            ),
-            "execution_analyst_review_profile": execution_analyst_review_profile(
-                artifact_type=artifact_type,
-                source_format="reg",
-                validation_checks=validation_checks,
-                report_grade=report_grade,
-                risk_flags=risk_flags,
-                evidence_fields={
-                    "executable_path": executable_path,
-                    "device_path": device_path,
-                    "user_sid": user_sid,
-                    "timestamp": timestamp,
-                    **identity,
-                    "source_key": key,
-                    "decoded_values": decoded_values,
-                },
-            ),
-            "execution_native_capabilities": EXECUTION_NATIVE_CAPABILITIES,
-            "forensic_review": build_forensic_review(
-                gap_id=gap_ids[0],
-                artifact_goal=execution_review_goal(artifact_type),
-                primary_evidence=[
-                    f"path={executable_path}" if executable_path else "",
-                    f"timestamp={timestamp}" if timestamp else "",
-                    f"user_sid={user_sid}" if user_sid else "",
-                    f"hash={identity['sha1']}" if identity["sha1"] else "",
-                ],
-                validation_required=bool(metadata["validation_required"]),
-                report_grade_assessment=report_grade,
-                commercial_grade_ready=bool(metadata.get("commercial_grade_ready", False)),
-                caveats=[str(metadata.get("execution_caveat") or "")],
-            ),
-            "commercial_grade_ready": metadata.get("commercial_grade_ready", False),
-            "commercial_grade_blockers": report_grade["blockers"],
             "artifact_family": metadata["artifact_family"],
             "execution_caveat": metadata.get("execution_caveat", ""),
             "values": dict(sorted(decoded_values.items())),
@@ -455,8 +272,6 @@ def execution_artifact_metadata(artifact_type: str) -> dict[str, object]:
             "validation_required": True,
             "validation_guidance": "Amcache indicates program presence/install/execution-related metadata depending on source fields; validate timestamps and hashes with a dedicated parser.",
             "execution_caveat": "Amcache is not always direct proof of execution.",
-            "commercial_grade_ready": False,
-            "commercial_grade_blockers": ["native-amcache-schema-decoding-required", "timestamp-semantic-validation-required"],
         }
     if artifact_type == "shimcache-entry":
         return {
@@ -465,8 +280,6 @@ def execution_artifact_metadata(artifact_type: str) -> dict[str, object]:
             "validation_required": True,
             "validation_guidance": "ShimCache/AppCompatCache is useful for program presence/order and sometimes timestamps, but it is not direct proof of execution.",
             "execution_caveat": "Presence in ShimCache is not proof the executable ran.",
-            "commercial_grade_ready": False,
-            "commercial_grade_blockers": ["native-appcompatcache-layout-decoding-required", "os-version-specific-validation-required"],
         }
     if artifact_type == "bam-entry":
         return {
@@ -475,8 +288,6 @@ def execution_artifact_metadata(artifact_type: str) -> dict[str, object]:
             "validation_required": False,
             "validation_guidance": "BAM/DAM values commonly indicate recent execution by user SID; correlate with Prefetch, SRUM, UserAssist, and event logs.",
             "execution_caveat": "BAM/DAM should be correlated with other execution artifacts for final conclusions.",
-            "commercial_grade_ready": False,
-            "commercial_grade_blockers": ["native-system-hive-bam-decoding-required", "broad-windows-version-validation-required"],
         }
     return {"artifact_family": artifact_type, "parser_confidence": 0.74, "validation_required": False}
 

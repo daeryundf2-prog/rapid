@@ -29,7 +29,6 @@ from rapidtriage.artifacts.windows.prefetch import (
 )
 from rapidtriage.artifacts.windows.recent_files import (
     WindowsRecentFilesProvider,
-    lnk_target_context_citation_profile,
     parse_cfb_directory_entries,
     parse_destlist_metadata,
     parse_lnk_metadata_from_bytes,
@@ -450,8 +449,6 @@ class ShellLinkParserQualityTests(unittest.TestCase):
         self.assertEqual(details["environment_target"], target)
         self.assertEqual(details["target_path"], target)
         self.assertEqual(details["target_path_source"], "extra-data:environment-variable")
-        sources = lnk_target_context_citation_profile(details)["field_sources"]
-        self.assertIn({"field": "target_path", "structure": "EnvironmentVariableDataBlock", "value": target}, sources)
 
     def test_environment_path_preference_respects_disabled_tracking(self) -> None:
         target = r"%USERPROFILE%\Documents\report.txt"

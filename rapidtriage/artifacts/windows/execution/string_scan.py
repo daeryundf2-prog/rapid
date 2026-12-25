@@ -7,7 +7,7 @@ from collections.abc import Callable, Iterable, Mapping, Sequence
 
 from ....core.text_runs import ascii_runs
 from ..ese import iter_utf16le_runs
-from .constants import STRING_CANDIDATE_LIMIT
+from .constants import MAX_HIVE_STRING_SCAN_BYTES, STRING_CANDIDATE_LIMIT
 from .values import looks_like_executable_path, parse_timestamp_value
 
 
@@ -92,6 +92,9 @@ def string_candidate_fields(total: int) -> dict[str, object]:
         "string_candidate_total": total,
         "string_candidate_limit": STRING_CANDIDATE_LIMIT,
         "string_candidate_truncated": total > STRING_CANDIDATE_LIMIT,
+        "legal_limitations": [
+            f"The string scan reads at most the first {MAX_HIVE_STRING_SCAN_BYTES // (1024 * 1024)} MiB of the hive."
+        ],
         # WHY: evidence attribution: the scan covers the whole hive, so neither the key nor the entry of a string is known.
         "source_key": "",
         "source_key_status": "unknown-string-found-in-whole-hive-scan",

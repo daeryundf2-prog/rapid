@@ -4,7 +4,6 @@ from __future__ import annotations
 
 from .artifact_export import build_run_artifact_export
 from .resume_tokens import encode_source_search_resume_token
-from .search_actions import attach_search_result_source_actions
 from .source_preview import (
     build_archived_source_api_preview,
     build_directory_metadata,
@@ -28,7 +27,6 @@ from .validation_package import (
 )
 
 __all__ = [
-    "attach_search_result_source_actions",
     "build_archived_source_api_preview",
     "build_archived_source_search",
     "build_directory_metadata",

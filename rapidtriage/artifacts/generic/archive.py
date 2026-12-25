@@ -62,12 +62,6 @@ def collect_archive_inventory(root: Path) -> Iterable[ArtifactRecord]:
                 "coverage_status": profile.get("analysis_status", "archive-inventory"),
                 "archive_review_profile": archive_review_profile(profile),
                 "validation_required": True,
-                "commercial_grade_ready": False,
-                "commercial_grade_blockers": [
-                    "archive-recursive-extraction-sandbox-required",
-                    "password-candidate-workflow-not-implemented",
-                    "archive-family-trusted-parser-diff-required",
-                ],
                 "risk_flags": risk_flags,
             },
         )
@@ -441,11 +435,6 @@ def archive_review_profile(profile: Mapping[str, object]) -> dict[str, object]:
             "archive-content-review-without-extraction",
             "password-success-or-decryption",
             "malicious-intent",
-        ],
-        "report_blockers": [
-            "sandboxed-recursive-extraction-required",
-            "entry-hash-manifest-required",
-            "trusted-archive-parser-diff-required",
         ],
     }
 

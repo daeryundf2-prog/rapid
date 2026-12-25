@@ -5,14 +5,8 @@ from __future__ import annotations
 import re
 from collections.abc import Mapping, Sequence
 
-from ..._shared import stable_json_sha256_lossy
 from .constants import (
     AMCACHE_ROW_CLUSTER_WINDOW_BYTES,
-    EXECUTION_DIFF_COMPARE_FIELDS,
-    EXECUTION_NATIVE_CAPABILITIES,
-    MAX_NATIVE_AMCACHE_SCAN_BYTES,
-    PARSER_VERSION,
-    QC_PREP_EXECUTION_ITEM_NUMBERS,
 )
 from .string_scan import (
     cluster_offsets,
@@ -21,11 +15,6 @@ from .string_scan import (
     nearby_offsets,
     nearby_timestamps,
     occurrence_window_lookup,
-)
-from .validation import (
-    execution_artifact_validation_profile,
-    execution_diff_required_fields,
-    execution_reportability_decision,
 )
 from .values import (
     display_name_for_execution_key,
@@ -72,91 +61,6 @@ def amcache_entry_evidence(
         "source_value_names": sorted(str(key) for key in decoded_values),
         "source_value_count": len(decoded_values),
         "execution_caveat": "Amcache supports program presence/install/execution-related pivots but is not standalone proof of execution.",
-        "report_grade_ready": False,
-        "validation_required": True,
-    }
-
-
-def amcache_schema_profile(
-    *,
-    source_format: str,
-    timestamp_source: str,
-    validation_checks: Mapping[str, object],
-    report_grade: Mapping[str, object],
-    executable_path: str,
-    sha1: str,
-) -> dict[str, object]:
-    reportability_decision = execution_reportability_decision(
-        artifact_type="amcache-entry",
-        artifact_scope="amcache-reg-export" if source_format == "reg" else "amcache-native-hive",
-        report_grade=report_grade,
-        validation_checks=validation_checks,
-    )
-    return {
-        "profile_version": "amcache-schema-v1",
-        "commercial_batch_id": "commercial-uplift-011-015",
-        "readiness_item_number": 15,
-        "qc_prep_item_number": QC_PREP_EXECUTION_ITEM_NUMBERS["amcache-entry"],
-        "qc_prep_item_goal": "Deepen Amcache schema/version decoding and timestamp semantics.",
-        "commercial_gap_id": "#7",
-        "artifact_family": "amcache",
-        "source_format": source_format,
-        "current_decode_level": "reg-export-mapping" if source_format == "reg" else "native-string-pivot-only",
-        "qc_prep_contract": {
-            "implemented": [
-                "reg-export Amcache row mapping",
-                "native Amcache.hve bounded path/hash string pivots",
-                "path, SHA1, publisher, product, description, and timestamp-source normalization",
-                "row citation manifest and reportability decision",
-            ],
-            "usable_outputs": ["amcache-entry", "amcache-hive"],
-            "validated_by_current_tests": [
-                "trusted AmcacheParser-style row diff helper",
-                "metadata mismatch blocking",
-                "timestamp-source and not-standalone-execution wording",
-            ],
-            "not_report_grade_until": [
-                "native Amcache schema row decoder is implemented by Windows build",
-                "timestamp semantics are validated with known-answer fixtures",
-                "trusted parser diffs are attached for the case evidence",
-            ],
-        },
-        "schema_components": {
-            "inventory_application_file": True,
-            "inventory_application": True,
-            "root_file_paths": bool(executable_path),
-            "sha1_candidates": bool(sha1 or validation_checks.get("has_hash_candidates")),
-            "native_schema_row_decode": bool(EXECUTION_NATIVE_CAPABILITIES["native_amcache_schema_decode"]),
-            "timestamp_semantics_validated": timestamp_source not in {"", "not_available_native_string_pivot"}
-            and not bool(validation_checks.get("requires_second_parser_validation")),
-        },
-        "timestamp_semantics": amcache_timestamp_semantics(timestamp_source, source_format),
-        "reportability_decision": reportability_decision,
-        "evidence_fields": {
-            "executable_path": executable_path,
-            "sha1": sha1,
-            "timestamp_source": timestamp_source,
-        },
-        "execution_artifact_validation_profile": execution_artifact_validation_profile(
-            artifact_family="amcache",
-            validation_checks=validation_checks,
-            report_grade=report_grade,
-            evidence_fields={
-                "executable_path": executable_path,
-                "sha1": sha1,
-                "timestamp_source": timestamp_source,
-            },
-        ),
-        "required_independent_checks": [
-            "validate Amcache.hve schema map by Windows build",
-            "decode row-level timestamps and distinguish install/presence/execution-related semantics",
-            "cross-check hash/path with MFT, Prefetch, BAM/DAM, UserAssist, and event logs",
-            "run known-answer fixtures for AmcacheParser/RECmd parity",
-        ],
-        "standalone_execution_proof": False,
-        "report_grade_ready": bool(report_grade.get("report_grade_ready")),
-        "commercial_grade_ready": False,
-        "commercial_grade_blockers": list(report_grade.get("blockers") or []),
     }
 
 
@@ -179,9 +83,6 @@ def amcache_hive_evidence(
         "row_cluster_status": "bounded-nearby-string-clusters" if cluster_rows else "not-available",
         "row_cluster_window_bytes": AMCACHE_ROW_CLUSTER_WINDOW_BYTES,
         "string_sample_count": min(len(strings), 25),
-        "report_grade_ready": False,
-        "validation_required": True,
-        "commercial_grade_blockers": ["native-amcache-schema-decoding-required", "row-level-timestamp-extraction-required"],
     }
 
 
@@ -189,8 +90,6 @@ def amcache_row_cluster_evidence(cluster: Mapping[str, object]) -> dict[str, obj
     if not cluster:
         return {
             "cluster_status": "not-available",
-            "validation_required": True,
-            "report_grade_ready": False,
         }
     return {
         "cluster_status": "bounded-nearby-string-cluster",
@@ -206,119 +105,11 @@ def amcache_row_cluster_evidence(cluster: Mapping[str, object]) -> dict[str, obj
         "row_level_timestamp_status": (
             "nearby-string-timestamp-candidate" if cluster.get("timestamp_candidates") else "not-row-decoded"
         ),
-        "validation_required": True,
-        "report_grade_ready": False,
         "reportability_warning": (
             "Nearby Amcache strings preserve review pivots, not decoded InventoryApplicationFile row semantics. "
             "Validate with AmcacheParser/RECmd before report-grade use."
         ),
     }
-
-
-def amcache_report_citation_manifest(
-    *,
-    source_path: str,
-    source_hashes: Mapping[str, str],
-    source_format: str,
-    source_key: str,
-    source_index: int,
-    executable_path: str,
-    sha1_candidates: Sequence[str],
-    timestamp: str,
-    timestamp_source: str,
-    source_offset: int,
-    row_cluster_evidence: Mapping[str, object],
-    report_grade: Mapping[str, object],
-) -> dict[str, object]:
-    normalized_path = normalize_execution_path(executable_path)
-    row_identity = {
-        "source_format": source_format,
-        "source_key": source_key,
-        "source_index": source_index,
-        "executable_path": executable_path,
-        "normalized_path": normalized_path,
-        "file_name": execution_file_name(executable_path),
-        "sha1_candidates": sorted({str(value).lower() for value in sha1_candidates if str(value)}),
-        "timestamp": timestamp,
-        "timestamp_source": timestamp_source,
-        "timestamp_semantics": amcache_timestamp_semantics(timestamp_source, source_format),
-        "source_offset": source_offset,
-    }
-    citation_refs: list[dict[str, object]] = [
-        {
-            "kind": "amcache-source",
-            "ref_id": "amcache-source",
-            "source_path": source_path,
-            "source_sha256": source_hashes.get("sha256", ""),
-            "source_format": source_format,
-            "source_viewer_locator": {
-                "viewer": "registry-export" if source_format == "reg" else "source-hex",
-                "source_key": source_key,
-                "source_offset": source_offset,
-            },
-        },
-        {
-            "kind": "amcache-program-identity",
-            "ref_id": "amcache-program-identity",
-            "normalized_path_sha256": stable_json_sha256_lossy(normalized_path),
-            "sha1_candidates": row_identity["sha1_candidates"],
-            "file_name": row_identity["file_name"],
-        },
-        {
-            "kind": "amcache-timestamp-semantics",
-            "ref_id": "amcache-timestamp-semantics",
-            "timestamp": timestamp,
-            "timestamp_source": timestamp_source,
-            "timestamp_semantics": row_identity["timestamp_semantics"],
-            "standalone_execution_proof": False,
-        },
-    ]
-    if row_cluster_evidence:
-        citation_refs.append(
-            {
-                "kind": "amcache-row-cluster",
-                "ref_id": "amcache-row-cluster",
-                "cluster_status": row_cluster_evidence.get("cluster_status", ""),
-                "source_offset": row_cluster_evidence.get("source_offset", source_offset),
-                "cluster_window_bytes": row_cluster_evidence.get("cluster_window_bytes", 0),
-                "nearby_string_count": row_cluster_evidence.get("nearby_string_count", 0),
-                "nearby_offsets": list(row_cluster_evidence.get("nearby_offsets") or [])[:25],
-                "source_viewer_locator": {
-                    "viewer": "source-hex",
-                    "source_offset": row_cluster_evidence.get("source_offset", source_offset),
-                    "length": row_cluster_evidence.get("cluster_window_bytes", AMCACHE_ROW_CLUSTER_WINDOW_BYTES),
-                },
-            }
-        )
-    manifest: dict[str, object] = {
-        "manifest_version": "amcache-report-citation-manifest-v1",
-        "parser_version": PARSER_VERSION,
-        "artifact_type": "amcache-entry",
-        "source": {
-            "path": source_path,
-            "sha256": source_hashes.get("sha256", ""),
-            "format": source_format,
-        },
-        "row_identity": row_identity,
-        "row_identity_hash": stable_json_sha256_lossy(row_identity),
-        "citation_refs": citation_refs,
-        "citation_ref_count": len(citation_refs),
-        "validation_summary": {
-            "report_grade_status": str(report_grade.get("status") or ""),
-            "commercial_gap_ids": list(report_grade.get("commercial_gap_ids") or ["#7"]),
-            "timestamp_semantics_validated": False,
-            "native_schema_decode_available": bool(EXECUTION_NATIVE_CAPABILITIES["native_amcache_schema_decode"]),
-        },
-        "reportability": {
-            "allowed_use": "program-presence-install-execution-related-pivot",
-            "standalone_execution_proof": False,
-            "ready_for_court_report": bool(report_grade.get("report_grade_ready")),
-            "validation_required": not bool(report_grade.get("report_grade_ready")),
-            "blockers": list(report_grade.get("blockers") or []),
-        },
-    }
-    manifest["manifest_sha256"] = stable_json_sha256_lossy(manifest)
-    return manifest
 
 
 def amcache_schema_version_profile(
@@ -390,7 +181,6 @@ def amcache_schema_version_profile(
 
     return {
         "profile_version": "amcache-schema-version-profile-v1",
-        "commercial_gap_id": "#7",
         "source_format": source_format,
         "source_key": source_key,
         "detected_schema_family": schema_family,
@@ -403,104 +193,7 @@ def amcache_schema_version_profile(
         "timestamp_semantics": amcache_timestamp_semantics(timestamp_source, source_format),
         "row_cluster_status": str(row_cluster_evidence.get("cluster_status") or "not-available"),
         "confidence": round(min(confidence, 0.9), 2),
-        "validation_required": True,
-        "schema_decode_available": bool(EXECUTION_NATIVE_CAPABILITIES["native_amcache_schema_decode"]),
-        "commercial_grade_blockers": sorted(
-            {
-                "native-amcache-schema-decoding-required",
-                "amcache-windows-version-schema-map-required",
-                "amcache-timestamp-semantics-validation-required",
-            }
-        ),
     }
-
-
-def amcache_row_manifest(
-    *,
-    source_path: str,
-    source_hashes: Mapping[str, str],
-    source_format: str,
-    source_key: str,
-    source_index: int,
-    executable_path: str,
-    sha1_candidates: Sequence[str],
-    timestamp: str,
-    timestamp_source: str,
-    source_offset: int,
-    row_cluster_evidence: Mapping[str, object],
-    schema_version_profile: Mapping[str, object],
-    report_grade: Mapping[str, object],
-) -> dict[str, object]:
-    required_fields = execution_diff_required_fields("amcache")
-    row_identity = {
-        "source_format": source_format,
-        "source_key": source_key,
-        "source_index": source_index,
-        "source_offset": source_offset,
-        "executable_path": executable_path,
-        "normalized_path": normalize_execution_path(executable_path),
-        "file_name": execution_file_name(executable_path),
-        "sha1_candidates": sorted({str(value).lower() for value in sha1_candidates if str(value)}),
-        "timestamp": timestamp,
-        "timestamp_source": timestamp_source,
-        "timestamp_semantics": amcache_timestamp_semantics(timestamp_source, source_format),
-    }
-    row_manifest: dict[str, object] = {
-        "manifest_version": "amcache-row-manifest-v1",
-        "parser_version": PARSER_VERSION,
-        "commercial_gap_id": "#7",
-        "artifact_type": "amcache-entry",
-        "source": {
-            "path": source_path,
-            "sha256": source_hashes.get("sha256", ""),
-            "format": source_format,
-        },
-        "row_identity": row_identity,
-        "row_identity_hash": stable_json_sha256_lossy(row_identity),
-        "schema_version_profile": dict(schema_version_profile),
-        "source_viewer_locator": {
-            "viewer": "registry-export" if source_format == "reg" else "source-hex",
-            "source_key": source_key,
-            "source_offset": source_offset,
-            "length": row_cluster_evidence.get("cluster_window_bytes", AMCACHE_ROW_CLUSTER_WINDOW_BYTES)
-            if row_cluster_evidence
-            else 0,
-        },
-        "trusted_diff_contract": {
-            "profile_version": "execution-artifact-trusted-diff-v1",
-            "artifact_family": "amcache",
-            "compare_fields": list(EXECUTION_DIFF_COMPARE_FIELDS),
-            "required_fields": required_fields,
-        },
-        "validation_summary": {
-            "report_grade_status": str(report_grade.get("status") or ""),
-            "commercial_gap_ids": list(report_grade.get("commercial_gap_ids") or ["#7"]),
-            "native_schema_decode_available": bool(EXECUTION_NATIVE_CAPABILITIES["native_amcache_schema_decode"]),
-            "trusted_parser_diff_required": True,
-            "timestamp_semantics_validated": False,
-            "row_cluster_status": str(row_cluster_evidence.get("cluster_status") or "not-available"),
-        },
-        "reportability": {
-            "allowed_use": "program-presence-install-execution-related-pivot",
-            "standalone_execution_proof": False,
-            "ready_for_court_report": bool(report_grade.get("report_grade_ready")),
-            "validation_required": not bool(report_grade.get("report_grade_ready")),
-            "blockers": sorted(
-                set(str(item) for item in report_grade.get("blockers") or [])
-                | {
-                    "amcache-timestamp-semantics-validation-required",
-                    "amcache-trusted-parser-diff-required",
-                }
-            ),
-        },
-        "large_data_controls": {
-            "bounded_native_string_scan_bytes": MAX_NATIVE_AMCACHE_SCAN_BYTES,
-            "row_cluster_window_bytes": AMCACHE_ROW_CLUSTER_WINDOW_BYTES,
-            "native_row_decode_required_for_commercial_claims": True,
-        },
-    }
-    row_manifest["manifest_sha256"] = stable_json_sha256_lossy(row_manifest)
-    return row_manifest
 
 
 def amcache_timestamp_semantics(timestamp_source: str, source_format: str) -> str:

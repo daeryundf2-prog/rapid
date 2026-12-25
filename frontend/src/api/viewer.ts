@@ -110,7 +110,6 @@ export interface ImagePreviewPayload {
   translation_sidecar?: ImageSidecar;
   refused_sidecar_links?: string[];
   korean_ocr_translation_profile?: { has_ocr_sidecar?: boolean; has_translation_sidecar?: boolean };
-  gallery_review?: { tag_suggestions?: string[] };
   error?: string;
 }
 

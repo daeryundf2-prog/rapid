@@ -75,10 +75,8 @@ class IndependentReferenceTests(unittest.TestCase):
                     backlog_items=[1],
                     tool_versions={"evtxecmd": "1.5.0.0"},
                 )
-                assessment = report["cross_tool_validation_assessment"]
                 self.assertEqual(report["status"], "pass")
-                self.assertFalse(assessment["ready_for_validated_gate"])
-                self.assertEqual(assessment["validated_missing"], ["참조 파일이 Rapid가 만든 결과 파일임"])
+                self.assertEqual(report["validated_missing"], ["참조 파일이 Rapid가 만든 결과 파일임"])
 
 
 if __name__ == "__main__":

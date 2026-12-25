@@ -285,11 +285,6 @@ def _steganography_profile(
             "malicious intent",
             "steganography tool usage",
         ],
-        "report_blockers": [
-            "validated-stego-tool-diff-required",
-            "manual-review-of-trailing-bytes-required",
-            "known-answer-stego-corpus-required",
-        ],
     }
 
 
@@ -327,11 +322,6 @@ def _authenticity_profile(classification: Mapping[str, object], scan: _MediaScan
         "suspicion_level": suspicion_level,
         "candidate_only": True,
         "validation_status": "triage-suspicion-not-proof",
-        "report_blockers": [
-            "validated-media-authenticity-model-required",
-            "model-version-and-threshold-not-available",
-            "known-answer-deepfake-manipulation-corpus-required",
-        ],
     }
 
 

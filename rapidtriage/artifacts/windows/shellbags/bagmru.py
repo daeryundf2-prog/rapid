@@ -14,7 +14,7 @@ from ..registry import (
     hive_hint_from_path,
     registry_transaction_log_evidence,
 )
-from .constants import PARSER_VERSION, SHELLBAG_BLOCKERS
+from .constants import PARSER_VERSION
 from .shell_items import decode_shell_item_entry, join_shell_path, split_shell_item_list
 
 # ---------------------------------------------------------------------------
@@ -339,8 +339,6 @@ def _shellbag_entry_record(
             "shellitem_value_present": bagmru_root or item_value is not None,
             "shellitem_decoded": decoded_ok,
         },
-        "commercial_grade_ready": False,
-        "commercial_grade_blockers": list(SHELLBAG_BLOCKERS),
         "raw_preview": shell_path or full_key_path,
     }
     return ArtifactRecord(
