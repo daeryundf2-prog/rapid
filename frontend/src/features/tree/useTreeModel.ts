@@ -1,5 +1,5 @@
 import { useQuery, useQueryClient } from "@tanstack/react-query";
-import { useCallback, useEffect, useMemo, useRef } from "react";
+import { useEffect, useMemo, useRef } from "react";
 import { getReviewCounts, listSavedSearches } from "../../api/caseDb";
 import { getRunDashboard } from "../../api/dashboard";
 import { getRunSummary, getRunTree, type RunTreeLive } from "../../api/runs";
@@ -85,12 +85,10 @@ export function useTreeData(runId: string | null) {
   }, [runId, live.active, queryClient]);
   const rawError = tree.error ?? summary.error ?? null;
   const error = rawError instanceof Error ? rawError : rawError ? new Error(String(rawError)) : null;
-  const refetchTree = tree.refetch;
-  const refetchSummary = summary.refetch;
-  const refetch = useCallback(() => {
-    void refetchTree();
-    void refetchSummary();
-  }, [refetchTree, refetchSummary]);
+  const refetch = () => {
+    void tree.refetch();
+    void summary.refetch();
+  };
   return {
     live,
     analyses: analyses.unavailable || analyses.loading ? undefined : analyses.analyses,
@@ -110,10 +108,6 @@ export function useTreeData(runId: string | null) {
      */
     treeSettled: !enabled || (!tree.isPending && !summary.isPending && !analyses.loading),
   };
-}
-
-export function useTreeModel(runId: string | null): TreeModelNode[] {
-  return useTreeState(runId).model;
 }
 
 /** Tree nodes plus the first-load flag (EvidenceTree shows a loading line, X18). */

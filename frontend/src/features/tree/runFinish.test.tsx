@@ -9,7 +9,7 @@ import { RUNS_QUERY_KEY, type RunWithProgress } from "../../api/runsProgress";
 import { EMPTY_CATALOG_FOR_TESTS, normalizeCatalog, setCatalog } from "../flags/catalog";
 import { installFetch, jsonResponse, queryWrapper } from "../grid/testSupport";
 import { findTreeNode } from "./model/questions";
-import { RUN_FINISH_QUERY_KEYS, useTreeData, useTreeModel } from "./useTreeModel";
+import { RUN_FINISH_QUERY_KEYS, useTreeData, useTreeState } from "./useTreeModel";
 
 afterEach(() => {
   cleanup();
@@ -63,7 +63,7 @@ describe("tree model of an idle run", () => {
         }),
     });
     const { wrapper } = queryWrapper();
-    const { result } = renderHook(() => useTreeModel("r1"), { wrapper });
+    const { result } = renderHook(() => useTreeState("r1").model, { wrapper });
     await waitFor(() => expect(result.current.find((node) => node.id === "flags")?.count).toBe(2));
     expect(findTreeNode(result.current, "flags:rule:x.rule")).toBeUndefined();
 

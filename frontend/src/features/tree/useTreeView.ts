@@ -1,4 +1,4 @@
-import { useCallback, useEffect, useMemo, useState } from "react";
+import { useEffect, useMemo, useState } from "react";
 import { useAppStore } from "../../state/store";
 import { targetKey } from "./domains";
 import { filterEmptyNodes } from "./model";
@@ -28,10 +28,7 @@ export function useTreeView(runId: string, fullModel: TreeModelNode[]) {
       ? targetKey({ ...s.route, collection: s.route.collection })
       : "",
   );
-  const selected = useMemo(
-    () => (routeKey ? selectedNode(fullModel, routeKey) : null),
-    [fullModel, routeKey],
-  );
+  const selected = routeKey ? selectedNode(fullModel, routeKey) : null;
   const selectedId = selected?.id ?? null;
   const reveal = useMemo(() => {
     const ids = new Set<string>(searchView?.keep ?? []);
@@ -54,43 +51,34 @@ export function useTreeView(runId: string, fullModel: TreeModelNode[]) {
     closed: new Set(),
   });
   const searchClosed = searchToggled.needle === needle ? searchToggled.closed : null;
-  const isNodeOpen = useCallback(
-    (id: string) =>
-      searchView ? (expanded.has(id) || searchView.open.has(id)) && !searchClosed?.has(id) : expanded.has(id),
-    [expanded, searchView, searchClosed],
-  );
+  const isNodeOpen = (id: string) =>
+    searchView ? (expanded.has(id) || searchView.open.has(id)) && !searchClosed?.has(id) : expanded.has(id);
   const hasShownChildren = (node: TreeModelNode) =>
     searchView
       ? Boolean(node.children?.some((child) => searchView.keep.has(child.id)))
       : Boolean(node.children?.length);
-  const visible = useMemo(
-    () => visibleNodes(model, expanded, searchView, searchClosed),
-    [model, expanded, searchView, searchClosed],
-  );
+  const visible = visibleNodes(model, expanded, searchView, searchClosed);
 
-  const toggle = useCallback(
-    (id: string, open: boolean) => {
-      if (searchView) {
-        setSearchToggled((prev) => {
-          const next = new Set(prev.needle === needle ? prev.closed : undefined);
-          if (open) next.delete(id);
-          else next.add(id);
-          return { needle, closed: next };
-        });
-        if (open && !searchView.open.has(id)) {
-          setExpanded((prev) => (prev.has(id) ? prev : new Set([...prev, id])));
-        }
-        return;
-      }
-      setExpanded((prev) => {
-        const next = new Set(prev);
-        if (open) next.add(id);
-        else next.delete(id);
-        return next;
+  const toggle = (id: string, open: boolean) => {
+    if (searchView) {
+      setSearchToggled((prev) => {
+        const next = new Set(prev.needle === needle ? prev.closed : undefined);
+        if (open) next.delete(id);
+        else next.add(id);
+        return { needle, closed: next };
       });
-    },
-    [searchView, needle],
-  );
+      if (open && !searchView.open.has(id)) {
+        setExpanded((prev) => (prev.has(id) ? prev : new Set([...prev, id])));
+      }
+      return;
+    }
+    setExpanded((prev) => {
+      const next = new Set(prev);
+      if (open) next.add(id);
+      else next.delete(id);
+      return next;
+    });
+  };
 
   // Open the domain (and group, e.g. 실행 흔적 › Amcache) that holds the selected node (deep links, 결과 보기 →).
   // Only a new selection or place opens it: new counts leave a group the examiner folded closed.
