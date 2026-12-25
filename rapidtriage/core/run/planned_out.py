@@ -93,17 +93,15 @@ def planned_out_docs_payload(
     scan_input_root: InputRoot,
     keywords: Sequence[str],
     *,
-    index_output: Path | None,
     manifest: Mapping[str, object],
     status: str,
     reason: str | None,
 ) -> dict[str, object]:
-    """Zero-candidate docs payload (and an empty docs index at ``index_output`` when one was asked for)."""
+    """Zero-candidate docs payload."""
     with tempfile.TemporaryDirectory(prefix="rapidtriage-planned-out-") as empty:
         payload = run_docs_search(
             derive_child_input_root(scan_input_root, Path(empty)),
             keywords,
-            index_output=index_output,
             manifest=manifest,
         )
     payload["root"] = str(scan_input_root.root_path)
@@ -253,7 +251,6 @@ OPTION_REASONS = frozenset({"옵션 꺼짐", "케이스 DB 꺼짐", "폴더 입�
 STEP_TASKS = {
     "manifest": "manifest",
     "docs": "docs",
-    "docs-index": "docs",
     "files": "files",
     "docs-extract": "docs-extract",
     "files-extract": "files-extract",

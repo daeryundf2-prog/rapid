@@ -33,8 +33,6 @@ _PART_DEFAULTS = {
     },
     "/api/runs/{run_id}/source-hex-range": {"offset": "0", "length": "256"},
 }
-# WHY: this route names no file in its path or query, so the record names the run output artifact it hands out.
-_ROUTE_FILES = {"/api/runs/{run_id}/report": "report"}
 # WHY: the app log is bounded in bytes; one refused-token line in this time cannot push older lines out of it.
 REFUSED_LOG_SECONDS = 60.0
 
@@ -61,7 +59,7 @@ class DownloadLog:
             "run_id": params.get("run_id"),
             "route": route,
             "file": request.query_params.get("path") or params.get("output_name") or params.get("name")
-            or params.get("format_name") or _ROUTE_FILES.get(route),
+            or params.get("format_name"),
             **{
                 name: ",".join(request.query_params.getlist(name)) or default
                 for name, default in _PART_DEFAULTS.get(route, {}).items()

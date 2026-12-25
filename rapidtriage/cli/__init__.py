@@ -47,6 +47,20 @@ HANDLERS = {
 }
 
 
+REMOVED_INDEX_OPTIONS = {"run": "--docs-index", "docs": "--index-output"}
+REMOVED_INDEX_NOTICE = (
+    "문서 색인 파일(--docs-index, --index-output, docs-index-search)은 없어졌습니다. "
+    "사건 검색을 쓰세요: `rapidtriage case-search` 또는 콘솔의 검색 화면."
+)
+
+
+def _asks_for_removed_index(words: list[str]) -> bool:
+    """Whether the command line names the word index file that runs wrote up to 2026-12-25."""
+    command = next((word for word in words if word in HANDLERS or word == "docs-index-search"), "")
+    option = REMOVED_INDEX_OPTIONS.get(command)
+    return command == "docs-index-search" or any(word.partition("=")[0] == option for word in words)
+
+
 def _use_utf8_streams() -> None:
     # Emit UTF-8 regardless of the console codec (cp1252 CI consoles crash on
     # non-ASCII evidence text such as Korean filenames and arrow glyphs).
@@ -57,6 +71,9 @@ def _use_utf8_streams() -> None:
 
 def main(argv=None) -> int:
     _use_utf8_streams()
+    if _asks_for_removed_index(sys.argv[1:] if argv is None else list(argv)):
+        print(REMOVED_INDEX_NOTICE, file=sys.stderr)
+        return 2
     parser = build_parser()
     args = parser.parse_args(argv)
     if getattr(args, "registry_engine", None):

@@ -1,4 +1,4 @@
-"""Artifact row and columnar sidecar routes."""
+"""Artifact row routes."""
 
 from __future__ import annotations
 
@@ -6,16 +6,14 @@ from dataclasses import replace
 
 from fastapi import APIRouter, Depends, HTTPException, Query
 
-from ....core.columnar_store import query_columnar_artifact_records
 from ....core.jobs import RunJobStore
 from ..artifact_family import FamilySelection
 from ..artifact_filter import normalize_channel_filter, parse_field_filters
 from ..artifact_sort import StaleSortIndex
-from ..finished_runs import get_finished_job
-from ..helpers import get_job, get_output_path, run_output_dir_or_none
+from ..helpers import get_job, run_output_dir_or_none
 from ..list_view import parse_view
 from ..pagination import DEFAULT_PAGE_LIMIT, MAX_PAGE_LIMIT
-from ..query_filters import strict_query_filters, with_applied_filters
+from ..query_filters import strict_query_filters
 from ..row_conditions import RowConditions
 from ..text_filter import parse_text_query_or_422
 from ..triage_flags import flags_join, is_flags_sort, parse_flag_query
@@ -292,51 +290,3 @@ def register_artifact_routes(router: APIRouter, store: RunJobStore) -> None:
         if sort_key:
             response["sort_supported"] = _sort_supported(artifacts)
         return _artifacts_list_view(response) if list_view else response
-
-
-def register_columnar_routes(router: APIRouter, store: RunJobStore) -> None:
-    """Rows of the optional Parquet sidecar."""
-
-    @router.get("/api/runs/{run_id}/columnar-artifacts")
-    def get_run_columnar_artifacts(
-        run_id: str,
-        offset: int = Query(0, ge=0),
-        limit: int = Query(200, ge=1, le=1000),
-        artifact_family: str | None = Query(default=None),
-        artifact_type: str | None = Query(default=None),
-        keyword: str | None = Query(default=None),
-        applied_filters: dict[str, list[str]] = Depends(strict_query_filters),
-    ) -> dict[str, object]:
-        """Query the opt-in columnar sidecar Parquet with bounded pagination.
-
-        Serves the run's ``columnar_artifacts`` output through DuckDB with
-        parameterized family/type/keyword filters. When the sidecar was not
-        produced (no ``--columnar-store``) the endpoint 404s on the missing
-        output; when duckdb is not installed it returns 200 with
-        ``status=skipped`` so callers fall back to the JSONL/JSON outputs.
-        An undeclared query parameter is a Korean 422; ``applied_filters`` echoes the filters.
-        """
-        get_finished_job(store, run_id)
-        try:
-            path = get_output_path(store, run_id, "columnar_artifacts")
-        except HTTPException as exc:
-            if exc.status_code == 404:
-                raise HTTPException(
-                    status_code=404,
-                    detail=(
-                        "run output not found: columnar_artifacts; "
-                        "rerun 'rapidtriage run --columnar-store' to produce the sidecar"
-                    ),
-                ) from exc
-            raise
-        return with_applied_filters(
-            query_columnar_artifact_records(
-                parquet_path=path,
-                offset=offset,
-                limit=limit,
-                artifact_family=artifact_family,
-                artifact_type=artifact_type,
-                keyword=keyword,
-            ),
-            applied_filters,
-        )

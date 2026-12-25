@@ -17,7 +17,7 @@ from ..helpers import (
 
 
 def register_document_commands(sub: argparse._SubParsersAction) -> None:
-    """docs, docs-index-search and manifest."""
+    """docs and manifest."""
     docs = sub.add_parser(
         "docs",
         help="Search document bodies for keywords and save JSON output",
@@ -28,7 +28,6 @@ def register_document_commands(sub: argparse._SubParsersAction) -> None:
             Examples:
               rapidtriage docs . -k incident -k registry --output rapidtriage-docs.json
               rapidtriage docs /cases/image-mount -k password --limit 250 --output docs-hits.json
-              rapidtriage docs /cases/image-mount -k password --index-output docs-index.json
             """
         ),
     )
@@ -36,30 +35,9 @@ def register_document_commands(sub: argparse._SubParsersAction) -> None:
     docs.add_argument("--input-kind", choices=SUPPORTED_INPUT_ROOT_KINDS, help="Override input root kind")
     docs.add_argument("-k", "--keyword", action="append", required=True, help="Keyword to search for")
     docs.add_argument("--output", default="rapidtriage-docs.json", help="JSON output path")
-    docs.add_argument("--index-output", help="Optional processed-text inverted index JSON sidecar")
     docs.add_argument("--limit", type=int, default=0, help="Stop after scanning N candidates (0 means all)")
     add_media_hash_argument(docs)
     add_rules_argument(docs)
-
-    docs_index_search = sub.add_parser(
-        "docs-index-search",
-        help="Query a processed-text docs-index sidecar without re-extracting document text",
-        description="Query a processed-text docs-index sidecar without re-extracting document text",
-        formatter_class=argparse.RawDescriptionHelpFormatter,
-        epilog=textwrap.dedent(
-            """\
-            Examples:
-              rapidtriage docs-index-search rapidtriage-docs-index.json -k password
-              rapidtriage docs-index-search rapidtriage-docs-index.json incident credential --limit 100 --json
-            """
-        ),
-    )
-    docs_index_search.add_argument("index", help="Path to a docs-index JSON sidecar")
-    docs_index_search.add_argument("terms", nargs="*", help="Optional positional query terms")
-    docs_index_search.add_argument("-k", "--keyword", action="append", help="Keyword or term to search")
-    docs_index_search.add_argument("--limit", type=int, default=500, help="Maximum result rows to return (capped at 5000)")
-    docs_index_search.add_argument("--output", default="rapidtriage-docs-index-search.json", help="JSON output path")
-    docs_index_search.add_argument("--json", action="store_true", help="Print JSON payload to stdout")
 
     manifest = sub.add_parser(
         "manifest",

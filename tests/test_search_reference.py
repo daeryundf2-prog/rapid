@@ -60,7 +60,7 @@ class UnifiedSearchReferenceTests(unittest.TestCase):
         return summary
 
     def found(self, summary: dict[str, object], keyword: str) -> set[int]:
-        result = run_unified_search(summary, [keyword], sources=["artifacts"], limit=0, include_ocr=False, include_analysis=False, scan_budget_seconds=0)
+        result = run_unified_search(summary, [keyword], sources=["artifacts"], limit=0, include_ocr=False, scan_budget_seconds=0)
         self.assertEqual(result["backend"], "fts", result.get("index_error"))
         return {int(match["pointer"].rsplit("/", 1)[1]) for match in result["matches"]}
 
@@ -207,7 +207,7 @@ class CaseSearchReferenceTests(unittest.TestCase):
                     self.assertEqual(result["summary"]["match_count"], expected)
 
     def found_web(self, summary: dict[str, object], keyword: str) -> list[object]:
-        result = run_unified_search(summary, [keyword], sources=["web"], include_ocr=False, include_analysis=False)
+        result = run_unified_search(summary, [keyword], sources=["web"], include_ocr=False)
         self.assertEqual(result["backend"], "fts", result.get("index_error"))
         return result["matches"]
     def test_a_keyword_the_index_cannot_look_up_is_disclosed_as_a_bounded_scan(self) -> None:
@@ -265,7 +265,7 @@ class ScanLimitTests(unittest.TestCase):
             output.write_text(json.dumps({"candidates": rows}, ensure_ascii=False), encoding="utf-8")
             result = run_unified_search(
                 {"outputs": {"files": str(output)}}, ["급여"], sources=["files"], limit=2, include_ocr=False,
-                include_analysis=False, scan_budget_seconds=0, **options,
+                scan_budget_seconds=0, **options,
             )
         self.assertEqual(result["backend"], "scan")
         return [match["path"] for match in result["matches"]]

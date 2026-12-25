@@ -123,12 +123,6 @@ def register_run_command(sub: argparse._SubParsersAction) -> None:
         help="Run an opt-in bounded signature-carving stage over the scan root and attach its summary to the run output",
     )
     run.add_argument(
-        "--docs-index",
-        action="store_true",
-        help="Also write rapidtriage-docs-index.json, the keyword index read only by docs-index-search "
-        "(off by default: it is built in memory and can reach several GB; the case DB already serves unified search)",
-    )
-    run.add_argument(
         "--verify-image-hash",
         action="store_true",
         help="Read the whole E01 or raw image again and compare it with the MD5/SHA-1 the imaging tool stored in the E01 "

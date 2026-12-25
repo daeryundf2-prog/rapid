@@ -19,7 +19,6 @@ from .ads import collect_ads_stream_artifacts, collect_recovered_ads_artifacts
 from .constants import NATIVE_SCAN_LIMIT, PROVIDER_NAME
 from .imports import SUPPORTED_SUFFIXES, _collect_import_records, artifact_family
 from .indx import collect_ntfs_indx_artifacts
-from .logfile import collect_ntfs_logfile_artifacts
 from .mft_paths import build_mft_bounded_path_cache
 from .mft_records import parse_mft_record_headers
 from .mft_rows import build_mft_inventory_record, build_native_mft_record
@@ -53,7 +52,6 @@ class WindowsFilesystemProvider:
         table_read = journal_read = False
         for message, subject, collect in (
             ("$MFT·$UsnJrnl 원본 검사 중", "$MFT·$UsnJrnl을", lambda root: collect_native_ntfs_artifacts(root, self.collection_notes)),
-            ("$LogFile 검사 중", "$LogFile을", collect_ntfs_logfile_artifacts),
             ("디렉터리 인덱스($I30) 검사 중", "디렉터리 인덱스($I30)를", collect_ntfs_indx_artifacts),
             ("휴지통 검사 중", "휴지통을", lambda root: collect_recycle_bin_artifacts(root, self.collection_notes)),
             ("휴지통 검사 중", "휴지통을", collect_recycler_index_artifacts),

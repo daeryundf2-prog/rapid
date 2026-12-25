@@ -13,11 +13,7 @@ from rapidtriage.core.case_db import open_case_database
 from rapidtriage.core.case_db.helpers import build_fts_query, matched_keywords
 from rapidtriage.core.docs import (
     build_preview,
-    normalize_index_query_terms,
-    query_docs_index,
     run_docs_search,
-    search_docs_index_payload,
-    tokenize_index_terms,
 )
 from rapidtriage.core.files import (
     normalize_text_filters,
@@ -189,54 +185,20 @@ class PreviewTests(unittest.TestCase):
 
 
 class DocsSearchTests(unittest.TestCase):
-    def test_docs_search_and_index_find_nfd_document_with_nfc_keyword(self) -> None:
+    def test_docs_search_finds_nfd_document_with_nfc_and_nfd_keyword(self) -> None:
         with tempfile.TemporaryDirectory() as tmp_dir:
             root = Path(tmp_dir) / "evidence"
             root.mkdir()
             nfd_file = root / NFD_NAME
             nfd_file.write_text(NFD_BODY, encoding="utf-8")
             (root / "other.txt").write_text("unrelated", encoding="utf-8")
-            index_path = Path(tmp_dir) / "docs-index.json"
 
-            payload = run_docs_search(root, [KEYWORD], index_output=index_path, manifest={})
-
-            results = payload["results"]
-            self.assertEqual(len(results), 1)
-            self.assertEqual(Path(results[0]["path"]).name, NFD_NAME)  # original name kept
-            self.assertEqual(results[0]["matched_keywords"], [KEYWORD])
-            self.assertIn(KEYWORD, results[0]["preview"])
-
-            index_payload = json.loads(index_path.read_text(encoding="utf-8"))
-            self.assertEqual(index_payload["version"], 2)
-            self.assertEqual(index_payload["analyzer"]["unicode_normalization"], "NFC")
-            self.assertIn(KEYWORD, index_payload["terms"])
             for keyword in (KEYWORD, nfd(KEYWORD)):
-                query = query_docs_index(index_path, [keyword])
-                self.assertEqual(query["query"]["terms"], [KEYWORD])
-                self.assertEqual([Path(item["path"]).name for item in query["results"]], [NFD_NAME])
-
-    def test_index_and_query_tokenizers_agree(self) -> None:
-        self.assertEqual(tokenize_index_terms(NFD_BODY), tokenize_index_terms(NFC_BODY))
-        self.assertIn(KEYWORD, tokenize_index_terms(NFD_BODY))
-        self.assertEqual(normalize_index_query_terms([nfd(KEYWORD)]), [KEYWORD])
-        self.assertEqual(normalize_index_query_terms(["STRASSE"]), normalize_index_query_terms(["straße"]))
-        self.assertEqual(tokenize_index_terms("Incident ALPHA https://Example.test/x"), ["incident", "alpha", "https://example.test/x"])
-
-    def test_version_one_index_still_loads_and_queries_normalize(self) -> None:
-        legacy = {
-            "command": "docs-index",
-            "version": 1,
-            "strategy": "processed-text-inverted-index",
-            "documents": [{"id": 0, "path": "/e/a.txt", "kind": "txt"}],
-            "terms": {KEYWORD: [{"document_id": 0, "count": 1}]},
-        }
-        with tempfile.TemporaryDirectory() as tmp_dir:
-            index_path = Path(tmp_dir) / "legacy.json"
-            index_path.write_text(json.dumps(legacy, ensure_ascii=False), encoding="utf-8")
-            result = query_docs_index(index_path, [nfd(KEYWORD)])
-        self.assertEqual(result["index_version"], 1)
-        self.assertEqual(result["summary"]["matched_document_count"], 1)
-        self.assertEqual(search_docs_index_payload(legacy, [KEYWORD])["summary"]["matched_document_count"], 1)
+                results = run_docs_search(root, [keyword], manifest={})["results"]
+                self.assertEqual(len(results), 1)
+                self.assertEqual(Path(results[0]["path"]).name, NFD_NAME)  # original name kept
+                self.assertEqual(results[0]["matched_keywords"], [KEYWORD])
+                self.assertIn(KEYWORD, results[0]["preview"])
 
 
 class UnifiedSearchMatchingTests(unittest.TestCase):

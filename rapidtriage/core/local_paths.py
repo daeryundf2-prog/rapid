@@ -21,7 +21,7 @@ LOGGER = logging.getLogger(__name__)
 ANALYSIS_ROOTS_ENV = "RAPIDTRIAGE_ANALYSIS_ROOTS"
 # Roots an operator allows for analysis/run *outputs* (same parsing rules).
 ANALYSIS_OUTPUT_ROOTS_ENV = "RAPIDTRIAGE_ANALYSIS_OUTPUT_ROOTS"
-# Extra roots for case databases and case catalogs (same parsing rules); never evidence.
+# WHY: evidence: extra roots for case databases (same parsing rules); an evidence folder is never one.
 CASE_DB_ROOTS_ENV = "RAPIDTRIAGE_CASE_DB_ROOTS"
 _BACKSLASH = "\\"
 # Windows extended-length / device prefixes of a case-normalized key (``realpath`` may keep one):

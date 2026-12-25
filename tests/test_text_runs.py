@@ -7,10 +7,7 @@ import unittest
 from unittest import mock
 
 from rapidtriage.artifacts.windows.ese import iter_utf16le_runs
-from rapidtriage.artifacts.windows.filesystem.values import (
-    extract_ascii_strings,
-    extract_utf16_strings,
-)
+from rapidtriage.artifacts.windows.filesystem.values import extract_utf16_strings
 from rapidtriage.core import text_runs
 
 
@@ -64,10 +61,9 @@ class TextRunTests(unittest.TestCase):
                     )
 
     def test_distinct_strings_keep_first_order_and_stop_at_the_limit(self) -> None:
-        blob = b"\x00".join([b"first", b" first ", b"     ", b"second", b"first", b"third"])
-        self.assertEqual(extract_ascii_strings(blob), ["first", "second", "third"])
-        self.assertEqual(extract_ascii_strings(blob, limit=2), ["first", "second"])
-        self.assertEqual(extract_utf16_strings("one1\x00two2\x00one1".encode("utf-16-le")), ["one1", "two2"])
+        blob = "\x00".join(["first", " first ", "     ", "second", "first", "third"]).encode("utf-16-le")
+        self.assertEqual(extract_utf16_strings(blob), ["first", "second", "third"])
+        self.assertEqual(extract_utf16_strings(blob, limit=2), ["first", "second"])
 
 
 if __name__ == "__main__":

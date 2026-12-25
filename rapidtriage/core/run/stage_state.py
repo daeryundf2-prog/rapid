@@ -46,7 +46,6 @@ class RunOptions:
     rule_set: RuleSet | None
     columnar_store: bool
     carve: bool
-    docs_index: bool
     verify_image_hash: bool
     acquisition_check: Mapping[str, object] | None
     collector_options: Mapping[str, Mapping[str, object]]
@@ -78,7 +77,6 @@ class RunPaths:
         self.output_dir = output_dir
         self.manifest = output_dir / "rapidtriage-manifest.json"
         self.docs = output_dir / "rapidtriage-docs.json"
-        self.docs_index = output_dir / "rapidtriage-docs-index.json"
         self.docs_text_spool = output_dir / DOCS_TEXT_SPOOL_NAME
         self.files = output_dir / "rapidtriage-files.json"
         self.inventory_spool = output_dir / "rapidtriage-files-inventory.tmp.jsonl"

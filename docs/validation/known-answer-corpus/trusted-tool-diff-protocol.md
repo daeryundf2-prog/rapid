@@ -146,22 +146,3 @@ A case passes only when:
 5. Report/export rows contain citation, source hash, output hash when materialized, limitation, validation status, and review state.
 
 Any missing required output is `blocked`, not `pass`.
-
-## Future Command Candidates
-
-These commands are design candidates only; this document does not implement them.
-
-```bash
-rapidtriage validate-known-answer \
-  --manifest path/to/manifest.json \
-  --evidence path/to/image.E01 \
-  --trusted-results path/to/trusted_results.json \
-  --out path/to/validation-output \
-  --strict
-
-rapidtriage trusted-diff \
-  --rapid-results rapid_results.json \
-  --trusted-results trusted_results.json \
-  --manifest manifest.json \
-  --out diff.json
-```

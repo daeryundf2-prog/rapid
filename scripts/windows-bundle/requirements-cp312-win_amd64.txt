@@ -11,8 +11,6 @@ click==8.5.1 \
     --hash=sha256:8bb5376d2006950386f8c6427613334a2acadc5f559cb80e638d00b4df957e37
 dissect-util==3.24 \
     --hash=sha256:5bc368d495afeb867b8bf5711f752bd023ae22334b474b375f5ac9a326fea89c
-duckdb==2.0.1 \
-    --hash=sha256:67a7dab509897ec1f1d46283783edb8fdc005f02fde6e263fb77a8a3bf7f1b85
 et-xmlfile==2.0.0 \
     --hash=sha256:7a91720bc756843502c3b7504c77b8fe44217c85c537d85037f0f536151b2caa
 fastapi==0.168.4 \

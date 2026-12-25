@@ -305,13 +305,6 @@ class RemotePathConfinementTests(unittest.TestCase):
             response = self.client.post("/api/runs/import", json={"output_dir": str(self.home / "run-out")})
         self.assertEqual(response.status_code, 422, response.text)
 
-    def test_identify_path_outside_roots_is_422(self) -> None:
-        with self._roots():
-            response = self.client.post("/api/evidence/identify", json={"path": str(self.secret)})
-            inside = self.client.post("/api/evidence/identify", json={"path": str(self.case_dir)})
-        self.assertEqual(response.status_code, 422, response.text)
-        self.assertEqual(inside.status_code, 200, inside.text)
-
     # --- fix 2: /api/browse (R2) ------------------------------------------------------
 
     def test_browse_lists_only_server_roots(self) -> None:
@@ -444,21 +437,6 @@ class RemotePathConfinementTests(unittest.TestCase):
         sample_root = Path(second.json()["sample"]["sample_root"])
         self.assertEqual(sample_root, (self.output_root / "rapidtriage-sample").resolve())
         self.assertTrue((sample_root / "run-output" / "rapidtriage-run-summary.json").is_file())
-
-    # --- PR #91 review R-B: ti_feed probing server files --------------------------------
-
-    def test_ti_feed_outside_analysis_roots_is_422_without_file_facts(self) -> None:
-        with self._roots():
-            created = self._run(self.case_dir, self.output_root / "ti")
-            run_id = created.json()["run_id"]
-            probe = self.client.get(f"/api/runs/{run_id}/indicators/ti-enrichment", params={"ti_feed": str(self.secret)})
-            missing = self.client.get(
-                f"/api/runs/{run_id}/indicators/ti-enrichment", params={"ti_feed": str(self.home / "absent.txt")}
-            )
-        for response in (probe, missing):
-            self.assertEqual(response.status_code, 422, response.text)
-            self.assertNotIn("sha256", response.text)
-            self.assertNotIn("not found", response.text)
 
     # --- PR #91 review R-C: links in evidence pointing outside --------------------------
 

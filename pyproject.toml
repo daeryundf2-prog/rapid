@@ -98,7 +98,6 @@ test = [
 ]
 columnar = [
   "pyarrow>=15",
-  "duckdb>=0.10",
 ]
 kakaotalk = [
   "pycryptodome>=3.20",

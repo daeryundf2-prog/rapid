@@ -78,7 +78,6 @@ STEP_STAGE_MAP: Mapping[str, str] = {
     "manifest": "parse",
     "docs": "parse",
     "files": "parse",
-    "docs-index": "index",
     "timeline": "index",
     "indicators": "index",
     "silent-failure-detection": "review",
@@ -101,7 +100,6 @@ OUTPUT_STAGE_MAP: Mapping[str, str] = {
     "parser_crash_isolation": "review",
     "memory_cap_enforcement": "review",
     "preview_sandbox_policy": "review",
-    "docs_index": "index",
     "timeline": "index",
     "timeline_report": "report",
     "indicators": "index",
@@ -204,12 +202,6 @@ OUTPUT_HANDOFF_ROLES: Mapping[str, tuple[str, str, str, str]] = {
         "Confirm active content blocking and preview safety controls.",
         "Use to document safe review handling of hostile evidence.",
     ),
-    "docs_index": (
-        "document search index",
-        "search-viewer",
-        "Run keyword search and verify hit counts/source handoffs.",
-        "A keyword miss is reliable only after index scope and truncation checks.",
-    ),
     "timeline": (
         "unified timeline rows",
         "timeline-viewer",
@@ -284,9 +276,9 @@ STAGE_CHECKLIST_DEFINITIONS: Mapping[str, tuple[tuple[str, str, str, tuple[str, 
     "index": (
         (
             "search-index",
-            "Confirm timeline, indicators, search diagnostics, and any requested docs index are ready.",
+            "Confirm timeline, indicators, and search diagnostics are ready.",
             "critical",
-            ("docs_index", "timeline", "indicators", "sqlite_fts_optimization"),
+            ("timeline", "indicators", "sqlite_fts_optimization"),
         ),
     ),
     "review": (

@@ -89,7 +89,6 @@ def run_triage_mode(
     rule_set: RuleSet | None = None,
     columnar_store: bool = False,
     carve: bool = False,
-    docs_index: bool = False,
     verify_image_hash: bool = False,
     collector_options: Mapping[str, Mapping[str, object]] | None = None,
     media_hash_profile: str | None = None,
@@ -107,9 +106,7 @@ def run_triage_mode(
     """Run every triage stage for ``root`` into ``output_dir``.
 
     ``case_db`` (default on) makes the ``persist`` stage build the run-local
-    search index ``<output_dir>/rapidtriage-case.db``. ``docs_index`` (default
-    off) also writes the inverted index ``rapidtriage-docs-index.json`` that
-    only ``docs-index-search`` reads; it is built in memory.
+    search index ``<output_dir>/rapidtriage-case.db``.
     ``verify_image_hash`` reads an E01 or raw image of any size again to compare
     it with the digests stored for it; without it only a small one is read.
 
@@ -314,7 +311,6 @@ def run_triage_mode(
                         rule_set=rule_set,
                         columnar_store=columnar_store,
                         carve=carve,
-                        docs_index=docs_index,
                         verify_image_hash=verify_image_hash,
                         acquisition_check=acquisition_check,
                         collector_options=collector_options,

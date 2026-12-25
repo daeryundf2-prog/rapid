@@ -25,8 +25,6 @@ __all__ = [
     "build_step_rows",
     "collect_cap_disclosures",
     "count_skip_reasons",
-    "docs_index_warning_level",
-    "docs_index_warning_messages",
     "docs_warning_level",
     "docs_warning_messages",
     "extract_warning_level",
@@ -76,18 +74,6 @@ def build_step_rows(
             warning_level=docs_warning_level(docs_payload),
             warning_messages=docs_warning_messages(docs_payload),
         ),
-        *([annotate_step(
-            {
-                "name": "docs-index",
-                "status": "completed",
-                "output": str(outputs["docs_index"]),
-                "strategy": str(docs_payload.get("index", {}).get("strategy", "")),
-                "document_count": int(docs_payload.get("index", {}).get("document_count", 0)),
-                "term_count": int(docs_payload.get("index", {}).get("term_count", 0)),
-            },
-            warning_level=docs_index_warning_level(docs_payload),
-            warning_messages=docs_index_warning_messages(docs_payload),
-        )] if "docs_index" in outputs else []),
         annotate_step(
             {
                 "name": "files",
@@ -634,20 +620,6 @@ def docs_warning_messages(payload: Mapping[str, object]) -> list[str]:
         return ["본문을 읽을 수 있는 문서가 없습니다."]
     if match_count == 0:
         return ["문서에서 설정한 키워드가 나오지 않았습니다."]
-    return []
-
-
-def docs_index_warning_level(payload: Mapping[str, object]) -> str:
-    index = payload.get("index", {})
-    document_count = int(index.get("document_count", 0)) if isinstance(index, Mapping) else 0
-    return "notice" if document_count == 0 else "none"
-
-
-def docs_index_warning_messages(payload: Mapping[str, object]) -> list[str]:
-    index = payload.get("index", {})
-    document_count = int(index.get("document_count", 0)) if isinstance(index, Mapping) else 0
-    if document_count == 0:
-        return ["키워드 색인에 넣은 문서가 없습니다."]
     return []
 
 

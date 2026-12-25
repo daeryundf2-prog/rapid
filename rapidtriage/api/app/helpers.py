@@ -22,7 +22,6 @@ from ...core.case import (
     build_case_summary,
     load_case_payload,
 )
-from ...core.case_catalog import default_case_catalog_path
 from ...core.collection_index import scratch_outside
 from ...core.compare import stable_payload_sha256  # noqa: F401 - re-exported
 from ...core.disk_image import (
@@ -603,20 +602,11 @@ def run_source_filter(summary: Mapping[str, object]) -> Callable[[str], bool] | 
     return allowed
 
 
-def summary_with_allowed_outputs(summary: Mapping[str, object], allowed: Callable[[str], bool] | None) -> dict[str, object]:
-    """``summary`` whose ``outputs`` keep only the files ``allowed`` (:func:`run_source_filter`) accepts."""
-    outputs = summary.get("outputs")
-    if allowed is None or not isinstance(outputs, Mapping):
-        return dict(summary)
-    return {**summary, "outputs": {key: value for key, value in outputs.items() if value and allowed(str(value))}}
-
-
 CASE_DB_SUFFIXES = (".db", ".sqlite", ".sqlite3")
-CASE_CATALOG_SUFFIXES = (".json",)
 
 
 def case_paths_home() -> Path:
-    """``~/.rapidtriage/cases``: the server account's own case-DB/catalog folder.
+    """``~/.rapidtriage/cases``: the server account's own case-DB folder.
 
     Only this folder: the rest of ``~/.rapidtriage`` (plugins, state) and the
     server's working directory (often the account's home) are never targets.
@@ -651,52 +641,10 @@ def case_db_path_restricted() -> bool:
     return not truthy_env("RAPIDTRIAGE_CASE_DB_UNRESTRICTED")
 
 
-def _case_path_name_problem(name: str, kind: str) -> str | None:
-    suffixes = CASE_CATALOG_SUFFIXES if kind == "case catalog" else CASE_DB_SUFFIXES
-    if name.startswith(".") or not name.lower().endswith(suffixes):
-        return f"{kind} file name must end in {'/'.join(suffixes)} and must not start with '.': {name!r}"
+def _case_db_name_problem(name: str) -> str | None:
+    if name.startswith(".") or not name.lower().endswith(CASE_DB_SUFFIXES):
+        return f"case database file name must end in {'/'.join(CASE_DB_SUFFIXES)} and must not start with '.': {name!r}"
     return None
-
-
-def _resolve_confined_case_path(
-    store: RunJobStore,
-    raw_path: str | Path,
-    extra_roots: Iterable[str | Path],
-    *,
-    kind: str,
-) -> Path:
-    """403 unless the case DB/catalog path has an allowed file name, is outside every
-    evidence root and (restricted mode) lies under :func:`allowed_case_db_roots`."""
-    from .case_workspace import inside_evidence_roots
-
-    lexical = Path(os.path.abspath(Path(raw_path).expanduser()))
-    candidate = lexical.resolve()
-    for name in dict.fromkeys((lexical.name, candidate.name)):
-        problem = _case_path_name_problem(name, kind)
-        if problem is not None:
-            raise HTTPException(status_code=403, detail=problem)
-    if inside_evidence_roots(lexical) or inside_evidence_roots(candidate):
-        raise HTTPException(
-            status_code=403,
-            detail=f"{kind} path is inside an evidence root (RAPIDTRIAGE_ANALYSIS_ROOTS): {candidate}; "
-            "case databases and catalogs are never written into evidence",
-        )
-    if not case_db_path_restricted():
-        return candidate
-    if kind == "case catalog" and candidate == default_case_catalog_path().expanduser().resolve():
-        return candidate  # the catalog the route uses when none is named
-    roots = allowed_case_db_roots(store, extra_roots)
-    if any(is_relative_to(candidate, root) for root in roots):
-        return candidate
-    raise HTTPException(
-        status_code=403,
-        detail=(
-            f"{kind} path is outside allowed case-db roots: {candidate}; "
-            "allowed roots are run output directories (inside RAPIDTRIAGE_ANALYSIS_OUTPUT_ROOTS when set), "
-            "~/.rapidtriage/cases, and RAPIDTRIAGE_CASE_DB_ROOTS entries "
-            "(set RAPIDTRIAGE_CASE_DB_UNRESTRICTED=1 to disable this restriction)"
-        ),
-    )
 
 
 def resolve_case_db_path(
@@ -704,18 +652,36 @@ def resolve_case_db_path(
     raw_path: str | Path,
     extra_roots: Iterable[str | Path] = (),
 ) -> Path:
-    return _resolve_confined_case_path(store, raw_path, extra_roots, kind="case database")
+    """403 unless the case DB path has an allowed file name, is outside every
+    evidence root and (restricted mode) lies under :func:`allowed_case_db_roots`."""
+    from .case_workspace import inside_evidence_roots
 
-
-def resolve_case_catalog_path(
-    store: RunJobStore,
-    raw_path: str | Path,
-    extra_roots: Iterable[str | Path] = (),
-) -> Path:
-    """Case catalogs share the case-db allowed roots: catalog JSON files are
-    case-management state and there is no separate RAPIDTRIAGE_CATALOG_ROOTS
-    env var — use RAPIDTRIAGE_CASE_DB_ROOTS for extra roots."""
-    return _resolve_confined_case_path(store, raw_path, extra_roots, kind="case catalog")
+    lexical = Path(os.path.abspath(Path(raw_path).expanduser()))
+    candidate = lexical.resolve()
+    for name in dict.fromkeys((lexical.name, candidate.name)):
+        problem = _case_db_name_problem(name)
+        if problem is not None:
+            raise HTTPException(status_code=403, detail=problem)
+    if inside_evidence_roots(lexical) or inside_evidence_roots(candidate):
+        raise HTTPException(
+            status_code=403,
+            detail=f"case database path is inside an evidence root (RAPIDTRIAGE_ANALYSIS_ROOTS): {candidate}; "
+            "case databases are never written into evidence",
+        )
+    if not case_db_path_restricted():
+        return candidate
+    roots = allowed_case_db_roots(store, extra_roots)
+    if any(is_relative_to(candidate, root) for root in roots):
+        return candidate
+    raise HTTPException(
+        status_code=403,
+        detail=(
+            f"case database path is outside allowed case-db roots: {candidate}; "
+            "allowed roots are run output directories (inside RAPIDTRIAGE_ANALYSIS_OUTPUT_ROOTS when set), "
+            "~/.rapidtriage/cases, and RAPIDTRIAGE_CASE_DB_ROOTS entries "
+            "(set RAPIDTRIAGE_CASE_DB_UNRESTRICTED=1 to disable this restriction)"
+        ),
+    )
 
 
 def default_submission_manifest_path(store: RunJobStore, run_id: str) -> Path:

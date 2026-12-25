@@ -17,7 +17,6 @@ from rapidtriage.core.run.profiles import RUN_PROFILES
 from rapidtriage.core.run.steps import (
     apply_silent_failure_verdicts,
     build_silent_failure_step,
-    docs_index_warning_messages,
     docs_warning_messages,
     extract_warning_messages,
     files_warning_messages,
@@ -48,7 +47,6 @@ def recorded_messages() -> list[str]:
         *build_silent_failure_step({"status": "warning", "risk_check_count": 1, "check_count": 9})["warning_messages"],
         *docs_warning_messages({}),
         *docs_warning_messages({"summary": {"candidate_count": 1}}),
-        *docs_index_warning_messages({}),
         *files_warning_messages({}),
         *files_warning_messages({"summary": {"scanned_file_count": 1}}),
         *extract_warning_messages(selected_count=0, extracted_count=0, skipped_count=0, skip_reason_counts={}),

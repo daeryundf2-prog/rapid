@@ -5,16 +5,11 @@ from __future__ import annotations
 import json
 import tempfile
 import unittest
-from importlib.util import find_spec
 from pathlib import Path
 from typing import ClassVar
 
 from rapidtriage.core.case_db import open_case_database
 from rapidtriage.core.case_db.helpers import worker_record_index_text
-from rapidtriage.core.columnar_store import (
-    query_columnar_artifact_records,
-    write_parquet_artifacts,
-)
 from rapidtriage.core.keyword_packs import KeywordPackError, resolve_keyword_packs
 from rapidtriage.core.run.persist import CASE_DB_FILE_NAME
 from rapidtriage.core.search import run_unified_search
@@ -139,7 +134,7 @@ class EscapedValueSearchTests(RunOutputCase):
                 ([r"C:\\Users\\\w+\\a"], "regex", everywhere),
             ):
                 with self.subTest(indexed=indexed, keywords=keywords):
-                    result = run_unified_search(summary, keywords, search_mode=mode, include_ocr=False, include_analysis=False, use_case_db=indexed)
+                    result = run_unified_search(summary, keywords, search_mode=mode, include_ocr=False, use_case_db=indexed)
                     self.assertEqual(result["backend"], "fts" if indexed else "scan")
                     self.assertEqual(sorted(match["source"] for match in result["matches"]), expected)
 
@@ -154,23 +149,6 @@ class EscapedValueSearchTests(RunOutputCase):
         text = worker_record_index_text({**self.ROW, "provider": "rapid-worker"})
         for keyword in self.FOUND:
             self.assertIn(keyword, text)
-
-    @unittest.skipUnless(find_spec("pyarrow") and find_spec("duckdb"), "needs the columnar extra")
-    def test_columnar_query_finds_the_path(self) -> None:
-        store = self.root / "rows.parquet"
-        record = {
-            "schema": "ArtifactRecordV1", "artifact_id": "A1", "artifact_family": "f", "artifact_type": "t", "parser": "p", "parser_version": "1",
-            "source": {"case_id": "C", "source_id": "S", "source_path": "x", "offset": 0, "length": 1, "hashes": {"sha256": "ab" * 32}},
-            "confidence": 0.5, "validation_required": True, "commercial_grade_ready": False, "commercial_grade_blockers": ["v"],
-            "legal_limitations": ["l"], "fields": {"event_id": 7, "target": self.ROW["path"], "note": "100% of file_1"},
-        }
-        self.assertEqual(write_parquet_artifacts([record], output_path=store).record_count, 1)
-        for keyword, count in (
-            ("C:\\Users\\KIM", 1), ('"event_id": 7', 1), ("C:\\Users\\lee", 0), ("100% OF", 1), ("file_1", 1),
-            # WHY: % and _ stand for other text in the LIKE pattern format; the evidence has no such text.
-            ("k_m", 0), ("100%file", 0), ("file%1", 0), ("_", 1), ("50%", 0),
-        ):
-            self.assertEqual(query_columnar_artifact_records(parquet_path=store, keyword=keyword)["total_count"], count, keyword)
 
 
 class DocumentSearchTests(RunOutputCase):

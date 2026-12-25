@@ -418,7 +418,7 @@ class R5L2RunTests(unittest.TestCase):
 
 
 class R5L2DocumentTextTests(unittest.TestCase):
-    """Docs extraction (docs output, docs index, case DB) withholds secret stores and masks secrets."""
+    """Docs extraction (docs output, case DB) withholds secret stores and masks secrets."""
 
     def test_secret_store_sequences_match_only_contiguous_parent_folders(self) -> None:
         from rapidtriage.artifacts.windows.system_extras import (

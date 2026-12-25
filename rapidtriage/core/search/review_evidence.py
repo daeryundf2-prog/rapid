@@ -47,7 +47,6 @@ def workbench_search_profile(
     matches: Sequence[Mapping[str, object]],
     source_counts: Mapping[str, int],
     include_ocr: bool,
-    include_analysis: bool,
     limit: int,
     options: Mapping[str, object],
     known_good_search_profile: Mapping[str, object] | None = None,
@@ -85,8 +84,6 @@ def workbench_search_profile(
             "returned_match_count": len(matches),
             "ocr_optional": True,
             "ocr_enabled": include_ocr,
-            "analysis_optional": True,
-            "analysis_enabled": include_analysis,
             "known_good_suppression_available": True,
             "known_good_suppression_enabled": bool(
                 (known_good_search_profile or {}).get("hide_known_good")
@@ -355,7 +352,6 @@ def advanced_search_profile(
     matches: Sequence[Mapping[str, object]],
     options: Mapping[str, object],
     include_ocr: bool,
-    include_analysis: bool,
     limit: int,
     query_hit_manifest: Mapping[str, object] | None = None,
 ) -> dict[str, object]:
@@ -390,7 +386,6 @@ def advanced_search_profile(
             "fuzzy_distance": int(options.get("fuzzy_distance") or 0),
             "proximity_window": int(options.get("proximity_window") or 0),
             "include_ocr": include_ocr,
-            "include_analysis": include_analysis,
             "result_limit": limit,
         },
         "source_verification_required": True,

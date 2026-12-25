@@ -21,7 +21,7 @@ from fastapi.testclient import TestClient
 from rapidtriage import cli
 from rapidtriage.api.app import create_app
 from rapidtriage.core import app_log
-from rapidtriage.core.crash import export_crash_report_bundle, write_crash_report
+from rapidtriage.core.crash import write_crash_report
 from rapidtriage.core.jobs import RunJobStore, RunRequest
 from rapidtriage.core.redaction import Scrubber
 from rapidtriage.core.run.progress import RUN_PROGRESS_FILE_NAME
@@ -150,19 +150,21 @@ class BundleTests(unittest.TestCase):
             for value in (*PRIVATE, str(self.base), self.base.name):
                 self.assertNotIn(value, text, name)
 
-    def test_the_exported_crash_report_is_scrubbed_and_the_local_one_says_it_is_not(self) -> None:
+    def test_the_bundled_crash_report_is_scrubbed_and_the_local_one_says_it_is_not(self) -> None:
         self.fill_log_and_crash_reports()
+        self.add_case()
         local = json.loads(Path(self.crash["path"]).read_text(encoding="utf-8"))
         self.assertTrue(local["contains_original_text"])
         self.assertIn("원문 그대로", local["privacy_note"])
         self.assertIn(PERSON, local["exception"]["message"])
-        exported = export_crash_report_bundle(self.crash["crash_id"])
-        with zipfile.ZipFile(exported["bundle_path"]) as archive:
+        target = self.base / "bundle.zip"
+        with contextlib.redirect_stdout(io.StringIO()):
+            self.assertEqual(cli.main(["support-bundle", "--output", str(target)]), 0)
+        with zipfile.ZipFile(target) as archive:
             self.assert_private_values_absent(archive)
-            report = json.loads(archive.read(f"{self.crash['crash_id']}.json"))
+            report = json.loads(archive.read(f"crash-reports/{self.crash['crash_id']}.json"))
         self.assertFalse(report["contains_original_text"])
         self.assertEqual(report["exception"]["type"], "RuntimeError")
-        self.assertEqual({row["value_hash"] for row in report["crash_redaction_matrix"]["rows"]}, {"<값>"})
 
     def failed_run(self) -> tuple[RunJobStore, str]:
         evidence = self.base / FOLDER

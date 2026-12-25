@@ -13,9 +13,11 @@ from __future__ import annotations
 import argparse
 import json
 import re
+import sqlite3
 import sys
 from collections import Counter, defaultdict
 from collections.abc import Iterable, Iterator
+from contextlib import closing
 from datetime import datetime, timedelta, timezone
 from functools import cached_property
 from pathlib import Path
@@ -201,8 +203,18 @@ class Run:
     def mail_text(self) -> str:
         parts = [json.dumps(row, ensure_ascii=False) for row in self.rows("email")]
         parts += [json.dumps(row, ensure_ascii=False) for row in self.rows("windows-search-index")]
-        parts.append((self.root / "rapidtriage-docs-index.json").read_text(encoding="utf-8"))
         return "\n".join(parts).replace("\u2019", "'").casefold()
+
+    @cached_property
+    def document_text(self) -> str:
+        """Path and text of every document in the run's case database."""
+        database = (self.root / "rapidtriage-case.db").resolve().as_uri()
+        with closing(sqlite3.connect(f"{database}?mode=ro", uri=True)) as connection:
+            rows = connection.execute(
+                "SELECT COALESCE(f.path, d.title), d.body FROM indexed_document AS d"
+                " LEFT JOIN file_record AS f ON f.id = d.file_record_id WHERE d.source_type = 'document'"
+            )
+            return "\n".join(f"{path}\n{body}" for path, body in rows).casefold()
 
 
 def pick(checks: Iterable[bool]) -> str:
@@ -327,10 +339,9 @@ def grade(run: Run) -> Iterator[tuple[str, str, str]]:
         any(near(value, "2015-03-25T14:57:27", 60) for key, value in r.items() if key.endswith("_at") and value)
         for r in run.rows("windows-filesystem", "vss-shadow-copy"))
     cloud = "\n".join(json.dumps(r, ensure_ascii=False) for r in run.rows("cloud-sync")).casefold()
-    documents = (run.root / "rapidtriage-docs-index.json").read_text(encoding="utf-8").casefold()
     for item in ("iaman.informant.personal@gmail.com", "happy_holiday.jpg", "do_u_wanna_build_a_snow_man.mp3"):
         yield "Google Drive log, parsed rows", item, yes(item in cloud)
-        yield "Google Drive log, document search", item, yes(item in documents)
+        yield "Google Drive log, document search", item, yes(item in run.document_text)
 
 
 def main(argv: list[str] | None = None) -> int:

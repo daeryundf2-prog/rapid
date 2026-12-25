@@ -4,15 +4,11 @@ from __future__ import annotations
 
 from .artifact_export import build_run_artifact_export
 from .resume_tokens import encode_source_search_resume_token
-from .search_actions import (
-    attach_search_result_source_actions,
-    build_search_result_source_action_profile,
-)
+from .search_actions import attach_search_result_source_actions
 from .source_preview import (
     build_archived_source_api_preview,
     build_directory_metadata,
     build_directory_preview,
-    build_run_output_preview,
     build_source_metadata,
     build_source_preview,
     build_source_text,
@@ -39,10 +35,8 @@ __all__ = [
     "build_directory_preview",
     "build_run_artifact_export",
     "build_run_case_report",
-    "build_run_output_preview",
     "build_run_submission_manifest",
     "build_run_validation_package",
-    "build_search_result_source_action_profile",
     "build_source_metadata",
     "build_source_preview",
     "build_source_search",

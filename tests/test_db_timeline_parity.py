@@ -27,17 +27,24 @@ from rapidtriage.core.timeline import (
     write_timeline_result,
 )
 
-FIXTURE = Path(__file__).parent / "fixtures" / "known_answer" / "tier0-basic" / "manifest.json"
+# WHY: (path, size) of the file rows; the timeline digest below covers these values.
+FILES = (
+    ("files/duplicates/a/duplicate.txt", 86),
+    ("files/duplicates/b/duplicate.txt", 86),
+    ("files/hello.txt", 80),
+    ("files/nested/level1/level2/nested-example.txt", 89),
+    ("files/same-content-a.txt", 87),
+    ("files/same-content-b.txt", 87),
+    ("files/spaces/file with spaces.txt", 91),
+    ("files/unicode/한글파일.txt", 98),
+    ("files/zero-byte/empty.txt", 0),
+)
 REFERENCE = dt.datetime(2026, 7, 1, tzinfo=dt.timezone.utc)
 
 
 def make_inputs(root: Path) -> dict[str, Path]:
     outputs = {name: root / f"{name}.json" for name in ("files", "docs", "artifacts_mixed", "timeline")}
-    items = json.loads(FIXTURE.read_text(encoding="utf-8"))["expected_items"]
-    files = [
-        {"path": item["original_path"], "size": item["size_bytes"], "fs_modified_at": item["modified_time_utc"]}
-        for item in items
-    ]
+    files = [{"path": path, "size": size, "fs_modified_at": "2026-06-17T00:00:00Z"} for path, size in FILES]
     paths = [files[0]["path"], unicodedata.normalize("NFD", "자료/한글.bin")]
     files.append({"path": paths[1], "size": 0})
     outputs["files"].write_text(json.dumps({"command": "files", "candidates": files}), encoding="utf-8")

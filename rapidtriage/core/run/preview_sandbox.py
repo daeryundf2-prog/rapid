@@ -34,7 +34,6 @@ def build_preview_sandbox_run_policy_manifest(*, outputs: Mapping[str, Path]) ->
         in {
             "manifest",
             "docs",
-            "docs_index",
             "files",
             "timeline",
             "timeline_report",
