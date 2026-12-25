@@ -11,6 +11,7 @@ import { resetMarkVersions } from "../review/markVersions";
 import { useReviewConflict } from "../review/reviewConflict";
 import { reloadReplacedTags } from "../review/tagStore";
 import { useReviewToolsUi } from "../review/uiStore";
+import { resetSearchCursors } from "../search/rows";
 import { resetArtifactRecords } from "../viewer/artifactRecordCache";
 import { resetPivotCounts } from "../viewer/pivotCounts";
 import { forgetViewedRecords } from "../viewer/session";
@@ -32,7 +33,8 @@ export function forgetRun(queryClient: QueryClient, runId: string): void {
   useReviewToolsUi.getState().dropRun(runId);
   useVerdictUndo.getState().dropRun(runId);
   reloadReplacedTags(runId);
-  void queryClient.resetQueries({ queryKey: ["collection", runId] });
+  resetSearchCursors();
+  void queryClient.resetQueries({ predicate: (query) => query.queryKey.includes(runId) });
 }
 
 /** Mounted once by the app: a run imported again elsewhere (another tab, another examiner) is forgotten too. */

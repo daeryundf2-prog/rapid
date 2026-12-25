@@ -1,3 +1,4 @@
+import { useQuery } from "@tanstack/react-query";
 import { cleanup, renderHook, waitFor } from "@testing-library/react";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { NOTHING_TO_UNDO_REASON, undoDisabledReason, useVerdictUndo } from "../../commands/verdict";
@@ -8,6 +9,7 @@ import { getSessionNote, noteKey, setSessionNote, useSessionNote } from "../grid
 import { installFetch, jsonResponse, queryWrapper } from "../grid/testSupport";
 import { currentVersion, rememberReviewMarks, resetMarkVersions } from "../review/markVersions";
 import { useReviewToolsUi } from "../review/uiStore";
+import { fetchSearchPage, resetSearchCursors } from "../search/rows";
 import { importedJob, REIMPORTS, replaceRun } from "../viewer/reimport.testSupport";
 import { useReplacedRuns } from "./forgetRun";
 
@@ -20,6 +22,7 @@ beforeEach(() => {
   resetAppStore({ runs: [importedJob("first")] });
   resetCaseDbHandles();
   resetMarkVersions();
+  resetSearchCursors();
   useVerdictUndo.getState().clear();
 });
 afterEach(() => {
@@ -100,5 +103,37 @@ describe.each(REIMPORTS)("after a %s", (change) => {
     await replaceRun(change, wrapper);
     expect(note.result.current).toBeUndefined();
     expect(getSessionNote(noteKey("run-2", row.ref))).toBe("other run");
+  });
+
+  it("lists, counts and details already read are read again", async () => {
+    let state = "before";
+    const calls = installFetch({
+      "/runs/import": () => jsonResponse(importedJob("first")),
+      "/search": () =>
+        jsonResponse({ matches: Array.from({ length: 300 }, (_, i) => ({ pointer: `${state}/${i}` })) }),
+    });
+    const { client, wrapper } = mountApp();
+    const keys = [
+      ["run-summary", RUN],
+      ["registry-values", RUN, "hive", "key"],
+      ["collection", RUN, "search", ""],
+    ];
+    for (const key of [...keys, ["run-tree", "run-2"]]) client.setQueryData(key, "before");
+    const tree = renderHook(
+      () => useQuery({ queryKey: ["run-tree", RUN], queryFn: () => state, staleTime: 60_000 }),
+      { wrapper },
+    );
+    await waitFor(() => expect(tree.result.current.data).toBe("before"));
+    const search = { keywords: ["a"], combine: "any", mode: "fuzzy" } as const;
+    const page = (offset: number) =>
+      fetchSearchPage(RUN, { search: { ...search, keywords: ["a"] }, offset, limit: 100 });
+    await page(0);
+    state = "after";
+    await replaceRun(change, wrapper);
+    await waitFor(() => expect(tree.result.current.data).toBe("after"));
+    for (const key of keys) expect(client.getQueryData(key)).toBeUndefined();
+    expect(client.getQueryData(["run-tree", "run-2"])).toBe("before");
+    expect((await page(100)).rows[0]).toEqual({ pointer: "after/100" });
+    expect(calls.filter((call) => call.url.includes("/search?"))).toHaveLength(2);
   });
 });
