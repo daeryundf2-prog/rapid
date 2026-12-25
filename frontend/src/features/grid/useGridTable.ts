@@ -6,8 +6,9 @@ import {
 } from "@tanstack/react-table/legacy";
 import { type Dispatch, type SetStateAction, useEffect, useMemo } from "react";
 import type { GridRow } from "../../contracts/collection";
-import { WALL_CLOCK_ZONES } from "../../utils/time";
+import { WALL_CLOCK_ZONES, zoneShort } from "../../utils/time";
 import { useGridLocalStore } from "./adapter";
+import { currentTimezone } from "./columns/common";
 import {
   AXIOM_PINNED,
   type ColumnSizingState,
@@ -15,11 +16,12 @@ import {
   type SortingState,
   type VisibilityState,
 } from "./gridMetrics";
-import { compareValues, fitColumnWidths } from "./gridUtils";
+import { compareValues, displayText, fitColumnWidths } from "./gridUtils";
 import type { CellValue, ColumnSpec, GridPreset } from "./types";
 
 // WHY: fits "2026-04-24 09:11:00 현지(미확정)", the written wall-clock timestamp with its mark, at the table size.
 const WALL_CLOCK_WIDTH = 224;
+const OTHER_ZONE_WIDTH = 190;
 
 interface RowValueReader {
   getValue: (id: string) => unknown;
@@ -99,21 +101,25 @@ export function useGridTable({
     () => visibleColumns.map((c) => specById.get(c.id)).filter((c): c is ColumnSpec => !!c),
     [visibleColumns, specById],
   );
-  // WHY: 현지(미확정) stands after the timestamp (formatGridTime), where an ordinary time column cuts it off.
-  const wallClockIds = useMemo(
-    () =>
-      new Set(
-        columns
-          .filter((spec) =>
-            loadedRows.some((row) => Object.hasOwn(WALL_CLOCK_ZONES, spec.sourceZone?.(row) ?? "")),
-          )
-          .map((spec) => spec.id),
-      ),
-    [columns, loadedRows],
-  );
+  // WHY: 현지(미확정) or EDT under "시각 (EST)" stands after the timestamp; cut off, the time reads an hour or more wrong.
+  const zoneWidths = useMemo(() => {
+    const out = new Map<string, number>();
+    const headerZone = zoneShort(currentTimezone(), new Date());
+    for (const spec of columns) {
+      if (loadedRows.some((row) => Object.hasOwn(WALL_CLOCK_ZONES, spec.sourceZone?.(row) ?? ""))) {
+        out.set(spec.id, WALL_CLOCK_WIDTH);
+      } else if (spec.zoneInHeader) {
+        const other = loadedRows.some((row) => {
+          const zone = /\d{2}:\d{2}:\d{2} (\S+)/.exec(displayText(spec, row))?.[1];
+          return zone !== undefined && zone !== headerZone;
+        });
+        if (other) out.set(spec.id, OTHER_ZONE_WIDTH);
+      }
+    }
+    return out;
+  }, [columns, loadedRows]);
   const widths = useMemo(() => {
-    const floorOf = (id: string) =>
-      wallClockIds.has(id) && columnSizing[id] === undefined ? WALL_CLOCK_WIDTH : 0;
+    const floorOf = (id: string) => (columnSizing[id] === undefined ? (zoneWidths.get(id) ?? 0) : 0);
     const shrink = widthPriority
       ? [...widthPriority]
           .reverse()
@@ -138,7 +144,7 @@ export function useGridTable({
         shrink,
       },
     );
-  }, [visibleColumns, widthPriority, specById, columnSizing, specs, paneWidth, wallClockIds]);
+  }, [visibleColumns, widthPriority, specById, columnSizing, specs, paneWidth, zoneWidths]);
   // Publish the shown column ids (the meta tab's "기본 열에 이미 표시됩니다" checks them).
   const visibleSig = specs.map((s) => s.id).join("\n");
   useEffect(() => {

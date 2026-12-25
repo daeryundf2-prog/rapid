@@ -2,6 +2,7 @@ import { type RefObject, useCallback, useEffect, useRef } from "react";
 import type { GridRow } from "../../contracts/collection";
 import type { RowRef } from "../../contracts/rowRef";
 import type { ViewerTarget } from "../../contracts/viewer";
+import { publishUnchosen } from "../review/judgeCursor";
 import { useGridLocalStore } from "./adapter";
 import { buildViewerTarget } from "./gridCommands";
 import type { CollectionQueryResult } from "./useCollectionQuery";
@@ -48,11 +49,11 @@ export function useFocusedRowPublishing({
       // No setRow here — the shell keeps the URL canonical until the analyst moves/selects.
       if (focusedRow && runId && lastPublished.current !== focusedRow) {
         lastPublished.current = focusedRow;
-        publishFocusedRow(focusedRow, buildViewerTarget(runId, focusedRow));
+        publishUnchosen(() => publishFocusedRow(focusedRow, buildViewerTarget(runId, focusedRow)));
       }
       return;
     }
-    if (lastPublished.current !== focusedRow) publishNow(focusedRow);
+    if (lastPublished.current !== focusedRow) publishUnchosen(() => publishNow(focusedRow));
   }, [focusedRow, runId, setFocused, publishNow, publishFocusedRow, userNavigated]);
   // WHY: A count over only the loaded source records is a lower bound, not the full filtered total.
   const positionMore = compactMode ? cq.canLoadMore : cq.total === null || cq.capped;

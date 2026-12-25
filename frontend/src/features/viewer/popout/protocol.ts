@@ -44,6 +44,7 @@ export const FORWARDED_COMMANDS: ReadonlySet<string> = new Set([
   "review.mark.needs-review",
   "review.mark.bookmark",
   "review.mark.include-in-report",
+  "review.clear",
   // "같은 출처의 다른 행" from the window's toolbar: the main grid filters.
   "navigate.rows-for-source",
 ]);
@@ -61,6 +62,7 @@ export interface PopoutState {
   q?: string;
   runId: string | null;
   outputs?: { outputs_id?: string };
+  scope?: { label: string; reason?: string };
 }
 
 export type MainToPopout = PopoutState | { type: "main-closed" } | { type: "run-replaced"; runId: string };

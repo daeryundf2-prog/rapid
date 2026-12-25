@@ -6,6 +6,7 @@ import type { CollectionQuery, CollectionRef, GridRow, ServerSort } from "../../
 import type { Command } from "../../contracts/command";
 import type { RowRef } from "../../contracts/rowRef";
 import type { ViewerTarget } from "../../contracts/viewer";
+import { forgetLetGo, letCursorGo } from "../review/judgeCursor";
 import type { Density } from "./types";
 
 export interface RouteState {
@@ -55,6 +56,9 @@ interface LocalState {
   setListPosition: (position: ListPosition | null) => void;
   setRoute: (patch: Partial<RouteState>) => void;
   select: (keys: string[]) => void;
+  release: (keys: string[]) => void;
+  /** WHY: a stage without a list empties the shell's copy of the ticks; the evidence rows still ticked here are sent again. */
+  mirrorSelection: () => void;
   setFocused: (key: string | null) => void;
   publish: (target: ViewerTarget | null) => void;
   publishFocusedRow: (row: GridRow | null, target: ViewerTarget | null) => void;
@@ -62,7 +66,7 @@ interface LocalState {
   setDensity: (density: Density) => void;
 }
 
-export const useGridLocalStore = create<LocalState>((set) => ({
+export const useGridLocalStore = create<LocalState>((set, get) => ({
   route: { runId: null, collection: { id: "artifacts" }, q: "", rowRef: null },
   selectedKeys: new Set<string>(),
   focusedRowKey: null,
@@ -71,12 +75,15 @@ export const useGridLocalStore = create<LocalState>((set) => ({
   viewerFocusRequests: 0,
   density: "default",
   selectionScope: null,
-  enterSelectionScope: (scope) =>
-    set((s) =>
-      s.selectionScope === scope
-        ? s
-        : { selectionScope: scope, selectedKeys: s.selectedKeys.size ? new Set<string>() : s.selectedKeys },
-    ),
+  enterSelectionScope: (scope) => {
+    const { selectionScope, selectedKeys } = get();
+    if (selectionScope === scope) {
+      get().mirrorSelection();
+      return;
+    }
+    forgetLetGo();
+    set({ selectionScope: scope, selectedKeys: selectedKeys.size ? new Set<string>() : selectedKeys });
+  },
   commands: new Map(),
   visibleColumnIds: null,
   setVisibleColumnIds: (ids) => set({ visibleColumnIds: ids }),
@@ -96,7 +103,14 @@ export const useGridLocalStore = create<LocalState>((set) => ({
       return same ? s : { listPosition: position };
     }),
   setRoute: (patch) => set((s) => ({ route: { ...s.route, ...patch } })),
-  select: (keys) => set({ selectedKeys: new Set(keys) }),
+  select: (keys) => {
+    if (keys.length === 0 && get().selectedKeys.size > 0) letCursorGo();
+    set({ selectedKeys: new Set(keys) });
+  },
+  mirrorSelection: () => {
+    if (get().selectedKeys.size > 0) set({ selectedKeys: new Set(get().selectedKeys) });
+  },
+  release: (keys) => set({ selectedKeys: new Set(keys) }),
   setFocused: (key) => set({ focusedRowKey: key }),
   publish: (target) => set({ target }),
   publishFocusedRow: (row, target) => set({ focusedRow: row, target, focusedRowKey: row?.rowKey ?? null }),

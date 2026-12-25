@@ -1,8 +1,8 @@
-import { type Dispatch, type SetStateAction, useCallback, useId, useRef, useState } from "react";
+import { useCallback, useId, useRef, useState } from "react";
 
 type Anchor = { x: number; y: number } | null;
 
-export function useRowMenuState(setFocusIdx: Dispatch<SetStateAction<number>>) {
+export function useRowMenuState(chooseRow: (index: number) => void) {
   const [menuAnchor, setMenuAnchor] = useState<Anchor>(null);
   /** Row index whose menu is open (trigger aria-expanded / aria-controls). */
   const [menuRow, setMenuRow] = useState<number | null>(null);
@@ -25,12 +25,12 @@ export function useRowMenuState(setFocusIdx: Dispatch<SetStateAction<number>>) {
         setMenuRow(null);
         return;
       }
-      setFocusIdx(index);
+      chooseRow(index);
       setMenuRow(index);
       const rect = target.getBoundingClientRect();
       setMenuAnchor({ x: rect.left, y: rect.bottom });
     },
-    [setFocusIdx],
+    [chooseRow],
   );
   return { menuAnchor, menuRow, menuId, openMenu, closeMenu, onMenuButton };
 }

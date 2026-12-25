@@ -175,7 +175,9 @@ export function MetaView({
                 <Fact term="미리보기">{PREVIEW_STATUS[previewStatus] ?? previewStatus}</Fact>
               ) : null}
               {target.sourcePath ? null : (
-                <Fact term="해시 상태">{metadata?.hash_status === "computed" ? "계산됨" : "미계산"}</Fact>
+                <Fact term="해시 상태">
+                  {metadata ? (metadata.hash_status === "computed" ? "계산됨" : "미계산") : "알 수 없음"}
+                </Fact>
               )}
             </dl>
           ) : null}
@@ -191,10 +193,11 @@ export function MetaView({
           ) : null}
         </details>
       ) : null}
-      {row?.tags.length || note ? (
+      {!row || row.tags.length || note ? (
         <section aria-label="리뷰 상태">
           <h3 className="viewer-subtitle">리뷰</h3>
           <dl className="viewer-dl">
+            {row ? null : <Fact term="판정">알 수 없음: 목록의 행으로 연 항목이 아닙니다</Fact>}
             {row?.tags.length ? <Fact term="태그">{row.tags.join(", ")}</Fact> : null}
             {note ? (
               <>

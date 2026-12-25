@@ -136,6 +136,8 @@ export function dispatchShortcut(event: KeyboardEvent): boolean {
   if (ALT_LETTER.test(shortcut) && isTextEntry(target)) return false;
 
   event.preventDefault();
+  // WHY: a held verdict key with 판정 후 이동 would judge row after row the examiner never looked at.
+  if (event.repeat && command.group === "review") return true;
   void runCommand(command.id, { silentWhenDisabled: SILENT_WHEN_DISABLED.has(shortcut) });
   return true;
 }

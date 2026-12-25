@@ -418,10 +418,10 @@ describe("artifact-columns review fixes", () => {
           ?.getAttribute("data-row-key"),
       ).toBe(`artifacts:${KIND}:/artifacts/4`),
     );
-    expect(calls.filter((c) => c.url.includes("locate=4"))).toHaveLength(2);
+    await waitFor(() => expect(calls.filter((c) => c.url.includes("locate=4"))).toHaveLength(2));
   });
 
-  it("no locate under a server path filter: focus falls back to row 0, row= kept", async () => {
+  it("no locate under a server path filter: the loaded address row keeps the focus, row= kept", async () => {
     useGridLocalStore.setState((s) => ({
       route: {
         ...s.route,
@@ -435,8 +435,8 @@ describe("artifact-columns review fixes", () => {
       expect(
         rows()
           .find((r) => r.tabIndex === 0)
-          ?.getAttribute("data-index"),
-      ).toBe("0"),
+          ?.getAttribute("data-row-key"),
+      ).toBe(`artifacts:${KIND}:/artifacts/4`),
     );
     expect(calls.some((c) => c.url.includes("locate="))).toBe(false);
     expect(useGridLocalStore.getState().route.rowRef?.locator).toBe("/artifacts/4");

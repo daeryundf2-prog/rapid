@@ -15,6 +15,8 @@ import { docsCount, findServerNode, mergedKindNode } from "./serverTree";
 import type { TreeModelInput } from "./types";
 
 export const NO_DATA_REASON = "이 처리 작업에는 해당 데이터가 없습니다";
+/** WHY: a partly read source shows what was found so far; its 0 is not evidence of absence. */
+export const PARTIAL_ZERO_REASON = "일부만 처리해서, 0건이어도 없다고 단정할 수 없습니다";
 
 export interface DomainCount {
   count: number | string | undefined;
@@ -367,7 +369,7 @@ export function zeroReason(kindNode: TreeNode): string {
     ...(kindNode.collection_notes ?? []),
   ].filter(Boolean);
   const why = reasons.length ? reasons.slice(0, 2).join("; ") : "사유 미기재";
-  return status === "partial" ? `${NO_DATA_REASON} · ${label}(${why})` : `${label}(${why})`;
+  return status === "partial" ? `${PARTIAL_ZERO_REASON} · ${label}(${why})` : `${label}(${why})`;
 }
 
 function known(count: number | undefined, loaded: boolean, emptyReason = NO_DATA_REASON): DomainCount {

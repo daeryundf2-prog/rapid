@@ -157,13 +157,13 @@ describe("review fixes (auto-hide)", () => {
     ).toBe(false);
   });
 
-  it("P2-1: the CSV keeps uniform / empty columns hidden on screen, not width-hidden ones", () => {
+  it("P2-1: the CSV keeps every column the grid hid by itself", () => {
     const auto = new Map([
       ["kw", "uniform"],
       ["empty", "empty"],
       ["state", "width"],
     ] as const);
     const out = exportColumnSpecs(columns, new Set(["title", "timestamp", "review"]), auto);
-    expect(out.map((c) => c.id)).toEqual(["title", "kw", "empty", "timestamp", "review"]);
+    expect(out.map((c) => c.id).sort()).toEqual(["empty", "kw", "review", "state", "timestamp", "title"]);
   });
 });

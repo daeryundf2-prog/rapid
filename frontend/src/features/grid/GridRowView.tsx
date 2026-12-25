@@ -28,6 +28,7 @@ interface RowViewProps {
   /** Id of the row menu element (trigger aria-controls). */
   menuId: string;
   onToggle: (index: number, checked: boolean) => void;
+  resting?: boolean;
   /** aria-rowindex of data row 0 (2, or 3 under the column filter row). */
   ariaRowOffset: number;
   /** Display-zone name the time headers carry ("KST"): `zoneInHeader` cells leave it out. */
@@ -71,7 +72,7 @@ export const RowView = memo(function RowView(props: RowViewProps) {
       data-row-key={row.rowKey}
       data-mark={mark?.id}
       aria-description={mark ? `검토 표시: ${mark.label}` : undefined}
-      className={`grid-row${selected ? " is-selected" : ""}${focused ? " is-focused" : ""}`}
+      className={`grid-row${selected ? " is-selected" : ""}${focused && !props.resting ? " is-focused" : ""}`}
       style={style}
     >
       <div role="gridcell" className="grid-cell grid-cell-select" style={{ width: SELECT_COL_WIDTH }}>
@@ -81,7 +82,11 @@ export const RowView = memo(function RowView(props: RowViewProps) {
           aria-label={`${row.title || "행"} 선택`}
           checked={selected}
           onChange={(event) => props.onToggle(index, event.target.checked)}
-          onClick={(event) => event.stopPropagation()}
+          onClick={(event) => {
+            event.stopPropagation();
+            // WHY: the box is an input: focus on it would keep the verdict keys from the ticked rows.
+            event.currentTarget.closest<HTMLElement>('[role="row"]')?.focus({ preventScroll: true });
+          }}
         />
         {/* Fixed verdict slot (F2): same place on every row, empty when unmarked; the row's
             aria-description names the verdict, so the shape itself is hidden from AT. */}

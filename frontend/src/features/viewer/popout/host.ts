@@ -14,11 +14,13 @@ import { authToken } from "../../../api/client";
 import { outputsIdField } from "../../../api/outputsId";
 import { viewerTargetKey } from "../../../app/viewerBridge";
 import { runCommand } from "../../../commands/registry";
+import { noScopeReason, reviewScope } from "../../../commands/verdict";
 import { type Command, KEY_MAP } from "../../../contracts/command";
 import { encodeRowRef } from "../../../contracts/rowRef";
 import { NO_VIEWER_REASON, parseHash, stageHasViewer, stageOf } from "../../../router";
 import { useAppStore } from "../../../state/store";
 import { currentTimezone } from "../../grid/columns/common";
+import { useJudgeCursor } from "../../review/judgeCursor";
 import {
   type ChannelLike,
   cloneable,
@@ -72,6 +74,14 @@ export function popoutHostId(): string {
   return HOST_ID;
 }
 
+function scopeField(): Pick<PopoutState, "scope"> {
+  const scope = reviewScope();
+  if (scope.kind === "row" || !useAppStore.getState().viewerTarget) return {};
+  if (scope.kind === "selection") return { scope: { label: scope.label } };
+  const reason = noScopeReason(scope);
+  return { scope: { label: scope.label || reason, reason } };
+}
+
 function stateMessage(): PopoutState {
   const s = useAppStore.getState();
   return {
@@ -84,6 +94,7 @@ function stateMessage(): PopoutState {
     ...(s.route.q ? { q: s.route.q } : {}),
     runId: s.route.runId,
     ...(s.route.runId ? { outputs: outputsIdField(s.route.runId) } : {}),
+    ...scopeField(),
   };
 }
 
@@ -99,6 +110,7 @@ function stateKey(message: PopoutState): string {
     message.q ?? "",
     message.runId,
     message.outputs?.outputs_id ?? "",
+    message.scope ?? "",
   ]);
 }
 
@@ -213,8 +225,10 @@ function startWatching(): boolean {
   channel = createChannel();
   if (!channel) return false;
   channel.onmessage = (event) => onMessage(event.data);
-  offStore = useAppStore.subscribe((state, prev) => {
+  const offCursor = useJudgeCursor.subscribe(() => sendState());
+  const offApp = useAppStore.subscribe((state, prev) => {
     if (
+      state.selectedRowKeys !== prev.selectedRowKeys ||
       state.viewerTarget !== prev.viewerTarget ||
       state.viewerRow !== prev.viewerRow ||
       state.route !== prev.route ||
@@ -224,6 +238,10 @@ function startWatching(): boolean {
       sendState();
     }
   });
+  offStore = () => {
+    offCursor();
+    offApp();
+  };
   pollTimer = setInterval(() => {
     if (!popup || popup.closed) markClosed();
   }, CLOSED_POLL_MS);

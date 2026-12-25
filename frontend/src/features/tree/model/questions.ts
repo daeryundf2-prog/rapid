@@ -3,7 +3,7 @@ import type { IconName } from "../../../icons";
 import { targetKey } from "../domains";
 import { NON_EVIDENCE_NOTE } from "../domains/targets";
 import { UNKNOWN_COUNT } from "./analysisCounts";
-import { NO_DATA_REASON } from "./domainCounts";
+import { NO_DATA_REASON, PARTIAL_ZERO_REASON } from "./domainCounts";
 import type { DomainRoute, TreeModelNode } from "./types";
 
 /**
@@ -220,14 +220,16 @@ export function questionNodes(
     const unread = !waiting && answer?.count === null && Boolean(remark);
     const count = waiting ? undefined : unread ? UNKNOWN_COUNT : (answer?.count ?? undefined);
     const empty = count === 0;
+    const gap = empty && !waiting ? questionGap(question.id, tasks) : undefined;
     const reason = waiting
       ? source?.disabledReason
-      : empty
-        ? remark
-          ? `${caption} 없음. ${remark}`
-          : (source?.disabledReason ?? NO_DATA_REASON)
-        : undefined;
-    const gap = empty && !waiting ? questionGap(question.id, tasks) : undefined;
+      : gap === "partial"
+        ? [PARTIAL_ZERO_REASON, remark].filter(Boolean).join(". ")
+        : empty
+          ? remark
+            ? `${caption} 없음. ${remark}`
+            : (source?.disabledReason ?? NO_DATA_REASON)
+          : undefined;
     const marker = waiting ? source?.marker : unread ? "확인 못 함" : gap && GAP_LABEL[gap];
     return {
       id: `question:${question.id}`,

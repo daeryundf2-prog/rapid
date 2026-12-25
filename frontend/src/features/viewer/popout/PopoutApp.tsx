@@ -25,6 +25,7 @@ import { applyThemeAttribute } from "../../../state/slices/prefs";
 import { useAppStore } from "../../../state/store";
 import { forgetRun } from "../../case/forgetRun";
 import { useFamilyCatalogLoader } from "../../flags/catalog";
+import { useJudgeCursor } from "../../review/judgeCursor";
 import {
   getViewerRouteMode,
   getViewerRow,
@@ -66,7 +67,7 @@ export function popoutTitle(target: ViewerTarget | null, row: GridRow | null): s
 
 export type PopoutPhase = "connecting" | "ready" | "orphan";
 
-const MARK_KEYS: ReadonlyArray<{ id: string; shortcut: string; label: string }> = [
+const MARK_KEYS: ReadonlyArray<{ id: string; shortcut?: string; label: string }> = [
   { id: "review.mark.relevant", shortcut: KEY_MAP.markRelevant, label: "관련 있음 표시" },
   { id: "review.mark.excluded", shortcut: KEY_MAP.markExcluded, label: "제외 표시" },
   { id: "review.mark.needs-review", shortcut: KEY_MAP.markNeedsReview, label: "재검토 표시" },
@@ -76,6 +77,7 @@ const MARK_KEYS: ReadonlyArray<{ id: string; shortcut: string; label: string }> 
     shortcut: KEY_MAP.markIncludeInReport,
     label: "보고서 포함 표시",
   },
+  { id: "review.clear", label: "판정 해제 (미판정으로)" },
 ];
 
 function windowBounds() {
@@ -107,7 +109,9 @@ function windowCommands(post: (message: PopoutToMain) => void): Command[] {
         group: "review",
         shortcut,
         icon: id.endsWith("bookmark") ? "bookmark" : "flag",
-        disabledReason: () => (getViewerTarget() ? undefined : "뷰어에 표시된 행이 없습니다"),
+        disabledReason: () =>
+          useJudgeCursor.getState().mainScope?.reason ??
+          (getViewerTarget() ? undefined : "뷰어에 표시된 행이 없습니다"),
         run: () => post({ type: "command", id }),
       }),
     ),
@@ -204,6 +208,7 @@ export function PopoutApp() {
         } else if (message.row) {
           setViewerTarget(getViewerTarget(), message.row);
         }
+        useJudgeCursor.setState({ mainScope: message.scope ?? null });
         lastTargetKey = viewerTargetKeyOf(getViewerTarget());
         lastMode = getViewerRouteMode();
         setTitle(popoutTitle(message.target, message.row));

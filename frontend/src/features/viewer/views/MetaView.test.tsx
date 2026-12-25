@@ -637,8 +637,27 @@ describe("값 없는 줄은 그리지 않는다 (440px chrome)", () => {
     );
     const checked = screen.getByTestId("viewer-validation");
     expect(checked.hasAttribute("open")).toBe(false);
-    expect(checked.querySelector("dl")?.textContent).toBe("해시 상태미계산");
+    expect(checked.querySelector("dl")?.textContent).toBe("해시 상태알 수 없음");
     const review = screen.getByRole("region", { name: "리뷰 상태" });
     expect(Array.from(review.querySelectorAll("dt")).map((dt) => dt.textContent)).toEqual(["태그"]);
+  });
+
+  it("says that the verdict and the hash are unknown for an item opened without its list row", () => {
+    render(
+      <MetaView
+        target={{ ref: { collection: "files", locator: "/candidates/1" }, runId: "r1", sourcePath: "" }}
+        preview={null}
+        metadata={null}
+        metadataError="404 not found"
+        hashBusy={false}
+        row={null}
+        onComputeHash={() => {}}
+        onOpenHex={() => undefined}
+      />,
+    );
+    expect(screen.getByTestId("viewer-validation").textContent).toContain("해시 상태알 수 없음");
+    expect(screen.getByRole("region", { name: "리뷰 상태" }).textContent).toContain(
+      "알 수 없음: 목록의 행으로 연 항목이 아닙니다",
+    );
   });
 });

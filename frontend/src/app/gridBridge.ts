@@ -15,6 +15,7 @@ import { encodeRowRef, type RowRef } from "../contracts/rowRef";
 import type { ViewerTarget } from "../contracts/viewer";
 import { parseSearchQuery, useSearchState } from "../features/case/searchState";
 import { type RouteState, useGridLocalStore } from "../features/grid/adapter";
+import { useJudgeCursor } from "../features/review/judgeCursor";
 import { parseSearchInput, searchSpecOf } from "../features/search/queryModel";
 import { usePopoutHost } from "../features/viewer/popout/host";
 import { collectionChanged, stageHasViewer, stageOf } from "../router";
@@ -106,6 +107,8 @@ function pushShellToGrid(): void {
 }
 
 let userTouchedGrid = false;
+/** WHY: Alt+← put another evidence row in the viewer; the list's cursor row comes back only when the examiner turns to the list. */
+let viewingElsewhere = false;
 
 /** Install the bridge; returns the disconnect function. */
 export function connectGridToShell(): () => void {
@@ -114,10 +117,22 @@ export function connectGridToShell(): () => void {
   // Has the analyst moved/selected in the grid since this collection opened?
   const markTouched = (event: Event) => {
     if (event.target instanceof Element && event.target.closest(`#${MAIN_ID}`)) userTouchedGrid = true;
+    if (
+      event.type === "pointerdown" &&
+      event.target instanceof Element &&
+      !event.target.closest("#viewer, .viewer")
+    )
+      viewingElsewhere = false;
   };
   document.addEventListener("keydown", markTouched, true);
   document.addEventListener("pointerdown", markTouched, true);
 
+  // WHY: J pressed outside the list still chooses an evidence row there; the viewer must show it before a verdict.
+  const offChoice = useJudgeCursor.subscribe((now, prev) => {
+    if (now.choices === prev.choices) return;
+    userTouchedGrid = true;
+    viewingElsewhere = false;
+  });
   const offApp = useAppStore.subscribe((state, prev) => {
     // Another run: the previous run's search draft must not reach this run's request (D30-6).
     if (state.route.runId !== prev.route.runId) useSearchState.getState().enterRun(state.route.runId);
@@ -125,6 +140,7 @@ export function connectGridToShell(): () => void {
     const routedOutsideGrid =
       rowKey(state.route.row) !== rowKey(prev.route.row) &&
       rowKey(state.route.row) !== rowKey(useGridLocalStore.getState().target?.ref);
+    if (routedOutsideGrid) viewingElsewhere = true;
     // A new collection, server order or filter re-resolves the focused row from `row=`:
     // until the analyst moves again, automatic focus must not rewrite the URL row.
     if (
@@ -186,7 +202,17 @@ export function connectGridToShell(): () => void {
 
     // Focused row → viewer (with the full GridRow for the viewer's 레코드 section and the
     // review keys). Automatic focus (first row on open) loads the viewer without writing `row=`.
-    if ((grid.target !== prev.target || grid.focusedRow !== prev.focusedRow) && grid.target) {
+    // WHY: after Alt+← new data for the list's cursor row must not put that evidence row back in front of the next verdict.
+    const refreshedBehindViewer =
+      viewingElsewhere &&
+      targetKey(grid.target) === targetKey(prev.target) &&
+      app.viewerTarget !== null &&
+      targetKey(grid.target) !== targetKey(app.viewerTarget);
+    if (
+      (grid.target !== prev.target || grid.focusedRow !== prev.focusedRow) &&
+      grid.target &&
+      !refreshedBehindViewer
+    ) {
       const row = grid.focusedRow ?? null;
       const pendingDeepLink =
         !userTouchedGrid &&
@@ -232,6 +258,7 @@ export function connectGridToShell(): () => void {
   return () => {
     document.removeEventListener("keydown", markTouched, true);
     document.removeEventListener("pointerdown", markTouched, true);
+    offChoice();
     offApp();
     offSearch();
     offGrid();

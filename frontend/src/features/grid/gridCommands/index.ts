@@ -29,5 +29,5 @@ export {
   ROW_TAG_COMMAND,
   rowMarkCommandId,
 } from "./rowMenu";
-export { buildViewerTarget, citationText, followFocusKey, rowFocusTarget } from "./rowTarget";
+export { buildViewerTarget, citationText, rowFocusTarget } from "./rowTarget";
 export { runBatch, runExtractRows, runNote } from "./run";

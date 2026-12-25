@@ -1,6 +1,7 @@
 // biome-ignore-all lint/a11y: tests drive a virtualized ARIA grid through its DOM roles
 import { cleanup, fireEvent, screen, waitFor, within } from "@testing-library/react";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
+import { resetAppStore } from "../../state/store";
 import { filesCollection } from "./columns/files";
 import { DataGrid } from "./DataGrid";
 import {
@@ -76,6 +77,33 @@ describe("responsive default columns (files, 분석 기본)", () => {
     expect(within(menu).queryByTestId("grid-autohidden-path")).toBeNull();
     expect(within(menu).getByTestId("grid-autohidden-size")).toBeTruthy();
     expect(hasHeader("크기")).toBe(false);
+  });
+
+  it("says above the rows how many columns the width hid, and shows them on one press", async () => {
+    restoreWidth = mockGridWidth(600);
+    await renderFiles();
+    const note = await screen.findByTestId("grid-narrowed-columns");
+    expect(note.textContent).toMatch(/폭이 좁아 \d+개 열 숨김/);
+    fireEvent.click(within(note).getByRole("button", { name: "보이기" }));
+    await waitFor(() => expect(hasHeader("경로")).toBe(true));
+    expect(screen.queryByTestId("grid-narrowed-columns")).toBeNull();
+  });
+
+  it("a time in the other half of the year keeps room for its own zone name", async () => {
+    vi.useFakeTimers({ toFake: ["Date"], now: new Date("2026-12-25T00:00:00Z") });
+    resetAppStore({ timezone: "America/New_York" });
+    try {
+      restoreWidth = mockGridWidth(1200);
+      const july = fileCandidates(0, 2).map((c) => ({ ...c, modified_at: "2026-07-01T12:00:00Z" }));
+      await renderFiles(() => jsonResponse({ candidates: july, total: 2, offset: 0, limit: 200 }));
+      const head = screen.getAllByRole("columnheader").find((h) => h.textContent?.startsWith("수정"));
+      expect(head?.textContent).toContain("EST");
+      expect(screen.getAllByText(/2026-07-01 08:00:00 EDT/).length).toBeGreaterThan(0);
+      expect(Number.parseFloat(head?.style.width ?? "0")).toBeGreaterThanOrEqual(190);
+    } finally {
+      vi.useRealTimers();
+      resetAppStore();
+    }
   });
 
   it("the verdict slot costs only its own width: select + 이름 · 수정 · 크기 widths keeps all three (review #99 P3)", async () => {

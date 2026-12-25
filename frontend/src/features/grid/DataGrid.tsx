@@ -13,6 +13,7 @@ import { type CollectionRef, type GridRow, sortsAcrossKinds } from "../../contra
 import type { CommandContext } from "../../contracts/command";
 import { storedText } from "../../state/evidenceView";
 import { useRoute as useShellRoute, useTimezone } from "../../state/hooks";
+import { rowKeyOf } from "../../state/slices/selection";
 import { readStored, writeStored } from "../../state/storage";
 import { zoneName, zoneShort } from "../../utils/time";
 import { setColumnFilter } from "../filters/columnFilters";
@@ -21,6 +22,7 @@ import { hasActiveFilters } from "../filters/filterModel";
 import { useFilterStore } from "../filters/filterStore";
 import { hasClock } from "../filters/rowConditions";
 import { noteKindTypeCounts, useCatalog } from "../flags/catalog";
+import { cursorChosen, cursorResting, noteListState, useJudgeCursor } from "../review/judgeCursor";
 import { mergedKindNode } from "../tree/model";
 import { ErrorState } from "../views/ViewState";
 import { toast, useDensity, useGridLocalStore, useRoute, useSelection, useViewerTarget } from "./adapter";
@@ -33,6 +35,7 @@ import { auxColumnIds } from "./columns/families";
 import { colsToKeys, effectiveFieldCols } from "./columns/fieldColumns";
 import { ntfsJoinOf } from "./columns/files";
 import { MAIL_DEFAULT_SORT, mailsOnly } from "./columns/mail";
+import { type CursorRow, useLostCursor } from "./cursorRow";
 import { GridEmpty, GridEmptyFilters } from "./GridEmpty";
 import { GridHeader } from "./GridHeader";
 import { GridNotices } from "./GridNotices";
@@ -230,7 +233,24 @@ export function DataGrid(props: DataGridProps = {}) {
   /** Default columns the user showed explicitly: never hidden for width / missing values. */
   const [pinnedColumns, setPinnedColumns] = useState<ReadonlySet<string>>(() => new Set());
   const [focusIdx, setFocusIdx] = useState(0);
-  const { menuAnchor, menuRow, menuId, openMenu, closeMenu, onMenuButton } = useRowMenuState(setFocusIdx);
+  const cursorRef = useRef<CursorRow | null>(null);
+  const listRef = useRef<{ rowAt: (index: number) => GridRow | undefined; listing: string }>({
+    rowAt: () => undefined,
+    listing: "",
+  });
+  const chooseRow = useCallback((index: number) => {
+    const { rowAt, listing } = listRef.current;
+    const key = rowAt(index)?.rowKey ?? null;
+    cursorRef.current = { key, index, listing, auto: false };
+    // WHY: until this row loads the viewer shows another one; a verdict must wait for it.
+    cursorChosen(key !== null);
+    setFocusIdx(index);
+  }, []);
+  const restoreCursor = useCallback((index: number, key: string) => {
+    cursorRef.current = { key, index, listing: listRef.current.listing, auto: false };
+    setFocusIdx(index);
+  }, []);
+  const { menuAnchor, menuRow, menuId, openMenu, closeMenu, onMenuButton } = useRowMenuState(chooseRow);
   const [tagPromptOpen, setTagPromptOpen] = useState(false);
   const [extractResult, setExtractResult] = useState<RunExtractResult | null>(null);
   useEffect(() => {
@@ -254,6 +274,7 @@ export function DataGrid(props: DataGridProps = {}) {
   /** Ids of the hidden sort-key hints ("실행 파일 정렬 (executable_hint 기준)"), referenced by aria-describedby. */
   const hintPrefix = useId();
   const filterRef = useRef<HTMLInputElement>(null);
+  const listFilters = useFilterStore((s) => s.filters);
   const anchorRef = useRef<number | null>(null);
   const wantDomFocus = useRef(false);
   const userNavigated = useRef(false);
@@ -269,12 +290,22 @@ export function DataGrid(props: DataGridProps = {}) {
   }, [collectionKey, preset, typeFamily, familyId, catalog]);
   // 파일 시스템 탐색기: another folder is another listing (focus / selection), same columns.
   const listingKey = `${collectionKey}:${ref.dir ?? ""}:${ref.recursive ? "r" : ""}:${ref.special ?? ""}`;
+  const addressRow = useRef(route.rowRef);
+  addressRow.current = route.rowRef;
+  const listed = useRef(ref);
+  listed.current = ref;
   // Reset only when the collection (or the explorer folder) changes.
   useEffect(() => {
     setSorting([]);
     setSortNotice(null);
     setColumnSizing({});
     setFocusIdx(0);
+    // WHY: the address names an evidence row: while this list does not show it, no other row stands in for it.
+    const named = addressRow.current;
+    cursorRef.current =
+      named?.collection === listed.current.id && (!listed.current.kind || named.kind === listed.current.kind)
+        ? { key: rowKeyOf(named), index: 0, listing: "", auto: false }
+        : null;
     anchorRef.current = null;
     restoredRow.current = false;
     // Focus is identified by the route's RowRef, never by a stale position: a new collection
@@ -336,6 +367,7 @@ export function DataGrid(props: DataGridProps = {}) {
     pinnedColumns,
     columnFilters,
     sorting,
+    serverSortKey: serverSorted ? routeSort?.key : undefined,
     columnSizing,
     paneWidth,
   });
@@ -391,7 +423,9 @@ export function DataGrid(props: DataGridProps = {}) {
     [compactMode, displayRows, cq.getRow],
   );
 
-  const { followRef, clampedFocus, virtualizer, virtualItems, firstVisible, lastVisible } = useGridWindow({
+  const listing = JSON.stringify([runId, listingKey, q, route.search, routeSort, sorting, listFilters]);
+  listRef.current = { rowAt: getDisplayRow, listing };
+  const { lost, clampedFocus, virtualizer, virtualItems, firstVisible, lastVisible } = useGridWindow({
     cq,
     compactMode,
     displayCount,
@@ -400,9 +434,12 @@ export function DataGrid(props: DataGridProps = {}) {
     setFocusIdx,
     rowHeight,
     scrollRef,
+    cursorRef,
+    anchorRef,
+    listing,
   });
 
-  const focusedRow = clampedFocus >= 0 ? getDisplayRow(clampedFocus) : undefined;
+  const focusedRow = lost ? undefined : getDisplayRow(clampedFocus);
   const selectedKeys = selection.selectedKeys;
 
   // Rows by key for commands (selection may span pages and filters).
@@ -436,9 +473,10 @@ export function DataGrid(props: DataGridProps = {}) {
     serverPath: serverSorted && !isTimeline && needle ? needle : undefined,
     compactMode,
     restoredRow,
-    setFocusIdx,
+    restoreCursor,
     virtualizer,
   });
+  useLostCursor(lost, listing);
 
   // Move DOM focus onto the focused row after keyboard navigation (rows are virtualized).
   const itemSignature = `${firstVisible}-${lastVisible}-${clampedFocus}-${focusedRow ? 1 : 0}`;
@@ -465,7 +503,7 @@ export function DataGrid(props: DataGridProps = {}) {
     displayCount,
     compactMode,
     getDisplayRow,
-    setFocusIdx,
+    chooseRow,
     publishNow,
     virtualizer,
   });
@@ -490,7 +528,7 @@ export function DataGrid(props: DataGridProps = {}) {
     getDisplayRow,
     rangeKeys,
     setSelectionKeys,
-    setFocusIdx,
+    chooseRow,
     moveFocus,
     toggleAt,
     openRow,
@@ -553,23 +591,39 @@ export function DataGrid(props: DataGridProps = {}) {
         autoHidden,
       ),
     getSelectedCount: () => selectedKeys.size,
+    getSelectedKeys: () => [...selectedKeys],
     moveFocus: (request) => {
-      const target = rowFocusTarget(request, clampedFocus, displayCount, getDisplayRow);
+      const target =
+        lost && request.step && displayCount > 0
+          ? 0
+          : rowFocusTarget(request, clampedFocus, displayCount, getDisplayRow);
       // The loaded end of a compact list with more pages is not the end of the list.
       if (target === "end") return compactMode && cq.canLoadMore ? "unloaded" : "end";
       if (target === "unloaded") return target;
-      const key = getDisplayRow(target)?.rowKey;
       moveFocus(target, false);
-      followRef.current = key ? { key, index: target } : null;
       // From the viewer (J / K, a verdict there): the row follows, DOM focus stays put.
       if (!request.domFocus) wantDomFocus.current = false;
       return "moved";
+    },
+    judged: (keys) => {
+      const done = new Set(keys);
+      const cursor = cursorRef.current;
+      if (!cursor?.key || !done.has(cursor.key)) return;
+      let next = clampedFocus + 1;
+      while (done.has(getDisplayRow(next)?.rowKey ?? "")) next += 1;
+      cursorRef.current = { ...cursor, auto: false, listing, next: getDisplayRow(next)?.rowKey };
     },
     clearSelection: () => setSelectionKeys([]),
     setSelection: (keys) => setSelectionKeys(keys),
     isShown: (key) => (displayKeys ? displayKeys.has(key) : rowsByKey.has(key)),
   };
   useGridCommands(host);
+  const resting = useJudgeCursor(cursorResting);
+  const shownSelected = [...selectedKeys].filter((key) => host.isShown?.(key)).length;
+  useEffect(
+    () => noteListState(`${lost}|${shownSelected}|${selectedKeys.size}`),
+    [lost, shownSelected, selectedKeys],
+  );
 
   const context: CommandContext = {
     runId,
@@ -662,6 +716,9 @@ export function DataGrid(props: DataGridProps = {}) {
   const hintsActive = ref.id === "files" && !cq.isLoading && ntfsJoin === null;
   // X7 / F27: what the auto-hidden uniform / empty columns said, kept in one line above the table.
   const columnNotes = hiddenColumnNotes(autoHidden, specById, visibility, uniformValues);
+  const widthHidden = [...autoHidden].flatMap(([id, reason]) =>
+    reason === "width" && visibility[id] !== false ? [id] : [],
+  );
   const columnHint = hintsActive
     ? [...columnNotes.map((note) => specById.get(note.id)), ...specs].find((spec) => spec?.emptyHint)
         ?.emptyHint
@@ -844,6 +901,10 @@ export function DataGrid(props: DataGridProps = {}) {
         }
         statusLines={statusLines}
         flagNotices={flagNotices}
+        narrowedColumns={widthHidden.map((id) => specById.get(id)?.header ?? id)}
+        onShowColumns={() => {
+          for (const id of [...specs.map((spec) => spec.id), ...widthHidden]) toggleColumn(id, true);
+        }}
         reviewMapError={cq.reviewMapError}
         onRetryReviewMap={cq.refetchReviewMap}
       />
@@ -914,6 +975,7 @@ export function DataGrid(props: DataGridProps = {}) {
                     height={item.size}
                     selected={!!row && selectedKeys.has(row.rowKey)}
                     focused={item.index === clampedFocus}
+                    resting={resting}
                     specs={specs}
                     widths={widths}
                     lefts={lefts}

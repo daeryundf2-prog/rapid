@@ -226,20 +226,11 @@ export function autoHideKeep(
   return out;
 }
 
-/**
- * Columns a selection CSV writes (review P2-1): the ones on screen plus those auto-hidden only
- * because every loaded row reads the same or nothing — the grid hid them for width, the export
- * must not lose their values. Width-hidden and user-hidden columns stay out. `all` is the
- * grid's column order, `shown` the ids on screen.
- */
+/** WHY: a CSV handed over as evidence must hold every column the console hid by itself; only a column the examiner hid stays out. */
 export function exportColumnSpecs(
   all: readonly ColumnSpec[],
   shown: ReadonlySet<string>,
   autoHidden: ReadonlyMap<string, AutoHideReason>,
 ): ColumnSpec[] {
-  return all.filter((c) => {
-    if (shown.has(c.id)) return true;
-    const reason = autoHidden.get(c.id);
-    return reason === "uniform" || reason === "empty";
-  });
+  return all.filter((c) => shown.has(c.id) || autoHidden.has(c.id));
 }

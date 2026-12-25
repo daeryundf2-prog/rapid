@@ -1,5 +1,5 @@
 import type { Virtualizer } from "@tanstack/react-virtual";
-import { type Dispatch, type RefObject, type SetStateAction, useCallback, useEffect, useRef } from "react";
+import { type RefObject, useCallback, useEffect, useRef } from "react";
 import { announce } from "../../a11y";
 import { withdrawPolite } from "../../a11y/announcer";
 import type { GridRow } from "../../contracts/collection";
@@ -42,7 +42,7 @@ export function useRangeSelection({
   displayCount,
   compactMode,
   getDisplayRow,
-  setFocusIdx,
+  chooseRow,
   publishNow,
   virtualizer,
 }: {
@@ -58,7 +58,7 @@ export function useRangeSelection({
   displayCount: number;
   compactMode: boolean;
   getDisplayRow: (index: number) => GridRow | undefined;
-  setFocusIdx: Dispatch<SetStateAction<number>>;
+  chooseRow: (index: number) => void;
   publishNow: (row: GridRow) => void;
   virtualizer: Virtualizer<HTMLDivElement, Element>;
 }) {
@@ -120,7 +120,7 @@ export function useRangeSelection({
         });
       }
     }
-    setFocusIdx(clamped);
+    chooseRow(clamped);
     const nextRow = getDisplayRow(clamped);
     if (nextRow) publishNow(nextRow);
     if (!compactMode) ensureRange(clamped, clamped);

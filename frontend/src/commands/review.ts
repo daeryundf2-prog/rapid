@@ -32,7 +32,6 @@ import { relabelCommand } from "./registry";
 import {
   ADVANCE_LABELS,
   ADVANCE_MODES,
-  ALL_SELECTED_HIDDEN_REASON,
   focusInViewer,
   NO_ROW_REASON,
   reviewScope,
@@ -227,15 +226,24 @@ export function reviewCommands(queryClient: QueryClient | null): Command[] {
     shortcut: String(level),
     icon: "tag",
     disabledReason: (ctx) => {
-      // Like R/X/I/B: when every selected row is filtered out, the viewer's row is one of the
-      // hidden ones and must not be tagged either.
       const scope = reviewScope(ctx);
-      if (scope.kind === "none" && scope.hidden > 0) return ALL_SELECTED_HIDDEN_REASON;
-      return reasonFor("relevant", ctx.runId) ?? tagKeyReason(ctx.runId, level);
+      if (scope.reason) return scope.reason;
+      const unmirrored = scope.rows.length > 0 && !reviewTarget();
+      return (unmirrored ? undefined : reasonFor("relevant", ctx.runId)) ?? tagKeyReason(ctx.runId, level);
     },
-    run: async () => {
-      // The row is fixed at the key press: the bindings load below may outlast a cursor move.
-      const context = captureContextRow();
+    run: async (ctx) => {
+      // WHY: the evidence rows are fixed at the key press: the bindings load below may outlast a cursor move.
+      const scope = reviewScope(ctx);
+      if (scope.rows.length > 1 && scope.runId) {
+        const { name } = await resolveTagKey(scope.runId, level);
+        await runVerdict(queryClient, "tag", { tag: name, ctx });
+        return;
+      }
+      const [picked] = scope.kind === "selection" || !reviewTarget() ? scope.rows : [];
+      const context =
+        picked && scope.runId
+          ? { target: { ref: picked.ref, runId: scope.runId, sourcePath: picked.sourcePath }, row: picked }
+          : captureContextRow();
       if (!context) throw new Error(NO_CONTEXT_ROW_REASON);
       const resolved = await resolveTagKey(context.target.runId, level);
       if (resolved.tag) await toggleCaseTagOnContextRow(queryClient, resolved.tag, context);

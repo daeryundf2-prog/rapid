@@ -2,9 +2,10 @@
  * WHY: the verdict key flow of the evidence list (design-viewer-keys F17): which rows R / I / X / B act on, what happens
  * after a verdict, and Z.
  *
- * One function, `reviewScope()`, answers "which rows": two or more selected rows → the selected
- * rows the list shows now ("선택 n건"; selected rows the filters hide are left out and named, "숨은
- * 선택 m건 제외"); otherwise the viewer's row, which follows the grid's focused row ("08:02:48 행").
+ * One function, `reviewScope()`, answers "which rows": any selected row → the selected rows the
+ * list shows now ("선택 n건"; selected rows the filters hide are left out and named, "숨은 선택 m건
+ * 제외"); otherwise the viewer's row, which follows the grid's focused row ("08:02:48 행"); no row
+ * while the cursor rests (features/review/judgeCursor.ts).
  * The status-bar hint, the announcement and the write all read it, so a key never marks rows other
  * than the ones the screen named.
  *
@@ -38,10 +39,12 @@ import {
   storeNotice,
 } from "../features/grid/reviewActions";
 import { reviewerLabel } from "../features/review/author";
+import { cursorResting, useJudgeCursor } from "../features/review/judgeCursor";
 import { trackReviewWrite } from "../features/review/markVersions";
 import { withSubject } from "../features/review/reviewConflict";
 import { currentRowSource, type RowFocusResult } from "../features/review/rowSource";
 import { targetAsGridRow } from "../features/viewer/reviewTarget";
+import { stageHasViewer, stageOf } from "../router";
 import { readStored, writeStored } from "../state/storage";
 import { useAppStore } from "../state/store";
 import { formatGridTime } from "../utils/time";
@@ -49,19 +52,18 @@ import { NO_RUN_REASON } from "./reasons";
 import { getCommand } from "./registry";
 
 export const NO_ROW_REASON = "표시할 행이 없습니다. 그리드에서 행을 선택하세요";
+export const CHOOSE_ROW_REASON = "판정할 행을 고르세요";
+export const NO_LIST_STAGE_REASON = "이 단계에는 판정할 행이 없습니다. 탐색이나 검토에서 행을 고르세요";
 export const ALL_SELECTED_HIDDEN_REASON =
   "선택한 행이 모두 목록에 보이지 않습니다. 필터를 풀거나 행을 다시 선택하세요";
 
 // --- scope -------------------------------------------------------------------
 
-/** Two or more checked rows make the selection the scope (one checked row is the row itself). */
-export const SELECTION_SCOPE_MIN = 2;
-
 export interface ReviewScope {
   kind: "selection" | "row" | "none";
   rows: GridRow[];
-  /** "선택 3건" · "08:02:48 행" · "'History' 행"; "" when there is no row. */
   label: string;
+  reason?: string;
   /** Selected rows left out because the list does not show them (filtered out, not loaded). */
   hidden: number;
   runId: string | null;
@@ -104,14 +106,18 @@ export function reviewScope(ctx?: Pick<CommandContext, "selectedRowKeys" | "runI
   const state = useAppStore.getState();
   const selectedKeys = ctx?.selectedRowKeys ?? state.selectedRowKeys;
   const runId = ctx?.runId ?? state.route.runId;
-  if (selectedKeys.length >= SELECTION_SCOPE_MIN) {
+  // WHY: 접수 · 처리 · 보고 show no evidence row and no 판정 대상; the viewer's last row must not be judged from there.
+  if ((state.route.collection || !currentRowSource()) && !stageHasViewer(stageOf(state.route)))
+    return { ...NO_SCOPE, reason: NO_LIST_STAGE_REASON, runId };
+  if (selectedKeys.length > 0) {
     // Selection survives filter changes: only the selected rows on screen are judged (review P2-1).
     const source = currentRowSource();
     const loaded = source?.getSelectedRows() ?? [];
     const rows = source?.isShown ? loaded.filter((row) => source.isShown?.(row.rowKey)) : loaded;
     const hidden = Math.max(0, selectedKeys.length - rows.length);
-    if (rows.length >= SELECTION_SCOPE_MIN || (rows.length > 0 && hidden > 0)) {
-      const count = `선택 ${rows.length.toLocaleString("ko-KR")}건`;
+    const [first] = rows;
+    if (first) {
+      const count = `선택 ${rows.length.toLocaleString("ko-KR")}건${rows.length === 1 ? ` · ${rowScopeLabel(first)}` : ""}`;
       return {
         kind: "selection",
         rows,
@@ -121,12 +127,12 @@ export function reviewScope(ctx?: Pick<CommandContext, "selectedRowKeys" | "runI
         restorable: true,
       };
     }
-    if (rows.length === 0) {
-      // Every selected row is filtered out / not loaded: nothing on screen to judge. Never fall
-      // back to the viewer's row, which is one of the hidden ones (D28-01).
-      return { ...NO_SCOPE, label: hiddenSelectionText(hidden), hidden, runId };
-    }
+    // Every selected row is filtered out / not loaded: nothing on screen to judge. Never fall
+    // back to the viewer's row, which is one of the hidden ones (D28-01).
+    const label = `없음 · ${hiddenSelectionText(hidden)}`;
+    return { ...NO_SCOPE, label, reason: ALL_SELECTED_HIDDEN_REASON, hidden, runId };
   }
+  if (cursorResting()) return { ...NO_SCOPE, label: CHOOSE_ROW_REASON, reason: CHOOSE_ROW_REASON, runId };
   const target = state.viewerTarget;
   if (!target) {
     // No viewer target yet (the shell has not mirrored the grid's focus): the list's own cursor row.
@@ -151,6 +157,17 @@ export function reviewScope(ctx?: Pick<CommandContext, "selectedRowKeys" | "runI
     runId: target.runId,
     restorable: !!known,
   };
+}
+
+export function noScopeReason(scope: ReviewScope): string {
+  return scope.reason ?? NO_ROW_REASON;
+}
+
+export function useReviewScope(ctx: Pick<CommandContext, "selectedRowKeys" | "runId">): ReviewScope {
+  useJudgeCursor();
+  useAppStore((s) => s.viewerRow);
+  useAppStore((s) => s.viewerTarget);
+  return reviewScope(ctx);
 }
 
 export const NO_LOCATION_REASON = "출처 위치를 알 수 없는 행은 표시할 수 없습니다";
@@ -242,15 +259,15 @@ let keepSelection: (() => void) | null = null;
 function releaseWhenCursorMoves(judged: ReadonlySet<string>): void {
   keepSelection?.();
   const selection = useGridLocalStore.getState().selectedKeys;
-  const stop = useGridLocalStore.subscribe((now, before) => {
-    if (now.selectedKeys !== selection) stop();
-    else if (now.focusedRowKey !== before.focusedRowKey && now.focusedRowKey !== null) {
+  const stop = useJudgeCursor.subscribe((now, before) => {
+    if (useGridLocalStore.getState().selectedKeys !== selection) stop();
+    else if (now.choices !== before.choices) {
       stop();
       // WHY: Shift+arrow over evidence rows moves the cursor and then extends the selection: only an untouched one is released.
       queueMicrotask(() => {
         const current = useGridLocalStore.getState();
         if (current.selectedKeys === selection)
-          current.select([...selection].filter((key) => !judged.has(key)));
+          current.release([...selection].filter((key) => !judged.has(key)));
       });
     }
   });
@@ -315,6 +332,8 @@ interface UndoEntry {
   written?: ExpectedVersions;
   /** The list's focused row when the verdict was given (Z returns there). */
   focusKey: string | null;
+  /** WHY: a verdict on picked rows goes back to those rows; the cursor row was never judged. */
+  picked?: string[];
   /**
    * A barrier, not a batch: a verdict written through the conflict prompt has no snapshot Z could
    * trust, so Z stops here (says why) instead of undoing an older batch (review P2-2).
@@ -405,7 +424,7 @@ export function verdictDisabledReason(
 ): string | undefined {
   if (!ctx.runId) return NO_RUN_REASON;
   const scope = reviewScope(ctx);
-  if (scope.kind === "none") return scope.hidden > 0 ? ALL_SELECTED_HIDDEN_REASON : NO_ROW_REASON;
+  if (scope.kind === "none") return noScopeReason(scope);
   for (const row of scope.rows) {
     const reason = verdictRowReason(row, action);
     if (reason) return scope.kind === "selection" ? `선택한 행 중 ${reason}` : reason;
@@ -429,8 +448,7 @@ export async function runVerdict(
   options: { tag?: string; advance?: boolean; ctx?: Pick<CommandContext, "selectedRowKeys" | "runId"> } = {},
 ): Promise<VerdictResult> {
   const scope = reviewScope(options.ctx);
-  if (scope.kind === "none" || !scope.runId)
-    throw new Error(scope.hidden > 0 ? ALL_SELECTED_HIDDEN_REASON : NO_ROW_REASON);
+  if (scope.kind === "none" || !scope.runId) throw new Error(noScopeReason(scope));
   const runId = scope.runId;
   const source = currentRowSource();
   const before = scope.rows.map(snapshot);
@@ -445,6 +463,7 @@ export async function runVerdict(
   // Pick the next row by key before the patch can take judged rows out of the list (P1-2).
   const moved: RowFocusResult = moves ? advanceAfter(scope, mode, selectedKeys) : "moved";
   if (moves && mode === "stay" && scope.kind === "selection") releaseWhenCursorMoves(new Set(keys));
+  if (moves && scope.kind === "row") source?.judged?.(keys);
   const rollback = scope.restorable
     ? (source?.patchRows?.(keys, optimisticPatch(action, options.tag)) ?? (() => {}))
     : () => {};
@@ -489,6 +508,7 @@ export async function runVerdict(
       before,
       ...(result.versions ? { written: result.versions } : {}),
       focusKey,
+      ...(scope.kind === "selection" ? { picked: keys } : {}),
     });
   }
   const count = scope.rows.length.toLocaleString("ko-KR");
@@ -536,7 +556,10 @@ export async function undoLastVerdict(queryClient: QueryClient | null): Promise<
     throw error;
   }
   // Back to the row that was judged, so the right key can follow at once.
-  if (entry.focusKey) source?.moveFocus?.({ key: entry.focusKey, domFocus: !focusInViewer() });
+  const { picked } = entry;
+  if (entry.focusKey && (!picked || picked.includes(entry.focusKey)))
+    source?.moveFocus?.({ key: entry.focusKey, domFocus: !focusInViewer() });
+  if (picked?.some((key) => source?.isShown?.(key))) source?.setSelection?.(picked);
   const undone = entry.before.length - kept.length;
   const text = [`되돌림: ${entry.label} ${undone.toLocaleString("ko-KR")}건`, keptByOthersText(kept)]
     .filter(Boolean)

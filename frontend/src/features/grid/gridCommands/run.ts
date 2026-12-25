@@ -16,7 +16,7 @@ export function gridScopeContext(host: GridCommandHost, ctx: CommandContext): Co
   return {
     ...ctx,
     runId: host.runId ?? ctx.runId,
-    selectedRowKeys: host.getSelectedRows().map((row) => row.rowKey),
+    selectedRowKeys: host.getSelectedKeys?.() ?? host.getSelectedRows().map((row) => row.rowKey),
   };
 }
 

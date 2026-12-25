@@ -1,7 +1,8 @@
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import type { GridRow } from "../contracts/collection";
 import { makeRow } from "../features/grid/columns/common";
-import { followFocusKey, rowFocusTarget } from "../features/grid/gridCommands";
+import { type CursorRow, cursorPosition } from "../features/grid/cursorRow";
+import { rowFocusTarget } from "../features/grid/gridCommands";
 import { changedReviewFields, resetCaseDbHandles, restoredPatch } from "../features/grid/reviewActions";
 import {
   type RowFocusRequest,
@@ -111,16 +112,18 @@ afterEach(() => {
 const batches = () => posts.filter((p) => p.url === "/api/case-db/review-batch");
 
 describe("reviewScope (F17: one function names and executes the scope)", () => {
-  it("two or more selected rows → every selected row; one → the viewer row", () => {
+  it("any selected row → the selected rows only, wherever the viewer is; none → the viewer row", () => {
     useAppStore
       .getState()
       .setViewerTarget(
         { ref: rows[0]?.ref as GridRow["ref"], runId: "r1", sourcePath: rows[0]?.sourcePath ?? null },
         { row: rows[0], syncUrl: false },
       );
+    expect(reviewScope()).toMatchObject({ kind: "row", label: "01:02:48 행", restorable: true });
     selected = [rows[1]?.rowKey as string];
     useAppStore.getState().setSelectedRows(selected);
-    expect(reviewScope()).toMatchObject({ kind: "row", label: "01:02:48 행", restorable: true });
+    expect(reviewScope()).toMatchObject({ kind: "selection", label: "선택 1건 · 02:02:48 행" });
+    expect(reviewScope().rows.map((r) => r.rowKey)).toEqual(selected);
     selected = [rows[1]?.rowKey as string, rows[2]?.rowKey as string];
     useAppStore.getState().setSelectedRows(selected);
     const scope = reviewScope();
@@ -224,11 +227,39 @@ describe("reviewScope (F17: one function names and executes the scope)", () => {
     });
     expect(posts.filter((p) => p.url.includes("tag"))).toEqual([]);
     expect(batches()).toEqual([]);
+    expect(await runCommand("review.priority.1")).toMatchObject({ ok: false });
     // One of the two shown again: only that row is judged.
     shown = new Set([rows[0]?.rowKey as string]);
     await runCommand("review.mark.relevant");
     expect(batches().map((b) => b.body.targets)).toEqual([
       [{ collection: "timeline", locator: "/events/1" }],
+    ]);
+  });
+
+  it("a digit tag key reaches the picked rows, not the viewer's row", async () => {
+    useAppStore
+      .getState()
+      .setViewerTarget(
+        { ref: rows[0]?.ref as GridRow["ref"], runId: "r1", sourcePath: rows[0]?.sourcePath ?? null },
+        { row: rows[0], syncUrl: false },
+      );
+    const pick = (...at: number[]) => {
+      selected = at.map((i) => rows[i]?.rowKey as string);
+      useAppStore.getState().setSelectedRows(selected);
+    };
+    pick(2);
+    expect(await runCommand("review.priority.1")).toEqual({ ok: true });
+    expect(batches().at(-1)?.body.targets).toEqual([{ collection: "timeline", locator: "/events/3" }]);
+    useAppStore.getState().setViewerTarget(null);
+    pick();
+    expect(reviewScope().rows).toHaveLength(1);
+    expect(await runCommand("review.priority.1")).toEqual({ ok: true });
+    expect(batches().at(-1)?.body.targets).toHaveLength(1);
+    pick(1, 2);
+    expect(await runCommand("review.priority.1")).toEqual({ ok: true });
+    expect(batches().at(-1)?.body.targets).toEqual([
+      { collection: "timeline", locator: "/events/2" },
+      { collection: "timeline", locator: "/events/3" },
     ]);
   });
 
@@ -323,19 +354,53 @@ describe("rowFocusTarget", () => {
   });
 });
 
-describe("followFocusKey (review P1-2)", () => {
-  it("follows the advanced-to row when judged rows leave a filtered list", () => {
-    // Before: [0, 1, 2, 3]; R on 0 moved the cursor to index 1 (row 1). Row 0 then leaves the
-    // filtered list: [1, 2, 3]; index 1 now holds row 2, the cursor must stay on row 1.
-    const after = [row(1), row(2), row(3)];
-    const at = (i: number) => after[i];
-    expect(followFocusKey("timeline:/events/1", 1, 3, at)).toBe(0);
-    expect(followFocusKey("timeline:/events/2", 1, 3, at)).toBe(1);
-    // A batch of three judged out: the row moved up three.
-    const big = [row(4), row(5), row(6), row(7)];
-    expect(followFocusKey("timeline:/events/5", 4, 4, (i) => big[i])).toBe(1);
-    // Gone: stay put.
-    expect(followFocusKey("timeline:/events/9", 1, 3, at)).toBe(1);
+describe("cursorPosition: the cursor is an evidence row, not a position", () => {
+  const list = (...ids: number[]) => ({
+    displayCount: ids.length,
+    getDisplayRow: (i: number) => (ids[i] === undefined ? undefined : row(ids[i] as number)),
+  });
+  const cursor = (key: string | null, index: number, more: Partial<CursorRow> = {}) => ({
+    current: { key, index, listing: "L", auto: false, ...more } as CursorRow | null,
+  });
+  const at = (
+    ref: { current: CursorRow | null },
+    focusIdx: number,
+    rows: ReturnType<typeof list>,
+    listing = "L",
+  ) => cursorPosition(ref, { focusIdx, listing, ...rows });
+
+  it("follows the row up, down and across a new order", () => {
+    expect(at(cursor("timeline:/events/1", 1), 1, list(1, 2, 3))).toEqual({ clampedFocus: 0, lost: false });
+    expect(at(cursor("timeline:/events/5", 4), 4, list(4, 5, 6, 7))).toEqual({
+      clampedFocus: 1,
+      lost: false,
+    });
+    expect(at(cursor("timeline:/events/1", 0), 0, list(9, 8, 1), "sorted")).toEqual({
+      clampedFocus: 2,
+      lost: false,
+    });
+  });
+
+  it("is lost when its row is not in the list, instead of standing on another one", () => {
+    expect(at(cursor("timeline:/events/9", 1), 1, list(1, 2, 3)).lost).toBe(true);
+    expect(at(cursor("timeline:/events/9", 0), 0, list()).lost).toBe(true);
+    const ref = cursor(null, 2);
+    expect(at(ref, 2, { ...list(1, 2), displayCount: 3 }).lost).toBe(true);
+    expect(at(ref, 2, list(1, 2, 3))).toEqual({ clampedFocus: 2, lost: false });
+    expect(ref.current?.key).toBe("timeline:/events/3");
+  });
+
+  it("takes the next row only when a verdict took the judged one out of the same listing", () => {
+    const judged = () => cursor("timeline:/events/1", 0, { next: "timeline:/events/2" });
+    expect(at(judged(), 0, list(1, 2, 3))).toEqual({ clampedFocus: 0, lost: false });
+    expect(at(judged(), 0, list(2, 3))).toEqual({ clampedFocus: 0, lost: false });
+    expect(at(judged(), 0, list(2, 3), "another filter").lost).toBe(true);
+  });
+
+  it("starts over at the first row only where the examiner has not chosen one", () => {
+    const auto = cursor("timeline:/events/1", 0, { auto: true });
+    expect(at(auto, 0, list(0, 1, 2))).toEqual({ clampedFocus: 1, lost: false });
+    expect(at(auto, 0, list(7, 8), "another filter")).toEqual({ clampedFocus: 0, lost: false });
   });
 });
 
