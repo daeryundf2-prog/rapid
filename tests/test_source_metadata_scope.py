@@ -10,6 +10,7 @@ from pathlib import Path
 from fastapi.testclient import TestClient
 
 from rapidtriage.api.app import create_app
+from rapidtriage.core import hash_cache
 from rapidtriage.core.files import run_files_scan
 from rapidtriage.core.jobs import RunJobStore
 from tests import crash_log_sandbox  # noqa: F401 - crash reports stay in a temp dir
@@ -33,7 +34,8 @@ class SourceMetadataScopeTests(unittest.TestCase):
         other.mkdir()
         for number in range(2):
             (other / f"other-case-secret-{number}.txt").write_text("same bytes", encoding="utf-8")
-        self.assertIn("other-case-secret", json.dumps(run_files_scan(other, categories=["documents"])["hash_cache_manifest"]))
+        run_files_scan(other, categories=["documents"])
+        self.assertTrue(any("other-case-secret" in key[0] for key in hash_cache._HASH_CACHE))
         client = TestClient(create_app(store, auth_token=TOKEN), headers={"X-RapidTriage-Token": TOKEN})
         self.addCleanup(client.close)
         answer = client.get(f"/api/runs/{run_id}/source-metadata", params={"path": str(evidence / "memo.txt"), "hash": True})

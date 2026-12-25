@@ -92,6 +92,5 @@ def build_source_review_handoff(package: Mapping[str, object]) -> dict[str, obje
         "source_sha256_present": bool(package.get("source_sha256")),
         "snippet_sha256_present": bool(package.get("snippet_sha256")),
         "ready_for_report_candidate": not blockers,
-        "ready_for_court_report": False,
-        "blockers": blockers + ["trusted-source-viewer-locator-diff-required-before-court-use"],
+        "blockers": blockers,
     }

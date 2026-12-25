@@ -16,19 +16,6 @@ from ...artifacts.media import (
     ocr_quality_metrics,
 )
 from ..submission import compute_hashes
-from .review_evidence import (
-    OCR_QUEUE_NATIVE_CAPABILITIES,
-    build_ocr_queue_item_manifest,
-    build_ocr_queue_manifest,
-    build_ocr_queue_report_grade_validation_plan,
-    missing_ocr_queue_trusted_diffs,
-    ocr_queue_commercial_uplift_evidence,
-    ocr_queue_core_accuracy_gates,
-    ocr_queue_item_assessment,
-    ocr_queue_item_commercial_uplift_evidence,
-    ocr_queue_item_core_accuracy_gates,
-    ocr_queue_report_grade_assessment,
-)
 from .sidecars import (
     load_ocr_sidecar_with_metadata,
     load_translation_sidecar,
@@ -86,28 +73,6 @@ def build_ocr_queue(
         status_counts[status] = status_counts.get(status, 0) + 1
         language = str(item.get("language_hint") or "unknown")
         language_counts[language] = language_counts.get(language, 0) + 1
-    trusted_diffs = missing_ocr_queue_trusted_diffs()
-    queue_manifest = build_ocr_queue_manifest(
-        root=resolved_root,
-        items=items,
-        options=options,
-        status_counts=status_counts,
-        language_counts=language_counts,
-    )
-    validation_plan = build_ocr_queue_report_grade_validation_plan(
-        context="ocr-queue-command",
-        root=resolved_root,
-        items=items,
-        queue_manifest=queue_manifest,
-        trusted_diffs=trusted_diffs,
-    )
-    core_accuracy_gates = ocr_queue_core_accuracy_gates(
-        items=items,
-        root=resolved_root,
-        queue_manifest=queue_manifest,
-        trusted_diffs=trusted_diffs,
-        validation_plan=validation_plan,
-    )
     return {
         "command": "ocr-queue",
         "schema_version": OCR_QUEUE_SCHEMA_VERSION,
@@ -121,24 +86,7 @@ def build_ocr_queue(
             "sidecar_imported_count": status_counts.get("sidecar-imported", 0),
             "queued_count": status_counts.get("queued", 0),
             "failed_retry_queued_count": status_counts.get("failed-retry-queued", 0),
-            "commercial_gap_ids": ["#58", "#59"],
-            "commercial_grade_ready": False,
         },
-        "ocr_queue_native_capabilities": dict(OCR_QUEUE_NATIVE_CAPABILITIES),
-        "ocr_queue_report_grade_assessment": ocr_queue_report_grade_assessment(),
-        "trusted_ocr_queue_diffs": trusted_diffs,
-        "ocr_queue_manifest": queue_manifest,
-        "ocr_queue_manifest_hash": queue_manifest["manifest_hash"],
-        "ocr_queue_report_grade_validation_plan": validation_plan,
-        "ocr_queue_report_grade_validation_plan_hash": validation_plan["validation_plan_sha256"],
-        "core_accuracy_gates": core_accuracy_gates,
-        "commercial_uplift_evidence": ocr_queue_commercial_uplift_evidence(
-            items=items,
-            root=resolved_root,
-            queue_manifest=queue_manifest,
-            core_accuracy_gates=core_accuracy_gates,
-            validation_plan=validation_plan,
-        ),
         "items": items,
         "review_guidance": [
             "Sidecar OCR text is treated as post-acquisition review material; preserve the original sidecar hashes.",
@@ -172,18 +120,7 @@ def build_ocr_queue_item(
     quality_metrics = ocr_quality_metrics(text) if text else {}
     recommended_languages = recommended_ocr_languages(language_hint)
     translation_status = "sidecar-imported" if translation_sidecar else ("required-not-run" if "ko" in language_hint.lower() else "not-required")
-    item_context = {
-        "source_path": str(resolved),
-        "status": status,
-        "sidecar": sidecar,
-        "translation_sidecar": translation_sidecar,
-        "language_hint": language_hint,
-        "confidence": confidence,
-        "metadata": metadata,
-        "quality_metrics": quality_metrics,
-    }
-    item_gates = ocr_queue_item_core_accuracy_gates(item_context=item_context)
-    item = {
+    return {
         "queue_id": stable_queue_id(resolved),
         "source_path": str(resolved),
         "source_name": resolved.name,
@@ -201,27 +138,13 @@ def build_ocr_queue_item(
         "quality_metrics": quality_metrics,
         "retryable": status in {"queued", "failed-retry-queued"},
         "validation_status": "review-sidecar-text" if sidecar else "requires-ocr-run",
-        "commercial_gap_ids": ["#58", "#59"],
-        "core_accuracy_gates": item_gates,
-        "commercial_uplift_evidence": ocr_queue_item_commercial_uplift_evidence(
-            item_context=item_context,
-            core_accuracy_gates=item_gates,
-        ),
         "korean_ocr_translation_workflow": {
-            "commercial_gap_ids": ["#59"],
             "language_hint": language_hint,
             "recommended_languages": recommended_languages,
             "korean_language_pack_required": "kor" in recommended_languages,
             "translation_status": translation_status,
-            "ready_for_court_report": False,
         },
-        "report_grade_assessment": ocr_queue_item_assessment(status=status, language_hint=language_hint),
     }
-    item_manifest = build_ocr_queue_item_manifest(item)
-    item["ocr_queue_item_manifest"] = item_manifest
-    item["ocr_queue_item_manifest_hash"] = item_manifest["manifest_hash"]
-    item["commercial_uplift_evidence"]["large_data_controls"]["item_manifest_hash"] = item_manifest["manifest_hash"]
-    return item
 
 
 def load_previous_queue(path: Path | None) -> dict[str, object]:

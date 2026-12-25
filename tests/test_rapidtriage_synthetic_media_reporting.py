@@ -307,7 +307,6 @@ class SyntheticMediaReportingTests(unittest.TestCase):
             self.assertEqual(summary["score_semantics"], SYNTHETIC_MEDIA_SCORE_SEMANTICS)
             self.assertEqual(summary["score_guidance"], SYNTHETIC_MEDIA_SCORE_GUIDANCE)
             self.assertTrue(summary["validation_required"])
-            self.assertFalse(summary["commercial_claim_allowed"])
             self.assertTrue(summary["summary_hash"])
 
     def test_synthetic_media_summary_handles_case_without_artifacts(self) -> None:
@@ -345,7 +344,6 @@ class SyntheticMediaReportingTests(unittest.TestCase):
             self.assertEqual(summary["high_band_count"], 1)
             self.assertEqual(summary["score_semantics"], SYNTHETIC_MEDIA_SCORE_SEMANTICS)
             self.assertIn("not an authenticity verdict", summary["score_guidance"])
-            self.assertFalse(summary["commercial_claim_allowed"])
             self.assertEqual(payload["summary"]["synthetic_media_artifact_count"], 1)
             self.assertEqual(payload["summary"]["synthetic_media_high_band_count"], 1)
             self.assertEqual(payload["summary"]["synthetic_media_scan_error_count"], 0)

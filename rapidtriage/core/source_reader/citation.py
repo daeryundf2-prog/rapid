@@ -101,36 +101,9 @@ def build_source_citation_package(
             "Carry the citation text, source hash, and locator into the review mark or report item.",
             "Treat bounded previews as reviewer aids, not standalone proof.",
         ],
-        "core_accuracy_gates": {
-            "component": "source-read-citation-package",
-            "satisfied_checks": [
-                "copy-safe citation text emitted",
-                "stable locator serialized",
-                "snippet hash emitted",
-                "report note template emitted",
-            ],
-            "remaining_blockers": source_citation_blockers(hash_status=hash_status, preview=preview),
-        },
-        "commercial_gap_ids": ["#52", "#64", "#65"],
-        "ready_for_review_note": True,
-        "ready_for_court_report": False,
     }
     package_core["package_hash"] = stable_json_hash(package_core)
     return package_core
-
-
-def source_citation_blockers(*, hash_status: str, preview: Mapping[str, object]) -> list[str]:
-    blockers = [
-        "review mark and analyst sign-off required before report inclusion",
-        "original evidence container provenance must be preserved outside source-read",
-    ]
-    if preview.get("container_type") == "zip":
-        blockers.append("archive completeness and original ZIP container provenance must be validated separately")
-    if hash_status != "present":
-        blockers.append("source hash was not computed for this source-read run")
-    if bool(preview.get("truncated")):
-        blockers.append("preview was truncated; open the exact locator or continue pagination before final wording")
-    return blockers
 
 
 def copy_safe_locator_text(source_locator: Mapping[str, object]) -> str:

@@ -255,7 +255,6 @@ class RapidTriageCrossCaseTests(unittest.TestCase):
                     "shared_contacts",
                     "shared_contacts_coverage",
                     "shared_contacts_sha256",
-                    "commercial_claim_allowed",
                     "report_hash",
                 },
             )

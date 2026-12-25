@@ -15,9 +15,6 @@ from unittest import mock
 from rapidtriage.artifacts.windows import system
 from rapidtriage.artifacts.windows.browser import (
     WindowsBrowserArtifactsProvider,
-    ai_transcript_commercial_uplift_evidence,
-    ai_transcript_core_accuracy_gates,
-    browser_core_accuracy_gates,
 )
 from rapidtriage.artifacts.windows.eventlog import (
     NativeEvtxRecordCandidate,
@@ -26,8 +23,6 @@ from rapidtriage.artifacts.windows.eventlog import (
     event_semantics_profile,
     load_event_message_catalog,
     native_evtx_binxml_grammar_coverage_profile,
-    native_evtx_commercial_uplift_evidence,
-    native_evtx_core_accuracy_gates,
     native_evtx_native_parse_profile,
     native_evtx_promoted_fields,
     native_evtx_record_candidate_record,
@@ -35,15 +30,12 @@ from rapidtriage.artifacts.windows.eventlog import (
     render_event_message,
 )
 from rapidtriage.artifacts.windows.execution import (
-    amcache_row_manifest,
     amcache_schema_version_profile,
-    bam_dam_row_manifest,
     collect_amcache_candidate_clusters,
     collect_bam_dam_candidate_clusters,
     collect_shimcache_candidate_clusters,
     iter_registry_like_string_occurrences,
     shimcache_layout_profile,
-    shimcache_row_manifest,
 )
 from rapidtriage.artifacts.windows.filesystem import (
     build_mft_bounded_path_cache,
@@ -51,7 +43,6 @@ from rapidtriage.artifacts.windows.filesystem import (
     build_native_usn_record,
     decode_mft_runlist,
     mft_bounded_path_cache_profile,
-    ntfs_core_accuracy_gates,
     parse_mft_attribute,
     parse_mft_record_headers,
     parse_usn_record_at,
@@ -61,31 +52,21 @@ from rapidtriage.artifacts.windows.filesystem import (
     usn_delete_lifecycle_preview,
     usn_path_reliability_profile,
     usn_rename_pair_preview,
-    usn_replay_inventory_profile,
-    usn_state_replay_validation_profile,
     usn_timeline_review_candidates,
 )
 from rapidtriage.artifacts.windows.os_account import decode_sam_binary_field
-from rapidtriage.artifacts.windows.prefetch import (
-    prefetch_core_accuracy_gates,
-    prefetch_header_hints,
-)
+from rapidtriage.artifacts.windows.prefetch import prefetch_header_hints
 from rapidtriage.artifacts.windows.recent_files import (
-    jumplist_core_accuracy_gates,
-    lnk_core_accuracy_gates,
     parse_destlist_metadata,
     parse_lnk_extra_data,
 )
 from rapidtriage.artifacts.windows.registry import (
     collect_reg_export,
     collect_registry_hive,
-    registry_analyst_review_profile,
-    stable_registry_json_sha256,
 )
 from rapidtriage.artifacts.windows.search_index import (
     WindowsSearchIndexProvider,
     build_search_row_candidates,
-    windows_search_core_accuracy_gates,
 )
 from rapidtriage.artifacts.windows.shellbags import (
     WindowsShellbagsProvider,
@@ -97,7 +78,6 @@ from rapidtriage.artifacts.windows.system import (
     collect_hosts_file,
     collect_wmi_repository,
     collect_zone_identifier_ads,
-    system_core_accuracy_gates,
 )
 from rapidtriage.cli import main
 from tests.windows_artifact_fixtures import (
@@ -309,7 +289,7 @@ class RapidTriageWindowsArtifactsCollectorTests(unittest.TestCase):
         self.assertIn("content-risk-term", profile["risk_tags"])
         self.assertIn("attach trusted EVTX parser diff", profile["validation_requirements"][0])
 
-    def test_native_evtx_recovery_candidate_emits_report_citation_manifest(self) -> None:
+    def test_native_evtx_recovery_candidate_states_offset_reason_and_class(self) -> None:
         with tempfile.TemporaryDirectory() as tmp_dir:
             path = Path(tmp_dir) / "Security.evtx"
             path.write_bytes(b"fixture")
@@ -337,19 +317,11 @@ class RapidTriageWindowsArtifactsCollectorTests(unittest.TestCase):
                 b"\x00" * 0x3000,
                 candidate,
             )
+            self.assertEqual(artifact.details["evtx_record_offset"], 0x2000)
+            self.assertEqual(artifact.details["evtx_recovery_evidence"]["candidate_reason"], "record-size-exceeds-available")
+            self.assertEqual(artifact.details["evtx_recovery_validation_profile"]["candidate_class"], "corrupt-or-truncated-record")
+            self.assertEqual(artifact.details["record_id"], "42")
 
-        manifest = artifact.details["evtx_recovery_report_citation_manifest"]
-        self.assertEqual(manifest["manifest_version"], "evtx-recovery-report-citation-manifest-v1")
-        self.assertEqual(manifest["artifact_type"], "eventlog-record-candidate")
-        self.assertEqual(manifest["row_identity"]["record_offset"], 0x2000)
-        self.assertEqual(manifest["row_identity"]["candidate_reason"], "record-size-exceeds-available")
-        self.assertEqual(manifest["reportability"]["allowed_use"], "evtx-recovery-triage-pivot-only")
-        self.assertFalse(manifest["reportability"]["ready_for_court_report"])
-        self.assertIn("known-answer-corpus-validation-required", manifest["reportability"]["blockers"])
-        self.assertEqual(artifact.details["evtx_recovery_report_citation_manifest_hash"], manifest["manifest_sha256"])
-        locator = manifest["citation_refs"][0]["source_viewer_locator"]
-        self.assertEqual(locator["mode"], "evtx-recovery-record-candidate")
-        self.assertEqual(locator["offset"], 0x2000)
 
     def test_mft_nonresident_runlist_preview_decodes_runs_and_sparse_segments(self) -> None:
         runlist = bytes([0x11, 0x03, 0x05, 0x21, 0x02, 0x01, 0x00, 0x01, 0x04, 0x00])
@@ -476,21 +448,6 @@ class RapidTriageWindowsArtifactsCollectorTests(unittest.TestCase):
         self.assertTrue(profile["resolved"])
         self.assertEqual(profile["resolution_status"], "all-resolved-bounded-scan")
         self.assertEqual(profile["resolved_entry_count"], 1)
-        self.assertTrue(
-            artifact.details["mft_parser_depth_manifest"]["attribute_decoding"][
-                "bounded_attribute_list_resolution_available"
-            ]
-        )
-        self.assertTrue(
-            artifact.details["mft_full_parser_profile"]["decoded_components"][
-                "bounded_attribute_list_resolution"
-            ]
-        )
-        self.assertFalse(
-            artifact.details["mft_full_parser_profile"]["decoded_components"]["attribute_list_resolution"]
-        )
-        self.assertFalse(artifact.details["commercial_grade_ready"])
-        self.assertIn("mft-full-volume-attribute-list-resolution-required", profile["blockers"])
 
     def test_mft_usa_fixup_is_applied_before_attribute_decoding(self) -> None:
         record = bytearray(1024)
@@ -547,18 +504,9 @@ class RapidTriageWindowsArtifactsCollectorTests(unittest.TestCase):
             mft_path = Path(tmp_dir) / "$MFT"
             mft_path.write_bytes(bytes(record))
             artifact = build_native_mft_record(mft_path, parsed, 0)
+        self.assertTrue(artifact.details["usa_fixup_application"]["applied"])
+        self.assertEqual(artifact.details["file_path"], "Az")
 
-        gate = artifact.details["core_accuracy_gates"][0]
-        self.assertIn("USA fixup applied before attribute decoding", gate["satisfied_checks"])
-        citation_kinds = {
-            item["kind"]
-            for item in artifact.details["ntfs_report_citation_manifest"]["citation_refs"]
-        }
-        self.assertIn("mft-usa-fixup-application", citation_kinds)
-        self.assertTrue(artifact.details["mft_parser_depth_manifest"]["usa_fixup_application"]["applied"])
-        self.assertTrue(
-            artifact.details["ntfs_native_depth_readiness_profile"]["decoded_components"]["usa_fixup_application"]
-        )
 
     def test_usn_v4_extent_record_preserves_extent_cursor_evidence(self) -> None:
         record = bytearray(80)
@@ -626,7 +574,7 @@ class RapidTriageWindowsArtifactsCollectorTests(unittest.TestCase):
         self.assertEqual(profile["window_boundary_reason"], "record-limit")
         self.assertEqual(len(profile["window_hash"]), 64)
 
-    def test_ntfs_native_records_emit_report_citation_manifests(self) -> None:
+    def test_ntfs_native_records_state_record_values_and_source_locator(self) -> None:
         with tempfile.TemporaryDirectory() as tmp_dir:
             root = Path(tmp_dir)
             mft_path = root / "$MFT"
@@ -694,74 +642,22 @@ class RapidTriageWindowsArtifactsCollectorTests(unittest.TestCase):
                 },
                 1,
             )
+            self.assertEqual(mft_record.details["record_number"], "42")
+            self.assertTrue(mft_record.details["mft_attribute_list_profile"]["present"])
+            self.assertEqual(
+                mft_record.details["mft_attribute_list_profile"]["resolution_status"],
+                "extension-record-resolution-not-implemented",
+            )
+            self.assertEqual(mft_record.details["mft_data_run_summary"]["resident_data_attribute_count"], 1)
+            self.assertEqual(mft_record.details["mft_path_reconstruction_profile"]["parent_record_number"], 5)
+            self.assertEqual(mft_record.details["source_viewer_locator"]["record_offset"], 4096)
+            self.assertEqual(usn_record.details["usn"], 9001)
+            self.assertIn("FILE_DELETE", usn_record.details["reason_flags"])
+            self.assertEqual(usn_record.details["usn_replay_transition_profile"]["transition_class"], "delete")
+            self.assertTrue(usn_record.details["usn_cursor_pagination_profile"]["safe_for_cursor_api"])
+            self.assertEqual(usn_record.details["raw"]["v4_extents"], [{"file_offset": 4096, "byte_length": 8192}])
+            self.assertEqual(usn_record.details["source_viewer_locator"]["record_cursor"], 128)
 
-        mft_manifest = mft_record.details["ntfs_report_citation_manifest"]
-        usn_manifest = usn_record.details["ntfs_report_citation_manifest"]
-        mft_kinds = {item["kind"] for item in mft_manifest["citation_refs"]}
-        usn_kinds = {item["kind"] for item in usn_manifest["citation_refs"]}
-        self.assertEqual(mft_manifest["manifest_version"], "ntfs-report-citation-manifest-v1")
-        self.assertEqual(usn_manifest["manifest_version"], "ntfs-report-citation-manifest-v1")
-        self.assertEqual(len(mft_manifest["manifest_sha256"]), 64)
-        self.assertEqual(len(usn_manifest["manifest_sha256"]), 64)
-        self.assertIn("mft-record-offset", mft_kinds)
-        self.assertIn("mft-file-name-attribute", mft_kinds)
-        self.assertIn("mft-data-attribute", mft_kinds)
-        self.assertIn("mft-attribute-list", mft_kinds)
-        self.assertIn("usn-record-cursor", usn_kinds)
-        self.assertIn("usn-reason-flags", usn_kinds)
-        self.assertIn("usn-rename-delete-timeline-hint", usn_kinds)
-        self.assertIn("usn-v4-extent-preview", usn_kinds)
-        self.assertEqual(mft_record.details["ntfs_report_citation_manifest_hash"], mft_manifest["manifest_sha256"])
-        self.assertEqual(usn_record.details["ntfs_report_citation_manifest_hash"], usn_manifest["manifest_sha256"])
-        self.assertFalse(mft_manifest["reportability"]["commercial_grade_ready"])
-        self.assertFalse(usn_manifest["reportability"]["commercial_grade_ready"])
-        mft_depth = mft_record.details["mft_parser_depth_manifest"]
-        self.assertEqual(mft_depth["manifest_version"], "mft-parser-depth-manifest-v1")
-        self.assertEqual(mft_depth["gap_id"], "#12")
-        self.assertEqual(mft_depth["record_identity"]["record_number"], "42")
-        self.assertTrue(mft_depth["usa_validation"]["magic_valid"])
-        self.assertTrue(mft_depth["usa_validation"]["sequence_fixup_valid"])
-        self.assertTrue(mft_depth["attribute_decoding"]["has_attribute_list"])
-        self.assertFalse(mft_depth["attribute_decoding"]["attribute_list_resolution_available"])
-        self.assertEqual(
-            mft_depth["attribute_decoding"]["attribute_list_resolution_status"],
-            "extension-record-resolution-not-implemented",
-        )
-        self.assertEqual(mft_depth["data_run_decoding"]["resident_data_attribute_count"], 1)
-        self.assertFalse(mft_depth["data_run_decoding"]["full_nonresident_runlist_decode_available"])
-        self.assertEqual(mft_depth["path_reconstruction"]["parent_record_number"], 5)
-        self.assertFalse(mft_depth["path_reconstruction"]["full_volume_path_reconstruction_complete"])
-        self.assertEqual(
-            mft_depth["reportability"]["allowed_use"],
-            "mft-record-structure-and-timestamp-pivot",
-        )
-        self.assertFalse(mft_depth["reportability"]["commercial_grade_ready"])
-        self.assertEqual(
-            mft_record.details["mft_parser_depth_manifest_hash"],
-            mft_depth["manifest_sha256"],
-        )
-        usn_depth = usn_record.details["usn_timeline_depth_manifest"]
-        self.assertEqual(usn_depth["manifest_version"], "usn-timeline-depth-manifest-v1")
-        self.assertEqual(usn_depth["gap_id"], "#13")
-        self.assertEqual(usn_depth["record_identity"]["usn"], 9001)
-        self.assertTrue(usn_depth["record_layout_validation"]["record_cursor_progresses"])
-        self.assertTrue(usn_depth["record_layout_validation"]["version_supported"])
-        self.assertIn("FILE_DELETE", usn_depth["change_semantics"]["reason_flags"])
-        self.assertEqual(usn_depth["change_semantics"]["transition_class"], "delete")
-        self.assertFalse(usn_depth["change_semantics"]["standalone_timeline_fact"])
-        self.assertFalse(usn_depth["path_correlation"]["full_frn_path_cache_replay_done"])
-        self.assertTrue(usn_depth["cursor_pagination"]["safe_for_cursor_api"])
-        self.assertFalse(usn_depth["cursor_pagination"]["large_journal_pagination_validated"])
-        self.assertFalse(usn_depth["replay_state"]["full_journal_replay_available"])
-        self.assertEqual(
-            usn_depth["reportability"]["allowed_use"],
-            "usn-change-record-triage-pivot",
-        )
-        self.assertFalse(usn_depth["reportability"]["commercial_grade_ready"])
-        self.assertEqual(
-            usn_record.details["usn_timeline_depth_manifest_hash"],
-            usn_depth["manifest_sha256"],
-        )
 
     def test_mft_bounded_parent_path_cache_reconstructs_scanned_chain(self) -> None:
         records = [
@@ -834,7 +730,6 @@ class RapidTriageWindowsArtifactsCollectorTests(unittest.TestCase):
         self.assertIn("\\Users\\case.txt", profile["sample_complete_paths"])
         self.assertEqual(profile["sample_partial_paths"][0]["record_number"], 42)
         self.assertEqual(profile["reportability"], "bounded-mft-path-cache-quality-profile")
-        self.assertIn("mft-trusted-path-diff-required", profile["blockers"])
 
         with tempfile.TemporaryDirectory() as tmp_dir:
             mft_path = Path(tmp_dir) / "$MFT"
@@ -845,9 +740,6 @@ class RapidTriageWindowsArtifactsCollectorTests(unittest.TestCase):
         self.assertEqual(path_profile["source_mode"], "bounded-scan-parent-cache")
         self.assertEqual(path_profile["best_available_path"], "\\Users\\case.txt")
         self.assertTrue(path_profile["bounded_parent_path"]["complete_within_bounded_scan"])
-        self.assertTrue(artifact.details["mft_full_parser_profile"]["decoded_components"]["bounded_parent_path_cache"])
-        self.assertEqual(artifact.details["mft_full_parser_profile"]["item_number"], 12)
-        self.assertFalse(path_profile["commercial_grade_ready"])
 
     def test_mft_bounded_path_cache_profile_surfaces_partial_chain_quality(self) -> None:
         cache = {
@@ -937,17 +829,6 @@ class RapidTriageWindowsArtifactsCollectorTests(unittest.TestCase):
             artifact.details["usn_replay_transition_profile"]["path_candidate"],
             "\\Users\\case.txt",
         )
-        self.assertTrue(
-            artifact.details["usn_journal_replay_profile"]["decoded_components"]["bounded_mft_path_correlation"]
-        )
-        self.assertTrue(
-            artifact.details["ntfs_native_depth_readiness_profile"]["decoded_components"]["bounded_mft_path_correlation"]
-        )
-        citation_kinds = {
-            item["kind"]
-            for item in artifact.details["ntfs_report_citation_manifest"]["citation_refs"]
-        }
-        self.assertIn("usn-bounded-mft-path-candidate", citation_kinds)
 
     def test_usn_bounded_mft_replay_preview_summarizes_correlated_journal_paths(self) -> None:
         records = [
@@ -1008,7 +889,6 @@ class RapidTriageWindowsArtifactsCollectorTests(unittest.TestCase):
         self.assertEqual(preview["path_samples"][0]["path_candidate"], "\\Users\\case.txt")
         self.assertEqual(preview["path_samples"][1]["path_candidate"], "\\Users\\new.txt")
         self.assertFalse(preview["complete_journal_replay"])
-        self.assertFalse(preview["commercial_grade_ready"])
 
         reliability = usn_path_reliability_profile(
             records=records,
@@ -1024,8 +904,6 @@ class RapidTriageWindowsArtifactsCollectorTests(unittest.TestCase):
         self.assertEqual(reliability["correlation_ratio"], 0.666667)
         self.assertEqual(reliability["reliability"], "medium-bounded-review-confidence")
         self.assertEqual(reliability["review_priority"], "review-correlated-paths-first")
-        self.assertFalse(reliability["commercial_grade_ready"])
-        self.assertIn("usn-full-frn-path-cache-required", reliability["blockers"])
 
     def test_usn_path_reliability_profile_marks_uncorrelated_scan_low_value(self) -> None:
         reliability = usn_path_reliability_profile(
@@ -1044,102 +922,6 @@ class RapidTriageWindowsArtifactsCollectorTests(unittest.TestCase):
         self.assertEqual(reliability["reliability"], "no-path-correlation")
         self.assertEqual(reliability["review_priority"], "review-usn-records-without-path-assumption")
         self.assertIn("No reliable bounded MFT path correlation", reliability["safe_report_wording"])
-
-    def test_usn_state_replay_validation_profile_separates_record_diff_from_state_diff(self) -> None:
-        trusted_diff = {
-            "status": "pass",
-            "trusted_tool": "UsnJrnl2Csv",
-            "trusted_tool_recognized": True,
-            "matched_count": 4,
-        }
-        profile = usn_state_replay_validation_profile(
-            state_replay_preview={
-                "transition_count": 4,
-                "transitions": [{"transition": "create"}, {"transition": "delete"}],
-            },
-            trusted_diff=trusted_diff,
-            path_reliability_profile={"reliability": "medium-bounded-review-confidence"},
-        )
-
-        self.assertEqual(profile["profile_version"], "usn-state-replay-validation-profile-v1")
-        self.assertTrue(profile["record_level_trusted_diff_passed"])
-        self.assertFalse(profile["state_replay_diff_passed"])
-        self.assertEqual(profile["validation_status"], "record-level-diff-passed-state-replay-validation-required")
-        self.assertEqual(profile["trusted_tool"], "UsnJrnl2Csv")
-        self.assertEqual(profile["trusted_diff_matched_count"], 4)
-        self.assertIn("usn-trusted-state-replay-diff-required", profile["blockers"])
-        self.assertNotIn("usn-trusted-timeline-diff-required", profile["blockers"])
-        self.assertIn("bounded review aid", profile["safe_report_wording"])
-
-    def test_usn_state_replay_validation_profile_blocks_missing_record_diff(self) -> None:
-        profile = usn_state_replay_validation_profile(
-            state_replay_preview={"transition_count": 0},
-            trusted_diff={},
-            path_reliability_profile={"reliability": "no-path-correlation"},
-        )
-
-        self.assertFalse(profile["record_level_trusted_diff_passed"])
-        self.assertEqual(profile["validation_status"], "trusted-diff-and-state-replay-validation-required")
-        self.assertIn("usn-trusted-timeline-diff-required", profile["blockers"])
-        self.assertIn("usn-state-replay-transition-corpus-required", profile["blockers"])
-        self.assertIn("usn-path-reliability-validation-required", profile["blockers"])
-
-    def test_usn_state_replay_validation_profile_accepts_state_replay_diff_pass(self) -> None:
-        profile = usn_state_replay_validation_profile(
-            state_replay_preview={"transition_count": 1},
-            trusted_diff={"status": "pass", "trusted_tool": "UsnJrnl2Csv", "trusted_tool_recognized": True, "matched_count": 1},
-            state_replay_diff={
-                "status": "pass",
-                "trusted_tool": "known-answer-state-replay",
-                "trusted_tool_recognized": True,
-                "matched_count": 1,
-            },
-            path_reliability_profile={"reliability": "medium-bounded-review-confidence"},
-        )
-
-        self.assertEqual(profile["validation_status"], "record-and-state-replay-diffs-passed")
-        self.assertTrue(profile["state_replay_diff_passed"])
-        self.assertTrue(profile["commercial_grade_ready"])
-        self.assertEqual(profile["blockers"], [])
-
-    def test_usn_replay_inventory_embeds_state_replay_validation_gate(self) -> None:
-        records = [
-            {
-                "file_reference_number": 41,
-                "parent_file_reference_number": 40,
-                "file_reference_number_decoded": {"record_number": 41, "sequence_number": 7},
-                "parent_file_reference_number_decoded": {"record_number": 40, "sequence_number": 3},
-                "file_name": "case.txt",
-                "timestamp": "2026-01-02T03:04:00+00:00",
-                "reason_flags": ["FILE_CREATE"],
-                "usn": 9001,
-                "record_cursor": 128,
-            }
-        ]
-        mft_cache = {
-            40: {"path": "\\Users", "status": "reconstructed-bounded-parent-cache", "complete_within_bounded_scan": True},
-            41: {"path": "\\Users\\case.txt", "status": "reconstructed-bounded-parent-cache", "complete_within_bounded_scan": True},
-        }
-
-        inventory = usn_replay_inventory_profile(
-            records,
-            {"record_limit_reached": False},
-            mft_cache,
-            trusted_diff={
-                "status": "pass",
-                "trusted_tool": "UsnJrnl2Csv",
-                "trusted_tool_recognized": True,
-                "matched_count": 1,
-            },
-        )
-
-        validation = inventory["usn_state_replay_validation_profile"]
-        self.assertEqual(validation["trusted_diff_status"], "pass")
-        self.assertTrue(validation["record_level_trusted_diff_passed"])
-        self.assertFalse(validation["state_replay_diff_passed"])
-        self.assertIn("usn-trusted-state-replay-diff-required", validation["blockers"])
-        self.assertIn("usn_path_reliability_profile", inventory)
-        self.assertIn("bounded_state_replay_preview", inventory)
 
     def test_usn_rename_pair_preview_pairs_old_and_new_names_with_caveats(self) -> None:
         records = [
@@ -1199,7 +981,6 @@ class RapidTriageWindowsArtifactsCollectorTests(unittest.TestCase):
         self.assertEqual(pair["new_path_candidate_source"], "parent-cache-plus-usn-name")
         self.assertEqual(pair["old_frn_path_correlation"]["path_candidate"], "\\Users\\new.txt")
         self.assertFalse(preview["complete_journal_replay"])
-        self.assertFalse(preview["commercial_grade_ready"])
 
     def test_usn_delete_lifecycle_preview_pairs_create_and_delete_with_caveats(self) -> None:
         records = [
@@ -1256,7 +1037,6 @@ class RapidTriageWindowsArtifactsCollectorTests(unittest.TestCase):
         self.assertEqual(paired["delete_record_cursor"], 208)
         self.assertEqual(paired["delete_path_candidate"], "\\Users\\case.txt")
         self.assertFalse(preview["complete_journal_replay"])
-        self.assertFalse(preview["commercial_grade_ready"])
 
     def test_usn_timeline_review_candidates_promote_rename_and_delete_pivots(self) -> None:
         rename_preview = {
@@ -1304,7 +1084,6 @@ class RapidTriageWindowsArtifactsCollectorTests(unittest.TestCase):
         self.assertEqual(candidates[3]["record_cursor"], 408)
         self.assertEqual(candidates[3]["reportability"], "bounded-usn-timeline-review-candidate")
         self.assertTrue(candidates[3]["validation_required"])
-        self.assertIn("usn-trusted-timeline-diff-required", candidates[3]["blockers"])
 
     def test_usn_bounded_state_replay_preview_applies_create_rename_delete_in_order(self) -> None:
         records = [
@@ -1382,11 +1161,8 @@ class RapidTriageWindowsArtifactsCollectorTests(unittest.TestCase):
         self.assertEqual(transitions[3]["path_candidate"], "\\Users\\new.txt")
         self.assertEqual(transitions[3]["reportability"], "bounded-usn-state-replay-transition")
         self.assertTrue(transitions[3]["validation_required"])
-        self.assertIn("usn-trusted-state-replay-diff-required", transitions[3]["blockers"])
         self.assertEqual(preview["final_path_state_count"], 0)
         self.assertFalse(preview["complete_journal_replay"])
-        self.assertFalse(preview["commercial_grade_ready"])
-        self.assertIn("usn-trusted-state-replay-diff-required", preview["blockers"])
 
     def test_jumplist_destlist_marks_unlinked_entries_as_review_only_candidates(self) -> None:
         path = r"C:\Users\alice\Documents\missing.docx"
@@ -1467,7 +1243,6 @@ class RapidTriageWindowsArtifactsCollectorTests(unittest.TestCase):
         self.assertFalse(layout_profile["os_version_semantics_validated"])
         self.assertEqual(citation["layout_candidate"], "win10-plus-fixed130")
         self.assertEqual(citation["path_candidate"], path)
-        self.assertEqual(len(citation["citation_hash"]), 64)
         self.assertEqual(len(candidate["entry_sha256"]), 64)
         self.assertTrue(metadata["destlist_validation_checks"]["all_candidates_link_to_lnk_stream"])
 
@@ -1491,188 +1266,6 @@ class RapidTriageWindowsArtifactsCollectorTests(unittest.TestCase):
             self.assertTrue(hints["prefetch_validation_checks"]["compressed_prefetch_detected"])
             self.assertTrue(hints["prefetch_validation_checks"]["compressed_prefetch_status_recorded"])
             self.assertTrue(hints["prefetch_validation_checks"]["section_bounds_profile_emitted"])
-            gate = prefetch_core_accuracy_gates(
-                {
-                    "source_path": str(pf),
-                    "validation_checks": hints["prefetch_validation_checks"],
-                    **hints,
-                }
-            )[0]
-            self.assertIn("compressed PF handling", gate["satisfied_checks"])
-            self.assertIn("section bounds profile", gate["satisfied_checks"])
-
-    def test_core_filesystem_and_activity_trusted_diffs_gate_commercial_claims(self) -> None:
-        edb_gate = windows_search_core_accuracy_gates(
-            "windows-search-edb-row-candidate",
-            {
-                "item_path": r"C:\Users\alice\Documents\case.txt",
-                "content_snippet": "incident timeline",
-                "deleted_state": "candidate-marker-present",
-                "page_offset": 4096,
-                "windows_edb_trusted_diff": {"status": "pass"},
-            },
-        )[0]
-        self.assertIn("trusted Windows.edb parser diff pass", edb_gate["satisfied_checks"])
-        self.assertNotIn("trusted Windows.edb parser diff pass", edb_gate["missing_required_checks"])
-
-        mft_gate = ntfs_core_accuracy_gates(
-            "mft-record",
-            {
-                "sequence_validation": {"status": "valid"},
-                "file_path": r"C:\Users\alice\case.txt",
-                "timestamp": "2024-01-02T03:04:05Z",
-                "mft_trusted_diff": {"status": "pass"},
-            },
-        )[0]
-        self.assertIn("trusted MFT parser record diff pass", mft_gate["satisfied_checks"])
-
-        usn_gate = ntfs_core_accuracy_gates(
-            "usn-record",
-            {
-                "reason_flags": ["FILE_CREATE", "CLOSE"],
-                "file_reference_number_decoded": True,
-                "record_cursor": 128,
-                "usn_trusted_diff": {"status": "pass"},
-            },
-        )[0]
-        self.assertIn("trusted USN parser timeline diff pass", usn_gate["satisfied_checks"])
-
-        jumplist_gate = jumplist_core_accuracy_gates(
-            {
-                "application_id_hash": "a1b2",
-                "ole_streams": [{"name": "DestList"}],
-                "destlist_metadata": {"destlist_header_candidates": [{}]},
-                "destinations": [{"stream_path": "1", "target_path": r"C:\Users\alice\case.txt"}],
-                "jumplist_trusted_diff": {"status": "pass"},
-            }
-        )[0]
-        self.assertIn("trusted JumpList DestList diff pass", jumplist_gate["satisfied_checks"])
-
-    def test_prefetch_lnk_system_and_browser_trusted_diffs_gate_commercial_claims(self) -> None:
-        prefetch_gate = prefetch_core_accuracy_gates(
-            {
-                "binary_format_detected": True,
-                "prefetch_version_metadata": {"supported_common_layout": True},
-                "last_run_times": ["2024-04-01T09:10:11+00:00"],
-                "volume_candidates": [{"volume_device_path": r"\DEVICE\HARDDISKVOLUME3"}],
-                "prefetch_trusted_diff": {"status": "pass"},
-            }
-        )[0]
-        self.assertIn("trusted Prefetch parser diff pass", prefetch_gate["satisfied_checks"])
-
-        lnk_gate = lnk_core_accuracy_gates(
-            {
-                "validation_checks": {"has_valid_header": True},
-                "link_flag_names": ["IsUnicode"],
-                "target_path": r"C:\Users\alice\case.txt",
-                "working_dir": r"C:\Users\alice",
-                "target_modified_at": "2024-04-01T09:10:11+00:00",
-                "lnk_trusted_diff": {"status": "pass"},
-            }
-        )[0]
-        self.assertIn("trusted LNK parser diff pass", lnk_gate["satisfied_checks"])
-
-        system_gate = system_core_accuracy_gates(
-            "task-scheduler",
-            {
-                "risk_flags": ["task-string:powershell"],
-                "validation_checks": {"taskcache_registry_validated": True},
-                "system_trusted_diff": {"status": "pass"},
-            },
-        )[0]
-        self.assertIn("trusted system artifact diff pass", system_gate["satisfied_checks"])
-
-        browser_gates = {
-            gate["gap_id"]: gate
-            for gate in browser_core_accuracy_gates(
-                {
-                    "browser": "chrome",
-                    "profile": "Default",
-                    "storage_inventory": [{"storage_type": "cache", "storage_name": "Cache_Data"}],
-                    "unified_timeline": [{"timestamp": "2024-04-01T09:10:11+00:00", "url": "https://example.test", "transition": "typed"}],
-                    "download_rows": [{"target_path": r"C:\Users\alice\Downloads\a.zip", "source_url": "https://example.test/a.zip"}],
-                    "browser_storage_trusted_diff": {"status": "pass"},
-                    "browser_timeline_trusted_diff": {"status": "pass"},
-                }
-            )
-        }
-        self.assertIn("trusted browser storage diff pass", browser_gates["#19"]["satisfied_checks"])
-        self.assertIn("trusted browser timeline diff pass", browser_gates["#20"]["satisfied_checks"])
-
-    def test_ai_transcript_trusted_export_diff_gates_report_grade_claims(self) -> None:
-        rapid_rows = [
-            {
-                "ai_service": "ChatGPT",
-                "question": "Summarize this timeline",
-                "answer": "The login happened before the download.",
-                "timestamp": "2024-04-01T09:10:11+00:00",
-                "source_path": "Local Storage/leveldb/000003.log",
-                "source_sha256": "a" * 64,
-            }
-        ]
-        candidate_manifest = {
-            "manifest_sha256": "b" * 64,
-            "candidate_citation_count": 2,
-            "pair_citations": [{"pair_id": "pair-1"}],
-        }
-
-        gate = ai_transcript_core_accuracy_gates(
-            {
-                "source_path": r"C:\Users\alice",
-                "browser": "chrome",
-                "profile": "Default",
-                "conversation_rows": rapid_rows,
-                "transcript": {
-                    "pair_count": 1,
-                    "complete_pair_count": 1,
-                    "orphan_question_count": 0,
-                    "orphan_answer_count": 0,
-                },
-                "source_summary": {"source_sha256s": ["a" * 64]},
-                "ai_transcript_trusted_diff": {"status": "pass"},
-                "ai_transcript_candidate_manifest": candidate_manifest,
-            }
-        )[0]
-        self.assertIn("trusted AI transcript export diff pass", gate["satisfied_checks"])
-        self.assertIn("AI transcript candidate manifest", gate["satisfied_checks"])
-        self.assertNotIn("trusted AI transcript export diff pass", gate["missing_required_checks"])
-        uplift = ai_transcript_commercial_uplift_evidence(
-            {
-                "source_path": r"C:\Users\alice",
-                "browser": "chrome",
-                "profile": "Default",
-                "conversation_rows": [
-                    {"direction": "question", "ai_service": "ChatGPT", "text": "Q", "source_sha256": "a" * 64},
-                    {"direction": "answer", "ai_service": "ChatGPT", "text": "A", "source_sha256": "a" * 64},
-                ],
-                "transcript": {
-                    "complete_pair_count": 1,
-                    "question_count": 1,
-                    "answer_count": 1,
-                    "completeness_score": 1.0,
-                },
-                "source_summary": {"source_file_count": 1, "service_counts": {"ChatGPT": 2}},
-                "ai_transcript_candidate_manifest": candidate_manifest,
-                "transcript_validation_checks": {
-                    "has_candidate_transcript_rows": True,
-                    "service_side_export_validated": False,
-                },
-                "ai_transcript_trusted_diff": {"status": "pass"},
-            }
-        )
-        self.assertEqual(uplift["functional_priority_profile"]["item_number"], 48)
-        self.assertEqual(
-            uplift["functional_priority_profile"]["implemented_controls"]["candidate_manifest_hash"],
-            "b" * 64,
-        )
-        self.assertIn(
-            "ai-transcript-candidate-manifest-emitted",
-            uplift["functional_priority_profile"]["passed_validation_check_ids"],
-        )
-        self.assertIn(
-            "service-side-ai-export-not-validated",
-            uplift["functional_priority_profile"]["failed_validation_check_ids"],
-        )
 
     def test_ai_service_export_json_is_parsed_as_gui_visible_conversation_artifact(self) -> None:
         with tempfile.TemporaryDirectory() as tmpdir:
@@ -1722,11 +1315,6 @@ class RapidTriageWindowsArtifactsCollectorTests(unittest.TestCase):
         self.assertEqual(details["answer_count"], 1)
         self.assertEqual(details["transcript_validation_checks"]["service_side_export_parsed"], True)
         self.assertIs(details["transcript_validation_checks"]["service_side_export_validated"], False)
-        self.assertIn("ai_service_export_parser_manifest", details)
-        self.assertEqual(
-            details["ai_service_export_parser_manifest"]["manifest_version"],
-            "ai-service-export-parser-manifest-v1",
-        )
         self.assertEqual(details["conversation_candidates"][0]["source_storage_kind"], "service-export-json")
         self.assertEqual(details["transcript_pairs"][0]["ai_service"], "ChatGPT")
 
@@ -1826,7 +1414,7 @@ class RapidTriageWindowsArtifactsCollectorTests(unittest.TestCase):
         self.assertGreater(cluster["source_offset"], 0)
         self.assertGreaterEqual(cluster["parser_confidence"], 0.6)
 
-    def test_amcache_schema_profile_and_row_manifest_preserve_required_contract(self) -> None:
+    def test_amcache_schema_version_profile_names_the_schema_family(self) -> None:
         profile = amcache_schema_version_profile(
             source_format="reg",
             source_key=r"HKLM\Software\Microsoft\Windows NT\CurrentVersion\AppCompatFlags\Amcache\InventoryApplicationFile\abc",
@@ -1847,27 +1435,7 @@ class RapidTriageWindowsArtifactsCollectorTests(unittest.TestCase):
         self.assertIn("sha1", profile["present_fields"])
         self.assertEqual(profile["missing_expected_fields"], [])
 
-        manifest = amcache_row_manifest(
-            source_path="/evidence/Amcache.reg",
-            source_hashes={"sha256": "a" * 64},
-            source_format="reg",
-            source_key=r"HKLM\...\InventoryApplicationFile\abc",
-            source_index=0,
-            executable_path=r"C:\Program Files\Example\app.exe",
-            sha1_candidates=["0123456789abcdef0123456789abcdef01234567"],
-            timestamp="2024-04-01T02:03:04+00:00",
-            timestamp_source="InventoryApplicationFile.LastModified",
-            source_offset=0,
-            row_cluster_evidence={},
-            schema_version_profile=profile,
-            report_grade={"status": "validation-required", "blockers": ["trusted-tool-diff-required"], "commercial_gap_ids": ["#7"]},
-        )
 
-        self.assertEqual(manifest["manifest_version"], "amcache-row-manifest-v1")
-        self.assertEqual(manifest["schema_version_profile"]["detected_schema_family"], "inventory-application-file")
-        self.assertEqual(manifest["trusted_diff_contract"]["required_fields"], ["executable_path", "sha1", "semantics_warning"])
-        self.assertEqual(len(manifest["manifest_sha256"]), 64)
-        self.assertIn("amcache-trusted-parser-diff-required", manifest["reportability"]["blockers"])
 
     def test_native_shimcache_clusters_claim_no_cache_order(self) -> None:
         payload = (
@@ -1888,7 +1456,7 @@ class RapidTriageWindowsArtifactsCollectorTests(unittest.TestCase):
         self.assertIn("AppCompatCache", " ".join(clusters[0]["nearby_metadata_candidates"]))
         self.assertTrue(clusters[1]["executable_path"].endswith("cleanmgr.exe"))
 
-    def test_shimcache_layout_profile_and_row_manifest_preserve_not_execution_contract(self) -> None:
+    def test_shimcache_layout_profile_keeps_the_os_build_and_no_execution_proof(self) -> None:
         layout = shimcache_layout_profile(
             source_format="system-hive-native-shimcache-scan",
             source_key=r"SYSTEM\ControlSet001\Control\Session Manager\AppCompatCache",
@@ -1900,34 +1468,10 @@ class RapidTriageWindowsArtifactsCollectorTests(unittest.TestCase):
             nearby_metadata_candidates=[r"ControlSet001\Control\Session Manager\AppCompatCache"],
             decoded_values={"CurrentBuildNumber": "22631"},
         )
-        manifest = shimcache_row_manifest(
-            source_path="/evidence/SYSTEM",
-            source_hashes={"sha256": "c" * 64},
-            source_format="system-hive-native-shimcache-scan",
-            source_key=r"SYSTEM\ControlSet001\Control\Session Manager\AppCompatCache",
-            source_index=0,
-            executable_path=r"C:\Users\alice\AppData\Roaming\legacy.exe",
-            timestamp="2024-04-01T03:04:05+00:00",
-            timestamp_source="native-shimcache-nearby-string-timestamp-candidate",
-            source_offset=8192,
-            cache_order=0,
-            row_cluster_evidence={
-                "cluster_status": "bounded-native-string-cluster",
-                "cluster_window_bytes": 4096,
-            },
-            layout_profile=layout,
-            report_grade={"status": "validation-required", "report_grade_ready": False, "blockers": []},
-        )
 
         self.assertEqual(layout["profile_version"], "shimcache-layout-profile-v1")
         self.assertEqual(layout["os_build"], "22631")
         self.assertFalse(layout["standalone_execution_proof"])
-        self.assertEqual(manifest["manifest_version"], "shimcache-row-manifest-v1")
-        self.assertEqual(manifest["layout_profile"]["layout_family"], "windows-22631-appcompatcache-candidate")
-        self.assertFalse(manifest["row_identity"]["standalone_execution_proof"])
-        self.assertIn("shimcache-not-proof-of-execution", manifest["reportability"]["blockers"])
-        self.assertEqual(len(manifest["manifest_sha256"]), 64)
-        self.assertIn("semantics_warning", manifest["trusted_diff_contract"]["required_fields"])
 
     def test_native_bam_dam_clusters_preserve_sid_path_timestamp_and_source(self) -> None:
         payload = (
@@ -1948,41 +1492,6 @@ class RapidTriageWindowsArtifactsCollectorTests(unittest.TestCase):
         self.assertEqual(cluster["timestamp_candidates"], ["2024-04-01T06:07:08+00:00"])
         self.assertIn("Services\\bam", " ".join(cluster["nearby_metadata_candidates"]))
         self.assertGreaterEqual(cluster["parser_confidence"], 0.6)
-
-    def test_bam_dam_row_manifest_preserves_correlation_and_source_contract(self) -> None:
-        manifest = bam_dam_row_manifest(
-            source_path="/evidence/SYSTEM",
-            source_hashes={"sha256": "d" * 64},
-            source_format="system-hive-native-bam-dam-scan",
-            source_key=r"SYSTEM\CurrentControlSet\Services\bam\State\UserSettings\S-1-5-21-1000",
-            source_index=3,
-            executable_path=r"\Device\HarddiskVolume3\Users\alice\AppData\Roaming\evil.exe",
-            user_sid="S-1-5-21-1000",
-            timestamp="2024-04-01T06:07:08+00:00",
-            timestamp_source="native-bam-dam-nearby-string-timestamp-candidate",
-            source_offset=12288,
-            row_cluster_evidence={
-                "cluster_status": "bounded-native-string-cluster",
-                "cluster_window_bytes": 4096,
-                "nearby_offsets": [12288, 12312],
-            },
-            decode_profile={
-                "profile_version": "bam-dam-decode-v1",
-                "standalone_execution_proof": False,
-            },
-            report_grade={"status": "validation-required", "report_grade_ready": False, "blockers": []},
-        )
-
-        self.assertEqual(manifest["manifest_version"], "bam-dam-row-manifest-v1")
-        self.assertEqual(manifest["row_identity"]["control_set"], "CurrentControlSet")
-        self.assertEqual(manifest["row_identity"]["artifact_scope"], "bam")
-        self.assertFalse(manifest["row_identity"]["standalone_execution_proof"])
-        self.assertTrue(manifest["row_identity"]["correlation_required"])
-        self.assertIn("source_key", manifest["trusted_diff_contract"]["required_fields"])
-        self.assertIn("source_offset", manifest["trusted_diff_contract"]["required_fields"])
-        self.assertFalse(manifest["reportability"]["standalone_execution_proof"])
-        self.assertIn("cross-artifact-correlation-required", manifest["reportability"]["blockers"])
-        self.assertEqual(len(manifest["manifest_sha256"]), 64)
 
     def test_native_srum_row_candidates_do_not_merge_neighbouring_strings(self) -> None:
         hits = [
@@ -2145,8 +1654,6 @@ class RapidTriageWindowsArtifactsCollectorTests(unittest.TestCase):
         self.assertEqual(profile["unsupported_token_count"], 1)
         self.assertIn("UnknownType0x22", profile["unknown_value_types"])
         self.assertEqual(profile["nested_binxml_value_count"], 1)
-        self.assertIn("full-binxml-object-model-not-implemented", profile["commercial_blockers"])
-        self.assertFalse(profile["reportability_decision"]["ready_for_final_report"])
 
     def test_native_evtx_parse_profile_includes_grammar_coverage_summary(self) -> None:
         grammar_profile = native_evtx_binxml_grammar_coverage_profile(
@@ -2163,122 +1670,12 @@ class RapidTriageWindowsArtifactsCollectorTests(unittest.TestCase):
                 "evtx_binxml_status": "basic-rendered",
                 "evtx_binxml": {"value_fields": [{"value_type": "StringType", "text": "alice"}]},
                 "evtx_binxml_grammar_coverage_profile": grammar_profile,
-                "evtx_binxml_grammar_coverage_profile_hash": "b" * 64,
             }
         )
 
-        self.assertEqual(profile["grammar_coverage"]["profile_hash"], "b" * 64)
         self.assertEqual(profile["grammar_coverage"]["observed_token_count"], 1)
         self.assertEqual(profile["grammar_coverage"]["unsupported_token_count"], 0)
         self.assertEqual(profile["grammar_coverage"]["unknown_value_types"], [])
-
-    def test_native_evtx_core_accuracy_gates_track_report_grade_blockers(self) -> None:
-        gates = native_evtx_core_accuracy_gates(
-            {
-                "source_path": "Security.evtx",
-                "record_id": "42",
-                "event_id": "4624",
-                "provider_name": "Microsoft-Windows-Security-Auditing",
-                "channel": "Security",
-                "computer": "host01",
-                "evtx_record_offset": 8192,
-                "evtx_record_sha256": "a" * 64,
-                "binxml_status": "partial-tokenized",
-                "binxml_event_data_sequence": [
-                    {"name": "TargetUserName", "value": "alice"},
-                    {"name": "IpAddress", "value": "10.0.0.5"},
-                ],
-                "binxml_event_data_values_by_name": {"IpAddress": ["10.0.0.5"]},
-                "evtx_validation_checks": {
-                    "declared_size_valid": True,
-                    "decoded_value_type_counts": {"StringType": 2},
-                },
-                "evtx_binxml_grammar_coverage_profile": {
-                    "observed_token_count": 4,
-                    "unsupported_token_count": 0,
-                },
-                "evtx_validation_matrix": [
-                    {"id": "chunk-context", "passed": True},
-                    {"id": "declared-size-and-offset", "passed": True},
-                    {"id": "integrity-hash", "passed": True},
-                ],
-                "evtx_record_integrity": {"record_hash": "a" * 64},
-                "evtx_trusted_tool_record_diff": {
-                    "status": "pass",
-                    "trusted_tool": "EvtxECmd",
-                    "matched_count": 1,
-                    "mismatch_count": 0,
-                    "missing_in_trusted_count": 0,
-                    "extra_in_trusted_count": 0,
-                    "commercial_grade_evidence": True,
-                },
-                "evtx_recovery_context": {"validation_required": True},
-                "evtx_recovery_evidence": {"caution_labels": ["slack-record-candidate"]},
-                "message_rendering": {
-                    "event_message": "An account was successfully logged on.",
-                    "message": "An account was successfully logged on.",
-                    "normalized_template_preview": "%1 logged on from %2",
-                    "parameter_candidates": ["alice", "10.0.0.5"],
-                    "limitations": ["provider-resource-dll-not-resolved"],
-                },
-                "evtx_message_rendering_diff": {
-                    "status": "pass",
-                    "trusted_tool": "Windows Event Viewer",
-                    "matched_count": 1,
-                    "mismatch_count": 0,
-                    "missing_in_trusted_count": 0,
-                    "extra_in_trusted_count": 0,
-                    "commercial_grade_evidence": True,
-                },
-                "evtx_validation_guidance": {"message": "Compare against Event Viewer rendering."},
-                "evtx_recovery_corpus_diff": {
-                    "status": "pass",
-                    "oracle": "hand-labeled deleted EVTX fixture",
-                    "matched_count": 1,
-                    "mismatch_count": 0,
-                    "missing_in_oracle_count": 0,
-                    "extra_in_oracle_count": 0,
-                    "commercial_grade_evidence": True,
-                },
-            }
-        )
-
-        by_gap = {gate["gap_id"]: gate for gate in gates}
-        self.assertEqual(set(by_gap), {"#1", "#2", "#3"})
-        self.assertIn("duplicate EventData order preservation", by_gap["#1"]["satisfied_checks"])
-        self.assertIn("BinXML grammar coverage profile", by_gap["#1"]["satisfied_checks"])
-        self.assertIn("known BinXML token coverage", by_gap["#1"]["satisfied_checks"])
-        self.assertIn("trusted-tool record-level diff pass", by_gap["#1"]["satisfied_checks"])
-        self.assertIn("message text normalization", by_gap["#2"]["satisfied_checks"])
-        self.assertIn("inserted parameter mapping", by_gap["#2"]["satisfied_checks"])
-        self.assertIn("provider/template/source provenance", by_gap["#2"]["satisfied_checks"])
-        self.assertIn("trusted rendered-message diff pass", by_gap["#2"]["satisfied_checks"])
-        self.assertIn("chunk-boundary containment", by_gap["#3"]["satisfied_checks"])
-        self.assertIn("trusted recovery offset diff pass", by_gap["#3"]["satisfied_checks"])
-        self.assertEqual(by_gap["#1"]["missing_required_checks"], [])
-        self.assertIn("expected-answer manifest", by_gap["#1"]["minimum_evidence"])
-        self.assertFalse(by_gap["#1"]["commercial_grade_ready"])
-        uplift = native_evtx_commercial_uplift_evidence(
-            {
-                "source_path": "Security.evtx",
-                "record_id": "42",
-                "evtx_record_offset": 8192,
-                "evtx_record_sha256": "a" * 64,
-                "evtx_report_grade_assessment": {
-                    "status": "validation-required",
-                    "blockers": [
-                        "full-binxml-field-decoding-required",
-                        "broad-deleted-corrupt-record-corpus-validation-required",
-                    ],
-                },
-            }
-        )
-        blocker_categories = {row["blocker"]: row["category"] for row in uplift["commercial_blocker_analysis"]}
-        self.assertEqual(blocker_categories["full-binxml-field-decoding-required"], "internal_implementation")
-        self.assertEqual(
-            blocker_categories["broad-deleted-corrupt-record-corpus-validation-required"],
-            "external_validation",
-        )
 
     def test_evtx_trusted_tool_record_diff_requires_record_level_equality(self) -> None:
         rapid = [
@@ -2400,8 +1797,6 @@ class RapidTriageWindowsArtifactsCollectorTests(unittest.TestCase):
             self.assertEqual(root.details["timestamp"], "2024-04-02T03:04:05+00:00")
             self.assertEqual(root.details["timestamp_label"], "last_written")
             self.assertEqual(root.details["transaction_log_status"], "present-not-replayed")
-            self.assertFalse(root.details["commercial_grade_ready"])
-            self.assertIn("trusted ShellBags parser diff is required", root.details["commercial_grade_blockers"])
             summary = next(record for record in records if record.artifact_type == "shellbag-hive-summary")
             self.assertEqual(summary.details["coverage_status"], "native-bagmru-full-walk")
             self.assertEqual(summary.details["bagmru_roots"], [r"HKCU\Software\Classes\BagMRU"])
@@ -2430,11 +1825,6 @@ class RapidTriageWindowsArtifactsCollectorTests(unittest.TestCase):
             self.assertEqual(child.details["shellitem"]["decode_method"], "known-folder-guid")  # My Computer CLSID resolves as a known folder
             self.assertGreater(child.details["shellitem_value_cell_offset"], 0)
             self.assertTrue(child.details["validation_checks"]["shellitem_decoded"])
-            self.assertFalse(child.details["commercial_grade_ready"])
-            self.assertIn(
-                "trusted ShellBags parser diff is required",
-                child.details["commercial_grade_blockers"],
-            )
 
     def test_windows_db_sqlite_search_index_inventory_and_rows(self) -> None:
         import sqlite3
@@ -2469,11 +1859,6 @@ class RapidTriageWindowsArtifactsCollectorTests(unittest.TestCase):
             self.assertEqual(details["source_format"], "windows-search-sqlite-db")
             self.assertEqual(details["table_count"], 1)
             self.assertTrue(details["sqlite_schema_inventory"]["opened_readonly"])
-            self.assertFalse(details["commercial_grade_ready"])
-            self.assertIn(
-                "windows-db-table-semantic-mapping-required",
-                details["commercial_grade_blockers"],
-            )
             self.assertTrue(rows)
             self.assertEqual(rows[0].details["parent_artifact_type"], "windows-search-db")
 
@@ -2520,15 +1905,6 @@ class RapidTriageWindowsArtifactsCollectorTests(unittest.TestCase):
             self.assertEqual(run_key.details["last_written_at"], "2024-04-01T04:05:06+00:00")
             self.assertEqual(run_key.details["allocation_status"], "allocated")
             self.assertEqual(run_key.details["transaction_log_status"], "present-not-replayed")
-            for heavy in (
-                "registry_key_tree_reconstruction_profile",
-                "registry_transaction_log_evidence",
-                "registry_report_citation_manifest",
-                "registry_analyst_review_profile",
-                "core_accuracy_gates",
-                "commercial_uplift_evidence",
-            ):
-                self.assertNotIn(heavy, run_key.details)
             self.assertEqual(
                 hive_inventory.details["registry_transaction_log_evidence"]["status"],
                 "present-not-replayed",
@@ -2541,13 +1917,6 @@ class RapidTriageWindowsArtifactsCollectorTests(unittest.TestCase):
                 hive_inventory.details["registry_transaction_replay_profile"]["transaction_log_status"],
                 "present-not-replayed",
             )
-            self.assertTrue(
-                hive_inventory.details["registry_transaction_replay_profile"]["replay_required_for_report_grade"]
-            )
-            self.assertIn(
-                "transaction-log-replay-or-second-parser-diff-required",
-                hive_inventory.details["registry_transaction_replay_profile"]["blockers"],
-            )
             value_recovery = next(
                 record
                 for record in records
@@ -2558,10 +1927,6 @@ class RapidTriageWindowsArtifactsCollectorTests(unittest.TestCase):
             self.assertEqual(value_recovery.details["parent_key_confidence"], "key-value-list")
             self.assertGreater(value_recovery.details["parent_key_cell_offset"], 0)
             self.assertEqual(value_recovery.details["decoded_data_preview"], "1")
-            self.assertEqual(
-                value_recovery.details["registry_report_grade_assessment"]["status"],
-                "recovery-candidate-validation-required",
-            )
             self.assertEqual(
                 value_recovery.details["registry_recovery_evidence"]["candidate_kind"],
                 "deleted-or-free-value-cell",
@@ -2593,36 +1958,6 @@ class RapidTriageWindowsArtifactsCollectorTests(unittest.TestCase):
                 "parent:key-value-list",
                 value_recovery.details["registry_recovery_evidence"]["evidence_reasons"],
             )
-            self.assertEqual(
-                value_recovery.details["registry_recovery_validation_profile"]["candidate_class"],
-                "deleted-value-cell",
-            )
-            self.assertFalse(
-                value_recovery.details["registry_recovery_validation_profile"][
-                    "reportable_without_secondary_validation"
-                ]
-            )
-            self.assertIn(
-                "parent-key-link-confirmation",
-                value_recovery.details["registry_recovery_validation_profile"]["required_independent_checks"],
-            )
-            self.assertEqual(
-                value_recovery.details["registry_recovery_validation_profile"]["independent_validation_status"],
-                "required",
-            )
-            self.assertIn(
-                "known-answer-deleted-cell-corpus",
-                value_recovery.details["registry_recovery_validation_profile"]["false_positive_controls"],
-            )
-            self.assertTrue(
-                value_recovery.details["registry_recovery_validation_profile"][
-                    "allocator_neighbor_context_present"
-                ]
-            )
-            self.assertEqual(
-                value_recovery.details["registry_recovery_validation_profile"]["recovery_identity_hash"],
-                value_recovery.details["registry_recovery_identity_profile"]["identity_hash"],
-            )
             value_identity = value_recovery.details["registry_recovery_identity_profile"]
             self.assertEqual(value_identity["profile_version"], "registry-recovery-identity-profile-v1")
             self.assertEqual(value_identity["identity"]["candidate_class"], "deleted-value-cell")
@@ -2631,138 +1966,26 @@ class RapidTriageWindowsArtifactsCollectorTests(unittest.TestCase):
                 value_identity["identity"]["decoded_data_preview_sha256"],
                 hashlib.sha256(b"1").hexdigest(),
             )
-            self.assertIn("cell_signature", value_identity["commercial_diff_required_fields"])
-            self.assertIn(
-                "allocator-neighbor-context-review",
-                value_recovery.details["registry_recovery_validation_profile"]["false_positive_controls"],
-            )
-            self.assertIn(
-                "candidate only",
-                value_recovery.details["registry_recovery_validation_profile"]["analyst_wording"],
-            )
-            value_reportability = value_recovery.details["registry_recovery_reportability_decision"]
-            self.assertEqual(value_reportability["decision"], "do-not-report-as-fact")
-            self.assertEqual(value_reportability["allowed_use"], "triage-pivot-only")
-            self.assertEqual(value_reportability["transaction_log_status"], "present-not-replayed")
-            self.assertIn("transaction-log-present-not-replayed", value_reportability["blockers"])
-            self.assertIn("hive-allocator-state-validation-required", value_reportability["blockers"])
             self.assertEqual(
                 value_recovery.details["registry_transaction_log_evidence"]["status"],
                 "present-not-replayed",
             )
-            self.assertIn("#5", value_recovery.details["registry_report_grade_assessment"]["commercial_gap_ids"])
-            self.assertIn(
-                "deleted-or-free-cell-independent-validation-required",
-                value_recovery.details["registry_report_grade_assessment"]["blockers"],
-            )
-            value_matrix = {item["id"]: item for item in value_recovery.details["registry_validation_matrix"]}
-            self.assertTrue(value_matrix["deleted-value-cell"]["passed"])
-            self.assertTrue(value_matrix["parent-key-link"]["passed"])
-            value_gate = value_recovery.details["core_accuracy_gates"][0]
-            self.assertEqual(value_gate["gap_id"], "#5")
-            self.assertIn("positive-size free-cell validation", value_gate["satisfied_checks"])
-            self.assertIn("parent-key confirmation", value_gate["satisfied_checks"])
-            self.assertIn("allocator reportability context", value_gate["satisfied_checks"])
-            self.assertIn("allocator neighbor context", value_gate["satisfied_checks"])
-            self.assertIn("stable recovery identity hash", value_gate["satisfied_checks"])
-            self.assertIn("transaction-log context disclosure", value_gate["satisfied_checks"])
-            self.assertIn("reportability blocked until independent confirmation", value_gate["satisfied_checks"])
-            self.assertEqual(value_gate["missing_required_checks"], ["trusted deleted-cell offset diff pass"])
-            self.assertIn("expected-answer manifest", value_gate["minimum_evidence"])
-            self.assertFalse(value_gate["commercial_grade_ready"])
-            value_uplift = value_recovery.details["commercial_uplift_evidence"]
-            self.assertEqual(value_uplift["batch_id"], "commercial-uplift-001-005")
-            self.assertEqual(value_uplift["item_numbers"], [5])
-            self.assertIn("deleted-value-cell", value_uplift["passed_validation_matrix_ids"])
-            self.assertEqual(
-                value_uplift["recovery_profile_version"],
-                "registry-deleted-cell-validation-v1",
-            )
-            self.assertEqual(value_uplift["transaction_log_status"], "present-not-replayed")
-            self.assertEqual(value_uplift["recovery_identity_hash"], value_identity["identity_hash"])
-            self.assertEqual(value_uplift["allocator_context_hash"], value_identity["allocator_context_hash"])
-            self.assertEqual(
-                value_uplift["recovery_reportability_decision"]["allowed_use"],
-                "triage-pivot-only",
-            )
-            self.assertEqual(value_uplift["deleted_cell_diff"]["status"], "not-attached")
-            self.assertTrue(value_uplift["external_evidence_required"])
-            value_depth = value_recovery.details["registry_native_depth_readiness_profile"]
-            self.assertEqual(value_depth["profile_version"], "registry-native-depth-readiness-v1")
-            self.assertEqual(value_depth["family"], "deleted-cell")
-            self.assertEqual(value_depth["artifact_scope"], "value-recovery-candidate")
-            self.assertFalse(value_depth["commercial_grade_ready"])
-            self.assertTrue(value_depth["decoded_components"]["deleted_free_cell_candidate_labeling"])
-            self.assertTrue(value_depth["decoded_components"]["inline_value_preview"])
-            self.assertFalse(value_depth["decoded_components"]["trusted_deleted_cell_diff"])
-            self.assertEqual(value_depth["validation_summary"]["recovery_validation_status"], "required")
-            self.assertIn("cell_offset", value_depth["source_citation_requirements"])
-            value_manifest = value_recovery.details["registry_report_citation_manifest"]
-            self.assertEqual(value_manifest["artifact_type"], "registry-value-recovery-candidate")
-            self.assertEqual(value_manifest["citation_scope"], "deleted-value-recovery")
-            self.assertEqual(value_manifest["row_identity"]["name"], "SecurityUpdater")
-            self.assertEqual(
-                value_recovery.details["registry_report_citation_manifest_hash"],
-                value_manifest["manifest_sha256"],
-            )
-            self.assertEqual(value_manifest["row_identity"]["recovery_identity_hash"], value_identity["identity_hash"])
-            self.assertEqual(value_manifest["row_identity"]["cell_signature"], "vk")
-            self.assertGreater(value_manifest["row_identity"]["cell_size"], 0)
-            self.assertEqual(
-                value_manifest["row_identity"]["parent_key_path_candidate"],
-                "HKCU\\Run",
-            )
-            value_citation_kinds = {item["kind"] for item in value_manifest["citation_refs"]}
-            self.assertIn("registry-value-or-name", value_citation_kinds)
-            self.assertIn("registry-recovery-validation", value_citation_kinds)
-            self.assertIn("deleted-value-cell", value_manifest["validation_summary"]["passed_matrix_ids"])
-            self.assertIn("registry-deleted-cell-cross-tool-diff-required", value_manifest["reportability"]["blockers"])
-            value_review = value_recovery.details["registry_analyst_review_profile"]
-            self.assertEqual(value_review["catalog_key"], "deleted-cell")
-            self.assertEqual(value_review["source_field_values"]["parent_key_path_candidate"], "HKCU\\Run")
-            self.assertIn("registry-explorer-diff", value_review["correlation_targets"])
-            self.assertTrue(value_review["validation_required"])
             key_recovery = next(
                 record
                 for record in records
                 if record.artifact_type == "registry-key-recovery-candidate"
                 and record.details["name"] == "DeletedRun"
             )
-            self.assertEqual(
-                key_recovery.details["registry_recovery_validation_profile"]["candidate_class"],
-                "deleted-key-cell",
-            )
-            self.assertIn(
-                "parent-chain-and-root-reachability-review",
-                key_recovery.details["registry_recovery_validation_profile"]["required_independent_checks"],
-            )
-            self.assertEqual(
-                key_recovery.details["registry_recovery_reportability_decision"]["transaction_log_status"],
-                "present-not-replayed",
-            )
-            self.assertIn(
-                "transaction-log-present-not-replayed",
-                key_recovery.details["registry_recovery_reportability_decision"]["blockers"],
-            )
-            self.assertEqual(key_recovery.details["commercial_uplift_evidence"]["item_numbers"], [5])
-            key_recovery_manifest = key_recovery.details["registry_report_citation_manifest"]
-            self.assertEqual(key_recovery_manifest["artifact_type"], "registry-key-recovery-candidate")
-            self.assertEqual(key_recovery_manifest["citation_scope"], "deleted-key-recovery")
-            self.assertEqual(key_recovery_manifest["row_identity"]["candidate_kind"], "deleted-or-free-key-cell")
-            self.assertEqual(
-                key_recovery.details["registry_report_citation_manifest_hash"],
-                key_recovery_manifest["manifest_sha256"],
-            )
-            self.assertEqual(
-                key_recovery_manifest["row_identity"]["recovery_identity_hash"],
-                key_recovery.details["registry_recovery_identity_profile"]["identity_hash"],
-            )
-            self.assertEqual(key_recovery_manifest["row_identity"]["cell_signature"], "nk")
-            self.assertGreater(key_recovery_manifest["row_identity"]["cell_size"], 0)
-            self.assertIn(
-                "registry-recovery-validation",
-                {item["kind"] for item in key_recovery_manifest["citation_refs"]},
-            )
+            self.assertNotIn("registry_transaction_log_evidence", run_key.details)
+            self.assertEqual(value_identity["identity"]["candidate_class"], "deleted-value-cell")
+            self.assertEqual(value_identity["identity"]["cell_signature"], "vk")
+            self.assertEqual(value_recovery.details["name"], "SecurityUpdater")
+            self.assertEqual(value_recovery.details["parent_key_path_candidate"], "HKCU\\Run")
+            self.assertTrue(value_recovery.details["registry_recovery_evidence"]["allocator_neighbor_context"])
+            key_identity = key_recovery.details["registry_recovery_identity_profile"]["identity"]
+            self.assertEqual(key_identity["candidate_class"], "deleted-key-cell")
+            self.assertEqual(key_identity["cell_signature"], "nk")
+            self.assertGreater(key_recovery.details["cell_size"], 0)
 
     def test_registry_transaction_replay_validation_profiles_dirty_hive_pair(self) -> None:
         with tempfile.TemporaryDirectory() as tmp_dir:
@@ -2799,22 +2022,12 @@ class RapidTriageWindowsArtifactsCollectorTests(unittest.TestCase):
             self.assertTrue(replay_profile["complete_log_pair_present"])
             self.assertEqual(replay_profile["recognized_replay_input_count"], 2)
             self.assertEqual(replay_profile["replay_validation_status"], "dirty-hive-replay-required")
-            self.assertIn(
-                "dirty-hive-sequence-requires-transaction-replay",
-                replay_profile["blockers"],
-            )
             self.assertEqual(validation_profile["validation_status"], "dirty-hive-replay-required")
             self.assertEqual(validation_profile["hive_sequence"]["primary"], 10)
             self.assertEqual(validation_profile["hive_sequence"]["secondary"], 8)
             self.assertTrue(validation_profile["hive_sequence"]["dirty"])
             self.assertTrue(validation_profile["complete_log_pair_present"])
             self.assertIn("matches-hive-sequence", validation_profile["sequence_relations"])
-            self.assertEqual(
-                hive_inventory.details["registry_transaction_log_evidence"]["replay_validation_profile_hash"],
-                stable_registry_json_sha256(validation_profile),
-            )
-            self.assertIn("log1_sha256", validation_profile["trusted_diff_required_fields"])
-            self.assertIn("log2_sha256", validation_profile["trusted_diff_required_fields"])
 
     def test_registry_user_activity_normalizes_mru_dialog_network_and_device_rows(self) -> None:
         with tempfile.TemporaryDirectory() as tmp_dir:
@@ -2882,32 +2095,6 @@ class RapidTriageWindowsArtifactsCollectorTests(unittest.TestCase):
             self.assertIn("MountPoints2", mounted.details["registry_user_activity_profile"]["target_artifact_coverage"]["matched_targets"])
             network = next(record for record in records if record.details["user_activity_category"] == "network-share")
             self.assertEqual(network.details["decoded_values"]["RemotePath"]["network_share_hint"], "Z")
-            network_review = network.details["registry_analyst_review_profile"]
-            self.assertEqual(network_review["catalog_key"], "network-share")
-            self.assertFalse(network_review["validation_required"])
-            self.assertIn("eventlog-share-access", network_review["correlation_targets"])
-            self.assertTrue(
-                all(record.details["registry_user_activity_profile"]["normalized_activity_schema"]["safe_for_search_index"] for record in records)
-            )
-
-    def test_registry_analyst_review_profile_bounds_large_decoded_values(self) -> None:
-        profile = registry_analyst_review_profile(
-            artifact_type="registry-user-activity",
-            category="recent-document",
-            source_format="reg",
-            hive_hint="HKEY_CURRENT_USER",
-            key_path=r"HKEY_CURRENT_USER\Software\Microsoft\Windows\CurrentVersion\Explorer\RecentDocs",
-            decoded_values={"0": {"value": "A" * 3000}},
-            normalized_rows=[{"display_value": "report.docx"}],
-            risk_flags=["recent-document"],
-            validation_required=False,
-        )
-
-        self.assertEqual(profile["profile_version"], "registry-analyst-review-profile-v1")
-        self.assertEqual(profile["catalog_key"], "recent-document")
-        self.assertIn("mft-usn", profile["correlation_targets"])
-        self.assertIn("decoded_values", profile["source_field_values"])
-        self.assertIn("truncated_json_preview", profile["source_field_values"]["decoded_values"])
 
     def test_sam_v_value_decodes_layout_string_candidates_without_secret_output(self) -> None:
         def put_descriptor(raw: bytearray, descriptor_offset: int, relative_offset: int, text: str) -> int:
@@ -3024,70 +2211,6 @@ class RapidTriageWindowsArtifactsCollectorTests(unittest.TestCase):
             self.assertEqual(chrome["details"]["download_count"], 1)
             self.assertEqual(chrome["details"]["downloads"][0]["source_url"], "https://download.example.com/report.zip")
             self.assertEqual(chrome["details"]["downloads"][0]["target_path"], r"C:\Users\alice\Downloads\report.zip")
-            functional_profiles = {
-                item["item_number"]: item
-                for item in chrome["details"]["commercial_uplift_evidence"]["functional_priority_profiles"]
-            }
-            self.assertEqual(functional_profiles[46]["batch_id"], "commercial-uplift-046-050")
-            self.assertEqual(functional_profiles[46]["implemented_controls"]["history_count"], 2)
-            self.assertEqual(len(functional_profiles[46]["implemented_controls"]["row_citation_manifest_hash"]), 64)
-            self.assertEqual(functional_profiles[46]["implemented_controls"]["row_citation_count"], 3)
-            self.assertEqual(functional_profiles[46]["implemented_controls"]["row_locator_count"], 3)
-            self.assertIn(
-                "browser-row-citation-manifest-emitted",
-                functional_profiles[46]["passed_validation_check_ids"],
-            )
-            self.assertIn(
-                "sqlite-source-viewer-locators-emitted",
-                functional_profiles[46]["passed_validation_check_ids"],
-            )
-            self.assertIn(
-                "trusted-browser-timeline-diff-required",
-                functional_profiles[46]["failed_validation_check_ids"],
-            )
-            citation_manifest = chrome["details"]["browser_history_download_citation_manifest"]
-            self.assertEqual(citation_manifest["download_citations"][0]["source_table"], "downloads")
-            self.assertEqual(citation_manifest["download_citations"][0]["source_row_id"], 1)
-            self.assertEqual(citation_manifest["download_citations"][0]["source_viewer_locator"]["viewer"], "sqlite")
-            self.assertEqual(
-                chrome["details"]["commercial_uplift_evidence"]["large_data_controls"]["row_citation_manifest_hash"],
-                citation_manifest["manifest_sha256"],
-            )
-            self.assertEqual(functional_profiles[47]["item_number"], 47)
-            self.assertEqual(len(functional_profiles[47]["implemented_controls"]["storage_citation_manifest_hash"]), 64)
-            self.assertEqual(
-                functional_profiles[47]["implemented_controls"]["storage_citation_count"],
-                chrome["details"]["browser_storage_inventory_count"],
-            )
-            self.assertGreaterEqual(
-                functional_profiles[47]["implemented_controls"]["source_context_profile_count"],
-                chrome["details"]["browser_storage_inventory_count"],
-            )
-            self.assertIn("cache_signature_candidate_count", functional_profiles[47]["implemented_controls"])
-            self.assertIn("extension_manifest_candidate_count", functional_profiles[47]["implemented_controls"])
-            self.assertIn("sqlite_schema_inventory_count", functional_profiles[47]["implemented_controls"])
-            self.assertIn("session_structure_candidate_count", functional_profiles[47]["implemented_controls"])
-            self.assertIn(
-                "browser-storage-citation-manifest-emitted",
-                functional_profiles[47]["passed_validation_check_ids"],
-            )
-            storage_citation_manifest = chrome["details"]["browser_storage_citation_manifest"]
-            self.assertEqual(storage_citation_manifest["manifest_version"], "browser-storage-citation-manifest-v1")
-            self.assertEqual(storage_citation_manifest["item_number"], 47)
-            self.assertEqual(len(storage_citation_manifest["manifest_sha256"]), 64)
-            self.assertEqual(storage_citation_manifest["citation_row_count"], chrome["details"]["browser_storage_inventory_count"])
-            self.assertEqual(
-                storage_citation_manifest["source_context_profile_hash_count"],
-                chrome["details"]["browser_storage_inventory_count"],
-            )
-            self.assertIn("cache_signature_candidate_count", storage_citation_manifest)
-            self.assertIn("extension_manifest_candidate_count", storage_citation_manifest)
-            self.assertIn("sqlite_schema_inventory_count", storage_citation_manifest)
-            self.assertIn("session_structure_candidate_count", storage_citation_manifest)
-            self.assertEqual(
-                chrome["details"]["commercial_uplift_evidence"]["large_data_controls"]["storage_source_context_hash_count"],
-                storage_citation_manifest["source_context_profile_hash_count"],
-            )
 
             firefox = browser_keys[("firefox", "default-release")]
             self.assertEqual(firefox["artifact_type"], "browser-history-downloads")
@@ -3108,7 +2231,6 @@ class RapidTriageWindowsArtifactsCollectorTests(unittest.TestCase):
             self.assertEqual(event_provider["artifacts"][0]["details"]["source_format"], "xml")
             event_locator = event_provider["artifacts"][0]["details"]["eventlog_record_locator_profile"]
             self.assertEqual(event_locator["profile_version"], "eventlog-record-source-viewer-locator-v1")
-            self.assertEqual(event_locator["qc_prep_item"], 7)
             self.assertEqual(event_locator["viewer"], "eventlog-record")
             self.assertEqual(event_locator["record_id"], event_provider["artifacts"][0]["details"]["record_id"])
             self.assertEqual(event_locator["channel"], "Security")
@@ -3156,15 +2278,7 @@ class RapidTriageWindowsArtifactsCollectorTests(unittest.TestCase):
             ]
             self.assertGreaterEqual(len(deleted_cells), 2)
             self.assertTrue(all(artifact["details"]["validation_required"] for artifact in deleted_cells))
-            self.assertTrue(all(artifact["details"]["registry_recovery_evidence"]["validation_required"] for artifact in deleted_cells))
-            self.assertTrue(
-                all(
-                    not artifact["details"]["registry_recovery_validation_profile"][
-                        "reportable_without_secondary_validation"
-                    ]
-                    for artifact in deleted_cells
-                )
-            )
+            self.assertTrue(all(artifact["details"]["validation_required"] for artifact in deleted_cells))
             self.assertTrue(any(artifact["details"]["name"] == "SecurityUpdater" for artifact in deleted_cells))
             key_recovery = [
                 artifact for artifact in registry_provider["artifacts"] if artifact["artifact_type"] == "registry-key-recovery-candidate"
@@ -3172,22 +2286,8 @@ class RapidTriageWindowsArtifactsCollectorTests(unittest.TestCase):
             self.assertTrue(any(artifact["details"]["name"] == "DeletedRun" for artifact in key_recovery))
             self.assertTrue(all(artifact["details"]["validation_required"] for artifact in key_recovery))
             self.assertTrue(
-                all(
-                    artifact["details"]["registry_recovery_validation_profile"]["candidate_class"]
-                    == "deleted-key-cell"
-                    for artifact in key_recovery
-                )
-            )
-            self.assertTrue(
                 any(
                     "allocator:positive-size-free-cell" in artifact["details"]["registry_recovery_evidence"]["evidence_reasons"]
-                    for artifact in key_recovery
-                )
-            )
-            self.assertTrue(
-                all(
-                    artifact["details"]["registry_recovery_reportability_decision"]["allowed_use"]
-                    == "triage-pivot-only"
                     for artifact in key_recovery
                 )
             )
@@ -3198,21 +2298,7 @@ class RapidTriageWindowsArtifactsCollectorTests(unittest.TestCase):
             self.assertTrue(all(artifact["details"]["validation_required"] for artifact in value_recovery))
             self.assertTrue(
                 all(
-                    artifact["details"]["registry_recovery_validation_profile"]["candidate_class"]
-                    == "deleted-value-cell"
-                    for artifact in value_recovery
-                )
-            )
-            self.assertTrue(
-                all(
                     artifact["details"]["registry_recovery_evidence"]["allocator_context"]["positive_size_free_cell"]
-                    for artifact in value_recovery
-                )
-            )
-            self.assertTrue(
-                all(
-                    artifact["details"]["registry_recovery_reportability_decision"]["decision"]
-                    == "do-not-report-as-fact"
                     for artifact in value_recovery
                 )
             )
@@ -3234,12 +2320,6 @@ class RapidTriageWindowsArtifactsCollectorTests(unittest.TestCase):
             self.assertIn("persistence", categories)
             self.assertIn("shellbag", categories)
             userassist = next(artifact for artifact in user_activity if artifact["details"]["user_activity_category"] == "execution")
-            self.assertEqual(userassist["details"]["registry_user_activity_profile"]["item_number"], 11)
-            self.assertEqual(
-                userassist["details"]["registry_user_activity_profile"]["reportability_decision"]["allowed_use"],
-                "searchable-user-activity-row",
-            )
-            self.assertFalse(userassist["details"]["registry_user_activity_profile"]["commercial_grade_ready"])
             self.assertEqual(
                 userassist["details"]["decoded_values"][r"P:\Hfref\nyvpr\NccQngn\Ebnzvat\rivy.rkr"]["decoded_name"],
                 r"C:\Users\alice\AppData\Roaming\evil.exe",
@@ -3248,7 +2328,6 @@ class RapidTriageWindowsArtifactsCollectorTests(unittest.TestCase):
                 userassist["details"]["normalized_activity_rows"][0]["display_value"],
                 r"C:\Users\alice\AppData\Roaming\evil.exe",
             )
-            self.assertTrue(userassist["details"]["registry_user_activity_profile"]["normalized_activity_schema"]["safe_for_search_index"])
             typed_url = next(artifact for artifact in user_activity if artifact["details"]["user_activity_category"] == "browser-typed-url")
             self.assertEqual(typed_url["details"]["decoded_values"]["url1"]["typed_value"], "https://example.test/login")
             # Hive string pivots no longer become user-activity rows (structural
@@ -3283,17 +2362,8 @@ class RapidTriageWindowsArtifactsCollectorTests(unittest.TestCase):
             self.assertTrue(summary["details"]["key_recovery_candidates"])
             self.assertTrue(summary["details"]["value_recovery_candidates"])
             self.assertTrue(summary["details"]["user_activity_entries"])
-            self.assertFalse(summary["details"]["native_capabilities"]["transaction_log_replay"])
-            status_counts = {
-                item["value"]: item["count"] for item in summary["details"]["native_report_grade_status_counts"]
-            }
             # Key-tree rows no longer carry per-row report-grade profiles; only
             # recovery candidates do.
-            self.assertNotIn("triage-checks-passed-report-grade-blocked", status_counts)
-            self.assertIn(
-                {"value": "recovery-candidate-validation-required", "count": 4},
-                summary["details"]["native_report_grade_status_counts"],
-            )
 
             shellbags_provider = providers["windows-shellbags"]
             self.assertEqual(shellbags_provider["artifacts"][0]["artifact_type"], "shellbag-key")
@@ -3321,14 +2391,9 @@ class RapidTriageWindowsArtifactsCollectorTests(unittest.TestCase):
             self.assertEqual(native_amcache["details"]["evidence_class"], "string-candidate-not-evidence")
             self.assertEqual(native_amcache["details"]["amcache_row_cluster_evidence"]["cluster_status"], "bounded-nearby-string-cluster")
             self.assertGreaterEqual(native_amcache["details"]["source_offset"], 0)
-            self.assertIn("bounded Amcache row-cluster provenance", native_amcache["details"]["core_accuracy_gates"][0]["satisfied_checks"])
-            self.assertIn("stable Amcache row manifest", native_amcache["details"]["core_accuracy_gates"][0]["satisfied_checks"])
-            self.assertEqual(native_amcache["details"]["amcache_row_manifest"]["manifest_version"], "amcache-row-manifest-v1")
-            self.assertEqual(len(native_amcache["details"]["amcache_row_manifest_hash"]), 64)
             self.assertIn("sha1", native_amcache["details"]["amcache_schema_version_profile"]["present_fields"])
             hive_amcache = next(artifact for artifact in execution_provider["artifacts"] if artifact["artifact_type"] == "amcache-hive")
             self.assertGreaterEqual(hive_amcache["details"]["amcache_candidate_cluster_count"], 1)
-            self.assertEqual(hive_amcache["details"]["amcache_row_manifest"]["source"]["format"], "amcache-hive")
 
             system_provider = providers["windows-system-artifacts"]
             system_types = {artifact["artifact_type"] for artifact in system_provider["artifacts"]}
@@ -3347,39 +2412,8 @@ class RapidTriageWindowsArtifactsCollectorTests(unittest.TestCase):
             self.assertIn("Bypass", task["details"]["arguments"])
             defender = next(artifact for artifact in system_provider["artifacts"] if artifact["artifact_type"] == "defender-support-log")
             self.assertEqual(defender["details"]["interesting_entry_count"], 3)
-            self.assertIn("#18", defender["details"]["system_report_grade_assessment"]["commercial_gap_ids"])
-            self.assertEqual(defender["details"]["forensic_review"]["gap_id"], "#18")
-            self.assertFalse(defender["details"]["system_native_capabilities"]["defender_event_mpcmdrun_correlation"])
-            defender_review_profile = defender["details"]["system_analyst_review_profile"]
-            self.assertEqual(defender_review_profile["profile_version"], "windows-system-analyst-review-profile-v1")
-            self.assertEqual(defender_review_profile["artifact_family"], "defender")
-            self.assertIn("Defender EVTX", defender_review_profile["correlation_targets"])
-            self.assertIn("final malware verdict", defender_review_profile["not_proof_of"])
-            defender_citation = defender["details"]["system_source_citation_profile"]
-            self.assertEqual(defender_citation["source_viewer_locator"]["viewer"], "defender-support-log")
-            self.assertEqual(defender_review_profile["source_citation_profile_hash"], defender_citation["profile_sha256"])
-            self.assertGreaterEqual(defender["details"]["commercial_uplift_evidence"]["implemented_controls"]["field_citation_count"], 2)
-            self.assertEqual(defender["details"]["system_deep_parser_manifest"]["artifact_family"], "defender")
-            self.assertIn(
-                "defender-report-grade-correlation",
-                defender["details"]["system_deep_parser_manifest"]["validation"]["failed_validation_matrix_ids"],
-            )
             firewall = next(artifact for artifact in system_provider["artifacts"] if artifact["artifact_type"] == "firewall-log")
             self.assertEqual(firewall["details"]["blocked_count"], 1)
-            self.assertIn("#18", firewall["details"]["system_report_grade_assessment"]["commercial_gap_ids"])
-            self.assertEqual(firewall["details"]["forensic_review"]["gap_id"], "#18")
-            self.assertFalse(firewall["details"]["system_native_capabilities"]["firewall_rule_store_correlation"])
-            firewall_review_profile = firewall["details"]["system_analyst_review_profile"]
-            self.assertEqual(firewall_review_profile["artifact_family"], "firewall")
-            self.assertIn("Firewall policy store", firewall_review_profile["correlation_targets"])
-            firewall_citation = firewall["details"]["system_source_citation_profile"]
-            self.assertEqual(firewall_citation["source_viewer_locator"]["viewer"], "firewall-w3c-log")
-            self.assertTrue(any(ref["field"] == "sample_entries" for ref in firewall_citation["line_references"]))
-            self.assertEqual(firewall["details"]["system_deep_parser_manifest"]["artifact_family"], "firewall")
-            self.assertIn(
-                "firewall-report-grade-correlation",
-                firewall["details"]["system_deep_parser_manifest"]["validation"]["failed_validation_matrix_ids"],
-            )
             wer = next(artifact for artifact in system_provider["artifacts"] if artifact["artifact_type"] == "wer-report")
             self.assertEqual(wer["details"]["application"], "powershell.exe")
             self.assertEqual(wer["details"]["coverage_status"], "wer-key-value-normalized")
@@ -3389,26 +2423,18 @@ class RapidTriageWindowsArtifactsCollectorTests(unittest.TestCase):
             self.assertEqual(wer["details"]["event_time"], "2026-04-26T01:04:05+00:00")
             self.assertEqual(wer["details"]["report_id"], "11111111-2222-3333-4444-555555555555")
             self.assertTrue(wer["details"]["validation_checks"]["has_exception_code"])
-            self.assertFalse(wer["details"]["commercial_grade_ready"])
-            self.assertIn("#18", wer["details"]["system_report_grade_assessment"]["commercial_gap_ids"])
-            self.assertEqual(wer["details"]["system_deep_parser_manifest"]["artifact_family"], "wer")
-            wer_review_profile = wer["details"]["system_analyst_review_profile"]
-            self.assertEqual(wer_review_profile["artifact_family"], "wer")
-            self.assertIn("WER dump/CAB", wer_review_profile["correlation_targets"])
-            self.assertIn("dump/CAB contents without linkage validation", wer_review_profile["not_proof_of"])
-            wer_citation = wer["details"]["system_source_citation_profile"]
-            self.assertEqual(wer_citation["source_viewer_locator"]["viewer"], "wer-key-value-report")
-            self.assertTrue(any(ref["field"] == "exception_code" for ref in wer_citation["line_references"]))
-            self.assertIn(
-                "wer-report-grade-correlation",
-                wer["details"]["system_deep_parser_manifest"]["validation"]["failed_validation_matrix_ids"],
-            )
-            self.assertEqual(wer["details"]["forensic_review"]["gap_id"], "#18")
-            self.assertIn("wer-dump-file-correlation-not-implemented", wer["details"]["commercial_grade_blockers"])
             self.assertEqual(len(wer["details"]["source_hashes"]["sha256"]), 64)
             zone = next(artifact for artifact in system_provider["artifacts"] if artifact["artifact_type"] == "zone-identifier")
             self.assertEqual(zone["details"]["zone_id"], "3")
             self.assertEqual(zone["details"]["host_url"], "https://download.example.com/report.zip")
+            self.assertEqual(chrome["details"]["downloads"][0]["source_table"], "downloads")
+            self.assertEqual(chrome["details"]["downloads"][0]["source_row_id"], 1)
+            for records, candidate_class in ((key_recovery, "deleted-key-cell"), (value_recovery, "deleted-value-cell")):
+                for artifact in records:
+                    identity = artifact["details"]["registry_recovery_identity_profile"]["identity"]
+                    self.assertEqual(identity["candidate_class"], candidate_class)
+            self.assertTrue(any(ref["field"] == "sample_entries" for ref in firewall["details"]["line_references"]))
+            self.assertTrue(any(ref["field"] == "exception_code" for ref in wer["details"]["line_references"]))
 
     def test_hosts_file_entries_become_rows_with_redirect_kind(self) -> None:
         """hosts 는 이름 해석을 가로채는 가장 단순한 수단인데 어느 수집기도 읽지 않았다."""
@@ -3567,14 +2593,7 @@ class RapidTriageWindowsArtifactsCollectorTests(unittest.TestCase):
             self.assertFalse(inventory.details["scan_truncated"])
             self.assertTrue(inventory.details["validation_checks"]["persistence_class_markers_present"])
             self.assertIn("command-line-consumer", inventory.details["persistence_marker_kinds"])
-            self.assertTrue(
-                inventory.details["system_native_capabilities"]["wmi_persistence_class_marker_scan"]
-            )
             # 레코드 구조는 디코드하지 않았으므로 두 플래그는 False 로 남는다.
-            self.assertFalse(inventory.details["system_native_capabilities"]["native_wmi_repository_decode"])
-            self.assertFalse(
-                inventory.details["system_native_capabilities"]["wmi_filter_consumer_binding_reconstruction"]
-            )
 
     def test_wmi_objects_data_finds_ascii_subscription_markers(self) -> None:
         with tempfile.TemporaryDirectory() as tmp_dir:

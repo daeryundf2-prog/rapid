@@ -141,19 +141,15 @@ class BrowserTimelineUserTests(unittest.TestCase):
         with closing(sqlite3.connect(f"{database.as_uri()}?immutable=1", uri=True)) as base_only:
             self.assertEqual(base_only.execute("SELECT COUNT(*) FROM visits").fetchone()[0], 0)
         wal_sha = sha256(wal)
-        manifest = aggregate["browser_history_download_citation_manifest"]
-        snapshots = {item["snapshot_id"]: item for item in manifest["source_snapshots"]}
-        for citation in manifest["history_citations"]:
-            self.assertIn(wal_sha, [item["sha256"] for item in citation["source_snapshot_files"]])
-            snapshot = snapshots[citation["source_snapshot_id"]]
-            self.assertEqual(
-                {item["name"]: item["sha256"] for item in snapshot["files"]},
-                {database.name: sha256(database), wal.name: wal_sha},
-            )
+        snapshot = aggregate["source_snapshot"]
+        self.assertEqual(
+            {item["name"]: item["sha256"] for item in snapshot["files"]},
+            {database.name: sha256(database), wal.name: wal_sha},
+        )
         visits = [r.details for r in records if r.artifact_type == "browser-visit"]
         self.assertEqual(sorted(v["source_row_id"] for v in visits), [11, 12])
         for visit in visits:
-            self.assertIn(visit["source_snapshot_id"], snapshots)
+            self.assertEqual(visit["source_snapshot_id"], snapshot["snapshot_id"])
             self.assertIn(wal_sha, [item["sha256"] for item in visit["source_snapshot_files"]])
 
 

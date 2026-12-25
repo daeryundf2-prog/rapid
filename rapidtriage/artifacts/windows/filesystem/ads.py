@@ -177,12 +177,6 @@ def _ads_stream_record(
             "risk_flags": ads_risk_flags(stream_name, blob, detected, zone_fields, host_present),
             "validation_required": True,
             "validation_guidance": validation_guidance,
-            "commercial_grade_ready": False,
-            "commercial_grade_blockers": [
-                "native-ntfs-ads-enumeration-required",
-                "host-file-mft-usn-correlation-required",
-                "trusted-ads-parser-or-extraction-log-diff-required",
-            ],
         },
     )
 
@@ -259,7 +253,6 @@ def collect_recovered_ads_artifacts(root: Path) -> Iterable[ArtifactRecord]:
                 "stream_name": stream_name,
             },
             "validation_required": True,
-            "commercial_grade_ready": False,
         }
         if stream_name.lower() == "zone.identifier":
             zone = parse_zone_identifier(blob)
@@ -556,11 +549,6 @@ def ads_review_profile(
             "native-stream-existence-without-original-ntfs-correlation",
             "user-intent-to-hide-data",
             "file-execution",
-        ],
-        "report_blockers": [
-            "native-ntfs-ads-enumeration-required",
-            "host-file-mft-usn-correlation-required",
-            "trusted-extraction-manifest-required",
         ],
     }
 

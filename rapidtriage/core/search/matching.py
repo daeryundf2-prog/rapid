@@ -17,7 +17,6 @@ from ..search_index.regex_guard import (
 from ..textnorm import normalize_nfc, normalize_search_text
 from .outputs import SearchError
 
-SEARCH_FEATURE_GAP_ID = "#61"
 REGEX_ROW_SECONDS = 2.0
 
 
@@ -206,8 +205,6 @@ def build_search_match_metadata(
     metadata: dict[str, object] = {
         "mode": mode,
         "matched_by": mode,
-        "commercial_gap_ids": [SEARCH_FEATURE_GAP_ID],
-        "ready_for_court_report": False,
     }
     if mode == "fuzzy":
         metadata["fuzzy_distance"] = max(0, min(int(options.get("fuzzy_distance") or 1), 2))
@@ -309,3 +306,29 @@ def levenshtein_distance(left: str, right: str, *, max_distance: int) -> int:
             return max_distance + 1
         previous = current
     return previous[-1]
+
+
+def validate_search_queries(keywords: Sequence[str], *, search_mode: str) -> list[dict[str, object]]:
+    """Which queries cannot match, or match less than the mode suggests."""
+    mode = normalize_search_mode(search_mode)
+    output = []
+    for keyword in keywords:
+        record: dict[str, object] = {
+            "query": keyword,
+            "mode": mode,
+            "valid": True,
+            "warnings": [],
+        }
+        if mode == "regex":
+            try:
+                re.compile(normalize_nfc(keyword), flags=re.IGNORECASE | re.MULTILINE)
+            except re.error as exc:
+                record["valid"] = False
+                record["error"] = str(exc)
+                record["warnings"] = ["invalid-regex-pattern-will-match-nothing"]
+        elif mode == "fuzzy" and not is_simple_word(keyword):
+            record["warnings"] = ["fuzzy-search-is-word-token-based-for-this-query"]
+        elif mode == "exact" and not is_simple_word(keyword):
+            record["warnings"] = ["stemming-disabled-for-non-word-query"]
+        output.append(record)
+    return output

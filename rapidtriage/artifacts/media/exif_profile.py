@@ -134,12 +134,6 @@ def base_exif_profile() -> dict[str, object]:
             "image authenticity",
             "device clock accuracy",
         ],
-        "report_blockers": [
-            "exiftool-or-native-tool-diff-required",
-            "device-clock-and-timezone-correlation-required",
-            "image-editing-and-metadata-tampering-review-required",
-            "offline-map-viewer-validation-required",
-        ],
     }
 
 
@@ -394,7 +388,6 @@ def exif_gps_map_review_profile(profile: Mapping[str, object], *, source_path: P
             "metadata-tampering-review",
         ],
         "not_proof_of": list(profile.get("not_proof_of") or []),
-        "blockers": list(profile.get("report_blockers") or []),
     }
 
 

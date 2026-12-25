@@ -32,7 +32,7 @@ from .system import (
     unique_strings,
 )
 
-PARSER_VERSION = "windows-remote-access-v5"
+PARSER_VERSION = "windows-remote-access-v6"
 RDP_CACHE_ROOT = ("AppData", "Local", "Microsoft", "Terminal Server Client", "Cache")
 RDP_DESTINATION_RE = re.compile(r"(?i)\\terminal server client\\(?:default|servers)\\(?P<destination>[^\\\]\"]+)")
 RDP_CACHE_SCAN_LIMIT = 4 * 1024 * 1024
@@ -195,12 +195,6 @@ def collect_third_party_remote_control_artifacts(root: Path) -> Iterable[Artifac
             "profile_template": profile_template,
             "reportability": "triage",
             "validation_required": True,
-            "commercial_grade_ready": False,
-            "commercial_grade_blockers": [
-                "full-product-specific-session-state-decoder-required",
-                "remote-peer-attribution-validation-required",
-                "file-transfer-log-validation-required",
-            ],
         }
         risk_flags = [f"remote-control:{product}"]
         empty_profile = remote_control_session_profile(product, [], [], [])

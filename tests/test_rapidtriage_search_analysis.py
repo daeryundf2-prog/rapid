@@ -19,18 +19,10 @@ from rapidtriage.core.search import (
     SearchError,
     filter_matches,
     run_unified_search,
-    search_core_accuracy_gates,
     search_docs,
     search_ocr,
 )
 from rapidtriage.core.search.matching import _nearest_distance
-from rapidtriage.core.search_backend import (
-    build_external_search_adapter_contract,
-    build_search_backend_contract,
-    build_synthetic_benchmark_generator_manifest,
-    build_ui_virtualization_contract,
-    build_uniform_cursor_pagination_contract,
-)
 from rapidtriage.core.search_index.regex_guard import GuardedRegex
 
 
@@ -359,173 +351,20 @@ class RapidTriageUnifiedSearchTests(unittest.TestCase):
             packed = resolve_keyword_packs([], pack_names=["credentials"])
 
             self.assertEqual(fuzzy["summary"]["match_count"], 1)
-            self.assertIn("#61", fuzzy["summary"]["commercial_gap_ids"])
-            self.assertIn("#61", fuzzy["search_report_grade_assessment"]["commercial_gap_ids"])
-            self.assertEqual(fuzzy["advanced_search_profile"]["profile_version"], "advanced-search-profile-v1")
-            self.assertEqual(fuzzy["advanced_search_profile"]["active_mode"], "fuzzy")
-            self.assertEqual(fuzzy["advanced_search_profile"]["controls"]["fuzzy_distance"], 2)
-            self.assertEqual(fuzzy["advanced_search_profile"]["controls"]["proximity_window"], 5)
-            self.assertEqual(fuzzy["advanced_search_profile"]["proximity_matched_count"], 1)
-            self.assertEqual(fuzzy["advanced_search_profile"]["hit_row_hash_count"], 1)
-            self.assertEqual(fuzzy["advanced_search_profile"]["source_locator_count"], 1)
-            self.assertEqual(
-                fuzzy["advanced_search_profile"]["query_hit_manifest_hash"],
-                fuzzy["advanced_search_query_hit_manifest_hash"],
-            )
-            self.assertEqual(
-                fuzzy["advanced_search_profile"]["report_grade_validation_plan_hash"],
-                fuzzy["advanced_search_report_grade_validation_plan_hash"],
-            )
-            self.assertEqual(fuzzy["advanced_search_profile"]["report_grade_ready_slot_count"], 6)
-            self.assertEqual(fuzzy["advanced_search_profile"]["report_grade_blocking_slot_count"], 6)
-            self.assertTrue(fuzzy["advanced_search_profile"]["source_verification_required"])
-            self.assertIn("fuzzy-results-are-typo-tolerant-triage-not-exact-proof", fuzzy["advanced_search_profile"]["review_warnings"])
-            self.assertEqual(fuzzy["advanced_search_profile"]["query_validation"][0]["query"], "password")
-            self.assertEqual(fuzzy["core_accuracy_gates"][0]["gap_id"], "#61")
-            self.assertIn("query mode and options recorded", fuzzy["core_accuracy_gates"][0]["satisfied_checks"])
-            self.assertIn("proximity metadata preserved", fuzzy["core_accuracy_gates"][0]["satisfied_checks"])
-            self.assertIn("advanced search query-hit manifest", fuzzy["core_accuracy_gates"][0]["satisfied_checks"])
-            self.assertIn("search hit row hashes", fuzzy["core_accuracy_gates"][0]["satisfied_checks"])
-            self.assertIn("advanced search source locators", fuzzy["core_accuracy_gates"][0]["satisfied_checks"])
-            self.assertIn("advanced search report-grade validation plan", fuzzy["core_accuracy_gates"][0]["satisfied_checks"])
-            self.assertIn("advanced search report-grade ready slots", fuzzy["core_accuracy_gates"][0]["satisfied_checks"])
-            query_manifest = fuzzy["advanced_search_query_hit_manifest"]
-            self.assertEqual(query_manifest["manifest_version"], "advanced-search-query-hit-manifest-v1")
-            self.assertEqual(query_manifest["manifest_hash"], fuzzy["advanced_search_query_hit_manifest_hash"])
-            self.assertEqual(query_manifest["match_count"], 1)
-            self.assertEqual(query_manifest["hit_row_hash_count"], 1)
-            self.assertEqual(query_manifest["source_locator_count"], 1)
-            search_plan = fuzzy["advanced_search_report_grade_validation_plan"]
-            self.assertEqual(search_plan["profile_version"], "advanced-search-report-grade-validation-plan-v1")
-            self.assertEqual(search_plan["item_number"], 61)
-            self.assertEqual(search_plan["gap_id"], "#61")
-            self.assertEqual(search_plan["advanced_search_query_hit_manifest_sha256"], query_manifest["manifest_hash"])
-            self.assertEqual(search_plan["validation_plan_sha256"], fuzzy["advanced_search_report_grade_validation_plan_hash"])
-            self.assertEqual(search_plan["ready_slot_count"], 6)
-            self.assertEqual(search_plan["blocking_slot_count"], 6)
-            self.assertEqual(search_plan["validation_status"], "report-validation-blocked")
-            self.assertFalse(search_plan["commercial_grade"])
-            search_slots = {slot["slot_id"]: slot for slot in search_plan["validation_slots"]}
-            self.assertEqual(search_slots["advanced-search-query-mode-options-recorded"]["status"], "complete")
-            self.assertEqual(search_slots["advanced-search-query-validation-recorded"]["status"], "complete")
-            self.assertEqual(search_slots["advanced-search-query-hit-manifest-emitted"]["status"], "complete")
-            self.assertEqual(search_slots["advanced-search-hit-row-hashes"]["status"], "complete")
-            self.assertEqual(search_slots["advanced-search-source-viewer-locators"]["status"], "complete")
-            self.assertEqual(search_slots["advanced-search-review-profile-and-warnings"]["status"], "complete")
-            self.assertEqual(search_slots["advanced-search-source-row-hash-verification"]["status"], "external-required")
-            self.assertEqual(search_slots["advanced-search-trusted-query-hit-diff"]["status"], "external-required")
-            self.assertIn("source-row-hash-verification-required", search_plan["blockers"])
-            self.assertIn("trusted-advanced-search-query-hit-diff-required", search_plan["blockers"])
-            backend_contract = fuzzy["search_backend_contract"]
-            self.assertEqual(backend_contract["profile_version"], "search-backend-contract-v1")
-            self.assertEqual(backend_contract["qc_prep_item_numbers"], [48, 49, 51, 52, 53, 54, 55])
-            self.assertEqual(backend_contract["selected_backend_id"], "sqlite-fts-local")
-            self.assertTrue(backend_contract["ui_cli_contract"]["query_plan_metadata"])
-            self.assertEqual(backend_contract["sqlite_fts_default_plan"]["qc_prep_item_number"], 49)
-            self.assertEqual(backend_contract["external_search_adapter_contract"]["qc_prep_item_number"], 51)
-            self.assertFalse(backend_contract["external_search_adapter_contract"]["mandatory_for_single_case_desktop"])
-            self.assertEqual(backend_contract["normalized_index_schema_contract"]["qc_prep_item_number"], 52)
-            self.assertIn("evtx", backend_contract["normalized_index_schema_contract"]["artifact_families"])
-            self.assertEqual(backend_contract["synthetic_benchmark_generator_manifest"]["qc_prep_item_number"], 53)
-            self.assertEqual(backend_contract["uniform_cursor_pagination_contract"]["qc_prep_item_number"], 54)
-            self.assertEqual(backend_contract["ui_virtualization_contract"]["qc_prep_item_number"], 55)
-            self.assertEqual(fuzzy["search_backend_contract_hash"], backend_contract["contract_hash"])
-            self.assertEqual(query_manifest["hits"][0]["search_result_id"], "search-hit-000001")
-            self.assertTrue(query_manifest["hits"][0]["hit_row_hash"])
-            self.assertEqual(
-                query_manifest["hits"][0]["source_viewer_locator"]["viewer"],
-                "advanced-search-hit-source",
-            )
-            search_uplift = fuzzy["commercial_uplift_evidence"]
-            self.assertEqual(search_uplift["batch_id"], "commercial-uplift-061-065")
-            self.assertEqual(search_uplift["item_numbers"], [61])
-            self.assertIn("query mode and options recorded", search_uplift["passed_validation_check_ids"])
-            self.assertFalse(search_uplift["large_data_controls"]["full_linguistic_stemming"])
-            self.assertEqual(
-                search_uplift["large_data_controls"]["advanced_search_manifest_hash"],
-                fuzzy["advanced_search_query_hit_manifest_hash"],
-            )
-            self.assertEqual(search_uplift["large_data_controls"]["hit_row_hash_count"], 1)
-            self.assertEqual(search_uplift["large_data_controls"]["source_locator_count"], 1)
-            self.assertEqual(
-                search_uplift["large_data_controls"]["advanced_search_report_grade_validation_plan_hash"],
-                search_plan["validation_plan_sha256"],
-            )
-            self.assertEqual(search_uplift["large_data_controls"]["advanced_search_report_grade_ready_slot_count"], 6)
-            self.assertEqual(
-                search_uplift["large_data_controls"]["advanced_search_report_grade_blocking_slot_count"],
-                6,
-            )
-            self.assertEqual(
-                search_uplift["reportability_decision"]["decision"],
-                "do-not-report-advanced-search-hit-as-source-proof",
-            )
-            self.assertEqual(search_uplift["reportability_decision"]["allowed_use"], "advanced-search-triage-pivot")
-            self.assertIn("check:query-builder-ux-validation", search_uplift["reportability_decision"]["blockers"])
-            self.assertIn("source-row-hash-verification-required", search_uplift["reportability_decision"]["blockers"])
-            self.assertEqual(
-                search_uplift["reportability_decision"]["advanced_search_report_grade_validation_plan_hash"],
-                search_plan["validation_plan_sha256"],
-            )
-            self.assertIn("trusted-advanced-search-query-hit-diff-missing", search_uplift["failed_validation_check_ids"])
-            self.assertTrue(fuzzy["search_native_capabilities"]["regex_search"])
+            self.assertEqual(fuzzy["query_validation"][0]["query"], "password")
             self.assertEqual(fuzzy["matches"][0]["search_match"]["mode"], "fuzzy")
-            self.assertIn("#61", fuzzy["matches"][0]["search_match"]["commercial_gap_ids"])
             self.assertTrue(fuzzy["matches"][0]["search_match"]["proximity"]["matched"])
             self.assertEqual(fuzzy["matches"][0]["search_result_id"], "search-hit-000001")
-            self.assertEqual(
-                fuzzy["matches"][0]["source_verification_profile"]["profile_version"],
-                "unified-search-source-verification-v1",
-            )
-            self.assertEqual(
-                fuzzy["matches"][0]["advanced_search_hit_manifest"]["manifest_version"],
-                "advanced-search-hit-manifest-v1",
-            )
-            self.assertEqual(
-                fuzzy["matches"][0]["advanced_search_hit_manifest_hash"],
-                fuzzy["matches"][0]["advanced_search_hit_manifest"]["manifest_hash"],
-            )
-            self.assertTrue(fuzzy["matches"][0]["advanced_search_hit_manifest"]["hit_row_hash"])
-            self.assertEqual(
-                fuzzy["matches"][0]["advanced_search_hit_manifest"]["source_viewer_locator"]["viewer"],
-                "advanced-search-hit-source",
-            )
-            self.assertTrue(fuzzy["matches"][0]["source_verification_profile"]["viewer_supported"])
             # WHY: A docs.json candidate outside ``results`` is still a located source record (/candidates/0).
             self.assertEqual(fuzzy["matches"][0]["pointer"], "/candidates/0")
-            self.assertTrue(fuzzy["matches"][0]["source_verification_profile"]["source_pointer_available"])
-            self.assertNotIn(
-                "source-pointer-required",
-                fuzzy["matches"][0]["source_verification_profile"]["blockers"],
-            )
-            self.assertIn(
-                "source-hash-recommended-before-report",
-                fuzzy["matches"][0]["source_verification_profile"]["blockers"],
-            )
-            self.assertEqual(
-                fuzzy["workbench_search_profile"]["source_verification_summary"]["source_pointer_count"],
-                1,
-            )
-            self.assertEqual(
-                fuzzy["workbench_search_profile"]["source_verification_summary"]["ready_for_report_selection_count"],
-                1,
-            )
             self.assertEqual(regex["summary"]["match_count"], 1)
-            self.assertEqual(regex["advanced_search_profile"]["active_mode"], "regex")
-            self.assertEqual(regex["advanced_search_profile"]["query_validation"][0]["valid"], True)
+            self.assertEqual(regex["query_validation"][0]["valid"], True)
             invalid_regex = run_unified_search(summary_path, [r"PowerShell("], include_ocr=False, search_mode="regex")
             self.assertEqual(invalid_regex["summary"]["match_count"], 0)
-            self.assertEqual(invalid_regex["advanced_search_profile"]["query_validation"][0]["valid"], False)
-            self.assertIn("invalid-regex-pattern-will-match-nothing", invalid_regex["advanced_search_profile"]["query_validation"][0]["warnings"])
+            self.assertEqual(invalid_regex["query_validation"][0]["valid"], False)
+            self.assertIn("invalid-regex-pattern-will-match-nothing", invalid_regex["query_validation"][0]["warnings"])
             self.assertIn("password", packed)
 
-            gates = search_core_accuracy_gates(
-                matches=fuzzy["matches"],
-                options=fuzzy["options"],
-                trusted_diff={"status": "pass"},
-            )
-
-            self.assertIn("trusted advanced-search query-hit diff pass", gates[0]["satisfied_checks"])
 
     def test_legacy_regex_search_rejects_catastrophic_patterns(self) -> None:
         with tempfile.TemporaryDirectory() as tmp_dir:
@@ -595,45 +434,6 @@ class RapidTriageUnifiedSearchTests(unittest.TestCase):
             left, right = (sorted(generator.sample(range(60), generator.randint(1, 12))) for _ in range(2))
             with self.subTest(case=case):
                 self.assertEqual(_nearest_distance(left, right), min(abs(a - b) for a in left for b in right))
-
-    def test_search_backend_contract_exposes_default_and_candidate_engines(self) -> None:
-        contract = build_search_backend_contract(
-            keywords=["password"],
-            limit=9000,
-            corpus_estimate={"document_rows": 100_000, "artifact_rows": 250_000, "target_rows": 1_000_000},
-        )
-
-        self.assertEqual(contract["selected_backend_id"], "sqlite-fts-local")
-        self.assertEqual(contract["qc_prep_item_numbers"], [48, 49, 51, 52, 53, 54, 55])
-        self.assertEqual(contract["sqlite_fts_default_plan"]["effective_interactive_limit"], 5000)
-        self.assertTrue(contract["sqlite_fts_default_plan"]["cursor_pagination_required"])
-        self.assertEqual(contract["external_search_adapter_contract"]["backend_id"], "elasticsearch-opensearch-optional")
-        self.assertFalse(contract["external_search_adapter_contract"]["privacy_controls"]["export_evidence_text_to_external_service_by_default"])
-        self.assertIn("messenger", contract["normalized_index_schema_contract"]["artifact_families"])
-        self.assertEqual(contract["synthetic_benchmark_generator_manifest"]["targets"], [100_000, 1_000_000, 10_000_000])
-        self.assertTrue(contract["uniform_cursor_pagination_contract"]["collection_contracts"]["search"]["cursor_required"])
-        self.assertTrue(contract["ui_virtualization_contract"]["required_behaviors"]["selection_state_survives_virtual_unmount"])
-
-    def test_search_large_case_qc_contracts_cover_items_51_to_55(self) -> None:
-        external = build_external_search_adapter_contract(corpus_estimate={"target_rows": 10_000_000})
-        benchmark = build_synthetic_benchmark_generator_manifest()
-        cursor = build_uniform_cursor_pagination_contract()
-        virtualization = build_ui_virtualization_contract()
-
-        self.assertEqual(external["qc_prep_item_number"], 51)
-        self.assertEqual(external["target_rows"], 10_000_000)
-        self.assertIn("OpenSearch", external["supported_service_families"])
-        self.assertIn("local SQLite fallback if external service is unavailable", external["required_connection_controls"])
-        self.assertEqual(benchmark["qc_prep_item_number"], 53)
-        self.assertEqual([item["target_rows"] for item in benchmark["generators"]], [100_000, 1_000_000, 10_000_000])
-        self.assertTrue(benchmark["reproducibility_controls"]["deterministic_row_order_required"])
-        self.assertEqual(cursor["qc_prep_item_number"], 54)
-        self.assertTrue(cursor["collection_contracts"]["review_queue"]["resume_token_required"])
-        self.assertTrue(cursor["collection_contracts"]["report_candidates"]["source_locator_required"])
-        self.assertEqual(virtualization["qc_prep_item_number"], 55)
-        self.assertTrue(virtualization["required_behaviors"]["viewport_restore_required"])
-        self.assertTrue(virtualization["persistence_contract"]["focused_row_id"])
-
 
 if __name__ == "__main__":
     unittest.main()

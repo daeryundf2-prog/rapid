@@ -1355,8 +1355,8 @@ families:
     label: 대화 후보 행
   - key: transcript_pairs
     label: 문답 쌍
-  - key: commercial_grade_blockers
-    label: 보고 등급 제약
+  - key: legal_limitations
+    label: 읽은 범위와 한계
   rules: []
 - id: browser-storage-inventory
   label: 브라우저 저장소 목록

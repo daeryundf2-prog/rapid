@@ -440,24 +440,6 @@ def stable_text_or_json_sha256(value: Mapping[str, object] | list[object] | str)
     return hashlib.sha256(payload.encode("utf-8", errors="ignore")).hexdigest()
 
 
-def bounded_review_value(value: object) -> object:
-    """``value`` small enough for a review row: long text is cut, large structures become a preview with their hash."""
-    if isinstance(value, str):
-        return value[:1000]
-    if isinstance(value, (int, float, bool)) or value is None:
-        return value
-    try:
-        text = json.dumps(value, ensure_ascii=False, sort_keys=True)
-    except (TypeError, ValueError):
-        return str(value)[:1000]
-    if len(text) <= 2000:
-        return value
-    return {
-        "truncated_json_preview": text[:2000],
-        "sha256": hashlib.sha256(text.encode("utf-8", "backslashreplace")).hexdigest(),
-    }
-
-
 def filetime_to_iso(value: int) -> str:
     """FILETIME (100 ns since 1601) -> ISO-8601 UTC using integer arithmetic.
 

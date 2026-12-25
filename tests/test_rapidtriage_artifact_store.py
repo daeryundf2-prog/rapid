@@ -134,6 +134,27 @@ class RapidTriageArtifactStoreTests(unittest.TestCase):
         self.assertEqual(validate_artifact_record(record), [])
         self.assertEqual(record["fields"]["gui_contract"]["primary_tab"], "artifacts")
 
+    def test_rows_of_partial_readings_are_to_be_compared_with_the_source(self) -> None:
+        rows = (
+            ("mobile-message", {"parser": "mobile-export"}, True),
+            ("cloud-mail", {"parser": "cloud-export"}, True),
+            ("recent-shortcut", {"parser": "windows-recent-files"}, True),
+            ("jumplist-entry", {"parser": "windows-recent-files"}, False),
+            ("browser-history", {"parser": "chromium-history"}, False),
+            ("android-backup-member", {}, False),
+            ("collection-error", {"parser_error": True}, False),
+            ("srum-network-usage", {"parser_confidence": 0.8}, True),
+            ("mobile-message", {"parser": "mobile-export", "validation_required": False}, False),
+        )
+        for artifact_type, details, expected in rows:
+            with self.subTest(artifact_type=artifact_type, details=details):
+                record = build_artifact_record_v1_from_legacy(
+                    {"artifact_type": artifact_type, "path": "/case/a", "supported": True, "details": details},
+                    kind="kind", provider_name="email-artifacts", root="/case", index=0,
+                )
+                self.assertIs(record["validation_required"], expected)
+                self.assertIs(record["fields"]["review_contract"]["include_in_report_allowed"], not expected)
+
 
 def artifact_record(artifact_id: str) -> dict[str, object]:
     return {

@@ -78,12 +78,6 @@ def collect_desktop_cloud_sync_db_artifacts(root: Path) -> Iterable[ArtifactReco
                     "Desktop cloud sync DB is inventoried for upload/download/delete pivots. Validate provider version, "
                     "schema semantics, deleted-state, sharing state, and account scope before report-grade leakage claims."
                 ),
-                "commercial_grade_ready": False,
-                "commercial_grade_blockers": [
-                    "provider-specific-sync-db-parser-required",
-                    "account-scope-and-deleted-state-validation-required",
-                    "onedrive-google-drive-known-answer-fixture-required",
-                ],
             },
         )
         yield from collect_desktop_cloud_sync_row_candidates(
@@ -192,12 +186,6 @@ def desktop_cloud_sync_row_details(values: Mapping[str, str], semantic_hints: li
             "This row is a bounded sync DB candidate. Confirm provider version, account scope, "
             "operation semantics, and source file/MFT/USN/browser corroboration before reporting."
         ),
-        "commercial_grade_ready": False,
-        "commercial_grade_blockers": [
-            "provider-specific-sync-db-row-semantics-required",
-            "upload-delete-share-timestamp-validation-required",
-            "trusted-provider-export-diff-required",
-        ],
         "risk_flags": cloud_sync_row_risk_flags(values, semantic_hints),
     }
 
@@ -458,11 +446,6 @@ def desktop_cloud_sync_row_profile(values: Mapping[str, str], semantic_hints: Se
             "file-deleted-from-cloud",
             "share-permission-effective-state",
             "account-scope-completeness",
-        ],
-        "report_blockers": [
-            "provider-sync-schema-fixture-required",
-            "cloud-provider-export-diff-required",
-            "filesystem-timeline-corroboration-required",
         ],
     }
 

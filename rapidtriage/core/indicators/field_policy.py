@@ -72,6 +72,8 @@ PROVENANCE_SUBTREE_KEYS: frozenset[str] = frozenset(
         "file_exclusions",
         "recovery",
         "source_viewer_locator",
+        "line_references",
+        "binary_offset_references",
         "commercial_grade_blockers",
         "parser_errors",
         "time_policy",

@@ -35,7 +35,6 @@ class ArchiveImageExtractionResult:
     command_history: tuple[dict[str, object], ...] = ()
     warnings: tuple[str, ...] = ()
     extraction_status: str = "complete"
-    commercial_grade_ready: bool = False
 
     def to_dict(self) -> dict[str, object]:
         return {
@@ -51,11 +50,6 @@ class ArchiveImageExtractionResult:
             "command_history": list(self.command_history),
             "warnings": list(self.warnings),
             "extraction_status": self.extraction_status,
-            "commercial_grade_ready": self.commercial_grade_ready,
-            "commercial_grade_blockers": [
-                "Archive/optical extraction relies on external extractor behavior and needs format-specific validation.",
-                "DMG/WIM/SWM edge cases, encrypted images, and malformed image corpora are not fully native validated.",
-            ],
             "safety": {
                 "read_only_source": True,
                 "writes_to_stage_dir_only": True,

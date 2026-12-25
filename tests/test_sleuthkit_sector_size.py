@@ -14,15 +14,11 @@ from unittest import mock
 
 from rapidtriage.core import e01_native
 from rapidtriage.core.disk_image import (
-    build_raw_split_report_grade_validation_plan,
     extract_raw_image_to_directory,
 )
 from rapidtriage.core.e01 import extract_e01_to_directory
 from rapidtriage.core.ntfs_metadata import extract_ntfs_metadata
 from rapidtriage.core.ntfs_unalloc import open_unallocated_image
-from rapidtriage.core.virtual_disk import (
-    build_virtual_disk_report_grade_validation_plan,
-)
 from tests.ewf_writer import ewf_segments
 from tests.ntfs_volume_gen import VolumeBuilder
 
@@ -95,19 +91,6 @@ class SectorSizeTests(unittest.TestCase):
                     tool_resolver=lambda name: name,
                 )
                 self.assertEqual(self.offsets(), {("fls", *arguments), ("icat", *arguments)})
-
-    def test_printed_commands_carry_the_sector_size(self) -> None:
-        source = self.root / "disk.dd"
-        source.write_bytes(b"x")
-        for size, arguments in ((512, ["-o", "256"]), (4096, ["-b", "4096", "-o", "256"])):
-            table = [{"start_sector": 256, "sector_size_bytes": size}]
-            for build in (build_raw_split_report_grade_validation_plan, build_virtual_disk_report_grade_validation_plan):
-                with self.subTest(build=build.__name__, size=size):
-                    plan = build(source, expected_partition_start_sector=256, partition_table=table)
-                    commands = {row["id"]: row["command"] for row in plan["validation_commands"]}
-                    for name in ("trusted-filesystem-stats", "read-only-recovery"):
-                        self.assertIn(" ".join(arguments), " ".join(commands[name]) if isinstance(commands[name], list) else commands[name])
-                        self.assertEqual("-b" in str(commands[name]), size == 4096)
 
     @unittest.skipIf(e01_native.pyewf is None, "pyewf is not installed")
     def test_bitmap_of_an_e01_that_records_4096_byte_sectors(self) -> None:

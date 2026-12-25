@@ -19,22 +19,12 @@ from ..._coverage import failed_source_record
 from ..._json_prefix import CUT_MARK, json_until_break
 from ..._shared import CSV_EXTRA_FIELDS_KEY, JSON_READ_ERRORS
 from ..row_values import first_value, normalized_fields
-from .constants import NTFS_FILESYSTEM_CAPABILITIES, PARSER_VERSION, PROVIDER_NAME
+from .constants import PARSER_VERSION, PROVIDER_NAME
 from .mftecmd_exports import (
     is_other_mftecmd_output,
     mftecmd_family,
     mftecmd_reason_fields,
     mftecmd_time_fields,
-)
-from .review import (
-    mft_full_parser_profile,
-    ntfs_analyst_review_profile,
-    ntfs_commercial_uplift_evidence,
-    ntfs_core_accuracy_gates,
-    ntfs_native_depth_readiness_profile,
-    ntfs_report_grade_assessment,
-    ntfs_validation_matrix,
-    usn_journal_replay_profile,
 )
 from .source_files import (
     _import_paths_match,
@@ -273,38 +263,15 @@ def build_filesystem_record(
         **(mftecmd_time_fields(lowered) if family == "mft" else mftecmd_reason_fields(lowered)),
         "reason": str(first_value(lowered, "reason", "reasonflags", "usnreason", "updatereasons") or ""),
         "raw": dict(row),
+        "validation_required": False,
+        "validation_checks": {
+            "has_record_number": bool(record_number),
+            "has_file_path": bool(file_path),
+            "has_timestamp": bool(timestamp),
+            "source_tool_export_validation_required": True,
+        },
         "raw_preview": json.dumps(row, ensure_ascii=False, sort_keys=True)[:2000],
     }
-    validation_checks = {
-        "has_record_number": bool(record_number),
-        "has_file_path": bool(file_path),
-        "has_timestamp": bool(timestamp),
-        "source_tool_export_validation_required": True,
-    }
-    details["validation_required"] = False
-    details["validation_checks"] = validation_checks
-    details["core_accuracy_gates"] = ntfs_core_accuracy_gates(artifact_type, details)
-    details["ntfs_validation_matrix"] = ntfs_validation_matrix(validation_checks)
-    details["ntfs_report_grade_assessment"] = ntfs_report_grade_assessment(
-        details["ntfs_validation_matrix"],
-        validation_required=False,
-        gap_ids=["#12"] if family == "mft" else ["#13"],
-        blockers=["source-tool-export-validation-required"],
-    )
-    details["ntfs_native_capabilities"] = NTFS_FILESYSTEM_CAPABILITIES
-    if family == "mft":
-        details["mft_full_parser_profile"] = mft_full_parser_profile("trusted-export-row", details)
-    else:
-        details["usn_journal_replay_profile"] = usn_journal_replay_profile("trusted-export-row", details)
-    details["ntfs_native_depth_readiness_profile"] = ntfs_native_depth_readiness_profile(
-        family,
-        "trusted-export-row",
-        details,
-    )
-    details["commercial_grade_ready"] = False
-    details["commercial_grade_blockers"] = details["ntfs_report_grade_assessment"]["blockers"]
-    details["commercial_uplift_evidence"] = ntfs_commercial_uplift_evidence(family, details)
-    details["ntfs_analyst_review_profile"] = ntfs_analyst_review_profile(family, "trusted-export-row", details)
     return ArtifactRecord(
         provider=PROVIDER_NAME,
         artifact_type=artifact_type,

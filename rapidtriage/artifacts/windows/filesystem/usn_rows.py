@@ -14,23 +14,13 @@ from ....core.recovery import (
     build_recovery_record,
 )
 from ..._shared import mapping_field
-from ..common import build_forensic_review
 from .constants import (
     NATIVE_SCAN_LIMIT,
-    NTFS_FILESYSTEM_CAPABILITIES,
     PARSER_VERSION,
     PROVIDER_NAME,
     USN_RECORD_SCAN_LIMIT,
-    USN_REPORT_GRADE_BLOCKERS,
 )
-from .manifests import attach_record_review
-from .review import (
-    ntfs_commercial_uplift_evidence,
-    ntfs_core_accuracy_gates,
-    ntfs_report_grade_assessment,
-    ntfs_validation_matrix,
-    usn_journal_replay_profile,
-)
+from .record_locator import ntfs_record_source_viewer_locator
 from .source_files import file_hashes, read_prefix
 from .usn_paths import (
     usn_bounded_mft_path_correlation,
@@ -73,13 +63,6 @@ def build_usn_journal_inventory_record(
         "full_usn_replay_available": False,
         "full_journal_pagination_validated": not bool(scan_metadata["next_cursor_available"]),
     }
-    validation_matrix = ntfs_validation_matrix(validation_checks)
-    report_grade = ntfs_report_grade_assessment(
-        validation_matrix,
-        validation_required=True,
-        gap_ids=["#13"],
-        blockers=USN_REPORT_GRADE_BLOCKERS,
-    )
     return ArtifactRecord(
         provider=PROVIDER_NAME,
         artifact_type="usn-journal-file",
@@ -136,50 +119,6 @@ def build_usn_journal_inventory_record(
             "recommended_parsers": ["MFTECmd", "UsnJrnl2Csv", "The Sleuth Kit"],
             "validation_required": True,
             "validation_checks": validation_checks,
-            "core_accuracy_gates": ntfs_core_accuracy_gates(
-                "usn-journal-file",
-                {
-                    "source_path": source_path,
-                    "source_hashes": dict(resolved_source_hashes),
-                    "record_samples": records[:50],
-                    "scan_metadata": scan_metadata,
-                    "validation_checks": validation_checks,
-                },
-            ),
-            "ntfs_validation_matrix": validation_matrix,
-            "ntfs_report_grade_assessment": report_grade,
-            "ntfs_native_capabilities": NTFS_FILESYSTEM_CAPABILITIES,
-            "usn_journal_replay_profile": usn_journal_replay_profile(
-                artifact_scope="inventory",
-                details={
-                    "source_path": source_path,
-                    "source_hashes": dict(resolved_source_hashes),
-                    "scan_metadata": scan_metadata,
-                    "native_record_count": len(records),
-                    "reason_flag_counts": reason_flag_counts,
-                    "usn_replay_inventory_profile": replay_inventory,
-                    "timestamp_range": scan_metadata["timestamp_range"],
-                    "record_limit_reached": scan_metadata["record_limit_reached"],
-                    "next_cursor_available": scan_metadata["next_cursor_available"],
-                    "validation_checks": validation_checks,
-                    "ntfs_report_grade_assessment": report_grade,
-                },
-            ),
-            "commercial_uplift_evidence": ntfs_commercial_uplift_evidence(
-                "usn",
-                {
-                    "source_path": source_path,
-                    "source_hashes": dict(resolved_source_hashes),
-                    "artifact_type": "usn-journal-file",
-                    "ntfs_validation_matrix": validation_matrix,
-                    "ntfs_report_grade_assessment": report_grade,
-                    "native_record_count": len(records),
-                    "scan_bytes": len(blob),
-                    "next_cursor_available": bool(scan_metadata["next_cursor_available"]),
-                },
-            ),
-            "commercial_grade_ready": False,
-            "commercial_grade_blockers": report_grade["blockers"],
             "note": "Native USN records are decoded when bounded v2/v3 filename records or v4 extent records are recoverable; validation counts summarize structural, cursor, size, and timestamp confidence where the format provides it. Validate critical timelines with a dedicated parser.",
         },
     )
@@ -286,24 +225,6 @@ def build_native_usn_record(
         "validation_status": str(record.get("validation_status") or "unknown"),
         "validation_warnings": list(record.get("validation_warnings") or []),
         "validation_checks": dict(record.get("validation_checks") or {}),
-        "core_accuracy_gates": ntfs_core_accuracy_gates(
-            "usn-record",
-            {
-                "source_path": source_path_text,
-                "source_hashes": dict(resolved_source_hashes),
-                "source_index": index,
-                "file_path": file_path,
-                "timestamp": str(record.get("timestamp") or ""),
-                "reason_flags": list(record.get("reason_flags") or []),
-                "rename_hint": str(record.get("rename_hint") or ""),
-                "deleted_hint": bool(record.get("deleted_hint")),
-                "record_cursor": record.get("record_cursor", record.get("record_offset", 0)),
-                "next_record_cursor": record.get("next_record_cursor", 0),
-                "file_reference_number_decoded": dict(record.get("file_reference_number_decoded") or {}),
-                "parent_file_reference_number_decoded": dict(record.get("parent_file_reference_number_decoded") or {}),
-                "validation_checks": dict(record.get("validation_checks") or {}),
-            },
-        ),
         "parser_confidence": record.get("parser_confidence", 0.0),
         "usn_record_evidence": usn_record_evidence(record),
         "usn_bounded_mft_path": bounded_mft_path,
@@ -311,34 +232,11 @@ def build_native_usn_record(
         "usn_cursor_pagination_profile": usn_cursor_pagination_profile(record),
         "evidence_strength": "ntfs-usn-native-record",
         "validation_required": True,
-        "commercial_grade_ready": False,
-        "commercial_grade_blockers": [
-            "bounded-native-usn-scan-not-full-journal-validated",
-            "full-usn-replay-correlation-not-implemented",
-            "large-corpus-pagination-validation-required",
-        ],
         "validation_guidance": "Native USN rows validate record layout, length, cursor bounds, name bounds/UTF-16 decoding for v2/v3, v4 extent bounds/counts where present, version, and FILETIME plausibility where the format provides it. Critical timelines should still be cross-checked with MFTECmd/UsnJrnl2Csv or another dedicated parser.",
         "raw": dict(record),
         "raw_preview": json.dumps(record, ensure_ascii=False, sort_keys=True)[:2000],
     }
-    attach_record_review("usn", details)
-    details["forensic_review"] = build_forensic_review(
-        gap_id="#13",
-        artifact_goal="$UsnJrnl native change record evidence",
-        primary_evidence=[
-            f"file={details['file_path']}" if details.get("file_path") else "",
-            f"timestamp={details['timestamp']}" if details.get("timestamp") else "",
-            f"reason={','.join(details.get('reason_flags') or [])}" if details.get("reason_flags") else "",
-            f"cursor={details['record_cursor']}",
-        ],
-        validation_required=True,
-        report_grade_assessment=details["ntfs_report_grade_assessment"],
-        commercial_grade_ready=False,
-        caveats=[
-            "Full USN replay and path-cache correlation are not complete.",
-            "Large-corpus pagination requires separate validation.",
-        ],
-    )
+    details["source_viewer_locator"] = details["ntfs_record_locator_profile"] = ntfs_record_source_viewer_locator("usn", details)
     return ArtifactRecord(
         provider=PROVIDER_NAME,
         artifact_type="usn-record",

@@ -95,12 +95,6 @@ def collect_bits_qmgr_artifacts(root: Path) -> Iterable[ArtifactRecord]:
                     "BITS qmgr file is scanned for transfer pivots. Validate job IDs, owners, retry state, and "
                     "complete URL/path fields with a BITS structure decoder before report-grade exfil/download claims."
                 ),
-                "commercial_grade_ready": False,
-                "commercial_grade_blockers": [
-                    "bits-qmgr-structure-decoder-not-implemented",
-                    "job-owner-and-state-validation-required",
-                    "trusted-bits-parser-diff-required",
-                ],
             },
         )
         for candidate in sqlite_profile["row_candidates"]:
@@ -137,12 +131,6 @@ def collect_bits_qmgr_artifacts(root: Path) -> Iterable[ArtifactRecord]:
                         "SQLite-style BITS row is a schema-guided transfer candidate. Validate schema version, job state, "
                         "owner SID/account, retry history, and transfer timestamps with a trusted BITS parser before reporting."
                     ),
-                    "commercial_grade_ready": False,
-                    "commercial_grade_blockers": [
-                        "bits-qmgr-sqlite-schema-version-validation-required",
-                        "job-owner-and-state-validation-required",
-                        "trusted-bits-parser-diff-required",
-                    ],
                 },
             )
 

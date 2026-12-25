@@ -1,29 +1,10 @@
-"""Prefetch parser limits, layouts and readiness wording."""
+"""Prefetch parser limits and layouts."""
 
 from __future__ import annotations
 
 PREFETCH_ROOT = ("Windows", "Prefetch")
 PROVIDER_NAME = "windows-prefetch"
-PARSER_VERSION = "prefetch-inventory-v12"
-QC_PREP_PREFETCH_ITEM = 31
-QC_PREP_PREFETCH_GOAL = (
-    "Deepen Prefetch version 17/23/26/30/31 support, compressed PF handling, "
-    "volume/file metrics, and trace-chain evidence."
-)
-QC_PREP_PREFETCH_CONTRACT = {
-    "item_number": QC_PREP_PREFETCH_ITEM,
-    "goal": QC_PREP_PREFETCH_GOAL,
-    "implemented_outputs": [
-        "version-specific common-header profile for versions 17, 23, 26, 30, and observed 31",
-        "pure-Python MAM (XPRESS Huffman) decompression bounded at 16 MB on every host",
-        "version-aware section bounds profile for file metrics, trace chains, filename strings, and volume locators",
-        "bounded referenced-path, volume-device, and file-reference candidate pivots",
-        "execution-depth manifest with source hash, offsets, validation checks, and report blockers",
-    ],
-    "commercial_blockers": [
-        "PECmd/known-answer cross-version corpus diff evidence",
-    ],
-}
+PARSER_VERSION = "prefetch-inventory-v13"
 MAX_PREFETCH_SCAN_BYTES = 1024 * 1024
 # Per-record list caps (run-pipeline-mitigations §7 I12). Lists longer than
 # the cap are cut and marked ``<key>_truncated: true`` / ``<key>_total: n``.
@@ -96,36 +77,6 @@ PREFETCH_SECTION_ENTRY_SIZE_HINTS = {
     "file_metrics_array": {17: 20, 23: 32, 26: 32, 30: 32, 31: 32},
     "trace_chains": PREFETCH_TRACE_CHAIN_ENTRY_SIZE,
 }
-PREFETCH_COMMERCIAL_BLOCKERS = [
-    "Full file metrics array decoding (load-order paths, MFT references) is native but not yet diffed against a PECmd known-answer corpus.",
-    "Volume information (device path, serial, creation time, directory strings) is decoded natively but not yet corpus-validated.",
-    "Trace chains are counted and bounds-checked only (entries are not interpreted); file information layouts are validated only for the observed v17/23/26/30/31 variants.",
-    "Known-answer corpus validation across malformed, compressed, and cross-version Prefetch files is incomplete.",
-]
-PREFETCH_NATIVE_CAPABILITIES = {
-    "scca_signature_validation": True,
-    "compressed_prefetch_detection": True,
-    "compressed_prefetch_decompression": True,
-    "compressed_prefetch_decompression_platform": "pure-python-any-host",
-    "common_header_version_offsets": True,
-    "section_locator_bounds_profile": True,
-    "run_count_and_last_run_times": True,
-    "bounded_referenced_path_pivots": True,
-    "volume_candidate_pivots": True,
-    "full_file_metrics_array_decode": True,
-    "mft_file_reference_decode": True,
-    "authoritative_volume_table_decode": True,
-    "trace_chain_count_decode": True,
-    "trace_chain_decode": False,
-    "cross_version_known_answer_corpus": False,
-}
-PREFETCH_REPORT_GRADE_BLOCKERS = [
-    "trace-chain-entry-interpretation-not-implemented",
-    "known-answer-prefetch-corpus-required",
-    "prefetch-trusted-parser-diff-required",
-]
-
-
 EXECUTABLE_SUFFIXES = (".exe", ".com", ".scr")
 
 

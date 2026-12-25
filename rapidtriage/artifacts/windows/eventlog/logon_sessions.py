@@ -284,12 +284,6 @@ def build_logon_session_record(
                 "Logon sessions are correlated from observed authentication events. Validate missing logoff, "
                 "filtered exports, reused logon IDs, and RDP/network context before final timeline conclusions."
             ),
-            "commercial_grade_ready": False,
-            "commercial_grade_blockers": [
-                "complete-security-channel-export-required",
-                "session-reuse-and-filtered-export-validation-required",
-                "rdp-network-process-correlation-required",
-            ],
         },
     )
 

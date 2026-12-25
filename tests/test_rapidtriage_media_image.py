@@ -20,7 +20,6 @@ except ModuleNotFoundError as exc:
 from rapidtriage.artifacts.media import (
     MediaImageProvider,
     average_hash,
-    build_image_gallery_manifest,
     exif_gps_map_review_profile,
     extract_exif_gps_profile,
     load_ocr_sidecar,
@@ -140,66 +139,12 @@ class RapidTriageMediaImageTests(unittest.TestCase):
             self.assertEqual(len(details["perceptual_hash"]), 16)
             self.assertEqual(details["similarity_bucket"], details["perceptual_hash"][:8])
             self.assertIn("sha256", details["hashes"])
-            self.assertIn("#56", details["commercial_gap_ids"])
-            self.assertIn("#58", details["commercial_gap_ids"])
-            self.assertIn("#59", details["commercial_gap_ids"])
-            self.assertIn("#56", details["media_report_grade_assessment"]["commercial_gap_ids"])
-            media_gates = {gate["gap_id"]: gate for gate in details["core_accuracy_gates"]}
-            self.assertIn("image metadata and source hashes", media_gates["#56"]["satisfied_checks"])
-            self.assertIn("sidecar import and hashes", media_gates["#58"]["satisfied_checks"])
-            self.assertIn("Korean language hinting", media_gates["#59"]["satisfied_checks"])
-            self.assertIn("translation sidecar import", media_gates["#59"]["satisfied_checks"])
-            self.assertIn("Korean OCR/translation report-grade validation plan", media_gates["#59"]["satisfied_checks"])
-            self.assertIn("Korean OCR/translation ready slots", media_gates["#59"]["satisfied_checks"])
-            self.assertTrue(details["media_native_capabilities"]["image_gallery_review_metadata"])
             self.assertGreaterEqual(details["parser_confidence"], 0.8)
             self.assertTrue(details["ocr_candidate"])
-            self.assertIn("#56", details["gallery_review_mode"]["commercial_gap_ids"])
-            self.assertEqual(details["image_gallery_manifest"]["manifest_version"], "image-gallery-source-manifest-v1")
-            self.assertEqual(details["image_gallery_manifest_hash"], details["image_gallery_manifest"]["manifest_hash"])
-            self.assertEqual(details["image_gallery_manifest"]["source_viewer_locator"]["viewer"], "source-image-gallery")
-            self.assertTrue(details["image_gallery_manifest"]["image_row_hash"])
-            media_uplift = details["commercial_uplift_evidence"]
-            self.assertEqual(media_uplift["batch_id"], "commercial-uplift-056-060")
-            self.assertEqual(media_uplift["item_numbers"], [56, 58, 59])
-            self.assertIn("image metadata and source hashes", media_uplift["passed_validation_check_ids_by_item"]["#56"])
-            self.assertIn("image gallery source manifest", media_uplift["passed_validation_check_ids_by_item"]["#56"])
-            self.assertTrue(media_uplift["large_data_controls"]["image_gallery_manifest_present"])
-            self.assertEqual(media_uplift["large_data_controls"]["image_gallery_manifest_hash"], details["image_gallery_manifest_hash"])
-            self.assertIn("sidecar import and hashes", media_uplift["passed_validation_check_ids_by_item"]["#58"])
-            self.assertIn("Korean language hinting", media_uplift["passed_validation_check_ids_by_item"]["#59"])
-            self.assertIn(
-                "Korean OCR/translation report-grade validation plan",
-                media_uplift["passed_validation_check_ids_by_item"]["#59"],
-            )
-            self.assertFalse(media_uplift["large_data_controls"]["native_ocr_execution"])
-            self.assertTrue(media_uplift["large_data_controls"]["korean_ocr_translation_report_grade_validation_plan_present"])
-            self.assertEqual(media_uplift["large_data_controls"]["korean_ocr_translation_report_grade_ready_slot_count"], 6)
-            self.assertEqual(
-                media_uplift["reportability_decision"]["decision"],
-                "do-not-report-media-image-output-as-gallery-ocr-or-translation-complete",
-            )
-            self.assertEqual(
-                media_uplift["reportability_decision"]["allowed_use"],
-                "image-gallery-ocr-sidecar-triage-pivot",
-            )
-            self.assertIn(
-                "#56:ml-visual-similarity",
-                media_uplift["reportability_decision"]["blockers"],
-            )
             self.assertEqual(details["ocr_plan"]["status"], "sidecar-imported")
-            self.assertIn("#58", details["ocr_plan"]["commercial_gap_ids"])
             self.assertEqual(details["ocr_plan"]["recommended_languages"], ["kor", "eng"])
             self.assertTrue(details["ocr_plan"]["korean_language_pack_required"])
             self.assertEqual(details["translation_plan"]["status"], "sidecar-imported")
-            self.assertIn("#59", details["translation_plan"]["commercial_gap_ids"])
-            self.assertIn("#59", details["korean_ocr_translation_workflow"]["commercial_gap_ids"])
-            translation_plan = details["korean_ocr_translation_report_grade_validation_plan"]
-            self.assertEqual(translation_plan["profile_version"], "korean-ocr-translation-report-grade-validation-plan-v1")
-            self.assertEqual(details["korean_ocr_translation_report_grade_validation_plan_hash"], translation_plan["validation_plan_sha256"])
-            self.assertEqual(translation_plan["ready_slot_count"], 6)
-            self.assertEqual(translation_plan["blocking_slot_count"], 6)
-            self.assertIn("certified-translation-or-reviewer-signoff-required", translation_plan["blockers"])
             self.assertEqual(details["translation_sidecar"]["target_language"], "en")
             self.assertIn("text_sha256", details["translation_sidecar"])
             self.assertEqual(details["ocr_sidecar"]["language_hint"], "ko+en")
@@ -208,9 +153,6 @@ class RapidTriageMediaImageTests(unittest.TestCase):
             self.assertGreater(details["ocr_sidecar"]["quality_metrics"]["hangul_count"], 0)
             self.assertEqual(details["visual_classification"]["validation_status"], "triage-hint")
             self.assertEqual(details["classifier_validation"]["deepfake_detection_status"], "not-run")
-            self.assertTrue(details["media_native_capabilities"]["steganography_suspicion_scan"])
-            self.assertTrue(details["media_native_capabilities"]["media_authenticity_metadata_scan"])
-            self.assertTrue(details["media_native_capabilities"]["exif_gps_location_profile"])
             self.assertIn("exif_gps_profile", details)
             self.assertIn("exif_map_review_profile", details)
             stego_profile = details["steganography_suspicion_profile"]
@@ -225,11 +167,6 @@ class RapidTriageMediaImageTests(unittest.TestCase):
             self.assertEqual(authenticity_profile["classifier_status"], "heuristic-metadata-only")
             self.assertEqual(authenticity_profile["deepfake_detection_status"], "not-run")
             self.assertEqual(authenticity_profile["suspicion_level"], "none")
-            self.assertEqual(details["media_trusted_diffs"]["56"]["status"], "missing")
-            self.assertIn(
-                "#56:image-gallery-trusted-manifest-diff-required",
-                media_uplift["reportability_decision"]["blockers"],
-            )
             thumbnail = details["thumbnail_preview"]
             self.assertTrue(thumbnail["available"])
             self.assertEqual(thumbnail["strategy"], "bounded-inline-png")
@@ -343,7 +280,6 @@ class RapidTriageMediaImageTests(unittest.TestCase):
             self.assertEqual(video_row["details"]["codec_metadata_summary"]["duration_seconds"], 2.5)
             self.assertEqual(video_row["details"]["codec_metadata_summary"]["primary_video"]["codec_name"], "h264")
             self.assertEqual(video_row["details"]["codec_metadata_summary"]["primary_video"]["width"], 1920)
-            self.assertFalse(video_row["details"]["commercial_grade_ready"])
             self.assertEqual(audio_row["details"]["preview_workflow"]["waveform_status"], "pcm16-peak-preview")
             self.assertEqual(audio_row["details"]["codec_metadata_summary"]["primary_audio"]["codec_name"], "pcm_s16le")
             self.assertEqual(audio_row["details"]["codec_metadata_summary"]["primary_audio"]["sample_rate"], 8000)
@@ -441,48 +377,6 @@ class RapidTriageMediaImageTests(unittest.TestCase):
                 texts = [load_ocr_sidecar(root / f"img{n}.png").get("text") for n in range(200)]
             self.assertEqual(texts, [f"text {n}" for n in range(100)] + [None] * 100)
             self.assertEqual(len(listed), 1)  # one listing for the folder, not one per image
-
-    def test_image_gallery_manifest_hashes_source_row_for_review(self) -> None:
-        details = {
-            "entry_name": "screen.png",
-            "source_format": "png",
-            "source_size": 128,
-            "decoded": True,
-            "width": 16,
-            "height": 16,
-            "channel_count": 3,
-            "hashes": {"sha256": "image-hash"},
-            "perceptual_hash": "f0f0f0f0f0f0f0f0",
-            "similarity_bucket": "f0f0f0f0",
-            "thumbnail_preview": {"sha256": "thumb-hash"},
-            "visual_classification": {"label": "image", "validation_status": "triage-hint"},
-            "exif_gps_profile": {
-                "has_gps": True,
-                "latitude": 37.5583333,
-                "longitude": 127.0,
-                "gps_datetime_utc_candidate": "2026:05:14 10:20:30Z",
-            },
-            "exif_map_review_profile": {
-                "source_viewer_locator": {
-                    "viewer": "source-map",
-                    "path": "/case/screen.png",
-                    "open_action": "open-map-at-exif-marker",
-                    "latitude": 37.5583333,
-                    "longitude": 127.0,
-                }
-            },
-        }
-        manifest = build_image_gallery_manifest(details=details, source_path=Path("/case/screen.png"))
-
-        self.assertEqual(manifest["manifest_version"], "image-gallery-source-manifest-v1")
-        self.assertEqual(manifest["source_viewer_locator"]["viewer"], "source-image-gallery")
-        self.assertEqual(manifest["image_row"]["sha256"], "image-hash")
-        self.assertEqual(manifest["image_row"]["similarity_bucket"], "f0f0f0f0")
-        self.assertTrue(manifest["image_row"]["exif_gps_present"])
-        self.assertEqual(manifest["image_row"]["exif_gps_latitude"], 37.5583333)
-        self.assertEqual(manifest["map_source_viewer_locator"]["viewer"], "source-map")
-        self.assertRegex(manifest["image_row_hash"], r"^[0-9a-f]{64}$")
-        self.assertRegex(manifest["manifest_hash"], r"^[0-9a-f]{64}$")
 
 
 def write_image_fixture(path: Path) -> None:

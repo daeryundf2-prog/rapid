@@ -19,8 +19,6 @@ from .detect import (
 from .helpers import (
     app_risk_flags,
     browser_risk_flags,
-    chat_app_blockers,
-    chat_app_gap_ids,
     duration_fields,
     file_risk_flags,
     first_present_health_metric,
@@ -28,7 +26,6 @@ from .helpers import (
     ios_backup_file_risk_flags,
     media_risk_flags,
     message_direction,
-    mobile_export_blockers,
     mobile_health_review_profile,
     mobile_location_review_profile,
     mobile_location_risk_flags,
@@ -43,9 +40,6 @@ from .ios import (
 )
 from .messengers import (
     chat_app_issue_matrix,
-    chat_app_native_capabilities,
-    chat_app_report_grade_assessment,
-    chat_app_scope_profile,
     extended_messenger_message_review_profile,
     kakaotalk_compatibility_payload,
     kakaotalk_message_review_profile,
@@ -194,13 +188,8 @@ def normalize_message(row: Mapping[str, object], path: Path, times: ExportTimes 
         **({"telegram_message_review_profile": telegram_profile} if telegram_profile else {}),
         **({"signal_message_review_profile": signal_profile} if signal_profile else {}),
         **({"extended_messenger_message_review_profile": extended_messenger_profile} if extended_messenger_profile else {}),
-        "chat_app_gap_ids": chat_app_gap_ids(service),
-        "chat_app_report_grade_assessment": chat_app_report_grade_assessment(service),
-        "chat_app_native_capabilities": chat_app_native_capabilities(service),
-        "chat_app_scope_profile": chat_app_scope_profile(service),
         "chat_app_issue_matrix": chat_app_issue_matrix(service, artifact_type="mobile-message", app_version=app_version),
         **kakaotalk_compatibility_payload(service, app_version),
-        "commercial_grade_blockers": chat_app_blockers(service),
         "raw": dict(row),
     }
 
@@ -217,7 +206,6 @@ def normalize_call(row: Mapping[str, object], times: ExportTimes) -> dict[str, o
         **duration_fields(row, ("durationseconds", "duration", "callduration")),
         "risk_flags": ["missed-call"] if "miss" in call_type.lower() else [],
         "validation_checks": row_validation_checks(row, required=("timestamp", "phone", "phonenumber", "number")),
-        "commercial_grade_blockers": mobile_export_blockers("vendor-call-export"),
         "raw": dict(row),
     }
 
@@ -234,7 +222,6 @@ def normalize_contact(row: Mapping[str, object], times: ExportTimes) -> dict[str
         "organization": optional_text(first_value(row, ("organization", "company"))),
         "risk_flags": ["contact-identity"] if phone or email else [],
         "validation_checks": row_validation_checks(row, required=("phone", "phonenumber", "email", "displayname", "fullname")),
-        "commercial_grade_blockers": mobile_export_blockers("vendor-contact-export"),
         "raw": dict(row),
     }
 
@@ -252,7 +239,6 @@ def normalize_app(row: Mapping[str, object], times: ExportTimes) -> dict[str, ob
         "risk_flags": app_risk_flags(app_name, package),
         "source_app_identifier": package or app_name,
         "validation_checks": row_validation_checks(row, required=("packagename", "package", "bundleid", "bundleidentifier")),
-        "commercial_grade_blockers": mobile_export_blockers("vendor-app-export"),
         "raw": dict(row),
     }
 
@@ -271,7 +257,6 @@ def normalize_file(row: Mapping[str, object], times: ExportTimes) -> dict[str, o
         "sha256": optional_text(first_value(row, ("sha256", "hashsha256"))),
         "risk_flags": file_risk_flags(file_path),
         "validation_checks": row_validation_checks(row, required=("filepath", "originalpath", "logicalpath", "path", "filename")),
-        "commercial_grade_blockers": mobile_export_blockers("vendor-file-export"),
         "raw": dict(row),
     }
 
@@ -289,7 +274,6 @@ def normalize_account(row: Mapping[str, object], times: ExportTimes) -> dict[str
         "account_name": account_name,
         "risk_flags": ["mobile-account"] + (["ai-service-account"] if "chatgpt" in f"{service} {account_name}".lower() else []),
         "validation_checks": row_validation_checks(row, required=("accountid", "userid", "profileid", "email", "username")),
-        "commercial_grade_blockers": mobile_export_blockers("vendor-account-export"),
         "raw": dict(row),
     }
 
@@ -312,7 +296,6 @@ def normalize_media(row: Mapping[str, object], times: ExportTimes) -> dict[str, 
         "sha256": optional_text(first_value(row, ("sha256", "hashsha256"))),
         "risk_flags": media_risk_flags(media_path, mime_type),
         "validation_checks": row_validation_checks(row, required=("mediapath", "filepath", "mime", "mimetype", "sha256")),
-        "commercial_grade_blockers": mobile_export_blockers("vendor-media-export"),
         "raw": dict(row),
     }
 
@@ -330,7 +313,6 @@ def normalize_browser(row: Mapping[str, object], times: ExportTimes) -> dict[str
         "visit_count": optional_text(first_value(row, ("visitcount", "visits", "typedcount"))),
         "risk_flags": browser_risk_flags(url, title),
         "validation_checks": row_validation_checks(row, required=("url", "uri", "timestamp", "lastvisited")),
-        "commercial_grade_blockers": mobile_export_blockers("vendor-browser-export"),
         "raw": dict(row),
     }
 
@@ -360,7 +342,6 @@ def normalize_location(row: Mapping[str, object], times: ExportTimes) -> dict[st
             "coordinate_pair_present": latitude is not None and longitude is not None,
             "map_review_profile_emitted": True,
         },
-        "commercial_grade_blockers": mobile_export_blockers("vendor-location-export"),
         "raw": dict(row),
     }
 
@@ -386,7 +367,6 @@ def normalize_health(row: Mapping[str, object], times: ExportTimes) -> dict[str,
             "metric_present": bool(metric_type or metric_value),
             "health_review_profile_emitted": True,
         },
-        "commercial_grade_blockers": mobile_export_blockers("vendor-health-export"),
         "raw": dict(row),
     }
 
@@ -411,7 +391,6 @@ def normalize_screen_time(row: Mapping[str, object], times: ExportTimes) -> dict
             "duration_present": duration_present,
             "screen_time_review_profile_emitted": True,
         },
-        "commercial_grade_blockers": mobile_export_blockers("vendor-screen-time-export"),
         "raw": dict(row),
     }
 
@@ -432,10 +411,6 @@ def normalize_ios_backup_file(row: Mapping[str, object], validation: Mapping[str
         "ios_backup_file_profile": build_ios_backup_file_profile(domain, relative_path, file_id, row.get("flags")),
         "risk_flags": ios_backup_file_risk_flags(domain, relative_path),
         "validation_checks": dict(validation),
-        "commercial_grade_blockers": [
-            "Manifest inventory only; file payload decoding and application schema parsing are not complete.",
-            "Encrypted/protected backup handling and deleted-record recovery require external validation.",
-        ],
         "raw": dict(row),
     }
 

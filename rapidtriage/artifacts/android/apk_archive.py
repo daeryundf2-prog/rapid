@@ -11,15 +11,15 @@ from ...core.safe_xml import UnsafeXmlError, safe_xml_fromstring
 from .._shared import local_name
 from .constants import (
     ANDROID_NAMESPACE,
-    ANDROID_NATIVE_CAPABILITIES,
     APK_ENTRY_HASH_LIMIT,
+    APK_STRING_PIVOT_LIMIT,
     APK_STRING_SCAN_LIMIT,
+    APK_STRING_SCAN_MAX_ENTRIES,
     APK_SUSPICIOUS_STRING_TERMS,
     DANGEROUS_PERMISSION_KEYWORDS,
     IP_RE,
     URL_RE,
 )
-from .reporting import android_report_grade_assessment, android_validation_matrix
 
 
 def parse_apk_zip(archive: zipfile.ZipFile) -> dict[str, object]:
@@ -31,7 +31,7 @@ def parse_apk_zip(archive: zipfile.ZipFile) -> dict[str, object]:
     signing_inventory = build_apk_signing_inventory(archive, names, unreadable_entries)
     manifest = parse_manifest(archive, unreadable_entries)
     permissions = sorted(manifest.get("permissions", []))
-    string_pivots = scan_apk_string_pivots(archive, [*dex_entries, *native_libraries], unreadable_entries)
+    string_pivots, incomplete_entries = scan_apk_string_pivots(archive, [*dex_entries, *native_libraries], unreadable_entries)
     risk_flags = build_risk_flags(
         permissions=permissions,
         dex_entries=dex_entries,
@@ -69,16 +69,18 @@ def parse_apk_zip(archive: zipfile.ZipFile) -> dict[str, object]:
         "permissions": permissions,
         "dangerous_permissions": dangerous_permissions(permissions),
         "string_pivots": string_pivots,
+        "string_scan_limit_bytes": APK_STRING_SCAN_LIMIT,
+        "string_scan_incomplete_entry_count": len(incomplete_entries),
+        "string_scan_incomplete_entries": incomplete_entries[:100],
+        "legal_limitations": [
+            f"Only the first {APK_STRING_SCAN_LIMIT:,} bytes of a DEX file or native library are searched for strings; "
+            "string_scan_incomplete_entries names the entries of which a part was not searched or not listed.",
+            "Code flow, packed payloads and the behavior of native code are not analyzed.",
+        ],
         "risk_flags": risk_flags,
         "risk_score": score_risk(risk_flags, permissions, native_libraries, dex_entries, string_pivots),
         "apk_analysis_profile": apk_profile,
         "validation_checks": validation_checks,
-        "android_validation_matrix": android_validation_matrix(validation_checks),
-        "android_report_grade_assessment": android_report_grade_assessment(["#30"]),
-        "commercial_grade_ready": False,
-        "commercial_gap_ids": ["#30"],
-        "android_native_capabilities": dict(ANDROID_NATIVE_CAPABILITIES),
-        "commercial_grade_blockers": apk_blockers(),
         **manifest,
     }
 
@@ -333,11 +335,6 @@ def build_apk_signing_inventory(archive: zipfile.ZipFile, names: list[str], unre
         "certificate_chain_parsed": False,
         "signer_lineage_verified": False,
         "validation_status": "entry-inventory-ready" if entry_profiles else "missing-or-v2-v3-only-review-required",
-        "required_before_report": [
-            "verify signer certificate chain and APK signing scheme with apksigner or apkanalyzer",
-            "compare signer digest, certificate subject, and signing lineage against trusted tool output",
-            "do not infer APK trust or malware status from META-INF entry presence alone",
-        ],
     }
 
 
@@ -367,23 +364,19 @@ def apk_validation_checks(
         "certificate_entry_present": bool(certificate_entries),
         "permission_count": len(permissions),
         "component_counts": components if isinstance(components, dict) else {},
-        "binary_manifest_decoder_available": False,
-        "commercial_validation_corpus": False,
     }
 
 
-def apk_blockers() -> list[str]:
-    return [
-        "Binary AndroidManifest.xml is not fully decoded without an external validated decoder.",
-        "DEX bytecode is scanned for bounded strings only; code flow, packed payloads, and native behavior are not analyzed.",
-        "Signature/certificate trust, malware verdicts, and app-specific data schemas require independent validated tooling.",
-    ]
-
-
-def scan_apk_string_pivots(archive: zipfile.ZipFile, entries: list[str], unreadable_entries: set[str]) -> list[dict[str, str]]:
+def scan_apk_string_pivots(archive: zipfile.ZipFile, entries: list[str], unreadable_entries: set[str]) -> tuple[list[dict[str, str]], list[str]]:
+    """Strings of interest, and the entries of which a part was not searched or not listed."""
     pivots: list[dict[str, str]] = []
+    incomplete: list[str] = []
     seen: set[tuple[str, str, str]] = set()
-    for entry in entries[:50]:
+    for position, entry in enumerate(entries):
+        # WHY: provenance: an APK entry behind either limit is named, so that no row reads as if it held no URL.
+        if position >= APK_STRING_SCAN_MAX_ENTRIES or len(pivots) >= APK_STRING_PIVOT_LIMIT:
+            incomplete.extend(entries[position:])
+            break
         try:
             with archive.open(entry) as handle:
                 blob = handle.read(APK_STRING_SCAN_LIMIT)
@@ -400,9 +393,9 @@ def scan_apk_string_pivots(archive: zipfile.ZipFile, entries: list[str], unreada
             value = match.group(0).decode("ascii", errors="ignore")
             if valid_ipv4(value):
                 add_pivot(pivots, seen, entry, "ip", value)
-        if len(pivots) >= 50:
-            break
-    return pivots[:50]
+        if archive.getinfo(entry).file_size > APK_STRING_SCAN_LIMIT or len(pivots) > APK_STRING_PIVOT_LIMIT:
+            incomplete.append(entry)
+    return pivots[:APK_STRING_PIVOT_LIMIT], incomplete
 
 
 def add_pivot(

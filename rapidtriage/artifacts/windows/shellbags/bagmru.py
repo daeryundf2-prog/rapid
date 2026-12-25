@@ -14,7 +14,7 @@ from ..registry import (
     hive_hint_from_path,
     registry_transaction_log_evidence,
 )
-from .constants import PARSER_VERSION, SHELLBAG_BLOCKERS
+from .constants import PARSER_VERSION
 from .shell_items import decode_shell_item_entry, join_shell_path, split_shell_item_list
 
 # ---------------------------------------------------------------------------
@@ -332,6 +332,10 @@ def _shellbag_entry_record(
         "item_created_at": str(decoded.get("created_at") or ""),
         "item_accessed_at": str(decoded.get("accessed_at") or ""),
         "item_time_note": "셸 항목 내부 FAT 시각(2초 단위, UTC) — 탐색 당시 폴더의 MAC 값",
+        "legal_limitations": [
+            "하이브의 빈 칸에 남은 삭제된 ShellBag 키는 찾지 않습니다.",
+            "셸 항목은 알려진 형식만 풀이합니다.",
+        ],
         "transaction_log_status": transaction_disclosure.get("status", ""),
         "transaction_log_disclosure": transaction_disclosure.get("message_ko", ""),
         "validation_checks": {
@@ -339,8 +343,6 @@ def _shellbag_entry_record(
             "shellitem_value_present": bagmru_root or item_value is not None,
             "shellitem_decoded": decoded_ok,
         },
-        "commercial_grade_ready": False,
-        "commercial_grade_blockers": list(SHELLBAG_BLOCKERS),
         "raw_preview": shell_path or full_key_path,
     }
     return ArtifactRecord(

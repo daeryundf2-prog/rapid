@@ -9,7 +9,6 @@ from pathlib import Path
 from ..artifact_profiles import iter_payload_records
 from ..artifact_store import artifact_record_with_fields, write_jsonl_artifacts
 from ..columnar_store import ColumnarStoreUnavailable, convert_jsonl_to_parquet
-from .constants import LARGE_SQLITE_FTS_GAP_ID
 
 COLUMNAR_ARTIFACTS_SIDECAR_NAME = "rapidtriage-columnar-artifacts-sidecar.json"
 
@@ -31,9 +30,6 @@ def build_columnar_artifacts_sidecar(
     """
     manifest_core: dict[str, object] = {
         "profile_version": "columnar-artifacts-sidecar-manifest-v1",
-        "item_number": 140,
-        "commercial_gap_ids": [LARGE_SQLITE_FTS_GAP_ID],
-        "commercial_claim_allowed": False,
         "source_output_names": [],
         "status": "skipped",
         "record_count": 0,

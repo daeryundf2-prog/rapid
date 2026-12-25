@@ -1,9 +1,7 @@
-"""Gap ids, blockers and trusted tools of the submission bundle."""
+"""Members of the submission bundle and the open items of its readiness file."""
 
 from __future__ import annotations
 
-COURT_EXHIBIT_EXPORT_GAP_ID = "#94"
-TAMPER_EVIDENT_AUDIT_BUNDLE_GAP_ID = "#100"
 BUNDLE_MEMBERS = (
     ("rapidtriage-reviewer.html", "검토용 안내 페이지(먼저 열어 볼 파일)"),
     ("rapidtriage-case-report.md", "보고서 초안(Markdown)"),
@@ -25,13 +23,10 @@ BUNDLE_CONTENT_NOTE = (
 )
 SUBMISSION_READINESS_PROFILE_VERSION = "submission-package-readiness-matrix-v1"
 SUBMISSION_READINESS_ITEM_NUMBERS = (64, 89, 90, 94, 100)
-COURT_EXHIBIT_TRUSTED_DIFF_BLOCKER_94 = "trusted-court-exhibit-manifest-diff-missing"
-TAMPER_EVIDENT_TRUSTED_DIFF_BLOCKER_100 = "trusted-tamper-signature-attestation-diff-missing"
 SUBMISSION_CITATION_TRUSTED_DIFF_BLOCKER_64 = "trusted-citation-index-diff-required"
 SUBMISSION_REPRODUCIBILITY_BLOCKER_89 = "trusted-report-replay-diff-required"
 SUBMISSION_PROVENANCE_EXTERNAL_BLOCKER_90 = "source-provenance-independent-review-required"
-COURT_EXHIBIT_REPORT_GRADE_VALIDATION_PLAN_VERSION = "court-exhibit-report-grade-validation-plan-v1"
-COURT_EXHIBIT_REPORT_GRADE_BLOCKERS = [
+SUBMISSION_COURT_EXHIBIT_BLOCKERS_94 = [
     "trusted-court-exhibit-manifest-diff-missing",
     "signed-or-notarized-exhibit-manifest-required",
     "jurisdiction-specific-court-form-required",
@@ -39,10 +34,8 @@ COURT_EXHIBIT_REPORT_GRADE_BLOCKERS = [
     "source-file-copy-bundle-required",
     "final-archive-signature-attestation-required",
 ]
-COURT_EXHIBIT_TRUSTED_TOOLS = {"court-exhibit-checklist", "selected-evidence-manifest", "signed-exhibit-index"}
-TAMPER_EVIDENT_TRUSTED_TOOLS = {"external-signature-attestation", "notarization-log", "tamper-bundle-recompute"}
-TAMPER_EVIDENT_REPORT_GRADE_VALIDATION_PLAN_VERSION = "tamper-evident-report-grade-validation-plan-v1"
-TAMPER_EVIDENT_REPORT_GRADE_BLOCKERS = [
+SUBMISSION_NO_EXHIBITS_BLOCKERS_94 = ["exhibit-rows-and-row-hashes-not-recorded", "selected-exhibits-required"]
+SUBMISSION_TAMPER_EVIDENT_BLOCKERS_100 = [
     "trusted-tamper-signature-attestation-diff-missing",
     "detached-signature-required",
     "notarization-or-release-attestation-required",

@@ -239,7 +239,7 @@ class ArtifactIdTests(unittest.TestCase):
         self.assertEqual(len(set(twins)), 3)
         self.assertEqual(twins[1], twins[0] + "-2")
         self.assertEqual(twins, self.ids([row("A", 5), row("A", 6), row("A", 7)]))
-        self.assertEqual(ARTIFACT_ID_SCHEME, "content-sha256-v4")
+        self.assertEqual(ARTIFACT_ID_SCHEME, "content-sha256-v5")
 
 
 # --- 5. warning wording / counts, synthetic-media coverage --------------------------------

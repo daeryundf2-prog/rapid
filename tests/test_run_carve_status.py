@@ -196,7 +196,6 @@ class RunCarvePermissionTests(unittest.TestCase):
         def assert_partial(job):
             public = job.to_dict()
             self.assertNotIn("summary", public)
-            self.assertTrue(public["partial_output_policy"]["partial_outputs_possible"])
             self.assertEqual((public["status"], public["plan_outcome"]), ("completed", "partial"))
 
         assert_partial(imported)
@@ -208,4 +207,3 @@ class RunCarvePermissionTests(unittest.TestCase):
         updated = reopened.import_completed_run(self.out).to_dict()
         self.assertEqual(updated["run_id"], imported.run_id)
         self.assertEqual((updated["status"], updated["plan_outcome"]), ("completed", "complete"))
-        self.assertFalse(updated["partial_output_policy"]["partial_outputs_possible"])

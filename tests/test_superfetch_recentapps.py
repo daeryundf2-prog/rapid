@@ -95,7 +95,6 @@ class SuperfetchContainerTests(unittest.TestCase):
             database = list(sf.superfetch_records(root / "AgAppLaunch.db"))[0].details
         self.assertEqual(database["container_format"], "memo")
         self.assertEqual(database["decompression_status"], "memo-lznt1-not-implemented")
-        self.assertFalse(database["superfetch_native_capabilities"]["memo_lznt1_decompression"])
 
     def test_unreadable_container_is_scanned_raw_and_says_so(self) -> None:
         with tempfile.TemporaryDirectory() as temp:
@@ -193,12 +192,8 @@ class SuperfetchDisclosureTests(unittest.TestCase):
 
     def test_database_row_never_claims_decoded_records(self) -> None:
         database = rows(self.records, "superfetch-db")[0]
-        capabilities = database["superfetch_native_capabilities"]
-        self.assertFalse(capabilities["native_database_record_decode"])
-        self.assertFalse(capabilities["native_run_count_decode"])
-        self.assertFalse(capabilities["native_timestamp_decode"])
-        self.assertFalse(database["commercial_grade_ready"])
-        self.assertIn("superfetch-database-record-decoding-not-implemented", database["commercial_grade_blockers"])
+        self.assertEqual(database["coverage_status"], "bounded-string-candidate-scan")
+        self.assertIn("디코딩된 레코드가 아닙니다", database["validation_guidance"])
         self.assertEqual(database["timestamp_source"], "superfetch_db_modified_at")
 
     def test_candidate_rows_carry_no_execution_time(self) -> None:

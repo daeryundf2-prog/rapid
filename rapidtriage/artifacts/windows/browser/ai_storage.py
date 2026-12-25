@@ -22,10 +22,15 @@ from .urls import detect_ai_service, infer_ai_service_from_path
 from .values import relative_profile_path
 
 
-def extract_ai_conversation_candidates(profile_dir: Path) -> list[dict[str, object]]:
+def extract_ai_conversation_candidates(
+    profile_dir: Path, *, reached_limits: list[str] | None = None
+) -> list[dict[str, object]]:
+    """Conversation fragments of one profile; ``reached_limits`` gets the name of every read limit that cut something."""
+    reached_limits = [] if reached_limits is None else reached_limits
     rows: list[dict[str, object]] = []
-    for source in iter_ai_storage_files(profile_dir):
+    for source in iter_ai_storage_files(profile_dir, reached_limits):
         if len(rows) >= MAX_AI_CONVERSATION_ROWS:
+            reached_limits.append("messages")
             break
         try:
             with source.open("rb") as handle:
@@ -36,6 +41,8 @@ def extract_ai_conversation_candidates(profile_dir: Path) -> list[dict[str, obje
             stat = source.stat()
         except OSError:
             stat = None
+        if stat and stat.st_size > len(data):
+            reached_limits.append("file-bytes")
         text = decode_storage_blob(data)
         if not text:
             continue
@@ -50,6 +57,7 @@ def extract_ai_conversation_candidates(profile_dir: Path) -> list[dict[str, obje
         area = storage_area(profile_dir, source)
         for fragment in fragments:
             if len(rows) >= MAX_AI_CONVERSATION_ROWS:
+                reached_limits.append("messages")
                 break
             rows.append(
                 {
@@ -86,7 +94,7 @@ def classify_storage_kind(area: str) -> str:
     return "browser-storage"
 
 
-def iter_ai_storage_files(profile_dir: Path) -> Iterable[Path]:
+def iter_ai_storage_files(profile_dir: Path, reached_limits: list[str]) -> Iterable[Path]:
     seen: set[Path] = set()
     yielded = 0
     for relative in AI_STORAGE_DIRS:
@@ -95,8 +103,6 @@ def iter_ai_storage_files(profile_dir: Path) -> Iterable[Path]:
             continue
         candidates = [root] if root.is_file() else sorted(iter_evidence_paths(root, "*"), key=lambda item: str(item).lower())
         for candidate in candidates:
-            if yielded >= MAX_AI_STORAGE_FILES:
-                return
             if not candidate.is_file() or candidate in seen:
                 continue
             if candidate.suffix.lower() not in AI_STORAGE_SUFFIXES and candidate.name.lower() not in {"data_0", "data_1", "index"}:
@@ -106,6 +112,9 @@ def iter_ai_storage_files(profile_dir: Path) -> Iterable[Path]:
                     continue
             except OSError:
                 continue
+            if yielded >= MAX_AI_STORAGE_FILES:
+                reached_limits.append("files")
+                return
             seen.add(candidate)
             yielded += 1
             yield candidate

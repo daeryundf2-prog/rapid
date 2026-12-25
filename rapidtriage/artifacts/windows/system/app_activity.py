@@ -56,11 +56,6 @@ def collect_activity_notification_uwp_artifacts(root: Path) -> Iterable[Artifact
                         "UWP package directory is inventoried for app-activity pivots. App-specific schema parsing, "
                         "ActivitiesCache correlation, and notification DB row decoding are required before report-grade claims."
                     ),
-                    "commercial_grade_ready": False,
-                    "commercial_grade_blockers": [
-                        "uwp-app-specific-schema-parsers-required",
-                        "activities-notifications-correlation-required",
-                    ],
                 },
             )
 
@@ -108,11 +103,6 @@ def build_activity_style_record(path: Path, artifact_type: str, source_format: s
                 "Database file is inventoried. Full table/schema decoding, account attribution, and timeline "
                 "correlation are required before report-grade Activities/Notifications conclusions."
             ),
-            "commercial_grade_ready": False,
-            "commercial_grade_blockers": [
-                "activities-notifications-native-table-parser-required",
-                "known-answer-activities-notifications-corpus-required",
-            ],
         },
     )
 
@@ -257,12 +247,6 @@ def activity_style_row_details(
             "Row is promoted from a schema-guided Activities/Notifications SQLite timeline sample. Validate table "
             "schema, timestamp semantics, app attribution, and correlated activity before report-grade use."
         ),
-        "commercial_grade_ready": False,
-        "commercial_grade_blockers": [
-            "activities-notifications-native-table-parser-required",
-            "windows-build-specific-schema-validation-required",
-            "correlated-activity-validation-required",
-        ],
     }
 
 

@@ -11,7 +11,6 @@ from pathlib import Path
 from ....core.models import ArtifactRecord
 from ..._shared import (
     hashed_source_or_refusal,
-    stable_json_sha256_lossy,
     unreadable_source_record,
 )
 from ..._walk import iter_evidence_paths
@@ -135,9 +134,7 @@ def collect_registry_hive(
         source_hashes = {"sha256": hashlib.sha256(hive._data).hexdigest()}
         metadata: dict[str, object] = dict(hive.header)
         transaction_log_evidence = registry_transaction_log_evidence(path, hive_metadata=metadata)
-        replay_validation_profile = registry_transaction_replay_validation_profile(metadata, transaction_log_evidence)
-        transaction_log_evidence["replay_validation_profile"] = replay_validation_profile
-        transaction_log_evidence["replay_validation_profile_hash"] = stable_json_sha256_lossy(replay_validation_profile)
+        transaction_log_evidence["replay_validation_profile"] = registry_transaction_replay_validation_profile(metadata, transaction_log_evidence)
         metadata["transaction_log_evidence"] = transaction_log_evidence
         disclosure = registry_transaction_disclosure(transaction_log_evidence)
         mount = registry_hive_mount(path, hive, context)

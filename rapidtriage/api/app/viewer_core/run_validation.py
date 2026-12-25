@@ -248,11 +248,6 @@ def build_run_validation_parser_execution(
         "run_steps": summary.get("steps") if isinstance(summary.get("steps"), list) else [],
         "tool_preflight": extract_tool_preflight(summary),
         "external_command_history": extract_external_command_history(summary),
-        "parser_version_policy": {
-            "rapidforensic_profile": "run-summary-stage-contract",
-            "per-parser_version_capture": "partial",
-            "limitation": "external parser binaries and native parser git revisions must be attached for report-defensible claims",
-        },
     }
 
 
@@ -275,10 +270,4 @@ def build_run_validation_limitations(
         limitations.append({"area": "trusted-diff", "message": str(message)})
     for message in review_status.get("limitations", []) if isinstance(review_status.get("limitations"), list) else []:
         limitations.append({"area": "review", "message": str(message)})
-    limitations.append(
-        {
-            "area": "commercial-grade",
-            "message": "this package is internally usable but still requires trusted-tool diffs, independent review, and operator-signed validation transcripts",
-        }
-    )
     return limitations

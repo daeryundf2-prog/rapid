@@ -70,8 +70,6 @@ def collect_sticky_notes_compound(path: Path) -> Iterable[ArtifactRecord]:
         "source_hashes": hashes,
         **({"source_size": size, "source_bytes_read": len(data)} if len(data) < size else {}),
         "validation_required": True,
-        "commercial_grade_ready": False,
-        "commercial_grade_blockers": sticky_notes_blockers(),
     }
     try:
         compound = CompoundFile(data)
@@ -156,8 +154,6 @@ def _sticky_note_record(
             ),
             "coverage_status": "plum-sqlite-row-normalized",
             "validation_required": True,
-            "commercial_grade_ready": False,
-            "commercial_grade_blockers": sticky_notes_blockers(),
             "risk_flags": sticky_note_risk_flags(text, is_deleted, account_hint=account_hint),
         },
     )
@@ -201,8 +197,6 @@ def _recovery_candidate_record(
             ),
             "coverage_status": "plum-sqlite-bounded-string-recovery-candidate",
             "validation_required": True,
-            "commercial_grade_ready": False,
-            "commercial_grade_blockers": sticky_notes_blockers(),
             "risk_flags": sticky_note_risk_flags(
                 text,
                 True,
@@ -235,8 +229,6 @@ def collect_sticky_notes_sqlite(path: Path) -> Iterable[ArtifactRecord]:
                 "coverage_status": "sqlite-open-failed",
                 "error": str(exc)[:300],
                 "validation_required": True,
-                "commercial_grade_ready": False,
-                "commercial_grade_blockers": sticky_notes_blockers(),
             },
         )
         return
@@ -415,11 +407,6 @@ def sticky_note_review_profile(
         "account_hint_present": bool(account_hint),
         "values_are_candidates": recovered,
         "source_viewer_hint": "Open plum.sqlite with the SQLite/hex viewer and verify the row or source offset before reporting.",
-        "report_blockers": [
-            "app-version-schema-fixture-required",
-            "deleted-state-trusted-diff-required" if is_deleted or recovered else "row-semantics-trusted-diff-required",
-            "account-device-attribution-corroboration-required",
-        ],
     }
 
 
@@ -489,11 +476,3 @@ def sticky_note_risk_flags(text: str, is_deleted: bool, *, account_hint: str = "
     if any(term in lowered for term in ("password", "passwd", "otp", "secret", "token", "api key", "apikey", "seed")):
         flags.append("possible-sensitive-note")
     return flags
-
-
-def sticky_notes_blockers() -> list[str]:
-    return [
-        "sticky-notes-schema-version-not-verified",
-        "deleted-row-recovery-not-complete",
-        "account-and-device-attribution-needs-corroboration",
-    ]

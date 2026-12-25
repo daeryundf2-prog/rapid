@@ -22,9 +22,7 @@ from .incremental_indexing import (
     compare_replay_input_fingerprint,
     fingerprint_reuse_blockers,
     incremental_fingerprints_equivalent,
-    incremental_indexing_core_accuracy_gates,
     load_reusable_json,
-    refresh_incremental_fingerprint_manifest,
 )
 from .stage_state import RunOptions, StageState
 
@@ -100,8 +98,6 @@ def prove_run_input(
     resume, resume_disabled_reason = _resume_decision(
         options, changed=changed, identity_blockers=identity_blockers, stage_reuse_blocked=stage_reuse_blocked
     )
-    if options.resume and changed:
-        current["core_accuracy_gates"] = _reuse_disabled_gates(current)
     if previous:
         current["incremental_reuse_plan"] = build_incremental_reuse_plan(
             previous,
@@ -109,10 +105,6 @@ def prove_run_input(
             resume_requested=options.resume,
             resume_effective=resume,
             resume_disabled_reason=resume_disabled_reason,
-        )
-        refresh_incremental_fingerprint_manifest(
-            current,
-            reuse_disabled=bool(resume_disabled_reason),
         )
     if cancelled and options.resume and previous is not None:
         # WHY: the previous run's complete fingerprint is what proves its finished provider outputs belong
@@ -172,19 +164,6 @@ def _resume_decision(
             "stage outputs are rebuilt, completed provider outputs are reused"
         )
     return True, ""
-
-
-def _reuse_disabled_gates(fingerprint: Mapping[str, object]) -> object:
-    summary = fingerprint.get("summary")
-    summary = summary if isinstance(summary, Mapping) else {}
-    return incremental_indexing_core_accuracy_gates(
-        scanned_files=int(summary.get("scanned_file_count", 0)),
-        max_files=int(summary.get("max_files", 0)),
-        truncated=bool(summary.get("truncated", False)),
-        fingerprint=str(fingerprint.get("fingerprint") or ""),
-        reuse_disabled=True,
-        content_hashed_files=int(summary.get("content_hashed_file_count", 0)),
-    )
 
 
 def _plan_evidence_delta(

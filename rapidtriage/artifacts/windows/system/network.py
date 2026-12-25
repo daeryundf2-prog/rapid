@@ -15,12 +15,8 @@ from ..._walk import sorted_evidence_files
 from ..common import isoformat_from_timestamp
 from .constants import (
     PROVIDER_NAME,
-    SYSTEM_REPORT_GRADE_BLOCKERS,
 )
-from .manifest import with_system_deep_parser_manifest
-from .review import (
-    system_review_fields,
-)
+from .source_references import with_source_references
 from .values import (
     decode_text_auto,
     first_text,
@@ -240,12 +236,6 @@ def collect_wifi_profile_artifacts(root: Path) -> Iterable[ArtifactRecord]:
                     "WLAN profile XML shows configured networks and security settings. Correlate with WLAN-AutoConfig "
                     "EVTX/ETL and registry/network list artifacts before claiming connection time or physical presence."
                 ),
-                "commercial_grade_ready": False,
-                "commercial_grade_blockers": [
-                    "wlan-eventlog-connection-correlation-required",
-                    "networklist-registry-correlation-required",
-                    "trusted-wifi-profile-diff-required",
-                ],
             },
         )
 
@@ -372,25 +362,20 @@ def collect_firewall_logs(root: Path) -> Iterable[ArtifactRecord]:
             artifact_type="firewall-log",
             path=str(path.resolve()),
             supported=True,
-            details=with_system_deep_parser_manifest("firewall", {
+            details=with_source_references("firewall", {
                 **source_details(path, "w3c-log"),
                 "entry_count": entry_count,
                 "blocked_count": blocked_count,
                 "sample_entries": samples,
+                "legal_limitations": [
+                    "The log does not show which firewall rule applied or what the rule was meant to do.",
+                    "An entry does not name the program or the person behind a connection, and the log need not hold the whole connection.",
+                ],
                 "coverage_status": "firewall-w3c-log-normalized",
                 "reportability": "triage",
                 "parser_confidence": "medium" if entry_count else "low",
                 "validation_required": True,
-                **system_review_fields(
-                    "firewall",
-                    path,
-                    source_hashes,
-                    validation_checks,
-                    gate_evidence={"sample_entries": samples},
-                    primary_evidence=[f"entry_count={entry_count}", f"blocked_count={blocked_count}"],
-                ),
-                "commercial_grade_ready": False,
-                "commercial_grade_blockers": SYSTEM_REPORT_GRADE_BLOCKERS,
+                "validation_checks": validation_checks,
                 "modified_at": isoformat_from_timestamp(stat_result.st_mtime),
                 "timestamp": isoformat_from_timestamp(stat_result.st_mtime),
                 "timestamp_source": "firewall_log_modified_at",

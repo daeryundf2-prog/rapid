@@ -23,13 +23,8 @@ from .categories import (
     detect_category_magic,
     probe_category_magic,
 )
-from .duplicate_groups import DEDUPLICATE_CONTENT_GAP_ID, build_duplicate_content_groups
-from .duplicate_report import (
-    bind_fuzzy_comparison_coverage,
-    build_duplicate_content_manifest,
-    duplicate_content_core_accuracy_gates,
-    duplicate_detection_assessment,
-)
+from .duplicate_groups import build_duplicate_content_groups
+from .duplicate_report import build_duplicate_content_manifest
 from .evidence_paths import (
     __getattr__,
     _EvidencePathSnapshot,
@@ -94,7 +89,6 @@ __all__ = [
     "ALL_FILE_CATEGORIES",
     "CATEGORY_MAGICS",
     "CATEGORY_RULES",
-    "DEDUPLICATE_CONTENT_GAP_ID",
     "DEFAULT_KNOWN_GOOD_MAX_HASH_BYTES",
     "EXCLUSION_TOOL_OUTPUT_DIR",
     "FUZZY_TEXT_RATIO_CHAR_BUDGET",
@@ -119,7 +113,6 @@ __all__ = [
     "_walk_evidence_paths",
     "apply_file_signature_profile",
     "apply_listing_times",
-    "bind_fuzzy_comparison_coverage",
     "build_duplicate_content_groups",
     "build_duplicate_content_manifest",
     "build_file_candidate",
@@ -130,8 +123,6 @@ __all__ = [
     "deletion_state_for",
     "detect_category_magic",
     "disable_evidence_path_cache",
-    "duplicate_content_core_accuracy_gates",
-    "duplicate_detection_assessment",
     "enable_evidence_path_cache",
     "evidence_file_link_filter",
     "file_time_origin_for_input_kind",

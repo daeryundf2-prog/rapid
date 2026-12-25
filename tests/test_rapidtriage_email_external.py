@@ -36,8 +36,6 @@ class RapidTriageEmailExternalParserTests(unittest.TestCase):
         self.assertIn("sha256", payload["source"]["hashes"])
         self.assertEqual(payload["evidence_manifest"]["manifest_version"], "email-external-parser-evidence-manifest-v1")
         self.assertIn("manifest_sha256", payload["evidence_manifest"])
-        self.assertIn("email_external_tool_available", payload["commercial_uplift_evidence"]["failed_or_blocked_checks"])
-        self.assertEqual(payload["forensic_review"]["review_profile"], "email_external_parser_review_profile")
 
     def test_email_external_parse_records_exports_when_tool_runs(self) -> None:
         def fake_runner(command, **_kwargs):
@@ -77,10 +75,6 @@ class RapidTriageEmailExternalParserTests(unittest.TestCase):
         self.assertIn("stdout_sha256", payload["execution"])
         self.assertIn("export_inventory_sha256", payload["evidence_manifest"])
         self.assertIn("export_review_profile_sha256", payload["evidence_manifest"])
-        self.assertEqual(
-            payload["forensic_review"]["export_review_profile_hash"],
-            payload["export_review_profile"]["profile_sha256"],
-        )
         self.assertEqual(payload["export_review_profile"]["profile_version"], "email-external-export-review-profile-v1")
         self.assertEqual(payload["export_review_profile"]["message_candidate_count"], 1)
         self.assertEqual(payload["export_review_profile"]["folder_candidates"], ["Inbox"])
@@ -92,7 +86,6 @@ class RapidTriageEmailExternalParserTests(unittest.TestCase):
             payload["export_review_profile"]["message_samples"][0]["source_viewer_locator"]["viewer"],
             "external-email-export-file",
         )
-        self.assertIn("email_external_trusted_diff_ready", payload["commercial_uplift_evidence"]["passed_checks"])
 
     def test_email_external_parse_profiles_exported_mbox_messages(self) -> None:
         def fake_runner(command, **_kwargs):
@@ -135,8 +128,6 @@ class RapidTriageEmailExternalParserTests(unittest.TestCase):
         self.assertEqual(review["message_candidate_count"], 2)
         self.assertEqual(review["message_samples"][0]["headers"]["subject"], "First")
         self.assertEqual(review["message_samples"][1]["headers"]["message_id"], "<m2@example.test>")
-        self.assertFalse(review["validation"]["commercial_grade"])
-        self.assertIn("trusted-libpff-readpst-outlook-diff-required", review["validation"]["blockers"])
 
     @unittest.skipIf(os.name == "nt", "POSIX shell script cannot stand in for an external parser tool on Windows")
     def test_email_external_parse_supports_absolute_preferred_tool(self) -> None:

@@ -4,8 +4,6 @@ from __future__ import annotations
 
 from collections.abc import Mapping, Sequence
 
-from ..helpers import stable_payload_sha256
-
 
 def attach_report_warning_display_profile(item: Mapping[str, object]) -> dict[str, object]:
     enriched = dict(item)
@@ -38,10 +36,8 @@ def build_report_warning_display_profile(item: Mapping[str, object]) -> dict[str
         display_actions.append("attach trusted diff, signature, or independent review evidence")
     if "review-grade" not in state_badges:
         display_actions.append("open source viewer and set verification status")
-    profile_core = {
+    return {
         "profile_version": "report-warning-display-profile-v1",
-        "item_number": 24,
-        "gap_id": "#24",
         "primary_state": primary_state,
         "state_badges": sorted(set(state_badges)),
         "validation_warning_count": len(validation_warnings),
@@ -50,15 +46,7 @@ def build_report_warning_display_profile(item: Mapping[str, object]) -> dict[str
         "warning_details": validation.get("warning_details") if isinstance(validation.get("warning_details"), list) else [],
         "legal_limitation_details": legal.get("limitation_details") if isinstance(legal.get("limitation_details"), list) else [],
         "display_actions": display_actions,
-        "gui_contract": {
-            "badge_visible_in_table": True,
-            "detail_panel_collapsible": True,
-            "report_button_warns_before_export": True,
-            "external_evidence_badge_required": "external-evidence-needed" in state_badges,
-        },
-        "ready_for_court_report": False,
     }
-    return {**profile_core, "profile_hash": stable_payload_sha256(profile_core)}
 
 
 def build_report_warning_display_summary(items: Sequence[Mapping[str, object]]) -> dict[str, object]:
@@ -77,13 +65,10 @@ def build_report_warning_display_summary(items: Sequence[Mapping[str, object]]) 
             badge_counts[key] = badge_counts.get(key, 0) + 1
     return {
         "profile_version": "report-warning-display-summary-v1",
-        "item_number": 24,
-        "gap_id": "#24",
         "profile_count": len(profiles),
         "state_counts": dict(sorted(state_counts.items())),
         "badge_counts": dict(sorted(badge_counts.items())),
         "validation_required_count": badge_counts.get("validation-required", 0),
         "external_evidence_needed_count": badge_counts.get("external-evidence-needed", 0),
         "report_grade_candidate_count": badge_counts.get("report-grade-candidate", 0),
-        "commercial_claim_allowed": False,
     }

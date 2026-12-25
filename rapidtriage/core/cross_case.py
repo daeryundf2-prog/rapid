@@ -292,7 +292,6 @@ def correlate_case_databases(
         "correlated_scope_pairs": correlated_pairs,
         "shared_contacts": shared_contacts,
         "shared_contacts_coverage": contacts_coverage,
-        "commercial_claim_allowed": False,
     }
     report["report_hash"] = hashlib.sha256(
         json.dumps(

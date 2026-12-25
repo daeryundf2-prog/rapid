@@ -8,7 +8,7 @@ import urllib.request
 from collections.abc import Iterable, Mapping
 
 from .transport import CloudApiCollectionError, validate_hop_url
-from .values import hash_token, stable_cloud_api_json_sha256, text_value
+from .values import hash_token, text_value
 
 
 def normalize_pagination_config(value: object) -> dict[str, object]:
@@ -91,14 +91,6 @@ def new_pagination_execution_profile(pagination: Mapping[str, object]) -> dict[s
         "cross_origin_hop_count": 0,
         "credential_headers_stripped_cross_origin": False,
         "truncation_seen": False,
-        "raw_tokens_serialized": False,
-        "commercial_gap_ids": ["#40"],
-        "validation_status": "internal-execution-validation-required",
-        "blockers": [
-            "provider-native-pagination-known-answer-diff-required",
-            "provider-delta-token-semantics-validation-required",
-            "provider-rate-limit-throttle-validation-required",
-        ],
     }
 
 
@@ -185,9 +177,6 @@ def finalize_pagination_execution_profile(profile: dict[str, object]) -> None:
         profile["status"] = "unsupported-pagination-mode"
     elif mode not in {"", "none"} and profile.get("status") in {"not-started", "not-configured"}:
         profile["status"] = "complete" if page_count else "not-executed"
-    profile["profile_sha256"] = stable_cloud_api_json_sha256(
-        {key: value for key, value in profile.items() if key != "profile_sha256"}
-    )
 
 
 def decode_json_response(content: object, *, content_type: str) -> object:

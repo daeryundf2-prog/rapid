@@ -15,7 +15,6 @@ from ..registry_depth import (
     read_export_snapshot,
     unescape_reg_string,
 )
-from .analyst_review import registry_analyst_review_profile
 from .citations import registry_record_source_viewer_locator
 from .constants import PARSER_VERSION, PROVIDER_NAME
 from .indicators import executable_hint, registry_risk_flags, suspicious_value_flags
@@ -186,17 +185,6 @@ def build_registry_user_activity_from_reg(
                 decoded_values=decoded_values,
                 normalized_rows=normalized_rows,
                 metadata={"source_hashes": dict(source_hashes), "regf_valid": True},
-            ),
-            "registry_analyst_review_profile": registry_analyst_review_profile(
-                artifact_type="registry-user-activity",
-                category=classification["category"],
-                source_format="reg",
-                hive_hint=key.split("\\", 1)[0],
-                key_path=key,
-                decoded_values=decoded_values,
-                normalized_rows=normalized_rows,
-                risk_flags=risk_flags,
-                validation_required=False,
             ),
             "parser_confidence": 0.86,
             "evidence_strength": "registry-export-key",

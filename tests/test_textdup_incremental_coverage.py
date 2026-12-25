@@ -1,4 +1,3 @@
-import hashlib
 import json
 import os
 import tempfile
@@ -27,36 +26,26 @@ class IncrementalTextCoverageTests(unittest.TestCase):
                             case_db=False, read_only=True, resume=resume, max_file_count=max_file_count)
         return json.loads((self.out / "rapidtriage-files.json").read_bytes())
 
-    def check_report(self, result, status):
-        manifest = result["duplicate_content_manifest"]
-        assessment = result["duplicate_detection_assessment"]
-        plan = assessment["duplicate_content_report_grade_validation_plan"]
-        slot = next(row for row in plan["ready_slots"] + plan["blocking_slots"]
-                    if row["slot_id"] == "fuzzy-text-candidate-grouping")
-        self.assertEqual(slot["status"], status)
-        coverage = manifest["fuzzy_text_comparison_coverage"]
-        self.assertEqual(coverage, plan["fuzzy_text_comparison_coverage"])
-        digest = hashlib.sha256(json.dumps(coverage, sort_keys=True).encode()).hexdigest()
-        self.assertEqual(slot["evidence_hash"], digest)
-        self.assertEqual(manifest["fuzzy_text_comparison_coverage_hash"], digest)
-        self.assertEqual(plan["duplicate_content_manifest_hash"], manifest["manifest_hash"])
-        self.assertEqual(assessment["duplicate_content_manifest"], manifest)
+    def check_report(self, result, *, compared_all):
+        coverage = result["duplicate_content_manifest"]["fuzzy_text_comparison_coverage"]
+        scope = coverage.get("comparison_scope", {})
+        self.assertEqual(not coverage["truncated"] and scope.get("covers_current_candidates", True), compared_all)
         return coverage
 
     def test_delta_and_unchanged_replay_disclose_missing_cross_scope_pairs(self):
         self.scan(resume=False)
         (self.root / "b.txt").write_bytes((self.root / "a.txt").read_bytes())
         changed = self.scan()
-        coverage = self.check_report(changed, "blocked")
+        coverage = self.check_report(changed, compared_all=False)
         scope = coverage["comparison_scope"]
         self.assertEqual(coverage["evaluated_pair_count"], 0)
         self.assertEqual(scope["current_candidate_count"], 3)
         self.assertEqual(scope["source"]["relative_paths"], ["b.txt"])
         self.assertEqual(scope["source"]["input_fingerprint"], changed["stage_reuse"]["input_fingerprint"])
-        self.assertEqual(self.check_report(self.scan(), "blocked"), coverage)
+        self.assertEqual(self.check_report(self.scan(), compared_all=False), coverage)
 
         fresh = self.scan(resume=False)
-        self.assertEqual(self.check_report(fresh, "ready")["evaluated_pair_count"], 3)
+        self.assertEqual(self.check_report(fresh, compared_all=True)["evaluated_pair_count"], 3)
         self.assertEqual(fresh["duplicate_content_manifest"]["fuzzy_text_group_count"], 1)
 
     def test_delta_duplicate_paths_and_fingerprints_match_fresh_scan(self):
@@ -76,18 +65,17 @@ class IncrementalTextCoverageTests(unittest.TestCase):
         fresh = self.scan(resume=False)
         for key in ("duplicate_content_groups", "fuzzy_text_duplicate_groups"):
             self.assertEqual(delta[key], fresh[key])
-        for key in ("groups", "fuzzy_text_groups", "group_head_hash", "fuzzy_text_group_head_hash"):
+        for key in ("group_count", "duplicate_file_count", "fuzzy_text_group_count", "fuzzy_text_file_count"):
             self.assertEqual(delta["duplicate_content_manifest"][key], fresh["duplicate_content_manifest"][key])
 
     def test_successive_deletions_keep_the_original_comparison_snapshot(self):
         (self.root / "b.txt").write_bytes((self.root / "a.txt").read_bytes())
         original = self.scan(resume=False)
         source_fp = original["stage_reuse"]["input_fingerprint"]
-        previous_hash = original["duplicate_content_manifest"]["manifest_hash"]
         for count, name in ((2, "b.txt"), (1, "c.txt")):
             (self.root / name).unlink()
             result = self.scan()
-            coverage = self.check_report(result, "blocked")
+            coverage = self.check_report(result, compared_all=False)
             self.assertEqual(coverage["evaluated_pair_count"], 3)
             scope = coverage["comparison_scope"]
             self.assertEqual(scope["source"]["kind"], "full-scan")
@@ -95,25 +83,22 @@ class IncrementalTextCoverageTests(unittest.TestCase):
             self.assertEqual(scope["current_input_fingerprint"], result["stage_reuse"]["input_fingerprint"])
             self.assertEqual(scope["current_candidate_count"], count)
             self.assertTrue(scope["reused_result"])
-            digest = result["duplicate_content_manifest"]["manifest_hash"]
-            self.assertNotEqual(digest, previous_hash)
-            previous_hash = digest
 
-    def test_legacy_delta_reuse_with_unknown_source_is_blocked(self):
+    def test_legacy_delta_reuse_with_unknown_source_is_not_complete(self):
         result = self.scan(resume=False)
         # WHY: The legacy files format marked a delta at the top level and omitted its comparison scope.
         result["incremental_delta"] = {"mode": "delta-merged", "scope_file_count": 0}
         (self.out / "rapidtriage-files.json").write_text(json.dumps(result), encoding="utf-8")
-        coverage = self.check_report(self.scan(), "blocked")
+        coverage = self.check_report(self.scan(), compared_all=False)
         self.assertEqual(coverage["comparison_scope"]["source"]["kind"], "unknown")
         self.assertIsNone(coverage["comparison_scope"]["source"]["input_fingerprint"])
 
-    def test_delta_including_every_current_candidate_can_be_ready(self):
+    def test_delta_including_every_current_candidate_can_be_complete(self):
         self.scan(resume=False)
         for path in self.root.glob("*.txt"):
             path.write_text("new synthetic content for all", encoding="ascii")
         result = self.scan()
-        coverage = self.check_report(result, "ready")
+        coverage = self.check_report(result, compared_all=True)
         self.assertEqual(coverage["evaluated_pair_count"], 3)
         self.assertEqual(coverage["comparison_scope"]["source"]["relative_paths"], ["a.txt", "b.txt", "c.txt"])
 
@@ -130,7 +115,7 @@ class IncrementalTextCoverageTests(unittest.TestCase):
         self.assertEqual(resumed["fuzzy_text_duplicate_groups"], fresh["fuzzy_text_duplicate_groups"])
         self.assertEqual(resumed["fuzzy_text_duplicate_groups"][0]["file_count"], 2)
         for scan in (resumed, fresh):
-            self.assertEqual(self.check_report(scan, "ready")["evaluated_pair_count"], 1)
+            self.assertEqual(self.check_report(scan, compared_all=True)["evaluated_pair_count"], 1)
 
     def test_unchanged_input_rebuilds_files_with_old_coverage_binding(self):
         from rapidtriage.core import run
@@ -165,7 +150,7 @@ class IncrementalTextCoverageTests(unittest.TestCase):
         resumed = self.scan(max_file_count=max_file_count)
         fresh = self.scan(resume=False, max_file_count=max_file_count)
         for scan in (resumed, fresh):
-            self.assertEqual(self.check_report(scan, "ready")["evaluated_pair_count"], 1)
+            self.assertEqual(self.check_report(scan, compared_all=True)["evaluated_pair_count"], 1)
             self.assertEqual(scan["fuzzy_text_duplicate_groups"][0]["file_count"], 2)
         self.assertTrue(resumed["duplicate_content_manifest"]["fuzzy_text_comparison_coverage"]
                         ["comparison_scope"]["covers_current_candidates"])
@@ -182,7 +167,7 @@ class IncrementalTextCoverageTests(unittest.TestCase):
 
         with patch.object(files.text_duplicates, "normalized_text_for_duplicate_candidate", transient_error):
             initial = self.scan(resume=False)
-        coverage = self.check_report(initial, "blocked")
+        coverage = self.check_report(initial, compared_all=False)
         self.assertEqual(coverage["read_error_file_count"], 1)
-        self.assertEqual(self.check_report(self.scan(), "blocked"), coverage)
-        self.assertEqual(self.check_report(self.scan(resume=False), "ready")["read_error_file_count"], 0)
+        self.assertEqual(self.check_report(self.scan(), compared_all=False), coverage)
+        self.assertEqual(self.check_report(self.scan(resume=False), compared_all=True)["read_error_file_count"], 0)

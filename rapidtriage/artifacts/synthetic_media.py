@@ -10,7 +10,7 @@ from ..core.models import ArtifactRecord
 from ._shared import hashed_snapshot
 from ._walk import iter_evidence_paths
 
-PARSER_VERSION = "synthetic-media-deepfake-lens-v1"
+PARSER_VERSION = "synthetic-media-deepfake-lens-v2"
 DEEPFAKE_LENS_MODULE = "deepfake_lens"
 DEEPFAKE_LENS_SCAN_JSON_SCHEMA_VERSION = 1
 # deepfake_lens.core analyze_file only inspects these formats today; keep the
@@ -222,12 +222,6 @@ def build_scan_record(
             "Treat score/band as review ordering only. Confirm with examiner review, "
             "trusted-tool comparison, or a validated forensic workflow before reporting."
         ),
-        "commercial_grade_ready": False,
-        "commercial_grade_blockers": [
-            "deepfake-lens-heuristic-score-not-validated-forensic-classifier",
-            "external-model-sidecar-must-be-pinned-and-provenanced",
-            "known-answer-synthetic-media-corpus-required",
-        ],
         "raw_result": dict(result_payload),
     }
     return ArtifactRecord(

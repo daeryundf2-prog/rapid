@@ -23,6 +23,7 @@ input_count?: number
 text_diff_count?: number
 [k: string]: unknown | undefined
 }
+review_notes?: string[]
 compare_native_capabilities?: {
 [k: string]: boolean | undefined
 }

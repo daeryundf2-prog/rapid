@@ -19,15 +19,13 @@ from ..core.mail_decoding import MAIL_POLICY, part_text
 from ..core.submission import compute_hashes
 from ._walk import sorted_evidence_files
 from .email import (
-    EMAIL_FORMAT_PROFILES,
     EMAIL_REQUIRED_TOOLS_BY_FORMAT,
-    EMAIL_TRUSTED_DIFF_TOOLS,
     attachment_summaries,
     message_body_parts,
     unknown_body_charsets,
 )
 
-EMAIL_EXTERNAL_PARSE_VERSION = "email-external-parser-wrapper-v3"
+EMAIL_EXTERNAL_PARSE_VERSION = "email-external-parser-wrapper-v4"
 EMAIL_EXTERNAL_EVIDENCE_MANIFEST_VERSION = "email-external-parser-evidence-manifest-v1"
 EMAIL_EXTERNAL_EXPORT_REVIEW_PROFILE_VERSION = "email-external-export-review-profile-v1"
 EMAIL_EXTERNAL_REVIEW_MAX_EXPORT_BYTES = 2 * 1024 * 1024
@@ -166,33 +164,16 @@ def run_email_external_parse(
             "path": str(source_path),
             "format": suffix,
             "hashes": source_hashes,
-            "format_profile": EMAIL_FORMAT_PROFILES.get(suffix, {}),
             "header_profile": source_header_profile,
         },
         "selected_tool": selected,
         "tool_availability_matrix": tool_matrix,
         "required_tools": EMAIL_REQUIRED_TOOLS_BY_FORMAT.get(suffix, []),
-        "trusted_tool_families": sorted(EMAIL_TRUSTED_DIFF_TOOLS),
         "execution": execution,
         "exports": exports,
         "export_review_profile": export_review_profile,
         "evidence_manifest": evidence_manifest,
         "validation_checks": validation_checks,
-        "forensic_review": {
-            "review_profile": "email_external_parser_review_profile",
-            "analyst_action": "Attach this JSON, Markdown report, exported-file hashes, and a trusted parser diff before relying on PST/OST/MSG contents.",
-            "source_citation": f"{source_path.name}:{source_hashes['sha256']}",
-            "export_inventory_hash": evidence_manifest["export_inventory_sha256"],
-            "export_review_profile_hash": export_review_profile["profile_sha256"],
-            "external_validation_required": True,
-        },
-        "commercial_uplift_evidence": {
-            "target_items": [36, 55, 81, 85, 90, 95],
-            "passed_checks": [row["id"] for row in validation_checks if row["status"] == "passed"],
-            "failed_or_blocked_checks": [row["id"] for row in validation_checks if row["status"] != "passed"],
-            "evidence_manifest_hash": evidence_manifest["manifest_sha256"],
-            "report_grade_claim": "blocked_until_trusted_diff_attached",
-        },
         "summary": {
             "export_file_count": len(exports),
             "parsed_message_candidate_count": export_review_profile["message_candidate_count"],
@@ -201,12 +182,6 @@ def run_email_external_parse(
             "native_decode_completed": status == "complete",
             "ready_for_trusted_diff": status == "complete" and bool(exports),
         },
-        "commercial_grade_ready": False,
-        "commercial_grade_blockers": [
-            "trusted-libpff-readpst-outlook-diff-required",
-            "broad-mailbox-known-answer-corpus-required",
-            "deleted-item-recovery-validation-required",
-        ],
         "outputs": {"json": str(json_path), "markdown": str(markdown_path), "export_dir": str(export_dir)},
     }
     write_result(payload, json_path)
@@ -515,31 +490,12 @@ def email_external_export_review_profile(
         "message_sample_limit": EMAIL_EXTERNAL_REVIEW_MAX_MESSAGES,
         "truncated_export_count": len(truncated_exports),
         "truncated_exports": truncated_exports[:100],
-        "review_tabs": [
-            "mailbox-export-inventory",
-            "conversation-list",
-            "message-preview",
-            "attachment-inventory",
-            "validation-blockers",
-        ],
         "large_data_controls": {
             "max_export_parse_bytes": EMAIL_EXTERNAL_REVIEW_MAX_EXPORT_BYTES,
             "max_message_samples": EMAIL_EXTERNAL_REVIEW_MAX_MESSAGES,
             "body_preview_chars": EMAIL_EXTERNAL_REVIEW_BODY_PREVIEW_CHARS,
             "metadata_collapsed_by_default": True,
             "open_original_export_file_from_locator": True,
-        },
-        "validation": {
-            "commercial_grade": False,
-            "trusted_diff_required": True,
-            "known_answer_required": True,
-            "deleted_item_recovery_validated": False,
-            "native_pst_ost_msg_decode_complete": False,
-            "blockers": [
-                "trusted-libpff-readpst-outlook-diff-required",
-                "broad-mailbox-known-answer-corpus-required",
-                "pst-ost-msg-native-folder-and-deleted-item-validation-required",
-            ],
         },
     }
     profile["profile_sha256"] = stable_json_sha256(profile)
@@ -722,7 +678,6 @@ def email_external_evidence_manifest(
         "attachment_candidate_count": export_review_profile["attachment_candidate_count"],
         "status": status,
         "validation_check_ids": [row["id"] for row in validation_checks],
-        "report_grade_claim": "blocked_until_trusted_diff_attached",
     }
     manifest["manifest_sha256"] = stable_json_sha256(manifest)
     return manifest
@@ -741,7 +696,7 @@ def render_email_external_parse_markdown(payload: dict[str, object]) -> str:
             f"- Evidence manifest: `{payload['evidence_manifest']['manifest_sha256']}`",
             f"- Export inventory hash: `{payload['evidence_manifest']['export_inventory_sha256']}`",
             "",
-            "This wrapper records external parser evidence; report-grade claims still require trusted diff validation.",
+            "This wrapper records the run of an external parser. Compare its messages with the original mailbox or a second tool before citing them.",
             "",
         ]
     )

@@ -43,9 +43,6 @@ class CatalogCoverageTests(unittest.TestCase):
         details = build_edb_inventory_record(self.database()).details
         for claims in (details["validation_checks"], details["native_validation"]):
             self.assertEqual((claims["ese_catalog_decoded"], claims["row_level_decoding_available"]), (True, False))
-        self.assertNotIn(
-            "row-level-decoding-available", details["search_index_report_grade_assessment"]["validated_strengths"]
-        )
 
     def test_whole_catalog_is_decoded(self) -> None:
         profile = self.probe(pages_read=8)

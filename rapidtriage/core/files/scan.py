@@ -32,11 +32,6 @@ from ..extraction_failures import (
     normalize_relative_key,
     open_existing_listing,
 )
-from ..hash_cache import (
-    HASH_CACHE_GAP_ID,
-    build_hash_cache_manifest,
-    hash_cache_assessment,
-)
 from ..input_root import InputRoot, resolve_input_root
 from ..json_stream import RowSpool, update_rows
 from ..models import FileCandidate
@@ -71,18 +66,12 @@ from .categories import (
 )
 from .deleted_rows import deleted_positions
 from .duplicate_groups import (
-    DEDUPLICATE_CONTENT_GAP_ID,
     build_duplicate_content_groups,
     duplicate_hash_targets,
 )
-from .duplicate_report import (
-    build_duplicate_content_manifest,
-    duplicate_content_core_accuracy_gates,
-    duplicate_detection_assessment,
-)
+from .duplicate_report import build_duplicate_content_manifest
 from .known_good import (
     DEFAULT_KNOWN_GOOD_MAX_HASH_BYTES,
-    DENISTING_GAP_ID,
     apply_known_good_hash_profile,
     load_known_good_hash_feeds,
 )
@@ -96,7 +85,6 @@ from .scan_filters import (
     parse_modified_bound,
 )
 from .signatures import (
-    SIGNATURE_MISMATCH_GAP_ID,
     SignatureScan,
     apply_file_signature_profile,
     scan_file_head,
@@ -227,8 +215,6 @@ def run_files_scan(
         fuzzy_text_groups=duplicates.text_groups,
         fuzzy_profile=duplicates.text_stats,
     )
-    hash_cache_manifest = build_hash_cache_manifest(scope=input_root.root_path.resolve())
-    hash_cache_profile = hash_cache_assessment(cache_manifest=hash_cache_manifest)
     payload = {
         "command": "files",
         "root": str(input_root.root_path),
@@ -266,22 +252,7 @@ def run_files_scan(
         "known_good_suppressed_candidates": known_good_result["suppressed_candidates"],
         "file_signature_profile": signature_profile,
         "signature_mismatch_candidates": signature_result["mismatch_candidates"],
-        "hash_cache_manifest": hash_cache_manifest,
-        "hash_cache_assessment": hash_cache_profile,
         "duplicate_content_manifest": duplicate_content_manifest,
-        "duplicate_detection_assessment": duplicate_detection_assessment(
-            duplicates.groups,
-            duplicate_manifest=duplicate_content_manifest,
-            fuzzy_text_groups=duplicates.text_groups,
-        ),
-        "core_accuracy_gates": [
-            *hash_cache_profile["core_accuracy_gates"],
-            *duplicate_content_core_accuracy_gates(
-                duplicates.groups,
-                fuzzy_text_groups=duplicates.text_groups,
-                duplicate_manifest=duplicate_content_manifest,
-            ),
-        ],
         "duplicate_content_groups": duplicates.groups,
         "fuzzy_text_duplicate_groups": duplicates.text_groups,
         "candidates": candidate_payloads,
@@ -425,12 +396,6 @@ def _files_summary(
         "inventory_count": len(inventory) if inventory is not None else None,
         "inventory_category_counts": dict(inventory_categories) if inventory is not None else None,
         "inventory_note": INVENTORY_NOTE if inventory is not None else None,
-        "commercial_gap_ids": [
-            HASH_CACHE_GAP_ID,
-            DEDUPLICATE_CONTENT_GAP_ID,
-            DENISTING_GAP_ID,
-            SIGNATURE_MISMATCH_GAP_ID,
-        ],
     }
 
 

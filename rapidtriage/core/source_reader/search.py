@@ -143,15 +143,6 @@ def run_source_search(
         "matches": matches,
         "source_locator": source_payload.get("source_locator", {}),
         "source_citation_package": source_payload.get("source_citation_package", {}),
-        "reportability_decision": {
-            "decision": "source-search-hit-is-review-lead-not-standalone-proof",
-            "allowed_use": "current-file-keyword-hit-context",
-            "required_before_report": [
-                "open source-read/source viewer for the same locator",
-                "record review status and analyst note",
-                "cite path plus line/offset and preserve container provenance",
-            ],
-        },
     }
 
 

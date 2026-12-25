@@ -185,7 +185,7 @@ class RustParityTests(unittest.TestCase):
                             ([tuple(pair) for pair in pairs], ratio_pairs, ratio_chars, skipped), accounting(expected)
                         )
 
-    def test_stage_rows_and_manifest_are_byte_identical(self) -> None:
+    def test_stage_rows_are_byte_identical(self) -> None:
         with tempfile.TemporaryDirectory() as tmp:
             root = Path(tmp)
             write_corpus(root, count=40, size=1500, families=5, seed=20261203)
@@ -196,10 +196,6 @@ class RustParityTests(unittest.TestCase):
                 with self.subTest(budget=budget):
                     self.assertGreater(len(python_groups), 0)
                     self.assertEqual(json.dumps(rust_groups, sort_keys=True), json.dumps(python_groups, sort_keys=True))
-                    self.assertEqual(
-                        files.build_duplicate_content_manifest([], fuzzy_text_groups=rust_groups)["manifest_hash"],
-                        files.build_duplicate_content_manifest([], fuzzy_text_groups=python_groups)["manifest_hash"],
-                    )
                     self.assertEqual((rust_stats["engine"], rust_stats["engine_requested"]), ("rust", "rust"))
                     self.assertEqual(python_stats["engine"], "python")
                     self.assertEqual(

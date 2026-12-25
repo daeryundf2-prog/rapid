@@ -142,11 +142,11 @@ artifact_scheduler?: {
 strategy: string
 max_workers: number
 scheduled_count: number
-commercial_gap_ids: string[]
+commercial_gap_ids?: string[]
 manifest?: {
 [k: string]: unknown | undefined
 }
-assessment: {
+assessment?: {
 [k: string]: unknown | undefined
 }
 }
@@ -163,74 +163,8 @@ status: string
 output: string
 [k: string]: unknown | undefined
 }[]
-workflow: {
-profile_version: "run-workflow-contract-v1"
-stage_order: ("ingest" | "extract" | "parse" | "index" | "review" | "report")[]
-stage_count: number
-completed_stage_count: number
-warning_stage_count: number
-blocked_stage_count: number
-pending_stage_count: number
-gui_primary_flow: boolean
-source_type: string
-source_path: string
-analysis_root: string
-read_only: boolean
-resume: boolean
-stage_hash: string
-stage_lookup: {
-[k: string]: "completed" | "warning" | "blocked" | "pending" | undefined
-}
-analyst_checklist_summary: {
-profile_version: "run-workflow-analyst-checklist-summary-v1"
-item_count: number
-ready_count: number
-warning_count: number
-blocked_count: number
-pending_count: number
-severity_counts: {
-[k: string]: number | undefined
-}
-next_actions: {
-stage: string
-status: ("ready" | "warning" | "blocked" | "pending")
-severity: string
-action: string
-}[]
-}
-stages: {
-id: ("ingest" | "extract" | "parse" | "index" | "review" | "report")
-label: string
-title: string
-status: ("completed" | "warning" | "blocked" | "pending")
-ready: boolean
-step_names: string[]
-output_keys: string[]
-handoff_outputs: {
-name: string
-role: string
-recommended_viewer: string
-gui_action: string
-reportability_note: string
-}[]
-analyst_checklist: {
-id: string
-label: string
-status: ("ready" | "warning" | "blocked" | "pending")
-severity: string
-expected_outputs: string[]
-matched_outputs: string[]
-action: string
-}[]
-reused: boolean
-warning_count: number
-warning_messages: string[]
-gui: {
-primary_tab: string
-next_action: string
-large_case_note: string
-}
-}[]
+workflow?: {
+[k: string]: unknown | undefined
 }
 processing: {
 profile_label: string
@@ -240,19 +174,19 @@ overwrite: boolean
 resume: boolean
 reused_output_count: number
 reused_outputs: string[]
-incremental_indexing: {
+incremental_indexing?: {
 [k: string]: unknown | undefined
 }
-checkpoint_resume: {
+checkpoint_resume?: {
 [k: string]: unknown | undefined
 }
-parser_crash_isolation: {
+parser_crash_isolation?: {
 [k: string]: unknown | undefined
 }
-memory_cap_enforcement: {
+memory_cap_enforcement?: {
 [k: string]: unknown | undefined
 }
-parallel_parser_scheduler: {
+parallel_parser_scheduler?: {
 [k: string]: unknown | undefined
 }
 preview_sandboxing?: {
@@ -261,10 +195,10 @@ preview_sandboxing?: {
 sqlite_fts_optimization?: {
 [k: string]: unknown | undefined
 }
-functional_large_data_profiles: {
+functional_large_data_profiles?: {
 [k: string]: unknown | undefined
 }
-runtime_defensibility_profiles: {
+runtime_defensibility_profiles?: {
 [k: string]: unknown | undefined
 }
 streaming_parser_boundary?: {

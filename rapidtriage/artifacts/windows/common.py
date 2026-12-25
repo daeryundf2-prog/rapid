@@ -11,7 +11,7 @@ from ...core.sqlite_snapshot import (
 )
 from .._coverage import collect_homes
 from ..review import (
-    build_forensic_review,  # noqa: F401 - re-exported for Windows artifact modules.
+    build_forensic_review,  # noqa: F401 - re-exported for the KakaoTalk modules.
 )
 
 WINDOWS_USERS_DIRNAME = "Users"

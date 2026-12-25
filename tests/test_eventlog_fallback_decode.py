@@ -71,10 +71,6 @@ class UnsupportedTokenProfileTests(unittest.TestCase):
         profile = row["evtx_binxml_grammar_coverage_profile"]
         self.assertEqual((profile["unsupported_token_names"], profile["unsupported_token_count"]), (names, len(names)))
         self.assertIn(warning, profile["warnings"])
-        self.assertIn("full-binxml-object-model-not-implemented", profile["commercial_blockers"])
-        satisfied = row["core_accuracy_gates"][0]["satisfied_checks"]
-        self.assertNotIn("known BinXML token coverage", satisfied)
-        self.assertIn("unsupported grammar warning coverage", satisfied)
 
     def test_token_that_stops_the_template_definition_walk(self) -> None:
         (row,) = event_details(file_bytes([undecodable_chunk(1, WHEN, "Alpha", CharRef(0x41))]))

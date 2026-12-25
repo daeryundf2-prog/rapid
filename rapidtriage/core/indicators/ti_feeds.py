@@ -9,10 +9,7 @@ from pathlib import Path
 from urllib.parse import urlparse
 
 from ..audit import compute_sha256
-from ..evidence_text import json_sha256
 from .ti_policy import (
-    IOC_TI_GAP_ID,
-    IOC_TI_TRUSTED_DIFF_BLOCKER_63,
     IndicatorSummaryError,
 )
 from .tokens import (
@@ -50,22 +47,13 @@ def load_ti_feeds(paths: Sequence[Path]) -> tuple[dict[tuple[str, str], dict[str
             "size_bytes": resolved.stat().st_size,
             "indicator_count": 0,
             "local_only": True,
-            "commercial_gap_ids": [IOC_TI_GAP_ID],
             "validation_status": "analyst-feed-provenance-review-required",
         }
-        feed_rows = []
         for row, indicator_type, raw_value in feed_indicators(rows):
             value = normalize_feed_value(indicator_type, raw_value)
             if not value:
                 continue
             feed_source["indicator_count"] = int(feed_source["indicator_count"]) + 1
-            feed_row = build_ti_feed_row(
-                row,
-                indicator_type=indicator_type,
-                value=value,
-                feed_name=str(feed_source["name"]),
-            )
-            feed_rows.append(feed_row)
             feeds[(indicator_type, value)] = {
                 "type": indicator_type,
                 "value": value,
@@ -76,13 +64,8 @@ def load_ti_feeds(paths: Sequence[Path]) -> tuple[dict[tuple[str, str], dict[str
                 "feed_version": str(feed_source["version"]),
                 "feed_path": str(resolved),
                 "note": str(row.get("note") or row.get("description") or "").strip(),
-                "commercial_gap_ids": [IOC_TI_GAP_ID],
                 "validation_status": "analyst-feed-provenance-review-required",
-                "feed_row_hash": feed_row["feed_row_hash"],
             }
-        feed_manifest = build_ti_feed_manifest(feed_source=feed_source, feed_rows=feed_rows)
-        feed_source["ti_feed_manifest"] = feed_manifest
-        feed_source["ti_feed_manifest_hash"] = feed_manifest["manifest_hash"]
         sources.append(feed_source)
     return feeds, sources
 
@@ -153,53 +136,6 @@ def lookup_ti_enrichment(
         if key in enrichment:
             return {**dict(enrichment[key]), "matched_on": matched_on}
     return None
-
-
-def build_ti_feed_row(
-    row: Mapping[str, object],
-    *,
-    indicator_type: str,
-    value: str,
-    feed_name: str,
-) -> dict[str, object]:
-    row_core = {
-        "type": indicator_type,
-        "value": value,
-        "severity": str(row.get("severity") or row.get("risk") or "").strip(),
-        "classification": str(row.get("classification") or row.get("label") or "").strip(),
-        "source": str(row.get("source") or feed_name).strip(),
-        "note_hash": json_sha256({"note": str(row.get("note") or row.get("description") or "").strip()}),
-    }
-    return {**row_core, "feed_row_hash": json_sha256(row_core)}
-
-
-def build_ti_feed_manifest(*, feed_source: Mapping[str, object], feed_rows: Sequence[Mapping[str, object]]) -> dict[str, object]:
-    feed_row_hashes = [str(row.get("feed_row_hash") or "") for row in feed_rows if row.get("feed_row_hash")]
-    manifest_core: dict[str, object] = {
-        "manifest_version": "ioc-ti-feed-manifest-v1",
-        "item_number": 63,
-        "commercial_gap_ids": [IOC_TI_GAP_ID],
-        "feed_name": str(feed_source.get("name") or ""),
-        "feed_version": str(feed_source.get("version") or ""),
-        "feed_path": str(feed_source.get("path") or ""),
-        "feed_sha256": str(feed_source.get("sha256") or ""),
-        "feed_size_bytes": int(feed_source.get("size_bytes") or 0),
-        "indicator_count": int(feed_source.get("indicator_count") or 0),
-        "feed_row_hash_count": len(feed_row_hashes),
-        "feed_row_hashes": feed_row_hashes,
-        "feed_rows_head_hash": json_sha256(feed_row_hashes),
-        "local_only": True,
-        "no_external_calls": True,
-        "validation_status": "analyst-feed-provenance-review-required",
-        "blockers": [
-            "signed-feed-package-validation",
-            "stix-taxii-import",
-            "confidence-decay-workflow",
-            IOC_TI_TRUSTED_DIFF_BLOCKER_63,
-        ],
-        "commercial_claim_allowed": False,
-    }
-    return {**manifest_core, "manifest_hash": json_sha256(manifest_core)}
 
 
 # WHY: feed formats name one type differently: STIX 2.1 observables and hash algorithms, MISP attributes, plain spellings.

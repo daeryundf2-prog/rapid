@@ -22,13 +22,11 @@ from .columnar_sidecar import (
     COLUMNAR_ARTIFACTS_SIDECAR_NAME,
     build_columnar_artifacts_sidecar,
 )
-from .constants import PARALLEL_PARSER_SCHEDULER_GAP_ID
 from .feed_archive import FEED_CHANGED_NOTE, verified_feed_outputs
 from .input_preparation import ImageExtraction, image_metadata_output
 from .input_proof import InputProof
-from .memory import memory_cap_source
+from .memory import memory_cap_ledger, memory_cap_source
 from .persist import run_before_resume
-from .preview_sandbox import build_preview_sandbox_run_policy_manifest
 from .progress import RUN_PROGRESS_FILE_NAME
 from .receipt import (
     AUDIT_OUTPUT_SNAPSHOT_NOTE,
@@ -39,9 +37,8 @@ from .receipt import (
     run_tool_build_identity,
     short_read_audit_notes,
 )
-from .scheduler import artifact_scheduler_workers, parallel_parser_scheduler_assessment
+from .scheduler import artifact_scheduler_workers
 from .source import build_run_source_record
-from .sqlite_fts import build_sqlite_fts_run_optimization_manifest
 from .stage_reuse import artifact_records_path
 from .stage_state import RunOptions, RunPaths, StageState
 from .summary import build_run_summary
@@ -104,10 +101,6 @@ def run_report_stage(
         )
 
     outputs = _run_outputs(paths, image_result, results, has_evidence_delta=evidence_delta_manifest is not None)
-    preview_sandbox_policy = build_preview_sandbox_run_policy_manifest(outputs=outputs)
-    write_result(preview_sandbox_policy, paths.preview_sandbox_policy)
-    sqlite_fts_optimization = build_sqlite_fts_run_optimization_manifest(outputs=outputs)
-    write_result(sqlite_fts_optimization, paths.sqlite_fts_optimization)
     if options.columnar_store:
         columnar_sidecar = build_columnar_artifacts_sidecar(outputs=outputs, output_dir=paths.output_dir)
         write_result(columnar_sidecar, paths.output_dir / COLUMNAR_ARTIFACTS_SIDECAR_NAME)
@@ -137,20 +130,13 @@ def run_report_stage(
                 "strategy": "parallel-threaded-deterministic-output",
                 "max_workers": artifact_scheduler_workers(options.profile.artifacts_kinds),
                 "scheduled_count": len(options.profile.artifacts_kinds),
-                "commercial_gap_ids": [PARALLEL_PARSER_SCHEDULER_GAP_ID],
                 "manifest": results.artifact_scheduler,
-                "assessment": parallel_parser_scheduler_assessment(
-                    options.profile.artifacts_kinds,
-                    scheduler_manifest=results.artifact_scheduler,
-                ),
             },
             "parser_crash_isolation_ledger": results.parser_crash_ledger,
             "memory_cap_stage_checks": memory_cap_stage_checks,
-            "preview_sandbox_policy": preview_sandbox_policy,
-            "sqlite_fts_optimization": sqlite_fts_optimization,
         },
         rule_set=options.rule_set,
-        source=build_run_source_record(input_root, image_result=image_result, outputs=outputs),
+        source=build_run_source_record(input_root, image_result=image_result),
         extra_steps=results.extra_steps,
         plan=final_plan,
         case_db_record=results.case_db_record,
@@ -185,12 +171,10 @@ def run_report_stage(
                 "candidates are not validated against unallocated space."
             ),
         }
-    memory_cap_manifest = summary_payload.get("processing", {}).get("memory_cap_enforcement", {}).get(
-        "memory_cap_enforcement_manifest",
-        {},
+    write_result(
+        memory_cap_ledger(memory_cap_bytes=options.effective_memory_cap, stage_checks=memory_cap_stage_checks),
+        paths.memory_cap_ledger,
     )
-    if isinstance(memory_cap_manifest, Mapping):
-        write_result(dict(memory_cap_manifest), paths.memory_cap_ledger)
     # WHY: function-local, because the report reads the plan of this package to word what the artifact steps left out.
     from ..run_report import build_run_report
 
@@ -225,8 +209,6 @@ def _run_outputs(
         "parser_scheduler": paths.scheduler,
         "parser_crash_isolation": paths.parser_crash_ledger,
         "memory_cap_enforcement": paths.memory_cap_ledger,
-        "preview_sandbox_policy": paths.preview_sandbox_policy,
-        "sqlite_fts_optimization": paths.sqlite_fts_optimization,
         "manifest": paths.manifest,
         "docs": paths.docs,
         "files": paths.files,
@@ -393,8 +375,6 @@ def _labelled_outputs(
         ("parser-scheduler", paths.scheduler),
         ("parser-crash-isolation", paths.parser_crash_ledger),
         ("memory-cap-enforcement", paths.memory_cap_ledger),
-        ("preview-sandbox-policy", paths.preview_sandbox_policy),
-        ("sqlite-fts-optimization", paths.sqlite_fts_optimization),
         ("docs-extract-manifest", paths.docs_extract_manifest),
         ("files-extract-manifest", paths.files_extract_manifest),
         ("timeline-json", paths.timeline),

@@ -3,7 +3,6 @@
 from __future__ import annotations
 
 import re
-from collections.abc import Mapping
 from pathlib import Path
 
 from ..audit import compute_sha256
@@ -12,7 +11,6 @@ from ..ewf_chunks import acquisition_error_facts
 from .contract import (
     DIRECT_IMAGE_HASH_LIMIT_BYTES,
     E01_SUFFIXES,
-    stable_manifest_sha256,
 )
 
 try:
@@ -107,115 +105,6 @@ def build_e01_segment_set_profile(source_path: Path) -> dict[str, object]:
         "validation_status": "review-required" if warnings else "sequence-contiguous",
         "commercial_note": "This is filename/segment-order provenance, not native EWF segment-table decoding.",
     }
-
-
-def build_e01_intake_profile(
-    source_path: Path,
-    *,
-    source_integrity: Mapping[str, object] | None = None,
-    segment_set_profile: Mapping[str, object] | None = None,
-    max_hash_bytes: int = DIRECT_IMAGE_HASH_LIMIT_BYTES,
-) -> dict[str, object]:
-    """Describe what the analyst selected before any E01 processing starts.
-
-    This is the GUI/API contract for checklist item #1. It intentionally avoids
-    claiming native EWF parsing; it records the selected source, split-set
-    inventory, bounded hash feasibility, and read-only posture so a user can
-    decide whether to proceed or switch to a trusted export workflow.
-    """
-
-    resolved = source_path.expanduser().resolve()
-    exists = resolved.is_file()
-    supported_extension = is_e01_path(resolved)
-    stat_payload: dict[str, object] = {}
-    if exists:
-        stat_result = resolved.stat()
-        stat_payload = {
-            "size_bytes": stat_result.st_size,
-            "mtime_ns": stat_result.st_mtime_ns,
-        }
-    integrity = dict(source_integrity or (describe_source_integrity(resolved) if exists else {}))
-    segment_profile = dict(
-        segment_set_profile
-        or (
-            build_e01_segment_set_profile(resolved)
-            if exists and supported_extension
-            else {
-                "profile_version": "ewf-segment-set-v1",
-                "selected_segment": str(resolved),
-                "segment_count": 0,
-                "segment_numbers": [],
-                "segments": [],
-                "warnings": ["source image is missing or is not a supported E01/Ex01 path"],
-                "validation_status": "missing-or-unsupported",
-            }
-        )
-    )
-    source_size = int(stat_payload.get("size_bytes") or integrity.get("size") or 0)
-    profile: dict[str, object] = {
-        "profile_version": "e01-intake-profile-v1",
-        "checklist_item": 1,
-        "qc_gap_id": "#1",
-        "source": {
-            "path": str(resolved),
-            "filename": resolved.name,
-            "extension": resolved.suffix.lower(),
-            "exists": exists,
-            "supported_extension": supported_extension,
-            **stat_payload,
-        },
-        "source_signature": {
-            "path": str(resolved),
-            "filename": resolved.name,
-            "size_bytes": source_size,
-            "mtime_ns": stat_payload.get("mtime_ns"),
-            "segment_count": int(segment_profile.get("segment_count") or 0),
-            "selected_segment": segment_profile.get("selected_segment") or str(resolved),
-        },
-        "segment_set_profile": segment_profile,
-        "hash_feasibility": {
-            "preflight_hash_algorithm": integrity.get("hash_algorithm", "sha256"),
-            "preflight_hash_status": integrity.get("hash_status", "not-run"),
-            "preflight_sha256": integrity.get("sha256"),
-            "max_preflight_hash_bytes": max_hash_bytes,
-            "source_size_bytes": source_size,
-            "full_hash_feasible_in_preflight": bool(exists and source_size <= max_hash_bytes),
-            "full_image_hash_required_before_report": True,
-            "acquisition_hash_warning": (
-                "Full source hash was computed in preflight."
-                if integrity.get("hash_status") == "computed"
-                else "Attach an acquisition/full-image hash before report-grade use."
-            ),
-        },
-        "read_only_posture": {
-            "source_open_mode": "read-only",
-            "writes_to_source": False,
-            "writes_to_source_folder": False,
-            "writes_to_stage_or_output_only": True,
-            "operator_warning": "Do not write outputs next to the original evidence image unless the location is a separate working copy.",
-        },
-        "processing_decision": {
-            "can_continue_to_dependency_preflight": bool(exists and supported_extension),
-            "blocked_reason": ""
-            if exists and supported_extension
-            else "Select a readable .E01/.Ex01 first segment before processing.",
-            "next_stage": "dependency-preflight" if exists and supported_extension else "select-supported-e01",
-        },
-        "reportability_decision": {
-            "decision": "intake-ready-for-triage" if exists and supported_extension else "intake-blocked",
-            "allowed_use": "source-selection-and-preflight-context",
-            "not_allowed_use": "native-EWF-parser-completeness-claim",
-            "required_before_report": [
-                "full source/acquisition hash",
-                "segment set inventory",
-                "dependency preflight",
-                "partition selection",
-                "trusted-tool or known-answer validation when making report-grade claims",
-            ],
-        },
-    }
-    profile["manifest_sha256"] = stable_manifest_sha256(profile)
-    return profile
 
 
 def e01_source_signature(path: Path) -> dict[str, object]:

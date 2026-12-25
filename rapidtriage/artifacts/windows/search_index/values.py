@@ -2,18 +2,7 @@
 
 from __future__ import annotations
 
-import re
 from pathlib import PureWindowsPath
-
-
-def normalize_windows_search_path(path: str) -> str:
-    text = str(path or "").strip()
-    if not text:
-        return ""
-    try:
-        return str(PureWindowsPath(text)).lower()
-    except ValueError:
-        return re.sub(r"[\\/]+", "\\\\", text).lower()
 
 
 def normalize_timestamp(value: object) -> str:

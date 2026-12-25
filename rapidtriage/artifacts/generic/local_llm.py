@@ -80,12 +80,6 @@ def collect_local_llm_inventory(root: Path) -> Iterable[ArtifactRecord]:
                 "source_file_mtime": stat_result.get("modified_at", ""),
                 "coverage_status": "local-llm-file-inventory",
                 "validation_required": True,
-                "commercial_grade_ready": False,
-                "commercial_grade_blockers": [
-                    "application-version-and-schema-not-verified",
-                    "prompt-history-db-parser-not-complete",
-                    "model-download-provenance-not-validated",
-                ],
                 "risk_flags": local_llm_risk_flags(path),
             },
         )
@@ -144,12 +138,6 @@ def collect_local_llm_prompt_candidates(
                 ),
                 "coverage_status": "local-llm-prompt-fragment-candidate",
                 "validation_required": True,
-                "commercial_grade_ready": False,
-                "commercial_grade_blockers": [
-                    "local-llm-app-schema-version-not-validated",
-                    "prompt-history-format-not-confirmed",
-                    "conversation-thread-pairing-not-complete",
-                ],
                 "risk_flags": local_llm_prompt_risk_flags(direction, fragment),
             },
         )
@@ -236,12 +224,6 @@ def collect_local_llm_sqlite_prompt_candidates(
                         ),
                         "coverage_status": "local-llm-sqlite-prompt-row-candidate",
                         "validation_required": True,
-                        "commercial_grade_ready": False,
-                        "commercial_grade_blockers": [
-                            "local-llm-app-schema-version-not-validated",
-                            "service-or-app-export-diff-required",
-                            "conversation-thread-pairing-not-complete",
-                        ],
                         "risk_flags": local_llm_prompt_risk_flags(direction, content),
                     },
                 )
@@ -411,11 +393,6 @@ def local_llm_review_profile(*, product: str, direction: str, content: str, sour
             "complete-conversation-thread",
             "message-delivery",
             "model-output-authenticity",
-        ],
-        "report_blockers": [
-            "local-llm-version-fixture-required",
-            "prompt-history-schema-diff-required",
-            "thread-pairing-validation-required",
         ],
     }
 

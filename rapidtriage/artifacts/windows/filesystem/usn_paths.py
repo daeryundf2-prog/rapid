@@ -162,13 +162,7 @@ def usn_bounded_mft_path_correlation(
         "complete_within_bounded_mft_cache": used is not None and used.get("complete_within_bounded_scan") is True,
         "current_mft_path": dict(current or {}),
         "parent_mft_path": dict(parent or {}),
-        "commercial_grade_ready": False,
         "reportability": "bounded-mft-cache-usn-path-candidate",
-        "blockers": [
-            "usn-full-frn-path-cache-required",
-            "usn-complete-journal-ordering-required",
-            "usn-trusted-timeline-diff-required",
-        ],
     }
 
 
@@ -205,11 +199,5 @@ def usn_parent_name_path_candidate(
         "path_candidate": path_candidate,
         "parent_mft_path": dict(parent or {}),
         "cache_entry_count": len(mft_path_cache),
-        "commercial_grade_ready": False,
         "reportability": "bounded-parent-cache-usn-name-path-candidate",
-        "blockers": [
-            "usn-full-frn-path-cache-required",
-            "usn-complete-journal-ordering-required",
-            "usn-trusted-timeline-diff-required",
-        ],
     }

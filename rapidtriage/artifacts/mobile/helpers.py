@@ -4,7 +4,6 @@ import datetime as dt
 import hashlib
 import json
 import re
-import shlex
 import sqlite3
 from collections.abc import Iterable, Mapping, Sequence
 from pathlib import Path
@@ -39,56 +38,6 @@ def discover_vendor_export_manifest(path: Path) -> Path | None:
         if candidate.is_file():
             return candidate
     return None
-
-
-def _mobile_vendor_export_validation_command(
-    command_id: str,
-    argv: Sequence[object],
-    *,
-    purpose: str,
-    expected_output: str,
-    trusted_tool: bool = False,
-    status: str = "pending-run",
-) -> dict[str, object]:
-    clean_argv = [str(item) for item in argv if str(item) != ""]
-    return {
-        "id": command_id,
-        "argv": clean_argv,
-        "command": shlex.join(clean_argv),
-        "purpose": purpose,
-        "expected_output": expected_output,
-        "status": status,
-        "trusted_tool_required": trusted_tool,
-    }
-
-
-def _gap_item_numbers(gap_ids: Sequence[str]) -> list[int]:
-    numbers: list[int] = []
-    for gap_id in gap_ids:
-        value = str(gap_id).strip().removeprefix("#")
-        if value.isdigit():
-            number = int(value)
-            if number not in numbers:
-                numbers.append(number)
-    return numbers
-
-
-def _matrix_item_numbers(rows: Sequence[Mapping[str, object]], fallback: Sequence[int]) -> list[int]:
-    numbers = set(fallback)
-    for row in rows:
-        item_number = row.get("item_number")
-        if isinstance(item_number, int):
-            numbers.add(item_number)
-        row_numbers = row.get("item_numbers")
-        if isinstance(row_numbers, Sequence) and not isinstance(row_numbers, (str, bytes)):
-            numbers.update(int(number) for number in row_numbers if isinstance(number, int))
-    return sorted(numbers)
-
-
-def _mobile_matrix_status(observed: bool) -> str:
-    if observed:
-        return "observed-validation-required"
-    return "supported-not-observed"
 
 
 def normalize_keys(row: Mapping[str, object]) -> dict[str, object]:
@@ -223,11 +172,6 @@ def mobile_location_review_profile(
             "device-owner-present",
             "continuous-route",
         ],
-        "report_blockers": [
-            "source-app-schema-fixture-required",
-            "timezone-and-clock-skew-validation-required",
-            "map-provider-independent-review-required",
-        ],
     }
 
 
@@ -257,11 +201,6 @@ def mobile_health_review_profile(metric_type: str, metric_value: str) -> dict[st
             "medical-grade-measurement",
             "continuous-activity",
         ],
-        "report_blockers": [
-            "health-app-schema-version-required",
-            "device-timezone-validation-required",
-            "source-device-attribution-required",
-        ],
     }
 
 
@@ -277,11 +216,6 @@ def mobile_screen_time_review_profile(app_name: str, duration_present: bool, scr
             "specific-person-using-device",
             "foreground-app-content-viewed",
             "complete-screen-time-history",
-        ],
-        "report_blockers": [
-            "digital-wellbeing-screen-time-schema-fixture-required",
-            "timezone-and-device-clock-validation-required",
-            "app-identity-corroboration-required",
         ],
     }
 
@@ -557,74 +491,6 @@ def row_validation_checks(
     return checks
 
 
-def mobile_commercial_gap_ids(artifact_type: str, source_tool: str) -> list[str]:
-    if artifact_type in {"ios-backup-file", "ios-backup-source", "ios-backup-metadata"}:
-        return ["#27"]
-    if artifact_type == "ios-keychain-inventory":
-        return ["#28"]
-    if source_tool in {"cellebrite", "xry", "graykey", "axiom"} or artifact_type.startswith("mobile-"):
-        return ["#26"]
-    return ["#26"]
-
-
-def mobile_validation_matrix(
-    *,
-    artifact_type: str,
-    source_tool: str,
-    validation_checks: Mapping[str, object],
-    source_hashes: Mapping[str, object],
-) -> list[dict[str, object]]:
-    return [
-        {
-            "id": "source-hash-present",
-            "label": "Source export or database hash is recorded",
-            "passed": bool(source_hashes.get("sha256")),
-            "severity": "critical",
-        },
-        {
-            "id": "source-tool-detected",
-            "label": "Source tool or acquisition family is identified",
-            "passed": bool(source_tool),
-            "severity": "medium",
-        },
-        {
-            "id": "core-fields-normalized",
-            "label": "Core artifact fields are normalized into reviewable output",
-            "passed": bool(validation_checks.get("has_required_field_candidate")),
-            "severity": "high",
-        },
-        {
-            "id": "vendor-settings-verified",
-            "label": "Vendor export settings, parser version, and original acquisition hash are verified",
-            "passed": bool(validation_checks.get("vendor_export_settings_verified"))
-            and bool(validation_checks.get("original_acquisition_hash_verified")),
-            "severity": "critical",
-        },
-        {
-            "id": "protected-data-boundary",
-            "label": "Protected/encrypted secrets are not exposed without explicit validated workflow",
-            "passed": not bool(validation_checks.get("secrets_extracted")),
-            "severity": "critical",
-        },
-        {
-            "id": "known-answer-mobile-validation",
-            "label": "Parser behavior is validated against mobile known-answer corpora",
-            "passed": False,
-            "severity": "critical",
-        },
-    ]
-
-
-def mobile_artifact_goal(artifact_type: str) -> str:
-    if artifact_type.startswith("ios-backup"):
-        return "iOS backup Manifest.db/plist inventory and authorized backup pivot evidence"
-    if artifact_type == "ios-keychain-inventory":
-        return "iOS keychain redacted inventory with strict protected-data boundary"
-    if artifact_type.startswith("mobile-"):
-        return "Vendor mobile export row normalization for messages, apps, contacts, calls, files, media and browser data"
-    return "Mobile export artifact review"
-
-
 def source_validation_checks(
     source_format: str,
     source_tool: str,
@@ -657,23 +523,6 @@ def compute_file_sha256(path: Path) -> str:
     with path.open("rb") as handle:
         update_digests(handle, digest)
     return digest.hexdigest()
-
-
-def mobile_export_blockers(source_tool: str) -> list[str]:
-    return [
-        f"{source_tool} schema coverage is heuristic and fixture-backed only for common CSV/JSON exports.",
-        "Original device/acquisition hashes, extraction settings, and vendor parser version must be independently recorded.",
-        "Deleted records, encrypted app stores, and proprietary package semantics are not fully validated.",
-    ]
-
-
-def chat_app_blockers(service: str) -> list[str]:
-    label = service or "chat app"
-    return [
-        f"{label} parsing is limited to authorized exports/backups and heuristic CSV/JSON/SQLite inventory.",
-        "App-specific encrypted stores, deleted records, schema-version drift, and attachment recovery are not fully validated.",
-        "Original device/acquisition hashes, export settings, app version, timezone, and account ownership must be independently verified.",
-    ]
 
 
 def chat_app_gap_ids(service: str) -> list[str]:

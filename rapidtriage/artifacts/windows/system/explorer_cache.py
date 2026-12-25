@@ -63,14 +63,6 @@ def collect_explorer_cache_artifacts(root: Path) -> Iterable[ArtifactRecord]:
                     "property, and a trusted thumbnail-cache diff is still required before report-grade "
                     "image-viewing conclusions."
                 ),
-                "commercial_grade_ready": False,
-                "commercial_grade_blockers": (
-                    ([] if decoded_entries else ["thumbnail-cache-entry-decoder-produced-no-image"])
-                    + [
-                        "thumbnail-cache-source-path-correlation-required",
-                        "thumbnail-cache-known-answer-corpus-required",
-                    ]
-                ),
             },
         )
         yield from build_explorer_cache_entry_records(
@@ -157,11 +149,6 @@ def build_explorer_cache_entry_records(
                 ),
                 "validation_required": True,
                 "validation_guidance": "CMMM signature windows are review pivots, not full thumbnail-cache entry decoding.",
-                "commercial_grade_ready": False,
-                "commercial_grade_blockers": [
-                    "thumbnail-cache-entry-structure-decoder-required",
-                    "thumbnail-cache-trusted-tool-diff-required",
-                ],
             },
         )
 
@@ -225,11 +212,6 @@ def build_explorer_cache_media_records(
                 ],
                 "validation_required": True,
                 "validation_guidance": "Embedded media signatures inside Explorer cache are bounded candidates; confirm with a full cache decoder and source-file correlation.",
-                "commercial_grade_ready": False,
-                "commercial_grade_blockers": [
-                    "thumbnail-cache-media-extraction-validation-required",
-                    "thumbnail-cache-source-file-correlation-required",
-                ],
             },
         )
 
@@ -390,11 +372,6 @@ def build_thumbcache_entry_records(
                 "The parser did not establish a thumbnail image at this offset. Inspect the decode reason "
                 "and compare the source bytes with a trusted cache parser before drawing conclusions."
             ),
-            "commercial_grade_ready": False,
-            "commercial_grade_blockers": [
-                "thumbnail-cache-source-path-correlation-required",
-                "thumbnail-cache-trusted-tool-diff-required",
-            ],
         }
         if preview:
             details["thumbnail_preview"] = dict(preview)

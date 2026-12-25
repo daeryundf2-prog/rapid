@@ -65,7 +65,6 @@ class ExecutionExportTests(unittest.TestCase):
             ],
         )
         self.assertEqual(rows[1]["values"], {app: later.hex(), "Version": "1", "SequenceNumber": "9"})
-        self.assertEqual(len({row["bam_dam_row_manifest_hash"] for row in rows}), 3)
 
     def test_key_without_programs_keeps_its_row(self) -> None:
         (row,) = self.collect(SID_KEY, ("Version", "dword:00000001"))

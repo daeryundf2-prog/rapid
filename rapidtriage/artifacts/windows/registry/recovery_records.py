@@ -7,14 +7,11 @@ from pathlib import Path
 
 from ....core.models import ArtifactRecord
 from ....core.report_grade import as_mapping
-from ..._shared import sha256_text
 from ..registry_depth import SECRET_PLACEHOLDER
-from .analyst_review import registry_analyst_review_profile
 from .citations import (
     registry_record_source_viewer_locator,
-    registry_report_citation_manifest,
 )
-from .constants import PARSER_VERSION, PROVIDER_NAME, REGISTRY_NATIVE_CAPABILITIES
+from .constants import PARSER_VERSION, PROVIDER_NAME
 from .indicators import registry_cell_risk_flags
 from .mounts import hive_hint_from_path
 from .recovery import (
@@ -25,19 +22,9 @@ from .recovery import (
     registry_key_path_for_node,
     registry_recovery_evidence,
     registry_recovery_identity_profile,
-    registry_recovery_validation_profile,
     registry_value_data_preview,
     registry_value_data_state,
     registry_value_parent_map,
-)
-from .report_grade import (
-    registry_commercial_uplift_evidence,
-    registry_core_accuracy_gates,
-    registry_key_tree_confidence,
-    registry_key_tree_validation_matrix,
-    registry_native_depth_readiness_profile,
-    registry_report_grade_assessment,
-    registry_value_recovery_validation_matrix,
 )
 from .transaction_logs import registry_transaction_replay_profile
 
@@ -54,13 +41,6 @@ def build_registry_deleted_cell_record(
     risk_flags = registry_cell_risk_flags(candidate)
     recovery_evidence = registry_recovery_evidence(candidate, "deleted-or-free-cell")
     recovery_identity_profile = registry_recovery_identity_profile(candidate, recovery_evidence)
-    recovery_profile = registry_recovery_validation_profile(
-        candidate,
-        recovery_evidence,
-        "deleted-or-free-cell",
-        validation_checks=[],
-        recovery_identity_profile=recovery_identity_profile,
-    )
     return ArtifactRecord(
         provider=PROVIDER_NAME,
         artifact_type="registry-deleted-cell-candidate",
@@ -88,7 +68,6 @@ def build_registry_deleted_cell_record(
             "parser_confidence": 0.5 if metadata.get("regf_valid") else 0.2,
             "evidence_strength": "registry-deleted-cell-candidate",
             "registry_recovery_evidence": recovery_evidence,
-            "registry_recovery_validation_profile": recovery_profile,
             "registry_recovery_identity_profile": recovery_identity_profile,
             "validation_required": True,
             "validation_guidance": "Positive-size hive cells can represent free space that still contains old nk/vk structures; validate with a dedicated registry parser before final testimony.",
@@ -179,19 +158,12 @@ def build_registry_key_recovery_records(
             key_path=recovered_key_path,
             value_name="",
             parser_confidence=registry_key_tree_confidence(candidate, path_confidence, regf_valid),
-            validation_matrix=registry_key_tree_validation_matrix(candidate, path_confidence, regf_valid),
-            extra_blocker="deleted-key-parent-chain-independent-validation-required",
             recovery_evidence=recovery_evidence,
             recovery_identity_profile=registry_recovery_identity_profile(
                 candidate,
                 recovery_evidence,
                 recovered_path=recovered_key_path,
             ),
-            identity_fields={"key_path_candidate": recovered_key_path, "name": candidate.get("name", "")},
-            identity_tail={
-                "last_written_at": candidate.get("last_written_at", ""),
-                "parent_cell_offset": candidate.get("parent_cell_offset", 0),
-            },
             validation_guidance="Recovered free nk cells can be stale or partially overwritten; validate with hive allocator state, transaction logs, and a second parser before testimony.",
             row_fields={
                 "key_path_candidate": recovered_key_path,
@@ -270,14 +242,6 @@ def build_registry_value_recovery_records(
             key_path=parent_path,
             value_name=str(candidate.get("name") or ""),
             parser_confidence=0.54 if regf_valid else 0.22,
-            validation_matrix=registry_value_recovery_validation_matrix(
-                candidate,
-                parent_confidence,
-                bool(parent_path),
-                bool(decoded_data),
-                regf_valid,
-            ),
-            extra_blocker="deleted-value-parent-data-independent-validation-required",
             recovery_evidence=recovery_evidence,
             recovery_identity_profile=registry_recovery_identity_profile(
                 candidate,
@@ -286,12 +250,6 @@ def build_registry_value_recovery_records(
                 parent_confidence=parent_confidence,
                 decoded_data_preview="" if secret_withheld else decoded_data,
             ),
-            identity_fields={
-                **value_fields,
-                "decoded_data_preview_sha256": "" if secret_withheld else sha256_text(decoded_data),
-                **parent_fields,
-            },
-            identity_tail={},
             validation_guidance="Recovered free vk cells may be stale, partially overwritten, or unrelated to the nearest key; validate with a second parser and surrounding hive context.",
             row_fields={
                 **value_fields,
@@ -300,6 +258,19 @@ def build_registry_value_recovery_records(
                 **parent_fields,
             },
         )
+
+
+def registry_key_tree_confidence(key_node: Mapping[str, object], path_confidence: str, hive_valid: bool) -> float:
+    score = 0.42 if hive_valid else 0.2
+    if key_node.get("allocation_status") == "allocated":
+        score += 0.12
+    if key_node.get("last_written_at"):
+        score += 0.08
+    if path_confidence == "parent-chain":
+        score += 0.18
+    if key_node.get("value_count"):
+        score += 0.05
+    return min(0.82, round(score, 2))
 
 
 def _recovery_record(
@@ -314,73 +285,18 @@ def _recovery_record(
     key_path: str,
     value_name: str,
     parser_confidence: float,
-    validation_matrix: Sequence[Mapping[str, object]],
-    extra_blocker: str,
     recovery_evidence: Mapping[str, object],
     recovery_identity_profile: Mapping[str, object],
-    identity_fields: Mapping[str, object],
-    identity_tail: Mapping[str, object],
     validation_guidance: str,
     row_fields: Mapping[str, object],
 ) -> ArtifactRecord:
-    """One deleted key or value row (``cell_word``): shared assessments around the kind's own fields."""
+    """One deleted key or value row (``cell_word``): shared fields around the kind's own."""
     hive_hint = hive_hint_from_path(path)
     candidate_kind = f"deleted-or-free-{cell_word}-cell"
     cell_offset = candidate.get("cell_offset", 0)
     allocation_status = candidate.get("allocation_status", "")
     transaction_log_evidence = as_mapping(metadata.get("transaction_log_evidence"))
     risk_flags = registry_cell_risk_flags(candidate)
-    report_grade_assessment = registry_report_grade_assessment(validation_matrix, extra_blockers=[extra_blocker])
-    recovery_profile = registry_recovery_validation_profile(
-        candidate,
-        recovery_evidence,
-        candidate_kind,
-        validation_checks=validation_matrix,
-        transaction_log_evidence=transaction_log_evidence,
-        recovery_identity_profile=recovery_identity_profile,
-    )
-    report_citation_manifest = registry_report_citation_manifest(
-        artifact_type=artifact_type,
-        source_path=source_path,
-        source_hashes=source_hashes,
-        row_identity={
-            "hive_name": path.name,
-            "hive_hint": hive_hint,
-            **identity_fields,
-            "cell_offset": cell_offset,
-            "cell_relative_offset": candidate.get("cell_relative_offset", 0),
-            "hbin_offset": candidate.get("hbin_offset", 0),
-            "allocation_status": allocation_status,
-            "candidate_kind": candidate_kind,
-            "cell_signature": candidate.get("cell_signature", ""),
-            "cell_size": candidate.get("cell_size", 0),
-            **identity_tail,
-            "recovery_identity_hash": recovery_identity_profile["identity_hash"],
-            "allocator_context_hash": recovery_identity_profile["allocator_context_hash"],
-            "allocator_neighbor_context_hash": recovery_identity_profile["allocator_neighbor_context_hash"],
-        },
-        validation_matrix=validation_matrix,
-        report_grade_assessment=report_grade_assessment,
-        transaction_log_evidence=transaction_log_evidence,
-        recovery_profile=recovery_profile,
-        citation_scope=f"deleted-{cell_word}-recovery",
-    )
-    assessed = {
-        **row_fields,
-        "source_path": source_path,
-        "source_hashes": source_hashes,
-        "hive_name": path.name,
-        "hive_hint": hive_hint,
-        "cell_offset": cell_offset,
-        "allocation_status": allocation_status,
-        "candidate_kind": candidate_kind,
-        "validation_matrix": validation_matrix,
-        "report_grade_assessment": report_grade_assessment,
-        "recovery_evidence": recovery_evidence,
-        "recovery_profile": recovery_profile,
-        "recovery_identity_profile": recovery_identity_profile,
-        "transaction_log_evidence": transaction_log_evidence,
-    }
     return ArtifactRecord(
         provider=PROVIDER_NAME,
         artifact_type=artifact_type,
@@ -408,43 +324,13 @@ def _recovery_record(
             "parser_confidence": parser_confidence,
             "evidence_strength": f"registry-deleted-{cell_word}-candidate",
             "registry_recovery_evidence": recovery_evidence,
-            "registry_recovery_validation_profile": recovery_profile,
             "registry_recovery_identity_profile": recovery_identity_profile,
-            "registry_recovery_reportability_decision": recovery_profile["reportability_decision"],
             "registry_transaction_log_evidence": dict(transaction_log_evidence),
             "registry_transaction_replay_profile": registry_transaction_replay_profile(
                 transaction_log_evidence,
                 dirty=bool(metadata.get("dirty")),
             ),
             "validation_required": True,
-            "registry_validation_matrix": validation_matrix,
-            "registry_report_grade_assessment": report_grade_assessment,
-            "registry_report_citation_manifest": report_citation_manifest,
-            "registry_report_citation_manifest_hash": report_citation_manifest["manifest_sha256"],
-            "registry_native_depth_readiness_profile": registry_native_depth_readiness_profile(
-                artifact_scope=f"{cell_word}-recovery-candidate",
-                details=assessed,
-            ),
-            "registry_analyst_review_profile": registry_analyst_review_profile(
-                artifact_type=artifact_type,
-                category="deleted-cell",
-                source_format="registry-hive",
-                hive_name=path.name,
-                hive_hint=hive_hint,
-                key_path=key_path,
-                name=str(candidate.get("name") or ""),
-                risk_flags=risk_flags,
-                validation_required=True,
-                transaction_log_evidence=transaction_log_evidence,
-                report_grade_assessment=report_grade_assessment,
-                recovery_profile=recovery_profile,
-                source_values={**row_fields, "cell_offset": cell_offset},
-            ),
-            "core_accuracy_gates": registry_core_accuracy_gates(assessed),
-            "commercial_uplift_evidence": registry_commercial_uplift_evidence(assessed),
-            "registry_native_capabilities": REGISTRY_NATIVE_CAPABILITIES,
-            "commercial_grade_ready": False,
-            "commercial_grade_blockers": report_grade_assessment["blockers"],
             "validation_guidance": validation_guidance,
             "candidate_kind": candidate_kind,
             **row_fields,

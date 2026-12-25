@@ -222,11 +222,6 @@ def _signature_mismatch_record(
                 "확장자와 파일 내용(매직 헤더/구조)이 일치하지 않습니다. 재할당된 클러스터에 덮어쓴 잔존물, "
                 "의도적 위장, 손상 중 무엇인지 전체 파서와 MFT/USN 타임라인으로 확인한 뒤 보고서에 사용하십시오."
             ),
-            "commercial_grade_ready": False,
-            "commercial_grade_blockers": [
-                "full-file-type-parser-validation-required",
-                "false-positive-extension-policy-required",
-            ],
         },
     )
 

@@ -1,4 +1,4 @@
-"""Browser parser roots, limits, contracts and readiness wording."""
+"""Browser parser roots, limits and warning texts."""
 
 from __future__ import annotations
 
@@ -33,80 +33,7 @@ CHROMIUM_SINGLE_PROFILE_ROOTS: tuple[tuple[str, Sequence[str], Sequence[str]], .
 )
 PROVIDER_NAME = "windows-browser-artifacts"
 FIREFOX_PROFILE_ROOT = ("AppData", "Roaming", "Mozilla", "Firefox", "Profiles")
-PARSER_VERSION = "windows-browser-v11"
-FUNCTIONAL_SOURCE_BATCH_ID = "commercial-uplift-046-050"
-QC_PREP_BROWSER_CACHE_ITEM = 33
-QC_PREP_BROWSER_SESSION_ITEM = 34
-QC_PREP_BROWSER_SECRET_ITEM = 35
-QC_PREP_BROWSER_CACHE_GOAL = "Reconstruct browser cache objects with request/response metadata and validation warnings."
-QC_PREP_BROWSER_SESSION_GOAL = (
-    "Decode browser session, local storage, extension, sync, and IndexedDB stores with profile attribution."
-)
-QC_PREP_BROWSER_SECRET_GOAL = "Keep cookies/passwords/tokens behind lawful authority gates, redaction, and audit logs."
-QC_PREP_BROWSER_CACHE_CONTRACT = {
-    "item_number": QC_PREP_BROWSER_CACHE_ITEM,
-    "goal": QC_PREP_BROWSER_CACHE_GOAL,
-    "implemented_outputs": [
-        "cache store inventory by browser/profile/user with source path and hash samples",
-        "cache presence and truncation metadata in browser-storage-depth manifests",
-        "explicit validation warnings that request/response body/header reconstruction is not complete",
-    ],
-    "commercial_blockers": [
-        "full Chromium/Firefox cache entry schema decoding",
-        "request/response header/body reconstruction",
-        "deleted cache recovery and trusted Hindsight/Velociraptor diffs",
-    ],
-}
-QC_PREP_BROWSER_SESSION_CONTRACT = {
-    "item_number": QC_PREP_BROWSER_SESSION_ITEM,
-    "goal": QC_PREP_BROWSER_SESSION_GOAL,
-    "implemented_outputs": [
-        "session, local storage, extension, sync, cookie, credential, and IndexedDB inventory",
-        "profile attribution for browser, user, profile directory, storage type, relative path, and source locators",
-        "storage-depth manifest with type counts, sensitive counts, and reportability blockers",
-    ],
-    "commercial_blockers": [
-        "browser-version session restore schema decoding",
-        "extension-specific schema validation",
-        "sync engine account/scope semantics",
-        "deleted session recovery known-answer evidence",
-    ],
-}
-QC_PREP_BROWSER_SECRET_CONTRACT = {
-    "item_number": QC_PREP_BROWSER_SECRET_ITEM,
-    "goal": QC_PREP_BROWSER_SECRET_GOAL,
-    "implemented_outputs": [
-        "secret store inventory only; raw values are not serialized or decrypted",
-        "authority profile and per-store manifest with controlled reveal disabled by default",
-        "legal warning, scope review, and audit-log requirements exposed in reportability decisions",
-    ],
-    "commercial_blockers": [
-        "lawful authority record attachment",
-        "controlled reveal audit workflow",
-        "DPAPI/keychain known-answer validation",
-        "trusted secret authority diff evidence",
-    ],
-}
-QC_PREP_AI_TRANSCRIPT_ITEM = 36
-QC_PREP_AI_TRANSCRIPT_GOAL = (
-    "Parse AI service exports and browser traces for ChatGPT, Claude, Gemini, "
-    "Perplexity, and Copilot-style Q/A pairing."
-)
-QC_PREP_AI_TRANSCRIPT_CONTRACT = {
-    "item_number": QC_PREP_AI_TRANSCRIPT_ITEM,
-    "goal": QC_PREP_AI_TRANSCRIPT_GOAL,
-    "implemented_outputs": [
-        "AI service domain detection across browser history and storage fragments",
-        "candidate question/answer pairing with confidence, orphan tracking, and source citations",
-        "candidate and schema validation manifests with source hashes and report blockers",
-    ],
-    "commercial_blockers": [
-        "service-side export/schema-version validation",
-        "provider-specific Q/A schema corpus",
-        "deleted-fragment recovery validation",
-        "trusted ChatGPT/Claude/Gemini/Perplexity/Copilot export diffs",
-    ],
-}
+PARSER_VERSION = "windows-browser-v12"
 MAX_AI_STORAGE_FILES = 80
 MAX_AI_STORAGE_FILE_BYTES = 5 * 1024 * 1024
 MAX_AI_CONVERSATION_ROWS = 200
@@ -119,7 +46,7 @@ MAX_BROWSER_INVENTORY_SAMPLE_FILES = 6
 MAX_BROWSER_INVENTORY_HASH_BYTES = 16 * 1024 * 1024
 MAX_BROWSER_STORAGE_CONTEXT_FILES = 16
 MAX_BROWSER_STORAGE_CONTEXT_BYTES = 256 * 1024
-MAX_BROWSER_TIMELINE_ROWS = 1000
+BROWSER_STORAGE_HEADER_BYTES = 4096
 MAX_BROWSER_DEEP_FILE_HASH_BYTES = 64 * 1024 * 1024
 WEBCACHE_NAMES = {"webcachev01.dat"}
 WEBCACHE_TABLE_MARKERS = {
@@ -233,53 +160,15 @@ BROWSER_SECRET_HANDLING_WARNING = (
     "decrypt or expose secret values from this parser; confirm legal authority and case scope before "
     "opening raw browser stores with any external credential tooling."
 )
-BROWSER_COMMERCIAL_BLOCKERS = [
-    "full-browser-cache-entry-decoding-not-implemented",
-    "cookie-value-decryption-and-legal-opt-in-not-implemented",
-    "extension-schema-and-sync-engine-validation-required",
-    "cross-browser-session-restore-decoding-incomplete",
-    "known-answer-validation-corpus-required",
-]
-BROWSER_NATIVE_CAPABILITIES = {
-    "chromium_history_downloads_sqlite": True,
-    "firefox_places_history": True,
-    "macos_safari_quarantine_downloads": True,
-    "bounded_unified_visit_download_timeline": True,
-    "browser_storage_inventory": True,
-    "ai_service_visit_detection": True,
-    "password_cookie_session_inventory": True,
-    "full_cache_entry_decode": False,
-    "cookie_value_decryption": False,
-    "password_cookie_session_secret_extraction": False,
-    "legal_scope_gate": True,
-    "extension_schema_specific_decode": False,
-    "sync_engine_state_decode": False,
-    "cross_browser_deleted_session_recovery": False,
-    "safari_windows_profile_support": False,
-}
-BROWSER_REPORT_GRADE_BLOCKERS = [
-    "full-browser-cache-entry-decoding-not-implemented",
-    "cookie-value-decryption-and-legal-opt-in-not-implemented",
-    "extension-schema-and-sync-engine-validation-required",
-    "sync-engine-state-validation-required",
-    "cross-browser-session-restore-decoding-incomplete",
-    "cross-browser-timeline-known-answer-corpus-required",
-    "browser-storage-trusted-diff-required",
-    "browser-timeline-trusted-diff-required",
-]
-BROWSER_SECRET_TRUSTED_DIFF_BLOCKER = "browser-secret-authority-diff-required"
-BROWSER_SECRET_REPORT_GRADE_VALIDATION_PLAN_VERSION = "browser-secret-report-grade-validation-plan-v1"
-BROWSER_SECRET_TRUSTED_TOOLS = {
-    "browser-native-store-inventory",
-    "dpapi-known-answer",
-    "keychain-known-answer",
-    "legal-authority-record",
-    "audit-log-export",
-}
-AI_TRANSCRIPT_BLOCKERS = [
-    "service-side-transcript-export-not-validated",
-    "browser-storage-snippet-pairing-is-order-based",
-    "deleted-fragment-recovery-and-schema-versioning-incomplete",
-    "known-answer-validation-corpus-required",
-    "ai-transcript-trusted-export-diff-required",
-]
+AI_TRANSCRIPT_LIMITATIONS = (
+    "Questions and answers are paired by their order in browser storage, not by a conversation id.",
+    "Deleted fragments were not recovered and the service's own export was not compared.",
+)
+AI_STORAGE_READ_LIMITATION = (
+    f"Per profile at most {MAX_AI_STORAGE_FILES} storage files, {MAX_AI_STORAGE_FILE_BYTES:,} bytes of each file and "
+    f"{MAX_AI_CONVERSATION_ROWS} messages are read."
+)
+AI_EXPORT_READ_LIMITATION = (
+    f"Of an export at most {MAX_AI_STORAGE_FILE_BYTES:,} characters, {MAX_AI_CONVERSATION_ROWS} messages (of a JSONL file "
+    f"{MAX_AI_CONVERSATION_ROWS} lines) and, in a ZIP file, {MAX_AI_EXPORT_ARCHIVE_ENTRIES} entries are read."
+)

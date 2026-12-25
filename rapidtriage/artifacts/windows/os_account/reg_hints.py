@@ -274,8 +274,6 @@ def security_secret_value_metadata(name: str, value: str) -> dict[str, object]:
                 "secret contents unless a separate authority-gated decrypt workflow produced audited output."
             ),
         },
-        "commercial_grade_ready": False,
-        "commercial_grade_blockers": ["security-secret-decryption-not-implemented"],
         "validation_note": "SECURITY Policy\\Secrets values are inventoried and hashed, but not decrypted.",
     }
     return metadata

@@ -6,7 +6,6 @@ import datetime as dt
 from collections.abc import Mapping, Sequence
 from pathlib import Path
 
-from ..search_backend import build_search_backend_contract
 from ..search_budget import SearchBudget, resolve_scan_budget_seconds
 from ..search_sources import (
     RUN_SEARCH_SOURCES,
@@ -20,26 +19,13 @@ from .filters import (
     is_known_good_search_match,
     normalize_extensions,
 )
-from .hit_manifests import (
-    build_advanced_search_query_hit_manifest,
-    enrich_unified_search_matches,
-)
 from .matching import (
-    SEARCH_FEATURE_GAP_ID,
     normalize_keywords,
     normalize_search_mode,
     reject_unsafe_regexes,
+    validate_search_queries,
 )
 from .outputs import SearchError, load_run_summary
-from .review_evidence import (
-    SEARCH_NATIVE_CAPABILITIES,
-    advanced_search_profile,
-    build_advanced_search_report_grade_validation_plan,
-    search_commercial_uplift_evidence,
-    search_core_accuracy_gates,
-    search_report_grade_assessment,
-    workbench_search_profile,
-)
 from .sources import (
     MatchLimit,
     search_artifacts,
@@ -149,13 +135,8 @@ def run_unified_search(
     limit_cut = bool(limit) and len(matches) > limit
     if limit:
         matches = matches[:limit]
-    matches = enrich_unified_search_matches(matches, search_options=search_options)
-    query_hit_manifest = build_advanced_search_query_hit_manifest(
-        matches=matches,
-        keywords=normalized,
-        options=search_options,
-        limit=limit,
-    )
+    for index, match in enumerate(matches, start=1):
+        match["search_result_id"] = f"search-hit-{index:06d}"
     source_counts, keyword_counts = _count_matches(matches, normalized)
     payload: dict[str, object] = {
         "command": "search",
@@ -179,8 +160,6 @@ def run_unified_search(
             "known_good_suppressed_count": known_good_search_profile["suppressed_match_count"],
             "document_error_count": len(document_errors),
             "ocr_error_count": len(ocr_errors),
-            "commercial_gap_ids": [SEARCH_FEATURE_GAP_ID],
-            "commercial_grade_ready": False,
         },
         "matches": matches,
         "documents": {
@@ -190,16 +169,8 @@ def run_unified_search(
             "enabled": include_ocr,
             "errors": ocr_errors,
         },
-        **_review_sections(
-            matches,
-            normalized,
-            search_options=search_options,
-            source_counts=source_counts,
-            query_hit_manifest=query_hit_manifest,
-            known_good_search_profile=known_good_search_profile,
-            include_ocr=include_ocr,
-            limit=limit,
-        ),
+        "query_validation": validate_search_queries(normalized, search_mode=normalized_search_mode),
+        "known_good_search_suppression_profile": known_good_search_profile,
     }
     payload["backend"] = backend
     payload["truncated"] = budget.truncated or limit_cut
@@ -308,86 +279,6 @@ def _count_matches(
         for keyword in match.get("matched_keywords", []):
             keyword_counts[str(keyword)] = keyword_counts.get(str(keyword), 0) + 1
     return source_counts, keyword_counts
-
-
-def _review_sections(
-    matches: Sequence[Mapping[str, object]],
-    keywords: Sequence[str],
-    *,
-    search_options: Mapping[str, object],
-    source_counts: Mapping[str, int],
-    query_hit_manifest: Mapping[str, object],
-    known_good_search_profile: Mapping[str, object],
-    include_ocr: bool,
-    limit: int,
-) -> dict[str, object]:
-    """The payload's manifests, validation plan, accuracy gates and reportability evidence."""
-    report_grade = search_report_grade_assessment()
-    advanced_profile = advanced_search_profile(
-        keywords=keywords,
-        matches=matches,
-        options=search_options,
-        include_ocr=include_ocr,
-        limit=limit,
-        query_hit_manifest=query_hit_manifest,
-    )
-    validation_plan = build_advanced_search_report_grade_validation_plan(
-        keywords=keywords,
-        matches=matches,
-        options=search_options,
-        limit=limit,
-        advanced_profile=advanced_profile,
-        query_hit_manifest=query_hit_manifest,
-        trusted_diff=None,
-    )
-    advanced_profile["report_grade_validation_plan_hash"] = validation_plan["validation_plan_sha256"]
-    advanced_profile["report_grade_ready_slot_count"] = validation_plan["ready_slot_count"]
-    advanced_profile["report_grade_blocking_slot_count"] = validation_plan["blocking_slot_count"]
-    core_accuracy_gates = search_core_accuracy_gates(
-        matches=matches,
-        options=search_options,
-        query_hit_manifest=query_hit_manifest,
-        validation_plan=validation_plan,
-    )
-    search_backend_contract = build_search_backend_contract(
-        keywords=keywords,
-        limit=limit,
-        corpus_estimate={
-            "document_rows": len(source_counts),
-            "artifact_rows": len(matches),
-            "target_rows": 1_000_000,
-        },
-    )
-    return {
-        "known_good_search_suppression_profile": known_good_search_profile,
-        "advanced_search_profile": advanced_profile,
-        "advanced_search_query_hit_manifest": query_hit_manifest,
-        "advanced_search_query_hit_manifest_hash": query_hit_manifest["manifest_hash"],
-        "advanced_search_report_grade_validation_plan": validation_plan,
-        "advanced_search_report_grade_validation_plan_hash": validation_plan["validation_plan_sha256"],
-        "search_backend_contract": search_backend_contract,
-        "search_backend_contract_hash": search_backend_contract["contract_hash"],
-        "search_native_capabilities": dict(SEARCH_NATIVE_CAPABILITIES),
-        "workbench_search_profile": workbench_search_profile(
-            matches=matches,
-            source_counts=source_counts,
-            include_ocr=include_ocr,
-            limit=limit,
-            options=search_options,
-            known_good_search_profile=known_good_search_profile,
-        ),
-        "search_report_grade_assessment": report_grade,
-        "core_accuracy_gates": core_accuracy_gates,
-        "commercial_uplift_evidence": search_commercial_uplift_evidence(
-            matches=matches,
-            options=search_options,
-            core_accuracy_gates=core_accuracy_gates,
-            report_grade=report_grade,
-            limit=limit,
-            query_hit_manifest=query_hit_manifest,
-            validation_plan=validation_plan,
-        ),
-    }
 
 
 def scan_unified_matches(

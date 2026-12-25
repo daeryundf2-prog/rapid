@@ -123,7 +123,7 @@ class MailboxPreviewTests(unittest.TestCase):
                     for mail in (first, reply, other)
                 )
             )
-            preview = build_email_preview(mbox, ".mbox", run_id="run-mail")
+            preview = build_email_preview(mbox, ".mbox")
 
         payload = preview["email"]
         messages = payload["messages"]
@@ -171,7 +171,7 @@ class ReviewFindingTests(unittest.TestCase):
                     for mail in mails
                 )
             )
-            return build_email_preview(mbox, ".mbox", run_id="run-mail")["email"]
+            return build_email_preview(mbox, ".mbox")["email"]
 
     def test_reply_stored_before_original_still_runs_first_to_last(self) -> None:
         original = message(

@@ -10,13 +10,14 @@ from pathlib import Path
 from unittest import mock
 
 from rapidtriage.core import case
-from rapidtriage.core.artifact_profiles import hoist_constant_blocks
+from rapidtriage.core.artifact_profiles import expand_profile, hoist_constant_blocks
 from rapidtriage.core.case_db import CaseDatabase, run_search_rows
 from rapidtriage.core.case_db.audit_trail.audit_chain import build_audit_integrity_chain
 from rapidtriage.core.case_db.helpers import SHARED_DETAILS_KEY
 from rapidtriage.core.case_db.run_locator import RunLocatorIndex
 from rapidtriage.core.case_db.schema import encode_artifact_data
 from rapidtriage.core.evidence_text import json_text
+from rapidtriage.core.review_carryover import carry_review_decisions, resume_bookmarks
 from rapidtriage.core.run.persist import (
     CASE_DB_FILE_NAME,
     build_run_case_db,
@@ -69,14 +70,16 @@ class ResumeReviewLinkTests(unittest.TestCase):
         self.assertEqual(record["status"], "completed", record.get("error"))
         return record
 
-    def make_old_import(self) -> None:
-        """The case DB as a version before import revisions wrote it."""
+    def make_old_import(self, *, row_digests: bool = True) -> None:
+        """The case DB as a version before import revisions wrote it; still older ones kept no digest of a whole row."""
         with self.database.connect() as connection:
             connection.execute("DELETE FROM schema_info WHERE key LIKE 'import_revision:%' OR key LIKE 'run_rows_sha256:%'")
             for table in ("file_row_index_1", "event_row_index_1", "event_row_chunk_1"):
                 connection.execute(f"DROP TABLE {table}")
             for row_id, stored, _compressed in list(run_search_rows._stored_artifacts(connection, 1)):
                 self.assertTrue(stored.pop(SHARED_DETAILS_KEY))
+                if not row_digests:
+                    self.assertTrue(stored.pop("indexed_row_sha256"))
                 stub, blob, codec = encode_artifact_data(json_text(stored, sort_keys=True), locator=stored["source_locator"])
                 connection.execute("UPDATE artifact SET data_json = ?, data_blob = ?, data_codec = ? WHERE id = ?", (stub, blob, codec, row_id))
 
@@ -211,6 +214,150 @@ class ResumeReviewLinkTests(unittest.TestCase):
         self.assertEqual(self.persist()["review_marks"], {"linked": 1, "not_linked": []})
         self.assertEqual(self.row_of(target), self.visits[1])
 
+    def bookmark(self, *places: tuple[str, str]) -> None:
+        case_json = self.output_dir / "rapidtriage-case.json"
+        with mock.patch.object(case, "load_source_payload", read_rows):
+            for name, pointer in places:
+                case.save_case_payload(case_json, case.create_or_update_case_payload(case_json, source_path=Path(self.outputs[name]), source_pointer=pointer, note="n"))
+
+    def resumed_bookmarks(self) -> tuple[list[str], dict[str, str]]:
+        """Where the bookmarks stand after a resume, and why the others were not followed."""
+        with mock.patch("rapidtriage.core.review_carryover.resume_bookmarks.load_source_payload", read_rows):
+            record = self.persist()
+        reasons = {entry["from"]: entry["reason"] for entry in record.get("bookmarks", {}).get("not_moved", [])}
+        return [item["reference"]["pointer"] for item in read_json(self.output_dir / "rapidtriage-case.json")["bookmarks"]], reasons
+
+    def use_earlier_result(self) -> None:
+        """Visits that share one nested payload and carry the blocks an earlier release wrote."""
+        for number, visit in enumerate(self.visits):
+            visit["details"].update(
+                {"parser_version": "v1", "core_accuracy_gates": [{"gap_id": "#1", "row": number}], "source_profile": {"user": "kim"}, "visit": {"order": number}}
+            )
+        self.persist()
+
+    def written_now(self, visits: list[dict[str, object]]) -> list[dict[str, object]]:
+        return [{**row, "details": {**{key: value for key, value in row["details"].items() if key != "core_accuracy_gates"}, "parser_version": "v2"}} for row in visits]
+
+    def test_a_bookmark_inside_a_row_follows_its_row(self) -> None:
+        for how in ("equal", "stripped", "moved", "stripped and moved"):
+            with self.subTest(how):
+                self.setUp()
+                self.use_earlier_result()
+                self.bookmark(*(("artifacts_browser", f"/artifacts/1/details{below}") for below in ("", "/visit", "/source_profile")))
+                if "stripped" in how:
+                    self.visits = self.written_now(self.visits)
+                if "moved" in how:
+                    self.visits = [self.visits[2], self.visits[0], self.visits[1]]
+                place = 2 if "moved" in how else 1
+                expected = [f"/artifacts/{place}/details{below}" for below in ("", "/visit", "/source_profile")]
+                self.assertEqual(self.resumed_bookmarks(), (expected, {}))
+                self.assertEqual(self.resumed_bookmarks(), (expected, {}))
+                # WHY: provenance: a value a later parser adds to the row leaves the object below it as it was reviewed.
+                self.visits = [{**row, "details": {**row["details"], "typed_count": 4}} for row in self.visits]  # type: ignore[dict-item]
+                pointers, reasons = self.resumed_bookmarks()
+                self.assertEqual((pointers, reasons), (expected, {expected[0]: resume_bookmarks._NESTED_CHANGED}))
+
+    def test_a_bookmark_inside_a_row_stays_when_its_content_is_not_there(self) -> None:
+        self.use_earlier_result()
+        places = ["/artifacts/0/details", "/artifacts/1/details/visit", "/artifacts/2/details/core_accuracy_gates/0", "/artifacts/2/details/source_profile"]
+        self.bookmark(*(("artifacts_browser", place) for place in places))
+        self.visits = self.written_now(self.visits)
+        self.visits[0]["details"]["typed_count"] = 4  # type: ignore[index]
+        del self.visits[1]["details"]["visit"]  # type: ignore[union-attr]
+        pointers, reasons = self.resumed_bookmarks()
+        self.assertEqual(pointers, places)
+        self.assertEqual(
+            reasons,
+            {places[0]: resume_bookmarks._NESTED_CHANGED, places[1]: resume_bookmarks._NESTED_GONE, places[2]: resume_bookmarks._RETIRED_BLOCK},
+        )
+        # WHY: provenance: the row now at this position was never reviewed, so a later resume must not start from it.
+        self.visits.reverse()
+        pointers, reasons = self.resumed_bookmarks()
+        self.assertEqual(pointers, [*places[:3], "/artifacts/0/details/source_profile"])
+        self.assertEqual(set(reasons.values()), {resume_bookmarks._LEFT_BEHIND})
+
+    def test_a_bookmark_does_not_stay_on_another_row_with_the_same_nested_object(self) -> None:
+        self.use_earlier_result()
+        self.bookmark(("artifacts_browser", "/artifacts/1/details/source_profile"))
+        self.visits = [self.visits[0], self.visits[2]]
+        pointers, reasons = self.resumed_bookmarks()
+        self.assertEqual((pointers, reasons), (["/artifacts/1/details/source_profile"], {"/artifacts/1/details/source_profile": resume_bookmarks._NO_ROW}))
+
+    def test_marks_on_files_documents_and_events_follow_resume_and_replay(self) -> None:
+        for how in ("resume", "replay"):
+            with self.subTest(how):
+                self.setUp()
+                texts = self.output_dir.parent / "evidence"
+                texts.mkdir()
+                for name in "abc":
+                    (texts / f"{name}.txt").write_text(f"text of {name}", encoding="utf-8")
+                documents = [{"path": str(texts / f"{name}.txt"), "kind": "text", "size": 9} for name in "abc"]
+
+                def run(folder: Path, turned: bool, documents: list[dict[str, object]] = documents) -> dict[str, object]:
+                    folder.mkdir(exist_ok=True)
+                    outputs = {}
+                    for name, member, rows in (("files", "candidates", self.files), ("docs", "candidates", documents), ("timeline", "events", self.events)):
+                        outputs[name] = str(folder / f"{name}.json")
+                        Path(outputs[name]).write_text(json.dumps({"command": name, member: rows[::-1] if turned else rows}), encoding="utf-8")
+                    summary = {"root": "C:/", "output_dir": str(folder), "outputs": outputs}
+                    (folder / "rapidtriage-run-summary.json").write_text(json.dumps(summary), encoding="utf-8")
+                    record = build_run_case_db(folder, outputs, root="C:/", input_fingerprint="same")
+                    self.assertEqual(record["status"], "completed", record.get("error"))
+                    return {**summary, "record": record}
+
+                self.outputs = run(self.output_dir, False)["outputs"]  # type: ignore[assignment]
+                places = (("files", "/candidates/0"), ("docs", "/candidates/0"), ("timeline", "/events/0"))
+                targets = [self.mark(*place) for place in places]
+                if how == "resume":
+                    record = run(self.output_dir, True)["record"]
+                    self.assertEqual(record["review_marks"], {"linked": 3, "not_linked": []})  # type: ignore[index]
+                    with self.database.connect() as connection:
+                        index = RunLocatorIndex(connection, self.case_id, self.outputs)
+                        found = [index.locate(*target)["locator"] for target in targets]  # type: ignore[index]
+                else:
+                    folder = self.output_dir.with_name("replay")
+                    summary = run(folder, True)
+                    with mock.patch("rapidtriage.core.review_carryover.rows.load_source_payload", read_json):
+                        carried = carry_review_decisions(
+                            original_output=self.output_dir, recorded_output_dir=str(self.output_dir), recorded_root="C:/", replay_output=folder, replay_summary=summary
+                        )
+                    self.assertEqual([entry.get("reason") for entry in carried["case_db_marks"]], [None] * 3)
+                    found = [entry["replay_locator"] for entry in carried["case_db_marks"]]
+                self.assertEqual(found, ["/candidates/3", "/candidates/2", "/events/2"])
+
+    def test_a_mark_in_an_older_import_follows_a_row_that_records_no_name(self) -> None:
+        for number, visit in enumerate(self.visits):
+            visit["details"] = {"title": "공유제목단어", "bytes_sent": number, "core_accuracy_gates": [{"gap_id": "#1", "row": number}]}
+        self.persist()
+        self.make_old_import()
+        targets = [self.mark("artifacts", f"/artifacts/{number}", "browser") for number in (0, 2)]
+        self.visits = self.written_now(self.visits)
+        self.assertEqual(self.persist()["review_marks"], {"linked": 2, "not_linked": []})
+        self.assertEqual([self.row_of(target) for target in targets], [self.visits[0], self.visits[2]])
+
+    def test_a_bookmark_follows_from_an_import_without_row_digests(self) -> None:
+        places = ["/artifacts/1", "/artifacts/1/details", "/artifacts/1/details/visit"]
+        for how in ("saved after the import", "saved before the import", "shows another row"):
+            with self.subTest(how):
+                self.setUp()
+                self.use_earlier_result()
+                self.make_old_import(row_digests=False)
+                self.bookmark(*(("artifacts_browser", place) for place in places))
+                case_json = self.output_dir / "rapidtriage-case.json"
+                payload = read_json(case_json)
+                for bookmark in payload["bookmarks"]:  # type: ignore[union-attr]
+                    if how == "saved before the import":
+                        bookmark["updated_at"] = "2024-01-01T00:00:00+00:00"
+                    elif how == "shows another row":
+                        bookmark["snapshot"]["path"] = "C:/Other"
+                case_json.write_text(json.dumps(payload), encoding="utf-8")
+                self.visits = self.written_now([self.visits[2], self.visits[0], self.visits[1]])
+                # WHY: the last one is on an unchanged object, whose own digest the new row still has.
+                stay = {"saved after the import": 0, "saved before the import": 3, "shows another row": 2}[how]
+                pointers, reasons = self.resumed_bookmarks()
+                self.assertEqual(pointers, [*places[:stay], *(place.replace("/1", "/2", 1) for place in places[stay:])])
+                self.assertEqual(set(reasons), set(places[:stay]))
+
     def test_a_mark_never_moves_to_the_row_that_took_the_place_of_its_own(self) -> None:
         self.persist()
         gone, moved = self.mark("artifacts", "/artifacts/0", "browser"), self.mark("artifacts", "/artifacts/1", "browser")
@@ -279,6 +426,14 @@ class ResumeReviewLinkTests(unittest.TestCase):
 
 def read_json(path: Path) -> dict[str, object]:
     return json.loads(path.read_text(encoding="utf-8"))
+
+
+def read_rows(path: Path) -> dict[str, object]:
+    """An output as the bookmark reader gives it: every row with the values its type shares."""
+    payload = read_json(path)
+    if payload.get("artifact_type_profiles"):
+        payload["artifacts"] = [expand_profile(row, payload["artifact_type_profiles"]) for row in payload["artifacts"]]  # type: ignore[union-attr, arg-type]
+    return payload
 
 
 if __name__ == "__main__":

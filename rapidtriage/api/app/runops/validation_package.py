@@ -39,43 +39,6 @@ def build_run_validation_package(store: RunJobStore, run_id: str) -> dict[str, o
     review_status = build_run_validation_review_status(case_path)
     warning_inventory = build_run_validation_warning_inventory(summary)
     diff_inventory = build_run_validation_diff_inventory(summary)
-    diff_attached = bool(diff_inventory.get("attached"))
-    diff_pass_count = int(diff_inventory.get("usn_state_replay_diff_pass_count") or 0)
-    trusted_diff_blocker = ""
-    if not diff_attached:
-        trusted_diff_blocker = "trusted-tool-diffs-not-attached"
-    elif diff_pass_count <= 0:
-        trusted_diff_blocker = "trusted-tool-diff-pass-not-established"
-    passed_validation_check_ids = [
-        "run-command-and-request-recorded",
-        "source-integrity-or-limitation-recorded",
-        "output-hash-manifest-recorded",
-        "parser-warning-inventory-recorded",
-        "review-status-inventory-recorded",
-        "package-manifest-hash-recorded",
-    ]
-    if diff_attached:
-        passed_validation_check_ids.append("trusted-tool-diff-output-attached")
-    if diff_pass_count > 0:
-        passed_validation_check_ids.append("trusted-tool-diff-pass-recorded")
-    failed_validation_check_ids = [
-        item
-        for item in [
-            trusted_diff_blocker,
-            "independent-review-not-attached",
-            "real-case-validation-transcripts-required",
-        ]
-        if item
-    ]
-    commercial_grade_blockers = [
-        item
-        for item in [
-            trusted_diff_blocker,
-            "independent-review-not-attached",
-            "operator-signed-validation-transcripts-required",
-        ]
-        if item
-    ]
     limitation_inventory = build_run_validation_limitations(
         source_integrity=source_integrity,
         output_hashes=output_hashes,
@@ -86,7 +49,6 @@ def build_run_validation_package(store: RunJobStore, run_id: str) -> dict[str, o
     package_core: dict[str, object] = {
         "command": "run.validation-package",
         "profile_version": "run-validation-package-v1",
-        "immediate_queue_item": 9,
         "run_id": run_id,
         "job": {
             "status": job.status,
@@ -113,28 +75,6 @@ def build_run_validation_package(store: RunJobStore, run_id: str) -> dict[str, o
         "diff_inventory": diff_inventory,
         "review_status": review_status,
         "limitation_inventory": limitation_inventory,
-        "implemented_controls": {
-            "command_inventory": True,
-            "source_hashes_or_limitation": True,
-            "output_hash_manifest": bool(output_hashes["items"]) or bool(output_hashes["missing"]),
-            "parser_warning_inventory": True,
-            "reviewer_status_inventory": True,
-            "diff_result_inventory": True,
-            "trusted_diff_attached": diff_attached,
-            "trusted_diff_pass_recorded": diff_pass_count > 0,
-            "package_manifest_hash": True,
-            "independent_review_attached": False,
-        },
-        "functional_priority_profile": {
-            "queue_item_number": 9,
-            "batch_id": "functional-priority-001-010",
-            "component": "run-validation-package",
-            "status": "implemented-usable-external-validation-required",
-            "passed_validation_check_ids": passed_validation_check_ids,
-            "failed_validation_check_ids": failed_validation_check_ids,
-        },
-        "commercial_grade_ready": False,
-        "commercial_grade_blockers": commercial_grade_blockers,
     }
     manifest_hash = hashlib.sha256(
         json.dumps(package_core, ensure_ascii=False, sort_keys=True).encode("utf-8", "backslashreplace")

@@ -23,7 +23,7 @@ from ....core.docs import (
     redact_document_text,
 )
 from ....core.evidence_text import quote_path as quote
-from ....core.hash_cache import compute_hashes_fresh, hash_cache_assessment
+from ....core.hash_cache import compute_hashes_fresh
 from ....core.pst.errors import PstError
 from ....core.source_reader import SourceReadError, build_source_locator
 from ....core.source_reader import (
@@ -50,45 +50,7 @@ from ..previews import (
     build_xml_preview,
 )
 from ..sqlite import build_sqlite_preview
-from ..viewer_core import (
-    archived_source_viewer_actions,
-    source_analyst_workbench_profile,
-    source_compare_pin_profile,
-    source_compare_workflow_metadata,
-    source_review_evidence_tray_profile,
-    source_review_workflow_metadata,
-    source_viewer_actions,
-    source_viewer_limitations,
-    source_viewer_sandbox,
-    source_viewer_specialization_profile,
-)
-
-
-def _source_viewer_profiles(
-    run_id: str, source_path: Path, *, suffix: str, mime_type: str, max_chars: int
-) -> dict[str, object]:
-    """The sandbox, specialization, review, compare and workbench blocks of a source preview."""
-    return {
-        "viewer_sandbox": source_viewer_sandbox(source_path, suffix=suffix, mime_type=mime_type, max_chars=max_chars),
-        "source_viewer_specialization_profile": source_viewer_specialization_profile(
-            run_id=run_id,
-            source_path=source_path,
-            suffix=suffix,
-            mime_type=mime_type,
-            max_chars=max_chars,
-        ),
-        "review_evidence_tray_profile": source_review_evidence_tray_profile(run_id=run_id, source_path=source_path),
-        "review_workflow": source_review_workflow_metadata(),
-        "compare_workflow": source_compare_workflow_metadata(),
-        "compare_pin_profile": source_compare_pin_profile(run_id=run_id, source_path=source_path),
-        "analyst_workbench_profile": source_analyst_workbench_profile(
-            run_id=run_id,
-            source_path=source_path,
-            suffix=suffix,
-            mime_type=mime_type,
-            max_chars=max_chars,
-        ),
-    }
+from ..viewer_core import source_viewer_limitations
 
 
 def build_archived_source_api_preview(run_id: str, archive_path: Path, entry_name: str, *, max_chars: int = 20000) -> dict[str, object]:
@@ -144,9 +106,7 @@ def build_archived_source_api_preview(run_id: str, archive_path: Path, entry_nam
         "download_url": f"/api/runs/{run_id}/source-file?path={quoted_archive_path}",
         "metadata_url": f"/api/runs/{run_id}/source-metadata?path={quoted_archive_path}&hash=true",
         "search_url": f"/api/runs/{run_id}/source-search?path={quoted_display_path}",
-        "viewer_actions": archived_source_viewer_actions(run_id, archive_path, display_path),
         "viewer_limitations": viewer_limitations,
-        **_source_viewer_profiles(run_id, archive_path, suffix=suffix, mime_type=mime_type, max_chars=max_chars),
         "preview_type": preview.get("preview_type", "binary"),
         "text": preview.get("text", ""),
         "hex": preview.get("hex", {}),
@@ -174,9 +134,9 @@ def build_archived_source_api_preview(run_id: str, archive_path: Path, entry_nam
             payload["image"].update(entry_image_size(resolve_archive_entry(archive_path, displayed_entry)))
     if suffix in {".eml", ".mbox"}:
         mail = entry_in_memory(resolve_entry_or_raise(archive_path, displayed_entry))
-        payload.update(build_email_preview(mail, suffix, run_id=run_id))
+        payload.update(build_email_preview(mail, suffix))
         payload["viewer_metadata"].update(entry_metadata)
-    if is_msg_file(entry_path) and _add_msg_preview(payload, run_id, resolve_entry_or_raise(archive_path, displayed_entry)):
+    if is_msg_file(entry_path) and _add_msg_preview(payload, resolve_entry_or_raise(archive_path, displayed_entry)):
         payload["viewer_metadata"].update(entry_metadata)
     if suffix in {".json", ".jsonl", ".ndjson"} and preview.get("preview_type") == "text":
         # The entry's own text: the JSON builder masks it (and its parsed strings) and sets `redacted`.
@@ -190,7 +150,7 @@ def build_archived_source_api_preview(run_id: str, archive_path: Path, entry_nam
     return payload
 
 
-def _add_msg_preview(payload: dict[str, object], run_id: str, source: SourceFile) -> bool:
+def _add_msg_preview(payload: dict[str, object], source: SourceFile) -> bool:
     """Show the item of a .msg file as a mail; ``False``, with the reason in ``payload``, when it cannot be read."""
     try:
         held = msg_item_file(source)
@@ -198,7 +158,7 @@ def _add_msg_preview(payload: dict[str, object], run_id: str, source: SourceFile
         reason = f"MSG 파일을 메일로 읽지 못했습니다: {exc}"
         payload["viewer_limitations"] = [reason, *payload["viewer_limitations"]]
         return False
-    payload.update(build_email_preview(held, ".eml", run_id=run_id))
+    payload.update(build_email_preview(held, ".eml"))
     describe_rebuilt_mail(payload, held)
     return True
 
@@ -219,9 +179,7 @@ def build_source_preview(run_id: str, source_path: Path, *, max_chars: int = 200
         "download_url": f"/api/runs/{run_id}/source-file?path={quoted_path}",
         "metadata_url": f"/api/runs/{run_id}/source-metadata?path={quoted_path}",
         "search_url": f"/api/runs/{run_id}/source-search?path={quoted_path}",
-        "viewer_actions": source_viewer_actions(run_id, source_path),
         "viewer_limitations": source_viewer_limitations(source_path, suffix=suffix, mime_type=mime_type, max_chars=max_chars),
-        **_source_viewer_profiles(run_id, source_path, suffix=suffix, mime_type=mime_type, max_chars=max_chars),
         "preview_type": "binary",
         "text": "",
         "truncated": False,
@@ -237,10 +195,10 @@ def build_source_preview(run_id: str, source_path: Path, *, max_chars: int = 200
         },
     }
     if mime_type.startswith("image/"):
-        payload.update(build_image_preview(source_path, image_url=str(payload["download_url"]), run_id=run_id))
+        payload.update(build_image_preview(source_path, image_url=str(payload["download_url"])))
         return payload
     if is_sqlite_candidate(source_path, suffix):
-        payload.update(build_sqlite_preview(source_path, run_id=run_id))
+        payload.update(build_sqlite_preview(source_path))
         return payload
     if suffix in {".json", ".jsonl", ".ndjson"}:
         payload.update(build_json_preview(source_path, suffix))
@@ -252,12 +210,12 @@ def build_source_preview(run_id: str, source_path: Path, *, max_chars: int = 200
         payload.update(build_xml_preview(source_path))
         return payload
     if suffix in {".eml", ".mbox"}:
-        payload.update(build_email_preview(source_path, suffix, run_id=run_id))
+        payload.update(build_email_preview(source_path, suffix))
         return payload
-    if is_msg_file(source_path) and _add_msg_preview(payload, run_id, source_path):
+    if is_msg_file(source_path) and _add_msg_preview(payload, source_path):
         return payload
     if mime_type.startswith(("audio/", "video/")):
-        payload.update(build_media_preview(source_path, mime_type=mime_type, run_id=run_id))
+        payload.update(build_media_preview(source_path, mime_type=mime_type))
         return payload
 
     text = ""
@@ -299,7 +257,7 @@ def build_source_preview(run_id: str, source_path: Path, *, max_chars: int = 200
             "max_chars": max_chars,
         }
         return payload
-    payload.update(build_hex_preview(source_path, run_id=run_id))
+    payload.update(build_hex_preview(source_path))
     return payload
 
 
@@ -413,7 +371,6 @@ def build_source_metadata(source_path: Path, *, include_hashes: bool) -> dict[st
         "mime_type": mime_type,
         "hashes": {},
         "hash_status": "not-requested",
-        "hash_cache_assessment": hash_cache_assessment(scope=source_path.resolve()),
     }
     if include_hashes:
         # WHY: the viewer displays this as the source hash of the evidence; read the bytes now instead of
@@ -421,5 +378,4 @@ def build_source_metadata(source_path: Path, *, include_hashes: bool) -> dict[st
         payload["hashes"] = compute_hashes_fresh(source_path)
         payload["hash_source"] = "fresh-file-read"
         payload["hash_status"] = "computed"
-        payload["hash_cache_assessment"] = hash_cache_assessment(scope=source_path.resolve())
     return payload

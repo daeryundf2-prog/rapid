@@ -13,7 +13,6 @@ from ...core.zip_names import (
 )
 from .._shared import stable_text_or_json_sha256
 from .constants import CLOUD_ARCHIVE_ENTRY_LIMIT, CLOUD_ARCHIVE_PARSE_ENTRY_LIMIT
-from .row_checks import cloud_blockers
 from .scope import CloudExportScope
 
 
@@ -150,19 +149,12 @@ def normalize_cloud_archive(
             "has_required_field_candidate": archive_opened and entry_count > 0,
             "provider_export_schema_validated": False,
             "provider_scope_verified": False,
-            "provider_known_answer_validated": False,
             "original_export_hash_verified": bool(source_hashes.get("sha256")),
             "timezone_semantics_verified": False,
             "json_entry_count": json_entry_count,
             "csv_entry_count": csv_entry_count,
             "product_family_count": len(product_counts),
         },
-        "commercial_grade_blockers": cloud_blockers(service)
-        + [
-            "provider-selected-products-or-workload-scope-manifest-required",
-            "split-archive-completeness-and-password-state-required",
-            "provider-native-export-or-api-diff-required",
-        ],
         "legal_warning": "Provider export archives may contain broad account, tenant, mail, file, and location data. Preserve the original archive hash and verify export scope before reporting.",
         "raw": {
             "archive_name": path.name,
@@ -261,12 +253,6 @@ def build_cloud_archive_manifest(
             "entry_manifest_limit": CLOUD_ARCHIVE_ENTRY_LIMIT,
         },
         "validation_status": "archive-inventoried-scope-validation-required",
-        "commercial_blockers": [
-            "provider-selected-products-or-workload-scope-manifest-required",
-            "split-archive-completeness-and-password-state-required",
-            "provider-native-export-or-api-diff-required",
-            "known-answer-cloud-export-corpus-required",
-        ],
     }
     manifest["manifest_sha256"] = stable_text_or_json_sha256(manifest)
     return manifest

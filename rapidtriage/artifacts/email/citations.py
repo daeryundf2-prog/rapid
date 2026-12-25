@@ -7,11 +7,8 @@ from pathlib import Path
 
 from .._shared import sha256_text, stable_json_sha256
 from .constants import (
-    CONTAINER_SCAN_LIMIT,
     EMAIL_ATTACHMENT_PREVIEW_BYTES,
-    FUNCTIONAL_SOURCE_BATCH_ID,
     MAX_CONTAINER_CANDIDATES,
-    MAX_MBOX_MESSAGES,
 )
 
 
@@ -60,7 +57,6 @@ def email_attachment_source_viewer_locator(
 ) -> dict[str, object]:
     payload: dict[str, object] = {
         "profile_version": "email-attachment-source-viewer-locator-v1",
-        "qc_prep_item": 10,
         "viewer": "source-email-attachment",
         "source_path": str(source_path),
         "source_format": source_format,
@@ -85,18 +81,6 @@ def email_attachment_source_viewer_locator(
         "include_content_default": False,
         "bounded_content_export_only": True,
         "native_pst_ost_msg_supported": False,
-        "required_before_report": [
-            "verify source mailbox hash",
-            "open attachment package endpoint and compare attachment hash",
-            "validate thread/message identity with trusted mailbox parser",
-            "review legal privilege/scope before exporting content",
-        ],
-        "commercial_grade_ready": False,
-        "commercial_grade_blockers": [
-            "trusted-mailbox-attachment-diff-required",
-            "native-pst-ost-msg-attachment-extraction-not-implemented",
-            "deleted-mailbox-attachment-recovery-not-implemented",
-        ],
     }
     payload["locator_sha256"] = stable_json_sha256(payload)
     return payload
@@ -118,7 +102,6 @@ def email_attachment_locator_profile(
     ]
     payload: dict[str, object] = {
         "profile_version": "email-attachment-locator-profile-v1",
-        "qc_prep_item": 10,
         "source_path": str(source_path),
         "source_format": source_format,
         "source_sha256": source_hashes.get("sha256", ""),
@@ -131,12 +114,6 @@ def email_attachment_locator_profile(
         "preview_bytes_per_attachment": EMAIL_ATTACHMENT_PREVIEW_BYTES,
         "endpoint": "/api/runs/{run_id}/source-email-attachment",
         "export_warning": "Attachment content export is bounded and disabled by default; cite hashes and validate mailbox provenance before report-grade use.",
-        "commercial_grade_ready": False,
-        "commercial_grade_blockers": [
-            "trusted-mailbox-attachment-diff-required",
-            "native-pst-ost-msg-attachment-extraction-not-implemented",
-            "deleted-mailbox-attachment-recovery-not-implemented",
-        ],
     }
     payload["profile_sha256"] = stable_json_sha256(payload)
     return payload
@@ -175,7 +152,6 @@ def build_email_expansion_citation_manifest(
                     "source_index": details.get("source_index"),
                     "message_id": str(details.get("message_id") or ""),
                 },
-                "validation_status": "message-citation-candidate",
             }
         )
     attachment_citations = [
@@ -197,10 +173,6 @@ def build_email_expansion_citation_manifest(
     )
     manifest: dict[str, object] = {
         "manifest_version": "email-expansion-citation-manifest-v1",
-        "item_number": 49,
-        "batch_id": FUNCTIONAL_SOURCE_BATCH_ID,
-        "gap_id": "#49",
-        "commercial_gap_ids": ["#36", "#49"],
         "source_format": source_format,
         "source_path": str(source_path),
         "source_sha256": source_hashes.get("sha256", ""),
@@ -212,25 +184,6 @@ def build_email_expansion_citation_manifest(
         "message_citations": message_citations,
         "attachment_citations": attachment_citations,
         "candidate_citations": candidate_citations,
-        "large_data_controls": {
-            "max_mbox_messages": MAX_MBOX_MESSAGES,
-            "container_scan_limit": CONTAINER_SCAN_LIMIT,
-            "max_container_candidates": MAX_CONTAINER_CANDIDATES,
-            "native_mapi_decode_claimed": False,
-            "candidate_rows_bounded": len(candidate_citations) >= MAX_CONTAINER_CANDIDATES,
-        },
-        "review_workflow": {
-            "default_view": "thread-or-candidate-list",
-            "metadata_collapsed_by_default": True,
-            "source_viewer": "email-or-bounded-container",
-            "required_before_report": [
-                "open the original message or trusted mailbox export row before final citation",
-                "validate PST/OST/MSG rows with libpff/readpst/Outlook/Purview or equivalent trusted export",
-                "validate threading, deduplication, attachments, and deleted item semantics with known-answer mailboxes",
-                "review legal privilege and scope before exporting mailbox content",
-            ],
-        },
-        "validation_status": "implemented-validation-required",
     }
     manifest["manifest_sha256"] = stable_json_sha256(manifest)
     return manifest
@@ -278,7 +231,6 @@ def email_attachment_citation(
         **payload,
         "row_hash": stable_json_sha256(payload),
         "source_viewer_locator": locator,
-        "validation_status": "attachment-metadata-citation-candidate",
     }
 
 
@@ -314,7 +266,6 @@ def email_container_candidate_citations(
                         "candidate_index": index,
                         "offset_known": False,
                     },
-                    "validation_status": "bounded-container-candidate",
                 }
             )
     return citations

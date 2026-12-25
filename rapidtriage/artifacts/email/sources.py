@@ -45,7 +45,7 @@ from .constants import (
     SUBJECT_RE,
 )
 from .records import build_mailbox_record, build_message_record
-from .values import bounded_strings, decode_bytes
+from .values import bounded_strings, container_limitations, decode_bytes
 
 
 def plausible_mbox_name(path: Path, root: Path | None = None) -> bool:
@@ -209,7 +209,6 @@ def mbox_rows(
             "parsed_message_count": reader.read,
             "message_limit": MAX_MBOX_MESSAGES,
             "container_decoder": "python-email-bounded-mbox",
-            "commercial_parser_validated": False,
         },
         extra_details={"message_total": reader.total, **extra_details},
     )
@@ -235,9 +234,13 @@ def collect_mail_container(
             return source
         blob, source_hashes = source.read(), source.hashes
     source_hashes = dict(source_hashes)
-    emails = sorted({item.decode("ascii", errors="ignore") for item in EMAIL_RE.findall(blob)})[:MAX_CONTAINER_CANDIDATES]
-    subjects = sorted({decode_bytes(item) for item in SUBJECT_RE.findall(blob) if decode_bytes(item)})[:MAX_CONTAINER_CANDIDATES]
-    strings = bounded_strings(blob)[:MAX_CONTAINER_CANDIDATES]
+    found = {
+        "email": sorted({item.decode("ascii", errors="ignore") for item in EMAIL_RE.findall(blob)}),
+        "subject": sorted({decode_bytes(item) for item in SUBJECT_RE.findall(blob) if decode_bytes(item)}),
+        "string": bounded_strings(blob),
+    }
+    found_counts = {kind: len(values) for kind, values in found.items()}
+    emails, subjects, strings = (values[:MAX_CONTAINER_CANDIDATES] for values in found.values())
     suffix = path.suffix.lower()
     source_format = "msg" if suffix in MSG_SUFFIXES else suffix.lstrip(".")
     mapi_profile = mapi_container_review_profile(
@@ -258,15 +261,17 @@ def collect_mail_container(
             "email_candidate_count": len(emails),
             "subject_candidate_count": len(subjects),
             "bounded_candidate_inventory_present": bool(emails or subjects or strings),
-            "mapi_container_review_profile_emitted": bool(mapi_profile),
             "native_mailbox_decoding_available": False,
-            "commercial_parser_validated": False,
         },
         extra_details={
             "email_candidates": emails,
             "subject_candidates": subjects,
             "string_candidates": strings,
+            **{f"{kind}_candidates_found": count for kind, count in found_counts.items()},
+            "container_candidate_limit": MAX_CONTAINER_CANDIDATES,
+            "container_candidates_truncated": max(found_counts.values()) > MAX_CONTAINER_CANDIDATES,
             **({"mapi_container_review_profile": mapi_profile} if mapi_profile else {}),
+            "legal_limitations": container_limitations(source_format, found_counts),
             "risk_flags": ["mailbox-container-candidate"] + (["email-address-candidates"] if emails else []),
         },
     )
@@ -425,10 +430,4 @@ def mapi_container_review_profile(
         "attachment_extraction_status": "candidate-strings-only",
         "threading_status": "not-reconstructed",
         "recommended_external_validation_tools": EMAIL_REQUIRED_TOOLS_BY_FORMAT.get(source_format, []),
-        "required_before_report": [
-            "repair or re-acquire the PST/OST/MSG, or decode it with libpff/readpst/Outlook/Purview",
-            "diff folder tree, message count, subjects, recipients, timestamps, flags, and attachments against RapidTriage candidates",
-            "validate deleted/recoverable item handling and OST sync-state limitations with known-answer fixtures",
-            "treat these candidate strings as triage hints only until native object decoding and trusted diff pass",
-        ],
     }

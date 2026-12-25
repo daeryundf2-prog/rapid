@@ -84,17 +84,6 @@ def collect_webcachev01_artifacts(root: Path) -> Iterable[ArtifactRecord]:
                     "marker families, URLs, domains, and paths; validate containers/records, timestamps, and deleted "
                     "state with a WebCache ESE decoder before reporting."
                 ),
-                "commercial_grade_ready": False,
-                "commercial_grade_blockers": [
-                    "wininet-container-schema-fixture-required",
-                    "trusted-webcache-parser-diff-required",
-                ]
-                if decoded.rows
-                else [
-                    "webcachev01-ese-catalog-row-decoder-required",
-                    "wininet-container-schema-fixture-required",
-                    "trusted-webcache-parser-diff-required",
-                ],
                 "webcache_decode": decode_summary,
             },
         )

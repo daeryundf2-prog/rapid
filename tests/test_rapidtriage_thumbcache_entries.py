@@ -405,7 +405,6 @@ class ThumbcacheEntryRecordTests(unittest.TestCase):
             )
             self.assertIsNone(decoded["timestamp"])
             self.assertEqual(decoded["timestamp_absent_reason"], "thumbcache-entry-has-no-embedded-timestamp")
-            self.assertFalse(decoded["commercial_grade_ready"])
 
             broken = entries[2].details
             self.assertEqual(broken["decode_status"], "image-decode-failed")
@@ -422,10 +421,6 @@ class ThumbcacheEntryRecordTests(unittest.TestCase):
             self.assertEqual(summary["data_format_counts"]["png"], 3)
             self.assertFalse(summary["source_path_recoverable"])
             self.assertEqual(cache_file.details["coverage_status"], "cache-entries-decoded")
-            self.assertIn(
-                "thumbnail-cache-source-path-correlation-required",
-                cache_file.details["commercial_grade_blockers"],
-            )
 
     def test_invalid_entry_reports_diagnostic_without_image_claim(self) -> None:
         with tempfile.TemporaryDirectory() as temp:

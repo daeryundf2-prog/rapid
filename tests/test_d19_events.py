@@ -161,8 +161,6 @@ class SrumCounterMappingTests(unittest.TestCase):
             ]
         )
         self.assertEqual((details["bytes_sent"], details["bytes_received"], details["bytes_total"]), (4, 100, 104))
-        cited = details["srum_report_citation_manifest"]["row_identity"]["counter_values"]
-        self.assertEqual(cited, {"bytes_sent": 4, "bytes_received": 100, "bytes_total": 104})
         self.assertEqual(details["srum_counter_source_columns"]["bytes_received"], received_column)
 
     def test_native_bytesrecvd_column(self) -> None:
@@ -184,8 +182,7 @@ class SrumCounterMappingTests(unittest.TestCase):
         self.assertEqual(counters["face_time"]["unit"], "source-unit-unverified")
         # Cycle counts are never reported as CPU time.
         self.assertEqual(details["cpu_time"], "")
-        cited = details["srum_report_citation_manifest"]["row_identity"]["counter_values"]
-        self.assertEqual(cited, {"foreground_cycle_time": 90, "background_cycle_time": 10, "face_time": 50})
+        self.assertEqual(counters["face_time"]["value"], 50)
 
 
 def setupapi_section(number: int) -> bytes:

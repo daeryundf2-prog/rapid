@@ -100,7 +100,6 @@ def sqlite_table_payload(
         else "",
         "row_hashes": [row["row_hash"] for row in normalized_rows],
         "truncated": offset + len(normalized_rows) < total_rows,
-        "commercial_gap_ids": ["#54"],
         "report_use_warning": "Use source hash, table locator, and trusted SQLite/schema validation before report-grade use.",
     }
     manifest_hash = stable_json_hash(manifest)
@@ -122,19 +121,6 @@ def sqlite_table_payload(
         "rows": normalized_rows,
         "sqlite_table_locator_manifest": manifest,
         "sqlite_table_locator_manifest_hash": manifest_hash,
-        "core_accuracy_gates": {
-            "component": "source-read-sqlite-table-locator",
-            "satisfied_checks": [
-                "read-only sqlite connection",
-                "identifier allowlist from sqlite_master and pragma_table_info",
-                "bounded row limit enforced",
-                "row-level locator hash emitted",
-            ],
-            "remaining_blockers": [
-                "deleted-row and WAL replay are not implemented in source-read",
-                "trusted sqlite query/schema diff is required before court use",
-            ],
-        },
     }
 
 

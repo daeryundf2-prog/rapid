@@ -33,11 +33,6 @@ from .binxml_decoder import (
 )
 from .binxml_system import decode_evtx_system_section
 from .binxml_tokens import parse_native_evtx_binxml
-from .citations import (
-    native_evtx_recovery_report_citation_manifest,
-    native_evtx_report_citation_manifest,
-    native_evtx_should_emit_recovery_manifest,
-)
 from .constants import (
     EVENTLOG_RECORD_DETAIL_FULL,
     EVENTLOG_RECORD_DETAIL_TRIAGE,
@@ -54,7 +49,6 @@ from .constants import (
     LONE_SURROGATE_CAUTION_LABEL,
     MAX_NATIVE_EVTX_STRINGS,
     NATIVE_EVTX_BINXML_STATUS,
-    NATIVE_EVTX_CAPABILITIES,
     NATIVE_EVTX_GRAMMAR_PROFILE_VERSION,
     NATIVE_EVTX_PARSE_SCOPE,
     NATIVE_EVTX_READER_STRATEGY,
@@ -62,9 +56,6 @@ from .constants import (
 )
 from .evtx_profiles import (
     native_evtx_binxml_grammar_coverage_profile,
-    native_evtx_commercial_readiness_profile,
-    native_evtx_commercial_uplift_evidence,
-    native_evtx_core_accuracy_gates,
     native_evtx_message_rendering_profile,
     native_evtx_native_parse_profile,
     native_evtx_record_provenance,
@@ -101,9 +92,7 @@ from .recovery import (
     native_evtx_recovery_context,
     native_evtx_recovery_evidence,
     native_evtx_recovery_validation_profile,
-    native_evtx_report_grade_assessment,
     native_evtx_validation_checks,
-    native_evtx_validation_matrix,
     native_evtx_validation_reasons,
     native_evtx_validation_required,
 )
@@ -650,14 +639,12 @@ def build_native_evtx_event_record(
             "timestamp_source": fields.timestamp_source,
             "record_header_filetime": header_filetime,
             "evtx_chunk_active": record_state in {EVTX_RECORD_STATE_LIVE, EVTX_RECORD_STATE_SLACK},
-            "evtx_validation_required": validation_required,
             "evtx_validation_reasons": validation_reasons,
             "evtx_validation_guidance": (
                 "Use an EVTX-capable parser export such as EvtxECmd, Hayabusa, Chainsaw, or "
                 "Velociraptor when report-grade Event/System/EventData field fidelity is required."
             ),
             "evtx_validation_checks": native_evtx_validation_checks(integrity, chunk_context, recovery_context, binxml),
-            "evtx_validation_matrix": native_evtx_validation_matrix(integrity, chunk_context, recovery_context, binxml),
             "evtx_binxml_grammar_coverage_profile": grammar_profile,
             "evtx_binxml_grammar_coverage_profile_hash": stable_json_sha256_lossy(grammar_profile),
             "evtx_system_decode": {key: value for key, value in fields.system_decode.items() if key != "value_fields"},
@@ -669,7 +656,6 @@ def build_native_evtx_event_record(
             "evtx_recovery_context": recovery_context,
             "evtx_recovery_evidence": recovery_evidence,
             "evtx_recovery_validation_profile": native_evtx_recovery_validation_profile(recovery_context, recovery_evidence),
-            "evtx_native_capabilities": NATIVE_EVTX_CAPABILITIES,
             "evtx_record_sequence": sequence,
             "validation_required": validation_required,
             "caution_labels": list(recovery_context["caution_labels"]) if validation_required else [],
@@ -691,12 +677,9 @@ def build_native_evtx_event_record(
         details["evtx_lone_surrogate_references"] = lone_surrogates
         details["caution_labels"] = [*details["caution_labels"], LONE_SURROGATE_CAUTION_LABEL]
     details["parser_confidence"] = native_evtx_confidence(details)
-    details["evtx_report_grade_assessment"] = native_evtx_report_grade_assessment(details)
     context.bump("event_count")
     if context.full_detail:
         _add_full_detail_blocks(details)
-    details["commercial_grade_ready"] = details["evtx_report_grade_assessment"]["report_grade_ready"]
-    details["commercial_grade_blockers"] = list(details["evtx_report_grade_assessment"]["blockers"])
     return event_record(path, "eventlog-event", details)
 
 
@@ -875,17 +858,7 @@ def _promoted_field_blocks(promoted: Mapping[str, object]) -> dict[str, object]:
 
 
 def _add_full_detail_blocks(details: dict[str, object]) -> None:
-    """Report, citation and readiness blocks; each reads the blocks added before it."""
+    """Provenance, parse and rendering profiles of the finished row."""
     details["evtx_record_provenance"] = native_evtx_record_provenance(details)
     details["evtx_native_parse_profile"] = native_evtx_native_parse_profile(details)
     details["evtx_message_rendering_profile"] = native_evtx_message_rendering_profile(details)
-    if native_evtx_should_emit_recovery_manifest(details):
-        details["evtx_recovery_report_citation_manifest"] = native_evtx_recovery_report_citation_manifest(details)
-        details["evtx_recovery_report_citation_manifest_hash"] = details["evtx_recovery_report_citation_manifest"][
-            "manifest_sha256"
-        ]
-    details["evtx_commercial_readiness_profile"] = native_evtx_commercial_readiness_profile(details)
-    details["core_accuracy_gates"] = native_evtx_core_accuracy_gates(details)
-    details["commercial_uplift_evidence"] = native_evtx_commercial_uplift_evidence(details)
-    details["evtx_report_citation_manifest"] = native_evtx_report_citation_manifest(details)
-    details["evtx_report_citation_manifest_hash"] = details["evtx_report_citation_manifest"]["manifest_sha256"]

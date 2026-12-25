@@ -87,13 +87,7 @@ def mft_bounded_path_cache_profile(
             }
             for entry in partial_entries[:10]
         ],
-        "commercial_grade_ready": False,
         "reportability": "bounded-mft-path-cache-quality-profile",
-        "blockers": [
-            "mft-full-volume-parent-cache-required",
-            "mft-hardlink-namespace-selection-validation-required",
-            "mft-trusted-path-diff-required",
-        ],
     }
 
 
@@ -182,12 +176,6 @@ def resolve_mft_bounded_path(record_number: int, nodes: Mapping[int, Mapping[str
         ],
         "warnings": warnings,
         "reportability": "bounded-scan-path-candidate",
-        "commercial_grade_ready": False,
-        "blockers": [
-            "mft-full-volume-parent-cache-required",
-            "mft-hardlink-namespace-selection-validation-required",
-            "mft-trusted-path-diff-required",
-        ],
     }
 
 
@@ -222,12 +210,6 @@ def mft_path_reconstruction_profile(
         "full_volume_path_cache_used": False,
         "bounded_parent_cache_used": bool(bounded_path),
         "bounded_parent_path": dict(bounded_path),
-        "commercial_grade_ready": False,
-        "blockers": [
-            "mft-full-volume-parent-cache-required",
-            "mft-hardlink-and-namespace-selection-validation-required",
-            "mft-trusted-path-diff-required",
-        ],
         "safe_report_wording": (
             "Path candidate reconstructed from records available within the bounded native $MFT scan; validate against a full-volume path cache before report-grade use."
             if bounded_path.get("complete_within_bounded_scan")

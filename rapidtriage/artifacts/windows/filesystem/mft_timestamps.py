@@ -174,7 +174,6 @@ def mft_timestamp_stomping_analysis(
         "standard_information_timestamps": dict(si_timestamps),
         "file_name_timestamp_samples": file_name_samples,
         "risk_flags": risk_flags,
-        "validation_required": bool(suspected),
         "reportability": "triage",
         "not_proof_of": [
             "intentional timestamp manipulation without corroborating timeline evidence",
@@ -182,11 +181,6 @@ def mft_timestamp_stomping_analysis(
         ],
         "correlation_targets": ["$UsnJrnl", "$LogFile", "Prefetch", "LNK", "JumpList"],
         "validation_guidance": "Treat $STANDARD_INFORMATION/$FILE_NAME timestamp divergence as an anti-forensics lead. Corroborate with USN, $LogFile, execution artifacts, and trusted tools before final reporting.",
-        "commercial_grade_ready": False,
-        "commercial_grade_blockers": [
-            "usn-logfile-execution-artifact-correlation-required",
-            "trusted-mft-parser-diff-required",
-        ],
     }
 
 

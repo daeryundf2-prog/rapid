@@ -95,6 +95,5 @@ def build_synthetic_media_summary(
         "score_semantics": SYNTHETIC_MEDIA_SCORE_SEMANTICS,
         "score_guidance": SYNTHETIC_MEDIA_SCORE_GUIDANCE,
         "validation_required": bool(scores or scan_error_count),
-        "commercial_claim_allowed": False,
     }
     return {**summary_core, "summary_hash": stable_payload_sha256(summary_core)}

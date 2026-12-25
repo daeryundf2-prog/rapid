@@ -18,19 +18,11 @@ from ....core.recovery import (
 )
 from ..._shared import flag_names
 from ..._walk import sorted_evidence_files
-from ..common import build_forensic_review
 from .constants import NTFS_FILE_ATTRIBUTE_NAMES, PARSER_VERSION, PROVIDER_NAME
 from .source_files import file_hashes, read_prefix
 
 INDX_SCAN_LIMIT = 64 * 1024 * 1024
 INDX_ENTRY_LOCATOR_MIN_BYTES = 0x52  # entry header + $FILE_NAME header: enough to see the entry
-INDX_REPORT_GRADE_BLOCKERS = [
-    "bounded-indx-export-scan-not-full-volume-index-walk",
-    "indx-slack-entry-not-cross-checked-against-mft-record-reuse",
-    "indx-trusted-parser-diff-required",
-]
-
-
 def is_native_indx_path(path: Path) -> bool:
     """A ``$I30`` directory-index export: ``$I30``, ``<directory>_$I30`` / ``.$I30``, or ``*.indx``."""
     name = path.name.lower()
@@ -211,26 +203,11 @@ def build_indx_entry_record(
             "was removed from the node; confirm the deletion and the file's fate against $MFT, $UsnJrnl and "
             "$LogFile, and reparse with INDXParse/MFTECmd before reporting."
         ),
-        "commercial_grade_ready": False,
-        "commercial_grade_blockers": list(INDX_REPORT_GRADE_BLOCKERS),
-    }
-    details["forensic_review"] = build_forensic_review(
-        gap_id="#12",
-        artifact_goal="$I30 directory index entry (deleted file name recovery)",
-        primary_evidence=[
-            f"name={file_name}" if file_name else "",
-            f"region={details['entry_region']}",
-            f"fn_created={created}" if created else "",
-            f"record={details['record_number']}" if details["record_number"] else "",
-        ],
-        validation_required=True,
-        commercial_grade_ready=False,
-        blockers=INDX_REPORT_GRADE_BLOCKERS,
-        caveats=[
+        "legal_limitations": [
             "Slack entries are former index entries; the MFT record they name may have been reused.",
             "Parent path is the exported directory name, not a volume-wide path reconstruction.",
         ],
-    )
+    }
     return ArtifactRecord(
         provider=PROVIDER_NAME,
         artifact_type=ARTIFACT_TYPE_INDX_SLACK if slack else ARTIFACT_TYPE_INDX_ALLOCATED,
@@ -287,28 +264,13 @@ def build_indx_inventory_record(
             "mft_record_cross_check_available": False,
             "full_volume_index_walk_available": False,
         },
-        "commercial_grade_ready": False,
-        "commercial_grade_blockers": list(INDX_REPORT_GRADE_BLOCKERS),
         "validation_guidance": (
             "Bounded $I30 scan: index buffers found by their INDX signature, fixups applied, node slack "
             "carved at 8-byte alignment. Validate recovered names with INDXParse/MFTECmd and correlate "
             "with $MFT/$UsnJrnl before reporting a deletion."
         ),
+        "legal_limitations": ["Only exported $I30 streams are scanned; index buffers inside a raw image are not carved."],
     }
-    details["forensic_review"] = build_forensic_review(
-        gap_id="#12",
-        artifact_goal="$I30 directory index inventory",
-        primary_evidence=[
-            f"directory={directory_name}" if directory_name else "",
-            f"buffers={scan.buffers}",
-            f"allocated={scan.allocated_entries}",
-            f"slack={scan.slack_entries}",
-        ],
-        validation_required=True,
-        commercial_grade_ready=False,
-        blockers=INDX_REPORT_GRADE_BLOCKERS,
-        caveats=["Only exported $I30 streams are scanned; index buffers inside a raw image are not carved."],
-    )
     return ArtifactRecord(
         provider=PROVIDER_NAME,
         artifact_type="indx-file",

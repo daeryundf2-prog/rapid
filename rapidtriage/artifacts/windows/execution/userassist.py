@@ -8,12 +8,12 @@ from pathlib import Path
 
 from ....core.models import ArtifactRecord
 from ..._shared import file_hashes
-from ..common import build_forensic_review
 from ..registry.values import filetime_to_iso_ticks
 from .constants import (
     NTUSER_HIVE_NAME,
     PARSER_VERSION,
     PROVIDER_NAME,
+    USERASSIST_EXECUTION_CAVEAT,
     USERASSIST_GUID_PATH_MAPPINGS,
     USERASSIST_METADATA_NAMES,
 )
@@ -21,9 +21,7 @@ from .hives import collect_hive_records, decode_native_hive
 from .validation import (
     execution_correlation_targets,
     execution_path_risk_flags,
-    execution_report_grade_assessment,
     execution_risk_flags,
-    execution_validation_matrix,
 )
 from .values import looks_like_executable_path, without_userassist_event
 
@@ -98,13 +96,6 @@ def build_userassist_schema_entry_record(
         "correlation_targets": execution_correlation_targets("userassist-entry"),
     }
     source_path = str(path.resolve())
-    validation_matrix = execution_validation_matrix(validation_checks)
-    report_grade = execution_report_grade_assessment(
-        validation_matrix,
-        validation_required=True,
-        gap_ids=["#8"],
-        extra_blockers=["userassist-field-semantics-validation-required"],
-    )
     return ArtifactRecord(
         provider=PROVIDER_NAME,
         artifact_type="userassist-schema-entry",
@@ -149,24 +140,7 @@ def build_userassist_schema_entry_record(
             "evidence_strength": "user-execution-indicator-candidate",
             "validation_required": True,
             "validation_checks": validation_checks,
-            "execution_validation_matrix": validation_matrix,
-            "execution_report_grade_assessment": report_grade,
-            "forensic_review": build_forensic_review(
-                gap_id="#8",
-                artifact_goal="UserAssist entry reconstruction",
-                primary_evidence=[
-                    f"path={display_path}" if display_path else "",
-                    f"run_counter={row.get('run_counter', '')}",
-                    f"timestamp={timestamp}" if timestamp else "",
-                ],
-                validation_required=True,
-                report_grade_assessment=report_grade,
-                caveats=[
-                    "UserAssist records GUI launches via Explorer; focus/run counters and timestamp semantics require trusted-tool confirmation",
-                ],
-            ),
-            "commercial_grade_ready": False,
-            "commercial_grade_blockers": report_grade["blockers"],
+            "execution_caveat": USERASSIST_EXECUTION_CAVEAT,
             "risk_flags": execution_risk_flags("userassist-entry", display_path, {}),
             "risk_score": min(100, len(execution_path_risk_flags(executable_path or display_path)) * 25 + 10),
             "raw_preview": display_path,

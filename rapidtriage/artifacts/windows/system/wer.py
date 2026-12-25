@@ -13,12 +13,8 @@ from ..._walk import iter_evidence_paths
 from ..common import isoformat_from_timestamp
 from .constants import (
     PROVIDER_NAME,
-    WER_REPORT_GRADE_BLOCKERS,
 )
-from .manifest import with_system_deep_parser_manifest
-from .review import (
-    system_review_fields,
-)
+from .source_references import with_source_references
 from .values import parse_key_value_file, preview_text, source_details
 
 WER_ROOTS = (
@@ -39,13 +35,13 @@ def collect_wer_reports(root: Path) -> Iterable[ArtifactRecord]:
         fields = parse_key_value_file(path, limit=None)
         stat_result = path.stat()
         source_hashes = {"sha256": compute_sha256(path)}
-        normalized = normalized_wer_report(path, fields, source_hashes, root=root)
+        normalized = normalized_wer_report(path, fields, root=root)
         yield ArtifactRecord(
             provider=PROVIDER_NAME,
             artifact_type="wer-report",
             path=str(path.resolve()),
             supported=True,
-            details=with_system_deep_parser_manifest("wer", {
+            details=with_source_references("wer", {
                 **source_details(path, "wer"),
                 "event_type": fields.get("EventType", ""),
                 "application": fields.get("AppName", fields.get("FriendlyEventName", "")),
@@ -91,7 +87,7 @@ def wer_signature_fields(fields: Mapping[str, str]) -> dict[str, str]:
 
 
 def normalized_wer_report(
-    path: Path, fields: dict[str, str], source_hashes: Mapping[str, object], *, root: Path
+    path: Path, fields: dict[str, str], *, root: Path
 ) -> dict[str, object]:
     signature = wer_signature_fields(fields)
     app_name = first_field(fields, "AppName", "ApplicationName") or signature.get("application_name", "") or first_field(fields, "FriendlyEventName")
@@ -144,21 +140,7 @@ def normalized_wer_report(
         "cab_id": first_field(fields, "CabId"),
         "problem_signature": wer_problem_signature(fields),
         "validation_required": True,
-        **system_review_fields(
-            "wer",
-            path,
-            source_hashes,
-            validation_checks,
-            gate_evidence={},
-            primary_evidence=[
-                f"application={app_name}",
-                f"fault_module={module_name}",
-                f"exception_code={exception_code}",
-                f"report_id={report_id}",
-            ],
-        ),
-        "commercial_grade_ready": False,
-        "commercial_grade_blockers": WER_REPORT_GRADE_BLOCKERS,
+        "validation_checks": validation_checks,
         "validation_guidance": (
             "Report.wer key/value fields are normalized for triage. Correlate dumps, ReportQueue/ReportArchive state, "
             "cab metadata, and application/event-log timelines before report-grade crash attribution."

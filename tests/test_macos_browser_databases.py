@@ -127,8 +127,7 @@ class FirefoxDownloadTests(_Temp):
             ("https://dl.example/report.zip", r"C:\Users\t\Downloads\report.zip", DOWNLOAD_ADDED.isoformat(), DOWNLOAD_ENDED.isoformat(), "FINISHED"),
         )
         self.assertEqual([r["timestamp"] for r in summary["unified_timeline"] if r["timeline_type"] == "download"], [DOWNLOAD_ADDED.isoformat()])
-        (citation,) = summary["browser_history_download_citation_manifest"]["download_citations"]
-        self.assertEqual((citation["source_table"], citation["source_row_id"]), ("moz_annos", 1))
+        self.assertEqual((download["source_table"], download["source_row_id"]), ("moz_annos", 1))
 
     def test_unreadable_download_details_are_reported_and_the_download_stays(self) -> None:
         with closing(sqlite3.connect(self.places)) as db:

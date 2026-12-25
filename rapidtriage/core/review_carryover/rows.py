@@ -185,7 +185,7 @@ class _Rows:
             row = _without_keys_added_since(row, like)
         normalized = self.normalized(row)
         if suffix:
-            value = resolve_pointer_tokens(row, suffix)
+            value = self._nested(row, suffix)
             if not isinstance(value, dict):
                 raise CaseBookmarkError("artifact bookmark pointer must resolve to a JSON object row")
             event_details = (
@@ -203,6 +203,14 @@ class _Rows:
             # WHY: Different events can contain identical EventData. A nested verdict belongs to its parent row.
             normalized = [normalized, nested]
         return _canonical_json(normalized)
+
+    @staticmethod
+    def _nested(row: object, suffix: list[str]) -> object:
+        """The object ``suffix`` names in ``row``, without the program's statements where it still stands without them."""
+        try:
+            return resolve_pointer_tokens(_without_engine_provenance(row), suffix)
+        except CaseBookmarkError:
+            return resolve_pointer_tokens(row, suffix)
 
     def _normalize(self, value: object, *, event_details: bool = False) -> object:
         if isinstance(value, str):
