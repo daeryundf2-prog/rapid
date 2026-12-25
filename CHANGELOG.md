@@ -2705,8 +2705,9 @@
 - Mail viewer and attachment citation: an attachment of an EML, MSG or MBOX message longer than the 5 MiB parse limit
   (or past the 25 MiB MBOX read limit) no longer gets the size and SHA-256 of the cut part. The citation package
   (`source-email-attachment`) reads the message whole, as the download does, so its size, hashes, citation and proof
-  manifest describe the whole attachment; when that read is not possible it gives no size or hash and marks the
-  attachment `hash_basis: truncated-preview`, `truncated: true`. The viewer's attachment row is marked the same way.
+  manifest describe the whole attachment; a rebuilt MSG item takes the size and SHA-256 stored for the attachment.
+  When neither is possible it gives no size or hash and marks the attachment `hash_basis: truncated-preview`,
+  `truncated: true`. The viewer's attachment row is marked the same way.
 - Media preview and cue citations (`source-media-cue`) hash the media file and its transcript sidecar from a fresh read,
   as hex citations do; the metadata-keyed hash cache gave the old hash for a same-size rewrite whose mtime was restored.
 - Timeline of an image run (E01, raw, virtual disk, ISO/DMG/WIM, mounted image): the plausibility upper bound is the
@@ -2764,11 +2765,12 @@
   branch of `accounts.wer_anomaly`) read the file listing by its path under the scan root. When the evidence sat under
   the examiner's own `Users` folder (`C:\Users\analyst\cases\…`) every listed path started at that folder and the
   flags never fired.
-- `media.live_photo_orphan` compares a HEIC with the listing by its full path, so a phone extraction
-  (`…\private\var\mobile\Media\DCIM\…`) without a `Windows`/`Users` folder is checked too.
+- `media.live_photo_orphan` compares a HEIC with the listing by its full path and only needs a complete listing, so a
+  phone-only extraction (`…\private\var\mobile\Media\DCIM\…`) without a `Windows`/`Users` folder is checked too.
 - `accounts.task_suspicious` no longer flags Windows' own tasks: a ProgramData path (Defender's `MpCmdRun.exe`) is not
-  a reason, as in the other persistence rules, and a LOLBin from System32 under `\Microsoft\Windows\` (Autochk
-  `Proxy`, `StartupAppTask`) is not either.
+  a reason, as in the other persistence rules, and a System32 LOLBin under `\Microsoft\Windows\` (Autochk `Proxy`,
+  `StartupAppTask`) is not either when the DLL it loads is a bare name or under Windows/Program Files. A DLL in
+  ProgramData, a user folder or a UNC share is still flagged.
 - `email.deleted_folder_recent` counts Thunderbird messages expunged in place or deleted in the Gloda index, and
   measures Thunderbird Trash against the newest mail of the account, not of the Trash file.
 - `accounts.profile_anomaly` no longer flags every Windows XP profile: `%SystemDrive%\…` paths are read as drive C.

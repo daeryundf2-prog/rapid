@@ -135,7 +135,11 @@ def describe_rebuilt_mail(payload: dict[str, object], source: MailboxItemFile) -
     messages = email_payload.get("messages") if isinstance(email_payload, dict) else None
     for shown, facts in zip(messages[0]["attachments"] if messages else [], source.stored):
         shown.update({key: value for key, value in facts.items() if key != "omitted"})
-        shown["exportable"] = int(str(shown.get("size") or 0)) <= EMAIL_ATTACHMENT_EXPORT_MAX_BYTES
+        cut = bool(shown.get("truncated"))
+        if cut and isinstance(facts.get("size"), int) and facts.get("sha256"):
+            # WHY: the stored size and sha256 describe the whole attachment; only the parsed bytes were cut.
+            del shown["truncated"]
+        shown["exportable"] = not cut and int(str(shown.get("size") or 0)) <= EMAIL_ATTACHMENT_EXPORT_MAX_BYTES
         if facts.get("omitted"):
             shown.update(exportable=False, not_included_reason=facts["omitted"])
     return payload

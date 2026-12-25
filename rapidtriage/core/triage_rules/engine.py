@@ -284,7 +284,9 @@ def _files_context(ctx: FlagContext, files: FilesOutput, *, max_rows: int | None
         ctx.file_paths_known = bool(ctx.file_paths)
     ctx.shared["file_mtimes"] = mtimes
     ctx.shared["shortcut_times"] = shortcut_times
-    ctx.shared["live_photo_paths"] = live_photo_paths if ctx.file_paths_known else set()
+    # WHY: evidence of a phone-only extraction has no volume landmark, so file_paths_known stays False; a complete
+    # listing is enough to tell whether a Live Photo's MOV is missing.
+    ctx.shared["live_photo_paths"] = set() if capped or error or unlisted else live_photo_paths
     block: dict[str, object] = {
         "rows_folded": folded,
         "max_rows": cap,

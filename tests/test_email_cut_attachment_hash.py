@@ -16,6 +16,7 @@ try:
         build_email_attachment_package,
         build_email_preview,
     )
+    from rapidtriage.api.app.mailbox_items import MailboxItemFile, describe_rebuilt_mail
 except ModuleNotFoundError as exc:
     if exc.name != "fastapi":
         raise
@@ -80,6 +81,30 @@ class CutAttachmentHashTests(unittest.TestCase):
         self.assertEqual((package["size"], package["hashes"]["sha256"]), (None, ""))
         self.assertEqual((package["content_status"], package["content_base64"]), ("truncated", ""))
         self.assertEqual(package["email_attachment_proof_manifest"]["attachment"]["sha256"], "")
+
+    def test_cut_attachment_of_a_rebuilt_msg_takes_the_stored_hash(self) -> None:
+        source = MailboxItemFile.holding("/evidence/mail.msg", large_mail())
+        source.container, source.note = Path("/evidence/mail.msg"), "rebuilt"
+        source.stored = [
+            {"size": len(data), "hash_basis": "stored-attachment-bytes", "sha256": hashlib.sha256(data).hexdigest()}
+            for data in (SMALL, LARGE)
+        ]
+        package = build_email_attachment_package(
+            run_id="run-cut",
+            source_path=source,
+            suffix=".eml",
+            message_index=1,
+            attachment_index=2,
+            include_content=True,
+        )
+        row = describe_rebuilt_mail(build_email_preview(source, ".eml"), source)["email"]["messages"][0]["attachments"][1]
+        self.assertEqual((package["size"], package["hashes"]["sha256"]), (len(LARGE), hashlib.sha256(LARGE).hexdigest()))
+        self.assertEqual(package["hash_basis"], "stored-attachment-bytes")
+        self.assertNotIn("truncated", package)
+        self.assertEqual(package["content_status"], "too-large")
+        self.assertEqual((row["sha256"], row["hash_basis"]), (hashlib.sha256(LARGE).hexdigest(), "stored-attachment-bytes"))
+        self.assertNotIn("truncated", row)
+        self.assertFalse(row["exportable"])
 
 
 if __name__ == "__main__":
