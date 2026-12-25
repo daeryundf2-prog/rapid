@@ -57,7 +57,7 @@ class _Conversation:
     server: tuple[str, int | None]
     packet: int
     client_known: bool
-    """The start of the connection or one well-known port shows which side opened it."""
+    """The start of the connection or the port of a known service below 1024 shows which side opened it."""
     first: int | None = None
     last: int | None = None
     sent: list[int] = field(default_factory=lambda: [0, 0])
@@ -140,13 +140,17 @@ class _Capture:
         key = (segment.protocol, *(source + target if (segment.source, segment.source_port or 0) <= (segment.target, segment.target_port or 0) else target + source))
         found = self.conversations.get(key)
         if found is None and len(self.conversations) < MAX_CONVERSATIONS:
-            answer = segment.flags & (SYN | ACK) == SYN | ACK if segment.flags & SYN else (
-                (segment.source_port or _WELL_KNOWN_PORTS) < _WELL_KNOWN_PORTS <= (segment.target_port or 0)
-            )
+            answers, asks = segment.source_port in _SERVICES, segment.target_port in _SERVICES
+            if segment.flags & SYN:
+                answer = bool(segment.flags & ACK)
+            elif answers != asks:
+                answer = answers
+            else:
+                answer = (segment.source_port or _WELL_KNOWN_PORTS) < _WELL_KNOWN_PORTS <= (segment.target_port or 0)
             client, server = (target, source) if answer else (source, target)
-            well_known = [(port or _WELL_KNOWN_PORTS) < _WELL_KNOWN_PORTS for port in (segment.source_port, segment.target_port)]
+            named_port = segment.source_port if answers else segment.target_port
             found = self.conversations[key] = _Conversation(
-                segment.protocol, client, server, self.packets, bool(segment.flags & SYN) or well_known[0] != well_known[1]
+                segment.protocol, client, server, self.packets, bool(segment.flags & SYN) or (answers != asks and (named_port or 0) < _WELL_KNOWN_PORTS)
             )
         return found
 

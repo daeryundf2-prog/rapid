@@ -191,7 +191,15 @@ class ExistingFileTests(unittest.TestCase):
         row = next(row for row in map(json.loads, lines) if "name_times" in row)
         shown = listed(self.root)[row["output_path"]]
         self.assertEqual(shown["fn_created_at"], row["name_times"]["created"])
-        del row["name_times"]
+        unnamed = {**row, "path_state": "unnamed"}
+        del row["name_times"], unnamed["name_times"]
+        try:
+            log.write_text(f"{head}\n{json.dumps(unnamed)}\n", encoding="utf-8")
+            nameless = listed(self.root)[row["output_path"]]
+        finally:
+            log.write_bytes(kept)
+        self.assertEqual((nameless["is_deleted"], nameless["fs_created_at"]), (True, shown["fs_created_at"]))
+        self.assertFalse([key for key in nameless if key.startswith("fn_")])
         old = {**json.loads(head), "log": "deleted-files-v1"}
         try:
             log.write_text(f"{json.dumps(old)}\n{json.dumps(row)}\n", encoding="utf-8")
@@ -456,6 +464,17 @@ class LaterChangeTests(unittest.TestCase):
                 self.assertEqual(places, expected)
                 inventory = next(row for row in rows if row["parser"] == "windows-usn-native-inventory")
                 self.assertNotIn("new name\\\\keep.docx", json.dumps(inventory["usn_replay_inventory_profile"]))
+
+    def test_a_rename_across_the_end_of_the_scanned_part_is_whole(self) -> None:
+        body = self.event("a.docx", (OLD,), 90, 22, 100) + self.event("b.docx", (NEW, NEW | CLOSE), 90, 22, 101)
+        for limit in (1, 2, 3):
+            with self.subTest(limit=limit), tempfile.TemporaryDirectory() as folder, patch.object(usn_records.parse_usn_record_scan, "__kwdefaults__", {
+                **usn_records.parse_usn_record_scan.__kwdefaults__, "record_limit": limit,
+            }):
+                (Path(folder) / "$MFT").write_bytes(self.table(self.FOLDERS))
+                (Path(folder) / "$J").write_bytes(body)
+                rows = [record.details["file_name"] for record in collect_native_ntfs_artifacts(Path(folder)) if record.artifact_type == "usn-record"]
+            self.assertEqual(rows, ["a.docx", "b.docx", "b.docx"][: max(limit, 2)])
 
     def test_system_and_temporary_folders_are_counted_and_app_data_gives_way(self) -> None:
         body = self.event("first.bin", (CREATE,), 80, 22, 1)

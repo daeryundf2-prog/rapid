@@ -169,6 +169,31 @@ class NetworkCaptureTests(unittest.TestCase):
                     self.assertTrue(rows["network-capture-file"][0]["limits_ko"])
                     self.assertEqual("손상된 곳" in rows["network-capture-file"][0]["limits_ko"][0], packet < 7)
 
+    def test_a_capture_inside_a_packet_is_no_packet(self) -> None:
+        inner = [tcp(REQUEST, 100, client_port=6000 + index) for index in range(8)]
+        for name, build in {"pcap": pcap, "pcapng": pcapng}.items():
+            before, carrier, after = tcp(b"x" * 40, 1, port=8000), tcp(build(inner), 41, port=8000), tcp(b"y" * 40, 9000, port=8000)
+            whole = build([before, carrier, after])
+            tail = len(build([after])) - len(build([]))
+            damaged = bytearray(whole)
+            damaged[len(whole) - tail - 4 : len(whole) - tail + 16] = b"\xff" * 20
+            for case, data, packets in (
+                ("cut", whole[: len(whole) - tail - 30], 1), ("next one damaged", bytes(damaged), None), ("junk behind", whole[: len(whole) - tail] + b"\xff" * 50, 2),
+            ):
+                with self.subTest(name, case=case):
+                    rows = self.rows(data)
+                    self.assertEqual([row["client_port"] for row in rows["network-conversation"]], [50000])
+                    self.assertNotIn("network-http-request", rows)
+                    if packets:
+                        self.assertEqual(rows["network-capture-file"][0]["packet_count"], packets)
+                    if case == "cut":
+                        self.assertIn("중간에서 끝납니다", rows["network-capture-file"][0]["limits_ko"][0])
+
+    def test_a_low_client_port_does_not_hide_the_request(self) -> None:
+        for port in (8080, 8000, 81, 80):
+            with self.subTest(port=port):
+                self.assertEqual(len(self.urls([tcp(REQUEST, 100, client_port=1000, port=port)])), 1)
+
     def test_a_body_is_no_request(self) -> None:
         fake = b"GET /fake HTTP/1.1\r\nHost: fake.example\r\n\r\n"
         answer = [tcp(b"", 99, flags=SYN), tcp(REQUEST, 100), tcp(b"HTTP/1.1 200 OK\r\n\r\nabc", 1, back=True), tcp(fake, 23, back=True)]

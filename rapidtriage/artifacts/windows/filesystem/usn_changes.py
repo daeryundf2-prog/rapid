@@ -9,7 +9,7 @@ from __future__ import annotations
 
 import struct
 from collections import OrderedDict, deque
-from collections.abc import Sequence
+from collections.abc import Iterable, Sequence
 from dataclasses import dataclass, field
 from pathlib import Path
 
@@ -118,6 +118,10 @@ def find_later_changes(path: Path, start: int, mft: Path | None = None, scanned:
     walk = _Walk()
     try:
         with collection_index.open_content(path) as journal:
+            for record in _open_renames(scanned):
+                journal.seek(offset := int(record["record_offset"]))  # type: ignore[call-overload]
+                raw = journal.read(int(record["record_length"]))  # type: ignore[call-overload]
+                walk.renaming[_file(raw)] = (offset, raw)
             journal.seek(start)
             base, blob = start, b""
             while chunk := journal.read(NATIVE_SCAN_LIMIT):
@@ -133,7 +137,9 @@ def find_later_changes(path: Path, start: int, mft: Path | None = None, scanned:
             folders.read_mft(mft)
         except OSError as exc:
             result.error = result.error or str(exc)
-    listed, known_from = _placed(walk, folders, result)
+    placed, known_from = _placed(walk, folders, result)
+    # WHY: evidence rows: the old name of a rename across the end of the scanned part is one of its rows already.
+    listed = {offset: row for offset, row in placed.items() if offset >= start}
     if mft is not None:
         _place_scanned(scanned, folders, known=not known_from)
     result.listed = [
@@ -142,6 +148,19 @@ def find_later_changes(path: Path, start: int, mft: Path | None = None, scanned:
         if (parsed := _parsed(offset, raw))
     ]
     return result
+
+
+def _open_renames(records: Sequence[dict[str, object]]) -> Iterable[dict[str, object]]:
+    """The records with the old name of a file whose new name is not among ``records``."""
+    waiting: dict[object, dict[str, object]] = {}
+    for record in records:
+        reason = int(record.get("reason_raw") or 0)  # type: ignore[call-overload]
+        if reason & (_RENAME_OLD | _RENAME_NEW) and not reason & _CLOSE:
+            if reason & _RENAME_NEW:
+                waiting.pop(record["file_reference_number"], None)
+            else:
+                waiting[record["file_reference_number"]] = record
+    return waiting.values()
 
 
 def _place_scanned(records: Sequence[dict[str, object]], folders: FolderHistory, *, known: bool) -> None:

@@ -441,7 +441,7 @@ def _file_name_times(row: Mapping[str, object]) -> dict[str, str | None]:
     The log holds only what differs, so a time that it leaves out is the one of $STANDARD_INFORMATION; ``name_times`` is
     ``None`` where the log did not compare them."""
     recorded = row.get("name_times", {})
-    if row.get("time_source") != "$STANDARD_INFORMATION" or not isinstance(recorded, Mapping):
+    if row.get("time_source") != "$STANDARD_INFORMATION" or not isinstance(recorded, Mapping) or row.get("path_state") == PATH_UNNAMED:
         return {}
     times = {name: recorded.get(name, row.get(name)) for name, _label in _NAME_TIME_KEYS}
     return {

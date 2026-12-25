@@ -58,6 +58,8 @@ class _Source:
         self._digest = hashlib.sha256()
         self.blob = b""
         self.at = 0
+        self.passed = 0
+        """Bytes of the file before ``blob``."""
 
     def need(self, count: int) -> bool:
         """Whether ``count`` bytes are there from ``at`` on."""
@@ -66,6 +68,7 @@ class _Source:
             if not chunk:
                 return False
             self._digest.update(chunk)
+            self.passed += self.at
             self.blob = self.blob[self.at :] + chunk
             self.at = 0
         return True
@@ -138,16 +141,16 @@ class CaptureReader:
             sound = 0 < length and kept <= longest and fraction * scale < _NANO
             return (seconds, fraction, kept, length) if sound else None
 
-        def next_header(at: int) -> bool:
-            """Two packets in a row that make sense, close in time to the last good one."""
+        def next_header(at: int) -> int:
+            """Where the packet at ``at`` ends when it and the one behind it make sense, close in time to the last good one; else 0."""
             found = plausible(at)
             if found is None or not 0 < found[2] <= found[3] or (last and abs(found[0] - last) > _RESYNC_SECONDS):
-                return False
+                return 0
             after = at + 16 + found[2]
             if after == len(source.blob):
-                return True
+                return after
             follows = plausible(after) if after + 16 <= len(source.blob) else None
-            return follows is not None and abs(follows[0] - found[0]) <= _RESYNC_SECONDS
+            return after if follows is not None and abs(follows[0] - found[0]) <= _RESYNC_SECONDS else 0
 
         def is_header(at: int) -> bool:
             """Whether a packet starts at ``at``; an unusual header is one when another follows it or the file ends."""
@@ -167,24 +170,24 @@ class CaptureReader:
                 self._resync(next_header, 2 * (longest + 16))
                 continue
             seconds, fraction, kept, length = fields
-            whole = source.need(16 + kept)
+            if not source.need(16 + kept):
+                self.cut_short = True
+                return
             data = source.blob[source.at + 16 : source.at + 16 + kept]
             last = seconds or last
-            follows = whole and source.need(32 + kept)
+            follows = source.need(32 + kept)
             if follows and (beyond := header.unpack_from(source.blob, source.at + 16 + kept)[2]) <= longest:
                 source.need(48 + kept + beyond)
-            if whole and (not follows or is_header(source.at + 16 + kept)):
+            if not follows or is_header(source.at + 16 + kept):
                 source.at += 16 + kept
             else:
                 # WHY: Record format: nothing marks the start of a packet, so bytes lost in this one show only where the next should
-                # begin. That next one then starts inside what was taken for this packet.
+                # begin. That next one then starts inside what was taken for this packet and goes on behind it; packets that end inside
+                # it belong to a capture file somebody sent.
                 before = self.skipped_bytes
+                end = source.passed + source.at + 16 + kept
                 self._skip(16)
-                found = self._resync(next_header, 2 * (longest + 16))
-                if not whole and not found:
-                    self.skipped_bytes = before
-                    self.cut_short = True
-                    return
+                self._resync(next_header, 2 * (longest + 16), end)
                 self.damaged_places += 1
                 if self.skipped_bytes - before < 16 + kept:
                     continue
@@ -193,19 +196,21 @@ class CaptureReader:
         if source.left():
             self.cut_short = True
 
-    def _resync(self, is_start: Callable[[int], bool], ahead: int) -> bool:
-        """Go on at the next place that looks like the start of a packet or block, or to the end of the file."""
+    def _resync(self, stop_of: Callable[[int], int], ahead: int, end_of_damaged: int = 0) -> None:
+        """Go on at the next packet or block, or at the end of the file. ``stop_of``: where one that starts at a place ends, 0 for none.
+
+        One that ends before ``end_of_damaged``, an offset in the file, is content of the damaged one and passed over."""
         source = self._source
         while True:
             more = source.need(ahead)
             end = len(source.blob) - (ahead if more else 16) + 1
             for at in range(source.at, end):
-                if is_start(at):
+                if (stop := stop_of(at)) and source.passed + stop > end_of_damaged:
                     self._skip(at - source.at)
-                    return True
+                    return
             if not more:
                 self._skip(source.left())
-                return False
+                return
             self._skip(end - source.at)
 
     def _pcapng(self) -> Iterator[Packet]:
@@ -213,13 +218,13 @@ class CaptureReader:
         order = "<"
         interfaces: list[_Interface] = []
 
-        def is_block(at: int) -> bool:
+        def block_end(at: int) -> int:
             kind, length = struct.unpack_from(f"{order}II", source.blob, at)
             if source.blob[at : at + 4] == PCAPNG_MAGIC:
-                return source.blob[at + 8 : at + 12] in _BYTE_ORDER_MAGICS
+                return at + max(length, 12) if source.blob[at + 8 : at + 12] in _BYTE_ORDER_MAGICS else 0
             if kind not in _BLOCK_TYPES or length % 4 or not 12 <= length <= 2 * _MAX_PACKET_BYTES or at + length > len(source.blob):
-                return False
-            return struct.unpack_from(f"{order}I", source.blob, at + length - 4)[0] == length
+                return 0
+            return at + length if struct.unpack_from(f"{order}I", source.blob, at + length - 4)[0] == length else 0
 
         while source.need(12):
             at = source.at
@@ -229,22 +234,16 @@ class CaptureReader:
             kind, length = struct.unpack_from(f"{order}II", source.blob, at)
             whole = length % 4 == 0 and 12 <= length <= _MAX_BLOCK_BYTES
             if whole and not source.need(length):
-                before = self.skipped_bytes
-                self._skip(1)
-                if self._resync(is_block, 2 * _MAX_PACKET_BYTES):
-                    self.damaged_places += 1
-                    continue
                 if kind in _BLOCK_TYPES:
-                    self.skipped_bytes = before
                     self.cut_short = True
-                else:
-                    self.damaged_places += 1
-                return
+                    return
+                whole = False
             if not whole or struct.unpack_from(f"{order}I", source.blob, source.at + length - 4)[0] != length:
                 self.damaged_places += 1
                 # WHY: Record format: blocks start at multiples of 4 bytes, but no longer once bytes were lost.
+                end = source.passed + source.at + (length if whole else 0)
                 self._skip(1)
-                self._resync(is_block, 2 * _MAX_PACKET_BYTES)
+                self._resync(block_end, 2 * _MAX_PACKET_BYTES, end)
                 continue
             body = source.blob[source.at + 8 : source.at + length - 4]
             source.at += length
