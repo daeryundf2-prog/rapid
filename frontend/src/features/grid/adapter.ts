@@ -1,25 +1,3 @@
-/**
- * Adapter between the grid and the S1 shell (app/state/router/commands).
- *
- * The grid only imports hooks from THIS file. It currently ships a local
- * zustand-backed implementation so the grid and its tests run standalone; to
- * wire S1, re-implement these exports on top of `src/state/hooks.ts`:
- *
- *   useRoute()        -> { runId, collection: CollectionRef, q, search?, rowRef,
- *                          setQuery(q), setRow(ref|null), navigate(ref, q?) }
- *                        from S1 useRoute(): route.{runId,collection,kind,status,q,row};
- *                        setQuery = patchRoute({q}, {replace}), setRow = patchRoute({row}),
- *                        navigate = openCollection(id, {kind,status,q}).
- *   useSelection()    -> { selectedKeys: ReadonlySet<string>, select(keys), setFocused(key) }
- *                        from S1 useSelection(): selectedRowKeys / setSelectedRows / focusRow.
- *   useViewerTarget() -> { target, publish(t), requestFocus() }
- *                        from S1 useViewerTarget().setTarget; requestFocus = S1/S2 viewer-focus action.
- *   useDensity()      -> { density: "compact"|"default"|"comfortable", setDensity(d) } (same as S1).
- *   registerCommand(cmd) -> unregister()   (S1 commands/registry registerCommand; throws on duplicate ids)
- *   getRegisteredCommand(id) -> Command|undefined   (S1 getCommandsSnapshot().find)
- *   toast.show(message, tone?)   (shell toast stack + announce())
- */
-
 import { create } from "zustand";
 import { announce } from "../../a11y";
 import { registerCommand as registerShellCommand } from "../../commands/registry";
@@ -178,7 +156,6 @@ export function useDensity() {
   return { density, setDensity };
 }
 
-/** Grid feedback: shown in the shell's one toast stack (U-V7) and spoken once. */
 export const toast = {
   show(message: string, tone: "error" | "info" = "error"): void {
     pushToast(message, tone);

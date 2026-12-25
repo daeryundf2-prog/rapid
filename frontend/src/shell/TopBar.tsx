@@ -108,8 +108,6 @@ function PaletteButton() {
 export function TopBar() {
   // Landing (no case open): nothing to search yet, so the search field is not offered (review #14).
   const hasCase = useAppStore((s) => Boolean(s.route.runId));
-  // The search-options dropdown is transient: it closes when the route changes (a press outside and
-  // Esc are the shared Popover's), so it never lingers over the panes.
   const routeKey = useAppStore((s) => `${s.route.runId}|${s.route.collection}|${s.route.kind ?? ""}`);
   // biome-ignore lint/correctness/useExhaustiveDependencies: close on every route change
   useEffect(() => useSearchState.getState().setPopoverOpen(false), [routeKey]);

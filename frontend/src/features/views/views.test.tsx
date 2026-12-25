@@ -388,7 +388,6 @@ describe("ThumbnailView", () => {
     "/source-thumbnail": () => new Response("thumb", { status: 200 }),
   };
 
-  /** Ticks a.jpg and b.png, the cursor on b.png, and marks both 관련 있음. */
   async function judgeTwoPictures() {
     installFetch({
       ...pictures,
@@ -470,7 +469,6 @@ describe("ThumbnailView", () => {
     renderQ(<ThumbnailView />);
     expect(screen.queryByRole("grid")).toBeNull();
     const grid = await screen.findByRole("grid", { name: /이미지 7개/ });
-    // 1600 px / 152 px = 10 per row.
     await waitFor(() => expect(grid.getAttribute("aria-colcount")).toBe("10"));
   });
 

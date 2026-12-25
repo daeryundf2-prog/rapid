@@ -1,15 +1,3 @@
-/**
- * Decoded artifact records (F2): read a GridRow's decoded fields and find the
- * byte range the record came from, so hex opens at the record instead of offset 0.
- *
- * Field names follow the artifact JSONL rows (`details` object), e.g.
- * eventlog-event: timestamp, event_id, record_id, provider_name, computer,
- * user_name, event_message, evtx_record_offset, evtx_record_size,
- * evtx_record_sha256, evtx_chunk_index, caution_labels, evtx_*_status;
- * kakaotalk: source_offset; shellbags: cell_offset/hbin_offset; prefetch:
- * last_run_at, run_count, prefetch_parse_status …
- */
-
 import type { GridRow } from "../../contracts/collection";
 import { shownValue } from "../../state/evidenceView";
 import { clipValue } from "../../utils/flatValue";

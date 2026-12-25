@@ -30,19 +30,19 @@ from .constants import (
     PREFETCH_VERSION_LAYOUTS,
     PREFETCH_VOLUME_ENTRY_SIZE,
 )
-from .mam import decompress_mam_prefetch
+from .mam import MAM_RUN_BUDGET, MamRunBudget, decompress_mam_prefetch
 from .review import prefetch_validation_checks
 from .values import extract_utf16le_strings, prefetch_executable_entry
 
 
-def prefetch_header_hints(path: Path) -> dict[str, object]:
+def prefetch_header_hints(path: Path, budget: MamRunBudget = MAM_RUN_BUDGET) -> dict[str, object]:
     try:
         if path.stat().st_size > MAX_PREFETCH_FILE_BYTES:
             return {"binary_format_detected": False, "prefetch_size_exceeded": True}
         blob = path.read_bytes()
     except OSError:
         return {"binary_format_detected": False}
-    return prefetch_blob_hints(blob)
+    return prefetch_blob_hints(blob, budget)
 
 
 def prefetch_run_hints(decoded: Mapping[str, object]) -> dict[str, object]:
@@ -83,10 +83,10 @@ def prefetch_referenced_files(file_metrics: Sequence[Mapping[str, object]]) -> l
     ]
 
 
-def prefetch_blob_hints(blob: bytes) -> dict[str, object]:
+def prefetch_blob_hints(blob: bytes, budget: MamRunBudget = MAM_RUN_BUDGET) -> dict[str, object]:
     """Header hints decoded from the bytes of one ``.pf`` read (at most ``MAX_PREFETCH_FILE_BYTES``)."""
     compression_probe = prefetch_compression_probe(blob)
-    decompressed, decompression = decompress_mam_prefetch(blob)
+    decompressed, decompression = decompress_mam_prefetch(blob, budget)
     parse_blob = decompressed or blob
     header = parse_blob[:4096]
     is_scca = len(header) >= 8 and header[4:8] == b"SCCA"

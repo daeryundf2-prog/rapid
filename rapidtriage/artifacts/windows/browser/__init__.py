@@ -26,7 +26,7 @@ from .cookies import BROWSER_COOKIE_VALUE_POLICY, chromium_cookie_reader
 from .firefox import (
     FIREFOX_VISIT_TYPES,
     collect_firefox_profile_rows,
-    extract_firefox_history,
+    extract_firefox_history_and_downloads,
     firefox_file_uri_to_path,
     firefox_places_reader,
 )
@@ -97,7 +97,7 @@ __all__ = [
     "detect_ai_service",
     "extract_ai_conversation_candidates",
     "extract_chromium_history_and_downloads",
-    "extract_firefox_history",
+    "extract_firefox_history_and_downloads",
     "firefox_file_uri_to_path",
     "firefox_places_reader",
     "infer_ai_service_from_path",

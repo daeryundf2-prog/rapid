@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+import hashlib
 import json
 import os
 import tempfile
@@ -110,6 +111,18 @@ class PrivacyGuardTests(TelemetryCase):
         manifest = export_bundle(self.dir.parent / "bundle", source_dir=self.dir)
         self.assertEqual(manifest["event_count"], 1)
         self.assertEqual(sorted(p.name for p in (self.dir.parent / "bundle").iterdir()), ["events.jsonl", "manifest.json"])
+
+    def test_the_manifest_hash_is_the_hash_of_the_written_events_file(self) -> None:
+        telemetry.record("crash_reported", {"component": "api"})
+        bundle = self.dir.parent / "bundle"
+        write_text = Path.write_text
+
+        def windows_write_text(path: Path, data: str, encoding=None, errors=None, newline=None) -> int:
+            return write_text(path, data, encoding=encoding, errors=errors, newline=newline or "\r\n")
+
+        with mock.patch.object(Path, "write_text", windows_write_text):
+            manifest = export_bundle(bundle, source_dir=self.dir)
+        self.assertEqual(manifest["events_sha256"], hashlib.sha256((bundle / "events.jsonl").read_bytes()).hexdigest())
 
     def test_name_like_ident_values_never_reach_the_log(self) -> None:
         """infra:ident-guard: a Title-cased "name.surname" value passes IDENT's own regex but is

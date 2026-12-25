@@ -16,7 +16,9 @@ from rapidtriage.artifacts.email_external import (
     run_email_external_parse,
     run_monitored_command,
 )
-from tests.email_pst_fixtures import PST_HEADER
+from rapidtriage.artifacts.email_pst import collect_outlook_container
+from tests.email_pst_fixtures import PST_HEADER, fake_tool_resolver
+from tests.pst_builder import PstBuilder
 
 
 def run(script: str, watch: Path, **limits: object) -> tuple[subprocess.CompletedProcess[str], str]:
@@ -128,6 +130,7 @@ class ExternalParseTests(unittest.TestCase):
 
         def runner(command: list[str], **_kwargs: object) -> subprocess.CompletedProcess[str]:
             calls.append(command)
+            (Path(command[command.index("--out") + 1]) / "message.txt").write_text("Subject: real", encoding="utf-8")
             return subprocess.CompletedProcess(command, 0, "", "")
 
         with tempfile.TemporaryDirectory() as tmp:
@@ -139,6 +142,23 @@ class ExternalParseTests(unittest.TestCase):
                 statuses[name] = payload["status"]
         self.assertEqual(statuses, {"real.msg": "complete", "pst.msg": "blocked", "ole.pst": "blocked"})
         self.assertEqual([Path(command[-1]).name for command in calls], ["real.msg"])
+
+    def test_a_tool_that_writes_no_file_has_not_read_the_mailbox(self) -> None:
+        """readpst.c ``main`` returns 0 whatever it wrote; an exit code alone does not say that the mailbox was exported."""
+
+        def silent(command: list[str], **_kwargs: object) -> subprocess.CompletedProcess[str]:
+            return subprocess.CompletedProcess(command, 0, "", "")
+
+        with tempfile.TemporaryDirectory() as tmp:
+            source = Path(tmp) / "a.pst"
+            source.write_bytes(PstBuilder().build())
+            payload = run_email_external_parse(source_path=source, output_dir=Path(tmp) / "out", tool_resolver=fake_tool_resolver, command_runner=silent)
+            [inventory] = collect_outlook_container(
+                source, tool_resolver=fake_tool_resolver, command_runner=silent, environ={"RAPIDTRIAGE_EMAIL_EXTERNAL_TOOLS": "1"}
+            )
+        self.assertEqual((payload["status"], payload["summary"]["native_decode_completed"]), ("failed", False))
+        self.assertEqual((inventory.details["status"], inventory.details["reader"]), ("normalized", "builtin"))
+        self.assertIn("no export file", inventory.details["reason"])
 
 
 if __name__ == "__main__":

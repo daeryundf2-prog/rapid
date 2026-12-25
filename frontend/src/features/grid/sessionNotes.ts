@@ -15,7 +15,6 @@ export function setSessionNote(key: string, note: string): void {
   for (const listener of listeners) listener();
 }
 
-/** The run was imported again: another record can sit at the locator a note was saved for. */
 export function forgetSessionNotes(runId: string): void {
   for (const key of notes.keys()) if (key.startsWith(`${runId}|`)) notes.delete(key);
   version++;

@@ -343,7 +343,7 @@ def build_run_case_db(
             result = importer.import_run_output(
                 summary,
                 case_id=case_id,
-                case_name=f"RapidTriage run {output_dir.name}",
+                new_case_name=f"RapidTriage run {output_dir.name}",
                 document_texts=document_texts,
                 hash_files=False,
                 input_fingerprint=input_fingerprint,
