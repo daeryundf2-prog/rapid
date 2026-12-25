@@ -78,7 +78,7 @@ describe("media evidence preview", () => {
       true,
     );
     fireEvent.click(screen.getByRole("button", { name: /Past EOF fixture cue/ }));
-    expect(screen.getByRole("status").textContent).toContain("길이를 벗어납니다");
+    expect(screen.getByText(/길이를 벗어납니다/)).toBeTruthy();
     expect(media.currentTime).toBe(1.5);
     fireEvent.click(screen.getByRole("button", { name: "00:00:10,000 구간 인용 복사" }));
     await waitFor(() => expect(onCopy).toHaveBeenCalledWith("Synthetic cue citation", expect.any(String)));

@@ -133,9 +133,9 @@ export function AnalysisDialog({
           </p>
         ) : null}
         {kind === "ocr-batch" && errors.locators ? (
-          <p className="error-text" role="alert" data-testid="analysis-target-warning">
-            {errors.locators}
-          </p>
+          <div data-testid="analysis-target-warning">
+            <ErrorText key={errors.locators}>{errors.locators}</ErrorText>
+          </div>
         ) : kind === "ocr-batch" && locatorCount && maxItems > 0 && maxItems < locatorCount ? (
           <p className="analysis-help" data-testid="analysis-target-warning">
             최대 이미지 수가 선택보다 적어 앞의 {maxItems.toLocaleString("ko-KR")}장만 처리합니다.

@@ -745,7 +745,7 @@ describe("DataGrid batch commands", () => {
     fireEvent.keyDown(rowAt(0), { key: " " });
     fireEvent.keyDown(rowAt(0), { key: "ArrowDown", shiftKey: true });
     fireEvent.click(screen.getByRole("button", { name: "추출" }));
-    const panel = await screen.findByRole("status", { name: "추출 결과" });
+    const panel = await screen.findByRole("region", { name: "추출 결과" });
     expect(panel.textContent).toContain("추출 1건 / 선택 1건");
     expect(panel.textContent).toContain("건너뜀 1건");
     expect(within(panel).getByRole("button", { name: "ZIP 내려받기" })).toBeTruthy();

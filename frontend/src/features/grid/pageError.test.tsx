@@ -58,7 +58,7 @@ describe("DataGrid next-page error recovery", () => {
 
     await waitFor(() => expect(calls.some((c) => c.url.includes("offset=250"))).toBe(true));
 
-    const alert = await screen.findByRole("alert");
+    const alert = await screen.findByTestId("error-state");
     expect(alert.textContent).toContain("목록을 불러오지 못했습니다.");
     expect(alert.textContent).toContain("page 2 failed");
     expect(screen.getAllByText("file-245.txt").length).toBeGreaterThan(0);
@@ -72,7 +72,7 @@ describe("DataGrid next-page error recovery", () => {
     await waitFor(() =>
       expect(calls.filter((c) => c.url.includes("offset=250")).length).toBeGreaterThan(page2CallsBefore),
     );
-    await waitFor(() => expect(screen.queryByRole("alert")).toBeNull());
+    await waitFor(() => expect(screen.queryByTestId("error-state")).toBeNull());
     await waitFor(() => expect(screen.getAllByText("file-250.txt").length).toBeGreaterThan(0));
   });
 });

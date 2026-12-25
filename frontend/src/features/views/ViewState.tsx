@@ -4,7 +4,8 @@
  * descriptive empty states.
  */
 
-import type { ReactNode } from "react";
+import { type ReactNode, useEffect } from "react";
+import { announce } from "../../a11y";
 import { WaitPanel } from "../../components/WaitPanel";
 import { Icon } from "../../icons";
 
@@ -50,15 +51,16 @@ export function ErrorState({
   message,
   onRetry,
   banner = false,
-  testId,
+  testId = "error-state",
 }: {
   message: string;
   onRetry?: () => void;
   banner?: boolean;
   testId?: string;
 }) {
+  useEffect(() => announce(message, { politeness: "assertive" }), [message]);
   return (
-    <div className={`view-state is-error${banner ? " is-banner" : ""}`} role="alert" data-testid={testId}>
+    <div className={`view-state is-error${banner ? " is-banner" : ""}`} data-testid={testId}>
       <Icon name="alert" />
       <p className="view-state-title">{message}</p>
       {onRetry ? (
