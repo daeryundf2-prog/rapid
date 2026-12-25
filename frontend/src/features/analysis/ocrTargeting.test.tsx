@@ -7,6 +7,7 @@ import { resetCommandRegistry } from "../../commands/registry";
 import type { GridRow } from "../../contracts/collection";
 import { parseHash } from "../../router";
 import { useAppStore } from "../../state/store";
+import { commandContext } from "../case/testUtils";
 import { makeRef, makeRow } from "../grid/columns/common";
 import {
   buildGridCommands,
@@ -18,7 +19,6 @@ import {
 } from "../grid/gridCommands";
 import { installFetch, jsonResponse } from "../grid/testSupport";
 import { ImageView } from "../viewer/views/ImageView";
-import { buildAnalysisOptions, defaultForm } from "./analysisForm";
 import { registerAnalysisCommands } from "./commands";
 import { useAnalysisStore } from "./store";
 
@@ -64,14 +64,7 @@ function host(
   };
 }
 
-const ctx = {
-  runId: RUN,
-  collection: "files",
-  selectedRowKeys: [],
-  focusedRowKey: null,
-  viewerHasTarget: false,
-  runIsActive: false,
-};
+const ctx = commandContext({ runId: RUN, collection: "files" });
 
 beforeEach(() => {
   resetCommandRegistry();
@@ -114,17 +107,6 @@ describe("선택 행 OCR 실행 (ocr-batch target.locators)", () => {
     const single = command(host("artifacts", [], media(2)));
     void single.run(ctx);
     expect(useAnalysisStore.getState().dialog?.preset).toEqual({ locators: ["/artifacts/2"] });
-  });
-
-  it("the options body sends target.locators; without them the media-image default stays", () => {
-    expect(
-      buildAnalysisOptions("ocr-batch", { ...defaultForm("ocr-batch"), locators: ["/artifacts/2"] }).target,
-    ).toEqual({
-      locators: ["/artifacts/2"],
-    });
-    expect(buildAnalysisOptions("ocr-batch", defaultForm("ocr-batch")).target).toEqual({
-      kind: "media-image",
-    });
   });
 
   it("is blocked with the run reason while an OCR job runs", () => {

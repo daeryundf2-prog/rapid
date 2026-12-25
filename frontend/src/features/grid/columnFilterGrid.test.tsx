@@ -6,7 +6,7 @@ import { resetArtifactCountsCache } from "../../api/collections";
 import { resetCommandRegistry } from "../../commands/registry";
 import { EMPTY_ROUTE, parseHash } from "../../router";
 import { useAppStore } from "../../state/store";
-import { headerZone } from "../../utils/time";
+import { zoneShort } from "../../utils/time";
 import { registerAnalysisCommands } from "../analysis/commands";
 import { useAnalysisStore } from "../analysis/store";
 import { artifactTypeLabel } from "../filters/typeLabels";
@@ -111,7 +111,7 @@ describe("files NTFS columns (plan analysis-workbench-p1 U-P1-3)", () => {
     openConditions();
     fireEvent.change(screen.getByRole("combobox", { name: "열 구성" }), { target: { value: "source" } });
     // Time headers name the display zone once (the cells leave it out).
-    const zone = headerZone("local");
+    const zone = zoneShort("local", new Date());
     for (const [col, name] of [
       ["ntfsCreated", `NTFS 생성 (${zone})`],
       ["ntfsAccessed", `NTFS 접근 (${zone})`],

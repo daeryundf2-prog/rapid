@@ -20,12 +20,12 @@ from .._walk import sorted_evidence_files
 from ..url_redaction import redact_url_fields
 from .container import HEAD_BYTES, CaptureReader, Packet, capture_format
 from .dns import parse_dns
-from .frames import ACK, LINK_NAMES, SYN, NotDecoded, Segment, decode_frame
+from .frames import ACK, BUNDLED, LINK_NAMES, SYN, NotDecoded, Segment, decode_frame
 from .http import HttpRequest, RequestStream
 
 KIND = "network-capture"
 PARSER = "rapidtriage-network-capture"
-PARSER_VERSION = "network-capture-v1"
+PARSER_VERSION = "network-capture-v2"
 MAX_PACKETS = 10_000_000
 MAX_CONVERSATIONS = 200_000
 MAX_CONVERSATION_ROWS = 5_000
@@ -56,6 +56,8 @@ class _Conversation:
     client: tuple[str, int | None]
     server: tuple[str, int | None]
     packet: int
+    client_known: bool
+    """The start of the connection or the port of a known service below 1024 shows which side opened it."""
     first: int | None = None
     last: int | None = None
     sent: list[int] = field(default_factory=lambda: [0, 0])
@@ -138,11 +140,18 @@ class _Capture:
         key = (segment.protocol, *(source + target if (segment.source, segment.source_port or 0) <= (segment.target, segment.target_port or 0) else target + source))
         found = self.conversations.get(key)
         if found is None and len(self.conversations) < MAX_CONVERSATIONS:
-            answer = segment.flags & (SYN | ACK) == SYN | ACK if segment.flags & SYN else (
-                (segment.source_port or _WELL_KNOWN_PORTS) < _WELL_KNOWN_PORTS <= (segment.target_port or 0)
-            )
+            answers, asks = segment.source_port in _SERVICES, segment.target_port in _SERVICES
+            if segment.flags & SYN:
+                answer = bool(segment.flags & ACK)
+            elif answers != asks:
+                answer = answers
+            else:
+                answer = (segment.source_port or _WELL_KNOWN_PORTS) < _WELL_KNOWN_PORTS <= (segment.target_port or 0)
             client, server = (target, source) if answer else (source, target)
-            found = self.conversations[key] = _Conversation(segment.protocol, client, server, self.packets)
+            named_port = segment.source_port if answers else segment.target_port
+            found = self.conversations[key] = _Conversation(
+                segment.protocol, client, server, self.packets, bool(segment.flags & SYN) or (answers != asks and (named_port or 0) < _WELL_KNOWN_PORTS)
+            )
         return found
 
     def _add_to(self, conversation: _Conversation, segment: Segment, packet: Packet) -> None:
@@ -155,7 +164,7 @@ class _Capture:
         total[1] += packet.length
         conversation.encryption = conversation.encryption or _encryption(segment)
         conversation.has_content = conversation.has_content or bool(segment.content or segment.missing)
-        if segment.protocol != "TCP" or conversation.encryption:
+        if segment.protocol != "TCP" or conversation.encryption or (conversation.client_known and side != conversation.client):
             return
         stream = conversation.streams.get(side)
         if stream is None:
@@ -288,7 +297,7 @@ def _head(path: Path) -> bytes:
         with contextlib.suppress(OSError), open(path, "rb") as handle:
             return handle.read(HEAD_BYTES)
     except OSError:
-        # WHY: the signature check of windows-filesystem counts and names the files that cannot be opened.
+        # WHY: evidence completeness: the signature check of windows-filesystem counts and names the files that cannot be opened.
         pass
     return b""
 
@@ -306,7 +315,9 @@ def _limits(capture: _Capture, reader: CaptureReader, requests: int, conversatio
     if capture.shortened:
         limits.append(f"패킷 {capture.shortened:,}개는 캡처할 때 앞부분만 저장되었습니다. 요청의 일부가 빠졌을 수 있습니다.")
     if capture.unlisted:
-        limits.append(f"통신 상대가 {MAX_CONVERSATIONS:,}쌍을 넘어 패킷 {capture.unlisted:,}개는 어느 통신인지 적지 않았습니다.")
+        limits.append(f"통신 상대가 {MAX_CONVERSATIONS:,}쌍을 넘어 패킷 {capture.unlisted:,}개는 어느 통신인지 적지 않았고, 그 안의 HTTP 요청도 읽지 않았습니다.")
+    if bundled := capture.not_decoded[BUNDLED]:
+        limits.append(f"{BUNDLED} {bundled:,}개는 풀지 않았습니다. 그 안의 통신과 HTTP 요청이 빠졌습니다.")
     if conversations > MAX_CONVERSATION_ROWS:
         limits.append(f"통신 {conversations:,}건 가운데 주고받은 양이 많은 {MAX_CONVERSATION_ROWS:,}건만 목록에 넣었습니다.")
     if capture.dns_left_out:

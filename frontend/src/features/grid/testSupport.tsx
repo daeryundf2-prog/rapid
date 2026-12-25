@@ -2,7 +2,9 @@ import { QueryClient, QueryClientProvider } from "@tanstack/react-query";
 import { render } from "@testing-library/react";
 import type { ReactElement, ReactNode } from "react";
 import { expect, vi } from "vitest";
+import type { GridRow } from "../../contracts/collection";
 import { useGridLocalStore } from "./adapter";
+import { makeRow } from "./columns/common";
 import { resetCaseDbHandles } from "./reviewActions";
 
 /** `vi.waitFor` 의 한도. 기본 1초는 **실제 시간**이고 가짜 타이머를 돌리지도 않는다
@@ -34,6 +36,14 @@ export function quickJsonResponse(body: unknown, status = 200): Response {
     json: async () => body,
     text: async () => JSON.stringify(body),
   } as unknown as Response;
+}
+
+export function deferred<T = void>() {
+  let resolve!: (value: T) => void;
+  const promise = new Promise<T>((done) => {
+    resolve = done;
+  });
+  return { promise, resolve };
 }
 
 export interface FetchCall {
@@ -114,7 +124,6 @@ export function resetGridStore(): void {
     focusedRow: null,
     viewerFocusRequests: 0,
     density: "default",
-    toasts: [],
     selectionScope: null,
     commands: new Map(),
     visibleColumnIds: null,
@@ -133,6 +142,27 @@ export function mockLayout(width = 1000, height = 600): () => void {
     if (h) Object.defineProperty(proto, "offsetHeight", h);
     if (w) Object.defineProperty(proto, "offsetWidth", w);
   };
+}
+
+export function mockGridWidth(width: number): () => void {
+  const proto = HTMLElement.prototype;
+  const original = Object.getOwnPropertyDescriptor(proto, "clientWidth");
+  Object.defineProperty(proto, "clientWidth", { configurable: true, get: () => width });
+  class RO {
+    observe() {}
+    unobserve() {}
+    disconnect() {}
+  }
+  vi.stubGlobal("ResizeObserver", RO);
+  return () => {
+    if (original) Object.defineProperty(proto, "clientWidth", original);
+    else delete (proto as unknown as Record<string, unknown>).clientWidth;
+  };
+}
+
+export function gridRow(partial: Partial<GridRow> & Pick<GridRow, "rowKey">): GridRow {
+  const base = makeRow({ collection: "artifacts", locator: partial.rowKey }, { title: partial.rowKey });
+  return { ...base, ...partial };
 }
 
 /** Raw `files` API candidates `from..to-1`. */

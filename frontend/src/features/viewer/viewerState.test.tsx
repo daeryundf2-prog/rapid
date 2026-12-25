@@ -1,4 +1,4 @@
-/** 뷰어 본문: state that must follow the case, the row and the last verdict. */
+/** WHY: verdict state: 뷰어 본문: state that must follow the case, the row and the last verdict. */
 import { act, cleanup, fireEvent, render, screen, waitFor } from "@testing-library/react";
 import { afterEach, beforeEach, expect, it, vi } from "vitest";
 import { registerCommand as registerShellCommand, resetCommandRegistry } from "../../commands/registry";
@@ -81,7 +81,7 @@ it("a verdict button is released once the verdict is undone", async () => {
     fireEvent.click(button() as HTMLElement);
   });
   await waitFor(() => expect(button()?.getAttribute("aria-pressed")).toBe("true"));
-  // Z in the list: the row is 미판정 again.
+  // WHY: verdict state: Z in the list: the row is 미판정 again.
   act(() => setViewerTarget(at("/candidates/7"), files("/candidates/7")));
   await waitFor(() => expect(button()?.getAttribute("aria-pressed")).toBe("false"));
 });
@@ -123,7 +123,6 @@ it("a note being written survives a look at another row", async () => {
   expect(openNote().value).toBe("");
   act(() => setViewerTarget(at("/candidates/7"), files("/candidates/7")));
   expect(openNote().value).toBe("송금 정황, 확인 필요");
-  // 취소 throws the draft away on purpose.
   fireEvent.click(screen.getByRole("button", { name: "취소" }));
   expect(openNote().value).toBe("");
 });

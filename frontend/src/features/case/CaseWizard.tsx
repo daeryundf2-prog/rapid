@@ -33,7 +33,6 @@ export function CaseWizard({
     step,
     busy,
     error,
-    info,
     runForm,
     setRun,
     freshChecks,

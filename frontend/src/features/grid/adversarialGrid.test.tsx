@@ -10,6 +10,7 @@ import { EMPTY_ROUTE, parseHash } from "../../router";
 import { useAppStore } from "../../state/store";
 import { useAnalysisStore } from "../analysis/store";
 import { useFilterStore } from "../filters/filterStore";
+import { EMPTY_META } from "../viewer/testSupport";
 import { MetaView } from "../viewer/views/MetaView";
 import { useGridLocalStore } from "./adapter";
 import { filesCollection, ntfsJoinOf } from "./columns/files";
@@ -114,15 +115,9 @@ describe("ntfs_join status other than joined (4)", () => {
     expect(row.fields.ntfsJoinId).toBeNull();
     render(
       <MetaView
+        {...EMPTY_META}
         target={{ ref: row.ref, runId: RUN, sourcePath: row.sourcePath }}
-        preview={null}
-        metadata={null}
-        metadataError={null}
-        hashBusy={false}
         row={row}
-        sessionMarks={[]}
-        onComputeHash={() => {}}
-        onOpenHex={() => undefined}
       />,
     );
     const text = document.body.textContent ?? "";

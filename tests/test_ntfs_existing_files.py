@@ -13,7 +13,7 @@ from pathlib import Path
 from typing import ClassVar
 from unittest.mock import patch
 
-from rapidtriage.artifacts.windows.filesystem import usn_changes
+from rapidtriage.artifacts.windows.filesystem import usn_changes, usn_records
 from rapidtriage.artifacts.windows.filesystem.provider import (
     collect_native_ntfs_artifacts,
 )
@@ -26,6 +26,7 @@ from rapidtriage.core.e01_extract_engine import (
     load_extract_extension,
 )
 from rapidtriage.core.e01_native import reference_engine_problem
+from rapidtriage.core.extraction_failures.deleted_listing import deleted_log_path
 from rapidtriage.core.extraction_failures.existing_listing import (
     ExistingListing,
     existing_log_path,
@@ -183,6 +184,31 @@ class ExistingFileTests(unittest.TestCase):
                 self.assertEqual(row["modified_at_origin"], "listing" if name in names else "acquisition-copy", name)
         self.assertEqual(open_existing_listing(self.base / "elsewhere" / "fs").find("a"), None)
 
+    def test_a_deleted_file_log_without_the_times_of_the_name_gives_none(self) -> None:
+        log = deleted_log_path(self.root.parent)
+        kept = log.read_bytes()
+        head, *lines = kept.decode("utf-8").splitlines()
+        row = next(row for row in map(json.loads, lines) if "name_times" in row)
+        shown = listed(self.root)[row["output_path"]]
+        self.assertEqual(shown["fn_created_at"], row["name_times"]["created"])
+        unnamed = {**row, "path_state": "unnamed"}
+        del row["name_times"], unnamed["name_times"]
+        try:
+            log.write_text(f"{head}\n{json.dumps(unnamed)}\n", encoding="utf-8")
+            nameless = listed(self.root)[row["output_path"]]
+        finally:
+            log.write_bytes(kept)
+        self.assertEqual((nameless["is_deleted"], nameless["fs_created_at"]), (True, shown["fs_created_at"]))
+        self.assertFalse([key for key in nameless if key.startswith("fn_")])
+        old = {**json.loads(head), "log": "deleted-files-v1"}
+        try:
+            log.write_text(f"{json.dumps(old)}\n{json.dumps(row)}\n", encoding="utf-8")
+            older = listed(self.root)[row["output_path"]]
+        finally:
+            log.write_bytes(kept)
+        self.assertEqual((older["is_deleted"], older["fs_created_at"]), (True, shown["fs_created_at"]))
+        self.assertFalse([key for key in older if key.startswith("fn_")])
+
     def test_a_path_two_records_claim_is_left_without_times(self) -> None:
         path = self.base / "ambiguous.jsonl"
         rows = [("a/x.txt", 1), ("a/x.txt", 2), ("A/Case.txt", 3), ("a/case.txt", 4), ("a/twice.txt", 5), ("a/twice.txt", 5)]
@@ -329,16 +355,19 @@ class LaterChangeTests(unittest.TestCase):
         with tempfile.TemporaryDirectory() as folder:
             path = Path(folder) / "$J"
             path.write_bytes(body)
-            mft = None
-            if folders:
-                mft = Path(folder) / "$MFT"
-                mft.write_bytes(b"".join(
-                    gen.mft_record(number, [
-                        gen.resident_attr(0x30, gen.file_name_value(gen.file_ref(folders[number][0]), folders[number][1], 1, (gen.BASE_TIME,) * 4))
-                    ], flags=3) if number in folders else bytes(gen.RECORD)
-                    for number in range(max(folders) + 1)
-                ))
+            mft = Path(folder) / "$MFT" if folders else None
+            if mft:
+                mft.write_bytes(self.table(folders))
             return usn_changes.find_later_changes(path, start, mft)
+
+    @staticmethod
+    def table(folders: dict[int, tuple[int, str]]) -> bytes:
+        return b"".join(
+            gen.mft_record(number, [
+                gen.resident_attr(0x30, gen.file_name_value(gen.file_ref(folders[number][0]), folders[number][1], 1, (gen.BASE_TIME,) * 4))
+            ], flags=3) if number in folders else bytes(gen.RECORD)
+            for number in range(max(folders) + 1)
+        )
 
     def test_renames_of_user_files_are_found_across_pages_versions_and_damage(self) -> None:
         body = rename("보고서.HWP", "사진.jpg", 1, 100).ljust(4096, b"\x00")
@@ -403,7 +432,49 @@ class LaterChangeTests(unittest.TestCase):
         self.assertEqual(places["a.bin"], "\\Users\\kim\\Desktop\\old name\\a.bin")
         self.assertEqual(places["b.bin"], "\\Users\\kim\\Desktop\\new name\\b.bin")
         self.assertEqual(places["c.bin"], "\\Users\\kim\\Desktop\\gone\\c.bin")
-        self.assertIsNone(places["lost.docx"])
+        self.assertEqual(places["lost.docx"], "")
+
+    def test_the_start_of_a_journal_has_the_folder_of_the_moment_too(self) -> None:
+        directory = {"attributes": 0x10}
+        body = self.event("keep.docx", (CREATE, CREATE | CLOSE), 90, 26, 100)
+        body += self.event("old name", (OLD,), 26, 22, 200, **directory) + self.event("new name", (NEW, NEW | CLOSE), 26, 22, 201, **directory)
+        body += self.event("after.docx", (CREATE | CLOSE,), 91, 26, 300)
+        body += self.event("c.docx", (DELETE | CLOSE,), 92, 95, 500) + self.event("gone", (DELETE | CLOSE,), 95, 22, 600, **directory)
+        body += self.event("lost.docx", (DELETE | CLOSE,), 93, 77, 700)
+        desktop = "\\Users\\kim\\Desktop\\"
+        expected = {
+            "keep.docx": {f"{desktop}old name\\keep.docx"}, "old name": {f"{desktop}old name"}, "new name": {f"{desktop}new name"},
+            "after.docx": {f"{desktop}new name\\after.docx"}, "c.docx": {f"{desktop}gone\\c.docx"}, "gone": {f"{desktop}gone"}, "lost.docx": {"lost.docx"},
+        }
+        for limit in (5000, 2):
+            with self.subTest(limit=limit), tempfile.TemporaryDirectory() as folder, patch.object(usn_records.parse_usn_record_scan, "__kwdefaults__", {
+                **usn_records.parse_usn_record_scan.__kwdefaults__, "record_limit": limit,
+            }):
+                (Path(folder) / "$MFT").write_bytes(self.table(self.FOLDERS))
+                (Path(folder) / "$J").write_bytes(body)
+                rows = [record.details for record in collect_native_ntfs_artifacts(Path(folder))]
+            places: dict[str, set[object]] = {}
+            for row in rows:
+                if row["parser"] == "windows-usn-native":
+                    places.setdefault(row["file_name"], set()).add(row["file_path"])
+                    self.assertIn(row["usn_bounded_mft_path"]["path_candidate"], ("", row["file_path"]))
+            self.assertLessEqual({"keep.docx"}, set(places))
+            self.assertEqual(places, {name: expected[name] for name in places})
+            if limit == 5000:
+                self.assertEqual(places, expected)
+                inventory = next(row for row in rows if row["parser"] == "windows-usn-native-inventory")
+                self.assertNotIn("new name\\\\keep.docx", json.dumps(inventory["usn_replay_inventory_profile"]))
+
+    def test_a_rename_across_the_end_of_the_scanned_part_is_whole(self) -> None:
+        body = self.event("a.docx", (OLD,), 90, 22, 100) + self.event("b.docx", (NEW, NEW | CLOSE), 90, 22, 101)
+        for limit in (1, 2, 3):
+            with self.subTest(limit=limit), tempfile.TemporaryDirectory() as folder, patch.object(usn_records.parse_usn_record_scan, "__kwdefaults__", {
+                **usn_records.parse_usn_record_scan.__kwdefaults__, "record_limit": limit,
+            }):
+                (Path(folder) / "$MFT").write_bytes(self.table(self.FOLDERS))
+                (Path(folder) / "$J").write_bytes(body)
+                rows = [record.details["file_name"] for record in collect_native_ntfs_artifacts(Path(folder)) if record.artifact_type == "usn-record"]
+            self.assertEqual(rows, ["a.docx", "b.docx", "b.docx"][: max(limit, 2)])
 
     def test_system_and_temporary_folders_are_counted_and_app_data_gives_way(self) -> None:
         body = self.event("first.bin", (CREATE,), 80, 22, 1)

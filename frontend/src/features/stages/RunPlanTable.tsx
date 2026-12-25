@@ -1,4 +1,4 @@
-import { type KeyboardEvent, useMemo, useRef, useState } from "react";
+import { type KeyboardEvent, useRef, useState } from "react";
 import { isPlanPolling, type RunPlan } from "../../api/runPlan";
 import { normalizeRunStatus } from "../../api/runs";
 import { PlanGroupRow, type PlanRowProps, PlanTaskRow } from "./RunPlanRows";
@@ -18,15 +18,12 @@ export function RunPlanTable({ runId, plan }: { runId: string; plan: RunPlan }) 
   const rowRefs = useRef(new Map<string, HTMLTableRowElement>());
   useRunPlanTransitions(runId, plan);
 
-  const rows = useMemo(() => {
-    const out: RowRef[] = [];
-    for (const group of plan.groups) {
-      out.push({ kind: "group", group });
-      if (expanded.has(group.id))
-        for (const task of groupedTasks(group.tasks)) out.push({ kind: "task", group, task });
-    }
-    return out;
-  }, [plan.groups, expanded]);
+  const rows: RowRef[] = [];
+  for (const group of plan.groups) {
+    rows.push({ kind: "group", group });
+    if (expanded.has(group.id))
+      for (const task of groupedTasks(group.tasks)) rows.push({ kind: "task", group, task });
+  }
   const tabStop = rows.some((row) => rowKey(row) === focusedKey)
     ? focusedKey
     : rows[0]

@@ -438,11 +438,11 @@ _NAME_TIME_KEYS = (("created", "만든 시각"), ("modified", "수정 시각"), 
 def _file_name_times(row: Mapping[str, object]) -> dict[str, str | None]:
     """The ``fn_*`` fields of a log row: the $FILE_NAME times and which of them differ from $STANDARD_INFORMATION.
 
-    The log holds only what differs, so a time that it leaves out is the one of $STANDARD_INFORMATION."""
-    if row.get("time_source") != "$STANDARD_INFORMATION":
+    The log holds only what differs, so a time that it leaves out is the one of $STANDARD_INFORMATION; ``name_times`` is
+    ``None`` where the log did not compare them."""
+    recorded = row.get("name_times", {})
+    if row.get("time_source") != "$STANDARD_INFORMATION" or not isinstance(recorded, Mapping) or row.get("path_state") == PATH_UNNAMED:
         return {}
-    recorded = row.get("name_times")
-    recorded = recorded if isinstance(recorded, Mapping) else {}
     times = {name: recorded.get(name, row.get(name)) for name, _label in _NAME_TIME_KEYS}
     return {
         **{f"fn_{'mft_modified' if name == 'changed' else name}_at": value if isinstance(value, str) else None for name, value in times.items()},
@@ -482,7 +482,7 @@ _DELETED_CONFIDENCE = {CONTENT_RESIDENT: "high", CONTENT_EMPTY: "high", CONTENT_
 
 def _reset_times_note(row: Mapping[str, object]) -> str:
     times = row.get("name_times")
-    # WHY: cleaners set the $STANDARD_INFORMATION times to 1601 before deleting; the name keeps older ones.
+    # WHY: evidence: cleaners set the $STANDARD_INFORMATION times to 1601 before deleting; the name keeps older ones.
     if not isinstance(times, Mapping) or not any("" < str(row.get(name) or "") < "1970" for name in ("created", "modified", "accessed")):
         return ""
     return (

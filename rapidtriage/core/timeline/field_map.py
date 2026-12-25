@@ -468,7 +468,7 @@ TIMELINE_EXCLUDED_TYPES: frozenset[str] = frozenset(
         "windows-execution-summary",
         "mobile-correlation-summary",
         "mobile-native-source",
-        # The first and last packet of a capture are those of its conversations.
+        # WHY: evidence rows: the first and last packet of a capture are those of its conversations.
         "network-capture-file",
         "kakaotalk-windows-correlation-summary",
         "kakaotalk-memory-analysis-summary",

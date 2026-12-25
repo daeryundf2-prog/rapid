@@ -226,7 +226,7 @@ class SearchIndexZoneTests(unittest.TestCase):
                 ((first + n, first + n, f"2025-05-28T12:{n // 60 % 60:02d}:{n % 60:02d}") for n in range(20_000)),
             )
         with mock.patch.object(session, "register_functions", lambda connection: connection.create_function("sx_wall", 2, counted)):
-            # The one row is the recorded day of a known zone, which overlaps the first range.
+            # WHY: evidence time: The one row is the recorded day of a known zone, which overlaps the first range.
             for condition, rows in (("time:[2025-05-28T21:00 .. 2025-05-28T21:30]", 1), ("time:[2025-05-01 .. 2025-06-30]", 100)):
                 calls.clear()
                 result = run_query(many, self.meta, QueryRequest(q=condition, collapse=False), budget=Budget(15))

@@ -21,8 +21,7 @@ function appliedTo(applied: Applied, key: string): Applied {
 export function useRowVerdicts(target: ViewerTarget | null, row: GridRow | null, key: string) {
   const [applied, setApplied] = useState<Applied>({ key: "", actions: [], cleared: [] });
 
-  // The button's own memory only bridges the time until the row says it: once the row's stored
-  // verdict changes (saved, undone with Z, changed by a key), the row is right.
+  // WHY: verdict state: The button's own memory only bridges the time until the row says it: once the row's stored verdict changes (saved, undone with Z, changed by a key), the row is right.
   const stored = row
     ? JSON.stringify([row.reviewStatus, row.tags.includes("북마크"), row.fields.includeInReport === true])
     : null;

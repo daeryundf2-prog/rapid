@@ -1,20 +1,29 @@
-import { QueryClient, QueryClientProvider } from "@tanstack/react-query";
-import { cleanup, fireEvent, render, screen, waitFor } from "@testing-library/react";
-import type { ReactElement } from "react";
+import { cleanup, fireEvent, screen, waitFor } from "@testing-library/react";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import type { RunTree } from "../../api/runs";
 import { parseHash } from "../../router";
 import { useAppStore } from "../../state/store";
+import { mockFetch, renderWithQuery } from "../case/testUtils";
 import { EvidenceTree } from "./EvidenceTree";
 import { buildTreeModel, filterEmptyNodes } from "./model";
 import { flagsSectionNode } from "./model/flags";
 import { findTreeNode } from "./model/questions";
 import { resetTreePrefs, SHOW_EMPTY_KEY } from "./treePrefs";
 
-function renderWithQuery(ui: ReactElement) {
-  const client = new QueryClient({ defaultOptions: { queries: { retry: false } } });
-  return render(<QueryClientProvider client={client}>{ui}</QueryClientProvider>);
-}
+const summary = {
+  summary: {
+    counts: {
+      validation_issues: 0,
+      outputs: 3,
+      artifacts: 15,
+      docs: 0,
+      files: 5,
+      timeline_events: 10,
+      review_items: 0,
+      indicators: 0,
+    },
+  },
+};
 
 beforeEach(() => {
   window.localStorage.removeItem(SHOW_EMPTY_KEY);
@@ -77,20 +86,7 @@ describe("checked-empty 0-count categories (console gap #2)", () => {
 
   it("keeps checked 0-count 침해사고 categories visible while still hiding uncollected domains", () => {
     const model = buildTreeModel({
-      summary: {
-        summary: {
-          counts: {
-            validation_issues: 0,
-            outputs: 3,
-            artifacts: 15,
-            docs: 0,
-            files: 5,
-            timeline_events: 10,
-            review_items: 0,
-            indicators: 0,
-          },
-        },
-      },
+      summary,
       tree: joinedZeroFlagsTree,
     });
     const filtered = filterEmptyNodes(model, false);
@@ -110,41 +106,11 @@ describe("checked-empty 0-count categories (console gap #2)", () => {
   });
 
   it("renders gray '검사함 · 없음' in EvidenceTree and allows clicking without disabling", async () => {
-    vi.stubGlobal(
-      "fetch",
-      vi.fn(async (input: RequestInfo | URL) => {
-        const path = new URL(String(input), "http://localhost").pathname;
-        if (path.endsWith("/summary")) {
-          return new Response(
-            JSON.stringify({
-              summary: {
-                counts: {
-                  validation_issues: 0,
-                  outputs: 3,
-                  artifacts: 15,
-                  docs: 0,
-                  files: 5,
-                  timeline_events: 10,
-                  review_items: 0,
-                  indicators: 0,
-                },
-              },
-            }),
-            { status: 200, headers: { "content-type": "application/json" } },
-          );
-        }
-        if (path.endsWith("/tree")) {
-          return new Response(JSON.stringify(joinedZeroFlagsTree), {
-            status: 200,
-            headers: { "content-type": "application/json" },
-          });
-        }
-        return new Response(JSON.stringify({ analyses: [] }), {
-          status: 200,
-          headers: { "content-type": "application/json" },
-        });
-      }),
-    );
+    mockFetch({
+      "GET /api/runs/r1/summary": summary,
+      "GET /api/runs/r1/tree": joinedZeroFlagsTree,
+      "GET /api/runs/r1/analyses": { analyses: [] },
+    });
 
     renderWithQuery(<EvidenceTree runId="r1" />);
     const flagsNode = await screen.findByTestId("tree-node-flags");

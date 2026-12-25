@@ -10,13 +10,11 @@ export function useExplorerBranches({
   loadChildren,
   selectedId,
   expandIds,
-  resetKey,
 }: {
   roots: ExplorerTreeItem[];
   loadChildren: (id: string, after: string | null, signal: AbortSignal) => Promise<ExplorerChildPage>;
   selectedId: string | null;
   expandIds: readonly string[] | undefined;
-  resetKey: string;
 }) {
   const [expanded, setExpanded] = useState<ReadonlySet<string>>(() => new Set(expandIds ?? []));
   const [branches, setBranches] = useState<ReadonlyMap<string, Branch>>(() => new Map());
@@ -25,26 +23,9 @@ export function useExplorerBranches({
   loadRef.current = loadChildren;
   const branchesRef = useRef(branches);
   branchesRef.current = branches;
-  /** Bumped on every reset: a page that answers for an older generation is dropped. */
-  const generation = useRef(0);
-  /** Pages loaded on their own per parent (deep link); cleared on reset and on a new deep link. */
   const autoPages = useRef(new Map<string, number>());
   /** "더 보기" activated: focus the first newly added child of `parentId` once it is rendered. */
   const pendingMoreFocus = useRef<{ parentId: string; from: number } | null>(null);
-
-  // Another run / scope: forget every branch (in-flight loads are aborted).
-  // biome-ignore lint/correctness/useExhaustiveDependencies: resetKey is the trigger
-  useEffect(() => {
-    generation.current += 1;
-    for (const controller of controllers.current.values()) controller.abort();
-    controllers.current.clear();
-    // Effects later in this pass read the ref: never resume an old run's cursor ("stalled").
-    branchesRef.current = new Map();
-    autoPages.current.clear();
-    pendingMoreFocus.current = null;
-    setBranches(new Map());
-    setExpanded(new Set(expandIds ?? []));
-  }, [resetKey]);
 
   useEffect(() => {
     const live = controllers.current;
@@ -60,7 +41,6 @@ export function useExplorerBranches({
     controllers.current.get(id)?.abort();
     const controller = new AbortController();
     controllers.current.set(id, controller);
-    const gen = generation.current;
     setBranches((prev) => {
       const next = new Map(prev);
       const current = prev.get(id);
@@ -76,7 +56,7 @@ export function useExplorerBranches({
     loadRef
       .current(id, after, controller.signal)
       .then((page) => {
-        if (controller.signal.aborted || gen !== generation.current) return;
+        if (controller.signal.aborted) return;
         setBranches((prev) => {
           const next = new Map(prev);
           const before = after ? (prev.get(id)?.items ?? []) : [];
@@ -90,7 +70,7 @@ export function useExplorerBranches({
         });
       })
       .catch((error: unknown) => {
-        if (controller.signal.aborted || gen !== generation.current) return;
+        if (controller.signal.aborted) return;
         setBranches((prev) => {
           const next = new Map(prev);
           const current = prev.get(id);

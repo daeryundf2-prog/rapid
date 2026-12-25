@@ -11,6 +11,7 @@ import {
   UnreadableOutputsNote,
   usePagedRows,
 } from "../user-activity/pagedRows";
+import { errorText } from "../viewer/useAsync";
 import { ErrorState } from "../views/ViewState";
 import {
   fetchInstalledProgramsRows,
@@ -18,10 +19,6 @@ import {
   installedProgramsSummaryKey,
 } from "./api";
 import "../derived/derived.css";
-
-function errorText(error: unknown): string {
-  return error instanceof Error ? error.message : "설치 프로그램을 불러오지 못했습니다";
-}
 
 export function InstalledProgramsPane() {
   const { route } = useRoute();

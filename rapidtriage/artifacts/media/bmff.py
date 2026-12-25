@@ -181,7 +181,7 @@ def heif_exif_range(buf: bytes, boxes: Sequence[Mapping[str, object]]) -> tuple[
                 break
             number(index_size)
             extents.append((base + number(offset_size), number(length_size)))
-        # WHY: an Exif block in several pieces, or built from other items, is not one range of the file.
+        # WHY: format: an Exif block in several pieces, or built from other items, is not one range of the file.
         if item not in wanted or len(extents) != 1 or method > 1 or (method and "idat" not in inner):
             continue
         first, length = extents[0]

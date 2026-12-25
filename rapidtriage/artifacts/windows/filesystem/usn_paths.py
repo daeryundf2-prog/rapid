@@ -38,6 +38,11 @@ def mft_cache_entry_sequence(entry: Mapping[str, object]) -> int | None:
     return int(value) if isinstance(value, int) or str(value).isdigit() else None
 
 
+def _path_of_the_moment(record: Mapping[str, object], candidate: str) -> str:
+    """``candidate``, made from the folder names the $MFT has now, or the path the journal gives for the moment of the record."""
+    return str(record["event_path"]) if candidate and "event_path" in record else candidate
+
+
 def _sequence_mismatch(expected: int | None, actual: int | None, entry: Mapping[str, object] | None) -> bool:
     chain = mapping_items(entry, "chain") if isinstance(entry, Mapping) else []
     in_use = chain[0].get("in_use") if chain else None
@@ -153,7 +158,7 @@ def usn_bounded_mft_path_correlation(
         "file_reference_number": frn if frn is not None else "",
         "parent_file_reference_number": parent_frn if parent_frn is not None else "",
         "file_name": file_name,
-        "path_candidate": path_candidate,
+        "path_candidate": _path_of_the_moment(record, path_candidate),
         "path_source": source,
         "file_reference_cache_hit": isinstance(current, Mapping),
         "parent_reference_cache_hit": isinstance(parent, Mapping),
@@ -202,7 +207,7 @@ def usn_parent_name_path_candidate(
         "status": status,
         "parent_file_reference_number": parent_frn if parent_frn is not None else "",
         "file_name": file_name,
-        "path_candidate": path_candidate,
+        "path_candidate": _path_of_the_moment(record, path_candidate),
         "parent_mft_path": dict(parent or {}),
         "cache_entry_count": len(mft_path_cache),
         "commercial_grade_ready": False,

@@ -12,6 +12,7 @@ import { RUNS_QUERY_KEY } from "../../api/runsProgress";
 import { statusLabel } from "../../components/Badge";
 import { useAppStore } from "../../state/store";
 import { formatCount } from "../grid/gridUtils";
+import { errorText } from "../viewer/useAsync";
 
 /**
  * Polite announcements of finished groups (one sentence per poll: "이벤트 로그 그룹 완료 ·
@@ -47,10 +48,6 @@ export function useRunPlanTransitions(runId: string | null, plan: RunPlan | unde
       void queryClient.invalidateQueries({ queryKey: ["collection", runId, "artifacts"] });
     }
   }, [runId, plan, queryClient]);
-}
-
-function errorText(error: unknown): string {
-  return error instanceof Error ? error.message : String(error);
 }
 
 export function useRunPlanControl(runId: string) {

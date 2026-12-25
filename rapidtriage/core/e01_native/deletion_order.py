@@ -42,7 +42,7 @@ def _base_record(volume: NtfsMetadataStreams, number: int, record: bytes) -> tup
     base = int.from_bytes(record[0x20:0x26], "little")
     if base:
         owner = apply_fixups(volume.read_mft(base * volume.record_size, volume.record_size))
-        # WHY: deleting a file raises the sequence number of its base record by one; any other number is another file.
+        # WHY: evidence identity: deleting a file raises the sequence number of its base record by one; any other number is another file.
         if owner is not None and not owner[0x16] & 1 and (
             int.from_bytes(owner[0x10:0x12], "little") - int.from_bytes(record[0x26:0x28], "little") in (0, 1)
         ):
@@ -54,7 +54,7 @@ def _deleted_files(volume: NtfsMetadataStreams, clusters: int) -> list[DeletedFi
     """Every deleted file of the ``$MFT`` that had written clusters below ``clusters``."""
     files: dict[int, DeletedFile] = {}
     for number, record in volume.iter_records(deleted=True):
-        # WHY: a damaged run can lie outside the volume or state more clusters than it has.
+        # WHY: evidence identity: a damaged run can lie outside the volume or state more clusters than it has.
         runs = [
             (lcn, min(count, clusters - lcn))
             for attribute in record_attributes(record)

@@ -1,5 +1,5 @@
 // biome-ignore-all lint/a11y: tests drive ARIA widgets through their DOM roles
-/** 썸네일·대화·시간 개요: what the analyst is on stays put while pages load, and a failed page is said. */
+/** WHY: evidence view: 썸네일·대화·시간 개요: what the analyst is on stays put while pages load, and a failed page is said. */
 import { act, cleanup, configure, fireEvent, render, screen, waitFor } from "@testing-library/react";
 import { afterEach, beforeEach, expect, it, vi } from "vitest";
 import { resetCommandRegistry } from "../../commands/registry";
@@ -37,7 +37,7 @@ function show(ui: React.ReactElement) {
 
 const thumb = () => new Response("thumb", { status: 200 });
 
-/** `/files` whose second page waits for `gate`; page 1 is z…jpg, page 2 a…jpg (sorted before it). */
+/** WHY: evidence view: `/files` whose second page waits for `gate`; page 1 is z…jpg, page 2 a…jpg (sorted before it). */
 function twoPages(second: () => Promise<Response> | Response) {
   return (url: URL) => {
     const offset = Number(url.searchParams.get("offset") ?? 0);

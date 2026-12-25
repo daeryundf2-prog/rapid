@@ -354,7 +354,7 @@ class Compiler:
             self.ctx.time_range = (low, high)
         parts: list[str] = []
         params: list[object] = []
-        # A recorded day (``ts_day``: its first ms) is in every range that overlaps it.
+        # WHY: evidence time: A recorded day (``ts_day``: its first ms) is in every range that overlaps it.
         for column, length in (("d.ts", 0), ("d.ts_day", DAY_MS - 1)):
             clauses = [f"{column} IS NOT NULL"]
             if low is not None:

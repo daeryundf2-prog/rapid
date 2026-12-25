@@ -5,6 +5,7 @@
  */
 
 import { api } from "../../api/client";
+import { outputsIdField } from "../../api/outputsId";
 import type { GridRow, ReviewStatus } from "../../contracts/collection";
 import { rowTimeZone } from "../../utils/evidenceZone";
 import { dateOnlyOf, wallClockOf } from "../../utils/time";
@@ -71,7 +72,7 @@ export function selectRows(runId: string, selection: ActionSelection, sample = 5
 export function markRows(runId: string, request: MarkRequest) {
   return api<MarkResult>(`/api/runs/${enc(runId)}/actions/mark`, {
     method: "POST",
-    body: JSON.stringify(request),
+    body: JSON.stringify({ ...request, ...outputsIdField(runId) }),
   });
 }
 

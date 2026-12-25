@@ -7,6 +7,9 @@
 
 import { useEffect, useState } from "react";
 import { fetchArtifactsPage } from "../../api/collections";
+import { useArtifactRunRevision } from "../../state/hooks";
+import { artifactRunRevision } from "../../state/slices/runs";
+import { useAppStore } from "../../state/store";
 
 const WELL_KNOWN: Record<string, string> = {
   "S-1-0-0": "NULL SID",
@@ -38,7 +41,7 @@ const WELL_KNOWN_RID: Record<string, string> = {
 export interface SidName {
   name: string;
   /**
-   * "well-known" · "sam" (this run's SAM rows) · "sam-rid" (a SAM row that names only the RID) ·
+   * WHY: evidence identity: "well-known" · "sam" (this run's SAM rows) · "sam-rid" (a SAM row that names only the RID) ·
    * "rid" (built-in RID); the last two leave the machine SID unverified.
    */
   source: "well-known" | "sam" | "sam-rid" | "rid";
@@ -47,7 +50,11 @@ export interface SidName {
 export const SAM_ACCOUNT_TYPES = ["windows-sam-account", "windows-sam-account-candidate"];
 
 type SamMap = { bySid: Map<string, string>; byRid: Map<string, string> };
-const cache = new Map<string, Promise<SamMap>>();
+const cache = new Map<string, { revision: string | null; names: Promise<SamMap> }>();
+
+export function resetSidNames(runId: string): void {
+  cache.delete(runId);
+}
 
 function str(value: unknown): string {
   return typeof value === "string" || typeof value === "number" ? String(value).trim() : "";
@@ -88,15 +95,15 @@ async function loadSam(runId: string): Promise<SamMap> {
 }
 
 export function samNames(runId: string): Promise<SamMap> {
-  let hit = cache.get(runId);
-  if (!hit) {
-    hit = loadSam(runId).catch((error: unknown) => {
-      cache.delete(runId);
-      throw error;
-    });
-    cache.set(runId, hit);
-  }
-  return hit;
+  const revision = artifactRunRevision(useAppStore.getState(), runId);
+  const known = cache.get(runId);
+  if (known?.revision === revision) return known.names;
+  const loading = { revision, names: loadSam(runId) };
+  cache.set(runId, loading);
+  loading.names.catch(() => {
+    if (cache.get(runId) === loading) cache.delete(runId);
+  });
+  return loading.names;
 }
 
 export function isSid(value: string): boolean {
@@ -127,7 +134,7 @@ export function resolveSid(sid: string, sam: SamMap | null): SidName | null {
 export function useSidName(runId: string, sid: string): SidName | null {
   const known = isSid(sid) ? wellKnownSid(sid) : null;
   const [resolved, setResolved] = useState<{ key: string; name: SidName | null } | null>(null);
-  const key = `${runId}|${sid}`;
+  const key = `${runId}|${useArtifactRunRevision(runId)}|${sid}`;
   useEffect(() => {
     if (!runId || !isSid(sid) || known) return;
     let alive = true;

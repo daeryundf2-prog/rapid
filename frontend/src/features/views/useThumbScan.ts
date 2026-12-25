@@ -31,7 +31,7 @@ export function useThumbScan(
   const scanned = cq.loadedCount + (withArtifacts ? media.loadedCount : 0);
   // WHY: on real evidence the scan waits for a scroll once the screen is full, and 불러오는 중 read as a stall.
   const fetching = cq.isFetching || (withArtifacts && media.isFetching);
-  // A failed page stops the automatic scan (useAutoLoad), so rows left behind it are not on their way.
+  // WHY: evidence view: A failed page stops the automatic scan (useAutoLoad), so rows left behind it are not on their way.
   const paging =
     fetching ||
     (cq.canLoadMore && !filesCapped && !cq.error) ||

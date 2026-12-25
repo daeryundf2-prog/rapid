@@ -188,7 +188,7 @@ class FatTests(ExtractionCase):
         volume = FatBuilder(16, 5000)
         minute = dt.timedelta(minutes=1)
         first = volume.add(volume.root, "photo.png", content(1500, 1), deleted=True)
-        # WHY: renaming leaves a second deleted entry with the same start and times; nothing was overwritten.
+        # WHY: evidence identity: renaming leaves a second deleted entry with the same start and times; nothing was overwritten.
         for name in ("later.db", "later-old-name.db"):
             volume.add(volume.root, name, content(700, 2), clusters=first.clusters[:2], moment=STAMP + minute, deleted=True)
         volume.add(volume.root, "alone.png", content(700, 3), deleted=True)

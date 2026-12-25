@@ -33,6 +33,7 @@ from .review_schema import (
     tag_names_for_ids,
 )
 from .review_undo import history_undo_select_sql
+from .row_links import RowLinks
 from .schema import artifact_data_select_sql, artifact_row_data_json
 
 PROPAGATION_CAP = 10_000
@@ -649,8 +650,11 @@ def hash_propagation_targets(
     wanted: dict[str, set[str]] = {column: set() for column in HASH_COLUMNS}
     hashless = 0
     sources: set[int] = set()
+    links = RowLinks(connection)
     for target in targets:
-        target_type, target_id = str(target["target_type"]), str(target["target_id"])
+        # WHY: a verdict names the row it was given on; the row the lists show can come from a later import of the evidence.
+        target_type = str(target["target_type"])
+        target_id = links.current(target_type, str(target["target_id"]))
         hashes = target_hashes(connection, target_type, target_id)
         if not hashes:
             hashless += 1
@@ -699,10 +703,10 @@ def hash_propagation_targets(
     seen = {(item["target_type"], item["target_id"]) for item in out}
     added = 0
     for file_id in matched:
-        key = ("file_record", str(file_id))
+        key = ("file_record", links.named("file_record", str(file_id)))
         if key not in seen:
             seen.add(key)
-            out.append({"target_type": "file_record", "target_id": str(file_id)})
+            out.append({"target_type": key[0], "target_id": key[1]})
             added += 1
     if len(out) > cap:
         raise ReviewToolError(

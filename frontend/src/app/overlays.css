@@ -161,6 +161,16 @@
   font-size: var(--fs-screen-title);
 }
 
+.help-dialog {
+  overflow: auto;
+}
+
+.help-dialog .dialog-head {
+  position: sticky;
+  top: 0;
+  background: var(--surface-3);
+}
+
 .help-dialog > p {
   padding: var(--space-3);
   margin: 0;
@@ -170,7 +180,6 @@
   width: 100%;
   border-collapse: collapse;
   font-size: var(--fs-table-aux);
-  overflow: auto;
 }
 
 .help-table th,
@@ -309,15 +318,4 @@
 
 .drawer-back {
   gap: var(--space-1);
-}
-
-/* The drawers slide / fade in; without motion they simply appear. */
-@media (prefers-reduced-motion: reduce) {
-  .viewer-drawer {
-    transition: none;
-  }
-
-  .tree-drawer {
-    animation: none;
-  }
 }

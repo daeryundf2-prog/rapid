@@ -19,8 +19,8 @@
   the report says what is missing. Network Monitor and snoop files are named as captures that are not read.
 - Every file of an NTFS image shows the four times beside its name in the `$MFT` (`$FILE_NAME`: `fn_created_at`,
   `fn_modified_at`, `fn_mft_modified_at`, `fn_accessed_at`), existing and deleted, without the separate NTFS analysis, and which of
-  them differ from its other four times. The file view and the report say that a difference is common and no proof that times were
-  changed. Verdicts made before this release stay with their files.
+  them differ from its other four times. The file view says that a difference is common and no proof that times were changed; the
+  report has these times only where the creation times differ. Verdicts made before this release stay with their files.
 - The change journal (`$UsnJrnl`) is searched to its end for created and deleted files, not only for renamed ones: everything in
   the folders of users and the folder for burning discs, and documents, pictures and programs in application data. Rows show the
   full path the file had at that moment, also in folders that were renamed or deleted later. Up to 5,000 creations and deletions
@@ -29,7 +29,8 @@
 - A run compares an E01 or raw image with the MD5 and SHA-1 the imaging tool stored for it, inside the E01 or in the FTK Imager
   text file beside the image (`disk.E01.txt`, `disk.001.txt`), and the report says 같습니다, 다릅니다 or 비교하지 않았습니다.
   Images up to 128 MiB are always compared; larger ones only with `rapidtriage run --verify-image-hash`, because the whole
-  image is read again. A difference is listed under the limits of the result.
+  image is read again. A difference is listed under the limits of the result. So is an E01 whose end is cut off, with the
+  stored hashes in the missing part.
 - Phone databases are read directly from a full file system extraction or an unencrypted iTunes
   backup (`mobile-native`, 휴대폰 원본 데이터베이스). Android: SMS and MMS (`mmssms.db`), the call
   log (`calllog.db`) and contacts (`contacts2.db`). iOS: iMessage and SMS (`sms.db`, text kept only
@@ -1135,6 +1136,8 @@
   sides stay open is marked `direction-unrecorded` instead of guessed. The XLSX reports of Cellebrite are read sheet by
   sheet (`sheet_name`, `sheet_row`) and known by their columns, also without a `.ufd` or a metadata file beside them;
   sheets that are not read are named. Korean column names with one clear meaning (`발신자`, `전화번호`, `통화 시간`) are read.
+- A table named after messages that has only a text and a messaging service (`SMS`, `iMessage`, `WhatsApp`) is read as
+  messages; a JSON named after messages, calls or contacts whose rows give no kind is named in the notes with its columns.
 - MD-RED workbooks are recognized. Only the account sheet has columns known from public material; the other sheets are
   named with their columns in the notes and are not guessed at.
 - ALEAPP and iLEAPP reports (`_TSV Exports`) are read, with their `Message Timestamp`, `Message Date`, `Call Date`,
@@ -1170,6 +1173,14 @@
   summary row is now `browser-history-downloads`.
 - Download end times of Chrome 16 to 25 are no longer shown as dates in 1601.
 - A Thunderbird message cut by the read limit is marked as cut (`message_truncated`).
+- A run folder that was processed again and stopped before its case DB step is imported again when it is opened. The import
+  records what the output files held (size and SHA-256 of the file, or of parts of a large one), not only their paths.
+  Verdicts follow the records whose name, times and values are unchanged; `import_result.review_marks` counts the others.
+  An import of an earlier version counts as current only when the run's own
+  records, or a comparison of every row with the files, prove it.
+- A verdict on a row of output files that were replaced since is refused (409) and nothing is stored. The answers of
+  `case-db/ensure` and `review-map` carry `outputs_id`; `case-db/review-batch` accepts it and refuses other files,
+  as do `actions/mark` and `memory`. `outputs_confirmed` of `review-map` says whether the case DB holds the present files.
 - File times of FAT, exFAT and ISO 9660 images extracted with Sleuth Kit were called UTC, so Korean local times were
   nine hours off in the timeline and the report, and the day of the last access became midnight UTC. They are the times
   the volume records now, as with the built-in reader: a zone only where exFAT records one. Affected were raw, split and

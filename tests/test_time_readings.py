@@ -178,7 +178,7 @@ class LogClockTests(unittest.TestCase):
             ("DEFAULT (datetime('now'))", "2024-05-01 10:00:00", "UTC"),
             ("DEFAULT (datetime('now', 'localtime'))", "2024-05-01 10:00:00", "local-unknown"),
             ("", "2024-05-01 10:00:00", "local-unknown"),
-            # Not the notation of CURRENT_TIMESTAMP: the app wrote it.
+            # WHY: evidence time: Not the notation of CURRENT_TIMESTAMP: the app wrote it.
             ("DEFAULT CURRENT_TIMESTAMP", "2024-05-01T10:00:00.5", "local-unknown"),
         )
         for collect, name in ((lambda path: collect_local_llm_sqlite_prompt_candidates(path=path, product="x"), "Library/Application Support/Jan/jan.db"), (lambda path: collect_desktop_ai_conversation_candidates(path=path, product="x", sqlite_profile={"message_table_candidates": [{"name": "messages", "columns": ["role", "content", "created_at"]}]}), "AppData/Roaming/Claude/chat.db")):

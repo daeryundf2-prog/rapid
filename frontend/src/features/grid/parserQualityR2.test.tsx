@@ -60,7 +60,7 @@ describe("timeline labels[] (parser-quality r2: one event per record and instant
     expect(cell.textContent).toContain("생성");
     expect(cell.querySelector(".grid-tag-chip")?.textContent).toBe("+2");
     expect(cell.querySelector(".grid-tag-chip")?.getAttribute("title")).toBe("생성 · 수정 · 접근");
-    expect(cell.querySelector(".sr-only")?.textContent).toBe("(같은 시각: 수정, 접근)");
+    expect(cell.querySelector(".visually-hidden")?.textContent).toBe("(같은 시각: 수정, 접근)");
   });
 
   it("shows 출처 and 이벤트 in Korean and keeps the raw ids as the filter value and tooltip", () => {

@@ -10,15 +10,15 @@ from .messages import message_fields
 from .reader import Database, filled, integer, text_of
 from .times import TimeCell, unix_time
 
-# Android ``CallLog.Calls`` PRESENTATION_* and the numbers old versions wrote in their place
+# WHY: format: Android ``CallLog.Calls`` PRESENTATION_* and the numbers old versions wrote in their place
 PRESENTATIONS = {2: "발신번호 표시 제한", 3: "번호 알 수 없음", 4: "공중전화"}
 FEATURE_VIDEO = 1
-# WHY: Samsung's provider also logs messages in this table, told apart by ``logtype``
+# WHY: format: Samsung's provider also logs messages in this table, told apart by ``logtype``
 # (documented in ALEAPP samsungMessageLogs.py and calllog.py).
 SAMSUNG_SMS_LOG, SAMSUNG_MMS_LOG = 300, 200
 PROVIDERS = {SAMSUNG_SMS_LOG: "sms", SAMSUNG_MMS_LOG: "mms"}
 SAMSUNG_MESSAGE_LOGS = {200, 250, 300, 350, 1250, 1300}
-# WHY: ALEAPP calllog.py read these lists from Samsung's provider: 100 is a plain call; the others are calls whose kind has
+# WHY: format: ALEAPP calllog.py read these lists from Samsung's provider: 100 is a plain call; the others are calls whose kind has
 # no public name. Any other number may be no call at all (400 and 700 are mails).
 SAMSUNG_CALL_LOG = 100
 SAMSUNG_CALL_LOGS = {100, 110, 150, 500, 800, 900, 950, 1000, 1050, 1100, 1150, 1350, 1400, 1450, 1500}

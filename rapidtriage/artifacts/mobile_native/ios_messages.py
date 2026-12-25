@@ -15,7 +15,7 @@ from .times import apple_time
 
 GROUP_CHAT_STYLE = 43
 OBJECT_PLACEHOLDER = "\ufffc"
-# https://github.com/ReagentX/imessage-exporter (docs of ``associated_message_type``)
+# WHY: format: https://github.com/ReagentX/imessage-exporter (docs of ``associated_message_type``)
 TAPBACKS = {2000: "love", 2001: "like", 2002: "dislike", 2003: "laugh", 2004: "emphasis", 2005: "question", 2006: "emoji", 2007: "sticker"}
 COLUMNS = (
     "ROWID", "guid", "text", "attributedBody", "subject", "handle_id", "other_handle", "service", "account", "date", "date_read",
@@ -39,11 +39,11 @@ def ios_messages(db: Database) -> Iterator[ArtifactRecord]:
     for row in db.select("chat_message_join", ("chat_id", "message_id"), needed=("chat_id", "message_id")):
         chat_of.setdefault(row["message_id"], row["chat_id"])
     recoverable = {}
-    # iOS 16 "Recently Deleted"
+    # WHY: format: iOS 16 "Recently Deleted"
     for row in db.select("chat_recoverable_message_join", ("chat_id", "message_id", "delete_date")):
         recoverable[row["message_id"]] = apple_time(row["delete_date"])
         chat_of.setdefault(row["message_id"], row["chat_id"])
-    # iOS 16: parts of a message that were deleted from the phone while the rest stayed
+    # WHY: format: iOS 16: parts of a message that were deleted from the phone while the rest stayed
     deleted_parts: dict[object, list[dict[str, object]]] = defaultdict(list)
     for row in db.select("recoverable_message_part", ("message_id", "part_index", "delete_date", "part_text")):
         part = typedstream_text(row["part_text"]) if isinstance(row["part_text"], bytes) else None
@@ -70,7 +70,7 @@ def ios_messages(db: Database) -> Iterator[ArtifactRecord]:
         edited, retracted = apple_time(row["date_edited"]), apple_time(row["date_retracted"])
         history = _history(row["message_summary_info"], has_text=bool(text or media))
         if history.unsent and not retracted.iso and not history.versions:
-            # WHY: iOS 17 leaves date_retracted at 0 and writes the time of the withdrawal to date_edited.
+            # WHY: format: iOS 17 leaves date_retracted at 0 and writes the time of the withdrawal to date_edited.
             edited, retracted = retracted, edited
         deleted = recoverable.get(row_id)
         withdrawn = history.unsent or ("all" if retracted.iso else "")
@@ -147,7 +147,7 @@ def _history(blob: object, *, has_text: bool) -> History:
     edits = summary.get("ec")
     for part, texts in edits.items() if isinstance(edits, Mapping) else ():
         texts = [item for item in texts if isinstance(item, Mapping)] if isinstance(texts, list) else []
-        # WHY: the last text of a part is the one the message shows, unless that part was taken back.
+        # WHY: format: the last text of a part is the one the message shows, unless that part was taken back.
         for number, item in enumerate(texts if str(part) in taken_back else texts[:-1], 1):
             old = typedstream_text(item["t"]) if isinstance(item.get("t"), bytes) else None
             entry: dict[str, object] = {"version": number, "written_at": apple_time(item.get("d")).iso, "text": (old or "").replace(OBJECT_PLACEHOLDER, "")}

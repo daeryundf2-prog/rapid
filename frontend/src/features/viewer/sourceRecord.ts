@@ -7,18 +7,16 @@
  * request the full-record loader uses) and shows it first — the decoded record, then hex.
  */
 
-import { useEffect, useMemo, useSyncExternalStore } from "react";
-import { fetchArtifactRecord, type RawRow } from "../../api/collections";
+import { useMemo } from "react";
 import type { GridRow } from "../../contracts/collection";
 import type { Route } from "../../router";
+import { useArtifactRunRevision } from "../../state/hooks";
+import { artifactRunRevision } from "../../state/slices/runs";
+import { useAppStore } from "../../state/store";
 import { artifactsCollection } from "../grid/columns/artifacts";
 import { isRecord } from "../grid/columns/common";
+import { artifactRecordKey, cachedArtifactRecord, useArtifactRecord } from "./artifactRecordCache";
 import { artifactRowRoute } from "./pivots";
-
-type Entry =
-  | { status: "loading" }
-  | { status: "loaded"; raw: RawRow | null }
-  | { status: "failed"; error: string };
 
 export interface SourceRecordRef {
   kind: string;
@@ -27,10 +25,6 @@ export interface SourceRecordRef {
   output: string;
   route: Route;
 }
-
-const entries = new Map<string, Entry>();
-const listeners = new Set<() => void>();
-const MAX_CACHED = 64;
 
 /** The artifact row a timeline event points at, or null (other rows, no `source_record`). */
 export function sourceRecordRef(row: GridRow | null, runId: string | null): SourceRecordRef | null {
@@ -44,42 +38,6 @@ export function sourceRecordRef(row: GridRow | null, runId: string | null): Sour
   return { kind: route.kind, index, output: String(source.output), route };
 }
 
-function keyOf(runId: string, ref: SourceRecordRef): string {
-  return `${runId}\u0000${ref.kind}\u0000${ref.index}`;
-}
-
-function put(key: string, entry: Entry): void {
-  entries.delete(key);
-  entries.set(key, entry);
-  for (const [oldest, value] of entries) {
-    if (entries.size <= MAX_CACHED) break;
-    if (value.status !== "loading") entries.delete(oldest);
-  }
-  for (const listener of listeners) listener();
-}
-
-function subscribe(listener: () => void): () => void {
-  listeners.add(listener);
-  return () => {
-    listeners.delete(listener);
-  };
-}
-
-function load(key: string, runId: string, ref: SourceRecordRef): void {
-  const current = entries.get(key);
-  if (current && current.status !== "failed") return;
-  put(key, { status: "loading" });
-  fetchArtifactRecord(runId, ref.kind, ref.index).then(
-    (raw) => {
-      if (entries.get(key)?.status === "loading") put(key, { status: "loaded", raw });
-    },
-    (error: unknown) => {
-      if (entries.get(key)?.status === "loading")
-        put(key, { status: "failed", error: error instanceof Error ? error.message : String(error) });
-    },
-  );
-}
-
 export interface SourceRecordState {
   ref: SourceRecordRef;
   status: "loading" | "loaded" | "missing" | "failed";
@@ -91,11 +49,10 @@ export interface SourceRecordState {
 /** The event's source artifact record (loading → loaded), or null for rows without one. */
 export function useSourceRecord(row: GridRow | null, runId: string | null): SourceRecordState | null {
   const ref = useMemo(() => sourceRecordRef(row, runId), [row, runId]);
-  const key = ref && runId ? keyOf(runId, ref) : null;
-  const entry = useSyncExternalStore(subscribe, () => (key ? entries.get(key) : undefined));
-  useEffect(() => {
-    if (key && ref && runId) load(key, runId, ref);
-  }, [key, ref, runId]);
+  const revision = useArtifactRunRevision(ref ? runId : null);
+  const entry = useArtifactRecord(
+    ref && runId ? artifactRecordKey(runId, ref.kind, ref.index, revision) : null,
+  );
   return useMemo(() => {
     if (!ref) return null;
     if (!entry || entry.status === "loading") return { ref, status: "loading", row: null };
@@ -112,7 +69,7 @@ export function useSourceRecord(row: GridRow | null, runId: string | null): Sour
 export function cachedSourceRow(row: GridRow | null, runId: string | null): GridRow | null {
   const ref = sourceRecordRef(row, runId);
   if (!ref || !runId) return null;
-  const entry = entries.get(keyOf(runId, ref));
-  if (entry?.status !== "loaded" || !entry.raw) return null;
-  return artifactsCollection.mapRow(entry.raw, ref.index, { ref: { id: "artifacts", kind: ref.kind } });
+  const revision = artifactRunRevision(useAppStore.getState(), runId);
+  const raw = cachedArtifactRecord(artifactRecordKey(runId, ref.kind, ref.index, revision));
+  return raw && artifactsCollection.mapRow(raw, ref.index, { ref: { id: "artifacts", kind: ref.kind } });
 }

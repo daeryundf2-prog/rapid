@@ -36,5 +36,3 @@ export async function listQuestionPacks(): Promise<QuestionPackCatalog> {
     limits: Array.isArray(payload.limits) ? payload.limits : [],
   };
 }
-
-export { searchFromQuestion } from "./questionSearch";

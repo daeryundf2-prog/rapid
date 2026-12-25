@@ -10,7 +10,7 @@
  */
 
 import { useQuery } from "@tanstack/react-query";
-import { type ReactNode, useCallback, useMemo, useState } from "react";
+import { type ReactNode, useMemo, useState } from "react";
 import { announce, DisabledReason } from "../../a11y";
 import {
   fetchRegistryHives,
@@ -295,22 +295,23 @@ export function RegistryExplorer() {
   const hive = hiveList.find((item) => item.id === route.kind);
   const keyPath = route.key ?? (hive ? hive.mount : "");
 
-  const loadChildren = useCallback(
-    async (id: string, after: string | null, signal: AbortSignal): Promise<ExplorerChildPage> => {
-      const { hive: hiveId, key } = splitId(id);
-      const page = await fetchRegistryLevel(
-        runId as string,
-        { hive: hiveId, key, limit: REGISTRY_TREE_PAGE, after },
-        signal,
-      );
-      return {
-        items: page.children.map((child) => keyItem(hiveId, child)),
-        nextAfter: page.next_after,
-        total: page.child_total,
-      };
-    },
-    [runId],
-  );
+  const loadChildren = async (
+    id: string,
+    after: string | null,
+    signal: AbortSignal,
+  ): Promise<ExplorerChildPage> => {
+    const { hive: hiveId, key } = splitId(id);
+    const page = await fetchRegistryLevel(
+      runId as string,
+      { hive: hiveId, key, limit: REGISTRY_TREE_PAGE, after },
+      signal,
+    );
+    return {
+      items: page.children.map((child) => keyItem(hiveId, child)),
+      nextAfter: page.next_after,
+      total: page.child_total,
+    };
+  };
 
   const roots = useMemo<ExplorerTreeItem[]>(
     () =>
@@ -359,13 +360,13 @@ export function RegistryExplorer() {
   } else {
     tree = (
       <ExplorerTree
+        key={runId ?? ""}
         label="레지스트리 키 트리"
         roots={roots}
         loadChildren={loadChildren}
         selectedId={selectedId}
         onOpen={onOpen}
         expandIds={expandIds}
-        resetKey={runId ?? ""}
         testId="registry-explorer-tree"
       />
     );

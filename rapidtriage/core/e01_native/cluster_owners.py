@@ -141,7 +141,7 @@ def later_owners(files: Sequence[DeletedFile], wanted: set[int]) -> dict[int, Ov
                         note(file, start, count, POSSIBLE)
         for run in runs:
             owners.raise_to(*run, (file.created, file.key))
-    # The files deleted before: they are no later owners unless their times say so.
+    # WHY: evidence identity: The files deleted before: they are no later owners unless their times say so.
     owners = _SortedClusters(every_run, _NEVER)
     for file, runs in reversed(newest_first):
         if file.key in wanted:

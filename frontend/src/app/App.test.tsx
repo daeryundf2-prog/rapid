@@ -1,6 +1,7 @@
 import { QueryClient, QueryClientProvider } from "@tanstack/react-query";
 import { act, cleanup, fireEvent, render, screen, waitFor, within } from "@testing-library/react";
 import { afterEach, beforeAll, beforeEach, describe, expect, it, vi } from "vitest";
+import { deferred } from "../features/grid/testSupport";
 import { resetAppStore, useAppStore } from "../state/store";
 import { App } from "./App";
 import { registerAppSlots } from "./registerSlots";
@@ -91,10 +92,7 @@ function renderApp() {
 
 describe("App shell", () => {
   it.each(["landing", "palette"])("submits one sample run when started from the %s first", async (first) => {
-    let finish!: (response: Response) => void;
-    const reply = new Promise<Response>((resolve) => {
-      finish = resolve;
-    });
+    const { promise: reply, resolve: finish } = deferred<Response>();
     const sampleRequest = vi.fn(() => reply);
     const otherRequests = window.fetch;
     vi.stubGlobal("fetch", (url: string, init?: RequestInit) =>
@@ -259,8 +257,7 @@ describe("App shell", () => {
 
     act(() => useAppStore.getState().navigate({ runId: "run-aaaaaaaa", collection: "files" }));
     await waitFor(() => expect(document.title).not.toBe(intakeTitle));
-    expect(document.title).toContain("파일/미디어");
-    expect(document.title).toContain("case1.E01");
+    expect(document.title).toBe("파일/미디어 · case1.E01 · Rapid");
 
     act(() =>
       useAppStore.getState().navigate({ runId: "run-aaaaaaaa", collection: "artifacts", kind: "eventlog" }),

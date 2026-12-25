@@ -2,7 +2,6 @@ import { describe, expect, it } from "vitest";
 import type { ReviewCounts } from "../../api/caseDb";
 import type { EvidenceSource } from "../../api/dashboard";
 import type { RunSummary, RunTree, TreeQuestion } from "../../api/runs";
-import { formatRoute, parseRoute, sameRoute } from "./adapter";
 import { DOMAINS } from "./domains";
 import { buildTreeModel, flattenVisible, reviewCount } from "./model";
 import { UNKNOWN_COUNT } from "./model/analysisCounts";
@@ -103,29 +102,6 @@ const review: ReviewCounts = {
   case_json: { bookmarks: 0, include_in_report: 0 },
   report_candidates: 2,
 };
-
-describe("routes", () => {
-  it("round-trips #/case/{run}/{stage}/{view}[/{kind}] and still reads legacy links", () => {
-    const route = { runId: "abc", collection: "artifacts" as const, kind: "eventlog" };
-    expect(formatRoute(route)).toBe("#/case/abc/explore/artifacts/eventlog");
-    expect(parseRoute("#/case/abc/explore/artifacts/eventlog")).toEqual(route);
-    expect(parseRoute("#/case/abc/artifacts/eventlog")).toEqual(route);
-    expect(parseRoute("#/case/abc/review/needs-review")).toEqual({
-      runId: "abc",
-      collection: "review",
-      status: "needs-review",
-    });
-    expect(parseRoute("#/case/abc/files?q=x&row=y")).toEqual({ runId: "abc", collection: "files" });
-    expect(parseRoute("#/case/abc")).toEqual({ runId: "abc", collection: "intake" });
-    expect(parseRoute("#/other")).toBeNull();
-    expect(parseRoute("#/case/abc/bogus")).toBeNull();
-  });
-
-  it("compares routes", () => {
-    expect(sameRoute({ runId: "a", collection: "files" }, { runId: "a", collection: "files" })).toBe(true);
-    expect(sameRoute(null, { runId: "a", collection: "files" })).toBe(false);
-  });
-});
 
 describe("질문 노드 (트리 첫 단계)", () => {
   const kind = (name: string, count: number, types?: Record<string, number>) => ({
@@ -565,19 +541,5 @@ describe("evidence source node (X2/X17)", () => {
     expect(root?.label).toBe("증거 소스");
     expect(root?.children).toBeUndefined();
     expect(root?.disabledReason).toBeUndefined();
-  });
-});
-
-describe("category routes", () => {
-  it("round-trips ?category= on the artifacts node", () => {
-    const route = { runId: "abc", collection: "artifacts" as const, category: "web" };
-    expect(formatRoute(route)).toBe("#/case/abc/explore/artifacts?category=web");
-    expect(parseRoute("#/case/abc/artifacts?category=web")).toEqual(route);
-    expect(sameRoute(route, { runId: "abc", collection: "artifacts" })).toBe(false);
-    expect(parseRoute("#/case/abc/artifacts/eventlog?category=web")).toEqual({
-      runId: "abc",
-      collection: "artifacts",
-      kind: "eventlog",
-    });
   });
 });

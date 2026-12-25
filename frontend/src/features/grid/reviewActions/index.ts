@@ -24,10 +24,13 @@ export { bookmarkTarget, reviewLocatorTarget, reviewTargetOf } from "./rowTarget
 export {
   BOOKMARK_FALLBACK_NOTICE,
   CASE_DB_PREPARING_NOTICE,
+  confirmRunCaseDb,
   ensureRunCaseDb,
   notifyReviewApplied,
   onReviewApplied,
   type ReviewStore,
+  refuseReplacedRun,
+  replacementsOf,
   resetCaseDbHandles,
 } from "./store";
 export {

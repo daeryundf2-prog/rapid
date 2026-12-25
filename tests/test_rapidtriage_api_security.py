@@ -388,7 +388,7 @@ class RapidTriageWebServerSecurityTests(unittest.TestCase):
                 os.environ["RAPIDTRIAGE_DISABLE_AUTH"] = previous_disable
 
     def test_a_loopback_start_in_tests_never_reaches_a_real_browser(self) -> None:
-        # A real Chrome tab (127.0.0.1:PORT/#token=fixed-token) once stole focus from GUI tests on
+        # WHY: evidence tests: A real Chrome tab (127.0.0.1:PORT/#token=fixed-token) once stole focus from GUI tests on
         # the shared Mac: even with RAPIDTRIAGE_NO_BROWSER cleared, tests.no_browser only records.
         class Answer(http.server.BaseHTTPRequestHandler):
             def do_GET(self) -> None:

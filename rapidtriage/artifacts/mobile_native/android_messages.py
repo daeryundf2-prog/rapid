@@ -14,7 +14,7 @@ from .messages import message_fields
 from .reader import Database, distinct, filled, integer, text_of
 from .times import unix_time
 
-# PduHeaders: the role of a row in ``addr``
+# WHY: format: PduHeaders: the role of a row in ``addr``
 ADDRESS_FROM, ADDRESS_TO, ADDRESS_CC, ADDRESS_BCC = 137, 151, 130, 129
 SELF_ADDRESS = "insert-address-token"
 MMS_NOTIFICATION = 130
@@ -26,7 +26,7 @@ def android_messages(db: Database) -> Iterator[ArtifactRecord]:
     threads = _threads(db)
     yield from _sms(db, threads)
     yield from _mms(db, threads)
-    # Samsung keeps RCS chats and files here; their columns have no public description.
+    # WHY: format: Samsung keeps RCS chats and files here; their columns have no public description.
     for table in ("im", "ft", "rcs_im", "rcs_ft"):
         if count := db.count(table):
             db.unread_tables[table] = count
@@ -123,7 +123,7 @@ def _mms(db: Database, threads: dict[int, list[str]]) -> Iterator[ArtifactRecord
                 direction=direction,
                 text="\n".join(texts) or subject,
                 sender=sender if direction == "incoming" else "",
-                # WHY: an incoming MMS names the owner among the recipients, and the store does not say which one that is.
+                # WHY: evidence claim: an incoming MMS names the owner among the recipients, and the store does not say which one that is.
                 recipients=(recipients or members) if direction in ("outgoing", "draft") else recipients,
                 members=members,
                 conversation_id=row["thread_id"],

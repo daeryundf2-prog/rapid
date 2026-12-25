@@ -181,7 +181,7 @@ export function formatTimestamp(
   return `${second}.${String(((date.getTime() % 1000) + 1000) % 1000).padStart(3, "0")}`;
 }
 
-/** ISO instant shifted by `ms` (for ±1 h timeline windows); null when the input is unparseable or a day without a time of day. */
+/** WHY: evidence time: ISO instant shifted by `ms` (for ±1 h timeline windows); null when the input is unparseable or a day without a time of day. */
 export function shiftIso(value: string | number | Date | null | undefined, ms: number): string | null {
   const date = dateOnlyOf(value) ? null : parseInstant(value);
   return date ? new Date(date.getTime() + ms).toISOString() : null;
@@ -195,8 +195,6 @@ export function shiftIso(value: string | number | Date | null | undefined, ms: n
 
 /** Zone abbreviations by IANA name: [standard, daylight] (offset decides which). */
 const ZONE_ABBR: Record<string, [string, string?]> = {
-  UTC: ["UTC"],
-  "Etc/UTC": ["UTC"],
   "Asia/Seoul": ["KST"],
   "Asia/Tokyo": ["JST"],
   "Asia/Shanghai": ["CST"],
@@ -229,8 +227,8 @@ function offsetText(minutes: number): string {
 export function zoneLabel(tz: TimezoneChoice, date: Date = new Date()): string {
   const name = zoneName(tz);
   const minutes = tzOffsetMinutes(tz === "local" ? "local" : name, date);
-  const abbr = ZONE_ABBR[name];
   if (name === "UTC" || name === "Etc/UTC") return "UTC";
+  const abbr = ZONE_ABBR[name];
   if (!abbr) return `UTC${offsetText(minutes)}`;
   // Daylight only when the instant's offset is past the zone's standard offset, read from the
   // runtime's IANA zone data as the smaller of that year's January and July offsets: January is
@@ -248,7 +246,7 @@ export function zoneLabel(tz: TimezoneChoice, date: Date = new Date()): string {
 export function fractionDigits(value: string | number | Date | null | undefined): string {
   if (value instanceof Date) return trimFraction(String(value.getUTCMilliseconds()).padStart(3, "0"));
   if (typeof value === "number") {
-    // WHY: rounding .9996 s up would print 1000 as ".100"; the digits are the milliseconds the clock itself shows.
+    // WHY: evidence time: rounding .9996 s up would print 1000 as ".100"; the digits are the milliseconds the clock itself shows.
     const ms = parseInstant(value)?.getUTCMilliseconds() ?? 0;
     return trimFraction(String(ms).padStart(3, "0"));
   }
@@ -317,16 +315,6 @@ export function evidenceTime(
   };
 }
 
-/** The one-line evidence reading; unparseable input is returned unchanged, empty → "—". */
-export function formatEvidenceTime(
-  value: string | number | Date | null | undefined,
-  tz: TimezoneChoice,
-): string {
-  const reading = evidenceTime(value, tz);
-  if (reading) return reading.text;
-  return value === null || value === undefined || value === "" ? "—" : String(value);
-}
-
 // ---------------------------------------------------------------------------
 // Lossless evidence times (D14 #8, #11): one reading shared by the grid cell, its tooltip and the
 // selection CSV. A wall clock whose zone the evidence does not establish ("local-unknown") is
@@ -343,7 +331,6 @@ export const WALL_CLOCK_ZONES: Readonly<Record<string, true>> = {
   "device-local": true,
 };
 
-/** Length of a recorded day. */
 export const DAY_MS = 86_400_000;
 
 const WALL_CLOCK_RE = /^(\d{4}-\d{2}-\d{2})[T ](\d{2}:\d{2}:\d{2})(?:[.,](\d+))?$/;
@@ -576,11 +563,6 @@ export function formatGridTime(
   return `${formatTimestamp(date, tz)} ${zoneShort(tz, date)}`;
 }
 
-/** Zone name a time column header carries ("시각 (KST)"): the display zone's short name now. */
-export function headerZone(tz: TimezoneChoice, now: Date = new Date()): string {
-  return zoneShort(tz, now);
-}
-
 const headerZonePatterns = new Map<string, RegExp>();
 
 /**
@@ -618,11 +600,6 @@ export function formatMinute(ms: number, tz: TimezoneChoice, options: { zone?: b
   const date = new Date(ms);
   const text = formatTimestamp(date, tz, { precision: "minute" });
   return options.zone === false ? text : `${text} ${zoneShort(tz, date)}`;
-}
-
-/** "10-22 13:45": month-day and clock in the display zone (a strip axis next to a full range). */
-export function formatShortMinute(ms: number, tz: TimezoneChoice): string {
-  return formatTimestamp(new Date(ms), tz, { precision: "minute" }).slice(5);
 }
 
 /**

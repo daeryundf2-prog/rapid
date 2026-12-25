@@ -16,11 +16,6 @@ import { CasePickerCombobox } from "./CasePickerCombobox";
 import { SettingsMenu } from "./SettingsMenu";
 import { Slot } from "./slots";
 
-/** Default case picker (S4 may register a richer "case-picker" slot): the case combobox (review #5). */
-export function CasePickerFallback() {
-  return <CasePickerCombobox />;
-}
-
 function GlobalSearch() {
   const { route, openCollection } = useRoute();
   const showNotice = useAppStore((s) => s.showNotice);
@@ -110,28 +105,17 @@ function PaletteButton() {
   );
 }
 
-/**
- * The search-options dropdown (S4) is transient: it closes when the route changes (a press
- * outside is handled by the shared Popover), so it never lingers over the panes.
- */
-function useSearchOptionsDismissal(): void {
-  const routeKey = useAppStore((s) => `${s.route.runId}|${s.route.collection}|${s.route.kind ?? ""}`);
-  // biome-ignore lint/correctness/useExhaustiveDependencies: close on every route change
-  useEffect(() => {
-    useSearchState.getState().setPopoverOpen(false);
-  }, [routeKey]);
-  // A press outside, Tab trapping and Esc are the shared Popover's (SearchOptionsPopover).
-}
-
 export function TopBar() {
   // Landing (no case open): nothing to search yet, so the search field is not offered (review #14).
   const hasCase = useAppStore((s) => Boolean(s.route.runId));
-  useSearchOptionsDismissal();
+  const routeKey = useAppStore((s) => `${s.route.runId}|${s.route.collection}|${s.route.kind ?? ""}`);
+  // biome-ignore lint/correctness/useExhaustiveDependencies: close on every route change
+  useEffect(() => useSearchState.getState().setPopoverOpen(false), [routeKey]);
   return (
     <header className="topbar" data-testid="topbar">
       <Brand />
       <div className="topbar-case">
-        <Slot name="case-picker" fallback={<CasePickerFallback />} />
+        <CasePickerCombobox />
         {/* Evidence integrity seal (F8): stays visible at every width, compact on phones. */}
         <Slot name="integrity-seal" />
       </div>

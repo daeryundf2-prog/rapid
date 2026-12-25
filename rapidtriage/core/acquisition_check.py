@@ -15,6 +15,7 @@ from pathlib import Path
 
 from .e01 import DIRECT_IMAGE_HASH_LIMIT_BYTES
 from .e01_hash import compute_ewf_media_hash, ewf_media_size
+from .ewf_chunks import ewf_end_missing
 
 MATCHED, MISMATCHED = "matched", "mismatched"
 NOT_CHECKED, NO_STORED_HASH, UNREADABLE = "not-checked", "no-stored-hash", "unreadable"
@@ -31,8 +32,10 @@ class CheckCancelled(Exception):
 
 def ftk_imager_log(image: Path) -> tuple[Path, dict[str, str]] | None:
     """The text file of FTK Imager beside ``image`` and the digests it computed while imaging."""
-    log = image.with_name(f"{image.name}.txt")
     try:
+        log = image.with_name(f"{image.name}.txt")
+        if not log.exists():
+            log = next((path for path in sorted(image.parent.iterdir()) if path.name.lower() == log.name.lower()), log)
         if log.is_symlink() or not log.is_file() or log.stat().st_size > _LOG_LIMIT_BYTES:
             return None
         raw = log.read_bytes()
@@ -42,8 +45,8 @@ def ftk_imager_log(image: Path) -> tuple[Path, dict[str, str]] | None:
     if "FTK" not in text or "Imager" not in text:
         return None
     digests: dict[str, str] = {}
-    # WHY: the digests of the imaging come first; the verification at the end of the file repeats them.
-    for name, value in _LOG_DIGEST.findall(text):
+    # WHY: Record format: the case notes come before [Computed Hashes] and can hold any text; the verification behind it repeats the digests.
+    for name, value in _LOG_DIGEST.findall(text.rpartition("[Computed Hashes]")[2]):
         if len(value) == _DIGEST_LENGTHS[name.lower()]:
             digests.setdefault(name.lower(), value.lower())
     return (log, digests) if digests else None
@@ -76,7 +79,7 @@ def check_acquisition_hash(
     size = ewf_media_size(parts) if is_ewf else sum(file["size"] for file in files)
     record["media_size_bytes"] = size
     if size is None or (is_ewf and embedded is None and not references):
-        return {**record, "status": UNREADABLE}
+        return {**record, "status": UNREADABLE, **({"cut_short": True} if is_ewf and embedded is None and ewf_end_missing(parts[-1]) else {})}
     if not requested and (not references or size > DIRECT_IMAGE_HASH_LIMIT_BYTES):
         return {**record, "status": NOT_CHECKED if references else NO_STORED_HASH}
     algorithms = sorted({name for item in references for name in item["hashes"] if name in hashlib.algorithms_guaranteed})

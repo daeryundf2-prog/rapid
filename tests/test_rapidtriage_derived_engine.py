@@ -180,9 +180,8 @@ class CatalogSemanticTests(unittest.TestCase):
         # + R5 L3 (11: location-url-candidate, browser-analytics-cookie, carved-url-candidate, 6 p2p, 2 android-backup)
         # + R5 L2 (15: startup, banner, Office x2, SSH x5, VM, wallet, AV, wallpaper, credential stores, NTFS volume)
         # + R6 S2 lane A (1: av-product-presence)
-        # + 메모리 분석 행·페이지파일을 크래시 덤프에서 떼어낸 것 (3: memory-row, disk-memory-file, kakaotalk-memory)
-        # + Windows XP (2: network-card, msiecf)
-        # + network captures (4) + old files of shadow copies (1: vss-file).
+        # WHY: evidence rows: + 메모리 분석 행·페이지파일을 크래시 덤프에서 떼어낸 것 (3: memory-row, disk-memory-file, kakaotalk-memory)
+        # WHY: evidence rows: + Windows XP (2: network-card, msiecf) + network captures (4) + old files of shadow copies (1: vss-file).
         self.assertEqual(len(catalog.families), 187)
         # + 백엔드는 파싱하는데 계열이 없던 브라우저 유형 (4: profile-account, session-tab,
         #   omnibox-shortcut, top-site).

@@ -8,7 +8,7 @@ export function NoteForm({
   onCancel,
 }: {
   initial: string;
-  /** Every change of the text (the unsaved draft). */
+  /** WHY: verdict notes: Every change of the text (the unsaved draft). */
   onEdit: (text: string) => void;
   onSave: (text: string) => void;
   onCancel: () => void;
@@ -26,7 +26,7 @@ export function NoteForm({
       }}
     >
       <label>
-        <span className="sr-only">메모</span>
+        <span className="visually-hidden">메모</span>
         <textarea
           ref={ref}
           value={text}

@@ -26,10 +26,6 @@ export function colsToKeys(cols: readonly string[] | undefined): string[] {
   return (cols ?? []).filter((c) => c.startsWith(DETAILS_PREFIX)).map((c) => c.slice(DETAILS_PREFIX.length));
 }
 
-export function keysToCols(keys: readonly string[]): string[] {
-  return keys.map(fieldSortKey);
-}
-
 export function fieldColumnsStorageKey(kind: string): string {
   // "analysis:<kind>" scopes analysis job columns apart from artifact kinds.
   if (kind.startsWith("analysis:")) return `rapidtriage.grid.fieldColumns.analysis.${kind.slice(9)}`;

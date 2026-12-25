@@ -92,7 +92,7 @@ def _mobile_matrix_status(observed: bool) -> str:
     return "supported-not-observed"
 
 
-# WHY: only words with one meaning in a phone report. Reports of UFED in Korean and of MD-RED were not at hand, so a table
+# WHY: format: only words with one meaning in a phone report. Reports of UFED in Korean and of MD-RED were not at hand, so a table
 # with other column names is named as unread instead of guessed at.
 _KOREAN_COLUMNS = {
     "당사자": "party", "참가자": "participants", "참여자": "participants",

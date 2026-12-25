@@ -192,7 +192,6 @@ export const WEB_DOMAIN: DomainDef = {
         },
       ],
     },
-    // Packet captures (artifacts/network_capture).
     {
       id: "web-network-capture",
       label: "네트워크 캡처(pcap)",

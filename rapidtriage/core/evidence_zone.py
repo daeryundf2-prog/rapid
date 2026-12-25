@@ -14,7 +14,7 @@ from .filetime import LOCAL_TIMEZONE_LABELS, UNDECLARED_WALL_CLOCK_TIMEZONE
 
 __all__ = ["declared_time_zones", "field_time_zone"]
 
-# ``timezone_status`` of a calendar row whose start / end text kept its local wall clock (artifacts/email_pst/calendar.py).
+# WHY: evidence time: ``timezone_status`` of a calendar row whose start / end text kept its local wall clock (artifacts/email_pst/calendar.py).
 LOCAL_CALENDAR_STATUS = frozenset({"floating", "unconverted"})
 
 
@@ -46,7 +46,7 @@ def field_time_zone(artifact_type: str, details: Mapping[str, object], key: str)
     if isinstance(named, str) and named.strip():
         return named.strip()
     without_zone = details.get("timestamps_without_zone")
-    # WHY: a ``*_local_at`` field (the local visit time of an Internet Explorer history row) is a local clock by its name.
+    # WHY: evidence time: a ``*_local_at`` field (the local visit time of an Internet Explorer history row) is a local clock by its name.
     if (isinstance(without_zone, list) and key in without_zone) or key.endswith("_local_at"):
         return UNDECLARED_WALL_CLOCK_TIMEZONE
     if key.startswith("fs_"):

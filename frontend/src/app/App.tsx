@@ -1,5 +1,5 @@
 import { useQueryClient } from "@tanstack/react-query";
-import { useEffect, useMemo } from "react";
+import { useEffect } from "react";
 import { LiveRegion } from "../a11y";
 import { RUNS_QUERY_KEY, useRunsPoll } from "../api/runsProgress";
 import { caseOpenCommands, registerBuiltinCommands } from "../commands/builtin";
@@ -26,8 +26,7 @@ function RunsPoller() {
   const runs = runsQuery.data;
   const runKey = (runs ?? []).map((r) => `${r.run_id}:${r.request?.root ?? ""}`).join("|");
   // biome-ignore lint/correctness/useExhaustiveDependencies: keyed on run ids/names, not poll identity
-  const caseCommands = useMemo(() => caseOpenCommands(runs ?? []), [runKey]);
-  useEffect(() => registerCommands(caseCommands), [caseCommands]);
+  useEffect(() => registerCommands(caseOpenCommands(runs ?? [])), [runKey]);
   return null;
 }
 

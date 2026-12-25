@@ -1,4 +1,4 @@
-"""Renames, creations and deletions in the part of a $UsnJrnl the bounded scan does not reach.
+"""Renames, creations and deletions in the part of a $UsnJrnl the bounded scan does not reach, and the paths of all listed records.
 
 A journal of a Windows PC holds hundreds of thousands of records, and the scan window ends within the first
 seconds of them. This walks the rest record by record and decodes only the changes a reviewer asks about. The folder
@@ -9,6 +9,7 @@ from __future__ import annotations
 
 import struct
 from collections import OrderedDict, deque
+from collections.abc import Iterable, Sequence
 from dataclasses import dataclass, field
 from pathlib import Path
 
@@ -43,7 +44,7 @@ _LAYOUTS = {2: USN_V2_LAYOUT, 3: USN_V3_LAYOUT}
 _MAX_RECORD_BYTES = 65_536
 _OPEN_FILES = 10_000
 _APP_DATA_FOLDERS = frozenset({"appdata", "local settings", "application data"})
-# WHY: Windows puts what a user chose for a disc here before burning it: Vista and later, and XP.
+# WHY: evidence: Windows puts what a user chose for a disc here before burning it: Vista and later, and XP.
 _USER_FOLDERS_IN_APP_DATA = ("\\microsoft\\windows\\burn\\", "\\microsoft\\cd burning\\")
 _MACHINE_WRITTEN_FOLDERS = frozenset({"temp", "tmp", "cookies", "temporary internet files"})
 
@@ -52,7 +53,8 @@ _Raw = tuple[int, bytes]
 
 @dataclass
 class LaterChanges:
-    """``listed``: parsed records in journal order, with ``event_path`` when the folder is known."""
+    """``listed``: parsed records in journal order. With the $MFT of the volume each has ``event_path``, its path at that
+    moment, empty when a folder above is unknown."""
 
     renames: int = 0
     renames_to_list: int = 0
@@ -108,12 +110,18 @@ class _Walk:
     folders: deque[_Raw] = field(default_factory=lambda: deque(maxlen=_POOL))
 
 
-def find_later_changes(path: Path, start: int, mft: Path | None = None) -> LaterChanges:
-    """The renames, creations and deletions recorded after byte ``start``. ``mft``: the $MFT of the same volume."""
+def find_later_changes(path: Path, start: int, mft: Path | None = None, scanned: Sequence[dict[str, object]] = ()) -> LaterChanges:
+    """The renames, creations and deletions recorded after byte ``start``. ``mft``: the $MFT of the same volume.
+
+    ``scanned``: the parsed records before ``start``; with an ``mft`` they get their ``event_path`` too."""
     result = LaterChanges()
     walk = _Walk()
     try:
         with collection_index.open_content(path) as journal:
+            for record in _open_renames(scanned):
+                journal.seek(offset := int(record["record_offset"]))  # type: ignore[call-overload]
+                raw = journal.read(int(record["record_length"]))  # type: ignore[call-overload]
+                walk.renaming[_file(raw)] = (offset, raw)
             journal.seek(start)
             base, blob = start, b""
             while chunk := journal.read(NATIVE_SCAN_LIMIT):
@@ -124,25 +132,54 @@ def find_later_changes(path: Path, start: int, mft: Path | None = None) -> Later
     except OSError as exc:
         result.error = str(exc)
     folders = FolderHistory()
-    if mft is not None and (walk.renames or walk.events):
+    if mft is not None and (walk.renames or walk.events or scanned):
         try:
             folders.read_mft(mft)
         except OSError as exc:
             result.error = result.error or str(exc)
-    listed = _placed(walk, folders, result)
+    placed, known_from = _placed(walk, folders, result)
+    # WHY: evidence rows: the old name of a rename across the end of the scanned part is one of its rows already.
+    listed = {offset: row for offset, row in placed.items() if offset >= start}
+    if mft is not None:
+        _place_scanned(scanned, folders, known=not known_from)
     result.listed = [
-        {**parsed, **({"event_path": place} if place else {})}
+        {**parsed, **({"event_path": place} if mft is not None or place else {})}
         for offset, (raw, place) in sorted(listed.items())
         if (parsed := _parsed(offset, raw))
     ]
     return result
 
 
-def _placed(walk: _Walk, folders: FolderHistory, result: LaterChanges) -> dict[int, tuple[bytes, str]]:
-    """The records to list by journal offset, each with its path; goes from the newest record back to the oldest."""
+def _open_renames(records: Sequence[dict[str, object]]) -> Iterable[dict[str, object]]:
+    """The records with the old name of a file whose new name is not among ``records``."""
+    waiting: dict[object, dict[str, object]] = {}
+    for record in records:
+        reason = int(record.get("reason_raw") or 0)  # type: ignore[call-overload]
+        if reason & (_RENAME_OLD | _RENAME_NEW) and not reason & _CLOSE:
+            if reason & _RENAME_NEW:
+                waiting.pop(record["file_reference_number"], None)
+            else:
+                waiting[record["file_reference_number"]] = record
+    return waiting.values()
+
+
+def _place_scanned(records: Sequence[dict[str, object]], folders: FolderHistory, *, known: bool) -> None:
+    """Give the records of the scanned part their paths, from the newest back; ``folders`` stands where that part ends."""
+    for record in reversed(records):
+        name = str(record.get("file_name") or "")
+        folder = folders.path(int(record["parent_file_reference_number"])) if known and name else ""  # type: ignore[call-overload]
+        record["event_path"] = f"{folder.rstrip(chr(92))}\\{name}" if folder else ""
+        if name and int(record.get("file_attributes") or 0) & _DIRECTORY:  # type: ignore[call-overload]
+            folders.undo(int(record["file_reference_number"]), int(record["parent_file_reference_number"]), name)  # type: ignore[call-overload]
+
+
+def _placed(walk: _Walk, folders: FolderHistory, result: LaterChanges) -> tuple[dict[int, tuple[bytes, str]], int]:
+    """The records to list by journal offset, each with its path, and the offset before which no path is known.
+
+    Goes from the newest record back to the oldest."""
     renamed: dict[int, tuple[bytes, str]] = {}
     user, app_data = [], []
-    # WHY: with folder changes left out, the names before the oldest one held may be those of a later moment.
+    # WHY: evidence paths: with folder changes left out, the names before the oldest one held may be those of a later moment.
     known_from = walk.folders[0][0] if len(walk.folders) == walk.folders.maxlen else 0
     changes = sorted(
         (
@@ -175,7 +212,7 @@ def _placed(walk: _Walk, folders: FolderHistory, result: LaterChanges) -> dict[i
             other.append(pair)
     result.renames_to_list = len(first) + len(other)
     listed.update((offset, renamed[offset]) for pair in [*first, *other][:RENAME_LIMIT] for offset, _raw in pair)
-    return listed
+    return listed, known_from
 
 
 def _in_user_folder(place: str) -> bool:

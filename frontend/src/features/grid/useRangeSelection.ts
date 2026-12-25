@@ -37,7 +37,7 @@ export function useRangeSelection({
   pendingRange,
   cancelRange,
   anchorRef,
-  focusIdxRef,
+  clampedFocus,
   userNavigated,
   wantDomFocus,
   displayCount,
@@ -47,7 +47,7 @@ export function useRangeSelection({
   publishNow,
   virtualizer,
 }: {
-  /** Identity of the list and its order: row numbers mean other rows once it changes. */
+  /** WHY: evidence order: Identity of the list and its order: row numbers mean other rows once it changes. */
   listing: string;
   cq: CollectionQueryResult;
   selectRaw: (keys: string[]) => void;
@@ -55,7 +55,7 @@ export function useRangeSelection({
   pendingRange: RefObject<PendingRange | null>;
   cancelRange: () => void;
   anchorRef: RefObject<number | null>;
-  focusIdxRef: RefObject<number>;
+  clampedFocus: number;
   userNavigated: RefObject<boolean>;
   wantDomFocus: RefObject<boolean>;
   displayCount: number;
@@ -86,75 +86,56 @@ export function useRangeSelection({
     [getDisplayRow],
   );
 
-  const moveFocus = useCallback(
-    (next: number, extend: boolean) => {
-      if (displayCount === 0) return;
-      const clamped = Math.max(0, Math.min(displayCount - 1, next));
-      userNavigated.current = true;
-      wantDomFocus.current = true;
-      if (extend) {
-        const anchor = anchorRef.current ?? focusIdxRef.current;
-        anchorRef.current = anchor;
-        const span = Math.abs(clamped - anchor) + 1;
-        // Load what the range covers, up to a cap: Shift+End on a million rows must not queue
-        // hundreds of page requests. The selection follows as the pages arrive.
-        const loadable = Math.min(span, RANGE_LOAD_CAP_ROWS);
-        const target = anchor + Math.sign(clamped - anchor) * (loadable - 1);
-        const keys = rangeKeys(anchor, target);
-        setSelectionKeys(keys);
-        const owner = Symbol("range selection");
-        pendingRange.current = {
-          anchor,
-          target,
-          applied: useGridLocalStore.getState().selectedKeys,
-          owner,
-          complete: keys.length >= loadable,
-        };
-        ensureRange(Math.min(anchor, target), Math.max(anchor, target));
-        // Keep the range explanation audible before BatchBar reports the loaded selection.
-        if (loadable < span) {
-          announce(`범위가 커서 ${loadable.toLocaleString("ko-KR")}행까지 불러와 선택합니다`, {
-            hold: "range",
-            politeOwner: owner,
-          });
-        } else if (keys.length < loadable) {
-          announce(`범위 ${loadable.toLocaleString("ko-KR")}행의 목록을 불러오는 중입니다`, {
-            hold: "range",
-            politeOwner: owner,
-          });
-        }
+  const moveFocus = (next: number, extend: boolean) => {
+    if (displayCount === 0) return;
+    const clamped = Math.max(0, Math.min(displayCount - 1, next));
+    userNavigated.current = true;
+    wantDomFocus.current = true;
+    if (extend) {
+      const anchor = anchorRef.current ?? clampedFocus;
+      anchorRef.current = anchor;
+      const span = Math.abs(clamped - anchor) + 1;
+      // Load what the range covers, up to a cap: Shift+End on a million rows must not queue
+      // hundreds of page requests. The selection follows as the pages arrive.
+      const loadable = Math.min(span, RANGE_LOAD_CAP_ROWS);
+      const target = anchor + Math.sign(clamped - anchor) * (loadable - 1);
+      const keys = rangeKeys(anchor, target);
+      setSelectionKeys(keys);
+      const owner = Symbol("range selection");
+      pendingRange.current = {
+        anchor,
+        target,
+        applied: useGridLocalStore.getState().selectedKeys,
+        owner,
+        complete: keys.length >= loadable,
+      };
+      ensureRange(Math.min(anchor, target), Math.max(anchor, target));
+      // Keep the range explanation audible before BatchBar reports the loaded selection.
+      if (loadable < span) {
+        announce(`범위가 커서 ${loadable.toLocaleString("ko-KR")}행까지 불러와 선택합니다`, {
+          hold: "range",
+          politeOwner: owner,
+        });
+      } else if (keys.length < loadable) {
+        announce(`범위 ${loadable.toLocaleString("ko-KR")}행의 목록을 불러오는 중입니다`, {
+          hold: "range",
+          politeOwner: owner,
+        });
       }
-      setFocusIdx(clamped);
-      const nextRow = getDisplayRow(clamped);
-      if (nextRow) publishNow(nextRow);
-      if (!compactMode) ensureRange(clamped, clamped);
-      virtualizer.scrollToIndex(clamped, { align: "auto" });
-    },
-    [
-      displayCount,
-      compactMode,
-      ensureRange,
-      rangeKeys,
-      setSelectionKeys,
-      virtualizer,
-      getDisplayRow,
-      publishNow,
-      wantDomFocus,
-      anchorRef,
-      userNavigated,
-      setFocusIdx,
-      pendingRange,
-      focusIdxRef,
-    ],
-  );
+    }
+    setFocusIdx(clamped);
+    const nextRow = getDisplayRow(clamped);
+    if (nextRow) publishNow(nextRow);
+    if (!compactMode) ensureRange(clamped, clamped);
+    virtualizer.scrollToIndex(clamped, { align: "auto" });
+  };
 
   // WHY: batch verdict commands can replace the selection outside the grid, even after the last page arrives.
   useEffect(() => {
     if (pendingRange.current && pendingRange.current.applied !== selectedKeys) cancelRange();
   }, [selectedKeys, cancelRange, pendingRange]);
 
-  // Before the re-apply below: a range drawn on one list never selects the rows another filter or
-  // sort put at the same numbers, and the next Shift range starts from a row of the new list.
+  // WHY: evidence order: Before the re-apply below: a range drawn on one list never selects the rows another filter or sort put at the same numbers, and the next Shift range starts from a row of the new list.
   const drawnOn = useRef(listing);
   useEffect(() => {
     if (drawnOn.current === listing) return;

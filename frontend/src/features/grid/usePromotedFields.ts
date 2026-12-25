@@ -1,4 +1,4 @@
-import { useCallback, useMemo, useState } from "react";
+import { useMemo, useState } from "react";
 import { useGridLocalStore } from "./adapter";
 import {
   colsToKeys,
@@ -29,16 +29,12 @@ export function usePromotedFields(kind: string | undefined): PromotedFieldsApi {
     () => (!kind ? [] : active ? effectiveFieldCols(route.cols, kind) : (readStoredFieldColumns(kind) ?? [])),
     [kind, active, route.cols, storedTick],
   );
-  const toggle = useCallback(
-    (key: string) => {
-      if (!kind) return;
-      const next = toggleFieldCol(cols, key);
-      writeStoredFieldColumns(kind, next);
-      if (active) useGridLocalStore.getState().setRoute({ cols: next.length ? next : undefined });
-      else setStoredTick((n) => n + 1);
-    },
-    [kind, active, cols],
-  );
-  const keys = useMemo(() => colsToKeys(cols), [cols]);
-  return useMemo(() => ({ keys, toggle }), [keys, toggle]);
+  const toggle = (key: string) => {
+    if (!kind) return;
+    const next = toggleFieldCol(cols, key);
+    writeStoredFieldColumns(kind, next);
+    if (active) useGridLocalStore.getState().setRoute({ cols: next.length ? next : undefined });
+    else setStoredTick((n) => n + 1);
+  };
+  return { keys: colsToKeys(cols), toggle };
 }

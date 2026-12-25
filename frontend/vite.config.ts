@@ -54,7 +54,7 @@ function consoleSourceStamp(): Plugin {
   };
 }
 
-/** WHY: with two copies of React in the bundle the first hook fails and the console never opens. */
+/** WHY: verdict console: with two copies of React in the bundle the first hook fails and the console never opens. */
 function oneReact(): Plugin {
   return {
     name: "rapidtriage-one-react",

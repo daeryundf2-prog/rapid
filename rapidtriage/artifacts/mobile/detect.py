@@ -30,7 +30,7 @@ from .constants import (
 from .helpers import is_whatsapp_jid, mobile_artifact_goal
 
 _HINT_WORD_RE = re.compile(r"[^0-9a-z가-힣]+")
-# WHY: MD-RED and Korean reports name their sheets and files in Korean ("통화 기록", "연락처").
+# WHY: format: MD-RED and Korean reports name their sheets and files in Korean ("통화 기록", "연락처").
 _KOREAN_HINTS = {
     "통화": "call", "메시지": "message", "문자": "message", "채팅": "chat", "대화": "chat", "연락처": "contact", "계정": "account",
     "어플리케이션": "app", "애플리케이션": "app", "앱": "app", "브라우저": "browser", "사진": "photo", "동영상": "video", "위치": "location",
@@ -44,7 +44,7 @@ def _hint_words(path: Path) -> set[str]:
     matches ``AppData`` and ``message`` never matches arbitrary substrings.
     """
 
-    # WHY: macOS stores Hangul in file names as separate jamo (NFD).
+    # WHY: format: macOS stores Hangul in file names as separate jamo (NFD).
     words = {word for word in _HINT_WORD_RE.split(unicodedata.normalize("NFC", str(path)).lower()) if word}
     return words | {hint for word in words for korean, hint in _KOREAN_HINTS.items() if word.startswith(korean)}
 
@@ -65,6 +65,7 @@ _NUMBER_KEYS = frozenset({
 _MESSAGE_ROLE_KEYS = frozenset({
     *SENDER_KEYS, *RECIPIENT_KEYS, *COUNTERPART_KEYS, "party", "parties", "direction", "messagedirection",
 }) - {"number"}  # fmt: skip
+_TEXT_SERVICES = frozenset({"sms", "mms", "rcs", "imessage"})
 _TIME_KEYS = frozenset({*TIMESTAMP_KEYS, *UTC_TIMESTAMP_KEYS, "lastvisited", "visittime", "dateunixtime", "timestamptime", "timestampdate"})
 _CALL_ONLY_KEYS = frozenset({"calltype", "calldirection", "callduration", "missed", "answered"})
 _PACKAGE_KEYS = frozenset({"package", "packagename", "bundleid", "bundleidentifier"})
@@ -97,11 +98,13 @@ def detect_artifact_type(row: Mapping[str, object], path: Path) -> str:
     # of a message or page. In a CSV row None is a cell that a short line lacks.
     filled = keys if path.suffix.lower() in (".csv", ".tsv") else {key for key, value in row.items() if value is not None}
     timed = not filled.isdisjoint(_TIME_KEYS)
+    message_table = _hint_has(words, ("sms", "message", "chat", "conversation", "imessage", "whatsapp"))
     if keys.intersection(MESSAGE_KEYS) and (
         filled.intersection(_MESSAGE_ROLE_KEYS)
         or filled.intersection(CHAT_KEYS)
         or (timed or not filled.isdisjoint(MESSAGE_ID_KEYS))
-        and (_hint_has(words, ("sms", "message", "chat", "conversation", "imessage", "whatsapp")) or detect_chat_service(row, path))
+        and (message_table or detect_chat_service(row, path))
+        or message_table and _names_message_service(row.get("service"))
     ):
         return "mobile-message"
     # Screen-time classification runs before the generic app branch.
@@ -130,7 +133,7 @@ def detect_artifact_type(row: Mapping[str, object], path: Path) -> str:
     if keys.intersection(HEALTH_KEYS) and _hint_has(words, ("health", "fitness", "steps", "workout", "activity", "sleep")):
         return "mobile-health"
     call_table = _hint_has(words, ("call",))
-    # WHY: a name with a duration and a time is also how programs log their own jobs.
+    # WHY: format: a name with a duration and a time is also how programs log their own jobs.
     says_call = call_table or keys.intersection(_CALL_ONLY_KEYS)
     if keys.intersection(CALL_KEYS) and (timed or says_call) and keys.intersection(_NUMBER_KEYS | _NAME_KEYS if says_call else _NUMBER_KEYS):
         return "mobile-call"
@@ -153,7 +156,7 @@ def detect_artifact_type(row: Mapping[str, object], path: Path) -> str:
     return ""
 
 
-# WHY: apps keep lists of their screens, links and versions as JSON; only people and what passed between them can be told
+# WHY: format: apps keep lists of their screens, links and versions as JSON; only people and what passed between them can be told
 # from such settings by the fields of the row alone.
 _APP_FILE_KINDS = frozenset({"mobile-message", "mobile-contact", "mobile-call"})
 
@@ -209,9 +212,14 @@ def detect_chat_service(row: Mapping[str, object], path: Path) -> str:
         if value in (None, "") or (key in _NOT_SERVICE_KEYS and not is_whatsapp_jid(optional_text(value))):
             continue
         haystack_parts.append(optional_text(value).lower())
-    # WHY: the longest name says most: the package network.loki.messenger is Session, not Messenger.
+    # WHY: format: the longest name says most: the package network.loki.messenger is Session, not Messenger.
     found = max(_CHAT_ALIAS_PATTERN.findall(" ".join(haystack_parts)), key=len, default="")
     return _SERVICE_OF_ALIAS.get(found, "")
+
+
+def _names_message_service(value: object) -> bool:
+    service = optional_text(value).lower()
+    return service in _TEXT_SERVICES or bool(service and detect_chat_service({"service": service}, Path("")))
 
 
 def service_family(service: str) -> str:

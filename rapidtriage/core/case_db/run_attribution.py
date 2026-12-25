@@ -16,8 +16,10 @@ import json
 import sqlite3
 from collections.abc import Mapping, Sequence
 from pathlib import Path
+from typing import NamedTuple
 
 from ..run_summary_file import recorded_outputs
+from .output_contents import import_proved_by_run, output_contents, same_contents
 
 RUN_IMPORTED_ACTION = "run.imported"
 RUN_OUTPUTS_MOVED_ACTION = "run.outputs-moved"
@@ -36,9 +38,9 @@ def run_output_identity(outputs: Mapping[str, object]) -> dict[str, str]:
     }
 
 
-def run_import_attribution(evidence_source_id: int, outputs: Mapping[str, object]) -> dict[str, object]:
-    """Audit params that bind an import to the run outputs it read."""
-    return {"evidence_source_id": evidence_source_id, "run_outputs": run_output_identity(outputs)}
+def run_import_attribution(evidence_source_id: int, outputs: Mapping[str, object], contents: Mapping[str, str]) -> dict[str, object]:
+    """Audit params that bind an import to the run outputs it read: their paths and marks of what they held."""
+    return {"evidence_source_id": evidence_source_id, "run_outputs": run_output_identity(outputs), "output_contents": dict(contents)}
 
 
 def _source_roots(summary: Mapping[str, object]) -> tuple[str, str]:
@@ -60,6 +62,17 @@ def _import_records(connection: sqlite3.Connection, case_id: str) -> list[tuple[
             params = {}
         records.append((str(target_id or ""), params if isinstance(params, Mapping) else {}))
     return records
+
+
+def import_receipt(connection: sqlite3.Connection, case_id: str, evidence_source_id: int) -> tuple[Mapping[str, object], str] | None:
+    """What the import with this evidence source recorded about itself, and when."""
+    for params_json, timestamp in connection.execute(
+        "SELECT params_json, timestamp FROM audit_event WHERE case_id = ? AND action = ? ORDER BY id DESC", (case_id, RUN_IMPORTED_ACTION)
+    ):
+        params = json.loads(params_json or "{}")
+        if isinstance(params, Mapping) and params.get("evidence_source_id") == evidence_source_id:
+            return params, str(timestamp)
+    return None
 
 
 def stopped_run_imports(connection: sqlite3.Connection, case_id: str) -> list[int]:
@@ -107,21 +120,45 @@ def stopped_import_warning(connection: sqlite3.Connection, case_id: str) -> str:
 def run_is_imported(
     connection: sqlite3.Connection, case_id: str, summary: Mapping[str, object], *, api_run_id: str | None = None
 ) -> bool:
-    """Whether the case holds a whole import of the run ``summary`` describes."""
+    """Whether the case holds a whole import of the rows the run's outputs hold now.
+
+    WHY: provenance: an import without content marks does not say which rows it read, so it is not taken for this one."""
+    outputs = summary.get("outputs")
+    if not isinstance(outputs, Mapping):
+        return False
+    known = recorded_output_contents(connection)
+    earlier = [known[source_id] for source_id in earlier_imports(connection, case_id, summary, api_run_id=api_run_id) if source_id in known]
+    present = output_contents(outputs) if earlier else {}
+    return any(same_contents(contents, present) for contents in earlier)
+
+
+def earlier_imports(
+    connection: sqlite3.Connection, case_id: str, summary: Mapping[str, object], *, api_run_id: str | None = None
+) -> list[int]:
+    """The evidence source ids of the case's imports of this run's folder, whatever its files held then; the latest last."""
     records = _import_records(connection, case_id)
     if not records:
-        return False
-    found = _run_sources(connection, summary)
+        return []
+    found = [source_id for source_id in _run_sources(connection, summary) if _case_of(connection, source_id) == case_id]
     if found:
-        return any(_case_of(connection, source_id) == case_id for source_id in found)
-    if attributed_evidence_source_id(connection, summary, case_id=case_id) is not None:
-        return True
+        return sorted(found)
+    single = attributed_evidence_source_id(connection, summary, case_id=case_id)
+    if single is not None:
+        return [single]
     outputs = summary.get("outputs")
     summary_paths = {str(place["summary"]) for place in (recorded_outputs(summary), outputs) if isinstance(place, Mapping) and place.get("summary")}
-    if any(path in summary_paths or (api_run_id and params.get("api_run_id") == api_run_id) for path, params in records):
-        return True
     # WHY: an import record without output paths cannot name the evidence of a moved run folder; its own case DB still holds it.
-    return _is_own_database(connection, summary) and any(not isinstance(params.get("run_outputs"), Mapping) for _path, params in records)
+    own = _is_own_database(connection, summary)
+    named = [
+        params.get("evidence_source_id")
+        for path, params in records
+        if path in summary_paths
+        or (api_run_id and params.get("api_run_id") == api_run_id)
+        or (own and not isinstance(params.get("run_outputs"), Mapping))
+    ]
+    if named and not all(isinstance(source_id, int) for source_id in named):
+        named = [row[0] for row in connection.execute("SELECT MAX(id) FROM evidence_source WHERE case_id = ?", (case_id,)) if row[0] is not None]
+    return sorted(int(source_id) for source_id in named)  # type: ignore[arg-type]
 
 
 def _case_of(connection: sqlite3.Connection, source_id: int) -> str | None:
@@ -164,6 +201,47 @@ def outputs_moved(connection: sqlite3.Connection, evidence_source_id: int, outpu
 
 def recorded_run_outputs(connection: sqlite3.Connection) -> dict[int, dict[str, str]]:
     """``{evidence source id: run outputs}`` of every import that recorded both, at the last place recorded."""
+    return _recorded_of_imports(connection, "run_outputs")
+
+
+def recorded_output_contents(connection: sqlite3.Connection) -> dict[int, dict[str, str]]:
+    """``{evidence source id: content marks}`` (:func:`~.output_contents.output_contents`) of every import that recorded them."""
+    return _recorded_of_imports(connection, "output_contents")
+
+
+class PresentImport(NamedTuple):
+    """The import of a case whose rows are those of the output files now, else its latest one."""
+
+    source_id: int | None
+    confirmed: bool
+    replaced: frozenset[str] = frozenset()
+    """The outputs that hold something else than the import read, or may: it did not record what it read."""
+
+
+def import_of_present_outputs(
+    connection: sqlite3.Connection, case_id: str, outputs: Mapping[str, object], output_dir: Path | None = None
+) -> PresentImport:
+    sources = [int(row[0]) for row in connection.execute("SELECT id FROM evidence_source WHERE case_id = ? ORDER BY id DESC", (case_id,))]
+    if not sources:
+        return PresentImport(None, False)
+    known, present = recorded_output_contents(connection), output_contents(outputs)
+    held = next((source_id for source_id in sources if source_id in known and same_contents(known[source_id], present)), None)
+    if held is not None:
+        return PresentImport(held, True)
+    latest = known.get(sources[0])
+    if latest is None and _proved(connection, case_id, sources[0], outputs, present, output_dir):
+        return PresentImport(sources[0], True)
+    return PresentImport(sources[0], False, frozenset(name for name, mark in present.items() if latest is None or latest.get(name) != mark))
+
+
+def _proved(
+    connection: sqlite3.Connection, case_id: str, source_id: int, outputs: Mapping[str, object], present: Mapping[str, str], output_dir: Path | None
+) -> bool:
+    receipt = import_receipt(connection, case_id, source_id) if output_dir is not None else None
+    return receipt is not None and import_proved_by_run(output_dir, outputs, present, case_id, *receipt)  # type: ignore[arg-type]
+
+
+def _recorded_of_imports(connection: sqlite3.Connection, name: str) -> dict[int, dict[str, str]]:
     recorded: dict[int, dict[str, str]] = {}
     for (params_json,) in connection.execute(
         "SELECT params_json FROM audit_event WHERE action IN (?, ?) ORDER BY id", (RUN_IMPORTED_ACTION, RUN_OUTPUTS_MOVED_ACTION)
@@ -175,16 +253,31 @@ def recorded_run_outputs(connection: sqlite3.Connection) -> dict[int, dict[str, 
         if not isinstance(params, Mapping):
             continue
         source_id = params.get("evidence_source_id")
-        run_outputs = params.get("run_outputs")
-        if isinstance(source_id, int) and isinstance(run_outputs, Mapping):
-            recorded[source_id] = {str(key): str(value) for key, value in run_outputs.items()}
+        noted = params.get(name)
+        if isinstance(source_id, int) and isinstance(noted, Mapping):
+            recorded[source_id] = {str(key): str(value) for key, value in noted.items()}
     return recorded
+
+
+def searchable_source_id(connection: sqlite3.Connection, summary: Mapping[str, object]) -> int | None:
+    """:func:`attributed_evidence_source_id`, unless its import read other rows than the output files hold now, or may have."""
+    source_id = attributed_evidence_source_id(connection, summary)
+    outputs = summary.get("outputs")
+    if source_id is None or not isinstance(outputs, Mapping):
+        return source_id
+    contents, present = recorded_output_contents(connection).get(source_id), output_contents(outputs)
+    if contents is not None:
+        return source_id if same_contents(contents, present) else None
+    case_id = _case_of(connection, source_id)
+    folder = Path(str(summary.get("output_dir") or "")) if summary.get("output_dir") else None
+    return source_id if case_id is not None and _proved(connection, case_id, source_id, outputs, present, folder) else None
 
 
 def attributed_evidence_source_id(
     connection: sqlite3.Connection, summary: Mapping[str, object], *, case_id: str | None = None
 ) -> int | None:
-    """The ``evidence_source`` id holding ``summary``'s rows (in ``case_id`` when given), or ``None`` when unprovable."""
+    """The ``evidence_source`` id of the last import of ``summary``'s output files (in ``case_id`` when given), or ``None``
+    when unprovable. The files may hold other rows since."""
     matching = _run_sources(connection, summary)
     if case_id is not None:
         matching = [source_id for source_id in matching if _case_of(connection, source_id) == case_id]

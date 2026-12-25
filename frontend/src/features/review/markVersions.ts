@@ -160,13 +160,13 @@ export function noteWrittenMarks(runId: string, marks: readonly WrittenMark[]): 
 type WriteListener = (runId: string, marks: readonly WrittenMark[]) => void;
 const writeListeners = new Set<WriteListener>();
 
-/** The writes this window makes: the main window and its viewer window tell each other (one console). */
+/** WHY: verdict marks: The writes this window makes: the main window and its viewer window tell each other (one console). */
 export function onOwnWrite(listener: WriteListener): () => void {
   writeListeners.add(listener);
   return () => writeListeners.delete(listener);
 }
 
-/** `noteWrittenMarks` for a write this window made. */
+/** WHY: verdict marks: `noteWrittenMarks` for a write this window made. */
 export function noteOwnWrite(runId: string, marks: readonly WrittenMark[]): void {
   noteWrittenMarks(runId, marks);
   for (const listener of writeListeners) listener(runId, marks);
@@ -213,8 +213,11 @@ export function resolvePin(runId: string, address: MarkAddress, pin: number | un
   return version;
 }
 
-/** Forget every run (tests; a run re-import). */
-export function resetMarkVersions(): void {
+export function resetMarkVersions(runId?: string): void {
+  if (runId !== undefined) {
+    runs.delete(runId);
+    return;
+  }
   runs.clear();
   writeSeq = 0;
 }

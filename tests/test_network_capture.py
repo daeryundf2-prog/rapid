@@ -155,6 +155,66 @@ class NetworkCaptureTests(unittest.TestCase):
                 self.assertEqual(len(cut["network-http-request"]), 19)
                 self.assertIn("중간에서 끝납니다", cut["network-capture-file"][0]["limits_ko"][0])
 
+    def test_lost_bytes_cost_only_the_packet_they_were_in(self) -> None:
+        many = [tcp(REQUEST, 100, client_port=1000 + index) for index in range(8)]
+        for name, build in {"pcap": pcap, "pcapng": pcapng}.items():
+            whole = build(many)
+            size = (len(whole) - len(build([]))) // 8
+            for packet in (3, 6, 7):
+                with self.subTest(name, packet=packet):
+                    at = len(whole) - (8 - packet) * size + 60
+                    rows = self.rows(whole[:at] + whole[at + 30 :])
+                    ports = {row["client_port"] for row in rows["network-http-request"] if row["header_complete"]}
+                    self.assertLessEqual({1000 + index for index in range(8)} - {1000 + packet}, ports)
+                    self.assertTrue(rows["network-capture-file"][0]["limits_ko"])
+                    self.assertEqual("손상된 곳" in rows["network-capture-file"][0]["limits_ko"][0], packet < 7)
+
+    def test_a_capture_inside_a_packet_is_no_packet(self) -> None:
+        inner = [tcp(REQUEST, 100, client_port=6000 + index) for index in range(8)]
+        for name, build in {"pcap": pcap, "pcapng": pcapng}.items():
+            before, carrier, after = tcp(b"x" * 40, 1, port=8000), tcp(build(inner), 41, port=8000), tcp(b"y" * 40, 9000, port=8000)
+            whole = build([before, carrier, after])
+            tail = len(build([after])) - len(build([]))
+            damaged = bytearray(whole)
+            damaged[len(whole) - tail - 4 : len(whole) - tail + 16] = b"\xff" * 20
+            for case, data, packets in (
+                ("cut", whole[: len(whole) - tail - 30], 1), ("next one damaged", bytes(damaged), None), ("junk behind", whole[: len(whole) - tail] + b"\xff" * 50, 2),
+            ):
+                with self.subTest(name, case=case):
+                    rows = self.rows(data)
+                    self.assertEqual([row["client_port"] for row in rows["network-conversation"]], [50000])
+                    self.assertNotIn("network-http-request", rows)
+                    if packets:
+                        self.assertEqual(rows["network-capture-file"][0]["packet_count"], packets)
+                    if case == "cut":
+                        self.assertIn("중간에서 끝납니다", rows["network-capture-file"][0]["limits_ko"][0])
+
+    def test_a_low_client_port_does_not_hide_the_request(self) -> None:
+        for port in (8080, 8000, 81, 80):
+            with self.subTest(port=port):
+                self.assertEqual(len(self.urls([tcp(REQUEST, 100, client_port=1000, port=port)])), 1)
+
+    def test_a_body_is_no_request(self) -> None:
+        fake = b"GET /fake HTTP/1.1\r\nHost: fake.example\r\n\r\n"
+        answer = [tcp(b"", 99, flags=SYN), tcp(REQUEST, 100), tcp(b"HTTP/1.1 200 OK\r\n\r\nabc", 1, back=True), tcp(fake, 23, back=True)]
+        self.assertEqual(len(self.urls(answer)), 1)
+        self.assertEqual(len(self.urls(answer[1:])), 1)
+        proxy = [tcp(REQUEST, 100, port=8080), tcp(b"HTTP/1.1 200 OK\r\n\r\nabc", 1, back=True, port=8080), tcp(fake, 23, back=True, port=8080)]
+        self.assertEqual(len(self.urls(proxy)), 1)
+        head = b"POST /up HTTP/1.1\r\nHost: a.example\r\nTransfer-Encoding: chunked\r\n\r\n"
+        sent = [head + b"4\r\nabcd\r\n%x\r\n" % (len(fake) + 3), fake, b"xyz\r\n0\r\n", b"\r\n", fake.replace(b"fake", b"next")]
+        frames, sequence = [], 100
+        for part in sent:
+            frames.append(tcp(part, sequence))
+            sequence += len(part)
+        self.assertEqual(self.urls(frames), ["http://a.example/up", "http://next.example/next"])
+        self.assertEqual(self.urls([*frames[:1], *frames[2:]]), ["http://a.example/up", "http://next.example/next"])
+        self.assertEqual(self.urls([tcp(b"".join(sent), 100)]), ["http://a.example/up", "http://next.example/next"])
+
+    def test_the_first_segments_in_the_wrong_order_give_the_request(self) -> None:
+        self.assertEqual(len(self.urls([tcp(REQUEST[60:], 160), tcp(REQUEST[:60], 100)])), 1)
+        self.assertEqual(len(self.urls([tcp(REQUEST[3:], 103), tcp(REQUEST[:3], 100)])), 1)
+
     def test_random_damage_never_stops_the_collector(self) -> None:
         chance = random.Random(7)
         for whole in (pcap(FRAMES * 3), pcapng(FRAMES * 3), pcap([frame[14:] for frame in FRAMES], link=101), pcap(FRAMES, link=127), pcap(FRAMES, link=105)):
@@ -179,6 +239,11 @@ class NetworkCaptureTests(unittest.TestCase):
         six = struct.pack(">IHBB", 6 << 28, len(content), 6, 64) + socket.inet_pton(socket.AF_INET6, "2001:db8::5") + socket.inet_pton(socket.AF_INET6, "2001:db8::9")
         [talk] = self.rows(pcap([ether(six + content, 0x86DD)]))["network-conversation"]
         self.assertEqual(talk["display_name"], "[2001:db8::5]:50000 → [2001:db8::9]:80 (TCP)")
+        padded = b"\0\0\x09\0\x02\0\0\0\x20" + b"\x88\x01" + bytes(24) + bytes(2) + snap + inner
+        self.assertEqual(len(self.urls([padded], link=127)), 1)
+        bundled = b"\0\0\x08\0" + bytes(4) + b"\x88\x01" + bytes(22) + b"\x80\0" + bytes(14) + snap + inner
+        file = self.rows(pcap([bundled], link=127))["network-capture-file"][0]
+        self.assertIn("A-MSDU", " ".join(file["limits_ko"]))
         protected = self.rows(pcap([b"\x08\x41" + bytes(60)], link=105))["network-capture-file"][0]
         self.assertEqual(protected["not_decoded_counts"], {"암호화된 무선랜 프레임": 1})
 
@@ -188,6 +253,8 @@ class NetworkCaptureTests(unittest.TestCase):
             rows = self.rows(pcap(frames))
         self.assertEqual((len(rows["network-http-request"]), len(rows["network-conversation"])), (2, 3))
         self.assertEqual(len(rows["network-capture-file"][0]["limits_ko"]), 2)
+        with patch.object(provider, "MAX_CONVERSATIONS", 2):
+            self.assertIn("HTTP 요청", self.rows(pcap(frames))["network-capture-file"][0]["limits_ko"][0])
         with patch.object(provider, "MAX_PACKETS", 3):
             rows = self.rows(pcap(frames))
         self.assertEqual((rows["network-capture-file"][0]["packet_count"], rows["collection-error"][0]["truncated"]), (3, True))

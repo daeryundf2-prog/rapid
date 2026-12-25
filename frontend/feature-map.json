@@ -11200,28 +11200,6 @@
       "api": [],
       "context": "shell/treePanel.tsx#TreePane"
     },
-    "tree-slot.button.case-create": {
-      "label": "케이스 만들기…",
-      "kind": "action",
-      "selector": {
-        "testId": "tree-slot.button.case-create"
-      },
-      "route": "/v2/#/case/{runId}/explore/artifacts",
-      "shortcut": null,
-      "api": [],
-      "context": "app/registerSlots.tsx#TreeSlot"
-    },
-    "tree-slot.button.case-switch": {
-      "label": "케이스 열기…",
-      "kind": "action",
-      "selector": {
-        "testId": "tree-slot.button.case-switch"
-      },
-      "route": "/v2/#/case/{runId}/explore/artifacts",
-      "shortcut": null,
-      "api": ["GET /api/cases", "GET /api/runs"],
-      "context": "app/registerSlots.tsx#TreeSlot"
-    },
     "tree-strip": {
       "label": "tree-strip",
       "kind": "panel",

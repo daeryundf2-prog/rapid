@@ -24,7 +24,7 @@ import type { Command } from "../../contracts/command";
 import { useAppStore } from "../../state/store";
 import type { GridCommandHost } from "../grid/gridCommands";
 import { shownSelectedRows } from "../grid/gridCommands/host";
-import { notifyReviewApplied, rememberWrite, reviewTargetOf } from "../grid/reviewActions";
+import { notifyReviewApplied, refuseReplacedRun, rememberWrite, reviewTargetOf } from "../grid/reviewActions";
 import { targetAsGridRow } from "../viewer/reviewTarget";
 import { currentReviewer } from "./author";
 import { buildSelectionCsv, CSV_MAX_ROWS, downloadCsv } from "./csv";
@@ -122,6 +122,7 @@ async function spreadTags(
     { runId, rows, action: "tag", label: `태그 ${label} 전파`, blocked: PROPAGATED_UNDO_REASON, place },
     async () => {
       const handle = await tagHandle(runId);
+      refuseReplacedRun(runId, place.seen);
       const answer = await postTagBatch(handle, runId, targets, {
         tag_ids: chosen.map((tag) => tag.id),
         propagate_by_hash: true,
@@ -259,7 +260,6 @@ export async function exportSelectionCsv(host: GridCommandHost): Promise<string>
 
 export function buildReviewToolGridCommands(hostRef: { current: GridCommandHost }): Command[] {
   const host = () => hostRef.current;
-  // The grid toast is also its spoken sentence (DataGrid announces the last toast).
   const report = (text: string, tone: "info" | "error" = "info") => host().toast(text, tone);
   return [
     {

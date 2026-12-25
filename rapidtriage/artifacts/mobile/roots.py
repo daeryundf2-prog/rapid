@@ -63,7 +63,7 @@ ANDROID_TREE = "android-data-tree"
 IOS_TREE = "ios-file-system"
 _ANDROID_USER_MOUNTS = frozenset({"sdcard", "media_rw", "user", "runtime", "pass_through", "expand"})
 _IOS_MOBILE_FOLDERS = frozenset({"library", "containers", "media", "applications"})
-# WHY: the top folders of an Android system (system/core/rootdir) and of the mirror that Magisk keeps.
+# WHY: format: the top folders of an Android system (system/core/rootdir) and of the mirror that Magisk keeps.
 _ANDROID_TOP_FOLDERS = frozenset({
     "acct", "apex", "bin", "cache", "config", "d", "data", "data_mirror", "debug_ramdisk", "dev", "efs", "etc", "keydata", "lib", "linkerconfig",
     "metadata", "mnt", "odm", "odm_dlkm", "oem", "omr", "persist", "postinstall", "prism", "proc", "product", "res", "sbin", "sdcard", "second_stage_resources",

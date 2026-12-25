@@ -675,7 +675,7 @@ class ExecutionTypeTests(unittest.TestCase):
         self.assertEqual(bam["user_sid"], "S-1-5-21-1-2-3-1001")
         self.assertEqual(bam["timestamp"], "2025-05-29T23:30:00.0000003+00:00")
         self.assertEqual(bam["timestamp_label"], "last_execution")
-        # Known folder of a program on 32-bit Windows (FOLDERID_ProgramFiles) and on 64-bit Windows (FOLDERID_ProgramFilesX64).
+        # WHY: format: Known folder of a program on 32-bit Windows (FOLDERID_ProgramFiles) and on 64-bit Windows (FOLDERID_ProgramFilesX64).
         assists = [record.details for record in records if record.artifact_type == "userassist-schema-entry"]
         self.assertEqual({row["display_path"] for row in assists}, {"%PROGRAMFILES%\\Tool\\tool.exe", "%PROGRAMFILES%\\Tool\\tool32.exe"})
         assist = assists[0]

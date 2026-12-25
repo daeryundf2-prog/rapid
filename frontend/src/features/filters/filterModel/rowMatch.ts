@@ -37,7 +37,7 @@ export function rowMatchesFilters(row: GridRow, filters: FilterState, tz = "utc"
     const at = parseInstant(row.timestamp)?.getTime() ?? null;
     if (at === null) return false;
     const day = dateOnlyOf(row.timestamp) !== null;
-    // WHY: a recorded day of a known zone is in every range that overlaps it (row_conditions.py matches_moment).
+    // WHY: evidence time: a recorded day of a known zone is in every range that overlaps it (row_conditions.py matches_moment).
     const last = day ? at + DAY_MS - 1 : at;
     if (rowWallClock(row)) {
       if (!wallClockInWindow(at, day, window)) return false;

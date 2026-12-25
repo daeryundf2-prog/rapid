@@ -1,4 +1,4 @@
-/** 탐색 트리: a saved search runs its own keywords; a live run's polling never reopens what was closed. */
+/** WHY: evidence tree: 탐색 트리: a saved search runs its own keywords; a live run's polling never reopens what was closed. */
 import { act, cleanup, fireEvent, renderHook, screen, waitFor } from "@testing-library/react";
 import { afterEach, beforeEach, expect, it, vi } from "vitest";
 import { DEFAULT_SEARCH_OPTIONS } from "../../api/keywordPacks";

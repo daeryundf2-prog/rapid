@@ -49,7 +49,7 @@ class WindowsFilesystemProvider:
         self.collection_notes = []
         # Each phase walks the whole evidence tree; on a full volume most of them yield few or
         # no rows for minutes, so the phase is reported (run progress message) as it starts.
-        # One that fails is one row: the collectors isolate their files, and this keeps the later phases.
+        # WHY: evidence completeness: One that fails is one row: the collectors isolate their files, and this keeps the later phases.
         table_read = journal_read = False
         for message, subject, collect in (
             ("$MFT·$UsnJrnl 원본 검사 중", "$MFT·$UsnJrnl을", lambda root: collect_native_ntfs_artifacts(root, self.collection_notes)),
@@ -113,7 +113,7 @@ def collect_native_ntfs_artifacts(root: Path, notes: list[str] | None = None) ->
                 sources[resolved] = read_hashed_prefix(path, NATIVE_SCAN_LIMIT)
                 mft_records = parse_mft_record_headers(sources[resolved].data)
             except OSError:
-                # WHY: reading its rows below fails the same way and reports it.
+                # WHY: evidence completeness: reading its rows below fails the same way and reports it.
                 continue
             mft_records_by_path[resolved] = mft_records
             mft_paths_by_volume[resolved.parent] = resolved
@@ -148,12 +148,15 @@ def collect_native_ntfs_artifacts(root: Path, notes: list[str] | None = None) ->
         elif is_native_usn_path(path):
             # WHY: Record format: a file reference is a record number of its own volume, so only the $MFT of the same volume names it.
             bounded_path_cache = mft_path_caches_by_volume.get(volume_folder(resolved), {})
-            inventory = build_usn_journal_inventory_record(path, bounded_path_cache, source=source)
+            scan = usn_scans.get(resolved) or scan_usn_journal(path, source.data)[1]
+            later = find_later_changes(
+                path, int(scan["last_scanned_offset"]), mft_paths_by_volume.get(volume_folder(resolved)), scan["records"]
+            )
+            inventory = build_usn_journal_inventory_record(
+                path, bounded_path_cache, source=source,
+                event_paths={record["record_offset"]: record["event_path"] for record in scan["records"] if "event_path" in record},
+            )
             inventory.details.update(engine.provenance("usn"))
-            scan = usn_scans.get(resolved) or scan_usn_journal(
-                path, source.data, inventory.details["scan_start_offset"]
-            )[1]
-            later = find_later_changes(path, int(scan["last_scanned_offset"]), mft_paths_by_volume.get(volume_folder(resolved)))
             inventory.details.update(
                 later_rename_count=later.renames, later_listed_rename_count=min(later.renames_to_list, RENAME_LIMIT),
                 later_create_count=later.created, later_delete_count=later.deleted, later_listed_event_count=min(later.events_to_list, FILE_EVENT_LIMIT),
@@ -169,7 +172,7 @@ def collect_native_ntfs_artifacts(root: Path, notes: list[str] | None = None) ->
             seen.add(resolved)
             yield from source.refusals
 
-    # WHY: only the $MFT and $UsnJrnl sources give rows and the name decides that, so no other path costs a stat and a realpath.
+    # WHY: evidence completeness: only the $MFT and $UsnJrnl sources give rows and the name decides that, so no other path costs a stat and a realpath.
     native_paths = (path for path in candidate_paths if is_native_mft_path(path) or is_native_usn_path(path))
     yield from isolated_files(PROVIDER_NAME, native_paths, file_rows)
 
@@ -181,7 +184,7 @@ def scan_journals_of_volumes(
     scans = {}
     for path in paths:
         if is_native_usn_path(path) and path.is_file() and volume_folder(path.resolve()) in volumes:
-            # WHY: reading the rows of a journal that cannot be opened fails the same way and reports it.
+            # WHY: evidence completeness: reading the rows of a journal that cannot be opened fails the same way and reports it.
             with contextlib.suppress(OSError):
                 resolved = path.resolve()
                 sources[resolved] = read_hashed_prefix(path, NATIVE_SCAN_LIMIT)

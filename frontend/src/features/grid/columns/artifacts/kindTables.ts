@@ -333,7 +333,7 @@ export const KIND_COLUMNS: Record<string, KindColumnDef[]> = {
     { header: "크기", keys: ["total_size", "file_size"], width: 110, bytes: true },
     { header: "올린 바이트", keys: ["uploaded_bytes", "all_time_uploaded_bytes"], width: 110, bytes: true },
   ],
-  // 네트워크 캡처 (artifacts/network_capture): 요청·질의·통신·파일이 한 kind 에 섞인다.
+  // WHY: evidence rows (artifacts/network_capture): 요청·질의·통신·파일이 한 kind 에 섞인다.
   "network-capture": [
     { header: "보낸 쪽", keys: ["client_address"], width: 140 },
     { header: "받은 쪽", keys: ["server_address"], width: 140 },

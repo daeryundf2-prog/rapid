@@ -18,6 +18,7 @@ _PPPOE = 0x8864
 _IPV6_EXTENSIONS = frozenset({0, 43, 60})
 _IPV6_FRAGMENT = 44
 SYN, ACK = 0x02, 0x10
+BUNDLED = "여러 패킷을 묶은 무선랜 프레임(A-MSDU)"
 
 
 class Segment(NamedTuple):
@@ -56,7 +57,9 @@ def decode_frame(link_type: int, frame: bytes) -> Segment:
         return _ether_type(struct.unpack_from(">H", frame)[0], frame, 20)
     if link_type == 105:
         return _wireless(frame, 0)
-    if link_type in (127, 192):
+    if link_type == 127:
+        return _wireless(frame, struct.unpack_from("<H", frame, 2)[0], padded=_radiotap_flags(frame) & 0x20 != 0)
+    if link_type == 192:
         return _wireless(frame, struct.unpack_from("<H", frame, 2)[0])
     raise NotDecoded(f"링크 종류 {link_type}")
 
@@ -81,7 +84,19 @@ def _logical_link(frame: bytes, at: int) -> Segment:
     raise NotDecoded("IP가 아닌 프레임")
 
 
-def _wireless(frame: bytes, at: int) -> Segment:
+def _radiotap_flags(frame: bytes) -> int:
+    """The flags field of a radiotap header (https://www.radiotap.org/fields/Flags.html); 0 without one."""
+    present = struct.unpack_from("<I", frame, 4)[0]
+    if not present & 2:
+        return 0
+    at = 8
+    while struct.unpack_from("<I", frame, at - 4)[0] & 1 << 31:
+        at += 4
+    # WHY: Record format: only the 8-byte time stamp, at a multiple of 8 bytes, comes before the flags.
+    return frame[(at + 7 & ~7) + 8 if present & 1 else at]
+
+
+def _wireless(frame: bytes, at: int, *, padded: bool = False) -> Segment:
     first, second = frame[at], frame[at + 1]
     # WHY: Record format (IEEE 802.11): type 2 is data; its subtype bit 4 means no content, bit 8 a QoS field.
     if first >> 2 & 3 != 2 or first & 0x40:
@@ -90,7 +105,11 @@ def _wireless(frame: bytes, at: int) -> Segment:
         raise NotDecoded("암호화된 무선랜 프레임")
     header = 24 + (6 if second & 3 == 3 else 0)
     if first & 0x80:
+        if frame[at + header] & 0x80:
+            raise NotDecoded(BUNDLED)
         header += 6 if second & 0x80 else 2
+    if padded:
+        header = header + 3 & ~3
     return _logical_link(frame, at + header)
 
 
@@ -102,7 +121,7 @@ def _ip(frame: bytes, at: int) -> Segment:
         protocol, source, target = frame[at + 9], frame[at + 12 : at + 16], frame[at + 16 : at + 20]
         if header < 20 or len(target) < 4:
             raise ValueError("damaged IPv4 header")
-        # WHY: a capture on the sending computer sees packets before the network card fills in the length (0).
+        # WHY: Record format: a capture on the sending computer sees packets before the network card fills in the length (0).
         end = at + total if total >= header else len(frame)
         return _transport(frame, at + header, end, protocol, source, target, later_part=bool(fragment & 0x1FFF))
     if version == 6:

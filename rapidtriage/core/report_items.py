@@ -215,7 +215,7 @@ def _fill_file(item: ReportItem, row: Mapping[str, object], evidence: Mapping[st
     _fill_file_time(item, row, evidence)
     zone = row.get("fs_timezone") or evidence.get("original_modified_at_timezone")
     item.details += [(name, time_cell(row[key], zone)) for key, name in _FILE_TIMES if row.get(key)]
-    if row.get("fn_times_differ_ko"):
+    if "만든 시각" in str(row.get("fn_times_differ_ko") or ""):
         lines = [f"{label} {time_cell(row[key])}" for key, label in _NAME_TIMES if row.get(key)]
         lines.append(markdown_text(_NAME_TIMES_NOTE.format(row["fn_times_differ_ko"])))
         item.details.append(("NTFS 파일 이름 기록($FILE_NAME)의 시각", LINE_BREAK.join(lines)))

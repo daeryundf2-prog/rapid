@@ -30,11 +30,11 @@ from .sources import NativeSource
 
 TYPES = ("mobile-message", "mobile-call", "mobile-account")
 _RAW_ROOTS = {ANDROID_TREE, IOS_TREE, "ios-backup", "android-adb-backup"}
-# Databases that keep copies of the same records of one phone. Any other database copies only itself.
+# WHY: evidence identity: Databases that keep copies of the same records of one phone. Any other database copies only itself.
 _TELEPHONY = frozenset({
     "android-telephony", "android-calls", "android-contacts", "android-google-messages", "android-samsung-messages", "android-samsung-logs",
 })  # fmt: skip
-# Databases whose rows can name the row of the telephony provider they were copied from.
+# WHY: evidence identity: Databases whose rows can name the row of the telephony provider they were copied from.
 LINKING_ROLES = _TELEPHONY - {"android-telephony", "android-contacts"}
 LINK_SECONDS = 2
 _PROVIDER_URI = re.compile(r"content://(sms|mms)/(\d+)")
@@ -81,11 +81,11 @@ def store_of(source: NativeSource) -> tuple[object, ...]:
     if source.role in _TELEPHONY:
         family = "telephony"
     elif source.role == "android-messenger-msys":
-        family = source.path.name.lower()  # the Facebook app and Messenger keep one database per account each
+        family = source.path.name.lower()  # WHY: evidence identity: the Facebook app and Messenger keep one database per account each
     elif source.role in ("android-accounts", "ios-accounts"):
         family = source.role
     else:
-        # The app folder keeps WhatsApp and WhatsApp Business apart.
+        # WHY: evidence identity: The app folder keeps WhatsApp and WhatsApp Business apart.
         folders = [part for part in source.logical_path.lower().split("/") if "." in part]
         family = f"{source.role}:{folders[0] if len(folders) > 1 else ''}"
     return source.shared_root, source.android_user, family
@@ -111,9 +111,9 @@ class _Original:
     citation: Citation
     second: int | None
     direction: object
-    # The fields of the row itself, which gets a note when a copy says something else; emptied once no copy can follow.
+    # WHY: evidence identity: The fields of the row itself, which gets a note when a copy says something else; emptied once no copy can follow.
     details: dict[str, object]
-    # WHY: two equal messages in one database are two records; each copy database may repeat each of them once.
+    # WHY: evidence identity: two equal messages in one database are two records; each copy database may repeat each of them once.
     repeated_in: set[str] = field(default_factory=set)
 
 
@@ -154,7 +154,7 @@ def _differences(first: _Original, copy: _Original) -> list[str]:
     said, copied = _text(first.details), _text(copy.details)
     # WHY: format: the call log keeps the beginning of a long message only.
     shortened = copy.details.get("message_kind") == "samsung-message-log" and said.startswith(copied)
-    # An MMS may miss its text in either store until it is downloaded; an SMS has one from the start.
+    # WHY: evidence identity: An MMS may miss its text in either store until it is downloaded; an SMS has one from the start.
     comparable = bool(said and copied) or first.details.get("message_kind") == "sms"
     if comparable and said != copied and not shortened:
         fields.append("본문")
@@ -170,11 +170,11 @@ class DuplicateIndex:
         self.unmatched_export_rows = 0
         self.export_files: list[str] = []
         self.marked_exports = 0
-        # Tables (sms, mms) of the telephony provider that were read, and its databases that were not read to the end.
+        # WHY: evidence identity: Tables (sms, mms) of the telephony provider that were read, and its databases that were not read to the end.
         self.provider_tables: set[tuple[object, ...]] = set()
         self.unread_providers: dict[tuple[object, ...], set[Path]] = defaultdict(set)
         self.differing_rows = 0
-        # Whether a database that can name rows of the telephony provider follows the one being read.
+        # WHY: evidence identity: Whether a database that can name rows of the telephony provider follows the one being read.
         self.links_expected = False
 
     def mark(self, source: NativeSource, artifact_type: str, details: dict[str, object]) -> bool:
@@ -221,7 +221,7 @@ class DuplicateIndex:
             return None, False
         first = self.provider_rows.get(key)
         if first is None:
-            # WHY: only Google Messages was checked against the provider on a phone; absence says nothing after a partial read.
+            # WHY: evidence identity: only Google Messages was checked against the provider on a phone; absence says nothing after a partial read.
             if source.role == "android-google-messages" and (*store, match[1]) in self.provider_tables and not self.unread_providers.get(store):
                 row.details["provider_row_status"] = "absent"
                 row.details["provider_row_note_ko"] = (
@@ -231,7 +231,7 @@ class DuplicateIndex:
         if first.citation[0] == row.citation[0] or None in (first.second, row.second) or "unknown" in (first.direction, row.direction):
             return None, False
         fields = _differences(first, row)
-        # WHY: what Samsung's numbers point to was not checked on a phone; without the same time they prove no link.
+        # WHY: evidence identity: what Samsung's numbers point to was not checked on a phone; without the same time they prove no link.
         if "시각" in fields and source.role != "android-google-messages":
             return None, False
         if not fields:
@@ -272,7 +272,7 @@ class DuplicateIndex:
                     continue
                 snapshot = _ExportSnapshot(path)
             except OSError:
-                continue  # the export collector reports the file
+                continue  # WHY: evidence identity: the export collector reports the file
             hint, times, matched, index = owner.relative_hint(path), ExportTimes(path, snapshot.rows), False, -1
             for table in snapshot.tables:
                 table_hint = hint / table.name if table.name else hint

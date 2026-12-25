@@ -1,4 +1,4 @@
-/** Who and what an event is about, apart from who logged it; an account name only for its own SID. */
+/** WHY: evidence identity: Who and what an event is about, apart from who logged it; an account name only for its own SID. */
 import { afterEach, describe, expect, it, vi } from "vitest";
 import { installFetch, jsonResponse } from "../grid/testSupport";
 import { eventRecordXml } from "./recordXml";

@@ -34,10 +34,7 @@ export function useIntakeOverview(runId: string) {
   const treeState = useTreeState(runId);
 
   const counts = summary.data?.summary?.counts;
-  const keywords = useMemo(
-    () => keywordRows(dashboard.data?.profile.keywords ?? [], saved.data ?? []),
-    [dashboard.data, saved.data],
-  );
+  const keywords = keywordRows(dashboard.data?.profile.keywords ?? [], saved.data ?? []);
   // The run's own evidence only: a forced or unresolved link never borrows a check (audit #1).
   const seal = useMemo(
     () => (caseDetail ? runSeal(caseDetail.evidence, snapshot.data) : null),
@@ -54,10 +51,9 @@ export function useIntakeOverview(runId: string) {
       }),
     [seal, intake.problems.data, counts?.indicators, marks.data],
   );
-  const cards = useMemo(
-    () => (treeState.treeSettled ? questionCards(treeState.model, planTaskStates(summary.data)) : undefined),
-    [treeState.treeSettled, treeState.model, summary.data],
-  );
+  const cards = treeState.treeSettled
+    ? questionCards(treeState.model, planTaskStates(summary.data))
+    : undefined;
 
   const known = (query: { data?: unknown; isError: boolean }) => query.data !== undefined || query.isError;
   const todoReady =

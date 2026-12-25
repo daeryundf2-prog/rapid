@@ -1,5 +1,5 @@
 /**
- * Counts of the viewer's 함께 볼 것 pivots (design-viewer-keys F19): how many rows each of
+ * WHY: evidence counts: Counts of the viewer's 함께 볼 것 pivots (design-viewer-keys F19): how many rows each of
  * ±5분 · 같은 대상 · 같은 원본 파일 opens, read from the same listing APIs the destination
  * grid uses. Lazy (only for the row on screen, after it settles), cancellable (an AbortSignal per
  * row) and cached per run, so J / K back and forth costs nothing.
@@ -16,6 +16,8 @@ import { fetchSearchRows } from "../../api/collections";
 import { searchSpec } from "../../app/gridBridge";
 import type { GridRow } from "../../contracts/collection";
 import type { Route } from "../../router";
+import { artifactRunRevision } from "../../state/slices/runs";
+import { useAppStore } from "../../state/store";
 import { isRecord } from "../grid/columns/common";
 import { timelinePathOf } from "../grid/columns/timeline";
 import { countSearch } from "../search/api";
@@ -56,7 +58,7 @@ async function timelineWindowCount(runId: string, route: Route, signal: AbortSig
 export const SEARCH_LIST_LIMIT = 1000;
 
 /**
- * 같은 대상: what the search grid runs when the pivot opens it (`searchSpec(q)`: the routed keywords
+ * WHY: evidence counts: 같은 대상: what the search grid runs when the pivot opens it (`searchSpec(q)`: the routed keywords
  * with the analyst's search options) — the run's index when it has one, else the scan of up to
  * 1,000 rows — so the count is the number of rows the list will show. (`summary.match_count` is capped by the request's `limit`.)
  */
@@ -116,7 +118,7 @@ interface PathTally {
   capped: boolean;
 }
 
-const timelineTallies = new Map<string, Promise<PathTally>>();
+const timelineTallies = new Map<string, { revision: string | null; tally: Promise<PathTally> }>();
 
 async function scanTimelinePaths(runId: string, signal: AbortSignal): Promise<PathTally> {
   const counts = new Map<string, number>();
@@ -141,15 +143,19 @@ async function scanTimelinePaths(runId: string, signal: AbortSignal): Promise<Pa
 }
 
 async function timelinePathCount(runId: string, path: string, signal: AbortSignal): Promise<PivotCount> {
-  let pending = timelineTallies.get(runId);
-  if (!pending) {
+  const revision = artifactRunRevision(useAppStore.getState(), runId);
+  let scan = timelineTallies.get(runId);
+  if (scan?.revision !== revision) {
     // One shared scan per run; it is not tied to the row that asked first (a J press must not
     // abort the scan the next row also needs).
-    pending = scanTimelinePaths(runId, new AbortController().signal);
-    timelineTallies.set(runId, pending);
-    pending.catch(() => timelineTallies.delete(runId));
+    const started = { revision, tally: scanTimelinePaths(runId, new AbortController().signal) };
+    timelineTallies.set(runId, started);
+    started.tally.catch(() => {
+      if (timelineTallies.get(runId) === started) timelineTallies.delete(runId);
+    });
+    scan = started;
   }
-  const tally = await raceAbort(pending, signal);
+  const tally = await raceAbort(scan.tally, signal);
   return { count: tallyPathCount(tally.counts, path), capped: tally.capped };
 }
 
@@ -210,12 +216,11 @@ export async function countPivot(
   }
 }
 
-/** Finished counts per (run, pivot, value): J / K back to a row shows them at once. */
 const cache = new Map<string, PivotCount | null>();
 const CACHE_MAX = 500;
 
-export function pivotCountKey(runId: string, pivot: Pivot): string {
-  return `${runId}|${pivot.id}|${JSON.stringify(pivot.route ?? null)}`;
+export function pivotCountKey(runId: string, revision: string | null, pivot: Pivot): string {
+  return `${runId}|${revision}|${pivot.id}|${JSON.stringify(pivot.route ?? null)}`;
 }
 
 export function cachedPivotCount(key: string): PivotCount | null | undefined {
@@ -230,10 +235,14 @@ export function rememberPivotCount(key: string, value: PivotCount | null): void 
   cache.set(key, value);
 }
 
-/** Tests: forget cached counts and timeline scans. */
-export function resetPivotCounts(): void {
-  cache.clear();
-  timelineTallies.clear();
+export function resetPivotCounts(runId?: string): void {
+  if (runId === undefined) {
+    cache.clear();
+    timelineTallies.clear();
+    return;
+  }
+  for (const key of cache.keys()) if (key.startsWith(`${runId}|`)) cache.delete(key);
+  timelineTallies.delete(runId);
 }
 
 /** "1,234건" · "10,000+건". */

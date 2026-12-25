@@ -159,7 +159,6 @@ def summary_problem_items(summary: Mapping[str, object]) -> list[dict[str, Any]]
     items = [*_failed_step_items(summary, unread), *_unsaid_warnings(summary)]
     items += [_item("other-warning", "warning", str(warning["message"]), source="warning") for warning in earlier_extraction_warnings(summary)]
     disclosures = summary.get("disclosures")
-    # Empty when the run made no timeline.
     timezone = disclosures.get("timezone") if isinstance(disclosures, Mapping) else None
     if isinstance(timezone, Mapping) and timezone and (notice := outdated_times_notice(timezone)):
         items.append(_item("outdated-times", "warning", notice, step="timeline", source="output"))

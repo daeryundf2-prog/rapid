@@ -14,7 +14,7 @@ from .._shared import PLIST_READ_ERRORS, read_prefix
 
 SQLITE_MAGIC = b"SQLite format 3\x00"
 
-# (role, platform, pattern of the lower-case path with "/"). A role is read in this order, so the store an app copies
+# WHY: evidence identity: (role, platform, pattern of the lower-case path with "/"). A role is read in this order, so the store an app copies
 # from comes before the copy.
 _RULES: tuple[tuple[str, str, str], ...] = (
     ("android-contacts", "android", r"(?:^|/)contacts2\.db$"),
@@ -52,11 +52,11 @@ _RULES: tuple[tuple[str, str, str], ...] = (
 _COMPILED = tuple((role, platform, re.compile(pattern)) for role, platform, pattern in _RULES)
 _ROLE_ORDER = {role: index for index, (role, _platform, _pattern) in enumerate(_RULES)}
 _PLATFORMS = {role: platform for role, platform, _pattern in _RULES}
-# WHY: macOS keeps files of the same names in the user's Library; the macOS collectors read those.
+# WHY: evidence identity: macOS keeps files of the same names in the user's Library; the macOS collectors read those.
 _MACOS_PATH = re.compile(r"(?:^|/)users/[^/]+/library/|\.photoslibrary/|^(?!.*(?:/|^)var/)(?!.*domain[^/]*/).*(?:^|/)library/preferences/")
-# An Android app may name a database like one of iOS (Google Fi keeps its own ``sms.db``).
+# WHY: evidence identity: An Android app may name a database like one of iOS (Google Fi keeps its own ``sms.db``).
 _ANDROID_APP_PATH = re.compile(r"/[a-z]\w*(?:\.\w+)+/databases/[^/]+$")
-# WHY: Magisk mounts the data partition a second time below this folder, so an extraction holds every database twice.
+# WHY: evidence identity: Magisk mounts the data partition a second time below this folder, so an extraction holds every database twice.
 _MIRROR = re.compile(r"(?:^|/)sbin/\.magisk/mirror/", re.IGNORECASE)
 _ANDROID_ROOT = re.compile(r"(?:^|/)(?=(?:data/(?:data|user|user_de|system|system_ce|system_de|misc|misc_ce|misc_de)|apex)/)")
 _IOS_ROOT = re.compile(r"(?:^|/)(?=(?:private/)?var/)")
@@ -73,9 +73,9 @@ class NativeSource:
     logical_path: str
     wal_path: Path | None = None
     android_user: str = ""
-    # The path of the file this one is a second view of, when the evidence holds both.
+    # WHY: evidence identity: The path of the file this one is a second view of, when the evidence holds both.
     mirror_of: Path | None = None
-    # The device root and folder that sources of the same phone and app share, also when read through the mirror.
+    # WHY: evidence identity: The device root and folder that sources of the same phone and app share, also when read through the mirror.
     shared_root: Path | None = None
 
     def __post_init__(self) -> None:
@@ -118,9 +118,9 @@ def find_sources(root: Path, files: Iterable[Path]) -> SourceList:
         role = native_role(relative)
         if role:
             found.sources.append(_file_source(root, path, relative, role))
-    paths = {str(source.path): source for source in found.sources}
+    paths = {source.path.as_posix(): source for source in found.sources}
     for source in found.sources:
-        original = paths.get(_MIRROR.sub("/", str(source.path), count=1))
+        original = paths.get(_MIRROR.sub("/", source.path.as_posix(), count=1))
         if original is not None and original is not source:
             source.mirror_of, source.shared_root = original.path, original.device_root
     found.sources.sort(key=lambda item: (item.root_kind == "ios-backup", item.mirror_of is not None, _ROLE_ORDER[item.role], str(item.path).lower()))

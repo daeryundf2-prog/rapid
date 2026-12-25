@@ -261,6 +261,11 @@ def acquisition_check_text(run_summary: Mapping[str, object]) -> str:
         return "이미지에 저장된 취득 해시도, 같은 폴더의 FTK Imager 기록 파일(이미지 이름.txt)도 없어 비교하지 못했습니다."
     if not status:
         return ""
+    if check.get("cut_short"):
+        return (
+            "E01 파일의 끝이 잘렸거나 손상되어 안에 저장된 취득 해시를 읽지 못했고, 비교하지도 못했습니다. "
+            "복사가 끝나지 않은 파일일 수 있으니 원본 이미지를 확인하세요."
+        )
     reason = f" 이유: {check['error']}" if check.get("error") else ""
     return f"이미지를 끝까지 읽지 못해 저장된 취득 해시와 비교하지 못했습니다.{reason}"
 

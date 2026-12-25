@@ -301,7 +301,7 @@ async function refresh(queryClient: QueryClient | null, runId: string): Promise<
   await queryClient?.invalidateQueries({ predicate: (query) => query.queryKey.includes(runId) });
 }
 
-/** The list on screen, while it shows `runId` (an answer can come after another case was opened). */
+/** WHY: verdict undo: The list on screen, while it shows `runId` (an answer can come after another case was opened). */
 function listOf(runId: string) {
   return useAppStore.getState().route.runId === runId ? currentRowSource() : null;
 }
@@ -393,7 +393,7 @@ export async function runVerdict(
 }
 
 /**
- * Z: put the last mark back (status / report flag / tags as they were). Each row expects the
+ * WHY: verdict undo: Z: put the last mark back (status / report flag / tags as they were). Each row expects the
  * version the mark wrote; a row another examiner changed since opens the conflict prompt, and
  * "그대로 두기" leaves it (announced). The entry is used up either way: a second Z never retries
  * over a kept change (review P1-1). A Z that waited for a save can run after another case was

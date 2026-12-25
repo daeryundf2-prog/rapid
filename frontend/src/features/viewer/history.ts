@@ -27,9 +27,10 @@ export class TargetHistory {
     this.index = this.entries.length - 1;
   }
 
-  clear(): void {
-    this.entries = [];
-    this.index = -1;
+  drop(stale: (target: ViewerTarget) => boolean): void {
+    const kept = this.entries.slice(0, this.index + 1).filter((target) => !stale(target));
+    this.entries = [...kept, ...this.entries.slice(this.index + 1).filter((target) => !stale(target))];
+    this.index = kept.length - 1;
   }
 
   canBack(): boolean {

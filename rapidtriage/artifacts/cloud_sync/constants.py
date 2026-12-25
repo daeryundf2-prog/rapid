@@ -90,7 +90,7 @@ OPERATION_PATTERNS: tuple[tuple[str, re.Pattern[str]], ...] = (
     ("upload", re.compile(r"upload(?:s|ed|ing|er)?")),
     ("download", re.compile(r"download(?:s|ed|ing|er)?|hydrat(?:e|es|ed|ing|ion)")),
 )
-# Sharing that ended, matched against the tokens joined by spaces: "UnshareItem", "StopSharing", "remove_share_link".
+# WHY: format: Sharing that ended, matched against the tokens joined by spaces: "UnshareItem", "StopSharing", "remove_share_link".
 ENDED_SHARING_RE = re.compile(
     r"\b(?:unshar(?:e|es|ed|ing)|(?:stop(?:s|ped|ping)?|remov(?:e|es|ed|ing)|revok(?:e|es|ed|ing)|delet(?:e|es|ed|ing)) shar(?:e|es|ing))\b"
 )

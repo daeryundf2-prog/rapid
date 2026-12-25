@@ -436,7 +436,7 @@ class _FatWalk:
             clock = int(created is not None and created.utc_offset_minutes is not None)
             times = [time for time in (created, node.modified) if time and (time.utc_offset_minutes is not None) == bool(clock)]
             alive = max((time.seconds() for time in times), default=0.0)
-            # WHY: renaming leaves a second deleted entry that differs in its name only. Equal creation times alone say
+            # WHY: evidence identity: renaming leaves a second deleted entry that differs in its name only. Equal creation times alone say
             # nothing: a device without a clock gives every file the same one.
             key = (node.first_cluster, *self._identity(node)) if created else (index,)
             _file, names = writers.setdefault(key, (TimedFile(runs, clock, created.seconds() if created else None, alive), []))

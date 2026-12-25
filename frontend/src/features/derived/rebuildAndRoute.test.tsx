@@ -1,5 +1,5 @@
 // biome-ignore-all lint/a11y: tests drive the ARIA grid through its DOM roles
-/** 통합 보기 after a rebuild, in another case, and when its own route changes underneath it. */
+/** WHY: evidence set: 통합 보기 after a rebuild, in another case, and when its own route changes underneath it. */
 import { act, cleanup, fireEvent, screen, waitFor, within } from "@testing-library/react";
 import { afterEach, beforeEach, expect, it, vi } from "vitest";
 import { getCommand, getCommandContext, resetCommandRegistry } from "../../commands/registry";
@@ -40,7 +40,7 @@ const source = (id: string) => ({
   coverage: "complete",
 });
 
-/** A server whose set `analysis_id` is `built()` and whose alice count follows it. */
+/** WHY: evidence set: A server whose set `analysis_id` is `built()` and whose alice count follows it. */
 function server(built: () => string, extra: Parameters<typeof installFetch>[0] = {}) {
   const rows = () => [row("alice", built() === "set-1" ? 3 : 9), row("bob", 2)];
   return installFetch({

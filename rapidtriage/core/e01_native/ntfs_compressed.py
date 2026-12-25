@@ -16,7 +16,7 @@ from typing import Any
 from .media import NativeImageError
 
 CHUNK_BYTES = 4096
-# As MAX_READ of the Rust engine: no volume has such a unit, damaged evidence can state one.
+# WHY: format: As MAX_READ of the Rust engine: no volume has such a unit, damaged evidence can state one.
 MAX_UNIT_BYTES = 256 << 20
 _Gap = tuple[int, int]
 
@@ -47,7 +47,7 @@ def _decode_chunk(chunk: bytes) -> bytes:
                 return b""
             token = body[position] | body[position + 1] << 8
             position += 2
-            # The further into the chunk, the more bits of the token say how far back the copy starts.
+            # WHY: format: The further into the chunk, the more bits of the token say how far back the copy starts.
             length_bits = 12 - max((produced - 1).bit_length() - 4, 0)
             distance, length = (token >> length_bits) + 1, (token & (1 << length_bits) - 1) + 3
             if distance > produced:

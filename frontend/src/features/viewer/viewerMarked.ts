@@ -1,4 +1,4 @@
-/** A mark the viewer wrote itself (its ⋯ menu): the lists of that run show it only after a refresh. */
+/** WHY: verdict state: A mark the viewer wrote itself (its ⋯ menu): the lists of that run show it only after a refresh. */
 const VIEWER_MARKED = "rapidtriage:viewer-marked";
 
 export function announceViewerMark(runId: string): void {

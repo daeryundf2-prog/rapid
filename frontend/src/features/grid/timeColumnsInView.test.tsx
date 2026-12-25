@@ -9,6 +9,7 @@ import {
   fileCandidates,
   installFetch,
   jsonResponse,
+  mockGridWidth,
   mockLayout,
   renderWithClient,
   resetGridStore,
@@ -27,23 +28,6 @@ const SELECT_COL_WIDTH = 62;
 
 let restoreLayout: () => void;
 let restoreWidth: () => void;
-
-/** The grid measures its scroll area through ResizeObserver + clientWidth (both absent in jsdom). */
-function mockGridWidth(width: number): () => void {
-  const proto = HTMLElement.prototype;
-  const original = Object.getOwnPropertyDescriptor(proto, "clientWidth");
-  Object.defineProperty(proto, "clientWidth", { configurable: true, get: () => width });
-  class RO {
-    observe() {}
-    unobserve() {}
-    disconnect() {}
-  }
-  vi.stubGlobal("ResizeObserver", RO);
-  return () => {
-    if (original) Object.defineProperty(proto, "clientWidth", original);
-    else delete (proto as unknown as Record<string, unknown>).clientWidth;
-  };
-}
 
 const headerCells = () => screen.getAllByRole("columnheader").filter((h) => h.dataset.col);
 const headerIds = () => headerCells().map((h) => h.dataset.col);
