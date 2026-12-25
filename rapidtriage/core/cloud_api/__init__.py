@@ -3,8 +3,6 @@
 from __future__ import annotations
 
 from .accuracy import (
-    build_cloud_api_trusted_diff,
-    build_cloud_credential_trusted_diff,
     cloud_api_core_accuracy_gates,
     cloud_credential_core_accuracy_gates,
 )
@@ -30,8 +28,6 @@ __all__ = [
     "DEFAULT_CLOUD_BEARER_TOKEN_ENV",
     "CloudApiCollectionError",
     "CredentialScopedRedirectHandler",
-    "build_cloud_api_trusted_diff",
-    "build_cloud_credential_trusted_diff",
     "cloud_api_core_accuracy_gates",
     "cloud_credential_core_accuracy_gates",
     "fetch_cloud_api_page",

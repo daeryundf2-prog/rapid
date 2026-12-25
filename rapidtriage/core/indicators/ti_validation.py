@@ -4,6 +4,7 @@ from __future__ import annotations
 
 from collections.abc import Mapping, Sequence
 
+from ..evidence_text import json_sha256
 from ..forensic_accuracy import build_accuracy_gate
 from ..report_grade import (
     as_mapping,
@@ -17,7 +18,6 @@ from .ti_policy import (
     IOC_TI_REPORT_GRADE_VALIDATION_BLOCKERS,
     IOC_TI_REPORT_GRADE_VALIDATION_PLAN_VERSION,
     IOC_TI_TRUSTED_DIFF_BLOCKER_63,
-    stable_ioc_ti_sha256,
 )
 
 _FAILED_CHECKS = (
@@ -145,7 +145,7 @@ def build_ioc_ti_indicator_manifest(indicator: Mapping[str, object], *, index: i
             "pointer": str(source.get("pointer") or ""),
             "path": str(source.get("path") or source.get("source_path") or ""),
         }
-        source_rows.append({**source_core, "source_row_hash": stable_ioc_ti_sha256(source_core)})
+        source_rows.append({**source_core, "source_row_hash": json_sha256(source_core)})
     indicator_row_core = {
         "index": index,
         "type": str(indicator.get("type") or ""),
@@ -157,7 +157,7 @@ def build_ioc_ti_indicator_manifest(indicator: Mapping[str, object], *, index: i
         "feed_version": str(enrichment.get("feed_version") or ""),
         "feed_row_hash": str(enrichment.get("feed_row_hash") or ""),
     }
-    value_hash = stable_ioc_ti_sha256({"type": indicator_row_core["type"], "value": indicator_row_core["value"]})
+    value_hash = json_sha256({"type": indicator_row_core["type"], "value": indicator_row_core["value"]})
     manifest_core: dict[str, object] = {
         "manifest_version": "ioc-ti-indicator-manifest-v1",
         "item_number": 63,
@@ -166,7 +166,7 @@ def build_ioc_ti_indicator_manifest(indicator: Mapping[str, object], *, index: i
         "indicator_value_hash": value_hash,
         "source_row_hashes": [str(row.get("source_row_hash") or "") for row in source_rows],
         "source_row_count": len(source_rows),
-        "source_rows_head_hash": stable_ioc_ti_sha256(source_rows),
+        "source_rows_head_hash": json_sha256(source_rows),
         "source_viewer_locator": {
             "viewer": "indicator-source-review",
             "open_action": "open-indicator-source",
@@ -176,8 +176,8 @@ def build_ioc_ti_indicator_manifest(indicator: Mapping[str, object], *, index: i
         "report_use_boundary": "indicator and local TI enrichment are pivots, not standalone maliciousness proof",
         "commercial_claim_allowed": False,
     }
-    manifest_core["indicator_row_hash"] = stable_ioc_ti_sha256(indicator_row_core)
-    return {**manifest_core, "manifest_hash": stable_ioc_ti_sha256(manifest_core)}
+    manifest_core["indicator_row_hash"] = json_sha256(indicator_row_core)
+    return {**manifest_core, "manifest_hash": json_sha256(manifest_core)}
 
 
 def build_ioc_ti_enrichment_manifest(
@@ -224,8 +224,8 @@ def build_ioc_ti_enrichment_manifest(
         "feed_manifest_hash_count": sum(1 for row in feed_rows if row.get("feed_manifest_hash")),
         "indicator_rows": indicator_rows,
         "feed_rows": feed_rows,
-        "indicator_rows_head_hash": stable_ioc_ti_sha256(indicator_rows),
-        "feed_rows_head_hash": stable_ioc_ti_sha256(feed_rows),
+        "indicator_rows_head_hash": json_sha256(indicator_rows),
+        "feed_rows_head_hash": json_sha256(feed_rows),
         "max_indicators": max_indicators,
         "max_sources_per_indicator": max_sources_per_indicator,
         "local_only": True,
@@ -239,7 +239,7 @@ def build_ioc_ti_enrichment_manifest(
         ],
         "commercial_claim_allowed": False,
     }
-    return {**manifest_core, "manifest_hash": stable_ioc_ti_sha256(manifest_core)}
+    return {**manifest_core, "manifest_hash": json_sha256(manifest_core)}
 
 
 def build_ioc_ti_report_grade_validation_plan(
@@ -385,52 +385,7 @@ def build_ioc_ti_report_grade_validation_plan(
             ),
         },
     }
-    return {**plan_core, "validation_plan_sha256": stable_ioc_ti_sha256(plan_core)}
-
-
-def build_ioc_ti_trusted_diff(
-    rapid_indicators: Sequence[Mapping[str, object]],
-    trusted_indicators: Sequence[Mapping[str, object]],
-    *,
-    trusted_tool: str = "ioc-ti-ground-truth-manifest",
-) -> dict[str, object]:
-    rapid_index = {ioc_ti_diff_key(item): ioc_ti_diff_value(item) for item in rapid_indicators}
-    trusted_index = {ioc_ti_diff_key(item): ioc_ti_diff_value(item) for item in trusted_indicators}
-    missing = sorted(key for key in trusted_index if key not in rapid_index)
-    unexpected = sorted(key for key in rapid_index if key not in trusted_index)
-    mismatched = [
-        {"key": key, "rapid": rapid_index[key], "trusted": trusted_index[key]}
-        for key in sorted(set(rapid_index).intersection(trusted_index))
-        if rapid_index[key] != trusted_index[key]
-    ]
-    status = "pass" if trusted_indicators and not missing and not unexpected and not mismatched else "fail"
-    return {
-        "profile": "ioc-ti-trusted-enrichment-diff-v1",
-        "item_number": 63,
-        "trusted_tool": trusted_tool,
-        "status": status,
-        "rapid_count": len(rapid_index),
-        "trusted_count": len(trusted_index),
-        "missing": missing,
-        "unexpected": unexpected,
-        "mismatched": mismatched,
-        "commercial_gap_ids": [IOC_TI_GAP_ID],
-        "commercial_claim_allowed": status == "pass",
-    }
-
-
-def ioc_ti_diff_key(item: Mapping[str, object]) -> str:
-    return f"{str(item.get('type') or '').lower()}|{str(item.get('value') or '').lower()}"
-
-
-def ioc_ti_diff_value(item: Mapping[str, object]) -> dict[str, object]:
-    enrichment_map = as_mapping(item.get("ti_enrichment"))
-    return {
-        "matched_rules": sorted(str(rule) for rule in item.get("matched_rules") or []),
-        "matched_on": str(enrichment_map.get("matched_on") or item.get("matched_on") or ""),
-        "feed_name": str(enrichment_map.get("feed_name") or item.get("feed_name") or ""),
-        "severity": str(enrichment_map.get("severity") or item.get("severity") or ""),
-    }
+    return {**plan_core, "validation_plan_sha256": json_sha256(plan_core)}
 
 
 def ioc_ti_core_accuracy_gates(

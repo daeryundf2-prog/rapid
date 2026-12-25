@@ -8,9 +8,9 @@ import json
 from collections.abc import Mapping, Sequence
 from pathlib import Path
 
+from ..compare import stable_payload_sha256
 from ..forensic_accuracy import build_accuracy_gate
 from ..submission import compute_hashes
-from ..trusted_diff import canonical_mismatches, trusted_diff_result
 from ..validation_state import move_unrecorded_slots
 from .constants import (
     TAMPER_EVIDENT_AUDIT_BUNDLE_GAP_ID,
@@ -18,7 +18,6 @@ from .constants import (
     TAMPER_EVIDENT_REPORT_GRADE_VALIDATION_PLAN_VERSION,
     TAMPER_EVIDENT_TRUSTED_DIFF_BLOCKER_100,
     TAMPER_EVIDENT_TRUSTED_TOOLS,
-    stable_payload_sha256,
 )
 
 
@@ -383,29 +382,6 @@ def build_tamper_verification_matrix(*, entries: Sequence[Mapping[str, object]],
         "commercial_claim_allowed": False,
     }
     return {**matrix_core, "matrix_hash": stable_payload_sha256(matrix_core)}
-
-
-def build_tamper_evident_trusted_diff(
-    rapid_bundle: Mapping[str, object],
-    trusted_bundle: Mapping[str, object],
-    *,
-    trusted_tool: str = "external-signature-attestation",
-) -> dict[str, object]:
-    compared_fields = [
-        "summary",
-        "entries",
-        "tamper_evident_manifest_hash",
-        "verification_matrix_hash",
-        "tamper_evident_report_grade_validation_plan_hash",
-    ]
-    return trusted_diff_result(
-        trusted_tools=TAMPER_EVIDENT_TRUSTED_TOOLS,
-        gap_id=TAMPER_EVIDENT_AUDIT_BUNDLE_GAP_ID,
-        blocker=TAMPER_EVIDENT_TRUSTED_DIFF_BLOCKER_100,
-        trusted_tool=trusted_tool,
-        compared_fields=compared_fields,
-        mismatches=canonical_mismatches(rapid_bundle, trusted_bundle, compared_fields),
-    )
 
 
 def tamper_evident_bundle_core_accuracy_gates(

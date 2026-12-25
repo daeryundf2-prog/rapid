@@ -243,7 +243,7 @@ class RunStageTests(_Sandbox):
 
     def test_artifact_stage_uses_run_output(self) -> None:
         from rapidtriage.core.input_root import resolve_input_root
-        from rapidtriage.core.run import collect_artifact_stages
+        from rapidtriage.core.run.artifact_collection import collect_artifact_stages
 
         members = InnerHandoffTests.members(self)
         self.write_ab("phone.ab", ab(tar_bytes(members), compressed=True))

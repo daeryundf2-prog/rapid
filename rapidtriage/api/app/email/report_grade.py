@@ -11,16 +11,12 @@ from ..constants import (
     EMAIL_VIEWER_REPORT_GRADE_BLOCKERS,
     EMAIL_VIEWER_REPORT_GRADE_VALIDATION_PLAN_VERSION,
     EMAIL_VIEWER_TRUSTED_DIFF_BLOCKER,
-    EMAIL_VIEWER_TRUSTED_TOOLS,
     VIEWER_WORKFLOW_GAP_IDS,
 )
 from ..helpers import (
-    _email_thread_diff_key,
-    _email_thread_diff_values,
     stable_payload_sha256,
 )
 from ..viewer_core import (
-    build_viewer_trusted_diff_result,
     validation_slot_totals,
 )
 
@@ -249,24 +245,3 @@ def email_viewer_core_accuracy_gates(
             ],
         )
     ]
-
-
-def build_email_conversation_trusted_diff(
-    rapid_threads: Sequence[Mapping[str, object]],
-    trusted_threads: Sequence[Mapping[str, object]],
-    *,
-    trusted_tool: str,
-    comparison_id: str = "email-viewer-trusted-thread-export",
-) -> dict[str, object]:
-    rapid_index = {_email_thread_diff_key(row): _email_thread_diff_values(row) for row in rapid_threads}
-    trusted_index = {_email_thread_diff_key(row): _email_thread_diff_values(row) for row in trusted_threads}
-    return build_viewer_trusted_diff_result(
-        profile_version="email-viewer-trusted-thread-export-v1",
-        comparison_id=comparison_id,
-        rapid_index=rapid_index,
-        trusted_index=trusted_index,
-        trusted_tool=trusted_tool,
-        accepted_tools=EMAIL_VIEWER_TRUSTED_TOOLS,
-        blocker_id=EMAIL_VIEWER_TRUSTED_DIFF_BLOCKER,
-        compare_fields=("subject", "message_count", "participants_sha256", "message_order_sha256", "attachment_count"),
-    )

@@ -7,7 +7,6 @@ from collections.abc import Mapping
 from typing import TYPE_CHECKING
 
 from ..forensic_accuracy import build_accuracy_gate
-from ..trusted_diff import exact_mismatches, trusted_diff_result
 from ..validation_state import move_unrecorded_slots
 from .profiles import (
     job_partial_output_policy,
@@ -258,40 +257,6 @@ def missing_cancellation_retry_trusted_diff() -> dict[str, object]:
         "blocker": CANCELLATION_RETRY_TRUSTED_DIFF_BLOCKER_80,
         "required_trusted_tools": sorted(CANCELLATION_RETRY_TRUSTED_TOOLS),
     }
-
-
-def build_cancellation_retry_trusted_diff(
-    rapid_job: Mapping[str, object],
-    trusted_job: Mapping[str, object],
-    *,
-    trusted_tool: str = "cancellation-retry-transition-manifest",
-) -> dict[str, object]:
-    rapid_manifest = cancellation_retry_manifest(rapid_job)
-    trusted_manifest = cancellation_retry_manifest(trusted_job)
-    compared_fields = [
-        "status",
-        "cancellation_requested",
-        "retry_supported_for",
-        "retry_of_run_id",
-        "retry_attempt",
-        "step_statuses",
-        "step_status_head_hash",
-        "transition_head_hash",
-        "retry_lineage_hash",
-        "partial_output_policy_hash",
-        "partial_output_cleanup_status",
-        "cleanup_validation_required",
-        "safe_to_auto_delete_partial_outputs",
-        "manifest_hash",
-    ]
-    return trusted_diff_result(
-        trusted_tools=CANCELLATION_RETRY_TRUSTED_TOOLS,
-        gap_id=LONG_RUNNING_JOB_GAP_ID,
-        blocker=CANCELLATION_RETRY_TRUSTED_DIFF_BLOCKER_80,
-        trusted_tool=trusted_tool,
-        compared_fields=compared_fields,
-        mismatches=exact_mismatches(rapid_manifest, trusted_manifest, compared_fields),
-    )
 
 
 def cancellation_retry_manifest(job: Mapping[str, object]) -> dict[str, object]:

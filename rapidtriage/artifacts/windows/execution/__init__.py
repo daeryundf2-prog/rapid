@@ -2,7 +2,7 @@
 
 from __future__ import annotations
 
-from ..._shared import file_hashes, parse_hex_bytes
+from ..._shared import file_hashes
 from .amcache import build_native_amcache_records
 from .amcache_evidence import (
     amcache_row_manifest,
@@ -14,7 +14,7 @@ from .bam_dam_evidence import bam_dam_row_manifest, collect_bam_dam_candidate_cl
 from .constants import POWERSHELL_HISTORY, SUSPICIOUS_COMMAND_TERMS
 from .powershell_history import collect_powershell_history
 from .provider import WindowsExecutionProvider
-from .registry_export import parse_execution_reg_export, parse_reg_value
+from .registry_export import parse_reg_value
 from .shimcache import build_native_shimcache_records
 from .shimcache_evidence import (
     collect_shimcache_candidate_clusters,
@@ -37,7 +37,6 @@ from .string_scan import (
     iter_utf16le_string_occurrences,
     occurrence_window_lookup,
 )
-from .trusted_diff import build_execution_artifact_trusted_diff
 from .userassist import build_native_userassist_records
 from .values import number_value, numeric_total
 
@@ -48,7 +47,6 @@ __all__ = [
     "amcache_row_manifest",
     "amcache_schema_version_profile",
     "bam_dam_row_manifest",
-    "build_execution_artifact_trusted_diff",
     "build_native_amcache_records",
     "build_native_bam_dam_records",
     "build_native_shimcache_records",
@@ -69,8 +67,6 @@ __all__ = [
     "number_value",
     "numeric_total",
     "occurrence_window_lookup",
-    "parse_execution_reg_export",
-    "parse_hex_bytes",
     "parse_reg_value",
     "shimcache_layout_profile",
     "shimcache_row_manifest",

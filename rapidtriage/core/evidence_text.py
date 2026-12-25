@@ -21,6 +21,7 @@ can hold lone surrogates (``"doc\ud800.txt"``; Python's ``surrogateescape`` give
 from __future__ import annotations
 
 import codecs
+import hashlib
 import json
 import re
 import sqlite3
@@ -68,6 +69,11 @@ def json_text(value: object, **options: object) -> str:
     r"""``json.dumps(value, ensure_ascii=False)`` with a lone surrogate as its ``\ud800`` escape."""
     text = json.dumps(value, ensure_ascii=False, **options)
     return text.encode("utf-8", JSON_ERRORS).decode("utf-8") if is_invalid_unicode(text) else text
+
+
+def json_sha256(value: object) -> str:
+    """SHA-256 of ``value`` as UTF-8 JSON with sorted keys, a lone surrogate as its escape."""
+    return hashlib.sha256(json_text(value, sort_keys=True, default=str).encode("utf-8")).hexdigest()
 
 
 def path_key(path: str) -> str:

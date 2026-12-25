@@ -387,24 +387,6 @@ def _first_mode(key: str) -> str:
     return "chronological" if key == "timestamp" else "numeric"
 
 
-def order_indices(
-    values: list[tuple[object, int]], missing: array, *, chronological: bool = False
-) -> tuple[array, array]:
-    """Ascending and descending orders of ``(value, record_index)`` pairs (missing last)."""
-    mode = "chronological" if chronological else "numeric"
-    while True:
-        collector = SortKeyCollector(mode)
-        try:
-            for value, index in values:
-                collector.add(value, index)
-        except _NeedsText:
-            mode = "text"
-            continue
-        for index in missing:
-            collector.add_missing(index)
-        return collector.finish()
-
-
 @dataclass
 class SortIndex:
     ascending: array

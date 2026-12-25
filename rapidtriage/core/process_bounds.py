@@ -4,7 +4,6 @@ import os
 import subprocess
 from collections.abc import Sequence
 
-CHILD_PROCESS_BOUNDARY_PROFILE_VERSION = "child-process-boundary-v1"
 CHILD_TIMEOUT_EXIT_CODE = 124
 
 DEFAULT_CHILD_TIMEOUT_SECONDS = 3600
@@ -81,32 +80,3 @@ def run_bounded_command(
             stdout,
             f"{stderr}\nchild process timed out after {timeout}s".strip(),
         )
-
-
-def child_process_boundary_profile() -> dict[str, object]:
-    posix = os.name == "posix"
-    return {
-        "profile_version": CHILD_PROCESS_BOUNDARY_PROFILE_VERSION,
-        "platform_posix": posix,
-        "enforced": {
-            "wall_clock_timeout_seconds": child_timeout_seconds(),
-            "timeout_exit_code": CHILD_TIMEOUT_EXIT_CODE,
-            "rlimit_cpu_seconds": _env_int("RAPIDTRIAGE_CHILD_CPU_SECONDS", DEFAULT_CHILD_CPU_LIMIT_SECONDS) if posix else 0,
-            "rlimit_fsize_bytes": _env_int("RAPIDTRIAGE_CHILD_FSIZE_BYTES", DEFAULT_CHILD_FSIZE_BYTES) if posix else 0,
-            "rlimit_nofile": _env_int("RAPIDTRIAGE_CHILD_NOFILE", DEFAULT_CHILD_NOFILE_LIMIT) if posix else 0,
-            "shell": False,
-        },
-        "not_enforced": {
-            "filesystem_isolation": "no chroot/sandbox-exec/bwrap; child tools keep the caller's filesystem view",
-            "network_isolation": "no network namespace or sandbox profile applied to child tools",
-            "rlimit_as": "address-space caps are not set; forensic tools legitimately map large images",
-            "rlimit_nproc": "process-count caps are not set; FUSE helpers spawn children",
-            "windows_platform": not posix,
-        },
-        "hostile_evidence_sandboxed": False,
-        "note": (
-            "Bounded child execution limits runaway time/CPU/output size only. "
-            "Treat evidence parsers as unsandboxed until OS-level isolation evidence exists."
-        ),
-        "commercial_claim_allowed": False,
-    }

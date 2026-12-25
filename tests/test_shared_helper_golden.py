@@ -50,16 +50,7 @@ class ArtifactHelperGoldenTests(unittest.TestCase):
                     self.assertEqual(file_hashes(Path(tmp_dir) / "missing"), {})
 
     def test_read_prefix(self) -> None:
-        modules = [
-            "rapidtriage.artifacts.generic",
-            "rapidtriage.artifacts.email",
-            "rapidtriage.artifacts.windows.system",
-            "rapidtriage.artifacts.windows.thumbcache",
-            "rapidtriage.artifacts.windows.eventlog",
-            "rapidtriage.artifacts.windows.ese",
-            "rapidtriage.artifacts.windows.system_extras",
-            "rapidtriage.artifacts.windows.superfetch",
-        ]
+        modules = ["rapidtriage.artifacts._shared"]
         with tempfile.TemporaryDirectory() as tmp_dir:
             path = Path(tmp_dir) / "evidence.bin"
             path.write_bytes(BINARY)
@@ -71,13 +62,7 @@ class ArtifactHelperGoldenTests(unittest.TestCase):
                     self.assertEqual(read_prefix(Path(tmp_dir) / "missing", 4), b"")
 
     def test_sha256_text_replaces_lone_surrogates(self) -> None:
-        modules = [
-            "rapidtriage.artifacts.generic",
-            "rapidtriage.artifacts.email",
-            "rapidtriage.artifacts.mobile.helpers",
-            "rapidtriage.artifacts.windows.registry",
-            "rapidtriage.artifacts.windows.eventlog",
-        ]
+        modules = ["rapidtriage.artifacts._shared"]
         for module, sha256_text in helpers("sha256_text", modules):
             with self.subTest(module):
                 self.assertEqual(
@@ -108,7 +93,7 @@ class ArtifactHelperGoldenTests(unittest.TestCase):
                 )
 
     def test_parse_hex_bytes(self) -> None:
-        modules = ["rapidtriage.artifacts.windows.execution", "rapidtriage.artifacts.windows.os_account"]
+        modules = ["rapidtriage.artifacts._shared"]
         for module, parse_hex_bytes in helpers("parse_hex_bytes", modules):
             with self.subTest(module):
                 self.assertEqual(parse_hex_bytes("01,ff,\\\n 0a,,"), b"\x01\xff\x0a")
@@ -380,10 +365,10 @@ class CoreHelperGoldenTests(unittest.TestCase):
 
 @unittest.skipUnless(HAS_FASTAPI, "fastapi is required for the analysis API module")
 class OwnerRecordGoldenTests(unittest.TestCase):
-    def test_run_plan_and_analyses_share_owner_helpers(self) -> None:
+    def test_owner_helpers_of_the_run_plan(self) -> None:
         import os
 
-        for module in ["rapidtriage.core.run.plan", "rapidtriage.api.app.analyses"]:
+        for module in ["rapidtriage.core.run.plan"]:
             with self.subTest(module):
                 loaded = importlib.import_module(module)
                 self.assertRegex(loaded.utc_now(), r"^\d{4}-\d\d-\d\dT\d\d:\d\d:\d\d(\.\d+)?\+00:00$")

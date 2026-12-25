@@ -169,20 +169,6 @@ class Stage5HashCacheIndexTests(unittest.TestCase):
         manifest = hash_cache.build_hash_cache_manifest()
         self.assertGreaterEqual(manifest["stats"]["invalidations"], 1)
 
-    def test_snapshot_import_registers_path_index(self) -> None:
-        file_a = self.root / "a.bin"
-        file_a.write_bytes(b"aaaa")
-        compute_hashes_cached(file_a)
-        snapshot = self.root / "snapshot.json"
-        hash_cache.export_hash_cache_snapshot(snapshot)
-
-        reset_hash_cache()
-        hash_cache.import_hash_cache_snapshot(snapshot)
-        file_a.write_bytes(b"aaaa-changed")
-        compute_hashes_cached(file_a)
-        manifest = hash_cache.build_hash_cache_manifest()
-        self.assertGreaterEqual(manifest["stats"]["invalidations"], 1)
-
     def test_manifest_snapshots_entries_while_another_writer_inserts(self) -> None:
         file_a = self.root / "a.bin"
         file_b = self.root / "b.bin"

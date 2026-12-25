@@ -29,7 +29,7 @@ from .constants import (
     RECORD_STRUCTURE_INVALID,
     TABLE_CATALOG_INCOMPLETE,
 )
-from .database import EseDatabase, decode_ese_database
+from .database import EseDatabase
 from .pages import EseNode
 from .records import EseRecordData
 from .tables import EseTable
@@ -43,6 +43,5 @@ __all__ = [
     "EseNode",
     "EseRecordData",
     "EseTable",
-    "decode_ese_database",
     "decompress_ese_value",
 ]

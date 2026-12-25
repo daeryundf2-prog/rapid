@@ -6,6 +6,7 @@ import datetime as dt
 from collections.abc import Mapping, Sequence
 from pathlib import Path
 
+from ..compare import stable_payload_sha256
 from ..independent_reference import not_validated
 from ..submission import compute_hashes
 from .constants import (
@@ -14,7 +15,6 @@ from .constants import (
     SUBMISSION_READINESS_ITEM_NUMBERS,
     SUBMISSION_READINESS_PROFILE_VERSION,
     SUBMISSION_REPRODUCIBILITY_BLOCKER_89,
-    stable_payload_sha256,
 )
 
 

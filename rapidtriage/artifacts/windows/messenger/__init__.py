@@ -44,7 +44,7 @@ inventoried with the reason; no key material or token values are emitted
 from __future__ import annotations
 
 from .app_run import PARSER_VERSION
-from .apps import APPS, DEFAULT_LIMITS, MessengerLimits
+from .apps import APPS, MessengerLimits
 from .carving import decode_v8_value, json_fragments, localstorage_text, v8_key_objects
 from .classify import classify_object, parse_chat_time
 from .provider import WindowsMessengerProvider
@@ -52,7 +52,6 @@ from .zoom import parse_zoom_chat_log
 
 __all__ = [
     "APPS",
-    "DEFAULT_LIMITS",
     "PARSER_VERSION",
     "MessengerLimits",
     "WindowsMessengerProvider",

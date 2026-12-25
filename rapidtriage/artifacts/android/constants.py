@@ -73,16 +73,6 @@ ANDROID_REPORT_GRADE_BLOCKERS = [
     "encrypted-store-and-deleted-record-recovery-not-implemented",
     "known-answer-android-corpus-required",
 ]
-ANDROID_TRUSTED_TOOLS = {
-    "aleapp",
-    "aapt",
-    "apkanalyzer",
-    "jadx",
-    "mobsf",
-    "androguard",
-    "android studio",
-    "vendor export",
-}
 ANDROID_TRUSTED_DIFF_BLOCKERS = {
     29: "android-artifact-export-trusted-diff-required",
     30: "apk-tool-analysis-trusted-diff-required",

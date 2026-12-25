@@ -7,7 +7,6 @@ from __future__ import annotations
 
 import unittest
 
-from rapidtriage.artifacts.windows.filesystem.trusted_diff import index_mft_rows
 from rapidtriage.core.cross_tool.ntfs import mft_field_index
 from rapidtriage.core.cross_tool.row_keys import candidate_keys
 
@@ -23,8 +22,6 @@ class ComparedPathTests(unittest.TestCase):
                 (left,), (right,) = ({fields["file_path"] for fields in mft_field_index([row]).values()} for row in (rapid, reference))
                 self.assertEqual((right, left == right), ("/users/kim/a.txt", matches))
                 self.assertEqual(f"mft-record:50:{right}" in candidate_keys(rapid), matches)
-                (left,), (right,) = (index_mft_rows([row]).values() for row in (rapid, reference))
-                self.assertEqual(left["file_path"] == right["file_path"], matches)
         self.assertIn("mft-record:50:/users/kim/a.txt", candidate_keys(reference))
 
     def test_full_path_columns_are_kept(self) -> None:

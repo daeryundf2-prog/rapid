@@ -691,39 +691,3 @@ def case_db_fts_functional_profile(
             "unit-test-asserts-case-db-fts-profile-contract",
         ],
     }
-
-
-def build_case_db_fts_trusted_diff(
-    rapid_assessment: Mapping[str, object],
-    trusted_assessment: Mapping[str, object],
-    *,
-    trusted_tool: str = "case-db-sqlite-query-plan-manifest",
-) -> dict[str, object]:
-    rapid = case_db_fts_diff_value(rapid_assessment)
-    trusted = case_db_fts_diff_value(trusted_assessment)
-    mismatched = [
-        {"field": key, "rapid": rapid.get(key), "trusted": trusted.get(key)}
-        for key in sorted(set(rapid).union(trusted))
-        if rapid.get(key) != trusted.get(key)
-    ]
-    status = "pass" if trusted_assessment and not mismatched else "fail"
-    return {
-        "profile": "case-db-sqlite-fts-trusted-query-plan-diff-v1",
-        "item_number": 74,
-        "trusted_tool": trusted_tool,
-        "status": status,
-        "mismatched": mismatched,
-        "commercial_gap_ids": [LARGE_SQLITE_FTS_GAP_ID],
-        "commercial_claim_allowed": status == "pass",
-    }
-
-
-def case_db_fts_diff_value(item: Mapping[str, object]) -> dict[str, object]:
-    query_plan = item.get("query_plan_profile")
-    query_plan_profile = query_plan if isinstance(query_plan, Mapping) else {}
-    return {
-        "status": str(item.get("status") or ""),
-        "fts_tables": sorted(str(value) for value in item.get("fts_tables") or []),
-        "index_count": int(item.get("index_count") or 0),
-        "query_plan_hash": str(query_plan_profile.get("plan_hash") or ""),
-    }

@@ -9,6 +9,7 @@ from unittest.mock import patch
 
 from rapidtriage.core import collection_index as collect
 from rapidtriage.core import files, run
+from rapidtriage.core.native_engines import engine_statuses
 
 
 @patch.dict(os.environ, {"RAPIDTRIAGE_COLLECTION_INDEX": "1"})
@@ -23,7 +24,7 @@ class NestedOutputTests(unittest.TestCase):
     def test_unpruned_output_has_lazy_provider_snapshot_and_live_stage_reads(self):
         output = self.root / "results"
         early, late = output / "early.txt", output / "late.txt"
-        fingerprint = run.build_run_input_fingerprint
+        fingerprint = run.incremental_indexing.build_run_input_fingerprint
 
         def observe(root, **options):
             early.write_bytes(b"first")
@@ -50,7 +51,7 @@ class NestedOutputTests(unittest.TestCase):
         status = next(status for status in statuses if status["engine"] == "collect")
         self.assertEqual(status["active"], "python")
         self.assertIn("live-output-in-evidence", status["fallback_reason"])
-        host = next(status for status in run.engine_statuses() if status["engine"] == "collect")
+        host = next(status for status in engine_statuses() if status["engine"] == "collect")
         self.assertNotIn("live-output-in-evidence", host["fallback_reason"])
 
     def check_layout(self, output, *, live):

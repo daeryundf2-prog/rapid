@@ -95,24 +95,6 @@ class ReadySlotTests(unittest.TestCase):
 
 
 class EmptyComparisonTests(unittest.TestCase):
-    def test_two_empty_payloads_do_not_pass_a_trusted_comparison(self) -> None:
-        from rapidtriage.core.case_db.reporting.indexed_diff import indexed_trusted_diff
-        from rapidtriage.core.keyword_packs import build_keyword_pack_trusted_diff
-        from rapidtriage.core.trusted_diff import (
-            canonical_mismatches,
-            exact_mismatches,
-            trusted_diff_result,
-        )
-
-        for mismatches in (exact_mismatches({}, {}, ["sha256"]), canonical_mismatches({}, {"other": 1}, ["sha256"])):
-            result = trusted_diff_result(
-                trusted_tools={"t"}, gap_id="#1", blocker="b", trusted_tool="t", compared_fields=["sha256"], mismatches=mismatches
-            )
-            self.assertEqual((result["status"], result["blocker"]), ("fail", "b"))
-        self.assertEqual(canonical_mismatches({"sha256": "a"}, {"sha256": "a"}, ["sha256"]), [])
-        self.assertIs(build_keyword_pack_trusted_diff([], [])["commercial_claim_allowed"], False)
-        self.assertEqual(indexed_trusted_diff({}, {}, profile="p", item_number=1, trusted_tool="t")["status"], "fail")
-
     def test_coverage_of_no_rows_is_not_complete(self) -> None:
         from rapidtriage.core.bundle.tamper_evident import (
             build_tamper_verification_matrix,

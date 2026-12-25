@@ -7,7 +7,6 @@ import tempfile
 
 from ....core import collection_index
 from ....core.ntfs_native import load_native_ntfs_parser
-from ....core.provider_progress import PROVIDER_SCAN_REPORT_EVERY
 from ..._shared import iter_csv_rows
 from ..._walk import sorted_evidence_files
 from .ads import (
@@ -18,12 +17,7 @@ from .ads import (
     parse_zone_identifier,
 )
 from .constants import NTFS_FILE_ATTRIBUTE_NAMES
-from .imports import (
-    SUPPORTED_SUFFIXES,
-    artifact_family,
-    build_filesystem_record,
-    iter_json_rows,
-)
+from .imports import SUPPORTED_SUFFIXES, artifact_family, build_filesystem_record
 from .indx import (
     build_indx_entry_record,
     collect_ntfs_indx_artifacts,
@@ -72,11 +66,6 @@ from .source_files import (
     file_hashes,
     read_prefix,
 )
-from .trusted_diff import (
-    build_mft_trusted_diff,
-    build_usn_state_replay_trusted_diff,
-    build_usn_trusted_diff,
-)
 from .usn_paths import usn_bounded_mft_path_correlation
 from .usn_records import parse_usn_record_at, parse_usn_record_scan
 from .usn_replay import (
@@ -104,7 +93,6 @@ __all__ = [
     "FILE_SIGNATURES",
     "IMPORT_MEMORY_LIMIT",
     "NTFS_FILE_ATTRIBUTE_NAMES",
-    "PROVIDER_SCAN_REPORT_EVERY",
     "SIGNATURE_EXPECTED_KINDS_BY_EXTENSION",
     "SUPPORTED_SUFFIXES",
     "WindowsFilesystemProvider",
@@ -118,11 +106,8 @@ __all__ = [
     "build_indx_entry_record",
     "build_mft_bounded_path_cache",
     "build_mft_inventory_record",
-    "build_mft_trusted_diff",
     "build_native_mft_record",
     "build_native_usn_record",
-    "build_usn_state_replay_trusted_diff",
-    "build_usn_trusted_diff",
     "byte_entropy",
     "collect_ads_stream_artifacts",
     "collect_native_ads_stream_artifacts",
@@ -138,7 +123,6 @@ __all__ = [
     "filetime_to_iso",
     "is_native_indx_path",
     "iter_csv_rows",
-    "iter_json_rows",
     "load_native_ntfs_parser",
     "looks_like_text",
     "mft_bounded_path_cache_profile",

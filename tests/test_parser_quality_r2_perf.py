@@ -17,7 +17,6 @@ from rapidtriage.artifacts import synthetic_media
 from rapidtriage.artifacts.windows import search_index
 from rapidtriage.core.case_db import CaseDatabase
 from rapidtriage.core.case_db.bulk_import import next_autoincrement_id
-from rapidtriage.core.case_db.database import ARTIFACT_SOURCE_LOCATOR_KEY
 from rapidtriage.core.case_db.schema import (
     ARTIFACT_DATA_CODEC_ZLIB,
     ARTIFACT_DATA_LOCATOR_KEY,
@@ -31,7 +30,7 @@ from rapidtriage.core.case_db.schema import (
 from rapidtriage.core.case_db.search import search_artifacts
 from rapidtriage.core.run.persist import build_run_case_db
 from rapidtriage.core.search_budget import SearchBudget
-from rapidtriage.core.search_fts import fts_unified_matches
+from rapidtriage.core.search_fts import ARTIFACT_SOURCE_LOCATOR_KEY, fts_unified_matches
 
 NFD_NAME = unicodedata.normalize("NFD", "계약서")
 

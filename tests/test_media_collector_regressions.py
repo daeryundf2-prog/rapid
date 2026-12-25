@@ -46,19 +46,15 @@ class MediaCollectorRegressionTests(unittest.TestCase):
                 self.assertEqual(group["sha256"], rows[0].details["hashes"]["sha256"])
                 self.assertEqual(group["file_count"], 2)
 
-    def test_default_cache_assessment_and_snapshot_preserve_actual_algorithms(self):
+    def test_default_cache_assessment_names_the_actual_algorithms(self):
         source = self.root / "clip.mp4"
         source.write_bytes(b"synthetic")
         [(path, digests)] = media.iter_media_hashes([source])
-        snapshot = self.root / "cache.json"
-        hash_cache.export_hash_cache_snapshot(snapshot)
-        hash_cache.reset_hash_cache()
-        self.assertEqual(hash_cache.import_hash_cache_snapshot(snapshot)["imported_count"], 1)
         assessment = hash_cache.hash_cache_assessment()
         self.assertEqual(assessment["algorithms"], ["md5", "sha256"])
         self.assertEqual(assessment["algorithm_count"], 2)
         self.assertEqual(assessment["hash_cache_manifest"]["algorithm_entry_counts"], {"md5": 1, "sha256": 1})
-        with patch.object(Path, "open", side_effect=AssertionError("matching snapshot was reread")):
+        with patch.object(Path, "open", side_effect=AssertionError("cached file was reread")):
             self.assertEqual(list(media.iter_media_hashes([path])), [(path, digests)])
         self.assertEqual(set(hash_cache.compute_hashes_cached(source)), {"md5", "sha1", "sha256"})
 

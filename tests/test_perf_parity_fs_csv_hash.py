@@ -16,6 +16,12 @@ from rapidtriage.artifacts.windows import filesystem as fs
 from rapidtriage.core import artifacts, files
 
 
+def _old_json_rows(path: Path) -> list[object]:
+    text = path.read_text(encoding="utf-8")
+    rows = [json.loads(line) for line in text.splitlines()] if path.suffix.lower() == ".jsonl" else json.loads(text)
+    return [row for row in rows if isinstance(row, dict)]
+
+
 def _old_import_records(root: Path) -> Iterable[object]:
     """Verbatim copy of the pre-change CSV/JSON import loop in WindowsFilesystemProvider.collect.
 
@@ -28,7 +34,7 @@ def _old_import_records(root: Path) -> Iterable[object]:
         family = fs.artifact_family(path)
         if not family:
             continue
-        rows = fs.iter_csv_rows(path) if path.suffix.lower() == ".csv" else fs.iter_json_rows(path)
+        rows = fs.iter_csv_rows(path) if path.suffix.lower() == ".csv" else _old_json_rows(path)
         for index, row in enumerate(rows):
             if not isinstance(row, Mapping):
                 continue

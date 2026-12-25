@@ -11,25 +11,18 @@ from datetime import datetime, timezone
 from pathlib import Path, PureWindowsPath
 from unittest import mock
 
-from rapidtriage.artifacts.windows.browser import (
-    browser_core_accuracy_gates,
-    build_browser_secret_trusted_diff,
-)
+from rapidtriage.artifacts.windows.browser import browser_core_accuracy_gates
 from rapidtriage.artifacts.windows.ese_native import EseDatabase
 from rapidtriage.artifacts.windows.eventlog import collect_native_evtx_events
 from rapidtriage.artifacts.windows.execution import (
-    build_execution_artifact_trusted_diff,
     build_srum_database_inventory_record,
     build_srum_schema_row_record,
     build_srum_schema_row_records,
-    parse_execution_reg_export,
     parse_reg_value,
     srum_schema_row_identity,
 )
-from rapidtriage.artifacts.windows.os_account import (
-    build_os_account_trusted_diff,
-    collect_registry_export_hints,
-)
+from rapidtriage.artifacts.windows.execution.registry_export import reg_export_records
+from rapidtriage.artifacts.windows.os_account import collect_registry_export_hints
 from rapidtriage.artifacts.windows.prefetch import prefetch_header_hints
 from rapidtriage.artifacts.windows.recent_files import (
     join_lnk_base_suffix,
@@ -1450,7 +1443,7 @@ class RapidTriageWindowsArtifactsTests(unittest.TestCase):
             self.assertIn("cookie", inventory_types)
             self.assertIn("extension", inventory_types)
 
-    def test_browser_secret_trusted_diff_controls_secret_authority_gate(self) -> None:
+    def test_browser_secret_gate_reads_the_authority_profile_and_diff_verdict(self) -> None:
         rapid = [
             {
                 "browser": "chrome",
@@ -1462,41 +1455,6 @@ class RapidTriageWindowsArtifactsTests(unittest.TestCase):
                 "audit_event_id": "audit-1",
             }
         ]
-        diff = build_browser_secret_trusted_diff(
-            rapid,
-            [dict(rapid[0])],
-            trusted_tool="legal-authority-record",
-        )
-        self.assertEqual(diff["status"], "pass")
-        generated_row = {
-            "artifact_type": "browser-storage-inventory",
-            "details": {
-                "browser": "chrome",
-                "profile": "Default",
-                "raw_secret_values_extracted": False,
-                "legal_authority_id": "auth-1",
-                "audit_event_id": "audit-1",
-                "storage_inventory": [
-                    {
-                        "storage_type": "credential",
-                        "storage_name": "Login Data",
-                        "sensitive": True,
-                    },
-                    {
-                        "storage_type": "cache",
-                        "storage_name": "Cache",
-                        "sensitive": False,
-                    },
-                ],
-            },
-        }
-        nested_diff = build_browser_secret_trusted_diff(
-            [generated_row],
-            [dict(rapid[0])],
-            trusted_tool="legal-authority-record",
-        )
-        self.assertEqual(nested_diff["status"], "pass")
-        self.assertEqual(nested_diff["rapid_indexed_count"], 1)
         gate = browser_core_accuracy_gates(
             {
                 "source_path": "Login Data",
@@ -1514,21 +1472,13 @@ class RapidTriageWindowsArtifactsTests(unittest.TestCase):
                     "controlled_reveal_policy": "disabled-by-default",
                     "raw_secret_reveal_allowed": False,
                 },
-                "browser_secret_trusted_diff": diff,
+                "browser_secret_trusted_diff": {"status": "pass"},
             }
         )[-1]
         self.assertEqual(gate["gap_id"], "#42")
         self.assertIn("browser secret authority profile", gate["satisfied_checks"])
         self.assertIn("controlled reveal disabled by default", gate["satisfied_checks"])
         self.assertIn("trusted browser secret authority diff pass", gate["satisfied_checks"])
-
-        mismatch = build_browser_secret_trusted_diff(
-            rapid,
-            [{**rapid[0], "audit_event_id": "changed"}],
-            trusted_tool="legal-authority-record",
-        )
-        self.assertEqual(mismatch["status"], "diffs-present")
-        self.assertIn("browser-secret-authority-diff-required", mismatch["reportability_decision"]["blockers"])
 
     def test_recent_shortcut_collector_parses_lnk_header_and_target_fields(self) -> None:
         with tempfile.TemporaryDirectory() as tmp_dir:
@@ -3139,49 +3089,6 @@ class RapidTriageWindowsArtifactsTests(unittest.TestCase):
             self.assertEqual(names_hint["raw_fields"], {"@": "1001"})
             self.assertEqual(names_hint["sam_binary_fields"], {})
 
-    def test_os_account_trusted_diff_blocks_unverified_account_state(self) -> None:
-        rapid = [
-            {
-                "user_name": "alice",
-                "rid_decimal": 1001,
-                "sid": "S-1-5-21-1000-1001",
-                "uac_flags": ["NORMAL_ACCOUNT"],
-                "group_names": ["Administrators"],
-                "privileges": ["SeDebugPrivilege"],
-            }
-        ]
-        trusted = [
-            {
-                "account_name": "alice",
-                "rid": "1001",
-                "user_sid": "S-1-5-21-1000-1001",
-                "user_account_control_flags": ["NORMAL_ACCOUNT"],
-                "groups": ["Administrators"],
-                "assigned_privileges": ["SeDebugPrivilege"],
-            }
-        ]
-
-        diff = build_os_account_trusted_diff(rapid, trusted, trusted_tool="RECmd SAM parser")
-
-        self.assertEqual(diff["status"], "pass")
-        self.assertTrue(diff["trusted_tool_recognized"])
-        self.assertTrue(diff["commercial_grade_evidence"])
-        self.assertEqual(diff["matched_count"], 1)
-        self.assertEqual(diff["field_coverage"]["missing_required_fields"], {})
-        self.assertIn("secret_values_redacted", diff["compare_fields"])
-        self.assertEqual(diff["reportability_decision"]["decision"], "account-diff-passed")
-
-    def test_os_account_trusted_diff_flags_group_mismatches(self) -> None:
-        rapid = [{"user_name": "alice", "rid": "1001", "group_names": ["Administrators"]}]
-        trusted = [{"user_name": "alice", "rid": "1001", "group_names": ["Users"]}]
-
-        diff = build_os_account_trusted_diff(rapid, trusted, trusted_tool="Registry Explorer")
-
-        self.assertEqual(diff["status"], "diffs-present")
-        self.assertFalse(diff["commercial_grade_evidence"])
-        self.assertEqual(diff["mismatch_count"], 1)
-        self.assertIn("sam-security-system-trusted-diff-required", diff["reportability_decision"]["blockers"])
-
     def test_windows_execution_collector_maps_registry_and_powershell_history(self) -> None:
         with tempfile.TemporaryDirectory() as tmp_dir:
             root = Path(tmp_dir)
@@ -3980,60 +3887,13 @@ class RapidTriageWindowsArtifactsTests(unittest.TestCase):
         )
         rows = [
             record.details
-            for record in parse_execution_reg_export(Path("export.reg"), text)
+            for record in reg_export_records(Path("export.reg"), {}, text)
             if record.artifact_type == "userassist-schema-entry"
         ]
         self.assertEqual(
             [(row["source_key"], row["decoded_name"], row["value_data_size"]) for row in rows],
             [(count_key, "cut.exe", 2), (other_key, "whole.exe", 2)],
         )
-
-    def test_execution_artifact_trusted_diff_passes_matching_rows(self) -> None:
-        rapid = [
-            {
-                "executable_path": r"C:\Program Files\Example\app.exe",
-                "timestamp": "2024-04-01T06:07:08Z",
-                "sha1": "0123456789abcdef0123456789abcdef01234567",
-                "execution_caveat": "Amcache supports program presence/install/execution-related pivots but is not standalone proof of execution.",
-            }
-        ]
-        trusted = [
-            {
-                "path": r"C:\Program Files\Example\app.exe",
-                "last_execution": "2024-04-01T06:07:08+00:00",
-                "hash": "0123456789abcdef0123456789abcdef01234567",
-                "warning": "Amcache supports program presence/install/execution-related pivots but is not standalone proof of execution.",
-            }
-        ]
-
-        diff = build_execution_artifact_trusted_diff(
-            rapid,
-            trusted,
-            trusted_tool="AmcacheParser",
-            artifact_family="amcache",
-        )
-
-        self.assertEqual(diff["status"], "pass")
-        self.assertTrue(diff["trusted_tool_recognized"])
-        self.assertTrue(diff["commercial_grade_evidence"])
-        self.assertEqual(diff["matched_count"], 1)
-        self.assertEqual(diff["reportability_decision"]["decision"], "execution-artifact-diff-passed")
-
-    def test_execution_artifact_trusted_diff_blocks_srum_counter_mismatch(self) -> None:
-        rapid = [{"app_id": "powershell.exe", "timestamp": "2024-04-01T05:06:07+00:00", "bytes_received": 2048}]
-        trusted = [{"app_id": "powershell.exe", "timestamp": "2024-04-01T05:06:07+00:00", "bytes_received": 1024}]
-
-        diff = build_execution_artifact_trusted_diff(
-            rapid,
-            trusted,
-            trusted_tool="SrumECmd",
-            artifact_family="srum",
-        )
-
-        self.assertEqual(diff["status"], "diffs-present")
-        self.assertFalse(diff["commercial_grade_evidence"])
-        self.assertEqual(diff["mismatch_count"], 1)
-        self.assertIn("execution-artifact-trusted-diff-required", diff["reportability_decision"]["blockers"])
 
     def test_ese_native_decoder_reads_catalog_and_table_rows(self) -> None:
         blob = _minimal_ese_database_with_catalog()

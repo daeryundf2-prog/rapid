@@ -9,11 +9,11 @@ from pathlib import Path
 from urllib.parse import urlparse
 
 from ..audit import compute_sha256
+from ..evidence_text import json_sha256
 from .ti_policy import (
     IOC_TI_GAP_ID,
     IOC_TI_TRUSTED_DIFF_BLOCKER_63,
     IndicatorSummaryError,
-    stable_ioc_ti_sha256,
 )
 from .tokens import (
     HASH_RE,
@@ -168,9 +168,9 @@ def build_ti_feed_row(
         "severity": str(row.get("severity") or row.get("risk") or "").strip(),
         "classification": str(row.get("classification") or row.get("label") or "").strip(),
         "source": str(row.get("source") or feed_name).strip(),
-        "note_hash": stable_ioc_ti_sha256({"note": str(row.get("note") or row.get("description") or "").strip()}),
+        "note_hash": json_sha256({"note": str(row.get("note") or row.get("description") or "").strip()}),
     }
-    return {**row_core, "feed_row_hash": stable_ioc_ti_sha256(row_core)}
+    return {**row_core, "feed_row_hash": json_sha256(row_core)}
 
 
 def build_ti_feed_manifest(*, feed_source: Mapping[str, object], feed_rows: Sequence[Mapping[str, object]]) -> dict[str, object]:
@@ -187,7 +187,7 @@ def build_ti_feed_manifest(*, feed_source: Mapping[str, object], feed_rows: Sequ
         "indicator_count": int(feed_source.get("indicator_count") or 0),
         "feed_row_hash_count": len(feed_row_hashes),
         "feed_row_hashes": feed_row_hashes,
-        "feed_rows_head_hash": stable_ioc_ti_sha256(feed_row_hashes),
+        "feed_rows_head_hash": json_sha256(feed_row_hashes),
         "local_only": True,
         "no_external_calls": True,
         "validation_status": "analyst-feed-provenance-review-required",
@@ -199,7 +199,7 @@ def build_ti_feed_manifest(*, feed_source: Mapping[str, object], feed_rows: Sequ
         ],
         "commercial_claim_allowed": False,
     }
-    return {**manifest_core, "manifest_hash": stable_ioc_ti_sha256(manifest_core)}
+    return {**manifest_core, "manifest_hash": json_sha256(manifest_core)}
 
 
 # WHY: feed formats name one type differently: STIX 2.1 observables and hash algorithms, MISP attributes, plain spellings.

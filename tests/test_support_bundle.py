@@ -23,7 +23,7 @@ from rapidtriage.api.app import create_app
 from rapidtriage.core import app_log
 from rapidtriage.core.crash import export_crash_report_bundle, write_crash_report
 from rapidtriage.core.jobs import RunJobStore, RunRequest
-from rapidtriage.core.redaction import scrub_text
+from rapidtriage.core.redaction import Scrubber
 from rapidtriage.core.run.progress import RUN_PROGRESS_FILE_NAME
 from tests import crash_log_sandbox  # noqa: F401 - crash reports stay in a temp dir
 
@@ -75,13 +75,13 @@ class ScrubTextTests(unittest.TestCase):
             f"검토자: {PERSON}, 상태: 완료": (PERSON,),
             "KeyError: 'synthetic person'": ("synthetic person",),
         }.items():
-            scrubbed = scrub_text(text)
+            scrubbed = Scrubber().text(text)
             for value in forbidden:
                 with self.subTest(text=text, value=value):
                     self.assertNotIn(value, scrubbed)
 
     def test_a_name_learned_from_a_path_is_removed_elsewhere_too(self) -> None:
-        self.assertNotIn("synthuser9", scrub_text("C:\\Users\\synthuser9\\a.txt\nlogged in as synthuser9 now"))
+        self.assertNotIn("synthuser9", Scrubber().text("C:\\Users\\synthuser9\\a.txt\nlogged in as synthuser9 now"))
 
     def test_what_support_needs_stays(self) -> None:
         for text in (
@@ -90,7 +90,7 @@ class ScrubTextTests(unittest.TestCase):
             "RapidTriage 0.2.0 Windows-10-10.0.26300-SP0 127.0.0.1",
             "crash-20261222T010203Z-abcdef12 windows-signing-evidence-manifest-v1",
         ):
-            self.assertEqual(scrub_text(text), text)
+            self.assertEqual(Scrubber().text(text), text)
 
     def test_our_module_names_and_line_numbers_stay_in_a_traceback(self) -> None:
         import traceback
@@ -101,7 +101,7 @@ class ScrubTextTests(unittest.TestCase):
             read_output_json(Path(PATH))
         except OSError as exc:
             text = "".join(traceback.format_exception(type(exc), exc, exc.__traceback__))
-        scrubbed = scrub_text(text)
+        scrubbed = Scrubber().text(text)
         self.assertRegex(scrubbed, r'File "rapidtriage/core/jobs/output_cache\.py", line \d+, in read_output_json')
         self.assertIn("FileNotFoundError", scrubbed)
         self.assertNotIn(PERSON, scrubbed)
@@ -110,7 +110,7 @@ class ScrubTextTests(unittest.TestCase):
     def test_long_hostile_lines_are_scrubbed_in_bounded_time(self) -> None:
         started = time.perf_counter()
         for piece in ("x", "a/", "a\\b ", "'x ", "1:", "a@", "가나", "%20", "token"):
-            scrub_text((piece * 20_000 + "\n") * 3)
+            Scrubber().text((piece * 20_000 + "\n") * 3)
         self.assertLess(time.perf_counter() - started, 20)
 
 

@@ -9,7 +9,7 @@ from functools import partial
 from pathlib import Path
 from unittest.mock import patch
 
-from rapidtriage.core.run import build_run_input_fingerprint
+from rapidtriage.core.run.incremental_indexing import build_run_input_fingerprint
 from tests.test_d16_run import RUN_ARGS, read_json, run_cli
 
 

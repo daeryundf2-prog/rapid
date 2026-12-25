@@ -14,7 +14,6 @@ from rapidtriage.core.case_db import open_case_database
 from rapidtriage.core.indicators import (
     build_indicator_summary,
     build_indicator_ti_enrichment_package,
-    build_ioc_ti_trusted_diff,
     ioc_ti_core_accuracy_gates,
     tokens,
 )
@@ -280,13 +279,11 @@ class RapidTriageIndicatorsTests(unittest.TestCase):
             self.assertTrue(
                 any(item.get("ti_review_status") == "feed-match-review-required" for item in enrichment_package["indicators"])
             )
-            trusted_diff = build_ioc_ti_trusted_diff(manual_payload["indicators"], manual_payload["indicators"])
             trusted_gates = ioc_ti_core_accuracy_gates(
                 indicators=manual_payload["indicators"],
                 ti_feed_sources=manual_payload["ti_feed_sources"],
-                trusted_diff=trusted_diff,
+                trusted_diff={"status": "pass"},
             )
-            self.assertEqual(trusted_diff["status"], "pass")
             self.assertIn("trusted IOC/TI enrichment diff pass", trusted_gates[0]["satisfied_checks"])
 
             search_output = Path(tmp_dir) / "search.json"

@@ -6,7 +6,6 @@ import unittest
 
 from rapidtriage.core.process_bounds import (
     CHILD_TIMEOUT_EXIT_CODE,
-    child_process_boundary_profile,
     run_bounded_command,
 )
 
@@ -34,17 +33,6 @@ class ChildProcessBoundaryTests(unittest.TestCase):
     def test_output_in_another_encoding_does_not_raise(self) -> None:
         script = "import sys; sys.stderr.buffer.write(bytes([255]) + b' a.txt')"
         self.assertTrue(run_bounded_command([sys.executable, "-c", script]).stderr.endswith(" a.txt"))
-
-    def test_boundary_profile_does_not_claim_sandboxing(self) -> None:
-        profile = child_process_boundary_profile()
-        self.assertIs(profile["hostile_evidence_sandboxed"], False)
-        self.assertIs(profile["commercial_claim_allowed"], False)
-        self.assertFalse(profile["enforced"]["shell"])
-        if profile["platform_posix"]:
-            self.assertGreater(profile["enforced"]["rlimit_cpu_seconds"], 0)
-            self.assertGreater(profile["enforced"]["rlimit_fsize_bytes"], 0)
-        self.assertIn("filesystem_isolation", profile["not_enforced"])
-        self.assertIn("network_isolation", profile["not_enforced"])
 
     def test_default_runners_use_bounded_runner(self) -> None:
         from rapidtriage.core import archive_image, disk_image, e01, virtual_disk
