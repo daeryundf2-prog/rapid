@@ -142,7 +142,7 @@ CASES = {
     "macos-system": ("Library/LaunchAgents/sample.plist", lambda m: plistlib.dumps({"Label": m})),
     "media-image": ("sample.png", media_image),
     "memory-volatility": ("pslist.json", text_bytes('[{"PID":1,"ImageFileName":"MARKER"}]')),
-    "mobile-export": ("Messages.csv", text_bytes("Service,Body\nSMS,MARKER\n")),
+    "mobile-export": ("Messages.csv", text_bytes("Service,Timestamp,Body\nSMS,2025-01-02T03:04:05Z,MARKER\n")),
     "orca-bots": ("Users/sample/.orca/bots/sample/MEMORY.md", text_bytes("MARKER")),
     "recent-files": ("Users/sample/Desktop/sample.lnk", shortcut),
     "synthetic-media": ("sample.txt", text_bytes("MARKER")),

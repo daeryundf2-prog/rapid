@@ -227,9 +227,9 @@ class IosTests(NativeCase):
             CREATE TABLE ZCALLRECORD (Z_PK INTEGER PRIMARY KEY, ZDATE TIMESTAMP, ZDURATION FLOAT, ZADDRESS BLOB, ZORIGINATED INTEGER, ZANSWERED INTEGER, ZCALLTYPE INTEGER, ZSERVICE_PROVIDER TEXT);
             CREATE TABLE ZHANDLE (Z_PK INTEGER PRIMARY KEY, ZVALUE TEXT, ZNORMALIZEDVALUE TEXT);
             CREATE TABLE Z_2REMOTEPARTICIPANTHANDLES (Z_2REMOTEPARTICIPANTCALLS INTEGER, Z_4REMOTEPARTICIPANTHANDLES INTEGER);
-            INSERT INTO ZHANDLE VALUES (4, 'friend@example.test', NULL);
-            INSERT INTO Z_2REMOTEPARTICIPANTHANDLES VALUES (3, 4);
-            INSERT INTO ZCALLRECORD VALUES (1, {T0 - APPLE}.5, 12.25, CAST('+821011112222' AS BLOB), 1, 1, 1, 'com.apple.Telephony');
+            INSERT INTO ZHANDLE VALUES (4, 'friend@example.test', NULL), (5, '01011112222', '+821011112222');
+            INSERT INTO Z_2REMOTEPARTICIPANTHANDLES VALUES (3, 4), (1, 5);
+            INSERT INTO ZCALLRECORD VALUES (1, {T0 - APPLE}.5, 12.25, CAST('010-1111-2222' AS BLOB), 1, 1, 1, 'com.apple.Telephony');
             INSERT INTO ZCALLRECORD VALUES (2, {T0 - APPLE + 5}, 0, '+821011112222', 0, 0, 1, 'com.apple.Telephony');
             INSERT INTO ZCALLRECORD VALUES (3, {T0 - APPLE + 9}, 30, NULL, 0, 1, 8, 'com.apple.FaceTime');
         """)  # fmt: skip
@@ -240,7 +240,7 @@ class IosTests(NativeCase):
             INSERT INTO ABMultiValue VALUES (1, 1, 3, '+821011112222'), (2, 1, 4, 'hong@example.test');
         """)
         dialed, missed, facetime = self.rows("mobile-call")
-        self.assertEqual((dialed["phone_number"], dialed["direction"], dialed["duration_seconds"]), ("+821011112222", "outgoing", 12.25))
+        self.assertEqual((dialed["phone_number"], dialed["direction"], dialed["duration_seconds"]), ("010-1111-2222", "outgoing", 12.25))
         self.assertEqual((missed["call_status"], missed["call_type"]), ("missed", "부재중(거절 포함)"))
         self.assertEqual((facetime["service"], facetime["phone_number"], facetime["video_call"]), ("FaceTime", "friend@example.test", True))
         (person,) = self.rows("mobile-contact")
@@ -472,6 +472,14 @@ Tue Nov 14 22:20:01 2023 [72] <notice> (0x16) -[MIUninstaller x]: Destroying con
             self.assertNotIn("+00:00", row["timestamp"])
         self.assertEqual((installed["package"], installed["installed_at"], installed["source_row_id"]), ("net.whatsapp.WhatsApp", "2023-11-14T22:13:20", 1))
         self.assertEqual((removed["event_type"], removed["package"], container["event_type"]), ("app-uninstalled", "com.gone", "app-container-removed"))
+
+    def test_low_energy_devices_only_seen_are_not_called_paired(self) -> None:
+        folder = "private/var/containers/Shared/SystemGroup/x/Library/Database/com.apple.MobileBluetooth.ledevices."
+        self.database(folder + "paired.db", "CREATE TABLE PairedDevices (Uuid TEXT, Name TEXT, Address TEXT, LastSeenTime INTEGER); INSERT INTO PairedDevices VALUES ('U1', 'Watch', 'Random 7c:00:00:00:00:01', 12345);")
+        self.database(folder + "other.db", "CREATE TABLE OtherDevices (Uuid TEXT, Name TEXT, Address TEXT, LastSeenTime INTEGER); INSERT INTO OtherDevices VALUES ('U2', 'TV', 'Public 7C:00:00:00:00:02', 12345);")
+        seen, paired = sorted(self.rows("mobile-bluetooth"), key=lambda row: row["device_name"])
+        self.assertEqual((seen["relation"], seen["address"], seen["address_type"], seen["timestamp"]), ("seen", "7C:00:00:00:00:02", "Public", ""))
+        self.assertEqual((paired["relation"], paired["address"]), ("paired", "7C:00:00:00:00:01"))
 
     def test_safari_every_visit_and_the_search_words(self) -> None:
         self.database(IOS + "Safari/History.db", f"""

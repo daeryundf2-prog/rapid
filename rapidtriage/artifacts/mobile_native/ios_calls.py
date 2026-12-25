@@ -32,7 +32,9 @@ def ios_calls(db: Database) -> Iterator[ArtifactRecord]:
         else:
             status, label = "unknown", "불명"
         address = text_of(row["ZADDRESS"])
-        people = distinct([address, *remote.get(row["Z_PK"], [])])
+        # WHY: the participant table repeats the dialled number in its international form.
+        same = _tail(address)
+        people = distinct([address, *(other for other in remote.get(row["Z_PK"], []) if not same or _tail(other) != same)])
         code = integer(row["ZCALLTYPE"])
         provider = text_of(row["ZSERVICE_PROVIDER"])
         service = PROVIDERS.get(provider.lower(), provider) or {1: "Phone", 8: "FaceTime", 16: "FaceTime"}.get(code or 0, "")
@@ -63,6 +65,12 @@ def ios_calls(db: Database) -> Iterator[ArtifactRecord]:
             risk_flags=["missed-call"] if status == "missed" else [],
             raw_fields=filled({key: row[key] for key in COLUMNS[5:]}),
         )
+
+
+def _tail(address: str) -> str:
+    """The last digits that a number keeps with and without its country code; an e-mail address as it is."""
+    digits = re.sub(r"\D", "", address)
+    return address.lower() if "@" in address or len(digits) < 7 else digits[-8:]
 
 
 def _remote_participants(db: Database) -> dict[object, list[str]]:

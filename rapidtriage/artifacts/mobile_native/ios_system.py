@@ -139,13 +139,15 @@ def ios_bluetooth_le(db: Database) -> Iterator[ArtifactRecord]:
     db.require(table)
     paired = table == "PairedDevices"
     for row in db.select(table, ("Uuid", "Name", "Address", "ResolvedAddress", "LastSeenTime", "LastConnectionTime")):
+        kind, _, address = (text_of(row["ResolvedAddress"]) or text_of(row["Address"])).rpartition(" ")
         yield db.row(
             "mobile-bluetooth",
             table=table,
             row_id=row["rowid"],
             event_type="bluetooth-device",
             device_name=text_of(row["Name"]),
-            address=text_of(row["ResolvedAddress"]) or text_of(row["Address"]),
+            address=address.upper(),
+            address_type=kind or None,
             device_uuid=text_of(row["Uuid"]),
             relation="paired" if paired else "seen",
             limitation_ko=(None if paired else "주변에서 신호를 받은 기기이며 연결했다는 뜻이 아닙니다. ") or "시각 값의 단위가 공개돼 있지 않아 원본 숫자로만 남겼습니다.",
