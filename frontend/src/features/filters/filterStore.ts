@@ -13,6 +13,7 @@
 import { create } from "zustand";
 import type { Route } from "../../router";
 import { useAppStore } from "../../state/store";
+import { emit, type FilterKind, filterApplied } from "../../telemetry/telemetry";
 import {
   EMPTY_FILTERS,
   type FilterState,
@@ -37,15 +38,6 @@ export interface FilterReport {
   scope?: string;
   /** Server-filtered count (`matched`); null = not known yet ("n건 이상"). */
   matched?: number | null;
-}
-
-// WHY: event:filter.applied's schema (approved-p0.json) wants server/loaded scope, not this report's own serverLabels/clientLabels/shown shape, so any client-filtered label makes the scope "loaded" (H1's full_scope_share).
-export function filterReportScope(report: FilterReport | null): "server" | "loaded" {
-  return report && report.clientLabels.length > 0 ? "loaded" : "server";
-}
-
-export function filterReportCount(report: FilterReport | null): number {
-  return report?.shown ?? 0;
 }
 
 interface FilterStoreState {
@@ -134,6 +126,12 @@ export const useFilterStore = create<FilterStoreState>((set, get) => ({
     set({ report });
   },
 }));
+
+// WHY: event:filter.applied's schema (approved-p0.json) wants server/loaded scope, not this report's own serverLabels/clientLabels/shown shape, so any client-filtered label makes the scope "loaded" (H1's full_scope_share).
+export function emitFilterApplied(kind: FilterKind, count?: number): void {
+  const { report } = useFilterStore.getState();
+  emit(filterApplied(kind, report?.clientLabels.length ? "loaded" : "server", count ?? report?.shown ?? 0));
+}
 
 /** Store-level range setter for other streams (histogram brush, timeline view). */
 export function setTimeRange(from: string | undefined, to: string | undefined): void {

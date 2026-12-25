@@ -9,13 +9,12 @@
 import { useId, useState } from "react";
 import { useTimezone } from "../../state/hooks";
 import { useAppStore } from "../../state/store";
-import { emit, filterApplied } from "../../telemetry/telemetry";
 import { zoneLabel } from "../../utils/time";
 import { useAnalysisStore } from "../analysis/store";
 import { WEEKDAY_IDS } from "./conditionValues";
 import { CONTENT_TYPE_IDS, CONTENT_TYPES } from "./contentTypes";
 import { FilterDateTime } from "./FilterDateTime";
-import { filterReportCount, filterReportScope, useFilterStore } from "./filterStore";
+import { emitFilterApplied, useFilterStore } from "./filterStore";
 import {
   DEFAULT_OFFHOURS,
   hoursAfterPick,
@@ -89,10 +88,7 @@ export function IncidentRange() {
 export function ClockSection() {
   const filters = useFilterStore((s) => s.filters);
   const patch = useFilterStore((s) => s.patchFilters);
-  const report = useFilterStore((s) => s.report);
   const { timezone } = useTimezone();
-  const onClockApplied = () =>
-    emit(filterApplied("clock", filterReportScope(report), filterReportCount(report)));
   const weekdays = filters.weekdays ?? [];
   const window = parseHours(filters.hours);
   const [start, end] =
@@ -100,7 +96,7 @@ export function ClockSection() {
   // A pick that would empty the window moves the other bound (hoursAfterPick); it never clears it.
   const pickHour = (bound: "start" | "end", hour: number) => {
     patch({ hours: hoursAfterPick([start, end], bound, hour) });
-    onClockApplied();
+    emitFilterApplied("clock");
   };
   const startId = useId();
   const endId = useId();
@@ -113,7 +109,7 @@ export function ClockSection() {
           checked={Boolean(filters.offhours)}
           onChange={(event) => {
             patch({ offhours: event.target.checked || undefined });
-            onClockApplied();
+            emitFilterApplied("clock");
           }}
         />
         <span className="filter-type-text">
@@ -131,7 +127,7 @@ export function ClockSection() {
             onClick={() => {
               const next = toggle(weekdays, day);
               patch({ weekdays: next.length ? WEEKDAY_IDS.filter((id) => next.includes(id)) : undefined });
-              onClockApplied();
+              emitFilterApplied("clock");
             }}
           >
             {WEEKDAY_LABELS[day]}
