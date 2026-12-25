@@ -118,9 +118,9 @@ def find_sources(root: Path, files: Iterable[Path]) -> SourceList:
         role = native_role(relative)
         if role:
             found.sources.append(_file_source(root, path, relative, role))
-    paths = {str(source.path): source for source in found.sources}
+    paths = {source.path.as_posix(): source for source in found.sources}
     for source in found.sources:
-        original = paths.get(_MIRROR.sub("/", str(source.path), count=1))
+        original = paths.get(_MIRROR.sub("/", source.path.as_posix(), count=1))
         if original is not None and original is not source:
             source.mirror_of, source.shared_root = original.path, original.device_root
     found.sources.sort(key=lambda item: (item.root_kind == "ios-backup", item.mirror_of is not None, _ROLE_ORDER[item.role], str(item.path).lower()))
