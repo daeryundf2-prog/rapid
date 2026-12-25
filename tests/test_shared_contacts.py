@@ -81,12 +81,10 @@ class ValueRuleTests(unittest.TestCase):
             "02-123-4567": "+8221234567",
             "0505-1234-5678": "+8250512345678",
             "+1 555-010-9999": "+15550109999",
-            # Not made longer: service, short, unknown country, one digit cut off.
             "1588-1234": "15881234",
             "114": "114",
             "07700 900123": "07700900123",
             "010-1234-567": "0101234567",
-            # Masked, with an extension, a placeholder.
             "010-1234-567*": None,
             "010-****-5678": None,
             "02-123-4567 내선 12": None,
@@ -145,7 +143,7 @@ class SharedContactTests(unittest.TestCase):
             {
                 "Phone": [
                     contact(name="김민수", phone="+82 10-1234-5678", email="min.su@Example.com", address="서울시 강남구, 테헤란로 123"),
-                    contact(name="이영", phone="010-5555-6666", address=home),
+                    contact(name="이영", phone="010-7777-0000 / 010-5555-6666", address=home),
                     contact(name="다른 사람", phone="010-1234-5670"),
                     contact(name="비밀", phone="010-9999-8888"),
                     sms("01012345678"),
@@ -182,7 +180,6 @@ class SharedContactTests(unittest.TestCase):
             },
         )
         self.assertEqual(by_type["browser-autofill"]["matched_by"], "sha256")
-        # Both sides stand at the start, however many records one of them has.
         self.assertEqual({entry["case_id"] for entry in phone["occurrences"][:2]}, {"CASE-0", "CASE-1"})
         self.assertEqual(report["summary"]["shared_contact_counts"], {"phone": 2, "mail": 1, "address": 1})
         self.assertEqual(report["shared_contacts_coverage"]["scopes"][0]["masked_value_count"], 1)
@@ -221,13 +218,14 @@ class SharedContactTests(unittest.TestCase):
             [("+821011112222", False), ("15881234", True)],
         )
 
-    def test_limits_are_told(self) -> None:
+    def test_limits_hold_per_kind_and_are_told(self) -> None:
         rows = [contact(phone=f"010-1111-{index:04d}") for index in range(5)]
         busy = [sms("010-1111-0000")] * (MAX_CONTACT_OCCURRENCES + 10)
-        report = self.compare({"A": [*rows, *busy]}, {"B": rows}, max_shared=3)
-        self.assertEqual((report["summary"]["shared_contact_count"], len(report["shared_contacts"])), (3, 3))
+        mails = [mail("a@example.com", "b@example.com")] * 3
+        report = self.compare({"A": [*rows, *busy, *mails]}, {"B": [*rows, *mails]}, max_shared=3)
+        self.assertEqual(report["summary"]["shared_contact_counts"], {"phone": 3, "mail": 2, "address": 0})
         self.assertTrue(report["summary"]["shared_contacts_truncated"] and report["summary"]["truncated"])
-        self.assertEqual(report["shared_contacts_coverage"]["shared_value_total"], 5)
+        self.assertEqual(report["shared_contacts_coverage"]["shared_value_totals"], {"phone": 5, "mail": 2, "address": 0})
         first = report["shared_contacts"][0]
         self.assertEqual(first["occurrence_count"], MAX_CONTACT_OCCURRENCES + 12)
         self.assertLessEqual(len(first["occurrences"]), MAX_CONTACT_OCCURRENCES)

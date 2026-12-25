@@ -10,7 +10,7 @@ from pathlib import Path
 from fastapi import HTTPException
 from pydantic import Field
 
-from ....core.shared_contacts import CONTACT_KINDS
+from ....core.shared_contacts import CONTACT_KINDS, SAME_VALUE_NOTE
 from ..analyses import (
     AnalysisContext,
     AnalysisFailure,
@@ -222,7 +222,11 @@ def run_cross_case(ctx: AnalysisContext) -> None:
                             "occurrence_count": entry.get("occurrence_count"),
                             "scope_count": entry.get("scope_count"),
                             "occurrences": occurrence_rows(occurrences, kind),
-                            **{name: entry[name] for name in ("common", "evidence_count") if name in entry},
+                            **(
+                                {"common": entry["common"], "evidence_count": entry["evidence_count"], "meaning": SAME_VALUE_NOTE}
+                                if kind in CONTACT_KINDS
+                                else {}
+                            ),
                         }
                     )
                 )

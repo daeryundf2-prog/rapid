@@ -45,7 +45,7 @@ SOURCE_FIELDS = ("path", "artifact", "pointer", "source")
 def _normalize_ioc_key(indicator: Mapping[str, object]) -> tuple[str, str] | None:
     indicator_type = str(indicator.get("type") or "").strip().lower()
     value = str(indicator.get("value") or "").strip()
-    # WHY: a postal address is only equal in the same letter case; the other indicator values have no case.
+    # WHY: two postal addresses of the evidence are equal only in the same letter case; other indicator values have no case.
     if indicator_type != "address":
         value = value.lower()
     if not indicator_type or not value:

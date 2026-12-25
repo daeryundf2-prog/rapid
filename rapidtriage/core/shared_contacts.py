@@ -21,7 +21,11 @@ from itertools import chain, zip_longest
 
 from .case_db.base import CaseDatabaseError
 from .case_db.helpers import SHARED_DETAILS_KEY
-from .case_db.schema import artifact_data_select_sql, artifact_row_data_json, list_tables
+from .case_db.schema import (
+    artifact_data_select_sql,
+    artifact_row_data_json,
+    list_tables,
+)
 from .case_db.superseded import has_superseded_rows
 from .cross_device import group_shared_indicators
 from .derived.engine import family_plans, iter_items, read_key
@@ -29,7 +33,7 @@ from .derived.normalize import EMAIL, clean, person_key, phone_e164
 from .evidence_text import plain_text
 from .triage_rules.catalog import load_catalog
 
-__all__ = ["CONTACT_KINDS", "SAME_VALUE_NOTE", "ContactComparison", "address_value", "mail_values", "phone_value"]
+__all__ = ["CONTACT_KINDS", "SAME_VALUE_NOTE", "ContactComparison", "address_value", "mail_values", "open_temporary_store", "phone_value"]
 
 CONTACT_KINDS = ("phone", "mail", "address")
 MAX_CONTACT_OCCURRENCES = 50
@@ -74,12 +78,12 @@ _WHATSAPP = re.compile(r"(\d{7,15})@(?:s\.whatsapp\.net|c\.us)", re.IGNORECASE)
 _NOT_MAIL_DOMAIN = re.compile(r"(?:@s\.whatsapp\.net|@[a-z]\.us|@lid|@broadcast|\.\d[^.]*)$", re.IGNORECASE)
 _NUMBER = re.compile(r"\+?[\d\s().-]{3,30}", re.ASCII)
 _BRACKETED_NUMBER = re.compile(r"[^\d+]*[<(]\s*(\+?[\d\s.-]{7,24})\s*[>)]\s*", re.ASCII)
-# WHY: Korean number plan (전기통신번호관리세칙): 010 and the old 01x mobiles, 02 and the area codes 031-064,
+# WHY: format of the Korean number plan (전기통신번호관리세칙): 010 and the old 01x mobiles, 02 and the area codes 031-064,
 # 050x personal, 060, 070 and 080 numbers. Only these are read as Korean when no country is written.
 _KOREAN_NUMBER = re.compile(
     r"010\d{8}|01[16-9]\d{7,8}|02\d{7,8}|0(?:3[1-3]|4[1-4]|5[1-5]|6[1-4])\d{7,8}|050\d{8,9}|0[68]0\d{7,8}|070\d{8}"
 )
-# WHY: an account-only row can hold a mail address or a mobile number; most rows of an event log hold neither.
+# WHY: most event-log artifacts name an account without a mail address or a mobile number; these need no JSON reading.
 _ACCOUNT_VALUE = re.compile(r"@|\+\d[\d ().-]{6}|(?<![\w.-])(?:01[016-9]|8210)[\d ().-]{7}")
 
 
@@ -104,7 +108,7 @@ def phone_value(text: str, *, as_written: bool) -> str | None:
     text = re.sub(r"^(?:tel|sms|smsto):", "", _plain(text), flags=re.IGNORECASE)
     whatsapp = _WHATSAPP.fullmatch(text)
     if whatsapp:
-        # WHY: a WhatsApp JID is the number with its country code, without "+".
+        # WHY: format of a WhatsApp JID: the number with its country code, without "+".
         text = f"+{whatsapp[1]}"
     bracketed = None if _NUMBER.fullmatch(text) else _BRACKETED_NUMBER.fullmatch(text)
     if bracketed:
@@ -113,7 +117,7 @@ def phone_value(text: str, *, as_written: bool) -> str | None:
         return None
     digits = re.sub(r"\D", "", text)
     if text.startswith("+"):
-        # WHY: "+82 (0)10-1234-5678" and "+82 010-1234-5678" keep the national 0 behind the country code.
+        # WHY: the formats "+82 (0)10-1234-5678" and "+82 010-1234-5678" keep the national 0 behind the country code.
         return (_korean(digits[2:]) if digits.startswith("820") else None) or phone_e164(text)
     national = digits
     if digits.startswith("0082"):
@@ -235,6 +239,16 @@ def _spellings(kind: str, value: str, stored: str) -> Iterable[str]:
         yield f"82{separator}{first[1:]}{separator}{middle}{separator}{last}"
 
 
+def open_temporary_store(schema: str) -> sqlite3.Connection:
+    """A private SQLite database for rows that may not fit into memory."""
+    # WHY: SQLite keeps a database without a name in a temporary file and deletes it when the connection closes.
+    store = sqlite3.connect("", isolation_level=None)
+    store.executescript(
+        f"PRAGMA cache_size = -{_CACHE_KIB}; PRAGMA temp_store = FILE; PRAGMA journal_mode = OFF; PRAGMA synchronous = OFF; {schema}"
+    )
+    return store
+
+
 class ContactComparison:
     """Collects the values of each case (:meth:`read_case`), then gives the shared ones (:meth:`result`)."""
 
@@ -245,14 +259,8 @@ class ContactComparison:
         self._evidences: list[dict[str, object]] = []
         self._cases: list[_CaseCount] = []
         self._digests: set[str] = set()
-        # WHY: SQLite keeps a database without a name in a temporary file and deletes it when the connection closes.
-        self._store = sqlite3.connect("", isolation_level=None)
-        self._store.executescript(
-            f"""
-            PRAGMA cache_size = -{_CACHE_KIB};
-            PRAGMA temp_store = FILE;
-            PRAGMA journal_mode = OFF;
-            PRAGMA synchronous = OFF;
+        self._store = open_temporary_store(
+            """
             CREATE TABLE seen (
                 kind TEXT, value TEXT, scope INTEGER, evidence INTEGER, citation TEXT, artifact_type TEXT,
                 field TEXT, stored TEXT, matched_by TEXT
@@ -433,8 +441,8 @@ class ContactComparison:
             """
         )
 
-    def _pick_shared(self, limit: int) -> int:
-        """Rank the values of two or more evidences into ``picked`` (common ones last); returns how many there are."""
+    def _pick_shared(self, limit: int) -> dict[str, int]:
+        """Rank the values of two or more evidences into ``picked``, common ones last and ``limit`` of each kind; returns how many there are."""
         self._store.execute(
             """
             CREATE TABLE shared AS
@@ -456,11 +464,13 @@ class ContactComparison:
             """
             INSERT INTO picked
             SELECT kind, value, ROW_NUMBER() OVER (ORDER BY common, scopes DESC, evidences DESC, records DESC, kind, value), scopes, evidences, common
-            FROM shared ORDER BY common, scopes DESC, evidences DESC, records DESC, kind, value LIMIT ?
+            FROM (
+                SELECT *, ROW_NUMBER() OVER (PARTITION BY kind ORDER BY common, scopes DESC, evidences DESC, records DESC, value) AS nth FROM shared
+            ) WHERE nth <= ?
             """,
             (limit,),
         )
-        return int(self._store.execute("SELECT COUNT(*) FROM shared").fetchone()[0])
+        return {**dict.fromkeys(CONTACT_KINDS, 0), **dict(self._store.execute("SELECT kind, COUNT(*) FROM shared GROUP BY kind"))}
 
     def _entries(self) -> list[dict[str, object]]:
         """The picked values as one indicator list per evidence, the input of ``group_shared_indicators``."""
@@ -485,9 +495,9 @@ class ContactComparison:
         return [{"run_id": str(evidence), "indicators": list(indicators.values())} for evidence, indicators in sorted(entries.items())]
 
     def result(self, limit: int) -> tuple[list[dict[str, object]], bool, dict[str, object]]:
-        """``(shared values, whether the limit cut them, what was and was not compared)``."""
+        """``(shared values, at most ``limit`` of each kind; whether that cut them; what was and was not compared)``."""
         self._resolve_digests()
-        total = self._pick_shared(limit)
+        totals = self._pick_shared(limit)
         picked = {(row[0], row[1]): row[2:] for row in self._store.execute("SELECT kind, value, place, scopes, evidences, common FROM picked")}
         _devices, groups = group_shared_indicators(
             self._entries(),
@@ -518,19 +528,20 @@ class ContactComparison:
         shared.sort(key=lambda item: item[0])
         coverage = {
             "note": SAME_VALUE_NOTE,
-            "shared_value_total": total,
+            "shared_value_total": sum(totals.values()),
+            "shared_value_totals": totals,
             "common_min_records_per_case": COMMON_MIN_RECORDS,
             "max_occurrences_per_value": MAX_CONTACT_OCCURRENCES,
             "scopes": sorted((case.row() for case in self._cases), key=lambda row: str(row["scope"])),
             "not_compared": list(NOT_COMPARED),
         }
-        return [entry for _place, entry in shared], total > limit, coverage
+        return [entry for _place, entry in shared], max(totals.values()) > limit, coverage
 
 
 def _texts(value: object, semantic: str, *, split: bool) -> Iterator[str]:
     for item in iter_items(value, semantic):
-        # WHY: exports write several numbers of one contact into one cell, parted by ";", "," or a line break.
-        parts = re.split(r"[;,\r\n|]", str(item)) if split and "@" not in str(item) else [item]
+        # WHY: format of phone exports: they write several numbers of one contact into one cell, parted by ";", ",", "/" or a line break.
+        parts = re.split(r"[;,/\r\n|]", str(item)) if split and "@" not in str(item) else [item]
         for part in parts:
             text = clean(part, max_chars=None)
             if text:
