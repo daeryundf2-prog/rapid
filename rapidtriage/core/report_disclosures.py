@@ -40,6 +40,10 @@ _TOOL_NOTES = {
     "yara": "YARA 엔진이 없어 YARA 규칙은 텍스트 문자열만 쓰는 것만 적용했습니다. 정규식, 16진 문자열, 모듈을 쓰는 규칙은 건너뛰었습니다.",
     "sleuthkit": "Sleuth Kit이 없어 폴더 입력에서는 파일시스템 목록과 삭제 파일 정보를 확인하지 못했습니다.",
 }
+_NOT_SCANNED = (
+    "백신이나 YARA 엔진으로 악성코드를 검사하지 않았습니다.{rules} "
+    "결과에 악성코드가 나오지 않아도 증거에 악성코드가 없다는 뜻은 아닙니다."
+)
 
 
 @dataclass(frozen=True, slots=True)
@@ -100,6 +104,7 @@ def collect_disclosures(run_summary: Mapping[str, object]) -> RunDisclosures:
     _add_indicators(found, mapping(recorded.get("indicators")))
     _add_reading_notes(found, recorded)
     _add_tools(found, run_summary, recorded)
+    _add_malware_scan(found, recorded)
     _add_carving(found, mapping(run_summary.get("carving")), EvidenceDisplay.for_run(run_summary))
     return found
 
@@ -448,7 +453,7 @@ def _add_tools(found: RunDisclosures, run_summary: Mapping[str, object], recorde
     unread = mapping(documents.get("not_indexed_status_counts") or documents.get("text_status_counts"))
     matters = {
         "tesseract": bool(unread.get("no-text") or mapping(mapping(run_summary.get("summary")).get("file_category_counts")).get("images")),
-        "yara": bool(mapping(recorded.get("indicators")).get("rule_count")),
+        "yara": bool(_rule_count(recorded)),
         "sleuthkit": folder_input,
     }
     for name, info in mapping(recorded.get("missing_tools")).items():
@@ -457,5 +462,17 @@ def _add_tools(found: RunDisclosures, run_summary: Mapping[str, object], recorde
         text = _TOOL_NOTES.get(name, f"{name}: {info.get('note') or '없음'}")
         if matters.get(name, True):
             found.add(text)
-        else:
+        elif name != "yara":  # WHY: that no file was scanned bears on the result; _add_malware_scan says it.
             found.idle_tools.append(_TOOL_NAMES.get(name, name))
+
+
+def _rule_count(recorded: Mapping[str, object]) -> int:
+    count = mapping(recorded.get("indicators")).get("rule_count")
+    return count if isinstance(count, int) else 0
+
+
+def _add_malware_scan(found: RunDisclosures, recorded: Mapping[str, object]) -> None:
+    """No step scans files for malware, whichever tools the computer has, so every recorded run says so."""
+    if recorded:
+        rules = _rule_count(recorded)
+        found.reading.append(_NOT_SCANNED.format(rules=f" 넣은 규칙 {rules:,}개는 규칙에 적힌 문자열만 찾습니다." if rules else ""))

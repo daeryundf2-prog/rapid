@@ -1094,6 +1094,8 @@
 
 ### Fixed
 
+- Reports and 처리 문제 say that no antivirus or YARA engine scanned the files, so that a result without malware is not read
+  as evidence without malware. The missing YARA program was named as having no effect on the result.
 - Settings files of a phone no longer turn into calls, apps, pages, contacts or files. A row of a mobile export needs
   columns that belong together: `duration`, `package`, `url` or `path` alone proves nothing. CSV, JSON and XLSX files in
   the system folders of an Android or iPhone file system are not read as export tables, JSON of an app only for messages,
