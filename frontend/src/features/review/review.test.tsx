@@ -1,5 +1,6 @@
 import { readFileSync } from "node:fs";
 import { resolve } from "node:path";
+import type { QueryClient } from "@tanstack/react-query";
 import { act, cleanup, fireEvent, render, screen, waitFor, within } from "@testing-library/react";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import type { CaseTag } from "../../api/reviewTools";
@@ -439,6 +440,28 @@ describe("digit tag keys: no race, palette labels", () => {
     useAppStore.setState({ viewerRow: { ...shown, tags: ["dlp"] } });
     await runCommand("review.tagKey.7");
     expect(batches(calls)[2]).toMatchObject({ remove_tag_ids: [20] });
+  });
+
+  it("a press while the lists reload takes the stored tag back", async () => {
+    const neverLoaded = { invalidateQueries: () => new Promise<void>(() => {}) } as unknown as QueryClient;
+    resetCommandRegistry();
+    registerCommands(reviewCommands(neverLoaded));
+    const { calls } = mockFetch(
+      caseRoutes([...SYSTEM, tag({ id: 20, name: "DLP", shortcut: 7 })], {
+        "POST /api/case-db/review-batch": { updated_count: 1 },
+      }),
+    );
+    useAppStore.getState().navigate({ runId: "r1", collection: "files" });
+    useAppStore.getState().setViewerTarget(target("/candidates/2"));
+    useAppStore.setState({
+      viewerRow: makeRow(makeRef("files", "/candidates/2"), { title: "file2.jpg", tags: [] }),
+    });
+    await loadCaseTags("r1");
+    void runCommand("review.tagKey.7");
+    await waitFor(() => expect(useAppStore.getState().viewerRow?.tags).toEqual(["DLP"]));
+    void runCommand("review.tagKey.7");
+    await waitFor(() => expect(batches(calls)).toHaveLength(2));
+    expect(batches(calls)[1]).toMatchObject({ remove_tag_ids: [20] });
   });
 
   it("palette labels name the bound tag once tags load; 우선순위 stays searchable before that", async () => {

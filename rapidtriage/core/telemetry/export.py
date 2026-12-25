@@ -36,8 +36,9 @@ def export_bundle(out_dir: Path, *, source_dir: Path | None = None) -> dict[str,
         if problems:
             raise TelemetryExportError(f"event {number} fails the privacy check: {'; '.join(problems)}")
     out_dir.mkdir(parents=True, exist_ok=True)
-    body = "".join(json.dumps(event, ensure_ascii=True, separators=(",", ":")) + "\n" for event in events)
-    (out_dir / BUNDLE_EVENTS).write_text(body, encoding="utf-8")
+    body = "".join(json.dumps(event, ensure_ascii=True, separators=(",", ":")) + "\n" for event in events).encode("utf-8")
+    # WHY: format: a text write on Windows ends lines with CR LF, so the hash in the manifest was of other bytes than the file.
+    (out_dir / BUNDLE_EVENTS).write_bytes(body)
     stamps = sorted(str(event.get("ts")) for event in events)
     manifest = {
         "command": "telemetry.export",
@@ -47,7 +48,7 @@ def export_bundle(out_dir: Path, *, source_dir: Path | None = None) -> dict[str,
         "events_by_name": dict(sorted(Counter(str(event.get("event")) for event in events).items())),
         "from": stamps[0] if stamps else None,
         "to": stamps[-1] if stamps else None,
-        "events_sha256": hashlib.sha256(body.encode("utf-8")).hexdigest(),
+        "events_sha256": hashlib.sha256(body).hexdigest(),
         "salt_included": False,
     }
     (out_dir / BUNDLE_MANIFEST).write_text(json.dumps(manifest, indent=2) + "\n", encoding="utf-8")

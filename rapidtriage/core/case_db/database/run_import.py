@@ -27,7 +27,6 @@ from ...textnorm import normalize_nfc
 from ..audit_events import insert_audit_event
 from ..base import (
     CaseDatabaseError,
-    normalize_identifier,
     now_iso,
 )
 from ..bulk_import import (
@@ -41,6 +40,7 @@ from ..fts import (
     batched_fts_rows,
     sync_fts_row_nfc,
 )
+from ..given_case_id import stored_case_id
 from ..helpers import (
     artifact_details,
     artifact_summary,
@@ -71,6 +71,7 @@ from ..run_search_rows import all_or_nothing, index_run_rows
 from ..schema import (
     apply_schema,
     artifact_fts_is_external,
+    assert_supported_existing_schema_version,
     document_index_tables,
     insert_document_trigram_row,
 )
@@ -176,12 +177,18 @@ class RunImports:
         with self.atomic_run_import() as (importer, _connection):
             yield importer
 
+    def _stored_case_id(self, given: str, name: str | None) -> str:
+        with self.connect(preserve_journal_mode=True) as connection:
+            apply_schema(connection, compressed_artifacts=self.bulk_load)
+            return stored_case_id(connection, given, name)
+
     def import_run_output(
         self,
         run_summary: Mapping[str, object] | Path,
         *,
         case_id: str,
         case_name: str | None = None,
+        new_case_name: str | None = None,
         document_texts: Iterable[tuple[str, str, str | None]] | None = None,
         hash_files: bool = True,
         on_progress: ImportProgress | None = None,
@@ -193,6 +200,9 @@ class RunImports:
         only_once: bool = False,
     ) -> dict[str, object]:
         """Import a run's outputs (files, docs, artifacts, indicators, timeline) in one transaction.
+
+        A ``case_id`` that is stored like the one of another case is refused (:func:`stored_case_id`).
+        ``new_case_name`` names a case this import makes when no ``case_name`` was given.
 
         ``on_progress(phase, rows)`` is called as each phase starts and every
         ``IMPORT_PROGRESS_INTERVAL`` rows (the run's persist step takes minutes).
@@ -223,6 +233,10 @@ class RunImports:
         outputs = summary.get("outputs")
         if not isinstance(outputs, Mapping):
             raise CaseDatabaseError("run summary does not include outputs")
+        if self._import_connection is None and self.path.is_file():
+            # WHY: provenance: a SQLite file of the evidence given by mistake must not get the tables of a case.
+            assert_supported_existing_schema_version(self.path)
+            self._stored_case_id(case_id, case_name)
         # WHY: hashing an evidence image takes hours; it is done before the write lock on the case is taken.
         source_facts = _source_facts(summary, hash_source=hash_files, source_allowed=source_allowed)
         reader = EvidenceReader(evidence_locator(summary), source_allowed)
@@ -231,17 +245,19 @@ class RunImports:
                 self.path.parent.mkdir(parents=True, exist_ok=True)
                 reader.read_ahead(outputs, self.path, hash_files=hash_files, texts=document_texts is None)
             with self._one_transaction() as importer:
+                stored_id = importer._stored_case_id(case_id, case_name)
                 if only_once:
                     with importer.connect() as connection:
-                        if run_is_imported(connection, case_id, summary, api_run_id=api_run_id):
-                            return {"case_id": case_id, "already_imported": True}
+                        if run_is_imported(connection, stored_id, summary, api_run_id=api_run_id):
+                            return {"case_id": stored_id, "already_imported": True}
                 return importer._import_run_rows(
                     summary,
                     outputs,
                     source_facts,
                     reader,
-                    case_id=case_id,
-                    case_name=case_name,
+                    case_id=stored_id,
+                    given_case_id=case_id,
+                    case_name=case_name or new_case_name,
                     document_texts=document_texts,
                     hash_files=hash_files,
                     on_progress=on_progress,
@@ -261,6 +277,7 @@ class RunImports:
         reader: EvidenceReader,
         *,
         case_id: str,
+        given_case_id: str,
         case_name: str | None,
         document_texts: Iterable[tuple[str, str, str | None]] | None,
         hash_files: bool,
@@ -276,10 +293,9 @@ class RunImports:
         case_root = root.resolve() if str(root) else None
 
         with self.connect() as connection:
-            apply_schema(connection)
             case_row = connection.execute("SELECT case_id FROM case_record WHERE case_id = ?", (case_id,)).fetchone()
         if case_row is None:
-            self.create_case(case_id=case_id, name=case_name, case_root=case_root)
+            self.create_case(case_id=given_case_id, name=case_name, case_root=case_root)
 
         with self.connect() as connection:
             stopped = stopped_run_imports(connection, case_id)
@@ -379,18 +395,17 @@ class RunImports:
         payload = read_json_path(vsc_compare_json) if isinstance(vsc_compare_json, Path) else dict(vsc_compare_json)
         if str(payload.get("tool") or "") != "rapidtriage-vsc-compare":
             raise CaseDatabaseError("VSC compare JSON must come from rapidtriage vsc-compare")
-        normalized_case_id = normalize_identifier(case_id, fallback="case")
         current_root = Path(str(payload.get("current_root") or "")).expanduser()
         case_root = current_root.resolve() if str(current_root) else None
         if self._import_connection is None:
             with self._one_transaction() as importer:
                 return importer.import_vsc_compare(vsc_compare_json, case_id=case_id, case_name=case_name)
 
+        normalized_case_id = self._stored_case_id(case_id, case_name)
         with self.connect() as connection:
-            apply_schema(connection)
             case_row = connection.execute("SELECT case_id FROM case_record WHERE case_id = ?", (normalized_case_id,)).fetchone()
         if case_row is None:
-            self.create_case(case_id=normalized_case_id, name=case_name, case_root=case_root)
+            self.create_case(case_id=case_id, name=case_name, case_root=case_root)
 
         source_payload = {
             "source": {
@@ -427,18 +442,17 @@ class RunImports:
         case_name: str | None = None,
     ) -> dict[str, object]:
         jsonl_path = worker_jsonl.expanduser().resolve()
-        normalized_case_id = normalize_identifier(case_id, fallback="case")
         if self._import_connection is None:
             with self._one_transaction() as importer:
                 return importer.import_worker_jsonl(worker_jsonl, case_id=case_id, case_name=case_name)
+        normalized_case_id = self._stored_case_id(case_id, case_name)
         with self.connect() as connection:
-            apply_schema(connection)
             case_row = connection.execute(
                 "SELECT case_id FROM case_record WHERE case_id = ?",
                 (normalized_case_id,),
             ).fetchone()
         if case_row is None:
-            self.create_case(case_id=normalized_case_id, name=case_name, case_root=jsonl_path.parent)
+            self.create_case(case_id=case_id, name=case_name, case_root=jsonl_path.parent)
 
         source_payload = {
             "source": {

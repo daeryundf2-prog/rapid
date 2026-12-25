@@ -7,6 +7,7 @@ import tempfile
 import unittest
 import zipfile
 from pathlib import Path
+from unittest import mock
 from xml.etree import ElementTree as ET
 
 from rapidtriage.core.audit import write_audit_record
@@ -116,6 +117,19 @@ class RunRecordInReportTests(unittest.TestCase):
             self.assertEqual(audit["provenance"], written["provenance"])
             (folder / RUN_AUDIT_NAME).write_text('{\n  "command": "run",\n', encoding="utf-8")
             self.assertIsNone(load_run_audit(folder))
+
+    def test_the_audit_is_read_past_a_long_media_hash_list(self) -> None:
+        photos = [{"path": f"/fs/DCIM/IMG_{index:06d}.JPG", "algorithms": ["sha256"]} for index in range(200)]
+        for media in ([], photos):
+            with self.subTest(media=len(media)), tempfile.TemporaryDirectory() as tmp:
+                written = write_audit_record(
+                    Path(tmp) / RUN_AUDIT_NAME, command="run", options={"tool_build": BUILD}, media_hash_files=media, notes=["n"],
+                )
+                with mock.patch("rapidtriage.core.report_run_record.RUN_AUDIT_HEAD_MAX_BYTES", 4096):
+                    audit = load_run_audit(Path(tmp))
+                self.assertIsNotNone(audit)
+                expected = {key: value for key, value in written["provenance"].items() if key != "media_hash_files"}
+                self.assertEqual(audit["provenance"], expected)
 
 
 class ExpertReportFactTests(unittest.TestCase):

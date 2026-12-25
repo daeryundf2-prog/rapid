@@ -253,6 +253,7 @@ families:
       missing_lnk_target_times: 없음(바로 가기 시각 없음)
       none-no-artifact-time: 없음(아티팩트 시각 없음)
       none-prefetch-invalid-content: 없음(프리페치 내용 오류)
+      none-prefetch-not-decoded: 없음(프리페치 압축 해제 생략)
   - key: product
     label: 제품
     value_labels:
@@ -270,6 +271,7 @@ families:
       log: 로그 파일
       binary-file: 이진 파일
       prefetch-invalid-content: 프리페치(내용 오류)
+      prefetch-not-decoded: 프리페치(압축 해제 생략, 손상 여부 확인 안 함)
   - key: remote_id_candidates
     label: 상대 ID 후보
   - key: session_candidates
