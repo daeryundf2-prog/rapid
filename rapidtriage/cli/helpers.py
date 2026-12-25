@@ -9,9 +9,12 @@ import json
 import os
 from collections.abc import Mapping
 from pathlib import Path
+from typing import Any
 
 from ..artifacts.media import MEDIA_HASH_PROFILES
+from ..core.audit import audit_path_for, write_audit_record
 from ..core.cross_tool import iter_rows as iter_cross_tool_rows
+from ..core.docs import write_result
 from ..core.evidence_text import PLAIN_ERRORS, json_text
 from ..core.spreadsheet_cells import spreadsheet_csv_cell
 
@@ -27,6 +30,14 @@ def optional_path(value: str | None) -> Path | None:
 
 def print_json(payload: object) -> None:
     print(json_text(payload, indent=2))
+
+
+def write_audited_result(payload: dict[str, object], output: Path, **audit: Any) -> Path:
+    """Write the result file, then its audit record with the ``write_audit_record`` arguments; return the audit path."""
+    write_result(payload, output)
+    audit_output = audit_path_for(output)
+    write_audit_record(audit_output, **audit)
+    return audit_output
 
 
 def add_media_hash_argument(command: argparse.ArgumentParser) -> None:

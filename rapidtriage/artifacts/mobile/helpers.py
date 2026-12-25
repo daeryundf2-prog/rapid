@@ -82,49 +82,43 @@ def whatsapp_actor_shape(value: str) -> str:
     return "display-name-or-export-actor"
 
 
-def classify_whatsapp_media(media_reference: str, attachment_name: str) -> str:
+# WHY: format: each service stores other video, voice and document types; the first class with a matching part wins.
+IMAGE_NAME_PARTS = (".jpg", ".jpeg", ".png", ".webp", ".gif", "image", "photo")
+DOCUMENT_NAME_PARTS = (".pdf", ".doc", ".xls", ".zip", "document", "file")
+WHATSAPP_MEDIA_CLASSES = (
+    ("image", IMAGE_NAME_PARTS),
+    ("video", (".mp4", ".mov", ".3gp", "video")),
+    ("audio", (".opus", ".ogg", ".m4a", ".mp3", ".wav", "audio", "ptt", "voice")),
+    ("document", DOCUMENT_NAME_PARTS),
+)
+TELEGRAM_MEDIA_CLASSES = (
+    ("image", IMAGE_NAME_PARTS),
+    ("video", (".mp4", ".mov", ".mkv", ".webm", "video")),
+    ("audio", (".ogg", ".opus", ".m4a", ".mp3", ".wav", "audio", "voice")),
+    ("document", DOCUMENT_NAME_PARTS),
+)
+SIGNAL_MEDIA_CLASSES = (
+    ("image", IMAGE_NAME_PARTS),
+    ("video", (".mp4", ".mov", ".webm", ".3gp", "video")),
+    ("audio", (".m4a", ".mp3", ".wav", ".ogg", "audio", "voice")),
+    ("document", DOCUMENT_NAME_PARTS),
+)
+EXTENDED_MESSENGER_MEDIA_CLASSES = (
+    ("image", (*IMAGE_NAME_PARTS, "sticker")),
+    ("video", (".mp4", ".mov", ".mkv", ".webm", ".3gp", "video", "reel")),
+    ("audio", (".m4a", ".mp3", ".wav", ".ogg", ".opus", "audio", "voice")),
+    ("document", (*DOCUMENT_NAME_PARTS, ".ppt")),
+)
+
+
+def classify_media(
+    media_reference: str, attachment_name: str, classes: Sequence[tuple[str, Sequence[str]]]
+) -> str:
     lowered = f"{media_reference} {attachment_name}".lower()
-    if any(token in lowered for token in (".jpg", ".jpeg", ".png", ".webp", ".gif", "image", "photo")):
-        return "image"
-    if any(token in lowered for token in (".mp4", ".mov", ".3gp", "video")):
-        return "video"
-    if any(token in lowered for token in (".opus", ".ogg", ".m4a", ".mp3", ".wav", "audio", "ptt", "voice")):
-        return "audio"
-    if any(token in lowered for token in (".pdf", ".doc", ".xls", ".zip", "document", "file")):
-        return "document"
-    if media_reference or attachment_name:
-        return "metadata-only"
-    return "none"
-
-
-def classify_telegram_media(media_reference: str, attachment_name: str) -> str:
-    lowered = f"{media_reference} {attachment_name}".lower()
-    if any(token in lowered for token in (".jpg", ".jpeg", ".png", ".webp", ".gif", "image", "photo")):
-        return "image"
-    if any(token in lowered for token in (".mp4", ".mov", ".mkv", ".webm", "video")):
-        return "video"
-    if any(token in lowered for token in (".ogg", ".opus", ".m4a", ".mp3", ".wav", "audio", "voice")):
-        return "audio"
-    if any(token in lowered for token in (".pdf", ".doc", ".xls", ".zip", "document", "file")):
-        return "document"
-    if media_reference or attachment_name:
-        return "metadata-only"
-    return "none"
-
-
-def classify_signal_attachment(media_reference: str, attachment_name: str) -> str:
-    lowered = f"{media_reference} {attachment_name}".lower()
-    if any(token in lowered for token in (".jpg", ".jpeg", ".png", ".webp", ".gif", "image", "photo")):
-        return "image"
-    if any(token in lowered for token in (".mp4", ".mov", ".webm", ".3gp", "video")):
-        return "video"
-    if any(token in lowered for token in (".m4a", ".mp3", ".wav", ".ogg", "audio", "voice")):
-        return "audio"
-    if any(token in lowered for token in (".pdf", ".doc", ".xls", ".zip", "document", "file")):
-        return "document"
-    if media_reference or attachment_name:
-        return "metadata-only"
-    return "none"
+    for media_class, name_parts in classes:
+        if any(part in lowered for part in name_parts):
+            return media_class
+    return "metadata-only" if media_reference or attachment_name else "none"
 
 
 def extended_messenger_source_track(service: str) -> str:
@@ -135,21 +129,6 @@ def extended_messenger_source_track(service: str) -> str:
         "Instagram": "instagram-data-download-thread-message-review",
     }
     return tracks.get(service, "extended-service-export-schema-validation")
-
-
-def classify_extended_messenger_attachment(media_reference: str, attachment_name: str) -> str:
-    lowered = f"{media_reference} {attachment_name}".lower()
-    if any(token in lowered for token in (".jpg", ".jpeg", ".png", ".webp", ".gif", "image", "photo", "sticker")):
-        return "image"
-    if any(token in lowered for token in (".mp4", ".mov", ".mkv", ".webm", ".3gp", "video", "reel")):
-        return "video"
-    if any(token in lowered for token in (".m4a", ".mp3", ".wav", ".ogg", ".opus", "audio", "voice")):
-        return "audio"
-    if any(token in lowered for token in (".pdf", ".doc", ".xls", ".ppt", ".zip", "document", "file")):
-        return "document"
-    if media_reference or attachment_name:
-        return "metadata-only"
-    return "none"
 
 
 def mobile_location_review_profile(

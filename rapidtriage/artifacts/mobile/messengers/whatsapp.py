@@ -6,7 +6,8 @@ from collections.abc import Mapping, Sequence
 
 from ..._shared import optional_text
 from ..helpers import (
-    classify_whatsapp_media,
+    WHATSAPP_MEDIA_CLASSES,
+    classify_media,
     first_value,
     is_whatsapp_jid,
     whatsapp_actor_shape,
@@ -41,7 +42,7 @@ def whatsapp_message_review_profile(
         "sender_shape": whatsapp_actor_shape(sender),
         "recipient_shape": whatsapp_actor_shape(recipient),
         "media_metadata_present": bool(media_reference or attachment_name),
-        "media_class": classify_whatsapp_media(media_reference, attachment_name),
+        "media_class": classify_media(media_reference, attachment_name, WHATSAPP_MEDIA_CLASSES),
         "media_local_bytes_verified": False,
         "reaction_present": bool(reaction),
         "quoted_message_present": bool(quoted_id),

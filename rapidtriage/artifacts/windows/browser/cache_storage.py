@@ -11,7 +11,7 @@ from ...ai_agent_records import clean as redact_secret_text
 from ..browser_cache import (
     CACHE_PARSER,
     CACHE_PARSER_VERSION,
-    CacheBudget,
+    EntryBudget,
     chromium_cache_directories,
     decode_cache_directory,
 )
@@ -19,7 +19,6 @@ from ..browser_webstorage import (
     MAX_WEB_STORAGE_VALUE_CHARS,
     WEB_STORAGE_PARSER,
     WEB_STORAGE_PARSER_VERSION,
-    WebStorageBudget,
     WebStorageResult,
     decode_web_storage_directory,
     web_storage_directories,
@@ -36,7 +35,7 @@ from .urls import normalize_host, safe_parse_url
 
 
 def collect_chromium_cache_rows(
-    context: BrowserRowContext, profile_dir: Path, budget: CacheBudget, *, extra_roots: tuple[Path, ...] = ()
+    context: BrowserRowContext, profile_dir: Path, budget: EntryBudget, *, extra_roots: tuple[Path, ...] = ()
 ) -> Iterable[ArtifactRecord]:
     """``browser-cache-entry`` rows of a profile's HTTP / CacheStorage caches (bodies never kept).
 
@@ -107,7 +106,7 @@ def cache_entry_record(context: BrowserRowContext, entry: Mapping[str, object], 
 
 
 def collect_chromium_web_storage_rows(
-    context: BrowserRowContext, profile_dir: Path, budget: WebStorageBudget, *, guard: RootLinkGuard | None = None
+    context: BrowserRowContext, profile_dir: Path, budget: EntryBudget, *, guard: RootLinkGuard | None = None
 ) -> Iterable[ArtifactRecord]:
     """``browser-web-storage-entry`` / ``browser-web-storage-origin`` rows of a profile.
 

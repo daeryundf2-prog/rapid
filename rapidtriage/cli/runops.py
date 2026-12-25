@@ -23,7 +23,6 @@ from ..core.artifacts import (
 )
 from ..core.audit import audit_path_for, write_audit_record
 from ..core.collection_index import scratch_outside
-from ..core.docs import write_result
 from ..core.doctor import format_doctor_text, run_doctor
 from ..core.failures import (
     UNKNOWN,
@@ -63,6 +62,7 @@ from .helpers import (
     optional_path,
     print_json,
     resolved_path,
+    write_audited_result,
 )
 from .web import run_web_server
 
@@ -877,10 +877,8 @@ def handle_artifacts(args: argparse.Namespace, parser: argparse.ArgumentParser, 
                 )
         except ArtifactCollectionError as exc:
             parser.error(str(exc))
-        write_result(payload, output)
-        audit_output = audit_path_for(output)
-        write_audit_record(
-            audit_output,
+        audit_output = write_audited_result(
+            payload, output,
             command="artifacts",
             media_hash_files=media_hash_audit_files(payload) if args.kind == "media-image" else None,
             options={

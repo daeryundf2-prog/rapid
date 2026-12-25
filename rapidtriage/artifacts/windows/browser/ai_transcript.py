@@ -142,6 +142,29 @@ def summarize_pairing_confidence(pairs: Sequence[Mapping[str, object]]) -> dict[
     }
 
 
+def ai_transcript_fields(
+    conversation_rows: list[dict[str, object]], transcript: Mapping[str, object], validation_checks: Mapping[str, object]
+) -> dict[str, object]:
+    """Counts, pairs and checks of one transcript, as the profile and the service export rows show them."""
+    return {
+        "ai_conversation_candidate_count": len(conversation_rows),
+        "question_count": count_direction(conversation_rows, "question"),
+        "answer_count": count_direction(conversation_rows, "answer"),
+        "ai_service_counts": count_field(conversation_rows, "ai_service"),
+        "transcript_pair_count": transcript["pair_count"],
+        "complete_pair_count": transcript["complete_pair_count"],
+        "orphan_question_count": transcript["orphan_question_count"],
+        "orphan_answer_count": transcript["orphan_answer_count"],
+        "transcript_completeness_score": transcript["completeness_score"],
+        "transcript_validation_status": transcript["validation_status"],
+        "pairing_confidence_summary": transcript["pairing_confidence_summary"],
+        "source_storage_summary": summarize_ai_conversation_sources(conversation_rows),
+        "transcript_validation_checks": validation_checks,
+        "conversation_candidates": conversation_rows,
+        "transcript_pairs": transcript["pairs"],
+    }
+
+
 def summarize_ai_conversation_sources(conversation_rows: Sequence[Mapping[str, object]]) -> dict[str, object]:
     source_paths = sorted({str(row.get("source_path") or "") for row in conversation_rows if row.get("source_path")})
     source_hashes = sorted({str(row.get("source_sha256") or "") for row in conversation_rows if row.get("source_sha256")})

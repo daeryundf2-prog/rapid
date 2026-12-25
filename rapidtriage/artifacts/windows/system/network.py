@@ -10,7 +10,12 @@ from pathlib import Path
 from ....core.audit import compute_sha256
 from ....core.models import ArtifactRecord
 from ....core.safe_xml import UnsafeXmlError, safe_xml_parse
-from ..._shared import hashed_source_or_refusal, local_name, mapping_field
+from ..._shared import (
+    hashed_source_or_refusal,
+    local_name,
+    mapping_field,
+    unique_non_empty,
+)
 from ..._walk import sorted_evidence_files
 from ..common import isoformat_from_timestamp
 from .constants import (
@@ -23,7 +28,6 @@ from .values import (
     preview_text,
     read_lines,
     source_details,
-    unique_preserve_order,
 )
 
 WIFI_PROFILE_ROOT_MARKER = "programdata/microsoft/wlansvc/profiles/interfaces"
@@ -331,7 +335,7 @@ def wifi_profile_risk_flags(profile: Mapping[str, object], review_profile: Mappi
         flags.append("hidden-wifi-profile")
     if review_profile.get("mac_randomization_enabled"):
         flags.append("wifi-mac-randomization-enabled")
-    return unique_preserve_order(flags)
+    return unique_non_empty(flags)
 
 
 def collect_firewall_logs(root: Path) -> Iterable[ArtifactRecord]:

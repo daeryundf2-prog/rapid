@@ -253,6 +253,7 @@ def run_triage_flags_kind(ctx: AnalysisContext) -> None:
     rows: the flags are joined onto the grid rows (``triage_flags``).
     """
     from ....core.triage_rules.engine import Progress, run_triage_flags
+    from ....core.triage_rules.stage import SUMMARY_STATE_KEYS
 
     options: TriageFlagsOptions = ctx.options  # type: ignore[assignment]
     inputs = triage_inputs(ctx.scope, include_analyses=options.include_analyses, own_id=str(ctx.state.get("analysis_id")))
@@ -278,31 +279,7 @@ def run_triage_flags_kind(ctx: AnalysisContext) -> None:
     )
     if started:
         ctx.advance(message="특이사항 계산 완료")
-    ctx.summary.update(
-        {
-            key: summary.get(key)
-            for key in (
-                "status",
-                "coverage",
-                "catalog_version",
-                "rule_set",
-                "flagged_rows",
-                "flag_count",
-                "rows_by_best_grade",
-                "flags_by_grade",
-                "by_rule",
-                "rows_scanned",
-                "skipped_sources",
-                "suppressed",
-                "rule_limits",
-                "rule_errors",
-                "not_evaluated",
-                "incident_window",
-                "elapsed_s",
-                "limitation",
-            )
-        }
-    )
+    ctx.summary.update({key: summary.get(key) for key in SUMMARY_STATE_KEYS})
 
 
 # --- derived (통합 보기) ----------------------------------------------------------------------

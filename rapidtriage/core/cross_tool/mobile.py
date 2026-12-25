@@ -3,11 +3,9 @@
 from __future__ import annotations
 
 import re
-from collections.abc import Mapping, Sequence
+from collections.abc import Mapping
 
 from .field_aliases import MOBILE_APP_FIELD_ALIASES, MOBILE_EXPORT_FIELD_ALIASES
-from .field_diff import build_field_index, compare_ntfs_field_indexes
-from .limits import MAX_MOBILE_FIELD_DIFF_ROWS
 from .normalize import (
     first_value,
     normalize_field_value,
@@ -20,26 +18,6 @@ from .normalize import (
     ntfs_int_value,
     ntfs_path_value,
 )
-
-
-def mobile_export_field_index(rows: Sequence[Mapping[str, object]]) -> dict[str, dict[str, str]]:
-    return build_field_index(
-        rows,
-        limit=MAX_MOBILE_FIELD_DIFF_ROWS,
-        signal=has_mobile_export_signal,
-        key_variants=mobile_export_key_variants,
-        normalized_fields=mobile_export_normalized_fields,
-    )
-
-
-def mobile_app_field_index(rows: Sequence[Mapping[str, object]]) -> dict[str, dict[str, str]]:
-    return build_field_index(
-        rows,
-        limit=MAX_MOBILE_FIELD_DIFF_ROWS,
-        signal=has_mobile_app_signal,
-        key_variants=mobile_app_key_variants,
-        normalized_fields=mobile_app_normalized_fields,
-    )
 
 
 def has_mobile_export_signal(row: Mapping[str, object]) -> bool:
@@ -185,31 +163,3 @@ def mobile_app_normalized_fields(row: Mapping[str, object]) -> dict[str, str]:
         if value:
             fields[canonical] = value
     return fields
-
-
-def compare_mobile_export_fields(
-    rapid_dataset: Mapping[str, object],
-    reference_dataset: Mapping[str, object],
-) -> dict[str, object]:
-    return compare_ntfs_field_indexes(
-        rapid_dataset,
-        reference_dataset,
-        index_key="mobile_export_field_index",
-        mode="mobile-vendor-ios-android-export-field-diff",
-        key_name="mobile_export_key",
-        row_limit=MAX_MOBILE_FIELD_DIFF_ROWS,
-    )
-
-
-def compare_mobile_app_fields(
-    rapid_dataset: Mapping[str, object],
-    reference_dataset: Mapping[str, object],
-) -> dict[str, object]:
-    return compare_ntfs_field_indexes(
-        rapid_dataset,
-        reference_dataset,
-        index_key="mobile_app_field_index",
-        mode="mobile-apk-app-data-field-diff",
-        key_name="mobile_app_key",
-        row_limit=MAX_MOBILE_FIELD_DIFF_ROWS,
-    )

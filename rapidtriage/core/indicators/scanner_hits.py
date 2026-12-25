@@ -10,31 +10,29 @@ from .row_walk import context_from_mapping, escape_pointer
 from .tokens import HASH_RE
 
 
-def add_ioc_scanner_hit_from_dict(
+def add_ioc_scanner_hits(
     accumulator: MutableMapping[tuple[str, str, str], dict[str, object]],
-    hit: Mapping[str, object],
+    hits: Iterable[tuple[str, Mapping[str, object], Mapping[str, str]]],
     *,
-    pointer: str,
-    context: Mapping[str, str],
     source: Mapping[str, str],
     max_sources_per_hit: int,
 ) -> None:
-    """Validate one scanner hit dict and accumulate it."""
-    rule_id = str(hit.get("rule_id") or "").strip()
-    hit_type = str(hit.get("type") or "").strip().lower()
-    value = normalize_ioc_scanner_value(hit_type, str(hit.get("value") or ""))
-    if not rule_id or not hit_type or not value:
-        return
-    count = safe_positive_int(hit.get("count"), default=1)
-    add_ioc_scanner_hit(
-        accumulator,
-        rule_id=rule_id,
-        hit_type=hit_type,
-        value=value,
-        count=count,
-        source={**source, "pointer": pointer, **context},
-        max_sources_per_hit=max_sources_per_hit,
-    )
+    """Accumulate the valid ones of ``(pointer, hit, context)`` scanner hits."""
+    for pointer, hit, context in hits:
+        rule_id = str(hit.get("rule_id") or "").strip()
+        hit_type = str(hit.get("type") or "").strip().lower()
+        value = normalize_ioc_scanner_value(hit_type, str(hit.get("value") or ""))
+        if not rule_id or not hit_type or not value:
+            continue
+        add_ioc_scanner_hit(
+            accumulator,
+            rule_id=rule_id,
+            hit_type=hit_type,
+            value=value,
+            count=safe_positive_int(hit.get("count"), default=1),
+            source={**source, "pointer": pointer, **context},
+            max_sources_per_hit=max_sources_per_hit,
+        )
 
 
 def collect_ioc_scanner_hits_from_payload(
@@ -48,15 +46,7 @@ def collect_ioc_scanner_hits_from_payload(
 
     nested_hits = list(iter_ioc_hit_contexts(payload, pointer="", include_root=False))
     hit_contexts = nested_hits or list(iter_ioc_hit_contexts(payload, pointer="", include_root=True))
-    for pointer, hit, context in hit_contexts:
-        add_ioc_scanner_hit_from_dict(
-            accumulator,
-            hit,
-            pointer=pointer,
-            context=context,
-            source=source,
-            max_sources_per_hit=max_sources_per_hit,
-        )
+    add_ioc_scanner_hits(accumulator, hit_contexts, source=source, max_sources_per_hit=max_sources_per_hit)
 
 
 def iter_ioc_hit_contexts(

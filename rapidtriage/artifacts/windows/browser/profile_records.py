@@ -8,11 +8,7 @@ from pathlib import Path
 from ....core.models import ArtifactRecord
 from ....core.sqlite_snapshot import DatabaseCopy
 from .ai_storage import extract_ai_conversation_candidates
-from .ai_transcript import (
-    build_ai_transcript_summary,
-    count_direction,
-    summarize_ai_conversation_sources,
-)
+from .ai_transcript import ai_transcript_fields, build_ai_transcript_summary
 from .constants import (
     AI_STORAGE_READ_LIMITATION,
     AI_TRANSCRIPT_LIMITATIONS,
@@ -317,8 +313,6 @@ def build_ai_conversation_record(
     conversation_limit_reached: bool,
     parser_version: str,
 ) -> ArtifactRecord:
-    question_count = count_direction(conversation_rows, "question")
-    answer_count = count_direction(conversation_rows, "answer")
     validation_checks = {
         "has_service_label": bool(count_field(conversation_rows, "ai_service")),
         "has_question_answer_pair": bool(transcript["complete_pair_count"]),
@@ -341,21 +335,7 @@ def build_ai_conversation_record(
             "user": user,
             "browser": browser,
             "profile": profile,
-            "ai_conversation_candidate_count": len(conversation_rows),
-            "question_count": question_count,
-            "answer_count": answer_count,
-            "ai_service_counts": count_field(conversation_rows, "ai_service"),
-            "transcript_pair_count": transcript["pair_count"],
-            "complete_pair_count": transcript["complete_pair_count"],
-            "orphan_question_count": transcript["orphan_question_count"],
-            "orphan_answer_count": transcript["orphan_answer_count"],
-            "transcript_completeness_score": transcript["completeness_score"],
-            "transcript_validation_status": transcript["validation_status"],
-            "pairing_confidence_summary": transcript["pairing_confidence_summary"],
-            "source_storage_summary": summarize_ai_conversation_sources(conversation_rows),
-            "transcript_validation_checks": validation_checks,
-            "conversation_candidates": conversation_rows,
-            "transcript_pairs": transcript["pairs"],
+            **ai_transcript_fields(conversation_rows, transcript, validation_checks),
             "privacy_legal_warning": BROWSER_PRIVACY_WARNING,
             "legal_limitations": [BROWSER_PRIVACY_WARNING, *AI_TRANSCRIPT_LIMITATIONS, AI_STORAGE_READ_LIMITATION],
             "conversation_limit_reached": conversation_limit_reached,

@@ -29,7 +29,6 @@ if hasattr(_sys.stderr, "reconfigure"):
 
 import argparse
 import hashlib
-import json
 import sys
 from pathlib import Path
 
@@ -38,6 +37,7 @@ if str(REPO_ROOT) not in sys.path:
     sys.path.insert(0, str(REPO_ROOT))
 
 from rapidtriage.artifacts.windows.filesystem import parse_usn_record_scan
+from scripts.reference_rows import read_side, write_report
 
 COMPARE_FIELDS = (
     "record_length",
@@ -112,16 +112,8 @@ def main(argv: list[str] | None = None) -> int:
     digest = hashlib.sha256(blob).hexdigest()
 
     errors: list[str] = []
-    try:
-        rapid, scan_meta = rapid_records(blob, args.limit)
-    except Exception as exc:
-        errors.append(f"rapid: {exc!r}"[:200])
-        rapid, scan_meta = [], {}
-    try:
-        trusted = trusted_records(args.journal, args.limit)
-    except Exception as exc:
-        errors.append(f"trusted: {exc!r}"[:200])
-        trusted = []
+    rapid, scan_meta = read_side("rapid", lambda: rapid_records(blob, args.limit), ([], {}), errors)
+    trusted = read_side("trusted", lambda: trusted_records(args.journal, args.limit), [], errors)
 
     field_diffs: dict[str, int] = {field: 0 for field in COMPARE_FIELDS}
     field_diff_samples: dict[str, list[dict[str, object]]] = {field: [] for field in COMPARE_FIELDS}
@@ -181,19 +173,13 @@ def main(argv: list[str] | None = None) -> int:
         },
         "errors": errors,
     }
-    args.output.parent.mkdir(parents=True, exist_ok=True)
-    args.output.write_text(json.dumps(report, ensure_ascii=False, indent=2) + "\n", encoding="utf-8")
-    if args.json:
-        print(json.dumps(report, ensure_ascii=False, indent=2))
-    else:
-        print(
-            f"rapid={len(rapid)} trusted={len(trusted)} compared={compared} "
-            f"matched={matched} agreement={report['record_agreement']}"
-        )
-        nonzero = {key: value for key, value in field_diffs.items() if value}
-        print("field diffs:", nonzero or "none")
-        print(f"-> {args.output}")
-    return 0
+    nonzero = {key: value for key, value in field_diffs.items() if value}
+    return write_report(
+        report, args.output, args.json,
+        f"rapid={len(rapid)} trusted={len(trusted)} compared={compared} "
+        f"matched={matched} agreement={report['record_agreement']}",
+        f"field diffs: {nonzero or 'none'}",
+    )
 
 
 if __name__ == "__main__":

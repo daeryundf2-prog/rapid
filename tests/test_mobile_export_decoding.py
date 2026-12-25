@@ -198,10 +198,10 @@ class NormalizerTests(unittest.TestCase):
         cases = {"a.webp": "image", "clip.3gp": "video", "note.opus": "audio", "paper.pdf": "document", "blob.xyz": "metadata-only", "": "none"}
         for name, expected in cases.items():
             with self.subTest(name=name):
-                self.assertEqual(helpers.classify_whatsapp_media(name, ""), expected)
-                self.assertEqual(helpers.classify_extended_messenger_attachment("", name), expected)
-        self.assertEqual([helpers.classify_telegram_media(n, "") for n in ("x.mkv", "x.ogg", "x.zip", "x.bin")], ["video", "audio", "document", "metadata-only"])
-        self.assertEqual([helpers.classify_signal_attachment(n, "") for n in ("x.mov", "x.jpeg", "x.docx", "x.bin")], ["video", "image", "document", "metadata-only"])
+                self.assertEqual(helpers.classify_media(name, "", helpers.WHATSAPP_MEDIA_CLASSES), expected)
+                self.assertEqual(helpers.classify_media("", name, helpers.EXTENDED_MESSENGER_MEDIA_CLASSES), expected)
+        self.assertEqual([helpers.classify_media(n, "", helpers.TELEGRAM_MEDIA_CLASSES) for n in ("x.mkv", "x.ogg", "x.zip", "x.bin")], ["video", "audio", "document", "metadata-only"])
+        self.assertEqual([helpers.classify_media(n, "", helpers.SIGNAL_MEDIA_CLASSES) for n in ("x.mov", "x.jpeg", "x.docx", "x.bin")], ["video", "image", "document", "metadata-only"])
 
     def test_version_order_is_numeric(self) -> None:
         self.assertTrue(helpers.version_at_least("10.2.0", "9.9.9"))

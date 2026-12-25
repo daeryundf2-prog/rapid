@@ -4,19 +4,10 @@ from __future__ import annotations
 
 import sqlite3
 from collections.abc import Callable
-from pathlib import Path
 
-from ...evidence_text import flagged, stored_path
 from ...textnorm import json_search_text
-from ..helpers import (
-    artifact_match_source,
-    artifact_search_metadata,
-    artifact_source_path,
-    matched_keywords,
-    optional_int,
-    optional_str,
-    parse_json_object,
-)
+from ..helpers import artifact_match_source, matched_keywords
+from ..row_matches import artifact_match, event_match, file_match
 from ..schema import (
     EVENT_TARGET_KEY_SQL,
     artifact_data_select_sql,
@@ -76,65 +67,6 @@ def keywords_outside_index(connection: sqlite3.Connection, table: str, case_id: 
     return split_indexed_keywords(connection, f"{table}_fts", keywords)[1] if fts_has_rows(connection, table, case_id) else []
 
 
-def _file_match(row: sqlite3.Row, hits: list[str], preview: str, *, from_fts: bool) -> dict[str, object]:
-    path = stored_path(str(row["path"]), str(row["normalized_path"]))
-    match: dict[str, object] = {
-        "source": "files",
-        "citation_id": str(row["citation_id"]),
-        "target_type": "file_record",
-        "target_id": str(row["id"]),
-        "title": Path(path).name,
-        "kind": str(row["extension"] or ""),
-        "path": path,
-        "matched_keywords": hits,
-        "preview": preview,
-        "metadata": {
-            "size_bytes": optional_int(row["size_bytes"]),
-            "modified_at": optional_str(row["modified_at"]),
-            **({"search_backend": "sqlite-fts5"} if from_fts else {}),
-            "source_hashes": {
-                key: str(row[column])
-                for key, column in (("md5", "hash_md5"), ("sha1", "hash_sha1"), ("sha256", "hash_sha256"))
-                if row[column]
-            },
-        },
-    }
-    return flagged(match, path)
-
-
-def _artifact_match(row: sqlite3.Row, data_json: str, hits: list[str], preview: str) -> dict[str, object]:
-    artifact_row = parse_json_object(data_json)
-    return {
-        "source": artifact_match_source(str(row["artifact_type"])),
-        "citation_id": str(row["citation_id"]),
-        "target_type": "artifact",
-        "target_id": str(row["id"]),
-        "title": str(row["title"] or row["artifact_type"]),
-        "kind": str(row["artifact_type"]),
-        "path": artifact_source_path(artifact_row),
-        "matched_keywords": hits,
-        "preview": preview,
-        "metadata": artifact_search_metadata(artifact_row),
-    }
-
-
-def _event_match(row: sqlite3.Row, hits: list[str], preview: str) -> dict[str, object]:
-    path = stored_path(str(row["target"] or ""), str(row["target_key"] or ""))
-    match: dict[str, object] = {
-        "source": "timeline",
-        "citation_id": str(row["citation_id"]),
-        "target_type": "event",
-        "target_id": str(row["id"]),
-        "title": str(row["description"] or row["event_type"]),
-        "kind": str(row["event_type"]),
-        "timestamp": str(row["timestamp"]),
-        "path": path,
-        "matched_keywords": hits,
-        "preview": preview,
-    }
-    return flagged(match, path)
-
-
 def search_file_records(
     connection: sqlite3.Connection,
     case_id: str,
@@ -184,7 +116,7 @@ def search_file_records_scan(
         if not matched_keywords(haystack, wanted):
             continue
         hits = matched_keywords(haystack, keywords)
-        match = _file_match(row, hits, str(row["path"]), from_fts=False)
+        match = file_match(row, hits, str(row["path"]), from_fts=False)
         if not row_filter.accepts(match):
             continue
         matches.append(match)
@@ -235,7 +167,7 @@ def search_file_records_fts(
         hits = matched_keywords(haystack, keywords)
         if not hits:
             continue
-        match = _file_match(row, hits, str(row["snippet"] or row["path"]), from_fts=True)
+        match = file_match(row, hits, str(row["snippet"] or row["path"]), from_fts=True)
         if not row_filter.accepts(match):
             continue
         matches.append(match)
@@ -296,7 +228,7 @@ def search_artifacts_scan(
         if not matched_keywords(haystack, wanted):
             continue
         hits = matched_keywords(haystack, keywords)
-        match = _artifact_match(row, data_json, hits, str(row["summary"] or row["artifact_type"]))
+        match = artifact_match(row, data_json, hits, str(row["summary"] or row["artifact_type"]))
         if not row_filter.accepts(match):
             continue
         matches.append(match)
@@ -346,7 +278,7 @@ def search_artifacts_fts(
         hits = matched_keywords(f"{row['title']} {row['summary']} {json_search_text(data_json)}", keywords)
         if not hits:
             continue
-        match = _artifact_match(row, data_json, hits, str(row["summary"] or row["snippet"] or row["artifact_type"]))
+        match = artifact_match(row, data_json, hits, str(row["summary"] or row["snippet"] or row["artifact_type"]))
         if not row_filter.accepts(match):
             continue
         matches.append(match)
@@ -401,7 +333,7 @@ def search_events_scan(
         if not matched_keywords(haystack, wanted):
             continue
         hits = matched_keywords(haystack, keywords)
-        match = _event_match(row, hits, str(row["description"] or row["target"] or row["event_type"]))
+        match = event_match(row, hits, str(row["description"] or row["target"] or row["event_type"]))
         if not row_filter.accepts(match):
             continue
         matches.append(match)
@@ -450,7 +382,7 @@ def search_events_fts(
         hits = matched_keywords(haystack, keywords)
         if not hits:
             continue
-        match = _event_match(
+        match = event_match(
             row,
             hits,
             str(row["snippet"] or row["description"] or row["target"] or row["event_type"]),

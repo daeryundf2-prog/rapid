@@ -7,7 +7,7 @@ from collections.abc import Mapping
 from pathlib import Path
 
 from ....core.models import ArtifactRecord
-from ..._shared import read_u64
+from ..._shared import filetime_to_iso, read_u64
 from .constants import (
     MAX_NATIVE_EVTX_STRINGS,
     NATIVE_EVTX_BINXML_STATUS,
@@ -26,7 +26,7 @@ from .recovery import (
     native_evtx_recovery_validation_profile,
     native_evtx_validation_checks,
 )
-from .values import event_record, extract_utf16le_strings, filetime_to_iso
+from .values import event_record, extract_utf16le_strings
 
 
 def native_evtx_record_candidate_record(

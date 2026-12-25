@@ -1,93 +1,39 @@
-"""Microsoft 365 export review profile and parser manifest."""
+"""Microsoft 365 export review profile and row pivots."""
 
 from __future__ import annotations
 
 from collections.abc import Mapping
 
-from .._shared import mapping_field, optional_text, stable_text_or_json_sha256
-from .values import present_pivots, text_fields
+from .values import present_pivots
 
-
-def build_m365_export_parser_manifest(
-    *,
-    artifact_type: str,
-    service: str,
-    source_index: int,
-    source_hashes: Mapping[str, str],
-    source_path: str,
-    details: Mapping[str, object],
-) -> dict[str, object]:
-    """Microsoft 365/Teams/OneDrive/SharePoint export source manifest."""
-    review_profile = mapping_field(details, "m365_export_review_profile")
-    workload_family = optional_text(review_profile.get("workload_family")) or m365_workload_family(
-        service=service,
-        artifact_type=artifact_type,
-        source_path=source_path,
-    )
-    row_pivots = text_fields(
-        details,
-        (
-            "message_id",
-            "reply_to_message_id",
-            "chat_id",
-            "channel_id",
-            "team_id",
-            "sender",
-            "attachment_count",
-            "reaction_count",
-            "file_id",
-            "file_name",
-            "owner",
-            "permission_count",
-            "sharing_link_count",
-            "version_id",
-            "deleted_status",
-            "operation",
-            "actor",
-            "ip_address",
-            "object_id",
-            "timestamp",
-            "url_sha256",
-            "message_text_sha256",
-            "archive_entry_name",
-            "archive_json_row_index",
-            "archive_csv_row_index",
-            "csv_row_index",
-        ),
-    )
-    row_payload = {
-        "artifact_type": artifact_type,
-        "service": service,
-        "workload_family": workload_family,
-        "source_index": source_index,
-        "source_path": source_path,
-        "source_sha256": source_hashes.get("sha256", ""),
-        "row_pivots": row_pivots,
-        "message_text_sha256": optional_text(details.get("message_text_sha256")),
-        "url_sha256": optional_text(details.get("url_sha256")),
-    }
-    manifest: dict[str, object] = {
-        "manifest_version": "m365-export-parser-manifest-v1",
-        "artifact_type": artifact_type,
-        "service": service or "unknown",
-        "workload_family": workload_family,
-        "source_path": source_path,
-        "source_index": source_index,
-        "source_sha256": source_hashes.get("sha256", ""),
-        "row_citation": {
-            **row_payload,
-            "row_hash": stable_text_or_json_sha256(row_payload),
-            "source_viewer_locator": {
-                "viewer": "m365-export-workload-row",
-                "source_path": source_path,
-                "source_index": source_index,
-                "workload_family": workload_family,
-                "row_pivots": row_pivots,
-            },
-        },
-    }
-    manifest["manifest_sha256"] = stable_text_or_json_sha256(manifest)
-    return manifest
+M365_EXPORT_ROW_PIVOTS = (
+    "message_id",
+    "reply_to_message_id",
+    "chat_id",
+    "channel_id",
+    "team_id",
+    "sender",
+    "attachment_count",
+    "reaction_count",
+    "file_id",
+    "file_name",
+    "owner",
+    "permission_count",
+    "sharing_link_count",
+    "version_id",
+    "deleted_status",
+    "operation",
+    "actor",
+    "ip_address",
+    "object_id",
+    "timestamp",
+    "url_sha256",
+    "message_text_sha256",
+    "archive_entry_name",
+    "archive_json_row_index",
+    "archive_csv_row_index",
+    "csv_row_index",
+)
 
 
 def m365_export_review_profile(

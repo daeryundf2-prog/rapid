@@ -13,7 +13,10 @@ from collections.abc import Mapping
 from pathlib import Path
 
 from rapidtriage.artifacts.windows.filesystem.imports import build_filesystem_record
-from rapidtriage.core.cross_tool.ntfs import compare_mft_fields, mft_field_index
+from rapidtriage.core.cross_tool.field_families import (
+    compare_family_fields,
+    family_field_index,
+)
 
 
 class ImportedRowTests(unittest.TestCase):
@@ -77,16 +80,16 @@ class ComparedRowTests(unittest.TestCase):
     )
 
     def test_live_file_agrees_with_an_mftecmd_row(self) -> None:
-        rapid = {"mft_field_index": mft_field_index([{"record_number": 50, "file_path": "C:\\a.txt", "deleted_hint": False}])}
+        rapid = {"mft_field_index": family_field_index("mft", [{"record_number": 50, "file_path": "C:\\a.txt", "deleted_hint": False}])}
         for in_use, mismatches in (("True", 0), ("False", 1)):
-            reference = {"mft_field_index": mft_field_index([{"EntryNumber": "50", "FullPath": "C:\\a.txt", "InUse": in_use}])}
+            reference = {"mft_field_index": family_field_index("mft", [{"EntryNumber": "50", "FullPath": "C:\\a.txt", "InUse": in_use}])}
             with self.subTest(in_use=in_use):
-                self.assertEqual(compare_mft_fields(rapid, reference)["mismatch_count"], mismatches)
+                self.assertEqual(compare_family_fields("mft", rapid, reference)["mismatch_count"], mismatches)
 
     def test_the_comparison_reads_the_state(self) -> None:
         for row, expected in self.CASES:
             with self.subTest(row=row):
-                (cross_tool,) = {fields["deleted"] for fields in mft_field_index([{"EntryNumber": "50", **row}]).values()}
+                (cross_tool,) = {fields["deleted"] for fields in family_field_index("mft", [{"EntryNumber": "50", **row}]).values()}
                 self.assertEqual(cross_tool, expected)
 
 

@@ -40,7 +40,7 @@ from ..artifact_sort_merged import (
     merged_page,
     merged_states,
 )
-from ..helpers import get_output_path, run_not_finished_message
+from ..helpers import get_output_path, output_errors, run_not_finished_message
 from ..jsonl_records import jsonl_records_path, payload_profiles
 from ..list_view import project_artifact_row, project_page
 from ..pagination import paginate_artifact_output
@@ -426,7 +426,7 @@ def artifact_kind_pages(
         kind = name.removeprefix("artifacts_")
         if wanted_kinds and kind not in wanted_kinds:
             continue
-        try:
+        with output_errors():
             payload = payloads[kind] = store.read_output(run_id, name)
             if sort_key:
                 pages[kind] = _sorted_kind_page(
@@ -455,12 +455,6 @@ def artifact_kind_pages(
                     limit=limit,
                     cursor=cursor,
                 )
-        except RuntimeError as exc:
-            raise HTTPException(status_code=409, detail=str(exc))
-        except PermissionError as exc:
-            raise HTTPException(status_code=403, detail=str(exc))
-        except FileNotFoundError as exc:
-            raise HTTPException(status_code=404, detail=str(exc))
     for kind, page in pages.items():
         if isinstance(page, dict):
             annotate_page_counts(page, payloads[kind], filtered=filters.filtered)
@@ -481,14 +475,8 @@ def _kind_sources(store: RunJobStore, run_id: str, outputs: Mapping[str, object]
     sources = []
     for item in [item for item in kinds if item in available] if kinds else available:
         name = f"artifacts_{item}"
-        try:
+        with output_errors():
             sources.append(KindSource(item, store.read_output(run_id, name), get_output_path(store, run_id, name)))
-        except RuntimeError as exc:
-            raise HTTPException(status_code=409, detail=str(exc))
-        except PermissionError as exc:
-            raise HTTPException(status_code=403, detail=str(exc))
-        except FileNotFoundError as exc:
-            raise HTTPException(status_code=404, detail=str(exc))
     return sources
 
 

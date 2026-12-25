@@ -16,6 +16,8 @@ from pydantic import ValidationError
 
 from ....core.analysis_state import STATE_FILE_NAME, read_analysis_state
 from ....core.run.plan import utc_now
+from ....core.triage_rules.engine import SUMMARY_FILE_NAME
+from ..helpers import read_json_object
 from .context import AnalysisContext, AnalysisSpec, new_progress, refresh_percent
 from .scope import RunScope
 from .state import (
@@ -490,3 +492,46 @@ def read_analysis_row(
     state, rows = read_analysis_rows(output_dir, analysis_id, [record_index])
     row = rows.get(record_index)
     return (state, row) if state is not None and row is not None else None
+
+
+JOINABLE_STATUSES = frozenset({"completed", "partial"})
+
+
+def _moment(value: object) -> dt.datetime:
+    try:
+        moment = dt.datetime.fromisoformat(str(value))
+    except ValueError:
+        return dt.datetime.min.replace(tzinfo=dt.timezone.utc)
+    return moment if moment.tzinfo else moment.replace(tzinfo=dt.timezone.utc)
+
+
+def completed_sets(output_dir: Path, kind: str, *, required_file: str | None = None) -> list[dict[str, object]]:
+    """``{analysis_id, source, directory, generated_at, summary}`` per completed analysis of ``kind`` with a usable
+    ``summary.json`` (and ``required_file``), newest first.
+
+    The directory comes from the validated analysis id (never from a path in a state file).
+    """
+    found: list[dict[str, object]] = []
+    root = analyses_root(output_dir)
+    for state in ANALYSIS_RUNNER.list_states(output_dir):
+        analysis_id = str(state.get("analysis_id") or "")
+        if state.get("kind") != kind or state.get("status") != "completed" or not ANALYSIS_ID_PATTERN.fullmatch(analysis_id):
+            continue
+        directory = root / analysis_id
+        summary = read_json_object(directory / SUMMARY_FILE_NAME)
+        if summary is None or summary.get("status") not in JOINABLE_STATUSES:
+            continue
+        if required_file is not None and not (directory / required_file).is_file():
+            continue
+        options = state.get("options") if isinstance(state.get("options"), Mapping) else {}
+        found.append(
+            {
+                "analysis_id": analysis_id,
+                "source": "run-stage" if options.get("source") == "run-stage" else "analysis",
+                "directory": directory,
+                "generated_at": state.get("finished_at") or summary.get("generated_at"),
+                "summary": summary,
+            }
+        )
+    found.sort(key=lambda item: _moment(item.get("generated_at")), reverse=True)
+    return found

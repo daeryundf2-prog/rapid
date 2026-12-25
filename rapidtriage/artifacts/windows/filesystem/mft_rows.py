@@ -15,7 +15,7 @@ from ....core.recovery import (
     CANDIDATE_KIND_ORPHAN_RECORD,
     build_recovery_record,
 )
-from ..._shared import mapping_field
+from ..._shared import mapping_field, regex_candidates
 from .constants import (
     MFT_RECORD_SCAN_LIMIT,
     NATIVE_SCAN_LIMIT,
@@ -37,9 +37,9 @@ from .mft_timestamps import mft_timestamp_stomping_analysis, si_modified_before_
 from .record_locator import ntfs_record_source_viewer_locator
 from .source_files import file_hashes, read_prefix
 from .values import (
+    WINDOWS_PATH_RE,
     count_many,
     count_values,
-    extract_path_candidates,
     extract_utf16_strings,
     mapping_items,
     split_mft_reference,
@@ -56,7 +56,7 @@ def build_mft_inventory_record(
     blob = read_prefix(path, NATIVE_SCAN_LIMIT)
     mft_records = parse_mft_record_headers(blob)
     strings = extract_utf16_strings(repaired_mft_blob(blob, mft_records))
-    path_candidates = extract_path_candidates(strings)
+    path_candidates = regex_candidates(strings, WINDOWS_PATH_RE)
     source_path = str(path.resolve())
     record_statuses = [record.get("validation_status") for record in mft_records]
     sequence_statuses = [mapping_field(record, "sequence_validation").get("status") for record in mft_records]

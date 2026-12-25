@@ -9,7 +9,7 @@ from pathlib import Path
 from typing import TYPE_CHECKING
 
 from ...core.models import ArtifactRecord
-from .._shared import quote_sqlite_identifier
+from .._shared import int_or_none, quote_sqlite_identifier
 from .clients import (
     ClientInstance,
 )
@@ -52,7 +52,6 @@ from .sqlite_schema import (
 from .values import (
     CloudSyncParseError,
     as_flag,
-    as_int,
     decode_text,
     epoch_to_iso,
     file_size,
@@ -301,7 +300,7 @@ def onedrive_file_rows(
             file_name=name or None,
             item_id=scalar(cells["id"]),
             parent_item_id=scalar(parent),
-            size=as_int(cells["size"]),
+            size=int_or_none(cells["size"]),
             timestamp=modified,
             timestamp_kind="cloud-modified" if modified else None,
             modified_at=modified,

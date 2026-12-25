@@ -29,7 +29,6 @@ if hasattr(_sys.stderr, "reconfigure"):
 import argparse
 import hashlib
 import io
-import json
 import re
 import sys
 from pathlib import Path
@@ -42,6 +41,7 @@ from rapidtriage.artifacts.windows.recent_files import (
     extract_jumplist_destinations,
     parse_ole_compound_streams,
 )
+from scripts.reference_rows import write_report
 
 LNK_MAGIC = b"L\x00\x00\x00"
 
@@ -204,15 +204,12 @@ def main(argv: list[str] | None = None) -> int:
         "path_mismatch_kinds": kinds,
         "path_agreement": round(total_path_match / total_destinations, 6) if total_destinations else None,
     }
-    args.output.parent.mkdir(parents=True, exist_ok=True)
-    args.output.write_text(json.dumps(report, ensure_ascii=False, indent=2) + "\n", encoding="utf-8")
-    print(
+    return write_report(
+        report, args.output, False,
         f"files={len(files)} stream_sets={total_streams_match} "
         f"dests={total_destinations} path_matches={total_path_match} "
-        f"agreement={report['path_agreement']}"
+        f"agreement={report['path_agreement']}",
     )
-    print(f"-> {args.output}")
-    return 0
 
 
 if __name__ == "__main__":

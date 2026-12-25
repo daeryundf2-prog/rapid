@@ -232,13 +232,13 @@ class TriageFlagsApiTests(unittest.TestCase):
 
     def test_index_is_built_once_and_rebuilt_when_the_set_changes(self) -> None:
         self.standard_flags()
-        before = triage_flags.FLAGS_INDEX_CACHE.builds
         threads = [threading.Thread(target=lambda: self.client.get(f"/api/runs/{self.run_id}/artifacts", params={"kind": "eventlog", "limit": 5})) for _ in range(4)]
-        for thread in threads:
-            thread.start()
-        for thread in threads:
-            thread.join()
-        self.assertEqual(triage_flags.FLAGS_INDEX_CACHE.builds, before + 1)
+        with patch.object(triage_flags, "build_flags_index", wraps=triage_flags.build_flags_index) as build:
+            for thread in threads:
+                thread.start()
+            for thread in threads:
+                thread.join()
+        self.assertEqual(build.call_count, 1)
         time.sleep(0.01)
         self.write_flag_set("flags-1", [{"kind": "eventlog", "record_index": 0, "flags": [flag(CLEARED, "A")]}])
         rows = self.get("/artifacts", kind="eventlog", limit=10)["artifacts"]["eventlog"]["artifacts"]

@@ -291,6 +291,31 @@ def stale_build_problem(crate: str, module: ModuleType) -> str:
     )
 
 
+def load_extension(
+    name: str, *, crate: str, abi_version: int, engine_version: str, functions: tuple[str, ...]
+) -> tuple[ModuleType | None, str]:
+    """``(module, "")`` when the staged extension ``name`` has the expected contract, else ``(None, reason)``."""
+    try:
+        with capture_native_import(name):
+            module = importlib.import_module(name)
+    except (ImportError, OSError) as exc:
+        return None, f"import-failed: {exc}"
+    abi = getattr(module, "ABI_VERSION", None)
+    if abi != abi_version:
+        return None, f"abi-mismatch: built {abi}, expected {abi_version}"
+    try:
+        version = module.engine_version()
+    except Exception as exc:
+        return None, f"version-check-failed: {exc}"
+    if version != engine_version:
+        return None, f"stale-build: built {version}, expected {engine_version}"
+    for function in functions:
+        if not callable(getattr(module, function, None)):
+            return None, f"missing-function: {function}"
+    problem = stale_build_problem(crate, module)
+    return (None, problem) if problem else (module, "")
+
+
 @cache
 def _filter_scan_problem(module: ModuleType) -> str:
     """Check the unbound PyO3 method once per build, including in wheels without Rust sources."""

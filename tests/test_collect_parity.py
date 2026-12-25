@@ -72,7 +72,7 @@ def run_case(root: Path, output: Path, engine: str, mode: str = "fraud", *, cros
         stack.enter_context(patch.object(dt, "datetime", FixedDatetime))
         stack.enter_context(patch.object(time, "time", lambda: float(EPOCH)))
         stack.enter_context(patch.object(time, "perf_counter", lambda: 1.0))
-        for module in ("derived.stage", "derived.engine", "triage_rules.stage", "triage_rules.engine"):
+        for module in ("derived.engine", "triage_rules.stage", "triage_rules.engine"):
             stack.enter_context(patch(f"rapidtriage.core.{module}.time", fixed_timers))
         stack.enter_context(patch("rapidtriage.core.run.memory.current_memory_rss_bytes", lambda: 4096))
         stack.enter_context(patch("rapidtriage.core.run.plan.owner.boot_id", lambda: 1))

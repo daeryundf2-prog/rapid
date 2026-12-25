@@ -12,7 +12,7 @@ from pathlib import Path
 
 from ....core.sqlite_snapshot import sqlite_snapshot_reference
 from ..._markup import strip_certain_tags
-from ..._shared import mapping_field, read_prefix
+from ..._shared import mapping_field, read_prefix, sqlite_table_names
 from ..common import open_sqlite_snapshot
 
 UNIX_EPOCH = dt.datetime(1970, 1, 1, tzinfo=dt.timezone.utc)
@@ -49,12 +49,7 @@ def sqlite_schema_inventory(
     provenance: dict[str, object] = {}
     try:
         with open_sqlite_snapshot(path, provenance=provenance) as connection:
-            table_names = [
-                str(row[0])
-                for row in connection.execute(
-                    "SELECT name FROM sqlite_master WHERE type='table' AND name NOT LIKE 'sqlite!_%' ESCAPE '!' ORDER BY name"
-                ).fetchall()
-            ]
+            table_names = sqlite_table_names(connection)
             tables = []
             total_rows = 0
             for table_name in table_names[:max_tables]:

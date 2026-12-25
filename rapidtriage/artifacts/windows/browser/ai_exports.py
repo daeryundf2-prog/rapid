@@ -18,11 +18,7 @@ from ..._walk import sorted_evidence_files
 from ..common import isoformat_from_timestamp
 from .ai_export_rows import extract_ai_export_rows, parse_ai_export_payloads
 from .ai_storage import decode_storage_blob, deduplicate_conversation_rows
-from .ai_transcript import (
-    build_ai_transcript_summary,
-    count_direction,
-    summarize_ai_conversation_sources,
-)
+from .ai_transcript import ai_transcript_fields, build_ai_transcript_summary
 from .constants import (
     AI_EXPORT_ENTRY_SUFFIXES,
     AI_EXPORT_PATH_TERMS,
@@ -333,21 +329,7 @@ def build_ai_service_export_record(
         "user": str(profile.get("profile_name") or ""),
         "browser": "service-export",
         "profile": service,
-        "ai_conversation_candidate_count": len(conversation_rows),
-        "question_count": count_direction(conversation_rows, "question"),
-        "answer_count": count_direction(conversation_rows, "answer"),
-        "ai_service_counts": count_field(conversation_rows, "ai_service"),
-        "transcript_pair_count": transcript["pair_count"],
-        "complete_pair_count": transcript["complete_pair_count"],
-        "orphan_question_count": transcript["orphan_question_count"],
-        "orphan_answer_count": transcript["orphan_answer_count"],
-        "transcript_completeness_score": transcript["completeness_score"],
-        "transcript_validation_status": transcript["validation_status"],
-        "pairing_confidence_summary": transcript["pairing_confidence_summary"],
-        "source_storage_summary": summarize_ai_conversation_sources(conversation_rows),
-        "transcript_validation_checks": validation_checks,
-        "conversation_candidates": conversation_rows,
-        "transcript_pairs": transcript["pairs"],
+        **ai_transcript_fields(conversation_rows, transcript, validation_checks),
         "privacy_legal_warning": BROWSER_PRIVACY_WARNING,
         "legal_limitations": [BROWSER_PRIVACY_WARNING, AI_EXPORT_READ_LIMITATION],
         "conversation_limit_reached": conversation_limit_reached,

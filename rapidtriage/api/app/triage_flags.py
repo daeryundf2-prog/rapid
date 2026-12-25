@@ -23,13 +23,11 @@ Flags with a grade other than A/B/C are skipped and counted (``flags_join.skippe
 
 from __future__ import annotations
 
-import datetime as dt
 import json
 import threading
 import time
 from array import array
 from bisect import bisect_left
-from collections import OrderedDict
 from collections.abc import Callable, Iterable, Iterator, Mapping, Sequence
 from dataclasses import dataclass, field
 from functools import cache
@@ -38,15 +36,14 @@ from pathlib import Path
 from fastapi import HTTPException
 
 from ...core.triage_rules import GRADE_RANK, GRADES, load_catalog
-from ...core.triage_rules.engine import FLAGS_FILE_NAME, SUMMARY_FILE_NAME
+from ...core.triage_rules.engine import FLAGS_FILE_NAME
 from ...core.triage_rules.stage import TRIAGE_ANALYSIS_KIND
 from .analyses import (
-    ANALYSIS_ID_PATTERN,
-    ANALYSIS_RUNNER,
     TERMINAL_HOOKS,
     analyses_root,
+    completed_sets,
 )
-from .helpers import read_json_object
+from .index_cache import SingleFlightIndexCache
 from .jsonl_records import iter_artifact_records, iter_records_at
 
 INDEX_CACHE_MAX_RUNS = 4
@@ -56,7 +53,6 @@ GRADE_ERROR = "flag_grade는 A, B, C 중 하나여야 합니다"
 NO_SOURCE_REASON = "특이사항 결과가 없습니다. 분석 작업에서 '특이사항(triage-flags)'을 실행하세요."
 FLAG_ID_MAX = 64
 FLAG_FILTER_MAX = 50
-JOINABLE_STATUSES = frozenset({"completed", "partial"})
 PARTIAL_REASON = "특이사항이 일부만 계산되었습니다: 끝까지 읽지 못한 소스({sources})의 나머지 행에는 특이사항이 표시되지 않습니다"
 
 
@@ -70,7 +66,6 @@ class KindFlags:
 
 @dataclass
 class FlagsIndex:
-    key: tuple[object, ...]
     kinds: dict[str, KindFlags]
     skipped_flags: int = 0
 
@@ -107,7 +102,7 @@ class FlagsIndex:
         return data.best.get(record_index, len(GRADES)) if data is not None else len(GRADES)
 
 
-def build_flags_index(key: tuple[object, ...], path: Path) -> FlagsIndex:
+def build_flags_index(path: Path) -> FlagsIndex:
     kinds: dict[str, KindFlags] = {}
     grade_lists: dict[str, dict[str, list[int]]] = {}
     rule_lists: dict[str, dict[str, list[int]]] = {}
@@ -140,54 +135,18 @@ def build_flags_index(key: tuple[object, ...], path: Path) -> FlagsIndex:
     for kind, data in kinds.items():
         data.by_grade = {grade: array("q", sorted(set(items))) for grade, items in grade_lists.get(kind, {}).items()}
         data.by_rule = {rule_id: array("q", sorted(set(items))) for rule_id, items in rule_lists.get(kind, {}).items()}
-    return FlagsIndex(key=key, kinds=kinds, skipped_flags=skipped)
+    return FlagsIndex(kinds=kinds, skipped_flags=skipped)
 
 
-class FlagsIndexCache:
-    """One index per run output dir, built single-flight per key (concurrent requests wait for one build)."""
-
-    def __init__(self, *, max_runs: int = INDEX_CACHE_MAX_RUNS) -> None:
-        self._max_runs = max_runs
-        self._lock = threading.Lock()
-        self._by_run: OrderedDict[str, FlagsIndex] = OrderedDict()
-        self._building: dict[tuple[object, ...], threading.Event] = {}
-        self.builds = 0
-
-    def clear(self) -> None:
-        with self._lock:
-            self._by_run.clear()
+class FlagsIndexCache(SingleFlightIndexCache[FlagsIndex]):
+    """One index per run output dir, single-flight per key."""
 
     def get(self, run_key: str, source_id: str, path: Path) -> FlagsIndex:
         stat = path.stat()
-        key = (run_key, source_id, stat.st_size, stat.st_mtime_ns)
-        while True:
-            with self._lock:
-                cached = self._by_run.get(run_key)
-                if cached is not None and cached.key == key:
-                    self._by_run.move_to_end(run_key)
-                    return cached
-                waiting = self._building.get(key)
-                if waiting is None:
-                    done = threading.Event()
-                    self._building[key] = done
-                    break
-            waiting.wait()
-        try:
-            index = build_flags_index(key, path)
-            with self._lock:
-                self.builds += 1
-                self._by_run[run_key] = index
-                self._by_run.move_to_end(run_key)
-                while len(self._by_run) > self._max_runs:
-                    self._by_run.popitem(last=False)
-            return index
-        finally:
-            with self._lock:
-                self._building.pop(key, None)
-            done.set()
+        return self.get_or_build((run_key, source_id, stat.st_size, stat.st_mtime_ns), lambda: build_flags_index(path))
 
 
-FLAGS_INDEX_CACHE = FlagsIndexCache()
+FLAGS_INDEX_CACHE = FlagsIndexCache(INDEX_CACHE_MAX_RUNS)
 
 
 def clear_flags_index_cache() -> None:
@@ -195,14 +154,6 @@ def clear_flags_index_cache() -> None:
 
 
 # --- source -------------------------------------------------------------------
-
-
-def _moment(value: object) -> dt.datetime:
-    try:
-        moment = dt.datetime.fromisoformat(str(value))
-    except ValueError:
-        return dt.datetime.min.replace(tzinfo=dt.timezone.utc)
-    return moment if moment.tzinfo else moment.replace(tzinfo=dt.timezone.utc)
 
 
 SOURCE_CACHE_TTL_SECONDS = 2.0
@@ -236,42 +187,12 @@ def flag_sources(output_dir: Path) -> list[dict[str, object]]:
         cached = _SOURCE_CACHE.get(key)
         if cached is not None and cached[0] > now and cached[1] == stamp:
             return list(cached[2])
-    found = _scan_flag_sources(Path(output_dir))
+    found = completed_sets(Path(output_dir), TRIAGE_ANALYSIS_KIND, required_file=FLAGS_FILE_NAME)
     with _SOURCE_CACHE_LOCK:
         if len(_SOURCE_CACHE) >= SOURCE_CACHE_MAX_RUNS:
             _SOURCE_CACHE.pop(next(iter(_SOURCE_CACHE)))
         _SOURCE_CACHE[key] = (now + SOURCE_CACHE_TTL_SECONDS, stamp, found)
     return list(found)
-
-
-def _scan_flag_sources(output_dir: Path) -> list[dict[str, object]]:
-    """``{analysis_id, source, directory, generated_at, summary}`` per completed set, newest first.
-
-    The directory comes from the validated analysis id (never from a path in a state file).
-    """
-    found: list[dict[str, object]] = []
-    root = analyses_root(Path(output_dir))
-    for state in ANALYSIS_RUNNER.list_states(Path(output_dir)):
-        analysis_id = str(state.get("analysis_id") or "")
-        if state.get("kind") != TRIAGE_ANALYSIS_KIND or state.get("status") != "completed":
-            continue
-        if not ANALYSIS_ID_PATTERN.fullmatch(analysis_id):
-            continue
-        directory = root / analysis_id
-        summary = read_json_object(directory / SUMMARY_FILE_NAME)
-        if summary is None or summary.get("status") not in JOINABLE_STATUSES or not (directory / FLAGS_FILE_NAME).is_file():
-            continue
-        found.append(
-            {
-                "analysis_id": analysis_id,
-                "source": "run-stage" if (state.get("options") or {}).get("source") == "run-stage" else "analysis",
-                "directory": directory,
-                "generated_at": state.get("finished_at") or summary.get("generated_at"),
-                "summary": summary,
-            }
-        )
-    found.sort(key=lambda item: _moment(item.get("generated_at")), reverse=True)
-    return found
 
 
 @dataclass

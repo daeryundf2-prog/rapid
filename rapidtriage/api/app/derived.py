@@ -37,14 +37,12 @@ from ...core.derived.engine import (
     INDEX_SUFFIX,
     INDEX_VERSION,
     SEARCH_TEXT_CHARS,
-    SUMMARY_FILE_NAME,
     TABLE_LABELS,
     TABLES,
     search_text,
 )
 from ...core.derived.stage import DERIVED_ANALYSIS_KIND
-from .analyses import ANALYSIS_ID_PATTERN, ANALYSIS_RUNNER, analyses_root
-from .helpers import read_json_object
+from .analyses import completed_sets
 
 INDEX_CACHE_MAX = 8
 # Rows over all cached table indices (each row costs a few hundred bytes: value, search text, offsets).
@@ -56,7 +54,6 @@ MAX_LIMIT = 500
 MAX_QUERY_CHARS = 200
 MAX_VALUE_CHARS = 4096
 KIND_PATTERN = re.compile(r"^[A-Za-z0-9][A-Za-z0-9:_.-]{0,95}$")
-JOINABLE_STATUSES = frozenset({"completed", "partial"})
 NO_SOURCE_REASON = "통합 보기 결과가 없습니다. 처리 단계에서 '통합 보기(derived)' 분석을 실행하세요."
 SORT_ERROR = "sort는 count, first_seen, last_seen 중 하나여야 합니다"
 LIMIT_ERROR = f"limit는 1~{MAX_LIMIT} 사이의 정수여야 합니다"
@@ -65,31 +62,8 @@ STALE_CURSOR_ERROR = "after 커서가 이 정렬·결과와 맞지 않습니다(
 
 
 def derived_sources(output_dir: Path) -> list[dict[str, object]]:
-    """``{analysis_id, source, directory, generated_at, summary}`` per completed ``derived`` set, newest first."""
-    found: list[dict[str, object]] = []
-    root = analyses_root(Path(output_dir))
-    for state in ANALYSIS_RUNNER.list_states(Path(output_dir)):
-        analysis_id = str(state.get("analysis_id") or "")
-        if state.get("kind") != DERIVED_ANALYSIS_KIND or state.get("status") != "completed":
-            continue
-        if not ANALYSIS_ID_PATTERN.fullmatch(analysis_id):
-            continue
-        directory = root / analysis_id
-        summary = read_json_object(directory / SUMMARY_FILE_NAME)
-        if summary is None or summary.get("status") not in JOINABLE_STATUSES:
-            continue
-        options = state.get("options") if isinstance(state.get("options"), Mapping) else {}
-        found.append(
-            {
-                "analysis_id": analysis_id,
-                "source": "run-stage" if options.get("source") == "run-stage" else "analysis",
-                "directory": directory,
-                "generated_at": state.get("finished_at") or summary.get("generated_at"),
-                "summary": summary,
-            }
-        )
-    found.sort(key=lambda item: str(item.get("generated_at") or ""), reverse=True)
-    return found
+    """The completed ``derived`` sets of a run output, newest first."""
+    return completed_sets(output_dir, DERIVED_ANALYSIS_KIND)
 
 
 def source_info(source: Mapping[str, object]) -> dict[str, object]:

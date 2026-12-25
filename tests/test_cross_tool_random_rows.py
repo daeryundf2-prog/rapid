@@ -14,6 +14,7 @@ import random
 import unittest
 from collections import Counter
 from collections.abc import Callable
+from functools import partial
 from itertools import product
 from unittest import mock
 
@@ -21,11 +22,16 @@ from rapidtriage.core.cross_tool import (
     ese,
     event_logs,
     field_diff,
+    field_families,
     ntfs,
     registry,
     windows_activity,
 )
 from rapidtriage.core.cross_tool.comparison import compare_datasets
+from rapidtriage.core.cross_tool.field_families import (
+    compare_family_fields,
+    family_field_index,
+)
 
 ROUNDS = 250
 Row = dict[str, object]
@@ -42,18 +48,18 @@ FAMILIES: dict[str, tuple[Callable, Callable, Callable, Callable, tuple[str, ...
         {"key_path": ["HKLM/s/a", "HKLM/s/b"], "value_name": ["x", "y", "z"], "value_data": ["1", "2"], "cell_offset": [64, 128]},
     ),
     "ese": (
-        ese.ese_field_index, ese.ese_key_variants, ese.ese_normalized_fields, ese.compare_ese_fields,
+        partial(family_field_index, "ese"), ese.ese_key_variants, ese.ese_normalized_fields, partial(compare_family_fields, "ese"),
         ("row_id",),
         {"ese_family": ["srum"], "table_name": ["t", "u"], "row_id": [1, 2, 3], "item_path": ["/a", "/b"], "bytes_sent": [5, 6]},
     ),
     "usn": (
-        ntfs.usn_field_index, ntfs.usn_key_variants, ntfs.usn_normalized_fields, ntfs.compare_usn_fields,
+        partial(family_field_index, "usn"), ntfs.usn_key_variants, ntfs.usn_normalized_fields, partial(compare_family_fields, "usn"),
         ("usn", "record_cursor"),
         {"usn": [8, 16], "file_reference_number": [40, 41], "record_cursor": [0, 80], "file_name": ["a", "b"], "reason": ["r", "s"]},
     ),
     "execution_artifact": (
-        windows_activity.execution_artifact_field_index, windows_activity.execution_artifact_key_variants,
-        windows_activity.execution_artifact_normalized_fields, windows_activity.compare_execution_artifact_fields,
+        partial(family_field_index, "execution_artifact"), windows_activity.execution_artifact_key_variants,
+        windows_activity.execution_artifact_normalized_fields, partial(compare_family_fields, "execution_artifact"),
         (),
         {"artifact_family": ["bam"], "executable_path": ["/a", "/b"], "user_sid": ["s-1-5-1", "s-1-5-2"], "timestamp": ["1", "2", "3"]},
     ),
@@ -99,7 +105,7 @@ class RandomRowTests(unittest.TestCase):
             rng = random.Random(f"cross-tool {family}")
             for number in range(ROUNDS):
                 rapid, reference = self.rows(rng, columns)
-                module = event_logs if family == "record" else registry if family == "registry" else field_diff
+                module = event_logs if family == "record" else registry if family == "registry" else field_families
                 with mock.patch.object(module, "common_record_pairs", recorded):
                     result = compare({f"{family}_field_index": index(rapid)}, {f"{family}_field_index": index(reference)})
                 left, right = ([(frozen(fields_of(row)), set(keys_of(row))) for row in rows if keys_of(row)] for rows in (rapid, reference))

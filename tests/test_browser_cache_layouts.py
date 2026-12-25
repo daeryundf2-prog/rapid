@@ -14,8 +14,8 @@ import unittest
 from pathlib import Path
 
 from rapidtriage.artifacts.windows.browser_cache import (
-    CacheBudget,
     CacheEntryError,
+    EntryBudget,
     body_signature,
     content_disposition_filename,
     decode_blockfile_directory,
@@ -284,7 +284,7 @@ class BlockfileTests(unittest.TestCase):
         (self.directory / "index").write_bytes(bytes(index) + struct.pack(f"<{len(table)}I", *table))
         for number, image in self.files.items():
             (self.directory / f"data_{number}").write_bytes(bytes(image))
-        result = decode_blockfile_directory(self.directory, CacheBudget())
+        result = decode_blockfile_directory(self.directory, EntryBudget())
         return result.entries, result
 
     def entry(self, *, key: str = URL, meta: int = 0, body: int = 0, body_size: int = 0, rankings: int = 0, next_addr: int = 0) -> bytearray:

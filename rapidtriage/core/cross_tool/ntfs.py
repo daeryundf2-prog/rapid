@@ -2,7 +2,7 @@
 
 from __future__ import annotations
 
-from collections.abc import Mapping, Sequence
+from collections.abc import Mapping
 
 from .field_aliases import (
     MFT_FIELD_ALIASES,
@@ -10,8 +10,6 @@ from .field_aliases import (
     USN_FIELD_ALIASES,
     USN_STATE_REPLAY_FIELD_ALIASES,
 )
-from .field_diff import build_field_index, compare_ntfs_field_indexes
-from .limits import MAX_NTFS_FIELD_DIFF_ROWS, MAX_USN_STATE_REPLAY_FIELD_DIFF_ROWS
 from .normalize import (
     first_value,
     mft_path_value,
@@ -25,33 +23,6 @@ from .normalize import (
     ntfs_int_value,
     ntfs_path_value,
 )
-
-
-def mft_field_index(rows: Sequence[Mapping[str, object]]) -> dict[str, dict[str, str]]:
-    return build_field_index(
-        rows,
-        limit=MAX_NTFS_FIELD_DIFF_ROWS,
-        key_variants=mft_key_variants,
-        normalized_fields=mft_normalized_fields,
-    )
-
-
-def usn_field_index(rows: Sequence[Mapping[str, object]]) -> dict[str, dict[str, str]]:
-    return build_field_index(
-        rows,
-        limit=MAX_NTFS_FIELD_DIFF_ROWS,
-        key_variants=usn_key_variants,
-        normalized_fields=usn_normalized_fields,
-    )
-
-
-def usn_state_replay_field_index(rows: Sequence[Mapping[str, object]]) -> dict[str, dict[str, str]]:
-    return build_field_index(
-        rows,
-        limit=MAX_USN_STATE_REPLAY_FIELD_DIFF_ROWS,
-        key_variants=usn_state_replay_key_variants,
-        normalized_fields=usn_state_replay_normalized_fields,
-    )
 
 
 def mft_key_variants(row: Mapping[str, object]) -> list[str]:
@@ -163,45 +134,3 @@ def usn_state_replay_normalized_fields(row: Mapping[str, object]) -> dict[str, s
         if value:
             fields[canonical] = value
     return fields
-
-
-def compare_mft_fields(
-    rapid_dataset: Mapping[str, object],
-    reference_dataset: Mapping[str, object],
-) -> dict[str, object]:
-    return compare_ntfs_field_indexes(
-        rapid_dataset,
-        reference_dataset,
-        index_key="mft_field_index",
-        mode="mft-record-field-diff",
-        key_name="mft_key",
-        row_limit=MAX_NTFS_FIELD_DIFF_ROWS,
-    )
-
-
-def compare_usn_fields(
-    rapid_dataset: Mapping[str, object],
-    reference_dataset: Mapping[str, object],
-) -> dict[str, object]:
-    return compare_ntfs_field_indexes(
-        rapid_dataset,
-        reference_dataset,
-        index_key="usn_field_index",
-        mode="usn-journal-field-diff",
-        key_name="usn_key",
-        row_limit=MAX_NTFS_FIELD_DIFF_ROWS,
-    )
-
-
-def compare_usn_state_replay_fields(
-    rapid_dataset: Mapping[str, object],
-    reference_dataset: Mapping[str, object],
-) -> dict[str, object]:
-    return compare_ntfs_field_indexes(
-        rapid_dataset,
-        reference_dataset,
-        index_key="usn_state_replay_field_index",
-        mode="usn-state-replay-field-diff",
-        key_name="usn_state_replay_key",
-        row_limit=MAX_USN_STATE_REPLAY_FIELD_DIFF_ROWS,
-    )

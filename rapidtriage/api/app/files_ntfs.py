@@ -68,6 +68,7 @@ from pathlib import Path
 from ...core.files import deletion_state_for
 from ...core.ntfs_timestamps import FULL_PATH_STATUS
 from .analyses import ANALYSIS_RUNNER, ROWS_FILE_NAME, RunScope, analyses_root
+from .index_cache import SingleFlightIndexCache
 from .jsonl_records import parse_record_line
 
 # Time fields packed per entry: merged (as written by the analysis), $SI, $FN.
@@ -222,55 +223,16 @@ def build_ntfs_index(key: tuple[str, str, int, int], rows_path: Path) -> NtfsInd
     return NtfsIndex(key=key, entries=entries, top_level=frozenset(top_level), ambiguous=ambiguous)
 
 
-class NtfsIndexCache:
-    """One index per run, built single-flight per key."""
-
-    def __init__(self, *, max_runs: int = INDEX_CACHE_MAX_RUNS) -> None:
-        self._max_runs = max_runs
-        self._lock = threading.Lock()
-        self._by_run: OrderedDict[str, NtfsIndex] = OrderedDict()
-        self._building: dict[tuple[str, str, int, int], threading.Event] = {}
-        self.builds = 0  # observable for tests
-
-    def clear(self) -> None:
-        with self._lock:
-            self._by_run.clear()
+class NtfsIndexCache(SingleFlightIndexCache[NtfsIndex]):
+    """One index per run (a newer analysis replaces the older one), single-flight per key."""
 
     def get(self, run_id: str, analysis_id: str, rows_path: Path) -> NtfsIndex:
         stat = rows_path.stat()
         key = (run_id, analysis_id, stat.st_size, stat.st_mtime_ns)
-        while True:
-            with self._lock:
-                cached = self._by_run.get(run_id)
-                if cached is not None and cached.key == key:
-                    self._by_run.move_to_end(run_id)
-                    return cached
-                waiting = self._building.get(key)
-                if waiting is None:
-                    done = threading.Event()
-                    self._building[key] = done
-                    break
-            waiting.wait()
-        try:
-            index = build_ntfs_index(key, rows_path)
-            with self._lock:
-                self.builds += 1
-                self._by_run[run_id] = index  # replaces (evicts) an older analysis of the run
-                self._by_run.move_to_end(run_id)
-                while len(self._by_run) > self._max_runs:
-                    self._by_run.popitem(last=False)
-            return index
-        finally:
-            with self._lock:
-                self._building.pop(key, None)
-            done.set()
-
-    def cached_keys(self) -> list[tuple[str, str, int, int]]:
-        with self._lock:
-            return [index.key for index in self._by_run.values()]
+        return self.get_or_build(key, lambda: build_ntfs_index(key, rows_path))
 
 
-NTFS_INDEX_CACHE = NtfsIndexCache()
+NTFS_INDEX_CACHE = NtfsIndexCache(INDEX_CACHE_MAX_RUNS)
 _PREFIX_LOCK = threading.Lock()
 _PREFIX_CACHE: OrderedDict[tuple[object, ...], tuple[str | None, str]] = OrderedDict()
 

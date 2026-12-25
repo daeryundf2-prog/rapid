@@ -20,13 +20,14 @@ from rapidtriage.artifacts.windows.browser import (
     collect_chromium_web_storage_rows,
     web_storage_value_fields,
 )
+from rapidtriage.artifacts.windows.browser_cache import EntryBudget
 from rapidtriage.artifacts.windows.browser_webstorage import (
     INDEXEDDB,
     LOCAL_STORAGE,
+    MAX_WEB_STORAGE_ENTRIES,
     MAX_WEB_STORAGE_V8_STRINGS,
     MAX_WEB_STORAGE_VALUE_CHARS,
     SESSION_STORAGE,
-    WebStorageBudget,
     decode_web_storage_directory,
     origin_from_identifier,
     origin_from_indexeddb_directory,
@@ -82,7 +83,7 @@ def session_storage_store(profile: Path, records: list[tuple[bytes, int, bytes |
 
 
 def decode(directory: Path, store_kind: str, cap: int = 1000):
-    return decode_web_storage_directory(directory, store_kind, WebStorageBudget(cap))
+    return decode_web_storage_directory(directory, store_kind, EntryBudget(cap))
 
 
 def entries_by_key(result) -> dict[str, dict[str, object]]:
@@ -276,7 +277,7 @@ class SessionStorageDecodeTests(unittest.TestCase):
             context = BrowserRowContext(provider="p", user="demo", browser="chrome", profile="Default")
             entries = {
                 row.details["storage_key"]: row.details
-                for row in collect_chromium_web_storage_rows(context, profile, WebStorageBudget(5))
+                for row in collect_chromium_web_storage_rows(context, profile, EntryBudget(5))
                 if row.artifact_type == "browser-web-storage-entry"
             }
         candidate = entries["draft"]
@@ -398,7 +399,7 @@ class CapTests(unittest.TestCase):
         with tempfile.TemporaryDirectory() as tmp:
             profile = Path(tmp)
             local_storage_store(profile, records)
-            budget = WebStorageBudget(10)
+            budget = EntryBudget(10)
             context = BrowserRowContext(provider="p", user="analyst", browser="chrome", profile="Default")
             rows = [record.to_dict() for record in collect_chromium_web_storage_rows(context, profile, budget)]
         self.assertTrue(budget.capped)
@@ -444,7 +445,7 @@ class CapTests(unittest.TestCase):
             for index in range(405):
                 (directory / f"{index:06d}.ldb").write_bytes(payload)
             context = BrowserRowContext(provider="p", user="analyst", browser="chrome", profile="Default")
-            rows = [record.to_dict() for record in collect_chromium_web_storage_rows(context, profile, WebStorageBudget())]
+            rows = [record.to_dict() for record in collect_chromium_web_storage_rows(context, profile, EntryBudget(MAX_WEB_STORAGE_ENTRIES))]
         origins = [row for row in rows if row["artifact_type"] == "browser-web-storage-origin"]
         errors = [row for row in rows if row["artifact_type"] == "browser-parse-error"]
         self.assertTrue(origins[0]["details"]["files_truncated"])
@@ -501,7 +502,7 @@ class SecretHandlingTests(unittest.TestCase):
                 ],
             )
             context = BrowserRowContext(provider="p", user="analyst", browser="chrome", profile="Default")
-            rows = [record.to_dict() for record in collect_chromium_web_storage_rows(context, profile, WebStorageBudget())]
+            rows = [record.to_dict() for record in collect_chromium_web_storage_rows(context, profile, EntryBudget(MAX_WEB_STORAGE_ENTRIES))]
         entries = [row for row in rows if row["artifact_type"] == "browser-web-storage-entry"]
         self.assertEqual(len(entries), 2)
         for row in entries:

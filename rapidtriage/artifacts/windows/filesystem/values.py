@@ -102,16 +102,6 @@ def extract_utf16_strings(blob: bytes, *, min_chars: int = 4, limit: int = 250) 
     return list(strings)
 
 
-def extract_path_candidates(strings: list[str]) -> list[str]:
-    candidates: list[str] = []
-    for value in strings:
-        for match in WINDOWS_PATH_RE.finditer(value):
-            candidate = match.group(0).rstrip(".,);]")
-            if candidate not in candidates:
-                candidates.append(candidate)
-    return candidates
-
-
 def count_values(values: Iterable[object]) -> list[dict[str, object]]:
     counts: dict[str, int] = {}
     for value in values:

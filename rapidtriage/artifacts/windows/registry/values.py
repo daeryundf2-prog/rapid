@@ -4,7 +4,7 @@ from __future__ import annotations
 
 import datetime as dt
 
-from ..._shared import decode_utf16le_string
+from ..._shared import wide_text_strings
 from ..registry_depth import unescape_reg_string
 from .constants import MAX_HIVE_STRINGS
 
@@ -18,35 +18,13 @@ def clean_reg_value(value: object) -> str:
 
 
 def extract_utf16le_strings(blob: bytes, *, min_chars: int = 4) -> list[str]:
-    strings: list[str] = []
-    seen: set[str] = set()
-    for alignment in (0, 1):
-        start: int | None = None
-        cursor = alignment
-        while cursor + 1 < len(blob):
-            value = int.from_bytes(blob[cursor : cursor + 2], "little", signed=False)
-            printable = value in (9, 10, 13) or 32 <= value <= 0xD7FF or 0xE000 <= value <= 0xFFFD
-            if printable and value != 0:
-                if start is None:
-                    start = cursor
-            else:
-                if start is not None:
-                    text = decode_utf16le_string(blob[start:cursor])
-                    if len(text) >= min_chars and text not in seen:
-                        strings.append(text)
-                        seen.add(text)
-                        if len(strings) >= MAX_HIVE_STRINGS:
-                            return strings
-                    start = None
-            cursor += 2
-        if start is not None:
-            text = decode_utf16le_string(blob[start:cursor])
-            if len(text) >= min_chars and text not in seen:
-                strings.append(text)
-                seen.add(text)
-                if len(strings) >= MAX_HIVE_STRINGS:
-                    return strings
-    return strings
+    strings: dict[str, None] = {}
+    for start in (0, 1):
+        for text in wide_text_strings(blob, min_chars=min_chars, start=start):
+            strings.setdefault(text)
+            if len(strings) >= MAX_HIVE_STRINGS:
+                return list(strings)
+    return list(strings)
 
 
 def read_i32(blob: bytes, offset: int) -> int:

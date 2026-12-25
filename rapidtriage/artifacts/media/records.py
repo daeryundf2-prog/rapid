@@ -11,7 +11,7 @@ from ...core.hash_cache import compute_hashes_cached
 from ...core.image_io import IMAGE_MAX_SOURCE_BYTES
 from ...core.models import ArtifactRecord
 from ...core.submission import compute_hashes
-from .._shared import mapping_field, open_zone_labels
+from .._shared import int_or_none, mapping_field, open_zone_labels
 from .av_container import (
     build_waveform_preview,
     media_container_profile,
@@ -55,7 +55,6 @@ from .pixels import (
 )
 from .psd import psd_detail_fields
 from .structure import format_family, scan_image_structure
-from .values import parse_int
 
 
 def build_media_av_record(
@@ -310,8 +309,8 @@ def build_image_record(
     scan_provenance: dict[str, object] = {}
     steganography_profile, authenticity_profile = image_byte_profiles(
         resolved,
-        width=parse_int(details.get("width")),
-        height=parse_int(details.get("height")),
+        width=int_or_none(details.get("width")),
+        height=int_or_none(details.get("height")),
         structure=structure,
         classification=classification,
         provenance=scan_provenance,

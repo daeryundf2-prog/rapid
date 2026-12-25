@@ -10,7 +10,7 @@ from typing import TYPE_CHECKING
 
 from ...core.evidence_json import evidence_json
 from ...core.models import ArtifactRecord
-from .._shared import JSON_READ_ERRORS, quote_sqlite_identifier
+from .._shared import JSON_READ_ERRORS, int_or_none, quote_sqlite_identifier
 from ..url_redaction import redact_url
 from .clients import (
     ClientInstance,
@@ -43,7 +43,6 @@ from .sqlite_schema import (
 from .values import (
     CloudSyncParseError,
     as_flag,
-    as_int,
     decode_text,
     epoch_to_iso,
     file_size,
@@ -305,7 +304,7 @@ def drivefs_items(collector: CloudSyncCollector, instance: ClientInstance, path:
             file_name=title or None,
             item_id=scalar(cells["id"]) if col["id"] else scalar(stable),
             stable_id=scalar(stable),
-            size=as_int(cells["size"]),
+            size=int_or_none(cells["size"]),
             timestamp=modified,
             timestamp_kind="cloud-modified" if modified else None,
             modified_at=modified,
@@ -364,7 +363,7 @@ def drivefs_mirror(collector: CloudSyncCollector, instance: ClientInstance, path
             path_basis="file-name-only",
             file_name=name or None,
             item_id=scalar(cells["id"]),
-            size=as_int(cells["size"]),
+            size=int_or_none(cells["size"]),
             timestamp=modified,
             timestamp_kind="cloud-modified" if modified else None,
             modified_at=modified,
@@ -409,7 +408,7 @@ def backup_sync_snapshot(collector: CloudSyncCollector, instance: ClientInstance
         if len(rows) >= MAX_FILE_ROWS_PER_SOURCE:
             instance.unparsed.append(f"{path.name}/{table}: 파일 행 상한 {MAX_FILE_ROWS_PER_SOURCE:,}건에서 중단")
             break
-        if as_int(cells["type"]) == 0:
+        if int_or_none(cells["type"]) == 0:
             continue  # doc_type 0 = folder in Backup and Sync snapshots
         name = str(cells["name"] or "")
         segments, _top, cut = chain_from_parent(parents.get(cells["id"]), parents, names, chains)
@@ -428,7 +427,7 @@ def backup_sync_snapshot(collector: CloudSyncCollector, instance: ClientInstance
             path_truncated=cut or None,
             file_name=name or None,
             item_id=scalar(cells["id"]),
-            size=as_int(cells["size"]),
+            size=int_or_none(cells["size"]),
             timestamp=modified,
             timestamp_kind="cloud-modified" if modified else None,
             modified_at=modified,

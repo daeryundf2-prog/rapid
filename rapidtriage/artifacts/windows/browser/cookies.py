@@ -3,7 +3,7 @@
 from __future__ import annotations
 
 import sqlite3
-from collections.abc import Sequence
+from collections.abc import Callable, Sequence
 from pathlib import Path
 
 from ....core.models import ArtifactRecord
@@ -92,43 +92,56 @@ def chromium_cookie_reader(context: BrowserRowContext):
     return reader
 
 
-def analytics_cookie_record(
+def _analytics_cookie_rows(
     context: BrowserRowContext,
+    connection: sqlite3.Connection,
     source: Path,
     *,
+    table: str,
     host: str,
-    name: str,
     value: str,
-    encrypted: bool,
-    created_at: str | None,
-    source_table: str,
-    source_row_id: object,
-) -> ArtifactRecord:
-    """One ``browser-analytics-cookie`` row: only the allow-listed GA fields (no client ID, R5 §2)."""
-    if value:
-        fields = parse_analytics_cookie(name, value)
-    else:
-        fields = {"value_status": "encrypted-not-read" if encrypted else "empty"}
-    timestamp, kind = analytics_row_time(fields)
-    return browser_row_record(
-        context,
-        "browser-analytics-cookie",
-        source,
-        timestamp=timestamp or created_at,
-        timestamp_kind=kind or "cookie-created",
-        source_table=source_table,
-        source_row_id=source_row_id,
-        fields={
-            "parser": ANALYTICS_PARSER,
-            "parser_version": ANALYTICS_PARSER_VERSION,
-            "recovery_method": "parsed",
-            "host": host,
-            "cookie_name": name,
-            "cookie_created_at": created_at,
-            **fields,
-            "client_id_policy": CLIENT_ID_POLICY,
-        },
+    encrypted_length: str,
+    created: str,
+    created_to_iso: Callable[[object], str | None],
+) -> list[ArtifactRecord]:
+    """``browser-analytics-cookie`` rows: only the allow-listed GA fields (no client ID, R5 §2). ``host`` to
+    ``created`` are the SQL expressions of one cookie table."""
+    marks = ", ".join("?" for _ in ANALYTICS_COOKIE_NAMES)
+    records = []
+    query = (
+        f"SELECT rowid AS source_rowid, {host} AS host, name, {value} AS value, {encrypted_length} AS encrypted_length, "
+        f"{created} AS created FROM {table} WHERE name IN ({marks}) ORDER BY rowid LIMIT {MAX_ANALYTICS_COOKIE_ROWS}"
     )
+    for row in connection.execute(query, ANALYTICS_COOKIE_NAMES):
+        name = str(row["name"] or "")
+        if row["value"] and isinstance(row["value"], str):
+            fields = parse_analytics_cookie(name, row["value"])
+        else:
+            fields = {"value_status": "encrypted-not-read" if row["encrypted_length"] else "empty"}
+        timestamp, kind = analytics_row_time(fields)
+        created_at = created_to_iso(row["created"])
+        records.append(
+            browser_row_record(
+                context,
+                "browser-analytics-cookie",
+                source,
+                timestamp=timestamp or created_at,
+                timestamp_kind=kind or "cookie-created",
+                source_table=table,
+                source_row_id=browser_int(row["source_rowid"]),
+                fields={
+                    "parser": ANALYTICS_PARSER,
+                    "parser_version": ANALYTICS_PARSER_VERSION,
+                    "recovery_method": "parsed",
+                    "host": str(row["host"] or ""),
+                    "cookie_name": name,
+                    "cookie_created_at": created_at,
+                    **fields,
+                    "client_id_policy": CLIENT_ID_POLICY,
+                },
+            )
+        )
+    return records
 
 
 def chromium_analytics_cookie_rows(
@@ -138,31 +151,17 @@ def chromium_analytics_cookie_rows(
     only in ``encrypted_value`` is reported as present, never decrypted."""
     if "name" not in columns or "host_key" not in columns:
         return []
-    value = "value" if "value" in columns else "'' AS value"
-    encrypted = "length(encrypted_value) AS encrypted_length" if "encrypted_value" in columns else "0 AS encrypted_length"
-    created = "creation_utc" if "creation_utc" in columns else "NULL AS creation_utc"
-    marks = ", ".join("?" for _ in ANALYTICS_COOKIE_NAMES)
-    records = []
-    query = (
-        f"SELECT rowid AS source_rowid, host_key, name, {value}, {encrypted}, {created} FROM cookies "
-        f"WHERE name IN ({marks}) ORDER BY rowid LIMIT {MAX_ANALYTICS_COOKIE_ROWS}"
+    return _analytics_cookie_rows(
+        context,
+        connection,
+        source,
+        table="cookies",
+        host="host_key",
+        value="value" if "value" in columns else "''",
+        encrypted_length="length(encrypted_value)" if "encrypted_value" in columns else "0",
+        created="creation_utc" if "creation_utc" in columns else "NULL",
+        created_to_iso=webkit_micros_to_iso,
     )
-    for row in connection.execute(query, ANALYTICS_COOKIE_NAMES):
-        raw = row["value"]
-        records.append(
-            analytics_cookie_record(
-                context,
-                source,
-                host=str(row["host_key"] or ""),
-                name=str(row["name"] or ""),
-                value=raw if isinstance(raw, str) else "",
-                encrypted=bool(row["encrypted_length"] or 0),
-                created_at=webkit_micros_to_iso(row["creation_utc"]),
-                source_table="cookies",
-                source_row_id=browser_int(row["source_rowid"]),
-            )
-        )
-    return records
 
 
 def firefox_analytics_cookie_rows(
@@ -171,29 +170,17 @@ def firefox_analytics_cookie_rows(
     """GA cookies (``__utma`` / ``__utmz`` / ``_ga``) of a Firefox ``moz_cookies`` table."""
     if not {"name", "host", "value"} <= set(columns):
         return []
-    created = "creationTime" if "creationTime" in columns else "NULL AS creationTime"
-    marks = ", ".join("?" for _ in ANALYTICS_COOKIE_NAMES)
-    records = []
-    query = (
-        f"SELECT rowid AS source_rowid, host, name, value, {created} FROM moz_cookies "
-        f"WHERE name IN ({marks}) ORDER BY rowid LIMIT {MAX_ANALYTICS_COOKIE_ROWS}"
+    return _analytics_cookie_rows(
+        context,
+        connection,
+        source,
+        table="moz_cookies",
+        host="host",
+        value="value",
+        encrypted_length="0",
+        created="creationTime" if "creationTime" in columns else "NULL",
+        created_to_iso=unix_micros_to_iso,
     )
-    for row in connection.execute(query, ANALYTICS_COOKIE_NAMES):
-        raw = row["value"]
-        records.append(
-            analytics_cookie_record(
-                context,
-                source,
-                host=str(row["host"] or ""),
-                name=str(row["name"] or ""),
-                value=raw if isinstance(raw, str) else "",
-                encrypted=False,
-                created_at=unix_micros_to_iso(row["creationTime"]),
-                source_table="moz_cookies",
-                source_row_id=browser_int(row["source_rowid"]),
-            )
-        )
-    return records
 
 
 def firefox_cookie_reader(context: BrowserRowContext):

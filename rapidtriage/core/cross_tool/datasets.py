@@ -7,18 +7,9 @@ import json
 from collections.abc import Iterable, Mapping, Sequence
 from pathlib import Path
 
-from .browser import browser_storage_field_index, browser_timeline_field_index
-from .ese import ese_field_index
 from .event_logs import record_field_index
+from .field_families import FIELD_FAMILIES, family_field_index
 from .limits import MAX_ROWS_PER_TOOL, CrossToolValidationError
-from .messaging import (
-    ai_transcript_field_index,
-    chat_app_field_index,
-    cloud_api_field_index,
-    cloud_export_field_index,
-    email_field_index,
-)
-from .mobile import mobile_app_field_index, mobile_export_field_index
 from .nested_rows import (
     flatten_mapping,
     nested_ai_transcript_rows,
@@ -32,16 +23,9 @@ from .nested_rows import (
     nested_mobile_export_rows,
     nested_usn_state_replay_rows,
 )
-from .ntfs import mft_field_index, usn_field_index, usn_state_replay_field_index
 from .registry import registry_field_index
 from .row_keys import candidate_keys
 from .trusted_manifest import file_integrity, infer_format
-from .windows_activity import (
-    execution_artifact_field_index,
-    os_account_field_index,
-    system_artifact_field_index,
-    user_activity_field_index,
-)
 
 
 def load_tool_dataset(name: str, path: Path) -> dict[str, object]:
@@ -67,23 +51,7 @@ def load_tool_dataset(name: str, path: Path) -> dict[str, object]:
         "sample_rows": rows[:5],
         "record_field_index": record_field_index(rows),
         "registry_field_index": registry_field_index(rows),
-        "mft_field_index": mft_field_index(rows),
-        "usn_field_index": usn_field_index(rows),
-        "usn_state_replay_field_index": usn_state_replay_field_index(rows),
-        "ese_field_index": ese_field_index(rows),
-        "os_account_field_index": os_account_field_index(rows),
-        "execution_artifact_field_index": execution_artifact_field_index(rows),
-        "user_activity_field_index": user_activity_field_index(rows),
-        "system_artifact_field_index": system_artifact_field_index(rows),
-        "browser_storage_field_index": browser_storage_field_index(rows),
-        "browser_timeline_field_index": browser_timeline_field_index(rows),
-        "ai_transcript_field_index": ai_transcript_field_index(rows),
-        "mobile_export_field_index": mobile_export_field_index(rows),
-        "mobile_app_field_index": mobile_app_field_index(rows),
-        "chat_app_field_index": chat_app_field_index(rows),
-        "email_field_index": email_field_index(rows),
-        "cloud_export_field_index": cloud_export_field_index(rows),
-        "cloud_api_field_index": cloud_api_field_index(rows),
+        **{f"{name}_field_index": family_field_index(name, rows) for name in FIELD_FAMILIES},
     }
 
 

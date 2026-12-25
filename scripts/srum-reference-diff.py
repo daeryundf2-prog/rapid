@@ -31,91 +31,41 @@ if hasattr(_sys.stderr, "reconfigure"):
 
 import argparse
 import hashlib
-import json
 import sys
-from collections import Counter
+from functools import partial
 from pathlib import Path
 
 REPO_ROOT = Path(__file__).resolve().parents[1]
 if str(REPO_ROOT) not in sys.path:
     sys.path.insert(0, str(REPO_ROOT))
 
-from rapidtriage.artifacts.windows.ese_native import EseDatabase
 from rapidtriage.artifacts.windows.srum_ese import decode_srudb_ese_catalog
-from scripts.ese_row_diff import canon_row, compare_table_rows
+from scripts.ese_row_diff import (
+    Row,
+    compare_table_rows,
+    rapid_tables,
+    trusted_tables,
+)
+from scripts.reference_rows import read_side, write_report
 
-MAX_COMPARE_ROWS_PER_TABLE = 250_000
+
+def add_identity(idmap: dict[int, str], table_name: str, row: Row) -> None:
+    if table_name == "SruDbIdMapTable" and row.get("IdType") == 0:
+        blob_value = row.get("IdBlob")
+        if isinstance(blob_value, bytes):
+            text = blob_value.decode("utf-16le", errors="ignore").strip("\x00").strip()
+            if text:
+                idmap[int(row.get("IdIndex") or 0)] = text
 
 
 def rapid_side(path: Path) -> dict[str, object]:
-    blob = path.read_bytes()
-    db = EseDatabase(blob)
-    tables: dict[str, dict[str, object]] = {}
     idmap: dict[int, str] = {}
-    for table in db.tables:
-        column_names = [column.name for column in table.columns]
-        datetime_columns = {column.name for column in table.columns if column.coltyp == 8}
-        rows: Counter[str] = Counter()
-        count = 0
-        truncated = False
-        for node, row, _markers in db.iter_table_rows(table):
-            if count >= MAX_COMPARE_ROWS_PER_TABLE:
-                truncated = True
-                break
-            rows[canon_row(row, column_names, datetime_columns)] += 1
-            count += 1
-            if table.name == "SruDbIdMapTable" and row.get("IdType") == 0:
-                blob_value = row.get("IdBlob")
-                if isinstance(blob_value, (bytes, bytearray)):
-                    text = bytes(blob_value).decode("utf-16le", errors="ignore").strip("\x00").strip()
-                    if text:
-                        idmap[int(row.get("IdIndex") or 0)] = text
-        tables[table.name] = {"rows": rows, "row_count": count, "truncated": truncated}
-    return {
-        "tables": tables,
-        "idmap": idmap,
-        "page_size": db.page_size,
-        "page_count": db.page_count,
-        "limitations": list(db.limitations),
-        "errors": list(db.errors),
-    }
+    return {**rapid_tables(path, partial(add_identity, idmap)), "idmap": idmap}
 
 
 def trusted_side(path: Path) -> dict[str, object]:
-    from dissect.esedb import EseDB
-
-    tables: dict[str, dict[str, object]] = {}
     idmap: dict[int, str] = {}
-    table_errors: list[dict[str, str]] = []
-    with path.open("rb") as handle:
-        db = EseDB(handle)
-        for table in db.tables():
-            name = table.name
-            column_names = list(table.column_names)
-            datetime_columns = {
-                column.name for column in table.columns if getattr(getattr(column, "type", None), "value", None) == 8
-            }
-            rows: Counter[str] = Counter()
-            count = 0
-            truncated = False
-            try:
-                for record in table.records():
-                    if count >= MAX_COMPARE_ROWS_PER_TABLE:
-                        truncated = True
-                        break
-                    row = {column: record.get(column) for column in column_names}
-                    rows[canon_row(row, column_names, datetime_columns)] += 1
-                    count += 1
-                    if name == "SruDbIdMapTable" and record.get("IdType") == 0:
-                        blob_value = record.get("IdBlob")
-                        if isinstance(blob_value, bytes):
-                            text = blob_value.decode("utf-16le", errors="ignore").strip("\x00").strip()
-                            if text:
-                                idmap[int(record.get("IdIndex") or 0)] = text
-            except Exception as exc:
-                table_errors.append({"name": name, "error": repr(exc)[:160]})
-            tables[name] = {"rows": rows, "row_count": count, "truncated": truncated}
-    return {"tables": tables, "idmap": idmap, "table_errors": table_errors}
+    return {**trusted_tables(path, partial(add_identity, idmap)), "idmap": idmap}
 
 
 def main(argv: list[str] | None = None) -> int:
@@ -128,17 +78,15 @@ def main(argv: list[str] | None = None) -> int:
     digest = hashlib.sha256(args.srudb.read_bytes()).hexdigest()
 
     errors: list[str] = []
-    try:
-        catalog = decode_srudb_ese_catalog(args.srudb)
-        rapid = rapid_side(args.srudb)
-    except Exception as exc:
-        errors.append(f"rapid: {exc!r}"[:200])
-        catalog, rapid = {}, {"tables": {}, "idmap": {}, "limitations": [], "errors": []}
-    try:
-        trusted = trusted_side(args.srudb)
-    except Exception as exc:
-        errors.append(f"trusted: {exc!r}"[:200])
-        trusted = {"tables": {}, "idmap": {}, "table_errors": []}
+    catalog, rapid = read_side(
+        "rapid",
+        lambda: (decode_srudb_ese_catalog(args.srudb), rapid_side(args.srudb)),
+        ({}, {"tables": {}, "idmap": {}, "limitations": [], "errors": []}),
+        errors,
+    )
+    trusted = read_side(
+        "trusted", lambda: trusted_side(args.srudb), {"tables": {}, "idmap": {}, "table_errors": []}, errors
+    )
 
     table_reports, matched_rows, trusted_total, rapid_total = compare_table_rows(rapid["tables"], trusted["tables"])
 
@@ -185,19 +133,13 @@ def main(argv: list[str] | None = None) -> int:
         },
         "errors": errors,
     }
-    args.output.parent.mkdir(parents=True, exist_ok=True)
-    args.output.write_text(json.dumps(report, ensure_ascii=False, indent=2) + "\n", encoding="utf-8")
-    if args.json:
-        print(json.dumps(report, ensure_ascii=False, indent=2))
-    else:
-        print(
-            f"tables={report['table_count_rapid']}/{report['table_count_trusted']} "
-            f"rows={rapid_total}/{trusted_total} matched={matched_rows} "
-            f"agreement={report['row_field_agreement']} "
-            f"idmap_recall={report['idmap']['recall']}"
-        )
-        print(f"-> {args.output}")
-    return 0
+    return write_report(
+        report, args.output, args.json,
+        f"tables={report['table_count_rapid']}/{report['table_count_trusted']} "
+        f"rows={rapid_total}/{trusted_total} matched={matched_rows} "
+        f"agreement={report['row_field_agreement']} "
+        f"idmap_recall={report['idmap']['recall']}",
+    )
 
 
 if __name__ == "__main__":

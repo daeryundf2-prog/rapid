@@ -26,7 +26,6 @@ CONVERTERS = {
     "generic": generic_values.filetime_to_iso,
     "kakaotalk": kakaotalk_windows.filetime_to_utc_iso,
     "browser-webcache": browser_webcache.filetime_iso,
-    "eventlog": eventlog_values.filetime_to_iso,
     "eventlog-100ns": eventlog_values.filetime_to_iso_100ns,
     "filesystem": filesystem_values.filetime_to_iso,
     "recent-files": recent_values.plausible_filetime_to_iso,

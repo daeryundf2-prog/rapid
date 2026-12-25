@@ -13,16 +13,11 @@ from .constants import (
     PARSER_VERSION,
     PROVIDER_NAME,
 )
-from .google_takeout import (
-    build_google_takeout_parser_manifest,
-    google_takeout_review_profile,
-)
-from .icloud_export import (
-    build_icloud_export_parser_manifest,
-    icloud_export_review_profile,
-)
+from .google_takeout import GOOGLE_TAKEOUT_ROW_PIVOTS, google_takeout_review_profile
+from .icloud_export import ICLOUD_EXPORT_ROW_PIVOTS, icloud_export_review_profile
 from .import_manifest import build_cloud_export_import_manifest
-from .m365_export import build_m365_export_parser_manifest, m365_export_review_profile
+from .m365_export import M365_EXPORT_ROW_PIVOTS, m365_export_review_profile
+from .parser_manifest import build_export_parser_manifest
 
 REVIEW_PROFILES: dict[str, tuple[Callable[..., dict[str, object]], str, str, str]] = {
     "google": (
@@ -44,10 +39,10 @@ REVIEW_PROFILES: dict[str, tuple[Callable[..., dict[str, object]], str, str, str
         "m365_row_pivot_present",
     ),
 }
-MANIFEST_BUILDERS: dict[str, Callable[..., dict[str, object]]] = {
-    "google": build_google_takeout_parser_manifest,
-    "apple-icloud": build_icloud_export_parser_manifest,
-    "microsoft-365": build_m365_export_parser_manifest,
+MANIFEST_ROW_FIELDS: dict[str, tuple[tuple[str, ...], str]] = {
+    "google": (GOOGLE_TAKEOUT_ROW_PIVOTS, "body_sha256"),
+    "apple-icloud": (ICLOUD_EXPORT_ROW_PIVOTS, "body_sha256"),
+    "microsoft-365": (M365_EXPORT_ROW_PIVOTS, "message_text_sha256"),
 }
 
 
@@ -117,7 +112,12 @@ def build_record(
     )
     detail_payload["cloud_export_import_manifest_hash"] = detail_payload["cloud_export_import_manifest"]["manifest_sha256"]
     if export:
-        manifest = MANIFEST_BUILDERS[family](
+        pivots, body_hash_field = MANIFEST_ROW_FIELDS[family]
+        manifest = build_export_parser_manifest(
+            export=export,
+            family_field=REVIEW_PROFILES[family][1],
+            pivots=pivots,
+            body_hash_field=body_hash_field,
             artifact_type=artifact_type,
             service=service,
             source_index=source_index,

@@ -9,14 +9,14 @@ from pathlib import Path
 
 from ....core.audit import compute_sha256
 from ....core.models import ArtifactRecord
-from ..._shared import mapping_field, read_prefix
+from ..._shared import mapping_field, read_prefix, unique_non_empty
 from ..._walk import sorted_evidence_files
 from ..common import isoformat_from_timestamp
 from ..thumbcache import DAMAGED_ENTRY_STATUSES as THUMBCACHE_DAMAGED_STATUSES
 from ..thumbcache import PARSER_VERSION as THUMBCACHE_PARSER_VERSION
 from ..thumbcache import parse_thumbcache_file
 from .constants import PROVIDER_NAME
-from .values import source_details, unique_preserve_order
+from .values import source_details
 
 
 def collect_explorer_cache_artifacts(root: Path) -> Iterable[ArtifactRecord]:
@@ -140,7 +140,7 @@ def build_explorer_cache_entry_records(
                         "correlate with file open evidence such as LNK, JumpList, ShellBags, MFT, and USN",
                     ],
                 },
-                "risk_flags": unique_preserve_order(
+                "risk_flags": unique_non_empty(
                     [
                         "explorer-cache-entry-candidate",
                         f"{cache_family}-cache-entry-candidate",
@@ -353,7 +353,7 @@ def build_thumbcache_entry_records(
                     "diff against a trusted thumbnail cache tool before report-grade conclusions",
                 ],
             },
-            "risk_flags": unique_preserve_order(
+            "risk_flags": unique_non_empty(
                 [
                     "thumbcache-entry",
                     f"{cache_family}-cache-entry",

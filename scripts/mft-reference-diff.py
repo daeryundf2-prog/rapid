@@ -40,6 +40,7 @@ from rapidtriage.artifacts.windows.filesystem import (
     parse_mft_record_headers,
 )
 from rapidtriage.core.audit import compute_sha256
+from scripts.reference_rows import write_report
 
 # Window size must stay under the parser's 5000-record cap; 4 MiB holds at
 # most 4096 records at 1024 bytes/record.
@@ -411,21 +412,15 @@ def main(argv: list[str] | None = None) -> int:
         },
     }
 
-    args.output.parent.mkdir(parents=True, exist_ok=True)
-    args.output.write_text(json.dumps(report, ensure_ascii=False, indent=2) + "\n", encoding="utf-8")
-    if args.json:
-        print(json.dumps(report, ensure_ascii=False, indent=2))
-    else:
-        cov = report["coverage"]
-        det = report["deleted_detection"]
-        print(f"inode coverage: {cov['inode_coverage']} ({common}/{cov['ils_inode_count']})")
-        print(
-            f"deleted detection: precision={det['precision']} recall={det['recall']} "
-            f"fpr={det['false_positive_rate']} agreement={det['flag_agreement']}"
-        )
-        print(f"path match: {report['path_agreement']['match_rate']}  size match: {report['size_agreement']['match_rate']}")
-        print(f"-> {args.output}")
-    return 0
+    cov = report["coverage"]
+    det = report["deleted_detection"]
+    return write_report(
+        report, args.output, args.json,
+        f"inode coverage: {cov['inode_coverage']} ({common}/{cov['ils_inode_count']})",
+        f"deleted detection: precision={det['precision']} recall={det['recall']} "
+        f"fpr={det['false_positive_rate']} agreement={det['flag_agreement']}",
+        f"path match: {report['path_agreement']['match_rate']}  size match: {report['size_agreement']['match_rate']}",
+    )
 
 
 if __name__ == "__main__":

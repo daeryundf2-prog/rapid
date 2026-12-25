@@ -5,12 +5,12 @@ from __future__ import annotations
 import hashlib
 from collections.abc import Mapping, Sequence
 
-from ..._shared import mapping_field
+from ..._shared import mapping_field, regex_candidates
 from .constants import MFT_RECORD_SCAN_LIMIT
 from .mft_attributes import parse_mft_attributes
 from .mft_timestamps import mft_timestamp_validation
 from .values import (
-    extract_path_candidates,
+    WINDOWS_PATH_RE,
     extract_utf16_strings,
     int_from,
     mapping_items,
@@ -136,7 +136,7 @@ def _parse_mft_record(blob: bytes, offset: int, volume_record_size: int | None) 
     used_size = int_from(blob, offset + 0x18, 4)
     sequence_validation = validate_mft_update_sequence(record_blob)
     repaired_record_blob, usa_fixup_application = apply_mft_update_sequence_fixup(record_blob)
-    path_candidates = extract_path_candidates(extract_utf16_strings(repaired_record_blob))
+    path_candidates = regex_candidates(extract_utf16_strings(repaired_record_blob), WINDOWS_PATH_RE)
     attributes = parse_mft_attributes(repaired_record_blob, first_attribute_offset, used_size)
     timestamp_validation = mft_timestamp_validation(attributes)
     validation_warnings = mft_validation_warnings(

@@ -10,7 +10,6 @@ from ..core.audit import audit_path_for, write_audit_record
 from ..core.carving import CarvingError, run_bounded_carving
 from ..core.cloud_api import CloudApiCollectionError, run_cloud_api_collection
 from ..core.collect_plan import CollectPlanError, build_collect_plan, run_collect_export
-from ..core.docs import write_result
 from ..core.e01_native import NativeImageError
 from ..core.input_root import resolve_input_root
 from ..core.ntfs_metadata import (
@@ -25,7 +24,7 @@ from ..core.vsc import (
         discover_vsc_snapshot_roots,
         extract_vsc_changes,
 )
-from .helpers import print_json, resolved_path
+from .helpers import print_json, resolved_path, write_audited_result
 
 
 def handle_cloud_collect(args: argparse.Namespace, parser: argparse.ArgumentParser, rule_set) -> int:
@@ -81,10 +80,8 @@ def handle_collect_plan(args: argparse.Namespace, parser: argparse.ArgumentParse
             payload = build_collect_plan(root, profile=args.profile, input_kind=args.input_kind)
         except CollectPlanError as exc:
             parser.error(str(exc))
-        write_result(payload, output)
-        audit_output = audit_path_for(output)
-        write_audit_record(
-            audit_output,
+        audit_output = write_audited_result(
+            payload, output,
             command="collect-plan",
             options={
                 "root": str(root),
@@ -138,10 +135,8 @@ def handle_collect_export(args: argparse.Namespace, parser: argparse.ArgumentPar
             )
         except CollectPlanError as exc:
             parser.error(str(exc))
-        write_result(payload, manifest_output)
-        audit_output = audit_path_for(manifest_output)
-        write_audit_record(
-            audit_output,
+        audit_output = write_audited_result(
+            payload, manifest_output,
             command="collect-export",
             options={
                 "root": str(root),
@@ -198,10 +193,8 @@ def handle_vsc_compare(args: argparse.Namespace, parser: argparse.ArgumentParser
             )
         except VscCompareError as exc:
             parser.error(str(exc))
-        write_result(payload, output)
-        audit_output = audit_path_for(output)
-        write_audit_record(
-            audit_output,
+        audit_output = write_audited_result(
+            payload, output,
             command="vsc-compare",
             options={
                 "current_root": str(current_root),
@@ -241,10 +234,8 @@ def handle_vsc_discover(args: argparse.Namespace, parser: argparse.ArgumentParse
             payload = discover_vsc_snapshot_roots(current_root, max_depth=args.max_depth)
         except VscCompareError as exc:
             parser.error(str(exc))
-        write_result(payload, output)
-        audit_output = audit_path_for(output)
-        write_audit_record(
-            audit_output,
+        audit_output = write_audited_result(
+            payload, output,
             command="vsc-discover",
             options={
                 "current_root": str(current_root),
@@ -288,10 +279,8 @@ def handle_vsc_extract(args: argparse.Namespace, parser: argparse.ArgumentParser
             )
         except VscCompareError as exc:
             parser.error(str(exc))
-        write_result(payload, output)
-        audit_output = audit_path_for(output)
-        write_audit_record(
-            audit_output,
+        audit_output = write_audited_result(
+            payload, output,
             command="vsc-extract",
             options={
                 "current_root": str(current_root),
@@ -401,10 +390,8 @@ def handle_ntfs_meta(args: argparse.Namespace, parser: argparse.ArgumentParser, 
             payload["parse"] = _run_ntfs_metadata_parse(payload)
 
         manifest_path = Path(str(payload["manifest_path"]))
-        write_result(payload, manifest_path)
-        audit_output = audit_path_for(manifest_path)
-        write_audit_record(
-            audit_output,
+        audit_output = write_audited_result(
+            payload, manifest_path,
             command="ntfs-meta",
             options={
                 "image": str(resolved_path(args.image)),

@@ -1,4 +1,4 @@
-"""Per-run LRU of explorer indexes, built single-flight per key (fs-tree, registry, media)."""
+"""Per-run LRU of explorer indexes, built single-flight per key (fs-tree, registry, media, NTFS join, triage flags)."""
 
 from __future__ import annotations
 
@@ -33,6 +33,10 @@ class SingleFlightIndexCache(Generic[IndexT]):
         """Build locks currently held or awaited (``0`` when idle)."""
         with self._lock:
             return len(self._build_locks)
+
+    def cached_keys(self) -> list[tuple[object, ...]]:
+        with self._lock:
+            return list(self._items)
 
     def get_or_build(self, key: tuple[object, ...], build: Callable[[], IndexT]) -> IndexT:
         with self._lock:

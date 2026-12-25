@@ -4,6 +4,8 @@ from __future__ import annotations
 
 from collections.abc import Sequence
 
+from ..filesystem.constants import NTFS_FILE_ATTRIBUTE_NAMES
+
 RECENT_ROOT = ("AppData", "Roaming", "Microsoft", "Windows", "Recent")
 PARSER_VERSION = "windows-recent-files-v11"
 MAX_JUMPLIST_INLINE_DESTINATIONS = 256
@@ -58,22 +60,8 @@ LNK_FLAG_NAMES = {
     0x02000000: "PreferEnvironmentPath",
     0x04000000: "KeepLocalIDListForUNCTarget",
 }
-LNK_FILE_ATTRIBUTE_NAMES = {
-    0x00000001: "READONLY",
-    0x00000002: "HIDDEN",
-    0x00000004: "SYSTEM",
-    0x00000010: "DIRECTORY",
-    0x00000020: "ARCHIVE",
-    0x00000040: "DEVICE",
-    0x00000080: "NORMAL",
-    0x00000100: "TEMPORARY",
-    0x00000200: "SPARSE_FILE",
-    0x00000400: "REPARSE_POINT",
-    0x00000800: "COMPRESSED",
-    0x00001000: "OFFLINE",
-    0x00002000: "NOT_CONTENT_INDEXED",
-    0x00004000: "ENCRYPTED",
-}
+# WHY: format of MS-SHLLINK 2.1.2: a link header stores the attribute bits up to ENCRYPTED, with the meaning NTFS gives them.
+LNK_FILE_ATTRIBUTE_NAMES = {bit: name for bit, name in NTFS_FILE_ATTRIBUTE_NAMES.items() if bit <= 0x4000}
 LNK_EXTRA_DATA_SIGNATURES = {
     0xA0000001: "EnvironmentVariableDataBlock",
     0xA0000002: "ConsoleDataBlock",

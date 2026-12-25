@@ -11,13 +11,6 @@ from .field_aliases import (
     SYSTEM_ARTIFACT_FIELD_ALIASES,
     USER_ACTIVITY_FIELD_ALIASES,
 )
-from .field_diff import build_field_index, compare_ntfs_field_indexes
-from .limits import (
-    MAX_EXECUTION_ARTIFACT_FIELD_DIFF_ROWS,
-    MAX_OS_ACCOUNT_FIELD_DIFF_ROWS,
-    MAX_SYSTEM_ARTIFACT_FIELD_DIFF_ROWS,
-    MAX_USER_ACTIVITY_FIELD_DIFF_ROWS,
-)
 from .normalize import (
     first_value,
     normalize_boolish,
@@ -33,15 +26,6 @@ from .normalize import (
     ntfs_path_value,
     registry_path_value,
 )
-
-
-def os_account_field_index(rows: Sequence[Mapping[str, object]]) -> dict[str, dict[str, str]]:
-    return build_field_index(
-        rows,
-        limit=MAX_OS_ACCOUNT_FIELD_DIFF_ROWS,
-        key_variants=os_account_key_variants,
-        normalized_fields=os_account_normalized_fields,
-    )
 
 
 def os_account_key_variants(row: Mapping[str, object]) -> list[str]:
@@ -92,15 +76,6 @@ def os_account_normalized_fields(row: Mapping[str, object]) -> dict[str, str]:
         if value:
             fields[canonical] = value
     return fields
-
-
-def execution_artifact_field_index(rows: Sequence[Mapping[str, object]]) -> dict[str, dict[str, str]]:
-    return build_field_index(
-        rows,
-        limit=MAX_EXECUTION_ARTIFACT_FIELD_DIFF_ROWS,
-        key_variants=execution_artifact_key_variants,
-        normalized_fields=execution_artifact_normalized_fields,
-    )
 
 
 def execution_artifact_key_variants(row: Mapping[str, object]) -> list[str]:
@@ -204,43 +179,6 @@ def infer_row_family(
     return ""
 
 
-def compare_os_account_fields(
-    rapid_dataset: Mapping[str, object],
-    reference_dataset: Mapping[str, object],
-) -> dict[str, object]:
-    return compare_ntfs_field_indexes(
-        rapid_dataset,
-        reference_dataset,
-        index_key="os_account_field_index",
-        mode="os-account-sam-security-system-field-diff",
-        key_name="os_account_key",
-        row_limit=MAX_OS_ACCOUNT_FIELD_DIFF_ROWS,
-    )
-
-
-def compare_execution_artifact_fields(
-    rapid_dataset: Mapping[str, object],
-    reference_dataset: Mapping[str, object],
-) -> dict[str, object]:
-    return compare_ntfs_field_indexes(
-        rapid_dataset,
-        reference_dataset,
-        index_key="execution_artifact_field_index",
-        mode="execution-artifact-amcache-shimcache-bam-dam-field-diff",
-        key_name="execution_artifact_key",
-        row_limit=MAX_EXECUTION_ARTIFACT_FIELD_DIFF_ROWS,
-    )
-
-
-def user_activity_field_index(rows: Sequence[Mapping[str, object]]) -> dict[str, dict[str, str]]:
-    return build_field_index(
-        rows,
-        limit=MAX_USER_ACTIVITY_FIELD_DIFF_ROWS,
-        key_variants=user_activity_key_variants,
-        normalized_fields=user_activity_normalized_fields,
-    )
-
-
 def user_activity_key_variants(row: Mapping[str, object]) -> list[str]:
     family = infer_user_activity_family(row)
     if not family:
@@ -314,29 +252,6 @@ def infer_user_activity_family(row: Mapping[str, object]) -> str:
         paths=("source_path", "path", "source_file", "sourcefile"),
         name_markers=markers,
         path_markers=markers,
-    )
-
-
-def compare_user_activity_fields(
-    rapid_dataset: Mapping[str, object],
-    reference_dataset: Mapping[str, object],
-) -> dict[str, object]:
-    return compare_ntfs_field_indexes(
-        rapid_dataset,
-        reference_dataset,
-        index_key="user_activity_field_index",
-        mode="user-activity-jumplist-shellbags-prefetch-lnk-field-diff",
-        key_name="user_activity_key",
-        row_limit=MAX_USER_ACTIVITY_FIELD_DIFF_ROWS,
-    )
-
-
-def system_artifact_field_index(rows: Sequence[Mapping[str, object]]) -> dict[str, dict[str, str]]:
-    return build_field_index(
-        rows,
-        limit=MAX_SYSTEM_ARTIFACT_FIELD_DIFF_ROWS,
-        key_variants=system_artifact_key_variants,
-        normalized_fields=system_artifact_normalized_fields,
     )
 
 
@@ -432,18 +347,4 @@ def infer_system_artifact_family(row: Mapping[str, object]) -> str:
             ("wer", r"[/-]wer[/-]|\.wer$|windows error reporting"),
             ("wmi", r"-wmi-|/wbem/repository|objects\.data"),
         ),
-    )
-
-
-def compare_system_artifact_fields(
-    rapid_dataset: Mapping[str, object],
-    reference_dataset: Mapping[str, object],
-) -> dict[str, object]:
-    return compare_ntfs_field_indexes(
-        rapid_dataset,
-        reference_dataset,
-        index_key="system_artifact_field_index",
-        mode="system-artifact-task-defender-firewall-wer-wmi-field-diff",
-        key_name="system_artifact_key",
-        row_limit=MAX_SYSTEM_ARTIFACT_FIELD_DIFF_ROWS,
     )
