@@ -24,6 +24,7 @@ from ..models import (
     CaseDbReviewBatchRequest,
     CaseDbReviewRequest,
 )
+from ..present_outputs import OUTPUTS_CHANGED, refuse_other_outputs, run_outputs_id
 from ..routes_review_tools import apply_review_tag_batch
 from ..run_review import (
     hidden_mark_versions,
@@ -83,6 +84,8 @@ def _resolve_run_locators(
             outputs if isinstance(outputs, dict) else {},
             output_dir=run_output_dir_or_none(job),
         )
+        if index.evidence_source_id is not None and not index.confirmed and any(target["collection"].strip() != "analysis" for target in located):
+            raise HTTPException(status_code=409, detail=OUTPUTS_CHANGED)
         return resolve_run_locator_targets(located, index.resolve)
 
 
@@ -131,6 +134,8 @@ def review_map(store: RunJobStore, run_id: str, *, limit: int, report: bool) -> 
         "run_id": run_id,
         "database": str(database_path),
         "case_id": case_id,
+        # WHY: provenance: the first verdict makes the case DB; it has to name the files its row was read from, too.
+        "outputs_id": run_outputs_id(job),
         "exists": database_path.is_file(),
         "marks": [],
         "truncated": False,
@@ -146,11 +151,13 @@ def review_map(store: RunJobStore, run_id: str, *, limit: int, report: bool) -> 
         try:
             located_outputs = outputs if isinstance(outputs, dict) else {}
             output_dir = run_output_dir_or_none(job)
+            index = RunLocatorIndex(connection, case_id, located_outputs, output_dir=output_dir)
+            payload["outputs_confirmed"] = index.confirmed
             marks, truncated = review_map_entries(
-                connection, case_id, located_outputs, limit=limit, output_dir=output_dir, report=report
+                connection, case_id, located_outputs, limit=limit, output_dir=output_dir, report=report, index=index
             )
             hidden, hidden_truncated = hidden_mark_versions(
-                connection, case_id, located_outputs, limit=limit, output_dir=output_dir
+                connection, case_id, limit=limit, index=index
             )
         finally:
             connection.close()
@@ -171,6 +178,8 @@ def mark_review_batch(
 ) -> dict[str, object]:
     """Apply one review-batch request: tags by id, console marks, or a plain batch."""
     try:
+        if request.outputs_id and request.run_id:
+            refuse_other_outputs(get_finished_job(store, request.run_id), request.outputs_id)
         database = open_request_case_database(request.database)
         targets, located = split_batch_targets(request.targets)
         if located:

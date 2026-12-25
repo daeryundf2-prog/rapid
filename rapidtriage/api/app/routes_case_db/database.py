@@ -37,6 +37,7 @@ from ..models import (
     CaseDbSearchRequest,
     RunCaseDbEnsureRequest,
 )
+from ..present_outputs import run_outputs_id
 
 RUN_OUTPUT_REFUSED = (
     f"run_output 경로를 쓸 수 없습니다: 출력 루트({ANALYSIS_OUTPUT_ROOTS_ENV}) 안, 증거 루트 밖에 있는 "
@@ -183,6 +184,7 @@ def ensure_case_database(
             "database": str(database_path),
             "case_id": case_id,
             "case_name": case_name,
+            "outputs_id": run_outputs_id(job),
             "imported": not already_imported,
             "import_result": import_result,
             "storage": storage,
