@@ -138,19 +138,19 @@ const sources = (row: DerivedRow) =>
 const time = (value: string | null, tz: string) => (value ? formatGridTime(value, tz) : "");
 
 const COMMON_TAIL: DerivedColumn[] = [
-  { id: "count", header: "건수", width: "84px", numeric: true, text: count },
-  { id: "families", header: "출처 계열", width: "minmax(180px, 1.4fr)", text: sources },
+  { id: "count", header: "건수", width: "60px", numeric: true, text: count },
+  { id: "families", header: "출처 계열", width: "minmax(112px, 1.4fr)", text: sources },
   {
     id: "first",
     header: "처음 본 시각",
-    width: "160px",
+    width: "146px",
     zoneInHeader: true,
     text: (row, tz) => time(row.first_seen, tz),
   },
   {
     id: "last",
     header: "마지막 본 시각",
-    width: "160px",
+    width: "146px",
     zoneInHeader: true,
     text: (row, tz) => time(row.last_seen, tz),
   },
@@ -158,18 +158,18 @@ const COMMON_TAIL: DerivedColumn[] = [
 
 export const DERIVED_COLUMNS: Record<DerivedTableId, DerivedColumn[]> = {
   people: [
-    { id: "value", header: "값", width: "minmax(160px, 1.4fr)", text: (row) => row.value },
+    { id: "value", header: "값", width: "minmax(120px, 1.4fr)", text: (row) => row.value },
     {
       id: "normalized",
       header: "정규화 값",
-      width: "minmax(140px, 1fr)",
+      width: "minmax(104px, 1fr)",
       mono: true,
       text: (row) => row.normalized,
     },
     {
       id: "semantic",
       header: "종류",
-      width: "96px",
+      width: "80px",
       text: (row) => SEMANTIC_LABELS[row.semantic] ?? row.semantic,
     },
     ...COMMON_TAIL,
@@ -179,7 +179,7 @@ export const DERIVED_COLUMNS: Record<DerivedTableId, DerivedColumn[]> = {
     {
       id: "normalized",
       header: "정규화 값",
-      width: "minmax(140px, 1fr)",
+      width: "minmax(104px, 1fr)",
       mono: true,
       text: (row) => row.normalized,
     },

@@ -42,7 +42,6 @@ export function StatusChip({
 }: {
   status: ChipStatus;
   label?: string;
-  /** The same row already draws the shape (the grid's fixed verdict slot): the chip is the word. */
   wordOnly?: boolean;
 }) {
   return (

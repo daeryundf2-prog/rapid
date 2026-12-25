@@ -95,6 +95,10 @@
   border-bottom: 1px solid var(--line-subtle);
 }
 
+.derived-toolbar :is(.derived-search, select) {
+  border-color: var(--quiet-edge);
+}
+
 .derived-search {
   min-width: 220px;
   flex: 1 1 220px;
@@ -120,7 +124,7 @@
 
 .derived-body {
   display: grid;
-  grid-template-columns: minmax(0, 1fr) minmax(240px, 32%);
+  grid-template-columns: minmax(0, 1fr) minmax(240px, 27%);
   flex: 1;
   min-height: 0;
 }

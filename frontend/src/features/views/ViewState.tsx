@@ -38,7 +38,6 @@ export function EmptyState({
   );
 }
 
-/** `banner`: one row above content that is still there; else a card in place of the content. */
 export function ErrorState({
   message,
   onRetry,

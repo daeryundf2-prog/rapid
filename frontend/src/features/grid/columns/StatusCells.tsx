@@ -6,7 +6,6 @@ import { artifactTypeLabel } from "../../filters/typeLabels";
 /** Tags that map onto a fixed status colour (X3); every other tag renders as a neutral chip. */
 const TAG_STATUS: Record<string, "bookmark"> = { 북마크: "bookmark", bookmark: "bookmark" };
 
-/** 판정 column: the verdict in words; the row's fixed slot (GridRowView) draws its shape. */
 export function reviewStatusCell(row: GridRow): ReactNode {
   return row.reviewStatus ? <StatusChip status={row.reviewStatus} wordOnly /> : null;
 }

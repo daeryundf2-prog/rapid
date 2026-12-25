@@ -11,26 +11,23 @@ const ROW_HEIGHT = 28;
 interface ReadOnlyColumn {
   id: string;
   header: string;
-  /** Share of the width, and the least px the column keeps before the table scrolls sideways. */
   width: number;
   minWidth?: number;
-  /** A time column: the header names the display zone and the column is as wide as its longest time. */
   zoneInHeader?: boolean;
   mono?: boolean;
 }
 
 const MIN_WIDTH = 84;
 const CELL_PADDING = 18;
-/** Px of one 13px glyph: a digit or Latin letter, a Hangul syllable. */
-const NARROW_GLYPH = 7.6;
-const WIDE_GLYPH = 13;
+const DIGIT_PX = 7;
+const HANGUL_PX = 13;
 
 /** WHY: "2026-04-24 09:11:00 현지(미확정)" is read whole; a cut mark would leave a time without its zone. */
 function timeWidth(texts: readonly string[], zone: string): number {
   const longest = Math.max(
     ...texts.map((text) =>
       [...text.replace(` ${zone}`, "")].reduce(
-        (width, glyph) => width + (glyph >= "\u1100" ? WIDE_GLYPH : NARROW_GLYPH),
+        (width, glyph) => width + (glyph >= "\u1100" ? HANGUL_PX : DIGIT_PX),
         0,
       ),
     ),

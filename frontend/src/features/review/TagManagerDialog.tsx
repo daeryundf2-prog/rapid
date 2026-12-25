@@ -6,7 +6,7 @@
  * visible line + one assertive sentence (ErrorText); results go through the polite announcer.
  */
 
-import { useId } from "react";
+import { type KeyboardEvent, useId } from "react";
 import { TAG_COLOR_LABELS, TAG_COLOR_TOKENS } from "../../api/reviewTools";
 import { WaitPanel } from "../../components/WaitPanel";
 import { ErrorText } from "../case/ErrorText";
@@ -43,6 +43,11 @@ export function TagManagerDialog({ runId, onClose }: { runId: string; onClose: (
   const shortcutId = useId();
   const descriptionId = useId();
   const authorId = useId();
+  const escapeForm = (event: KeyboardEvent) => {
+    if (event.key !== "Escape") return;
+    event.stopPropagation();
+    closeForm();
+  };
 
   return (
     <Modal
@@ -51,19 +56,39 @@ export function TagManagerDialog({ runId, onClose }: { runId: string; onClose: (
       onClose={onClose}
       footer={
         <>
-          <button type="button" className="button roomy" onClick={onClose}>
-            닫기
-          </button>
-          {draft || confirmDelete ? null : (
-            <button
-              ref={manager.newButtonRef}
-              type="button"
-              className="button primary roomy"
-              onClick={() => manager.startEdit(null)}
-              data-testid="tag-new"
-            >
-              새 태그
-            </button>
+          {draft ? (
+            <>
+              <button type="button" className="button roomy" onKeyDown={escapeForm} onClick={closeForm}>
+                취소
+              </button>
+              <ReasonButton
+                type="submit"
+                form={formId}
+                className="button primary roomy"
+                reason={saveReason}
+                data-testid="tag-save"
+                onKeyDown={escapeForm}
+              >
+                {draft.id === null ? "태그 만들기" : "저장"}
+              </ReasonButton>
+            </>
+          ) : (
+            <>
+              <button type="button" className="button roomy" onClick={onClose}>
+                닫기
+              </button>
+              {confirmDelete ? null : (
+                <button
+                  ref={manager.newButtonRef}
+                  type="button"
+                  className="button primary roomy"
+                  onClick={() => manager.startEdit(null)}
+                  data-testid="tag-new"
+                >
+                  새 태그
+                </button>
+              )}
+            </>
           )}
         </>
       }
@@ -181,13 +206,7 @@ export function TagManagerDialog({ runId, onClose }: { runId: string; onClose: (
               event.preventDefault();
               if (!saveReason) manager.save();
             }}
-            onKeyDown={(event) => {
-              if (event.key === "Escape") {
-                // Close the form, not the dialog.
-                event.stopPropagation();
-                closeForm();
-              }
-            }}
+            onKeyDown={escapeForm}
           >
             <div className="case-field">
               <label htmlFor={nameId}>이름</label>
@@ -256,19 +275,6 @@ export function TagManagerDialog({ runId, onClose }: { runId: string; onClose: (
                 rows={2}
                 onChange={(event) => setDraft({ ...draft, description: event.target.value })}
               />
-            </div>
-            <div className="case-actions">
-              <button type="button" className="button" onClick={closeForm}>
-                취소
-              </button>
-              <ReasonButton
-                type="submit"
-                className="button primary"
-                reason={saveReason}
-                data-testid="tag-save"
-              >
-                {draft.id === null ? "태그 만들기" : "저장"}
-              </ReasonButton>
             </div>
           </form>
         ) : null}

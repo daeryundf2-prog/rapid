@@ -85,7 +85,7 @@ export function UserActivityPane() {
         <ErrorState
           banner
           testId="user-activity-error"
-          message={errorMessages.join(" · ")}
+          message={[...new Set(errorMessages)].join(" · ")}
           onRetry={retryErrors}
         />
       ) : null}

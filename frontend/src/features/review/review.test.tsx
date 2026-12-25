@@ -130,7 +130,7 @@ describe("tag manager dialog", () => {
 
     fireEvent.click(within(dialog).getByTestId("tag-new"));
     const form = within(dialog).getByRole("form", { name: "새 태그" });
-    const save = within(form).getByTestId("tag-save");
+    const save = within(dialog).getByTestId("tag-save");
     expect(save.getAttribute("title")).toBe("태그 이름을 입력하세요");
     fireEvent.change(within(form).getByLabelText("이름"), { target: { value: "  DLP   유출 후보 " } });
     fireEvent.click(within(form).getByLabelText("자주"));

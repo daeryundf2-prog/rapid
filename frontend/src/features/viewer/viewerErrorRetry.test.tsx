@@ -92,7 +92,7 @@ describe("error alerts, retry buttons, and loading states (review #33)", () => {
     useAppStore.getState().navigate({ runId: "run-1", collection: "installed-programs" });
     renderWithClient(<InstalledProgramsPane />);
 
-    expect(screen.getByTestId("installed-programs-loading")).toBeTruthy();
+    expect(await screen.findByTestId("installed-programs-loading")).toBeTruthy();
 
     resolveRows(jsonResponse({ detail: "설치 목록 오류" }, 500));
     const alert = await screen.findByRole("alert");
@@ -141,7 +141,7 @@ describe("error alerts, retry buttons, and loading states (review #33)", () => {
     useAppStore.getState().navigate({ runId: "run-1", collection: "user-activity", kind: "logon" });
     renderWithClient(<UserActivityPane />);
 
-    expect(screen.getByTestId("user-activity-loading")).toBeTruthy();
+    expect(await screen.findByTestId("user-activity-loading")).toBeTruthy();
 
     resolveRows(jsonResponse({ detail: "행위 목록 오류" }, 500));
     const alert = await screen.findByRole("alert");

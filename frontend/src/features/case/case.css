@@ -175,6 +175,7 @@
 /* Surface, border, shadow and motion come from the shared .popover (controls.css). */
 .search-options-popover {
   inline-size: 400px;
+  max-block-size: min(80vh, 700px);
 }
 
 .search-save-row {

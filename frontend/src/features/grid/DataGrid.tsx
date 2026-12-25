@@ -770,12 +770,6 @@ export function DataGrid(props: DataGridProps = {}) {
           : undefined
       }
     >
-      {ref.id === "review" && (
-        <div className="grid-colnote">
-          원본 추출은 파일 전체를 복사합니다. 태그하지 않은 기록도 포함될 수 있습니다. 선택 행만 필요하면
-          CSV를 사용하세요.
-        </div>
-      )}
       {reporting && (
         <ReportStrip
           columns={reportColumns}
@@ -827,6 +821,12 @@ export function DataGrid(props: DataGridProps = {}) {
         }
       />
 
+      {ref.id === "review" && (
+        <div className="grid-colnote">
+          원본 추출은 파일 전체를 복사합니다. 태그하지 않은 기록도 포함될 수 있습니다. 선택 행만 필요하면
+          CSV를 사용하세요.
+        </div>
+      )}
       <GridNotices
         sortStatus={
           serverSorted

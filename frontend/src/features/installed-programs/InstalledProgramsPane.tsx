@@ -65,7 +65,7 @@ export function InstalledProgramsPane() {
         <ErrorState
           banner
           testId="installed-programs-error"
-          message={errorMessages.join(" · ")}
+          message={[...new Set(errorMessages)].join(" · ")}
           onRetry={retryErrors}
         />
       ) : null}
