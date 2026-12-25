@@ -10,14 +10,19 @@ import random
 import tempfile
 import unittest
 from pathlib import Path
-from unittest.mock import patch
+from unittest.mock import MagicMock, Mock, patch
 
 from rapidtriage.cli import main
 from rapidtriage.core import acquisition_check, e01_hash
 from rapidtriage.core.acquisition_check import CheckCancelled, check_acquisition_hash
+from rapidtriage.core.disk_image import (
+    DiskImageExtractionResult,
+    discover_split_image_parts,
+)
 from rapidtriage.core.e01.segments import stored_acquisition_hashes
 from rapidtriage.core.report_disclosures import collect_disclosures
 from rapidtriage.core.report_evidence import evidence_facts
+from rapidtriage.core.run.input_preparation import check_image_hash
 from tests import ntfs_volume_gen as gen
 from tests.ewf_writer import CHUNK, ewf_segments
 
@@ -79,6 +84,38 @@ class AcquisitionCheckTests(unittest.TestCase):
         check = self.check(self.raw(f"MD5 checksum: {'a' * 32}"))
         self.assertEqual((check["status"], check["references"]), ("no-stored-hash", []))
         self.assertIn("비교하지 못했습니다", self.shown(check))
+
+    def test_the_computed_hashes_are_told_from_the_notes(self) -> None:
+        noted = ftk_log(MEDIA).replace("Notes: MD5 checksum\r\n", f"Notes: first\r\nMD5 checksum: {'a' * 32}\r\n")
+        self.assertEqual(self.check(self.raw(noted))["status"], "matched")
+
+    def test_the_text_file_is_found_in_any_letter_case(self) -> None:
+        parts = self.raw(None)
+        (self.root / "DISK.001.TXT").write_text(ftk_log(MEDIA), encoding="utf-8")
+        self.assertEqual(self.check(parts)["status"], "matched")
+
+    def test_a_file_that_is_no_part_of_the_set_is_not_hashed(self) -> None:
+        parts = self.raw(ftk_log(MEDIA))
+        (self.root / "disk.2024").write_bytes(b"other")
+        image = Mock(spec=DiskImageExtractionResult, source_path=parts[0], image_paths=tuple(discover_split_image_parts(parts[0])))
+        progress = MagicMock()
+        progress.task_cancel_requested.return_value = False
+        check = check_image_hash(image, progress, requested=False, earlier=None)
+        self.assertEqual(check["status"], "matched")
+
+    @unittest.skipIf(e01_hash.pyewf is None, "pyewf is not installed")
+    def test_a_cut_e01_is_not_said_to_store_no_hash(self) -> None:
+        for name, segments in {"one": ewf_segments(MEDIA), "split": ewf_segments(MEDIA, chunks_per_segment=5)}.items():
+            for left in (len(segments[-1]) // 2, len(segments[-1]) - 700):
+                with self.subTest(name, left=left):
+                    parts = [self.root / f"{name}.E{number:02d}" for number in range(1, len(segments) + 1)]
+                    for path, data in zip(parts, segments, strict=True):
+                        path.write_bytes(data)
+                    parts[-1].write_bytes(segments[-1][:left])
+                    check = self.check(parts, embedded=stored_acquisition_hashes(parts[0]), is_ewf=True)
+                    self.assertEqual(check["status"], "unreadable")
+                    self.assertIn("잘렸", self.shown(check, "e01"))
+                    self.assertIn("잘렸", collect_disclosures({"source": {"acquisition_hash_check": check}}).affecting[0].text)
 
     def test_a_large_image_is_read_only_on_request(self) -> None:
         parts = self.raw(ftk_log(MEDIA))

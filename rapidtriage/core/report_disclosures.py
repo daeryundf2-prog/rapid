@@ -465,12 +465,13 @@ def _add_tools(found: RunDisclosures, run_summary: Mapping[str, object], recorde
         text = _TOOL_NOTES.get(name, f"{name}: {info.get('note') or '없음'}")
         if matters.get(name, True):
             found.add(text)
-        elif name != "yara":  # WHY: that no file was scanned bears on the result; _add_malware_scan says it.
+        elif name != "yara":  # WHY: that no evidence file was scanned bears on the result; _add_malware_scan says it.
             found.idle_tools.append(_TOOL_NAMES.get(name, name))
 
 
 def _add_acquisition_check(found: RunDisclosures, run_summary: Mapping[str, object]) -> None:
-    if mapping(mapping(run_summary.get("source")).get("acquisition_hash_check")).get("status") == MISMATCHED:
+    check = mapping(mapping(run_summary.get("source")).get("acquisition_hash_check"))
+    if check.get("status") == MISMATCHED or check.get("cut_short"):
         found.add(acquisition_check_text(run_summary))
 
 

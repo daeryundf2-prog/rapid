@@ -213,7 +213,6 @@ export const TIMESTAMP_KIND_LABELS: Readonly<Record<string, string>> = {
   "file-date": "파일 날짜",
   "member-modified": "백업 항목 수정",
   "last-seen-complete": "완전 소스 마지막 확인",
-  // Packet captures (artifacts/network_capture).
   "first-packet": "첫 패킷",
   "last-packet": "마지막 패킷",
   "connection-start": "통신 시작",

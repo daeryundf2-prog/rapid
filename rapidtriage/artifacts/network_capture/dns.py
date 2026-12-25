@@ -38,7 +38,7 @@ def parse_dns(raw: bytes) -> DnsMessage:
                 found.append(value)
             at += length
     except (ValueError, IndexError, struct.error):
-        # WHY: a capture that kept only the start of the packet still shows the question and the first answers.
+        # WHY: evidence completeness: a capture that kept only the start of the packet still shows the question and the first answers.
         pass
     return DnsMessage(bool(flags & 0x8000), name, TYPE_NAMES.get(kind, f"TYPE{kind}"), CODE_NAMES.get(flags & 15, f"응답 코드 {flags & 15}"), found)
 

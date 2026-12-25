@@ -29,7 +29,9 @@ from .stage_files import (
 )
 
 DELETED_FILE_LOG_NAME = "deleted_files.jsonl"
-DELETED_FILE_LOG_VERSION = "deleted-files-v1"
+DELETED_FILE_LOG_VERSION = "deleted-files-v2"
+_LOG_WITHOUT_NAME_TIMES = "deleted-files-v1"
+"""Its rows have ``name_times`` only where the $STANDARD_INFORMATION times were reset; a row without them says nothing of the name."""
 SOURCE_MFT = "mft"
 SOURCE_FLS = "fls"
 
@@ -52,6 +54,8 @@ class DeletedListing:
 
     source: str = ""
     rows: Mapping[str, str] = field(default_factory=dict)
+    names_compared: bool = True
+    """Whether a row without ``name_times`` means that the times of the file name are those of the row."""
 
     @property
     def covers_volume(self) -> bool:
@@ -96,11 +100,11 @@ def load_deleted_listing(root: Path) -> DeletedListing:
         return DeletedListing()
     with log.open(encoding="utf-8") as lines:
         header = json.loads(next(lines, "{}"))
-        if header.get("log") != DELETED_FILE_LOG_VERSION:
+        if header.get("log") not in (DELETED_FILE_LOG_VERSION, _LOG_WITHOUT_NAME_TIMES):
             return DeletedListing()
         # WHY: a parsed row takes about three times the memory of its JSONL line, and a volume can hold a million.
         rows = {normalize_relative_key(json.loads(line)["output_path"]): line for line in lines}
-    return DeletedListing(str(header["source"]), rows)
+    return DeletedListing(str(header["source"]), rows, names_compared=header["log"] == DELETED_FILE_LOG_VERSION)
 
 
 def write_possibly_reused(stage: Path, rows: list[dict[str, object]]) -> None:

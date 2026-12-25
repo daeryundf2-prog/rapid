@@ -289,6 +289,13 @@ def overlap(ranges: Iterable[SectorRange], start: int, count: int) -> int:
     return sum(max(0, min(first + length, start + count) - max(first, start)) for first, length in ranges)
 
 
+def ewf_end_missing(last_segment: Path) -> bool:
+    """Whether the section list of the last segment file of an EWF image stops before its end, so its digests may be lost."""
+    container = EwfContainer([last_segment])
+    container.close()
+    return bool(container.problem)
+
+
 def acquisition_error_facts(segments: Sequence[Path], *, max_sections: int | None = None) -> dict[str, object]:
     """Sectors the acquisition could not read (zeros in the image), from the last segment file."""
     container = EwfContainer(segments[-1:], max_sections=max_sections)

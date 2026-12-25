@@ -11,8 +11,8 @@
   the report says what is missing. Network Monitor and snoop files are named as captures that are not read.
 - Every file of an NTFS image shows the four times beside its name in the `$MFT` (`$FILE_NAME`: `fn_created_at`,
   `fn_modified_at`, `fn_mft_modified_at`, `fn_accessed_at`), existing and deleted, without the separate NTFS analysis, and which of
-  them differ from its other four times. The file view and the report say that a difference is common and no proof that times were
-  changed. Verdicts made before this release stay with their files.
+  them differ from its other four times. The file view says that a difference is common and no proof that times were changed; the
+  report has these times only where the creation times differ. Verdicts made before this release stay with their files.
 - The change journal (`$UsnJrnl`) is searched to its end for created and deleted files, not only for renamed ones: everything in
   the folders of users and the folder for burning discs, and documents, pictures and programs in application data. Rows show the
   full path the file had at that moment, also in folders that were renamed or deleted later. Up to 5,000 creations and deletions
@@ -21,7 +21,8 @@
 - A run compares an E01 or raw image with the MD5 and SHA-1 the imaging tool stored for it, inside the E01 or in the FTK Imager
   text file beside the image (`disk.E01.txt`, `disk.001.txt`), and the report says 같습니다, 다릅니다 or 비교하지 않았습니다.
   Images up to 128 MiB are always compared; larger ones only with `rapidtriage run --verify-image-hash`, because the whole
-  image is read again. A difference is listed under the limits of the result.
+  image is read again. A difference is listed under the limits of the result. So is an E01 whose end is cut off, with the
+  stored hashes in the missing part.
 - Phone databases are read directly from a full file system extraction or an unencrypted iTunes
   backup (`mobile-native`, 휴대폰 원본 데이터베이스). Android: SMS and MMS (`mmssms.db`), the call
   log (`calllog.db`) and contacts (`contacts2.db`). iOS: iMessage and SMS (`sms.db`, text kept only

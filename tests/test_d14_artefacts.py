@@ -251,7 +251,7 @@ class MftAndUsnTests(unittest.TestCase):
             for r in filesystem.WindowsFilesystemProvider().collect(self.root)
             if r.artifact_type == "usn-record"
         }
-        former = rows["former.txt"]
+        former = rows["\\former.txt"]
         self.assertEqual(former["path_candidate"], "")
         self.assertEqual(former["status"], "unresolved-mft-sequence-mismatch")
         self.assertFalse(former["complete_within_bounded_mft_cache"])
@@ -259,7 +259,7 @@ class MftAndUsnTests(unittest.TestCase):
         self.assertIn(
             "file-reference-sequence-mismatch:usn=2,mft=3", former["file_reference_link"]["unresolved_reasons"]
         )
-        current = rows["current.txt"]
+        current = rows["\\current.txt"]
         self.assertEqual(current["path_candidate"], "\\current.txt")
         self.assertEqual(current["status"], "matched-file-reference-cache")
         self.assertTrue(current["file_reference_link"]["file_sequence_match"])

@@ -1,7 +1,7 @@
 import { str } from "../common";
 import { type ArtifactSummary, clip, count, type Details, dot, firstStr } from "./values";
 
-/** 네트워크 캡처 (artifacts/network_capture): 한 파일의 행 수천 건이 모두 같은 파일 이름이라 내용이 제목이다. */
+/** WHY: evidence rows (artifacts/network_capture): 한 파일의 행 수천 건이 모두 같은 파일 이름이라 내용이 제목이다. */
 export function networkSummary(type: string, details: Details, name: string): ArtifactSummary | undefined {
   if (!type.startsWith("network-")) return undefined;
   if (type === "network-http-request") {

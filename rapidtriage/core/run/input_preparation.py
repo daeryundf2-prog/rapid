@@ -35,6 +35,7 @@ from ..e01 import (
     is_e01_path,
 )
 from ..e01_extract_engine import e01_extract_finished_props
+from ..e01_native.media import contiguous_raw_parts
 from ..input_root import (
     InputRoot,
     PackedInputError,
@@ -142,7 +143,7 @@ def check_image_hash(
     is_ewf = isinstance(image_result, E01ExtractionResult)
     with approved_image(source, approved_inputs) if approved_inputs else nullcontext(source) as image:
         record = check_acquisition_hash(
-            discover_e01_segments(image) if is_ewf else image_result.image_paths,
+            discover_e01_segments(image) if is_ewf else contiguous_raw_parts(image_result.image_paths),
             embedded=image_result.source_integrity.get("stored_acquisition_hashes") if is_ewf else None,
             is_ewf=is_ewf,
             requested=requested,

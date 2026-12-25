@@ -8,7 +8,7 @@ from __future__ import annotations
 
 import hashlib
 import struct
-from collections.abc import Iterator
+from collections.abc import Callable, Iterator
 from dataclasses import dataclass, field
 from typing import BinaryIO, NamedTuple
 
@@ -149,39 +149,64 @@ class CaptureReader:
             follows = plausible(after) if after + 16 <= len(source.blob) else None
             return follows is not None and abs(follows[0] - found[0]) <= _RESYNC_SECONDS
 
+        def is_header(at: int) -> bool:
+            """Whether a packet starts at ``at``; an unusual header is one when another follows it or the file ends."""
+            found = plausible(at)
+            if found is None:
+                return False
+            if 0 < found[2] <= found[3] and (not last or abs(found[0] - last) <= _RESYNC_SECONDS):
+                return True
+            after = at + 16 + found[2]
+            return after == len(source.blob) or (after + 16 <= len(source.blob) and plausible(after) is not None)
+
         while source.need(16):
             fields = plausible(source.at)
             if fields is None:
                 self.damaged_places += 1
-                self._resync(next_header, 1, 2 * (longest + 16))
+                self._skip(1)
+                self._resync(next_header, 2 * (longest + 16))
                 continue
             seconds, fraction, kept, length = fields
-            if not source.need(16 + kept):
-                self.cut_short = True
-                return
-            start = source.at + 16
-            data = source.blob[start : start + kept]
-            source.at = start + kept
+            whole = source.need(16 + kept)
+            data = source.blob[source.at + 16 : source.at + 16 + kept]
             last = seconds or last
+            follows = whole and source.need(32 + kept)
+            if follows and (beyond := header.unpack_from(source.blob, source.at + 16 + kept)[2]) <= longest:
+                source.need(48 + kept + beyond)
+            if whole and (not follows or is_header(source.at + 16 + kept)):
+                source.at += 16 + kept
+            else:
+                # WHY: Record format: nothing marks the start of a packet, so bytes lost in this one show only where the next should
+                # begin. That next one then starts inside what was taken for this packet.
+                before = self.skipped_bytes
+                self._skip(16)
+                found = self._resync(next_header, 2 * (longest + 16))
+                if not whole and not found:
+                    self.skipped_bytes = before
+                    self.cut_short = True
+                    return
+                self.damaged_places += 1
+                if self.skipped_bytes - before < 16 + kept:
+                    continue
+                self.skipped_bytes -= 16 + kept
             yield Packet(link_type, seconds * _NANO + fraction * scale if seconds else None, data, max(length, kept))
         if source.left():
             self.cut_short = True
 
-    def _resync(self, is_start, step: int, ahead: int) -> None:
+    def _resync(self, is_start: Callable[[int], bool], ahead: int) -> bool:
         """Go on at the next place that looks like the start of a packet or block, or to the end of the file."""
         source = self._source
-        self._skip(step)
         while True:
             more = source.need(ahead)
             end = len(source.blob) - (ahead if more else 16) + 1
-            for at in range(source.at, end, step):
+            for at in range(source.at, end):
                 if is_start(at):
                     self._skip(at - source.at)
-                    return
+                    return True
             if not more:
                 self._skip(source.left())
-                return
-            self._skip(max(step, (end - source.at) // step * step))
+                return False
+            self._skip(end - source.at)
 
     def _pcapng(self) -> Iterator[Packet]:
         source = self._source
@@ -204,13 +229,22 @@ class CaptureReader:
             kind, length = struct.unpack_from(f"{order}II", source.blob, at)
             whole = length % 4 == 0 and 12 <= length <= _MAX_BLOCK_BYTES
             if whole and not source.need(length):
+                before = self.skipped_bytes
+                self._skip(1)
+                if self._resync(is_block, 2 * _MAX_PACKET_BYTES):
+                    self.damaged_places += 1
+                    continue
                 if kind in _BLOCK_TYPES:
+                    self.skipped_bytes = before
                     self.cut_short = True
-                    return
-                whole = False
+                else:
+                    self.damaged_places += 1
+                return
             if not whole or struct.unpack_from(f"{order}I", source.blob, source.at + length - 4)[0] != length:
                 self.damaged_places += 1
-                self._resync(is_block, 4, 2 * _MAX_PACKET_BYTES)
+                # WHY: Record format: blocks start at multiples of 4 bytes, but no longer once bytes were lost.
+                self._skip(1)
+                self._resync(is_block, 2 * _MAX_PACKET_BYTES)
                 continue
             body = source.blob[source.at + 8 : source.at + length - 4]
             source.at += length

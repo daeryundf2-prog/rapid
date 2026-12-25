@@ -746,6 +746,8 @@ class _CandidateWalk:
     def _deleted_row(self, line: str) -> dict[str, Any]:
         """The log row of a deleted file, with the times and zone an ``fls`` extraction read from the volume itself."""
         row = json.loads(line)
+        if not self.deleted_listing.names_compared:
+            row.setdefault("name_times", None)
         # WHY: a record another file uses now has that file's times, not those of the deleted evidence file.
         own = not self.deleted_listing.covers_volume and row["content"] != CONTENT_REUSED
         times = self.listing_times.get(row["record"]) if own else None

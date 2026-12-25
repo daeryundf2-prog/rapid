@@ -148,12 +148,15 @@ def collect_native_ntfs_artifacts(root: Path, notes: list[str] | None = None) ->
         elif is_native_usn_path(path):
             # WHY: Record format: a file reference is a record number of its own volume, so only the $MFT of the same volume names it.
             bounded_path_cache = mft_path_caches_by_volume.get(volume_folder(resolved), {})
-            inventory = build_usn_journal_inventory_record(path, bounded_path_cache, source=source)
+            scan = usn_scans.get(resolved) or scan_usn_journal(path, source.data)[1]
+            later = find_later_changes(
+                path, int(scan["last_scanned_offset"]), mft_paths_by_volume.get(volume_folder(resolved)), scan["records"]
+            )
+            inventory = build_usn_journal_inventory_record(
+                path, bounded_path_cache, source=source,
+                event_paths={record["record_offset"]: record["event_path"] for record in scan["records"] if "event_path" in record},
+            )
             inventory.details.update(engine.provenance("usn"))
-            scan = usn_scans.get(resolved) or scan_usn_journal(
-                path, source.data, inventory.details["scan_start_offset"]
-            )[1]
-            later = find_later_changes(path, int(scan["last_scanned_offset"]), mft_paths_by_volume.get(volume_folder(resolved)))
             inventory.details.update(
                 later_rename_count=later.renames, later_listed_rename_count=min(later.renames_to_list, RENAME_LIMIT),
                 later_create_count=later.created, later_delete_count=later.deleted, later_listed_event_count=min(later.events_to_list, FILE_EVENT_LIMIT),

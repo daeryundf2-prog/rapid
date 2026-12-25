@@ -55,7 +55,7 @@ def _location_bound(key: str, copy_times: bool) -> bool:
 
 
 _FILE_ATTRIBUTE_KEYS = ("attributes", "attributes_origin")
-# WHY: runs before 2026-12-25 left the $FILE_NAME times of a file out of its row.
+# WHY: evidence rows: runs before 2026-12-25 left the $FILE_NAME times of a file out of its row.
 _NAME_TIME_KEYS = frozenset({"fn_created_at", "fn_modified_at", "fn_mft_modified_at", "fn_accessed_at", "fn_times_differ_ko"})
 
 
