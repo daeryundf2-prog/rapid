@@ -5,8 +5,6 @@ import { useQuery } from "@tanstack/react-query";
 import { ApiError, api, authToken, errorMessageFromDetail } from "./client";
 import { normalizeRunStatus } from "./runs";
 
-export { type RetryOptions, type RetryResult, retryRun } from "./runControl";
-
 export type TaskStatus = "queued" | "running" | "completed" | "partial" | "failed" | "skipped" | "cancelled";
 
 /** Terminal task / group states (nothing left to run). */

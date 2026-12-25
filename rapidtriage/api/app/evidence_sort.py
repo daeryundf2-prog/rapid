@@ -167,7 +167,7 @@ def timeline_sort_key(row: object) -> tuple[object, ...]:
     details = raw.get("details") if isinstance(raw.get("details"), Mapping) else {}
     reading = utc_ticks_of(text)
     if details.get("time_precision") == "date":
-        # A recorded day: the console shows and sorts its date, first of the times of that day.
+        # WHY: evidence time: A recorded day: the console shows and sorts its date, first of the times of that day.
         text = text[:10]
     # The timeline's offset-free wall-clock labels (core.timeline keeps them apart from UTC
     # instants; frontend utils/time.ts WALL_CLOCK_ZONES is the same set).

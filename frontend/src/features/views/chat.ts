@@ -19,7 +19,7 @@ export interface ChatMessage {
   service: string;
   sender: string;
   recipient: string;
-  /** The other party when the record names only that (Android SMS `address`). */
+  /** WHY: evidence conversation: The other party when the record names only that (Android SMS `address`). */
   counterpart: string;
   timestamp: string | null;
   text: string;
@@ -76,7 +76,7 @@ export function isUnresolvedId(value: string): boolean {
 }
 
 /**
- * One person under the ways a number is written ("+82 10-…", "010-…"): the server's `phone_key`
+ * WHY: evidence conversation: One person under the ways a number is written ("+82 10-…", "010-…"): the server's `phone_key`
  * (core/triage_rules/mobile.py). Anything that is not only a number stays as written.
  */
 function personKey(value: string): string {
@@ -191,7 +191,7 @@ function timeValue(value: string | null): number | null {
   return parseInstant(value)?.getTime() ?? null;
 }
 
-/** Timed messages in time order; one without a time stays behind the message it follows in the source. */
+/** WHY: evidence conversation: Timed messages in time order; one without a time stays behind the message it follows in the source. */
 function inTimeOrder(messages: readonly ChatMessage[]): ChatMessage[] {
   const leading: ChatMessage[] = [];
   const timed: { at: number; messages: ChatMessage[] }[] = [];
@@ -217,7 +217,7 @@ function accountOf(store: string): string {
 }
 
 /**
- * Group message rows into conversations. Messages are in time order
+ * WHY: evidence conversation: Group message rows into conversations. Messages are in time order
  * (`inTimeOrder`); conversations are newest-first, then by label.
  */
 export function groupConversations(rows: readonly GridRow[]): Conversation[] {
@@ -242,7 +242,7 @@ export function groupConversations(rows: readonly GridRow[]): Conversation[] {
     conversation.messages.push(message);
   });
   const conversations = [...map.values()];
-  // One person written two ways on two devices also needs the store beside the name.
+  // WHY: evidence conversation: One person written two ways on two devices also needs the store beside the name.
   const nameOf = (conversation: Conversation) =>
     conversation.messages[0]?.conversationId ?? conversation.label;
   const labelCounts = new Map<string, number>();

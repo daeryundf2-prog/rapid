@@ -73,7 +73,7 @@ def _carry_case_memory(
         translated = {name: str(original.local(str(raw))) for name, raw in original_outputs.items() if raw}
         target_db = CaseDatabase(replay_db)
         with target_db.write_transaction() as connection:
-            replay_index = RunLocatorIndex(connection, replay_case, replay_outputs, output_dir=replay_output)
+            replay_index = RunLocatorIndex(connection, replay_case, replay_outputs, output_dir=replay_output, compares_rows=True)
             for note in found:
                 entry: dict[str, object] = {"citation_id": note["citation_id"], "carried": False}
                 entries.append(entry)

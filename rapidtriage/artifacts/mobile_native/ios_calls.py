@@ -25,14 +25,14 @@ def ios_calls(db: Database) -> Iterator[ArtifactRecord]:
         originated, answered = integer(row["ZORIGINATED"]), integer(row["ZANSWERED"])
         direction = {0: "incoming", 1: "outgoing"}.get(originated, "unknown") if originated is not None else "unknown"
         if direction == "incoming":
-            # WHY: a declined call and a missed one are stored alike.
+            # WHY: format: a declined call and a missed one are stored alike.
             status, label = ("answered", "수신") if answered else ("missed", "부재중(거절 포함)") if answered == 0 else ("unknown", "수신(응답 여부 불명)")
         elif direction == "outgoing":
             status, label = "dialed", "발신"
         else:
             status, label = "unknown", "불명"
         address = text_of(row["ZADDRESS"])
-        # WHY: the participant table repeats the dialled number in its international form.
+        # WHY: format: the participant table repeats the dialled number in its international form.
         same = _tail(address)
         people = distinct([address, *(other for other in remote.get(row["Z_PK"], []) if not same or _tail(other) != same)])
         code = integer(row["ZCALLTYPE"])

@@ -12,13 +12,14 @@ import type { GridRow } from "../../contracts/collection";
 import type { ViewerTarget } from "../../contracts/viewer";
 import { parseHash, serializeRoute } from "../../router";
 import { useAppStore } from "../../state/store";
-import { formatGridTime, headerZone } from "../../utils/time";
+import { formatGridTime, zoneShort } from "../../utils/time";
 import { familyById, setCatalog } from "../flags/catalog";
 import { FALLBACK_CATALOG } from "../flags/fallbackCatalog";
 import { catalogColumn } from "../grid/columns/families";
 import { installFetch, jsonResponse, renderWithClient } from "../grid/testSupport";
 import type { DomainNodeDef } from "../tree/domains";
-import { domainNodeCount, domainTotal, NO_DERIVED_REASON } from "../tree/model";
+import { domainNodeCount, NO_DERIVED_REASON } from "../tree/model/domainCounts";
+import { domainTotal } from "../tree/model/domainNodes";
 import { buildCitation } from "../viewer/citation";
 import type { DerivedRow } from "./api";
 import { registerDerivedCommands } from "./commands";
@@ -26,7 +27,7 @@ import { DerivedPane } from "./DerivedPane";
 import {
   AUTO_LOGON_REASON,
   deriveColumn,
-  EVENT_TEMPLATE_IDS,
+  EVENT_TEMPLATES,
   eventSummaryKo,
   exifStatus,
   RDP_INBOUND,
@@ -64,7 +65,8 @@ function security(id: string, extra: Record<string, unknown> = {}) {
 describe("event summary sentence (Q-X7)", () => {
   it("covers every event ID of the plan", () => {
     expect(PLAN_IDS).toHaveLength(60);
-    for (const id of PLAN_IDS) expect(EVENT_TEMPLATE_IDS).toContain(id);
+    const ids = EVENT_TEMPLATES.map((template) => template.id);
+    for (const id of PLAN_IDS) expect(ids).toContain(id);
   });
 
   it("fills 4624/4625/4672/4688 from the row's own fields (top-level and EventData)", () => {
@@ -263,9 +265,7 @@ describe("RDP direction · EXIF state · auto logon", () => {
       // + R5 L3 (11: location-url-candidate, browser-analytics-cookie, carved-url-candidate, 6 p2p, 2 android-backup).
       // + R5 L2 (15: startup, banner, Office x2, SSH x5, VM, wallet, AV, wallpaper, credential stores, NTFS volume)
       // + R6 S2 lane A (1: av-product-presence)
-      // + 메모리 분석 행·페이지파일을 크래시 덤프에서 떼어낸 것 (3: memory-row, disk-memory-file, kakaotalk-memory)
-      // + Windows XP (2: network-card, msiecf)
-      // + network captures (4).
+      // WHY: evidence rows: + 메모리 분석 행·페이지파일을 크래시 덤프에서 떼어낸 것 (3: memory-row, disk-memory-file, kakaotalk-memory) + Windows XP (2: network-card, msiecf) + network captures (4).
       expect(FALLBACK_CATALOG.families).toHaveLength(186);
       // 메모리 행은 프로세스·PID·명령줄·연결 주소를 열로 갖고, 덤프 전용 예외 키는 갖지 않는다.
       const memoryCore = familyById("memory-row")?.core_columns.map((c) => c.key) ?? [];
@@ -861,8 +861,8 @@ describe("DerivedPane (Q-X5 / Q-X12)", () => {
       "건수",
       "출처 계열",
       // Time headers name the display zone once; the cells leave it out.
-      `처음 본 시각 (${headerZone("local")})`,
-      `마지막 본 시각 (${headerZone("local")})`,
+      `처음 본 시각 (${zoneShort("local", new Date())})`,
+      `마지막 본 시각 (${zoneShort("local", new Date())})`,
     ]);
   });
 });

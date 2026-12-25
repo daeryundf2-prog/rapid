@@ -2,10 +2,8 @@ import { describe, expect, it, vi } from "vitest";
 import {
   formatGridTime,
   formatMinute,
-  formatShortMinute,
   formatTimeRange,
   formatTimestamp,
-  headerZone,
   headerZoneParts,
   isValidTimezone,
   minuteBound,
@@ -61,10 +59,9 @@ describe("range and typed-time readings in the display zone", () => {
     expect(zoneShort("Asia/Kolkata", new Date(at))).toMatch(/^(IST|UTC\+05:30)$/);
   });
 
-  it("formats a minute, with or without the zone, and a short axis label", () => {
+  it("formats a minute, with or without the zone", () => {
     expect(formatMinute(at, "Asia/Seoul")).toBe("2026-10-22 13:45 KST");
     expect(formatMinute(at, "utc", { zone: false })).toBe("2026-10-22 04:45");
-    expect(formatShortMinute(at, "Asia/Seoul")).toBe("10-22 13:45");
   });
 
   it("writes a range's shared date once and an open end as …", () => {
@@ -106,9 +103,9 @@ describe("time cells under a header that names the zone", () => {
       .join("");
 
   it("names the display zone of the header now", () => {
-    expect(headerZone("Asia/Seoul")).toBe("KST");
-    expect(headerZone("utc")).toBe("UTC");
-    expect(headerZone("America/New_York", new Date(Date.UTC(2026, 0, 1)))).toBe("EST");
+    expect(zoneShort("Asia/Seoul", new Date())).toBe("KST");
+    expect(zoneShort("utc", new Date())).toBe("UTC");
+    expect(zoneShort("America/New_York", new Date(Date.UTC(2026, 0, 1)))).toBe("EST");
   });
 
   it("splits off the header's zone after each time; the parts join back to the full reading", () => {
@@ -190,14 +187,18 @@ describe("wall-clock formatter reuse", () => {
 
   it("builds no formatter per cell once a zone has been read", () => {
     const iso = "2026-10-18T00:02:48Z";
-    const warm = [formatGridTime(iso, "Asia/Seoul"), formatGridTime(iso, "utc"), headerZone("Asia/Seoul")];
+    const warm = [
+      formatGridTime(iso, "Asia/Seoul"),
+      formatGridTime(iso, "utc"),
+      zoneShort("Asia/Seoul", new Date()),
+    ];
     const built = vi.spyOn(Intl, "DateTimeFormat");
     try {
       for (let i = 0; i < 50; i += 1) {
         expect([
           formatGridTime(iso, "Asia/Seoul"),
           formatGridTime(iso, "utc"),
-          headerZone("Asia/Seoul"),
+          zoneShort("Asia/Seoul", new Date()),
         ]).toEqual(warm);
       }
       expect(built).not.toHaveBeenCalled();
@@ -211,14 +212,20 @@ describe("wall-clock formatter reuse", () => {
     const previous = process.env.TZ;
     try {
       process.env.TZ = "Asia/Seoul";
-      const warm = [formatGridTime(iso, "local"), formatTimestamp(iso, "local"), headerZone("local")];
+      const warm = [
+        formatGridTime(iso, "local"),
+        formatTimestamp(iso, "local"),
+        zoneShort("local", new Date()),
+      ];
       expect(warm[1]).toBe("2026-10-18 09:02:48");
       const built = vi.spyOn(Intl, "DateTimeFormat");
       try {
         for (let i = 0; i < 200; i += 1) {
-          expect([formatGridTime(iso, "local"), formatTimestamp(iso, "local"), headerZone("local")]).toEqual(
-            warm,
-          );
+          expect([
+            formatGridTime(iso, "local"),
+            formatTimestamp(iso, "local"),
+            zoneShort("local", new Date()),
+          ]).toEqual(warm);
         }
         // WHY: at most one zone re-read per refresh window, never one per timestamp cell.
         expect(built.mock.calls.length).toBeLessThanOrEqual(1);

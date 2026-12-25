@@ -26,12 +26,14 @@ interface CaseLinkState {
   loading: Record<string, boolean>;
   setLink: (runId: string, link: RunCaseLink | null) => void;
   setLoading: (runId: string, loading: boolean) => void;
+  dropRun: (runId: string) => void;
 }
 
 export const useCaseLinks = create<CaseLinkState>((set) => ({
   byRun: {},
   loading: {},
   setLink: (runId, link) => set((state) => ({ byRun: { ...state.byRun, [runId]: link } })),
+  dropRun: (runId) => set(({ byRun: { [runId]: _replaced, ...byRun } }) => ({ byRun })),
   setLoading: (runId, loading) =>
     set((state) =>
       Boolean(state.loading[runId]) === loading ? state : { loading: { ...state.loading, [runId]: loading } },

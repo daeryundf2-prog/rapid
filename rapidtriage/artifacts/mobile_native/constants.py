@@ -13,7 +13,7 @@ MAX_EXPORT_BYTES = 256 * 1024 * 1024
 
 NO_SOURCE_NOTICE = "휴대폰 원본 데이터베이스 없음(전체 파일시스템 추출본·암호 없는 iTunes 백업)"
 
-# https://developer.android.com/reference/android/provider/Telephony.TextBasedSmsColumns (MESSAGE_TYPE_*)
+# WHY: format: https://developer.android.com/reference/android/provider/Telephony.TextBasedSmsColumns (MESSAGE_TYPE_*)
 SMS_BOXES: dict[int, tuple[str, str]] = {
     1: ("incoming", "received"),
     2: ("outgoing", "sent"),
@@ -22,10 +22,10 @@ SMS_BOXES: dict[int, tuple[str, str]] = {
     5: ("outgoing", "failed"),
     6: ("outgoing", "queued"),
 }
-# https://developer.android.com/reference/android/provider/Telephony.BaseMmsColumns (MESSAGE_BOX_*)
+# WHY: format: https://developer.android.com/reference/android/provider/Telephony.BaseMmsColumns (MESSAGE_BOX_*)
 MMS_BOXES: dict[int, tuple[str, str]] = {code: SMS_BOXES[code] for code in (1, 2, 3, 4, 5)}
 
-# Android ``CallLog.Calls`` TYPE_* -> (direction, status, Korean label)
+# WHY: format: Android ``CallLog.Calls`` TYPE_* -> (direction, status, Korean label)
 CALL_TYPES: dict[int, tuple[str, str, str]] = {
     1: ("incoming", "answered", "수신"),
     2: ("outgoing", "dialed", "발신"),
@@ -36,5 +36,5 @@ CALL_TYPES: dict[int, tuple[str, str, str]] = {
     7: ("incoming", "answered-externally", "다른 기기에서 받음"),
 }
 
-# Said on every row whose format only ALEAPP describes.
+# WHY: format: Said on every row whose format only ALEAPP describes.
 SAMSUNG_BASIS_KO = "삼성이 공개하지 않은 형식이라 공개 도구 ALEAPP의 설명을 따라 읽었고, 삼성 휴대폰 원본으로 확인하지 못했습니다."

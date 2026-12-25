@@ -37,7 +37,7 @@ def wal_problem(database: Path) -> str:
         order = {"little-endian": "<", "big-endian": ">"}.get(SQLITE_WAL_MAGIC_VALUES.get(magic, ""), "")
         if not order or wal_checksum(header[:24], order) != tuple(checksum):
             if not any(header) and not any(handle.read(page_size or 65536)):
-                return ""  # a log that was emptied with zeros
+                return ""  # WHY: format: a log that was emptied with zeros
             return "로그의 머리 부분이 깨져 로그 전체를 읽지 못했습니다"
         used, running = _frames_used(database, header[16:24]) or (0, (checksum[0], checksum[1]))
         frame_size = SQLITE_WAL_FRAME_HEADER_SIZE + page_size

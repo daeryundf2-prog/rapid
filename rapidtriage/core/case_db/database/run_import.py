@@ -59,15 +59,24 @@ from ..helpers import (
     worker_artifact_row,
     worker_record_index_text,
 )
+from ..output_contents import built_from_present_outputs, output_contents
 from ..parallel_fts import ParallelTextIndex, parallel_index_workers
 from ..row_links import link_marked_rows
 from ..run_attribution import (
     RUN_IMPORTED_ACTION,
+    RUN_OUTPUTS_MOVED_ACTION,
+    earlier_imports,
+    import_receipt,
+    recorded_output_contents,
     run_import_attribution,
     run_is_imported,
     stopped_run_imports,
 )
-from ..run_search_rows import all_or_nothing, index_run_rows
+from ..run_search_rows import (
+    all_or_nothing,
+    confirm_imported_rows,
+    index_run_rows,
+)
 from ..schema import (
     apply_schema,
     artifact_fts_is_external,
@@ -75,6 +84,7 @@ from ..schema import (
     document_index_tables,
     insert_document_trigram_row,
 )
+from ..superseded import record_superseded_rows
 from .evidence_reads import EvidenceReader
 from .run_rows import (
     file_record_mime_type,
@@ -236,7 +246,9 @@ class RunImports:
         if self._import_connection is None and self.path.is_file():
             # WHY: provenance: a SQLite file of the evidence given by mistake must not get the tables of a case.
             assert_supported_existing_schema_version(self.path)
-            self._stored_case_id(case_id, case_name)
+            stored_id = self._stored_case_id(case_id, case_name)
+            if only_once and self._confirm_earlier_import(stored_id, summary, api_run_id, actor):
+                return {"case_id": stored_id, "already_imported": True}
         # WHY: hashing an evidence image takes hours; it is done before the write lock on the case is taken.
         source_facts = _source_facts(summary, hash_source=hash_files, source_allowed=source_allowed)
         reader = EvidenceReader(evidence_locator(summary), source_allowed)
@@ -246,11 +258,13 @@ class RunImports:
                 reader.read_ahead(outputs, self.path, hash_files=hash_files, texts=document_texts is None)
             with self._one_transaction() as importer:
                 stored_id = importer._stored_case_id(case_id, case_name)
+                earlier: list[int] = []
                 if only_once:
                     with importer.connect() as connection:
                         if run_is_imported(connection, stored_id, summary, api_run_id=api_run_id):
                             return {"case_id": stored_id, "already_imported": True}
-                return importer._import_run_rows(
+                        earlier = earlier_imports(connection, stored_id, summary, api_run_id=api_run_id)
+                result = importer._import_run_rows(
                     summary,
                     outputs,
                     source_facts,
@@ -266,8 +280,46 @@ class RunImports:
                     input_fingerprint=input_fingerprint,
                     document_index_workers=document_index_workers,
                 )
+                return {**result, **importer._follow_earlier_import(stored_id, earlier[-1], actor=actor)} if earlier else result
         finally:
             reader.close()
+
+    def _confirm_earlier_import(self, case_id: str, summary: Mapping[str, object], api_run_id: str | None, actor: str) -> bool:
+        """Record what an import without content marks read, when the run's own records prove that the outputs are still those."""
+        with self.connect() as connection:
+            earlier = earlier_imports(connection, case_id, summary, api_run_id=api_run_id)
+            if not earlier or earlier[-1] in recorded_output_contents(connection):
+                return False
+            receipt = import_receipt(connection, case_id, earlier[-1])
+        outputs = summary["outputs"]
+        if receipt is None:
+            return False
+        if not built_from_present_outputs(summary, case_id, *receipt):
+            with self.write_transaction() as connection:
+                if not confirm_imported_rows(connection, earlier[-1], outputs, receipt[1]):
+                    return False
+        self.add_audit_event(
+            case_id=case_id, action=RUN_OUTPUTS_MOVED_ACTION, target_type="evidence_source", target_id=str(earlier[-1]), actor=actor,
+            params_json=json_text(run_import_attribution(earlier[-1], outputs, output_contents(outputs)), sort_keys=True),
+        )
+        return True
+
+    def _follow_earlier_import(self, case_id: str, earlier: int, *, actor: str) -> dict[str, object]:
+        """Let the verdicts made on the earlier import of this folder name the same records of this one; count the others."""
+        with self.connect() as connection:
+            current = int(connection.execute("SELECT MAX(id) FROM evidence_source WHERE case_id = ?", (case_id,)).fetchone()[0])
+            # WHY: evidence: only a record with the same name, times and values is the one the verdict was made on.
+            marks = link_marked_rows(connection, case_id, earlier, current, same_evidence=False, linked_at=now_iso(), by_content=True)
+            superseded = record_superseded_rows(connection, case_id, current)
+        result: dict[str, object] = {"same_rows_of_earlier_imports": superseded} if superseded else {}
+        if marks["linked"] or marks["not_linked"]:
+            result["review_marks"] = marks
+            self.add_audit_event(
+                case_id=case_id, action="review.rows-linked", target_type="evidence_source", target_id=str(current), actor=actor,
+                params_json=json_text({"previous_evidence_source_id": earlier, "same_evidence": False, **marks}, sort_keys=True),
+                result="partial" if marks["not_linked"] else "ok",
+            )
+        return result
 
     def _import_run_rows(
         self,
@@ -297,6 +349,7 @@ class RunImports:
         if case_row is None:
             self.create_case(case_id=given_case_id, name=case_name, case_root=case_root)
 
+        contents = output_contents(outputs)
         with self.connect() as connection:
             stopped = stopped_run_imports(connection, case_id)
         evidence_source_id = self._insert_evidence_source(case_id, summary, source_facts)
@@ -333,7 +386,9 @@ class RunImports:
         counts.update(getattr(self, "_indicator_disclosure", {}) or {})
         counts["artifact_table_row_count"] = int(counts["artifact_count"]) + int(counts["indicator_count"])
         counts.update(self._link_counts(evidence_source_id))
-        attribution = run_import_attribution(evidence_source_id, recorded_outputs(summary))
+        if output_contents(outputs) != contents:
+            raise CaseDatabaseError("가져오는 동안 처리 결과 파일이 바뀌어 가져오지 않았습니다. 처리가 끝난 뒤 다시 시도하세요.")
+        attribution = run_import_attribution(evidence_source_id, recorded_outputs(summary), contents)
         if api_run_id is not None:
             attribution["api_run_id"] = api_run_id
         # WHY: an output the import could not read leaves evidence rows out of the case; the result and the audit event name it.

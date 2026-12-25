@@ -19,7 +19,7 @@ export interface DerivedSelection {
   runId: string;
   table: DerivedTableId;
   row: DerivedRow;
-  /** The derived set `row` was read from: a rebuilt set counts again. */
+  /** WHY: evidence set: The derived set `row` was read from: a rebuilt set counts again. */
   analysisId: string;
 }
 
@@ -42,7 +42,7 @@ interface DerivedState {
   loadMore: (() => Promise<void>) | null;
   /** Focus the original-rows panel (set by the mounted pane). */
   focusRows: (() => void) | null;
-  /** Per run: `analysis_id` of a rebuild this console started and has not seen finish. */
+  /** WHY: evidence set: Per run: `analysis_id` of a rebuild this console started and has not seen finish. */
   rebuilding: Readonly<Record<string, string>>;
   /** The row opened from the pane while the viewer still shows it on the path it was opened by. */
   active: ActiveDerivedOrigin | null;
@@ -56,13 +56,14 @@ interface DerivedState {
   /** Called right before the pane navigates to the sample's family grid. */
   rememberOrigin: (runId: string, ref: RowRef, origin: DerivedOrigin) => void;
   clearOrigin: () => void;
+  dropRun: (runId: string) => void;
 }
 
 export function originKey(runId: string, ref: Pick<RowRef, "collection" | "kind" | "locator">): string {
   return [runId, ref.collection, ref.kind ?? "", ref.locator].join("|");
 }
 
-export const useDerivedStore = create<DerivedState>()((set) => ({
+export const useDerivedStore = create<DerivedState>()((set, get) => ({
   selected: null,
   loadMore: null,
   focusRows: null,
@@ -80,6 +81,11 @@ export const useDerivedStore = create<DerivedState>()((set) => ({
   rememberOrigin: (runId, ref, origin) =>
     set({ active: { key: originKey(runId, ref), origin, context: null } }),
   clearOrigin: () => set({ active: null }),
+  dropRun: (runId) => {
+    const { selected, active } = get();
+    if (selected?.runId === runId) set({ selected: null });
+    if (active?.key.startsWith(`${runId}|`)) set({ active: null });
+  },
 }));
 
 /** The grid a route shows (filters, sort and the row itself excluded). */

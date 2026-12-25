@@ -61,14 +61,14 @@ RECORDS_OFFSET = 0x4000
 MAX_DIRECTORIES = 32
 MAX_LISTED_ADDRESSES = 500
 HISTORY_PERIOD = re.compile(r":(\d{16}): ")
-# Records of these files are no visits, cookies or cached pages; they are counted.
+# WHY: format: Records of these files are no visits, cookies or cached pages; they are counted.
 OTHER_LOCATIONS = re.compile(r"(userdata|iecompat|ietld|privacie|feedplat|domstore):", re.IGNORECASE)
 TITLE_ENTRY = (0x10, 0x1F)
 RECORD_KINDS = frozenset({b"URL ", b"REDR", b"LEAK", b"HASH"})
 REDIRECT_HASH_FLAGS = 5
 UNINITIALIZED = bytes.fromhex("efbeadde")
 HASH_TABLE_BLOCKS = 32
-# WHY: WinINet accepts addresses up to 2,083 characters; the rest is room for the user name and for file addresses.
+# WHY: format: WinINet accepts addresses up to 2,083 characters; the rest is room for the user name and for file addresses.
 MAX_ADDRESS_BYTES = 8192
 MAX_DATA_BYTES = 64 * 1024
 MAX_TITLE_CHARS = 1024
@@ -104,7 +104,7 @@ def collect_index_dat_artifacts(root: Path) -> Iterable[ArtifactRecord]:
 
 def _file_rows(path: Path, root: Path) -> Iterator[ArtifactRecord]:
     with path.open("rb") as handle:
-        # WHY: other programs, Office among them, have an index.dat of their own.
+        # WHY: format: other programs, Office among them, have an index.dat of their own.
         if handle.read(len(INDEX_DAT_SIGNATURE)) != INDEX_DAT_SIGNATURE:
             return
         version = handle.read(3)

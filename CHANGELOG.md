@@ -1127,6 +1127,8 @@
   sides stay open is marked `direction-unrecorded` instead of guessed. The XLSX reports of Cellebrite are read sheet by
   sheet (`sheet_name`, `sheet_row`) and known by their columns, also without a `.ufd` or a metadata file beside them;
   sheets that are not read are named. Korean column names with one clear meaning (`발신자`, `전화번호`, `통화 시간`) are read.
+- A table named after messages that has only a text and a messaging service (`SMS`, `iMessage`, `WhatsApp`) is read as
+  messages; a JSON named after messages, calls or contacts whose rows give no kind is named in the notes with its columns.
 - MD-RED workbooks are recognized. Only the account sheet has columns known from public material; the other sheets are
   named with their columns in the notes and are not guessed at.
 - ALEAPP and iLEAPP reports (`_TSV Exports`) are read, with their `Message Timestamp`, `Message Date`, `Call Date`,
@@ -1162,6 +1164,14 @@
   summary row is now `browser-history-downloads`.
 - Download end times of Chrome 16 to 25 are no longer shown as dates in 1601.
 - A Thunderbird message cut by the read limit is marked as cut (`message_truncated`).
+- A run folder that was processed again and stopped before its case DB step is imported again when it is opened. The import
+  records what the output files held (size and SHA-256 of the file, or of parts of a large one), not only their paths.
+  Verdicts follow the records whose name, times and values are unchanged; `import_result.review_marks` counts the others.
+  An import of an earlier version counts as current only when the run's own
+  records, or a comparison of every row with the files, prove it.
+- A verdict on a row of output files that were replaced since is refused (409) and nothing is stored. The answers of
+  `case-db/ensure` and `review-map` carry `outputs_id`; `case-db/review-batch` accepts it and refuses other files,
+  as do `actions/mark` and `memory`. `outputs_confirmed` of `review-map` says whether the case DB holds the present files.
 - File times of FAT, exFAT and ISO 9660 images extracted with Sleuth Kit were called UTC, so Korean local times were
   nine hours off in the timeline and the report, and the day of the last access became midnight UTC. They are the times
   the volume records now, as with the built-in reader: a zone only where exFAT records one. Affected were raw, split and

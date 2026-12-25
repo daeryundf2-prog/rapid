@@ -36,7 +36,7 @@ export interface ViewerBodyProps {
   /** Preview still loading and no mode chosen yet (artifact rows resolve to 메타 immediately). */
   resolving: boolean;
   highlight: ViewerTarget["highlight"];
-  /** Bumped by every "원본 위치 열기": the view starts again at the location. */
+  /** WHY: evidence view: Bumped by every "원본 위치 열기": the view starts again at the location. */
   openSeq?: number;
   previewState: AsyncState<SourcePreview>;
   metadata: SourceMetadata | null;

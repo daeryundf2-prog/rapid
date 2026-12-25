@@ -55,7 +55,6 @@
   font-weight: 600;
 }
 
-.dash-status .num,
 .dash-figure-breakdown .num {
   font-variant-numeric: tabular-nums;
 }
@@ -291,12 +290,6 @@ button.dash-figure:disabled {
   outline-offset: var(--focus-offset);
 }
 
-@media (prefers-reduced-motion: reduce) {
-  button.dash-figure {
-    transition: none;
-  }
-}
-
 /* --- detail cards: balanced columns, no empty cell under a short card (F6) ------------- */
 
 .dash-grid {
@@ -461,11 +454,6 @@ textarea.dash-input {
   flex-wrap: wrap;
   align-items: center;
   gap: var(--space-2);
-}
-
-.dash-row .dash-input {
-  inline-size: auto;
-  flex: 1;
 }
 
 .dash-evidence-name {

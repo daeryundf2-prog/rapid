@@ -4,7 +4,6 @@
  * viewer (S2, via viewerBridge).
  */
 
-import { CommandButton } from "../commands/CommandButton";
 import { lazyFeature } from "../components/lazyFeature";
 import { AnalysisProgressChip } from "../features/analysis/AnalysisProgressChip";
 import { IntegritySeal } from "../features/case/IntegritySeal";
@@ -44,29 +43,22 @@ const ReportPage = lazyFeature(() =>
   import("../features/stages/ReviewReportStage").then((m) => m.ReportPage),
 );
 const ReviewPanel = lazyFeature(() => import("../features/stages/ReviewPanel").then((m) => m.ReviewPanel));
-const IntakePane = lazyFeature(() => import("./IntakePane").then((m) => m.IntakePane));
+const CaseDashboard = lazyFeature(() =>
+  import("../features/dashboard/CaseDashboard").then((m) => m.CaseDashboard),
+);
 
-/** S4 tree for the routed case; an explicit empty state otherwise. */
 function TreeSlot() {
   const { route } = useRoute();
-  if (route.runId) {
-    switch (stageOf(route)) {
-      case "process":
-        return <ProcessPanel />;
-      case "review":
-        return <ReviewPanel />;
-      default:
-        // 접수 and 탐색: the domain tree (증거 소스 first).
-        return <EvidenceTree runId={route.runId} />;
-    }
+  if (!route.runId) return null;
+  switch (stageOf(route)) {
+    case "process":
+      return <ProcessPanel />;
+    case "review":
+      return <ReviewPanel />;
+    default:
+      // 접수 and 탐색: the domain tree (증거 소스 first).
+      return <EvidenceTree runId={route.runId} />;
   }
-  return (
-    <div className="pane-empty-block">
-      <p className="pane-empty">열린 케이스가 없습니다.</p>
-      <CommandButton command="case.create" label="케이스 만들기…" />
-      <CommandButton command="case.switch" label="케이스 열기…" />
-    </div>
-  );
 }
 
 /** 접수 shows the case summary; every other collection is the one DataGrid. */
@@ -84,7 +76,9 @@ function GridSlot() {
   if (route.runId && route.collection === "registry") return <RegistryExplorer />;
   if (route.runId && route.collection === "process") return <ProcessPage />;
   if (route.runId && route.collection === "outputs") return <ReportPage />;
-  if (route.runId && route.collection === "intake") return <IntakePane />;
+  if (route.runId && route.collection === "intake") {
+    return <CaseDashboard key={route.runId} runId={route.runId} />;
+  }
   const grid = (
     <ViewSwitch>
       <DataGrid />

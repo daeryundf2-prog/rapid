@@ -1,25 +1,16 @@
 import { describe, expect, it } from "vitest";
-import type { GridRow } from "../../contracts/collection";
 import { setCatalog } from "../flags/catalog";
 import { FALLBACK_CATALOG } from "../flags/fallbackCatalog";
+import { makeRow } from "../grid/columns/common";
 import { catalogColumn } from "../grid/columns/families";
 import { recordLayout } from "./fieldSheets";
 
-function rowOf(type: string, details: Record<string, unknown>): GridRow {
-  return {
-    rowKey: "artifacts:k:/artifacts/1",
-    ref: { collection: "artifacts", kind: "k", locator: "/artifacts/1" },
-    title: "t",
-    sourcePath: "C:/e/src.bin",
-    timestamp: null,
-    artifactType: type,
-    provider: null,
-    sha256: null,
-    reviewStatus: null,
-    tags: [],
-    fields: { details },
-  };
-}
+const rowOf = (type: string, details: Record<string, unknown>) =>
+  makeRow(
+    { collection: "artifacts", kind: "k", locator: "/artifacts/1" },
+    { title: "t", sourcePath: "C:/e/src.bin", artifactType: type },
+    { details },
+  );
 
 function shown(type: string, details: Record<string, unknown>): Record<string, unknown> {
   const row = rowOf(type, details);

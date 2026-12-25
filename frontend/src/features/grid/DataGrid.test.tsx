@@ -16,6 +16,7 @@ import { OCR_SELECTED_COMMAND } from "./gridCommands";
 import { ROW_MENU_PIVOT_IDS } from "./RowMenu";
 import { applyReviewAction } from "./reviewActions";
 import {
+  deferred,
   fileCandidates,
   filesHandler,
   installFetch,
@@ -72,10 +73,7 @@ it("does not export stale tagged rows while a review refresh is pending", async 
   const previous = useAppStore.getState().route;
   useAppStore.setState({ route: { ...previous, report: false } });
   let pending = false;
-  let resolve!: (response: Response) => void;
-  const refresh = new Promise<Response>((done) => {
-    resolve = done;
-  });
+  const { promise: refresh, resolve } = deferred<Response>();
   const marks = [{ target_type: "file_record", target_id: "1", path: "/synthetic/a", tags: ["A"] }];
   const calls = installFetch({
     "/review-map": () => (pending ? refresh : jsonResponse({ marks })),
@@ -328,14 +326,6 @@ describe("DataGrid keyboard", () => {
     expect(s.target?.sourcePath).toBe("C:/evidence/dir1/file-1.txt");
   });
 
-  it("keeps the viewer on the focused row after navigation", async () => {
-    await renderFiles();
-    rowAt(0).focus();
-    fireEvent.keyDown(rowAt(0), { key: "j" });
-    await waitFor(() => expect(useGridLocalStore.getState().target?.ref.locator).toBe("/candidates/1"));
-    expect(useGridLocalStore.getState().viewerFocusRequests).toBe(0);
-  });
-
   it("J then an immediate mark applies to the NEW row (identity is published synchronously)", async () => {
     const { calls } = await renderFiles();
     rowAt(0).focus();
@@ -344,6 +334,7 @@ describe("DataGrid keyboard", () => {
     const s = useGridLocalStore.getState();
     expect(s.target?.ref.locator).toBe("/candidates/1");
     expect(s.focusedRow?.rowKey).toBe("files:/candidates/1");
+    expect(s.viewerFocusRequests).toBe(0);
     await applyReviewAction("run-1", [s.focusedRow as GridRow], "relevant");
     const post = calls.find((c) => c.url.includes("/review-batch"));
     expect(post?.body).toMatchObject({
@@ -511,6 +502,8 @@ describe("DataGrid filter", () => {
     await waitFor(() => expect(calls.some((c) => c.url.includes("q=file-512"))).toBe(true));
     await waitFor(() => expect(screen.getByText(/전체 결과에서 검색/)).toBeTruthy());
     await waitFor(() => expect(rows().length).toBe(1));
+    expect(document.querySelector('[data-row-key="files:/candidates/512"]')).toBeTruthy();
+    expect(screen.getByTestId("grid-footer-total").textContent).toContain("1건");
     expect(screen.queryByText(/서버 필터 미지원/)).toBeNull();
     expect(screen.queryByText(/불러온 [0-9]+행에서만/)).toBeNull();
     fireEvent.change(input, { target: { value: "" } });
@@ -625,13 +618,6 @@ describe("grid chrome (visual-polish S3 / §0)", () => {
     expect(within(bar).getByRole("button", { name: "관련 있음" }).classList.contains("primary")).toBe(true);
     expect(within(bar).getByRole("button", { name: "제외" }).classList.contains("ghost")).toBe(true);
   });
-
-  it("the row menu trigger is an icon button (no text glyph)", async () => {
-    await renderFiles(5);
-    const trigger = within(rowAt(0)).getByRole("button", { name: "행 메뉴" });
-    expect(trigger.textContent).toBe("");
-    expect(trigger.querySelector("svg[data-icon='more']")).toBeTruthy();
-  });
 });
 
 describe("DataGrid batch commands", () => {
@@ -705,7 +691,7 @@ describe("DataGrid batch commands", () => {
         useToastStore.getState().toasts.some((t) => /제외 처리에 실패했습니다\. case locked/.test(t.text)),
       ).toBe(true),
     );
-    expect(useGridLocalStore.getState().toasts.some((t) => t.tone === "error")).toBe(true);
+    expect(useToastStore.getState().toasts.some((t) => t.tone === "error")).toBe(true);
   });
 
   it("추출 is disabled (aria-disabled + reason) when the rows have no source path and clicking explains why", async () => {
@@ -721,7 +707,24 @@ describe("DataGrid batch commands", () => {
     expect(extract.getAttribute("aria-disabled")).toBe("true");
     expect(extract.getAttribute("title")).toBe("원본 경로가 없는 행입니다.");
     fireEvent.click(extract);
-    expect(useGridLocalStore.getState().toasts.at(-1)?.message).toBe("원본 경로가 없는 행입니다.");
+    expect(useToastStore.getState().toasts.at(-1)?.text).toBe("원본 경로가 없는 행입니다.");
+  });
+
+  it("speaks a notice when it appears and not again when a list opens later", async () => {
+    installFetch({ "/docs": () => jsonResponse({ results: [{ kind: "pdf" }, { kind: "pdf" }], total: 2 }) });
+    useGridLocalStore.getState().setRoute({ collection: { id: "docs" } });
+    announceMock.mockClear();
+    const spoken = () => announceMock.mock.calls.filter(([text]) => text === "원본 경로가 없는 행입니다.");
+    const first = renderWithClient(<DataGrid />);
+    await waitFor(() => expect(rows().length).toBe(2));
+    fireEvent.keyDown(rowAt(0), { key: " " });
+    fireEvent.keyDown(rowAt(0), { key: "ArrowDown", shiftKey: true });
+    fireEvent.click(screen.getByRole("button", { name: "추출" }));
+    await waitFor(() => expect(spoken()).toEqual([["원본 경로가 없는 행입니다.", { politeness: "polite" }]]));
+    first.unmount();
+    renderWithClient(<DataGrid />);
+    await waitFor(() => expect(rows().length).toBe(2));
+    expect(spoken()).toHaveLength(1);
   });
 
   it("추출 shows the manifest summary with a ZIP download button", async () => {

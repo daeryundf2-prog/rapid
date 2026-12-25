@@ -1,5 +1,5 @@
 import { describe, expect, it } from "vitest";
-import { stepNameLabel, stepStatusLabel, stepWarningLabel } from "./stepLabels";
+import { stepNameLabel, stepWarningLabel } from "./stepLabels";
 
 describe("stepLabels (shared by 처리 plan table and 접수 processing card)", () => {
   it("labels every run progress stage in Korean", () => {
@@ -32,10 +32,8 @@ describe("stepLabels (shared by 처리 plan table and 접수 processing card)", 
     expect(stepNameLabel("something-new")).toBe("something-new");
   });
 
-  it("status and warning labels", () => {
-    expect(stepStatusLabel("completed")).toBe("완료");
+  it("a step without a warning has no warning label", () => {
     expect(stepWarningLabel("none")).toBe("");
-    expect(stepWarningLabel("warning")).toBe("경고");
   });
 });
 

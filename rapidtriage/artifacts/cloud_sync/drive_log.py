@@ -445,7 +445,7 @@ def _link_share(state: DriveLogState, line: LogLine, change: DriveChange, comple
 
 
 def _link(waiting: WaitingRow, line: LogLine, completed: dict[str, object], start_field: str, label: str) -> None:
-    # WHY: the earlier row was already yielded; the collector holds a client's rows until its last source is read.
+    # WHY: evidence order: the earlier row was already yielded; the collector holds a client's rows until its last source is read.
     waiting.details.update(completed_at=line.moment, linked_line=f"{line.source.name} {line.locator}", operation_label=label)
     completed.update({start_field: waiting.line.moment, "linked_line": f"{waiting.line.source.name} {waiting.line.locator}"})
 

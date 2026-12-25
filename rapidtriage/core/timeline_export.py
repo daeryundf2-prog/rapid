@@ -240,7 +240,7 @@ def _day_ticks(timestamp: str, zone: dt.tzinfo) -> tuple[int, int] | None:
     try:
         midnight = dt.datetime.fromisoformat(timestamp[:10])
         following = midnight + dt.timedelta(days=1)
-        # WHY: at a midnight that daylight saving skips, fold 0 gives the instant of the change.
+        # WHY: evidence time: at a midnight that daylight saving skips, fold 0 gives the instant of the change.
         first = datetime_to_filetime(midnight.replace(tzinfo=zone))
         last = max(datetime_to_filetime(following.replace(tzinfo=zone, fold=fold)) for fold in (0, 1)) - 1
     except (OverflowError, ValueError):

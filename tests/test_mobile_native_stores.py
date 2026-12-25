@@ -10,8 +10,7 @@ from contextlib import closing
 from pathlib import Path
 
 from rapidtriage.artifacts.mobile_native import native_role
-
-from .test_mobile_native import (
+from tests.test_mobile_native import (
     ANDROID_SMS,
     APPLE,
     CALL_TABLE,
@@ -98,7 +97,7 @@ class DuplicateTests(NativeCase):
         self.assertNotIn("provider_row_status", self.rows("mobile-message")[0])
         self.file(TELEPHONY, b"\x99" * 4096)
         self.assertNotIn("provider_row_status", self.rows("mobile-message")[0])
-        # An empty store of the same user beside the unreadable one proves nothing either.
+        # WHY: evidence fixture: An empty store of the same user beside the unreadable one proves nothing either.
         self.database("data/user_de/0/com.android.providers.telephony/databases/telephony/mmssms.db", ANDROID_SMS)
         self.assertNotIn("provider_row_status", self.rows("mobile-message")[0])
 

@@ -1,4 +1,4 @@
-/** A field label names one fact: another fact is never shown under it when the first is absent. */
+/** WHY: evidence semantics: A field label names one fact: another fact is never shown under it when the first is absent. */
 import { expect, it } from "vitest";
 import type { GridRow } from "../../../contracts/collection";
 import { makeRow } from "../../grid/columns/common";

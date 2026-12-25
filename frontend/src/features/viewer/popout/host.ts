@@ -11,6 +11,7 @@ import type { QueryClient } from "@tanstack/react-query";
 import { create } from "zustand";
 import { announce } from "../../../a11y";
 import { authToken } from "../../../api/client";
+import { outputsIdField } from "../../../api/outputsId";
 import { viewerTargetKey } from "../../../app/viewerBridge";
 import { getCommandContext, runCommand } from "../../../commands/registry";
 import { type Command, KEY_MAP } from "../../../contracts/command";
@@ -27,6 +28,7 @@ import {
   createChannel,
   fromHost,
   isPopoutToMain,
+  type MainToPopout,
   NO_CHANNEL_REASON,
   newHostId,
   POPOUT_WINDOW_NAME,
@@ -62,9 +64,9 @@ let channel: ChannelLike | null = null;
 let pollTimer: ReturnType<typeof setInterval> | null = null;
 let offStore: (() => void) | null = null;
 let offWrites: (() => void) | null = null;
-/** Refetch the review data of a run's lists (set while the main app is mounted). */
+/** WHY: verdict windows: Refetch the review data of a run's lists (set while the main app is mounted). */
 let refreshRun: ((runId: string) => void) | null = null;
-/** Marks the window is saving, by its sequence number. */
+/** WHY: verdict windows: Marks the window is saving, by its sequence number. */
 const remoteMarks = new Map<number, ReturnType<typeof recordRemoteMark>>();
 let lastSentKey = "";
 /** This page load's host id (see protocol HOST_PARAM). */
@@ -88,6 +90,7 @@ function stateMessage(): PopoutState {
     theme: s.theme,
     ...(s.route.q ? { q: s.route.q } : {}),
     runId: s.route.runId,
+    ...(s.route.runId ? { outputs: outputsIdField(s.route.runId) } : {}),
   };
 }
 
@@ -102,7 +105,16 @@ function stateKey(message: PopoutState): string {
     message.theme,
     message.q ?? "",
     message.runId,
+    message.outputs?.outputs_id ?? "",
   ]);
+}
+
+function post(message: MainToPopout): void {
+  try {
+    channel?.postMessage({ ...cloneable(message), host: HOST_ID });
+  } catch {
+    // A closed channel: the closed-poll brings the pane back.
+  }
 }
 
 /** Send the viewer state (deduplicated unless forced). */
@@ -112,11 +124,11 @@ export function sendState(force = false): void {
   const key = stateKey(message);
   if (!force && key === lastSentKey) return;
   lastSentKey = key;
-  try {
-    channel.postMessage({ ...cloneable(message), host: HOST_ID });
-  } catch {
-    // A closed channel: the closed-poll brings the pane back.
-  }
+  post(message);
+}
+
+export function sendRunReplaced(runId: string): void {
+  if (usePopoutHost.getState().status === "open") post({ type: "run-replaced", runId });
 }
 
 function sendToken(): void {
@@ -126,7 +138,7 @@ function sendToken(): void {
   popup.postMessage({ type: TOKEN_MESSAGE, token }, window.location.origin);
 }
 
-/** The window went away: a mark whose answer it did not pass on is not known to be saved. */
+/** WHY: verdict windows: The window went away: a mark whose answer it did not pass on is not known to be saved. */
 function dropRemoteMarks(): void {
   for (const settle of remoteMarks.values()) settle();
   remoteMarks.clear();
@@ -184,7 +196,7 @@ function onMessage(data: unknown): void {
       if (app.route.row && app.route.mode !== message.mode) app.setViewerMode(message.mode);
       return;
     case "command":
-      // The window shows one row and names no selection: rows checked in this list are not its scope.
+      // WHY: verdict windows: The window shows one row and names no selection: rows checked in this list are not its scope.
       void runCommand(message.id, { ctx: { ...getCommandContext(), selectedRowKeys: [] } });
       return;
     case "invalidate":

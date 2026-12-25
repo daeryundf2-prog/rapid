@@ -92,7 +92,7 @@ def _ends_as_named(path: Path, detected_kind: str) -> bool:
     try:
         with collection_index.open_content(path) as handle:
             size = handle.seek(0, os.SEEK_END)
-            # WHY: a file within one cluster is overwritten from its start to its end or not at all.
+            # WHY: evidence claim: a file within one cluster is overwritten from its start to its end or not at all.
             if size <= _USUAL_CLUSTER_BYTES:
                 return False
             handle.seek(size - len(mark) - 2)

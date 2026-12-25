@@ -40,7 +40,7 @@ ANSI_RECORD_BYTES = 280
 UNICODE_RECORD_BYTES = 800
 ANSI_PATH_BYTES = 260
 MAX_INDEX_BYTES = 64 * 1024 * 1024
-# WHY: the recorded size is rounded up to whole clusters, and the largest cluster of these Windows versions is 64 KiB.
+# WHY: format: the recorded size is rounded up to whole clusters, and the largest cluster of these Windows versions is 64 KiB.
 SIZE_ROUNDING = 64 * 1024
 NETWORK_DRIVE = 26
 FILETIME_UNIX_SECONDS = 11_644_473_600
@@ -71,7 +71,7 @@ def _file_rows(path: Path, *, live: bool) -> Iterator[ArtifactRecord]:
     blob = source.data
     size = int.from_bytes(blob[12:16], "little")
     if len(blob) < HEADER_BYTES or size not in (ANSI_RECORD_BYTES, UNICODE_RECORD_BYTES):
-        # WHY: a file without this header in the deleted-record folder only shares the name.
+        # WHY: format: a file without this header in the deleted-record folder only shares the name.
         if live:
             yield failed_source_record(
                 PROVIDER_NAME, path, f"휴지통 색인({path.name})의 머리글을 해석하지 못해 지운 파일의 원래 경로와 삭제 시각이 빠졌습니다."
@@ -86,7 +86,7 @@ def _index_rows(path: Path, source: HashedPrefix, size: int, *, live: bool) -> I
     sid = path.parent.name if live and path.parent.name.upper().startswith("S-1-") else ""
     blob, hashes, refusals = source
     stat_result = path.stat()
-    # WHY: numbers are unique per user and drive only, so a file in the folder of all deleted records has no certain index.
+    # WHY: format: numbers are unique per user and drive only, so a file in the folder of all deleted records has no certain index.
     siblings = recycle_bin_sibling_index(path.parent) if live else {}
     tree = EvidenceTree(path.parent.parent.parent if sid else path.parent.parent, system_volume=False)
     unreadable = 0
@@ -192,7 +192,7 @@ def parse_info2_record(data: bytes) -> dict[str, object] | None:
     return {
         "original_path": path,
         "original_path_encoding": encoding,
-        # The two copies of the path should be the same; the other one is shown when it is not.
+        # WHY: format: The two copies of the path should be the same; the other one is shown when it is not.
         "original_path_ansi": ansi_path if differs else "",
         "record_number": number,
         "drive_letter": letter,

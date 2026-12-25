@@ -320,7 +320,7 @@ class RowIndexDifferentialTests(unittest.TestCase):
                 self.assertIsNotNone(JsonRowIndex.build(run.paths["files"]))
                 for endpoint, asked in queries.items():
                     if endpoint in full_parse:
-                        # The JSON parser drops line breaks, so its answers of the first layout hold for all.
+                        # WHY: evidence time: The JSON parser drops line breaks, so its answers of the first layout hold for all.
                         sample = asked[::25]
                         expected = {query: full_parse[endpoint][query] for query in sample}
                         self.assertEqual(self.responses(run, endpoint, sample, enabled=False), expected)

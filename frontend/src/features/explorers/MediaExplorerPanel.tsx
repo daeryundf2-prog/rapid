@@ -102,7 +102,7 @@ function SetActions({
   );
 }
 
-/** The server caps a set: the list, "격자에 이 묶음만" and the selection hold only its first images. */
+/** WHY: evidence completeness: The server caps a set: the list, "격자에 이 묶음만" and the selection hold only its first images. */
 function TruncatedNote({ total, shown }: { total: number | undefined; shown: number }) {
   if (total === undefined || total <= shown) return null;
   return (

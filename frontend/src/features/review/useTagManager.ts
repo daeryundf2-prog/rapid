@@ -1,5 +1,5 @@
 import { useEffect, useRef, useState } from "react";
-import { announce } from "../../a11y";
+import { announce, useRestoreFocus } from "../../a11y";
 import type { CaseTag, TagColorToken } from "../../api/reviewTools";
 import { currentReviewer } from "./author";
 import { removeTag, saveNewTag, saveTagChanges, sortTags, useCaseTags } from "./tagStore";
@@ -53,12 +53,9 @@ export function useTagManager(runId: string) {
   // form or the delete confirmation closes, so Esc/저장 never drop focus on the page body.
   const newButtonRef = useRef<HTMLButtonElement>(null);
   const nameRef = useRef<HTMLInputElement>(null);
-  const returnFocus = useRef<HTMLElement | null>(null);
+  const { capture, restore } = useRestoreFocus();
   const restoreFocus = useRef(false);
   const formOpen = draft !== null;
-  const remember = () => {
-    returnFocus.current = document.activeElement instanceof HTMLElement ? document.activeElement : null;
-  };
   const closeForm = () => {
     restoreFocus.current = true;
     setDraft(null);
@@ -73,12 +70,11 @@ export function useTagManager(runId: string) {
   useEffect(() => {
     if (!restoreFocus.current || draft || confirmDelete) return;
     restoreFocus.current = false;
-    const target = returnFocus.current?.isConnected ? returnFocus.current : newButtonRef.current;
-    target?.focus();
-  }, [draft, confirmDelete]);
+    restore(newButtonRef.current);
+  }, [draft, confirmDelete, restore]);
 
   const startEdit = (tag: CaseTag | null) => {
-    remember();
+    capture();
     setError(null);
     setConfirmDelete(null);
     setDraft(
@@ -137,7 +133,7 @@ export function useTagManager(runId: string) {
   };
 
   const askDelete = (tag: CaseTag) => {
-    remember();
+    capture();
     setDraft(null);
     setConfirmDelete(tag);
   };

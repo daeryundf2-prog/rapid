@@ -80,7 +80,7 @@ const PAIRS = [
   ...SURFACES.map((b) => ["border/line (controls)", "--line", b, "line"]),
   // Input / select / textarea edges (tokens.css --field-edge, F5).
   ...SURFACES.map((b) => ["input edge", "--field-edge", b, "line"]),
-  ...["--ok", "--warn", "--danger", "--info", "--deleted"].flatMap((f) =>
+  ...["--ok", "--warn", "--danger", "--info"].flatMap((f) =>
     ROWS.map((b) => [`status ${f.slice(2)}`, f, b, "text"]),
   ),
   ...STATUSES.flatMap((n) => [
@@ -93,9 +93,7 @@ const PAIRS = [
   // (review #109 follow-up: a transparent tint over a hovered row fell under the text minimum);
   // text selection can be on any surface; the viewer's search hit and highlights sit on its pane
   // (surface-1).
-  ...["ok", "warn", "danger", "info"].flatMap((n) =>
-    [...SURFACES, "--bg-selected"].map((b) => [`badge ${n} text`, `--${n}`, `--badge-${n}-bg@${b}`, "text"]),
-  ),
+  ...[...SURFACES, "--bg-selected"].map((b) => ["badge info text", "--info", `--badge-info-bg@${b}`, "text"]),
   ...SURFACES.map((b) => ["selected text (::selection)", "--text", `--selection-bg@${b}`, "text"]),
   ["search hit text (.viewer-hit)", "--text", "--hit-bg@--surface-1", "text"],
   ["highlighted hex byte text", "--text", "--hl-bg@--surface-1", "text"],

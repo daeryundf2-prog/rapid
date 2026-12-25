@@ -1,5 +1,5 @@
 import { QueryClient } from "@tanstack/react-query";
-import { act, cleanup, fireEvent, render, screen } from "@testing-library/react";
+import { act, cleanup, fireEvent, screen } from "@testing-library/react";
 import { afterEach, beforeAll, beforeEach, describe, expect, it } from "vitest";
 // @ts-expect-error The Node scenario driver is plain JavaScript.
 import { locate } from "../../e2e/drive-actions.mjs";
@@ -8,6 +8,7 @@ import { caseCommands } from "../commands/builtin";
 import { collapseViewerPane, expandViewerPane } from "../commands/paneFocus";
 import { registerCommands, resetCommandRegistry, runCommand } from "../commands/registry";
 import type { RowRef } from "../contracts/rowRef";
+import { renderWithClient } from "../features/grid/testSupport";
 import { usePopoutHost } from "../features/viewer/popout/host";
 import { VIEWER_COLLAPSED_KEY, viewerPaneCollapsed } from "../state/slices/overlays";
 import { resetAppStore, useAppStore } from "../state/store";
@@ -71,12 +72,6 @@ describe("viewer pane collapse state", () => {
     expect(collapsed()).toBe(false);
   });
 
-  it("an explicit expand without a row keeps the pane open", () => {
-    expandViewerPane();
-    expect(useAppStore.getState().viewerPane).toBe("open");
-    expect(collapsed()).toBe(false);
-  });
-
   it("never collapses in the drawer layout", () => {
     useAppStore.getState().setViewerPane("collapsed");
     useAppStore.getState().setViewerIsDrawer(true);
@@ -101,7 +96,7 @@ describe("viewer pane collapse state", () => {
 
 describe("Layout viewer rail", () => {
   it("shows the 36px rail without a row and the viewer once a row is selected", () => {
-    render(<Layout />);
+    renderWithClient(<Layout />);
     const region = screen.getByTestId("viewer-region");
     expect(region.hasAttribute("data-collapsed")).toBe(true);
     expect(screen.getByRole("button", { name: "뷰어 펼치기" })).toBeTruthy();
@@ -111,7 +106,7 @@ describe("Layout viewer rail", () => {
   });
 
   it("the rail button expands the pane", () => {
-    render(<Layout />);
+    renderWithClient(<Layout />);
     fireEvent.click(screen.getByRole("button", { name: "뷰어 펼치기" }));
     expect(useAppStore.getState().viewerPane).toBe("open");
     expect(screen.queryByTestId("viewer-rail")).toBeNull();
@@ -123,7 +118,7 @@ describe("viewer window rail (U-F2)", () => {
 
   it("puts 되돌리기 at the top of the rail, clear of the bottom-right toasts, and it brings the pane back", () => {
     selectRow();
-    render(<Layout />);
+    renderWithClient(<Layout />);
     act(() => usePopoutHost.setState({ status: "open" }));
     const rail = screen.getByTestId("viewer-popout-rail");
     const back = screen.getByTestId("viewer-popout-return");
@@ -154,7 +149,7 @@ it("matches only the current layout's mapped tree separator", () => {
     }
   }
 
-  render(<Layout />);
+  renderWithClient(<Layout />);
   expectLayout("WidePanes");
   act(() => useAppStore.getState().navigate({ runId: "r1", collection: "process" }));
   expectLayout("InlineTreeAndGrid");

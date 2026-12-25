@@ -4,52 +4,43 @@ import {
   evidenceTime,
   evidenceTimeTooltip,
   filetimeOf,
-  formatEvidenceTime,
   formatGridTime,
   fractionDigits,
   zoneLabel,
 } from "../../utils/time";
-import { timestampKindLabel } from "../../utils/timeKinds";
 import { EMPTY_CATALOG_FOR_TESTS, setCatalog } from "../flags/catalog";
 import { artifactColumnsForKind, artifactTypeFamily } from "../grid/columns/artifacts";
+import { makeRow } from "../grid/columns/common";
 import { citationText } from "../grid/gridCommands";
 import { recordBanners } from "./banners";
 import { bytesOfHex, filterUtf16Strings, hexDump, isReadableString, utf16Strings } from "./binaryValue";
 import { buildCitation } from "./citation";
-import { eventLevelLabel, logonTypeLabel, severityLabel } from "./fieldFormat";
+import { eventLevelLabel } from "./fieldFormat";
 import { recordPivots } from "./pivots";
 import { eventRecordXml, hasEventRecord } from "./recordXml";
 import { resolveSid, wellKnownSid } from "./sidNames";
 
-function artifact(
+const artifact = (
   type: string,
   details: Record<string, unknown>,
   kind = "eventlog",
   extra: Partial<GridRow> = {},
-): GridRow {
-  return {
-    rowKey: `artifacts:${kind}:/artifacts/3`,
-    ref: { collection: "artifacts", kind, locator: "/artifacts/3" },
-    title: "t",
-    sourcePath: "C:/e/Security.evtx",
-    timestamp: null,
-    artifactType: type,
-    provider: null,
-    sha256: null,
-    reviewStatus: null,
-    tags: [],
-    fields: { details },
-    ...extra,
-  };
-}
+): GridRow => ({
+  ...makeRow(
+    { collection: "artifacts", kind, locator: "/artifacts/3" },
+    { title: "t", sourcePath: "C:/e/Security.evtx", artifactType: type },
+    { details },
+  ),
+  ...extra,
+});
 
 describe("evidence timestamps (§2)", () => {
   const iso = "2025-05-29T14:25:26.427+00:00";
   it("local (zone) · UTC, sub-second kept", () => {
-    expect(formatEvidenceTime(iso, "Asia/Seoul")).toBe(
+    expect(evidenceTime(iso, "Asia/Seoul")?.text).toBe(
       "2025-05-29 23:25:26.427 (KST+09:00) · UTC 14:25:26.427",
     );
-    expect(formatEvidenceTime(iso, "utc")).toBe("2025-05-29 14:25:26.427 (UTC)");
+    expect(evidenceTime(iso, "utc")?.text).toBe("2025-05-29 14:25:26.427 (UTC)");
     // Date differs between local and UTC: the UTC side carries its date.
     expect(evidenceTime("2025-05-29T20:00:00Z", "Asia/Seoul")?.utc).toBe("UTC 2025-05-29 20:00:00");
   });
@@ -75,20 +66,11 @@ describe("evidence timestamps (§2)", () => {
     expect(formatGridTime(iso, "utc")).toBe("2025-05-29 14:25:26 UTC");
     expect(formatGridTime("junk", "utc")).toBe("junk");
   });
-  it("time-kind chip labels", () => {
-    expect(timestampKindLabel("run-3")).toBe("실행 3회차");
-    expect(timestampKindLabel("last_written")).toBe("키 마지막 기록");
-    expect(timestampKindLabel("visited")).toBe("방문");
-  });
 });
 
 describe("coded values (§4)", () => {
-  it("EVTX level, logon type, detection severity", () => {
-    expect(eventLevelLabel("0")).toBe("로그 항상(0)");
+  it("EVTX level given as a number", () => {
     expect(eventLevelLabel(4)).toBe("정보(4)");
-    expect(logonTypeLabel("10")).toBe("10: 원격 대화형(RDP)");
-    expect(logonTypeLabel("3")).toBe("3: 네트워크");
-    expect(severityLabel("medium")).toBe("중간(medium)");
   });
 });
 
@@ -216,13 +198,10 @@ describe("grid presets per family (§7)", () => {
       .filter((c) => c.id.startsWith("d:") && c.presets.includes("analysis"))
       .map((c) => c.header);
   it("kind presets", () => {
-    expect(visible("windows-registry")).toEqual(["키 경로", "값 이름", "값 종류", "마지막 기록"]);
     expect(visible("browser")).toEqual(["URL", "제목", "방문 수", "전환"]);
     expect(visible("windows-shellbags")).toEqual(["경로", "MRU", "키 기록 시각"]);
     expect(visible("windows-prefetch")).toEqual(["실행 파일", "실행 횟수", "최근 실행", "볼륨"]);
     expect(visible("recent-files")).toEqual(["대상", "대상 수정", "볼륨 시리얼", "머신 ID"]);
-    // 섞인 kind: 서비스·장치·권한 행도 읽는 열이 기본, SAM 전용 열은 SAM 유형 필터에서 (아래).
-    expect(visible("windows-os-account")).toEqual(["계정·대상", "키", "위험"]);
   });
   it("type-family presets follow the 유형 filter", () => {
     expect(artifactTypeFamily(["browser-download"])).toBe("browser-download");

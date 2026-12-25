@@ -355,7 +355,7 @@ class DamagedIndexDatTests(XpTestCase):
                     records[0] = records[0][:4] + struct.pack("<I", 6) + records[0][8:]
                     history, errors, _ = self.read(index_dat(*records, free=free, table=table))
                     self.assertEqual({"a": bool(free), "b": False, "c": False, "d": False}, history)
-                    # The old length of a deleted record says nothing about the file: its blocks have been used again.
+                    # WHY: format: The old length of a deleted record says nothing about the file: its blocks have been used again.
                     self.assertEqual(0 if free else 1, len(errors))
 
     def test_remains_of_an_old_record_inside_a_live_one_are_not_live(self) -> None:
@@ -449,7 +449,7 @@ class FileIsolationTests(XpTestCase):
             return real_open(path, *args, **kwargs)
 
         provider = "rapidtriage.artifacts.windows.filesystem.provider"
-        # WHY: these two read the same files for rows of their own.
+        # WHY: format: these two read the same files for rows of their own.
         others = [patch(f"{provider}.{name}", return_value=()) for name in ("collect_signature_mismatch_artifacts", "collect_ntfs_volume_information")]
         with others[0], others[1], patch.object(Path, "open", count):
             rows = list(WindowsFilesystemProvider().collect(self.root))

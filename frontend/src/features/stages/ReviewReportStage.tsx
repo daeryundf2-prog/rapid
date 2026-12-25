@@ -7,7 +7,6 @@
 
 import { useQuery } from "@tanstack/react-query";
 import { useState } from "react";
-import { getCase } from "../../api/cases";
 import { fetchOutputRows } from "../../api/collections";
 import { CommandButton } from "../../commands/CommandButton";
 import { useCommandState } from "../../commands/registry";
@@ -16,6 +15,7 @@ import { serializeRoute } from "../../router";
 import { useRoute } from "../../state/hooks";
 import { useCaseLinks } from "../case/caseLink";
 import { OTHER_EXPORT_ACTIONS, REPORT_ACTION, reportCapNotice } from "../case/exports";
+import { useCaseDetail } from "../case/integrity";
 import { ReasonButton } from "../case/ReasonButton";
 import { formatCount } from "../grid/gridUtils";
 import { hashCheck, NOT_IN_REPORT_FILTER, reviewerFilter } from "../review/boardModel";
@@ -32,12 +32,7 @@ const DataGrid = lazyFeature(() => import("../grid/DataGrid").then((m) => m.Data
 
 function ReportEvidenceHashCheck({ runId }: { runId: string }) {
   const caseId = useCaseLinks((s) => s.byRun[runId]?.caseId ?? null);
-  const caseQuery = useQuery({
-    queryKey: ["case", caseId],
-    queryFn: () => getCase(caseId as string),
-    enabled: Boolean(caseId),
-    retry: false,
-  });
+  const caseQuery = useCaseDetail(caseId);
   const hashes = caseQuery.data ? hashCheck(caseQuery.data.evidence) : null;
   return (
     <ul className="report-checklist" aria-label="증거 해시 점검">

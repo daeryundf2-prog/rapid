@@ -117,7 +117,7 @@ def collect_signature_mismatch_artifacts(root: Path) -> Iterable[ArtifactRecord]
         yield record
     yield from refusals
     if unreadable:
-        # WHY: a running Windows locks many files, so they are one row and not one each.
+        # WHY: evidence completeness: a running Windows locks many files, so they are one row and not one each.
         shown = ", ".join(str(path.relative_to(root)) for path in unreadable[:SHOWN_UNREADABLE])
         more = f" 외 {len(unreadable) - SHOWN_UNREADABLE:,}개" if len(unreadable) > SHOWN_UNREADABLE else ""
         yield failed_source_record(

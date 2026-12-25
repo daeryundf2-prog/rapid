@@ -49,7 +49,7 @@ class WindowsFilesystemProvider:
         self.collection_notes = []
         # Each phase walks the whole evidence tree; on a full volume most of them yield few or
         # no rows for minutes, so the phase is reported (run progress message) as it starts.
-        # One that fails is one row: the collectors isolate their files, and this keeps the later phases.
+        # WHY: evidence completeness: One that fails is one row: the collectors isolate their files, and this keeps the later phases.
         table_read = journal_read = False
         for message, subject, collect in (
             ("$MFT·$UsnJrnl 원본 검사 중", "$MFT·$UsnJrnl을", lambda root: collect_native_ntfs_artifacts(root, self.collection_notes)),
@@ -113,7 +113,7 @@ def collect_native_ntfs_artifacts(root: Path, notes: list[str] | None = None) ->
                 sources[resolved] = read_hashed_prefix(path, NATIVE_SCAN_LIMIT)
                 mft_records = parse_mft_record_headers(sources[resolved].data)
             except OSError:
-                # WHY: reading its rows below fails the same way and reports it.
+                # WHY: evidence completeness: reading its rows below fails the same way and reports it.
                 continue
             mft_records_by_path[resolved] = mft_records
             mft_paths_by_volume[resolved.parent] = resolved
@@ -169,7 +169,7 @@ def collect_native_ntfs_artifacts(root: Path, notes: list[str] | None = None) ->
             seen.add(resolved)
             yield from source.refusals
 
-    # WHY: only the $MFT and $UsnJrnl sources give rows and the name decides that, so no other path costs a stat and a realpath.
+    # WHY: evidence completeness: only the $MFT and $UsnJrnl sources give rows and the name decides that, so no other path costs a stat and a realpath.
     native_paths = (path for path in candidate_paths if is_native_mft_path(path) or is_native_usn_path(path))
     yield from isolated_files(PROVIDER_NAME, native_paths, file_rows)
 
@@ -181,7 +181,7 @@ def scan_journals_of_volumes(
     scans = {}
     for path in paths:
         if is_native_usn_path(path) and path.is_file() and volume_folder(path.resolve()) in volumes:
-            # WHY: reading the rows of a journal that cannot be opened fails the same way and reports it.
+            # WHY: evidence completeness: reading the rows of a journal that cannot be opened fails the same way and reports it.
             with contextlib.suppress(OSError):
                 resolved = path.resolve()
                 sources[resolved] = read_hashed_prefix(path, NATIVE_SCAN_LIMIT)

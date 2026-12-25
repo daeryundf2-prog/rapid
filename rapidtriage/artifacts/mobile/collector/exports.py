@@ -132,10 +132,10 @@ def collect_mobile_export(
         if notes is not None and max(table.row_count, len(table.rows)) > MAX_ROWS_PER_SOURCE and table_emitted:
             where = f"{path.name} {table.name}".strip()
             notes.append(f"{where}: {table.row_count:,}행 중 {MAX_ROWS_PER_SOURCE:,}행까지만 읽었습니다. 표를 나누어 다시 넣으세요.")
-    # WHY: a JSON or a list without any known row is rarely a table of the report; a sheet or a table with a header is.
-    if notes is not None and unread and source_format in ("csv", "tsv", "xlsx"):
+    # WHY: evidence completeness: a JSON or a list without any known row is rarely a table of the report, unless its name says so; a sheet or a table with a header is.
+    if notes is not None and unread and (source_format in ("csv", "tsv", "xlsx") or table_names_evidence(Path(path.stem))):
         notes.append(_unread_note(path, unread))
-    # WHY: a log or cache that an app was still writing when the phone was copied is no damaged export.
+    # WHY: evidence completeness: a log or cache that an app was still writing when the phone was copied is no damaged export.
     if snapshot.read_errors and not emitted and not app_file:
         name = str(path.absolute())
         yield ArtifactRecord(

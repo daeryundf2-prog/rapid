@@ -1,6 +1,6 @@
 from __future__ import annotations
 
-PARSER_VERSION = "mobile-export-v8"
+PARSER_VERSION = "mobile-export-v9"
 
 
 FUNCTIONAL_SOURCE_BATCH_ID = "commercial-uplift-046-050"
@@ -420,7 +420,7 @@ VENDOR_ARTIFACT_MAPPER_KEYS = {
 MESSAGE_TEXT_KEYS = ("messagetext", "messagebody", "body", "message", "messagecontent", "content", "text", "snippet", "chat")
 
 
-# WHY: column names of the Telephony and vendor exports, then those of the ALEAPP and iLEAPP modules ("Message Sender",
+# WHY: format: column names of the Telephony and vendor exports, then those of the ALEAPP and iLEAPP modules ("Message Sender",
 # "Sending Party JID", "From Phone Number"). A column that names only the other side says nothing about who sent.
 SENDER_KEYS = (
     "sender", "from", "fromphone", "author", "messagesender", "sendingparty", "sendername", "senderusername", "sendingpartyjid",
@@ -577,7 +577,7 @@ CHAT_APP_PROFILES: tuple[dict[str, object], ...] = (
 )
 
 
-# WHY: these names are also everyday words or file names of other apps; in a path of a device they need the app's own name beside them.
+# WHY: format: these names are also everyday words or file names of other apps; in a path of a device they need the app's own name beside them.
 COMMON_WORD_CHAT_ALIASES = frozenset({
     "line", "signal", "signal.db", "session", "wire", "matrix", "element", "teams", "messenger", "snap", "memories", "orca",
     "main.db", "message.db", "direct.db", "sms.db", "x.com",
@@ -834,7 +834,7 @@ UTC_TIMESTAMP_KEYS = ("timestamputc", "dateutc", "timeutc", "datetimeutc", "mess
 
 TIMESTAMP_KEYS = (
     "timestamp",
-    # WHY: column names of the ALEAPP and iLEAPP modules: the time of the message or call, before a time of sync or storage.
+    # WHY: format: column names of the ALEAPP and iLEAPP modules: the time of the message or call, before a time of sync or storage.
     "messagetimestamp",
     "messagedate",
     "messagetime",

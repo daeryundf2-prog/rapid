@@ -251,7 +251,7 @@ class RustEngineParityTests(EngineParityBase):
         self.assertTrue(rust[0]["extract_engine"]["rerun_reason"])
 
     def test_bytes_behind_a_full_compression_unit_are_not_decoded(self) -> None:
-        # With this seed the cluster slack behind the last chunk of a unit looks like another, broken chunk.
+        # WHY: evidence fixture: With this seed the cluster slack behind the last chunk of a unit looks like another, broken chunk.
         image = Path(self.temp.name) / "slack-lznt1.raw"
         builder = ntfs_volume_gen.VolumeBuilder(1)
         build_disk_image(image, bulk_files=0, bulk_dirs=1, seed=1, builder=builder)

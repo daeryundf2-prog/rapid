@@ -10,13 +10,14 @@
  * results are announced in the app's one polite live region.
  */
 
-import { useCallback, useEffect, useId, useMemo, useRef, useState } from "react";
+import { useEffect, useId, useRef, useState } from "react";
 import { CommandButton } from "../../commands/CommandButton";
 import { ZoneTime } from "../../components/ZoneTime";
 import type { Route } from "../../router";
 import { useRoute, useTimezone } from "../../state/hooks";
-import { formatGridTime, headerZone } from "../../utils/time";
-import { DERIVED_TABLE_IDS, type DerivedSort, type DerivedTableId, errorText, isDerivedTable } from "./api";
+import { formatGridTime, zoneShort } from "../../utils/time";
+import { errorText } from "../viewer/useAsync";
+import { DERIVED_TABLE_IDS, type DerivedSort, type DerivedTableId, isDerivedTable } from "./api";
 import { OriginalRows } from "./OriginalRows";
 import { useDerivedStore } from "./store";
 import {
@@ -36,7 +37,7 @@ const SEARCH_DEBOUNCE_MS = 250;
 const collator = new Intl.Collator("ko");
 
 /**
- * One pane per (run, table): switching tables remounts it, so the search box, its pending text
+ * WHY: evidence set: One pane per (run, table): switching tables remounts it, so the search box, its pending text
  * and the kind chip never carry the previous table's search into the new table's URL (`q=`).
  */
 export function DerivedPane() {
@@ -54,14 +55,14 @@ function DerivedTablePane() {
   const headingId = useId();
   const rowsHeadingId = useId();
 
-  // The URL's `q` is the search (refresh / copied link keep it); the box writes it once typing settles.
+  // WHY: evidence set: The URL's `q` is the search (refresh / copied link keep it); the box writes it once typing settles.
   const q = route.q ?? "";
   const [search, setSearch] = useState(q);
   const [kind, setKind] = useState<string | undefined>(undefined);
   const [shownQ, setShownQ] = useState(q);
   if (shownQ !== q) {
     setShownQ(q);
-    // Another search opened this table (a graph value, back / forward): the box follows it.
+    // WHY: evidence set: Another search opened this table (a graph value, back / forward): the box follows it.
     if (q !== search.trim()) {
       setSearch(q);
       setKind(undefined);
@@ -109,8 +110,7 @@ function DerivedTablePane() {
   });
   const clampedFocus = rows.length ? Math.min(focusIdx, rows.length - 1) : -1;
 
-  // A rebuilt set counts again: the chosen value (panel, citation) takes the new set's row, and is
-  // dropped when the new list does not show it — never cited with the old set's count.
+  // WHY: evidence set: A rebuilt set counts again: the chosen value (panel, citation) takes the new set's row, and is dropped when the new list does not show it — never cited with the old set's count.
   const analysisId = source?.analysis_id;
   const listed = pages.isSuccess;
   useEffect(() => {
@@ -120,15 +120,16 @@ function DerivedTablePane() {
   }, [rows, listed, analysisId, selectedHere, runId, table, select]);
 
   const setFocusRows = useDerivedStore((s) => s.setFocusRows);
-  const focusRows = useCallback(() => {
-    rowsPanelRef.current
-      ?.querySelector<HTMLElement>("button.derived-sample, .derived-graph-node[tabindex='0'], [tabindex='0']")
-      ?.focus();
-  }, []);
   useEffect(() => {
-    setFocusRows(focusRows);
+    setFocusRows(() =>
+      rowsPanelRef.current
+        ?.querySelector<HTMLElement>(
+          "button.derived-sample, .derived-graph-node[tabindex='0'], [tabindex='0']",
+        )
+        ?.focus(),
+    );
     return () => setFocusRows(null);
-  }, [focusRows, setFocusRows]);
+  }, [setFocusRows]);
 
   // Infinite scroll: the sentinel under the last row asks for the next page.
   const sentinelRef = useRef<HTMLDivElement>(null);
@@ -142,15 +143,12 @@ function DerivedTablePane() {
     return () => observer.disconnect();
   }, [loadMore]);
 
-  const chooseRow = useCallback(
-    (index: number) => {
-      const row = rows[index];
-      if (!row || !analysisId) return;
-      setFocusIdx(index);
-      select({ runId, table, row, analysisId });
-    },
-    [rows, runId, table, analysisId, select],
-  );
+  const chooseRow = (index: number) => {
+    const row = rows[index];
+    if (!row || !analysisId) return;
+    setFocusIdx(index);
+    select({ runId, table, row, analysisId });
+  };
 
   const { virtualizer, virtualItems, onRowKey } = useDerivedCursor({
     rowCount: rows.length,
@@ -163,12 +161,9 @@ function DerivedTablePane() {
     loadMore,
   });
 
-  const kindChips = useMemo(() => {
-    const byKind = summary?.by_kind ?? {};
-    return Object.entries(byKind)
-      .map(([id, n]) => ({ id, label: kindLabel(id), count: n }))
-      .sort((a, b) => collator.compare(a.label, b.label));
-  }, [summary]);
+  const kindChips = Object.entries(summary?.by_kind ?? {})
+    .map(([id, n]) => ({ id, label: kindLabel(id), count: n }))
+    .sort((a, b) => collator.compare(a.label, b.label));
 
   const openOrigin = (target: Route) => {
     if (target.row && selectedHere) {
@@ -352,7 +347,9 @@ function DerivedTablePane() {
             <div role="row" aria-rowindex={1} className="derived-row derived-row-head">
               {columns.map((column) => (
                 <div key={column.id} role="columnheader" className="derived-cell derived-head-cell">
-                  {column.zoneInHeader ? `${column.header} (${headerZone(timezone)})` : column.header}
+                  {column.zoneInHeader
+                    ? `${column.header} (${zoneShort(timezone, new Date())})`
+                    : column.header}
                 </div>
               ))}
             </div>
@@ -391,7 +388,7 @@ function DerivedTablePane() {
                         >
                           {text ? (
                             column.zoneInHeader ? (
-                              <ZoneTime text={text} zone={headerZone(timezone)} />
+                              <ZoneTime text={text} zone={zoneShort(timezone, new Date())} />
                             ) : (
                               text
                             )

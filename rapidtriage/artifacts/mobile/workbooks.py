@@ -125,7 +125,7 @@ def workbook_tool(path: Path) -> str:
 
 def _has_cellebrite_strings(archive: zipfile.ZipFile) -> bool:
     parts = [name for name in archive.namelist() if name == "xl/sharedStrings.xml" or re.fullmatch(r"xl/worksheets/[^/]+\.xml", name)]
-    # WHY: the column names stand at the start of the shared strings, or of a sheet that holds its own strings.
+    # WHY: format: the column names stand at the start of the shared strings, or of a sheet that holds its own strings.
     for name in parts[:64]:
         with archive.open(name) as part:
             if is_cellebrite_header(part.read(256 * 1024).decode("utf-8", errors="replace")):

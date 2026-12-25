@@ -7,7 +7,7 @@
 import type { ReviewCounts, ReviewMapMark } from "../../api/caseDb";
 import type { RunProblems } from "../../api/cases";
 import type { BriefingLine } from "../../api/dashboard";
-import type { CanonicalCounts, RunSummary } from "../../api/runs";
+import type { CanonicalCounts } from "../../api/runs";
 import { problemCountText } from "../../components/RunFailure";
 import {
   formatTimestamp,
@@ -272,8 +272,6 @@ export interface ActivityBar {
   count: number;
   /** "10-22 (목)" for a day, "2026-10" for a month, "10-14 21:00–10-15 03:00" for a server range. */
   label: string;
-  /** 0–1 of the busiest bar. */
-  ratio: number;
 }
 
 export interface Activity {
@@ -365,7 +363,6 @@ export function activityBars(payload: TimelineHistogramPayload | undefined, tz: 
         unit === "day"
           ? dayLabel(at, tz)
           : formatTimestamp(new Date(at), tz, { precision: "date" }).slice(0, 7),
-      ratio: 0,
     });
   }
   let index = 0;
@@ -393,12 +390,9 @@ export function activityBars(payload: TimelineHistogramPayload | undefined, tz: 
         endMs: b.end,
         count: b.count,
         label: rangeLabel(b.at, b.end, tz),
-        ratio: 0,
       }));
-    const top = Math.max(0, ...ranges.map((bar) => bar.count));
     let busiestRange: ActivityBar | null = null;
     for (const bar of ranges) {
-      bar.ratio = top > 0 ? bar.count / top : 0;
       if (!busiestRange || bar.count > busiestRange.count) busiestRange = bar;
     }
     return {
@@ -409,10 +403,8 @@ export function activityBars(payload: TimelineHistogramPayload | undefined, tz: 
       busiestHour: null,
     };
   }
-  const max = Math.max(0, ...bars.map((bar) => bar.count));
   let busiest: ActivityBar | null = null;
   for (const bar of bars) {
-    bar.ratio = max > 0 ? bar.count / max : 0;
     if (!busiest || bar.count > busiest.count) busiest = bar;
   }
   let busiestHour: Activity["busiestHour"] = null;

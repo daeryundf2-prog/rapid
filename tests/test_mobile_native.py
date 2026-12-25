@@ -22,7 +22,7 @@ CALLS = "data/data/com.android.providers.contacts/databases/calllog.db"
 CONTACTS = "data/data/com.android.providers.contacts/databases/contacts2.db"
 IOS = "private/var/mobile/Library/"
 APPLE = 978_307_200
-T0 = 1_700_000_000  # 2023-11-14T22:13:20Z
+T0 = 1_700_000_000  # WHY: evidence fixture: 2023-11-14T22:13:20Z
 
 ANDROID_SMS = """
 CREATE TABLE sms (_id INTEGER PRIMARY KEY, thread_id INTEGER, address TEXT, date INTEGER, date_sent INTEGER, read INTEGER, type INTEGER, body TEXT);

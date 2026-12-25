@@ -16,7 +16,7 @@ import {
   evidenceTimeTooltip,
   exactEvidenceTime,
   formatGridTime,
-  headerZone,
+  zoneShort,
   zoneStatusLabel,
 } from "../../../utils/time";
 import type { CellValue, ColumnSpec } from "../types";
@@ -34,7 +34,7 @@ export function currentTimezone(): string {
  * from the eye (kept for copy and screen readers, `ZoneTime`).
  */
 export function cellTime(text: string): ReactNode {
-  return createElement(ZoneTime, { text, zone: headerZone(currentTimezone()) });
+  return createElement(ZoneTime, { text, zone: zoneShort(currentTimezone(), new Date()) });
 }
 
 /** Source FILETIME ticks of a row's time: decimal text when the source kept it, else the raw value. */

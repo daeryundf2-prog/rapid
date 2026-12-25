@@ -51,7 +51,7 @@ def unseen_tests(folder: Path) -> list[str]:
     bases = [(node.name, {ast.unparse(base).rpartition(".")[2] for base in node.bases}) for _name, node in classes]
     while grown := {name for name, parents in bases if parents & runnable} - runnable:
         runnable |= grown
-    # A mixin's tests run through the TestCase that inherits it.
+    # WHY: evidence of coverage: A mixin's tests run through the TestCase that inherits it.
     inherited = {parent for name, parents in bases if name in runnable for parent in parents}
     problems += [
         f"{name}: {node.name} has tests but is no TestCase"

@@ -81,6 +81,6 @@ def android_contacts(db: Database) -> Iterator[ArtifactRecord]:
             deleted_state="deleted",
             limitation_ko="지워진 연락처의 번호와 시각만 남아 있고 이름·전화번호는 이 표에 없습니다.",
         )
-    # Android 6 and earlier keep the call log in this database.
+    # WHY: format: Android 6 and earlier keep the call log in this database.
     if db.count("calls"):
         yield from call_rows(db, "calls")

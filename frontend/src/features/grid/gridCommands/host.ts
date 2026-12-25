@@ -23,7 +23,6 @@ export interface GridCommandHost {
   /** Show the extract manifest summary + download button. */
   showExtract: (result: RunExtractResult) => void;
   openTagPrompt: () => void;
-  runIsActive: boolean;
   /** Visible column specs in display order (CSV export of the selection, AXIOM E3). */
   getExportColumns?: () => ColumnSpec[];
   /** Selected keys, loaded or not (getSelectedRows only returns loaded rows). */

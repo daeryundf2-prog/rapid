@@ -107,8 +107,8 @@ export function ThumbnailView() {
     () => new Set(allSorted.map((row) => mediaPathKey(row.sourcePath ?? ""))),
     [allSorted],
   );
-  const scrollRef = useRef<HTMLDivElement | null>(null);
-  const width = useElementWidth(scrollRef, 800);
+  const [scroller, setScroller] = useState<HTMLDivElement | null>(null);
+  const width = useElementWidth(scroller, 800);
   // 사진 크기: the examiner going through ten thousand pictures sets how big one is.
   const thumbSizeName = useViewPrefs((s) => s.thumbSize);
   const setThumbSize = useViewPrefs((s) => s.setThumbSize);
@@ -118,7 +118,7 @@ export function ThumbnailView() {
   const rowCount = Math.ceil(sorted.length / columns);
   const virtualizer = useVirtualizer({
     count: rowCount,
-    getScrollElement: () => scrollRef.current,
+    getScrollElement: () => scroller,
     estimateSize: () => tileHeight,
     overscan: 2,
     initialRect: { width: 800, height: 600 },
@@ -127,9 +127,8 @@ export function ThumbnailView() {
   const lastVisibleRow = virtualRows.at(-1)?.index ?? 0;
   const [activeIndex, setActive] = useItemCursor(sorted, rowKeyOf);
   const pendingFocus = useRef<number | null>(null);
-  // A page that sorts in before the focused tile re-creates it in another grid row: focus follows it.
-  // A tile scrolled out of the window is gone too, but there the examiner left it: nothing follows.
-  const focusInside = scrollRef.current?.contains(document.activeElement) ?? false;
+  // WHY: evidence view: A page that sorts in before the focused tile re-creates it in another grid row: focus follows it. A tile scrolled out of the window is gone too, but there the examiner left it: nothing follows.
+  const focusInside = scroller?.contains(document.activeElement) ?? false;
   const drawn = useRef(sorted);
   const followsTile = useRef(false);
   useLayoutEffect(() => {
@@ -151,13 +150,13 @@ export function ThumbnailView() {
   // Move DOM focus onto the target tile once it is rendered (tiles are virtualized).
   useEffect(() => {
     if (pendingFocus.current === null) return;
-    // Focus went elsewhere before the tile came back: it is never pulled out of there.
+    // WHY: evidence view: Focus went elsewhere before the tile came back: it is never pulled out of there.
     if (followsTile.current && document.activeElement !== document.body) {
       followsTile.current = false;
       pendingFocus.current = null;
       return;
     }
-    const el = scrollRef.current?.querySelector<HTMLElement>(`[data-thumb-index="${pendingFocus.current}"]`);
+    const el = scroller?.querySelector<HTMLElement>(`[data-thumb-index="${pendingFocus.current}"]`);
     if (el) {
       pendingFocus.current = null;
       followsTile.current = false;
@@ -236,7 +235,7 @@ export function ThumbnailView() {
     () => sorted.filter((r) => selectedKeys.has(r.rowKey)),
     [sorted, selectedKeys],
   );
-  // Tiles of the files listing come from two queries; each patches the rows it holds.
+  // WHY: evidence view: Tiles of the files listing come from two queries; each patches the rows it holds.
   const patchRows: typeof cq.patchRows = (keys, patch) => {
     const undo = [cq.patchRows(keys, patch), ...(withArtifacts ? [media.patchRows(keys, patch)] : [])];
     return () => {
@@ -461,7 +460,7 @@ export function ThumbnailView() {
         </p>
       ) : null}
       <div
-        ref={scrollRef}
+        ref={setScroller}
         className="thumb-scroll"
         role="grid"
         aria-label={`썸네일 격자, 이미지 ${sorted.length}개`}

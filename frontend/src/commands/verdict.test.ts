@@ -1,5 +1,6 @@
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import type { GridRow } from "../contracts/collection";
+import { makeRow } from "../features/grid/columns/common";
 import { followFocusKey, rowFocusTarget } from "../features/grid/gridCommands";
 import { changedReviewFields, resetCaseDbHandles, restoredPatch } from "../features/grid/reviewActions";
 import {
@@ -22,17 +23,10 @@ import {
 } from "./verdict";
 
 const row = (n: number, patch: Partial<GridRow> = {}): GridRow => ({
-  rowKey: `timeline:/events/${n}`,
-  ref: { collection: "timeline", locator: `/events/${n}` },
-  title: `event ${n}`,
-  sourcePath: `C:/e/file${n}.db`,
-  timestamp: `2026-10-18T0${n}:02:48Z`,
-  artifactType: null,
-  provider: null,
-  sha256: null,
-  reviewStatus: null,
-  tags: [],
-  fields: {},
+  ...makeRow(
+    { collection: "timeline", locator: `/events/${n}` },
+    { title: `event ${n}`, sourcePath: `C:/e/file${n}.db`, timestamp: `2026-10-18T0${n}:02:48Z` },
+  ),
   ...patch,
 });
 

@@ -55,7 +55,7 @@ def _restore_record_times(rec: Any, path: Path, stats: dict[str, int]) -> None:
     stats["time_restore_skips"] = stats.get("time_restore_skips", 0) + 1
 
 
-_COMPRESSION_FLAGS = 0x00FF  # attribute flags that name a compression method
+_COMPRESSION_FLAGS = 0x00FF  # WHY: format: attribute flags that name a compression method
 
 
 class _ValidDataStream:
@@ -292,7 +292,7 @@ PRIORITY_RECOVERY_PATHS: tuple[str, ...] = (
     "Users/*/AppData/Roaming/Microsoft/Windows/Recent",
     "Users/*/AppData/Roaming/Microsoft/Windows/PowerShell/PSReadLine",
     "$Recycle.Bin",
-    # Windows XP and older. Later versions have a junction without entries at "Documents and Settings".
+    # WHY: format: Windows XP and older. Later versions have a junction without entries at "Documents and Settings".
     "RECYCLER",
     "Documents and Settings/*/NTUSER.DAT",
     "Documents and Settings/*/NTUSER.DAT.LOG",

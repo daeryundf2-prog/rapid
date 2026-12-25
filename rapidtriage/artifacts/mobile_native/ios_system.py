@@ -53,7 +53,7 @@ def ios_wifi(source: SourceFile) -> Iterator[ArtifactRecord]:
         return
     known = [(key, value) for key, value in plist.items() if key.startswith("wifi.network.") and isinstance(value, Mapping)]
     if not known and source.source.path.name.lower() == "com.apple.wifi.plist":
-        return  # settings of an iPhone that keeps its networks in the newer file
+        return  # WHY: format: settings of an iPhone that keeps its networks in the newer file
     if not known and plist:
         raise UnknownSchemaError("wifi.network.*")
     for index, (key, network) in enumerate(known):
@@ -229,5 +229,5 @@ def _wall_clock(match: re.Match[str]) -> TimeCell:
         moment = dt.datetime(int(year), _MONTHS[month], int(day), int(hour), int(minute), int(second), tzinfo=dt.timezone.utc)
     except (KeyError, ValueError):
         return TimeCell(raw=match[0], status="unreadable")
-    # The log names no zone, so the text has none; UTC above only lets the calendar check the parts.
+    # WHY: format: The log names no zone, so the text has none; UTC above only lets the calendar check the parts.
     return TimeCell(moment.replace(tzinfo=None).isoformat(), "local-wall-clock", match[0])

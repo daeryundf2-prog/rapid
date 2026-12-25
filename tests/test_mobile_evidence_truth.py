@@ -111,6 +111,16 @@ class DeviceFilesAreNoExport(PhoneEvidence):
         self.assertEqual(self.kinds()["mobile-call"], 2)
 
 
+class UnreadTables(PhoneEvidence):
+    def test_a_json_named_after_messages_is_not_dropped_without_a_word(self) -> None:
+        self.cellebrite()
+        self.write("Messages.json", [{"Body": "안녕"}, {"Body": "그래"}])
+        self.write("layout.json", [{"Color": "red"}])
+        self.assertEqual(self.kinds()["mobile-message"], 0)
+        self.assertIn("Messages.json: 2행", self.notes())
+        self.assertNotIn("layout.json", self.notes())
+
+
 class OneColumnIsNoEvidence(unittest.TestCase):
     def kind(self, row: dict[str, object], name: str = "table.json") -> str:
         return detect_artifact_type(normalize_keys(row), Path(name))
@@ -131,6 +141,12 @@ class OneColumnIsNoEvidence(unittest.TestCase):
         ):
             with self.subTest(row=row, name=name):
                 self.assertEqual(self.kind(row, name), "")
+
+    def test_a_message_table_that_names_a_text_service_needs_no_time_or_person(self) -> None:
+        for service in ("SMS", "iMessage", "WhatsApp"):
+            self.assertEqual(self.kind({"Service": service, "Body": "안녕"}, "Messages.csv"), "mobile-message")
+        self.assertEqual(self.kind({"Service": "SMS", "Body": "안녕"}, "settings.csv"), "")
+        self.assertEqual(self.kind({"Service": "sync", "Body": "started"}, "Messages.csv"), "")
 
     def test_columns_that_belong_together_give_the_kind(self) -> None:
         for row, name, kind in (
@@ -182,7 +198,7 @@ class CellebriteTables(PhoneEvidence):
             ("To: 919-555-0100 Josh Example", "Outgoing", "919-555-0100", "Josh Example"),
             ("From: +8210 (owner)\nTo: +8211 Lee", "Outgoing", "+8211", "Lee"),
             ("From: +8210\nTo: +8211", "수신", "+8210", ""),
-            # Neither side is said to be the owner of the phone, and there is no direction.
+            # WHY: evidence fixture: Neither side is said to be the owner of the phone, and there is no direction.
             ("From: +8210\nTo: +8211", "", "", ""),
         ):
             with self.subTest(parties=parties, direction=direction):
@@ -377,7 +393,7 @@ class UnreadPhoneSources(PhoneEvidence):
         for name, value in (("Info.plist", {"Device Name": "x"}), ("Manifest.plist", {"IsEncrypted": True})):
             (self.root / name).write_bytes(plistlib.dumps(value))
         (self.root / "Manifest.db").write_bytes(b"\x01" * 64)
-        # sha1("HomeDomain-Library/SMS/sms.db")
+        # WHY: evidence fixture: sha1("HomeDomain-Library/SMS/sms.db")
         stored = self.root / "3d/3d0d7e5fb2ce288813306e4d4636395e047a3d28"
         stored.parent.mkdir()
         stored.write_bytes(b"\x02" * 64)

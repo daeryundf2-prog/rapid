@@ -36,7 +36,7 @@ export function GridHeader({
   return (
     <div role="row" aria-rowindex={1} className="grid-row grid-header" style={{ height: HEADER_HEIGHT }}>
       <div role="columnheader" className="grid-cell grid-cell-select" style={{ width: SELECT_COL_WIDTH }}>
-        <span className="sr-only">선택과 판정</span>
+        <span className="visually-hidden">선택과 판정</span>
       </div>
       {visibleColumns.map((column, i) => {
         const spec = specs[i];

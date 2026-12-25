@@ -45,7 +45,7 @@ export type Row =
       level: number;
       remaining: number;
       busy: boolean;
-      /** The page failed: the row says why and asks for it again. */
+      /** WHY: evidence completeness: The page failed: the row says why and asks for it again. */
       error?: string;
     }
   | { type: "status"; id: string; level: number; text: string; error?: boolean; parentId: string };

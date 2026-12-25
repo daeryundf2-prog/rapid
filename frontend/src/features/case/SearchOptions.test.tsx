@@ -87,7 +87,7 @@ describe("SearchOptionsButton", () => {
             collections: ["artifacts", "timeline"],
             artifact_kinds: ["cloud-sync"],
             event_ids: [],
-            extensions: [".zip"],
+            extensions: [".zip", "7z"],
             references: [],
             note: "동기화 폴더는 업로드와 구분되지 않는다.",
             source_ref: "builtin",
@@ -101,10 +101,11 @@ describe("SearchOptionsButton", () => {
     await screen.findByRole("option", { name: "클라우드에 자료를 올린 기록이 있나?" });
     fireEvent.change(picker, { target: { value: "exfil-cloud-upload" } });
     expect(useSearchState.getState().keywords).toEqual(["mega.nz", "업로드"]);
-    expect(useSearchState.getState().options).toMatchObject({
+    expect(useSearchState.getState().options).toEqual({
+      ...DEFAULT_SEARCH_OPTIONS,
       sources: ["artifacts", "timeline"],
       keywordPacks: ["exfiltration"],
-      extensions: ["zip"],
+      extensions: ["zip", "7z"],
     });
   });
 });

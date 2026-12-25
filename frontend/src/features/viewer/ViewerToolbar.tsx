@@ -84,7 +84,7 @@ export function ViewerToolbar({
   const [noteForm, setNoteForm] = useState<{
     pin: ExpectedVersions;
     initial: string;
-    /** The stored note: text equal to it is no draft. */
+    /** WHY: verdict notes: The stored note: text equal to it is no draft. */
     stored: string;
   } | null>(null);
   const openForm = useRef(noteForm);
@@ -95,8 +95,7 @@ export function ViewerToolbar({
 
   const { isPressed, markApplied, markCleared, unmark } = useRowVerdicts(target, row, key);
 
-  // A different row closes the form (its unsaved text waits in 메모… of its own row) and returns the
-  // menu to its first level.
+  // WHY: verdict notes: A different row closes the form (its unsaved text waits in 메모… of its own row) and returns the menu to its first level.
   // biome-ignore lint/correctness/useExhaustiveDependencies: close on target change only
   useEffect(() => {
     setNoteForm(null);
@@ -149,7 +148,7 @@ export function ViewerToolbar({
       const typedSince = getNoteDraft(key);
       if (typedSince?.text === text) setNoteDraft(key, null);
       announce(`메모를 저장했습니다.${notice}`);
-      // The answer can come after the viewer moved on: another row's form stays as it is.
+      // WHY: verdict notes: The answer can come after the viewer moved on: another row's form stays as it is.
       if (openForm.current !== noteForm) return;
       setNoteForm(null);
       moreRef.current?.querySelector<HTMLButtonElement>("button")?.focus();

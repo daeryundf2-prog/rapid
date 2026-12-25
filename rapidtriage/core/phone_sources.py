@@ -8,7 +8,7 @@ from collections import Counter
 from collections.abc import Mapping, Sequence
 from pathlib import Path, PurePath
 
-# WHY: names of the Android Open Source Project (packages/providers, Wi-Fi, Bluetooth), of iOS and of the apps themselves.
+# WHY: format: names of the Android Open Source Project (packages/providers, Wi-Fi, Bluetooth), of iOS and of the apps themselves.
 _LABELS = {
     "mmssms.db": "문자", "bugle_db": "구글 메시지", "calllog.db": "통화", "contacts2.db": "연락처", "packages.xml": "설치한 앱",
     "localappstate.db": "앱 설치 기록", "wificonfigstore.xml": "와이파이", "bt_config.conf": "블루투스",

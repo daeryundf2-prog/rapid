@@ -37,7 +37,8 @@ export function applyRange(range: MsRange | null, message: string): void {
 export const rangeText = (range: MsRange, tz: TimezoneChoice) =>
   formatTimeRange(range.fromMs, range.toMs, tz);
 
-export function useTimelineCommands(live: RefObject<StripState>): void {
+export function useTimelineCommands(live: RefObject<StripState>, usable: boolean): void {
+  // biome-ignore lint/correctness/useExhaustiveDependencies: a new command snapshot makes the buttons re-read `reason`
   useEffect(() => {
     const reason = () => {
       if (useAppStore.getState().route.collection !== "timeline") return NOT_TIMELINE;
@@ -84,5 +85,5 @@ export function useTimelineCommands(live: RefObject<StripState>): void {
         },
       },
     ]);
-  }, [live.current.range, live.current.extent, live.current]);
+  }, [live, usable]);
 }

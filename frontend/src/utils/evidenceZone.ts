@@ -1,5 +1,5 @@
 /**
- * Which zone an offset-free time of a record is in, for every reader of the console. Pure, without
+ * WHY: evidence time: Which zone an offset-free time of a record is in, for every reader of the console. Pure, without
  * the store or React; the rules of `rapidtriage/core/evidence_zone.py` `field_time_zone` over the same
  * declarations (`declaredTimeZones.json`, written from TIMELINE_FIELD_MAP; tests/test_time_readings.py keeps it equal).
  */
@@ -30,11 +30,11 @@ export const TIME_KEYS = [
   "sent_at",
 ];
 
-/** Artifact type -> field path -> zone; in a list when the row's `timestamp_timezone` label replaces it. */
+/** WHY: evidence time: Artifact type -> field path -> zone; in a list when the row's `timestamp_timezone` label replaces it. */
 const DECLARED = declaredTimeZones as Record<string, Record<string, string | string[]>>;
 
 /**
- * WHY: these parser fields hold a wall clock whose zone the source never records (SetupAPI log, NetworkList
+ * WHY: evidence time: these parser fields hold a wall clock whose zone the source never records (SetupAPI log, NetworkList
  * SYSTEMTIME, task XML, installer dates, saved-picture names). They are read so in a record whose type has no declaration for them.
  */
 const WALL_CLOCK_FIELDS: ReadonlySet<string> = new Set([
@@ -57,13 +57,13 @@ function label(value: unknown): string | null {
   return typeof value === "string" && value.trim() ? value.trim() : null;
 }
 
-/** What the record says about the field itself: its own label, or its place among the times without a zone. */
+/** WHY: evidence time: What the record says about the field itself: its own label, or its place among the times without a zone. */
 function ownZone(details: Details, key: string): string | null {
   const own = label(details[`${key}_timezone`]);
   if (own) return own;
   // WHY: LibreOffice and some PDF writers store the author's local clock without an offset; document rows list those fields.
   const open = details.timestamps_without_zone;
-  // `*_local_at` (the local visit time of an Internet Explorer history row) is a local clock by its name.
+  // WHY: evidence time: `*_local_at` (the local visit time of an Internet Explorer history row) is a local clock by its name.
   return (Array.isArray(open) && open.includes(key)) || key.endsWith("_local_at") ? "local-unknown" : null;
 }
 
@@ -71,7 +71,7 @@ function declaredZones(type: string | null | undefined): Array<[string, string |
   return type && Object.hasOwn(DECLARED, type) ? Object.entries(DECLARED[type] ?? {}) : [];
 }
 
-/** The zone the timeline's field map declares for `key`: null for declared UTC, undefined when it declares nothing. */
+/** WHY: evidence time: The zone the timeline's field map declares for `key`: null for declared UTC, undefined when it declares nothing. */
 function declaredZone(
   details: Details,
   type: string | null | undefined,
@@ -79,7 +79,7 @@ function declaredZone(
 ): string | null | undefined {
   const fields = declaredZones(type);
   let hits = fields.filter(([path]) => path === key);
-  // A `timestamp` without a label takes the zone of the declared field it repeats.
+  // WHY: evidence time: A `timestamp` without a label takes the zone of the declared field it repeats.
   if (!hits.length && key === "timestamp")
     hits = fields.filter(([path]) => details[path] !== undefined && details[path] === details.timestamp);
   const zones = new Set(
@@ -95,7 +95,7 @@ function declaredZone(
 }
 
 /**
- * Zone label of the offset-free time `value` of field `key` (a path when nested) in a record of `type`; null when it reads as UTC.
+ * WHY: evidence time: Zone label of the offset-free time `value` of field `key` (a path when nested) in a record of `type`; null when it reads as UTC.
  * WHY: a wall-clock timestamp without a recorded zone has no UTC instant; the record's own label keeps it from being converted.
  */
 export function detailTimeZone(
@@ -122,13 +122,13 @@ export function detailTimeZone(
   return row && Object.hasOwn(WALL_CLOCK_ZONES, row) ? row : null;
 }
 
-/** WHY: the timeline names its zone; another row's time is one of its fields, and that field's zone is the row's. */
+/** WHY: evidence time: the timeline names its zone; another row's time is one of its fields, and that field's zone is the row's. */
 export function rowTimeZone(row: Pick<GridRow, "fields" | "timestamp" | "artifactType">): string | null {
   const zone = label(row.fields.tsZone);
   if (zone) return zone;
   const raw = row.fields.details;
   const details = typeof raw === "object" && raw !== null && !Array.isArray(raw) ? (raw as Details) : {};
-  // The row time is the first of TIME_KEYS that has a value (artifactRowTime); another field with the same text says nothing about it.
+  // WHY: evidence time: The row time is the first of TIME_KEYS that has a value (artifactRowTime); another field with the same text says nothing about it.
   const key = [...TIME_KEYS, ...Object.keys(details)].find((name) => details[name] === row.timestamp);
   if (!row.timestamp) return null;
   if (key === undefined) return label(details.timestamp_timezone);

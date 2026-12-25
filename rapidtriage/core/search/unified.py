@@ -114,12 +114,14 @@ def run_unified_search(
         "fuzzy_distance": normalized_fuzzy_distance,
         "proximity_window": normalized_proximity_window,
     }
-    budget = SearchBudget(resolve_scan_budget_seconds(scan_budget_seconds))
     case_db = None
     if use_case_db:
-        from ..search_fts import resolve_run_case_db
+        from ..search_fts import confirm_case_index, resolve_run_case_db
 
         case_db = Path(case_db_path) if case_db_path is not None else resolve_run_case_db(summary)
+        if case_db is not None:
+            confirm_case_index(case_db, summary)
+    budget = SearchBudget(resolve_scan_budget_seconds(scan_budget_seconds))
     backend, budget, index_error, (matches, document_errors, ocr_errors) = _collect_matches(
         summary,
         outputs,

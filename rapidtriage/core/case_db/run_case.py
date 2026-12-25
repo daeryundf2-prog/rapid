@@ -18,10 +18,12 @@ from pathlib import Path
 
 from ..run.persist import CASE_DB_FILE_NAME, legacy_run_case_ids, run_case_id
 from ..run_summary_file import recorded_output_dir
+from .output_contents import output_contents, same_contents
 from .review_conflict import ACTIVE_MARK_SQL
 from .run_attribution import (
     RUN_IMPORTED_ACTION,
     names_run_files,
+    recorded_output_contents,
     recorded_run_outputs,
     run_files,
 )
@@ -64,7 +66,12 @@ def _receipt(connection: sqlite3.Connection, case_id: str, read: Mapping[int, Ma
     if not isinstance(params, Mapping):
         return {}
     source_id = params.get("evidence_source_id")
-    return {**params, "run_outputs": read[source_id]} if isinstance(source_id, int) and source_id in read else params
+    if not isinstance(source_id, int) or source_id not in read:
+        return params
+    contents = recorded_output_contents(connection)
+    sources = [int(found[0]) for found in connection.execute("SELECT id FROM evidence_source WHERE case_id = ?", (case_id,))]
+    imports = [(read[found], contents[found]) for found in sources if found in read and found in contents]
+    return {**params, "run_outputs": read[source_id], "imports": imports}
 
 
 def _review_count(connection: sqlite3.Connection, table: str, where: str, case_id: str) -> int:
@@ -86,6 +93,9 @@ class _RunIdentity:
         persisted = summary.get("case_db")
         self.persisted: Mapping[str, object] = persisted if isinstance(persisted, Mapping) else {}
         self.files = run_files(summary)
+        outputs = summary.get("outputs")
+        self.outputs: Mapping[str, object] = outputs if isinstance(outputs, Mapping) else {}
+        self._present: dict[str, str] | None = None
         self.moved = bool(summary.get("recorded_output_dir"))
         safety = summary.get("safety")
         fingerprint = safety.get("input_fingerprint") if isinstance(safety, Mapping) else None
@@ -102,16 +112,32 @@ class _RunIdentity:
         return names_run_files(read, self.files) if isinstance(read, Mapping) else None
 
     def contradicted_by(self, case_id: str, receipt: Mapping[str, object]) -> bool:
-        """The receipt describes other evidence or other rows than this run's summary."""
-        fingerprint = str(receipt.get("input_fingerprint") or "")
-        if fingerprint and self.fingerprint and fingerprint != self.fingerprint:
-            return True
+        """The receipt describes other rows than this run's summary."""
         if case_id != self.persisted.get("case_id") or self.persisted.get("status") != "completed":
             return False
         built, read = _numbers(self.persisted.get("counts")), _numbers(receipt.get("counts"))
         return any(built[name] != read[name] for name in built.keys() & read.keys())
 
+    def holds_present_outputs(self, receipt: Mapping[str, object]) -> bool:
+        """An import of the case read what the output files of this folder hold now, whatever an earlier summary says of them."""
+        for read, contents in receipt.get("imports") or ():  # type: ignore[union-attr]
+            if not names_run_files(read, self.files):
+                continue
+            if self._present is None:
+                self._present = output_contents(self.outputs)
+            if same_contents(contents, self._present):
+                return True
+        return False
+
+    def _of_other_evidence(self, receipt: Mapping[str, object]) -> bool:
+        fingerprint = str(receipt.get("input_fingerprint") or "")
+        return bool(fingerprint and self.fingerprint and fingerprint != self.fingerprint)
+
     def owns(self, case_id: str, receipt: Mapping[str, object]) -> bool:
+        if self._of_other_evidence(receipt):
+            return False
+        if self.holds_present_outputs(receipt):
+            return True
         if self.contradicted_by(case_id, receipt):
             return False
         same_files = self.names_same_files(receipt)

@@ -22,6 +22,7 @@ from pathlib import Path
 
 from ..case_db.base import CaseDatabaseError, now_iso
 from ..case_db.database import CaseDatabase, iter_output_member
+from ..case_db.output_contents import output_contents
 from ..case_db.parallel_fts import parallel_index_workers
 from ..case_db.row_links import link_marked_rows
 from ..case_db.run_attribution import (
@@ -30,6 +31,7 @@ from ..case_db.run_attribution import (
     RUN_OUTPUTS_MOVED_ACTION,
     attributed_evidence_source_id,
     outputs_moved,
+    recorded_output_contents,
     run_import_attribution,
 )
 from ..case_db.run_search_rows import (
@@ -358,10 +360,12 @@ def build_run_case_db(
                 if not same_rows:
                     index_run_rows(connection, previous, outputs)
                 record["reused"] = True
-                if outputs_moved(connection, previous, outputs):
+                contents = output_contents(outputs)
+                # WHY: provenance: the files were written anew with the same rows; the receipt has to name them for the next verdict.
+                if outputs_moved(connection, previous, outputs) or recorded_output_contents(connection).get(previous) != contents:
                     importer.add_audit_event(
                         case_id=case_id, action=RUN_OUTPUTS_MOVED_ACTION, target_type="evidence_source", target_id=str(previous),
-                        params_json=json_text(run_import_attribution(previous, outputs), sort_keys=True),
+                        params_json=json_text(run_import_attribution(previous, outputs, contents), sort_keys=True),
                     )
             elif earlier is not None:
                 marks = link_marked_rows(connection, case_id, earlier, current, same_evidence=same_evidence, linked_at=now_iso())

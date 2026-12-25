@@ -1,5 +1,5 @@
 // biome-ignore-all lint/a11y: tests drive the ARIA tree through its DOM roles
-/** 탐색 트리: a page that failed can be asked for again, and an unknown count is not 0. */
+/** WHY: evidence completeness: 탐색 트리: a page that failed can be asked for again, and an unknown count is not 0. */
 import { cleanup, fireEvent, render, screen, waitFor } from "@testing-library/react";
 import { afterEach, expect, it, vi } from "vitest";
 import type { MediaGroups, RegistryKey } from "../../api/explorers";
@@ -24,7 +24,6 @@ function tree(loadChildren: (id: string, after: string | null) => Promise<Explor
       loadChildren={loadChildren}
       selectedId={null}
       onOpen={() => {}}
-      resetKey="r"
     />,
   );
   const root = screen.getByRole("treeitem", { name: "root" });

@@ -37,7 +37,7 @@ def android_wifi(source: SourceFile) -> Iterator[ArtifactRecord]:
             ssid=_ssid(values.get("SSID", "")),
             bssid=values.get("BSSID", ""),
             security=_security(values.get("ConfigKey", "")),
-            # WHY: the password itself is a secret; the row says only that the phone keeps one.
+            # WHY: evidence privacy: the password itself is a secret; the row says only that the phone keeps one.
             password_stored=values.get("PreSharedKey", "") not in ("", "null") or any(key.startswith("WEPKeys") and value for key, value in values.items()),
             has_ever_connected={"true": True, "false": False}.get(connected or ""),
             hidden_ssid=values.get("HiddenSSID") == "true",
@@ -103,7 +103,7 @@ def android_bluetooth(source: SourceFile) -> Iterator[ArtifactRecord]:
         is_device = ADDRESS.fullmatch(name) is not None
         if not is_device and name != "Adapter":
             continue
-        # AOSP btif_storage: time() when the stack last saved the device; neither the pairing nor a connection.
+        # WHY: format: AOSP btif_storage: time() when the stack last saved the device; neither the pairing nor a connection.
         saved = unix_time(values.get("Timestamp"), "s") if is_device else TimeCell()
         bonded = any(key in values for key in BOND_KEYS)
         yield source.row(

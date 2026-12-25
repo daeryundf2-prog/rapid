@@ -8,6 +8,7 @@ import { connectGridToShell } from "../app/gridBridge";
 import { DataGrid } from "../features/grid/DataGrid";
 import { resetCaseDbHandles } from "../features/grid/reviewActions";
 import {
+  deferred,
   filesHandler,
   installFetch,
   jsonResponse,
@@ -98,10 +99,7 @@ it("a digit pressed on row A while tag bindings load tags A, not the row the cur
       },
       { syncUrl: false },
     );
-  let release!: (r: Response) => void;
-  const waiting = new Promise<Response>((r) => {
-    release = r;
-  });
+  const { promise: waiting, resolve: release } = deferred<Response>();
   const calls = installFetch({
     "/review-counts": () => waiting,
     "/case-db/ensure": () => jsonResponse({ database: "case.db", case_id: "test" }),

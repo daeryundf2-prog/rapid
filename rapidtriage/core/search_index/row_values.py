@@ -441,7 +441,7 @@ def _detail_times(artifact_type: str, details: Mapping[str, object]) -> list[Doc
         if key.startswith("source_file_") or key in {"generated_at", "indexed_at", "extracted_at"}:
             continue
         if value.strip().isdigit():
-            # WHY: "20240115" in a time column is a CPU time or a duration as well; it names no day.
+            # WHY: evidence time: "20240115" in a time column is a CPU time or a duration as well; it names no day.
             continue
         label = str(details.get("timestamp_kind") or key) if key == "timestamp" else key.removesuffix("_at").removesuffix("_time")
         time = doc_time(value, field_time_zone(artifact_type, details, key), label.replace("_", "-"))

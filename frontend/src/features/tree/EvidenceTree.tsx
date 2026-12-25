@@ -1,4 +1,4 @@
-import { type KeyboardEvent, useCallback, useRef, useState } from "react";
+import { type KeyboardEvent, useRef, useState } from "react";
 import { announce } from "../../a11y";
 import { focusGridWhenReady } from "../../commands/paneFocus";
 import { WaitPanel } from "../../components/WaitPanel";
@@ -30,33 +30,30 @@ export function EvidenceTree({ runId }: { runId: string }) {
   // The roving tab stop falls back to the first node when the focused one is not shown.
   const tabStopId = visible.some((entry) => entry.node.id === focusedId) ? focusedId : visible[0]?.node.id;
 
-  const focusNode = useCallback((id: string) => {
+  const focusNode = (id: string) => {
     setFocusedId(id);
     refs.current.get(id)?.focus();
-  }, []);
+  };
 
-  const activate = useCallback(
-    (node: TreeModelNode) => {
-      if (node.disabledReason) {
-        setBlockedReason(node.disabledReason);
-        announce(node.disabledReason);
-        return;
-      }
-      setBlockedReason("");
-      if (node.toggleOnly) {
-        // Domain / group headers only open or close; they never navigate to a child.
-        toggle(node.id, !isNodeOpen(node.id));
-        return;
-      }
-      if (node.activate) node.activate();
-      else if (node.target) {
-        // Domain nodes carry their server filters (`types=` → artifact_type, `ext=`).
-        openList({ runId, ...node.target });
-        focusGridWhenReady();
-      } else navigate({ runId, ...node.route });
-    },
-    [runId, toggle, isNodeOpen],
-  );
+  const activate = (node: TreeModelNode) => {
+    if (node.disabledReason) {
+      setBlockedReason(node.disabledReason);
+      announce(node.disabledReason);
+      return;
+    }
+    setBlockedReason("");
+    if (node.toggleOnly) {
+      // Domain / group headers only open or close; they never navigate to a child.
+      toggle(node.id, !isNodeOpen(node.id));
+      return;
+    }
+    if (node.activate) node.activate();
+    else if (node.target) {
+      // Domain nodes carry their server filters (`types=` → artifact_type, `ext=`).
+      openList({ runId, ...node.target });
+      focusGridWhenReady();
+    } else navigate({ runId, ...node.route });
+  };
 
   const onKeyDown = (event: KeyboardEvent<HTMLUListElement>) => {
     if (event.ctrlKey || event.metaKey || event.altKey) return;
