@@ -54,8 +54,10 @@ def collect_mobile_export(path: Path, *, hint: Path | None = None, source_tool: 
     normalized_details: list[Mapping[str, object]] = []
     schema_matrix_cache: dict[object, tuple[dict[str, object], tuple[object, bytes] | None]] = {}
     times = ExportTimes(hint_path, rows)
+    rows_after_cap = 0
     for index, row in enumerate(rows):
         if emitted >= MAX_ROWS_PER_SOURCE:
+            rows_after_cap = len(rows) - index
             break
         normalized = normalize_keys(row)
         artifact_type = detect_artifact_type(normalized, hint_path)
@@ -109,6 +111,7 @@ def collect_mobile_export(path: Path, *, hint: Path | None = None, source_tool: 
             emitted=emitted,
             detected_types=detected_types,
             vendor_manifest_profile=vendor_manifest_profile,
+            rows_after_cap=rows_after_cap,
         )
         mapper_manifest = build_mobile_vendor_schema_mapper_manifest(
             path=path,
@@ -144,7 +147,8 @@ def collect_mobile_export(path: Path, *, hint: Path | None = None, source_tool: 
                 "row_count": emitted,
                 "input_row_count": len(rows),
                 "artifact_types": sorted(detected_types),
-                "coverage_status": "partial" if snapshot.read_errors else "vendor-export-import",
+                # WHY: rows left after the per-source cap are evidence this artifact set does not cover.
+                "coverage_status": "partial" if snapshot.read_errors or rows_after_cap else "vendor-export-import",
                 **({"source_read_errors": snapshot.read_errors} if snapshot.read_errors else {}),
                 "commercial_grade_ready": False,
                 "mobile_export_source_profile": source_profile,

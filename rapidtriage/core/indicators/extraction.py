@@ -264,10 +264,17 @@ def add_indicator(
     record = accumulator[key]
     record["count"] = int(record["count"]) + 1
     sources = record["sources"]
-    if isinstance(sources, list) and len(sources) < max_sources_per_indicator:
-        compact_source = {key: val for key, val in source.items() if val}
-        if compact_source not in sources:
-            sources.append(compact_source)
+    if not isinstance(sources, list):
+        return
+    compact_source = {key: val for key, val in source.items() if val}
+    if compact_source in sources:
+        return
+    if len(sources) < max_sources_per_indicator:
+        sources.append(compact_source)
+    else:
+        # WHY: Output contract: only a source the cap left out makes the indicator's source list incomplete;
+        # a repeat of a listed source does not.
+        record["sources_truncated"] = True
 
 
 def collect_indicators_from_stream(

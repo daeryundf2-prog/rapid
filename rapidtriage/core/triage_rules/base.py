@@ -612,7 +612,8 @@ def split_windows_path(raw: object) -> tuple[str, str]:
     drive = _DRIVE.match(lowered)
     if drive:
         return drive.group(1), lowered[3:]
-    for env, value in (("%systemroot%\\", "windows\\"), ("%windir%\\", "windows\\"), ("%programfiles%\\", "program files\\")):
+    # WHY: evidence of XP ProfileList: ProfileImagePath is stored unexpanded as %SystemDrive%\Documents and Settings\….
+    for env, value in (("%systemroot%\\", "windows\\"), ("%windir%\\", "windows\\"), ("%programfiles%\\", "program files\\"), ("%systemdrive%\\", "")):
         if lowered.startswith(env):
             return "c", value + lowered[len(env):]
     return "", lowered.lstrip("\\")

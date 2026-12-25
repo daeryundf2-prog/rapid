@@ -15,12 +15,14 @@ import { formatCount } from "../grid/gridUtils";
 import { useNow } from "./useNow";
 
 export function elapsedOf(
-  run: { created_at?: string; updated_at?: string; finished_at?: string | null; status?: unknown },
+  run: { created_at?: string; completed_at?: string | null; status?: unknown },
   now: number,
 ): string {
   const start = run.created_at ? Date.parse(run.created_at) : Number.NaN;
   if (!Number.isFinite(start)) return "—";
-  const finished = run.finished_at ?? run.updated_at;
+  // WHY: the server sends `completed_at` (no `finished_at`); `updated_at` moves when the run is
+  // retried, so reading it made a 5-minute run's duration timestamp read hours.
+  const finished = run.completed_at;
   const active = isRunActive(run);
   const end = active ? now : finished ? Date.parse(finished) : Number.NaN;
   if (!Number.isFinite(end) || (!active && end - start < 1000)) return "—";

@@ -230,3 +230,31 @@ describe("#6 keyed meta value labels and the antivirus 조치", () => {
     expect(presence.note).toContain("AhnLab");
   });
 });
+
+describe("hunt4 #1: signature-carve coverage notes", () => {
+  it("says the candidate cap, the partly searched files and the unreadable files", () => {
+    const notes = summaryNotes(
+      job(
+        "carve",
+        {
+          candidate_count: 250,
+          candidate_cap_reached: true,
+          search_coverage: "partial",
+          partly_searched_count: 2,
+          skipped_count: 1,
+        },
+        250,
+      ),
+    );
+    expect(notes).toEqual([
+      "후보 상한 도달(250건): 남은 파일은 훑지 않았습니다",
+      "일부만 스캔: 파일 2개",
+      "읽지 못한 파일 1개",
+    ]);
+    expect(
+      summaryNotes(
+        job("carve", { candidate_cap_reached: false, partly_searched_count: 0, skipped_count: 0 }),
+      ),
+    ).toEqual([]);
+  });
+});

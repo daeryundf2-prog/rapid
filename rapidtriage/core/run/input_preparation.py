@@ -197,7 +197,12 @@ def prepare_run_input_root(
         return InputRoot(source_path=str(root_path), root_path=result.extract_dir, kind="archive-image-derived"), result
     if is_virtual_disk_path(root_path):
         try:
-            result = extract_virtual_disk_to_directory(root_path, output_dir / "_virtual_disk")
+            result = extract_virtual_disk_to_directory(
+                root_path,
+                output_dir / "_virtual_disk",
+                partition_start_sector=e01_partition_start_sector,
+                on_progress=on_extract_progress,
+            )
         except VirtualDiskExtractionError as exc:
             raise RunModeError(str(exc)) from exc
         return InputRoot(source_path=str(root_path), root_path=result.extract_dir, kind="disk-image-derived"), result

@@ -9,7 +9,7 @@ from pathlib import Path
 from ..docs import write_result
 from ..validation_qc_controls import build_validation_qc_contract
 from .comparison import compare_datasets
-from .datasets import load_tool_dataset
+from .datasets import dataset_report_view, load_tool_dataset
 from .limits import CrossToolValidationError
 from .trusted_manifest import (
     build_operator_guidance,
@@ -102,8 +102,8 @@ def build_cross_tool_validation_report(
         "generated_at": dt.datetime.now(dt.timezone.utc).isoformat(),
         "status": status,
         "min_overlap": min_overlap,
-        "rapid_output": rapid_dataset,
-        "reference_outputs": list(reference_datasets.values()),
+        "rapid_output": dataset_report_view(rapid_dataset),
+        "reference_outputs": [dataset_report_view(dataset) for dataset in reference_datasets.values()],
         "backlog_items": mapped_items,
         "source_evidence_integrity": source_evidence_integrity,
         "independent_review_integrity": independent_review_integrity,

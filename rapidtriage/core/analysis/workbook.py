@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+import re
 from collections import Counter
 from collections.abc import Mapping, Sequence
 
@@ -9,6 +10,8 @@ from ..report_grade import validation_slot, validation_slot_outcome
 from .identity import stable_analysis_sha256, stable_id
 from .policy import ANALYSIS_TRUSTED_DIFF_BLOCKERS, component_report_grade_assessment
 
+# WHY: Output format: every artifact preview holds the key "details", so "ai" only counts as a whole word.
+AI_SERVICE_TERMS = re.compile(r"\b(?:ai|chatgpt|openai|claude|anthropic|gemini|bard|perplexity|copilot)\b", re.IGNORECASE)
 WORKBOOK_REPORT_GRADE_VALIDATION_PLAN_VERSION = "search-workbook-report-grade-validation-plan-v1"
 WORKBOOK_REPORT_GRADE_BLOCKERS = [
     "editable-persistent-workbook-required",
@@ -42,7 +45,7 @@ def build_hypothesis_workbook(
     add_hypothesis(
         hypotheses,
         key="web-ai-activity",
-        condition=source_counts.get("web", 0) > 0 or any("ai" in str(match.get("preview", "")).lower() for match in matches),
+        condition=source_counts.get("web", 0) > 0 or any(AI_SERVICE_TERMS.search(str(match.get("preview", ""))) for match in matches),
         title="Browser or AI-service activity is relevant",
         rationale="Web/AI artifacts appear in search results and may explain user intent or research steps.",
         evidence_cluster_ids=cluster_ids_for(clusters, {"source:web", "kind:browser"}),

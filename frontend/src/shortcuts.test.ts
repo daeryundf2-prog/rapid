@@ -105,6 +105,30 @@ describe("dispatchShortcut", () => {
     expect(dispatchShortcut(keydown({ key: "å", code: "KeyA", altKey: true }))).toBe(true);
     expect(pivot).toHaveBeenCalledTimes(1);
   });
+
+  it("hunt4 #5: Ctrl+Shift+V and Option+arrows stay with a text field (plain paste, word jump)", () => {
+    const popout = vi.fn();
+    const back = vi.fn();
+    const viewerCommand = (id: string, shortcut: string, run: () => void) =>
+      registerCommand({ id, label: id, group: "viewer", shortcut, run });
+    viewerCommand("t.popout", KEY_MAP.viewerPopout, popout);
+    viewerCommand("t.back", KEY_MAP.viewerBack, back);
+    const search = document.createElement("input");
+    document.body.append(search);
+    const paste = keydown({ key: "V", code: "KeyV", ctrlKey: true, shiftKey: true }, search);
+    expect(dispatchShortcut(paste)).toBe(false);
+    expect(paste.defaultPrevented).toBe(false);
+    const word = keydown({ key: "ArrowLeft", altKey: true }, search);
+    expect(dispatchShortcut(word)).toBe(false);
+    expect(word.defaultPrevented).toBe(false);
+    expect(popout).not.toHaveBeenCalled();
+    expect(back).not.toHaveBeenCalled();
+    // Outside text entry both keys keep their commands.
+    expect(dispatchShortcut(keydown({ key: "V", code: "KeyV", ctrlKey: true, shiftKey: true }))).toBe(true);
+    expect(dispatchShortcut(keydown({ key: "ArrowLeft", altKey: true }))).toBe(true);
+    expect(popout).toHaveBeenCalledTimes(1);
+    expect(back).toHaveBeenCalledTimes(1);
+  });
 });
 
 describe("help rows", () => {

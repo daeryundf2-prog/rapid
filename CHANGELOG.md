@@ -1033,6 +1033,26 @@
 
 ### Fixed
 
+- Mobile exports: the message id, reaction and media reference of a row no longer change from run to run. A row with
+  both a guid and a ROWID takes the guid, and a Telegram message with a file and a thumbnail takes the file. Before,
+  the choice depended on the process hash seed, so `message_id`, `media_reference`, their SHA-256 values, the media
+  links and the sealed manifests could differ between runs of the same evidence.
+- Telegram Desktop messages with a link, mention or formatting have their plain text as `message_text` (and in its
+  preview and SHA-256), not the JSON of the export's `text` array.
+- Mobile timeline: a message id repeated in another conversation no longer takes that conversation's media link status
+  (links are matched on conversation and message id; each link row now also carries `conversation_id`), and messages
+  past the 100-link cap show `not-evaluated-link-cap` instead of `unresolved-candidate`.
+- Mobile exports cut by the per-source row cap are marked `coverage_status: partial`, warn how many rows were not
+  processed, and set `truncated_by_row_cap` only when rows were actually dropped. Rows that were merely not classified
+  no longer count as a cap truncation, and dropped rows are no longer reported as unclassified.
+- `kakaotalk-decrypt` tries every stored `dev_id` pragma of a `.reg` export or hive, not only the first; a current
+  `dev_id` listed after an older one was skipped and the database reported as not decrypted.
+- `kakaotalk-decrypt --write-decrypted` names each decrypted database after its path under the input folder, so
+  `chatLogs_<id>.edb` files of two accounts or profiles no longer overwrite each other.
+- `kakaotalk-collect-windows` lists files it could not copy (for example locked ones) in `collection_metadata.json`
+  and the result (`copy_failures`, `copy_failure_count`) and reports `collected-partial` instead of `collected`.
+- The Windows profile inferred for the KakaoTalk users folder keeps non-ASCII names: `C:\Users\Kim민수` is no longer
+  read as `C:\Users\Kim`, and a fully Korean profile name is found.
 - File times of FAT, exFAT and ISO 9660 images extracted with Sleuth Kit were called UTC, so Korean local times were
   nine hours off in the timeline and the report, and the day of the last access became midnight UTC. They are the times
   the volume records now, as with the built-in reader: a zone only where exFAT records one. Affected were raw, split and
@@ -2682,6 +2702,94 @@
   - #17 dori brief (`.migrate-<ms>`, `.handoff`) and `*.noverdict.txt` name
     markers match in any case, as discovery does; the lane key keeps its
     spelling.
+- Mail viewer and attachment citation: an attachment of an EML, MSG or MBOX message longer than the 5 MiB parse limit
+  (or past the 25 MiB MBOX read limit) no longer gets the size and SHA-256 of the cut part. The citation package
+  (`source-email-attachment`) reads the message whole, as the download does, so its size, hashes, citation and proof
+  manifest describe the whole attachment; when that read is not possible it gives no size or hash and marks the
+  attachment `hash_basis: truncated-preview`, `truncated: true`. The viewer's attachment row is marked the same way.
+- Media preview and cue citations (`source-media-cue`) hash the media file and its transcript sidecar from a fresh read,
+  as hex citations do; the metadata-keyed hash cache gave the old hash for a same-size rewrite whose mtime was restored.
+- Timeline of an image run (E01, raw, virtual disk, ISO/DMG/WIM, mounted image): the plausibility upper bound is the
+  run start, not the newest extracted file's modified time. A file copied onto the volume keeps its old modified time,
+  so its `$SI`/`$FN` created and changed times and USN records of the copy day were excluded as
+  `after-acquisition-plus-1d`. Folder and live inputs keep the `acquisition` bound.
+- VHD/VHDX/VMDK runs report files their extraction left out (no space, file limit): the image-extract task and the plan
+  are `partial`, the source record has `extraction_left_out` and `extraction_reading_notes`, and the audit reads the
+  raw extraction's manifest. The requested partition (`e01_partition_start_sector`) and the extraction progress now
+  reach the raw extraction of a virtual disk; the partition was chosen automatically.
+- macOS memory cap: the check reads the process's current resident size (`task_info`), not `ru_maxrss`, the
+  process-lifetime peak; one heavy run in the web server made every later run fail the cap at `prepare`. When the
+  current size cannot be read, the check counts 0 and does not stop the run.
+- API carve: a signature kind no longer checked in a source after 2,000 structural rejections is listed in
+  `rejection_capped_kinds` (kind -> number of sources), and `search_coverage` is `partial`.
+- Console carve card and pane: a signature carve that hit the candidate cap, searched files only in part, or could not
+  read files says so (`후보 상한 도달(N건)`, `일부만 스캔: 파일 n개`, `읽지 못한 파일 n개`) instead of a bare `완료 · N건`.
+- 보고 checklist `해시 대조 안 된 증거` reads the run's own seal, as the top-bar seal does: a run linked by force to
+  evidence at another path, or whose evidence the case cannot name, reads `미검증` with the reason, and only the run's
+  evidence is counted (not every evidence item of the case).
+- `케이스 없이 바로 처리`: a second 실행 or Enter while the output-folder check is still out no longer starts a second
+  run; the button is inert with `처리 중입니다`.
+- 처리 panel and page `소요`: a run's duration ends at `completed_at`; a retry touched `updated_at`, so a 5-minute run
+  read hours afterwards.
+- Keyboard: inside a text field Ctrl+Shift+V (⌘⇧V, plain-text paste) and Option/Alt+arrows (word jump) stay with the
+  field; they no longer pop the viewer out or move viewer history.
+- Case wizard step 2: 다음 checks again an evidence path whose check failed or came back register-only (an unplugged
+  drive, a transient read error); the wizard no longer stays stuck until the path is edited.
+- Viewer window citations: a failed processing-snapshot read (other than 404) no longer caches "no case"; the copy
+  fails with the error and the next copy retries, so later citations keep their `사건=` / `증거=` prefix.
+- Review board marks in the case report, the submission manifest and the reviewer bundle carry the mark's own time as
+  `review.reviewed_at` and review history time, not the report's generation time; a repeated
+  `GET /api/runs/{id}/submission-manifest` now reuses the first manifest and its audit record.
+- A row decided both in `rapidtriage-case.json` (the fallback while the case DB was unavailable) and on the review board
+  is one item that follows the later decision: excluding it on the board takes it out of the report, and marking it
+  again no longer cites it twice.
+- Run validation package: the review section counts the case-DB marks of the review board with the case-JSON bookmarks
+  (a board-only run read 0 items and "case review file has not been created"), and `bookmark_ids` lists the bookmark
+  ids instead of empty strings.
+- Windows Firefox profile with history but no downloads: the profile summary is the `browser-history-downloads`
+  aggregate, so each visit is on the timeline once, not twice, and the history grid has no extra row without a URL.
+- Browser `query_hint` (history rows, `internet_usage`, AI `prompt_hint`) decodes the URL once: a search for `c++`
+  reads `c++`, not `c  `.
+- Browser AI-usage detection takes a service name (ChatGPT, Claude, Perplexity, Copilot) from the address host or path
+  only; a page title or search query such as "Claude Monet - Wikipedia" is no longer reported as AI use.
+- E-mail header flags (`email.spf_fail`, `dkim_fail`, `dmarc_fail`, `reply_to_differs`, `returnpath_from_mismatch`,
+  `date_vs_received_skew`) now fire on EML, EMLX, MBOX, maildir and Google Takeout mail: those rows carry `reply_to`,
+  `return_path`, `authentication_results` and `received` like PST rows (Takeout rows only when the message has them).
+  Before, the rules read empty values and the mail looked checked and clean.
+- "File missing" flags (`execution.deleted_executable`, `lnk.target_missing`, `browser.dl_missing_file`, the missing
+  branch of `accounts.wer_anomaly`) read the file listing by its path under the scan root. When the evidence sat under
+  the examiner's own `Users` folder (`C:\Users\analyst\cases\…`) every listed path started at that folder and the
+  flags never fired.
+- `media.live_photo_orphan` compares a HEIC with the listing by its full path, so a phone extraction
+  (`…\private\var\mobile\Media\DCIM\…`) without a `Windows`/`Users` folder is checked too.
+- `accounts.task_suspicious` no longer flags Windows' own tasks: a ProgramData path (Defender's `MpCmdRun.exe`) is not
+  a reason, as in the other persistence rules, and a LOLBin from System32 under `\Microsoft\Windows\` (Autochk
+  `Proxy`, `StartupAppTask`) is not either.
+- `email.deleted_folder_recent` counts Thunderbird messages expunged in place or deleted in the Gloda index, and
+  measures Thunderbird Trash against the newest mail of the account, not of the Trash file.
+- `accounts.profile_anomaly` no longer flags every Windows XP profile: `%SystemDrive%\…` paths are read as drive C.
+- `antiforensics.hosts_security_block` matches F-Secure and WithSecure domains (`update.f-secure.com`).
+- `email.attach_ext_mime_mismatch` no longer calls a password-protected `.docx`/`.xlsx`/`.pptx` (an OLE container)
+  disguised.
+- `cross-tool-validate` compares every record key of both outputs. Only the first 5,000 sorted keys were compared, so
+  records missing past that point (all USN records behind the MFT ones) passed with an overlap of 1.0; the report
+  still lists 5,000 keys and says `keys_truncated`.
+- `cross-tool-validate` reads a run's `artifacts_<kind>.json` from its JSONL records with the per-type profiles
+  expanded, not the 200-row preview. A JSONL records file given on its own is refused: its shared fields live in the
+  JSON file.
+- `cross-tool-validate` against an MFTECmd `$MFT` export: the parent reference is compared by its record number
+  (MFTECmd's `ParentEntryNumber`), the MFT timestamp with `LastModified0x10` (RapidTriage's `$SI` modified time, not
+  `Created0x10`), and MFT/USN timestamps by instant, so `…05.123456+00:00` equals MFTECmd's `…05.1234567`. USN rows
+  are no longer indexed as MFT records.
+- `cross-tool-validate --source-evidence <dir>` hashes each file in 1 MiB chunks instead of reading it whole.
+- Timeline: a row whose two times fall on the same instant (created == modified) is listed and counted once in the
+  merged event's `also_in`.
+- `compare --review-note ""` keeps its place: the next note goes on the next comparison, not on this one.
+- Search analysis: Windows SIDs, dotted-quad IP addresses and dates are no longer `phone` entities, and the
+  browser/AI hypothesis needs an AI-service word (`ai`, `chatgpt`, `claude`, …) instead of the letters "ai", which
+  every preview's `details` key holds.
+- Indicators: `sources_truncated_indicator_count` counts only indicators whose source list the cap actually cut; the
+  same value twice in one field is not.
 
 ### Added
 

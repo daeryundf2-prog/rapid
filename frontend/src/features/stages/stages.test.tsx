@@ -22,7 +22,7 @@ import { registerAnalysisCommands } from "../analysis/commands";
 import { useAnalysisStore } from "../analysis/store";
 import { useCaseLinks } from "../case/caseLink";
 import { installFetch, jsonResponse } from "../grid/testSupport";
-import { ProcessPanel } from "./ProcessPanel";
+import { elapsedOf, ProcessPanel } from "./ProcessPanel";
 import { ProcessPage } from "./ProcessStage";
 import { ReviewPanel } from "./ReviewPanel";
 import { ReportPage } from "./ReviewReportStage";
@@ -44,6 +44,22 @@ function renderWithClient(ui: ReactElement) {
   const client = new QueryClient({ defaultOptions: { queries: { retry: false } } });
   return render(<QueryClientProvider client={client}>{ui}</QueryClientProvider>);
 }
+
+/** `GET /api/runs/{id}/processing-snapshot` of RUN linked to case `linked-case`, evidence `e1`. */
+function linkedSnapshot(body: Record<string, unknown> = {}) {
+  return {
+    source: "case-db",
+    run_id: RUN,
+    case_id: "linked-case",
+    evidence_citation_id: "e1",
+    captured_at: null,
+    snapshot: body,
+    case: { case_number: "A-1", examiner: "검사" },
+    evidence: { evidence_number: "E-01" },
+  };
+}
+
+const FORCED_LINK = { run_root: "D:/copy/disk.E01", evidence_path: "E:/orig/disk.E01", reason: "사본" };
 
 function job(
   over: Partial<AnalysisState> & Pick<AnalysisState, "analysis_id" | "kind" | "status">,
@@ -188,6 +204,17 @@ describe("stage rail (Q-IA-1)", () => {
 });
 
 describe("처리 stage (Q-IA-3)", () => {
+  it("hunt4 #4: a retried run keeps its own 소요 (completed_at, not the retry's updated_at)", () => {
+    const failed = {
+      status: "failed",
+      created_at: "2026-12-25T10:00:00Z",
+      completed_at: "2026-12-25T10:05:00Z",
+      // RunJobStore.retry() touches updated_at hours later.
+      updated_at: "2026-12-25T14:00:00Z",
+    };
+    expect(elapsedOf(failed, Date.parse("2026-12-25T15:00:00Z"))).toBe("05:00");
+  });
+
   it("lists runs and 추가 분석 in the panel; cards run, show progress and link 결과 보기 → to 탐색", async () => {
     setRoute(`#/case/${RUN}/process/carve`);
     installFetch({
@@ -515,7 +542,9 @@ describe("검토 / 보고 stages (Q-IA-5)", () => {
       finishRecovery = resolve;
     });
     installFetch({
-      "/api/cases/linked-case": () => jsonResponse({ case: { evidence: [{ hash_status: "mismatched" }] } }),
+      "/processing-snapshot": () => jsonResponse(linkedSnapshot()),
+      "/api/cases/linked-case": () =>
+        jsonResponse({ case: { evidence: [{ citation_id: "e1", hash_status: "mismatched" }] } }),
       "/review-map": () => {
         attempts += 1;
         return attempts < 3 ? jsonResponse({ detail: `판정 조회 오류 ${attempts}` }, 503) : recovery;
@@ -566,6 +595,7 @@ describe("검토 / 보고 stages (Q-IA-5)", () => {
       examiner: "검사",
     });
     installFetch({
+      "/processing-snapshot": () => jsonResponse(linkedSnapshot()),
       "/api/cases/linked-case": () => jsonResponse({ case: { evidence: [] } }),
       "/review-counts": () =>
         jsonResponse({
@@ -597,6 +627,37 @@ describe("검토 / 보고 stages (Q-IA-5)", () => {
     expect(check.textContent).toContain("보고서 포함1건");
     const hash = await within(check).findByText("케이스에 등록된 증거가 없어 대조할 해시가 없습니다.");
     expect(hash.closest("[data-state]")?.getAttribute("data-state")).not.toBe("ok");
+  });
+
+  it("hunt4 #2: a force-linked run's checklist reads 미검증 like the seal, not the registered match", async () => {
+    setRoute(`#/case/${RUN}/report`);
+    const evidence = [
+      { citation_id: "e1", evidence_number: "E-01", size_bytes: 10, hash_status: "matched" },
+      { citation_id: "e2", evidence_number: "E-02", size_bytes: 10, hash_status: "matched" },
+    ];
+    let forced = true;
+    installFetch({
+      "/processing-snapshot": () => jsonResponse(linkedSnapshot(forced ? { forced_link: FORCED_LINK } : {})),
+      "/api/cases/linked-case": () => jsonResponse({ case: { evidence } }),
+      "/review-counts": () =>
+        jsonResponse({ by_status: {}, include_in_report: 0, case_json: {}, report_candidates: 0 }),
+      "/case": () => jsonResponse({ exists: false }),
+      "/review-map": () => jsonResponse({ marks: [] }),
+      "/output-files": () => jsonResponse({ files: [] }),
+    });
+    const view = renderWithClient(<ReportPage />);
+    const check = screen.getByRole("region", { name: "보고 전 점검" });
+    const sentence = await within(check).findByText(/강제 연결됐습니다/);
+    expect(sentence.closest("[data-state]")?.getAttribute("data-state")).toBe("todo");
+    expect(check.textContent).not.toContain("대조 일치 2건");
+    view.unmount();
+    // Own evidence: only the run's item counts (not every evidence item of the case).
+    forced = false;
+    renderWithClient(<ReportPage />);
+    const own = await within(screen.getByRole("region", { name: "보고 전 점검" })).findByText(
+      "이 처리 작업의 증거 1건 중 대조 일치 1건",
+    );
+    expect(own.closest("[data-state]")?.getAttribute("data-state")).toBe("ok");
   });
 
   it("the report page never says 'all' when the included items exceed the export cap", async () => {

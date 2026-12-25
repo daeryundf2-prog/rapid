@@ -193,9 +193,10 @@ class WindowsBrowserArtifactsProvider:
         if history_rows or download_rows:
             yield from build_browser_artifacts(
                 provider=self.name,
-                # WHY: with downloads the summary is the history-downloads aggregate, which the timeline skips
-                # because the per-row source records below already carry every visit and download timestamp.
-                artifact_type="browser-history-downloads" if download_rows else "browser-history",
+                # WHY: the summary is always the history-downloads aggregate, which the timeline skips because
+                # the per-row source records below already carry every visit and download timestamp; typed
+                # browser-history, a profile without downloads put each visit on the timeline twice.
+                artifact_type="browser-history-downloads",
                 user=user_name,
                 browser="firefox",
                 profile=profile_dir.name,

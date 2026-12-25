@@ -36,7 +36,6 @@ export function RunDialog({
     overwrite: form.overwrite,
   });
   const blockedReason = output.verdict?.level === "block" ? OUTPUT_BLOCKED_REASON : undefined;
-  const submitReason = invalidReason ?? blockedReason;
 
   const start = useMutation({
     mutationFn: async () => ((await output.verify()) ? createRun(buildRunBody(form)) : null),
@@ -48,6 +47,9 @@ export function RunDialog({
       onClose();
     },
   });
+  // WHY: a second click while output.verify() waits (up to 20 s) used to send createRun twice:
+  // two runs over the same evidence, each with its own output folder (default name carries the run id).
+  const submitReason = start.isPending ? "처리 중입니다" : (invalidReason ?? blockedReason);
 
   return (
     <Modal title="케이스 없이 바로 처리" onClose={onClose} wide>

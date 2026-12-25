@@ -105,7 +105,25 @@ def _message_rows(chat: Mapping[str, object]) -> Iterable[Mapping[str, object]]:
     origin = {f"chat.{key}": chat[key] for key in ("id", "name", "type") if isinstance(chat.get(key), (str, int))}
     for message in chat["messages"]:  # type: ignore[attr-defined]
         if isinstance(message, Mapping) and CUT_MARK not in message:
-            yield {**origin, **flatten_mapping(message)}
+            row = flatten_mapping(message)
+            if isinstance(message.get("text"), list):
+                row["text"] = _telegram_text(message["text"])
+            yield {**origin, **row}
+
+
+def _telegram_text(parts: list[object]) -> str:
+    """The plain text of a Telegram Desktop ``text`` array.
+
+    WHY: the export format writes ``text`` as an array of strings and ``{"type", "text"}`` entity objects whenever a
+    message has a link, mention or formatting; the message text (and its digest) is those pieces joined, not the JSON.
+    """
+    pieces: list[str] = []
+    for part in parts:
+        if isinstance(part, str):
+            pieces.append(part)
+        elif isinstance(part, Mapping) and isinstance(part.get("text"), str):
+            pieces.append(part["text"])
+    return "".join(pieces)
 
 
 def flatten_mapping(value: Mapping[str, object], *, prefix: str = "") -> dict[str, object]:

@@ -23,6 +23,7 @@ from .base import (
     parse_time,
     register,
     select,
+    shortcut_key,
     split_windows_path,
 )
 
@@ -303,12 +304,13 @@ class LivePhotoOrphan(Rule):
     def apply(self, row: RowView, ctx: FlagContext) -> RuleResult | None:
         if not ctx.file_paths_known or extension(row.path()) not in {"heic", "heif"}:
             return None
-        _drive, rest = split_windows_path(row.path())
-        stem = rest.rsplit(".", 1)[0]
-        folder = stem.rsplit("\\", 1)[0] if "\\" in stem else ""
-        if folder not in ctx.file_dirs:
+        # WHY: evidence paths of a phone extraction have no volume landmark folder, so the listing's
+        # volume-relative keys never hold them; the row and the listing share the host path instead.
+        listed = ctx.shared.get("live_photo_paths") or set()
+        key = shortcut_key(row.path())
+        if key not in listed:
             return None
-        if f"{stem}.mov" in ctx.file_paths:
+        if f"{key.rsplit('.', 1)[0]}.mov" in listed:
             return None
         return RuleResult(evidence(file=base_name(row.path())), note="짝 MOV 없음(메신저 전송 시 분리될 수 있음)")
 

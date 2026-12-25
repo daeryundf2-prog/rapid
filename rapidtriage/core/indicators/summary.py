@@ -116,10 +116,13 @@ def build_indicator_summary(
         batch.flush()
 
     enrichment, ti_feed_sources = load_ti_feeds(ti_feeds or [])
-    indicators = [
-        finalize_indicator(record, rule_set=rule_set, enrichment=enrichment)
-        for record in accumulator.values()
-    ]
+    indicators = []
+    sources_truncated_ids: set[int] = set()
+    for record in accumulator.values():
+        indicator = finalize_indicator(record, rule_set=rule_set, enrichment=enrichment)
+        indicators.append(indicator)
+        if record.get("sources_truncated"):
+            sources_truncated_ids.add(id(indicator))
     indicators.sort(key=lambda item: (SEVERITY_ORDER.get(str(item.get("severity")), 9), -int(item["count"]), str(item["type"]), str(item["value"])))
     total_before_cap = len(indicators)
     type_counts_before_cap = Counter(str(item["type"]) for item in indicators)
@@ -127,7 +130,7 @@ def build_indicator_summary(
         indicators = indicators[:max_indicators]
     truncated = len(indicators) < total_before_cap
     cap_policy = indicator_cap_policy(max_indicators, total_before_cap=total_before_cap, kept=len(indicators))
-    sources_truncated_count = sum(1 for item in indicators if int(item.get("count") or 0) > len(item.get("sources") or []))
+    sources_truncated_count = sum(1 for item in indicators if id(item) in sources_truncated_ids)
     indicators = attach_ioc_ti_indicator_manifests(indicators)
     ioc_scanner_hits = finalize_ioc_scanner_hits(scanner_accumulator, limit=max_indicators)
     ioc_scanner_manifest = build_ioc_scanner_manifest(

@@ -417,25 +417,29 @@ VENDOR_ARTIFACT_MAPPER_KEYS = {
 MESSAGE_TEXT_KEYS = ("messagetext", "messagebody", "body", "message", "content", "text", "snippet", "chat")
 
 
-MESSAGE_ID_KEYS = {"guid", "id", "messageid", "msgid", "rowid", "serverid"}
+# WHY: first_value takes the first key that has a value, so the order decides which column is the evidence id; a set
+# iterates by the per-process hash seed and gave a different message_id (and digest) on each run. guid outranks rowid.
+MESSAGE_ID_KEYS = ("guid", "messageid", "msgid", "serverid", "id", "rowid")
 
 
-REACTION_KEYS = {"reaction", "reactions", "emoji", "like", "likes"}
+REACTION_KEYS = ("reaction", "reactions", "emoji", "like", "likes")
 
 
-MEDIA_REFERENCE_KEYS = {
+# WHY: an ordered tuple for the same reason; the Telegram Desktop export format puts "file" and "thumbnail" on one
+# message, and the real file must be the media reference, so the thumbnail comes last.
+MEDIA_REFERENCE_KEYS = (
+    "attachmentpath",
     "attachment",
     "attachmentname",
-    "attachmentpath",
     "attachmenturl",
     "file",
     "filename",
+    "mediapath",
     "media",
     "mediafilename",
-    "mediapath",
     "mediaurl",
     "thumbnail",
-}
+)
 
 
 CHAT_APP_PROFILES: tuple[dict[str, object], ...] = (

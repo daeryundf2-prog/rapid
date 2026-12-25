@@ -211,10 +211,11 @@ export function useCaseWizard({
     const results: Record<string, DraftCheck> = {};
     for (const draft of drafts) {
       const current = checks[draft.key];
-      results[draft.key] =
-        current && current.for === draftCheckKey(draft) && !current.unverified
-          ? current
-          : await checkDraft(draft);
+      // WHY: a failed or register-only result may come from an unplugged drive or a transient read
+      // of the evidence; only a clean result is reused, the rest are checked again on 다음.
+      const reusable =
+        current?.for === draftCheckKey(draft) && current.ok && current.runnable && !current.unverified;
+      results[draft.key] = reusable && current ? current : await checkDraft(draft);
     }
     setChecks(results);
     setChecking(false);
@@ -227,14 +228,14 @@ export function useCaseWizard({
       if (!infoReason) setStep(1);
     } else if (step === 1) {
       setEvidenceAttempted(true);
-      if (!evidenceReason && !checking && !checkProblem) void checkAll();
+      if (!evidenceReason && !checking) void checkAll();
     }
   };
   const nextReason =
     step === 0
       ? infoReason
       : step === 1
-        ? (evidenceReason ?? (checking ? "증거 경로를 확인하는 중입니다" : checkProblem))
+        ? (evidenceReason ?? (checking ? "증거 경로를 확인하는 중입니다" : undefined))
         : undefined;
 
   return {

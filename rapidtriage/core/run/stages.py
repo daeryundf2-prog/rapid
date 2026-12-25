@@ -734,7 +734,9 @@ def _run_timeline_stage(
     """The timeline payload, and the providers and stages whose rows are incomplete for the later stages."""
     paths = state.paths
     state.progress.begin_stage("timeline")
-    reference_time, reference_basis = timeline_reference_time(input_fingerprint, run_started_at, files_payload)
+    reference_time, reference_basis = timeline_reference_time(
+        input_fingerprint, run_started_at, files_payload, input_kind=input_root.kind
+    )
 
     planned = state.planned_out("timeline")
     # WHY: this output is evidence built from the provider rows and the docs/files rows; it names every incomplete one.

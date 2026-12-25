@@ -482,13 +482,13 @@ MFT_FIELD_ALIASES = {
     ),
     "file_path": ("file_path", "FullPath", "full_path", "Path", "path", "FileName", "filename"),
     "deleted": ("deleted_hint", "Deleted", "deleted", "IsDeleted", "is_deleted"),
+    # WHY: Export format: RapidTriage's MFT timestamp is the $STANDARD_INFORMATION modified time, which MFTECmd
+    # writes as LastModified0x10; its Created0x10 is another time of the same record.
     "timestamp": (
         "timestamp",
-        "Created0x10",
-        "Created",
-        "CreatedTimestamp",
-        "SI Created",
-        "FN Created",
+        "LastModified0x10",
+        "LastModified",
+        "SI Modified",
         "modified_at",
     ),
     "attribute_types": ("attribute_types", "Attributes", "attributes", "AttributeTypes", "AttributeTypeNames"),

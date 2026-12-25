@@ -7,18 +7,18 @@
 
 import { useQuery } from "@tanstack/react-query";
 import { useState } from "react";
-import { getCase } from "../../api/cases";
 import { fetchOutputRows } from "../../api/collections";
 import { CommandButton } from "../../commands/CommandButton";
 import { useCommandState } from "../../commands/registry";
 import { lazyFeature } from "../../components/lazyFeature";
 import { serializeRoute } from "../../router";
 import { useRoute } from "../../state/hooks";
-import { useCaseLinks } from "../case/caseLink";
+import { useRunCaseLink } from "../case/caseLink";
 import { OTHER_EXPORT_ACTIONS, REPORT_ACTION, reportCapNotice } from "../case/exports";
+import { associationSentence, runSeal, useCaseDetail } from "../case/integrity";
 import { ReasonButton } from "../case/ReasonButton";
 import { formatCount } from "../grid/gridUtils";
-import { hashCheck, NOT_IN_REPORT_FILTER, reviewerFilter } from "../review/boardModel";
+import { NOT_IN_REPORT_FILTER, reviewerFilter } from "../review/boardModel";
 import { errorText } from "../viewer/useAsync";
 import { ErrorState } from "../views/ViewState";
 import { BundleHash, ExportHistory } from "./ExportHistory";
@@ -31,32 +31,46 @@ import "./stages.css";
 const DataGrid = lazyFeature(() => import("../grid/DataGrid").then((m) => m.DataGrid));
 
 function ReportEvidenceHashCheck({ runId }: { runId: string }) {
-  const caseId = useCaseLinks((s) => s.byRun[runId]?.caseId ?? null);
-  const caseQuery = useQuery({
-    queryKey: ["case", caseId],
-    queryFn: () => getCase(caseId as string),
-    enabled: Boolean(caseId),
-    retry: false,
-  });
-  const hashes = caseQuery.data ? hashCheck(caseQuery.data.evidence) : null;
+  // WHY: the checklist must read the run's own seal (evidence the run processed), the same rule as
+  // the top-bar seal: a forced link or an unresolved citation never borrows another item's hash match.
+  const snapshot = useRunCaseLink(runId);
+  const caseId = snapshot.data?.source === "case-db" ? snapshot.data.case_id : null;
+  const caseQuery = useCaseDetail(caseId);
+  const evidence = caseQuery.data?.evidence ?? null;
+  const seal = evidence?.length ? runSeal(evidence, snapshot.data) : null;
+  const total = seal ? seal.items.length + seal.unhashable.length : 0;
+  const notMatched = seal ? total - seal.counts.matched : 0;
+  const state = !seal
+    ? "unknown"
+    : seal.association !== "own"
+      ? "todo"
+      : seal.counts.broken > 0
+        ? "bad"
+        : notMatched > 0
+          ? "todo"
+          : "ok";
+  const broken = seal?.counts.broken ? `불일치·실패 ${formatCount(seal.counts.broken)}건, ` : "";
   return (
     <ul className="report-checklist" aria-label="증거 해시 점검">
-      <li
-        data-state={
-          hashes?.total ? (hashes.broken > 0 ? "bad" : hashes.unverified > 0 ? "todo" : "ok") : "unknown"
-        }
-      >
+      <li data-state={state}>
         <span className="report-check-label">해시 대조 안 된 증거</span>
-        {hashes && hashes.total === 0 ? (
+        {evidence && !evidence.length ? (
           <span className="report-check-help">케이스에 등록된 증거가 없어 대조할 해시가 없습니다.</span>
-        ) : hashes ? (
+        ) : seal && seal.association !== "own" ? (
           <>
-            <strong className="report-check-count">{formatCount(hashes.unverified + hashes.broken)}건</strong>
+            <strong className="report-check-count">미검증</strong>
+            <span className="report-check-help">{associationSentence(seal)}</span>
+            <a className="report-check-link" href={serializeRoute({ runId, collection: "intake" })}>
+              접수에서 확인
+            </a>
+          </>
+        ) : seal ? (
+          <>
+            <strong className="report-check-count">{formatCount(notMatched)}건</strong>
             <span className="report-check-help">
-              {hashes.broken > 0 ? `불일치·실패 ${formatCount(hashes.broken)}건, ` : ""}
-              증거 {formatCount(hashes.total)}건 중 대조 일치 {formatCount(hashes.matched)}건
+              {`${broken}이 처리 작업의 증거 ${formatCount(total)}건 중 대조 일치 ${formatCount(seal.counts.matched)}건`}
             </span>
-            {hashes.unverified + hashes.broken > 0 ? (
+            {notMatched > 0 ? (
               <a className="report-check-link" href={serializeRoute({ runId, collection: "intake" })}>
                 접수에서 확인
               </a>
@@ -64,11 +78,13 @@ function ReportEvidenceHashCheck({ runId }: { runId: string }) {
           </>
         ) : (
           <span className="report-check-help">
-            {caseId
-              ? caseQuery.isError
-                ? "케이스 증거 정보를 읽지 못했습니다."
-                : "확인 중…"
-              : "케이스에 연결되지 않은 처리 작업이라 증거 해시 정보가 없습니다."}
+            {snapshot.isError
+              ? "처리 작업의 케이스 연결 정보를 읽지 못했습니다."
+              : snapshot.data && !caseId
+                ? "케이스에 연결되지 않은 처리 작업이라 증거 해시 정보가 없습니다."
+                : caseQuery.isError
+                  ? "케이스 증거 정보를 읽지 못했습니다."
+                  : "확인 중…"}
           </span>
         )}
       </li>

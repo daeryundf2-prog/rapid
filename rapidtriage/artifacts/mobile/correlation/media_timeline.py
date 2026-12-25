@@ -53,6 +53,7 @@ def build_message_media_links(
             matched = True
             links.append(
                 {
+                    "conversation_id": optional_text(message.get("conversation_id")),
                     "message_id": optional_text(message.get("message_id")),
                     "message_timestamp": optional_text(message.get("timestamp")),
                     "service": optional_text(message.get("service")),
@@ -68,6 +69,7 @@ def build_message_media_links(
         if not matched:
             links.append(
                 {
+                    "conversation_id": optional_text(message.get("conversation_id")),
                     "message_id": optional_text(message.get("message_id")),
                     "message_timestamp": optional_text(message.get("timestamp")),
                     "service": optional_text(message.get("service")),
@@ -90,10 +92,13 @@ def build_mobile_timeline_correlation_profile(
     contact_rows: list[Mapping[str, object]],
     call_rows: list[Mapping[str, object]],
     message_media_links: list[Mapping[str, object]],
+    links_truncated: bool = False,
     limit: int = MAX_MOBILE_CORRELATION_TIMELINE_ROWS,
 ) -> dict[str, object]:
+    # WHY: a full Telegram Desktop export repeats message ids between conversations, so a link belongs to the
+    # (conversation_id, message_id) pair of its evidence row, not to the bare id.
     media_link_by_message = {
-        optional_text(link.get("message_id")): link
+        (optional_text(link.get("conversation_id")), optional_text(link.get("message_id"))): link
         for link in message_media_links
         if optional_text(link.get("message_id"))
     }
@@ -115,7 +120,7 @@ def build_mobile_timeline_correlation_profile(
                 "source_record_id": optional_text(row.get("source_record_id") or row.get("message_id")),
                 "message_id": optional_text(row.get("message_id")),
                 "media_reference": optional_text(row.get("media_reference") or row.get("attachment_name")),
-                "media_link_status": mobile_media_link_status(row, media_link_by_message),
+                "media_link_status": mobile_media_link_status(row, media_link_by_message, links_truncated=links_truncated),
                 "validation_status": "candidate",
             }
         )
@@ -499,11 +504,16 @@ def build_mobile_timeline_report_grade_validation_plan(
 
 def mobile_media_link_status(
     message: Mapping[str, object],
-    media_link_by_message: Mapping[str, Mapping[str, object]],
+    media_link_by_message: Mapping[tuple[str, str], Mapping[str, object]],
+    *,
+    links_truncated: bool = False,
 ) -> str:
     message_id = optional_text(message.get("message_id"))
-    if message_id and message_id in media_link_by_message:
-        return optional_text(media_link_by_message[message_id].get("validation_status")) or "candidate"
+    key = (optional_text(message.get("conversation_id")), message_id)
+    if message_id and key in media_link_by_message:
+        return optional_text(media_link_by_message[key].get("validation_status")) or "candidate"
     if optional_text(message.get("media_reference") or message.get("attachment_name")):
-        return "unresolved-candidate"
+        # WHY: every evaluated message with a media reference gets a link, so a missing one past the link cap was never
+        # compared with the media artifacts; calling it unresolved would claim its file is absent from the evidence.
+        return "not-evaluated-link-cap" if links_truncated else "unresolved-candidate"
     return "not-applicable"

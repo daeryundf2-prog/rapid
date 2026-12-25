@@ -10,8 +10,8 @@ from fastapi import HTTPException
 
 from ...core.evidence_text import quote_path as quote
 from ...core.forensic_accuracy import build_accuracy_gate
+from ...core.hash_cache import compute_hashes_fresh
 from ...core.report_grade import validation_slot
-from ...core.submission import compute_hashes
 from .constants import (
     MEDIA_CUE_EXPORT_MAX_CHARS,
     MEDIA_TRANSCRIPT_PREVIEW_CHARS,
@@ -299,7 +299,9 @@ def _media_metadata(source_path: Path) -> dict[str, object]:
 def build_media_preview(source_path: Path, *, mime_type: str, run_id: str | None = None) -> dict[str, object]:
     sidecars = collect_media_transcript_sidecars(source_path)
     metadata = _media_metadata(source_path)
-    source_hashes = compute_hashes(source_path) if source_path.stat().st_size <= 128 * 1024 * 1024 else {}
+    # WHY: a cited source hash must describe the evidence bytes read now (as hex.py); the metadata-keyed
+    # cache misses a same-size rewrite whose mtime timestamp was restored.
+    source_hashes = compute_hashes_fresh(source_path) if source_path.stat().st_size <= 128 * 1024 * 1024 else {}
     transcript_manifest = build_media_transcript_manifest(
         source_path=source_path,
         metadata=metadata,
@@ -547,7 +549,9 @@ def build_media_cue_package(
         raise HTTPException(status_code=404, detail="cue_index not found")
     cue_text = str(cue.get("text") or "")[:MEDIA_CUE_EXPORT_MAX_CHARS]
     cue_sha256 = hashlib.sha256(cue_text.encode("utf-8", errors="replace")).hexdigest() if cue_text else ""
-    source_hashes = compute_hashes(source_path) if include_source_hashes and source_path.stat().st_size <= 128 * 1024 * 1024 else {}
+    source_hashes = (
+        compute_hashes_fresh(source_path) if include_source_hashes and source_path.stat().st_size <= 128 * 1024 * 1024 else {}
+    )
     citation_id = hashlib.sha256(
         f"{run_id}|{source_path}|{sidecar.get('path')}|{sidecar_index}|{cue_index}|{cue.get('start')}|{cue.get('end')}|{cue_sha256}".encode(
             "utf-8",
@@ -707,7 +711,7 @@ def collect_media_transcript_sidecars(source_path: Path) -> list[dict[str, objec
                 "name": candidate.name,
                 "size": stat.st_size,
                 "modified_at": dt.datetime.fromtimestamp(stat.st_mtime, tz=dt.timezone.utc).isoformat(),
-                "sha256": compute_hashes(candidate)["sha256"] if stat.st_size <= 20 * 1024 * 1024 else "",
+                "sha256": compute_hashes_fresh(candidate, algorithms=("sha256",))["sha256"] if stat.st_size <= 20 * 1024 * 1024 else "",
                 "preview": text[:MEDIA_TRANSCRIPT_PREVIEW_CHARS],
                 "cues": cues,
                 "cue_count": len(cues),

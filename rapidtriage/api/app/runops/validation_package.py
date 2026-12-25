@@ -8,6 +8,8 @@ import json
 from collections.abc import Mapping
 from pathlib import Path
 
+from fastapi import HTTPException
+
 from ....core.audit import audit_path_for, write_audit_record
 from ....core.jobs import RunJobStore
 from ..finished_runs import get_finished_job
@@ -26,6 +28,7 @@ from ..viewer_core import (
     build_run_validation_source_integrity,
     build_run_validation_warning_inventory,
 )
+from .submission import load_run_review_payload
 
 
 def build_run_validation_package(store: RunJobStore, run_id: str) -> dict[str, object]:
@@ -36,7 +39,14 @@ def build_run_validation_package(store: RunJobStore, run_id: str) -> dict[str, o
     generated_at = dt.datetime.now(dt.timezone.utc).isoformat()
     source_integrity = build_run_validation_source_integrity(summary)
     output_hashes = build_run_validation_output_hashes(summary, output_dir=output_dir)
-    review_status = build_run_validation_review_status(case_path)
+    try:
+        review_payload: dict[str, object] | None = load_run_review_payload(store, run_id)
+        review_error = ""
+    except HTTPException as exc:
+        # WHY: an unreadable case review is recorded as a package limitation, as an unreadable
+        # rapidtriage-case.json always was, instead of refusing the evidence validation package.
+        review_payload, review_error = None, str(exc.detail)
+    review_status = build_run_validation_review_status(case_path, review_payload, error=review_error)
     warning_inventory = build_run_validation_warning_inventory(summary)
     diff_inventory = build_run_validation_diff_inventory(summary)
     diff_attached = bool(diff_inventory.get("attached"))

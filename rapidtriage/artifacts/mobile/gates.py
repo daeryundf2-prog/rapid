@@ -47,6 +47,7 @@ def build_mobile_export_source_profile(
     emitted: int,
     detected_types: set[str],
     vendor_manifest_profile: Mapping[str, object] | None = None,
+    rows_after_cap: int = 0,
 ) -> dict[str, object]:
     key_counts: dict[str, int] = {}
     for row in rows[: min(len(rows), 500)]:
@@ -58,11 +59,17 @@ def build_mobile_export_source_profile(
     ]
     input_rows = len(rows)
     unclassified = max(input_rows - emitted, 0)
+    # WHY: the cap counts emitted artifacts, so whether evidence rows were dropped is known only from the collector's
+    # break; comparing input rows with the cap both missed real truncation and reported it when nothing was dropped.
+    not_classified = max(unclassified - rows_after_cap, 0)
     warnings: list[str] = []
-    if unclassified:
-        warnings.append(f"{unclassified} input rows were not classified into supported mobile artifact types.")
-    if input_rows > MAX_ROWS_PER_SOURCE:
-        warnings.append(f"Input has {input_rows} rows; per-source processing is capped at {MAX_ROWS_PER_SOURCE} emitted artifacts.")
+    if not_classified:
+        warnings.append(f"{not_classified} input rows were not classified into supported mobile artifact types.")
+    if rows_after_cap:
+        warnings.append(
+            f"{rows_after_cap} of {input_rows} input rows were not processed; per-source processing is capped at "
+            f"{MAX_ROWS_PER_SOURCE} emitted artifacts."
+        )
     if source_tool == "mobile-export":
         warnings.append("Vendor tool family was inferred as generic mobile-export; attach export metadata before reporting.")
     manifest_profile = dict(vendor_manifest_profile or {})
@@ -85,7 +92,7 @@ def build_mobile_export_source_profile(
         "sampled_key_count": len(key_counts),
         "common_keys": common_keys,
         "max_rows_per_source": MAX_ROWS_PER_SOURCE,
-        "truncated_by_row_cap": input_rows > MAX_ROWS_PER_SOURCE,
+        "truncated_by_row_cap": rows_after_cap > 0,
         "schema_registry_status": "candidate-needs-vendor-version-map",
         "vendor_schema_registry_profile": schema_registry_profile,
         "vendor_export_manifest_profile": manifest_profile,

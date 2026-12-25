@@ -7,10 +7,16 @@ import json
 from collections.abc import Iterable, Mapping, Sequence
 from pathlib import Path
 
+from ..artifact_profiles import (
+    PROFILE_REF_KEY,
+    PROFILES_PAYLOAD_KEY,
+    iter_artifact_output_rows,
+)
+from ..json_stream import JsonStreamError
 from .browser import browser_storage_field_index, browser_timeline_field_index
 from .ese import ese_field_index
 from .event_logs import record_field_index
-from .limits import MAX_ROWS_PER_TOOL, CrossToolValidationError
+from .limits import MAX_REPORT_KEYS, MAX_ROWS_PER_TOOL, CrossToolValidationError
 from .messaging import (
     ai_transcript_field_index,
     chat_app_field_index,
@@ -62,7 +68,7 @@ def load_tool_dataset(name: str, path: Path) -> dict[str, object]:
         "truncated": truncated,
         "row_cap": MAX_ROWS_PER_TOOL,
         "key_count": len(keys),
-        "keys": keys[:5000],
+        "keys": keys,
         "key_quality": key_quality_profile(row_keys),
         "sample_rows": rows[:5],
         "record_field_index": record_field_index(rows),
@@ -85,6 +91,13 @@ def load_tool_dataset(name: str, path: Path) -> dict[str, object]:
         "cloud_export_field_index": cloud_export_field_index(rows),
         "cloud_api_field_index": cloud_api_field_index(rows),
     }
+
+
+def dataset_report_view(dataset: Mapping[str, object]) -> dict[str, object]:
+    """The dataset as the written report lists it: at most ``MAX_REPORT_KEYS`` keys, all counted in ``key_count``."""
+    keys = dataset.get("keys")
+    keys = keys if isinstance(keys, list) else []
+    return {**dataset, "keys": keys[:MAX_REPORT_KEYS], "keys_truncated": len(keys) > MAX_REPORT_KEYS}
 
 
 def key_quality_profile(row_keys: Sequence[Sequence[str]]) -> dict[str, object]:
@@ -118,11 +131,16 @@ def iter_rows(path: Path, *, max_rows: int) -> Iterable[dict[str, object]]:
     file_format = infer_format(path)
     if file_format == "json":
         raw = json.loads(path.read_text(encoding="utf-8", errors="replace"))
+        if isinstance(raw, Mapping) and any(raw.get(key) for key in ("records_path", "records_file", PROFILES_PAYLOAD_KEY)):
+            # WHY: Output format: a run's artifacts_<kind>.json keeps only a preview inline and moves per-type
+            # constant blocks to artifact_type_profiles; the complete rows are its JSONL records, expanded.
+            yield from rows_from_items(artifact_output_rows(path), max_rows=max_rows)
+            return
         yield from rows_from_json(raw, max_rows=max_rows)
         return
     if file_format == "jsonl":
         with path.open("r", encoding="utf-8", errors="replace") as handle:
-            yield from rows_from_items((json.loads(line) for line in handle if line.strip()), max_rows=max_rows)
+            yield from rows_from_items(jsonl_items(handle, path), max_rows=max_rows)
         return
     if file_format == "csv":
         with path.open("r", encoding="utf-8-sig", errors="replace", newline="") as handle:
@@ -133,6 +151,26 @@ def iter_rows(path: Path, *, max_rows: int) -> Iterable[dict[str, object]]:
                 yield {str(key): value for key, value in row.items() if key is not None}
         return
     raise CrossToolValidationError(f"unsupported output format for {path}: use JSON, JSONL, or CSV")
+
+
+def artifact_output_rows(path: Path) -> Iterable[object]:
+    try:
+        yield from iter_artifact_output_rows(path)
+    except (JsonStreamError, OSError) as exc:
+        raise CrossToolValidationError(f"cannot read every record of {path}: {exc}") from exc
+
+
+def jsonl_items(lines: Iterable[str], path: Path) -> Iterable[object]:
+    for line in lines:
+        if not line.strip():
+            continue
+        item = json.loads(line)
+        if isinstance(item, Mapping) and item.get(PROFILE_REF_KEY):
+            # WHY: Output format: these rows hold a profile_ref whose constant fields live in the per-kind JSON.
+            raise CrossToolValidationError(
+                f"{path} holds artifact rows whose shared fields live in their artifacts_<kind>.json; pass that JSON file"
+            )
+        yield item
 
 
 def rows_from_json(raw: object, *, max_rows: int) -> Iterable[dict[str, object]]:

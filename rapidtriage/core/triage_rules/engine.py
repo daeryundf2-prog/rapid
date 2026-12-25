@@ -69,6 +69,8 @@ FILES_CONTEXT_MAX_ROWS = 1_000_000
 DOCUMENT_MTIME_EXTENSIONS = frozenset(
     {"doc", "docx", "docm", "dot", "dotx", "xls", "xlsx", "xlsm", "ppt", "pptx", "pptm", "hwp", "hwpx", "pdf", "odt", "ods", "odp", "rtf"}
 )
+# WHY: evidence of a phone extraction has no volume landmark folder, so the Live Photo halves (media.live_photo_orphan) are kept by host path.
+LIVE_PHOTO_SUFFIXES = (".heic", ".heif", ".mov")
 VOLUME_SENTINELS = frozenset({"windows", "users", "program files", "program files (x86)", "programdata", "$recycle.bin", "documents and settings"})
 # Policy-dependent event sources (U-F4 "부재 ≠ 미발생"): id -> (Korean label, note when no record).
 POLICY_SOURCES: dict[str, tuple[str, str]] = {
@@ -232,6 +234,7 @@ def _files_context(ctx: FlagContext, files: FilesOutput, *, max_rows: int | None
     cap = FILES_CONTEXT_MAX_ROWS if max_rows is None else max_rows
     mtimes: dict[str, object] = {}
     shortcut_times: dict[str, object] = {}
+    live_photo_paths: set[str] = set()
     folded = 0
     unlisted = 0
     capped = False
@@ -248,7 +251,9 @@ def _files_context(ctx: FlagContext, files: FilesOutput, *, max_rows: int | None
                     break
                 folded += 1
                 path = str(row.get("path") or "")
-                relative = volume_relative(path)
+                # WHY: evidence paths under the examiner's own home (C:\Users\analyst\cases\…) stop at that Users folder;
+                # the path under the scan root does not. A profile-only scan (root C:\Users\bob) has no landmark there.
+                relative = volume_relative(row.get("relative_path")) or volume_relative(path)
                 if relative:
                     ctx.file_paths.add(relative)
                     if "\\" in relative:
@@ -261,6 +266,8 @@ def _files_context(ctx: FlagContext, files: FilesOutput, *, max_rows: int | None
                     mtimes[path.casefold()] = parse_time(modified, str(row.get("fs_timezone") or "UTC"))
                 elif name.endswith(".lnk") and row.get("fs_modified_at"):
                     shortcut_times[shortcut_key(path)] = parse_time(row["fs_modified_at"], str(row.get("fs_timezone") or "UTC"))
+                if path and name.endswith(LIVE_PHOTO_SUFFIXES):
+                    live_photo_paths.add(shortcut_key(path))
             if capped:
                 break
         else:
@@ -277,6 +284,7 @@ def _files_context(ctx: FlagContext, files: FilesOutput, *, max_rows: int | None
         ctx.file_paths_known = bool(ctx.file_paths)
     ctx.shared["file_mtimes"] = mtimes
     ctx.shared["shortcut_times"] = shortcut_times
+    ctx.shared["live_photo_paths"] = live_photo_paths if ctx.file_paths_known else set()
     block: dict[str, object] = {
         "rows_folded": folded,
         "max_rows": cap,

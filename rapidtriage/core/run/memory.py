@@ -178,11 +178,44 @@ def _windows_process_memory() -> tuple[int, int]:
     return int(counters.WorkingSetSize), int(counters.PeakWorkingSetSize)
 
 
+def _darwin_resident_bytes() -> int:
+    """Resident size of this process now on macOS (``task_info`` ``MACH_TASK_BASIC_INFO``), 0 when unreadable."""
+    import ctypes
+
+    class MACH_TASK_BASIC_INFO(ctypes.Structure):
+        _fields_ = [
+            ("virtual_size", ctypes.c_uint64),
+            ("resident_size", ctypes.c_uint64),
+            ("resident_size_max", ctypes.c_uint64),
+            ("user_time", ctypes.c_int32 * 2),
+            ("system_time", ctypes.c_int32 * 2),
+            ("policy", ctypes.c_int32),
+            ("suspend_count", ctypes.c_int32),
+        ]
+
+    libc = ctypes.CDLL(None)
+    info = MACH_TASK_BASIC_INFO()
+    count = ctypes.c_uint32(ctypes.sizeof(info) // ctypes.sizeof(ctypes.c_uint32))
+    task = ctypes.c_uint32.in_dll(libc, "mach_task_self_")
+    libc.task_info.argtypes = [ctypes.c_uint32, ctypes.c_int, ctypes.c_void_p, ctypes.POINTER(ctypes.c_uint32)]
+    libc.task_info.restype = ctypes.c_int
+    if libc.task_info(task, 20, ctypes.byref(info), ctypes.byref(count)) != 0:  # 20 = MACH_TASK_BASIC_INFO
+        return 0
+    return int(info.resident_size)
+
+
 def current_memory_rss_bytes() -> int:
-    """Resident set size of this process now (macOS: ``ru_maxrss``, i.e. the high-water mark)."""
+    """Resident set size of this process now; 0 when the platform gives no current figure."""
     if sys.platform == "win32":
         try:
             return _windows_process_memory()[0]
+        except Exception:
+            return 0
+    if sys.platform == "darwin":
+        # WHY: hunt4 evidence — darwin ru_maxrss is the process-lifetime peak, so one heavy run in the web server
+        # failed every later run's cap check at prepare; with no current figure the fail-fast check is skipped (0).
+        try:
+            return _darwin_resident_bytes()
         except Exception:
             return 0
     try:
@@ -195,12 +228,9 @@ def current_memory_rss_bytes() -> int:
     try:
         import resource
 
-        rss = int(resource.getrusage(resource.RUSAGE_SELF).ru_maxrss)
+        return int(resource.getrusage(resource.RUSAGE_SELF).ru_maxrss) * 1024
     except Exception:
         return 0
-    if sys.platform == "darwin":
-        return rss
-    return rss * 1024
 
 
 def enforce_memory_cap(

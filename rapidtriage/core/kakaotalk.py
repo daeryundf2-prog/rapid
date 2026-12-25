@@ -479,7 +479,7 @@ def run_kakaotalk_windows_collect(
     output_root.mkdir(parents=True, exist_ok=True)
     collection_dir.mkdir(parents=True, exist_ok=True)
 
-    copy_directory_tree(source_root, collected_kakao_root)
+    copy_failures = copy_directory_tree(source_root, collected_kakao_root)
     registry_exports = export_windows_kakaotalk_registry(registry_dir)
     memory_dumps = collect_windows_kakaotalk_memory_dumps(collection_dir) if include_memory_dump else []
     functional_profile = kakaotalk_windows_split_functional_profile(
@@ -499,6 +499,8 @@ def run_kakaotalk_windows_collect(
         "include_memory_dump": include_memory_dump,
         "memory_dump_count": len(memory_dumps),
         "registry_export_count": len(registry_exports),
+        "copy_failure_count": len(copy_failures),
+        "copy_failures": copy_failures,
         "authorization_notice": "Collect only systems and accounts you are authorized to examine.",
         "sensitive_keys_exported": False,
         "functional_priority_profile": functional_profile,
@@ -519,9 +521,10 @@ def run_kakaotalk_windows_collect(
             "hash_manifest_count": len(manifest_rows),
             "registry_export_count": len(registry_exports),
             "memory_dump_count": len(memory_dumps),
+            "copy_failure_count": len(copy_failures),
             "analyze_requested": analyze,
             "sensitive_keys_exported": False,
-            "status": "collected",
+            "status": "collected-partial" if copy_failures else "collected",
         },
         "collection": {
             "zip_path": str(zip_path),
@@ -529,6 +532,7 @@ def run_kakaotalk_windows_collect(
             "hash_manifest_path": str(collection_dir / "hash_manifest.csv"),
             "registry_exports": registry_exports,
             "memory_dumps": memory_dumps,
+            "copy_failures": copy_failures,
         },
         "functional_priority_profile": functional_profile,
     }
@@ -555,7 +559,7 @@ def run_kakaotalk_windows_collect(
             summary=payload["summary"],
             analysis_summary=analysis.get("summary", {}) if isinstance(analysis.get("summary"), Mapping) else {},
         )
-        payload["summary"]["status"] = "collected-and-analyzed"
+        payload["summary"]["status"] = "collected-partial-and-analyzed" if copy_failures else "collected-and-analyzed"
         payload["summary"]["report_dir"] = str(report_dir)
     return payload
 
@@ -569,10 +573,12 @@ def resolve_windows_kakaotalk_root(kakao_root: Path | None) -> Path:
     raise KakaoTalkDecryptError("--kakao-root is required outside a Windows user session")
 
 
-def copy_directory_tree(source: Path, destination: Path) -> None:
+def copy_directory_tree(source: Path, destination: Path) -> list[dict[str, str]]:
+    """Copy ``source`` into ``destination``; returns the files that could not be copied (relative path, error)."""
     if destination.exists():
         shutil.rmtree(destination)
     destination.mkdir(parents=True, exist_ok=True)
+    failures: list[dict[str, str]] = []
     for path in sorted(source.rglob("*"), key=lambda item: str(item).lower()):
         try:
             relative = path.relative_to(source)
@@ -589,8 +595,11 @@ def copy_directory_tree(source: Path, destination: Path) -> None:
         target.parent.mkdir(parents=True, exist_ok=True)
         try:
             shutil.copy2(path, target)
-        except OSError:
-            continue
+        except OSError as exc:
+            # WHY: a locked or unreadable evidence file is missing from hash_manifest.csv and the ZIP, so the
+            # collection must name it instead of claiming a complete artifact set.
+            failures.append({"relative_path": relative.as_posix(), "error": f"{type(exc).__name__}: {exc.strerror or exc}"})
+    return failures
 
 
 def export_windows_kakaotalk_registry(registry_dir: Path) -> list[str]:
@@ -1379,13 +1388,20 @@ def run_kakaotalk_decrypt(
     success_count = 0
     sqlite_count = 0
     preview_count = 0
+    decrypted_names: set[str] = set()
     for db_path in chat_databases:
+        # WHY: two profiles or accounts hold chatLogs_<chatId>.edb with the same file name (group chatId is global), so
+        # the decrypted artifact is named after its root-relative path; a sanitizer collision gets a path digest suffix.
+        decrypted_name = Path(safe_export_name(root, db_path)).stem
+        if decrypted_name in decrypted_names:
+            decrypted_name += "-" + hashlib.sha256(str(db_path).encode("utf-8", errors="surrogateescape")).hexdigest()[:12]
+        decrypted_names.add(decrypted_name)
         entry = analyze_chatlog_database(
             db_path,
             auth=auth,
             include_message_preview=include_message_preview,
             write_decrypted=write_decrypted,
-            decrypted_dir=decrypt_output_dir,
+            decrypted_path=decrypt_output_dir / f"{decrypted_name}.sqlite",
             max_messages=max_messages_per_db,
             openssl_bin=openssl_bin,
         )
@@ -5343,6 +5359,11 @@ def infer_kakaotalk_userdir_home(root: Path) -> str:
     return f"{profile}\\AppData\\Local\\Kakao\\KakaoTalk\\users"
 
 
+# WHY: Windows profile folder names may be Hangul or other non-ASCII text (C:\Users\Kim민수); an ASCII-only class
+# cut the name at the first such character, so the users-folder path derived from the evidence was wrong.
+WINDOWS_USER_PROFILE_PATTERN = re.compile(r"C:\\Users\\[\w .'()-]{1,80}")
+
+
 def infer_windows_user_profile_from_root(root: Path) -> str:
     counts: Counter[str] = Counter()
     for path in sorted(root.rglob("*"), key=lambda item: str(item).lower()):
@@ -5354,16 +5375,9 @@ def infer_windows_user_profile_from_root(root: Path) -> str:
             blob = path.read_bytes()
         except OSError:
             continue
-        for match in re.finditer(rb"C:\\Users\\[A-Za-z0-9._ -]{1,80}", blob):
-            value = match.group(0).decode("ascii", errors="ignore").rstrip(" .")
-            counts[value] += 1
-        try:
-            ascii_blob = blob.decode("utf-16le", errors="ignore").encode("ascii", errors="ignore")
-        except UnicodeError:
-            ascii_blob = b""
-        for match in re.finditer(rb"C:\\Users\\[A-Za-z0-9._ -]{1,80}", ascii_blob):
-            value = match.group(0).decode("ascii", errors="ignore").rstrip(" .")
-            counts[value] += 1
+        for text in (blob.decode("utf-8", errors="replace"), blob.decode("utf-16le", errors="replace")):
+            for match in WINDOWS_USER_PROFILE_PATTERN.finditer(text):
+                counts[match.group(0).rstrip(" .")] += 1
     if not counts:
         return ""
     return counts.most_common(1)[0][0]
@@ -5510,7 +5524,9 @@ def build_candidate_key_materials_from_pragma_candidates(
             if not normalized:
                 continue
             for derivation_name, repeat_to_512 in (("repeat512-md5", True), ("direct-md5", False)):
-                key_id = (variant, normalized, derivation_name)
+                # WHY: key material is derived from pragma + user id, not the variant label; every stored pragma from
+                # one .reg export or hive shares a variant, so keying on it skipped all but the first dev_id artifact.
+                key_id = (pragma, normalized, derivation_name)
                 if key_id in seen:
                     continue
                 seen.add(key_id)
@@ -6099,7 +6115,7 @@ def analyze_chatlog_database(
     auth: DecryptAuth,
     include_message_preview: bool,
     write_decrypted: bool,
-    decrypted_dir: Path,
+    decrypted_path: Path,
     max_messages: int,
     openssl_bin: str,
 ) -> dict[str, object]:
@@ -6174,7 +6190,6 @@ def analyze_chatlog_database(
             entry["matched_user_id_sha256"] = str(matched_material.get("user_id_sha256") or "")
 
         if write_decrypted:
-            decrypted_path = decrypted_dir / f"{path.stem}.sqlite"
             decrypted_path.write_bytes(decrypted)
             temp_path = decrypted_path
             entry["decrypted_path"] = str(decrypted_path)

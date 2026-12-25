@@ -416,7 +416,8 @@ def file_integrity(path: Path) -> dict[str, object]:
         for entry in sorted(resolved.rglob("*")):
             if not entry.is_file():
                 continue
-            entry_hash = hashlib.sha256(entry.read_bytes()).hexdigest()
+            # WHY: Resource limit: staged trees hold multi-GB files (pagefile.sys, E01); hash them in chunks.
+            entry_hash = streamed_sha256(entry)
             hasher.update(f"{entry.relative_to(resolved).as_posix()}|{entry.stat().st_size}|{entry_hash}\n".encode("utf-8", "surrogatepass"))
             size += entry.stat().st_size
         return {
@@ -427,16 +428,20 @@ def file_integrity(path: Path) -> dict[str, object]:
             "mtime_epoch": resolved.stat().st_mtime,
         }
     stat = resolved.stat()
-    hasher = hashlib.sha256()
-    with resolved.open("rb") as handle:
-        for chunk in iter(lambda: handle.read(1024 * 1024), b""):
-            hasher.update(chunk)
     return {
         "path": str(resolved),
         "size_bytes": stat.st_size,
-        "sha256": hasher.hexdigest(),
+        "sha256": streamed_sha256(resolved),
         "mtime_epoch": stat.st_mtime,
     }
+
+
+def streamed_sha256(path: Path) -> str:
+    hasher = hashlib.sha256()
+    with path.open("rb") as handle:
+        for chunk in iter(lambda: handle.read(1024 * 1024), b""):
+            hasher.update(chunk)
+    return hasher.hexdigest()
 
 
 def file_sha256(path: Path) -> str:

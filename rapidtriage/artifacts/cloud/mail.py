@@ -35,6 +35,10 @@ def mbox_message_row(raw: bytes) -> dict[str, object]:
         "messageId": optional_text(message.get("message-id", "")),
         "inReplyTo": optional_text(message.get("in-reply-to", "")),
         "references": optional_text(message.get("references", "")),
+        "replyTo": optional_text(message.get("reply-to", "")),
+        "returnPath": optional_text(message.get("return-path", "")),
+        "authenticationResults": optional_text(message.get("authentication-results", "")),
+        "receivedHeaders": "\n".join(optional_text(value) for value in message.get_all("received") or [])[:4000],
         "gmailThreadProfile": gmail_thread_profile(message),
         "body": extract_email_text_body(message),
         **unknown_body_charsets(message),
@@ -200,6 +204,17 @@ def normalize_cloud_mail(row: Mapping[str, object], *, source_path: str, order: 
         "to": mail_party(first_value(row, ("to", "recipients", "toRecipients"))),
         "cc": mail_party(first_value(row, ("cc", "ccRecipients"))),
         "bcc": mail_party(first_value(row, ("bcc", "bccRecipients"))),
+        # WHY: row schema readpst writes; the email.* header rules read these fields. Only mail that carries the headers (mbox) states them.
+        **{
+            key: value
+            for key, value in (
+                ("reply_to", mail_party(first_value(row, ("replyTo",)))),
+                ("return_path", optional_text(first_value(row, ("returnPath",)))),
+                ("authentication_results", optional_text(first_value(row, ("authenticationResults",)))),
+                ("received", optional_text(first_value(row, ("receivedHeaders",)))),
+            )
+            if value
+        },
         "message_id": optional_text(first_value(row, ("internetMessageId", "messageId", "id"))),
         "thread_root_id": optional_text(thread_profile.get("thread_root_id")),
         "thread_parent_id": optional_text(thread_profile.get("thread_parent_id")),

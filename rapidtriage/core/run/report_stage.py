@@ -39,7 +39,7 @@ from .receipt import (
     short_read_audit_notes,
 )
 from .scheduler import artifact_scheduler_workers, parallel_parser_scheduler_assessment
-from .source import build_run_source_record
+from .source import build_run_source_record, image_recovered_root_manifest
 from .sqlite_fts import build_sqlite_fts_run_optimization_manifest
 from .stage_reuse import artifact_records_path
 from .stage_state import RunOptions, RunPaths, StageState
@@ -433,7 +433,7 @@ def _audit_options(
 ) -> dict[str, object]:
     """The audit's ``options`` block: what was asked, what ran and which builds produced the rows."""
     media_profile = options.collector_options["media-image"]["media_hash_profile"]
-    recovered_root_manifest = getattr(image_result, "recovered_root_manifest", None)
+    recovered_root_manifest = image_recovered_root_manifest(image_result)
     return {
         "mode": options.mode,
         "media_hash_profile": media_profile,

@@ -32,6 +32,7 @@ from rapidtriage.artifacts.windows.browser import (
 from rapidtriage.artifacts.windows.browser.chromium_history import (
     extract_chromium_downloads,
 )
+from rapidtriage.core.timeline.artifact_events import extract_artifact_events
 from rapidtriage.core.timeline.field_map import TIMELINE_AGGREGATE_TYPES
 from tests.email_pst_fixtures import (
     PST_HEADER,
@@ -215,6 +216,24 @@ class FirefoxDownloadSummaryTests(unittest.TestCase):
         self.assertEqual((summary.artifact_type, summary.details["download_count"]), ("browser-history-downloads", 1))
         self.assertEqual(len([r for r in records if r.artifact_type == "browser-download"]), 1)
         self.assertIn("browser-download", TIMELINE_AGGREGATE_TYPES[summary.artifact_type])
+
+    def test_windows_firefox_profile_without_downloads_puts_each_visit_on_the_timeline_once(self) -> None:
+        with tempfile.TemporaryDirectory() as tmp:
+            root = Path(tmp)
+            profile = root / "Users" / "kim" / "AppData" / "Roaming" / "Mozilla" / "Firefox" / "Profiles" / "abc.default"
+            places = write_firefox_profile(profile)
+            with closing(sqlite3.connect(places)) as connection, connection:
+                connection.execute("DELETE FROM moz_annos")
+            records = list(WindowsBrowserArtifactsProvider().collect(root))
+            payload = {"kind": "artifacts", "artifacts": [record.to_dict() for record in records]}
+            events = extract_artifact_events(payload, root / "artifacts.json")
+        summary = next(r for r in records if r.details.get("browser") == "firefox" and "history_count" in r.details)
+        self.assertEqual((summary.artifact_type, summary.details["download_count"]), ("browser-history-downloads", 0))
+        last_visits = sorted(e["summary"] for e in events if e["timestamp_kind"] == "last-visited")
+        self.assertEqual(
+            last_visits,
+            ["Artifact event: browser-history https://dl.example/report.zip", "Artifact event: browser-history https://news.example/kr"],
+        )
 
 
 class LegacyChromiumDownloadTests(unittest.TestCase):

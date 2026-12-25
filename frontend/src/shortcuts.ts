@@ -92,7 +92,11 @@ function hasCommandModifier(shortcut: string): boolean {
   return shortcut.startsWith("Ctrl+") || shortcut.startsWith("Alt+");
 }
 
-const ALT_LETTER = /^Alt\+(Shift\+)?[A-Z]$/;
+/**
+ * Modified keys a text field owns: macOS Option+letter types a character (å ß †; review P3-1),
+ * Option+arrows move by word / paragraph, Ctrl+Shift+V (⌘⇧V) pastes plain text.
+ */
+const TEXT_EDITING_KEY = /^(Alt\+(Shift\+)?([A-Z]|Arrow(Left|Right|Up|Down))|Ctrl\+Shift\+V)$/;
 
 /**
  * Global keys that still act while focus is inside a modal dialog: Escape (close) and
@@ -131,9 +135,9 @@ export function dispatchShortcut(event: KeyboardEvent): boolean {
     if (isTextEntry(target)) return false;
     if ((shortcut === "Enter" || shortcut === "Space") && isInteractiveTarget(target)) return false;
   }
-  // macOS Option+letter types a character (å ß †): Alt+letter keys never fire inside text entry
-  // (review P3-1). Alt+digit / Alt+arrows still do.
-  if (ALT_LETTER.test(shortcut) && isTextEntry(target)) return false;
+  // WHY: a hash or path pasted with Ctrl+Shift+V into a search box popped the viewer out instead of
+  // pasting the digest; text-editing combos never fire inside text entry. Alt+digit still does.
+  if (TEXT_EDITING_KEY.test(shortcut) && isTextEntry(target)) return false;
 
   event.preventDefault();
   void runCommand(command.id, { silentWhenDisabled: SILENT_WHEN_DISABLED.has(shortcut) });

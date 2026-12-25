@@ -265,6 +265,27 @@ function urlCarveNotes(summary: Record<string, unknown>): string[] {
 }
 
 /**
+ * Signature-carve coverage (carve.py summary): the candidate cap stopped the walk, files were
+ * searched only up to the per-file scan cap (or the cap offset), files could not be read.
+ */
+function carveNotes(summary: Record<string, unknown>): string[] {
+  // WHY: a capped carve read "완료 · 250건" with no hint that evidence bytes past the cap or the
+  // remaining files were never searched; the summary already carries that coverage.
+  const notes: string[] = [];
+  if (summary.candidate_cap_reached === true) {
+    const found = count(summary.candidate_count);
+    notes.push(
+      `후보 상한 도달${found !== null ? `(${found.toLocaleString("ko-KR")}건)` : ""}: 남은 파일은 훑지 않았습니다`,
+    );
+  }
+  const partly = count(summary.partly_searched_count);
+  if (partly) notes.push(`일부만 스캔: 파일 ${partly.toLocaleString("ko-KR")}개`);
+  const skipped = count(summary.skipped_count);
+  if (skipped) notes.push(`읽지 못한 파일 ${skipped.toLocaleString("ko-KR")}개`);
+  return notes;
+}
+
+/**
  * Extra facts of a finished job worth one line on its card / pane: OCR success/failure
  * counts and engine error, a truncated volume-shadow comparison with its reason, the
  * failure text of a failed job.
@@ -301,6 +322,7 @@ export function summaryNotes(job: AnalysisState): string[] {
     notes.push(`$Boot만 읽음: $MFT·USN·$LogFile을 꺼내지 못했습니다${skippedReason(summary)}`);
   }
   if (job.kind === "url-carve") notes.push(...urlCarveNotes(summary));
+  if (job.kind === "carve") notes.push(...carveNotes(summary));
   if (job.status === "failed" && job.error) notes.push(`실패 사유: ${job.error}`);
   return notes;
 }

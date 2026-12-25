@@ -191,6 +191,33 @@ describe("RunDialog", () => {
     // The 처리 그룹 preview loads on open too (R4 V1); the browse call is the only other one.
     expect(calls.filter((c) => !c.url.startsWith("/api/run-plan/preview"))[0]?.url).toBe("/api/browse");
   });
+
+  it("hunt4 #3: a second 실행 while the output check is still out starts no second run", async () => {
+    const { calls, fetchMock } = mockFetch({
+      "POST /api/run-output-check": { output_dir: null, level: "ok", message: "", writable: true },
+      "POST /api/runs": { run_id: "new1", status: "queued" },
+    });
+    let release: () => void = () => undefined;
+    const gate = new Promise<void>((resolve) => {
+      release = resolve;
+    });
+    vi.stubGlobal("fetch", async (input: RequestInfo | URL, init?: RequestInit) => {
+      if (String(input).includes("/api/run-output-check")) await gate;
+      return fetchMock(input, init);
+    });
+    const onClose = vi.fn();
+    renderWithQuery(<RunDialog onClose={onClose} />);
+    fireEvent.change(screen.getByLabelText(/증거 경로/), { target: { value: "D:/case/img.E01" } });
+    const submit = screen.getByRole("button", { name: "실행" });
+    fireEvent.click(submit);
+    await waitFor(() => expect(submit.getAttribute("aria-disabled")).toBe("true"));
+    expect(submit.getAttribute("title")).toBe("처리 중입니다");
+    fireEvent.click(submit);
+    fireEvent.submit(submit.closest("form") as HTMLFormElement);
+    release();
+    await waitFor(() => expect(onClose).toHaveBeenCalled());
+    expect(calls.filter((c) => c.url === "/api/runs")).toHaveLength(1);
+  });
 });
 
 describe("ImportDialog", () => {

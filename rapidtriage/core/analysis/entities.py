@@ -19,6 +19,12 @@ ENTITY_PATTERNS: tuple[tuple[str, re.Pattern[str]], ...] = (
     ("hash", re.compile(r"\b(?:[a-fA-F0-9]{32}|[a-fA-F0-9]{40}|[a-fA-F0-9]{64})\b")),
     ("phone", re.compile(r"(?<!\w)(?:\+?\d[\d .()\-]{7,}\d)(?!\w)")),
 )
+# WHY: Record format: dotted-quad IP addresses and dates (with an hour) fit the phone pattern's digit runs.
+PHONE_LOOKALIKE = re.compile(
+    r"\d{1,3}(?:\.\d{1,3}){3}"
+    r"|\d{4}([-./])\d{1,2}\1\d{1,2}(?:[ T]\d{1,2})?"
+    r"|\d{1,2}([-./])\d{1,2}\2\d{4}(?:[ T]\d{1,2})?"
+)
 MAX_ENTITY_MATCH_REFERENCES = 15
 ENTITY_REPORT_GRADE_VALIDATION_PLAN_VERSION = "search-entity-report-grade-validation-plan-v1"
 ENTITY_REPORT_GRADE_BLOCKERS = [
@@ -478,6 +484,9 @@ def iter_entities(text: str) -> Iterable[tuple[str, str]]:
     seen: set[tuple[str, str]] = set()
     for entity_type, pattern in ENTITY_PATTERNS:
         for match in pattern.finditer(text):
+            if entity_type == "phone" and text[max(0, match.start() - 2) : match.start()].upper() == "S-":
+                # WHY: Record format: a Windows SID (S-1-5-21-...) is a run of hyphen-separated digits, not a phone number.
+                continue
             value = normalize_entity_value(entity_type, match.group(0))
             if not value:
                 continue
@@ -545,7 +554,7 @@ def normalize_entity_value(entity_type: str, value: str) -> str:
             stripped = origin.group().lower() + stripped[origin.end() :]
     if entity_type == "phone":
         digits = re.sub(r"\D", "", stripped)
-        return stripped if len(digits) >= 8 else ""
+        return stripped if len(digits) >= 8 and not PHONE_LOOKALIKE.fullmatch(stripped) else ""
     if entity_type == "person":
         if "://" in stripped or "@" in stripped or len(stripped) > 120:
             return ""
