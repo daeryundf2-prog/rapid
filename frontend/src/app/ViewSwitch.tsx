@@ -41,7 +41,6 @@ export function ViewSwitch({ children }: { children: ReactNode }) {
   const scope = { id: route.collection, kind: route.kind };
   const availability = viewAvailability(scope);
   const active = effectiveView(route.view, scope);
-  // Only the views this list can show; a list with the column view alone (리뷰보드, 산출물) gets no switch (S2).
   const views = VIEW_DEFS.filter((def) => !availability[def.id]);
   const showBar =
     Boolean(route.runId && route.collection && route.collection !== "intake") && views.length > 1;

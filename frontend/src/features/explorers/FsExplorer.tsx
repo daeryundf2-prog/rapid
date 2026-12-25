@@ -21,11 +21,13 @@ import {
   fetchFsTree,
 } from "../../api/explorers";
 import { focusGridWhenReady } from "../../commands/builtin";
+import { WaitPanel } from "../../components/WaitPanel";
 import { Icon } from "../../icons";
 import type { FsSpecial } from "../../router";
 import { useRoute } from "../../state/hooks";
 import { formatBytes } from "../grid/columns/common";
 import { errorText } from "../viewer/useAsync";
+import { ErrorState } from "../views/ViewState";
 import { ExplorerTree } from "./ExplorerTree";
 import type { ExplorerChildPage, ExplorerTreeItem } from "./explorerTreeRows";
 import "./explorers.css";
@@ -173,12 +175,13 @@ export function FsExplorerPane() {
 
   const hidden = root.data?.hidden_special_nodes ?? [];
   let body: ReactNode;
-  if (root.isLoading) body = <p className="explorer-note">폴더 트리를 불러오는 중…</p>;
+  if (root.isLoading) body = <WaitPanel className="explorer-note" label="폴더 트리를 불러오는 중…" />;
   else if (root.error) {
     body = (
-      <p className="explorer-note is-error" role="alert">
-        폴더 트리를 불러오지 못했습니다: {errorText(root.error)}
-      </p>
+      <ErrorState
+        message={`폴더 트리를 불러오지 못했습니다: ${errorText(root.error)}`}
+        onRetry={() => void root.refetch()}
+      />
     );
   } else if (root.data && root.data.node.file_count === 0) {
     // No folder to show, but the special nodes (고아 파일 · 미할당 공간 · NTFS 메타) still open.
@@ -345,7 +348,7 @@ export function FsExplorerHeader() {
         </ol>
       </nav>
       {level.error ? (
-        <span className="explorer-note is-error">{errorText(level.error)}</span>
+        <span className="explorer-note error-text">{errorText(level.error)}</span>
       ) : node ? (
         <span className="explorer-counts" data-testid="fs-explorer-counts">
           직속 파일 {n(node.direct_file_count)}개 · 하위 포함 {n(node.file_count)}개 ·{" "}

@@ -1,8 +1,8 @@
 from __future__ import annotations
 
-import hashlib
-import json
 from collections.abc import Mapping, Sequence
+
+from .evidence_text import json_sha256
 
 TRUSTED_TOOL_IMPORT_FAMILIES = [
     "EvtxECmd",
@@ -15,10 +15,6 @@ TRUSTED_TOOL_IMPORT_FAMILIES = [
     "SrumECmd",
     "libesedb",
 ]
-
-
-def stable_submission_qc_sha256(payload: object) -> str:
-    return hashlib.sha256(json.dumps(payload, ensure_ascii=False, sort_keys=True).encode("utf-8", "backslashreplace")).hexdigest()
 
 
 def build_court_exhibit_bundle_contract(*, court_exhibit_package: Mapping[str, object] | None = None) -> dict[str, object]:
@@ -46,7 +42,7 @@ def build_court_exhibit_bundle_contract(*, court_exhibit_package: Mapping[str, o
             "independent-court-exhibit-review-required",
         ],
     }
-    return {**contract_core, "contract_hash": stable_submission_qc_sha256(contract_core)}
+    return {**contract_core, "contract_hash": json_sha256(contract_core)}
 
 
 def build_custody_acquisition_contract(*, custody_workflow: Mapping[str, object] | None = None, acquisition_metadata: Mapping[str, object] | None = None) -> dict[str, object]:
@@ -77,7 +73,7 @@ def build_custody_acquisition_contract(*, custody_workflow: Mapping[str, object]
             "trusted-custody-event-manifest-diff-required",
         ],
     }
-    return {**contract_core, "contract_hash": stable_submission_qc_sha256(contract_core)}
+    return {**contract_core, "contract_hash": json_sha256(contract_core)}
 
 
 def build_tamper_evident_audit_contract(*, audit_integrity: Mapping[str, object] | None = None) -> dict[str, object]:
@@ -103,7 +99,7 @@ def build_tamper_evident_audit_contract(*, audit_integrity: Mapping[str, object]
             "tamper-evident-bundle-review-required",
         ],
     }
-    return {**contract_core, "contract_hash": stable_submission_qc_sha256(contract_core)}
+    return {**contract_core, "contract_hash": json_sha256(contract_core)}
 
 
 def build_run_validation_package_contract(*, report_generation_package: Mapping[str, object] | None = None, items: Sequence[Mapping[str, object]] = ()) -> dict[str, object]:
@@ -139,7 +135,7 @@ def build_run_validation_package_contract(*, report_generation_package: Mapping[
             "independent-reviewer-signoff-required",
         ],
     }
-    return {**contract_core, "contract_hash": stable_submission_qc_sha256(contract_core)}
+    return {**contract_core, "contract_hash": json_sha256(contract_core)}
 
 
 def build_trusted_tool_import_wizard_contract(*, attached_tool_count: int = 0) -> dict[str, object]:
@@ -173,7 +169,7 @@ def build_trusted_tool_import_wizard_contract(*, attached_tool_count: int = 0) -
             "mismatch-dashboard-review-required",
         ],
     }
-    return {**contract_core, "contract_hash": stable_submission_qc_sha256(contract_core)}
+    return {**contract_core, "contract_hash": json_sha256(contract_core)}
 
 
 def build_submission_qc_contract(
@@ -212,4 +208,4 @@ def build_submission_qc_contract(
             {blocker for contract in contracts for blocker in contract.get("commercial_blockers", [])}
         ),
     }
-    return {**contract_core, "contract_hash": stable_submission_qc_sha256(contract_core)}
+    return {**contract_core, "contract_hash": json_sha256(contract_core)}

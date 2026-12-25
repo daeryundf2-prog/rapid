@@ -38,35 +38,6 @@
   font-size: var(--fs-table-aux);
 }
 
-.derived-error-banner {
-  border-bottom: 1px solid var(--line);
-}
-
-.derived-error-banner .view-state {
-  display: flex;
-  flex-direction: row;
-  justify-content: space-between;
-  align-items: center;
-  margin: 0;
-  max-width: none;
-  min-height: 0;
-  padding: var(--space-2) var(--space-3);
-  border: 0;
-  border-radius: 0;
-  text-align: left;
-  gap: var(--space-3);
-}
-
-.derived-error-banner .view-state-title {
-  margin: 0;
-  font-size: var(--fs-table-aux);
-}
-
-.derived-error-banner .view-link {
-  flex-shrink: 0;
-  white-space: nowrap;
-}
-
 .derived-tabs {
   display: flex;
   flex-wrap: wrap;
@@ -124,6 +95,10 @@
   border-bottom: 1px solid var(--line-subtle);
 }
 
+.derived-toolbar :is(.derived-search, select) {
+  border-color: var(--quiet-edge);
+}
+
 .derived-search {
   min-width: 220px;
   flex: 1 1 220px;
@@ -149,7 +124,7 @@
 
 .derived-body {
   display: grid;
-  grid-template-columns: minmax(0, 1fr) minmax(240px, 32%);
+  grid-template-columns: minmax(0, 1fr) minmax(240px, 27%);
   flex: 1;
   min-height: 0;
 }
@@ -322,8 +297,10 @@
 }
 
 /* 연결 그래프 라이트 (r4 §2.3): wider value panel, plain SVG nodes / edges. Tokens only. */
-.derived-body[data-graph] {
-  grid-template-columns: minmax(0, 0.9fr) minmax(360px, 1.1fr);
+@media (min-width: 900.02px) {
+  .derived-body[data-graph] {
+    grid-template-columns: minmax(0, 1fr) minmax(min(584px, 65%), 1.1fr);
+  }
 }
 
 .segmented.derived-mode {

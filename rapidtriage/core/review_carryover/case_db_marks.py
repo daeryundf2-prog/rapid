@@ -56,7 +56,7 @@ def _carry_case_db_marks(
         indexes: dict[str, RunLocatorIndex] = {}
         try:
             replay_index = (
-                RunLocatorIndex(replay_connection, replay_case, replay_outputs, output_dir=replay_output)
+                RunLocatorIndex(replay_connection, replay_case, replay_outputs, output_dir=replay_output, compares_rows=True)
                 if replay_connection is not None
                 else None
             )
@@ -73,7 +73,7 @@ def _carry_case_db_marks(
                 }
                 entries.append(entry)
                 if case_id not in indexes:
-                    indexes[case_id] = RunLocatorIndex(source, case_id, translated, output_dir=original.output_dir)
+                    indexes[case_id] = RunLocatorIndex(source, case_id, translated, output_dir=original.output_dir, compares_rows=True)
                 location = indexes[case_id].locate(target_type, target_id)
                 cited = location_source(location) if location is not None else None
                 if cited is None:

@@ -3,9 +3,8 @@
 - A resumed run fingerprints the whole input root the artifact providers read,
   so a revised event log outside the profile's scan scope is collected again
   (item 1).
-- Browser timeline comparison carries the acquisition identity (source
-  SHA-256/path and SQLite row id): two copies of one acquisition's row no
-  longer pass for the same visit from two acquisitions (item 3, D14-2).
+- A browser timeline row names its acquisition (source path and SQLite row
+  id), also for the same visit in two acquisitions (item 3, D14-2).
 - An RDP logon whose address sits in XML UserData/EventXML classifies like the
   native EVTX row; LOCAL stays local and a missing address is undetermined
   (item 7).
@@ -136,7 +135,7 @@ class BrowserAcquisitionIdentityTests(unittest.TestCase):
     def tearDown(self) -> None:
         self.temp.cleanup()
 
-    def oracle(self, tag: str, *, with_sha: bool = False) -> dict:
+    def oracle(self, tag: str) -> dict:
         """Independent SQLite read of a copy of acquisition ``tag``."""
         database = next((self.root / tag / "inputs").rglob("History"))
         copy = self.root / f"oracle-{tag}"
@@ -145,7 +144,7 @@ class BrowserAcquisitionIdentityTests(unittest.TestCase):
             row_id, url, title, visits, stamp = connection.execute(
                 "SELECT id, url, title, visit_count, last_visit_time FROM urls"
             ).fetchone()
-        row = {
+        return {
             "user": "profile-a",
             "browser": "chrome",
             "profile": "Default",
@@ -159,42 +158,13 @@ class BrowserAcquisitionIdentityTests(unittest.TestCase):
             "source_path": str(database.resolve()),
             "timestamp": (datetime(1601, 1, 1, tzinfo=timezone.utc) + timedelta(microseconds=stamp)).isoformat(),
         }
-        if with_sha:
-            row["source_sha256"] = sha256(database)
-        return row
 
-    def diff(self, rapid: list[dict], trusted: list[dict]) -> tuple[str, bool]:
-        result = browser.build_browser_timeline_trusted_diff(rapid, trusted, trusted_tool="sqlite")
-        return result["status"], result["commercial_grade_evidence"]
-
-    def test_one_acquisition_twice_does_not_pass_for_two_acquisitions(self) -> None:
-        a = browser_aggregate(self.root / "A" / "inputs")["unified_timeline"][0]
-        b = browser_aggregate(self.root / "B" / "inputs")["unified_timeline"][0]
-        oracle_a, oracle_b = self.oracle("A"), self.oracle("B")
-        self.assertEqual(self.diff([a, a], [oracle_a, oracle_b]), ("diffs-present", False))
-        self.assertEqual(self.diff([a], [oracle_b]), ("diffs-present", False))
-        self.assertEqual(self.diff([a, b], [oracle_a, oracle_b]), ("pass", True))
-        self.assertEqual(self.diff([b, a], [oracle_a, oracle_b]), ("pass", True))
-
-    def test_relocated_copy_of_one_acquisition_matches_by_sha256(self) -> None:
-        relocated = self.root / "relocated"
-        shutil.copytree(self.root / "A" / "inputs", relocated)
-        moved = browser_aggregate(relocated)["unified_timeline"][0]
-        result = browser.build_browser_timeline_trusted_diff(
-            [moved], [self.oracle("A", with_sha=True)], trusted_tool="sqlite"
-        )
-        self.assertEqual(result["status"], "pass")
-        self.assertEqual(result["acquisition_identity"]["compared_by_sha256"], 1)
-        other = browser.build_browser_timeline_trusted_diff(
-            [moved], [{**self.oracle("B", with_sha=True), "source_row_id": 1}], trusted_tool="sqlite"
-        )
-        self.assertEqual(other["status"], "diffs-present")
-
-    def test_rows_without_acquisition_mapping_are_reported_unresolved(self) -> None:
-        row = {"browser": "chrome", "profile": "Default", "timestamp": "2024-04-01T09:10:11+00:00", "url": URL}
-        result = browser.build_browser_timeline_trusted_diff([row], [dict(row)], trusted_tool="sqlite")
-        self.assertEqual(result["acquisition_identity"]["status"], "acquisition-identity-unresolved")
-        self.assertEqual(result["acquisition_identity"]["unresolved_count"], 1)
+    def test_a_row_names_its_own_acquisition(self) -> None:
+        for tag in ("A", "B"):
+            with self.subTest(tag):
+                oracle = self.oracle(tag)
+                row = browser_aggregate(self.root / tag / "inputs")["unified_timeline"][0]
+                self.assertEqual({field: row[field] for field in oracle}, oracle)
 
 
 class FirefoxWalCitationTests(unittest.TestCase):

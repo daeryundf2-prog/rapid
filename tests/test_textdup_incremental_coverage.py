@@ -135,7 +135,7 @@ class IncrementalTextCoverageTests(unittest.TestCase):
     def test_unchanged_input_rebuilds_files_with_old_coverage_binding(self):
         from rapidtriage.core import run
 
-        bind = run.build_stage_reuse_binding
+        bind = run.incremental_indexing.build_stage_reuse_binding
 
         def old_binding(*, options, **kwargs):
             options = {key: value for key, value in options.items() if key != "fuzzy_comparison_version"}

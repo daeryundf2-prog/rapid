@@ -7,6 +7,7 @@ import {
   type SourcePreview,
   THUMBNAIL_DEFAULT_SIZE,
 } from "../../../api/viewer";
+import { WaitPanel } from "../../../components/WaitPanel";
 import "../../review/review.css";
 import { useViewPrefs } from "../../review/viewPrefs";
 import { errorText, useAsync } from "../useAsync";
@@ -149,7 +150,7 @@ export function ImageView({ runId, preview, onOpenPath, onOpenOriginal }: ImageV
               ) : null}
             </>
           ) : ocrFailure ? (
-            <p className="viewer-error" data-testid="ocr-failed">
+            <p className="error-text" data-testid="ocr-failed">
               {ocrFailure.batch
                 ? "최근 OCR 일괄 작업이 실패했습니다"
                 : "최근 OCR 일괄에서 이 이미지를 읽지 못했습니다"}
@@ -162,7 +163,7 @@ export function ImageView({ runId, preview, onOpenPath, onOpenOriginal }: ImageV
             </p>
           )}
           {translation.status === "error" ? (
-            <p className="viewer-error">번역 검토를 불러오지 못했습니다: {translation.error}</p>
+            <p className="error-text">번역 검토를 불러오지 못했습니다: {translation.error}</p>
           ) : null}
           {sides.length ? (
             <p className="viewer-note">OCR·번역은 원본 이미지와 대조한 뒤 인용하세요(검수 서명 필요).</p>
@@ -172,7 +173,7 @@ export function ImageView({ runId, preview, onOpenPath, onOpenOriginal }: ImageV
               {queue.busy ? "대기열 확인 중…" : "폴더 OCR 대기열 확인"}
             </button>
           )}
-          {queue.error ? <p className="viewer-error">OCR 대기열 실패: {queue.error}</p> : null}
+          {queue.error ? <p className="error-text">OCR 대기열 실패: {queue.error}</p> : null}
           {queue.data ? (
             <p className="viewer-note">
               후보 {queue.data.summary?.candidate_count ?? queue.data.items?.length ?? 0}개 · 사이드카 반영{" "}
@@ -186,9 +187,9 @@ export function ImageView({ runId, preview, onOpenPath, onOpenOriginal }: ImageV
       </div>
       {inArchive ? null : (
         <section className="image-gallery" aria-label="같은 폴더의 이미지">
-          {gallery.status === "loading" ? <p className="viewer-note">갤러리 불러오는 중…</p> : null}
+          {gallery.status === "loading" ? <WaitPanel label="갤러리 불러오는 중…" /> : null}
           {gallery.status === "error" ? (
-            <p className="viewer-error">갤러리를 불러오지 못했습니다: {gallery.error}</p>
+            <p className="error-text">갤러리를 불러오지 못했습니다: {gallery.error}</p>
           ) : null}
           {gallery.status === "ok" ? (
             <>

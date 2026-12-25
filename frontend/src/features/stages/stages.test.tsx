@@ -219,7 +219,6 @@ describe("처리 stage (Q-IA-3)", () => {
     const results = within(card).getByTestId("analysis-results-link");
     expect(results.getAttribute("href")).toBe(`#/case/${RUN}/explore/analysis/carve?id=c1`);
     expect(results.textContent).toContain("7건");
-    // A running row offers 분석 취소 in place of 실행….
     expect(within(card).queryByRole("button", { name: "카빙 실행…" })).toBeNull();
     expect(within(card).getByRole("button", { name: "분석 취소" }).getAttribute("aria-disabled")).toBeNull();
     expect(within(card).getByRole("progressbar", { name: "카빙 진행률" })).toBeTruthy();
@@ -235,7 +234,6 @@ describe("처리 stage (Q-IA-3)", () => {
     );
     // Step ids read in Korean (files → 파일 목록).
     expect(screen.getByTestId("process-quiet-steps").textContent).toContain("파일 목록");
-    // Every analysis has its row.
     expect(screen.getAllByTestId(/^analysis-card-/)).toHaveLength(7);
   });
 
@@ -632,13 +630,13 @@ describe("ProcessPage run load states", () => {
 
     useAppStore.setState({ runs: [], runsStatus: "loading" });
     renderWithClient(<ProcessPage />);
-    expect(screen.getByText("처리 작업 정보를 불러오는 중…")).toBeTruthy();
+    expect(await screen.findByText("처리 작업 정보를 불러오는 중…")).toBeTruthy();
     cleanup();
 
     useAppStore.setState({ runs: [], runsStatus: "error" });
     renderWithClient(<ProcessPage />);
     const errorBox = screen.getByTestId("process-run-error");
-    expect(within(errorBox).getByRole("alert").textContent).toContain("불러오지 못했습니다");
+    expect(within(errorBox).getByTestId("error-state").textContent).toContain("불러오지 못했습니다");
     expect(within(errorBox).getByRole("button", { name: "다시 불러오기" })).toBeTruthy();
     expect(screen.queryByText("처리 작업 정보를 불러오는 중…")).toBeNull();
     cleanup();
@@ -646,7 +644,7 @@ describe("ProcessPage run load states", () => {
     useAppStore.setState({ runs: [], runsStatus: "ok" });
     renderWithClient(<ProcessPage />);
     const missingBox = await screen.findByTestId("process-run-missing");
-    expect(within(missingBox).getByRole("alert").textContent).toContain("찾을 수 없습니다");
+    expect(within(missingBox).getByTestId("error-state").textContent).toContain("찾을 수 없습니다");
     expect(screen.queryByText("처리 작업 정보를 불러오는 중…")).toBeNull();
   });
 });

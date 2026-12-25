@@ -123,14 +123,13 @@ describe("tag manager dialog", () => {
       .map((row) => row.querySelector("th span span:nth-child(2)")?.textContent);
     // System tags first (their own order), then user tags by Korean collation.
     expect(names.slice(-2)).toEqual(["가 태그", "하 태그"]);
-    // System tags have no delete button; the reason is said once, under the table.
     expect(within(dialog).queryByRole("button", { name: "북마크 태그 삭제" })).toBeNull();
     expect(within(dialog).getByRole("button", { name: "가 태그 태그 삭제" })).toBeTruthy();
     expect(within(dialog).getAllByText(SYSTEM_TAG_REASON)).toHaveLength(1);
 
     fireEvent.click(within(dialog).getByTestId("tag-new"));
     const form = within(dialog).getByRole("form", { name: "새 태그" });
-    const save = within(form).getByTestId("tag-save");
+    const save = within(dialog).getByTestId("tag-save");
     expect(save.getAttribute("title")).toBe("태그 이름을 입력하세요");
     fireEvent.change(within(form).getByLabelText("이름"), { target: { value: "  DLP   유출 후보 " } });
     fireEvent.click(within(form).getByLabelText("자주"));

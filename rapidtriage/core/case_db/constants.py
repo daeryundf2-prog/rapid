@@ -94,15 +94,6 @@ REPORT_REPRODUCIBILITY_TRUSTED_DIFF_BLOCKER_89 = "trusted-report-replay-manifest
 SOURCE_PROVENANCE_TRUSTED_DIFF_BLOCKER_90 = "trusted-report-provenance-manifest-diff-missing"
 
 
-FORENSIC_INTEGRITY_TRUSTED_TOOLS = {
-    "custody-event-manifest",
-    "acquisition-hash-manifest",
-    "audit-hash-chain-manifest",
-    "report-replay-manifest",
-    "report-provenance-manifest",
-}
-
-
 PARSER_CONFIDENCE_GAP_ID = "#91"
 
 
@@ -161,13 +152,6 @@ LEGAL_LIMITATION_REPORT_GRADE_BLOCKERS = [
     "report-template-limitation-rendering-review-required",
     "analyst-limitation-acknowledgement-required",
 ]
-
-
-REPORT_QUALITY_TRUSTED_TOOLS = {
-    "parser-confidence-calibration",
-    "validation-warning-checklist",
-    "legal-limitation-wording-review",
-}
 
 
 WRITE_BLOCKER_ACQUISITION_METADATA_GAP_ID = "#96"
@@ -249,15 +233,6 @@ CONTAMINATION_WARNING_REPORT_GRADE_BLOCKERS = [
     "contamination-known-answer-corpus-required",
     "reviewer-signoff-workflow-required",
 ]
-
-
-ACQUISITION_QUALITY_TRUSTED_TOOLS = {
-    "signed-acquisition-handoff",
-    "write-blocker-log",
-    "timezone-normalization-matrix",
-    "clock-skew-baseline",
-    "contamination-checklist",
-}
 
 
 REVIEW_WORKFLOW_TRUSTED_DIFF_BLOCKER = "review-workflow-trusted-audit-diff-required"

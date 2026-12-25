@@ -91,6 +91,10 @@
   font-size: var(--fs-body);
 }
 
+.filter-row > .filter-field :is(input, select) {
+  border-color: var(--quiet-edge);
+}
+
 .filter-field.is-stacked {
   flex-direction: column;
   align-items: stretch;

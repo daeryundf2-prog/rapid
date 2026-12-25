@@ -12,6 +12,7 @@ import { cycleTab } from "../../a11y/focus";
 import type { ReviewConflict } from "../../api/caseDb";
 import { useTimezone } from "../../state/hooks";
 import type { TimezoneChoice } from "../../utils/time";
+import { ErrorText } from "../case/ErrorText";
 import { reviewerLabel } from "./author";
 import {
   type ConflictChoice,
@@ -140,6 +141,9 @@ export function ReviewConflictDialog({ prompt }: { prompt: ConflictPrompt }) {
         </header>
         <div className="case-modal-body">
           <div id={descriptionId} className="review-conflict-text">
+            {count === 1 && prompt.titles[0] ? (
+              <p className="review-conflict-title">{prompt.titles[0]}</p>
+            ) : null}
             <p className="review-conflict-sentence">
               {count === 1
                 ? `${conflictSentence(prompt.conflicts[0] as ReviewConflict, timezone)}.`
@@ -174,25 +178,10 @@ export function ReviewConflictDialog({ prompt }: { prompt: ConflictPrompt }) {
                 </li>
               ))}
             </ul>
-          ) : prompt.titles[0] ? (
-            <p className="review-conflict-title">{prompt.titles[0]}</p>
           ) : null}
-          {error ? (
-            <p className="review-conflict-error" role="alert">
-              {error}
-            </p>
-          ) : null}
+          {error ? <ErrorText>{error}</ErrorText> : null}
         </div>
         <footer className="case-modal-footer">
-          <button
-            type="button"
-            className="button primary roomy"
-            disabled={busy}
-            data-testid="review-conflict-mine"
-            onClick={() => void choose("mine")}
-          >
-            내 판정으로 바꾸기
-          </button>
           <button
             ref={keepRef}
             type="button"
@@ -202,6 +191,15 @@ export function ReviewConflictDialog({ prompt }: { prompt: ConflictPrompt }) {
             onClick={() => void choose("keep")}
           >
             그대로 두기
+          </button>
+          <button
+            type="button"
+            className="button primary roomy"
+            disabled={busy}
+            data-testid="review-conflict-mine"
+            onClick={() => void choose("mine")}
+          >
+            내 판정으로 바꾸기
           </button>
         </footer>
       </div>

@@ -18,11 +18,7 @@ from pathlib import Path
 
 from rapidtriage.artifacts.email_clients import EmailClientsProvider
 from rapidtriage.artifacts.windows.browser_webcache import decode_webcache
-from rapidtriage.artifacts.windows.ese_native import (
-    EseDatabase,
-    EseRecordData,
-    decode_ese_database,
-)
+from rapidtriage.artifacts.windows.ese_native import EseDatabase, EseRecordData
 from rapidtriage.artifacts.windows.execution import collect_srum_dat_inventory
 from rapidtriage.artifacts.windows.search_index import probe_edb_native_catalog
 from rapidtriage.core.artifacts import run_artifact_collection
@@ -197,12 +193,6 @@ class EseRecordContainmentTests(unittest.TestCase):
             [(node.page_num, node.tag_num, node.record_file_offset) for node, _row, _markers in rows[2:4]],
         )
         self.assertTrue(all(failure["table"] == TABLE_NAME and failure["scope"] == "table" for failure in failures))
-
-    def test_decode_ese_database_counts_the_markers(self) -> None:
-        table = decode_ese_database(srum_like_database(defaults=False, corrupt=True))["tables"][0]
-        self.assertEqual(table["row_count"], 5)
-        self.assertEqual(table["marker_counts"], {reason: 1 for reason in CORRUPT_REASONS})
-        self.assertEqual(len(table["undecodable_records"]), 2)
 
     def test_srum_catalog_is_partial_with_record_locations(self) -> None:
         with tempfile.TemporaryDirectory() as temp:

@@ -76,7 +76,6 @@ from .artifact_sort import TIME_KEYS
 if TYPE_CHECKING:
     from .artifact_family import FamilySelection
 
-COLLECTIONS = ("artifacts", "files", "timeline")
 WEEKDAYS: tuple[str, ...] = ("mon", "tue", "wed", "thu", "fri", "sat", "sun")
 DEFAULT_OFFHOURS: tuple[int, int] = (18, 9)
 DEFAULT_WEEKEND: frozenset[int] = frozenset({5, 6})

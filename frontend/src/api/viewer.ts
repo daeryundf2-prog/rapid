@@ -458,11 +458,7 @@ export interface SourceText {
   redacted: boolean;
 }
 
-/**
- * At most `maxBytes` (server cap 2 MiB, SOURCE_TEXT_MAX_BYTES) of the original as text, decoded
- * and redacted by the server exactly as its text preview is. The console's text views read this;
- * only 원본 받기 hands out raw bytes.
- */
+/** WHY: the server caps the text of an evidence file at 2 MiB (SOURCE_TEXT_MAX_BYTES) and redacts it like the preview; only 원본 받기 hands out raw bytes. */
 export function fetchSourceText(
   runId: string,
   path: string,

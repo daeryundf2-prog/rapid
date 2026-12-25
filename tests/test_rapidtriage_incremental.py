@@ -25,7 +25,7 @@ class RapidTriageIncrementalIngestTests(unittest.TestCase):
     def test_docx_search_revision_invalidates_only_docs_and_its_dependents(self) -> None:
         evidence = {"evidence_identity": IDENTITY, "input_fingerprint": "same-docx-content"}
         kind = "windows-eventlog"
-        current = run_module.run_stage_reuse_bindings(
+        current = run_module.stage_reuse.run_stage_reuse_bindings(
             **evidence, mode="fraud", input_kind="windows", artifact_kinds=[kind],
             max_file_count=1, rule_set=None, collector_options=None, known_good={}, extract={},
         )
@@ -46,7 +46,7 @@ class RapidTriageIncrementalIngestTests(unittest.TestCase):
             "indicators": derived,
         }
         prior = {
-            stage: run_module.build_stage_reuse_binding(**evidence, options=options)
+            stage: run_module.incremental_indexing.build_stage_reuse_binding(**evidence, options=options)
             for stage, options in prior_options.items()
         }
         incompatible = {stage for stage, binding in prior.items() if current[stage] != binding}
@@ -171,7 +171,7 @@ class RapidTriageIncrementalIngestTests(unittest.TestCase):
                 0,
             )
             collections: list[str] = []
-            original = run_module.timed_artifact_collection
+            original = run_module.artifact_collection.timed_artifact_collection
 
             def spy(input_root, *, kind, rule_set):
                 collections.append(str(input_root.root_path))
@@ -229,7 +229,7 @@ class RapidTriageIncrementalIngestTests(unittest.TestCase):
             changed_file.write_text("invoice evidence v2 changed", encoding="utf-8")
 
             collected_roots: list[str] = []
-            original = run_module.timed_artifact_collection
+            original = run_module.artifact_collection.timed_artifact_collection
 
             def spy(input_root, *, kind, rule_set, **kwargs):
                 collected_roots.append(str(input_root.root_path))

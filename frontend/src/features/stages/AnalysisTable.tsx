@@ -26,7 +26,6 @@ import { formatCount } from "../grid/gridUtils";
 
 type ReasonOf = (kind: AnalysisKind) => string | undefined;
 
-/** One line per kind; neighbours that never ran and wait for the same thing share a line (비교·추출). */
 function stepLines(node: AnalysisNodeDef, jobs: AnalysisState[], reasonOf: ReasonOf): AnalysisKind[][] {
   const waits = (kind: AnalysisKind) => (jobs.some((job) => job.kind === kind) ? undefined : reasonOf(kind));
   const lines: AnalysisKind[][] = [];
@@ -48,7 +47,6 @@ function StepState({
 }: {
   runId: string;
   node: AnalysisNodeDef;
-  /** This step's own jobs, newest first. */
   jobs: AnalysisState[];
   picked: AnalysisState | undefined;
   idle: string;
@@ -63,8 +61,6 @@ function StepState({
         {reason ? <span data-testid="command-disabled-reason">{reason}</span> : null}
       </>
     );
-  // The history row the analyst picked, else the newest completed job, else a cancelled / failed
-  // one that still wrote rows (a partial result).
   const result = picked ?? jobs.find((job) => job.status === "completed") ?? jobs.find(isPartialResult);
   const count = result ? `${formatCount(result.row_count)}건` : "";
   const resultText = !result
@@ -124,7 +120,6 @@ function CancelButton({ runId, job }: { runId: string; job: AnalysisState }) {
   const queryClient = useQueryClient();
   const [cancelling, setCancelling] = useState(false);
   return (
-    // This line's own job, not `analysis.cancel`, whose target follows the route.
     <button
       type="button"
       className="button"
@@ -255,18 +250,16 @@ function AnalysisRows({
   );
 }
 
-/** 추가 분석 of the 처리 stage: what each analysis finds, whether it ran, its result and its one action. */
 export function AnalysisTable({ runId, selectedId }: { runId: string; selectedId: string | undefined }) {
   const { analyses, error } = useAnalyses(runId);
   const reasonOf: ReasonOf = (kind) => runDisabledReason(kind, { runId });
   const reasons = new Set(ANALYSIS_NODES.flatMap((node) => node.kinds).map(reasonOf));
-  // One reason that blocks every analysis (the run is not finished) is said once, above the table.
   const sharedReason = reasons.size === 1 ? [...reasons][0] : undefined;
   return (
     <section aria-labelledby="process-analyses-heading">
       <h3 id="process-analyses-heading">추가 분석</h3>
       {sharedReason ? <p className="analysis-desc">{sharedReason}</p> : null}
-      {error ? <p className="case-error">분석 목록을 불러오지 못했습니다: {error.message}</p> : null}
+      {error ? <p className="error-text">분석 목록을 불러오지 못했습니다: {error.message}</p> : null}
       <table className="data-table analysis-list" aria-labelledby="process-analyses-heading">
         <thead>
           <tr>

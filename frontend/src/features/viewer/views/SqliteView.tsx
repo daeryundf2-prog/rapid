@@ -84,7 +84,7 @@ function WalBanner({
           {wal.busy ? "WAL 읽는 중…" : "WAL 프레임 미리보기"}
         </button>
       ) : null}
-      {wal.error ? <p className="viewer-error">WAL 미리보기 실패: {wal.error}</p> : null}
+      {wal.error ? <p className="error-text">WAL 미리보기 실패: {wal.error}</p> : null}
       {wal.data ? (
         <div className="sqlite-wal-frames">
           <p className="viewer-note">
@@ -224,7 +224,7 @@ export function SqliteView({ runId, preview, highlight, record }: SqliteViewProp
             ) : null}
             {page.status === "loading" ? <ViewerSkeleton label="행을 불러오는 중…" shape="table" /> : null}
             {page.status === "error" ? (
-              <p className="viewer-error">테이블을 읽지 못했습니다: {page.error}</p>
+              <p className="error-text">테이블을 읽지 못했습니다: {page.error}</p>
             ) : null}
             {page.status === "ok" ? (
               <>

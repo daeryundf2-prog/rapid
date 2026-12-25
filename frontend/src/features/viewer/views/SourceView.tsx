@@ -249,7 +249,7 @@ export function SourceView({ runId, preview, terms, onOpenHex }: SourceViewProps
       {prefix.status === "loading" ? (
         <ViewerSkeleton label="텍스트 불러오는 중…" />
       ) : prefix.status === "error" ? (
-        <p className="viewer-error">텍스트를 불러오지 못했습니다: {prefix.error}</p>
+        <p className="error-text">텍스트를 불러오지 못했습니다: {prefix.error}</p>
       ) : text ? (
         <TextLines
           text={text}
@@ -280,7 +280,7 @@ export function SourceView({ runId, preview, terms, onOpenHex }: SourceViewProps
         <p className="viewer-note">처음 2 MB만 표시합니다. 전체 내용은 원본 받기로 확인하세요.</p>
       ) : null}
       {loadState.error ? (
-        <p className="viewer-error">전체 텍스트를 불러오지 못했습니다: {loadState.error}</p>
+        <p className="error-text">전체 텍스트를 불러오지 못했습니다: {loadState.error}</p>
       ) : null}
     </div>
   );

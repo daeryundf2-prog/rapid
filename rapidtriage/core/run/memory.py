@@ -28,7 +28,6 @@ __all__ = [
     "DEFAULT_MEMORY_CAP_RAM_FRACTION",
     "MemoryCapExceeded",
     "available_memory_bytes",
-    "build_memory_cap_trusted_diff",
     "current_memory_rss_bytes",
     "enforce_memory_cap",
     "memory_cap_enforcement_assessment",
@@ -586,40 +585,4 @@ def memory_cap_policy_profile(*, memory_cap_bytes: int, current_rss_bytes: int) 
         "breach_action": "raise-run-mode-error-before-next-stage-output" if cap_configured else "not-configured",
         "commercial_gap_ids": [MEMORY_CAP_GAP_ID],
         "commercial_claim_allowed": False,
-    }
-
-
-def build_memory_cap_trusted_diff(
-    rapid_assessment: Mapping[str, object],
-    trusted_assessment: Mapping[str, object],
-    *,
-    trusted_tool: str = "memory-cap-rss-manifest",
-) -> dict[str, object]:
-    fields = ("memory_cap_bytes", "status", "current_rss_bytes")
-    mismatched = [
-        {"field": field, "rapid": rapid_assessment.get(field), "trusted": trusted_assessment.get(field)}
-        for field in fields
-        if rapid_assessment.get(field) != trusted_assessment.get(field)
-    ]
-    rapid_policy = rapid_assessment.get("memory_cap_policy_profile")
-    trusted_policy = trusted_assessment.get("memory_cap_policy_profile")
-    if isinstance(rapid_policy, Mapping) and isinstance(trusted_policy, Mapping):
-        for field in ("cap_configured", "over_cap", "hard_os_limit_configured"):
-            if rapid_policy.get(field) != trusted_policy.get(field):
-                mismatched.append(
-                    {
-                        "field": f"memory_cap_policy_profile.{field}",
-                        "rapid": rapid_policy.get(field),
-                        "trusted": trusted_policy.get(field),
-                    }
-                )
-    status = "pass" if trusted_assessment and not mismatched else "fail"
-    return {
-        "profile": "memory-cap-trusted-rss-diff-v1",
-        "item_number": 72,
-        "trusted_tool": trusted_tool,
-        "status": status,
-        "mismatched": mismatched,
-        "commercial_gap_ids": [MEMORY_CAP_GAP_ID],
-        "commercial_claim_allowed": status == "pass",
     }

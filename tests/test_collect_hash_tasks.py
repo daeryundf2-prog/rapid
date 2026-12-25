@@ -66,7 +66,7 @@ class CollectionHashTaskTests(unittest.TestCase):
             builder = pool.submit(build)
             try:
                 self.assertTrue(entered.wait(5))
-                reader = pool.submit(copy_context().run, files.sorted_evidence_paths, ready)
+                reader = pool.submit(copy_context().run, files.sorted_evidence_files, ready)
                 self.assertEqual(list(reader.result(timeout=2)), [data])
             finally:
                 resume.set()

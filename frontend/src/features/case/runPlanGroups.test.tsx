@@ -212,8 +212,6 @@ describe("RunDialog 처리 그룹", () => {
     );
     expect(screen.getByTestId("run-plan-groups-count").textContent).toBe("4개 그룹 중 3개 실행");
 
-    // Mode change: hacking defaults replace the fraud choice; 카빙 has no run option here, so it is
-    // neither listed nor counted.
     fireEvent.change(screen.getByLabelText("모드"), { target: { value: "hacking" } });
     await waitFor(() => expect(within(fieldset).getAllByRole("checkbox")).toHaveLength(4));
     await waitFor(() => expect(checkbox("이벤트 로그").checked).toBe(true));
@@ -221,7 +219,6 @@ describe("RunDialog 처리 그룹", () => {
     expect(fieldset.textContent).toContain("(2개 항목)");
     expect(screen.getByTestId("run-plan-groups-count").textContent).toBe("4개 그룹 중 4개 실행");
 
-    // 전부 해제 → every choosable group off; 전부 선택 → all on; then a choice. 카빙 never reaches skip_groups.
     fireEvent.click(within(fieldset).getByRole("button", { name: "전부 해제" }));
     expect(checkbox("이벤트 로그").checked).toBe(false);
     expect(checkbox("웹 브라우저").checked).toBe(false);

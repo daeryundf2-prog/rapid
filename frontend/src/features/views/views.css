@@ -148,40 +148,6 @@
   outline-offset: 1px;
 }
 
-/* Loading / empty cards (X18) ------------------------------------------ */
-
-.view-state {
-  margin: var(--space-6) auto;
-  max-width: 440px;
-  padding: var(--space-5);
-  text-align: center;
-  background: var(--bg-panel);
-  border: 1px solid var(--line-subtle);
-  border-radius: var(--radius);
-}
-
-.view-state-title {
-  margin: 0 0 var(--space-2);
-  font-size: var(--fs-panel-title);
-}
-
-.view-message-error,
-.view-state-error .view-state-title {
-  color: var(--danger);
-}
-
-.view-state-hint {
-  margin: 0;
-  color: var(--text-muted);
-}
-
-/* Loading card: the wait panel (controls.css) centred in the card. */
-.view-state.wait-panel {
-  flex-wrap: wrap;
-  justify-content: center;
-  margin: var(--space-6) auto;
-}
-
 /* Thumbnails (X16) ------------------------------------------------------ */
 
 .thumb-scroll {
@@ -624,11 +590,6 @@
   background: var(--surface-2);
   border: 1px solid var(--quiet-edge);
   border-radius: var(--radius);
-}
-
-.tl-strip-error {
-  font-size: var(--fs-table-aux);
-  color: var(--danger);
 }
 
 /* The strip's own error row (the histogram request failed): the message plus a retry. */

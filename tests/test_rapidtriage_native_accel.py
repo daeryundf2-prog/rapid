@@ -5,8 +5,8 @@ result parity between the two paths on a synthetic EVTX blob.
 """
 from __future__ import annotations
 
+import json
 import struct
-import subprocess
 import tempfile
 import unittest
 import unittest.mock
@@ -87,15 +87,10 @@ class NativeAccelTests(unittest.TestCase):
         self.assertEqual(slack["allocation_status"], "slack")
         self.assertTrue(allocated["trailing_size_valid"])
 
-    def test_scan_evtx_dispatches_available_engine(self) -> None:
-        result = native_accel.scan_evtx(self.evtx)
-        self.assertIn(native_accel.engine(), ("pyo3-rapidcore", "rapid-worker-subprocess", "python-fallback"))
-        self.assertEqual(len(result["records"]), 2)
-
     def test_extension_and_fallback_parity(self) -> None:
-        if native_accel._EXTENSION is None:
+        if native_accel.extension() is None:
             self.skipTest("rapidcore_native extension not built")
-        native = native_accel.scan_evtx(self.evtx)
+        native = json.loads(native_accel.extension().scan_evtx(str(self.evtx), 1024))
         fallback = native_accel._scan_evtx_python(self.evtx, 1024)
         self.assertEqual(native["file_header"], fallback["file_header"])
         self.assertEqual(native["chunks"], fallback["chunks"])
@@ -110,50 +105,16 @@ class NativeAccelTests(unittest.TestCase):
     def test_short_file_returns_empty_scan(self) -> None:
         tiny = Path(self._tmp.name) / "tiny.evtx"
         tiny.write_bytes(b"tiny")
-        result = native_accel.scan_evtx(tiny)
+        result = native_accel._scan_evtx_python(tiny, 1024)
         self.assertEqual(result["chunks"], [])
         self.assertEqual(result["records"], [])
-
-    def test_failed_worker_falls_back_to_python(self) -> None:
-        # A degraded worker lane (non-zero exit) must not take the scan down —
-        # the documented contract is a fallback chain.
-        with unittest.mock.patch.object(
-            native_accel, "_EXTENSION", None
-        ), unittest.mock.patch.object(
-            native_accel, "_worker_binary", return_value=Path("fake-worker")
-        ), unittest.mock.patch.object(
-            native_accel.subprocess,
-            "run",
-            side_effect=subprocess.CalledProcessError(1, ["fake-worker"]),
-        ):
-            result = native_accel.scan_evtx(self.evtx)
-        self.assertEqual(len(result["records"]), 2)
-
-    def test_worker_bad_output_falls_back_to_python(self) -> None:
-        class _Completed:
-            stdout = "not json"
-
-        with unittest.mock.patch.object(
-            native_accel, "_EXTENSION", None
-        ), unittest.mock.patch.object(
-            native_accel, "_worker_binary", return_value=Path("fake-worker")
-        ), unittest.mock.patch.object(
-            native_accel.subprocess, "run", return_value=_Completed()
-        ):
-            result = native_accel.scan_evtx(self.evtx)
-        self.assertEqual(len(result["records"]), 2)
-
-    def test_engine_info_reports_shape(self) -> None:
-        info = native_accel.engine_info()
-        self.assertIn(info["engine"], ("pyo3-rapidcore", "rapid-worker-subprocess", "python-fallback"))
-        self.assertIsInstance(info["available"], bool)
 
     def test_last_live_record_of_chunk_is_allocated(self) -> None:
         path = Path(self._tmp.name) / "two-live.evtx"
         _write_two_live_records_evtx(path)
         scans = [native_accel._scan_evtx_python(path, 1024)]
-        if native_accel._EXTENSION is not None:
-            scans.append(native_accel.scan_evtx(path))
+        if native_accel.extension() is not None:
+            scans.append(json.loads(native_accel.extension().scan_evtx(str(path), 1024)))
         for result in scans:
             chunk = result["chunks"][0]
             self.assertEqual((chunk["last_record_offset"], chunk["free_space_offset"]), (576, 640))

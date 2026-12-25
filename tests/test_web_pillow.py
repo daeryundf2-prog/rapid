@@ -152,7 +152,7 @@ class WebOnlyImageDecodingTests(unittest.TestCase):
 
     def test_webp_sizes_come_from_the_riff_header(self) -> None:
         # Re-review 2 P2: VP8 (lossy), VP8L (lossless) and VP8X (lossy + alpha) read without Pillow.
-        from rapidtriage.core.image_io import webp_header_size
+        from rapidtriage.core.image_io import webp_size_from_prefix
 
         cases = {
             "lossy.webp": (Image.new("RGB", (37, 23), (9, 90, 200)), {"quality": 60}),
@@ -164,9 +164,9 @@ class WebOnlyImageDecodingTests(unittest.TestCase):
             path = self.photo.with_name(name)
             image.save(path, format="WEBP", **options)
             chunks.add(path.read_bytes()[12:16])
-            self.assertEqual(webp_header_size(path), (37, 23), name)
+            self.assertEqual(webp_size_from_prefix(path.read_bytes()[:30]), (37, 23), name)
         self.assertEqual(chunks, {b"VP8 ", b"VP8L", b"VP8X"})
-        self.assertIsNone(webp_header_size(self.photo))
+        self.assertIsNone(webp_size_from_prefix(self.photo.read_bytes()[:30]))
 
     def test_a_webp_over_the_ceiling_is_never_opened_by_pillow(self) -> None:
         # Re-review 2 P2: Pillow's WebP opener commits the W×H×4 canvas (3 KB 9000×9000 → ~650 MB).

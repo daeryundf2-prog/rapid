@@ -5,10 +5,6 @@ import { join } from "node:path";
 import { expect, type Locator, type Page, test } from "@playwright/test";
 import { HEADERS, loadRoute, removeScratch } from "./helpers";
 
-// WHY: a finding is read with these marks beside it (hash not checked, a copy's time, an unproven time
-// zone, the zone of the page, where the record came from, a list that was not read). Each test fails
-// when its mark is gone, hidden, cut off or covered.
-
 const FOLDER = join(
   "Users",
   "alice",
@@ -29,7 +25,6 @@ test.beforeAll(async ({ request }) => {
   const root = join(base, "evidence");
   mkdirSync(join(root, FOLDER), { recursive: true });
   writeFileSync(join(root, FOLDER, FILE), "송금 확인", "utf8");
-  // A SOFTWARE hive: its network profile times are written in the PC's own, unnamed zone.
   execFileSync(
     process.env.RAPIDTRIAGE_PYTHON || "python",
     [
@@ -72,7 +67,6 @@ test.afterAll(() => {
   if (base) removeScratch(base);
 });
 
-/** On screen as a whole: every line of the text is inside its clipping boxes and nothing lies over it. */
 async function expectReadable(locator: Locator, text: string) {
   await expect(locator).toContainText(text);
   await expect(locator).toBeVisible();

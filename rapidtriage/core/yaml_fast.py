@@ -19,8 +19,6 @@ import yaml
 
 #: libyaml 로더가 있으면 그것, 없으면 순수 파이썬. import 할 때 한 번 정한다.
 SAFE_LOADER: type = getattr(yaml, "CSafeLoader", yaml.SafeLoader)
-#: 지금 libyaml 을 쓰고 있는지. doctor 와 테스트가 본다.
-USING_LIBYAML: bool = SAFE_LOADER is not yaml.SafeLoader
 
 
 def safe_load(stream: str | bytes) -> Any:

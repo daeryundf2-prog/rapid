@@ -45,7 +45,7 @@ def load_event_message_catalog(path: Path, *, expected_sha256: str | None = None
     catalog: dict[str, dict[str, dict[str, object]]] = {}
 
     def add_entry(provider: object, event_id: object, entry: object) -> None:
-        provider_key = normalize_provider_catalog_key(str(provider or ""))
+        provider_key = resolved_event_provider(str(provider or ""))
         event_key = normalize_event_id(str(event_id or ""))
         # WHY: a key without letters or digits named no provider before exact matching either, so "*"
         # in a catalog file is not a wildcard for every provider's EVTX message.
@@ -374,10 +374,6 @@ def apply_manifest_insertions(message: str, fields: Sequence[str]) -> str:
         return match.group(0)
 
     return re.sub(r"%(\d+)", replace, message)
-
-
-def normalize_provider_catalog_key(value: str) -> str:
-    return resolved_event_provider(value)
 
 
 def event_message_catalog_entry(

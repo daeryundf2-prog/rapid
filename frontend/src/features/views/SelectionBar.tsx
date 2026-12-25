@@ -73,9 +73,7 @@ export function SelectionBar({
         선택 해제
       </button>
       {message ? (
-        <span className={message.tone === "error" ? "view-message view-message-error" : "view-message"}>
-          {message.text}
-        </span>
+        <span className={message.tone === "error" ? "error-text" : "view-message"}>{message.text}</span>
       ) : null}
     </div>
   );

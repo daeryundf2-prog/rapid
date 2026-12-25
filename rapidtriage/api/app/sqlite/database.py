@@ -14,7 +14,6 @@ from ....core.source_reader.sqlite_tables import (
     sqlite_rowid_name,
     sqlite_text_only_sql,
 )
-from ....core.sqlite_snapshot import open_sqlite_snapshot
 from ..constants import (
     SQLITE_WAL_FRAME_HEADER_SIZE,
     SQLITE_WAL_HEADER_SIZE,
@@ -22,24 +21,10 @@ from ..constants import (
 )
 from ..helpers import (
     compute_hashes_for_bytes,
-    is_sqlite_candidate,
     optional_int_for_api,
     stable_payload_sha256,
 )
 from .viewer_snapshot import _sqlite_interrupted
-
-
-def first_sqlite_table_name(source_path: Path) -> str:
-    if not is_sqlite_candidate(source_path):
-        return ""
-    try:
-        with open_sqlite_snapshot(source_path) as connection:
-            row = connection.execute(
-                "SELECT name FROM sqlite_master WHERE type='table' AND name NOT LIKE 'sqlite!_%' ESCAPE '!' ORDER BY name LIMIT 1"
-            ).fetchone()
-    except (sqlite3.DatabaseError, OSError):
-        return ""
-    return str(row[0]) if row else ""
 
 
 def list_sqlite_tables(connection: sqlite3.Connection) -> list[str]:

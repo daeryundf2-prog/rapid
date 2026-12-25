@@ -126,7 +126,6 @@ export function DetailContext({ row, runId }: { row: GridRow; runId: string }) {
   const historyId = useId();
   const mark = rowReviewMark(row);
   const locator = rowReviewKey(row);
-  // WHY: version 0 comes only from a complete review map, so this row was never judged and has no history. A write of this console is newer than that map.
   const neverJudged =
     !mark && row.fields.markVersion === 0 && !(locator && currentVersion(runId, { locator }));
   const target = mark ? `${mark.target_type}:${mark.target_id}` : null;
@@ -153,7 +152,6 @@ export function DetailContext({ row, runId }: { row: GridRow; runId: string }) {
   else if (line.by) words.push(line.by, line.at);
   if (line.undoBy) words.push(`Z로 되돌림(${line.undoBy})`);
   if (line.changes > 0) words.push(`변경 ${n(line.changes)}회`);
-  // A verdict and the report flag are two decisions: the line names both.
   const alsoReported = row.fields.includeInReport === true && line.status?.id !== "include-in-report";
   const summary = [
     line.status?.label ?? "판정 없음",

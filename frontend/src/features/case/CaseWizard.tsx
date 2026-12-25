@@ -166,7 +166,7 @@ export function CaseWizard({
               />
             </RunOptionsFields>
             {outputDirProblem ? (
-              <p className="case-error" data-testid="wizard-output-dir-problem">
+              <p className="error-text" data-testid="wizard-output-dir-problem">
                 {outputDirProblem}
               </p>
             ) : null}

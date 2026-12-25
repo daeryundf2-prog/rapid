@@ -137,7 +137,6 @@ describe("jsonPaged reads pagination.total (Q: 총 250건, never paged past 250)
     Object.defineProperty(grid, "scrollTop", { configurable: true, value: 240 * 28 });
     fireEvent.scroll(grid);
     await waitFor(() => expect(calls.some((c) => c.url.includes("offset=250"))).toBe(true));
-    // The count is exact, so there is no foot row: the line beside the count says it.
     await waitFor(() => expect(screen.queryByTestId("grid-loading-more")).toBeNull());
     Object.defineProperty(grid, "scrollTop", { configurable: true, value: 1100 * 28 });
     fireEvent.scroll(grid);
@@ -159,7 +158,6 @@ describe("loading state while a server filter scans (16)", () => {
       },
     });
     renderWithClient(<DataGrid />);
-    // Skeleton rows in the grid; the sentence sits in the footer (review #11). The toolbar says 세는 중….
     expect((await screen.findByTestId("grid-loading")).querySelectorAll(".grid-skeleton-row")).toHaveLength(
       8,
     );

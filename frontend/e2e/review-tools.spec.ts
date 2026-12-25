@@ -112,7 +112,7 @@ async function createTag(page: Page, name: string, color: string, key: string) {
   await form.getByLabel("이름").fill(name);
   await form.getByLabel(color).check();
   await form.getByLabel("단축키").selectOption(key);
-  await form.getByTestId("tag-save").click();
+  await dialog.getByTestId("tag-save").click();
   await expect(dialog.getByRole("rowheader", { name: new RegExp(name) })).toBeVisible();
 }
 

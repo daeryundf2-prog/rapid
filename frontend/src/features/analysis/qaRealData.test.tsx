@@ -200,7 +200,6 @@ describe("vsc-compare snapshot list loading (13)", () => {
     });
     renderWithClient(<AnalysisDialog kind="vsc-compare" runId={RUN} onClose={() => {}} />);
     expect(await screen.findByRole("option", { name: "스냅샷 목록을 불러오는 중…" })).toBeTruthy();
-    // Said by the field and by the blocked button, not a third time under the field.
     expect(document.body.textContent?.match(/스냅샷 목록을 불러오는 중/g)).toHaveLength(2);
     expect(document.body.textContent).not.toContain("완료된 볼륨 섀도우 탐색이 없습니다");
     const submit = screen.getByTestId("analysis-submit");
@@ -305,7 +304,6 @@ describe("처리 stage cards (5, 7, 10, 12)", () => {
     await waitFor(() => expect(row("ocr-batch").textContent).toContain("실패 사유: tesseract 없음"));
     expect(row("carve").textContent).toContain("일부만 처리: 최대 후보 수(50)에 도달");
     expect(row("memory-import").textContent).toContain("미실행");
-    // 비교 and 추출 wait for the same step, so they share one line and one reason.
     const shadow = within(row("vsc")).getAllByTestId("analysis-last");
     expect(shadow.map((line) => line.textContent)).toEqual([
       "탐색미실행",
@@ -366,7 +364,6 @@ describe("처리 left panel (8, 9)", () => {
     expect(more.getAttribute("aria-expanded")).toBe("false");
     fireEvent.click(more);
     expect(within(runs).getAllByRole("link")).toHaveLength(42);
-    // Accessible names are separated, not run together.
     expect(within(runs).getAllByRole("link")[0]?.getAttribute("aria-label")).toMatch(/^BSH\.E01 · .*, 실패$/);
   });
 

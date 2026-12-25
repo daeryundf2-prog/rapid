@@ -109,51 +109,6 @@ def viewer_workflow_reportability_decision(
     }
 
 
-def build_viewer_trusted_diff_result(
-    *,
-    profile_version: str,
-    comparison_id: str,
-    rapid_index: Mapping[str, Mapping[str, object]],
-    trusted_index: Mapping[str, Mapping[str, object]],
-    trusted_tool: str,
-    accepted_tools: set[str],
-    blocker_id: str,
-    compare_fields: Sequence[str],
-) -> dict[str, object]:
-    rapid = {key: value for key, value in rapid_index.items() if key}
-    trusted = {key: value for key, value in trusted_index.items() if key}
-    missing_in_trusted = sorted(key for key in rapid if key not in trusted)
-    unexpected_in_trusted = sorted(key for key in trusted if key not in rapid)
-    mismatches: list[dict[str, object]] = []
-    for key in sorted(set(rapid) & set(trusted)):
-        for field in compare_fields:
-            left = rapid[key].get(field)
-            right = trusted[key].get(field)
-            if left != right:
-                mismatches.append({"row_key": key, "field": field, "rapid": left, "trusted": right})
-    tool_accepted = trusted_tool.strip().lower() in accepted_tools
-    status = "pass" if tool_accepted and rapid and trusted and not missing_in_trusted and not unexpected_in_trusted and not mismatches else "fail"
-    return {
-        "profile_version": profile_version,
-        "comparison_id": comparison_id,
-        "status": status,
-        "blocker_id": "" if status == "pass" else blocker_id,
-        "trusted_tool": trusted_tool,
-        "trusted_tool_accepted": tool_accepted,
-        "accepted_trusted_tools": sorted(accepted_tools),
-        "rapid_row_count": len(rapid),
-        "trusted_row_count": len(trusted),
-        "matched_count": len(set(rapid) & set(trusted)),
-        "missing_in_trusted_count": len(missing_in_trusted),
-        "unexpected_in_trusted_count": len(unexpected_in_trusted),
-        "mismatch_count": len(mismatches),
-        "mismatched_fields": mismatches[:50],
-        "missing_in_trusted": missing_in_trusted[:50],
-        "unexpected_in_trusted": unexpected_in_trusted[:50],
-        "commercial_grade_evidence": status == "pass",
-    }
-
-
 def structured_viewer_metadata(source_format: str, strategy: str, status: str) -> dict[str, object]:
     return {
         "source_format": source_format,

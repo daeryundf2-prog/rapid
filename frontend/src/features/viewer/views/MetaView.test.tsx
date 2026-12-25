@@ -602,7 +602,6 @@ describe("값 없는 줄은 그리지 않는다 (440px chrome)", () => {
     const file = screen.getByRole("region", { name: "파일 정보" });
     expect(Array.from(file.querySelectorAll("dt")).map((dt) => dt.textContent)).toEqual(["경로"]);
     expect(file.textContent).not.toContain("—");
-    // 파일 해시 above says the hash, and the head says the verdict: neither gets an empty block here.
     expect(screen.getByRole("region", { name: "컨테이너 파일 해시" }).textContent).toContain(
       "아직 해시를 계산하지 않았습니다",
     );

@@ -18,6 +18,7 @@
 
 .tag-name {
   display: inline-flex;
+  vertical-align: middle;
   align-items: center;
   gap: var(--space-2);
 }
@@ -32,7 +33,11 @@
   text-align: end;
 }
 
-.tag-form,
+.tag-form {
+  display: grid;
+  gap: var(--space-3);
+}
+
 .tag-note {
   margin: 0;
   color: var(--text-muted);
@@ -199,11 +204,6 @@
 .review-conflict-list > li {
   display: grid;
   gap: 2px;
-}
-
-.review-conflict-error {
-  margin: 0;
-  color: var(--danger);
 }
 
 /* The conflicting mark as stored now (P3-4): 판정 and who set it, 태그, 메모. */

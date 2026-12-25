@@ -293,18 +293,20 @@ function rowVerdict(row: Locator): Promise<string | null> {
 test("Q-F14/Q-F15: R/X/B marks show one verdict glyph each, never a row tint; the meta tail lists seven facts", async ({
   page,
 }) => {
+  // WHY: until the stored verdicts arrive, a row other specs judged looks unmarked too.
+  const verdicts = page.waitForResponse((response) => response.url().includes("/review-map?"));
   await openList(page, `#/case/${runId}/explore/files`);
+  const { marks } = (await (await verdicts).json()) as {
+    marks?: Array<{ collection: string; locator: string }>;
+  };
+  const judged = new Set(marks?.map((mark) => `${mark.collection}:${mark.locator}`));
   const row = page.locator('[role="grid"] [role="row"][aria-rowindex="2"]').first();
-  // B on an unmarked row (other specs mark rows of this run, and a review status wins over the
-  // 북마크 tag): a 북마크 glyph and its accessible name. Pinned by its key: once marked it no
-  // longer matches :not([data-mark]).
-  const unmarked = page
-    .locator(
-      '[role="grid"] [role="row"][aria-rowindex]:not([aria-rowindex="1"]):not([aria-rowindex="2"]):not([data-mark])',
-    )
-    .first();
-  await expect(unmarked).toBeVisible();
-  const otherKey = await unmarked.getAttribute("data-row-key");
+  await expect(row).toBeVisible();
+  const keys = await page
+    .locator('[role="grid"] [role="row"][data-row-key]:not([aria-rowindex="2"])')
+    .evaluateAll((rows) => rows.map((each) => each.getAttribute("data-row-key") ?? ""));
+  const otherKey = keys.find((key) => !judged.has(key));
+  expect(otherKey).toBeTruthy();
   const other = page.locator(`[role="grid"] [role="row"][data-row-key="${otherKey}"]`);
   await other.click();
   await other.focus();

@@ -11,16 +11,12 @@ from ..constants import (
     SQLITE_VIEWER_REPORT_GRADE_BLOCKERS,
     SQLITE_VIEWER_REPORT_GRADE_VALIDATION_PLAN_VERSION,
     SQLITE_VIEWER_TRUSTED_DIFF_BLOCKER,
-    SQLITE_VIEWER_TRUSTED_TOOLS,
     VIEWER_WORKFLOW_GAP_IDS,
 )
 from ..helpers import (
-    _sqlite_viewer_diff_key,
-    _sqlite_viewer_diff_values,
     stable_payload_sha256,
 )
 from ..viewer_core import (
-    build_viewer_trusted_diff_result,
     validation_slot_totals,
 )
 
@@ -230,24 +226,3 @@ def sqlite_viewer_core_accuracy_gates(
             ],
         )
     ]
-
-
-def build_sqlite_viewer_trusted_diff(
-    rapid_tables: Sequence[Mapping[str, object]],
-    trusted_tables: Sequence[Mapping[str, object]],
-    *,
-    trusted_tool: str,
-    comparison_id: str = "sqlite-viewer-trusted-query-schema-diff",
-) -> dict[str, object]:
-    rapid_index = {_sqlite_viewer_diff_key(row): _sqlite_viewer_diff_values(row) for row in rapid_tables}
-    trusted_index = {_sqlite_viewer_diff_key(row): _sqlite_viewer_diff_values(row) for row in trusted_tables}
-    return build_viewer_trusted_diff_result(
-        profile_version="sqlite-viewer-trusted-query-schema-diff-v1",
-        comparison_id=comparison_id,
-        rapid_index=rapid_index,
-        trusted_index=trusted_index,
-        trusted_tool=trusted_tool,
-        accepted_tools=SQLITE_VIEWER_TRUSTED_TOOLS,
-        blocker_id=SQLITE_VIEWER_TRUSTED_DIFF_BLOCKER,
-        compare_fields=("name", "row_count", "schema_sha256", "columns_sha256", "sample_rows_sha256"),
-    )

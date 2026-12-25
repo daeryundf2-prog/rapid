@@ -37,19 +37,19 @@ describe("error alerts, retry buttons, and loading states (review #33)", () => {
     };
 
     const { rerender } = render(<ViewerBody {...baseProps} mode="source" />);
-    const alert1 = screen.getByRole("alert");
+    const alert1 = screen.getByTestId("error-state");
     expect(alert1.textContent).toContain("미리보기 실패");
     fireEvent.click(screen.getByRole("button", { name: "다시 불러오기" }));
     expect(onRetry).toHaveBeenCalledTimes(1);
 
     rerender(<ViewerBody {...baseProps} mode="hex" metadataError="메타 실패" />);
-    const alert2 = screen.getByRole("alert");
+    const alert2 = screen.getByTestId("error-state");
     expect(alert2.textContent).toContain("메타 실패");
     fireEvent.click(screen.getByRole("button", { name: "다시 불러오기" }));
     expect(onRetry).toHaveBeenCalledTimes(2);
   });
 
-  it("InstalledProgramsPane shows loading text while pending and role=alert + retry on error", async () => {
+  it("InstalledProgramsPane shows loading text while pending and the failure with its retry on error", async () => {
     let resolveRows: (res: Response) => void = () => {};
     let fail = true;
     installFetch({
@@ -92,19 +92,19 @@ describe("error alerts, retry buttons, and loading states (review #33)", () => {
     useAppStore.getState().navigate({ runId: "run-1", collection: "installed-programs" });
     renderWithClient(<InstalledProgramsPane />);
 
-    expect(screen.getByTestId("installed-programs-loading")).toBeTruthy();
+    expect(await screen.findByTestId("installed-programs-loading")).toBeTruthy();
 
     resolveRows(jsonResponse({ detail: "설치 목록 오류" }, 500));
-    const alert = await screen.findByRole("alert");
+    const alert = await screen.findByTestId("installed-programs-error");
     expect(alert.textContent).toContain("설치 목록 오류");
 
     fail = false;
     fireEvent.click(screen.getByRole("button", { name: "다시 불러오기" }));
-    await waitFor(() => expect(screen.queryByRole("alert")).toBeNull());
+    await waitFor(() => expect(screen.queryByTestId("installed-programs-error")).toBeNull());
     expect(screen.getByText("7-Zip")).toBeTruthy();
   });
 
-  it("UserActivityPane shows loading text while pending and role=alert + retry on error", async () => {
+  it("UserActivityPane shows loading text while pending and the failure with its retry on error", async () => {
     let resolveRows: (res: Response) => void = () => {};
     let fail = true;
     installFetch({
@@ -141,15 +141,15 @@ describe("error alerts, retry buttons, and loading states (review #33)", () => {
     useAppStore.getState().navigate({ runId: "run-1", collection: "user-activity", kind: "logon" });
     renderWithClient(<UserActivityPane />);
 
-    expect(screen.getByTestId("user-activity-loading")).toBeTruthy();
+    expect(await screen.findByTestId("user-activity-loading")).toBeTruthy();
 
     resolveRows(jsonResponse({ detail: "행위 목록 오류" }, 500));
-    const alert = await screen.findByRole("alert");
+    const alert = await screen.findByTestId("user-activity-error");
     expect(alert.textContent).toContain("행위 목록 오류");
 
     fail = false;
     fireEvent.click(screen.getByRole("button", { name: "다시 불러오기" }));
-    await waitFor(() => expect(screen.queryByRole("alert")).toBeNull());
+    await waitFor(() => expect(screen.queryByTestId("user-activity-error")).toBeNull());
     expect(screen.getByText("HOST-1")).toBeTruthy();
   });
 });

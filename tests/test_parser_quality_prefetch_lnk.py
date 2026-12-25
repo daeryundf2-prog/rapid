@@ -39,7 +39,6 @@ from rapidtriage.artifacts.windows.remote_access import WindowsRemoteAccessProvi
 from rapidtriage.artifacts.windows.system import (
     WindowsSystemArtifactsProvider,
     normalize_sqlite_time_value,
-    parse_minidump_header,
     wer_time_to_iso,
 )
 from tests.windows_artifact_fixtures import build_minimal_ole_jumplist_streams
@@ -748,54 +747,6 @@ class SystemParserQualityTests(unittest.TestCase):
         self.assertEqual(parsed["timezone"], "unknown")
         self.assertEqual(normalize_sqlite_time_value("2024-01-02T03:04:05+09:00")["iso8601"], "2024-01-01T18:04:05+00:00")
         self.assertEqual(wer_time_to_iso("2024-01-02T03:04:05"), "2024-01-02T03:04:05")
-
-    def test_minidump_header_and_streams(self) -> None:
-        streams: list[tuple[int, bytes]] = []
-        system_info = bytearray(56)
-        struct.pack_into("<HHHBBIIII", system_info, 0, 9, 6, 0, 8, 1, 10, 0, 26100, 2)
-        streams.append((7, bytes(system_info)))
-        misc = struct.pack("<IIIIII", 24, 0x3, 4536, 1748474093, 1, 2)
-        streams.append((15, misc))
-        exception = bytearray(168)
-        struct.pack_into("<IIII", exception, 0, 7792, 0, 0xC0000374, 1)
-        struct.pack_into("<Q", exception, 24, 0x00007FFBEB03E0E5)
-        streams.append((6, bytes(exception)))
-        streams.append((3, struct.pack("<I", 68)))
-        module_count_blob = struct.pack("<I", 1)
-        module = bytearray(108)
-        struct.pack_into("<QIII", module, 0, 0x00007FF727740000, 4317184, 4359541, 1723083492)
-        struct.pack_into("<IIII", module, 24, 0xFEEF04BD, 0x10000, (2 << 16) | 5, (0 << 16) | 261)
-        streams.append((4, module_count_blob + bytes(module)))
-        directory_rva = 32
-        data_rva = directory_rva + 12 * len(streams)
-        directory = b""
-        body = b""
-        name_rvas = []
-        for stream_type, payload in streams:
-            directory += struct.pack("<III", stream_type, len(payload), data_rva + len(body))
-            if stream_type == 4:
-                name_rvas.append(data_rva + len(body) + 4 + 20)
-            body += payload
-        name = "C:\\Program Files\\AhnLab\\ASDSvc.exe".encode("utf-16le")
-        name_rva = data_rva + len(body)
-        body += struct.pack("<I", len(name)) + name
-        blob = bytearray(struct.pack("<4sIIIII", b"MDMP", 0xA793, len(streams), directory_rva, 0, 1748475357) + b"\x00" * 8 + directory + body)
-        struct.pack_into("<I", blob, name_rvas[0], name_rva)
-        header = parse_minidump_header(bytes(blob))
-        self.assertEqual(header["minidump_parse_status"], "parsed")
-        self.assertEqual(header["minidump_stream_count"], 5)
-        self.assertEqual(header["minidump_created_at"], "2025-05-28T23:35:57+00:00")
-        self.assertEqual(header["minidump_process_id"], 4536)
-        self.assertEqual(header["minidump_process_create_time"], "2025-05-28T23:14:53+00:00")
-        self.assertEqual(header["minidump_exception_code"], "0xC0000374")
-        self.assertEqual(header["minidump_exception_address"], "0x00007FFBEB03E0E5")
-        self.assertEqual(header["minidump_exception_thread_id"], 7792)
-        self.assertEqual(header["minidump_os_version"], "10.0.26100")
-        self.assertEqual(header["minidump_processor_architecture"], "x64")
-        self.assertEqual(header["minidump_thread_count"], 68)
-        self.assertEqual(header["minidump_modules"][0]["name"], "C:\\Program Files\\AhnLab\\ASDSvc.exe")
-        self.assertEqual(header["minidump_modules"][0]["file_version"], "2.5.0.261")
-        self.assertEqual(parse_minidump_header(b"PAGEDU64")["minidump_parse_status"], "not-minidump")
 
 
 class RemoteAccessParserQualityTests(unittest.TestCase):

@@ -198,10 +198,6 @@
   overflow-wrap: anywhere;
 }
 
-.search-status-error {
-  color: var(--danger);
-}
-
 /* --- compare table --------------------------------------------------------------------------- */
 
 .search-compare-note {

@@ -25,7 +25,6 @@ __all__ = [
     "artifact_scheduler_workers",
     "build_parser_scheduler_manifest",
     "build_scheduler_event",
-    "build_scheduler_trusted_diff",
     "parallel_parser_scheduler_assessment",
     "parser_scheduler_report_grade_validation_plan",
     "scheduler_event_with_row_hash",
@@ -415,40 +414,4 @@ def scheduler_event_with_row_hash(event: Mapping[str, object]) -> dict[str, obje
     return {
         **event_core,
         "row_hash": hashlib.sha256(json.dumps(event_core, sort_keys=True).encode("utf-8", "backslashreplace")).hexdigest(),
-    }
-
-
-def build_scheduler_trusted_diff(
-    rapid_assessment: Mapping[str, object],
-    trusted_assessment: Mapping[str, object],
-    *,
-    trusted_tool: str = "parser-scheduler-manifest",
-) -> dict[str, object]:
-    fields = ("scheduled_count", "max_workers", "status")
-    mismatched = [
-        {"field": field, "rapid": rapid_assessment.get(field), "trusted": trusted_assessment.get(field)}
-        for field in fields
-        if rapid_assessment.get(field) != trusted_assessment.get(field)
-    ]
-    rapid_manifest = rapid_assessment.get("scheduler_manifest") or rapid_assessment.get("manifest")
-    trusted_manifest = trusted_assessment.get("scheduler_manifest") or trusted_assessment.get("manifest")
-    if isinstance(rapid_manifest, Mapping) and isinstance(trusted_manifest, Mapping):
-        for field in ("profile", "scheduled_count", "max_workers", "manifest_hash"):
-            if rapid_manifest.get(field) != trusted_manifest.get(field):
-                mismatched.append(
-                    {
-                        "field": f"scheduler_manifest.{field}",
-                        "rapid": rapid_manifest.get(field),
-                        "trusted": trusted_manifest.get(field),
-                    }
-                )
-    status = "pass" if trusted_assessment and not mismatched else "fail"
-    return {
-        "profile": "parser-scheduler-trusted-manifest-diff-v1",
-        "item_number": 75,
-        "trusted_tool": trusted_tool,
-        "status": status,
-        "mismatched": mismatched,
-        "commercial_gap_ids": [PARALLEL_PARSER_SCHEDULER_GAP_ID],
-        "commercial_claim_allowed": status == "pass",
     }

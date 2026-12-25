@@ -57,7 +57,7 @@ export function EvidenceFields({
           onChange={(e) => set("evidenceNumber", e.target.value)}
         />
         {numberError ? (
-          <p id={id("number-error")} className="case-error">
+          <p id={id("number-error")} className="error-text">
             {numberError}
           </p>
         ) : null}
@@ -108,7 +108,7 @@ export function EvidenceFields({
           )}
         </div>
         {pathError ? (
-          <p id={id("path-error")} className="case-error">
+          <p id={id("path-error")} className="error-text">
             {pathError}
           </p>
         ) : null}
@@ -169,7 +169,7 @@ export function EvidenceFields({
             onChange={(e) => set("expectedHash", e.target.value)}
           />
           {hashError ? (
-            <p id={id("hash-error")} className="case-error">
+            <p id={id("hash-error")} className="error-text">
               {hashError}
             </p>
           ) : null}

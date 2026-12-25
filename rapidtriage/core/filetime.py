@@ -13,8 +13,7 @@ prints them (what every provider already emits). FILETIME precision below
 artifact grid keep it in a sibling ``<field>_100ns`` holding the 7-digit
 ``Z`` text (:func:`filetime_to_iso_7`; EVTX ``timestamp_100ns``, LNK and
 DestList times) and, where useful, the raw ticks in ``<field>_filetime``;
-:func:`precise_time_value` reads that sibling. (:func:`filetime_fields`
-returns the older integer-ticks sibling form.)
+:func:`precise_time_value` reads that sibling.
 
 Range policy: values outside ``[MIN_PLAUSIBLE, now + 1 day]`` are not
 "wrong" for every parser (slack, uninitialized fields), so the converters
@@ -39,27 +38,22 @@ __all__ = [
     "UNIX_EPOCH",
     "WALL_CLOCK_MAX_EAST",
     "WALL_CLOCK_MAX_WEST",
-    "WEBKIT_EPOCH_OFFSET_US",
     "bound_unit",
     "clock_in_window",
     "datetime_to_filetime",
     "event_timestamp_utc_ticks",
-    "filetime_fields",
     "filetime_to_datetime",
     "filetime_to_iso",
     "filetime_to_iso_7",
     "is_date_only",
     "is_undetermined_time",
     "iso_utc",
-    "normalize_iso_utc",
     "parse_iso_utc",
     "plausibility",
     "precise_time_value",
     "unix_ns_to_iso",
     "unix_to_datetime",
     "unix_to_iso",
-    "webkit_to_datetime",
-    "webkit_to_iso",
 ]
 
 UNIX_EPOCH = dt.datetime(1970, 1, 1, tzinfo=dt.timezone.utc)
@@ -67,8 +61,6 @@ FILETIME_EPOCH = dt.datetime(1601, 1, 1, tzinfo=dt.timezone.utc)
 FILETIME_TICKS_PER_SECOND = 10_000_000
 # FILETIME ticks between 1601-01-01 and 1970-01-01.
 FILETIME_UNIX_OFFSET_TICKS = 116_444_736_000_000_000
-# WebKit/Chrome microseconds between 1601-01-01 and 1970-01-01.
-WEBKIT_EPOCH_OFFSET_US = 11_644_473_600_000_000
 # datetime.max in FILETIME ticks (9999-12-31T23:59:59.9999999).
 _MAX_FILETIME = 2_650_467_743_999_999_999
 MIN_PLAUSIBLE = dt.datetime(1980, 1, 1, tzinfo=dt.timezone.utc)
@@ -122,15 +114,6 @@ def filetime_to_iso(value: int | None) -> str | None:
     return iso_utc(moment) if moment is not None else None
 
 
-def filetime_fields(name: str, value: int | None) -> dict[str, object]:
-    """``{name: canonical ISO, name + "_100ns": raw ticks}`` (``{}`` when unset)."""
-    ticks = _int_or_none(value)
-    iso = filetime_to_iso(ticks)
-    if iso is None or ticks is None:
-        return {}
-    return {name: iso, f"{name}_100ns": ticks}
-
-
 def filetime_to_iso_7(value: int | None) -> str | None:
     """FILETIME ticks -> ``YYYY-MM-DDTHH:MM:SS.fffffffZ`` (100 ns preserved)."""
     ticks = _int_or_none(value)
@@ -146,19 +129,6 @@ def datetime_to_filetime(moment: dt.datetime) -> int:
         moment = moment.replace(tzinfo=dt.timezone.utc)
     delta = moment.astimezone(dt.timezone.utc) - FILETIME_EPOCH
     return (delta.days * 86_400 + delta.seconds) * FILETIME_TICKS_PER_SECOND + delta.microseconds * 10
-
-
-def webkit_to_datetime(value: int | None) -> dt.datetime | None:
-    """Chrome/WebKit microseconds since 1601 -> aware UTC ``datetime``."""
-    micros = _int_or_none(value)
-    if micros is None or micros <= 0 or micros * 10 > _MAX_FILETIME:
-        return None
-    return FILETIME_EPOCH + dt.timedelta(microseconds=micros)
-
-
-def webkit_to_iso(value: int | None) -> str | None:
-    moment = webkit_to_datetime(value)
-    return iso_utc(moment) if moment is not None else None
 
 
 def unix_to_datetime(value: float | None, *, unit: str = "s") -> dt.datetime | None:
@@ -367,12 +337,6 @@ def precise_time_value(container: object, key: str, value: object) -> object:
     if precise_ticks is None or value_ticks is None or precise_basis != "iso-offset" or value_basis != "iso-offset":
         return value
     return precise if precise_ticks // 10 == value_ticks // 10 else value
-
-
-def normalize_iso_utc(value: object) -> str | None:
-    """Re-emit any ISO timestamp in the canonical form (``+00:00``, microseconds)."""
-    parsed = parse_iso_utc(value)
-    return iso_utc(parsed) if parsed is not None else None
 
 
 def plausibility(

@@ -270,6 +270,11 @@ for (const state of RUN_STATES) {
     for (const width of RUN_WIDTHS) {
       await page.setViewportSize({ width, height: 844 });
       await expect(bar.getByTestId(width > 720 ? "status-actor" : "status-actor-trigger")).toBeVisible();
+      // WHY: every time of the evidence is read in the zone the bar names.
+      if (width > 720) {
+        const zone = await bar.getByTestId("status-tz-menu").locator("button > span").boundingBox();
+        expect(zone?.width ?? 0).toBeGreaterThan(40);
+      }
       if (action) await expect(bar.getByTestId(action)).toBeVisible();
       if (badge) await expect(bar.getByTestId("status-run")).toContainText(badge);
       if (base === "stale") await expect(bar.getByTestId("status-stale")).toBeVisible();

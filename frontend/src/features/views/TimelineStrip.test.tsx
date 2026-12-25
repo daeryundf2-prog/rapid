@@ -210,6 +210,6 @@ describe("TimelineStrip", () => {
     installFetch({ "/timeline-histogram": () => jsonResponse({ detail: "boom" }, 500) });
     renderStrip();
     expect(await screen.findByText(/시간 개요를 불러오지 못했습니다/)).toBeTruthy();
-    expect(screen.getByRole("button", { name: "다시 시도" })).toBeTruthy();
+    expect(screen.getByRole("button", { name: "다시 불러오기" })).toBeTruthy();
   });
 });

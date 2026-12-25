@@ -283,7 +283,7 @@ export function HexView({ runId, path, size: declaredSize, highlight }: HexViewP
         </button>
       </form>
       {gotoError ? (
-        <p className="viewer-error" id="hex-goto-error">
+        <p className="error-text" id="hex-goto-error">
           {gotoError}
         </p>
       ) : null}

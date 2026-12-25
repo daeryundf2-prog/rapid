@@ -16,7 +16,6 @@ from .database import (
     open_case_database,
 )
 from .fts import (
-    build_case_db_fts_trusted_diff,
     case_db_fts_optimization_assessment,
     case_db_search_index_health,
 )
@@ -24,13 +23,10 @@ from .helpers import (
     build_fts_query,
 )
 from .reporting import (
-    build_citation_manager_trusted_diff,
-    build_evidence_history_trusted_diff,
     citation_manager_core_accuracy_gates,
     evidence_selection_core_accuracy_gates,
 )
 from .review import (
-    build_reviewer_workflow_trusted_diff,
     review_workflow_assessment,
 )
 from .review_conflict import (
@@ -61,23 +57,10 @@ from .review_verdict import (
 from .schema import (
     apply_schema,
     list_tables,
-    table_columns,
 )
 from .trusted_diffs import (
     acquisition_hash_core_accuracy_gates,
     acquisition_metadata_core_accuracy_gates,
-    build_acquisition_hash_trusted_diff,
-    build_acquisition_metadata_trusted_diff,
-    build_clock_skew_trusted_diff,
-    build_contamination_warning_trusted_diff,
-    build_custody_workflow_trusted_diff,
-    build_immutable_audit_trusted_diff,
-    build_legal_limitation_trusted_diff,
-    build_parser_confidence_trusted_diff,
-    build_report_provenance_trusted_diff,
-    build_report_reproducibility_trusted_diff,
-    build_timezone_validation_trusted_diff,
-    build_validation_warning_trusted_diff,
     clock_skew_core_accuracy_gates,
     contamination_warning_core_accuracy_gates,
     custody_workflow_core_accuracy_gates,
@@ -103,23 +86,7 @@ __all__ = [
     "acquisition_metadata_core_accuracy_gates",
     "apply_schema",
     "apply_tag_ids",
-    "build_acquisition_hash_trusted_diff",
-    "build_acquisition_metadata_trusted_diff",
-    "build_case_db_fts_trusted_diff",
-    "build_citation_manager_trusted_diff",
-    "build_clock_skew_trusted_diff",
-    "build_contamination_warning_trusted_diff",
-    "build_custody_workflow_trusted_diff",
-    "build_evidence_history_trusted_diff",
     "build_fts_query",
-    "build_immutable_audit_trusted_diff",
-    "build_legal_limitation_trusted_diff",
-    "build_parser_confidence_trusted_diff",
-    "build_report_provenance_trusted_diff",
-    "build_report_reproducibility_trusted_diff",
-    "build_reviewer_workflow_trusted_diff",
-    "build_timezone_validation_trusted_diff",
-    "build_validation_warning_trusted_diff",
     "case_db_fts_optimization_assessment",
     "case_db_search_index_health",
     "citation_manager_core_accuracy_gates",
@@ -143,7 +110,6 @@ __all__ = [
     "review_conflicts",
     "review_mark_history_entries",
     "review_workflow_assessment",
-    "table_columns",
     "timezone_validation_core_accuracy_gates",
     "update_case_tag",
     "validation_warning_ux_core_accuracy_gates",

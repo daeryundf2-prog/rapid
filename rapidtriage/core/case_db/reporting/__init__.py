@@ -7,7 +7,6 @@ from .candidate_citations import (
     build_report_citation_workflow_summary,
 )
 from .citation_index import (
-    build_citation_manager_trusted_diff,
     build_report_citation_index,
     build_report_citation_manager,
     citation_manager_core_accuracy_gates,
@@ -21,7 +20,6 @@ from .packages import (
     build_report_quality_matrix,
 )
 from .selection_history import (
-    build_evidence_history_trusted_diff,
     build_evidence_selection_version_history,
     evidence_selection_core_accuracy_gates,
 )
@@ -35,9 +33,7 @@ __all__ = [
     "attach_report_citation_profile",
     "attach_report_warning_display_profile",
     "build_case_db_report_generation_package",
-    "build_citation_manager_trusted_diff",
     "build_court_exhibit_package_manifest",
-    "build_evidence_history_trusted_diff",
     "build_evidence_selection_version_history",
     "build_functional_reporting_profiles",
     "build_report_citation_index",

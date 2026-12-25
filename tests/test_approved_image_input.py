@@ -5,7 +5,7 @@ from pathlib import Path
 from unittest.mock import patch
 
 from rapidtriage.core.archive_image import ArchiveImageExtractionResult
-from rapidtriage.core.run import prepare_run_input_root
+from rapidtriage.core.run.input_preparation import prepare_run_input_root
 
 
 def identity(path):

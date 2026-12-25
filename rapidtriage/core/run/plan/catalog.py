@@ -83,7 +83,6 @@ GROUP_CATALOG: tuple[tuple[str, str, tuple[str, ...]], ...] = (
     ("derived", "통합 보기", ("derived",)),
     ("report", "요약·보고서·감사", ("report",)),
 )
-GROUP_LABELS: dict[str, str] = {group_id: label for group_id, label, _ in GROUP_CATALOG}
 STAGE_TASK_IDS: frozenset[str] = frozenset(
     {
         "image-extract",

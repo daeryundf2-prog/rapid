@@ -111,7 +111,7 @@ class NtfsJoinContractTests(unittest.TestCase):
         ]
         index = files_ntfs.build_ntfs_index(("r", "a", 0, 0), self.write_rows(rows, self.base / "rows.jsonl"))
         alice = index.lookup("users/alice.txt")
-        self.assertEqual(set(alice), set(files_ntfs.NTFS_ENTRY_KEYS))
+        self.assertEqual(set(alice), {"entry_number", *files_ntfs.TIME_FIELDS, "in_use", "is_deleted", "attributes"})
         self.assertEqual(alice["entry_number"], 65)
         self.assertFalse(alice["in_use"])
         self.assertTrue(alice["is_deleted"])

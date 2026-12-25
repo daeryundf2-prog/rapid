@@ -14,11 +14,10 @@ from typing import TextIO
 from ....core import collection_index
 from ....core.json_safe import json_default
 from ....core.models import ArtifactRecord
-from ....core.native_engines import warn_fallback_notice
+from ....core.native_engines import AUTO, warn_fallback_notice
 from ..._shared import read_prefix
 from ..._walk import iter_evidence_paths, sorted_evidence_files
 from ..evtx_engine import (
-    EVTX_ENGINE_AUTO,
     requested_evtx_engine,
     resolve_evtx_engine,
     validate_evtx_engine,
@@ -109,7 +108,7 @@ class WindowsEventLogProvider:
         if not self.structure_rows or self.record_detail != EVENTLOG_RECORD_DETAIL_FULL:
             parts.append(f"structure_rows={int(self.structure_rows)};record_detail={self.record_detail}")
         engine = requested_evtx_engine(self.evtx_engine)
-        if engine == EVTX_ENGINE_AUTO and resolve_evtx_engine(self.evtx_engine).native_module is None:
+        if engine == AUTO and resolve_evtx_engine(self.evtx_engine).native_module is None:
             engine = "python"  # auto without the Rust module writes the rows of python
         if engine != "python":
             # Same rows, but the eventlog-file row records the decoder engine.

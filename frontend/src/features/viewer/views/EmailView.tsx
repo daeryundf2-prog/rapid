@@ -270,7 +270,7 @@ export function EmailView({ runId, preview, terms, onCopy, selection }: EmailVie
                       >
                         첨부 인용 복사
                       </button>
-                      {typeof pkg === "string" ? <small className="viewer-error">실패: {pkg}</small> : null}
+                      {typeof pkg === "string" ? <small className="error-text">실패: {pkg}</small> : null}
                       {shownHash ? <small className="mono viewer-break">sha256 {shownHash}</small> : null}
                       {(attachment.enclosed_attachments || []).length ? (
                         <ul
@@ -299,7 +299,7 @@ export function EmailView({ runId, preview, terms, onCopy, selection }: EmailVie
                                   {saving === innerKey ? "저장 중" : "저장"}
                                 </button>
                                 {typeof innerPkg === "string" ? (
-                                  <small className="viewer-error">실패: {innerPkg}</small>
+                                  <small className="error-text">실패: {innerPkg}</small>
                                 ) : innerPkg?.hashes?.sha256 ? (
                                   <small className="mono viewer-break">sha256 {innerPkg.hashes.sha256}</small>
                                 ) : null}

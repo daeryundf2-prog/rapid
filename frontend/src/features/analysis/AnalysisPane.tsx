@@ -1,10 +1,3 @@
-/**
- * Analysis results in the 탐색 stage (plan analysis-workbench-p1 §4, console-ia §3): header
- * (label, description, last state, a link to the 처리 row that runs it), run history
- * (select a job to load its rows) and the result rows in the one DataGrid
- * (`collection: analysis`). Running / cancelling lives on the 처리 stage.
- */
-
 import { useMemo } from "react";
 import type { AnalysisState } from "../../api/analyses";
 import { isAnalysisActive } from "../../api/analyses";
@@ -164,7 +157,6 @@ function NodePane({ runId, node, routedId }: { runId: string; node: AnalysisNode
         <p className="analysis-desc">{node.description}</p>
         {/* The header describes the job whose rows are shown: an older selected job (a capped
             compare, say) gets its own summary / truncated reason, and the newest one a short line. */}
-        {/* With no result to show, the empty text below says why and what to do. */}
         {collection ? (
           <p className="analysis-last" data-testid="analysis-last">
             <Icon name={nodeStateIcon((viewingOlder ? selected : last)?.status ?? null)} />
@@ -183,7 +175,7 @@ function NodePane({ runId, node, routedId }: { runId: string; node: AnalysisNode
             {lastStateText(last, timezone, { prefix: "최신 실행" })}
           </p>
         ) : null}
-        {error ? <p className="case-error">분석 목록을 불러오지 못했습니다: {error.message}</p> : null}
+        {error ? <p className="error-text">분석 목록을 불러오지 못했습니다: {error.message}</p> : null}
         <div className="analysis-actions">
           <a
             className="stage-link"
@@ -204,7 +196,7 @@ function NodePane({ runId, node, routedId }: { runId: string; node: AnalysisNode
         }
       />
       {selected && selected.status === "failed" && selected.error ? (
-        <p className="case-error analysis-failed">실패 사유: {selected.error}</p>
+        <p className="error-text analysis-failed">실패 사유: {selected.error}</p>
       ) : null}
       {collection ? (
         <div className="analysis-grid">

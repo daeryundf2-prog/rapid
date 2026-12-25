@@ -6,11 +6,9 @@ from ..._shared import (
     counter_items,
     decode_utf16le_string,
     file_hashes,
-    read_prefix,
     read_u16,
     read_u32,
     read_u64,
-    sha256_text,
 )
 from ..evtx_engine import NativeEvtxChunkDecoder
 from .binxml_decoder import (
@@ -86,11 +84,7 @@ from .triage_projection import (
     triage_eventlog_details,
     triage_truncation_fields,
 )
-from .trusted_diff import (
-    build_evtx_message_rendering_diff,
-    build_evtx_recovery_corpus_diff,
-    build_evtx_trusted_tool_record_diff,
-)
+from .trusted_diff import build_evtx_trusted_tool_record_diff
 from .values import (
     EVTX_FILETIME_EPOCH,
     event_record,
@@ -133,8 +127,6 @@ __all__ = [
     "binxml_value_field_map",
     "build_builtin_detection_record",
     "build_builtin_detection_records",
-    "build_evtx_message_rendering_diff",
-    "build_evtx_recovery_corpus_diff",
     "build_evtx_trusted_tool_record_diff",
     "channel_family",
     "collect_native_evtx_events",
@@ -167,14 +159,12 @@ __all__ = [
     "normalize_timestamp",
     "parse_binxml_misc_token",
     "parse_native_evtx_binxml",
-    "read_prefix",
     "read_u16",
     "read_u32",
     "read_u64",
     "render_event_message",
     "render_evtx_element_xml",
     "sanitize_event_data_keys",
-    "sha256_text",
     "triage_eventlog_details",
     "triage_truncation_fields",
 ]

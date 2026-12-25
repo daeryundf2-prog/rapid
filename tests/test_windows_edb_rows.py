@@ -12,7 +12,7 @@ from pathlib import Path
 from unittest import mock
 
 from rapidtriage.artifacts.windows.ese_native import EseDatabase
-from rapidtriage.artifacts.windows.ese_native.pages import page_checksum_matches
+from rapidtriage.artifacts.windows.ese_native.pages import page_checksum_residual
 from rapidtriage.artifacts.windows.search_index import (
     WindowsSearchIndexProvider,
     property_store,
@@ -287,12 +287,12 @@ class WindowsEdbRowTests(unittest.TestCase):
         for index in (3, 2, 1, 0):
             quarter = page[index * 8192 + (0 if index else 8) : (index + 1) * 8192]
             page[stored[index] : stored[index] + 4] = xor(quarter, 7).to_bytes(4, "little")
-        self.assertTrue(page_checksum_matches(7, bytes(page)))
+        self.assertFalse(any(page_checksum_residual(7, bytes(page))))
         for offset in (100, 9000, 20000, 32767):
             changed = bytearray(page)
             changed[offset] ^= 1
-            self.assertFalse(page_checksum_matches(7, bytes(changed)))
-        self.assertFalse(page_checksum_matches(8, bytes(page)))
+            self.assertTrue(any(page_checksum_residual(7, bytes(changed))))
+        self.assertTrue(any(page_checksum_residual(8, bytes(page))))
 
 
 if __name__ == "__main__":

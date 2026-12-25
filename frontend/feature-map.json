@@ -614,31 +614,6 @@
       "api": ["GET /api/runs/{runId}/extract/{name}/file"],
       "context": "features/grid/DataGrid.tsx#DataGrid"
     },
-    "DataGrid.button.다시 시도": {
-      "label": "다시 시도",
-      "kind": "action",
-      "selector": {
-        "role": "button",
-        "name": "다시 시도"
-      },
-      "route": "/v2/#/case/{runId}/explore/artifacts",
-      "shortcut": null,
-      "api": [
-        "GET /api/runs/{runId}/files",
-        "GET /api/runs/{runId}/docs",
-        "GET /api/runs/{runId}/artifacts",
-        "GET /api/runs/{runId}/timeline",
-        "GET /api/runs/{runId}/indicators",
-        "GET /api/runs/{runId}/analyses/{analysisId}/rows",
-        "POST /api/runs/{runId}/search/query",
-        "POST /api/runs/{runId}/search/count",
-        "GET /api/runs/{runId}/search",
-        "GET /api/runs/{runId}/review-map",
-        "GET /api/runs/{runId}/case",
-        "GET /api/runs/{runId}/output-files"
-      ],
-      "context": "features/grid/DataGrid.tsx#DataGrid"
-    },
     "DataGrid.button.닫기": {
       "label": "닫기",
       "kind": "action",
@@ -651,11 +626,11 @@
       "api": [],
       "context": "features/grid/DataGrid.tsx#DataGrid"
     },
-    "DataGrid.status.추출 결과": {
+    "DataGrid.region.추출 결과": {
       "label": "추출 결과",
       "kind": "panel",
       "selector": {
-        "role": "status",
+        "role": "region",
         "name": "추출 결과"
       },
       "route": "/v2/#/case/{runId}/explore/artifacts",
@@ -2861,18 +2836,6 @@
       "selector": {
         "role": "button",
         "name": "넓히기"
-      },
-      "route": "/v2/#/case/{runId}/explore/timeline",
-      "shortcut": null,
-      "api": ["GET /api/runs/{runId}/timeline-histogram"],
-      "context": "features/views/TimelineStrip.tsx#TimelineStrip"
-    },
-    "TimelineStrip.button.다시 시도": {
-      "label": "다시 시도",
-      "kind": "action",
-      "selector": {
-        "role": "button",
-        "name": "다시 시도"
       },
       "route": "/v2/#/case/{runId}/explore/timeline",
       "shortcut": null,

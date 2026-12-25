@@ -118,12 +118,6 @@
   font: inherit;
 }
 
-.case-error {
-  margin: 0;
-  color: var(--danger);
-  font-size: var(--fs-table-aux);
-}
-
 .case-output-check {
   margin: 0;
   color: var(--text-muted);
@@ -182,8 +176,21 @@
 }
 
 /* Surface, border, shadow and motion come from the shared .popover (controls.css). */
-.search-options-popover {
-  min-inline-size: 280px;
+.popover.search-options-popover {
+  inline-size: 400px;
+  max-block-size: min(80vh, 700px);
+}
+
+.search-save-row {
+  display: grid;
+  grid-template-columns: 1fr auto;
+  align-items: center;
+  gap: var(--space-1) var(--space-2);
+}
+
+.search-save-row > .case-reason {
+  grid-column: 1 / -1;
+  margin: 0;
 }
 
 /* --- landing (visual-polish S10 / U-V6) ------------------------------------ */
@@ -414,7 +421,7 @@
   margin: 0;
 }
 
-.case-modal-footer > .case-error {
+.case-modal-footer > .error-text {
   order: -2;
   flex-basis: 100%;
 }

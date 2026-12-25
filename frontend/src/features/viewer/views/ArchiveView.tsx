@@ -83,7 +83,7 @@ export function ArchiveView({ runId, preview, onOpenPath }: ArchiveViewProps) {
       <div className="archive-view">
         {toolbar()}
         {page.status === "error" ? (
-          <p className="viewer-error">압축 목록을 읽지 못했습니다: {page.error}</p>
+          <p className="error-text">압축 목록을 읽지 못했습니다: {page.error}</p>
         ) : (
           <ViewerSkeleton label="압축 목록 불러오는 중…" shape="table" />
         )}

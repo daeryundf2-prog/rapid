@@ -74,7 +74,6 @@ describe("viewer header (review #6)", () => {
       "viewer.menu.advanced",
     ]);
     expect([...root.querySelectorAll(".menu-heading")].map((h) => h.textContent)).toEqual(["리뷰", "원본"]);
-    // 원본 받기 is the header's own button, under one name.
     expect(within(header).getAllByRole("button", { name: "원본 받기" })).toHaveLength(1);
     expect(getCommand("viewer.open-original")?.label).toBe("원본 받기");
     // Every item keeps the 16px lead slot, so 메모… lines up with the status-dot items.

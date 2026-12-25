@@ -103,7 +103,7 @@ test("report checklist distinguishes an unavailable review board from zero candi
   ]);
   const checklist = page.getByRole("region", { name: "보고 전 점검" });
   const preview = page.getByRole("region", { name: /^보고서에 들어갈 항목/ });
-  const failure = checklist.getByRole("alert");
+  const failure = checklist.getByTestId("error-state");
   await expect(failure.or(checklist.getByTestId("report-checklist"))).toBeVisible();
   await page.screenshot({ path: info.outputPath("review-unavailable.png") });
   await expect(failure).toContainText("판정 목록을 불러오지 못했습니다", { timeout: 3_000 });

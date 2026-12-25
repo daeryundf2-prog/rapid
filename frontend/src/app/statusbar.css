@@ -229,8 +229,19 @@
   flex: none;
 }
 
+.statusbar:has(.status-analysis) > .statusbar-spacer {
+  flex: 1;
+}
+
 .status-hint > * {
   flex: none;
+}
+
+.status-hint > :last-child {
+  flex: 0 1 auto;
+  min-width: 0;
+  overflow: hidden;
+  text-overflow: ellipsis;
 }
 
 .status-hint-where {

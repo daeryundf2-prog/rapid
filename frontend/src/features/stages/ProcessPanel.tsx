@@ -124,7 +124,6 @@ export function ProcessPanel() {
                 {elapsed === "—" ? null : <span className="badge muted">{elapsed}</span>}
                 {errors > 0 ? <span className="badge muted">오류 {errors}</span> : null}
               </a>
-              {/* The open run's page lists its failure and, once it stopped, its problems. */}
               {current && !isRunActive(run) ? null : (
                 <RunIssues
                   run={current ? { ...run, failure: null } : run}

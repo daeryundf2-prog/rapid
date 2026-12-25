@@ -44,13 +44,14 @@ from rapidtriage.core.artifacts import (
 from rapidtriage.core.docs import write_result
 from rapidtriage.core.input_root import resolve_input_root
 from rapidtriage.core.json_stream import iter_jsonl_items
-from rapidtriage.core.run import RUN_PROGRESS_FILE_NAME, run_triage_mode
+from rapidtriage.core.run import run_triage_mode
 from rapidtriage.core.run.memory import (
     MEMORY_CAP_ENV,
     MemoryCapExceeded,
     memory_cap_source,
     resolve_memory_cap_bytes,
 )
+from rapidtriage.core.run.progress import RUN_PROGRESS_FILE_NAME
 from tests.test_rapidtriage_run import build_run_fixture
 from tests.windows_artifact_fixtures import (
     build_corrupt_evtx_record_candidate,

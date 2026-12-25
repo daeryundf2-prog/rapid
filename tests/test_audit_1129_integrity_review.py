@@ -41,6 +41,7 @@ if HAS_FASTAPI:
 
     from rapidtriage.api.app import create_app
     from rapidtriage.api.app.run_review import hidden_mark_versions, review_map_entries
+    from rapidtriage.core.case_db.run_locator import RunLocatorIndex
     from rapidtriage.core.jobs import RunJobStore
 
 TOKEN = "audit-1129-token"
@@ -171,7 +172,7 @@ class AuditReviewWriteTests(unittest.TestCase):
         active = self._mark("3", status="excluded", reviewer="kim")
         with contextlib.closing(sqlite3.connect(self.path)) as connection:
             connection.row_factory = sqlite3.Row
-            hidden, truncated = hidden_mark_versions(connection, CASE_ID, {}, limit=10)
+            hidden, truncated = hidden_mark_versions(connection, CASE_ID, limit=10, index=RunLocatorIndex(connection, CASE_ID, {}))
             listed, _ = review_map_entries(connection, CASE_ID, {}, limit=10)
         self.assertFalse(truncated)
         self.assertEqual(

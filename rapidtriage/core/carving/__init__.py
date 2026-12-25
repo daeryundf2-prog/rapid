@@ -2,7 +2,7 @@
 
 from __future__ import annotations
 
-from .candidates import _build_candidate_entry, carve_buffer, carved_family
+from .candidates import _build_candidate_entry, carved_family
 from .checkpoint import CARVE_CHECKPOINT_NAME, CARVE_RESUME_AUDIT, _write_checkpoint
 from .run import (
     DEFAULT_MAX_CANDIDATES,
@@ -44,7 +44,6 @@ __all__ = [
     "_scan_source",
     "_select_signatures",
     "_write_checkpoint",
-    "carve_buffer",
     "carved_family",
     "normalize_extensions",
     "partly_searched_row",

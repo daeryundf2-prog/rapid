@@ -2,7 +2,6 @@
 
 from __future__ import annotations
 
-import hashlib
 from collections.abc import Mapping, Sequence
 
 from ..forensic_accuracy import build_accuracy_gate
@@ -18,7 +17,6 @@ from .policy import (
     COMPARE_REPORT_GRADE_BLOCKERS,
     COMPARE_REPORT_GRADE_VALIDATION_PLAN_VERSION,
     COMPARE_TRUSTED_DIFF_BLOCKER,
-    COMPARE_TRUSTED_TOOLS,
     stable_payload_sha256,
 )
 
@@ -222,75 +220,6 @@ def build_compare_report_grade_validation_plan(
         },
     }
     return {**plan_core, "validation_plan_sha256": stable_payload_sha256(plan_core)}
-
-
-def build_compare_trusted_diff(
-    rapid_results: Sequence[Mapping[str, object]],
-    trusted_results: Sequence[Mapping[str, object]],
-    *,
-    trusted_tool: str,
-    comparison_id: str = "compare-trusted-expected-diff",
-) -> dict[str, object]:
-    rapid_index = {_compare_diff_key(row): _compare_diff_values(row) for row in rapid_results}
-    trusted_index = {_compare_diff_key(row): _compare_diff_values(row) for row in trusted_results}
-    rapid_index.pop("", None)
-    trusted_index.pop("", None)
-    missing_in_trusted = sorted(key for key in rapid_index if key not in trusted_index)
-    unexpected_in_trusted = sorted(key for key in trusted_index if key not in rapid_index)
-    mismatches: list[dict[str, object]] = []
-    for key in sorted(set(rapid_index) & set(trusted_index)):
-        rapid = rapid_index[key]
-        trusted = trusted_index[key]
-        for field in ("status", "left_sha256", "right_sha256", "diff_sha256", "different_field_count"):
-            if rapid.get(field) != trusted.get(field):
-                mismatches.append({"row_key": key, "field": field, "rapid": rapid.get(field, ""), "trusted": trusted.get(field, "")})
-    tool_accepted = trusted_tool.strip().lower() in COMPARE_TRUSTED_TOOLS
-    status = "pass" if tool_accepted and rapid_index and trusted_index and not missing_in_trusted and not unexpected_in_trusted and not mismatches else "fail"
-    return {
-        "profile_version": "compare-trusted-expected-diff-v1",
-        "comparison_id": comparison_id,
-        "status": status,
-        "blocker_id": "" if status == "pass" else COMPARE_TRUSTED_DIFF_BLOCKER,
-        "trusted_tool": trusted_tool,
-        "trusted_tool_accepted": tool_accepted,
-        "accepted_trusted_tools": sorted(COMPARE_TRUSTED_TOOLS),
-        "rapid_row_count": len(rapid_index),
-        "trusted_row_count": len(trusted_index),
-        "matched_count": len(set(rapid_index) & set(trusted_index)),
-        "missing_in_trusted_count": len(missing_in_trusted),
-        "unexpected_in_trusted_count": len(unexpected_in_trusted),
-        "mismatch_count": len(mismatches),
-        "mismatched_fields": mismatches[:50],
-        "missing_in_trusted": missing_in_trusted[:50],
-        "unexpected_in_trusted": unexpected_in_trusted[:50],
-        "commercial_grade_evidence": status == "pass",
-    }
-
-
-def _compare_diff_key(row: Mapping[str, object]) -> str:
-    comparison_id = str(row.get("comparison_id") or "").strip()
-    if comparison_id:
-        return comparison_id
-    left = as_mapping(row.get("left"))
-    right = as_mapping(row.get("right"))
-    return f"{left.get('label', '')}:{left.get('path', '')}->{right.get('label', '')}:{right.get('path', '')}"
-
-
-def _compare_diff_values(row: Mapping[str, object]) -> dict[str, object]:
-    left = as_mapping(row.get("left"))
-    right = as_mapping(row.get("right"))
-    left_hashes = as_mapping(left.get("hashes"))
-    right_hashes = as_mapping(right.get("hashes"))
-    diff = as_mapping(row.get("diff"))
-    preview = "\n".join(str(item) for item in diff.get("preview", []) if isinstance(item, str))
-    fields = row.get("fields") if isinstance(row.get("fields"), Sequence) else []
-    return {
-        "status": str(row.get("status") or ""),
-        "left_sha256": str(left_hashes.get("sha256") or ""),
-        "right_sha256": str(right_hashes.get("sha256") or ""),
-        "diff_sha256": hashlib.sha256(preview.encode("utf-8", errors="replace")).hexdigest() if preview else "",
-        "different_field_count": sum(1 for field in fields if isinstance(field, Mapping) and field.get("status") == "different"),
-    }
 
 
 def compare_report_grade_assessment(*, mode: str, validation_plan: Mapping[str, object] | None = None) -> dict[str, object]:

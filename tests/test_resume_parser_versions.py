@@ -21,9 +21,10 @@ from rapidtriage.core.case_db.schema import (
     artifact_row_data_json,
 )
 from rapidtriage.core.review_carryover.rows import CASE_JSON_FILE_NAME
-from rapidtriage.core.run import RUN_PROFILES, run_stage_reuse_bindings, run_triage_mode
+from rapidtriage.core.run import RUN_PROFILES, run_triage_mode
 from rapidtriage.core.run import parser_versions as versions_module
 from rapidtriage.core.run.parser_versions import parser_versions
+from rapidtriage.core.run.stage_reuse import run_stage_reuse_bindings
 from tests.windows_artifact_fixtures import build_windows_artifact_fixture
 
 PACKAGE_DIR = Path(versions_module.__file__).resolve().parents[2]

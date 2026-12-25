@@ -21,11 +21,11 @@ from rapidtriage.core.artifacts import run_artifact_collection
 from rapidtriage.core.case_db.database import run_import
 from rapidtriage.core.docs import run_docs_search
 from rapidtriage.core.provider_progress import CountMessage
-from rapidtriage.core.run import RunProgress
 from rapidtriage.core.run import progress as run_progress
 from rapidtriage.core.run.persist import build_run_case_db
 from rapidtriage.core.run.phase_rate import PhaseRate, rate_text
 from rapidtriage.core.run.plan import build_run_plan
+from rapidtriage.core.run.progress import RunProgress
 from tests.test_parser_quality_r2_perf import sample_outputs
 
 

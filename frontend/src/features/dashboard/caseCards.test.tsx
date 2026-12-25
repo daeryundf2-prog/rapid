@@ -329,7 +329,6 @@ describe("접수 case cards (Q-X1/Q-X3/Q-X4)", () => {
         ),
       ).toBe(true),
     );
-    // The head leaves an open case's 진행 중 and number to the crumb and the 사건 정보 card.
     await waitFor(() =>
       expect(within(cardOf("사건 정보")).getByText("사건 상태").nextElementSibling?.textContent).toBe(
         "진행 중",

@@ -2,16 +2,14 @@
 
 from __future__ import annotations
 
-from collections.abc import Iterable, Mapping
+from collections.abc import Mapping
 from typing import Any
 
 from ...core.forensic_accuracy import build_accuracy_gate
-from .._shared import mapping_field, sha256_text
+from .._shared import mapping_field
 from .constants import (
     CLOUD_PROVIDER_EXPORTS,
-    CLOUD_TRUSTED_DIFF_BLOCKERS,
     CLOUD_TRUSTED_DIFF_CHECKS,
-    CLOUD_TRUSTED_DIFF_TOOLS,
 )
 from .evidence_refs import cloud_manifest_refs, review_viewer_controls_present
 
@@ -167,107 +165,3 @@ def satisfied_provider_checks(
     if trusted_diff.get("status") == "pass" and int(trusted_diff.get("gap_number") or 0) == number:
         satisfied.append(CLOUD_TRUSTED_DIFF_CHECKS[number])
     return satisfied
-
-
-def build_cloud_export_trusted_diff(
-    gap_number: int,
-    rapid_rows: Iterable[Mapping[str, object]],
-    trusted_rows: Iterable[Mapping[str, object]],
-    *,
-    trusted_tool: str,
-    comparison_id: str = "cloud-export-trusted-diff",
-) -> dict[str, object]:
-    accepted_tools = CLOUD_TRUSTED_DIFF_TOOLS.get(gap_number, set())
-    rapid_index = {_cloud_diff_key(row): _cloud_diff_values(row) for row in rapid_rows}
-    trusted_index = {_cloud_diff_key(row): _cloud_diff_values(row) for row in trusted_rows}
-    rapid_index.pop("", None)
-    trusted_index.pop("", None)
-    missing_in_trusted = sorted(key for key in rapid_index if key not in trusted_index)
-    unexpected_in_trusted = sorted(key for key in trusted_index if key not in rapid_index)
-    mismatches: list[dict[str, object]] = []
-    for key in sorted(set(rapid_index).intersection(trusted_index)):
-        rapid = rapid_index[key]
-        trusted = trusted_index[key]
-        for field in (
-            "service",
-            "event_type",
-            "timestamp",
-            "subject",
-            "message_id",
-            "file_id",
-            "file_name",
-            "chat_id",
-            "operation",
-            "account_email",
-            "body_sha256",
-            "message_text_sha256",
-            "url_sha256",
-        ):
-            left = rapid.get(field)
-            right = trusted.get(field)
-            if left not in (None, "") and right not in (None, "") and str(left) != str(right):
-                mismatches.append({"row_key": key, "field": field, "rapid": str(left), "trusted": str(right)})
-    tool_key = trusted_tool.strip().lower()
-    tool_accepted = tool_key in accepted_tools
-    status = (
-        "pass"
-        if tool_accepted
-        and rapid_index
-        and trusted_index
-        and not missing_in_trusted
-        and not unexpected_in_trusted
-        and not mismatches
-        else "fail"
-    )
-    return {
-        "profile_version": "cloud-export-trusted-diff-v1",
-        "comparison_id": comparison_id,
-        "gap_number": gap_number,
-        "status": status,
-        "blocker_id": "" if status == "pass" else CLOUD_TRUSTED_DIFF_BLOCKERS.get(gap_number, "cloud-provider-diff-required"),
-        "trusted_tool": trusted_tool,
-        "trusted_tool_accepted": tool_accepted,
-        "accepted_trusted_tools": sorted(accepted_tools),
-        "rapid_row_count": len(rapid_index),
-        "trusted_row_count": len(trusted_index),
-        "matched_row_count": len(set(rapid_index).intersection(trusted_index)),
-        "missing_in_trusted": missing_in_trusted[:200],
-        "unexpected_in_trusted": unexpected_in_trusted[:200],
-        "mismatched_fields": mismatches[:200],
-        "evidence_summary": "Rapid cloud rows match trusted provider/export rows" if status == "pass" else "Trusted provider/export diff is missing or mismatched",
-    }
-
-
-def _cloud_diff_key(row: Mapping[str, object]) -> str:
-    values = _cloud_diff_values(row)
-    for field in ("message_id", "file_id", "chat_id", "account_email"):
-        if values.get(field):
-            return f"{field}:{values[field]}"
-    parts = [
-        str(values.get("service") or ""),
-        str(values.get("event_type") or ""),
-        str(values.get("timestamp") or ""),
-        str(values.get("subject") or values.get("file_name") or values.get("operation") or ""),
-        str(values.get("source_index") or ""),
-    ]
-    return "cloud-fingerprint:" + sha256_text("|".join(parts))
-
-
-def _cloud_diff_values(row: Mapping[str, object]) -> dict[str, object]:
-    source = row.get("details") if isinstance(row.get("details"), Mapping) else row
-    return {
-        "source_index": source.get("source_index"),
-        "service": source.get("service"),
-        "event_type": source.get("event_type"),
-        "timestamp": source.get("timestamp"),
-        "subject": source.get("subject"),
-        "message_id": source.get("message_id"),
-        "file_id": source.get("file_id"),
-        "file_name": source.get("file_name"),
-        "chat_id": source.get("chat_id"),
-        "operation": source.get("operation"),
-        "account_email": source.get("account_email"),
-        "body_sha256": source.get("body_sha256"),
-        "message_text_sha256": source.get("message_text_sha256"),
-        "url_sha256": source.get("url_sha256"),
-    }

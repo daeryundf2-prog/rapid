@@ -3,7 +3,6 @@
 from __future__ import annotations
 
 from .cancel_retry_evidence import (
-    build_cancellation_retry_trusted_diff,
     cancellation_retry_assessment,
 )
 from .execution import (
@@ -32,7 +31,7 @@ from .output_dirs import (
     resolve_run_summary_path,
     run_output_dir,
 )
-from .queue_evidence import build_job_queue_trusted_diff, job_queue_core_accuracy_gates
+from .queue_evidence import job_queue_core_accuracy_gates
 from .records import RunJob, RunRequest
 from .statuses import (
     ACTIVE_JOB_STATUSES,
@@ -62,8 +61,6 @@ __all__ = [
     "RunJobStore",
     "RunOutputDirBusy",
     "RunRequest",
-    "build_cancellation_retry_trusted_diff",
-    "build_job_queue_trusted_diff",
     "cancellation_retry_assessment",
     "confined_run_output_dir",
     "default_job_store",

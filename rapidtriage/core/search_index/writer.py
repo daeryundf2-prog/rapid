@@ -184,10 +184,6 @@ class IndexWriter:
 # ---------------------------------------------------------------------------
 
 
-class BuildCancelled(Exception):
-    pass
-
-
 @dataclass
 class BuildHooks:
     """Progress/cancel callbacks of a build (the analysis runner adapts its context)."""

@@ -52,6 +52,7 @@ from .finished_runs import get_finished_job
 from .helpers import get_job, run_output_dir_or_none
 from .memory_sources import RunRows, check_source, memory_sources
 from .models import RunCaseDbEnsureRequest
+from .present_outputs import OUTPUTS_CHANGED, refuse_other_outputs
 from .routes_actions import (
     ActionActor,
     _endpoint,
@@ -82,6 +83,8 @@ class MemoryWriteRequest(BaseModel):
     entries: list[MemoryEntryIn]
     actor: ActionActor = Field(default_factory=ActionActor)
     session_ref: str | None = None
+    # WHY: provenance: the sources are places in output files; ``outputs_id`` says which files the caller read them from.
+    outputs_id: str | None = None
 
 
 class MemoryCloseRequest(BaseModel):
@@ -184,6 +187,7 @@ def write_memory(
 ) -> dict[str, object]:
     """Validate the entries, resolve and hash their source rows, and write them in one transaction."""
     author = actor_reviewer(request.actor)
+    refuse_other_outputs(get_finished_job(store, run_id), request.outputs_id)
     try:
         check_entry_count(len(request.entries))
         session_ref = clean_session_ref(request.session_ref)
@@ -209,6 +213,8 @@ def write_memory(
     try:
         with database.connect() as connection:
             index = RunLocatorIndex(connection, case_id, _outputs_of(summary), output_dir=run_output_dir_or_none(get_job(store, run_id)))
+            if not index.confirmed:
+                raise HTTPException(status_code=409, detail=OUTPUTS_CHANGED)
             resolved = [resolve_run_locator_targets(sources, index.resolve) for sources in located]
         rows = RunRows(store, run_id, run_output_dir_or_none(get_job(store, run_id)))
         for draft, targets in zip(checked, resolved, strict=True):

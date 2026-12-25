@@ -5,6 +5,7 @@ import {
   fetchSourceThumbnailBlob,
   type SourcePreview,
 } from "../../../api/viewer";
+import { ErrorText } from "../../case/ErrorText";
 import { errorText, useBlobUrl } from "../useAsync";
 import { ViewerSkeleton } from "../ViewerSkeleton";
 import { MediaControls, mediaKey } from "./MediaControls";
@@ -201,12 +202,8 @@ export function MediaView({ runId, preview, onCopy, onOpenOriginal }: MediaViewP
             미디어와 대조한 뒤 인용하세요.
           </p>
         ) : null}
-        {seekError ? (
-          <p className="viewer-error" role="status">
-            {seekError}
-          </p>
-        ) : null}
-        {cueError ? <p className="viewer-error">구간 인용 실패: {cueError}</p> : null}
+        {seekError ? <ErrorText key={seekError}>{seekError}</ErrorText> : null}
+        {cueError ? <p className="error-text">구간 인용 실패: {cueError}</p> : null}
         {sidecars.length === 0 ? (
           <p className="viewer-note">이 미디어 옆에 전사(자막) 사이드카가 없습니다.</p>
         ) : null}

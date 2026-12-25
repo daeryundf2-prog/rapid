@@ -6,6 +6,7 @@ import { normalizeRunStatus, shownRunStatus } from "../../api/runs";
 import { CommandButton } from "../../commands/CommandButton";
 import { StatusBadge } from "../../components/Badge";
 import { RunFailureNote } from "../../components/RunFailure";
+import { WaitPanel } from "../../components/WaitPanel";
 import type { ReviewStatus } from "../../contracts/collection";
 import { Icon, type IconName } from "../../icons";
 import { useRoute } from "../../state/hooks";
@@ -72,7 +73,6 @@ export function Briefing({
   lines: BriefingLine[];
   /** WHY: processing lines are no evidence findings; their count is said, not hidden. */
   processLines: number;
-  /** Why there is no briefing yet or at all; null once it was read (then an empty one is genuine). */
   notice?: string | null;
   onOpen: (route: BriefingRoute) => void;
 }) {
@@ -437,7 +437,7 @@ export function OverviewFigures({
       </div>
     );
   } else if (error) {
-    body = <p className="error-banner">사건 숫자를 불러오지 못했습니다: {error}</p>;
+    body = <p className="error-text">사건 숫자를 불러오지 못했습니다: {error}</p>;
   } else if (empty) {
     body = (
       <div className="dash-state" data-testid="overview-empty">
@@ -455,7 +455,7 @@ export function OverviewFigures({
       </div>
     );
   } else if (!cards) {
-    body = <p className="dash-note">사건 숫자를 불러오는 중입니다…</p>;
+    body = <WaitPanel label="사건 숫자를 불러오는 중…" />;
   } else {
     body = (
       <FigureList

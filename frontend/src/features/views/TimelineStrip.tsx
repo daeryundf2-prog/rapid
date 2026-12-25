@@ -22,6 +22,7 @@ import {
 } from "./timelineHistogramQuery";
 import { clipToPlot, extentOf, rangeFromBounds, stripBars } from "./timelineRange";
 import { useElementWidth } from "./useViewRows";
+import { ErrorState } from "./ViewState";
 
 /** Room one axis label needs ("10-18", "06시" plus spacing). */
 const AXIS_LABEL_PX = 88;
@@ -97,15 +98,12 @@ export function TimelineStrip({ runId }: { runId: string }) {
   if (histogram.error || displayed.error) {
     // An error is not an empty range: say it, and offer the retry the strip otherwise lacks.
     return (
-      <div className="tl-strip tl-strip-error" role="status">
-        <span>시간 개요를 불러오지 못했습니다.</span>
-        <button
-          type="button"
-          className="button"
-          onClick={() => void (histogram.error ? histogram : displayed).refetch()}
-        >
-          다시 시도
-        </button>
+      <div className="tl-strip tl-strip-error">
+        <ErrorState
+          banner
+          message="시간 개요를 불러오지 못했습니다."
+          onRetry={() => void (histogram.error ? histogram : displayed).refetch()}
+        />
       </div>
     );
   }

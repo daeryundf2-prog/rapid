@@ -301,62 +301,6 @@ def job_queue_functional_priority_profile(
     }
 
 
-def build_job_queue_trusted_diff(
-    rapid_job: Mapping[str, object],
-    trusted_job: Mapping[str, object],
-    *,
-    trusted_tool: str = "job-transition-log",
-) -> dict[str, object]:
-    rapid_value = job_queue_diff_value(rapid_job)
-    trusted_value = job_queue_diff_value(trusted_job)
-    mismatched = [
-        {"field": key, "rapid": rapid_value.get(key), "trusted": trusted_value.get(key)}
-        for key in sorted(set(rapid_value).union(trusted_value))
-        if rapid_value.get(key) != trusted_value.get(key)
-    ]
-    status = "pass" if trusted_job and not mismatched else "fail"
-    return {
-        "profile": "job-queue-trusted-transition-diff-v1",
-        "item_number": 69,
-        "trusted_tool": trusted_tool,
-        "status": status,
-        "mismatched": mismatched,
-        "commercial_gap_ids": [BACKGROUND_JOB_GAP_ID],
-        "commercial_claim_allowed": status == "pass",
-    }
-
-
-def job_queue_diff_value(job: Mapping[str, object]) -> dict[str, object]:
-    steps = job.get("steps") if isinstance(job.get("steps"), Sequence) else []
-    transition_profile = job.get("transition_log_profile")
-    profile = transition_profile if isinstance(transition_profile, Mapping) else {}
-    execution_manifest = job.get("job_queue_execution_manifest")
-    if not isinstance(execution_manifest, Mapping):
-        assessment = job.get("job_queue_assessment")
-        execution_manifest = (
-            assessment.get("execution_manifest")
-            if isinstance(assessment, Mapping) and isinstance(assessment.get("execution_manifest"), Mapping)
-            else {}
-        )
-    return {
-        "status": str(job.get("status") or ""),
-        "cancellation_requested": bool(job.get("cancellation_requested")),
-        "transition_count": int(profile.get("transition_count") or 0),
-        "transition_head_hash": str(profile.get("head_hash") or ""),
-        "execution_manifest_hash": str(execution_manifest.get("manifest_hash") or ""),
-        "execution_step_head_hash": str(execution_manifest.get("step_head_hash") or ""),
-        "steps": [
-            {
-                "name": str(step.get("name") or ""),
-                "status": str(step.get("status") or ""),
-                "retry_count": int(step.get("retry_count") or 0),
-            }
-            for step in steps
-            if isinstance(step, Mapping)
-        ],
-    }
-
-
 def job_queue_core_accuracy_gates(
     *,
     status: str,

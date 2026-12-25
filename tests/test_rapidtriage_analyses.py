@@ -44,6 +44,11 @@ from rapidtriage.core.analysis_state import (
     read_analysis_state,
 )
 from rapidtriage.core.case_db import open_case_database
+from rapidtriage.core.case_db.output_contents import output_contents
+from rapidtriage.core.case_db.run_attribution import (
+    RUN_IMPORTED_ACTION,
+    run_import_attribution,
+)
 from rapidtriage.core.image_io import IMAGE_MAX_PIXELS
 from rapidtriage.core.jobs import RunJobStore
 from rapidtriage.core.ntfs_metadata import missing_ntfs_metadata_tools
@@ -176,6 +181,12 @@ def build_case_db(path: Path, case_id: str, sha256: str, *, with_source: bool = 
             "INSERT INTO file_record (citation_id, case_id, evidence_source_id, path, normalized_path, extension, hash_sha256) "
             "VALUES (?, ?, ?, ?, ?, ?, ?)",
             (f"{case_id}-F1", case_id, source_id, "/evidence/shared.pdf", "/evidence/shared.pdf", ".pdf", sha256),
+        )
+    if source_id is not None:
+        outputs = json.loads((path.parent / "rapidtriage-run-summary.json").read_text(encoding="utf-8"))["outputs"]
+        database.add_audit_event(
+            case_id=case_id, action=RUN_IMPORTED_ACTION, target_type="run-summary",
+            params_json=json.dumps(run_import_attribution(source_id, outputs, output_contents(outputs))),
         )
 
 

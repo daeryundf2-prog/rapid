@@ -22,6 +22,7 @@ export interface InstalledProgramColumn {
   id: string;
   header: string;
   width: number;
+  minWidth?: number;
   mono?: boolean;
   number?: boolean;
   zoneInHeader?: boolean;
@@ -29,10 +30,10 @@ export interface InstalledProgramColumn {
 }
 
 export const INSTALLED_PROGRAMS_COLUMNS: readonly InstalledProgramColumn[] = [
-  { id: "name", header: "이름", width: 220, text: (row) => row.name },
+  { id: "name", header: "이름", width: 220, minWidth: 128, text: (row) => row.name },
   { id: "risk_tags", header: "위험 태그", width: 240, text: (row) => row.risk_tags.join(", ") },
-  { id: "category", header: "범주", width: 120, text: (row) => row.category },
-  { id: "status", header: "상태", width: 90, text: (row) => row.status },
+  { id: "category", header: "범주", width: 120, minWidth: 72, text: (row) => row.category },
+  { id: "status", header: "상태", width: 90, minWidth: 64, text: (row) => row.status },
   {
     id: "install_time",
     header: "설치 시각",

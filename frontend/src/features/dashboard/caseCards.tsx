@@ -484,7 +484,7 @@ export function CaseMemoCard({
         </div>
       </form>
       {add.isError ? (
-        <p className="error-banner">
+        <p className="error-text">
           추가하지 못했습니다: {add.error instanceof Error ? add.error.message : ""}
         </p>
       ) : null}

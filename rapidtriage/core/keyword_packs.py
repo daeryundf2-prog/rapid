@@ -1,10 +1,10 @@
 from __future__ import annotations
 
-import hashlib
 import json
 from collections.abc import Iterable, Mapping, Sequence
 from pathlib import Path
 
+from .evidence_text import json_sha256
 from .forensic_accuracy import build_accuracy_gate
 from .report_grade import validation_slot
 
@@ -103,10 +103,6 @@ KEYWORD_PACK_REPORT_GRADE_VALIDATION_BLOCKERS = [
 
 class KeywordPackError(ValueError):
     """Raised when keyword pack input cannot be resolved."""
-
-
-def stable_keyword_pack_sha256(payload: object) -> str:
-    return hashlib.sha256(json.dumps(payload, ensure_ascii=False, sort_keys=True).encode("utf-8", "backslashreplace")).hexdigest()
 
 
 def resolve_keyword_packs(
@@ -427,7 +423,7 @@ def build_keyword_pack_manifest(
         "keyword_count": len(keyword_rows),
         "keyword_row_hash_count": sum(1 for row in keyword_rows if row.get("keyword_row_hash")),
         "keyword_rows": keyword_rows,
-        "expansion_head_hash": stable_keyword_pack_sha256(keyword_rows),
+        "expansion_head_hash": json_sha256(keyword_rows),
         "release_review_status": "not-release-reviewed",
         "signed_pack": False,
         "blockers": [
@@ -438,7 +434,7 @@ def build_keyword_pack_manifest(
         ],
         "commercial_claim_allowed": False,
     }
-    return {**manifest_core, "manifest_hash": stable_keyword_pack_sha256(manifest_core)}
+    return {**manifest_core, "manifest_hash": json_sha256(manifest_core)}
 
 
 def build_keyword_pack_library_manifest() -> dict[str, object]:
@@ -468,7 +464,7 @@ def build_keyword_pack_library_manifest() -> dict[str, object]:
         "keyword_count": sum(len(values) for values in BUILTIN_KEYWORD_PACKS.values()),
         "keyword_row_hash_count": keyword_row_hash_count,
         "pack_rows": pack_rows,
-        "library_head_hash": stable_keyword_pack_sha256(pack_rows),
+        "library_head_hash": json_sha256(pack_rows),
         "signed_pack_library": False,
         "release_review_status": "not-release-reviewed",
         "blockers": [
@@ -479,7 +475,7 @@ def build_keyword_pack_library_manifest() -> dict[str, object]:
         ],
         "commercial_claim_allowed": False,
     }
-    return {**manifest_core, "manifest_hash": stable_keyword_pack_sha256(manifest_core)}
+    return {**manifest_core, "manifest_hash": json_sha256(manifest_core)}
 
 
 def build_keyword_pack_selection_manifest(
@@ -502,7 +498,7 @@ def build_keyword_pack_selection_manifest(
         "keyword_row_hash_count": sum(1 for row in keyword_rows if row.get("keyword_row_hash")),
         "provenance_refs": list(provenance_refs),
         "keyword_rows": keyword_rows,
-        "expansion_head_hash": stable_keyword_pack_sha256(keyword_rows),
+        "expansion_head_hash": json_sha256(keyword_rows),
         "case_specific_terms_allowed": True,
         "release_review_status": "not-release-reviewed",
         "report_use_boundary": "keyword-pack expansion is a repeatable search scope, not proof that all relevant terms were covered",
@@ -515,7 +511,7 @@ def build_keyword_pack_selection_manifest(
         ],
         "commercial_claim_allowed": False,
     }
-    return {**manifest_core, "manifest_hash": stable_keyword_pack_sha256(manifest_core)}
+    return {**manifest_core, "manifest_hash": json_sha256(manifest_core)}
 
 
 def build_keyword_pack_report_grade_validation_plan(
@@ -665,7 +661,7 @@ def build_keyword_pack_report_grade_validation_plan(
             ),
         },
     }
-    return {**plan_core, "validation_plan_sha256": stable_keyword_pack_sha256(plan_core)}
+    return {**plan_core, "validation_plan_sha256": json_sha256(plan_core)}
 
 
 def build_keyword_rows(keywords: Sequence[str]) -> list[dict[str, object]]:
@@ -683,41 +679,10 @@ def build_keyword_rows(keywords: Sequence[str]) -> list[dict[str, object]]:
             "index": len(rows),
             "keyword": text,
             "normalized_keyword": normalized,
-            "keyword_hash": stable_keyword_pack_sha256({"keyword": normalized}),
+            "keyword_hash": json_sha256({"keyword": normalized}),
         }
-        rows.append({**row_core, "keyword_row_hash": stable_keyword_pack_sha256(row_core)})
+        rows.append({**row_core, "keyword_row_hash": json_sha256(row_core)})
     return rows
-
-
-def build_keyword_pack_trusted_diff(
-    rapid_keywords: Sequence[str],
-    trusted_keywords: Sequence[str],
-    *,
-    pack_name: str = "case-pack",
-    trusted_tool: str = "keyword-expansion-manifest",
-) -> dict[str, object]:
-    rapid = normalize_keyword_set(rapid_keywords)
-    trusted = normalize_keyword_set(trusted_keywords)
-    missing = sorted(trusted - rapid)
-    unexpected = sorted(rapid - trusted)
-    status = "pass" if trusted_keywords and not missing and not unexpected else "fail"
-    return {
-        "profile": "keyword-pack-trusted-expansion-diff-v1",
-        "item_number": 62,
-        "pack_name": pack_name,
-        "trusted_tool": trusted_tool,
-        "status": status,
-        "rapid_count": len(rapid),
-        "trusted_count": len(trusted),
-        "missing": missing,
-        "unexpected": unexpected,
-        "commercial_gap_ids": [KEYWORD_PACK_GAP_ID],
-        "commercial_claim_allowed": status == "pass",
-    }
-
-
-def normalize_keyword_set(values: Sequence[str]) -> set[str]:
-    return {str(value or "").strip().lower() for value in values if str(value or "").strip()}
 
 
 def keyword_pack_reportability_decision(

@@ -27,7 +27,6 @@ from .duplicate_groups import DEDUPLICATE_CONTENT_GAP_ID, build_duplicate_conten
 from .duplicate_report import (
     bind_fuzzy_comparison_coverage,
     build_duplicate_content_manifest,
-    build_duplicate_content_trusted_diff,
     duplicate_content_core_accuracy_gates,
     duplicate_detection_assessment,
 )
@@ -44,7 +43,6 @@ from .evidence_paths import (
     iter_evidence_files,
     iter_evidence_paths,
     sorted_evidence_files,
-    sorted_evidence_paths,
 )
 from .known_good import (
     DEFAULT_KNOWN_GOOD_MAX_HASH_BYTES,
@@ -124,7 +122,6 @@ __all__ = [
     "bind_fuzzy_comparison_coverage",
     "build_duplicate_content_groups",
     "build_duplicate_content_manifest",
-    "build_duplicate_content_trusted_diff",
     "build_file_candidate",
     "build_fuzzy_text_duplicate_groups",
     "build_known_good_index_payload",
@@ -163,7 +160,6 @@ __all__ = [
     "run_files_scan",
     "scan_file_candidates",
     "sorted_evidence_files",
-    "sorted_evidence_paths",
     "unregister_run_output_dir",
     "unregister_tool_output_dir",
 ]
