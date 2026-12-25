@@ -1,1 +1,0 @@
-import{l as e}from"./runtime-954DbjEP.js";var t=e();function n(e){let[n,r]=(0,t.useState)(()=>Date.now());return(0,t.useEffect)(()=>{if(!e)return;r(Date.now());let t=window.setInterval(()=>r(Date.now()),1e3);return()=>window.clearInterval(t)},[e]),n}export{n as t};

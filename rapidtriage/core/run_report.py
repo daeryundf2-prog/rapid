@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+import re
 from collections.abc import Iterable, Mapping, Sequence
 
 from .evidence_display import EvidenceDisplay
@@ -41,6 +42,12 @@ from .run.plan import settled_run_plan, unfinished_tasks
 from .timeline import ActivityCounts
 
 DOCUMENT_LIMIT = 10
+# WHY: evidence of a developer's Windows 10 PC: the first ten of 3,116 documents with a search word were licence texts and
+# class descriptions below Program Files.
+_INSTALLED_FOLDERS = frozenset({
+    "windows", "program files", "program files (x86)", "programdata", "$windows.~bt",
+    "usr", "applications", "library", "system",
+})
 INDICATOR_LIMIT = 10
 COMPARE_LIMIT = 10
 PLAN_OUTCOME_TEXT = {
@@ -180,6 +187,21 @@ def _keyword_counts(summary: Mapping[str, object]) -> list[str]:
     return ["### 검색어별 일치 문서", "", *table(("검색어", "문서"), body)] if body else []
 
 
+def _reading_order(shown: str) -> int:
+    """How late a document is worth reading: 0 for a user's own, 1 for application data, 2 for what an installer put there.
+
+    ``shown`` is a place as the report writes it, ``image.E01 › /folder/archive.zip › member``."""
+    parts = shown.replace("\\", "/").lower().split("› ")
+    place = next((part for part in parts if part.startswith("/")), parts[0])
+    folders = place.strip("/").split("/")[:-1]
+    # WHY: evidence collected as folders starts with the drive ("C/Users"), and an upgrade moves the old disk to Windows.old.
+    if folders and (folders[0] == "windows.old" or re.fullmatch(r"[a-z][:_]?", folders[0])):
+        folders = folders[1:]
+    if folders and folders[0] in _INSTALLED_FOLDERS:
+        return 2
+    return int("appdata" in folders[:4])
+
+
 def _first_look(
     summary: Mapping[str, object], display: EvidenceDisplay, documents: Mapping[str, object], indicators: Mapping[str, object]
 ) -> list[str]:
@@ -194,16 +216,19 @@ def _first_look(
     ]
     if hits:
         lines += ["### 침해 지표 일치", "", *table(("종류", "값", "규칙", "건수"), hits[:INDICATOR_LIMIT]), *_more(hits, INDICATOR_LIMIT)]
+    places = [(display.show(str(row.get("path") or "")), row) for row in rows(documents.get("results"))]
+    order = {_reading_order(place) for place, _row in places}
     matched = [
         [
-            markdown_code(display.show(str(row.get("path") or ""))),
+            markdown_code(place),
             markdown_text(", ".join(map(str, row.get("matched_keywords") or ()))),  # type: ignore[call-overload]
             markdown_lines(row.get("preview") or "") or "-",
         ]
-        for row in rows(documents.get("results"))
+        for place, row in sorted(places, key=lambda found: _reading_order(found[0]))
     ]
     if matched:
-        lines += ["### 검색어가 나온 문서", "", *table(("문서", "검색어", "앞부분"), matched[:DOCUMENT_LIMIT]), *_more(matched, DOCUMENT_LIMIT)]
+        sorting = ["운영체제나 프로그램이 설치한 폴더의 문서는 뒤에 적었습니다.", ""] if len(order) > 1 else []
+        lines += ["### 검색어가 나온 문서", "", *sorting, *table(("문서", "검색어", "앞부분"), matched[:DOCUMENT_LIMIT]), *_more(matched, DOCUMENT_LIMIT)]
     for key, title in (
         ("preferred_location_candidates", "바탕 화면·내려받기 폴더 등에 있는 파일"),
         ("recent_file_candidates", "최근에 수정된 파일"),

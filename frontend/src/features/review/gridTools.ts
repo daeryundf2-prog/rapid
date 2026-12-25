@@ -23,6 +23,7 @@ import type { GridRow } from "../../contracts/collection";
 import type { Command } from "../../contracts/command";
 import { useAppStore } from "../../state/store";
 import type { GridCommandHost } from "../grid/gridCommands";
+import { shownSelectedRows } from "../grid/gridCommands/host";
 import { notifyReviewApplied, rememberWrite, reviewTargetOf } from "../grid/reviewActions";
 import { targetAsGridRow } from "../viewer/reviewTarget";
 import { currentReviewer } from "./author";
@@ -55,7 +56,8 @@ export function viewerGridRow(): GridRow | null {
 /** Rows the propagation acts on. */
 export function propagationRows(from: PropagateFrom): GridRow[] {
   if (from === "selection") {
-    const selected = currentRowSource()?.getSelectedRows() ?? [];
+    const source = currentRowSource();
+    const selected = (source?.getSelectedRows() ?? []).filter((row) => source?.isShown?.(row.rowKey) ?? true);
     if (selected.length) return selected;
   }
   const row = viewerGridRow();
@@ -195,8 +197,10 @@ export function csvReason(host: GridCommandHost): string | undefined {
   if (host.exportIssue) return host.exportIssue;
   if (host.reportDraft) return host.reportDraft.reason || undefined;
   if (!host.runId) return NO_CASE;
-  const rows = host.getSelectedRows();
+  const rows = shownSelectedRows(host);
   if (rows.length === 0) {
+    if (host.getSelectedRows().length > 0)
+      return "선택한 행이 지금 목록에 보이지 않습니다. 조건을 바꾸거나 행을 다시 고르세요.";
     const selected = host.getSelectedCount?.() ?? 0;
     return selected > 0
       ? `선택한 ${selected.toLocaleString("ko-KR")}행이 아직 불러오지 않은 페이지에 있습니다. 스크롤해 불러온 뒤 내보내세요.`
@@ -231,7 +235,8 @@ export async function exportSelectionCsv(host: GridCommandHost): Promise<string>
   if (host.reportDraft) return host.reportDraft.download();
   const runId = host.runId;
   if (!runId) throw new Error(NO_CASE);
-  const rows = host.getSelectedRows();
+  const rows = shownSelectedRows(host);
+  const hidden = host.getSelectedRows().length - rows.length;
   await requireCsvExport(runId);
   let context: ExportContext | null = null;
   try {
@@ -249,7 +254,7 @@ export async function exportSelectionCsv(host: GridCommandHost): Promise<string>
     rows.length,
   );
   downloadCsv(name, csv);
-  return csvExportNotice(rows.length, host.getSelectedCount?.() ?? rows.length, name);
+  return csvExportNotice(rows.length, (host.getSelectedCount?.() ?? rows.length + hidden) - hidden, name);
 }
 
 export function buildReviewToolGridCommands(hostRef: { current: GridCommandHost }): Command[] {

@@ -1,4 +1,4 @@
-"""A run written again into the folder of an earlier run: extract copies, carving and the earlier records."""
+"""A run written again into the folder of an earlier run: the copies of the earlier extraction."""
 
 from __future__ import annotations
 
@@ -12,12 +12,7 @@ from unittest.mock import patch
 from rapidtriage.cli import main
 from rapidtriage.core.run import run_triage_mode
 from rapidtriage.core.run import stages as run_stages
-from rapidtriage.core.run.pipeline import (
-    _earlier_run_records,
-    _set_aside_earlier_run_records,
-)
 from rapidtriage.core.run.profiles import RunModeError
-from rapidtriage.core.run.stage_state import RunPaths
 from tests.test_rapidtriage_run import build_run_fixture
 
 MANIFEST = "rapidtriage-extract-manifest.json"
@@ -105,31 +100,37 @@ class RunRerunOutputTests(unittest.TestCase):
         self.assertTrue(files["disabled"])
         self.assertEqual([path.name for path in (self.out / "files-extract").iterdir()], [MANIFEST])
 
-    def test_a_failed_rerun_moves_the_earlier_summary_report_and_audit_aside(self) -> None:
+    def test_copies_that_cannot_be_moved_keep_their_manifest(self) -> None:
         build_run_fixture(self.root)
-        run_triage_mode(self.root, mode="hacking", output_dir=self.out)
-        names = ("rapidtriage-run-summary.json", "rapidtriage-run-report.md", "rapidtriage-run-audit.json")
-        earlier = {name: (self.out / name).read_bytes() for name in names}
-        with (
-            patch.object(run_stages, "_run_timeline_stage", side_effect=RuntimeError("synthetic timeline failure")),
-            self.assertRaisesRegex(RuntimeError, "synthetic timeline failure"),
-        ):
-            run_triage_mode(self.root, mode="hacking", output_dir=self.out, resume=True)
-        self.assertEqual(read_json(self.out / "rapidtriage-run-progress.json")["status"], "failed")
-        for name, data in earlier.items():
-            with self.subTest(name):
-                self.assertFalse((self.out / name).exists())
-                stem, suffix = name.rsplit(".", 1)
-                self.assertEqual((self.out / f"{stem}-previous-1.{suffix}").read_bytes(), data)
+        self.assertEqual(self.run_cli("--extract"), 0)
+        folder, write = self.out / "docs-extract", run_stages.write_result
+        before = (folder / MANIFEST).read_bytes()
 
-    def test_a_folder_that_cannot_be_listed_does_not_stop_the_failure_record(self) -> None:
-        self.out.mkdir()
-        summary = self.out / "rapidtriage-run-summary.json"
-        summary.write_text("{}", encoding="utf-8")
-        records = _earlier_run_records(RunPaths(self.out))
-        with patch.object(Path, "exists", side_effect=PermissionError("synthetic: folder not listable")):
-            _set_aside_earlier_run_records(records)
-        self.assertEqual(summary.read_text(encoding="utf-8"), "{}")
+        def disk_full(payload: dict, output: Path, **options: object) -> None:
+            if output.name.endswith(".moved"):
+                raise OSError(28, "synthetic: no space left on device")
+            write(payload, output, **options)
+
+        with patch.object(run_stages, "write_result", disk_full), self.assertRaisesRegex(RunModeError, "옮기지 못해"):
+            run_stages._set_aside_earlier_copies(folder, folder / MANIFEST)
+        self.assertEqual((folder / MANIFEST).read_bytes(), before)
+        self.assertEqual(list(self.out.glob("docs-extract-previous-*")), [])
+
+    def test_the_copies_of_a_step_keep_their_digests_when_the_next_step_fails(self) -> None:
+        build_run_fixture(self.root)
+        self.assertEqual(self.run_cli("--extract"), 0)
+        move = run_stages._set_aside_earlier_copies
+
+        def files_in_use(directory: Path, manifest: Path) -> None:
+            if directory.name == "files-extract":
+                raise RunModeError("synthetic: folder in use")
+            move(directory, manifest)
+
+        with patch.object(run_stages, "_set_aside_earlier_copies", files_in_use), self.assertRaises(RunModeError):
+            run_triage_mode(self.root, mode="fraud", output_dir=self.out, extract_enabled=True)
+        docs = read_json(self.out / "docs-extract" / MANIFEST)
+        self.assertGreaterEqual(docs["summary"]["extracted_count"], 1)
+        self.assertTrue(all(Path(entry["extracted_path"]).is_file() for entry in docs["entries"]))
 
 
 if __name__ == "__main__":

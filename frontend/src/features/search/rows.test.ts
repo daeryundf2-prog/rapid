@@ -148,6 +148,20 @@ describe("fetchSearchPage on the index", () => {
     expect(calls.at(-1)?.body).toMatchObject({ page: { cursor: "g2:250" } });
   });
 
+  it("asks once per page after the first page is fetched again on the same index", async () => {
+    const answer = indexOf(1000);
+    const calls = installFetch({
+      "/search/query": async (url, init) => {
+        const body = await answer(url, init).json();
+        return jsonResponse({ ...body, index: { build_id: "b1", generation: "g1" } });
+      },
+    });
+    const pages = [0, 250, 500, 750];
+    for (const offset of pages) await fetchSearchPage("r1", { search: SPEC, offset, limit: PAGE });
+    for (const offset of pages) await fetchSearchPage("r1", { search: SPEC, offset, limit: PAGE });
+    expect(calls).toHaveLength(2 * pages.length);
+  });
+
   it("reports the first page as pending on the index, then its warnings", async () => {
     installFetch({ "/search/query": indexOf(3) });
     const request = fetchSearchPage("r1", { search: SPEC, offset: 0, limit: PAGE });

@@ -298,7 +298,10 @@ def _decode_containers(path: Path, database: EseDatabase, result: WebCacheDecode
     tables = {table.name: table for table in database.tables}
     containers_table = tables.get("Containers")
     if containers_table is None:
-        if database.tables:
+        if not database.page_failures and not any(name.startswith("Container_") for name in tables):
+            # WHY: evidence of Windows 10: Edge makes this file for a profile and adds its tables with the first page visited.
+            result.limitations.append("no Containers table and no damaged page: the browser wrote nothing here yet")
+        elif database.tables:
             result.errors.append("containers-table-missing")
         return
     base_dirs = content_base_dirs(path)

@@ -146,6 +146,21 @@ class MovedRunSearchTests(MovedRunCase):
         self.assertEqual(self.search(url), ("fts", 3, []))
         self.assertEqual([mark["locator"] for mark in self.client.get(f"{url}/review-map").json()["marks"]], ["/candidates/1"])
 
+    def test_a_resume_that_did_not_write_the_case_db_of_a_moved_folder_leaves_the_way_to_the_verdicts(self) -> None:
+        self.mark(self.open(self.output))
+        folder = self.base / "renamed"
+        self.output.rename(folder)
+
+        with mock.patch.object(CaseDatabase, "atomic_run_import", side_effect=OSError("synthetic: disk full")):
+            failed = run_triage_mode(self.source, mode="fraud", output_dir=folder, resume=True)
+        self.assertEqual(failed["case_db"]["status"], "failed")
+        run_triage_mode(self.source, mode="fraud", output_dir=folder, resume=True, case_db=False)
+        for finish in (False, True):
+            if finish:
+                run_triage_mode(self.source, mode="fraud", output_dir=folder, resume=True)
+            marks = self.client.get(f"{self.open(folder)}/review-map").json()["marks"]
+            self.assertEqual([mark["locator"] for mark in marks], ["/candidates/1"], finish)
+
     def test_a_search_without_index_and_evidence_says_what_it_did_not_read(self) -> None:
         for path in self.output.glob("rapidtriage-case.db*"):
             path.unlink()

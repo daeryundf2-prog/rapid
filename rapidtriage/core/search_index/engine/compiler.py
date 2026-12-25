@@ -27,7 +27,7 @@ from .values import (
     parse_size,
     resolve_time,
 )
-from .wall_clocks import Window, inside_sql
+from .wall_clocks import Window, any_of, inside_sql
 
 MAX_HASHSETS = 8
 AFTER_HOURS_START = 22
@@ -408,9 +408,8 @@ class Compiler:
             spans = spans[:AROUND_MAX_SPANS]
         if not negated and top and self.ctx.time_range is None:
             self.ctx.time_range = (spans[0][0], spans[-1][1])
-        params: list[object] = [bound for span in spans for bound in span]
-        clauses = ["(d.ts BETWEEN ? AND ?)" for _ in spans]
-        return self._with_wall_clocks(" OR ".join(clauses), params, list(params), negated)
+        bounds: list[int | None] = [bound for span in spans for bound in span]
+        return self._with_wall_clocks(any_of(["(d.ts BETWEEN ? AND ?)"] * len(spans)), list(bounds), bounds, negated)
 
     def reference_times(self, reference: str, position: int) -> list[int]:
         connection = self.ctx.connection

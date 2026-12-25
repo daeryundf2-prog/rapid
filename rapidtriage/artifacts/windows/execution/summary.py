@@ -192,7 +192,7 @@ def normalize_execution_group(group: Mapping[str, object]) -> dict[str, object]:
         "correlation_profile": {
             "profile_version": "execution-group-correlation-v1",
             "status": correlation_status,
-            "independent_signal_type_count": len(signal_types),
+            "independent_signal_type_count": len(independent_signals(signal_types)),
             "source_format_count": len(source_formats),
             "standalone_execution_claim_allowed": correlation_status == "multi-signal-corroborated"
             and validation_required_count == 0,
@@ -202,9 +202,14 @@ def normalize_execution_group(group: Mapping[str, object]) -> dict[str, object]:
     }
 
 
+def independent_signals(signal_types: Sequence[str]) -> set[str]:
+    """``signal_types`` with the tables of SRUDB.dat as one: they are rows of the same evidence file, written together."""
+    return {"srum" if name.startswith("srum-") else name for name in signal_types}
+
+
 def execution_group_correlation_status(signal_types: Sequence[str]) -> str:
-    signals = set(signal_types)
-    if len(signals) >= 2 and signals & {"bam-entry", "prefetch-file", "powershell-history-command", "srum-network-usage"}:
+    signals = independent_signals(signal_types)
+    if len(signals) >= 2 and signals & {"bam-entry", "prefetch-file", "powershell-history-command", "srum"}:
         return "multi-signal-corroborated"
     if len(signals) >= 2:
         return "multi-signal-review-required"
@@ -213,7 +218,7 @@ def execution_group_correlation_status(signal_types: Sequence[str]) -> str:
 
 def execution_group_correlation_blockers(signal_types: Sequence[str], validation_required_count: int) -> list[str]:
     blockers: set[str] = set()
-    signals = set(signal_types)
+    signals = independent_signals(signal_types)
     if len(signals) < 2:
         blockers.add("execution-cross-artifact-correlation-required")
     if "shimcache-entry" in signals:

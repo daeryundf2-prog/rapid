@@ -9,7 +9,6 @@ from pathlib import Path
 
 from ..e01_extract_engine import E01_CATALOG_FILE_NAME
 from ..e01_lazy import PLAN_FILE_NAME, SERVER_LOG_NAME, STATS_FILE_NAME, stop_lazy_tree
-from ..e01_native.output_names import DELETED_SWEEP_DIR
 from ..extraction_failures import (
     ADS_MAP_NAME,
     LONG_PATH_MAP_NAME,
@@ -17,16 +16,30 @@ from ..extraction_failures import (
     ZERO_BYTE_LISTING_NAME,
 )
 from ..extraction_failures.fat_listing import FAT_ENTRY_LOG_NAME, SYSTEM_DIR_NAME
-from ..extraction_failures.stage_files import ADS_DIR_NAME
+from ..extraction_failures.stage_files import (
+    ADS_DIR_NAME,
+    DELETED_POSSIBLY_REUSED_NAME,
+    EXTRACTION_FAILURES_NAME,
+    EXTRACTION_INODE_MAP_NAME,
+    FLS_LISTING_NAME,
+    GAP_RECOVERY_SUMMARY_NAME,
+    LONG_PATH_DIR_NAME,
+    extended_length_path,
+)
+from ..extraction_failures.stored_times import FAT_TIMES_NAME
 from ..json_stream import read_member
+from .checkpoint import BUILT_IN_READER, SLEUTH_KIT, TOOL_UNKNOWN, recorded_tool
 from .contract import E01ExtractionError
 from .partitions import default_mmls_partition
 
-_NATIVE_ONLY_STAGE_RECORDS = (E01_CATALOG_FILE_NAME, PLAN_FILE_NAME, STATS_FILE_NAME, SERVER_LOG_NAME)
-# WHY: Sleuth Kit's gap stage writes the ADS map and stream copies too, so only the map's source_id marks them as
-# built-in evidence copies; they still go with the built-in records whenever those are moved.
-_NATIVE_STAGE_RECORDS = (SYSTEM_DIR_NAME, ADS_MAP_NAME, ADS_DIR_NAME, *_NATIVE_ONLY_STAGE_RECORDS)
-_NATIVE_SYSTEM_RECORDS = (FAT_ENTRY_LOG_NAME, "MFT.bin")
+_BUILT_IN_RECORDS = (E01_CATALOG_FILE_NAME, DELETED_POSSIBLY_REUSED_NAME, PLAN_FILE_NAME, STATS_FILE_NAME, SERVER_LOG_NAME)
+# WHY: they describe the evidence copies of the folder, whichever tool wrote both, so they go where the copies go.
+_STAGE_RECORDS = (
+    SYSTEM_DIR_NAME, ADS_MAP_NAME, ADS_DIR_NAME, LONG_PATH_MAP_NAME, LONG_PATH_DIR_NAME, ZERO_BYTE_LISTING_NAME,
+    EXTRACTION_FAILURES_NAME, EXTRACTION_INODE_MAP_NAME, FLS_LISTING_NAME, GAP_RECOVERY_SUMMARY_NAME, FAT_TIMES_NAME,
+    *_BUILT_IN_RECORDS,
+)
+_SET_ASIDE_NAMES = {BUILT_IN_READER: "native-partial", TOOL_UNKNOWN: "earlier-partial"}
 _SET_ASIDE_PENDING = ".rapidtriage-set-aside-pending"
 
 
@@ -123,78 +136,95 @@ def claim_extraction_folder(
 
 
 def stage_listing(stage: Path, extract_dir: Path, *, checkpoint_name: str) -> frozenset[tuple[str, int, int]]:
-    """Files ``(path, mtime, size)`` and non-empty folders ``(path, mtime, -1)`` at the top of ``extract_dir``,
-    ``stage`` and its ``_system``, without the stage checkpoint: a built-in attempt that wrote anything changes it."""
+    """Path, time and size of every file below ``extract_dir``, in ``stage`` and in its ``_system``, without the stage
+    checkpoint: a built-in attempt that wrote anything, in whatever folder of the evidence, changes it."""
     rows: set[tuple[str, int, int]] = set()
-    for folder in (extract_dir, stage, stage / SYSTEM_DIR_NAME):
+
+    def add(folder: str | Path, *, deep: bool) -> None:
         try:
             with os.scandir(folder) as entries:
                 for entry in entries:
-                    if entry.name.startswith(checkpoint_name):
-                        continue
-                    status = entry.stat(follow_symlinks=False)
-                    if not entry.is_dir(follow_symlinks=False):
+                    if entry.is_dir(follow_symlinks=False):
+                        if deep:
+                            add(entry.path, deep=True)
+                    elif not entry.name.startswith(checkpoint_name):
+                        status = entry.stat(follow_symlinks=False)
                         rows.add((entry.path, status.st_mtime_ns, status.st_size))
-                    elif next(Path(entry.path).iterdir(), None) is not None:
-                        rows.add((entry.path, status.st_mtime_ns, -1))
         except OSError:
-            continue
+            # WHY: a folder that cannot be listed before and after the attempt says nothing about new evidence copies.
+            return
+
+    add(extended_length_path(extract_dir), deep=True)
+    add(stage, deep=False)
+    add(stage / SYSTEM_DIR_NAME, deep=False)
     return frozenset(rows)
 
 
-def _unfinished_set_aside(stage: Path) -> Path | None:
-    """A ``native-partial-<n>`` folder whose move an earlier run did not finish."""
-    return next((path for path in sorted(stage.glob("native-partial-*")) if (path / _SET_ASIDE_PENDING).exists()), None)
+def _unfinished_set_aside(stage: Path) -> tuple[Path, str] | None:
+    """A set-aside folder whose move an earlier run did not finish, and the tool its files are of."""
+    for tool, name in _SET_ASIDE_NAMES.items():
+        for path in sorted(stage.glob(f"{name}-*")):
+            if (path / _SET_ASIDE_PENDING).exists():
+                return path, tool
+    return None
 
 
-def native_output_on_disk(stage: Path, extract_dir: Path) -> bool:
-    """Whether ``stage`` holds files only the built-in readers write, or a move of them that did not finish.
+def earlier_output(stage: Path, extract_dir: Path, checkpoint: Mapping[str, object]) -> str:
+    """The tool whose files must leave ``extract_dir`` before Sleuth Kit writes there; ``""`` for its own, or for none.
 
-    Sleuth Kit writes none of these: the deleted-record sweep folder (``_deleted_mft/``) or tagged names
-    (``~mft<n>``) at the top of ``extract_dir``, the FAT entry log or the MFT copy in ``_system``, the E01 catalog,
-    the list of reused deleted files, the on-demand tree records and an ADS map whose ``source_id`` is the built-in one.
+    The stage record decides. ``TOOL_UNKNOWN``: it names no tool, or it names Sleuth Kit although records only the
+    built-in readers write lie beside it (an earlier version let both write into one folder). The names in the tree
+    say nothing: both write deleted files to ``_deleted_mft``.
     """
-    if _unfinished_set_aside(stage) is not None:
-        return True
-    if any((stage / name).exists() for name in _NATIVE_ONLY_STAGE_RECORDS):
-        return True
-    if any((stage / SYSTEM_DIR_NAME / name).exists() for name in _NATIVE_SYSTEM_RECORDS):
-        return True
-    if _native_ads_map(stage / ADS_MAP_NAME):
-        return True
-    if not extract_dir.is_dir():
-        return False
-    with os.scandir(extract_dir) as entries:
-        return any(entry.name == DELETED_SWEEP_DIR or "~mft" in entry.name for entry in entries)
+    unfinished = _unfinished_set_aside(stage)
+    if unfinished is not None:
+        return unfinished[1]
+    built_in_records = _has_built_in_records(stage)
+    if not built_in_records and not holds_extracted_files(stage, extract_dir):
+        return ""
+    tool = recorded_tool(checkpoint)
+    if tool == SLEUTH_KIT:
+        return TOOL_UNKNOWN if built_in_records else ""
+    return tool
 
 
-def _native_ads_map(path: Path) -> bool:
+def _has_built_in_records(stage: Path) -> bool:
+    return (
+        any((stage / name).exists() for name in _BUILT_IN_RECORDS)
+        or any((stage / SYSTEM_DIR_NAME / name).exists() for name in (FAT_ENTRY_LOG_NAME, "MFT.bin"))
+        or _built_in_ads_map(stage / ADS_MAP_NAME)
+    )
+
+
+def _built_in_ads_map(path: Path) -> bool:
     if not path.is_file():
         return False
     try:
         return read_member(path, "source_id") == NATIVE_ADS_SOURCE_ID
-    except (OSError, ValueError):
+    except (OSError, ValueError, KeyError):
         return False
 
 
-def set_aside_native_output(stage: Path, extract_dir: Path) -> list[str]:
-    """Move what the built-in readers left for ``extract_dir`` to ``native-partial-<n>`` in ``stage``.
+def set_aside_earlier_output(stage: Path, extract_dir: Path, tool: str) -> list[str]:
+    """Move the files of ``tool`` in ``extract_dir``, and the stage records about them, to a new folder in ``stage``.
 
-    Called before Sleuth Kit writes into ``extract_dir``. The built-in readers name deleted files differently
-    (``_deleted_mft/``, ``~mft<n>``) and keep the entry log of lost FAT files, a catalog and on-demand tree records
-    beside the folder; left in place, all would be read as part of the Sleuth Kit tree. A move an earlier run did not
-    finish is completed in the same folder. The returned warning names where they went.
+    Called before Sleuth Kit writes into ``extract_dir``: files and records of two tools would be read as one tree.
+    A move an earlier run did not finish is completed in the same folder. The returned warning names where they went.
     """
-    aside = _unfinished_set_aside(stage)
-    moving = [stage / name for name in _NATIVE_STAGE_RECORDS if (stage / name).exists()]
+    unfinished = _unfinished_set_aside(stage)
+    moving = [stage / name for name in _STAGE_RECORDS if (stage / name).exists()]
     if extract_dir.is_dir() and next(extract_dir.iterdir(), None) is not None:
         moving.insert(0, extract_dir)
-    if not moving and aside is None:
+    if not moving and unfinished is None:
         return []
     stop_lazy_tree(extract_dir)
+    whose = "내장 판독기가 추출한" if tool == BUILT_IN_READER else "어느 도구가 추출했는지 기록으로 알 수 없는 이전"
     try:
-        if aside is None:
-            aside = next(path for number in itertools.count(1) if not (path := stage / f"native-partial-{number}").exists())
+        if unfinished is not None:
+            aside = unfinished[0]
+        else:
+            name = _SET_ASIDE_NAMES[tool]
+            aside = next(path for number in itertools.count(1) if not (path := stage / f"{name}-{number}").exists())
             aside.mkdir()
             (aside / _SET_ASIDE_PENDING).write_bytes(b"")
         for path in moving:
@@ -205,8 +235,7 @@ def set_aside_native_output(stage: Path, extract_dir: Path) -> list[str]:
         (aside / _SET_ASIDE_PENDING).unlink()
     except OSError as exc:
         raise E01ExtractionError(
-            f"내장 판독기가 추출한 파일을 옮기지 못해 외부 도구로 추출하지 않았습니다({exc}). "
-            f"다른 출력 폴더를 지정하세요: {extract_dir}"
+            f"{whose} 파일을 옮기지 못해 외부 도구로 추출하지 않았습니다({exc}). 다른 출력 폴더를 지정하세요: {extract_dir}"
         ) from exc
     extract_dir.mkdir(exist_ok=True)
-    return [f"내장 판독기가 추출한 파일은 외부 도구의 결과와 섞이지 않도록 {aside}에 옮기고 외부 도구로 처음부터 다시 추출했습니다."]
+    return [f"{whose} 파일은 외부 도구의 결과와 섞이지 않도록 {aside}에 옮기고 외부 도구로 처음부터 다시 추출했습니다."]

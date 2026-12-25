@@ -4,7 +4,7 @@ import type { RunListItem } from "../api/runs";
 import { isMacPlatform, keyLabel } from "../shortcuts";
 import { resetAppStore, useAppStore } from "../state/store";
 import { CasePickerCombobox } from "./CasePickerCombobox";
-import { casePickerOptions, moveActiveIndex, shortDateTime } from "./casePicker";
+import { casePickerOptions, caseStatusLabel, moveActiveIndex, shortDateTime } from "./casePicker";
 
 const runs: RunListItem[] = [
   {
@@ -38,6 +38,10 @@ describe("case picker model (review #5)", () => {
     expect(shortDateTime("2026-10-12T09:00:00Z", "utc")).toBe("2026-10-12 09:00");
     expect(shortDateTime("2026-10-12T09:00:00Z", "Asia/Seoul")).toBe("2026-10-12 18:00");
     expect(casePickerOptions(runs, "Asia/Seoul")[0]?.date).toBe("2026-10-12 18:00");
+  });
+
+  it("names a run that left something out in Korean", () => {
+    expect(caseStatusLabel("partial")).toBe("일부 완료");
   });
 
   it("narrows by every search term against name, mode and run id", () => {
@@ -137,6 +141,19 @@ describe("case combobox (review #5)", () => {
     expect(search.getAttribute("aria-activedescendant")).toContain("mid33333");
     fireEvent.keyDown(search, { key: "Enter" });
     expect(useAppStore.getState().route).toMatchObject({ runId: "mid33333", collection: "intake" });
+  });
+
+  it("opens the first match the examiner saw when a poll reorders the list after typing", () => {
+    render(<CasePickerCombobox />);
+    const search = open();
+    fireEvent.change(search, { target: { value: "a" } });
+    expect(search.getAttribute("aria-activedescendant")).toContain("new22222");
+    const later = runs.map((run) =>
+      run.run_id === "old11111" ? { ...run, updated_at: "2026-10-20T09:00:00Z" } : run,
+    );
+    act(() => useAppStore.getState().setRuns(later as never));
+    fireEvent.keyDown(search, { key: "Enter" });
+    expect(useAppStore.getState().route).toMatchObject({ runId: "new22222" });
   });
 });
 

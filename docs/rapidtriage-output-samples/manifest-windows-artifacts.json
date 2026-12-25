@@ -553,7 +553,7 @@
                   "shm_policy": "rebuilt only in private working directory",
                   "journal_status": "absent",
                   "journal_reason": "",
-                  "journal_policy": "hot only when magic d9d505f920a163d7 and page records present; otherwise ignored, never copied"
+                  "journal_policy": "hot only when magic d9d505f920a163d7 and page records present; tried on a private copy, kept when sound"
                 }
               }
             ],
@@ -1699,7 +1699,7 @@
                   "shm_policy": "rebuilt only in private working directory",
                   "journal_status": "absent",
                   "journal_reason": "",
-                  "journal_policy": "hot only when magic d9d505f920a163d7 and page records present; otherwise ignored, never copied"
+                  "journal_policy": "hot only when magic d9d505f920a163d7 and page records present; tried on a private copy, kept when sound"
                 }
               },
               {
@@ -1753,7 +1753,7 @@
                   "shm_policy": "rebuilt only in private working directory",
                   "journal_status": "absent",
                   "journal_reason": "",
-                  "journal_policy": "hot only when magic d9d505f920a163d7 and page records present; otherwise ignored, never copied"
+                  "journal_policy": "hot only when magic d9d505f920a163d7 and page records present; tried on a private copy, kept when sound"
                 }
               }
             ],
@@ -1827,7 +1827,7 @@
                   "shm_policy": "rebuilt only in private working directory",
                   "journal_status": "absent",
                   "journal_reason": "",
-                  "journal_policy": "hot only when magic d9d505f920a163d7 and page records present; otherwise ignored, never copied"
+                  "journal_policy": "hot only when magic d9d505f920a163d7 and page records present; tried on a private copy, kept when sound"
                 }
               }
             ],
@@ -3065,7 +3065,7 @@
                   "shm_policy": "rebuilt only in private working directory",
                   "journal_status": "absent",
                   "journal_reason": "",
-                  "journal_policy": "hot only when magic d9d505f920a163d7 and page records present; otherwise ignored, never copied"
+                  "journal_policy": "hot only when magic d9d505f920a163d7 and page records present; tried on a private copy, kept when sound"
                 }
               }
             ],
@@ -3137,7 +3137,7 @@
                   "shm_policy": "rebuilt only in private working directory",
                   "journal_status": "absent",
                   "journal_reason": "",
-                  "journal_policy": "hot only when magic d9d505f920a163d7 and page records present; otherwise ignored, never copied"
+                  "journal_policy": "hot only when magic d9d505f920a163d7 and page records present; tried on a private copy, kept when sound"
                 }
               }
             ],
@@ -14688,12 +14688,13 @@
                 "correlation_targets": [],
                 "correlation_profile": {
                   "profile_version": "execution-group-correlation-v1",
-                  "status": "multi-signal-review-required",
-                  "independent_signal_type_count": 2,
+                  "status": "single-signal-correlation-required",
+                  "independent_signal_type_count": 1,
                   "source_format_count": 1,
                   "standalone_execution_claim_allowed": false,
                   "needs_review": true,
                   "blockers": [
+                    "execution-cross-artifact-correlation-required",
                     "source-artifact-validation-required"
                   ]
                 }
@@ -14922,11 +14923,7 @@
               "status_counts": [
                 {
                   "value": "single-signal-correlation-required",
-                  "count": 4
-                },
-                {
-                  "value": "multi-signal-review-required",
-                  "count": 1
+                  "count": 5
                 }
               ],
               "reportable_candidate_count": 0,

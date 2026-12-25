@@ -7,6 +7,7 @@ import hashlib
 import io
 import itertools
 import json
+import re
 import xml.etree.ElementTree as ET
 from collections.abc import Iterable, Mapping
 from pathlib import Path
@@ -474,9 +475,24 @@ def iter_json_rows(path: Path, stats: dict[str, object]) -> Iterable[tuple[int |
                 record_export_row_failure(stats, {"element": element, "error": "not a JSON object"})
     except (OSError, NotStreamable, *JSON_READ_ERRORS) as exc:
         record_export_read_error(stats, exc)
+        if (
+            isinstance(exc, json.JSONDecodeError)
+            and path.stat().st_size <= JSON_WHOLE_READ_BYTES
+            and _names_other_fields(exc.doc)
+        ):
+            stats["names_other_fields"] = True
 
 
 JSON_WHOLE_READ_BYTES = 4 * 1024 * 1024
+_JSON_KEY_RE = re.compile(r'"([^"\\]{1,60})"\s*:')
+
+
+def _names_other_fields(text: str) -> bool:
+    """Whether a text that is no JSON has keys, none of them of an event, like a translation file named ``stoppedEvent``.
+
+    Without a single key the file is damaged or empty and keeps its row and its error."""
+    keys = [normalize_key(key) for key in _JSON_KEY_RE.findall(text[:65536])]
+    return bool(keys) and EVENT_IDENTITY_KEYS.isdisjoint(keys)
 
 
 def _iter_json_lines(path: Path, stats: dict[str, object], encoding: str) -> Iterable[tuple[int, Mapping[str, object]]]:

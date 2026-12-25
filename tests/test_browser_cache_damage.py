@@ -431,6 +431,14 @@ class WebCacheRowTests(_Temp):
             decoded = webcache.decode_webcache(path)
             self.assertTrue(any("wrong checksum: rows may be missing" in text for text in decoded.limitations), decoded.limitations)
 
+    def test_a_database_no_page_was_written_to_is_no_error(self) -> None:
+        path = self.database([], {})
+        path.write_bytes(sealed(path.read_bytes()).replace(b"Containers", b"MSysXXXXXX", 1))
+        path.write_bytes(sealed(path.read_bytes()))
+        decoded = webcache.decode_webcache(path)
+        self.assertEqual([], decoded.errors)
+        self.assertTrue(any("wrote nothing here yet" in text for text in decoded.limitations), decoded.limitations)
+
     def test_unusable_databases_say_why(self) -> None:
         path = self.database([{"ContainerId": 1, "Name": "History"}], {1: []})
         image = path.read_bytes().replace(b"Containers", b"Kontainers", 1)

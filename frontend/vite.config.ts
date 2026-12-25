@@ -54,7 +54,35 @@ function consoleSourceStamp(): Plugin {
   };
 }
 
+/** WHY: with two copies of React in the bundle the first hook fails and the console never opens. */
+function oneReact(): Plugin {
+  return {
+    name: "rapidtriage-one-react",
+    apply: "build",
+    generateBundle(_options, bundle) {
+      const folders = new Map<string, Set<string>>([
+        ["react", new Set()],
+        ["react-dom", new Set()],
+      ]);
+      for (const output of Object.values(bundle)) {
+        if (output.type !== "chunk") continue;
+        for (const id of output.moduleIds) {
+          const [, folder, name] =
+            /^\0*(.*\/node_modules\/(react|react-dom))\/cjs\//.exec(id.replaceAll("\\", "/")) ?? [];
+          if (folder && name) folders.get(name)?.add(folder);
+        }
+      }
+      for (const [name, found] of folders)
+        if (found.size !== 1)
+          this.error(
+            `the bundle must hold one ${name}, found ${found.size}; install the packages again with npm ci: ${[...found].join(", ")}`,
+          );
+    },
+  };
+}
+
 export default defineConfig({
+  resolve: { dedupe: ["react", "react-dom"] },
   plugins: [
     {
       name: "console-feature-selectors",
@@ -71,6 +99,7 @@ export default defineConfig({
     },
     react(),
     consoleSourceStamp(),
+    oneReact(),
   ],
   base: "/v2/",
   build: {

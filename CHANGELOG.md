@@ -4,6 +4,18 @@
 
 ### Added
 
+- A browser or other SQLite database that was copied while a write was unfinished is read instead of
+  being refused as damaged. The unfinished write is undone on a private copy, and only when its journal
+  is shown to belong to that database; else the stored state is read. The row, the SQLite view, 처리 문제
+  and the report say which, with the row counts that differ. The evidence is not changed.
+- Network and application usage of `SRUDB.dat` (sent and received bytes per program and user) reaches
+  the timeline, the rule for large uploads and the tree. The check for unread evidence covers the whole
+  disk, not its first 20,000 files.
+- `--resume` keeps the results of an E01 or raw image with more than 5,000 files, and a case DB left by a
+  power failure is repaired instead of blocking every later run in that folder. Large disks start fewer
+  collector processes, and `--docs-index` no longer holds the text of all documents in memory.
+- An E01 whose disk could not be hashed at intake is reported as not hashed. A damaged start of an
+  exported event log is told, and documents of the user come before installed ones in the first look.
 - `scripts/public-image-eval.py` compares a Rapid run of a public disk image with Sleuth Kit
   and independent parsers in one command, and `scripts/public-nist-leakage-answers.py` checks
   a run of the NIST Data Leakage image against NIST's published answers: 196 of 274 items
@@ -1186,21 +1198,20 @@
   again). `around:` uses every time of the reference row (and warns past 256 separate windows), `gap:` says
   when more than 500 gaps were cut (`histogram.gaps_truncated`), and `data.<field>:` warns that letters
   outside A-Z keep their case.
-- Case search: every page of a search is cut from the candidates of its first page (the same scanned rows
-  and the same number of matches per source, kept in the cursor), so a page no longer repeats or skips rows
-  of the page before, also past the first 500 rows; the last page says when a source had more matches than
-  can be paged. A 1-2 character keyword that was looked up in only the first 200,000 documents now marks the
+- Case search: matches are ranked within every 500 of a source, and every page reads the rows the first page scanned
+  (kept in the cursor), so a page no longer repeats or skips rows of the page before, also past the first 500 rows. In a
+  search by review status, rows marked between two pages still move the pages after them.
+  A 1-2 character keyword that was looked up in only the first 200,000 documents now marks the
   documents source as partially searched.
 - Running again into the folder of an earlier run: a rebuilt `docs-extract`/`files-extract` manifest no longer lists every
   file as `destination-exists` and drops the earlier digests; the earlier copies move to `<folder>-previous-<n>` with
   their manifest rewritten to the moved paths (`moved_from`, `moved_to`), and fresh copies are hashed; a run without
   extraction leaves such a folder in place, with a warning, when it cannot be moved. Skipping only one
-  of the two extract tasks no longer copies both. A failed run renames the earlier run's summary, report and audit to
-  `…-previous-<n>`, so the folder
-  is not taken for that run's finished result. Before Sleuth Kit extracts an E01 or raw image into a folder the
-  built-in readers wrote (a failed or blocked attempt that wrote files, an earlier run, or a move that stopped part way;
-  found by its files as well as by the stage record), their files, `_system` entry log, stream copies and map, catalog,
-  reused-deleted list and on-demand tree records move to `native-partial-<n>`; a Sleuth Kit result stays where it is.
+  of the two extract tasks no longer copies both. Before Sleuth Kit extracts an E01 or raw image into a folder that holds
+  files of the built-in readers, these and the records about them move to `native-partial-<n>`; files whose tool no record
+  names move to `earlier-partial-<n>` and are called unknown. A Sleuth Kit result stays where it is.
+- The console refuses a new run into a folder with the results of a run that failed or was killed, as it does for a
+  finished one, unless overwriting is asked for.
   A queued or running job no longer shows the progress and outputs of the earlier run in its folder.
 - Checked against the published answers of the NIST "Data Leakage Case" (Windows 7), a run now also lists:
   what was in a Recycle Bin that has been emptied, Sticky Notes of Windows 7 (`StickyNotes.snt`),

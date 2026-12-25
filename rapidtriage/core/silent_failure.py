@@ -1,11 +1,15 @@
 from __future__ import annotations
 
 import fnmatch
+import re
 from collections.abc import Mapping, Sequence
 from dataclasses import dataclass
 from pathlib import Path
 
-MAX_TARGET_SCAN_FILES = 20_000
+from .files import iter_evidence_files
+
+# WHY: evidence size: a Windows 10 disk has 154,495 files and no event log, browser store or shortcut among its first 20,000.
+MAX_TARGET_SCAN_FILES = 2_000_000
 
 
 @dataclass(frozen=True)
@@ -13,6 +17,7 @@ class ArtifactTargetRule:
     kind: str
     patterns: tuple[str, ...]
     description: str
+    folders: tuple[str, ...] = ()
 
 
 ARTIFACT_TARGET_RULES: tuple[ArtifactTargetRule, ...] = (
@@ -33,8 +38,8 @@ ARTIFACT_TARGET_RULES: tuple[ArtifactTargetRule, ...] = (
     ),
     ArtifactTargetRule(
         "windows-execution",
-        ("amcache.hve", "ntuser.dat", "usrclass.dat", "system", "software", "sam", "*.reg"),
-        "실행 흔적이 남는 레지스트리 파일이 있는데 읽은 기록이 없습니다.",
+        ("amcache.hve", "ntuser.dat", "usrclass.dat", "system", "software", "sam", "*.reg", "srudb.dat"),
+        "실행 흔적이 남는 레지스트리 파일이나 SRUM DB가 있는데 읽은 기록이 없습니다.",
     ),
     ArtifactTargetRule(
         "windows-os-account",
@@ -43,17 +48,18 @@ ARTIFACT_TARGET_RULES: tuple[ArtifactTargetRule, ...] = (
     ),
     ArtifactTargetRule(
         "windows-search-index",
-        ("windows.edb", "srudb.dat", "*.edb"),
-        "Windows 검색 색인이나 SRUM DB가 있는데 읽은 기록이 없습니다.",
+        ("windows.edb", "windows.db"),
+        "Windows 검색 색인이 있는데 읽은 기록이 없습니다.",
     ),
     ArtifactTargetRule(
         "browser",
         (
-            "history", "places.sqlite", "cookies", "web data", "login data", "session storage", "local storage",
-            # WHY: Office has an index.dat in its Recent folder too; "history" and "cookies" cover the other stores of this name.
+            "history", "places.sqlite", "cookies", "web data", "login data",
+            # WHY: Office has an index.dat in its Recent folder too.
             "*/temporary internet files/*index.dat",
         ),
         "브라우저 저장소(Internet Explorer의 index.dat 포함)가 있는데 읽은 기록이 없습니다.",
+        folders=("session storage", "local storage"),
     ),
     ArtifactTargetRule(
         "recent-files",
@@ -61,6 +67,11 @@ ARTIFACT_TARGET_RULES: tuple[ArtifactTargetRule, ...] = (
         "최근 파일 흔적이 있는데 읽은 기록이 없습니다.",
     ),
 )
+
+
+_TARGET_PATTERNS = {pattern.lower() for rule in ARTIFACT_TARGET_RULES for pattern in rule.patterns}
+_TARGET_FOLDERS = {folder for rule in ARTIFACT_TARGET_RULES for folder in rule.folders}
+_TARGET_GLOB = re.compile("|".join(fnmatch.translate(pattern) for pattern in sorted(_TARGET_PATTERNS)))
 
 
 def build_silent_failure_report(
@@ -88,7 +99,7 @@ def build_silent_failure_report(
                 "target-inventory-truncated",
                 "warning",
                 f"scanned_file_count={target_inventory['scanned_file_count']}, max_files={MAX_TARGET_SCAN_FILES}",
-                f"대상 파일 목록이 {MAX_TARGET_SCAN_FILES}개에서 잘렸습니다: 이후 파일의 산출물 누락은 점검되지 않았습니다.",
+                f"대상 파일 목록이 {MAX_TARGET_SCAN_FILES:,}개에서 잘렸습니다: 이후 파일의 산출물 누락은 점검되지 않았습니다.",
             )
         )
 
@@ -125,14 +136,11 @@ def inventory_target_files(root: Path) -> dict[str, object]:
     scanned = 0
     truncated = False
     try:
-        iterator = root.rglob("*") if root.is_dir() else iter([root])
-        for path in iterator:
-            if not path.is_file():
-                continue
+        for path in iter_evidence_files(root) if root.is_dir() else [root]:
             scanned += 1
             normalized = normalize_path(path)
-            for rule in ARTIFACT_TARGET_RULES:
-                if matches_any(normalized, rule.patterns):
+            for rule in ARTIFACT_TARGET_RULES if _may_match(normalized) else ():
+                if matches_any(normalized, rule.patterns, rule.folders):
                     counts[rule.kind] += 1
                     if len(samples[rule.kind]) < 5:
                         samples[rule.kind].append(str(path))
@@ -296,10 +304,20 @@ def normalize_path(path: Path) -> str:
     return str(path).replace("\\", "/").lower()
 
 
-def matches_any(value: str, patterns: Sequence[str]) -> bool:
+def _may_match(value: str) -> bool:
+    """Whether any rule can match, found with one expression for the many files that no rule names."""
     parts = value.split("/")
+    return bool(_TARGET_GLOB.match(parts[-1]) or _TARGET_GLOB.match(value)) or not _TARGET_FOLDERS.isdisjoint(parts[:-1])
+
+
+def matches_any(value: str, patterns: Sequence[str], folders: Sequence[str] = ()) -> bool:
+    """Whether the file name or the whole path has one of ``patterns``, or a folder above the file one of the names in ``folders``."""
+    parts = value.split("/")
+    # WHY: a macOS disk keeps System/ and a Linux one etc/security/; as folder names they were taken for registry evidence.
+    if not set(folders).isdisjoint(parts[:-1]):
+        return True
     for pattern in patterns:
         normalized = pattern.lower()
-        if fnmatch.fnmatch(parts[-1], normalized) or fnmatch.fnmatch(value, normalized) or normalized in parts:
+        if fnmatch.fnmatch(parts[-1], normalized) or fnmatch.fnmatch(value, normalized):
             return True
     return False

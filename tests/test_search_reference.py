@@ -239,23 +239,21 @@ class CaseSearchReferenceTests(unittest.TestCase):
         self.assertEqual(len(shown), pools[0])
         self.assertGreater(len(limits), 2)
 
-    def test_pages_past_the_stable_window_are_cut_from_the_first_page_pool(self) -> None:
+    def test_pages_past_the_stable_window_show_every_match_once(self) -> None:
         self.import_texts([f"evil {index}" for index in range(12)])
         with mock.patch("rapidtriage.core.case_db.database.case_database.CASE_SEARCH_STABLE_WINDOW", 5):
             shown: list[tuple[str, str]] = []
-            pools: list[int] = []
             cursor = ""
-            while len(pools) < 30:
+            for _page in range(30):
                 result = self.search("evil", limit=2, cursor=cursor)
                 shown.extend((match["source"], match["target_id"]) for match in result["matches"])
-                pools.append(result["summary"]["total_returnable_count"])
                 cursor = result["summary"]["next_cursor"]
                 if not cursor:
                     break
-        self.assertEqual(set(pools), {15})
+        everything = self.search("evil", limit=500)["matches"]
+        self.assertGreater(len(everything), 3 * 5)
         self.assertEqual(len(shown), len(set(shown)))
-        self.assertEqual(len(shown), 15)
-        self.assertIn("출처마다 앞 5건까지만 페이지로 넘겨 볼 수 있어", " ".join(result["warnings"]))
+        self.assertEqual(set(shown), {(match["source"], match["target_id"]) for match in everything})
 
 
 class ScanLimitTests(unittest.TestCase):

@@ -25,7 +25,6 @@ import { useRunCaseLink } from "../case/caseLink";
 import { CardError, CardLoading } from "../dashboard/Card";
 import { PROBLEM_PREVIEW, ProblemsCard, SnapshotCard } from "../dashboard/caseCards";
 import { problemCount } from "../dashboard/overviewModel";
-import { getRunDetail } from "../dashboard/useDashboardData";
 import { formatCount } from "../grid/gridUtils";
 import { formatBytes } from "../tree/model/evidence";
 import { ErrorState } from "../views/ViewState";
@@ -116,23 +115,14 @@ export function ProcessPage() {
   const { analyses, loading: analysesLoading, unavailable, error: analysesError } = useAnalyses(runId);
   const now = useNow(isRunActive(currentRun));
   const plan = useRunPlan(runId ?? null, currentRun?.status);
-  const detailNeeded = Boolean(
-    runId && currentRun && currentRun.progress == null && !isRunActive(currentRun),
-  );
-  const detail = useQuery({
-    queryKey: ["run-detail", runId],
-    queryFn: () => getRunDetail(runId as string),
-    enabled: detailNeeded,
-  });
   if (!runId) return <p className="pane-empty">케이스를 먼저 선택하세요.</p>;
   const run = currentRun;
   const progress = run ? runProgressText(run) : "";
   const elapsed = run ? elapsedOf(run, now) : "—";
   const runStatus = normalizeRunStatus(run?.status);
   const active = isRunActive(run);
+  const errors = active ? (run?.progress?.error_count ?? undefined) : undefined;
   const retryable = RETRYABLE_RUN_STATUSES.has(runStatus);
-  const errorCount =
-    run?.progress?.error_count ?? (detailNeeded ? detail.data?.progress?.error_count : undefined);
   return (
     <section className="stage-page" aria-labelledby="process-run-title" data-testid="process-page">
       <section className="stage-section is-lead" aria-labelledby="process-run-title">
@@ -163,8 +153,12 @@ export function ProcessPage() {
                 <dd>{progress}</dd>
               </>
             ) : null}
-            <dt>오류</dt>
-            <dd data-testid="process-run-errors">{errorCount == null ? "—" : formatCount(errorCount)}</dd>
+            {errors === undefined ? null : (
+              <>
+                <dt>오류</dt>
+                <dd data-testid="process-run-errors">{formatCount(errors)}</dd>
+              </>
+            )}
           </dl>
         ) : null}
         {run ? <RunFailureNote run={run} /> : null}

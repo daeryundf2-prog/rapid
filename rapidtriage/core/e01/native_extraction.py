@@ -32,6 +32,7 @@ from ..e01_native import (
 )
 from ..e01_native.partitions import select_native_partition
 from .checkpoint import (
+    NATIVE_PARTITION_TOOL,
     build_e01_resume_status,
     build_tsk_recover_recovery_scope,
     set_checkpoint_stage,
@@ -371,7 +372,7 @@ def _native_tool_inputs(
 ) -> dict[str, object]:
     return {
         "mount_tool": "pyewf",
-        "partition_tool": "native-mbr-gpt",
+        "partition_tool": NATIVE_PARTITION_TOOL,
         "recovery_tool": _native_recovery_tool(engine_label),
         "recovery_scope": recovery_scope,
         "requested_start_sector": context.requested_start_sector,

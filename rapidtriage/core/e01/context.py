@@ -5,7 +5,7 @@ from __future__ import annotations
 from dataclasses import dataclass
 from pathlib import Path
 
-from .checkpoint import NATIVE_OUTPUT_PENDING
+from .checkpoint import EARLIER_OUTPUT_PENDING
 from .contract import E01_STAGE_CHECKPOINT_VERSION
 
 
@@ -24,8 +24,8 @@ class ExtractionContext:
     command_history: list[dict[str, object]]
     # WHY: start sector of the partition whose evidence files an earlier extraction left in extract_dir.
     earlier_start_sector: int | None = None
-    # WHY: whether the built-in readers wrote evidence copies into extract_dir (a failed attempt or an earlier run).
-    native_output: bool = False
+    # WHY: the tool whose evidence copies have to leave extract_dir before Sleuth Kit writes there; "" for none.
+    earlier_output: str = ""
 
     def checkpoint_payload(self, **fields: object) -> dict[str, object]:
         """A checkpoint of a run that has not completed yet, with the run's own ``fields``."""
@@ -37,6 +37,6 @@ class ExtractionContext:
             "segment_set_profile": self.segment_set_profile,
             "completed": False,
             "resume_ready": False,
-            **({NATIVE_OUTPUT_PENDING: True} if self.native_output else {}),
+            **({EARLIER_OUTPUT_PENDING: self.earlier_output} if self.earlier_output else {}),
             **fields,
         }
