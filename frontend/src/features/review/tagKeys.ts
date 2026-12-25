@@ -16,7 +16,9 @@ import { useAppStore } from "../../state/store";
 import {
   applyReviewAction,
   notifyReviewApplied,
+  refuseReplacedRun,
   rememberWrite,
+  replacementsOf,
   reviewTargetOf,
   storeNotice,
   verdictLabel,
@@ -143,6 +145,7 @@ async function toggleCaseTag(tag: CaseTag, runId: string, row: GridRow, place: M
   const label = has ? `${verdictLabel("tag", tag.name)} 해제` : verdictLabel("tag", tag.name);
   await recordMark({ runId, rows: [row], action: "tag", label, patch, place }, async () => {
     const handle = await tagHandle(runId);
+    refuseReplacedRun(runId, place.seen);
     const result = await postTagBatch(handle, runId, [reviewTarget], {
       ...(has ? { remove_tag_ids: [tag.id] } : { tag_ids: [tag.id] }),
       reviewer: currentReviewer(),
@@ -154,7 +157,7 @@ async function toggleCaseTag(tag: CaseTag, runId: string, row: GridRow, place: M
   });
   const now = useAppStore.getState();
   // WHY: verdict marks: Another case opened meanwhile can show a row with the same key.
-  if (now.route.runId === runId) {
+  if (now.route.runId === runId && replacementsOf(runId) === place.seen) {
     if (now.viewerRow && now.viewerRow.rowKey === row.rowKey)
       useAppStore.setState({ viewerRow: patch(now.viewerRow) });
     currentRowSource()?.patchRows?.([row.rowKey], patch);

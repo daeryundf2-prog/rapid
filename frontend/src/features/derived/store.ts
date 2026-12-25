@@ -56,13 +56,14 @@ interface DerivedState {
   /** Called right before the pane navigates to the sample's family grid. */
   rememberOrigin: (runId: string, ref: RowRef, origin: DerivedOrigin) => void;
   clearOrigin: () => void;
+  dropRun: (runId: string) => void;
 }
 
 export function originKey(runId: string, ref: Pick<RowRef, "collection" | "kind" | "locator">): string {
   return [runId, ref.collection, ref.kind ?? "", ref.locator].join("|");
 }
 
-export const useDerivedStore = create<DerivedState>()((set) => ({
+export const useDerivedStore = create<DerivedState>()((set, get) => ({
   selected: null,
   loadMore: null,
   focusRows: null,
@@ -80,6 +81,11 @@ export const useDerivedStore = create<DerivedState>()((set) => ({
   rememberOrigin: (runId, ref, origin) =>
     set({ active: { key: originKey(runId, ref), origin, context: null } }),
   clearOrigin: () => set({ active: null }),
+  dropRun: (runId) => {
+    const { selected, active } = get();
+    if (selected?.runId === runId) set({ selected: null });
+    if (active?.key.startsWith(`${runId}|`)) set({ active: null });
+  },
 }));
 
 /** The grid a route shows (filters, sort and the row itself excluded). */

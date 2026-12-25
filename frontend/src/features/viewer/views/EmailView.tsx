@@ -14,6 +14,7 @@ import { formatGridTime } from "../../../utils/time";
 import { mailTimeZone, UNTITLED_MAIL } from "../../grid/columns/mail";
 import { errorText } from "../useAsync";
 import { highlight, keywordPattern } from "./Highlight";
+import { Fact } from "./meta/Fact";
 import { RedactionNote } from "./RedactionNote";
 
 function formatBytes(value: number | undefined): string {
@@ -171,44 +172,29 @@ export function EmailView({ runId, preview, terms, onCopy, selection }: EmailVie
             <h3 className="viewer-subtitle">{highlight(message.subject || UNTITLED_MAIL, pattern)}</h3>
           ) : null}
           <dl className="viewer-dl">
-            <dt>보낸 사람</dt>
-            <dd>{message.from || "—"}</dd>
-            <dt>받는 사람</dt>
-            <dd>{message.to || "—"}</dd>
-            {message.cc ? (
-              <>
-                <dt>참조</dt>
-                <dd>{message.cc}</dd>
-              </>
-            ) : null}
+            <Fact term="보낸 사람">{message.from || "—"}</Fact>
+            <Fact term="받는 사람">{message.to || "—"}</Fact>
+            {message.cc ? <Fact term="참조">{message.cc}</Fact> : null}
             {/* 숨은 참조: who else got it, the first question of a leak case. */}
-            {message.bcc ? (
-              <>
-                <dt>숨은 참조</dt>
-                <dd>{message.bcc}</dd>
-              </>
-            ) : null}
-            <dt>날짜</dt>
-            <dd>
+            {message.bcc ? <Fact term="숨은 참조">{message.bcc}</Fact> : null}
+            <Fact term="날짜">
               {shownDate(message.date_iso) || message.date || "—"}{" "}
               {message.date_iso && message.date ? (
                 <small className="email-raw-date" title="Date 헤더 원문">
                   {message.date}
                 </small>
               ) : null}
-            </dd>
+            </Fact>
             {message.message_id ? (
-              <>
-                <dt>Message-ID</dt>
-                <dd className="mono">{message.message_id}</dd>
-              </>
+              <Fact term="Message-ID" className="mono">
+                {message.message_id}
+              </Fact>
             ) : null}
             {/* 어떻게 오갔는지: this message answers the one it names. */}
             {message.in_reply_to ? (
-              <>
-                <dt>답장 대상</dt>
-                <dd className="mono">{message.in_reply_to}</dd>
-              </>
+              <Fact term="답장 대상" className="mono">
+                {message.in_reply_to}
+              </Fact>
             ) : null}
           </dl>
           <pre className="viewer-pre email-body">

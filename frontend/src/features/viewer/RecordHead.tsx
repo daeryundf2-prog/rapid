@@ -11,7 +11,6 @@
 import { useState } from "react";
 import { DisabledReason } from "../../a11y";
 import { MiddlePath } from "../../components/MiddlePath";
-import type { GridRow } from "../../contracts/collection";
 import type { ViewerTarget } from "../../contracts/viewer";
 import { FILE_LEVEL_ONLY, type RecordHeadModel, type RecordOpen } from "./recordHeadModel";
 
@@ -30,7 +29,6 @@ export function resetRecordHeadFold(expanded = false) {
 export interface RecordHeadProps {
   model: RecordHeadModel;
   target: ViewerTarget;
-  row: GridRow | null;
   onOpen: (open: RecordOpen) => void;
 }
 

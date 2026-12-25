@@ -1,8 +1,5 @@
-import { mkdtempSync } from "node:fs";
-import { tmpdir } from "node:os";
-import { join } from "node:path";
 import { type APIRequestContext, expect, test } from "@playwright/test";
-import { HEADERS, TOKEN } from "./helpers";
+import { HEADERS, runSampleCase, TOKEN } from "./helpers";
 
 // Plan artifact-columns §5 "A": promote a record field from the column menu, sort its header on
 // the server (building → ready), and check the first row follows the server order. Skips when
@@ -29,15 +26,7 @@ let kind = "";
 let candidates: string[] = [];
 
 test.beforeAll(async ({ request }) => {
-  const outputDir = mkdtempSync(join(tmpdir(), "rt-v2-e2e-columns-"));
-  const created = await request.post("/api/sample-case/run", {
-    headers: HEADERS,
-    data: { output_dir: outputDir, overwrite: true, read_only: true },
-  });
-  if (created.status() !== 201) return;
-  const body = (await created.json()) as { run?: { run_id?: string } };
-  runId = body.run?.run_id ?? "";
-  if (!runId) return;
+  ({ runId } = await runSampleCase(request, "rt-v2-e2e-columns-"));
   const all = (await artifacts(request, runId, "limit=20")) ?? {};
   const kinds = Object.keys(all).filter((k) => (all[k]?.artifacts?.length ?? 0) >= 2);
   kind = kinds.includes("windows-prefetch") ? "windows-prefetch" : (kinds[0] ?? "");
@@ -53,10 +42,7 @@ test("promote a record field, sort it on the server (building → ready), first 
   page,
   request,
 }) => {
-  test.skip(
-    !runId || !kind || candidates.length === 0,
-    "sample case has no artifact kind with a sortable field",
-  );
+  test.skip(!kind || candidates.length === 0, "sample case has no artifact kind with a sortable field");
 
   await page.goto(`/v2/#token=${TOKEN}`);
   await page.evaluate(

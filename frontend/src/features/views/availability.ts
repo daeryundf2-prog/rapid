@@ -2,8 +2,6 @@ import type { CollectionId } from "../../contracts/collection";
 import { KEY_MAP } from "../../contracts/command";
 import { defaultExplorerView, type ExplorerView, THUMBNAIL_KINDS } from "../../router";
 
-export { THUMBNAIL_KINDS };
-
 export interface ViewDef {
   id: ExplorerView;
   label: string;

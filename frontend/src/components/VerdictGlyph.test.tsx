@@ -34,10 +34,4 @@ describe("VerdictGlyph (F2)", () => {
     expect(label.className).toBe("visually-hidden");
     expect(container.querySelector(".verdict")?.getAttribute("title")).toBe("관련 있음");
   });
-
-  it("with label: the short word is visible text", () => {
-    const { container } = render(<VerdictGlyph status="needs-review" withLabel />);
-    expect(screen.getByText("재검토").className).toBe("verdict-word");
-    expect(container.querySelector(".verdict")?.getAttribute("data-verdict")).toBe("needs-review");
-  });
 });

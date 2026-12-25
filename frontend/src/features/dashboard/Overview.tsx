@@ -13,7 +13,6 @@ import { useRehash } from "../case/IntegritySeal";
 import type { Seal } from "../case/integrity";
 import { ReasonButton } from "../case/ReasonButton";
 import { formatCount } from "../grid/gridUtils";
-import { reviewCount } from "../tree/model";
 import { UNKNOWN_COUNT } from "../tree/model/analysisCounts";
 import type { TreeModelNode } from "../tree/model/types";
 import {

@@ -6,20 +6,16 @@ import {
   type FormEvent,
   type KeyboardEvent,
   type UIEvent,
-  useCallback,
   useEffect,
   useLayoutEffect,
-  useMemo,
   useRef,
   useState,
 } from "react";
 import { announce, useRovingTabindex } from "../../../a11y";
-import type { HexRow } from "../../../api/viewer";
 import {
   BYTES_PER_ROW,
   byteAscii,
   byteHex,
-  bytesFromHexRows,
   formatOffset,
   hexCursorSentence,
   parseOffsetInput,
@@ -41,13 +37,10 @@ export interface HexViewProps {
   /** File size in bytes (preview/metadata). */
   size: number;
   highlight?: { offset?: number; length?: number };
-  /** Archive entries: no range API, render the preview's bounded rows only. */
-  staticRows?: HexRow[];
 }
 
-export function HexView({ runId, path, size: declaredSize, highlight, staticRows }: HexViewProps) {
-  const staticBytes = useMemo(() => (staticRows ? bytesFromHexRows(staticRows) : null), [staticRows]);
-  const size = staticBytes ? staticBytes.length : Math.max(0, declaredSize);
+export function HexView({ runId, path, size: declaredSize, highlight }: HexViewProps) {
+  const size = Math.max(0, declaredSize);
   const totalRows = rowCountForSize(size);
   const scrollRef = useRef<HTMLDivElement>(null);
   const gridRef = useRef<HTMLDivElement>(null);
@@ -94,47 +87,35 @@ export function HexView({ runId, path, size: declaredSize, highlight, staticRows
   const contentHeight = scaled ? MAX_SCROLL_PX : naturalHeight;
   const maxFirstRow = Math.max(0, totalRows - visibleRows);
 
-  const firstRowFromScroll = useCallback(
-    (top: number) => {
-      if (!scaled) return Math.min(maxFirstRow, Math.max(0, Math.floor(top / HEX_ROW_HEIGHT)));
-      const range = Math.max(1, contentHeight - viewport);
-      return Math.min(maxFirstRow, Math.max(0, Math.round((top / range) * maxFirstRow)));
-    },
-    [scaled, maxFirstRow, contentHeight, viewport],
-  );
+  const firstRowFromScroll = (top: number) => {
+    if (!scaled) return Math.min(maxFirstRow, Math.max(0, Math.floor(top / HEX_ROW_HEIGHT)));
+    const range = Math.max(1, contentHeight - viewport);
+    return Math.min(maxFirstRow, Math.max(0, Math.round((top / range) * maxFirstRow)));
+  };
 
-  const scrollForRow = useCallback(
-    (row: number) => {
-      if (!scaled) return row * HEX_ROW_HEIGHT;
-      const range = Math.max(1, contentHeight - viewport);
-      return maxFirstRow ? (row / maxFirstRow) * range : 0;
-    },
-    [scaled, contentHeight, viewport, maxFirstRow],
-  );
+  const scrollForRow = (row: number) => {
+    if (!scaled) return row * HEX_ROW_HEIGHT;
+    const range = Math.max(1, contentHeight - viewport);
+    return maxFirstRow ? (row / maxFirstRow) * range : 0;
+  };
 
   const firstRow =
     scaled && Math.abs(scrollTop - placed.top) < 1
       ? Math.min(maxFirstRow, placed.row)
       : firstRowFromScroll(scrollTop);
 
-  const scrollToFirstRow = useCallback(
-    (row: number) => {
-      const clamped = Math.min(maxFirstRow, Math.max(0, row));
-      const top = scrollForRow(clamped);
-      if (scrollRef.current) scrollRef.current.scrollTop = top;
-      setScrollTop(top);
-      setPlaced({ top, row: clamped });
-    },
-    [maxFirstRow, scrollForRow],
-  );
+  const scrollToFirstRow = (row: number) => {
+    const clamped = Math.min(maxFirstRow, Math.max(0, row));
+    const top = scrollForRow(clamped);
+    if (scrollRef.current) scrollRef.current.scrollTop = top;
+    setScrollTop(top);
+    setPlaced({ top, row: clamped });
+  };
 
-  const ensureRowVisible = useCallback(
-    (row: number) => {
-      if (row < firstRow) scrollToFirstRow(row);
-      else if (row > firstRow + visibleRows - 2) scrollToFirstRow(row - visibleRows + 2);
-    },
-    [firstRow, visibleRows, scrollToFirstRow],
-  );
+  const ensureRowVisible = (row: number) => {
+    if (row < firstRow) scrollToFirstRow(row);
+    else if (row > firstRow + visibleRows - 2) scrollToFirstRow(row - visibleRows + 2);
+  };
 
   // Put the highlighted offset in view on mount.
   // biome-ignore lint/correctness/useExhaustiveDependencies: mount-only scroll to the highlight
@@ -151,7 +132,7 @@ export function HexView({ runId, path, size: declaredSize, highlight, staticRows
     hits: visibleHits,
     error: readError,
     retry: readAgain,
-  } = useHexChunks(runId, path, size, staticBytes, renderStart, renderEnd);
+  } = useHexChunks(runId, path, size, renderStart, renderEnd);
   const hitByOffset = new Map<number, SignatureHit>();
   for (const hit of visibleHits) for (let i = 0; i < hit.length; i++) hitByOffset.set(hit.offset + i, hit);
 
@@ -249,7 +230,6 @@ export function HexView({ runId, path, size: declaredSize, highlight, staticRows
   // first rendered row while the cursor is scrolled out of the window). Keys stay with the
   // grid's byte-level handler above; focusing a row (click, Tab) moves the cursor onto it.
   const roving = useRovingTabindex(gridRef, {
-    orientation: "vertical",
     itemSelector: ".hex-row",
     onActiveChange: (_index, element) => {
       const row = Number(element?.dataset.row);
@@ -299,9 +279,7 @@ export function HexView({ runId, path, size: declaredSize, highlight, staticRows
           </span>
           <span>값 {typeof cursorValue === "number" ? `0x${byteHex(cursorValue)}` : "—"}</span>
           <span>문자 {typeof cursorValue === "number" ? byteAscii(cursorValue) : "—"}</span>
-          <span>
-            크기 {size.toLocaleString("ko-KR")}바이트{staticBytes ? " (미리보기 범위만)" : ""}
-          </span>
+          <span>크기 {size.toLocaleString("ko-KR")}바이트</span>
         </span>
         <button
           type="button"

@@ -23,27 +23,18 @@ import {
   timeWindow,
 } from "../filters/rowConditions";
 import { useGridLocalStore } from "../grid/adapter";
-import { installFetch, jsonResponse, mockLayout, queryWrapper, resetGridStore } from "../grid/testSupport";
+import {
+  installFetch,
+  jsonResponse,
+  mockLayout,
+  queryWrapper,
+  resetGridStore,
+  gridRow as row,
+} from "../grid/testSupport";
 import { clusterRows } from "./geo";
 import { MapView } from "./MapView";
 
 const f = (patch: Partial<FilterState>): FilterState => ({ ...EMPTY_FILTERS, ...patch });
-
-function row(partial: Partial<GridRow> & { rowKey: string }): GridRow {
-  return {
-    ref: { collection: "artifacts", locator: partial.rowKey },
-    title: partial.rowKey,
-    sourcePath: null,
-    timestamp: null,
-    artifactType: null,
-    provider: null,
-    sha256: null,
-    reviewStatus: null,
-    tags: [],
-    fields: {},
-    ...partial,
-  };
-}
 
 let restoreLayout: () => void = () => {};
 

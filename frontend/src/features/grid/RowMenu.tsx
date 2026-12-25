@@ -203,10 +203,9 @@ export function RowMenu({ id, anchor, context, onClose, onDisabled }: RowMenuPro
   /** The first verdict entry: the 판정 대상 heading goes above it. */
   const firstScoped = entries.findIndex((entry) => entry.scoped);
 
-  const move = (delta: number, from: HTMLElement) => {
+  const focusEntry = (pick: (index: number, count: number) => number, from: HTMLElement) => {
     const nodes = Array.from(ref.current?.querySelectorAll<HTMLElement>("[role=menuitem]") ?? []);
-    const index = nodes.indexOf(from);
-    nodes[(index + delta + nodes.length) % nodes.length]?.focus();
+    nodes.at(pick(nodes.indexOf(from), nodes.length))?.focus();
   };
 
   return (
@@ -225,13 +224,16 @@ export function RowMenu({ id, anchor, context, onClose, onDisabled }: RowMenuPro
           onClose();
         } else if (event.key === "ArrowDown") {
           event.preventDefault();
-          move(1, target);
+          focusEntry((index, count) => (index + 1) % count, target);
         } else if (event.key === "ArrowUp") {
           event.preventDefault();
-          move(-1, target);
+          focusEntry((index) => index - 1, target);
         } else if (event.key === "Home") {
           event.preventDefault();
-          move(-1000, target);
+          focusEntry(() => 0, target);
+        } else if (event.key === "End") {
+          event.preventDefault();
+          focusEntry(() => -1, target);
         }
       }}
     >

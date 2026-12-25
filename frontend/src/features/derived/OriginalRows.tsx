@@ -1,13 +1,8 @@
 import { useQuery } from "@tanstack/react-query";
 import { type KeyboardEvent, type RefObject, useEffect } from "react";
 import type { Route } from "../../router";
-import {
-  type DerivedRow,
-  type DerivedSample,
-  type DerivedTableId,
-  errorText,
-  fetchDerivedValueRows,
-} from "./api";
+import { errorText } from "../viewer/useAsync";
+import { type DerivedRow, type DerivedSample, type DerivedTableId, fetchDerivedValueRows } from "./api";
 import { DerivedGraph } from "./DerivedGraph";
 import { useDerivedStore } from "./store";
 import { sampleLabel } from "./tables";

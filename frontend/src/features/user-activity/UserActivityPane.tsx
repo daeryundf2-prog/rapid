@@ -9,14 +9,11 @@ import {
   USER_ACTIVITY_COLUMNS,
   userCellTooltip,
 } from "../grid/columns/userActivityColumns";
+import { errorText } from "../viewer/useAsync";
 import { ErrorState } from "../views/ViewState";
 import { fetchUserActivityRows, fetchUserActivitySummary, userActivitySummaryKey } from "./api";
 import { EmptyRowsNote, PagedRowsNote, UnreadableOutputsNote, usePagedRows } from "./pagedRows";
 import "../derived/derived.css";
-
-function errorText(error: unknown): string {
-  return error instanceof Error ? error.message : "사용자 행위를 불러오지 못했습니다";
-}
 
 export function UserActivityPane() {
   const { route, navigate } = useRoute();

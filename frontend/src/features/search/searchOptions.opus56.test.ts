@@ -35,6 +35,8 @@ describe("search options reach the request (B1)", () => {
     await page("급여대장", {
       mode: "fuzzy",
       fuzzyDistance: 2,
+      sources: ["documents"],
+      hideKnownGood: true,
       extensions: ["pdf"],
       pathContains: "Users/a",
       proximityWindow: 5,
@@ -42,7 +44,11 @@ describe("search options reach the request (B1)", () => {
       keywordPacks: ["pii", "exfiltration"],
     });
     const params = paramsOf(calls[0]?.url);
+    expect(params.getAll("keyword")).toEqual(["급여대장"]);
+    expect(params.get("search_mode")).toBe("fuzzy");
     expect(params.get("fuzzy_distance")).toBe("2");
+    expect(params.getAll("source")).toEqual(["documents"]);
+    expect(params.get("hide_known_good")).toBe("true");
     expect(params.getAll("extension")).toEqual(["pdf"]);
     expect(params.get("path_contains")).toBe("Users/a");
     expect(params.get("proximity_window")).toBe("5");

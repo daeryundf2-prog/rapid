@@ -13,6 +13,7 @@
 import type { GridRow } from "../../contracts/collection";
 import { type BatchAction, optimisticPatch, restoredPatch } from "../grid/reviewActions/marks";
 import { markAddress, reviewTargetOf } from "../grid/reviewActions/rowTargets";
+import { refuseReplacedRun, replacementsOf } from "../grid/reviewActions/store";
 import { type ExpectedVersions, ReviewConflictError } from "../grid/reviewActions/write";
 import { currentVersion, resolvePin, trackReviewWrite } from "./markVersions";
 
@@ -101,6 +102,12 @@ export function undoEntries(): Outcome[] {
   return items.map((item) => item.outcome);
 }
 
+/** WHY: verdict undo: after a re-import another record can sit where a mark of `runId` was made: Z reaches none of them. */
+export function dropRunMarks(runId: string): void {
+  items = items.filter((item) => item.runId !== runId);
+  for (const key of rowStates.keys()) if (key.startsWith(`${runId}|`)) rowStates.delete(key);
+}
+
 export function resetUndoLog(): void {
   items = [];
   tail = null;
@@ -173,11 +180,13 @@ function barrier(runId: string, action: BatchAction, label: string, blocked: str
 export function recordRemoteMark(runId: string): (entry?: UndoEntry | null) => void {
   const item = addItem(runId, []);
   const turn = takeTurn(runId, []);
+  const seen = replacementsOf(runId);
   return (entry = barrier(runId, "tag", "", ANSWER_LOST_UNDO_REASON)) => {
-    entry?.before.forEach((row, index) => {
-      const after = entry.after[index];
-      if (after) rememberState(runId, row, after);
-    });
+    if (replacementsOf(runId) === seen)
+      entry?.before.forEach((row, index) => {
+        const after = entry.after[index];
+        if (after) rememberState(runId, row, after);
+      });
     item.answer(entry);
     turn.leave();
   };
@@ -241,6 +250,8 @@ function forgetStates(runId: string, rows: readonly GridRow[]): void {
 export interface MarkPlace {
   readonly item: Item;
   readonly turn: Turn;
+  /** WHY: verdict undo: `replacementsOf` the run at the key press: a mark of an earlier import is not written. */
+  readonly seen: number;
   /** WHY: verdict undo: `recordMark` has it: it answers the item. */
   taken: boolean;
   /** WHY: verdict undo: Nothing was written (no effect once taken). */
@@ -255,6 +266,7 @@ export function reserveMark(runId: string, rows: readonly GridRow[]): MarkPlace 
   const place: MarkPlace = {
     item,
     turn,
+    seen: replacementsOf(runId),
     taken: false,
     cancel: () => {
       if (place.taken) return;
@@ -287,16 +299,21 @@ export async function recordMark<T extends object>(
   const { runId, rows, action, label, focusKey = null } = mark;
   const place = mark.place ?? reserveMark(runId, rows);
   place.taken = true;
-  const { item, turn } = place;
+  const { item, turn, seen } = place;
   const blocked =
     mark.blocked ??
     (rows.some((row) => row.fields.reviewStateUnknown === true) ? UNKNOWN_STATE_UNDO_REASON : undefined);
   try {
     if (turn.ahead) await turn.ahead;
+    refuseReplacedRun(runId, seen);
     const before = rows.map((row) => storedRow(runId, row, turn.unsettled.has(stateKey(runId, row.rowKey))));
     // WHY: verdict undo: Marks pressed while this one is being saved start from here when it is not saved.
     if (!blocked) for (const row of before) rememberState(runId, row, row);
     const result = await write();
+    if (replacementsOf(runId) !== seen) {
+      item.answer(null);
+      return result;
+    }
     if (blocked) {
       forgetStates(runId, rows);
       item.answer(barrier(runId, action, label, blocked));
@@ -346,9 +363,11 @@ export async function undoLastMark(
   if (!item) throw new Error(NOTHING_TO_UNDO_REASON);
   item.claimed = true;
   const turn = takeTurn(runId, item.keys);
+  const seen = replacementsOf(runId);
   try {
     if (turn.ahead) await turn.ahead;
     if (item.outcome === undefined) await item.answered;
+    refuseReplacedRun(runId, seen);
     const entry = item.outcome;
     if (!entry) throw new Error(NOT_SAVED_UNDO_REASON);
     const newer = items.slice(items.indexOf(item) + 1);
@@ -356,6 +375,7 @@ export async function undoLastMark(
       throw new Error(NEWER_UNDO_FAILED_REASON);
     const { text, kept } = await restore(entry);
     items = items.filter((other) => other !== item);
+    if (replacementsOf(runId) !== seen) return text;
     if (kept > 0) forgetStates(runId, entry.before);
     else
       entry.before.forEach((row, index) => {

@@ -24,7 +24,6 @@ function tree(loadChildren: (id: string, after: string | null) => Promise<Explor
       loadChildren={loadChildren}
       selectedId={null}
       onOpen={() => {}}
-      resetKey="r"
     />,
   );
   const root = screen.getByRole("treeitem", { name: "root" });

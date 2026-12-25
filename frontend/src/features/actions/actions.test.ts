@@ -1,23 +1,13 @@
 import { describe, expect, it } from "vitest";
 import type { GridRow } from "../../contracts/collection";
+import { makeRow } from "../grid/columns/common";
 import { relatedSelection, relationReason, rowsSelection, type SelectionProfile } from "./actionApi";
 import { spanText, summarize } from "./summary";
 
-function row(partial: Partial<GridRow> & Pick<GridRow, "ref">): GridRow {
-  return {
-    rowKey: `${partial.ref.collection}:${partial.ref.locator}`,
-    title: "행",
-    sourcePath: null,
-    timestamp: null,
-    artifactType: null,
-    provider: null,
-    sha256: null,
-    reviewStatus: null,
-    tags: [],
-    fields: {},
-    ...partial,
-  };
-}
+const row = (partial: Partial<GridRow> & Pick<GridRow, "ref">): GridRow => ({
+  ...makeRow(partial.ref, { title: "행" }),
+  ...partial,
+});
 
 describe("action selections", () => {
   it("a timeline row anchors on the server; other rows send their own time or path", () => {

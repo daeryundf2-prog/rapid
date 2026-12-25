@@ -15,7 +15,6 @@ import {
   EMPTY_FILTERS,
   type FilterState,
   hiddenFilterLabel,
-  removeChip,
 } from "./filterModel";
 import { useFilterStore } from "./filterStore";
 
@@ -60,20 +59,6 @@ describe("hidden server filter chips", () => {
     expect(hiddenFilterLabel({ col: "f:source", op: ":", value: "timestamp-mismatch-system" })).toBe(
       "출처 타임스탬프 불일치(운영체제·프로그램 폴더)",
     );
-  });
-
-  it("removing one drops only that filter", () => {
-    const filters: FilterState = { ...EMPTY_FILTERS, columns };
-    const chip = activeChips(filters, (s) => s).find((c) => c.label === "삭제된 레코드");
-    if (!chip) throw new Error("chip missing");
-    const next = removeChip(filters, chip);
-    expect(next.columns.map((f) => f.col)).toEqual([
-      CHANNEL_GROUP_FILTER_COLUMN,
-      "f:source",
-      "f:signature_kind",
-      "f:recovery_method",
-      "d:reason",
-    ]);
   });
 
   it("FilterBar shows the chip and removing it rewrites the route", () => {

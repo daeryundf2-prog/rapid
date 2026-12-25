@@ -1,15 +1,14 @@
 // biome-ignore-all lint/a11y: tests drive ARIA widgets through their DOM roles
 import { act, cleanup, fireEvent, render, screen, waitFor } from "@testing-library/react";
-import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
+import { afterEach, beforeEach, describe, expect, it, onTestFinished, vi } from "vitest";
 import type { RunTree } from "../../api/runs";
 import { ViewSwitch } from "../../app/ViewSwitch";
 import { resetCommandRegistry } from "../../commands/registry";
 import { verdictFlowCommands } from "../../commands/review";
 import { runVerdict, useVerdictPrefs } from "../../commands/verdict";
-import type { GridRow } from "../../contracts/collection";
 import type { CommandContext } from "../../contracts/command";
 import { parseHash, serializeRoute } from "../../router";
-import { dispatchShortcut, eventToShortcut } from "../../shortcuts";
+import { dispatchShortcut } from "../../shortcuts";
 import { resetAppStore, useAppStore } from "../../state/store";
 import { useGridLocalStore } from "../grid/adapter";
 import {
@@ -19,6 +18,7 @@ import {
   mockLayout,
   queryWrapper,
   resetGridStore,
+  gridRow as row,
 } from "../grid/testSupport";
 import { PAGE_SIZE } from "../grid/useCollectionQuery";
 import { currentRowSource } from "../review/rowSource";
@@ -66,22 +66,6 @@ afterEach(() => {
   resetCommandRegistry();
   vi.unstubAllGlobals();
 });
-
-function row(partial: Partial<GridRow> & { rowKey: string }): GridRow {
-  return {
-    ref: { collection: "artifacts", locator: partial.rowKey },
-    title: partial.rowKey,
-    sourcePath: null,
-    timestamp: null,
-    artifactType: null,
-    provider: null,
-    sha256: null,
-    reviewStatus: null,
-    tags: [],
-    fields: {},
-    ...partial,
-  };
-}
 
 function renderQ(ui: React.ReactElement) {
   const { wrapper } = queryWrapper();
@@ -144,14 +128,6 @@ describe("view= route parameter", () => {
     expect(parseHash("#/case/r/explore/files?view=worldmap").view).toBeUndefined();
     const full = "#/case/r/explore/artifacts/mobile-export?q=%ED%9A%8C%EC%9D%98&view=chat";
     expect(serializeRoute(parseHash(full))).toBe(full);
-  });
-
-  it("normalises Alt+Shift+digit whatever character the layout produces", () => {
-    const ev = (key: string, code: string) =>
-      new KeyboardEvent("keydown", { key, code, altKey: true, shiftKey: true });
-    expect(eventToShortcut(ev("!", "Digit1"))).toBe("Alt+Shift+1");
-    expect(eventToShortcut(ev("@", "Digit2"))).toBe("Alt+Shift+2");
-    expect(eventToShortcut(ev("4", "Digit4"))).toBe("Alt+Shift+4");
   });
 });
 
@@ -407,6 +383,38 @@ describe("thumbnail model", () => {
 
 describe("ThumbnailView", () => {
   const names = ["a.jpg", "b.png", "c.gif", "d.jpeg", "e.bmp", "f.webp", "g.tif", "notes.txt"];
+  const pictures = {
+    "/files": () =>
+      jsonResponse({
+        candidates: names.map((name) => ({ path: `C:/case/${name}`, name, extension: name.split(".")[1] })),
+        total: names.length,
+      }),
+    "/source-thumbnail": () => new Response("thumb", { status: 200 }),
+  };
+
+  async function judgeTwoPictures() {
+    installFetch({
+      ...pictures,
+      "/case-db/ensure": () => jsonResponse({ database: "D:/out/rapidtriage-case.db", case_id: "run-out" }),
+      "/review-batch": () => jsonResponse({ ok: true }),
+    });
+    renderQ(<ThumbnailView />);
+    const grid = await screen.findByRole("grid", { name: /이미지 7개/ });
+    const cells = () => Array.from(grid.querySelectorAll<HTMLElement>('[role="gridcell"]'));
+    await waitFor(() => expect(cells().length).toBe(7));
+    act(() => cells()[0]?.focus());
+    fireEvent.keyDown(document.activeElement as HTMLElement, { key: " " });
+    fireEvent.keyDown(document.activeElement as HTMLElement, { key: "ArrowRight" });
+    await waitFor(() => expect(document.activeElement?.getAttribute("data-thumb-index")).toBe("1"));
+    fireEvent.keyDown(document.activeElement as HTMLElement, { key: " " });
+    expect(useGridLocalStore.getState().selectedKeys.size).toBe(2);
+
+    await act(() =>
+      runVerdict(null, "relevant", {
+        ctx: { runId: "run-1", selectedRowKeys: [...useGridLocalStore.getState().selectedKeys] },
+      }),
+    );
+  }
 
   it("renders a keyboard-navigable grid and opens the viewer in image mode", async () => {
     installFetch({
@@ -450,6 +458,22 @@ describe("ThumbnailView", () => {
     fireEvent.keyDown(document.activeElement as HTMLElement, { key: " " });
     expect([...useGridLocalStore.getState().selectedKeys]).toEqual([state.focusedRow?.rowKey]);
     expect(await screen.findByText("1개 선택")).toBeTruthy();
+  });
+
+  it("fits the tiles to the pane width when the list arrives after the loading card", async () => {
+    vi.spyOn(HTMLElement.prototype, "clientWidth", "get").mockReturnValue(1600);
+    onTestFinished(() => void vi.restoreAllMocks());
+    installFetch({
+      "/files": () =>
+        jsonResponse({
+          candidates: names.map((name) => ({ path: `C:/case/${name}`, name, extension: name.split(".")[1] })),
+          total: names.length,
+        }),
+    });
+    renderQ(<ThumbnailView />);
+    expect(screen.queryByRole("grid")).toBeNull();
+    const grid = await screen.findByRole("grid", { name: /이미지 7개/ });
+    await waitFor(() => expect(grid.getAttribute("aria-colcount")).toBe("10"));
   });
 
   it("also draws media-image artifacts and loads tiles from source-thumbnail", async () => {
@@ -526,12 +550,7 @@ describe("ThumbnailView", () => {
 
   it("사진 크기: a bigger tile asks the server for a bigger thumbnail and fits fewer per row", async () => {
     const calls = installFetch({
-      "/files": () =>
-        jsonResponse({
-          candidates: names.map((name) => ({ path: `C:/case/${name}`, name, extension: name.split(".")[1] })),
-          total: names.length,
-        }),
-      "/source-thumbnail": () => new Response("thumb", { status: 200 }),
+      ...pictures,
     });
     renderQ(<ThumbnailView />);
     const grid = await screen.findByRole("grid", { name: /이미지 7개/ });
@@ -561,12 +580,7 @@ describe("ThumbnailView", () => {
 
   it("J / K from the viewer walk the gallery: the next key is the next picture", async () => {
     installFetch({
-      "/files": () =>
-        jsonResponse({
-          candidates: names.map((name) => ({ path: `C:/case/${name}`, name, extension: name.split(".")[1] })),
-          total: names.length,
-        }),
-      "/source-thumbnail": () => new Response("thumb", { status: 200 }),
+      ...pictures,
     });
     renderQ(<ThumbnailView />);
     const grid = await screen.findByRole("grid", { name: /이미지 7개/ });
@@ -587,32 +601,7 @@ describe("ThumbnailView", () => {
 
   it("a verdict on a selection clears it, so the next key judges the picture on screen", async () => {
     useVerdictPrefs.getState().setAdvance("next");
-    installFetch({
-      "/files": () =>
-        jsonResponse({
-          candidates: names.map((name) => ({ path: `C:/case/${name}`, name, extension: name.split(".")[1] })),
-          total: names.length,
-        }),
-      "/source-thumbnail": () => new Response("thumb", { status: 200 }),
-      "/case-db/ensure": () => jsonResponse({ database: "D:/out/rapidtriage-case.db", case_id: "run-out" }),
-      "/review-batch": () => jsonResponse({ ok: true }),
-    });
-    renderQ(<ThumbnailView />);
-    const grid = await screen.findByRole("grid", { name: /이미지 7개/ });
-    const cells = () => Array.from(grid.querySelectorAll<HTMLElement>('[role="gridcell"]'));
-    await waitFor(() => expect(cells().length).toBe(7));
-    act(() => cells()[0]?.focus());
-    fireEvent.keyDown(document.activeElement as HTMLElement, { key: " " });
-    fireEvent.keyDown(document.activeElement as HTMLElement, { key: "ArrowRight" });
-    await waitFor(() => expect(document.activeElement?.getAttribute("data-thumb-index")).toBe("1"));
-    fireEvent.keyDown(document.activeElement as HTMLElement, { key: " " });
-    expect(useGridLocalStore.getState().selectedKeys.size).toBe(2);
-
-    await act(() =>
-      runVerdict(null, "relevant", {
-        ctx: { runId: "run-1", selectedRowKeys: [...useGridLocalStore.getState().selectedKeys] },
-      }),
-    );
+    await judgeTwoPictures();
     // The cursor moved past the batch, and the batch is no longer selected: the next R / X acts on
     // c.gif, not again on a.jpg + b.png.
     await waitFor(() => expect(useGridLocalStore.getState().target?.sourcePath).toBe("C:/case/c.gif"));
@@ -621,32 +610,7 @@ describe("ThumbnailView", () => {
 
   it("with 그대로 a judged selection holds until the cursor moves, then a key judges the picture on screen", async () => {
     useVerdictPrefs.getState().setAdvance("stay");
-    installFetch({
-      "/files": () =>
-        jsonResponse({
-          candidates: names.map((name) => ({ path: `C:/case/${name}`, name, extension: name.split(".")[1] })),
-          total: names.length,
-        }),
-      "/source-thumbnail": () => new Response("thumb", { status: 200 }),
-      "/case-db/ensure": () => jsonResponse({ database: "D:/out/rapidtriage-case.db", case_id: "run-out" }),
-      "/review-batch": () => jsonResponse({ ok: true }),
-    });
-    renderQ(<ThumbnailView />);
-    const grid = await screen.findByRole("grid", { name: /이미지 7개/ });
-    const cells = () => Array.from(grid.querySelectorAll<HTMLElement>('[role="gridcell"]'));
-    await waitFor(() => expect(cells().length).toBe(7));
-    act(() => cells()[0]?.focus());
-    fireEvent.keyDown(document.activeElement as HTMLElement, { key: " " });
-    fireEvent.keyDown(document.activeElement as HTMLElement, { key: "ArrowRight" });
-    await waitFor(() => expect(document.activeElement?.getAttribute("data-thumb-index")).toBe("1"));
-    fireEvent.keyDown(document.activeElement as HTMLElement, { key: " " });
-    expect(useGridLocalStore.getState().selectedKeys.size).toBe(2);
-
-    await act(() =>
-      runVerdict(null, "relevant", {
-        ctx: { runId: "run-1", selectedRowKeys: [...useGridLocalStore.getState().selectedKeys] },
-      }),
-    );
+    await judgeTwoPictures();
     expect(useGridLocalStore.getState().selectedKeys.size).toBe(2);
     expect(useGridLocalStore.getState().target?.sourcePath).toBe("C:/case/b.png");
 

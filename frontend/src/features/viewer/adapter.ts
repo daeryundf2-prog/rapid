@@ -1,39 +1,3 @@
-/**
- * Viewer ↔ shell adapter (stream S2 → S1 wiring point).
- *
- * The viewer keeps a tiny local store (its tests drive it directly). In the
- * app, src/app/viewerBridge.ts syncs it with the S1 store (target, `mode=`,
- * focus requests), and the command functions below delegate to the S1
- * registry so viewer.back/forward (Alt ←/→) reach the single key map:
- *
- *   useViewerTarget(): ViewerTarget | null          — selected row's target (store `viewer.target`)
- *   setViewerTarget(target: ViewerTarget | null)    — grid/tree publish; viewer history replays
- *   useViewerFocusRequest(): number                  — increments when the grid opens the viewer with Enter
- *   requestViewerFocus(): void                       — what S1's Enter handler calls
- *   registerCommand(cmd: Command): () => void        — command registry (returns unregister)
- *   getCommand(id: string): Command | undefined      — registry lookup
- *   useCommandContext(): CommandContext              — current palette/keymap context
- *   useViewerRowContext(): GridRow | null            — selected GridRow (review status/tags/provenance for MetaView)
- *   useHighlightTerms(): string[]                    — route `q=` keywords for Document/Source highlight
- *   useViewerRouteMode(): { mode, setMode }          — URL `mode=` (restore + mirror the chosen tab)
- *
- * S1 mapping (src/state/hooks.ts, src/commands, src/shell/slots.tsx as landed):
- *   useViewerTarget()        → useViewerTarget().target            (state/hooks)
- *   setViewerTarget(t)       → useAppStore.getState().setViewerTarget(t)
- *   useViewerRouteMode()     → { mode, setMode } of useViewerTarget() (state/hooks)
- *   useHighlightTerms()      → useRoute().route.q split on whitespace
- *   registerCommand/getCommand/useCommandContext → src/commands (same names)
- *   useViewerFocusRequest()  → optional: S1's focusViewer() already focuses
- *                               `[data-viewer-focus]`, which the selected mode tab carries
- *   <Viewer /> registers as registerSlot("viewer", Viewer)
- *
- * Navigation the viewer cannot perform itself (e.g. "같은 출처의 다른 행")
- * goes through `dispatchCommand(id)`: it runs the registered command when
- * one exists (S3/S4 register `navigate.rows-for-source` and read the source
- * path from `useViewerTarget`), and always emits a `rapidtriage:command`
- * CustomEvent with `{ id, target }` for listeners outside the registry.
- */
-
 import { useMemo, useSyncExternalStore } from "react";
 import type { SearchOptions } from "../../api/keywordPacks";
 import {
@@ -47,7 +11,8 @@ import type { Command, CommandContext } from "../../contracts/command";
 import type { ViewerMode, ViewerTarget } from "../../contracts/viewer";
 import { useAppStore } from "../../state/store";
 import { parseSearchQuery, useSearchState } from "../case/searchState";
-import { resetFullRecordCache, useFullRecordRow } from "./fullRecord";
+import { resetArtifactRecords } from "./artifactRecordCache";
+import { useFullRecordRow } from "./fullRecord";
 import { resetViewerSession } from "./session";
 
 // ---------------------------------------------------------------------------
@@ -71,19 +36,14 @@ function setState(patch: Partial<AdapterState>): void {
   for (const listener of listeners) listener();
 }
 
-function subscribe(listener: () => void): () => void {
+export function subscribeViewerAdapter(listener: () => void): () => void {
   listeners.add(listener);
   return () => listeners.delete(listener);
 }
 
-/** S1 bridge: observe target / mode / focus changes made inside the viewer. */
-export function subscribeViewerAdapter(listener: () => void): () => void {
-  return subscribe(listener);
-}
-
 function useAdapter<T>(select: (s: AdapterState) => T): T {
   return useSyncExternalStore(
-    subscribe,
+    subscribeViewerAdapter,
     () => select(state),
     () => select(state),
   );
@@ -138,12 +98,8 @@ export function requestViewerFocus(): void {
   setState({ focusSeq: state.focusSeq + 1 });
 }
 
-export function useViewerRouteMode(): {
-  mode: ViewerMode | undefined;
-  setMode: (mode: ViewerMode | undefined) => void;
-} {
-  const mode = useAdapter((s) => s.routeMode);
-  return { mode, setMode: setViewerRouteMode };
+export function useViewerRouteMode(): ViewerMode | undefined {
+  return useAdapter((s) => s.routeMode);
 }
 
 export function getViewerRouteMode(): ViewerMode | undefined {
@@ -168,9 +124,11 @@ export function useViewerRowContext(): GridRow | null {
 export function useHighlightTerms(): string[] {
   const routed = useAppStore((st) => (st.route.runId ? (st.route.q ?? "") : null));
   const mode = useSearchState((s) => s.options.mode);
-  if (routed !== null) return parseSearchQuery(routed, mode);
-  const hash = typeof window === "undefined" ? "" : window.location.hash;
-  return parseHighlightTerms(hash, mode);
+  const hash = routed !== null || typeof window === "undefined" ? "" : window.location.hash;
+  return useMemo(
+    () => (routed !== null ? parseSearchQuery(routed, mode) : parseHighlightTerms(hash, mode)),
+    [routed, hash, mode],
+  );
 }
 
 export function parseHighlightTerms(hash: string, mode: SearchOptions["mode"] = "exact"): string[] {
@@ -228,15 +186,12 @@ export function useCommandsVersion(): number {
 export function useCommandContext(): CommandContext {
   const target = useViewerTarget();
   const shell = useShellCommandContext();
-  return useMemo(
-    () => ({
-      ...shell,
-      runId: shell.runId ?? target?.runId ?? null,
-      collection: shell.collection ?? target?.ref.collection ?? null,
-      viewerHasTarget: target !== null,
-    }),
-    [shell, target],
-  );
+  return {
+    ...shell,
+    runId: shell.runId ?? target?.runId ?? null,
+    collection: shell.collection ?? target?.ref.collection ?? null,
+    viewerHasTarget: target !== null,
+  };
 }
 
 /**
@@ -249,9 +204,6 @@ export function useRouteFilterKey(): string {
 
 export async function dispatchCommand(id: string, ctx: CommandContext): Promise<boolean> {
   const command = getCommand(id);
-  if (typeof window !== "undefined") {
-    window.dispatchEvent(new CustomEvent("rapidtriage:command", { detail: { id, target: state.target } }));
-  }
   if (!command) return false;
   if (command.disabledReason?.(ctx)) return false;
   await command.run(ctx);
@@ -261,7 +213,7 @@ export async function dispatchCommand(id: string, ctx: CommandContext): Promise<
 /** Test helper: reset the local adapter between tests. */
 export function resetViewerAdapter(): void {
   resetViewerSession();
-  resetFullRecordCache();
+  resetArtifactRecords();
   for (const off of shellOffs.values()) off();
   shellOffs.clear();
   commands.clear();

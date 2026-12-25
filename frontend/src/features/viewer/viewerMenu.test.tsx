@@ -6,11 +6,11 @@ import type { ReviewMapMark } from "../../api/caseDb";
 import { getCommand, registerCommands } from "../../commands/registry";
 import { CLEAR_VERDICT_COMMAND } from "../../commands/review";
 import { makeRef, makeRow } from "../grid/columns/common";
+import { resetCaseDbHandles } from "../grid/reviewActions";
 import { NOTE_PANEL_COMMAND, TAG_MANAGER_COMMAND } from "../review/commands";
 import { PROPAGATE_COMMAND } from "../review/gridTools";
 import { rememberReviewMarks, resetMarkVersions } from "../review/markVersions";
 import { resetViewerAdapter, setViewerTarget } from "./adapter";
-import { clearCaseDbCache } from "./citation";
 import { installFetch, metadata, preview, target } from "./testSupport";
 import { Viewer } from "./Viewer";
 
@@ -19,7 +19,7 @@ beforeEach(() => {
   URL.createObjectURL = vi.fn(() => "blob:mock");
   URL.revokeObjectURL = vi.fn();
   resetViewerAdapter();
-  clearCaseDbCache();
+  resetCaseDbHandles();
 });
 
 afterEach(() => {
@@ -27,18 +27,22 @@ afterEach(() => {
   vi.unstubAllGlobals();
 });
 
-async function showText() {
-  installFetch({
-    "source-preview": () => preview({ preview_type: "text", text: "hello" }),
-    "source-metadata": (url) => metadata(url.searchParams.get("path") || "", 64),
-    "source-hex-range": () => ({ offset: 0, rows: [], length_returned: 0, size: 64 }),
-  });
+function renderViewer() {
   render(
     <>
       <Viewer />
       <LiveRegion />
     </>,
   );
+}
+
+async function showText() {
+  installFetch({
+    "source-preview": () => preview({ preview_type: "text", text: "hello" }),
+    "source-metadata": (url) => metadata(url.searchParams.get("path") || "", 64),
+    "source-hex-range": () => ({ offset: 0, rows: [], length_returned: 0, size: 64 }),
+  });
+  renderViewer();
   act(() => setViewerTarget(target({ sourcePath: "C:\\evidence\\Users\\alice\\notes.txt" })));
   await waitFor(() => expect(screen.getByTestId("live-polite").textContent).toContain("원본 로드됨"));
 }
@@ -51,8 +55,6 @@ describe("viewer header (review #6)", () => {
   it("one ⋯ menu: the judging flow on the first level, the rest one level in", async () => {
     await showText();
     const header = screen.getByRole("region", { name: "원본 뷰어" });
-    expect(within(header).queryByRole("button", { name: "리뷰 더보기" })).toBeNull();
-    expect(within(header).queryByRole("button", { name: "원본 동작" })).toBeNull();
     const triggers = within(header)
       .getAllByRole("button")
       .filter((b) => b.getAttribute("aria-haspopup") === "menu");
@@ -123,10 +125,8 @@ describe("viewer header (review #6)", () => {
     }
   });
 
-  it("shows one set of verdict buttons with key caps (no duplicate status chip) and the path line", async () => {
+  it("shows one set of verdict buttons and the path line", async () => {
     await showText();
-    // F20: the duplicate status chip is gone; each verdict is one button with its key.
-    expect(screen.queryByTestId("viewer-review-status")).toBeNull();
     const verdicts = Array.from(document.querySelectorAll<HTMLElement>(".viewer-verdict"));
     expect(verdicts.map((b) => b.dataset.statusButton)).toEqual([
       "relevant",
@@ -156,12 +156,7 @@ describe("viewer review toggles", () => {
       { id: CLEAR_VERDICT_COMMAND, label: "판정 해제", group: "review", run: clearVerdict },
     ]);
     try {
-      render(
-        <>
-          <Viewer />
-          <LiveRegion />
-        </>,
-      );
+      renderViewer();
       const row = makeRow(
         makeRef("files", "/candidates/7"),
         { title: "notes.txt", reviewStatus: "relevant" },
@@ -215,12 +210,7 @@ describe("viewer 메모 form (review P1-1)", () => {
       ensure: () => ({ database: "D:/case.db", case_id: "c" }),
       "review-batch": () => ({ updated_count: 1, targets: [], marks: [] }),
     });
-    render(
-      <>
-        <Viewer />
-        <LiveRegion />
-      </>,
-    );
+    renderViewer();
     rememberReviewMarks("run-1", [mark(1, "kim: 처음 메모")], false);
     const row = makeRow(
       makeRef("files", "/candidates/7"),

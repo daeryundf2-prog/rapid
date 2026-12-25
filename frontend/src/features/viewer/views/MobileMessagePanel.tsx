@@ -1,6 +1,7 @@
 import { Fragment } from "react";
 import { shownValue } from "../../../state/evidenceView";
 import { isRecord } from "../fieldSheets";
+import { Fact } from "./meta/Fact";
 
 type Fields = Readonly<Record<string, unknown>>;
 
@@ -53,7 +54,7 @@ export function MobileMessagePanel({ fields, partial }: { fields: Fields; partia
   ]
     .map(text)
     .filter(Boolean);
-  const facts = [
+  const facts: [string, string | null][] = [
     ["앱", text(fields.service)],
     ["대화방", text(fields.conversation_title) ?? text(fields.conversation_id)],
     [stated === null ? "수집 결과의 발신 값" : `발신 ${stated}`.trim(), text(fields.sender) ?? fallback],
@@ -112,10 +113,9 @@ export function MobileMessagePanel({ fields, partial }: { fields: Fields; partia
       <dl className="viewer-dl">
         {facts.map(([label, value]) =>
           value ? (
-            <Fragment key={label}>
-              <dt>{label}</dt>
-              <dd className="viewer-break">{value}</dd>
-            </Fragment>
+            <Fact key={label} term={label} className="viewer-break">
+              {value}
+            </Fact>
           ) : null,
         )}
       </dl>

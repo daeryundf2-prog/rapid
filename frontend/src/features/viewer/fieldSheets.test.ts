@@ -1,5 +1,5 @@
 import { describe, expect, it } from "vitest";
-import type { GridRow } from "../../contracts/collection";
+import { makeRow } from "../grid/columns/common";
 import {
   FIELD_SHEETS,
   type FieldSheet,
@@ -13,26 +13,17 @@ import {
 import { makeRecordField } from "./record";
 import { metaLabel } from "./views/metaLabels";
 
-function artifact(
+const artifact = (
   type: string,
   details: Record<string, unknown>,
   kind = "k",
   extra: Record<string, unknown> = {},
-): GridRow {
-  return {
-    rowKey: `artifacts:${kind}:/artifacts/1`,
-    ref: { collection: "artifacts", kind, locator: "/artifacts/1" },
-    title: "t",
-    sourcePath: "C:/e/src.bin",
-    timestamp: null,
-    artifactType: type,
-    provider: null,
-    sha256: null,
-    reviewStatus: null,
-    tags: [],
-    fields: { details, ...extra },
-  };
-}
+) =>
+  makeRow(
+    { collection: "artifacts", kind, locator: "/artifacts/1" },
+    { title: "t", sourcePath: "C:/e/src.bin", artifactType: type },
+    { details, ...extra },
+  );
 
 /** A type the sheet resolves for: its first exact type, else prefix + "x", else "x" + suffix. */
 function typeOf(sheet: FieldSheet): string {

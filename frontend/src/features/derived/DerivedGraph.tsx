@@ -14,9 +14,9 @@
 import { useQuery } from "@tanstack/react-query";
 import { type KeyboardEvent, useMemo, useRef, useState } from "react";
 import { announce } from "../../a11y";
-import { ApiError } from "../../api/client";
 import type { Route } from "../../router";
 import { formatGridTime } from "../../utils/time";
+import { errorText } from "../viewer/useAsync";
 import type { DerivedTableId } from "./api";
 import {
   clipLabel,
@@ -29,11 +29,6 @@ import {
   type PlacedNode,
 } from "./graph";
 import { familyLabel, kindLabel, sampleRoute } from "./tables";
-
-function errorText(error: unknown): string {
-  if (error instanceof ApiError) return error.message;
-  return error instanceof Error ? error.message : "연결 그래프를 불러오지 못했습니다";
-}
 
 export function graphNodeName(node: GraphNode, timezone: string): string {
   if (node.type === "row") {
@@ -73,16 +68,6 @@ export function DerivedGraph({
   // The tab stop: the active node, else the centre, else the first node (a graph without its centre
   // node still has one tab stop).
   const current = active ?? layout?.columns[0][0] ?? layout?.nodes[0];
-
-  const connected = useMemo(() => {
-    const set = new Set<string>();
-    if (!layout || !current) return set;
-    for (const edge of layout.edges) {
-      if (edge.source === current || edge.target === current)
-        set.add(`${edge.source.node.id}>${edge.target.node.id}`);
-    }
-    return set;
-  }, [layout, current]);
 
   if (graph.isPending) return <p className="derived-hint">연결 그래프를 만드는 중…</p>;
   if (graph.isError)
@@ -187,7 +172,7 @@ export function DerivedGraph({
               return (
                 <path
                   key={id}
-                  className={`derived-graph-edge${connected.has(id) ? " is-active" : ""}`}
+                  className={`derived-graph-edge${edge.source === current || edge.target === current ? " is-active" : ""}`}
                   d={`M${x1},${y1} C${mid},${y1} ${mid},${y2} ${x2},${y2}`}
                 />
               );

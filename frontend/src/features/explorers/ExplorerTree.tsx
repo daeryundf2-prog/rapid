@@ -30,8 +30,6 @@ export interface ExplorerTreeProps {
   onOpen: (item: ExplorerTreeItem) => void;
   /** Ids expanded on mount / when they change (ancestors of the selected item). */
   expandIds?: readonly string[];
-  /** A new value drops every loaded branch (another run / scope). */
-  resetKey: string;
   testId?: string;
 }
 
@@ -42,7 +40,6 @@ export function ExplorerTree({
   selectedId,
   onOpen,
   expandIds,
-  resetKey,
   testId,
 }: ExplorerTreeProps) {
   const [focusedId, setFocusedId] = useState<string | null>(null);
@@ -53,7 +50,6 @@ export function ExplorerTree({
     loadChildren,
     selectedId,
     expandIds,
-    resetKey,
   });
 
   // "더 보기" finished: move focus to the first child it added (the more row may be gone).
@@ -89,7 +85,7 @@ export function ExplorerTree({
     element.scrollIntoView?.({ block: "center" });
   });
 
-  const focusable = useMemo(() => rows.filter((row) => row.type !== "status"), [rows]);
+  const focusable = rows.filter((row) => row.type !== "status");
   const rowId = (row: Row) => (row.type === "item" ? row.item.id : row.id);
   const tabStop =
     (focusedId && focusable.some((row) => rowId(row) === focusedId) && focusedId) ||

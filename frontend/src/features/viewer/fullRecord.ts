@@ -11,17 +11,13 @@
  * record is never presented or copied as the whole one.
  */
 
-import { useEffect, useMemo, useRef, useSyncExternalStore } from "react";
-import { fetchArtifactRecord } from "../../api/collections";
+import { useMemo } from "react";
 import type { GridRow } from "../../contracts/collection";
 import { useArtifactRunRevision } from "../../state/hooks";
 import { isRecord } from "../grid/columns/common";
+import { artifactRecordKey, loadArtifactRecord, useArtifactRecord } from "./artifactRecordCache";
 
 type Details = Record<string, unknown>;
-type Entry =
-  | { status: "loading" }
-  | { status: "loaded"; details: Details }
-  | { status: "failed"; error: string };
 
 /** What the viewer's row still lacks while its full record is not loaded. */
 export interface FullRecordStatus {
@@ -33,32 +29,9 @@ export interface FullRecordStatus {
   retry: () => void;
 }
 
-const MAX_CACHED = 64;
-const entries = new Map<string, Entry>();
-const listeners = new Set<() => void>();
-const SEP = "\u0000";
-
 export const FULL_RECORD_MISSING = "서버가 이 레코드를 돌려주지 않았습니다";
 export const PARTIAL_COPY_REASON = "전체 레코드를 불러온 뒤 복사할 수 있습니다.";
 
-function subscribe(listener: () => void): () => void {
-  listeners.add(listener);
-  return () => {
-    listeners.delete(listener);
-  };
-}
-
-function put(key: string, entry: Entry): void {
-  entries.delete(key);
-  entries.set(key, entry);
-  for (const [oldest, value] of entries) {
-    if (entries.size <= MAX_CACHED) break;
-    if (value.status !== "loading") entries.delete(oldest);
-  }
-  for (const listener of listeners) listener();
-}
-
-// WHY: a re-import can put a different artifact at the same kind and record index.
 export function fullRecordKey(
   row: GridRow | null,
   runId: string | null,
@@ -68,7 +41,7 @@ export function fullRecordKey(
   const omitted = row.fields.detailsOmitted;
   if (!Array.isArray(omitted) || omitted.length === 0) return null;
   const match = /^\/artifacts\/(\d+)$/.exec(row.ref.locator);
-  return match ? [runId, row.ref.kind, match[1], JSON.stringify(revision)].join(SEP) : null;
+  return match?.[1] ? artifactRecordKey(runId, row.ref.kind, match[1], revision) : null;
 }
 
 /** `row` with the record's full `details` (and no `detailsOmitted`). */
@@ -77,70 +50,28 @@ export function withFullDetails(row: GridRow, details: Details): GridRow {
   return { ...row, fields: { ...fields, details } };
 }
 
-export function resetFullRecordCache(runId?: string): void {
-  for (const key of entries.keys()) {
-    if (runId === undefined || key.startsWith(runId + SEP)) entries.delete(key);
-  }
-  for (const listener of listeners) listener();
-}
-
-/** Request the record behind `key` unless it is loaded or on its way. */
-function load(key: string): void {
-  const current = entries.get(key);
-  if (current && current.status !== "failed") return;
-  const pending: Entry = { status: "loading" };
-  put(key, pending);
-  const [run, kind, index] = key.split(SEP) as [string, string, string];
-  fetchArtifactRecord(run, kind, Number(index)).then(
-    (full) => {
-      // WHY: replacing only the JSONL can start a new request under this exact key.
-      if (entries.get(key) !== pending) return;
-      put(
-        key,
-        full && isRecord(full.details)
-          ? { status: "loaded", details: full.details }
-          : { status: "failed", error: FULL_RECORD_MISSING },
-      );
-    },
-    (error: unknown) => {
-      if (entries.get(key) !== pending) return;
-      put(key, { status: "failed", error: error instanceof Error ? error.message : String(error) });
-    },
-  );
-}
-
-function useEntry(row: GridRow | null, runId: string | null): [string | null, Entry | undefined] {
+function useDetails(row: GridRow | null, runId: string | null) {
   const revision = useArtifactRunRevision(row?.ref.collection === "artifacts" ? runId : null);
   const key = fullRecordKey(row, runId, revision);
-  const entry = useSyncExternalStore(subscribe, () => (key ? entries.get(key) : undefined));
-  const previousKey = useRef<string | null>(null);
-  useEffect(() => {
-    // WHY: a JSONL re-import can clear the entry while this row stays open with the same key.
-    if (key && (!entry || key !== previousKey.current)) load(key);
-    previousKey.current = key;
-  }, [key, entry]);
-  return [key, entry];
+  const entry = useArtifactRecord(key);
+  const details = entry?.status === "loaded" && isRecord(entry.raw?.details) ? entry.raw.details : null;
+  return { key, entry, details };
 }
 
 /** The row with its full record once loaded (the list row meanwhile, and for every other row). */
 export function useFullRecordRow(row: GridRow | null, runId: string | null): GridRow | null {
-  const [, entry] = useEntry(row, runId);
-  return useMemo(
-    () => (row && entry?.status === "loaded" ? withFullDetails(row, entry.details) : row),
-    [row, entry],
-  );
+  const { details } = useDetails(row, runId);
+  return useMemo(() => (row && details ? withFullDetails(row, details) : row), [row, details]);
 }
 
 /** What `row` still lacks (null when it is a whole record or its full record is loaded). */
 export function useFullRecordStatus(row: GridRow | null, runId: string | null): FullRecordStatus | null {
-  const [key, entry] = useEntry(row, runId);
-  return useMemo(() => {
-    if (!key || !row || entry?.status === "loaded") return null;
-    const raw = row.fields.detailsOmitted;
-    const omitted = Array.isArray(raw) ? raw.map(String) : [];
-    const retry = () => load(key);
-    return entry?.status === "failed"
-      ? { omitted, status: "failed", error: entry.error, retry }
-      : { omitted, status: "loading", retry };
-  }, [key, row, entry]);
+  const { key, entry, details } = useDetails(row, runId);
+  if (!key || !row || details) return null;
+  const raw = row.fields.detailsOmitted;
+  const omitted = Array.isArray(raw) ? raw.map(String) : [];
+  const retry = () => loadArtifactRecord(key, true);
+  if (!entry || entry.status === "loading") return { omitted, status: "loading", retry };
+  const error = entry.status === "failed" ? entry.error : FULL_RECORD_MISSING;
+  return { omitted, status: "failed", error, retry };
 }

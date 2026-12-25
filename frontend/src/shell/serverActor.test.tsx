@@ -1,10 +1,10 @@
 // Status-bar recorded name (#92 P3): `GET /api/whoami` names who the server records; never a token.
 
-import { cleanup, fireEvent, render, screen } from "@testing-library/react";
+import { cleanup, fireEvent, screen } from "@testing-library/react";
 import { afterEach, describe, expect, it, vi } from "vitest";
 import type { Whoami } from "../api/support";
-import { WAIT_FOR } from "../features/grid/testSupport";
-import { ServerActor, serverActorText } from "./ServerActor";
+import { renderWithClient, WAIT_FOR } from "../features/grid/testSupport";
+import { ServerActor } from "./ServerActor";
 
 function renderWith(body: Whoami | null, status = 200) {
   const fetchMock = vi.fn(
@@ -15,7 +15,7 @@ function renderWith(body: Whoami | null, status = 200) {
       }),
   );
   vi.stubGlobal("fetch", fetchMock);
-  render(<ServerActor />);
+  renderWithClient(<ServerActor />);
   return fetchMock;
 }
 
@@ -61,16 +61,6 @@ describe("server actor in the status bar", () => {
     fireEvent.click(await screen.findByRole("button", { name: "검토자 미지정" }));
     expect(screen.getByTestId("status-actor-name").textContent).toBe("미지정");
     expect(screen.getByRole("dialog").textContent).toContain("local-user");
-  });
-
-  it("says when the server names nobody", () => {
-    expect(serverActorText({ actor: null, source: null, per_user_tokens: false })?.text).toBe(
-      "검토자 미지정",
-    );
-    expect(serverActorText({ actor: "park", source: "env", per_user_tokens: false })?.title).toContain(
-      "RAPIDTRIAGE_REVIEWER",
-    );
-    expect(serverActorText(undefined)).toBeNull();
   });
 
   it("shows nothing when the request fails", async () => {

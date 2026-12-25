@@ -1,7 +1,7 @@
 import { afterEach, beforeEach, expect, it, vi } from "vitest";
 import type { ViewerTarget } from "../contracts/viewer";
 import { resetCaseDbHandles } from "../features/grid/reviewActions";
-import { installFetch, jsonResponse } from "../features/grid/testSupport";
+import { deferred, installFetch, jsonResponse } from "../features/grid/testSupport";
 import { registerRowSource, resetRowSources } from "../features/review/rowSource";
 import { resetTagKeyFlights } from "../features/review/tagKeys";
 import { resetCaseTagStore } from "../features/review/tagStore";
@@ -100,10 +100,7 @@ it("PR #165 keeps the pressed row through a delayed name or ID tag lookup and cu
     const digit = 1 + draw(5);
     const id = 10 + draw(100);
     const bound = i % 2 === 0;
-    let release!: (r: Response) => void;
-    const waiting = new Promise<Response>((resolve) => {
-      release = resolve;
-    });
+    const { promise: waiting, resolve: release } = deferred<Response>();
     const calls = installFetch({
       "/review-counts": () => waiting,
       "/tags": () => jsonResponse({ exists: true, tags: [{ id, name: "sample tag", shortcut: digit }] }),

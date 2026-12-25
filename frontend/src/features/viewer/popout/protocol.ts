@@ -64,6 +64,7 @@ export interface PopoutState {
   /** Route `q=` (document / source highlight). */
   q?: string;
   runId: string | null;
+  outputs?: { outputs_id?: string };
 }
 
 /** WHY: verdict windows: Mark versions one window wrote: without them the other takes its next write for a conflict. */
@@ -73,7 +74,11 @@ export interface WrittenMessage {
   marks: WrittenMark[];
 }
 
-export type MainToPopout = PopoutState | WrittenMessage | { type: "main-closed" };
+export type MainToPopout =
+  | PopoutState
+  | WrittenMessage
+  | { type: "main-closed" }
+  | { type: "run-replaced"; runId: string };
 
 export interface WindowBounds {
   left: number;
@@ -127,6 +132,7 @@ export function isMainToPopout(value: unknown): value is MainToPopout {
   if (!isRecord(value)) return false;
   if (value.type === "main-closed") return true;
   if (value.type === "written") return isWritten(value);
+  if (value.type === "run-replaced") return typeof value.runId === "string";
   return value.type === "state" && isTarget(value.target) && typeof value.tz === "string";
 }
 

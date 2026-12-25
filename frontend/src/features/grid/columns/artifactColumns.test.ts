@@ -12,7 +12,6 @@ import {
   fieldColumnsStorageKey,
   fieldMenuEntries,
   isShareableFieldKey,
-  keysToCols,
   LIST_FIELD_SORT_REASON,
   promotedColumn,
   readStoredFieldColumns,
@@ -107,12 +106,11 @@ describe("record-field columns: discovery and promotion", () => {
     expect(fieldMenuEntries(entries, [], "실행 횟수").map((e) => e.key)).toEqual(["run_count"]);
   });
 
-  it("toggles keys in URL form and converts between cols and keys", () => {
+  it("toggles keys in URL form and reads the keys of cols", () => {
     expect(toggleFieldCol([], "run_count")).toEqual(["details.run_count"]);
     expect(toggleFieldCol(["details.run_count"], "run_count")).toEqual([]);
     expect(toggleFieldCol(["details.a"], "a", true)).toEqual(["details.a"]);
     expect(colsToKeys(["details.a", "timestamp", "details.b"])).toEqual(["a", "b"]);
-    expect(keysToCols(["a"])).toEqual(["details.a"]);
   });
 
   it("round-trips the per-kind localStorage set; the URL wins when it has columns", () => {

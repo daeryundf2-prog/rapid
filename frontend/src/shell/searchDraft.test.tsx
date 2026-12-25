@@ -79,8 +79,12 @@ it("keeps the same regex terms in the submitted draft, grid request and viewer h
   fireEvent.change(input, { target: { value: query } });
   fireEvent.submit(input.form as HTMLFormElement);
   expect(useSearchState.getState().keywords).toEqual(terms);
-  const { result } = renderHook(() => useHighlightTerms());
+  const { result, rerender } = renderHook(() => useHighlightTerms());
   expect(result.current).toEqual(terms);
+  const before = result.current;
+  rerender();
+  // WHY: the text views count every hit in up to 2 MB of evidence text again when this array changes.
+  expect(result.current).toBe(before);
   await fetchSearchRows("a", { search: gridRouteFromShell().search }, 100);
   const request = calls.find((call) => call.url.startsWith("/api/runs/a/search"));
   expect(new URLSearchParams(request?.url.split("?")[1]).getAll("keyword")).toEqual(terms);

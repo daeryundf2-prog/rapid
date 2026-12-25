@@ -26,7 +26,7 @@ export function NoteForm({
       }}
     >
       <label>
-        <span className="sr-only">메모</span>
+        <span className="visually-hidden">메모</span>
         <textarea
           ref={ref}
           value={text}

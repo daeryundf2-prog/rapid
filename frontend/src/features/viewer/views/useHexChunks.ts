@@ -12,29 +12,16 @@ export function useHexChunks(
   runId: string,
   path: string,
   size: number,
-  staticBytes: Uint8Array | null,
   renderStart: number,
   renderEnd: number,
 ) {
   const chunks = useRef(new Map<number, Chunk>());
   const [, bump] = useReducer((value: number) => value + 1, 0);
   const [attempt, setAttempt] = useState(0);
-  const alive = useRef(true);
-
-  useEffect(() => {
-    alive.current = true;
-    return () => {
-      alive.current = false;
-    };
-  }, []);
-
-  if (staticBytes && !chunks.current.has(0)) {
-    chunks.current.set(0, { status: "ok", bytes: staticBytes, hits: scanSignatures(staticBytes, 0) });
-  }
 
   // biome-ignore lint/correctness/useExhaustiveDependencies: attempt asks for the dropped chunks again
   useEffect(() => {
-    if (staticBytes || size === 0) return;
+    if (size === 0) return;
     const firstChunk = Math.floor(renderStart / ROWS_PER_CHUNK);
     const lastChunk = Math.floor(Math.max(renderStart, renderEnd - 1) / ROWS_PER_CHUNK);
     for (let index = firstChunk; index <= lastChunk; index++) {
@@ -45,19 +32,17 @@ export function useHexChunks(
       if (length <= 0) continue;
       fetchHexRange(runId, path, offset, length).then(
         (range) => {
-          if (!alive.current) return;
           const bytes = bytesFromHexRows(range.rows);
           chunks.current.set(index, { status: "ok", bytes, hits: scanSignatures(bytes, offset) });
           bump();
         },
         (error: unknown) => {
-          if (!alive.current) return;
           chunks.current.set(index, { status: "error", error: errorText(error) });
           bump();
         },
       );
     }
-  }, [renderStart, renderEnd, runId, path, size, staticBytes, attempt]);
+  }, [renderStart, renderEnd, runId, path, size, attempt]);
 
   const byteAt = (offset: number): number | null | "error" => {
     const chunk = chunks.current.get(Math.floor(offset / CHUNK_BYTES));

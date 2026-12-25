@@ -203,9 +203,3 @@
     width: auto;
   }
 }
-
-@media (prefers-reduced-motion: reduce) {
-  .integrity-seal {
-    transition: none;
-  }
-}

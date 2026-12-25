@@ -148,10 +148,7 @@ function NodePane({ runId, node, routedId }: { runId: string; node: AnalysisNode
   const unread = analyses.length === 0 && (loading || error !== null);
   const { timezone } = useTimezone();
   const patchRoute = useAppStore((s) => s.patchRoute);
-  const jobs = useMemo(
-    () => analyses.filter((a) => (node.kinds as string[]).includes(a.kind)),
-    [analyses, node],
-  );
+  const jobs = analyses.filter((a) => (node.kinds as string[]).includes(a.kind));
   const selected = selectedForNode(analyses, node, routedId);
   const last = jobs[0];
   const viewingOlder = Boolean(selected && last && selected.analysis_id !== last.analysis_id);

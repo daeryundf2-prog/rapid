@@ -213,17 +213,5 @@ fieldset.analysis-field {
 }
 
 .status-analysis .spin {
-  animation: analysis-spin 1s linear infinite;
-}
-
-@keyframes analysis-spin {
-  to {
-    transform: rotate(360deg);
-  }
-}
-
-@media (prefers-reduced-motion: reduce) {
-  .status-analysis .spin {
-    animation: none;
-  }
+  animation: rt-spin 1s linear infinite;
 }

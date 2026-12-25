@@ -9,22 +9,7 @@ import { planTaskStates, questionNodes } from "./model/questions";
 import { docsCount, indicatorsLabel } from "./model/serverTree";
 import type { DomainRoute, TreeModelInput, TreeModelNode } from "./model/types";
 
-export { analysisEmptyReason } from "./model/analysisCounts";
-export {
-  domainNodeCount,
-  emptyNodeReason,
-  NO_DERIVED_REASON,
-  NO_REGISTRY_TREE_REASON,
-} from "./model/domainCounts";
-export { domainRoute, domainTotal } from "./model/domainNodes";
-export {
-  flagsPartialNotice,
-  flagsSectionNode,
-  flagsUnavailableReason,
-  policyAbsences,
-  treeFlagsSection,
-} from "./model/flags";
-export { findTreeNode } from "./model/questions";
+export { flagsPartialNotice, flagsUnavailableReason, policyAbsences } from "./model/flags";
 export { mergedKindNode } from "./model/serverTree";
 
 export const REVIEW_NODES: Array<{ status: ReviewStatus; label: string }> = [

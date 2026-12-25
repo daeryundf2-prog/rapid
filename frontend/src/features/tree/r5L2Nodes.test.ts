@@ -5,9 +5,8 @@
  */
 import { describe, expect, it } from "vitest";
 import { FALLBACK_CATALOG } from "../flags/fallbackCatalog";
-import { DOMAINS, flattenDomainNodes } from "./domains";
 import { EVENTLOG_CHANNEL_NODES } from "./domains/eventlog";
-import type { DomainNodeDef } from "./domains/targets";
+import { primaryNodes } from "./testSupport";
 
 /** (kind, type) -> server domain (artifact_domains.py R5 L2 block + kind defaults). */
 const R5_L2_TYPES: ReadonlyArray<[string, string, string]> = [
@@ -31,25 +30,6 @@ const R5_L2_TYPES: ReadonlyArray<[string, string, string]> = [
   ["windows-system", "av-detection-log", "anti-forensics"],
   ["windows-filesystem", "ntfs-volume-information", "filesystem"],
 ];
-
-const allNodes = (): Array<DomainNodeDef & { domain: string }> =>
-  DOMAINS.flatMap((domain) =>
-    flattenDomainNodes(domain.nodes).map((node) => ({ ...node, domain: domain.id })),
-  );
-
-function primaryNodes(kind: string, type: string) {
-  return allNodes().filter(
-    (node) =>
-      node.target.collection === "artifacts" &&
-      node.target.kind === kind &&
-      node.target.types?.includes(type) &&
-      !node.crossRef &&
-      !node.children?.length &&
-      !node.fieldChildren &&
-      !node.target.fields &&
-      !node.target.cf?.length,
-  );
-}
 
 describe("R5 L2 domain nodes", () => {
   for (const [kind, type, domain] of R5_L2_TYPES) {

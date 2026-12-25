@@ -74,13 +74,6 @@
   letter-spacing: 0.02em;
 }
 
-.popover-row {
-  display: flex;
-  align-items: center;
-  flex-wrap: wrap;
-  gap: var(--space-1);
-}
-
 .popover-actions {
   display: flex;
   justify-content: flex-end;

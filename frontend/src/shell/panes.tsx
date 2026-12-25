@@ -33,7 +33,7 @@ export function GridPane() {
 }
 
 /** The stage's left panel and the page: side by side, or (`drawer`) the page alone under the panel drawer. */
-function TreeAndGrid({ id, treeSize, drawer }: { id: string; treeSize: string; drawer: boolean }) {
+export function TreeAndGrid({ id, treeSize, drawer }: { id: string; treeSize: string; drawer: boolean }) {
   if (drawer) {
     return (
       <>
@@ -62,12 +62,6 @@ function InlineTreeAndGrid({ id, treeSize }: { id: string; treeSize: string }) {
         <GridPane />
       </Panel>
     </Group>
-  );
-}
-
-export function TwoPanes({ narrow, treeDrawer }: { narrow: boolean; treeDrawer: boolean }) {
-  return (
-    <TreeAndGrid id="rapidtriage-console-2col" treeSize={narrow ? "28%" : TREE_DEFAULT} drawer={treeDrawer} />
   );
 }
 

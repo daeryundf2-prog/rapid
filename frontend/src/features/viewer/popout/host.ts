@@ -11,6 +11,7 @@ import type { QueryClient } from "@tanstack/react-query";
 import { create } from "zustand";
 import { announce } from "../../../a11y";
 import { authToken } from "../../../api/client";
+import { outputsIdField } from "../../../api/outputsId";
 import { viewerTargetKey } from "../../../app/viewerBridge";
 import { getCommandContext, runCommand } from "../../../commands/registry";
 import { type Command, KEY_MAP } from "../../../contracts/command";
@@ -27,6 +28,7 @@ import {
   createChannel,
   fromHost,
   isPopoutToMain,
+  type MainToPopout,
   NO_CHANNEL_REASON,
   newHostId,
   POPOUT_WINDOW_NAME,
@@ -88,6 +90,7 @@ function stateMessage(): PopoutState {
     theme: s.theme,
     ...(s.route.q ? { q: s.route.q } : {}),
     runId: s.route.runId,
+    ...(s.route.runId ? { outputs: outputsIdField(s.route.runId) } : {}),
   };
 }
 
@@ -102,7 +105,16 @@ function stateKey(message: PopoutState): string {
     message.theme,
     message.q ?? "",
     message.runId,
+    message.outputs?.outputs_id ?? "",
   ]);
+}
+
+function post(message: MainToPopout): void {
+  try {
+    channel?.postMessage({ ...cloneable(message), host: HOST_ID });
+  } catch {
+    // A closed channel: the closed-poll brings the pane back.
+  }
 }
 
 /** Send the viewer state (deduplicated unless forced). */
@@ -112,11 +124,11 @@ export function sendState(force = false): void {
   const key = stateKey(message);
   if (!force && key === lastSentKey) return;
   lastSentKey = key;
-  try {
-    channel.postMessage({ ...cloneable(message), host: HOST_ID });
-  } catch {
-    // A closed channel: the closed-poll brings the pane back.
-  }
+  post(message);
+}
+
+export function sendRunReplaced(runId: string): void {
+  if (usePopoutHost.getState().status === "open") post({ type: "run-replaced", runId });
 }
 
 function sendToken(): void {

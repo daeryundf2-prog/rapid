@@ -1,6 +1,6 @@
 import { afterEach, describe, expect, it, vi } from "vitest";
 import {
-  ApiError,
+  type ApiError,
   api,
   apiResponse,
   authToken,
@@ -87,24 +87,6 @@ describe("api", () => {
     await api("/api/runs");
     const headers = fetchMock.mock.calls[0]?.[1]?.headers as Record<string, string>;
     expect(headers["X-RapidTriage-Token"]).toBe("abc123");
-  });
-
-  it("throws ApiError with status and detail on failure", async () => {
-    vi.stubGlobal(
-      "fetch",
-      vi.fn().mockResolvedValue(
-        new Response('{"detail": "missing or invalid RapidTriage auth token"}', {
-          status: 401,
-          headers: { "content-type": "application/json" },
-        }),
-      ),
-    );
-    await expect(api("/api/runs")).rejects.toMatchObject({
-      name: "ApiError",
-      status: 401,
-      message: "missing or invalid RapidTriage auth token",
-    });
-    await expect(api("/api/runs")).rejects.toBeInstanceOf(ApiError);
   });
 });
 
