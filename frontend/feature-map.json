@@ -578,6 +578,30 @@
       "api": [],
       "context": "features/grid/GridRowView.tsx#Console"
     },
+    "CrossCaseSummary.button.비교하지 않은 것": {
+      "label": "비교하지 않은 것",
+      "kind": "action",
+      "selector": {
+        "role": "button",
+        "name": "비교하지 않은 것"
+      },
+      "route": "/v2/#/case/{runId}/explore/analysis/ocr-batch",
+      "shortcut": null,
+      "api": [],
+      "context": "features/analysis/CrossCaseSummary.tsx#CrossCaseSummary"
+    },
+    "CrossCaseSummary.group.지표 종류": {
+      "label": "지표 종류",
+      "kind": "panel",
+      "selector": {
+        "role": "group",
+        "name": "지표 종류"
+      },
+      "route": "/v2/#/case/{runId}/explore/analysis/ocr-batch",
+      "shortcut": null,
+      "api": [],
+      "context": "features/analysis/CrossCaseSummary.tsx#CrossCaseSummary"
+    },
     "CurrentMark.region.내 메모 (저장 안 됨)": {
       "label": "내 메모 (저장 안 됨)",
       "kind": "panel",
@@ -5371,6 +5395,28 @@
       "shortcut": null,
       "api": [],
       "context": "features/viewer/views/meta/CrossCaseSection.tsx#CrossCaseSection"
+    },
+    "cross-case-summary": {
+      "label": "cross-case-summary",
+      "kind": "panel",
+      "selector": {
+        "testId": "cross-case-summary"
+      },
+      "route": "/v2/#/case/{runId}/explore/analysis/ocr-batch",
+      "shortcut": null,
+      "api": [],
+      "context": "features/analysis/CrossCaseSummary.tsx#CrossCaseSummary"
+    },
+    "cross-case-summary.button.show": {
+      "label": "show",
+      "kind": "action",
+      "selector": {
+        "testId": "cross-case-summary.button.show"
+      },
+      "route": "/v2/#/case/{runId}/explore/analysis/ocr-batch",
+      "shortcut": null,
+      "api": [],
+      "context": "features/analysis/CrossCaseSummary.tsx#CrossCaseSummary"
     },
     "dash-briefing": {
       "label": "dash-briefing",
