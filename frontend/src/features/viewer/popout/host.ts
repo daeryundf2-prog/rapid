@@ -11,6 +11,7 @@ import type { QueryClient } from "@tanstack/react-query";
 import { create } from "zustand";
 import { announce } from "../../../a11y";
 import { authToken } from "../../../api/client";
+import { outputsIdField } from "../../../api/outputsId";
 import { viewerTargetKey } from "../../../app/viewerBridge";
 import { runCommand } from "../../../commands/registry";
 import { type Command, KEY_MAP } from "../../../contracts/command";
@@ -82,6 +83,7 @@ function stateMessage(): PopoutState {
     theme: s.theme,
     ...(s.route.q ? { q: s.route.q } : {}),
     runId: s.route.runId,
+    ...(s.route.runId ? { outputs: outputsIdField(s.route.runId) } : {}),
   };
 }
 
@@ -96,6 +98,7 @@ function stateKey(message: PopoutState): string {
     message.theme,
     message.q ?? "",
     message.runId,
+    message.outputs?.outputs_id ?? "",
   ]);
 }
 

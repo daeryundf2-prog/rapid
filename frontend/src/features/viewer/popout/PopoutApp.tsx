@@ -11,6 +11,7 @@ import { useQueryClient } from "@tanstack/react-query";
 import { useEffect, useRef, useState } from "react";
 import { announce, LiveRegion } from "../../../a11y";
 import { authToken, setAuthToken } from "../../../api/client";
+import { followOutputsId } from "../../../api/outputsId";
 import { viewerTargetKey as viewerTargetKeyOf } from "../../../app/viewerBridge";
 import { registerCommands } from "../../../commands/registry";
 import { ToastRegion } from "../../../components/ToastRegion";
@@ -196,6 +197,7 @@ export function PopoutApp() {
           timezone: message.tz,
           route: { ...EMPTY_ROUTE, runId: message.runId, ...(message.q ? { q: message.q } : {}) },
         });
+        if (message.runId) followOutputsId(message.runId, message.outputs ?? {});
         if (getViewerRouteMode() !== message.mode) setViewerRouteMode(message.mode);
         if (viewerTargetKeyOf(getViewerTarget()) !== viewerTargetKeyOf(message.target)) {
           setViewerTarget(message.target, message.row);

@@ -2,6 +2,7 @@ import { QueryClient } from "@tanstack/react-query";
 import { act, cleanup, screen, waitFor } from "@testing-library/react";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { authToken, clearAuthToken, setAuthToken } from "../../../api/client";
+import { followOutputsId, outputsIdField } from "../../../api/outputsId";
 import { registerCommand, resetCommandRegistry } from "../../../commands/registry";
 import type { GridRow } from "../../../contracts/collection";
 import type { ViewerTarget } from "../../../contracts/viewer";
@@ -173,6 +174,10 @@ describe("main window host (U-F2)", () => {
     );
     expect(received).toHaveLength(1);
     expect((received[0] as { target: ViewerTarget }).target.ref.locator).toBe("/files/2");
+    act(() => useAppStore.getState().navigate({ runId: "r1", collection: "files" }));
+    followOutputsId("r1", { outputs_id: "files-a" });
+    act(() => useAppStore.getState().setViewerTarget(target, { row }));
+    expect(received.at(-1)).toMatchObject({ runId: "r1", outputs: { outputs_id: "files-a" } });
     // A second Ctrl+Shift+V focuses the open window.
     expect(openViewerPopout()).toBe("focused");
     expect(popup.focus).toHaveBeenCalled();
@@ -398,12 +403,15 @@ describe("viewer window (PopoutApp)", () => {
     const fromPopout: Array<{ type: string }> = [];
     main.onmessage = (event) => fromPopout.push(event.data);
     renderWithQuery(<PopoutApp />);
-    act(() => main.postMessage({ type: "state", target, row, tz: "utc", theme: null, runId: "r1" }));
+    const outputs = { outputs_id: "files-a" };
+    act(() => main.postMessage({ type: "state", target, row, tz: "utc", theme: null, runId: "r1", outputs }));
     await waitFor(() => expect(getViewerTarget()?.ref.locator).toBe("/files/1"));
+    expect(outputsIdField("r1")).toEqual(outputs);
     setSessionNote(noteKey("r1", target.ref), "earlier record");
     act(() => main.postMessage({ type: "run-replaced", runId: "r1" }));
     expect(getViewerTarget()).toBeNull();
     expect(getSessionNote(noteKey("r1", target.ref))).toBeUndefined();
+    expect(outputsIdField("r1")).toEqual({});
     expect(fromPopout.map((message) => message.type)).not.toContain("history");
     window.history.replaceState(null, "", "/");
   });
