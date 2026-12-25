@@ -133,7 +133,8 @@ class SharedContactTests(unittest.TestCase):
             {
                 "PC.E01": [
                     mail("Kim <Min.Su@example.com>", "lee@example.com, 'park@example.com'"),
-                    form("tel", "010-1234-5678"),
+                    contact(name="거래처", phone="010-1234-5678", address=home),
+                    form("tel", "010-7777-0000"),
                     form("password", "010-9999-8888"),
                     form("address", home),
                     ("browser-login", {"username": "01055556666", "origin": "https://shop.example"}),
@@ -162,7 +163,7 @@ class SharedContactTests(unittest.TestCase):
         )
         phone = shared["phone", "+821012345678"]
         self.assertEqual((phone["scope_count"], phone["evidence_count"], phone["occurrence_count"], phone["common"]), (2, 2, 3, False))
-        self.assertEqual({entry["stored_value"] for entry in phone["occurrences"]}, {"[마스킹됨]", "+82 10-1234-5678", "01012345678"})
+        self.assertEqual({entry["stored_value"] for entry in phone["occurrences"]}, {"010-1234-5678", "+82 10-1234-5678", "01012345678"})
         by_type = {entry["artifact_type"]: entry for entry in phone["occurrences"]}
         self.assertEqual(
             by_type["mobile-message"],
@@ -176,13 +177,12 @@ class SharedContactTests(unittest.TestCase):
                 "artifact_type": "mobile-message",
                 "field": "counterpart",
                 "stored_value": "01012345678",
-                "matched_by": "value",
             },
         )
-        self.assertEqual(by_type["browser-autofill"]["matched_by"], "sha256")
         self.assertEqual({entry["case_id"] for entry in phone["occurrences"][:2]}, {"CASE-0", "CASE-1"})
         self.assertEqual(report["summary"]["shared_contact_counts"], {"phone": 2, "mail": 1, "address": 1})
-        self.assertEqual(report["shared_contacts_coverage"]["scopes"][0]["masked_value_count"], 1)
+        self.assertEqual(report["shared_contacts_coverage"]["scopes"][0]["masked_value_count"], 3)
+        self.assertNotIn("browser-autofill", by_type)
 
     def test_two_people_with_one_company_number_are_only_the_same_value(self) -> None:
         report = self.compare(
@@ -244,11 +244,13 @@ class SharedContactTests(unittest.TestCase):
         )
         self.assertIn("다시 처리하면", states["old.db:OLD"]["note"])
 
-    def test_cli_tells_the_count_and_what_it_means(self) -> None:
-        paths = [write_case(self.base / f"{name}.db", name, {name: [contact(phone="010-1111-2222")]}) for name in ("a", "b")]
+    def test_cli_tells_the_count_what_it_means_and_what_was_masked(self) -> None:
+        rows = [contact(phone="010-1111-2222"), form("tel", "010-3333-4444")]
+        paths = [write_case(self.base / f"{name}.db", name, {name: rows}) for name in ("a", "b")]
         with contextlib.redirect_stdout(io.StringIO()) as output:
             self.assertEqual(main(["cross-case-correlate", *map(str, paths)]), 0)
         self.assertIn("전화번호 1건", output.getvalue())
+        self.assertIn("가려서 저장된 값은 비교하지 않습니다: 2개", output.getvalue())
         self.assertIn(SAME_VALUE_NOTE, output.getvalue())
 
 

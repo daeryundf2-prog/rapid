@@ -487,6 +487,9 @@ def handle_cross_case_correlate(args: argparse.Namespace, parser: argparse.Argum
         if summary["shared_contacts_truncated"]:
             print(f"전체 {coverage['shared_value_total']}건 가운데 앞의 {summary['shared_contact_count']}건만 적었습니다.")
         print(coverage["note"])
+        masked = sum(scope["masked_value_count"] for scope in coverage["scopes"])
+        if masked:
+            print(f"가려서 저장된 값은 비교하지 않습니다: {masked:,}개")
         for scope in coverage["scopes"]:
             if scope["note"]:
                 print(f"{scope['scope']}: {scope['note']}")

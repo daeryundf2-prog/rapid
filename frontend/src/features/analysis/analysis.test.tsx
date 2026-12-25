@@ -515,8 +515,8 @@ describe("cross-case results: equal phone numbers and addresses", () => {
         note: "같은 값이 양쪽 기록에 있다는 뜻입니다. 같은 사람이라는 뜻은 아닙니다.",
         shared_value_total: 9,
         scopes: [
-          { scope: "old.db:OLD", note: "이 케이스 DB에는 기록의 상세 값이 없습니다." },
-          { scope: "new.db:NEW", note: "" },
+          { scope: "old.db:OLD", note: "이 케이스 DB에는 기록의 상세 값이 없습니다.", masked_value_count: 2 },
+          { scope: "new.db:NEW", note: "", masked_value_count: 1 },
         ],
         not_compared: ["메시지와 메일의 본문"],
       },
@@ -526,6 +526,7 @@ describe("cross-case results: equal phone numbers and addresses", () => {
     expect(summary.textContent).toContain("전체 9건 가운데 2건만");
     expect(summary.textContent).toContain("old.db:OLD");
     expect(summary.textContent).not.toContain("new.db:NEW");
+    expect(summary.textContent).toContain("가려서 저장된 값은 비교하지 않습니다: 3개");
     expect(summary.textContent).toContain("메시지와 메일의 본문");
     expect(within(summary).queryByRole("button", { name: /우편 주소/ })).toBeNull();
     fireEvent.click(within(summary).getByRole("button", { name: "전화번호 2" }));

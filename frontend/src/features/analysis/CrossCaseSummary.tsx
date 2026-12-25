@@ -37,9 +37,9 @@ export function CrossCaseSummary({ job }: { job: AnalysisState }) {
         ...(kind ? [{ col: KIND_FILTER, op: ":" as const, value: kind }] : []),
       ],
     });
-  const cases = (Array.isArray(coverage.scopes) ? coverage.scopes : [])
-    .map(record)
-    .filter((item) => item.note);
+  const scopes = (Array.isArray(coverage.scopes) ? coverage.scopes : []).map(record);
+  const cases = scopes.filter((item) => item.note);
+  const masked = scopes.reduce((sum, item) => sum + (Number(item.masked_value_count) || 0), 0);
   const total = Number(coverage.shared_value_total) || 0;
   const listed = Number(job.summary.shared_contact_count) || 0;
   return (
@@ -56,6 +56,9 @@ export function CrossCaseSummary({ job }: { job: AnalysisState }) {
             </button>
           ))}
         </fieldset>
+      ) : null}
+      {masked > 0 ? (
+        <p className="analysis-desc">가려서 저장된 값은 비교하지 않습니다: {formatCount(masked)}개</p>
       ) : null}
       {cases.map((item) => (
         <p key={String(item.scope)} className="analysis-desc">

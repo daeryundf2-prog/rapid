@@ -294,7 +294,6 @@ function sharedPhoneRow(): GridRow {
     evidence: `${run}.E01`,
     artifact_type: "mobile-contact",
     stored_value: stored,
-    matched_by: "value",
     target: { collection: "artifacts", kind: "mobile-export", locator: "/artifacts/4" },
     ...over,
   });
@@ -309,7 +308,7 @@ function sharedPhoneRow(): GridRow {
         cases: [RUN, "run-2"],
         occurrence_count: 7,
         occurrences: [
-          occurrence(RUN, "[마스킹됨]", { matched_by: "sha256", artifact_type: "browser-autofill" }),
+          occurrence(RUN, "+82 10-1234-5678"),
           occurrence("run-2", "010-1234-5678", { target: null }),
         ],
       },
@@ -341,7 +340,7 @@ describe("the same phone number in two cases", () => {
     expect(section.textContent).toContain("기록 7건 가운데 2건만 보입니다");
     const links = [...section.querySelectorAll("a")];
     expect(links).toHaveLength(4);
-    expect(links[1]?.textContent).toMatch(/가려서 저장된 값/);
+    expect(links[1]?.textContent).toBe("모바일 연락처: +82 10-1234-5678");
     expect(links[1]?.getAttribute("href")).toMatch(
       new RegExp(`^#/case/${RUN}/explore/artifacts/mobile-export`),
     );

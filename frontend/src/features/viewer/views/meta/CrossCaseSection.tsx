@@ -14,8 +14,7 @@ import { isRecord } from "../../fieldSheets";
 function occurrenceText(hit: CrossCaseOccurrence): string {
   if (!hit.storedValue) return hit.path ?? hit.citationId ?? hit.caseScope ?? "위치";
   const record = hit.recordType ? (artifactTypeLabel(hit.recordType) ?? hit.recordType) : "기록";
-  const value = hit.masked ? "가려서 저장된 값(SHA-256이 같음)" : hit.storedValue;
-  return `${record}: ${value}`;
+  return `${record}: ${hit.storedValue}`;
 }
 
 /** Cross-case result row: every case (run) the indicator occurs in, each a link to open it there. */

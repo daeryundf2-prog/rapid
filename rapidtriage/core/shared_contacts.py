@@ -9,13 +9,12 @@ An equal value is an equal value: nothing here says that two records belong to o
 
 from __future__ import annotations
 
-import hashlib
 import json
 import re
 import sqlite3
 import unicodedata
 import zlib
-from collections.abc import Callable, Iterable, Iterator, Mapping
+from collections.abc import Callable, Iterator, Mapping
 from dataclasses import dataclass, field
 from itertools import chain, zip_longest
 
@@ -43,11 +42,11 @@ COMMON_MIN_RECORDS = 20
 SAME_VALUE_NOTE = "같은 값이 양쪽 기록에 있다는 뜻입니다. 같은 사람이라는 뜻은 아닙니다."
 NOT_COMPARED = (
     "메시지와 메일의 본문, 문서와 파일 안에 적힌 번호와 주소",
-    "별표 등으로 가려졌거나 끝이 잘린 값",
+    "가려서 저장된 값(브라우저에 입력한 양식 값, 별표 등으로 가려진 번호와 주소)",
+    "끝이 잘린 값",
     "내선 번호가 붙은 전화번호와 글자가 섞인 전화번호",
     "표기가 다른 우편 주소(빈칸과 쉼표만 맞춰 봅니다)",
     "휴대폰 내보내기의 연락처와 위치 기록 밖에 있는 우편 주소",
-    "가려서 저장된 브라우저 양식 값 가운데, 다른 기록에 같은 값이 그대로 남아 있지 않은 것",
 )
 
 _CACHE_KIB = 32 * 1024
@@ -67,9 +66,8 @@ _EXPORT_FIELDS = {
     "mobile-location": re.compile(r"^(?:address|주소)$"),
 }
 _FORM_FAMILY = "browser-autofill"
-# WHY: "secret-field-name" covers passwords, card and resident numbers; an equal digest must not show such a value.
+# WHY: evidence of a contact can be in these masked values; "secret-field-name" covers passwords, card and resident numbers.
 _FORM_MASK_REASONS = frozenset({"personal-field-name", "personal-value-pattern", "form-input-default"})
-_DIGEST = re.compile(r"[0-9a-f]{64}")
 
 _MASK = re.compile(r"[*＊•●○…]|\.{3}")
 _BESIDE_MAIL = re.compile(r"[\w@*＊•●○…-]")
@@ -172,11 +170,10 @@ class _CaseCount:
     records_without_data: int = 0
     values: int = 0
     masked_values: int = 0
-    hashed_values: int = 0
     evidences: set[int] = field(default_factory=set)
 
     def row(self) -> dict[str, object]:
-        if self.values or self.hashed_values:
+        if self.values:
             status, note = "compared", ""
         elif not self.records_read:
             status, note = "no-contact-records", "이 케이스 DB에는 연락처, 통화, 메시지, 메일, 계정 기록이 없습니다."
@@ -195,7 +192,6 @@ class _CaseCount:
             "records_without_data": self.records_without_data,
             "value_count": self.values,
             "masked_value_count": self.masked_values,
-            "hashed_value_count": self.hashed_values,
         }
 
 
@@ -222,23 +218,6 @@ def _details(text: str) -> Mapping[str, object]:
     return {**(shared if isinstance(shared, Mapping) else {}), **(own if isinstance(own, Mapping) else {})}
 
 
-def _spellings(kind: str, value: str, stored: str) -> Iterable[str]:
-    """The usual ways to type ``value`` into a form, for the comparison with the SHA-256 of a masked form value."""
-    yield from {value, stored}
-    if kind == "mail":
-        yield from EMAIL.findall(stored)
-    if kind != "phone" or not value.startswith("+82"):
-        return
-    national = f"0{value[3:]}"
-    prefix = 2 if national.startswith("02") else 4 if national.startswith("050") else 3
-    first, middle, last = national[:prefix], national[prefix:-4], national[-4:]
-    for separator in ("-", " ", ".", ""):
-        yield separator.join((first, middle, last))
-        yield f"+82 {first[1:]}{separator}{middle}{separator}{last}"
-        yield f"+82{separator}{first[1:]}{separator}{middle}{separator}{last}"
-        yield f"82{separator}{first[1:]}{separator}{middle}{separator}{last}"
-
-
 def open_temporary_store(schema: str) -> sqlite3.Connection:
     """A private SQLite database for rows that may not fit into memory."""
     # WHY: SQLite keeps a database without a name in a temporary file and deletes it when the connection closes.
@@ -258,15 +237,12 @@ class ContactComparison:
         self._types: dict[str, _TypePlan | None] = {}
         self._evidences: list[dict[str, object]] = []
         self._cases: list[_CaseCount] = []
-        self._digests: set[str] = set()
         self._store = open_temporary_store(
             """
             CREATE TABLE seen (
                 kind TEXT, value TEXT, scope INTEGER, evidence INTEGER, citation TEXT, artifact_type TEXT,
-                field TEXT, stored TEXT, matched_by TEXT
+                field TEXT, stored TEXT
             );
-            CREATE TABLE hashed (digest TEXT, scope INTEGER, evidence INTEGER, citation TEXT, artifact_type TEXT, field TEXT, stored TEXT);
-            CREATE TABLE resolved (digest TEXT, kind TEXT, value TEXT, PRIMARY KEY (digest, kind, value)) WITHOUT ROWID;
             """
         )
 
@@ -324,7 +300,6 @@ class ContactComparison:
         )
         data = artifact_data_select_sql(connection)
         seen: list[tuple[object, ...]] = []
-        hashed: list[tuple[object, ...]] = []
         for artifact_type in sorted(str(row[0]) for row in types):
             plan = self._plan(artifact_type)
             if plan is None:
@@ -352,23 +327,18 @@ class ContactComparison:
                 if found:
                     count.evidences.add(evidence)
                     count.values += len(found)
-                    seen.extend((kind, value, *source, name, stored, "value") for (kind, value), (name, stored) in found.items())
-                for digest, name, stored in _form_digests(details) if plan.form else ():
-                    count.evidences.add(evidence)
-                    count.hashed_values += 1
-                    self._digests.add(digest)
-                    hashed.append((digest, *source, name, stored))
-                if len(seen) + len(hashed) >= _BATCH_ROWS:
-                    self._save(seen, hashed)
-        self._save(seen, hashed)
+                    seen.extend((kind, value, *source, name, stored) for (kind, value), (name, stored) in found.items())
+                if plan.form:
+                    count.masked_values += _masked_form_values(details)
+                if len(seen) >= _BATCH_ROWS:
+                    self._save(seen)
+        self._save(seen)
 
-    def _save(self, seen: list[tuple[object, ...]], hashed: list[tuple[object, ...]]) -> None:
+    def _save(self, seen: list[tuple[object, ...]]) -> None:
         self._store.execute("BEGIN")
-        self._store.executemany("INSERT INTO seen VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?)", seen)
-        self._store.executemany("INSERT INTO hashed VALUES (?, ?, ?, ?, ?, ?, ?)", hashed)
+        self._store.executemany("INSERT INTO seen VALUES (?, ?, ?, ?, ?, ?, ?, ?)", seen)
         self._store.execute("COMMIT")
         seen.clear()
-        hashed.clear()
 
     def _row_values(
         self, artifact_type: str, plan: _TypePlan, details: Mapping[str, object], count: _CaseCount
@@ -423,24 +393,6 @@ class ContactComparison:
             count.masked_values += 1
         return known
 
-    def _resolve_digests(self) -> None:
-        """Give masked form values whose SHA-256 is that of a value seen in clear their place in ``seen``."""
-        if not self._digests:
-            return
-        for kind, value, stored in self._store.execute("SELECT kind, value, stored FROM seen GROUP BY kind, value, stored"):
-            for spelling in _spellings(kind, value, stored):
-                digest = hashlib.sha256(spelling.encode("utf-8", "replace")).hexdigest()
-                if digest in self._digests:
-                    self._store.execute("INSERT OR IGNORE INTO resolved VALUES (?, ?, ?)", (digest, kind, value))
-        self._store.execute(
-            """
-            INSERT INTO seen
-            SELECT r.kind, r.value, h.scope, h.evidence, h.citation, h.artifact_type, MIN(h.field), h.stored, 'sha256'
-            FROM hashed h CROSS JOIN resolved r ON r.digest = h.digest
-            GROUP BY r.kind, r.value, h.scope, h.evidence, h.citation
-            """
-        )
-
     def _pick_shared(self, limit: int) -> dict[str, int]:
         """Rank the values of two or more evidences into ``picked``, common ones last and ``limit`` of each kind; returns how many there are."""
         self._store.execute(
@@ -475,11 +427,11 @@ class ContactComparison:
     def _entries(self) -> list[dict[str, object]]:
         """The picked values as one indicator list per evidence, the input of ``group_shared_indicators``."""
         entries: dict[int, dict[tuple[str, str], dict[str, object]]] = {}
-        for evidence, kind, value, citation, artifact_type, name, stored, matched_by, records in self._store.execute(
+        for evidence, kind, value, citation, artifact_type, name, stored, records in self._store.execute(
             """
-            SELECT evidence, kind, value, citation, artifact_type, field, stored, matched_by, records FROM (
+            SELECT evidence, kind, value, citation, artifact_type, field, stored, records FROM (
                 SELECT s.*, p.place, p.evidences,
-                       ROW_NUMBER() OVER (PARTITION BY p.place, s.evidence ORDER BY s.matched_by = 'sha256', s.rowid) AS nth,
+                       ROW_NUMBER() OVER (PARTITION BY p.place, s.evidence ORDER BY s.rowid) AS nth,
                        COUNT(*) OVER (PARTITION BY p.place, s.evidence) AS records
                 FROM seen s CROSS JOIN picked p ON p.kind = s.kind AND p.value = s.value
             ) WHERE nth <= MAX(1, ? / evidences) ORDER BY evidence, place, nth
@@ -490,19 +442,18 @@ class ContactComparison:
                 (kind, value), {"type": kind, "value": value, "count": records, "sources": []}
             )
             indicator["sources"].append(  # type: ignore[attr-defined]
-                {"citation_id": citation, "artifact_type": artifact_type, "field": name, "stored_value": stored, "matched_by": matched_by}
+                {"citation_id": citation, "artifact_type": artifact_type, "field": name, "stored_value": stored}
             )
         return [{"run_id": str(evidence), "indicators": list(indicators.values())} for evidence, indicators in sorted(entries.items())]
 
     def result(self, limit: int) -> tuple[list[dict[str, object]], bool, dict[str, object]]:
         """``(shared values, at most ``limit`` of each kind; whether that cut them; what was and was not compared)``."""
-        self._resolve_digests()
         totals = self._pick_shared(limit)
         picked = {(row[0], row[1]): row[2:] for row in self._store.execute("SELECT kind, value, place, scopes, evidences, common FROM picked")}
         _devices, groups = group_shared_indicators(
             self._entries(),
             max_sources_per_sighting=MAX_CONTACT_OCCURRENCES,
-            source_fields=("citation_id", "artifact_type", "field", "stored_value", "matched_by"),
+            source_fields=("citation_id", "artifact_type", "field", "stored_value"),
         )
         shared: list[tuple[int, dict[str, object]]] = []
         for group in groups:
@@ -548,12 +499,7 @@ def _texts(value: object, semantic: str, *, split: bool) -> Iterator[str]:
                 yield plain_text(text)
 
 
-def _form_digests(details: Mapping[str, object]) -> Iterator[tuple[str, str, str]]:
-    """``(SHA-256, field name, shown text)`` of the masked form values of a browser row."""
+def _masked_form_values(details: Mapping[str, object]) -> int:
     fields = details.get("address_fields")
-    for row in (details, *(fields if isinstance(fields, list) else ())):
-        if not isinstance(row, Mapping) or row.get("mask_reason") not in _FORM_MASK_REASONS:
-            continue
-        digest = str(row.get("value_sha256") or "").lower()
-        if _DIGEST.fullmatch(digest):
-            yield digest, str(row.get("field_name") or row.get("field_id") or ""), str(row.get("value_preview") or "")
+    rows = (details, *(fields if isinstance(fields, list) else ()))
+    return sum(isinstance(row, Mapping) and row.get("mask_reason") in _FORM_MASK_REASONS for row in rows)

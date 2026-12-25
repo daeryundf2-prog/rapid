@@ -25,7 +25,7 @@ from .base import _Options
 
 FILE_KINDS = frozenset({"md5", "sha1", "sha256", "path"})
 INDICATOR_KINDS = (*sorted(FILE_KINDS), "artifact", *CONTACT_KINDS)
-CONTACT_OCCURRENCE_FIELDS = ("evidence", "artifact_type", "field", "stored_value", "matched_by")
+CONTACT_OCCURRENCE_FIELDS = ("evidence", "artifact_type", "field", "stored_value")
 
 
 class CrossCaseOptions(_Options):
