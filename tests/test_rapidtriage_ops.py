@@ -45,6 +45,7 @@ from rapidtriage.core.jobs import (
 )
 from rapidtriage.core.sample_case import run_sample_workflow
 from tests import no_browser  # noqa: F401 - no test opens a real browser
+from tests.free_port import unused_port
 
 
 class RapidTriageOpsTests(unittest.TestCase):
@@ -2495,7 +2496,7 @@ class RapidTriageOpsTests(unittest.TestCase):
 
     def test_non_localhost_web_binding_requires_auth_or_explicit_override(self) -> None:
         with self.assertRaisesRegex(RuntimeError, "non-localhost"):
-            run_web_server("0.0.0.0", 8765)
+            run_web_server("0.0.0.0", unused_port())
 
     @unittest.skipUnless(HAS_FASTAPI, "fastapi is required for RapidTriage operations API tests")
     def test_run_jobs_include_step_status_for_recovery_visibility(self) -> None:

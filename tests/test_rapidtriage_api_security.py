@@ -31,6 +31,7 @@ if HAS_FASTAPI:
 from rapidtriage.cli import run_web_server
 from rapidtriage.core.jobs import RunJobStore
 from tests import no_browser
+from tests.free_port import unused_port
 from tests.test_rapidtriage_run import build_run_fixture
 
 TEST_API_TOKEN = "rapidtriage-test-token"
@@ -306,7 +307,7 @@ class RapidTriageWebServerSecurityTests(unittest.TestCase):
         try:
             with patch.dict(sys.modules, {"uvicorn": fake_uvicorn}), patch.dict(os.environ, roots):
                 with contextlib.redirect_stderr(stderr):
-                    result = run_web_server("0.0.0.0", 8877, allow_remote_without_auth=True)
+                    result = run_web_server("0.0.0.0", unused_port(), allow_remote_without_auth=True)
         finally:
             if previous is None:
                 os.environ.pop("RAPIDTRIAGE_DISABLE_AUTH", None)
@@ -323,7 +324,7 @@ class RapidTriageWebServerSecurityTests(unittest.TestCase):
         fake_uvicorn = types.SimpleNamespace(run=lambda *args, **kwargs: None)
         with patch.dict(sys.modules, {"uvicorn": fake_uvicorn}):
             with self.assertRaises(RuntimeError) as raised:
-                run_web_server("0.0.0.0", 8877)
+                run_web_server("0.0.0.0", unused_port())
         self.assertIn("non-localhost", str(raised.exception))
 
     def test_run_web_server_allows_loopback_without_auth_flag(self) -> None:
@@ -337,7 +338,7 @@ class RapidTriageWebServerSecurityTests(unittest.TestCase):
         try:
             with patch.dict(sys.modules, {"uvicorn": fake_uvicorn}):
                 with contextlib.redirect_stderr(stderr):
-                    result = run_web_server("127.0.0.1", 8877, auth_token="fixed-token")
+                    result = run_web_server("127.0.0.1", unused_port(), auth_token="fixed-token")
         finally:
             if previous_disable is None:
                 os.environ.pop("RAPIDTRIAGE_DISABLE_AUTH", None)
@@ -362,7 +363,7 @@ class RapidTriageWebServerSecurityTests(unittest.TestCase):
         try:
             os.environ["RAPIDTRIAGE_DISABLE_AUTH"] = "1"
             with patch.dict(sys.modules, {"uvicorn": fake_uvicorn}):
-                result = run_web_server("127.0.0.1", 8877)
+                result = run_web_server("127.0.0.1", unused_port())
             self.assertEqual(result, 0)
             self.assertNotIn("RAPIDTRIAGE_AUTH_TOKEN", os.environ)
             self.assertEqual(captured["kwargs"]["host"], "127.0.0.1")
@@ -379,7 +380,7 @@ class RapidTriageWebServerSecurityTests(unittest.TestCase):
         try:
             os.environ["RAPIDTRIAGE_DISABLE_AUTH"] = "1"
             with self.assertRaises(RuntimeError) as raised:
-                run_web_server("127.0.0.1", 8877, auth_token="fixed-token")
+                run_web_server("127.0.0.1", unused_port(), auth_token="fixed-token")
             self.assertIn("conflicting authentication settings", str(raised.exception))
         finally:
             os.environ.pop("RAPIDTRIAGE_DISABLE_AUTH", None)
@@ -387,7 +388,7 @@ class RapidTriageWebServerSecurityTests(unittest.TestCase):
                 os.environ["RAPIDTRIAGE_DISABLE_AUTH"] = previous_disable
 
     def test_a_loopback_start_in_tests_never_reaches_a_real_browser(self) -> None:
-        # A real Chrome tab (127.0.0.1:8877/#token=fixed-token) once stole focus from GUI tests on
+        # A real Chrome tab (127.0.0.1:PORT/#token=fixed-token) once stole focus from GUI tests on
         # the shared Mac: even with RAPIDTRIAGE_NO_BROWSER cleared, tests.no_browser only records.
         class Answer(http.server.BaseHTTPRequestHandler):
             def do_GET(self) -> None:
@@ -410,12 +411,13 @@ class RapidTriageWebServerSecurityTests(unittest.TestCase):
 
         fake_uvicorn = types.SimpleNamespace(run=serve)
         before = len(no_browser.OPENED)
+        port = unused_port()
         with patch.dict(sys.modules, {"uvicorn": fake_uvicorn}), patch.dict(os.environ, {}, clear=False):
             os.environ.pop("RAPIDTRIAGE_NO_BROWSER", None)
             os.environ.pop("RAPIDTRIAGE_DISABLE_AUTH", None)
-            self.assertEqual(run_web_server("127.0.0.1", 8877, auth_token="fixed-token"), 0)
+            self.assertEqual(run_web_server("127.0.0.1", port, auth_token="fixed-token"), 0)
         self.assertEqual(opened_before_listening, [])
-        self.assertEqual(no_browser.OPENED[before:], ["http://127.0.0.1:8877/#token=fixed-token"])
+        self.assertEqual(no_browser.OPENED[before:], [f"http://127.0.0.1:{port}/#token=fixed-token"])
 
 
 if __name__ == "__main__":
