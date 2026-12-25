@@ -675,8 +675,13 @@ class CaseIntake:
                 )
         return [str(row[0]) for row in rows]
 
-    def restart_hash(self, case_id: str, citation_id: str, *, actor: str) -> dict[str, object]:
-        """Mark an evidence row ``hashing`` again (re-hash); the caller starts the worker."""
+    def restart_hash(
+        self, case_id: str, citation_id: str, *, actor: str, interrupted: bool = False
+    ) -> dict[str, object]:
+        """Mark an evidence row ``hashing`` again (re-hash); the caller starts the worker.
+
+        ``interrupted``: the caller found no live worker for a row still stored ``hashing``, so it is hashed again.
+        """
         with self.connect() as connection:
             _begin_immediate(connection)
             self._case_row(connection, case_id)
@@ -685,7 +690,7 @@ class CaseIntake:
             ).fetchone()
             if row is None:
                 raise CaseNotFoundError("증거를 찾을 수 없습니다")
-            if row["hash_status"] == "hashing":
+            if row["hash_status"] == "hashing" and not interrupted:
                 raise CaseConflictError("이미 해시를 계산하고 있습니다")
             expected = str(row["hash_expected"] or "")
             connection.execute(

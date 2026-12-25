@@ -22,13 +22,16 @@ from ..archive_entry import (
 from ..doc_text import (
     OLE_SIGNATURE,
     DocumentText,
+    OleError,
     decode_text_bytes,
     extract_pdf_document_text,
     extract_ppt_text,
     extract_xls_text,
+    open_ole,
     read_document_bytes,
 )
 from ..doc_text import finalize as finalize_document_text
+from ..doc_text.pdf_text import PDF_HEADER_MISSING
 from ..mail_decoding import iter_attachment_parts
 from ..memory_file import MemoryFile
 from ..pst.errors import PROBLEM_LABELS, PstError
@@ -71,6 +74,14 @@ OUTLOOK_FILE_KINDS = {"msg", "oft"}
 UNREAD_OUTLOOK_FILE = "outlook-file-strings"
 """``extraction_method`` of a .msg file whose item could not be read: its text is the strings found in it."""
 MAX_ATTACHED_MAIL_DEPTH = 4
+_ZIP_CONTAINER_KINDS = frozenset({*OFFICE_OPEN_XML_EXTS, *HANCOM_OOXML_KINDS, *OPEN_DOCUMENT_EXTS, "hwpx"})
+"""Kinds whose files are ZIP containers; an OLE file under such a name is read by :func:`_ole_document`."""
+_ZIP_KINDS_OF_OLE_NAMES = {"doc": "docx", "xls": "xlsx", "ppt": "pptx", "hwp": "hwpx"}
+"""The ZIP format read for a ZIP file under the name of an OLE format."""
+_OLE_DOCUMENT_STREAMS = (("WordDocument", "doc"), ("Workbook", "xls"), ("Book", "xls"), ("PowerPoint Document", "ppt"), ("FileHeader", "hwp"))
+"""The legacy kind an OLE file is by the main stream it holds."""
+_PDF_READER_ANSWERS = frozenset({"ok", "encrypted", "no-text", "binary-rejected"})
+"""Statuses of the PDF reader that stand; on the others the string scan reads a file that has a PDF header."""
 DOCUMENT_READ_ERRORS = (
     OSError, ValueError, ET.ParseError, struct.error, IndexError, KeyError,
     # WHY: an unreadable ZIP member can raise its codec's error directly. Unsupported
@@ -89,8 +100,8 @@ def extract_document_text(
     """Text plus status (ok/encrypted/no-text/binary-rejected/unsupported).
 
     Native binary formats (HWP/HWPX/DOC/XLS/PPT, PDF) go through
-    ``core.doc_text``; the other kinds wrap :func:`extract_text`. An OOXML
-    file that is an OLE container is an encrypted Office document. ``path`` may name a
+    ``core.doc_text``; the other kinds wrap :func:`extract_text`. A file whose container differs from the one its
+    name gives is read by its signature (:func:`_read_by_signature`). ``path`` may name a
     ZIP member (``archive.zip::member``) or a mailbox item (``mail.pst::folder/0x200024``); ``archives`` keeps its
     container open between calls.
     """
@@ -144,18 +155,14 @@ def _extract_document_text(path: Path, kind: str, *, max_input_bytes: int, depth
         raise TextExtractionTooLarge(f"{kind} file exceeds text extraction size limit")
     if kind in MAIL_KINDS:
         return _extract_mail_text(path, kind, max_input_bytes=max_input_bytes, depth=depth)
+    kind, head, read = _read_by_signature(path, kind)
+    if read is not None:
+        return read
     if kind in NATIVE_BINARY_EXTRACTORS:
         return NATIVE_BINARY_EXTRACTORS[kind](path)
     if kind == "pdf":
-        return extract_pdf_document_text(path)
+        return _with_pdf_string_scan(path, extract_pdf_document_text(path), max_stream_bytes=MAX_PDF_STREAM_DECOMPRESSED_BYTES)
     if kind in OFFICE_OPEN_XML_EXTS or kind in HANCOM_OOXML_KINDS or kind in OPEN_DOCUMENT_EXTS:
-        with collection_index.open_content(path) as handle:
-            head = handle.read(8)
-        if head == OLE_SIGNATURE:
-            if kind in HANCOM_OOXML_KINDS:
-                legacy = extract_xls_text if kind == "cell" else extract_ppt_text
-                return legacy(path)
-            return finalize_document_text("", method="ooxml", encrypted=True, empty_reason="암호화된 Office 문서(OLE EncryptionInfo 컨테이너)")
         if not head.startswith(b"PK"):
             return DocumentText("", status="unsupported", method="ooxml", reason="ZIP/OLE 헤더 없음")
         effective = HANCOM_OOXML_KINDS.get(kind, kind)
@@ -163,6 +170,50 @@ def _extract_document_text(path: Path, kind: str, *, max_input_bytes: int, depth
         return finalize_document_text(text, method=f"{effective}-xml")
     text = extract_text(path, kind, max_input_bytes=max_input_bytes)
     return finalize_document_text(text, method=f"{kind}-text")
+
+
+def _read_by_signature(path: Path, kind: str) -> tuple[str, bytes, DocumentText | None]:
+    """``(kind, first 8 bytes, text)`` of a file whose container differs from the one its name gives.
+
+    An OLE file under a ZIP format's name is read here (``text``); a ZIP file under an OLE format's name gets the
+    ZIP format's kind. Files of other kinds are not opened (``b""``)."""
+    if kind not in _ZIP_CONTAINER_KINDS and kind not in _ZIP_KINDS_OF_OLE_NAMES:
+        return kind, b"", None
+    with collection_index.open_content(path) as handle:
+        head = handle.read(8)
+    if head.startswith(b"PK"):
+        return _ZIP_KINDS_OF_OLE_NAMES.get(kind, kind), head, None
+    if head != OLE_SIGNATURE or kind in _ZIP_KINDS_OF_OLE_NAMES:
+        return kind, head, None
+    if kind in HANCOM_OOXML_KINDS:
+        # WHY: evidence of Hancom Office before 2014: Cell/Show files are OLE with the Excel/PowerPoint binary streams.
+        return kind, head, (extract_xls_text if kind == "cell" else extract_ppt_text)(path)
+    return kind, head, _ole_document(path)
+
+
+def _ole_document(path: Path) -> DocumentText:
+    """An OLE file under a ZIP format's name: an encrypted Office document, or the legacy document it holds."""
+    try:
+        ole = open_ole(path)
+    except OleError as exc:
+        return DocumentText("", status="unsupported", method="ole", reason=f"OLE 컨테이너를 읽지 못함: {exc}")
+    # WHY: MS-OFFCRYPTO specification: an encrypted OOXML file is an OLE file with EncryptionInfo and EncryptedPackage.
+    if ole.exists("EncryptionInfo") or ole.exists("EncryptedPackage"):
+        return finalize_document_text("", method="ooxml", encrypted=True, empty_reason="암호화된 Office 문서(OLE EncryptionInfo 컨테이너)")
+    for stream, legacy in _OLE_DOCUMENT_STREAMS:
+        if ole.exists(stream):
+            return NATIVE_BINARY_EXTRACTORS[legacy](path)
+    return DocumentText("", status="unsupported", method="ole", reason="OLE 컨테이너에 문서 스트림 없음")
+
+
+def _with_pdf_string_scan(path: Path, native: DocumentText, *, max_stream_bytes: int) -> DocumentText:
+    """``native``, or the string scan of :func:`_extract_pdf_text` for a PDF the reader refuses (bytes before the
+    header and no page object). The docs stage, the case DB and :func:`extract_text` all read a file this way."""
+    # WHY: Adobe PDF Reference, Appendix H: a file without the header in its first 1,024 bytes is no PDF.
+    if native.status in _PDF_READER_ANSWERS or native.reason == PDF_HEADER_MISSING:
+        return native
+    text = _extract_pdf_text(path, max_stream_decompressed_bytes=max_stream_bytes)
+    return finalize_document_text(text, method="pdf-strings", warnings=[native.reason]) if text.strip() else native
 
 
 def _extract_msg_text(path: Path, *, max_input_bytes: int, depth: int = 0) -> DocumentText:
@@ -368,6 +419,9 @@ def _extract_text(
         return _extract_msg_text(path, max_input_bytes=max_input_bytes).text, False
     if max_input_bytes > 0 and path.stat().st_size > max_input_bytes:
         raise TextExtractionTooLarge(f"{kind} file exceeds text extraction size limit")
+    kind, _head, read = _read_by_signature(path, kind)
+    if read is not None:
+        return read.text, False
     if kind in NATIVE_BINARY_EXTRACTORS:
         return NATIVE_BINARY_EXTRACTORS[kind](path).text, False
     if kind in HANCOM_OOXML_KINDS:
@@ -399,9 +453,7 @@ def _extract_text(
         return text, False
     if kind == "pdf":
         native = extract_pdf_document_text(path, max_stream_bytes=max_pdf_stream_decompressed_bytes)
-        if native.status in {"ok", "encrypted", "no-text", "binary-rejected"}:
-            return native.text, False
-        return _extract_pdf_text(path, max_stream_decompressed_bytes=max_pdf_stream_decompressed_bytes), False
+        return _with_pdf_string_scan(path, native, max_stream_bytes=max_pdf_stream_decompressed_bytes).text, False
     if kind == "rtf":
         return _extract_rtf_text(path), False
     return "", False

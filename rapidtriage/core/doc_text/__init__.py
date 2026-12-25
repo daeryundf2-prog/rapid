@@ -46,7 +46,7 @@ from .hwp import (
 )
 from .inflate import TextTooLarge
 from .msoffice import extract_doc_text, extract_ppt_text, extract_xls_text
-from .ole import OLE_SIGNATURE, OleError, OleFile, read_document_bytes
+from .ole import OLE_SIGNATURE, OleError, OleFile, open_ole, read_document_bytes
 from .pdf_document import _aes_cbc_decrypt, _rc4
 from .pdf_text import extract_pdf_document_text
 
@@ -72,6 +72,7 @@ __all__ = [
     "finalize",
     "hwp_para_text",
     "iter_hwp_records",
+    "open_ole",
     "printable_ratio",
     "read_document_bytes",
 ]

@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 import sqlite3
+import threading
 from pathlib import Path
 from typing import Any
 
@@ -101,6 +102,9 @@ def register_evidence(workspace: CaseWorkspace, case_id: str, request: CaseEvide
     return {"command": "case.evidence.add", "evidence": {**workspace.present_evidence(evidence), "runs": []}}
 
 
+_REHASH_LOCK = threading.Lock()
+
+
 def restart_evidence_hash(workspace: CaseWorkspace, case_id: str, citation_id: str, actor: str) -> dict[str, Any]:
     """Hash a stored file evidence item again."""
     case = case_or_404(workspace, case_id)
@@ -111,14 +115,22 @@ def restart_evidence_hash(workspace: CaseWorkspace, case_id: str, citation_id: s
     path = Path(checked_local_path(str(current["path"]), label="증거", confine_to_analysis_roots=True))
     if not path.is_file():
         raise HTTPException(status_code=422, detail="파일 증거만 해시를 계산할 수 있습니다 (폴더·없는 경로 제외)")
-    if workspace.hash_running(citation_id):
-        raise HTTPException(status_code=409, detail="이미 해시를 계산하고 있습니다")
-    try:
-        evidence = workspace.intake.restart_hash(case_id, citation_id, actor=_actor(actor, str(case["examiner"])))
-    except CaseDatabaseError as exc:
-        raise _case_error(exc) from exc
-    workspace.start_hash(case_id=case_id, citation_id=citation_id, path=path,
-                         expected=str(evidence.get("hash_expected") or ""))
+    actor_name = _actor(actor, str(case["examiner"]))
+    # WHY: check-then-start is one step, so two requests for an evidence row left `hashing` cannot both pass the check.
+    with _REHASH_LOCK:
+        if workspace.hash_running(citation_id):
+            raise HTTPException(status_code=409, detail="이미 해시를 계산하고 있습니다")
+        try:
+            # WHY: a worker of this server that recorded no outcome leaves the evidence row `hashing`; the console shows
+            # it as interrupted, and restart_hash refused it (409) until a server restart stored `interrupted`.
+            interrupted = workspace.present_evidence(
+                workspace.intake.get_evidence(case_id, citation_id)
+            ).get("hash_status") == "interrupted"
+            evidence = workspace.intake.restart_hash(case_id, citation_id, actor=actor_name, interrupted=interrupted)
+        except CaseDatabaseError as exc:
+            raise _case_error(exc) from exc
+        workspace.start_hash(case_id=case_id, citation_id=citation_id, path=path,
+                             expected=str(evidence.get("hash_expected") or ""))
     return {"command": "case.evidence.hash", "evidence": workspace.present_evidence(evidence)}
 
 

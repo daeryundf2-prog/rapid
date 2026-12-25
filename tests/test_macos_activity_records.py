@@ -14,6 +14,7 @@ import unittest
 import uuid
 
 from rapidtriage.artifacts.macos import MacOsSystemArtifactsProvider
+from rapidtriage.artifacts.macos_login_items import bookmark_fields
 from rapidtriage.artifacts.nskeyedarchiver import ArchiveError, decode_archive
 from rapidtriage.core.timeline.artifact_events import extract_artifact_events
 from tests.test_export_row_readers import TemporaryRoot
@@ -156,6 +157,11 @@ class MacActivityTests(TemporaryRoot):
         self.assertEqual((rows[1]["target_status"], rows[1]["coverage_status"]), ("undecodable", "partial"))
         for row in rows[2:]:
             self.assertEqual((row["target_created_at"], row["volume_created_at"], row["volume_name"]), (HFS_CREATED, HFS_VOLUME, "HD"))
+
+    def test_a_bookmark_on_another_volume_keeps_one_mount_point(self) -> None:
+        """북마크 0x1004 는 루트부터의 경로라 /Volumes/Tools 가 이미 들어 있다: 마운트 지점을 두 번 붙이지 않는다."""
+        fields = bookmark_fields(bookmark(["Volumes", "Tools", "Agent.app"], "/Volumes/Tools", "Tools", 2.0))
+        self.assertEqual(fields["target_path"], "/Volumes/Tools/Agent.app")
 
     def test_install_history(self) -> None:
         entry = {"date": dt.datetime(2013, 11, 12, 2, 59, 35), "displayName": "OS X", "displayVersion": "10.9 (13A603)", "processName": "OS X Installer", "packageIdentifiers": ["com.apple.pkg.BSD"]}

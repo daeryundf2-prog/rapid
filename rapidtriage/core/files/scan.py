@@ -919,7 +919,10 @@ def _filter_time(candidate: FileCandidate) -> dt.datetime:
     if not candidate.fs_modified_at:
         return _naive_local_datetime(candidate.modified_epoch)
     if candidate.fs_timezone:
-        return dt.datetime.fromisoformat(candidate.fs_modified_at)
+        parsed = dt.datetime.fromisoformat(candidate.fs_modified_at)
+        # WHY: exFAT records a UTC-offset bit per timestamp, so a wall-clock zone label can sit
+        # beside an offset-bearing modified time; compare that one by its instant, never as aware.
+        return parsed if parsed.tzinfo is None else _naive_local_datetime(parsed.timestamp())
     return _naive_local_datetime(iso_to_epoch(candidate.fs_modified_at))
 
 

@@ -484,9 +484,17 @@ def _extract_open_document_text(
 
 
 def _extract_xml_text(xml_data: bytes) -> list[str]:
+    """Every non-blank text node, stripped, in document order: an element's text, its children, then its tail."""
     root = safe_xml_fromstring(xml_data)
     texts = []
-    for node in root.iter():
-        if node.text and node.text.strip():
-            texts.append(node.text.strip())
+    # WHY: ODF specification, mixed content: text after an inline element (a span, a link) is that element's tail.
+    pending: list[tuple[ET.Element, bool]] = [(root, False)]
+    while pending:
+        node, closed = pending.pop()
+        value = node.tail if closed else node.text
+        if value and value.strip():
+            texts.append(value.strip())
+        if not closed:
+            pending.append((node, True))
+            pending.extend((child, False) for child in reversed(node))
     return texts

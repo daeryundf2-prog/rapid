@@ -32,6 +32,16 @@ from .lnk import lnk_structural_length, parse_lnk_metadata_from_bytes
 from .report_grade import recent_report_grade_assessment, recent_validation_matrix
 from .values import extract_windows_paths, find_lnk_offsets, sha256_bytes
 
+# WHY: evidence attribution: every key ``appid_resolution_fields`` can set; entry rows copy them from their container.
+APPID_RESOLUTION_KEYS = (
+    "application_name",
+    "application_path",
+    "application_path_candidate",
+    "application_path_status",
+    "application_name_status",
+    "application_name_basis",
+)
+
 
 def appid_resolution_fields(
     application_id_hash: str, appid_index: Mapping[str, str] | None

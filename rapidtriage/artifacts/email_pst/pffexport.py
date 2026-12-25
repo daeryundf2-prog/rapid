@@ -28,6 +28,7 @@ from .values import (
     parse_tool_time,
     read_text_bounded,
     safe_folder,
+    thread_index_fields,
 )
 
 MESSAGE_KINDS = ("message", "email", "item")
@@ -72,6 +73,14 @@ def enclosed_item_attachment(attachment_dir: Path, *, depth: int) -> dict[str, o
     return {**entry, "enclosed_item_status": "not-read"}
 
 
+def conversation_text_fields(text: str) -> dict[str, str]:
+    """``thread_id`` and ``conversation_index`` from a conversation index written as text."""
+    flat = " ".join(text.split())
+    # WHY: libpff export_handle.c writes ConversationIndex.txt decoded - a ``Header block:`` (timestamp and GUID that every
+    # message of the conversation shares), then one ``Child block: N`` per reply - so the text before them is the thread.
+    return {"thread_id": flat.partition(" Child block:")[0][:200], "conversation_index": flat[:4000]}
+
+
 def pffexport_message(item_dir: Path, *, folder: str, deleted: str, depth: int = 0) -> dict[str, object]:
     fields = dict(parse_label_lines(read_text_bounded(item_dir / "OutlookHeaders.txt")))
     headers = HeaderParser(policy=HEADER_POLICY).parsestr(read_text_bounded(item_dir / "InternetHeaders.txt"))
@@ -109,7 +118,13 @@ def pffexport_message(item_dir: Path, *, folder: str, deleted: str, depth: int =
     )
     submit = parse_tool_time(first_value(fields, "client submit time", "submit time"))
     delivery = parse_tool_time(first_value(fields, "delivery time", "message delivery time"))
-    thread = read_text_bounded(item_dir / "ConversationIndex.txt").strip() or header_text(headers, "Thread-Index") or first_value(fields, "conversation index")
+    index_text = read_text_bounded(item_dir / "ConversationIndex.txt").strip()
+    thread_header = header_text(headers, "Thread-Index")
+    conversation = (
+        conversation_text_fields(index_text) if index_text
+        else thread_index_fields(thread_header) if thread_header
+        else conversation_text_fields(first_value(fields, "conversation index"))
+    )
     return {
         "from": str(sender or ""),
         "to": str(header_text(headers, "To") or ", ".join(recipients["to"]) or first_value(fields, "display to")),
@@ -121,7 +136,7 @@ def pffexport_message(item_dir: Path, *, folder: str, deleted: str, depth: int =
         "delivery_time": delivery,
         "folder": folder,
         "read_state": read_flag_state(first_value(fields, "flags", "message flags")),
-        "thread_id": " ".join(str(thread).split())[:200],
+        **conversation,
         "conversation_topic": first_value(fields, "conversation topic"),
         "message_id": str(header_text(headers, "Message-ID") or first_value(fields, "internet message identifier", "message identifier")),
         "in_reply_to": str(header_text(headers, "In-Reply-To") or ""),

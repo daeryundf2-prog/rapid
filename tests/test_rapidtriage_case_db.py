@@ -55,6 +55,7 @@ from rapidtriage.core.case_db import (
 )
 from rapidtriage.core.case_db.review import normalize_tags
 from rapidtriage.core.sample_case import run_sample_workflow
+from tests.test_parser_quality_core import build_ole
 from tests.test_rapidtriage_macos_artifacts import build_macos_fixture
 from tests.windows_artifact_fixtures import build_windows_artifact_fixture
 
@@ -641,7 +642,7 @@ class RapidTriageCaseDatabaseTests(unittest.TestCase):
         with tempfile.TemporaryDirectory() as tmp_dir:
             root = Path(tmp_dir)
             contents = {
-                "locked.docx": bytes.fromhex("d0cf11e0a1b11ae1") + bytes(512),
+                "locked.docx": build_ole({"EncryptionInfo": b"\x04\x00", "EncryptedPackage": bytes(8)}),
                 "renamed.xlsx": b"not an Office container",
                 "plain.txt": b"readable text",
             }

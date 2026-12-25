@@ -9,9 +9,14 @@ from unittest.mock import patch
 from PIL import Image
 
 from rapidtriage.artifacts import media
+from rapidtriage.artifacts.media.av_sidecars import find_transcript_sidecars
+from rapidtriage.artifacts.media.text_sidecars import load_translation_sidecar
 from rapidtriage.core import hash_cache
 from rapidtriage.core.files import build_duplicate_content_groups
 from rapidtriage.core.models import FileCandidate
+from rapidtriage.core.ocr_queue.sidecars import (
+    load_translation_sidecar as queue_translation_sidecar,
+)
 
 
 class MediaCollectorRegressionTests(unittest.TestCase):
@@ -227,3 +232,23 @@ class MediaCollectorRegressionTests(unittest.TestCase):
         profile = media.preview_image_profile(source)
         self.assertFalse(profile["decoded"])
         self.assertNotEqual(profile["parse_status"], "decoded")
+
+    def test_a_stem_only_sidecar_beside_two_same_stem_files_is_not_adopted(self):
+        for name in ("IMG_0001.JPG", "IMG_0001.HEIC", "clip.mp4", "clip.mov"):
+            (self.root / name).write_bytes(b"x")
+        (self.root / "IMG_0001.en.txt").write_text("translated", encoding="utf-8")
+        (self.root / "clip.srt").write_text("1\n00:00:01,000 --> 00:00:02,000\nshared\n", encoding="utf-8")
+        (self.root / "clip.mp4.srt").write_text("1\n00:00:01,000 --> 00:00:02,000\nown\n", encoding="utf-8")
+        image, clip = self.root / "IMG_0001.JPG", self.root / "clip.mp4"
+
+        def adopted():
+            media.clear_sibling_stems_cache()
+            translation = load_translation_sidecar(image).get("source_path", "")
+            queued = queue_translation_sidecar(image).get("path", "")
+            transcripts = [Path(str(row["path"])).name for row in find_transcript_sidecars(clip, source_sha256="0" * 64)]
+            return Path(translation).name, Path(queued).name, transcripts
+
+        self.assertEqual(adopted(), ("", "", ["clip.mp4.srt"]))
+        (self.root / "IMG_0001.HEIC").unlink()
+        (self.root / "clip.mov").unlink()
+        self.assertEqual(adopted(), ("IMG_0001.en.txt", "IMG_0001.en.txt", ["clip.mp4.srt", "clip.srt"]))

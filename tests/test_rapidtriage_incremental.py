@@ -229,10 +229,15 @@ class RapidTriageIncrementalIngestTests(unittest.TestCase):
             changed_file.write_text("invoice evidence v2 changed", encoding="utf-8")
 
             collected_roots: list[str] = []
+            scope_files: set[str] = set()
+            evidence_links: set[int] = set()
             original = run_module.timed_artifact_collection
 
             def spy(input_root, *, kind, rule_set, **kwargs):
                 collected_roots.append(str(input_root.root_path))
+                scope = Path(input_root.root_path)
+                scope_files.update(str(path.relative_to(scope)) for path in scope.rglob("*") if path.is_file())
+                evidence_links.add(changed_file.stat().st_nlink)
                 return original(input_root, kind=kind, rule_set=rule_set, **kwargs)
 
             with mock.patch.object(run_module.artifact_collection, "timed_artifact_collection", side_effect=spy):
@@ -268,10 +273,10 @@ class RapidTriageIncrementalIngestTests(unittest.TestCase):
                 ["evidence-note.txt"],
             )
             scope_root = Path(scope_manifest["scope_root"])
-            scope_files = sorted(
-                str(path.relative_to(scope_root)) for path in scope_root.rglob("*") if path.is_file()
-            )
-            self.assertEqual(scope_files, ["evidence-note.txt"])
+            self.assertEqual(scope_files, {"evidence-note.txt"})
+            # WHY: the scope is a copy of the changed evidence; the finished run removes it.
+            self.assertFalse(scope_root.exists())
+            self.assertEqual(evidence_links, {1}, "the evidence file is copied into the scope, never hard-linked")
 
             # Every artifact collection ran against the one-file delta scope,
             # so only the changed file was reprocessed.

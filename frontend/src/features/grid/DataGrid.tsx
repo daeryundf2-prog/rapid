@@ -457,7 +457,7 @@ export function DataGrid(props: DataGridProps = {}) {
     }
   }, [itemSignature, displayCount]);
 
-  const { setSelectionKeys, rangeKeys, moveFocus, toggleAt } = useRangeSelection({
+  const { setSelectionKeys, rangeKeys, extendRange, moveFocus, toggleAt } = useRangeSelection({
     cq,
     selectRaw: selection.select,
     selectedKeys,
@@ -498,6 +498,7 @@ export function DataGrid(props: DataGridProps = {}) {
     getDisplayRow,
     rangeKeys,
     setSelectionKeys,
+    extendRange,
     setFocusIdx,
     moveFocus,
     toggleAt,
@@ -569,6 +570,7 @@ export function DataGrid(props: DataGridProps = {}) {
         autoHidden,
       ),
     getSelectedCount: () => selectedKeys.size,
+    getSelectedKeys: () => [...selectedKeys],
     moveFocus: (request) => {
       const target = rowFocusTarget(request, clampedFocus, displayCount, getDisplayRow);
       // The loaded end of a compact list with more pages is not the end of the list.

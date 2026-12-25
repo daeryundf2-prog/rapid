@@ -193,6 +193,21 @@ describe("main window host (U-F2)", () => {
     expect(useAppStore.getState().route.mode).toBe("hex");
   });
 
+  it("runs a forwarded mark on the shown row only, not the main grid's ticked rows", async () => {
+    const bus = makeBus();
+    setChannelFactory(bus.factory);
+    vi.stubGlobal("BroadcastChannel", class {});
+    vi.spyOn(window, "open").mockReturnValue(fakePopup() as unknown as Window);
+    const marked = vi.fn();
+    registerCommand({ id: "review.mark.relevant", label: "관련", group: "review", run: marked });
+    act(() => useAppStore.getState().setSelectedRows(["files:/files/1", "files:/files/2", "files:/files/3"]));
+    openViewerPopout();
+    bus.peer().postMessage({ type: "command", id: "review.mark.relevant" });
+    await waitFor(() => expect(marked).toHaveBeenCalledTimes(1));
+    expect(marked.mock.calls[0]?.[0]).toMatchObject({ selectedRowKeys: [] });
+    act(() => useAppStore.getState().setSelectedRows([]));
+  });
+
   it("takes a new byte range on the same row from the window and keeps the row's fields", () => {
     const bus = makeBus();
     setChannelFactory(bus.factory);

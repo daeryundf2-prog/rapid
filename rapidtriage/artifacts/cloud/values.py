@@ -30,6 +30,9 @@ from .._written_time import ZONE_UNRECORDED, DayMonthOrder, read_time
 
 CSV_HEAD_BYTES = 64 * 1024
 CSV_LINE_MAX_CHARS = 8 * 1024 * 1024
+# WHY: a .json outside an export root is no evidence until its head shows an audit schema; a multi-GB
+# app dump must not be read whole into memory just to learn that.
+JSON_HEAD_BYTES = 64 * 1024
 _normalized_key = lru_cache(maxsize=4096)(normalize_key)
 
 
@@ -110,6 +113,20 @@ def first_csv_row(path: Path) -> Mapping[str, object] | None:
         return next(_csv_rows(io.BytesIO(head.decode(codec, "ignore").encode("utf-8")), "utf-8-sig"), None)
     except (OSError, UnicodeError, csv.Error):
         return None
+
+
+def json_export_head(path: Path) -> object | None:
+    """The whole records in the first 64 KiB of a JSON file, to tell whether it is a known export at all.
+
+    Objects the cut left open carry ``CUT_MARK`` (see :func:`whole_cloud_records`)."""
+    try:
+        encoding = detect_text_encoding(lambda: path.open("rb"), head_bytes=JSON_HEAD_BYTES)
+        with path.open("rb") as handle:
+            head = handle.read(JSON_HEAD_BYTES)
+    except OSError:
+        return None
+    codec, _errors = codec_and_errors(encoding)
+    return json_until_break(head.decode(codec, "ignore"), [])
 
 
 def normalize_cloud_actor(value: object) -> str:
@@ -232,9 +249,14 @@ def cloud_time_fields(value: object, order: DayMonthOrder | None = None, *, utc_
 
 def e7_to_decimal(value: object) -> float | None:
     try:
-        return round(float(value) / 10_000_000, 7)
+        number = float(value)
     except (TypeError, ValueError):
         return None
+    # WHY: Takeout Records.json is known to write negative E7 values as unsigned 32-bit integers
+    # (4252147296 = -4.282°); no valid latitude/longitude E7 exceeds 1,800,000,000 in that format.
+    if number > 1_800_000_000:
+        number -= 2**32
+    return round(number / 10_000_000, 7)
 
 
 def normalize_products(value: object) -> list[str]:

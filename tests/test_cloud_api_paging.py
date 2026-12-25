@@ -108,6 +108,13 @@ class CloudApiHttpTests(unittest.TestCase):
         self.assertEqual((row["response_sha256"], row["response_size"]), (hashlib.sha256(bodies[0]).hexdigest(), len(bodies[0])))
         self.assertTrue(all(request[2]["authorization"] == f"Bearer {TOKEN}" for request in server.requests))
 
+    def test_a_json_body_is_sent_as_json(self) -> None:
+        """Microsoft Graph search/query takes a JSON body; RFC 9110 8.3 Content-Type names its media type."""
+        server = self.serve(search=page({"value": []}))
+        self.collect(f"{server.url}/search", method="POST", body={"requests": [{"entityTypes": ["driveItem"]}]})
+        ((method, _path, headers, body),) = server.requests
+        self.assertEqual((method, headers["content-type"], json.loads(body)), ("POST", "application/json", {"requests": [{"entityTypes": ["driveItem"]}]}))
+
     def test_paging_that_stops_early_is_not_called_complete(self) -> None:
         server = self.serve()
         server.routes.update({f"/p{n}": page({"nextLink": f"{server.url}/p{(n + 1) % 3}"}) for n in range(3)})

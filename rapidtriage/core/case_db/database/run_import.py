@@ -13,7 +13,7 @@ from pathlib import Path
 from ...artifact_store import read_jsonl_artifacts, validate_artifact_record
 from ...docs import OFFICE_SEARCH_TEXT_KINDS, OFFICE_SEARCH_TEXT_VERSION
 from ...docs.archive_members import split_member_path
-from ...evidence_text import json_text
+from ...evidence_text import json_text, plain_text
 from ...local_paths import names_remote_or_device
 from ...moved_run import evidence_locator
 from ...recovery import (
@@ -657,10 +657,12 @@ class RunImports:
                 # indexed_document is the content table of indexed_document_fts
                 # (external content): store NFC so the index, snippet() and
                 # 'rebuild' all see the same composed text (NFD Korean names).
-                body = normalize_nfc(body)
+                # WHY: evidence names and damaged documents hold lone surrogates; the parallel FTS workers' plain
+                # sqlite3 connections cannot bind them, so every copy gets the plain text the case DB stores.
+                body = plain_text(normalize_nfc(body))
                 if body and kind in OFFICE_SEARCH_TEXT_KINDS:
                     office_text_imported = True
-                title = normalize_nfc(path.name)
+                title = plain_text(normalize_nfc(path.name))
                 cursor = connection.execute(
                     """
                     INSERT INTO indexed_document (

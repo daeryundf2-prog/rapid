@@ -410,11 +410,13 @@ export function useCollectionQuery(
   const canLoadMore =
     def.source === "paged" &&
     (pageCount !== null ? mappedByPage.size < pageCount : lastData?.hasMore === true);
-  const highestLoaded = mappedByPage.size > 0 ? Math.max(...mappedByPage.keys()) : -1;
+  // WHY: after a jump (End) the loaded evidence pages have a gap; the page after the highest one is past the end, so "load more" fills the lowest page not loaded yet.
+  let firstMissing = 0;
+  while (mappedByPage.has(firstMissing)) firstMissing += 1;
   const loadMore = useCallback(() => {
     if (def.source === "whole") return;
-    requestPages((highestLoaded + 1) * pageSize, (highestLoaded + 1) * pageSize);
-  }, [def.source, requestPages, highestLoaded, pageSize]);
+    requestPages(firstMissing * pageSize, firstMissing * pageSize);
+  }, [def.source, requestPages, firstMissing, pageSize]);
 
   useEffect(() => {
     if (passive) return;

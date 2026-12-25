@@ -20,6 +20,7 @@ from rapidtriage.artifacts.windows.recent_files import (
     prefetch_device_path_to_drive,
 )
 from rapidtriage.core.appid import appid_candidates, appid_for_path, resolve_appid
+from tests.test_d14_events import cfb_v4, destlist_v4
 from tests.windows_artifact_fixtures import build_minimal_lnk
 
 #: 공개된 AppID. 알고리즘이 맞는지 이 값들로 확인한다
@@ -126,6 +127,35 @@ class JumplistAppIdResolutionTests(unittest.TestCase):
         unknown = rows["0123456789abcdef"]
         self.assertEqual(unknown["application_name"], "")
         self.assertEqual(unknown["application_name_status"], "appid-not-matched-in-evidence")
+
+    def test_every_jumplist_entry_carries_the_resolved_app_name(self) -> None:
+        """앱 이름은 점프리스트 전체의 것이다: 항목 행도 컨테이너와 같은 이름을 단다."""
+        target = r"C:\Program Files\Notepad++\notepad++.exe"
+        appid = next(value for value, form in appid_candidates(target) if form.startswith("{905E63B6"))
+        with tempfile.TemporaryDirectory() as tmp:
+            root = Path(tmp)
+            programs = root / "ProgramData" / "Microsoft" / "Windows" / "Start Menu" / "Programs"
+            programs.mkdir(parents=True)
+            (programs / "Notepad++.lnk").write_bytes(
+                build_minimal_lnk(target, dt.datetime(2026, 1, 1, tzinfo=dt.timezone.utc))
+            )
+            jumplists = (
+                root / "Users" / "alice" / "AppData" / "Roaming" / "Microsoft" / "Windows"
+                / "Recent" / "AutomaticDestinations"
+            )
+            jumplists.mkdir(parents=True)
+            (jumplists / f"{appid}.automaticDestinations-ms").write_bytes(cfb_v4(destlist_v4(2, 2)))
+            entries = [
+                record.details
+                for record in WindowsRecentFilesProvider().collect(root)
+                if record.artifact_type == "jumplist-entry"
+            ]
+        self.assertEqual(len(entries), 2)
+        for entry in entries:
+            self.assertEqual(entry["application_name"], "notepad++.exe")
+            self.assertEqual(entry["application_path"], target)
+            self.assertEqual(entry["application_name_status"], "matched")
+            self.assertEqual(entry["application_name_basis"], "crc64-appid-of-shortcut-target")
 
     def test_the_index_only_takes_executables(self) -> None:
         """문서 바로가기는 앱이 아니다: 색인에 들어가면 엉뚱한 이름이 붙는다."""

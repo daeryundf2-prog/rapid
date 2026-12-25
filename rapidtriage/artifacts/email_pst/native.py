@@ -37,7 +37,7 @@ from .records import (
     contact_record,
     message_records,
 )
-from .values import iso, sha256_text
+from .values import conversation_fields, iso, sha256_text, thread_index_fields
 
 MAX_ATTACHMENTS = 200
 MAX_ENCLOSURE_DEPTH = 8
@@ -69,7 +69,7 @@ class ItemRows:
             "deleted_state": deleted_state,
         }
         if kind == "appointment":
-            records = self._event_records(item, folder)
+            records = self._event_records(item, folder, deleted_state)
         elif kind in ("contact", "distribution-list"):
             attachments, nested = self._attachments(item)
             message = {"subject": item.subject, "folder": folder, "deleted_state": deleted_state}
@@ -108,12 +108,12 @@ class ItemRows:
         self.counts["attachments"] += len(records) - 1
         return records
 
-    def _event_records(self, item: StoredItem, folder: str) -> list[ArtifactRecord]:
+    def _event_records(self, item: StoredItem, folder: str, deleted_state: str) -> list[ArtifactRecord]:
         attachments, nested = self._attachments(item)
         event = event_fields(item)
         event["attachments"] = [found["filename"] for found in attachments]
         records = [calendar_record(event, base=self._base, folder=folder)]
-        about = {"subject": event["summary"], "folder": folder, "message_date": event["dtstart"]}
+        about = {"subject": event["summary"], "folder": folder, "date": event["dtstart"], "deleted_state": deleted_state}
         for found in (*attachments, *nested):
             if str(found.get("embedded_class") or "").startswith(EXCEPTION_CLASS):
                 continue
@@ -312,7 +312,8 @@ def message_fields(item: StoredItem, attachments: list[dict[str, object]]) -> di
         "submit_time": iso(submitted) if submitted else "",
         "delivery_time": iso(delivered) if delivered else "",
         "read_state": ("읽음" if flags & _FLAG_READ else "읽지 않음") if pst_items.PR_MESSAGE_FLAGS in values else "",
-        "thread_id": values.binary(pst_items.PR_CONVERSATION_INDEX).hex()[:200] or header_text(mail.parsed, "Thread-Index"),
+        **(conversation_fields(index) if (index := values.binary(pst_items.PR_CONVERSATION_INDEX))
+           else thread_index_fields(header_text(mail.parsed, "Thread-Index"))),
         "conversation_topic": values.text(pst_items.PR_CONVERSATION_TOPIC),
         "message_id": mail.message_id,
         "in_reply_to": mail.in_reply_to,

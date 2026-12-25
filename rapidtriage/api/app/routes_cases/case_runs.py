@@ -26,6 +26,7 @@ from ....core.jobs import (
     RunRequest,
     default_output_parent,
 )
+from ....core.run.output_check import evidence_size_bytes
 from ....core.run.profiles import RUN_PROFILES
 from ..case_access import refuse_folder_of_another_case, request_case_access
 from ..case_workspace import (
@@ -311,7 +312,8 @@ def _linked_evidence(
         display_name=path.name or root,
         source_type=infer_source_type(path),
         path=root,
-        size_bytes=path.stat().st_size if path.is_file() else None,
+        # WHY: same size as registering this path (evidence.py): a split E01/RAW counts every segment, not the first.
+        size_bytes=evidence_size_bytes(path) if path.is_file() else None,
         hash_verify=False,
         hash_expected="",
         hash_status="not-requested",

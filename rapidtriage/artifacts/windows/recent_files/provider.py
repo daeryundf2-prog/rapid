@@ -18,6 +18,7 @@ from .constants import (
     SHORTCUT_PATTERN,
     TEMPLATE_PROFILE_NAMES,
 )
+from .jumplist import APPID_RESOLUTION_KEYS
 from .shortcuts import (
     iter_profile_shortcuts,
     lnk_invalid_content_details,
@@ -123,6 +124,9 @@ class WindowsRecentFilesProvider:
             supported=self.supported(),
             details=details,
         )
+        # WHY: evidence attribution: the AppID names the application of the whole container, so every entry row carries
+        # the name, path and basis resolved for it.
+        appid_fields = {key: metadata[key] for key in APPID_RESOLUTION_KEYS if key in metadata}
         for index, entry in enumerate(entries or []):
             yield ArtifactRecord(
                 provider=self.name,
@@ -137,6 +141,7 @@ class WindowsRecentFilesProvider:
                     "location": location,
                     "jumplist_kind": "automatic" if artifact_type == "jumplist-automatic" else "custom",
                     "application_id_hash": candidate.stem.split(".", 1)[0],
+                    **appid_fields,
                     "source_path": source_path,
                     "source_hashes": metadata.get("source_hashes", {}),
                     "source_index": index,

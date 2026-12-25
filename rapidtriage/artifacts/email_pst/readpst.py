@@ -23,7 +23,13 @@ from .records import (
     header_text,
     message_records,
 )
-from .values import HEADER_POLICY, iso, read_text_bounded, safe_folder
+from .values import (
+    HEADER_POLICY,
+    iso,
+    read_text_bounded,
+    safe_folder,
+    thread_index_fields,
+)
 
 MESSAGE_ATTACHMENT_LIMIT = 200
 
@@ -90,7 +96,7 @@ def mbox_message(message: EmailMessage, *, folder: str, deleted: str, raw: bytes
         "delivery_time": "",
         "folder": folder,
         "read_state": ("읽음" if "R" in status else "읽지 않음") if status else "",
-        "thread_id": str(header_text(message, "Thread-Index") or ""),
+        **thread_index_fields(header_text(message, "Thread-Index")),
         "message_id": str(header_text(message, "Message-ID") or ""),
         "in_reply_to": str(header_text(message, "In-Reply-To") or ""),
         "reply_to": str(header_text(message, "Reply-To") or ""),

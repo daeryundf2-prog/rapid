@@ -5,6 +5,13 @@ import tempfile
 import unittest
 from pathlib import Path
 
+from rapidtriage.artifacts.memory import is_memory_dump_candidate
+from rapidtriage.artifacts.memory.dump_record import collect_memory_dump_indicators
+from rapidtriage.artifacts.memory.volatility import (
+    collect_volatility_output,
+    infer_plugin,
+    is_local_address,
+)
 from rapidtriage.cli import build_parser, main
 
 
@@ -177,6 +184,80 @@ class RapidTriageMemoryVolatilityTests(unittest.TestCase):
         kakao_core = [column["key"] for column in kakao["core_columns"]]
         for key in ("message", "chat_id", "author_id", "deleted"):
             self.assertIn(key, kakao_core, key)
+
+
+class VolatilityExportShapeTests(unittest.TestCase):
+    """Real Volatility 2/3 export shapes, not the combined forms of the fixtures above."""
+
+    def rows(self, name: str, text: str) -> list[dict]:
+        with tempfile.TemporaryDirectory() as tmp:
+            path = Path(tmp) / name
+            path.write_text(text, encoding="utf-8")
+            return [record.details for record in collect_volatility_output(path, plugin=infer_plugin(path))]
+
+    def test_volatility2_column_rows_become_processes(self) -> None:
+        export = {
+            "columns": ["Offset(V)", "Name", "PID", "PPID"],
+            "rows": [["0x823c8830", "System", 4, 0], ["0x81e8f020", "cmd.exe", 1880, 1640]],
+        }
+        rows = self.rows("pslist.json", json.dumps(export))
+        self.assertEqual([(row["process_name"], row["pid"], row["ppid"]) for row in rows], [("System", "4", "0"), ("cmd.exe", "1880", "1640")])
+        self.assertEqual(rows[1]["offset"], "0x81e8f020")
+
+    def test_pstree_children_are_rows_of_their_own(self) -> None:
+        def node(pid: int, name: str, ppid: int, *children: dict) -> dict:
+            return {"PID": pid, "PPID": ppid, "ImageFileName": name, "__children": list(children)}
+
+        tree = [node(4, "System", 0, node(368, "smss.exe", 4)), node(3200, "explorer.exe", 3100, node(4100, "powershell.exe", 3200, node(4200, "cmd.exe", 4100)))]
+        for name, text in (("windows.pstree.json", json.dumps(tree)), ("windows.pstree.jsonl", "\n".join(json.dumps(item) for item in tree))):
+            with self.subTest(name=name):
+                rows = self.rows(name, text)
+                self.assertEqual([row["process_name"] for row in rows], ["System", "smss.exe", "explorer.exe", "powershell.exe", "cmd.exe"])
+                self.assertEqual(rows[4]["ppid"], "4100")
+                self.assertTrue(all("__children" not in row["raw"] for row in rows))
+
+    def test_ipv6_listeners_and_loopback_are_not_external(self) -> None:
+        for value in ("::", "::1", "fe80::1c2b:3a4d:5e6f:7a8b", "[::]:135", "0.0.0.0", "10.0.0.5:51512", "*"):
+            with self.subTest(value=value):
+                self.assertTrue(is_local_address(value))
+        for value in ("2001:4860:4860::8888", "[2001:4860:4860::8888]:443", "203.0.113.10:443"):
+            with self.subTest(value=value):
+                self.assertFalse(is_local_address(value))
+
+    def test_volatility3_netscan_owner_and_ports(self) -> None:
+        row = {"Proto": "TCPv4", "LocalAddr": "10.0.0.5", "LocalPort": 51512, "ForeignAddr": "203.0.113.10", "ForeignPort": 443, "State": "ESTABLISHED", "PID": 4242, "Owner": "powershell.exe"}
+        (details,) = self.rows("windows.netscan.json", json.dumps([row]))
+        self.assertEqual(details["process_name"], "powershell.exe")
+        self.assertEqual(details["process_key"], "4242:powershell.exe")
+        self.assertEqual((details["local_address"], details["foreign_address"]), ("10.0.0.5:51512", "203.0.113.10:443"))
+
+
+class MemoryDumpScanBoundsTests(unittest.TestCase):
+    def test_a_key_past_the_pivot_limit_is_found_and_the_cut_is_stated(self) -> None:
+        """약한 후보가 한도를 채운 뒤에도 BitLocker 키는 끝까지 찾고, 다 읽지 못한 범위는 그렇다고 적는다."""
+        emails = b" ".join(f"user{index}@example.test".encode() for index in range(120))
+        key = b"-".join([b"111111"] * 8)
+        blob = bytearray(4 * 1024 * 1024)
+        blob[: len(emails)] = emails
+        blob[3 * 1024 * 1024 : 3 * 1024 * 1024 + len(key)] = key
+        with tempfile.TemporaryDirectory() as tmp:
+            path = Path(tmp) / "host.mem"
+            path.write_bytes(bytes(blob))
+            details = collect_memory_dump_indicators(path).details
+        keys = [pivot for pivot in details["indicator_pivots"] if pivot["type"] == "bitlocker-recovery-key"]
+        self.assertEqual([pivot["offset"] for pivot in keys], [3 * 1024 * 1024])
+        self.assertIn("bitlocker-recovery-key-validated", details["risk_flags"])
+        self.assertTrue(details["scan_truncated"])
+        self.assertLess(sum(item["end"] - item["start"] for item in details["scan_ranges"]), len(blob))
+        self.assertEqual(details["bitlocker_key_scan_ranges"], [{"start": 0, "end": len(blob)}])
+
+    def test_bin_names_match_hints_as_whole_words(self) -> None:
+        for name in ("program.bin", "parameters.bin", "frame.bin", "telegram_cache.bin"):
+            with self.subTest(name=name):
+                self.assertFalse(is_memory_dump_candidate(Path(name)))
+        for name in ("ram.bin", "WIN10_RAM_2024.bin", "memorydump.bin", "host-memdump.bin", "dump.bin"):
+            with self.subTest(name=name):
+                self.assertTrue(is_memory_dump_candidate(Path(name)))
 
 
 def write_volatility_fixtures(root: Path) -> None:

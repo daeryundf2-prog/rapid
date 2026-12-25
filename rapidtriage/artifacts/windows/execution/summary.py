@@ -202,9 +202,23 @@ def normalize_execution_group(group: Mapping[str, object]) -> dict[str, object]:
     }
 
 
+# WHY: hive-decoded rows carry their own types (bam_dam.py bam-schema-entry, amcache.py amcache-schema-row) for the
+# same evidence a .reg export gives as bam-entry/amcache-entry; one source read twice is not corroboration.
+_EXECUTION_SIGNAL_FAMILY = {
+    "bam-schema-entry": "bam-entry",
+    "userassist-schema-entry": "userassist-entry",
+    "amcache-schema-row": "amcache-entry",
+    "amcache-hive": "amcache-entry",
+    "shimcache-schema-entry": "shimcache-entry",
+}
+# WHY: prefetch-file artifact rows come from the prefetch provider (prefetch/records.py) and never reach this per-provider summary.
+_CORROBORATING_FAMILIES = frozenset({"bam-entry", "powershell-history-command", "srum-network-usage"})
+
+
 def execution_group_correlation_status(signal_types: Sequence[str]) -> str:
     signals = set(signal_types)
-    if len(signals) >= 2 and signals & {"bam-entry", "prefetch-file", "powershell-history-command", "srum-network-usage"}:
+    families = {_EXECUTION_SIGNAL_FAMILY.get(signal, signal) for signal in signals}
+    if len(families) >= 2 and families & _CORROBORATING_FAMILIES:
         return "multi-signal-corroborated"
     if len(signals) >= 2:
         return "multi-signal-review-required"

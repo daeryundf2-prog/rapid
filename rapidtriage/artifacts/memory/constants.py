@@ -21,6 +21,9 @@ MEMORY_DUMP_CHUNK_SIZE = 1024 * 1024
 # 180-character preview, or the 300 characters before an environment value) takes 1,050 bytes in UTF-16 evidence.
 MEMORY_DUMP_OVERLAP = 2048
 MEMORY_DUMP_PIVOT_LIMIT = 80
+# WHY: evidence priority: a BitLocker recovery key deep in a dump outranks the process-name strings that fill the pivot
+# limit in the first megabytes, so keys keep this many slots past the limit and are searched for to the end.
+MEMORY_DUMP_KEY_PIVOT_RESERVE = 8
 MEMORY_DUMP_PROCESS_CANDIDATE_LIMIT = 40
 MEMORY_URL_CONTEXT_CHARS = 180
 PLUGIN_HINTS = (

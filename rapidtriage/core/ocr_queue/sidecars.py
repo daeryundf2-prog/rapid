@@ -62,10 +62,15 @@ def load_translation_sidecar(path: Path) -> dict[str, object]:
     candidates = [
         path.with_name(f"{path.name}.translation.txt"),
         path.with_name(f"{path.name}.en.txt"),
+    ]
+    stem_candidates = [
         path.with_name(f"{path.stem}.translation.txt"),
         path.with_name(f"{path.stem}.en.txt"),
     ]
-    candidates.extend(path.with_suffix(suffix) for suffix in TRANSLATION_SIDECAR_SUFFIXES)
+    stem_candidates.extend(path.with_suffix(suffix) for suffix in TRANSLATION_SIDECAR_SUFFIXES)
+    # WHY: a stem-only translation beside two same-stem images is unattributable evidence (OCR rule).
+    if any(candidate.is_file() for candidate in stem_candidates) and not stem_shared_with_sibling(path):
+        candidates.extend(stem_candidates)
     seen: set[Path] = set()
     for candidate in candidates:
         if candidate in seen or not candidate.is_file():

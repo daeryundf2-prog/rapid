@@ -91,19 +91,26 @@ _RTF_TEXT_DESTINATIONS = frozenset({
     b"footnote", b"annotation", b"shptxt", b"header", b"headerl", b"headerr", b"headerf", b"footer", b"footerl", b"footerr", b"footerf",
 })  # fmt: skip
 _RTF_DATA_DESTINATIONS = frozenset({
-    b"fonttbl", b"colortbl", b"stylesheet", b"filetbl", b"revtbl", b"info", b"pict", b"nonshppict", b"fldinst", b"objdata",
+    b"fonttbl", b"colortbl", b"stylesheet", b"filetbl", b"revtbl", b"info", b"fldinst",
     b"listtable", b"listoverridetable", b"shp", b"shpgrp", b"bkmkstart", b"bkmkend", b"xe", b"tc", b"atnid", b"atnauthor",
 })  # fmt: skip
+# WHY: RTF specification, "\*" destinations: a reader skips a starred group it does not know. Word writes picture, object,
+# theme and style data as hex or name lists (themedata, datastore, latentstyles), so only these starred groups are read.
+_RTF_STARRED_DESTINATIONS = _RTF_TEXT_DESTINATIONS | _RTF_DATA_DESTINATIONS | {b"shpinst", b"ud", b"company"}
+# WHY: RTF specification, Pictures and Objects: these groups hold picture and object bytes as hex, never text.
+_RTF_IGNORED_DESTINATIONS = frozenset({b"pict", b"nonshppict", b"objdata"})
 
 
 class _RtfGroup(NamedTuple):
-    """What a closing brace restores: where text goes, whether its parts are items, the ``\\uc`` count and the font."""
+    """What a closing brace restores: where text goes, whether its parts are items, the ``\\uc`` count, the font and
+    whether the group's text is dropped."""
 
     out: list[str]
     items: bool = False
     skip_count: int = 1
     font: int | None = None
     font_table: bool = False
+    ignored: bool = False
 
 
 class _RtfReader:
@@ -132,7 +139,7 @@ class _RtfReader:
 
     def text(self) -> str:
         position = 0
-        opened = False
+        opened = star = False
         while match := _RTF_TOKEN_RE.search(self.data, position):
             position = match.end()
             word, number, hex_byte, symbol, brace, line_end, raw = match.groups()
@@ -142,6 +149,7 @@ class _RtfReader:
                     self.pending += b" "
                 continue
             at_start, opened = opened, brace == b"{" or symbol == b"*"
+            starred, star = star, symbol == b"*" and at_start
             if brace:
                 self.flush()
                 self.skip = 0
@@ -164,16 +172,16 @@ class _RtfReader:
                 self.skip -= 1
             elif hex_byte:
                 self.pending.append(int(hex_byte, 16))
-            elif symbol == b"*" and at_start:
-                self._destination(items=True)
             elif symbol:
                 self._symbol(symbol)
             elif word == b"uc":
                 self.group = self.group._replace(skip_count=max(0, int((number or b"1")[:12])))
             else:
                 self.flush()
-                if at_start and (word in _RTF_TEXT_DESTINATIONS or word in _RTF_DATA_DESTINATIONS):
-                    self._destination(items=word in _RTF_DATA_DESTINATIONS)
+                destination = word in _RTF_TEXT_DESTINATIONS or word in _RTF_DATA_DESTINATIONS or word in _RTF_IGNORED_DESTINATIONS
+                if at_start and (starred or destination):
+                    ignored = word in _RTF_IGNORED_DESTINATIONS or (starred and word not in _RTF_STARRED_DESTINATIONS)
+                    self._destination(items=word not in _RTF_TEXT_DESTINATIONS, ignored=ignored)
                 self.group.out.append(_RTF_CHARACTER_WORDS.get(word, " " if self.group.items else ""))
                 self._property(word, int((number or b"-1")[:12]))
         self.flush()
@@ -181,8 +189,11 @@ class _RtfReader:
         # WHY: \uN is a signed 16-bit value (RTF specification, Unicode RTF), so a character above U+FFFF comes as two of them.
         return text.encode("utf-16-le", "surrogatepass").decode("utf-16-le", "replace")
 
-    def _destination(self, *, items: bool) -> None:
+    def _destination(self, *, items: bool, ignored: bool = False) -> None:
         self.flush()
+        if ignored or self.group.ignored:
+            self.group = self.group._replace(out=[], items=items, ignored=True)
+            return
         self.destinations.append([])
         self.group = self.group._replace(out=self.destinations[-1], items=items)
 

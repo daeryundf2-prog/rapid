@@ -195,7 +195,7 @@ class RapidTriageWindowsLauncherExitCodeTests(unittest.TestCase):
                         "scripts/project_requirements.py web",
                         *(() if installed else ("-m pip install -U pip", "-m pip install -e .[web]")),
                         "scripts/install-native-engines.py" + (f" --wheel {wheel}" if with_wheel else ""),
-                        "-m rapidtriage doctor --host 127.0.0.1 --port 8765",
+                        "-m rapidtriage doctor --strict --host 127.0.0.1 --port 8765",
                     ],
                 )
 

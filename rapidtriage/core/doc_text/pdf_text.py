@@ -240,12 +240,16 @@ def _pdf_has_older_text(doc: _PdfDocument, pages: Iterable[_PdfObject], fonts: M
     return False
 
 
+PDF_HEADER_MISSING = "PDF 헤더 없음"
+"""``reason`` of a file without a PDF header in its first 1,024 bytes: no PDF to any reader."""
+
+
 def extract_pdf_document_text(path: Path, *, max_stream_bytes: int = MAX_DECOMPRESSED_STREAM_BYTES) -> DocumentText:
     data = read_document_bytes(path)
     # WHY: PDF readers accept bytes before the header (Adobe PDF Reference, Appendix H: anywhere in the first 1,024 bytes).
     displaced = not data.lstrip()[:5].startswith(b"%PDF")
     if displaced and b"%PDF-" not in data[:1024]:
-        return DocumentText("", status="unsupported", method="pdf-native", reason="PDF 헤더 없음")
+        return DocumentText("", status="unsupported", method="pdf-native", reason=PDF_HEADER_MISSING)
     doc = _PdfDocument(data, max_stream_bytes=max_stream_bytes)
     if not doc.readable():
         return finalize(

@@ -181,8 +181,10 @@ export function ArchiveView({ runId, preview, onOpenPath }: ArchiveViewProps) {
             </tr>
           </thead>
           <tbody>
-            {entries.map((entry) => (
-              <tr key={entry.name}>
+            {entries.map((entry, index) => (
+              // WHY: a ZIP central directory can repeat a member name (archive_entry.py marks it ambiguous), so the name alone is not a unique row key; the entry's position in the listing is.
+              // biome-ignore lint/suspicious/noArrayIndexKey: the listing position is the member's identity among repeated names
+              <tr key={`${offset + index}:${entry.name}`}>
                 <td className="archive-name">
                   {entry.openable ? (
                     <button

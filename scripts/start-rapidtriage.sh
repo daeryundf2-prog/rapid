@@ -112,7 +112,11 @@ fi
 "$VENV_PYTHON" scripts/install-native-engines.py "$@" || echo "Rust engine setup failed; continuing with the Python engines." >&2
 
 step "Running rapidtriage doctor"
-"$VENV_PYTHON" -m rapidtriage doctor --host "$HOST_NAME" --port "$PORT"
+# WHY: handle_doctor exits nonzero only with --strict; without it an error-level check still started the server.
+"$VENV_PYTHON" -m rapidtriage doctor --strict --host "$HOST_NAME" --port "$PORT" || {
+  echo "Doctor reported a fatal error. Fix the issue above, then rerun this script." >&2
+  exit 1
+}
 
 if [ "$DOCTOR_ONLY" -eq 1 ]; then
   exit 0

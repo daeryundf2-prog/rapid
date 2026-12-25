@@ -150,13 +150,28 @@ def format_plan_table(plan: Mapping[str, object]) -> str:
     return "\n".join(lines)
 
 
-def _install_cancel_handlers(output_dir: Path) -> list[tuple[int, object]]:
+class _CancelHandlers:
     """Ctrl+C (and Ctrl+Break on Windows) = "모두 취소"; a second press stops at once."""
-    presses = {"count": 0}
 
-    def on_signal(signum, frame) -> None:
-        presses["count"] += 1
-        if presses["count"] > 1:
+    def __init__(self, output_dir: Path) -> None:
+        self.output_dir = output_dir
+        self._presses = 0
+        self._pending = False
+        self.previous: list[tuple[int, object]] = []
+        if threading.current_thread() is not threading.main_thread():
+            return
+        for name in ("SIGINT", "SIGBREAK"):
+            signum = getattr(signal, name, None)
+            if signum is None:
+                continue
+            try:
+                self.previous.append((signum, signal.signal(signum, self._on_signal)))
+            except (OSError, ValueError):
+                continue
+
+    def _on_signal(self, signum, frame) -> None:
+        self._presses += 1
+        if self._presses > 1:
             raise KeyboardInterrupt
         print(
             "모두 취소 요청: 실행 중 처리는 지금까지의 행을 남기고 멈추고, 요약·보고서·감사를 기록합니다."
@@ -164,31 +179,26 @@ def _install_cancel_handlers(output_dir: Path) -> list[tuple[int, object]]:
             file=sys.stderr,
             flush=True,
         )
-        progress = active_run_progress(output_dir)
-        if progress is not None:
-            # Off the signal frame: the main thread may hold the progress lock.
-            threading.Thread(target=progress.request_cancel_all, kwargs={"actor": "cli"}, daemon=True).start()
+        # WHY: during the output folder check (output_claim.py, up to 20 s on a slow evidence drive) the run has no progress yet, so the
+        # request waits for apply_pending; the signal frame itself never takes the progress lock.
+        self._pending = True
 
-    previous: list[tuple[int, object]] = []
-    if threading.current_thread() is not threading.main_thread():
-        return previous
-    for name in ("SIGINT", "SIGBREAK"):
-        signum = getattr(signal, name, None)
-        if signum is None:
-            continue
-        try:
-            previous.append((signum, signal.signal(signum, on_signal)))
-        except (OSError, ValueError):
-            continue
-    return previous
+    def apply_pending(self) -> None:
+        """Hand a pressed cancel to the run once its progress and plan exist (called off the signal frame)."""
+        if not self._pending:
+            return
+        progress = active_run_progress(self.output_dir)
+        if progress is None or progress.plan_snapshot() is None:
+            return
+        self._pending = False
+        progress.request_cancel_all(actor="cli")
 
-
-def _restore_handlers(previous: list[tuple[int, object]]) -> None:
-    for signum, handler in previous:
-        try:
-            signal.signal(signum, handler)
-        except (OSError, ValueError, TypeError):
-            continue
+    def restore(self) -> None:
+        for signum, handler in self.previous:
+            try:
+                signal.signal(signum, handler)
+            except (OSError, ValueError, TypeError):
+                continue
 
 
 class _ProgressLine:
@@ -239,16 +249,17 @@ def clip_columns(text: str, columns: int) -> str:
     return text
 
 
-def _run_interruptibly(progress_line: _ProgressLine | None, function, *args, **kwargs):
+def _run_interruptibly(cancel: _CancelHandlers | None, function, *args, **kwargs):
     """Run ``function`` in a worker thread while the main thread waits in short joins.
 
     On Windows a main thread blocked on a lock (thread pools) never runs a
     Python signal handler; waking every 0.2 s lets Ctrl+C request "모두 취소"
     at any point of the run. Without installed handlers
-    (no ``progress_line``) the call is direct.
+    (no ``cancel``) the call is direct.
     """
-    if progress_line is None:
+    if cancel is None:
         return function(*args, **kwargs)
+    progress_line = _ProgressLine(cancel.output_dir)
     outcome: dict[str, object] = {}
 
     def target() -> None:
@@ -261,6 +272,7 @@ def _run_interruptibly(progress_line: _ProgressLine | None, function, *args, **k
     worker.start()
     while worker.is_alive():
         worker.join(0.2)
+        cancel.apply_pending()
         progress_line.show()
     progress_line.clear()
     if "error" in outcome:
@@ -718,10 +730,10 @@ def _run_from_arguments(args: argparse.Namespace, parser: argparse.ArgumentParse
         else:
             eventlog_options = eventlog_collector_options(args)
             collector_options = {"eventlog": eventlog_options} if eventlog_options else None
-        previous_handlers = _install_cancel_handlers(output_dir)
+        cancel = _CancelHandlers(output_dir)
         try:
             payload = _run_interruptibly(
-                _ProgressLine(output_dir) if previous_handlers else None,
+                cancel if cancel.previous else None,
                 run_triage_mode,
                 root,
                 mode=args.mode,
@@ -756,7 +768,7 @@ def _run_from_arguments(args: argparse.Namespace, parser: argparse.ArgumentParse
                 replay_of=replay_of,
             )
         finally:
-            _restore_handlers(previous_handlers)
+            cancel.restore()
         return _report_run_result(payload, replay_of, output_dir)
 
 

@@ -80,6 +80,10 @@ def prepare_request(
     body = request_def.get("body")
     if body not in (None, "") and not isinstance(body, (str, bytes, Mapping, list)):
         raise CloudApiCollectionError(f"unsupported request body for {name}")
+    # WHY: encode_body writes a mapping/list as JSON bytes; without this header urllib labels them
+    # x-www-form-urlencoded and JSON APIs refuse the request, so no evidence is collected.
+    if isinstance(body, (Mapping, list)) and not any(key.lower() == "content-type" for key in headers):
+        headers["Content-Type"] = "application/json"
     retry_config = normalize_retry_config(request_def.get("retry"))
     pagination_config = normalize_pagination_config(request_def.get("pagination"))
     return {

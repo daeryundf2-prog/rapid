@@ -252,6 +252,13 @@ export function SqliteView({ runId, preview, highlight, record }: SqliteViewProp
                   PK는 기본 키, rowid는 SQLite 행 식별자입니다. 값 없음(NULL)과 길이가 0인 텍스트를
                   구분합니다. 숫자의 단위나 시각 형식은 앱 스키마를 확인하세요.
                 </p>
+                {/* WHY: table_page.py sends at most SQLITE_PREVIEW_COLUMN_LIMIT columns plus the schema's real column_count; the evidence columns left out must be named. */}
+                {page.data.column_count > page.data.columns.length ? (
+                  <p className="viewer-warning" role="note" data-testid="sqlite-columns-truncated">
+                    열 {page.data.column_count.toLocaleString("ko-KR")}개 중 앞{" "}
+                    {page.data.columns.length.toLocaleString("ko-KR")}개만 표시합니다.
+                  </p>
+                ) : null}
                 <div className="viewer-table-wrap">
                   <table className="viewer-table">
                     <thead>

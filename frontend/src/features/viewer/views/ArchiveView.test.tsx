@@ -90,6 +90,22 @@ describe("ArchiveView", () => {
     expect(onOpenPath).toHaveBeenCalledWith(`${ZIP}::images/dot.png`);
   });
 
+  it("lists every member when a ZIP repeats a name, without duplicate row keys", async () => {
+    const errors = vi.spyOn(console, "error").mockImplementation(() => undefined);
+    const ambiguous = {
+      openable: false,
+      refusal_reason: "이름이 일치하는 ZIP 항목이 여러 개여서 원본을 특정할 수 없습니다",
+    };
+    installFetch({
+      "source-archive-entries": () =>
+        page([entry("invoice.exe", ambiguous), entry("invoice.exe", { ...ambiguous, size: 7 })]),
+    });
+    render(<ArchiveView runId="r1" preview={zipPreview} onOpenPath={() => undefined} />);
+    await waitFor(() => expect(screen.getAllByText("invoice.exe")).toHaveLength(2));
+    expect(errors.mock.calls.flat().join(" ")).not.toMatch(/same key/);
+    errors.mockRestore();
+  });
+
   it("pages through a large archive", async () => {
     const calls = installFetch({
       "source-archive-entries": (url) => {

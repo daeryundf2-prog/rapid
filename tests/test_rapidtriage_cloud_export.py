@@ -161,7 +161,7 @@ class RapidTriageCloudExportTests(unittest.TestCase):
                 )
                 archive.writestr(
                     "Takeout/Drive/My Drive/file-metadata.json",
-                    json.dumps([{"name": "case.pdf", "id": "drive-1", "modifiedTime": "2026-05-01T01:00:00Z"}]),
+                    json.dumps([{"name": "case.pdf", "id": "drive-1", "mimeType": "application/pdf", "modifiedTime": "2026-05-01T01:00:00Z"}]),
                 )
                 archive.writestr(
                     "Takeout/Location History/Records.json",

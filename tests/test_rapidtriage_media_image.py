@@ -28,7 +28,9 @@ from rapidtriage.artifacts.media import (
     media_core_accuracy_gates,
     media_review_risk_flags,
 )
+from rapidtriage.artifacts.media.exif_profile import apply_gps_fields, base_exif_profile
 from rapidtriage.cli import build_parser, main
+from rapidtriage.core.timeline.times import normalize_event_time
 
 
 class RapidTriageExifGpsProfileTests(unittest.TestCase):
@@ -104,6 +106,17 @@ class RapidTriageExifGpsProfileTests(unittest.TestCase):
             )
             self.assertIn("exif-gps-location-candidate", flags)
             self.assertIn("exif-datetime-candidate", flags)
+
+    def test_a_gps_fix_with_fractional_seconds_reaches_the_timeline(self) -> None:
+        """EXIF 2.32 GPSTimeStamp: three RATIONALs, so the seconds may be 4752/100."""
+        profile = base_exif_profile()
+        gps = {"latitude": ((37, 1), (30, 1), (0, 1)), "latitude_ref": "N", "longitude": ((127, 1), (0, 1), (0, 1)),
+               "longitude_ref": "E", "timestamp": ((3, 1), (12, 1), (4752, 100)), "datestamp": "2024:05:01"}
+        apply_gps_fields(profile, gps, label="gps.jpg")
+        self.assertEqual(profile["gps_datetime_utc_candidate"], "2024:05:01 03:12:47.52Z")
+        event = normalize_event_time(profile["gps_datetime_utc_candidate"], stats=None, event_type="gps-fix",
+                                     field_path="exif_gps_profile.gps_datetime_utc_candidate")
+        self.assertEqual(event, ("2024-05-01T03:12:47.520000+00:00", "UTC", ""))
 
 
 @unittest.skipUnless(HAS_PILLOW, "Pillow is required for RapidTriage media image fixture tests")

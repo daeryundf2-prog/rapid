@@ -88,7 +88,7 @@ class SetupApiZoneTests(unittest.TestCase):
             log = Path(folder) / "setupapi.dev.log"
             log.write_text("x", encoding="utf-8")
             device = {"device_id": "USB\\VID_0781&PID_5581\\1", "first_timestamp_hint": WALL, "last_timestamp_hint": WALL}
-            (row,) = setupapi_usb_device_rows(log, {"devices": [device]})
+            (row,) = setupapi_usb_device_rows([(log, device)])
         self.assertEqual((row.details["timestamp"], row.details["timestamp_timezone"]), (WALL, "local-unknown"))
 
     def test_time_conditions_do_not_read_it_as_utc(self) -> None:

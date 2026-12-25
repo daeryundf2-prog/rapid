@@ -26,6 +26,7 @@ from ..files import (
     unregister_run_output_dir,
     unregister_tool_output_dir,
 )
+from ..incremental import remove_delta_scope
 from ..input_root import InputRoot
 from ..native_engines import collection_index_enabled
 from ..rules import RuleSet
@@ -326,6 +327,8 @@ def run_triage_mode(
                 _set_aside_earlier_run_records(earlier_records)
             progress.fail(exc)
             raise
+        finally:
+            remove_delta_scope(output_dir)
         control_watcher.stop()
         # The status follows plan.outcome (a cancel_all after the report stage started is rejected).
         progress.finish()

@@ -34,7 +34,7 @@ MANUAL = REPO_ROOT / "docs" / "rapidtriage-user-guide-ko.md"
 BUILDER = runpy.run_path(str(REPO_ROOT / "scripts" / "build-user-manual.py"))
 GROUP_LABELS = REPO_ROOT / "rapidtriage" / "core" / "run" / "plan" / "catalog.py"
 
-ADDED_WITH_THE_SAME_RELEASE = {"verify", "support-bundle", "--version"}
+ADDED_WITH_THE_SAME_RELEASE = {"verify", "support-bundle"}
 
 
 def manual_text() -> str:
@@ -101,14 +101,20 @@ class ManualMatchesTheProductTests(unittest.TestCase):
         commands = manual_commands()
         self.assertTrue(commands)
         for args in commands:
-            if args[0] not in subcommands:
+            if args[0] not in subcommands and not args[0].startswith("-"):
                 self.assertIn(args[0], ADDED_WITH_THE_SAME_RELEASE)
                 continue
-            with self.subTest(command=args), contextlib.redirect_stderr(io.StringIO()) as errors:
+            with (
+                self.subTest(command=args),
+                contextlib.redirect_stderr(io.StringIO()) as errors,
+                contextlib.redirect_stdout(io.StringIO()),
+            ):
                 try:
                     parser.parse_args(args)
-                except SystemExit:
-                    self.fail(errors.getvalue())
+                except SystemExit as stop:
+                    # WHY: argparse ends `--version` with exit code 0 after printing it (https://docs.python.org/3/library/argparse.html#action); only a nonzero exit is a rejection.
+                    if stop.code:
+                        self.fail(errors.getvalue())
 
 
 class ManualPageTests(unittest.TestCase):

@@ -13,6 +13,7 @@ from .constants import (
     BITLOCKER_RECOVERY_KEY_TEXT_RE,
     ENVIRONMENT_ANSI_RE,
     ENVIRONMENT_ASSIGNMENT_RE,
+    MEMORY_DUMP_KEY_PIVOT_RESERVE,
     MEMORY_DUMP_PIVOT_LIMIT,
     MEMORY_URL_CONTEXT_CHARS,
     OID_PREFIXES,
@@ -50,7 +51,8 @@ def add_memory_pivot(
     context_preview: str = "",
     classification: Mapping[str, object] | None = None,
 ) -> None:
-    if len(pivots) >= MEMORY_DUMP_PIVOT_LIMIT:
+    limit = MEMORY_DUMP_PIVOT_LIMIT + (MEMORY_DUMP_KEY_PIVOT_RESERVE if pivot_type == "bitlocker-recovery-key" else 0)
+    if len(pivots) >= limit:
         return
     normalized_value = value.strip("\x00\r\n\t ")
     if not normalized_value:

@@ -66,6 +66,23 @@ DOC_COLUMNS = (
 DOC_INSERT = f"INSERT INTO search_doc ({DOC_COLUMNS}) VALUES ({', '.join('?' for _ in DOC_COLUMNS.split(','))})"
 
 
+def capped_fields_json(fields: Mapping[str, object]) -> str:
+    """``fields`` as JSON of at most ``FIELDS_MAX_CHARS`` characters; an entry that does not fit is left out whole."""
+    text = json_text(fields, default=str)
+    if len(text) <= FIELDS_MAX_CHARS:
+        return text
+    # WHY: JSON cut at a character offset does not parse, and the reader (engine/rows.py) then drops every field of the row.
+    kept: dict[str, object] = {}
+    size = 2
+    for key, value in fields.items():
+        # WHY: json.dumps formats each entry as in ``{key: value}`` without the braces and joins entries with ``, ``.
+        entry = len(json_text({key: value}, default=str)) - 2 + (2 if kept else 0)
+        if size + entry <= FIELDS_MAX_CHARS:
+            kept[key] = value
+            size += entry
+    return json_text(kept, default=str)
+
+
 class IndexWriter:
     """Assigns doc ids, expands per-time rows and batches inserts."""
 
@@ -111,7 +128,7 @@ class IndexWriter:
         fields = doc.fields
         if is_invalid_unicode(display_path):
             fields = {INVALID_UNICODE_FIELD: True, ORIGINAL_PATH_FIELD: display_path, **fields}
-        fields_json = json_text(fields, default=str)[:FIELDS_MAX_CHARS] if fields else "{}"
+        fields_json = capped_fields_json(fields) if fields else "{}"
         for position, (millis, label, labels, wall) in enumerate(times):
             doc_id = self.next_id
             self.next_id += 1

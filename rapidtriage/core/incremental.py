@@ -51,6 +51,7 @@ __all__ = [
     "merge_delta_artifact_payload",
     "merge_delta_files_payload",
     "qualify_legacy_delta_report",
+    "remove_delta_scope",
     "rewrite_scoped_paths",
 ]
 
@@ -247,7 +248,7 @@ def materialize_delta_scope(
     *,
     max_files: int = EVIDENCE_DELTA_MAX_SCOPE_FILES,
 ) -> dict[str, object]:
-    """Hardlink (or copy) changed/added files into a dedicated scope directory.
+    """Copy changed/added files into a dedicated scope directory.
 
     The scope manifest is written next to the scope directory, never inside it,
     so artifact collectors scanning the scope root never ingest the manifest.
@@ -274,18 +275,15 @@ def materialize_delta_scope(
             skipped.append({"relative_path": str(relative_path), "reason": "missing"})
             continue
         destination.parent.mkdir(parents=True, exist_ok=True)
-        link_kind = "hardlink"
+        # WHY: a hard link bumps the evidence file's link count and ctime (read as a "metadata changed" event)
+        # and leaves later writes to the scoped path landing in the evidence itself.
         try:
-            os.link(source, destination)
+            shutil.copy2(source, destination)
         except OSError:
-            try:
-                shutil.copy2(source, destination)
-                link_kind = "copy"
-            except OSError:
-                skipped.append({"relative_path": str(relative_path), "reason": "link-failed"})
-                continue
-        # WHY: The rebuilt scope path repeats the previous resume's path, inode, size and mtime (a hardlink
-        # or a copy2 of an mtime-preserving rewrite), so its cached digest may describe earlier bytes.
+            skipped.append({"relative_path": str(relative_path), "reason": "copy-failed"})
+            continue
+        # WHY: The rebuilt scope path repeats the previous resume's path, size and mtime (copy2 of an mtime-preserving
+        # rewrite) and can reuse its freed inode, so its cached digest may describe earlier bytes.
         invalidate_hash_cache_paths((destination,))
         try:
             size_bytes = destination.stat().st_size
@@ -295,7 +293,7 @@ def materialize_delta_scope(
             {
                 "relative_path": str(relative_path),
                 "size_bytes": size_bytes,
-                "link_kind": link_kind,
+                "link_kind": "copy",
             }
         )
     manifest = {
@@ -311,6 +309,13 @@ def materialize_delta_scope(
     }
     write_result(manifest, scope_dir.parent / EVIDENCE_DELTA_SCOPE_MANIFEST_NAME)
     return manifest
+
+
+def remove_delta_scope(output_dir: Path) -> None:
+    """Delete the run's copy of the changed evidence; the merged rows already point back to the source root."""
+    # WHY: the scope held a full copy of every changed evidence file until the next resume replaced it; a busy file left
+    # behind (Windows) is scratch the next delta run deletes before copying again.
+    shutil.rmtree(Path(output_dir) / EVIDENCE_DELTA_SCOPE_DIR_NAME, ignore_errors=True)
 
 
 def _normalize_relative(path: str) -> str:

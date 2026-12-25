@@ -23,11 +23,15 @@ SETUPAPI_DEVICE_SAMPLE_LIMIT = 100
 USB_DEVICE_RE = re.compile(r"""(?i)(USBSTOR\\[^\s\]"']+|USB\\VID_[0-9A-F]{4}&PID_[0-9A-F]{4}[^\s\]"']*)""")
 USB_VID_PID_RE = re.compile(r"(?i)VID_([0-9A-F]{4})&PID_([0-9A-F]{4})")
 SETUPAPI_TIMESTAMP_RE = re.compile(r"(?P<date>\d{4}[/-]\d{2}[/-]\d{2})\s+(?P<time>\d{2}:\d{2}:\d{2}(?:\.\d+)?)")
+# WHY: format: Windows renames a grown setupapi.dev.log to setupapi.dev.YYYYMMDD_HHMMSS.log and starts a new one; the
+# first install of a device can sit only in such an archived log.
+SETUPAPI_LOG_NAME_RE = re.compile(r"(?i)^setupapi\.dev(?:\.\d{8}_\d{6})?\.log$")
 
 
 def collect_setupapi_usb_artifacts(root: Path) -> Iterable[ArtifactRecord]:
+    folders: dict[Path, list[tuple[Path, list[dict[str, object]]]]] = {}
     for path in sorted_evidence_files(root):
-        if path.name.lower() != "setupapi.dev.log":
+        if not SETUPAPI_LOG_NAME_RE.match(path.name):
             continue
         stat_result = path.stat()
         scanned = [0]
@@ -87,13 +91,16 @@ def collect_setupapi_usb_artifacts(root: Path) -> Iterable[ArtifactRecord]:
                 ],
             },
         )
-        # One row per device, beside the log-level summary above. The registry row
-        # (`windows-usb-device`) is keyed on the serial; a single summary row full of nested
-        # profiles could not sit next to it, so SetupAPI's own view of a device never joined the
-        # USB family. These rows carry the family's own keys (serial_number · vid · pid · vendor ·
-        # product · first/last install context), so the grid, the USB family and 통합 보기's
-        # device table tie all three sources together by serial.
-        yield from setupapi_usb_device_rows(path, usb_review_profile)
+        folders.setdefault(path.parent, []).append((path, entries))
+    # WHY: one row per device, beside the log-level summaries above. The registry row
+    # (`windows-usb-device`) is keyed on the serial; a single summary row full of nested
+    # profiles could not sit next to it, so SetupAPI's own view of a device never joined the
+    # USB family. These rows carry the family's own keys (serial_number · vid · pid · vendor ·
+    # product · first/last install context), so the grid, the USB family and 통합 보기's
+    # device table tie all three artifact sources together by serial. The current and archived logs of
+    # one INF folder describe one machine, so a device's first and last install span all of them.
+    for logs in folders.values():
+        yield from setupapi_usb_device_rows(setupapi_folder_devices(logs))
 
 
 def parse_setupapi_usb_entries(path: Path, scanned: list[int] | None = None) -> list[dict[str, object]]:
@@ -150,10 +157,9 @@ def parse_setupapi_usb_entries(path: Path, scanned: list[int] | None = None) -> 
                 section["end"] = timestamp
             close_section()
             pending_start = ""
-        device_match = USB_DEVICE_RE.search(line)
-        if not device_match:
+        device_id = device_instance_id(line)
+        if not device_id:
             continue
-        device_id = device_match.group(0).rstrip(".,);]")
         entry: dict[str, object] = {
             "line_number": line_number,
             "device_id": device_id,
@@ -170,6 +176,18 @@ def parse_setupapi_usb_entries(path: Path, scanned: list[int] | None = None) -> 
             section["entries"].append(entry)
     close_section()
     return entries
+
+
+def device_instance_id(line: str) -> str:
+    """The first USB device instance ID (``enumerator\\device\\instance``) of a SetupAPI line, or ``""``."""
+    # WHY: format: SetupAPI also lists the hardware and compatible IDs it searched for (usbstor\gendisk,
+    # usb\vid_0781&pid_5567&rev_0100); they have two parts, name a driver match rather than one device, and carry
+    # no serial.
+    for match in USB_DEVICE_RE.finditer(line):
+        device_id = match.group(0).rstrip(".,);]")
+        if len([part for part in device_id.split("\\") if part]) >= 3:
+            return device_id
+    return ""
 
 
 def iter_setupapi_lines(path: Path, scanned: list[int]) -> Iterable[str]:
@@ -224,13 +242,11 @@ def parse_usbstor_descriptor(descriptor: str) -> dict[str, object]:
     }
 
 
-def setupapi_usb_review_profile(entries: Sequence[Mapping[str, object]]) -> dict[str, object]:
+def setupapi_device_profiles(entries: Sequence[Mapping[str, object]]) -> dict[str, dict[str, object]]:
+    """One profile per device of ``entries``, keyed by the case-folded device ID."""
     device_profiles: dict[str, dict[str, object]] = {}
-    timestamps: list[str] = []
     for entry in entries:
         timestamp = str(entry.get("timestamp_hint") or "")
-        if timestamp:
-            timestamps.append(timestamp)
         profile = mapping_field(entry, "device_profile")
         device_id = str(entry.get("device_id") or profile.get("normalized_device_id") or "")
         if not device_id:
@@ -260,6 +276,12 @@ def setupapi_usb_review_profile(entries: Sequence[Mapping[str, object]]) -> dict
                 existing["first_timestamp_hint"] = timestamp
             if not existing.get("last_timestamp_hint") or timestamp > str(existing.get("last_timestamp_hint")):
                 existing["last_timestamp_hint"] = timestamp
+    return device_profiles
+
+
+def setupapi_usb_review_profile(entries: Sequence[Mapping[str, object]]) -> dict[str, object]:
+    timestamps = [str(entry.get("timestamp_hint")) for entry in entries if entry.get("timestamp_hint")]
+    device_profiles = setupapi_device_profiles(entries)
     # Totals cover every device read; only the listed sample stops at 100.
     all_devices = sorted(device_profiles.values(), key=lambda item: str(item.get("device_id") or "").lower())
     devices = all_devices[:SETUPAPI_DEVICE_SAMPLE_LIMIT]
@@ -280,17 +302,49 @@ def setupapi_usb_review_profile(entries: Sequence[Mapping[str, object]]) -> dict
     }
 
 
-def setupapi_usb_device_rows(path: Path, profile: Mapping[str, object]) -> Iterable[ArtifactRecord]:
+def setupapi_folder_devices(
+    logs: Sequence[tuple[Path, Sequence[Mapping[str, object]]]],
+) -> list[tuple[Path, dict[str, object]]]:
+    """Each device of the SetupAPI logs of one INF folder, with first and last install over all of them.
+
+    A device is paired with the log that holds its first install; its line numbers are that log's.
+    Only the first ``SETUPAPI_DEVICE_SAMPLE_LIMIT`` devices by ID are returned.
+    """
+    merged: dict[str, tuple[Path, dict[str, object]]] = {}
+    for path, entries in logs:
+        for key, device in setupapi_device_profiles(entries).items():
+            device["setupapi_logs"] = [path.name]
+            if key not in merged:
+                merged[key] = (path, device)
+                continue
+            home, current = merged[key]
+            current["setupapi_logs"].append(path.name)
+            current["install_context_count"] = int(current["install_context_count"]) + int(
+                device["install_context_count"]
+            )
+            for spelling in device["device_id_spellings"]:
+                if spelling not in current["device_id_spellings"]:
+                    current["device_id_spellings"].append(spelling)
+            first, last = str(device["first_timestamp_hint"]), str(device["last_timestamp_hint"])
+            if first and (not current["first_timestamp_hint"] or first < str(current["first_timestamp_hint"])):
+                current["first_timestamp_hint"] = first
+                current["line_numbers"] = device["line_numbers"]
+                home = path
+            if last and (not current["last_timestamp_hint"] or last > str(current["last_timestamp_hint"])):
+                current["last_timestamp_hint"] = last
+            merged[key] = (home, current)
+    devices = sorted(merged.values(), key=lambda item: str(item[1].get("device_id") or "").lower())
+    return devices[:SETUPAPI_DEVICE_SAMPLE_LIMIT]
+
+
+def setupapi_usb_device_rows(devices: Sequence[tuple[Path, Mapping[str, object]]]) -> Iterable[ArtifactRecord]:
     """One ``usb-setupapi-device`` row per device SetupAPI installed, in the USB family's own keys.
 
-    The summary row keeps the log-level numbers and the whole profile; these rows are what the
-    examiner reads next to the registry's ``windows-usb-device``. Only the listed sample is turned
-    into rows (the summary says how many were seen and whether the list was cut).
+    The summary rows keep the log-level numbers and the whole profiles; these rows are what the
+    examiner reads next to the registry's ``windows-usb-device``. Each row points at the log that
+    holds the device's first install.
     """
-    devices = profile.get("devices") if isinstance(profile.get("devices"), Sequence) else []
-    for device in devices:
-        if not isinstance(device, Mapping):
-            continue
+    for path, device in devices:
         serial = str(device.get("serial_number_candidate") or "")
         device_id = str(device.get("device_id") or device.get("normalized_device_id") or "")
         first = str(device.get("first_timestamp_hint") or "")
@@ -324,6 +378,7 @@ def setupapi_usb_device_rows(path: Path, profile: Mapping[str, object]) -> Itera
                     line for line in (device.get("line_numbers") or []) if isinstance(line, int)
                 ][:20],
                 "device_id_spellings": device.get("device_id_spellings") or [],
+                "setupapi_logs": device.get("setupapi_logs") or [path.name],
                 "evidence_source": "setupapi.dev.log",
                 "risk_flags": ["setupapi-usb-device-install"]
                 + (["usb-storage-device-candidate"] if device.get("contains_storage_hint") else [])

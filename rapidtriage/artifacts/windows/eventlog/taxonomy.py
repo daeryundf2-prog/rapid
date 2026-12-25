@@ -14,6 +14,7 @@ from .provider_identity import (
     PROVIDER_FIREWALL,
     PROVIDER_MESSAGE_FAMILIES,
     PROVIDER_POWERSHELL,
+    PROVIDER_POWERSHELL_CORE,
     PROVIDER_SECURITY_AUDITING,
     PROVIDER_SYSMON,
     PROVIDER_TASK_SCHEDULER,
@@ -152,8 +153,9 @@ EVENT_CATEGORY_TABLE: tuple[tuple[tuple[str, ...], tuple[str, ...], dict[str, tu
         },
     ),
     (
-        (PROVIDER_POWERSHELL,),
-        ("Microsoft-Windows-PowerShell/Operational",),
+        # WHY: PowerShell 7 writes the same 4103/4104 EVTX events under its own provider and channel.
+        (PROVIDER_POWERSHELL, PROVIDER_POWERSHELL_CORE),
+        ("Microsoft-Windows-PowerShell/Operational", "PowerShellCore/Operational"),
         {
             "4103": ("powershell-module", "PowerShell module logging"),
             "4104": ("powershell-script-block", "PowerShell script block"),

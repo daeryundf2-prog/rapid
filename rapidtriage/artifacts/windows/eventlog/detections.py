@@ -15,6 +15,7 @@ from .provider_identity import (
     PROVIDER_EVENTLOG,
     PROVIDER_FIREWALL,
     PROVIDER_POWERSHELL,
+    PROVIDER_POWERSHELL_CORE,
     PROVIDER_SECURITY_AUDITING,
     PROVIDER_SERVICE_CONTROL_MANAGER,
     PROVIDER_SYSMON,
@@ -42,7 +43,7 @@ BUILTIN_EVENT_RULES = (
     },
     {
         "id": "RT-EVTX-PS-ENCODED",
-        "providers": {PROVIDER_POWERSHELL, PROVIDER_SECURITY_AUDITING, PROVIDER_SYSMON},
+        "providers": {PROVIDER_POWERSHELL, PROVIDER_POWERSHELL_CORE, PROVIDER_SECURITY_AUDITING, PROVIDER_SYSMON},
         "title": "Suspicious encoded PowerShell activity",
         "level": "high",
         "event_ids": {"4103", "4104", "4688", "1"},
@@ -396,7 +397,7 @@ BUILTIN_EVENT_RULES = (
     },
     {
         "id": "RT-EVTX-VSC-DELETION",
-        "providers": {PROVIDER_POWERSHELL, PROVIDER_SECURITY_AUDITING, PROVIDER_SYSMON},
+        "providers": {PROVIDER_POWERSHELL, PROVIDER_POWERSHELL_CORE, PROVIDER_SECURITY_AUDITING, PROVIDER_SYSMON},
         "title": "Volume shadow copy deletion command",
         "level": "critical",
         "event_ids": {"4103", "4104", "4688", "1"},

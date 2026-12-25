@@ -85,7 +85,7 @@ def load_rows(path: Path, handle: BinaryIO, problems: list[str] | None = None) -
                     problems.append(f"{number}번째 줄, {type(exc).__name__}")
                     continue
                 if isinstance(value, Mapping):
-                    rows.append(value)
+                    rows.extend(flatten_tree_rows([value]))
         except UnicodeDecodeError as exc:
             problems.append(f"UTF-8이 아님, {exc.reason}")
             return []
@@ -96,13 +96,51 @@ def load_rows(path: Path, handle: BinaryIO, problems: list[str] | None = None) -
         problems.append(f"파일 전체, {type(exc).__name__}")
         return []
     if isinstance(payload, list):
-        return [item for item in payload if isinstance(item, Mapping)]
+        return flatten_tree_rows(payload)
     if isinstance(payload, Mapping):
         for key in ("rows", "data", "results", "items"):
             value = payload.get(key)
             if isinstance(value, list):
-                return [item for item in value if isinstance(item, Mapping)]
+                return flatten_tree_rows(column_rows(payload.get("columns"), value, problems))
     return []
+
+
+def column_rows(columns: object, rows: list[object], problems: list[str]) -> list[object]:
+    """Rows of a ``{"columns": [...], "rows": [[...]]}`` export as mappings keyed by column name.
+
+    WHY: format: Volatility 2 ``--output=json`` writes each row as a list of cell values in the order of ``columns``;
+    without the names a row has no ``PID`` or ``Name`` to read."""
+    if not isinstance(columns, list) or not all(isinstance(column, str) for column in columns):
+        return rows
+    mapped: list[object] = []
+    for number, row in enumerate(rows, 1):
+        if not isinstance(row, list):
+            mapped.append(row)
+        elif len(row) != len(columns):
+            problems.append(f"{number}번째 행, 열 {len(columns)}개 중 {len(row)}개")
+        else:
+            mapped.append(dict(zip(columns, row)))
+    return mapped
+
+
+def flatten_tree_rows(rows: list[object]) -> list[Mapping[str, object]]:
+    """Every mapping of ``rows`` with the ``__children`` nested under it, depth first, without that key.
+
+    WHY: format: Volatility 3 JSON and JSONL renderers write only the top-level nodes; each child row of a tree plugin
+    such as ``pstree`` is nested in its parent's ``__children``, recursively."""
+    flat: list[Mapping[str, object]] = []
+    stack = list(reversed(rows))
+    while stack:
+        item = stack.pop()
+        if not isinstance(item, Mapping):
+            continue
+        children = item.get("__children")
+        if "__children" in item:
+            item = {key: value for key, value in item.items() if key != "__children"}
+        flat.append(item)
+        if isinstance(children, list):
+            stack.extend(reversed(children))
+    return flat
 
 
 def artifact_type_for_plugin(plugin: str) -> str:
@@ -118,12 +156,16 @@ def artifact_type_for_plugin(plugin: str) -> str:
 
 
 def normalize_row(row: Mapping[str, object], *, plugin: str) -> dict[str, object]:
-    process_name = first_text(row, "ImageFileName", "Image", "Process", "Name", "process_name")
+    process_name = first_text(row, "ImageFileName", "Image", "Process", "Name", "Owner", "process_name")
     pid = first_text(row, "PID", "Pid", "ProcessId", "process_id")
     ppid = first_text(row, "PPID", "Ppid", "ParentProcessId", "parent_pid")
     command_line = first_text(row, "CommandLine", "Cmd", "Args", "command_line")
-    local_address = first_text(row, "LocalAddr", "LocalAddress", "Local", "local_address")
-    foreign_address = first_text(row, "ForeignAddr", "ForeignAddress", "Remote", "remote_address")
+    local_address = with_port(
+        first_text(row, "LocalAddr", "LocalAddress", "Local", "local_address"), first_text(row, "LocalPort")
+    )
+    foreign_address = with_port(
+        first_text(row, "ForeignAddr", "ForeignAddress", "Remote", "remote_address"), first_text(row, "ForeignPort")
+    )
     state = first_text(row, "State", "Proto", "Protocol", "state")
     offset = first_text(row, "Offset", "Offset(V)", "offset")
     flags = build_risk_flags(
@@ -164,6 +206,14 @@ def first_text(row: Mapping[str, object], *keys: str) -> str:
     return ""
 
 
+def with_port(address: str, port: str) -> str:
+    """``address:port`` when the export has a separate port column; IPv6 hosts go in brackets."""
+    # WHY: format: Volatility 3 netscan writes LocalAddr/LocalPort and ForeignAddr/ForeignPort as separate columns.
+    if not address or not port:
+        return address
+    return f"[{address}]:{port}" if ":" in address else f"{address}:{port}"
+
+
 def build_risk_flags(
     *,
     plugin: str,
@@ -190,14 +240,24 @@ def build_risk_flags(
 
 
 def is_local_address(value: str) -> bool:
-    host = value.split(":", 1)[0].strip("[]")
-    if host in {"localhost", "*"}:
-        return True
-    try:
-        address = ipaddress.ip_address(host)
-    except ValueError:
-        return False
-    return address.is_unspecified or any(address in network for network in LOCAL_NETWORKS)
+    text = value.strip()
+    # WHY: format: an IPv6 address is itself full of colons ('::', '::1', 'fe80::1'); only when the whole value does not
+    # parse is the last ':port' split off ('10.0.0.5:51512', '[::]:135').
+    candidates = (text.strip("[]"), text.rsplit(":", 1)[0].strip("[]"))
+    for host in candidates:
+        if host in {"localhost", "*"}:
+            return True
+        try:
+            address = ipaddress.ip_address(host)
+        except ValueError:
+            continue
+        return (
+            address.is_unspecified
+            or address.is_loopback
+            or address.is_link_local
+            or any(address in network for network in LOCAL_NETWORKS)
+        )
+    return False
 
 
 def score_risk(flags: list[str]) -> int:

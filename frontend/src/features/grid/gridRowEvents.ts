@@ -13,6 +13,7 @@ interface RowEventContext {
   getDisplayRow: (index: number) => GridRow | undefined;
   rangeKeys: (from: number, to: number) => string[];
   setSelectionKeys: (keys: string[]) => void;
+  extendRange: (anchor: number, end: number, base?: readonly string[]) => void;
   setFocusIdx: (index: number) => void;
   moveFocus: (next: number, extend: boolean) => void;
   toggleAt: (index: number) => void;
@@ -32,6 +33,7 @@ export function gridRowEvents({
   getDisplayRow,
   rangeKeys,
   setSelectionKeys,
+  extendRange,
   setFocusIdx,
   moveFocus,
   toggleAt,
@@ -101,8 +103,8 @@ export function gridRowEvents({
     setFocusIdx(index);
     publishNow(row);
     if (event.shiftKey && anchorRef.current !== null) {
-      const keys = rangeKeys(anchorRef.current, index);
-      setSelectionKeys(event.ctrlKey || event.metaKey ? [...new Set([...selectedKeys, ...keys])] : keys);
+      // WHY: a Shift-click over unloaded evidence pages must load and select them like Shift+End, not just the pages in memory.
+      extendRange(anchorRef.current, index, event.ctrlKey || event.metaKey ? [...selectedKeys] : []);
     } else if (event.ctrlKey || event.metaKey) {
       toggleAt(index);
     } else {

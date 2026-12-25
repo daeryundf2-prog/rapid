@@ -16,7 +16,8 @@ export function gridScopeContext(host: GridCommandHost, ctx: CommandContext): Co
   return {
     ...ctx,
     runId: host.runId ?? ctx.runId,
-    selectedRowKeys: host.getSelectedRows().map((row) => row.rowKey),
+    // WHY: the scope names every selected evidence row, shown or not (the menu heading counts them all); passing only loaded rows let one shown tick fall back to the viewer's row.
+    selectedRowKeys: host.getSelectedKeys?.() ?? host.getSelectedRows().map((row) => row.rowKey),
   };
 }
 

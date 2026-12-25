@@ -1,4 +1,4 @@
-import { useState } from "react";
+import { useEffect, useRef, useState } from "react";
 import { announce } from "../../a11y";
 import type { GridRow } from "../../contracts/collection";
 import type { ViewerTarget } from "../../contracts/viewer";
@@ -9,20 +9,37 @@ const EXCLUSIVE = ["relevant", "needs-review", "excluded"];
 
 interface Applied {
   key: string;
+  /** WHY: the row's stored review state (status, report flag, tags) this verdict record was written against. */
+  state: string;
   actions: string[];
   cleared: string[];
 }
 
-function appliedTo(applied: Applied, key: string): Applied {
-  return applied.key === key ? applied : { key, actions: [], cleared: [] };
-}
+const NOTHING_APPLIED: Applied = { key: "", state: "", actions: [], cleared: [] };
 
 export function useRowVerdicts(target: ViewerTarget | null, row: GridRow | null, key: string) {
-  const [applied, setApplied] = useState<Applied>({ key: "", actions: [], cleared: [] });
+  const [applied, setApplied] = useState<Applied>(NOTHING_APPLIED);
+  const reviewState = row
+    ? JSON.stringify([row.reviewStatus, row.fields.includeInReport === true, row.tags])
+    : "";
+  const latestReviewState = useRef(reviewState);
+  latestReviewState.current = reviewState;
+  // WHY: a stored verdict can change after this button wrote it (X, Z, another examiner); the row's review state then says what is pressed.
+  useEffect(() => {
+    setApplied((prev) => (prev.key === key && prev.state !== reviewState ? NOTHING_APPLIED : prev));
+  }, [key, reviewState]);
+
+  const appliedTo = (prev: Applied, rowKey: string): Applied => {
+    const state = latestReviewState.current;
+    return prev.key === rowKey && prev.state === state
+      ? prev
+      : { key: rowKey, state, actions: [], cleared: [] };
+  };
 
   const isPressed = (action: string): boolean => {
-    if (applied.key === key && applied.actions.includes(action)) return true;
-    if (applied.key === key && applied.cleared.includes(action)) return false;
+    const own = applied.key === key && applied.state === reviewState ? applied : null;
+    if (own?.actions.includes(action)) return true;
+    if (own?.cleared.includes(action)) return false;
     if (!row) return false;
     if (action === "bookmark") return row.tags.includes("북마크");
     if (action === "include-in-report") {
@@ -39,7 +56,7 @@ export function useRowVerdicts(target: ViewerTarget | null, row: GridRow | null,
         ? base.actions.filter((a) => !EXCLUSIVE.includes(a))
         : base.actions;
       return {
-        key: rowKey,
+        ...base,
         actions: [...kept.filter((a) => a !== action), action],
         cleared: base.cleared.filter((a) => a !== action),
       };
@@ -49,7 +66,7 @@ export function useRowVerdicts(target: ViewerTarget | null, row: GridRow | null,
     setApplied((prev) => {
       const base = appliedTo(prev, rowKey);
       return {
-        key: rowKey,
+        ...base,
         actions: base.actions.filter((a) => !clears.includes(a)),
         cleared: [...base.cleared.filter((a) => !clears.includes(a)), ...clears],
       };

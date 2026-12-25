@@ -22,6 +22,7 @@ from .constants import (
     MAX_ADDRESS_CANDIDATES,
     MAX_MESSAGE_BYTES,
     MAX_MESSAGES_PER_ROOT,
+    MBOX_LINE_READ_BYTES,
     PREF_PREFIXES,
     PREF_RE,
     PRTIME_DIVISOR,
@@ -205,17 +206,21 @@ def iter_mbox_messages(path: Path, *, read_limit: int, message_limit: int = MAX_
     buffer = bytearray()
     truncated = False
     previous_blank = True
+    line_start = True
     with path.open("rb") as handle:
-        for line in handle:
+        # WHY: unbounded ``for line in handle`` held a whole newline-free run (crash NUL blocks) in memory before the
+        # read_limit byte check; 64 KiB pieces keep memory bounded, and only a piece that starts a line can be a separator.
+        for line in iter(lambda: handle.readline(MBOX_LINE_READ_BYTES), b""):
+            separator = line_start and previous_blank and line.startswith(b"From ")
             if offset >= read_limit:
                 # WHY: the unread line still belongs to the open message unless it is the next ``From `` separator,
                 # so the last message's bytes (and the body digest of them) are partial evidence.
-                if start >= 0 and not (line.startswith(b"From ") and previous_blank):
+                if start >= 0 and not separator:
                     truncated = True
                 break
             if digest is not None:
                 digest.update(line)
-            if line.startswith(b"From ") and previous_blank:
+            if separator:
                 if start >= 0:
                     yield start, bytes(buffer), truncated
                 start, buffer, truncated = offset, bytearray(), False
@@ -224,7 +229,8 @@ def iter_mbox_messages(path: Path, *, read_limit: int, message_limit: int = MAX_
                     buffer += line
                 else:
                     truncated = True
-            previous_blank = line in (b"\n", b"\r\n")
+            previous_blank = line_start and line in (b"\n", b"\r\n")
+            line_start = line.endswith(b"\n")
             offset += len(line)
     if start >= 0:
         yield start, bytes(buffer), truncated

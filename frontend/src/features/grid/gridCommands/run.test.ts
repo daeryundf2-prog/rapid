@@ -4,7 +4,7 @@ import { COLLECTIONS } from "../columns";
 import type * as ReviewActions from "../reviewActions";
 import { applyNote, applyReviewAction } from "../reviewActions";
 import { type GridCommandHost, rowMenuTargets } from "./host";
-import { runBatch, runNote } from "./run";
+import { gridScopeContext, runBatch, runNote } from "./run";
 
 vi.mock("../reviewActions", async (importOriginal) => {
   const actual = await importOriginal<typeof ReviewActions>();
@@ -65,5 +65,24 @@ describe("batch tools skip selected rows a filter hides", () => {
 
   it("row-menu targets (extract / OCR) leave hidden ticks out", () => {
     expect(keysOf(rowMenuTargets(hostWithHiddenTicks()))).toEqual([fileRow(1).rowKey, fileRow(3).rowKey]);
+  });
+});
+
+describe("verdict scope context", () => {
+  it("passes every selected key, not only the loaded rows on screen", () => {
+    const host: GridCommandHost = {
+      ...hostWithHiddenTicks(),
+      getSelectedRows: () => [fileRow(1)],
+      getSelectedKeys: () => [fileRow(1).rowKey, fileRow(2).rowKey, fileRow(3).rowKey],
+    };
+    const ctx = gridScopeContext(host, {
+      runId: "r1",
+      collection: "files",
+      selectedRowKeys: [],
+      focusedRowKey: null,
+      viewerHasTarget: true,
+      runIsActive: false,
+    });
+    expect(ctx.selectedRowKeys).toEqual([fileRow(1).rowKey, fileRow(2).rowKey, fileRow(3).rowKey]);
   });
 });

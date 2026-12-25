@@ -36,7 +36,9 @@ export function useHexChunks(
     const firstChunk = Math.floor(renderStart / ROWS_PER_CHUNK);
     const lastChunk = Math.floor(Math.max(renderStart, renderEnd - 1) / ROWS_PER_CHUNK);
     for (let index = firstChunk; index <= lastChunk; index++) {
-      if (chunks.current.has(index)) continue;
+      // WHY: a failed byte block keeps showing 읽기 실패, but the next scroll asks the evidence file again; one transient error must not hide that 4 KiB range until a remount.
+      const known = chunks.current.get(index);
+      if (known && known.status !== "error") continue;
       chunks.current.set(index, { status: "loading" });
       const offset = index * CHUNK_BYTES;
       const length = Math.min(CHUNK_BYTES, size - offset);

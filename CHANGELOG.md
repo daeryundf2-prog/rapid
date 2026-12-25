@@ -2682,6 +2682,154 @@
   - #17 dori brief (`.migrate-<ms>`, `.handoff`) and `*.noverdict.txt` name
     markers match in any case, as discovery does; the lane key keeps its
     spelling.
+- SetupAPI USB rows come from device instance IDs only: the hardware and
+  compatible IDs a section searched for (`usbstor\gendisk`, `usbstor\disk`,
+  `usb\vid_0781&pid_5567&rev_0100`) were each made a phantom
+  `usb-setupapi-device` with no serial, inflating `device_count` and the USB
+  connect actions.
+- Archived SetupAPI logs (`setupapi.dev.YYYYMMDD_HHMMSS.log`) are read, and a
+  device's `first_install_at`/`install_at` span every log of its INF folder,
+  so a first install that only an archived log holds is no longer reported as
+  the later reinstall. **Output change:** device rows are emitted after the
+  folder's log summaries, point at the log holding the first install, and
+  carry `setupapi_logs`.
+- `jumplist-entry` rows carry the AppID resolution of their container
+  (`application_name`, `application_path`, `application_name_status`,
+  `application_name_basis` and the path-candidate keys), so the app-name
+  column, report draft and user activity no longer fall back to the hash.
+- A quoted task `<Command>` (`"C:\Windows\System32\schtasks.exe"`) gets its
+  `task-lolbin:` flag and `command_uses_lolbin: true`.
+- Volatility 2 `--output=json` exports (`{"columns": [...], "rows": [[...]]}`)
+  give one row per entry instead of none; a row whose cell count differs from
+  the columns is reported as a failed-source problem.
+- Volatility 3 tree output (`pstree`, JSON and JSONL) is flattened depth first
+  from `__children`, so every child process is a `memory-process` row.
+  **Output change:** `raw` no longer carries `__children`.
+- Memory netscan locality parses the whole value as an address before
+  splitting a `:port`, and loopback and link-local count as local: IPv6
+  listeners (`::`, `::1`, `fe80::…`) are no longer `external-network-connection`.
+- Volatility 3 netscan rows take `process_name` from `Owner` (so `process_key`
+  matches pslist) and append `LocalPort`/`ForeignPort` to the addresses.
+- The bounded memory dump scan keeps searching for BitLocker recovery keys,
+  in 8 reserved pivot slots, after the 80-pivot limit, and `scan_ranges` /
+  `scan_truncated` / `bounded-scan-truncated` describe the bytes searched for
+  every indicator type instead of the planned ranges. **Output change:** new
+  `bitlocker_key_scan_ranges`.
+- `.bin` files are memory-dump candidates only when a name hint is a whole word
+  of the name (`ram.bin`, `memorydump.bin`), no longer `program.bin`,
+  `parameters.bin` or `telegram_cache.bin`.
+- macOS login/background item bookmarks on another volume no longer double the
+  mount point (`/Volumes/Tools/Volumes/Tools/Agent.app`): bookmark tag 0x1004
+  already holds the path from the file system root.
+- `rapidtriage --version` prints `rapidtriage <version>`; it was an argparse error, so the Windows bundle smoke
+  test (and the quickstart) always failed on it.
+- `dashcam-rename --strict-ocr` (and `dashcam-ingest --strict-ocr`, "Strict OCR" in the window) reads the
+  on-screen time of clips that carry container metadata or a dated name, instead of skipping every one of them.
+- `dashcam-rename` keeps a correctly named clip (`20260101_101010.mp4`) instead of renaming it to `-1` against itself.
+- Ingesting the same card twice on one day no longer adds every renamed clip again as `…-1.mp4`: a copy whose
+  bytes the roll-in folder already holds under the renamer's name (by `ingest_audit_*.csv`) is removed after rsync.
+- `dashcam-report` writes the `overlay_start` row for clips with a date in the name, writes file times with their
+  UTC offset and orders the timeline by instant, not by text (UTC metadata sorted before earlier local file times).
+- `dashcam-stt` names transcripts and kept WAVs by the path below `--dir`, so two cards' `DCIM/0001.mp4` no
+  longer overwrite each other's transcript. **Output change:** outputs sit in the matching subfolders and kept
+  WAVs are named `<video name>.wav`.
+- Evidence is no longer hard-linked: `kakaotalk_zip_to_report.py` copies a single evidence file and `run --resume`
+  copies changed files into `incremental-delta-scope`, which the run now removes when it ends. A link changed the
+  evidence's link count and ctime. **Output change:** scope manifest entries carry `link_kind: "copy"`.
+- `source-read --json` and `source-search --json` print only the JSON; the "Saved …" lines are text-mode only.
+- The start scripts run `doctor --strict`, so an error-level doctor result stops them before the web server starts.
+- Ctrl+C during a run's output check (before its progress exists) is applied once the run starts, instead of
+  printing the cancel message and running to the end.
+- `files --modified-after`/`--modified-before` no longer stops with a `TypeError` on an exFAT file whose modified
+  time records a UTC offset while another of its times does not; that time is compared by its instant.
+- A GPS fix whose GPSTimeStamp seconds carry a fraction (`4752/100`) reaches the timeline as a `gps-fix` event
+  instead of being counted unparseable.
+- A stem-only translation sidecar (`IMG_0001.en.txt`) is no longer given to an image while another image shares its
+  stem (`IMG_0001.JPG` and `IMG_0001.HEIC`), as for OCR text; a stem-only transcript, codec JSON or poster
+  (`clip.srt`) is no longer given to a clip while another clip of the same kind shares its stem (`clip.mp4` and
+  `clip.mov`). **Output change:** such rows have no sidecar.
+- Google Takeout Photos sidecars (`IMG_0001.jpg.json`) become `cloud-file` rows that keep their raw
+  `photoTakenTime`, `creationTime` and `geoData*`, so `cloud.taken_vs_creation_gap` and `cloud.json_exif_gps_mismatch`
+  can fire on real Takeouts.
+- Files stored under Takeout `Drive/` or Apple `iCloud Drive/` become rows only by an audit-log schema or Drive file
+  keys (`mimeType`, `webViewLink`, …): a user's `products.csv` is no longer read as Google Drive files, and a user ZIP
+  there no longer inherits the export scope.
+- Google Docs stubs (`.gdoc` …) of several users carry each user's own `user_profile` and folder, with one inventory
+  row per user, instead of the first user's.
+- A `.json` outside every export root is judged by its first 64 KiB and read whole only when that head shows an
+  audit-log schema, so a multi-GB app dump is no longer loaded into memory.
+- OneDrive `UnshareItem` log records and Dropbox `unshare` events are reported as `unshare` (공유 해제), not as a share.
+- The cloud file flag `reviewable-document-or-archive` is set when the file name or the URL path ends in `.zip`,
+  `.pdf` …, not only when the joined "name URL" text does.
+- Takeout location E7 values above 1,800,000,000 (negative values written as unsigned 32-bit integers) are read as
+  negative coordinates instead of impossible ones (`425.21…`).
+- `cloud-collect` sends a JSON object or list request body with `Content-Type: application/json` when the manifest
+  names none; urllib labelled it form-urlencoded and JSON APIs refused it.
+- Source search inside a ZIP member (console `source-search` and CLI) and the CLI `source-read`/`source-search` of
+  plain-text files (`.txt`, `.log`, `.ini`, `.ps1` …) mask BitLocker recovery passwords, private keys and saved
+  passwords as the source preview does; a hit inside a masked secret shows a placeholder instead of its context.
+- An unpaired UTF-16 surrogate in an HWP paragraph (a carved or cut record) becomes U+FFFD and no longer swallows the
+  next character; the case DB stores document titles and bodies with lone surrogates as plain text, so the parallel
+  index workers no longer fail on them.
+- Hancom Cell/Show files in the old OLE format are read by unified search, the source viewer and the search index
+  instead of failing with `BadZipFile`.
+- RTF text leaves out pictures, embedded objects and starred groups the reader does not know (Word's theme data,
+  data store, latent styles, font PANOSE numbers), so hex blobs and style names no longer give false keyword hits.
+- A `.docx`/`.xlsx`/`.pptx`/`.odt`/`.hwpx` that is an OLE file is reported encrypted only when it holds
+  `EncryptionInfo`/`EncryptedPackage`; otherwise the Word, Excel, PowerPoint or HWP document it holds is read. A ZIP
+  file named `.doc`/`.xls`/`.ppt`/`.hwp` is read as OOXML/HWPX. **Output change:** such files get text and status.
+- The docs stage and the case DB read a PDF the native reader refuses (bytes before the header, no page object) with
+  the same string scan as unified search and the viewer; a file without a header in its first 1,024 bytes is read by
+  neither.
+- A file attached to a mail as `text/plain` (`WinSCP.ini`) is masked by its own name, as an attachment of another
+  type is.
+- ODT/ODS/ODP text that follows an inline element (`<text:span>`, a link) inside a paragraph is no longer dropped.
+- A verdict on an IOC row of a filtered list (`q`/유형) goes to that indicator: rows keep their `record_index`
+  locator instead of their page position, which named another indicator.
+- The grid row menu's verdict acts on the selection its heading names (선택 n건 · m건 숨김); a filter that hid all but
+  one ticked row no longer sent the verdict to the viewer's row.
+- Shift-click over pages not yet loaded loads and selects the whole span (up to 5,000 rows), as Shift+End does,
+  instead of only the loaded pages.
+- "다음 페이지 불러오기" after a jump to the end loads the lowest missing page; it did nothing once the loaded pages
+  had a gap.
+- R/X/I/B in the viewer window marks the row it shows, not the rows ticked in the main grid.
+- A viewer verdict button no longer stays pressed after the row's verdict changes (X, Z); pressing it then cleared
+  the new verdict.
+- The SQLite viewer says when a table has more columns than the first 12 it shows.
+- A hex block that failed to load is requested again on the next scroll instead of showing 읽기 실패 until remount.
+- A ZIP listing with repeated member names keeps every row (rows no longer share a React key).
+- SrumECmd SRUM exports name the program from `ExeInfo` and the network from `ProfileName`; `app_id` held the
+  numeric `AppId` index (e.g. 301), so the program path was empty and `execution.srum_bulk_upload` flagged large
+  uploads of allowed apps such as OneDrive.
+- Sysmon 1 `ParentImage` fills `parent_process_name` and Sysmon 11/23 `TargetFilename` fills `local_file`.
+- PowerShell 7 (`PowerShellCore`, by name or provider GUID) 4103/4104 events are module and script block events:
+  they get the high-value flag and the encoded-PowerShell and shadow-copy-deletion rules.
+- The execution summary counts hive-decoded BAM rows (`bam-schema-entry`) as corroborating, like `.reg` BAM rows,
+  and no longer counts a `.reg` row and a hive row of the same artifact as two signals.
+- An evidence hash whose worker ended without recording a result (shown as 해시 계산 중단됨) can be started again;
+  the request answered 409 until the server restarted.
+- Evidence created by linking a finished run over a split E01/RAW image stores the size of every segment, as
+  registering the same path does, not the first file's.
+- The case report names the part file of a split RAW registration hash and says it is that part's value, not the
+  whole image's.
+- One damaged message or a read error in a Thunderbird mbox no longer drops the whole folder: each message that the
+  mail parser rejects gets its own parse-error row, rows read before an I/O error are kept, and a message ID hides its
+  Gloda index-only row only once that message's rows were kept.
+- The Thunderbird mbox reader reads in 64 KiB pieces, so a long run without a newline (crash NUL blocks) no longer
+  lands in memory in one piece past the per-file read cap.
+- Attachments of Outlook appointments read from a PST/OST carry the appointment start as `message_date` and the
+  `deleted-folder` state of a Deleted Items copy; both were empty.
+- The PST/OST/MSG `thread_id` is the 22-byte header block of the conversation index (hex), shared by every message of a
+  conversation, in the built-in reader and in readpst rows (whose base64 `Thread-Index` is decoded to the same form);
+  the whole index is kept in `conversation_index`. pffexport rows use the text of its header block.
+- Source search on a case DB whose FTS vocabulary passes the 32M-character cache cap finds rows with terms the scan
+  folds differently than FTS5 (`Straße` for `/strasse`); the irregular-term list stopped at the cap, so a keyword
+  after a separator silently missed them.
+- Search index hits with 대소문자 구분 (or a non-A–Z letter such as `é`) center the snippet, highlight and matched
+  attachment on the occurrence the search matched; they used a Unicode case-insensitive match, so a mail could show
+  its body's `Invoice` and its subject instead of the attachment that held `invoice`.
+- A search index row whose fields pass 16K characters (an mbox listing thousands of attachments) drops whole fields
+  instead of cutting the JSON, which lost every field of the hit (kind, original path, attachments).
 
 ### Added
 

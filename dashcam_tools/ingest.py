@@ -3,6 +3,7 @@
 """Packaged ingest CLI (dashcam-ingest)."""
 from __future__ import annotations
 import argparse
+import csv
 import datetime as dt
 import filecmp
 import itertools
@@ -144,6 +145,29 @@ def missing_copies(src: Path, folder: Path) -> list[Path]:
     return missing
 
 
+def renamed_before(src: Path, folder: Path, dest_root: Path) -> list[Path]:
+    """Videos of ``src`` whose copy in ``folder`` the renamer already renamed, by its audit files and the same content."""
+    renamed: dict[str, list[str]] = {}
+    for audit in dest_root.glob("ingest_audit_*.csv"):
+        with audit.open(newline="", errors="replace") as handle:
+            for row in csv.reader(handle):
+                if len(row) >= 2 and row[1]:
+                    renamed.setdefault(row[0], []).append(row[1])
+    found = []
+    for path in videos_below(src):
+        target = folder / path.relative_to(src)
+        if target.exists():
+            continue
+        for new in renamed.get(str(target), []):
+            try:
+                if Path(new).is_file() and filecmp.cmp(path, new, shallow=False):
+                    found.append(path)
+                    break
+            except OSError:
+                continue
+    return found
+
+
 def unread_videos(stage_dir: Path) -> int:
     """Allocated videos ``tsk_recover`` did not read to the end; a file it gives no name for counts as one."""
     record = stage_dir / EXTRACTION_FAILURES_NAME
@@ -224,16 +248,22 @@ def cli(argv=None):
             # WHY: two cards often use the same folder and file names (DCIM/0001.mp4); each evidence source keeps all its files.
             rollin = next(folder for folder in folders if not folder.exists() or not holds_other_content(src, folder))
             print(f"[ingest:dir] {src} -> {rollin}")
+            # WHY: the renamer moved DCIM/0001.mp4 to its timestamp name, so rsync --ignore-existing copies it again and it returns as -1.
+            already = renamed_before(src, rollin, dest_root)
             try:
                 rsync_copy(src, rollin)
             except RuntimeError as exc:
                 print(f"[error] {exc}", file=sys.stderr)
                 failures += 1
                 continue
-            missing = missing_copies(src, rollin)
+            for path in already:
+                # WHY: renamed_before saw no file at this path before rsync, so this is rsync's fresh copy of bytes the folder keeps renamed.
+                (rollin / path.relative_to(src)).unlink(missing_ok=True)
+                print(f"[skip] already ingested: {path}")
+            missing = [path for path in missing_copies(src, rollin) if path not in already]
             for path in missing:
                 print(f"[error] not copied in full: {path}", file=sys.stderr)
-            total_copied += len(videos_below(src)) - len(missing)
+            total_copied += len(videos_below(src)) - len(missing) - len(already)
             failures += len(missing)
         elif src.suffix.lower() == ".e01":
             rollin = next(folder for folder in folders if not folder.exists())

@@ -373,6 +373,21 @@ class TaskActionSummaryTests(unittest.TestCase):
             self.assertEqual((details["arguments"], details["working_directory"]), ("", ""))
             self.assertEqual(details["actions"][1]["working_directory"], "C:\\work")
 
+    def test_a_quoted_command_still_names_its_lolbin(self) -> None:
+        """<Command>"C:\\Windows\\System32\\schtasks.exe"</Command> is schtasks.exe, not 'schtasks.exe"'."""
+        with tempfile.TemporaryDirectory() as temp:
+            root = Path(temp)
+            path = root.joinpath(*system.TASKS_ROOT, "quoted")
+            path.parent.mkdir(parents=True)
+            xml = (
+                '<Task xmlns="http://schemas.microsoft.com/windows/2004/02/mit/task"><Actions>'
+                '<Exec><Command>"C:\\Windows\\System32\\schtasks.exe"</Command></Exec>'
+                "</Actions></Task>"
+            )
+            path.write_bytes(xml.encode("utf-16"))
+            (task,) = system.collect_task_scheduler(root)
+            self.assertIn("task-lolbin:schtasks.exe", task.details["risk_flags"])
+
 
 class DefenderLogCountTests(unittest.TestCase):
     def test_marker_after_line_400_is_counted(self) -> None:

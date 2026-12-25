@@ -24,11 +24,6 @@ def _word_regex(term: str, cased: bool = False) -> re.Pattern[str]:
     return re.compile(re.escape(term[:1]) + left + re.escape(term[1:]) + r"(?!\w)", re.DOTALL | (0 if cased else re.IGNORECASE))
 
 
-@functools.lru_cache(maxsize=256)
-def _literal_regex(term: str) -> re.Pattern[str]:
-    return re.compile(re.escape(term), re.IGNORECASE)
-
-
 def sx_word(text: object, term: object, cased: object = 0) -> int:
     if not isinstance(text, str) or not isinstance(term, str):
         return 0

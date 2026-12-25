@@ -59,10 +59,25 @@ CLOUD_ACCOUNT_PROFILE_KEYS = {
     "createdtime",
     "birthday",
 }
+# WHY: only the Google Photos per-item sidecar format (``IMG_0001.jpg.json``) carries these keys.
+GOOGLE_PHOTOS_SIDECAR_KEYS = {"phototakentime", "geodataexif"}
 
 
 def cloud_hint_words(source_hint: str) -> set[str]:
     return {word for word in CLOUD_HINT_WORD_RE.split(str(source_hint).lower()) if word}
+
+
+def in_provider_content_folder(source_hint: str | Path) -> bool:
+    """Whether ``source_hint`` lies below a folder of the user's own stored files (``Takeout/Drive/``, ``iCloud Drive/``).
+
+    Such a file becomes a row only by a self-describing audit schema or Drive API file keys
+    (:data:`CLOUD_FILE_ID_KEYS`), never by generic keys or path words."""
+    parts = [part.lower() for part in re.split(r"[\\/]", str(source_hint)) if part]
+    # WHY: these export folders hold the user's own files, so a products.csv with id/name/size there is
+    # content stored in Drive, not export metadata; reading its keys as a provider schema forges evidence rows.
+    return "icloud drive" in parts[:-1] or any(
+        first == "takeout" and second == "drive" for first, second in zip(parts[:-2], parts[1:-1])
+    )
 
 
 def is_m365_unified_audit_row(keys: set[str]) -> bool:
@@ -86,6 +101,9 @@ def detect_export_type(source_hint: str | Path, payload: object, *, family: str 
 
     hint = str(source_hint).lower()
     words = cloud_hint_words(hint)
+    if in_provider_content_folder(hint):
+        rows = extract_list_or_single_rows(payload)
+        return detect_row_export_type(hint, rows[0], family=family) if rows else ""
     if isinstance(payload, Mapping):
         locations = payload.get("locations")
         if family == "google" and isinstance(locations, list):
@@ -142,6 +160,9 @@ def detect_row_export_type(source_hint: str, row: Mapping[str, object], *, famil
         return "cloud-audit"
     if not family:
         return ""
+    name_keys = keys & CLOUD_FILE_NAME_KEYS
+    if in_provider_content_folder(source_hint):
+        return "cloud-file" if name_keys and keys & CLOUD_FILE_ID_KEYS else ""
     words = cloud_hint_words(source_hint)
     has_subject = "subject" in keys
     sender = keys & CLOUD_MAIL_SENDER_KEYS
@@ -156,7 +177,9 @@ def detect_row_export_type(source_hint: str, row: Mapping[str, object], *, famil
         return "cloud-message"
     if family == "collaboration-saas" and "ts" in keys and "text" in keys and keys & {"user", "userprofile", "botid"}:
         return "cloud-message"
-    name_keys = keys & CLOUD_FILE_NAME_KEYS
+    # WHY: a Takeout photo sidecar has no Drive id key, yet its photoTakenTime/geoDataExif are the evidence the photo rules read.
+    if family == "google" and name_keys and keys & GOOGLE_PHOTOS_SIDECAR_KEYS:
+        return "cloud-file"
     if name_keys and keys & CLOUD_FILE_ID_KEYS:
         return "cloud-file"
     if name_keys and keys & CLOUD_FILE_STATE_KEYS and words & {"drive", "onedrive", "photos", "sharepoint", "files"}:

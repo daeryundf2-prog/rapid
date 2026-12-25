@@ -21,7 +21,15 @@ from .stats import TimelineStats
 
 DATE_ONLY_NOTE = " (날짜만 기록됨)"
 _OFFSET_LABEL_RE = re.compile(r"^[+-]\d{2}:?\d{2}$")
-_NON_ISO_FORMATS = ("%m/%d/%Y %H:%M:%S", "%Y:%m:%d %H:%M:%S", "%Y:%m:%d %H:%M:%SZ", "%Y-%m-%d %H:%M:%S")
+# WHY: EXIF GPSTimeStamp seconds is a rational, so the gps-fix candidate format can carry a
+# fraction ("2024:05:01 03:12:47.52Z"); without the %f form that fix never reaches the timeline.
+_NON_ISO_FORMATS = (
+    "%m/%d/%Y %H:%M:%S",
+    "%Y:%m:%d %H:%M:%S",
+    "%Y:%m:%d %H:%M:%SZ",
+    "%Y:%m:%d %H:%M:%S.%fZ",
+    "%Y-%m-%d %H:%M:%S",
+)
 DOS_ZERO_SENTINEL = dt.datetime(1980, 1, 1, tzinfo=dt.timezone.utc)
 
 

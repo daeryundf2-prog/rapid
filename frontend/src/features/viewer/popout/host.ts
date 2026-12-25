@@ -12,7 +12,7 @@ import { create } from "zustand";
 import { announce } from "../../../a11y";
 import { authToken } from "../../../api/client";
 import { viewerTargetKey } from "../../../app/viewerBridge";
-import { runCommand } from "../../../commands/registry";
+import { getCommandContext, runCommand } from "../../../commands/registry";
 import { type Command, KEY_MAP } from "../../../contracts/command";
 import { encodeRowRef } from "../../../contracts/rowRef";
 import { NO_VIEWER_REASON, parseHash, stageHasViewer, stageOf } from "../../../router";
@@ -168,7 +168,8 @@ function onMessage(data: unknown): void {
       if (app.route.row && app.route.mode !== message.mode) app.setViewerMode(message.mode);
       return;
     case "command":
-      void runCommand(message.id);
+      // WHY: the window shows one evidence row; rows ticked in the main grid are not on that screen, so its verdict must not reach them.
+      void runCommand(message.id, { ctx: { ...getCommandContext(), selectedRowKeys: [] } });
       return;
     case "invalidate":
       void queryClient?.invalidateQueries({ predicate: (query) => query.queryKey.includes(message.runId) });

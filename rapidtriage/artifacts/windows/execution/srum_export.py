@@ -32,7 +32,9 @@ from .srum_evidence import (
 from .validation import execution_report_grade_assessment, execution_validation_matrix
 from .values import looks_like_executable_path, number_value, numeric_total
 
-SRUM_APP_COLUMNS = ("app", "appid", "application", "applicationname", "executable", "executablepath")
+# WHY: the SrumECmd export format puts the program path in ExeInfo and the SruDbIdMapTable index (e.g. 301) in AppId, so
+# ExeInfo comes first and a purely numeric AppId is used only when no column names the program.
+SRUM_APP_COLUMNS = ("exeinfo", "app", "appid", "application", "applicationname", "executable", "executablepath")
 SRUM_BYTES_SENT_COLUMNS = ("bytessent", "sendbytes", "sentbytes", "networkbytessent")
 # "BytesRecvd" is the column name in the SRUM Network Data Usage table itself.
 SRUM_BYTES_RECEIVED_COLUMNS = ("bytesreceived", "bytesrecvd", "receivebytes", "receivedbytes", "networkbytesreceived")
@@ -130,13 +132,19 @@ def srum_export_counters(
     return raw_counters, counter_source_columns, app_resource_counters
 
 
+def srum_app_identity(lowered: Mapping[str, object]) -> str:
+    """The first application column that names the program; a numeric SRUM id only when none does."""
+    values = [str(lowered[key]) for key in SRUM_APP_COLUMNS if lowered.get(key) not in (None, "")]
+    return next((value for value in values if not value.strip().isdigit()), values[0] if values else "")
+
+
 def build_srum_record(
     path: Path, source_hashes: Mapping[str, str], row: Mapping[str, object], index: int, source_encoding: str
 ) -> ArtifactRecord:
     source_path = str(path.resolve())
     source_format = path.suffix.lower().lstrip(".")
     lowered = {normalize_key(key): value for key, value in row.items()}
-    app_id = str(first_value(lowered, *SRUM_APP_COLUMNS) or "")
+    app_id = srum_app_identity(lowered)
     executable_path = app_id if looks_like_executable_path(app_id) else ""
     user = str(first_value(lowered, "user", "username", "useraccount", "sid") or "")
     timestamp = str(first_value(lowered, "timestamp", "eventtime", "starttime", "endtime", "time") or "").replace("Z", "+00:00")
@@ -148,7 +156,8 @@ def build_srum_record(
     cpu_time = number_value(raw_counters["cpu_time"])
     energy = number_value(raw_counters["energy_usage"])
     interface_luid = str(first_value(lowered, "interfaceluid", "interface", "networkinterface") or "")
-    network_profile = str(first_value(lowered, "networkprofile", "profile", "ssid") or "")
+    # WHY: the SrumECmd export format names the network profile (SSID) column ProfileName.
+    network_profile = str(first_value(lowered, "networkprofile", "profilename", "profile", "ssid") or "")
     has_network_counters = any(counter_presence[name] != "absent" for name in ("bytes_sent", "bytes_received"))
     has_resource_counters = bool(app_resource_counters) or any(
         counter_presence[name] != "absent" for name in ("cpu_time", "energy_usage")

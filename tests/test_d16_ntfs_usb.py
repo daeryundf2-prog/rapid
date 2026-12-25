@@ -364,6 +364,63 @@ class SetupApiTests(unittest.TestCase):
         self.assertEqual(other["device_type"], "usb-device")
         self.assertNotIn("usb-storage-device-candidate", other["risk_flags"])
 
+    def test_searched_hardware_and_compatible_ids_are_not_devices(self) -> None:
+        """Windows 10 형식: 검색한 하드웨어·호환 ID 목록은 장치가 아니다. 장치는 인스턴스 ID 둘뿐이다."""
+        self.log.write_bytes(
+            (
+                ">>>  [Device Install (Hardware initiated) - USB\\VID_0781&PID_5567\\4C530001090731117373]\r\n"
+                ">>>  Section start 2019/04/12 11:31:55.100\r\n"
+                "     dvi:      Searching for hardware ID(s):\r\n"
+                "     dvi:           usb\\vid_0781&pid_5567&rev_0100\r\n"
+                "     dvi:           usb\\vid_0781&pid_5567\r\n"
+                "<<<  Section end 2019/04/12 11:31:56.000\r\n"
+                ">>>  [Device Install (Hardware initiated) - "
+                "USBSTOR\\Disk&Ven_SanDisk&Prod_Cruzer_Blade&Rev_1.00\\4C530001090731117373&0]\r\n"
+                ">>>  Section start 2019/04/12 11:31:57.851\r\n"
+                "     dvi:      Searching for hardware ID(s):\r\n"
+                "     dvi:           usbstor\\disksandisk_cruzer_blade____1.00\r\n"
+                "     dvi:           usbstor\\gendisk\r\n"
+                "     dvi:      Searching for compatible ID(s):\r\n"
+                "     dvi:           usbstor\\disk\r\n"
+                "     dvi:           usbstor\\raw\r\n"
+                "<<<  Section end 2019/04/12 11:31:59.000\r\n"
+            ).encode("ascii")
+        )
+        records = list(system.collect_setupapi_usb_artifacts(self.log.parent))
+        devices = {
+            str(record.details["usb_instance_id"]) for record in records if record.artifact_type == "usb-setupapi-device"
+        }
+        self.assertEqual(
+            devices,
+            {
+                "USB\\VID_0781&PID_5567\\4C530001090731117373",
+                "USBSTOR\\Disk&Ven_SanDisk&Prod_Cruzer_Blade&Rev_1.00\\4C530001090731117373&0",
+            },
+        )
+        summary = records[0].details
+        self.assertEqual(summary["usb_device_review_profile"]["device_count"], 2)
+        self.assertEqual(summary["install_entry_count"], 2)
+
+    def test_an_archived_log_holds_the_first_install(self) -> None:
+        """setupapi.dev.YYYYMMDD_HHMMSS.log 의 첫 설치가 최초 설치 시각이 된다."""
+        stick = "USBSTOR\\Disk&Ven_SanDisk&Prod_Cruzer&Rev_1.00\\AA11BB22&0"
+
+        def section(day: str) -> str:
+            return f">>>  [Device Install - {stick}]\r\n>>>  Section start {day} 08:00:00.000\r\n<<<  Section end\r\n"
+
+        archived = self.log.with_name("setupapi.dev.20190412_113157.log")
+        archived.write_bytes(section("2019/04/12").encode("ascii"))
+        self.log.write_bytes(section("2024/03/05").encode("ascii"))
+        records = list(system.collect_setupapi_usb_artifacts(self.log.parent))
+        summaries = [record for record in records if record.artifact_type == "usb-setupapi-device-install-candidate"]
+        self.assertEqual(len(summaries), 2, "보관된 로그도 읽는다")
+        (device,) = [record for record in records if record.artifact_type == "usb-setupapi-device"]
+        self.assertEqual(device.details["first_install_at"], "2019-04-12T08:00:00.000")
+        self.assertEqual(device.details["install_at"], "2024-03-05T08:00:00.000")
+        self.assertEqual(device.details["install_context_count"], 2)
+        self.assertEqual(Path(device.path).name, archived.name)
+        self.assertEqual(device.details["setupapi_logs"], [archived.name, self.log.name])
+
     def test_the_usb_family_claims_the_new_type_and_shows_연결_시각(self) -> None:
         from rapidtriage.core.triage_rules.engine import load_catalog
 

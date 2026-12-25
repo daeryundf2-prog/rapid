@@ -15,6 +15,7 @@ from ..mail_decoding import MAIL_POLICY, part_content, unknown_charset
 from ..pst.mailbox import MAIL_KINDS
 from ..text_runs import ascii_runs, utf16le_runs
 from ..textnorm import locate_normalized
+from .redaction import redact_document_text
 
 BOUNDED_MAIL_CONTAINER_SCAN_LIMIT = 2 * 1024 * 1024
 UNTITLED_MAIL = "제목 없는 메일"
@@ -122,8 +123,10 @@ def _email_part_to_text(part: EmailMessage) -> str:
     if not isinstance(content, str):
         return ""
     if content_type == "text/html":
-        return _strip_markup(content)
-    return content.strip()
+        content = _strip_markup(content)
+    name = part.get_filename()
+    # WHY: evidence mail attaches WinSCP.ini as text/plain; its saved-password rule keys on the attached file's name.
+    return redact_document_text(Path(name), content).strip() if name else content.strip()
 
 
 def _extract_ascii_strings(blob: bytes, *, min_chars: int = 5) -> list[str]:

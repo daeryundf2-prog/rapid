@@ -50,8 +50,13 @@ export const indicatorsCollection: CollectionDef = {
   source: "paged",
   fetch: (runId, query, signal) =>
     fetchIndicatorsPage(runId, query.offset, query.limit, signal, query.text, query.artifactTypes),
-  mapRow: (raw, index) =>
-    makeRow(
+  mapRow: (raw, position) => {
+    // WHY: a q/type-filtered evidence page numbers its indicators by `record_index` (text_filter.filter_indexed_rows); the page position names another indicator.
+    const index =
+      typeof raw.record_index === "number" && Number.isInteger(raw.record_index) && raw.record_index >= 0
+        ? raw.record_index
+        : position;
+    return makeRow(
       makeRef("indicators", `/indicators/${index}`),
       {
         title: strOrNull(raw.value) ?? `지표 ${index + 1}`,
@@ -64,7 +69,8 @@ export const indicatorsCollection: CollectionDef = {
         riskFlags: riskFlagsText(raw.risk_flags),
         sourceCount: Array.isArray(raw.sources) ? raw.sources.length : 0,
       },
-    ),
+    );
+  },
   columns: [
     col.field("type", "유형", 100, ["analysis", "compact"], (r) =>
       labelOf(INDICATOR_TYPE_LABELS, r.artifactType),
