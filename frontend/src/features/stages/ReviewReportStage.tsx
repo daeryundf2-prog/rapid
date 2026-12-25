@@ -31,8 +31,8 @@ import "./stages.css";
 const DataGrid = lazyFeature(() => import("../grid/DataGrid").then((m) => m.DataGrid));
 
 function ReportEvidenceHashCheck({ runId }: { runId: string }) {
-  // WHY: the checklist must read the run's own seal (evidence the run processed), the same rule as
-  // the top-bar seal: a forced link or an unresolved citation never borrows another item's hash match.
+  /* WHY: the checklist must read the run's own seal (evidence the run processed), the same rule as
+     the top-bar seal: a forced link or an unresolved citation never borrows another item's hash match. */
   const snapshot = useRunCaseLink(runId);
   const caseId = snapshot.data?.source === "case-db" ? snapshot.data.case_id : null;
   const caseQuery = useCaseDetail(caseId);

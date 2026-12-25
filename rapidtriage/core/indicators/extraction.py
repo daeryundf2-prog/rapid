@@ -272,7 +272,7 @@ def add_indicator(
     if len(sources) < max_sources_per_indicator:
         sources.append(compact_source)
     else:
-        # WHY: Output contract: only a source the cap left out makes the indicator's source list incomplete;
+        # WHY: Output schema contract: only a source the cap left out makes the indicator's source list incomplete;
         # a repeat of a listed source does not.
         record["sources_truncated"] = True
 

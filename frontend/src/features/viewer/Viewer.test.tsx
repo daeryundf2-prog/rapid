@@ -633,6 +633,27 @@ describe("Viewer: history and navigation", () => {
     await waitFor(() => expect(live()).toBe("다음 대상이 없습니다."));
   });
 
+  it("hunt4 review #2: macOS Option+← in a field inside the viewer moves the caret, not the history", () => {
+    routes(preview({ preview_type: "text", extension: ".txt", text: "hi" }));
+    render(<Viewer />);
+    act(() => setViewerTarget(target({ ref: { collection: "files", locator: "/candidates/1" } })));
+    act(() => setViewerTarget(target({ ref: { collection: "files", locator: "/candidates/2" } })));
+    const note = document.createElement("textarea");
+    region().append(note);
+    const platform = vi.spyOn(navigator, "platform", "get").mockReturnValue("MacIntel");
+    try {
+      expect(fireEvent.keyDown(note, { key: "ArrowLeft", altKey: true })).toBe(true);
+      expect(getViewerTarget()?.ref.locator).toBe("/candidates/2");
+      // Windows/Linux Alt+← has no editing meaning: it stays viewer history.
+      platform.mockReturnValue("Win32");
+      fireEvent.keyDown(note, { key: "ArrowLeft", altKey: true });
+      expect(getViewerTarget()?.ref.locator).toBe("/candidates/1");
+    } finally {
+      platform.mockRestore();
+      note.remove();
+    }
+  });
+
   it("keeps Alt+←/→ history and the chosen tab across a remount (stage switch, review B2-3)", async () => {
     routes(preview({ preview_type: "text", extension: ".txt", text: "hi" }));
     const first = render(<Viewer />);

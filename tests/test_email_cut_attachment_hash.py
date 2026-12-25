@@ -65,7 +65,7 @@ class CutAttachmentHashTests(unittest.TestCase):
         self.assertIn(hashlib.sha256(LARGE).hexdigest(), large["copy_safe_citation"]["text"])
 
     def test_cut_attachment_without_a_whole_read_has_no_hash(self) -> None:
-        # A rebuilt MSG item is parsed as .eml under its .msg name; the whole-message read cannot take it.
+        # WHY: a rebuilt MSG evidence item is parsed as .eml under its .msg name; the whole-message read cannot take it.
         source = MemoryFile.holding("/evidence/rebuilt.msg", large_mail())
         package = build_email_attachment_package(
             run_id="run-cut",

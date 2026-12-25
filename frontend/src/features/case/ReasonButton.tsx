@@ -1,5 +1,8 @@
 import { type ButtonHTMLAttributes, type Ref, useId } from "react";
 
+/** Reason shown while a request is in flight (no double submit). */
+export const PENDING_REASON = "처리 중입니다";
+
 /**
  * Button that stays focusable but inert while `reason` is set (U3): the reason
  * is exposed as a tooltip and via aria-describedby; click does nothing.

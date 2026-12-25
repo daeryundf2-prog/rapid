@@ -6,7 +6,7 @@ import { BrowsePanel } from "./BrowsePanel";
 import { ErrorText } from "./ErrorText";
 import { Modal } from "./Modal";
 import { messageOf } from "./messageOf";
-import { ReasonButton } from "./ReasonButton";
+import { PENDING_REASON, ReasonButton } from "./ReasonButton";
 import { RunOptionsFields } from "./RunOptionsFields";
 import { RunPlanGroupsField } from "./RunPlanGroupsField";
 import { buildRunBody, DEFAULT_RUN_FORM, firstRunFormError, type RunForm, validateRunForm } from "./runForm";
@@ -47,9 +47,9 @@ export function RunDialog({
       onClose();
     },
   });
-  // WHY: a second click while output.verify() waits (up to 20 s) used to send createRun twice:
-  // two runs over the same evidence, each with its own output folder (default name carries the run id).
-  const submitReason = start.isPending ? "처리 중입니다" : (invalidReason ?? blockedReason);
+  /* WHY: a second click while output.verify() waits (up to 20 s) used to send createRun twice:
+     two runs over the same evidence, each with its own output folder (default name carries the run id). */
+  const submitReason = start.isPending ? PENDING_REASON : (invalidReason ?? blockedReason);
 
   return (
     <Modal title="케이스 없이 바로 처리" onClose={onClose} wide>

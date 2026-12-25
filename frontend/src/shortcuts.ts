@@ -12,7 +12,7 @@
  */
 
 import { useEffect } from "react";
-import { isTextEntry } from "./a11y";
+import { isTextEntry, isTypingField } from "./a11y";
 import { commandForShortcut, getCommands, normalizeShortcut, runCommand } from "./commands/registry";
 import { type Command, KEY_MAP } from "./contracts/command";
 
@@ -92,11 +92,24 @@ function hasCommandModifier(shortcut: string): boolean {
   return shortcut.startsWith("Ctrl+") || shortcut.startsWith("Alt+");
 }
 
+const ALT_LETTER = /^Alt\+(Shift\+)?[A-Z]$/;
+const ALT_ARROW = /^Alt\+(Shift\+)?Arrow(Left|Right|Up|Down)$/;
+
 /**
- * Modified keys a text field owns: macOS Option+letter types a character (å ß †; review P3-1),
- * Option+arrows move by word / paragraph, Ctrl+Shift+V (⌘⇧V) pastes plain text.
+ * WHY: modified keys a text field owns: macOS Option+letter types a character (å ß †; review P3-1),
+ * macOS Option+arrows move by word / paragraph in a typing field, Ctrl+Shift+V (⌘⇧V) pastes plain
+ * text (an evidence path or digest) into one. Elsewhere — Windows/Linux Alt+arrows (no editing
+ * meaning, and left alone they become browser back), a checkbox, a select — the command keeps them.
  */
-const TEXT_EDITING_KEY = /^(Alt\+(Shift\+)?([A-Z]|Arrow(Left|Right|Up|Down))|Ctrl\+Shift\+V)$/;
+export function textFieldOwnsKey(
+  shortcut: string,
+  target: EventTarget | null,
+  mac: boolean = isMacPlatform(),
+): boolean {
+  if (ALT_LETTER.test(shortcut)) return isTextEntry(target);
+  if (ALT_ARROW.test(shortcut)) return mac && isTypingField(target);
+  return shortcut === "Ctrl+Shift+V" && isTypingField(target);
+}
 
 /**
  * Global keys that still act while focus is inside a modal dialog: Escape (close) and
@@ -135,9 +148,9 @@ export function dispatchShortcut(event: KeyboardEvent): boolean {
     if (isTextEntry(target)) return false;
     if ((shortcut === "Enter" || shortcut === "Space") && isInteractiveTarget(target)) return false;
   }
-  // WHY: a hash or path pasted with Ctrl+Shift+V into a search box popped the viewer out instead of
-  // pasting the digest; text-editing combos never fire inside text entry. Alt+digit still does.
-  if (TEXT_EDITING_KEY.test(shortcut) && isTextEntry(target)) return false;
+  /* WHY: a hash or path pasted with Ctrl+Shift+V into a search box popped the viewer out instead of
+     pasting the digest; text-editing combos never fire inside text entry. Alt+digit still does. */
+  if (textFieldOwnsKey(shortcut, target)) return false;
 
   event.preventDefault();
   void runCommand(command.id, { silentWhenDisabled: SILENT_WHEN_DISABLED.has(shortcut) });

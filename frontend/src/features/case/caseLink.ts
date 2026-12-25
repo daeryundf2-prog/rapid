@@ -94,8 +94,8 @@ export function citationDisabledReason(runId: string | null | undefined): string
 const pendingLinks = new Map<string, Promise<RunCaseLink | null>>();
 
 /**
- * The run's case link, fetched when nothing has loaded it yet (the viewer window has no
- * CaseFeature): citation builders await this before reading `caseCitationParts`. Only a 404 (the
+ * WHY: the run's case link, fetched when nothing has loaded it yet (the viewer window has no
+ * CaseFeature): evidence citation builders await this before reading `caseCitationParts`. Only a 404 (the
  * run has no snapshot) settles to "no case"; any other failure rejects and stays unknown.
  */
 export async function resolveCaseLink(runId: string | null | undefined): Promise<RunCaseLink | null> {
@@ -107,8 +107,8 @@ export async function resolveCaseLink(runId: string | null | undefined): Promise
     pending = getProcessingSnapshot(runId)
       .then(linkFromSnapshot)
       .catch((failure: unknown) => {
-        // WHY: caching "no case" after a network blip made every later citation in the viewer
-        // window drop its 사건=/증거= evidence prefix; the copy fails now and the next one retries.
+        /* WHY: caching "no case" after a network blip made every later citation in the viewer
+           window drop its 사건=/증거= evidence prefix; the copy fails now and the next one retries. */
         if (failure instanceof ApiError && failure.status === 404) return null;
         pendingLinks.delete(runId);
         throw failure;

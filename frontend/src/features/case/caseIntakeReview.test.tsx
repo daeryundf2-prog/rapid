@@ -152,7 +152,7 @@ describe("review 2: register-only evidence", () => {
     expect(screen.getByTestId("wizard-step-evidence")).toBeTruthy();
     // Nothing was saved.
     expect(calls.filter((call) => call.url === "/api/cases")).toHaveLength(0);
-    // hunt4 #6: the USB drive is plugged in; 다음 checks the same path again and moves on.
+    // WHY: hunt4 #6: the evidence USB drive is plugged in; 다음 checks the same path again and moves on.
     plugged = true;
     fireEvent.click(screen.getByTestId("wizard-next"));
     await screen.findByTestId("wizard-step-options");

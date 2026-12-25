@@ -265,23 +265,40 @@ function urlCarveNotes(summary: Record<string, unknown>): string[] {
 }
 
 /**
- * Signature-carve coverage (carve.py summary): the candidate cap stopped the walk, files were
- * searched only up to the per-file scan cap (or the cap offset), files could not be read.
+ * WHY: Signature-carve coverage (carve.py summary): the candidate cap stopped the walk, files were
+ * searched only up to the per-file scan cap (or the cap offset), files could not be read, a kind
+ * stopped being checked in a source after too many structural rejections.
  */
 function carveNotes(summary: Record<string, unknown>): string[] {
-  // WHY: a capped carve read "완료 · 250건" with no hint that evidence bytes past the cap or the
-  // remaining files were never searched; the summary already carries that coverage.
+  /* WHY: a capped carve read "완료 · 250건" with no hint that evidence bytes past the cap or the
+     remaining files were never searched; the summary already carries that coverage. */
   const notes: string[] = [];
+  const skipped = count(summary.skipped_count);
   if (summary.candidate_cap_reached === true) {
     const found = count(summary.candidate_count);
-    notes.push(
-      `후보 상한 도달${found !== null ? `(${found.toLocaleString("ko-KR")}건)` : ""}: 남은 파일은 훑지 않았습니다`,
-    );
+    const sources = count(summary.source_file_count);
+    const scanned = count(summary.scanned_file_count);
+    // The cap can land on the last file: only files the walk never reached are "not scanned".
+    const rest =
+      sources !== null && scanned !== null && sources - scanned - (skipped ?? 0) > 0
+        ? `: 소스 파일 ${sources.toLocaleString("ko-KR")}개 중 ${scanned.toLocaleString("ko-KR")}개만 스캔`
+        : "";
+    notes.push(`후보 상한 도달${found !== null ? `(${found.toLocaleString("ko-KR")}건)` : ""}${rest}`);
   }
   const partly = count(summary.partly_searched_count);
   if (partly) notes.push(`일부만 스캔: 파일 ${partly.toLocaleString("ko-KR")}개`);
-  const skipped = count(summary.skipped_count);
   if (skipped) notes.push(`읽지 못한 파일 ${skipped.toLocaleString("ko-KR")}개`);
+  const capped = summary.rejection_capped_kinds;
+  const kinds =
+    capped && typeof capped === "object" && !Array.isArray(capped)
+      ? Object.entries(capped as Record<string, unknown>)
+          .map(([kind, sources]) => {
+            const n = count(sources);
+            return n ? `${kind}(소스 ${n.toLocaleString("ko-KR")}개)` : kind;
+          })
+          .sort()
+      : [];
+  if (kinds.length) notes.push(`검증 실패가 많아 도중에 검사를 멈춘 종류: ${kinds.join(", ")}`);
   return notes;
 }
 

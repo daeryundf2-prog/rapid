@@ -1,7 +1,7 @@
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { registerCommand, resetCommandRegistry } from "./commands/registry";
 import { KEY_MAP } from "./contracts/command";
-import { dispatchShortcut, eventToShortcut, keyBindingRows } from "./shortcuts";
+import { dispatchShortcut, eventToShortcut, keyBindingRows, textFieldOwnsKey } from "./shortcuts";
 import { resetAppStore } from "./state/store";
 
 function keydown(init: KeyboardEventInit, target: HTMLElement = document.body): KeyboardEvent {
@@ -106,7 +106,7 @@ describe("dispatchShortcut", () => {
     expect(pivot).toHaveBeenCalledTimes(1);
   });
 
-  it("hunt4 #5: Ctrl+Shift+V and Option+arrows stay with a text field (plain paste, word jump)", () => {
+  it("hunt4 #5: Ctrl+Shift+V and macOS Option+arrows stay with a text field (plain paste, word jump)", () => {
     const popout = vi.fn();
     const back = vi.fn();
     const viewerCommand = (id: string, shortcut: string, run: () => void) =>
@@ -115,19 +115,44 @@ describe("dispatchShortcut", () => {
     viewerCommand("t.back", KEY_MAP.viewerBack, back);
     const search = document.createElement("input");
     document.body.append(search);
-    const paste = keydown({ key: "V", code: "KeyV", ctrlKey: true, shiftKey: true }, search);
-    expect(dispatchShortcut(paste)).toBe(false);
-    expect(paste.defaultPrevented).toBe(false);
-    const word = keydown({ key: "ArrowLeft", altKey: true }, search);
-    expect(dispatchShortcut(word)).toBe(false);
-    expect(word.defaultPrevented).toBe(false);
-    expect(popout).not.toHaveBeenCalled();
-    expect(back).not.toHaveBeenCalled();
-    // Outside text entry both keys keep their commands.
-    expect(dispatchShortcut(keydown({ key: "V", code: "KeyV", ctrlKey: true, shiftKey: true }))).toBe(true);
-    expect(dispatchShortcut(keydown({ key: "ArrowLeft", altKey: true }))).toBe(true);
-    expect(popout).toHaveBeenCalledTimes(1);
-    expect(back).toHaveBeenCalledTimes(1);
+    const platform = vi.spyOn(navigator, "platform", "get").mockReturnValue("MacIntel");
+    try {
+      const paste = keydown({ key: "V", code: "KeyV", ctrlKey: true, shiftKey: true }, search);
+      expect(dispatchShortcut(paste)).toBe(false);
+      expect(paste.defaultPrevented).toBe(false);
+      const word = keydown({ key: "ArrowLeft", altKey: true }, search);
+      expect(dispatchShortcut(word)).toBe(false);
+      expect(word.defaultPrevented).toBe(false);
+      expect(popout).not.toHaveBeenCalled();
+      expect(back).not.toHaveBeenCalled();
+      // WHY: outside text entry, where no digest or path is pasted, both keys keep their commands.
+      expect(dispatchShortcut(keydown({ key: "V", code: "KeyV", ctrlKey: true, shiftKey: true }))).toBe(true);
+      expect(dispatchShortcut(keydown({ key: "ArrowLeft", altKey: true }))).toBe(true);
+      expect(popout).toHaveBeenCalledTimes(1);
+      expect(back).toHaveBeenCalledTimes(1);
+      // Windows/Linux Alt+← has no editing meaning; left alone it would be browser back.
+      platform.mockReturnValue("Win32");
+      const winBack = keydown({ key: "ArrowLeft", altKey: true }, search);
+      expect(dispatchShortcut(winBack)).toBe(true);
+      expect(winBack.defaultPrevented).toBe(true);
+      expect(back).toHaveBeenCalledTimes(2);
+    } finally {
+      platform.mockRestore();
+    }
+  });
+
+  it("hunt4 review #1: a checkbox or select owns no paste or word move", () => {
+    const checkbox = Object.assign(document.createElement("input"), { type: "checkbox" });
+    const select = document.createElement("select");
+    const note = document.createElement("textarea");
+    for (const target of [checkbox, select]) {
+      expect(textFieldOwnsKey("Ctrl+Shift+V", target, true)).toBe(false);
+      expect(textFieldOwnsKey("Alt+ArrowLeft", target, true)).toBe(false);
+    }
+    expect(textFieldOwnsKey("Ctrl+Shift+V", note, false)).toBe(true);
+    expect(textFieldOwnsKey("Alt+ArrowRight", note, true)).toBe(true);
+    expect(textFieldOwnsKey("Alt+ArrowRight", note, false)).toBe(false);
+    expect(textFieldOwnsKey("Alt+1", note, true)).toBe(false);
   });
 });
 

@@ -20,8 +20,8 @@ export function elapsedOf(
 ): string {
   const start = run.created_at ? Date.parse(run.created_at) : Number.NaN;
   if (!Number.isFinite(start)) return "—";
-  // WHY: the server sends `completed_at` (no `finished_at`); `updated_at` moves when the run is
-  // retried, so reading it made a 5-minute run's duration timestamp read hours.
+  /* WHY: the server sends `completed_at` (no `finished_at`); `updated_at` moves when the run is
+     retried, so reading it made a 5-minute run's duration timestamp read hours. */
   const finished = run.completed_at;
   const active = isRunActive(run);
   const end = active ? now : finished ? Date.parse(finished) : Number.NaN;

@@ -26,7 +26,7 @@ import { EvidenceFields } from "./EvidenceFields";
 import { caseQueryKey, useCaseDetail } from "./integrity";
 import { Modal } from "./Modal";
 import { messageOf } from "./messageOf";
-import { ReasonButton } from "./ReasonButton";
+import { PENDING_REASON, ReasonButton } from "./ReasonButton";
 import { RunOptionsFields } from "./RunOptionsFields";
 import { caseRunBody, caseRunFormReason, DEFAULT_RUN_FORM, type RunForm, validateRunForm } from "./runForm";
 import { OUTPUT_BLOCKED_REASON, useOutputCheck } from "./useOutputCheck";
@@ -42,9 +42,6 @@ import {
   validateCaseInfo,
   validateEvidenceDraft,
 } from "./wizardModel";
-
-/** Reason shown while a request is in flight (no double submit). */
-const PENDING = "처리 중입니다";
 
 function invalidateCase(queryClient: ReturnType<typeof useQueryClient>, caseId: string, runId?: string) {
   void queryClient.invalidateQueries({ queryKey: ["cases"] });
@@ -119,7 +116,7 @@ export function LinkCaseDialog({
           </button>
           <ReasonButton
             className="button primary"
-            reason={link.isPending ? PENDING : reason}
+            reason={link.isPending ? PENDING_REASON : reason}
             onClick={() => link.mutate()}
           >
             연결
@@ -296,7 +293,9 @@ export function CaseEditDialog({
           </button>
           <ReasonButton
             className="button primary"
-            reason={save.isPending ? PENDING : (reason ?? (unchanged ? "바뀐 내용이 없습니다" : undefined))}
+            reason={
+              save.isPending ? PENDING_REASON : (reason ?? (unchanged ? "바뀐 내용이 없습니다" : undefined))
+            }
             onClick={() => save.mutate()}
           >
             저장
@@ -398,7 +397,7 @@ export function AddEvidenceDialog({
           </button>
           <ReasonButton
             className="button primary"
-            reason={save.isPending ? PENDING : reason}
+            reason={save.isPending ? PENDING_REASON : reason}
             onClick={() => {
               setAttempted(true);
               save.mutate();
@@ -484,7 +483,7 @@ export function AddRunDialog({
           </button>
           <ReasonButton
             className="button primary"
-            reason={start.isPending ? PENDING : reason}
+            reason={start.isPending ? PENDING_REASON : reason}
             onClick={() => start.mutate()}
           >
             실행

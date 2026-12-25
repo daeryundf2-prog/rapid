@@ -199,7 +199,8 @@ def _darwin_resident_bytes() -> int:
     task = ctypes.c_uint32.in_dll(libc, "mach_task_self_")
     libc.task_info.argtypes = [ctypes.c_uint32, ctypes.c_int, ctypes.c_void_p, ctypes.POINTER(ctypes.c_uint32)]
     libc.task_info.restype = ctypes.c_int
-    if libc.task_info(task, 20, ctypes.byref(info), ctypes.byref(count)) != 0:  # 20 = MACH_TASK_BASIC_INFO
+    # WHY: 20 = MACH_TASK_BASIC_INFO (https://github.com/apple-oss-distributions/xnu/blob/main/osfmk/mach/task_info.h)
+    if libc.task_info(task, 20, ctypes.byref(info), ctypes.byref(count)) != 0:
         return 0
     return int(info.resident_size)
 

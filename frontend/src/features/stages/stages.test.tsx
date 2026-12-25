@@ -45,7 +45,7 @@ function renderWithClient(ui: ReactElement) {
   return render(<QueryClientProvider client={client}>{ui}</QueryClientProvider>);
 }
 
-/** `GET /api/runs/{id}/processing-snapshot` of RUN linked to case `linked-case`, evidence `e1`. */
+/** WHY: `GET /api/runs/{id}/processing-snapshot` of RUN linked to case `linked-case`, evidence `e1`. */
 function linkedSnapshot(body: Record<string, unknown> = {}) {
   return {
     source: "case-db",
@@ -209,7 +209,7 @@ describe("처리 stage (Q-IA-3)", () => {
       status: "failed",
       created_at: "2026-12-25T10:00:00Z",
       completed_at: "2026-12-25T10:05:00Z",
-      // RunJobStore.retry() touches updated_at hours later.
+      // WHY: RunJobStore.retry() touches the updated_at timestamp hours later.
       updated_at: "2026-12-25T14:00:00Z",
     };
     expect(elapsedOf(failed, Date.parse("2026-12-25T15:00:00Z"))).toBe("05:00");
@@ -651,7 +651,7 @@ describe("검토 / 보고 stages (Q-IA-5)", () => {
     expect(sentence.closest("[data-state]")?.getAttribute("data-state")).toBe("todo");
     expect(check.textContent).not.toContain("대조 일치 2건");
     view.unmount();
-    // Own evidence: only the run's item counts (not every evidence item of the case).
+    // WHY: own evidence: only the run's item counts (not every evidence item of the case).
     forced = false;
     renderWithClient(<ReportPage />);
     const own = await within(screen.getByRole("region", { name: "보고 전 점검" })).findByText(

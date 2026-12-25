@@ -2722,8 +2722,10 @@
   current size cannot be read, the check counts 0 and does not stop the run.
 - API carve: a signature kind no longer checked in a source after 2,000 structural rejections is listed in
   `rejection_capped_kinds` (kind -> number of sources), and `search_coverage` is `partial`.
-- Console carve card and pane: a signature carve that hit the candidate cap, searched files only in part, or could not
-  read files says so (`후보 상한 도달(N건)`, `일부만 스캔: 파일 n개`, `읽지 못한 파일 n개`) instead of a bare `완료 · N건`.
+- Console carve card and pane: a signature carve that hit the candidate cap, searched files only in part, could not
+  read files, or stopped checking a kind after too many structural rejections says so (`후보 상한 도달(N건)` with
+  `소스 파일 X개 중 Y개만 스캔` when files were left, `일부만 스캔: 파일 n개`, `읽지 못한 파일 n개`,
+  `검증 실패가 많아 도중에 검사를 멈춘 종류: jpeg(소스 3개)`) instead of a bare `완료 · N건`.
 - 보고 checklist `해시 대조 안 된 증거` reads the run's own seal, as the top-bar seal does: a run linked by force to
   evidence at another path, or whose evidence the case cannot name, reads `미검증` with the reason, and only the run's
   evidence is counted (not every evidence item of the case).
@@ -2731,8 +2733,10 @@
   run; the button is inert with `처리 중입니다`.
 - 처리 panel and page `소요`: a run's duration ends at `completed_at`; a retry touched `updated_at`, so a 5-minute run
   read hours afterwards.
-- Keyboard: inside a text field Ctrl+Shift+V (⌘⇧V, plain-text paste) and Option/Alt+arrows (word jump) stay with the
-  field; they no longer pop the viewer out or move viewer history.
+- Keyboard: inside a typing field (text input, textarea, contenteditable) Ctrl+Shift+V (⌘⇧V, plain-text paste) and,
+  on macOS, Option+arrows (word jump) stay with the field, also inside the viewer (note, find, hex and archive
+  fields); they no longer pop the viewer out or move viewer history. Windows/Linux Alt+arrows and keys on a checkbox
+  or select keep their commands.
 - Case wizard step 2: 다음 checks again an evidence path whose check failed or came back register-only (an unplugged
   drive, a transient read error); the wizard no longer stays stuck until the path is edited.
 - Viewer window citations: a failed processing-snapshot read (other than 404) no longer caches "no case"; the copy
