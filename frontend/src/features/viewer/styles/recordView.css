@@ -10,7 +10,7 @@
 .meta-banner {
   margin: 0;
   padding: var(--space-1) var(--space-2);
-  border: 1px solid var(--line);
+  border: 1px solid var(--quiet-edge);
   border-left: 3px solid var(--info);
   border-radius: var(--radius-sm);
   background: var(--badge-info-bg);
@@ -29,7 +29,7 @@
 }
 
 .deleted-notice {
-  margin: 0 var(--space-2) var(--space-2);
+  margin: 0 var(--space-3) var(--space-1);
 }
 
 .deleted-notice p {

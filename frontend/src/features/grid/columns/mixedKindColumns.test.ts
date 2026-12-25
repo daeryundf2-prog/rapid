@@ -11,6 +11,7 @@ import { sheetForRow } from "../../viewer/fieldSheets/catalog";
 import { emptyColumnIds, uniformColumns } from "../gridUtils";
 import type { ColumnSpec } from "../types";
 import { artifactColumnsForKind, KIND_COLUMNS } from "./artifacts";
+import { mixedSummaryColumns } from "./families";
 import { COLLECTIONS } from "./index";
 
 /** The catalogue the console ships with (generated from the backend YAML), not the vitest mock. */
@@ -294,5 +295,29 @@ describe("$MFT rows: the size is that of the file, not of its FILE record", () =
       ["file_size"],
       ["file_attribute_names", "file_attributes"],
     ]);
+  });
+});
+
+describe("summary columns of every artifact", () => {
+  const text = (id: string, r: GridRow) =>
+    mixedSummaryColumns()
+      .find((c) => c.id === id)
+      ?.format?.(r);
+
+  it("an EXIF time reads as a local time of undetermined zone, never as the header's KST", () => {
+    setCatalog(BUNDLED, "server");
+    const photo = row("media-image", "media-image", { exif_datetime_original: "2026:04:24 09:30:00" });
+    expect(text("sum:time", photo)).toMatch(/: 2026-04-24 09:30:00 현지\(미확정\)$/);
+  });
+
+  it("a tally reads as names with their counts, never as JSON", () => {
+    setCatalog(BUNDLED, "server");
+    const visits = row("browser", "browser-ai-usage", {
+      ai_service_counts: [
+        { value: "ChatGPT", count: 2 },
+        { value: "Gemini", count: 1 },
+      ],
+    });
+    expect(text("sum:main", visits)).toMatch(/: ChatGPT 2, Gemini 1$/);
   });
 });

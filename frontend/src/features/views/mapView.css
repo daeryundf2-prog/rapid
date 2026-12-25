@@ -7,6 +7,10 @@
   border-bottom: 1px solid var(--line-subtle);
 }
 
+.map-view > .view-toolbar {
+  border-bottom: 0;
+}
+
 .map-body {
   flex: 1;
   min-height: 0;
@@ -40,20 +44,33 @@
   gap: var(--space-1);
 }
 
-.view-pane .map-cluster {
+.map-cluster {
   display: grid;
   grid-template-columns: 1fr auto;
   gap: 2px var(--space-2);
   width: 100%;
+  padding: var(--space-1) var(--space-2);
+  border: 1px solid transparent;
+  border-radius: var(--radius);
+  background: transparent;
+  color: var(--text);
+  font: inherit;
+  font-size: var(--fs-table-aux);
   text-align: left;
+  cursor: pointer;
 }
 
-.view-pane .map-cluster[aria-pressed="true"] {
+.map-cluster:hover {
+  background: var(--bg-hover);
+}
+
+.map-cluster[aria-pressed="true"] {
   border-color: var(--accent);
+  background: var(--bg-selected);
 }
 
 .map-cluster-count {
-  font-weight: 700;
+  font-weight: 600;
   text-align: right;
 }
 
@@ -63,9 +80,10 @@
 }
 
 .map-path {
-  max-width: 420px;
-  overflow: hidden;
-  text-overflow: ellipsis;
+  /* WHY: the file name ends the path and names the evidence, so the middle is elided, not the end. */
+  width: 100%;
+  min-width: 200px;
+  max-width: 0;
 }
 
 @media (max-width: 720px) {

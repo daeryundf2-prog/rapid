@@ -25,7 +25,7 @@ import {
 import { WaitPanel } from "../../components/WaitPanel";
 import { Icon } from "../../icons";
 import { useRoute, useTimezone } from "../../state/hooks";
-import { formatTimestamp } from "../../utils/time";
+import { formatTimestamp, zoneShort } from "../../utils/time";
 import { writeClipboard } from "../viewer/commands";
 import { errorText } from "../viewer/useAsync";
 import { ErrorState } from "../views/ViewState";
@@ -235,7 +235,9 @@ function KeyDetails({ runId, hive, keyPath }: { runId: string; hive: RegistryHiv
         <div>
           <dt>마지막 기록</dt>
           <dd title={data.key.last_written_at ?? undefined}>
-            {data.key.last_written_at ? formatTimestamp(data.key.last_written_at, timezone) : "알 수 없음"}
+            {data.key.last_written_at
+              ? `${formatTimestamp(data.key.last_written_at, timezone)} ${zoneShort(timezone, new Date(data.key.last_written_at))}`
+              : "알 수 없음"}
           </dd>
         </div>
         <div>

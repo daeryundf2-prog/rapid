@@ -283,6 +283,10 @@
   padding-block: var(--space-3);
 }
 
+.filter-popover > .popover-section + .popover-section {
+  border-top: 0;
+}
+
 .filter-popover-title {
   margin: 0;
   color: var(--text);
@@ -358,6 +362,20 @@
   white-space: nowrap;
 }
 
+.filter-type-option:has(.is-note) {
+  align-items: flex-start;
+}
+
+.filter-type-text:has(> .is-note) {
+  flex-direction: column;
+  gap: 0;
+}
+
+.filter-type-id.is-note {
+  white-space: normal;
+  word-break: keep-all;
+}
+
 .filter-type-label + .filter-type-id {
   min-width: 0;
 }
@@ -413,7 +431,7 @@
 }
 
 .filter-incident .filter-date-time {
-  flex: 1 1 160px;
+  flex: 1 1 100%;
   min-width: 0;
 }
 
@@ -443,9 +461,9 @@
 
 .filter-content-chip {
   padding: 1px var(--space-2);
-  border: 1px solid var(--line);
+  border: 1px solid var(--quiet-edge);
   border-radius: var(--radius);
-  background: transparent;
+  background: var(--surface-2);
   color: var(--text);
   font: inherit;
   font-size: var(--fs-table-aux);
@@ -507,10 +525,7 @@
 
 .filter-quick-detail {
   min-width: 0;
-  overflow: hidden;
   color: var(--text-muted);
-  text-overflow: ellipsis;
-  white-space: nowrap;
 }
 
 .filter-quick-count,

@@ -64,8 +64,8 @@
 }
 
 .search-chip.chip[data-shown] {
-  border-color: var(--accent);
   background: var(--bg-selected);
+  font-weight: 600;
 }
 
 .search-chip.chip > .chip-open,
@@ -109,15 +109,13 @@
   background: var(--surface-3);
 }
 
-/* The check keeps its slot in both states, so selecting a chip never changes its width. */
 .search-chip-check {
   flex: none;
-  color: var(--accent);
-  opacity: 0;
+  color: var(--text-muted);
 }
 
 .search-chip[data-shown] .search-chip-check {
-  opacity: 1;
+  color: var(--accent);
 }
 
 .search-chip-text {
@@ -151,6 +149,11 @@
   align-items: center;
   gap: var(--space-2);
   margin-left: auto;
+}
+
+.search-bar-controls > .button[aria-expanded="true"],
+.search-bar-controls > :not(.segmented) > .button[aria-expanded="true"] {
+  background: var(--bg-selected);
 }
 
 /* --- status line: what a search is doing, the index state ----------------------------------- */
@@ -212,6 +215,10 @@
 
 .search-compare table {
   width: auto;
+}
+
+.search-compare :is(th, td):first-child {
+  padding-left: var(--space-3);
 }
 
 .search-compare :is(th, td) {

@@ -129,6 +129,10 @@
   padding-top: var(--space-1);
 }
 
+.record-head-more > summary {
+  min-height: var(--control-h);
+}
+
 .record-head-open {
   flex: none;
 }
@@ -148,6 +152,10 @@
   .viewer-pivot > .keycap {
     display: none;
   }
+
+  .viewer-pivots > .viewer-pivot {
+    flex-basis: 8.5rem;
+  }
 }
 
 .viewer-pivot {
@@ -155,10 +163,9 @@
   align-items: center;
   justify-content: space-between;
   gap: var(--space-1);
-  /* Equal shares of the strip: a chip's width never depends on its count text. */
-  flex: 1 1 0;
+  /* One fixed width (three fill the 440px viewer): a chip's width never depends on its count text. */
+  flex: 0 1 12rem;
   min-width: 0;
-  max-width: 16rem;
   height: 26px;
   padding: 0 var(--space-2);
   border: 1px solid var(--quiet-edge);

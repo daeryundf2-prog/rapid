@@ -271,10 +271,10 @@ describe("verdict is a glyph, never a tint (F2) and the cursor is its own mark (
   it("the cursor row has a bar above the sticky cells, a ring under keyboard focus; selection is the tint", () => {
     const grid = read("../features/grid/grid.css");
     expect(grid).toMatch(
-      /\.grid-row\.is-focused::after,\s*\.grid-row:focus-visible::after \{[^}]*z-index: 3;[^}]*box-shadow: inset 3px 0 0 var\(--focus\);/,
+      /\.grid-row\.is-focused::after,\s*\.grid-row:focus-visible::after \{[^}]*z-index: 3;[^}]*border-left: 3px solid var\(--focus\);/,
     );
     expect(grid).toMatch(
-      /\.grid-row:focus-visible::after \{\s*box-shadow: inset 0 0 0 var\(--focus-width\) var\(--focus\);/,
+      /\.grid-row:focus-visible::after \{\s*border: var\(--focus-width\) solid var\(--focus\);/,
     );
     expect(grid).toMatch(
       /\.grid-row:is\(\.is-selected, \.is-focused\) \{\s*background: var\(--bg-selected\);\s*\}/,

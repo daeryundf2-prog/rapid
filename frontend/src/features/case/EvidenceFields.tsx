@@ -38,7 +38,7 @@ export function EvidenceFields({
   const hashError = shown("expectedHash");
 
   return (
-    <div className="case-evidence-fields">
+    <div className="case-pairs">
       <div className="case-field">
         <label htmlFor={id("number")}>
           증거 번호 <span aria-hidden="true">*</span>
@@ -77,7 +77,7 @@ export function EvidenceFields({
           ))}
         </select>
       </div>
-      <div className="case-field">
+      <div className="case-field is-wide">
         <label htmlFor={id("path")}>
           증거 경로 <span aria-hidden="true">*</span>
         </label>
@@ -114,15 +114,17 @@ export function EvidenceFields({
         ) : null}
       </div>
       {browsing && !locked ? (
-        <BrowsePanel
-          initialPath={draft.path}
-          onPick={(path, kind) => {
-            setPath(path, kind === "directory" && draft.sourceType !== "mobile");
-            setBrowsing(false);
-          }}
-        />
+        <div className="is-wide">
+          <BrowsePanel
+            initialPath={draft.path}
+            onPick={(path, kind) => {
+              setPath(path, kind === "directory" && draft.sourceType !== "mobile");
+              setBrowsing(false);
+            }}
+          />
+        </div>
       ) : null}
-      <div className="case-field">
+      <div className="case-field is-wide">
         <label htmlFor={id("name")}>표시 이름 (비우면 파일·폴더 이름)</label>
         <input
           id={id("name")}
@@ -133,7 +135,7 @@ export function EvidenceFields({
           onChange={(e) => set("displayName", e.target.value)}
         />
       </div>
-      <label className="case-switch" htmlFor={id("verify-hash")}>
+      <label className="case-switch is-wide" htmlFor={id("verify-hash")}>
         <input
           id={id("verify-hash")}
           type="checkbox"
@@ -146,13 +148,13 @@ export function EvidenceFields({
         해시 계산 (MD5·SHA-1·SHA-256, 이미지나 파일 증거만)
       </label>
       {draft.verifyHash && draft.sourceType === "e01" ? (
-        <p className="case-reason">
+        <p className="case-reason is-wide">
           이미지에 저장된 획득 해시와 비교합니다. 처리와 함께 진행하고, 남은 시간은 접수 화면의 증거 목록에
           나옵니다.
         </p>
       ) : null}
       {draft.verifyHash && draft.sourceType !== "e01" ? (
-        <div className="case-field">
+        <div className="case-field is-wide">
           <label htmlFor={id("hash")}>기대 해시 (선택 · 이 파일의 MD5/SHA-1/SHA-256)</label>
           <input
             id={id("hash")}

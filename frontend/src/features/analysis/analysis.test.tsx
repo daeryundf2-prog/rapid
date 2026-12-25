@@ -186,12 +186,12 @@ describe("AnalysisDialog", () => {
     installFetch({ "/analyses": () => jsonResponse({ analyses: [] }) });
     renderWithClient(<AnalysisDialog kind="carve" runId={RUN} onClose={() => undefined} />);
     const dialog = screen.getByRole("dialog", { name: "카빙 실행" });
-    const firstField = dialog.querySelector(".analysis-form input, .analysis-form select");
+    const firstField = dialog.querySelector(".case-form input, .case-form select");
     expect(document.activeElement).toBe(firstField);
     expect(document.activeElement).not.toBe(within(dialog).getByRole("button", { name: "닫기" }));
   });
 
-  it("labels every field with help text, reveals messages on a blocked submit, and posts a valid run", async () => {
+  it("explains a field only where its name does not, reveals messages on a blocked submit, and posts a valid run", async () => {
     setRun();
     setRoute(`#/case/${RUN}/explore/analysis/carve`);
     const calls = installFetch({
@@ -205,8 +205,11 @@ describe("AnalysisDialog", () => {
     const dialog = screen.getByRole("dialog", { name: "카빙 실행" });
     expect(within(dialog).getByTestId("analysis-caution").textContent).toMatch(/예상 범위·주의/);
     const candidates = within(dialog).getByLabelText("최대 후보 수");
-    const help = document.getElementById(candidates.getAttribute("aria-describedby")?.split(" ")[0] ?? "");
-    expect(help?.textContent).toBe("이 수에 이르면 멈춥니다.");
+    expect(candidates.getAttribute("aria-describedby")).toBeNull();
+    const ext = within(dialog).getByLabelText("소스 확장자");
+    expect(document.getElementById(ext.getAttribute("aria-describedby") ?? "")?.textContent).toBe(
+      "쉼표로 구분합니다. 비우면 모든 파일을 훑습니다.",
+    );
 
     fireEvent.change(candidates, { target: { value: "0" } });
     const submit = within(dialog).getByTestId("analysis-submit");
@@ -586,22 +589,19 @@ describe("backend contract details", () => {
 });
 
 describe("R6 S2 console review: url-carve image options", () => {
-  it("puts the partition_start_sector error on that field (aria-invalid / describedby)", async () => {
+  it("asks for the image options only while the image source is chosen", () => {
     setRun();
     setRoute(`#/case/${RUN}/process/url-carve`);
     installFetch({ "/analyses": () => jsonResponse({ analyses: [] }) });
     renderWithClient(<AnalysisDialog kind="url-carve" runId={RUN} onClose={() => undefined} />);
-    const sector = screen.getByLabelText("파티션 시작 섹터");
-    fireEvent.change(sector, { target: { value: "2048" } });
-    const submit = screen.getByTestId("analysis-submit");
-    fireEvent.mouseDown(submit);
-    fireEvent.click(submit);
-    const message = await screen.findByText(
-      "파티션 시작 섹터: 소스 종류에서 '이미지 미할당 영역'을 고를 때만 씁니다.",
-      { selector: "p" },
-    );
-    expect(sector.getAttribute("aria-describedby")).toContain(message.id);
-    expect(sector.getAttribute("aria-invalid")).toBe("true");
-    expect(screen.getByLabelText("디스크 이미지").getAttribute("aria-invalid")).not.toBe("true");
+    expect(screen.queryByLabelText("파티션 시작 섹터")).toBeNull();
+    const source = screen.getByLabelText(/^이미지 미할당 영역/);
+    fireEvent.click(source);
+    fireEvent.change(screen.getByLabelText("파티션 시작 섹터"), { target: { value: "x" } });
+    expect(screen.getByLabelText("디스크 이미지")).toBeTruthy();
+    expect(screen.getByTestId("analysis-submit").getAttribute("aria-disabled")).toBe("true");
+    fireEvent.click(source);
+    expect(screen.queryByLabelText("디스크 이미지")).toBeNull();
+    expect(screen.getByTestId("analysis-submit").getAttribute("aria-disabled")).toBeNull();
   });
 });

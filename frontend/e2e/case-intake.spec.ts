@@ -73,7 +73,9 @@ test("Q-X1: 케이스 만들기 3단계 → 실행 → 접수 cards + 처리 기
   // Step 1: 사건 번호 is required (Korean reason, 다음 inert).
   const next = dialog.getByTestId("wizard-next");
   await expect(next).toHaveAttribute("aria-disabled", "true");
-  await expect(dialog.getByText("사건 번호를 입력하세요.").first()).toBeVisible();
+  await expect(dialog.locator(".error-text")).toHaveCount(0);
+  await next.click({ force: true });
+  await expect(dialog.locator(".error-text")).toHaveText("사건 번호를 입력하세요.");
   await dialog.getByLabel("사건 번호").fill(caseNumber);
   await dialog.getByLabel("사건명").fill("E2E 법인 자금 유출");
   await dialog.getByLabel("분석관").fill("홍길동");
