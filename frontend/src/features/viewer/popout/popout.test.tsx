@@ -8,7 +8,7 @@ import type { ViewerTarget } from "../../../contracts/viewer";
 import { parseHash } from "../../../router";
 import { useAppStore } from "../../../state/store";
 import { forgetRun } from "../../case/forgetRun";
-import { renderWithQuery } from "../../case/testUtils";
+import { commandContext, renderWithQuery } from "../../case/testUtils";
 import { getSessionNote, noteKey, setSessionNote } from "../../grid/sessionNotes";
 import { getViewerTarget, resetViewerAdapter } from "../adapter";
 import { installFetch, preview } from "../testSupport";
@@ -272,14 +272,7 @@ describe("main window host (U-F2)", () => {
     const popup = fakePopup();
     vi.spyOn(window, "open").mockReturnValue(popup as unknown as Window);
     const [, back] = popoutCommands();
-    const ctx = {
-      runId: "r1",
-      collection: null,
-      selectedRowKeys: [],
-      focusedRowKey: null,
-      viewerHasTarget: false,
-      runIsActive: false,
-    };
+    const ctx = commandContext();
     expect(back?.disabledReason?.(ctx)).toBe("뷰어가 새 창에 열려 있지 않습니다");
     openViewerPopout();
     expect(back?.disabledReason?.(ctx)).toBeUndefined();

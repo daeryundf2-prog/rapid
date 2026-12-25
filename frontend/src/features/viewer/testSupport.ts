@@ -47,6 +47,17 @@ export function preview(overrides: Partial<SourcePreview>): SourcePreview {
   };
 }
 
+/** MetaView without preview, metadata or actions: the record facts alone. */
+export const EMPTY_META = {
+  preview: null,
+  metadata: null,
+  metadataError: null,
+  hashBusy: false,
+  sessionMarks: [],
+  onComputeHash: () => {},
+  onOpenHex: () => undefined,
+};
+
 export function metadata(path: string, size: number, sha256?: string) {
   return {
     path,

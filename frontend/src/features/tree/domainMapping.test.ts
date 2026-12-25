@@ -9,6 +9,7 @@ import { domainBadgeCount, domainTotal } from "./model/domainNodes";
 import { findTreeNode } from "./model/questions";
 import { docsCount, mergedKindNode } from "./model/serverTree";
 import type { TreeModelNode } from "./model/types";
+import { allNodes, primaryNodes } from "./testSupport";
 
 // Evidence types of the parser-quality r1 + r2 data model, per emitting kind (rapid-parsers branch:
 // artifacts/windows/*.py, browser.py, generic.py, media.py, memory.py; api/app/tree.py).
@@ -215,27 +216,6 @@ const REMOVED = [
   "shellbag-native-candidate",
   "document-pattern",
 ];
-
-/** Every node, sub-nodes included. */
-const allNodes = (): Array<DomainNodeDef & { domain: string }> =>
-  DOMAINS.flatMap((domain) =>
-    flattenDomainNodes(domain.nodes).map((node) => ({ ...node, domain: domain.id })),
-  );
-
-/** Leaf nodes that are a type's home: not a cross-listing, a group or a column-filtered view. */
-function primaryNodes(kind: string, type: string) {
-  return allNodes().filter(
-    (node) =>
-      node.target.collection === "artifacts" &&
-      node.target.kind === kind &&
-      node.target.types?.includes(type) &&
-      !node.crossRef &&
-      !node.children?.length &&
-      !node.fieldChildren &&
-      !node.target.fields &&
-      !node.target.cf?.length,
-  );
-}
 
 function reachingNodes(kind: string, type: string) {
   return allNodes().filter(

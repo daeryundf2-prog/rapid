@@ -12,6 +12,7 @@ import { getCommand, registerCommands, resetCommandRegistry, runCommand } from "
 import type { GridRow } from "../../contracts/collection";
 import { parseHash, serializeRoute } from "../../router";
 import { resetAppStore, useAppStore } from "../../state/store";
+import { commandContext } from "../case/testUtils";
 import { explorerCommands } from "../explorers/commands";
 import { ancestorIds, FsExplorerLayout, fsScopeOf } from "../explorers/FsExplorer";
 import { fsExplorerOpen } from "../explorers/fsRoute";
@@ -142,14 +143,7 @@ describe("explorer routes", () => {
     expect(regDomain?.children?.[0]).toMatchObject({ label: "레지스트리 탐색기(키·값)", count: 4 });
 
     registerCommands(explorerCommands());
-    const noCase = {
-      runId: null,
-      collection: null,
-      selectedRowKeys: [],
-      focusedRowKey: null,
-      viewerHasTarget: false,
-      runIsActive: false,
-    };
+    const noCase = commandContext({ runId: null });
     expect(getCommand("explorer.fs")?.disabledReason?.(noCase)).toBeTruthy();
     useAppStore.getState().navigate({ runId: RUN, collection: "artifacts" });
     void runCommand("explorer.registry");

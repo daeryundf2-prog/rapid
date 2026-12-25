@@ -3,6 +3,7 @@ import type { ReviewMapMark } from "../../api/caseDb";
 import type { CaseEvidence, RunProblems } from "../../api/cases";
 import type { CanonicalCounts, RunTree } from "../../api/runs";
 import { sealState } from "../case/integrity";
+import { caseEvidence } from "../case/testUtils";
 import { buildTreeModel } from "../tree/model";
 import { planTaskStates } from "../tree/model/questions";
 import type { TimelineHistogramPayload } from "../views/histogram";
@@ -13,11 +14,9 @@ import {
   isEmptyRun,
   problemCount,
   questionCards,
-  relevantNotInReport,
   todoItems,
   todoNoneSentence,
   todoRehashTargets,
-  unreviewedIndicators,
   verdictCount,
 } from "./overviewModel";
 
@@ -48,24 +47,17 @@ function problems(byLevel: Record<string, number>): RunProblems {
   };
 }
 
-const evidence = (status: string, extra: Partial<CaseEvidence> = {}): CaseEvidence => ({
-  citation_id: `C-${status}`,
-  case_id: "case-1",
-  evidence_number: "E-01",
-  display_name: "disk",
-  source_type: "raw",
-  path: "/ev/disk.dd",
-  size_bytes: 10,
-  hash_verify: true,
-  hash_expected: "",
-  hash_status: status,
-  hash_status_label: status,
-  hash_message: "",
-  hashes: {},
-  added_at: null,
-  runs: [],
-  ...extra,
-});
+const evidence = (status: string, extra: Partial<CaseEvidence> = {}) =>
+  caseEvidence({
+    citation_id: `C-${status}`,
+    display_name: "disk",
+    source_type: "raw",
+    path: "/ev/disk.dd",
+    size_bytes: 10,
+    hash_status: status,
+    hash_status_label: status,
+    ...extra,
+  });
 
 const counts = (overrides: Partial<CanonicalCounts> = {}): CanonicalCounts => ({
   validation_issues: 0,

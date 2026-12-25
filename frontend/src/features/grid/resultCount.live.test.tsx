@@ -16,6 +16,7 @@ import { useGridLocalStore } from "./adapter";
 import { DataGrid } from "./DataGrid";
 import { TRUNCATED_NOTICE, timeUndecidedNotice, unreadableRowsNotice } from "./GridToolbar";
 import {
+  deferred,
   fileCandidates,
   filesHandler,
   installFetch,
@@ -28,6 +29,13 @@ import {
 
 let restoreLayout: () => void;
 const advance = (ms: number) => act(() => vi.advanceTimersByTimeAsync(ms));
+
+const view = () => (
+  <>
+    <LiveRegion />
+    <DataGrid />
+  </>
+);
 
 beforeEach(() => {
   vi.useFakeTimers();
@@ -67,10 +75,7 @@ it("keeps the Process stage announcement after leaving Files with a count pendin
 });
 
 it("withdraws the displayed count while another folder loads and announces its result", async () => {
-  let release!: () => void;
-  const folderReady = new Promise<void>((resolve) => {
-    release = resolve;
-  });
+  const { promise: folderReady, resolve: release } = deferred();
   installFetch({
     "/files": async (url, init) => {
       if (!url.searchParams.has("path_prefix")) return filesHandler(12)(url, init);
@@ -259,10 +264,7 @@ function recordPoliteMessages() {
 }
 
 it("shows the first index page immediately and announces the confirmed total once", async () => {
-  let release!: () => void;
-  const countReady = new Promise<void>((resolve) => {
-    release = resolve;
-  });
+  const { promise: countReady, resolve: release } = deferred();
   useGridLocalStore
     .getState()
     .setRoute({ collection: { id: "search" }, search: { keywords: ["sample"], mode: "exact" } });
@@ -290,12 +292,7 @@ it("shows the first index page immediately and announces the confirmed total onc
   });
   const { messages, stop } = recordPoliteMessages();
   try {
-    renderWithClient(
-      <>
-        <LiveRegion />
-        <DataGrid />
-      </>,
-    );
+    renderWithClient(view());
     const count = screen.getByTestId("filter-result-count");
     await advance(10);
     await advance(ANNOUNCE_DEBOUNCE_MS.polite);
@@ -320,12 +317,7 @@ it("publishes a single result when the runs poll supplies metadata for the same 
     "/tree": () => jsonResponse({ nodes: [] }),
   });
   const { messages, stop } = recordPoliteMessages();
-  const grid = renderWithClient(
-    <>
-      <LiveRegion />
-      <DataGrid />
-    </>,
-  );
+  const grid = renderWithClient(view());
   try {
     await advance(10);
     await advance(ANNOUNCE_DEBOUNCE_MS.polite);
@@ -356,10 +348,7 @@ async function settleAnnouncement() {
 }
 
 it("waits for an exact count after the index query runs out of time", async () => {
-  let release!: () => void;
-  const countReady = new Promise<void>((resolve) => {
-    release = resolve;
-  });
+  const { promise: countReady, resolve: release } = deferred();
   useGridLocalStore.getState().setRoute({
     collection: { id: "search" },
     search: { keywords: ["re:/[Q]{3}[Z]{3}/"], mode: "exact" },
@@ -380,12 +369,7 @@ it("waits for an exact count after the index query runs out of time", async () =
   });
   const { messages, stop } = recordPoliteMessages();
   try {
-    renderWithClient(
-      <>
-        <LiveRegion />
-        <DataGrid />
-      </>,
-    );
+    renderWithClient(view());
     await settleAnnouncement();
     expect(messages).toEqual([]);
     await act(async () => release());
@@ -471,12 +455,7 @@ it("replaces a queued count when refreshed metadata changes the result before pu
     "/tree": () => jsonResponse({ nodes: [] }),
   });
   const { messages, stop } = recordPoliteMessages();
-  const grid = renderWithClient(
-    <>
-      <LiveRegion />
-      <DataGrid />
-    </>,
-  );
+  const grid = renderWithClient(view());
   try {
     await advance(10);
     expect(screen.getByTestId("filter-result-count").textContent).toBe("12건");
@@ -526,12 +505,7 @@ it("announces a server sort once across a metadata refresh of the same listing",
     "/tree": () => jsonResponse({ nodes: [] }),
   });
   const { messages, stop } = recordPoliteMessages();
-  const grid = renderWithClient(
-    <>
-      <LiveRegion />
-      <DataGrid />
-    </>,
-  );
+  const grid = renderWithClient(view());
   try {
     await settleAnnouncement();
     refreshImportedRun();
@@ -561,12 +535,7 @@ it("keeps a limit-stopped fallback scan silent even when its time budget was suf
   });
   const { messages, stop } = recordPoliteMessages();
   try {
-    renderWithClient(
-      <>
-        <LiveRegion />
-        <DataGrid />
-      </>,
-    );
+    renderWithClient(view());
     await settleAnnouncement();
     expect(screen.getByTestId("filter-result-count").textContent).toBe("1건");
     expect(screen.getByRole("grid").getAttribute("aria-rowcount")).toBe("-1");
@@ -576,21 +545,11 @@ it("keeps a limit-stopped fallback scan silent even when its time budget was suf
   }
 });
 
-const view = () => (
-  <>
-    <LiveRegion />
-    <DataGrid />
-  </>
-);
-
 const spoken = () => screen.getByTestId("live-polite").textContent?.trim();
 const shown = () => screen.getByTestId("filter-result-count").textContent;
 
 it("withdraws a queued count during an in-place refresh", async () => {
-  let finish!: () => void;
-  const delay = new Promise<void>((resolve) => {
-    finish = resolve;
-  });
+  const { promise: delay, resolve: finish } = deferred();
   let refreshing = false;
   const calls = installFetch({
     "/files": async (url, init) => {
@@ -653,10 +612,7 @@ it("uses the fresh complete index page on a return visit", async () => {
 it("recounts an incomplete page when its cached aggregate belongs to another index build", async () => {
   const search = { keywords: ["sample"], mode: "exact" as const };
   let build = "first";
-  let release!: () => void;
-  const counting = new Promise<void>((resolve) => {
-    release = resolve;
-  });
+  const { promise: counting, resolve: release } = deferred();
   const calls = installFetch({
     "/files": filesHandler(1),
     "/search/index": () => jsonResponse({ status: "ready", doc_count: 100 }),
