@@ -4,12 +4,16 @@ export function GridNotices({
   sortStatus,
   statusLines,
   flagNotices,
+  narrowedColumns,
+  onShowColumns,
   reviewMapError,
   onRetryReviewMap,
 }: {
   sortStatus: { text: string; progress: number | undefined } | undefined;
   statusLines: { id: string; text: string }[];
   flagNotices: { id: string; text: string }[];
+  narrowedColumns: readonly string[];
+  onShowColumns: () => void;
   reviewMapError: Error | null;
   onRetryReviewMap: () => void;
 }) {
@@ -29,6 +33,15 @@ export function GridNotices({
           {line.text}
         </p>
       ))}
+
+      {narrowedColumns.length > 0 ? (
+        <p className="grid-sortstatus" data-testid="grid-narrowed-columns" title={narrowedColumns.join(", ")}>
+          폭이 좁아 {narrowedColumns.length}개 열 숨김 ·{" "}
+          <button type="button" className="view-link" onClick={onShowColumns}>
+            보이기
+          </button>
+        </p>
+      ) : null}
 
       {flagNotices.map((notice) => (
         <p key={notice.id} className="flag-grid-notice" role="note" data-testid={`grid-flag-${notice.id}`}>

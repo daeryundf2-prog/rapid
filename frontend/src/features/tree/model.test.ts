@@ -5,7 +5,7 @@ import type { RunSummary, RunTree, TreeQuestion } from "../../api/runs";
 import { DOMAINS } from "./domains";
 import { buildTreeModel, flattenVisible, reviewCount } from "./model";
 import { UNKNOWN_COUNT } from "./model/analysisCounts";
-import { NO_DATA_REASON } from "./model/domainCounts";
+import { NO_DATA_REASON, PARTIAL_ZERO_REASON } from "./model/domainCounts";
 import { findTreeNode, TREE_QUESTIONS } from "./model/questions";
 
 const summary = (over: Record<string, number> = {}): RunSummary => ({
@@ -197,6 +197,17 @@ describe("질문 노드 (트리 첫 단계)", () => {
     expect(question("photo")).toMatchObject({ disabledReason: NO_DATA_REASON });
     expect(question("photo")?.marker).toBeUndefined();
     for (const node of model) if (node.caption) expect(node.caption).not.toMatch(/[‘’]|목록/);
+  });
+
+  it("a 0 of a run that was read only in part never says there is no data", () => {
+    const partial = summary({ timeline_events: 40 });
+    partial.plan = {
+      groups: [{ tasks: [{ id: "image-extract", status: "partial" }] }],
+    } as RunSummary["plan"];
+    const node = buildTreeModel({ summary: partial, tree: questionTree }).find(
+      (n) => n.id === "question:photo",
+    );
+    expect(node).toMatchObject({ count: 0, marker: "일부만 처리", disabledReason: PARTIAL_ZERO_REASON });
   });
 
   it("a question whose result file cannot be read is unknown with the reason, never 0", () => {

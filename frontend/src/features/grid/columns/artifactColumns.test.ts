@@ -4,6 +4,7 @@ import { EMPTY_CATALOG_FOR_TESTS, setCatalog } from "../../flags/catalog";
 import { matchesFilter } from "../gridUtils";
 import { summarizeArtifact } from "./artifactSummary";
 import { artifactColumnsForKind, KIND_COLUMNS, SORT_LIST_REASON, TIME_KEYS } from "./artifacts";
+import { TIME_MIN_WIDTH } from "./common";
 import {
   colsToKeys,
   discoverFields,
@@ -1053,5 +1054,17 @@ describe("한 파일·한 DB 에서 나온 행들이 항목 열에서 서로 구
       const headers = artifactColumnsForKind(kind).map((c) => c.header);
       for (const def of defs ?? []) expect(headers, kind).toContain(def.header);
     }
+  });
+});
+
+describe("time columns in a narrow pane", () => {
+  it("never get narrower than a full date and time", () => {
+    const kinds = ["browser", "email", "eventlog", "windows-registry", "windows-os-account", "media-image"];
+    const times = kinds
+      .flatMap((kind) => artifactColumnsForKind(kind))
+      .filter((c) => c.filterKind === "time");
+    expect(times.length).toBeGreaterThan(5);
+    for (const column of times)
+      expect(column.minWidth ?? column.width).toBeGreaterThanOrEqual(TIME_MIN_WIDTH);
   });
 });

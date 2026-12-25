@@ -166,7 +166,16 @@ function DerivedTablePane() {
   };
 
   const columns = DERIVED_COLUMNS[table];
-  const template = columns.map((column) => column.width).join(" ");
+  const headerZone = zoneShort(timezone, new Date());
+  // WHY: a timestamp in another zone than the heading's keeps its zone beside it; cut off, it reads an hour wrong.
+  const template = columns
+    .map((column) => {
+      if (!column.zoneInHeader) return column.width;
+      const texts = rows.map((row) => column.text(row, timezone));
+      if (texts.some((text) => text.includes("현지"))) return "224px";
+      return texts.every((text) => !text || text.endsWith(` ${headerZone}`)) ? column.width : "190px";
+    })
+    .join(" ");
 
   if (!runId) return null;
 

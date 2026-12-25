@@ -39,6 +39,7 @@ import {
   formatBytes,
   isRecord,
   rowTimeZone,
+  TIME_MIN_WIDTH,
 } from "./common";
 import { folderName, MAIL_TIME_HINT, mailTimeMeaning, mailTimeZone, peopleText } from "./mail";
 import { shownPathCell } from "./PathCell";
@@ -430,7 +431,7 @@ export function catalogColumn(def: CatalogColumn, aux = false): ColumnSpec {
     id: familyColumnId(def.key),
     header: def.label,
     width: def.width ?? (def.format === "time" ? 170 : def.format === "path" ? 260 : 150),
-    minWidth: def.format === "path" ? 110 : 60,
+    minWidth: def.format === "time" ? TIME_MIN_WIDTH : def.format === "path" ? 110 : 60,
     presets: aux ? [] : ["analysis", "axiom"],
     ...(MONO_FORMATS.has(def.format ?? "") ? { mono: true } : {}),
     ...(numeric ? { align: "right" as const, filterKind: "number" as const } : {}),
@@ -625,9 +626,10 @@ const MESSAGE_COLUMN_RANK = 4;
  * core 열을 증거 가치 순으로(coreColumnRank, 같은 등급이면 카탈로그 순서) > 선별 > 유형.
  */
 export function familyWidthPriority(family: CatalogFamily): string[] {
+  const namesSubject = family.core_columns.some((def) => def.key === "subject_user_name");
   const ranked = family.core_columns.map((def, index) => ({
     id: familyColumnId(def.key),
-    rank: coreColumnRank(def),
+    rank: namesSubject && def.key === "user_name" ? 3.5 : coreColumnRank(def),
     index,
   }));
   ranked.push({ id: MESSAGE_COLUMN_ID, rank: MESSAGE_COLUMN_RANK, index: ranked.length });
@@ -719,8 +721,7 @@ function summaryColumn(
     id,
     header,
     width,
-    // WHY: a time cut before its seconds ("2024-04-01 10:…") is not the evidence's time.
-    minWidth: options.time ? 148 : 120,
+    minWidth: options.time ? TIME_MIN_WIDTH : 120,
     presets: ["analysis", "compact", "axiom"],
     filterKind: "text",
     stacked: true,

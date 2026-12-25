@@ -29,6 +29,7 @@ export function useAutoHiddenColumns({
   pinnedColumns,
   columnFilters,
   sorting,
+  serverSortKey,
   columnSizing,
   paneWidth,
 }: {
@@ -44,6 +45,7 @@ export function useAutoHiddenColumns({
   pinnedColumns: ReadonlySet<string>;
   columnFilters: ColumnFilter[] | undefined;
   sorting: SortingState;
+  serverSortKey?: string;
   columnSizing: ColumnSizingState;
   paneWidth: number;
 }) {
@@ -84,9 +86,10 @@ export function useAutoHiddenColumns({
     () =>
       autoHideKeep(pinnedColumns, columnFilters, [
         ...sorting.map((item) => item.id),
+        ...orderedColumns.filter((c) => c.sortKey && c.sortKey === serverSortKey).map((c) => c.id),
         ...orderedColumns.filter((c) => c.keepUniform).map((c) => c.id),
       ]),
-    [pinnedColumns, columnFilters, sorting, orderedColumns],
+    [pinnedColumns, columnFilters, sorting, serverSortKey, orderedColumns],
   );
   const emptyIds = useMemo(
     () => emptyColumnIds(orderedColumns, loadedRows, { candidates: autoCandidates, keep: autoKeep }),
@@ -107,20 +110,11 @@ export function useAutoHiddenColumns({
     const hidden = priorityHiddenColumns(shown, {
       priority: widthPriority,
       available: paneWidth - SELECT_COL_WIDTH,
-      keep: pinnedColumns,
+      keep: autoKeep,
     });
     for (const id of hidden) out.set(id, "width");
     return out;
-  }, [
-    widthPriority,
-    emptyIds,
-    uniformValues,
-    pinnedColumns,
-    orderedColumns,
-    visibility,
-    columnSizing,
-    paneWidth,
-  ]);
+  }, [widthPriority, emptyIds, uniformValues, autoKeep, orderedColumns, visibility, columnSizing, paneWidth]);
   const tableVisibility = useMemo(() => {
     if (reporting) return Object.fromEntries(orderedColumns.map((c) => [c.id, c.id.startsWith("report:")]));
     if (autoHidden.size === 0) return visibility;

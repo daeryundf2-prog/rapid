@@ -29,6 +29,13 @@ export interface InstalledProgramColumn {
   text: (row: InstalledProgramRow, timezone: string) => string;
 }
 
+/** WHY: a registry InstallDate can be a bare "08/27/2004"; under a "(KST)" heading that artifact must not read as a time. */
+function recordedTime(value: string, timezone: string): string {
+  if (!value) return "";
+  const text = formatGridTime(value, timezone);
+  return /^\d{1,4}[-./]\d{1,2}[-./]\d{1,4}$/.test(text) ? `${text} (날짜만 기록됨)` : text;
+}
+
 export const INSTALLED_PROGRAMS_COLUMNS: readonly InstalledProgramColumn[] = [
   { id: "name", header: "이름", width: 220, minWidth: 128, text: (row) => row.name },
   { id: "risk_tags", header: "위험 태그", width: 240, text: (row) => row.risk_tags.join(", ") },
@@ -39,21 +46,21 @@ export const INSTALLED_PROGRAMS_COLUMNS: readonly InstalledProgramColumn[] = [
     header: "설치 시각",
     width: 170,
     zoneInHeader: true,
-    text: (row, timezone) => (row.install_time ? formatGridTime(row.install_time, timezone) : ""),
+    text: (row, timezone) => recordedTime(row.install_time, timezone),
   },
   {
     id: "uninstall_time",
     header: "제거 시각",
     width: 170,
     zoneInHeader: true,
-    text: (row, timezone) => (row.uninstall_time ? formatGridTime(row.uninstall_time, timezone) : ""),
+    text: (row, timezone) => recordedTime(row.uninstall_time, timezone),
   },
   {
     id: "last_run",
     header: "마지막 실행",
     width: 170,
     zoneInHeader: true,
-    text: (row, timezone) => (row.last_run ? formatGridTime(row.last_run, timezone) : ""),
+    text: (row, timezone) => recordedTime(row.last_run, timezone),
   },
   {
     id: "run_count",

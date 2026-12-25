@@ -336,6 +336,7 @@ export function DataGrid(props: DataGridProps = {}) {
     pinnedColumns,
     columnFilters,
     sorting,
+    serverSortKey: serverSorted ? routeSort?.key : undefined,
     columnSizing,
     paneWidth,
   });
@@ -662,6 +663,9 @@ export function DataGrid(props: DataGridProps = {}) {
   const hintsActive = ref.id === "files" && !cq.isLoading && ntfsJoin === null;
   // X7 / F27: what the auto-hidden uniform / empty columns said, kept in one line above the table.
   const columnNotes = hiddenColumnNotes(autoHidden, specById, visibility, uniformValues);
+  const widthHidden = [...autoHidden].flatMap(([id, reason]) =>
+    reason === "width" && visibility[id] !== false ? [id] : [],
+  );
   const columnHint = hintsActive
     ? [...columnNotes.map((note) => specById.get(note.id)), ...specs].find((spec) => spec?.emptyHint)
         ?.emptyHint
@@ -844,6 +848,10 @@ export function DataGrid(props: DataGridProps = {}) {
         }
         statusLines={statusLines}
         flagNotices={flagNotices}
+        narrowedColumns={widthHidden.map((id) => specById.get(id)?.header ?? id)}
+        onShowColumns={() => {
+          for (const id of [...specs.map((spec) => spec.id), ...widthHidden]) toggleColumn(id, true);
+        }}
         reviewMapError={cq.reviewMapError}
         onRetryReviewMap={cq.refetchReviewMap}
       />

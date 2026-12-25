@@ -233,6 +233,9 @@ export function makeRow(
   };
 }
 
+/** WHY: a time cut before its seconds ("2024-04-01 10:…") is not the evidence's time. */
+export const TIME_MIN_WIDTH = 142;
+
 /** Shared columns so widths and labels stay uniform across collections. */
 export const col = {
   title(header = "항목", width = 280): ColumnSpec {

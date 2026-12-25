@@ -18,7 +18,7 @@ import {
 } from "../../utils/time";
 import { associationSentence, canRehash, type Seal, unhashableSentence } from "../case/integrity";
 import { formatCount } from "../grid/gridUtils";
-import { NO_DATA_REASON, PROVIDER_NOT_RUN } from "../tree/model/domainCounts";
+import { PARTIAL_ZERO_REASON, PROVIDER_NOT_RUN } from "../tree/model/domainCounts";
 import { findTreeNode, questionGap } from "../tree/model/questions";
 import type { TreeModelNode } from "../tree/model/types";
 import type { TimelineHistogramPayload } from "../views/histogram";
@@ -223,7 +223,7 @@ function cardGap(id: string, node: TreeModelNode, tasks: ReadonlyMap<string, str
   if (state) return state;
   const reason = node.disabledReason ?? "";
   if (reason.startsWith(PROVIDER_NOT_RUN)) return "unprocessed";
-  return reason.startsWith(`${NO_DATA_REASON} · `) ? "partial" : undefined;
+  return reason.startsWith(PARTIAL_ZERO_REASON) ? "partial" : undefined;
 }
 
 export function questionCards(
