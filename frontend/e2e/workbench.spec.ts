@@ -269,9 +269,8 @@ for (const state of RUN_STATES) {
     }
     for (const width of RUN_WIDTHS) {
       await page.setViewportSize({ width, height: 844 });
-      // WHY: every time of the evidence is read in the zone the bar names, so beside a running analysis 검토자 folds before the zone does.
-      const named = width >= (state.endsWith("analysis") ? 1024 : 721);
-      await expect(bar.getByTestId(named ? "status-actor" : "status-actor-trigger")).toBeVisible();
+      await expect(bar.getByTestId(width > 720 ? "status-actor" : "status-actor-trigger")).toBeVisible();
+      // WHY: every time of the evidence is read in the zone the bar names.
       if (width > 720) {
         const zone = await bar.getByTestId("status-tz-menu").locator("button > span").boundingBox();
         expect(zone?.width ?? 0).toBeGreaterThan(40);
@@ -287,7 +286,7 @@ for (const state of RUN_STATES) {
       }
       const problems = await barProblems(bar, width);
       // WHY: 검토자 names who records each verdict, so it yields with "…" but never to a bare label.
-      if (named) {
+      if (width > 720) {
         const [label = 0, name = 0] = await bar
           .getByTestId("status-actor")
           .evaluate((n) => [...n.children].map((child) => child.getBoundingClientRect().width));
