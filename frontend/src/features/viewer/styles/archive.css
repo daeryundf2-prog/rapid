@@ -9,11 +9,6 @@
   margin-bottom: var(--space-2);
 }
 
-.archive-kinds .viewer-button[aria-pressed="true"] {
-  background: var(--bg-selected);
-  border-color: var(--focus);
-}
-
 .archive-encrypted-count {
   font-size: var(--fs-table-aux);
   color: var(--text-muted);

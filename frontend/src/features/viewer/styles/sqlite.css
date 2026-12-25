@@ -3,7 +3,7 @@
 .sqlite-wal {
   margin-bottom: var(--space-3);
   padding: var(--space-2) var(--space-3);
-  border: 1px solid var(--line);
+  border: 1px solid var(--line-subtle);
   border-left: 3px solid var(--ok);
   border-radius: var(--radius-sm);
   background: var(--bg-raised);

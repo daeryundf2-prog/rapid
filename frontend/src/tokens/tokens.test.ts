@@ -55,7 +55,7 @@ describe("colour modes", () => {
     expect(contrastMinimum("dark", "text")).toBe(4.5);
   });
 
-  it("ships the contrast-checked border on the segmented control", () => {
+  it("ships the segmented control with the edge that high contrast draws", () => {
     const staticRoot = "../../../rapidtriage/web/static";
     const page = new DOMParser().parseFromString(read(`${staticRoot}/v2/index.html`), "text/html");
     const borders = Array.from(page.querySelectorAll<HTMLLinkElement>('link[rel~="stylesheet"]')).flatMap(
@@ -67,7 +67,9 @@ describe("colour modes", () => {
         );
       },
     );
-    expect(borders).toEqual(["1px solid var(--line)"]);
+    expect(borders).toEqual(["1px solid var(--quiet-edge)"]);
+    expect(themes["hc-dark"]?.["--quiet-edge"]).toBe("var(--line)");
+    expect(themes["hc-light"]?.["--quiet-edge"]).toBe("var(--line)");
   });
 
   it("저조도 stays dim and warm; the dark palette would not", () => {
@@ -102,6 +104,7 @@ describe("colour modes", () => {
     const transparent = (vars: Record<string, string> = {}) => ({
       ...vars,
       "--badge-info-bg": "color-mix(in srgb, var(--info) 12%, transparent)",
+      "--badge-danger-bg": "color-mix(in srgb, var(--danger) 12%, transparent)",
     });
     const onRows = (mode: string) =>
       (contrastChecks(transparent(themes[mode]), mode) as (Check & { bgTok: string })[])

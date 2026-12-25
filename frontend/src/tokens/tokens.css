@@ -1,7 +1,7 @@
 /* Design tokens — the only palette/scale in the v2 console ("Forensic Slate",
    visual-polish plan U-V1/U-V2/U-V8).
-   Colour budget: ≤ 40 per mode (here 38): 4 surfaces, 2 lines,
-   3 text, 3 accent (accent / hover / on-accent), 1 key button, 2 disabled, 1 scrim,
+   Colour budget: ≤ 40 per mode (here 37): 4 surfaces, 2 lines,
+   3 text, 3 accent (accent / hover / on-accent), 2 disabled, 1 scrim,
    4 semantic status, 5 review statuses + 5 "on" foregrounds, 8 tags.
    Aliases (--bg, --bg-panel, --bg-raised, --focus) point at those
    tokens and add no colours (--bg-selected / --bg-hover are color-mix tints);
@@ -71,7 +71,6 @@
   --button-progress: 900ms;
   --button-edge: var(--quiet-edge);
   --button-delete-edge: var(--danger);
-  --button-review-edge: var(--status-excluded);
   --ease: ease-out;
 }
 
@@ -159,7 +158,6 @@
   --accent: #16191d;
   --accent-hover: #33383f;
   --on-accent: #ffffff;
-  --key: #16191d;
   --scrim: #000000;
 
   --ok: #3e531f;
@@ -424,7 +422,6 @@
     --accent: #16191d;
     --accent-hover: #33383f;
     --on-accent: #ffffff;
-    --key: #16191d;
     --scrim: #000000;
     --ok: #3e531f;
     --warn: #7b5812;
@@ -479,7 +476,11 @@
      transparent tint fell under the text minimum on hovered rows in light, 저조도 and dark high
      contrast). */
   --badge-info-bg: color-mix(in srgb, var(--info) 12%, var(--surface-1));
-  --key: var(--accent);
+  /* Notice boxes (미검증 증거, 레코드 경고 · 오류): the same tint of the notice's own colour. */
+  --badge-warn-bg: color-mix(in srgb, var(--warn) 12%, var(--surface-1));
+  --badge-danger-bg: color-mix(in srgb, var(--danger) 12%, var(--surface-1));
+  /* The one filled button of a screen: near-black on white, near-white on dark. */
+  --key: var(--text);
   --key-hover: color-mix(in srgb, var(--key) 92%, var(--surface-1));
   --quiet-edge: transparent;
   --bg: var(--surface-0);

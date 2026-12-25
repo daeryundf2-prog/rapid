@@ -129,7 +129,7 @@ export function EmailView({ runId, preview, terms, onCopy, selection }: EmailVie
           {"reason" in selection
             ? `${selection.reason} 메일함의 다른 메시지는 대신 표시하지 않습니다. 레코드는 메타 탭에서 확인하세요.`
             : `선택한 레코드의 메시지(${selection.message.index}번째)만 표시합니다.`}{" "}
-          <button type="button" className="viewer-button" onClick={() => setShowAll(true)}>
+          <button type="button" className="button" onClick={() => setShowAll(true)}>
             메일함 전체 보기
           </button>
         </p>
@@ -226,7 +226,7 @@ export function EmailView({ runId, preview, terms, onCopy, selection }: EmailVie
                     <span className="mono email-share-url">{link.url}</span>
                     <button
                       type="button"
-                      className="viewer-button"
+                      className="button"
                       onClick={() =>
                         onCopy(
                           // Every recipient, labelled: a To-only line reads as if no one else got it.
@@ -270,7 +270,7 @@ export function EmailView({ runId, preview, terms, onCopy, selection }: EmailVie
                       </small>
                       <button
                         type="button"
-                        className="viewer-button"
+                        className="button"
                         disabled={saving !== null}
                         aria-label={`${attachment.filename || `첨부 ${attachment.index}`} 저장`}
                         onClick={() => saveAttachment(message.index, attachment)}
@@ -279,7 +279,7 @@ export function EmailView({ runId, preview, terms, onCopy, selection }: EmailVie
                       </button>
                       <button
                         type="button"
-                        className="viewer-button"
+                        className="button"
                         onClick={() => loadPackage(message.index, attachment.index)}
                       >
                         첨부 인용 복사
@@ -304,7 +304,7 @@ export function EmailView({ runId, preview, terms, onCopy, selection }: EmailVie
                                 </small>
                                 <button
                                   type="button"
-                                  className="viewer-button"
+                                  className="button"
                                   data-testid="email-view.button.save-enclosed-attachment"
                                   disabled={saving !== null}
                                   aria-label={`${name} 저장`}

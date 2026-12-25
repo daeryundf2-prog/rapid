@@ -13,7 +13,7 @@ export function Unavailable({ children, tone = "note", onOpenOriginal }: Unavail
   return (
     <div className="viewer-unavailable">
       <p className={tone === "error" ? "viewer-error" : "viewer-note"}>{children}</p>
-      <button type="button" className="viewer-button" onClick={onOpenOriginal}>
+      <button type="button" className="button" onClick={onOpenOriginal}>
         원본 받기
       </button>
     </div>

@@ -94,7 +94,7 @@ export function RecordHead({ model, target, onOpen }: RecordHeadProps) {
         <DisabledReason reason={open ? undefined : NO_LOCATION_OPEN_REASON}>
           <button
             type="button"
-            className="viewer-button record-head-open"
+            className="button record-head-open"
             data-testid="record-head-open"
             onClick={() => {
               if (open) onOpen(open);

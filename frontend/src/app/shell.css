@@ -32,7 +32,7 @@ kbd {
   display: inline-block;
   min-width: 1.6em;
   padding: 0 var(--space-1);
-  border: 1px solid var(--line);
+  border: 1px solid var(--line-subtle);
   border-radius: var(--radius);
   background: var(--bg-raised);
   color: var(--text);

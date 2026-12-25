@@ -80,7 +80,7 @@ function WalBanner({
           : ""}
       </p>
       {sidecars.wal?.exists ? (
-        <button type="button" className="viewer-button" onClick={load} disabled={wal.busy}>
+        <button type="button" className="button" onClick={load} disabled={wal.busy}>
           {wal.busy ? "WAL 읽는 중…" : "WAL 프레임 미리보기"}
         </button>
       ) : null}
@@ -242,7 +242,7 @@ export function SqliteView({ runId, preview, highlight, record }: SqliteViewProp
                   <button
                     data-testid="sqlite-view.button.set-offset"
                     type="button"
-                    className="viewer-button"
+                    className="button"
                     disabled={offset === 0}
                     onClick={() => setOffset(Math.max(0, offset - SQLITE_PAGE_SIZE))}
                   >
@@ -251,7 +251,7 @@ export function SqliteView({ runId, preview, highlight, record }: SqliteViewProp
                   <button
                     data-testid="sqlite-view.button.set-offset-2"
                     type="button"
-                    className="viewer-button"
+                    className="button"
                     disabled={!page.data.pagination.has_next}
                     onClick={() => setOffset(page.data.pagination.next_offset ?? offset + SQLITE_PAGE_SIZE)}
                   >

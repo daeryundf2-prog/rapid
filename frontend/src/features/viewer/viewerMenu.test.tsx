@@ -129,7 +129,9 @@ describe("viewer header (review #6)", () => {
     await showText();
     // F20: the duplicate status chip is gone; each verdict is one button with its key.
     expect(screen.queryByTestId("viewer-review-status")).toBeNull();
-    const verdicts = Array.from(document.querySelectorAll<HTMLElement>(".viewer-verdict"));
+    const verdicts = Array.from(
+      document.querySelectorAll<HTMLElement>(".viewer-actions [data-status-button]"),
+    );
     expect(verdicts.map((b) => b.dataset.statusButton)).toEqual([
       "relevant",
       "needs-review",

@@ -117,20 +117,23 @@ export function TagManagerDialog({ runId, onClose }: { runId: string; onClose: (
                   >
                     편집
                   </button>
-                  <ReasonButton
-                    className="button ghost"
-                    aria-label={`${tag.name} 태그 삭제`}
-                    reason={tag.kind === "system" ? SYSTEM_TAG_REASON : undefined}
-                    data-testid="tag-manager-dialog.button.remember"
-                    onClick={() => manager.askDelete(tag)}
-                  >
-                    삭제
-                  </ReasonButton>
+                  {tag.kind === "system" ? null : (
+                    <button
+                      type="button"
+                      className="button ghost"
+                      aria-label={`${tag.name} 태그 삭제`}
+                      data-testid="tag-manager-dialog.button.remember"
+                      onClick={() => manager.askDelete(tag)}
+                    >
+                      삭제
+                    </button>
+                  )}
                 </td>
               </tr>
             ))}
           </tbody>
         </table>
+        <p className="tag-note">{SYSTEM_TAG_REASON}</p>
         {confirmDelete ? (
           <fieldset className="tag-confirm">
             <legend className="visually-hidden">태그 삭제 확인</legend>

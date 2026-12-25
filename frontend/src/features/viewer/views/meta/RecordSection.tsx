@@ -167,7 +167,7 @@ export function RecordSection({
           {partial.status === "failed" ? (
             <>
               {" "}
-              <button type="button" className="viewer-button" onClick={partial.retry}>
+              <button type="button" className="button" onClick={partial.retry}>
                 다시 시도
               </button>
             </>

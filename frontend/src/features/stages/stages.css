@@ -130,7 +130,8 @@
 }
 
 .stage-link[aria-current="page"] {
-  background: var(--bg-raised);
+  box-shadow: inset 0 0 0 1px var(--quiet-edge);
+  background: var(--surface-1);
   font-weight: 600;
 }
 
@@ -276,9 +277,13 @@ summary.process-plan-head {
 /* Sections are told apart by space; the page's one framed block is the run / the next step. */
 .stage-section.is-lead {
   padding: var(--space-4);
-  border: 1px solid var(--line);
-  border-radius: var(--radius);
-  background: var(--bg-panel);
+  border: 1px solid var(--quiet-edge);
+  border-radius: var(--radius-lg);
+  background: var(--surface-0);
+}
+
+.stage-section.is-lead .button:not(.primary, :disabled, [aria-disabled="true"]) {
+  background-color: var(--surface-1);
 }
 
 .stage-dl {
@@ -662,4 +667,13 @@ summary.process-plan-head {
 .run-plan-table tr[data-status="queued"] > td:first-child,
 .run-plan-table tr[data-status="skipped"] > td:first-child {
   color: var(--text-muted);
+}
+
+/* A finished step's full bar is not the news of the table; the running one is. */
+.run-plan-table tr:not([data-status="running"]) progress {
+  color: var(--line);
+}
+
+.run-plan-table tr:not([data-status="running"]) progress::-webkit-progress-value {
+  background: var(--line);
 }

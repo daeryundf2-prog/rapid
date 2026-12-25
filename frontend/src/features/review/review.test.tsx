@@ -121,10 +121,10 @@ describe("tag manager dialog", () => {
       .map((row) => row.querySelector("th span span:nth-child(2)")?.textContent);
     // System tags first (their own order), then user tags by Korean collation.
     expect(names.slice(-2)).toEqual(["가 태그", "하 태그"]);
-    // System tags: delete is focusable but disabled with its reason.
-    const systemDelete = within(dialog).getByRole("button", { name: "북마크 태그 삭제" });
-    expect(systemDelete.getAttribute("aria-disabled")).toBe("true");
-    expect(systemDelete.getAttribute("title")).toBe(SYSTEM_TAG_REASON);
+    // System tags have no delete button; the reason is said once, under the table.
+    expect(within(dialog).queryByRole("button", { name: "북마크 태그 삭제" })).toBeNull();
+    expect(within(dialog).getByRole("button", { name: "가 태그 태그 삭제" })).toBeTruthy();
+    expect(within(dialog).getAllByText(SYSTEM_TAG_REASON)).toHaveLength(1);
 
     fireEvent.click(within(dialog).getByTestId("tag-new"));
     const form = within(dialog).getByRole("form", { name: "새 태그" });

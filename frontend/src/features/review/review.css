@@ -33,11 +33,17 @@
 }
 
 .tag-form,
+.tag-note {
+  margin: 0;
+  color: var(--text-muted);
+  font-size: var(--fs-table-aux);
+}
+
 .tag-confirm {
   display: grid;
   gap: var(--space-3);
   padding: var(--space-3);
-  border: 1px solid var(--line);
+  border: 1px solid var(--line-subtle);
   border-radius: var(--radius);
 }
 
@@ -67,7 +73,7 @@
 
 .note-history-item {
   padding: var(--space-2);
-  border-inline-start: 3px solid var(--line);
+  border-inline-start: 3px solid var(--line-subtle);
   background: var(--surface-2);
   border-radius: var(--radius-sm);
 }

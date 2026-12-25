@@ -242,7 +242,7 @@ export function MediaView({ runId, preview, onCopy, onOpenOriginal }: MediaViewP
                       </button>
                       <button
                         type="button"
-                        className="viewer-button"
+                        className="button"
                         onClick={() => copyCue(sidecarIndex + 1, cueIndex + 1)}
                         aria-label={`${cue.start} 구간 인용 복사`}
                       >

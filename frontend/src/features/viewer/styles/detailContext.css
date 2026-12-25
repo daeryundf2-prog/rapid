@@ -23,12 +23,6 @@
   overflow-wrap: anywhere;
 }
 
-.detail-history-toggle {
-  display: inline-flex;
-  align-items: center;
-  gap: var(--space-1);
-}
-
 .detail-position {
   display: inline-flex;
   align-items: center;
@@ -41,11 +35,6 @@
   color: var(--text);
   font-variant-numeric: tabular-nums;
   white-space: nowrap;
-}
-
-.detail-position .viewer-icon-button[aria-disabled="true"] {
-  color: var(--disabled-text);
-  cursor: not-allowed;
 }
 
 .detail-history {

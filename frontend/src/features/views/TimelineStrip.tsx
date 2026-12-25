@@ -105,7 +105,7 @@ export function TimelineStrip({ runId }: { runId: string }) {
         <span>시간 개요를 불러오지 못했습니다.</span>
         <button
           type="button"
-          className="tl-strip-retry"
+          className="button"
           onClick={() => void (histogram.error ? histogram : displayed).refetch()}
         >
           다시 시도

@@ -12,8 +12,6 @@
 .viewer:focus-visible,
 .viewer-panel:focus-visible,
 .viewer-tab:focus-visible,
-.viewer-button:focus-visible,
-.viewer-icon-button:focus-visible,
 .hex-grid:focus-visible,
 .hex-row:focus-visible {
   outline: 2px solid var(--accent);
@@ -63,58 +61,9 @@
   font-size: var(--fs-aux);
 }
 
-/* Buttons ----------------------------------------------------------------- */
-
-.viewer-button,
-.viewer-icon-button {
-  height: var(--row-h);
-  padding: 0 var(--space-2);
-  border: 1px solid var(--quiet-edge);
-  border-radius: var(--radius);
-  background: var(--bg-raised);
-  color: var(--text);
-  font: inherit;
-  font-size: var(--fs-table-aux);
-  cursor: pointer;
-  white-space: nowrap;
-}
-
-/* ←/→ and ⋯: borderless icon buttons (visual-polish §0). */
-.viewer-icon-button {
-  display: inline-flex;
-  align-items: center;
-  justify-content: center;
-  width: 28px;
-  height: 28px;
-  padding: 0;
-  border-color: transparent;
-  background: transparent;
-  color: var(--text-muted);
-}
-
-.viewer-icon-button:hover:not([aria-disabled="true"]),
-.viewer-icon-button[aria-expanded="true"] {
-  background: var(--bg-raised);
-  color: var(--text);
-}
-
-.viewer-button:hover {
-  background: linear-gradient(var(--bg-hover), var(--bg-hover)), var(--bg-raised);
-}
-
-.viewer-button:disabled,
-.viewer-button[aria-disabled="true"] {
-  color: var(--text-muted);
-  border: 1px dashed var(--line);
-  background: transparent;
-  cursor: not-allowed;
-}
-
-.viewer-icon-button[aria-disabled="true"],
-.viewer-icon-button:disabled {
-  color: var(--text-muted);
-  opacity: 0.4;
-  cursor: not-allowed;
+/* The viewer is 440px wide: its buttons sit closer, so their rows do not wrap. */
+.viewer .button {
+  padding-inline: var(--space-2);
 }
 
 /* Header (F20): history · title on the first line (never covered), the verdict buttons on their own
@@ -141,55 +90,17 @@
   order: 2;
 }
 
-.viewer-actions-more .viewer-icon-button {
-  color: var(--text);
-}
-
 .viewer-actions-more {
   margin-inline: auto -4px;
 }
 
-/* One verdict button per key: text + key cap; pressed = filled with the status colour
-   (components/status.css `[data-status-button][aria-pressed]`). */
-.viewer-verdict {
-  display: inline-flex;
-  align-items: center;
-  gap: var(--space-1);
-  height: 28px;
-  /* 6px: the ⋯ menu stays on this line in the 440px viewer. */
-  padding: 0 6px;
-  border: 1px solid var(--quiet-edge);
-  border-radius: var(--radius);
-  background: var(--bg-raised);
-  color: var(--text);
-  font: inherit;
-  font-size: var(--fs-table-aux);
-  white-space: nowrap;
-  cursor: pointer;
-}
-
-.viewer-verdict:hover:not([aria-pressed="true"]):not([aria-disabled="true"]) {
-  background: linear-gradient(var(--bg-hover), var(--bg-hover)), var(--bg-raised);
-}
-
-.viewer-verdict[aria-pressed="true"] {
-  font-weight: 600;
-}
-
-.viewer-verdict[aria-disabled="true"] {
-  border: 1px dashed var(--line);
-  background: transparent;
-  color: var(--text-muted);
-  cursor: not-allowed;
+/* 6px: the ⋯ menu stays on the verdict line in the 440px viewer. */
+.viewer-actions .button {
+  padding-inline: 6px;
 }
 
 .viewer-scope {
   color: var(--text-muted);
   font-size: var(--fs-aux);
   white-space: nowrap;
-}
-
-.viewer-verdict:focus-visible {
-  outline: 2px solid var(--accent);
-  outline-offset: 1px;
 }

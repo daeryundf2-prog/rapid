@@ -3,7 +3,7 @@
   gap: var(--space-3);
   padding: var(--space-3) var(--space-4);
   margin-block-end: var(--space-3);
-  border: 1px solid var(--line);
+  border: 1px solid var(--line-subtle);
   border-radius: var(--radius);
   background: var(--bg-panel);
   min-width: 0;
@@ -44,7 +44,7 @@
 .ps-flow {
   display: grid;
   grid-template-columns: repeat(3, minmax(0, 1fr));
-  gap: var(--space-4);
+  gap: var(--space-5);
   margin: 0;
   padding: 0;
   list-style: none;
@@ -58,9 +58,9 @@
 .ps-step + .ps-step::before {
   content: "→";
   position: absolute;
-  inset-inline-start: calc(-1 * var(--space-4));
+  inset-inline-start: calc(-1 * var(--space-5));
   inset-block-start: 1.6em;
-  width: var(--space-4);
+  width: var(--space-5);
   text-align: center;
   color: var(--text-muted);
 }

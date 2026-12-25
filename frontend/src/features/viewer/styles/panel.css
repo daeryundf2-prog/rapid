@@ -31,7 +31,7 @@
 .viewer-empty kbd,
 .viewer kbd {
   padding: 0 var(--space-1);
-  border: 1px solid var(--line);
+  border: 1px solid var(--line-subtle);
   border-radius: var(--radius-sm);
   background: var(--bg-raised);
   font-family: var(--font-mono);
@@ -79,7 +79,7 @@
 .viewer-pre {
   margin: 0;
   padding: var(--space-2);
-  border: 1px solid var(--line);
+  border: 1px solid var(--line-subtle);
   border-radius: var(--radius-sm);
   background: var(--bg);
   font-family: var(--font-mono);
@@ -142,17 +142,23 @@
 }
 
 .viewer-find-bar label {
-  display: inline-flex;
+  display: flex;
+  flex: 1 1 0;
+  min-width: 200px;
   align-items: center;
   gap: var(--space-2);
 }
 
 .viewer-find-bar input {
+  flex: 1;
   border-color: var(--quiet-edge);
 }
 
-.viewer-find-count {
+.viewer-find-count:not(:empty) {
   min-width: 5em;
+}
+
+.viewer-find-count {
   color: var(--text-muted);
   font-variant-numeric: tabular-nums;
 }

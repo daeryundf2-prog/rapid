@@ -168,7 +168,7 @@ export function ImageView({ runId, preview, onOpenPath, onOpenOriginal }: ImageV
             <p className="viewer-note">OCR·번역은 원본 이미지와 대조한 뒤 인용하세요(검수 서명 필요).</p>
           ) : null}
           {inArchive ? null : (
-            <button type="button" className="viewer-button" onClick={loadQueue} disabled={queue.busy}>
+            <button type="button" className="button" onClick={loadQueue} disabled={queue.busy}>
               {queue.busy ? "대기열 확인 중…" : "폴더 OCR 대기열 확인"}
             </button>
           )}
@@ -224,7 +224,7 @@ export function ImageView({ runId, preview, onOpenPath, onOpenOriginal }: ImageV
               <div className="viewer-row">
                 <button
                   type="button"
-                  className="viewer-button"
+                  className="button"
                   disabled={galleryOffset === 0}
                   onClick={() => setGalleryOffset(Math.max(0, galleryOffset - GALLERY_PAGE))}
                 >
@@ -232,7 +232,7 @@ export function ImageView({ runId, preview, onOpenPath, onOpenOriginal }: ImageV
                 </button>
                 <button
                   type="button"
-                  className="viewer-button"
+                  className="button"
                   disabled={!gallery.data.has_next}
                   onClick={() => setGalleryOffset(gallery.data.next_offset ?? galleryOffset + GALLERY_PAGE)}
                 >

@@ -41,7 +41,7 @@ test("meta view: path buttons and hashes stay monospace at the surrounding size"
   const row = encodeURIComponent("files||/candidates/2||");
   await loadRoute(page, `#/case/${runId}/explore/files?row=${row}&mode=meta`);
   const panel = page.locator("#viewer-panel-meta");
-  const pathButton = panel.locator("button.viewer-button.mono").first();
+  const pathButton = panel.locator("button.button.mono").first();
   const button = await styleOf(pathButton, PROPS);
   expect(button["font-family"]).toMatch(/^"?JetBrains Mono/);
   expect(pick(button, ["font-size", "background-color", "border-top-width"])).toEqual({

@@ -113,9 +113,9 @@
 .case-tree-marker {
   flex: none;
   padding-inline: var(--space-1);
-  border: 1px solid var(--accent);
-  border-radius: var(--radius);
-  color: var(--accent);
+  border-radius: var(--radius-sm);
+  background: var(--surface-2);
+  color: var(--text-muted);
   font-size: var(--fs-aux);
 }
 
@@ -124,7 +124,6 @@
 .case-tree-item .badge {
   height: auto;
   padding: 0;
-  border-radius: 0;
   background: none;
   color: var(--text-muted);
   font-size: var(--fs-aux);

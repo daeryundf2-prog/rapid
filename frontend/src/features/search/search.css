@@ -86,7 +86,7 @@
   gap: var(--space-1);
   min-width: 0;
   padding: 0 var(--space-1) 0 var(--space-2);
-  border-radius: var(--radius-sm) 0 0 var(--radius-sm);
+  border-radius: var(--radius-sm);
 }
 
 .search-chip.chip > .chip-remove {
@@ -94,7 +94,7 @@
   justify-content: center;
   width: var(--search-chip-h);
   margin: 0;
-  border-radius: 0 var(--radius-sm) var(--radius-sm) 0;
+  border-radius: var(--radius-sm);
   color: var(--text-muted);
 }
 

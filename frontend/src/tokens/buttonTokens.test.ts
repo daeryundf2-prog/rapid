@@ -16,13 +16,7 @@ describe("shared button tokens", () => {
       const alias = /^var\((--[\w-]+)\)$/.exec(value);
       return alias?.[1] ? color(alias[1]) : value;
     }
-    for (const foreground of [
-      "--button-delete-edge",
-      "--button-review-edge",
-      "--focus",
-      "--text",
-      "--disabled-text",
-    ]) {
+    for (const foreground of ["--button-delete-edge", "--focus", "--text", "--disabled-text"]) {
       for (const background of ["--surface-0", "--surface-1", "--surface-2", "--surface-3"]) {
         expect(
           contrast(color(foreground), color(background)),

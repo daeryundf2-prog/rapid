@@ -142,6 +142,7 @@ button.dash-briefing-text {
   min-width: 0;
   margin-block-end: var(--space-5);
   padding: var(--space-4);
+  border: 1px solid var(--quiet-edge);
   background: var(--surface-0);
   border-radius: var(--radius-lg);
 }
@@ -530,7 +531,7 @@ textarea.dash-input {
   grid-template-columns: 1fr auto;
   gap: 0 var(--space-2);
   padding-block-end: var(--space-1);
-  border-block-end: 1px solid var(--line);
+  border-block-end: 1px solid var(--line-subtle);
 }
 
 .dash-memo-meta {

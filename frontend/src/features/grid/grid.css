@@ -25,28 +25,8 @@
   container: grid-frame / inline-size;
 }
 
-.grid-colmenu-button {
+.grid-colmenu > .icon-btn {
   position: relative;
-  display: inline-flex;
-  align-items: center;
-  justify-content: center;
-  gap: var(--space-1);
-  width: var(--control-h);
-  height: var(--control-h);
-  padding: 0;
-  border: 0;
-  border-radius: var(--radius);
-  background: transparent;
-  color: var(--text-muted);
-  font: inherit;
-  font-size: var(--fs-table-aux);
-  cursor: pointer;
-}
-
-.grid-colmenu-button:hover,
-.grid-colmenu-button[aria-expanded="true"] {
-  background: var(--bg-raised);
-  color: var(--text);
 }
 
 .grid-colmenu-popover {

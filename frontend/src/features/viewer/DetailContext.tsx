@@ -171,7 +171,7 @@ export function DetailContext({ row, runId }: { row: GridRow; runId: string }) {
         {historyTarget && !neverJudged ? (
           <button
             type="button"
-            className="viewer-button detail-history-toggle"
+            className="button"
             aria-expanded={open}
             aria-controls={open ? historyId : undefined}
             onClick={() => setOpen(!open)}
@@ -258,7 +258,7 @@ function StepButton(props: {
   return (
     <button
       type="button"
-      className="viewer-icon-button"
+      className="icon-btn sm"
       aria-label={props.label}
       aria-disabled={props.reason ? true : undefined}
       aria-describedby={props.reason ? reasonId : undefined}

@@ -106,7 +106,7 @@ export function TextLines({ text, terms, label, partial = false, wholeFile }: Te
         </span>
         <button
           type="button"
-          className="viewer-button"
+          className="button"
           data-testid="text-find-prev"
           disabled={!found.total}
           onClick={() => step(-1)}
@@ -115,7 +115,7 @@ export function TextLines({ text, terms, label, partial = false, wholeFile }: Te
         </button>
         <button
           type="button"
-          className="viewer-button"
+          className="button"
           data-testid="text-find-next"
           disabled={!found.total}
           onClick={() => step(1)}
@@ -146,7 +146,7 @@ export function TextLines({ text, terms, label, partial = false, wholeFile }: Te
         ))}
       </pre>
       {lines.length > limit ? (
-        <button type="button" className="viewer-button" onClick={() => setShown(limit + LINE_WINDOW)}>
+        <button type="button" className="button" onClick={() => setShown(limit + LINE_WINDOW)}>
           더 보기 ({Math.min(LINE_WINDOW, lines.length - limit).toLocaleString("ko-KR")}줄 더 · 전체{" "}
           {lines.length.toLocaleString("ko-KR")}줄)
         </button>
@@ -271,7 +271,7 @@ export function SourceView({ runId, preview, terms, onOpenHex }: SourceViewProps
           <p className="viewer-note">
             미리보기는 처음 {(preview.text ?? "").length.toLocaleString("ko-KR")}자만 표시합니다.
           </p>
-          <button type="button" className="viewer-button" onClick={loadMore} disabled={loadState.busy}>
+          <button type="button" className="button" onClick={loadMore} disabled={loadState.busy}>
             {loadState.busy ? "불러오는 중…" : "더 보기 (최대 2 MB)"}
           </button>
         </div>

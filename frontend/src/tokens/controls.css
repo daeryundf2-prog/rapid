@@ -330,6 +330,11 @@ input[type="radio"]:disabled:checked {
   box-shadow: inset 0 0 0 1px currentColor;
 }
 
+/* A path or an offset as a button: `font: inherit` above must not undo .mono. */
+.button.mono {
+  font-family: var(--font-mono);
+}
+
 .button.roomy {
   height: var(--control-h-roomy);
   padding: 0 var(--space-4);
@@ -370,8 +375,7 @@ input[type="radio"]:disabled:checked {
   box-shadow: inset 0 0 0 1px currentColor;
 }
 
-/* A quiet outline for destructive commands. Exclusion retains its grey verdict
-   colour (and the existing selected chip fill). */
+/* A quiet outline for destructive commands. */
 .button:is(.danger, [data-command="case.delete"]):where(:not(:disabled, [aria-disabled="true"])) {
   border-color: var(--button-delete-edge);
   background: var(--surface-1);
@@ -380,12 +384,6 @@ input[type="radio"]:disabled:checked {
 
 .button:is(.danger, [data-command="case.delete"]):hover:where(:not(:disabled, [aria-disabled="true"])) {
   background: var(--surface-2);
-}
-
-.button:is([data-command="review.undo"], [data-command$=".excluded"], [data-status-button="excluded"]):where(
-  :not(:disabled, [aria-disabled="true"], [aria-pressed="true"])
-) {
-  border-color: var(--button-review-edge);
 }
 
 /* Toggle buttons (aria-pressed) — status toggles keep status.css's fill. */
@@ -409,7 +407,9 @@ input[type="radio"]:disabled:checked {
   color: var(--text-muted);
 }
 
-.icon-btn:hover:where(:not(:disabled, [aria-disabled="true"])) {
+.icon-btn:hover:where(:not(:disabled, [aria-disabled="true"])),
+.icon-btn[aria-expanded="true"] {
+  background: var(--surface-2);
   color: var(--text);
 }
 

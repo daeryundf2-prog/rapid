@@ -103,7 +103,7 @@ export function ArchiveView({ runId, preview, onOpenPath }: ArchiveViewProps) {
         <button
           data-testid="archive-view.button.narrow"
           type="button"
-          className="viewer-button"
+          className="button"
           aria-pressed={kind === ""}
           onClick={() => narrow({ kind: "" })}
         >
@@ -116,7 +116,7 @@ export function ArchiveView({ runId, preview, onOpenPath }: ArchiveViewProps) {
               data-testid="archive-view.button.narrow-2"
               key={id}
               type="button"
-              className="viewer-button"
+              className="button"
               aria-pressed={kind === id}
               onClick={() => narrow({ kind: kind === id ? "" : id })}
             >
@@ -142,7 +142,7 @@ export function ArchiveView({ runId, preview, onOpenPath }: ArchiveViewProps) {
               <button
                 data-testid="archive-view.button.set-offset"
                 type="button"
-                className="viewer-button"
+                className="button"
                 disabled={offset === 0}
                 onClick={() => setOffset(Math.max(0, offset - ARCHIVE_PAGE))}
               >
@@ -151,7 +151,7 @@ export function ArchiveView({ runId, preview, onOpenPath }: ArchiveViewProps) {
               <button
                 data-testid="archive-view.button.set-offset-2"
                 type="button"
-                className="viewer-button"
+                className="button"
                 disabled={!hasNext}
                 onClick={() => setOffset(offset + ARCHIVE_PAGE)}
               >

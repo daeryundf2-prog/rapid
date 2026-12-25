@@ -647,17 +647,6 @@
   gap: var(--space-2);
 }
 
-.tl-strip-retry {
-  font: inherit;
-  font-size: var(--fs-table-aux);
-  color: var(--text);
-  background: var(--surface-0);
-  border: 1px solid var(--line);
-  border-radius: var(--radius);
-  padding: 2px var(--space-2);
-  cursor: pointer;
-}
-
 /* The bar waiting for its second end (keyboard range selection). */
 .tl-strip-col[data-anchor] {
   outline: var(--focus-width) solid var(--accent);

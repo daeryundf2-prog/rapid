@@ -187,7 +187,7 @@ export function ViewerToolbar({
       <DisabledReason key={action} reason={reason}>
         <button
           type="button"
-          className="viewer-verdict"
+          className="button"
           data-command={command.id}
           data-status-button={action}
           aria-pressed={pressed}
@@ -344,7 +344,7 @@ export function ViewerToolbar({
           <MenuButton
             label="더보기"
             items={menuItems()}
-            triggerClassName="viewer-icon-button"
+            triggerClassName="icon-btn sm"
             onDisabled={(reason) => announce(reason)}
             testId="viewer-actions-menu"
           >

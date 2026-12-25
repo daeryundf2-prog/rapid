@@ -14,7 +14,7 @@
   align-items: center;
   height: 20px;
   padding: 0 var(--space-2);
-  border: 1px solid var(--line);
+  border: 1px solid var(--line-subtle);
   border-radius: var(--radius-sm);
   background: var(--bg-raised);
   color: var(--text);
@@ -67,7 +67,7 @@
    fill them, one wrapping line above the table. Each column name re-shows its column. */
 .grid-colnote {
   margin: 0;
-  padding: 0 var(--space-2);
+  padding: var(--space-1) var(--space-2);
   font-size: var(--fs-table-aux);
   color: var(--text-muted);
 }
@@ -97,7 +97,7 @@
   text-overflow: ellipsis;
   white-space: nowrap;
   background: transparent;
-  border: 1px solid var(--line);
+  border: 1px solid var(--line-subtle);
   border-radius: var(--radius-sm);
   color: var(--text);
   font: inherit;
@@ -344,7 +344,7 @@
   overflow: hidden;
   text-overflow: ellipsis;
   padding: 0 var(--space-1);
-  border: 1px solid var(--line);
+  border: 1px solid var(--line-subtle);
   border-radius: var(--radius-sm);
   color: var(--text-muted);
   font-size: var(--fs-aux);
