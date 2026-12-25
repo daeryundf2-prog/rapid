@@ -89,12 +89,21 @@ export function useRangeSelection({
     (anchor: number, end: number, base: readonly string[] = []) => {
       anchorRef.current = anchor;
       const span = Math.abs(end - anchor) + 1;
+      const step = Math.sign(end - anchor) || 1;
+      // WHY: the cap bounds evidence pages still to fetch, not rows already in memory; Shift-click over 6,000 loaded rows must select all 6,000, so count the rows the span still lacks (stop once past the cap).
+      let missing = 0;
+      for (let i = anchor; missing <= RANGE_LOAD_CAP_ROWS && i !== end + step; i += step) {
+        if (!getDisplayRow(i)) missing += 1;
+      }
       // Load what the range covers, up to a cap: Shift+End on a million rows must not queue
       // hundreds of page requests. The selection follows as the pages arrive.
-      const loadable = Math.min(span, RANGE_LOAD_CAP_ROWS);
-      const target = anchor + Math.sign(end - anchor) * (loadable - 1);
+      const loadable = missing > RANGE_LOAD_CAP_ROWS ? RANGE_LOAD_CAP_ROWS : span;
+      const target = anchor + step * (loadable - 1);
       const keys = rangeKeys(anchor, target);
       setSelectionKeys([...new Set([...base, ...keys])]);
+      const complete = keys.length >= loadable;
+      // WHY: every row of the uncapped span is in memory, so no evidence page is left to load and nothing to explain.
+      if (complete && loadable === span) return;
       const owner = Symbol("range selection");
       pendingRange.current = {
         anchor,
@@ -102,23 +111,18 @@ export function useRangeSelection({
         base,
         applied: useGridLocalStore.getState().selectedKeys,
         owner,
-        complete: keys.length >= loadable,
+        complete,
       };
       ensureRange(Math.min(anchor, target), Math.max(anchor, target));
       // Keep the range explanation audible before BatchBar reports the loaded selection.
-      if (loadable < span) {
-        announce(`범위가 커서 ${loadable.toLocaleString("ko-KR")}행까지 불러와 선택합니다`, {
-          hold: "range",
-          politeOwner: owner,
-        });
-      } else if (keys.length < loadable) {
-        announce(`범위 ${loadable.toLocaleString("ko-KR")}행의 목록을 불러오는 중입니다`, {
-          hold: "range",
-          politeOwner: owner,
-        });
-      }
+      announce(
+        loadable < span
+          ? `범위가 커서 ${loadable.toLocaleString("ko-KR")}행까지 불러와 선택합니다`
+          : `범위 ${loadable.toLocaleString("ko-KR")}행의 목록을 불러오는 중입니다`,
+        { hold: "range", politeOwner: owner },
+      );
     },
-    [ensureRange, rangeKeys, setSelectionKeys, anchorRef, pendingRange],
+    [ensureRange, getDisplayRow, rangeKeys, setSelectionKeys, anchorRef, pendingRange],
   );
 
   const moveFocus = useCallback(

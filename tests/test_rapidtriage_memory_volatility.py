@@ -252,10 +252,22 @@ class MemoryDumpScanBoundsTests(unittest.TestCase):
         self.assertEqual(details["bitlocker_key_scan_ranges"], [{"start": 0, "end": len(blob)}])
 
     def test_bin_names_match_hints_as_whole_words(self) -> None:
-        for name in ("program.bin", "parameters.bin", "frame.bin", "telegram_cache.bin"):
+        for name in ("program.bin", "parameters.bin", "frame.bin", "telegram_cache.bin", "TelegramCache.bin", "ProgramData.bin"):
             with self.subTest(name=name):
                 self.assertFalse(is_memory_dump_candidate(Path(name)))
-        for name in ("ram.bin", "WIN10_RAM_2024.bin", "memorydump.bin", "host-memdump.bin", "dump.bin"):
+        for name in (
+            "ram.bin",
+            "WIN10_RAM_2024.bin",
+            "memorydump.bin",
+            "RAMdump.bin",
+            "host-memdump.bin",
+            "dump.bin",
+            "PhysicalMemory.bin",
+            "MemoryImage.bin",
+            "RamCapture.bin",
+            "CrashDump.bin",
+            "CoreDump.bin",
+        ):
             with self.subTest(name=name):
                 self.assertTrue(is_memory_dump_candidate(Path(name)))
 

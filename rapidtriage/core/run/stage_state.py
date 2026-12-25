@@ -10,6 +10,7 @@ from pathlib import Path
 from ..approved_inputs import FileIdentity
 from ..extract import DEFAULT_EXTRACT_MANIFEST_NAME
 from ..files import DEFAULT_KNOWN_GOOD_MAX_HASH_BYTES
+from ..incremental import EvidenceDeltaContext
 from ..provider_progress import stage_control
 from ..rules import RuleSet
 from .checkpoints import record_run_checkpoint
@@ -118,6 +119,8 @@ class StageState:
     reused_decoder_history: dict[str, object] = field(default_factory=dict)
     delta_applied_outputs: set[str] = field(default_factory=set)
     checkpoints: list[dict[str, object]] = field(default_factory=list)
+    # WHY: the delta scope this run copied the changed evidence into is removed when the run ends.
+    delta_scope: EvidenceDeltaContext | None = None
 
     def finish(self, stage: str, details: Mapping[str, object] | None = None) -> None:
         self.record_memory_cap(stage)

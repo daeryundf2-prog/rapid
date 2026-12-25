@@ -24,6 +24,11 @@ from dashcam_tools import ingest, report
 from dashcam_tools import stt as dc_stt
 from rapidtriage import __version__
 from rapidtriage.cli import main, runops
+from rapidtriage.core.incremental import (
+    EvidenceDeltaContext,
+    materialize_delta_scope,
+    remove_delta_scope,
+)
 
 REPO_ROOT = Path(__file__).resolve().parents[1]
 CAMERA_TIME = dt.datetime(2026, 1, 1, 10, 10, 10)
@@ -203,12 +208,22 @@ class DashcamIngestTests(unittest.TestCase):
         self.assertEqual(len(renamed), 1)
 
 
+def load_kakaotalk_script():
+    spec = importlib.util.spec_from_file_location("kakaotalk_zip_to_report", REPO_ROOT / "scripts" / "kakaotalk_zip_to_report.py")
+    assert spec is not None and spec.loader is not None
+    module = importlib.util.module_from_spec(spec)
+    spec.loader.exec_module(module)
+    return module
+
+
+def delta_context(scope_root: Path, source_root: Path) -> EvidenceDeltaContext:
+    empty: frozenset[str] = frozenset()
+    return EvidenceDeltaContext(scope_root, source_root, 0, empty, empty, empty, empty, True, True, (), {})
+
+
 class EvidenceStagingTests(unittest.TestCase):
     def test_kakaotalk_single_file_staging_never_links_the_evidence(self) -> None:
-        spec = importlib.util.spec_from_file_location("kakaotalk_zip_to_report", REPO_ROOT / "scripts" / "kakaotalk_zip_to_report.py")
-        assert spec is not None and spec.loader is not None
-        module = importlib.util.module_from_spec(spec)
-        spec.loader.exec_module(module)
+        module = load_kakaotalk_script()
         with tempfile.TemporaryDirectory() as tmp_dir:
             evidence = Path(tmp_dir) / "NTUSER.DAT"
             evidence.write_bytes(b"regf")
@@ -216,6 +231,66 @@ class EvidenceStagingTests(unittest.TestCase):
             staged = Path(tmp_dir) / "stage" / evidence.name
             module.stage_single_evidence_file(evidence, staged)
             self.assertEqual((evidence.stat().st_nlink, staged.read_bytes()), (1, b"regf"))
+
+    def test_kakaotalk_single_file_over_the_copy_limit_is_reported_as_not_analyzed(self) -> None:
+        module = load_kakaotalk_script()
+        with tempfile.TemporaryDirectory() as tmp_dir:
+            evidence = Path(tmp_dir) / "chatLogs_1.edb"
+            evidence.write_bytes(b"0123456789")
+            errors = io.StringIO()
+            argv = ["kakaotalk_zip_to_report.py", str(evidence), "--output-dir", str(Path(tmp_dir) / "out")]
+            with (
+                patch.object(module, "SINGLE_FILE_COPY_LIMIT_BYTES", 4),
+                patch("sys.argv", argv),
+                contextlib.redirect_stderr(errors),
+                self.assertRaises(SystemExit) as stop,
+            ):
+                module.main()
+            self.assertFalse((Path(tmp_dir) / "out").exists())
+        self.assertEqual(stop.exception.code, 2)
+        self.assertIn("was NOT analyzed", errors.getvalue())
+        self.assertIn("Pass the folder that holds it", errors.getvalue())
+
+    def test_a_copy_that_fails_midway_leaves_nothing_in_the_delta_scope(self) -> None:
+        def broken_copy(source: Path, destination: Path) -> None:
+            Path(destination).write_bytes(Path(source).read_bytes()[:2])
+            raise OSError("disk full")
+
+        with tempfile.TemporaryDirectory() as tmp_dir:
+            source_root = Path(tmp_dir) / "evidence"
+            source_root.mkdir()
+            (source_root / "note.txt").write_text("evidence bytes", encoding="utf-8")
+            scope = Path(tmp_dir) / "out" / "incremental-delta-scope"
+            with patch("rapidtriage.core.incremental.shutil.copy2", side_effect=broken_copy):
+                manifest = materialize_delta_scope(source_root, scope, ["note.txt"])
+            self.assertFalse((scope / "note.txt").exists())
+        self.assertEqual((manifest["file_count"], manifest["skipped"]), (0, [{"relative_path": "note.txt", "reason": "copy-failed"}]))
+
+    def test_a_scope_folder_holding_the_evidence_is_never_deleted(self) -> None:
+        with tempfile.TemporaryDirectory() as tmp_dir:
+            scope = Path(tmp_dir) / "out" / "incremental-delta-scope"
+            evidence = scope / "case"
+            evidence.mkdir(parents=True)
+            (evidence / "note.txt").write_text("evidence", encoding="utf-8")
+            with self.assertRaises(ValueError):
+                materialize_delta_scope(evidence, scope, ["note.txt"])
+            remove_delta_scope(delta_context(scope, evidence))
+            self.assertTrue((evidence / "note.txt").is_file())
+
+    def test_a_run_without_a_delta_leaves_the_scope_folder_alone(self) -> None:
+        with tempfile.TemporaryDirectory() as tmp_dir:
+            root = Path(tmp_dir) / "case-root"
+            root.mkdir()
+            (root / "note.txt").write_text("invoice evidence", encoding="utf-8")
+            output_dir = Path(tmp_dir) / "run-out"
+            argv = ["run", str(root), "--mode", "fraud", "--output-dir", str(output_dir)]
+            with contextlib.redirect_stdout(io.StringIO()), contextlib.redirect_stderr(io.StringIO()):
+                self.assertEqual(main(argv), 0)
+                kept = output_dir / "incremental-delta-scope" / "kept.txt"
+                kept.parent.mkdir()
+                kept.write_text("not this run's scope", encoding="utf-8")
+                self.assertEqual(main([*argv, "--resume"]), 0)
+            self.assertTrue(kept.is_file())
 
 
 @unittest.skipIf(os.name == "nt" or shutil.which("sh") is None, "the POSIX start script")

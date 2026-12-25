@@ -14,6 +14,7 @@ resolved root.
 """
 from __future__ import annotations
 
+import contextlib
 import datetime as dt
 import hashlib
 import json
@@ -53,6 +54,7 @@ __all__ = [
     "qualify_legacy_delta_report",
     "remove_delta_scope",
     "rewrite_scoped_paths",
+    "scope_holds_source",
 ]
 
 EVIDENCE_DELTA_MANIFEST_NAME = "rapidtriage-run-evidence-delta.json"
@@ -254,10 +256,13 @@ def materialize_delta_scope(
     so artifact collectors scanning the scope root never ingest the manifest.
     """
     scope_dir = scope_dir.expanduser().resolve()
+    source_root = source_root.expanduser().resolve()
+    if scope_holds_source(scope_dir, source_root):
+        # WHY: the rmtree below would delete the evidence itself when the input root lies in the scope folder.
+        raise ValueError(f"the evidence root {source_root} lies inside the delta scope folder {scope_dir}")
     if scope_dir.exists():
         shutil.rmtree(scope_dir)
     scope_dir.mkdir(parents=True, exist_ok=True)
-    source_root = source_root.expanduser().resolve()
     entries: list[dict[str, object]] = []
     skipped: list[dict[str, str]] = []
     truncated = False
@@ -280,6 +285,10 @@ def materialize_delta_scope(
         try:
             shutil.copy2(source, destination)
         except OSError:
+            # WHY: a copy that failed midway leaves a truncated file the collectors would read and report under
+            # the real evidence path while the manifest says copy-failed.
+            with contextlib.suppress(OSError):
+                destination.unlink(missing_ok=True)
             skipped.append({"relative_path": str(relative_path), "reason": "copy-failed"})
             continue
         # WHY: The rebuilt scope path repeats the previous resume's path, size and mtime (copy2 of an mtime-preserving
@@ -311,11 +320,20 @@ def materialize_delta_scope(
     return manifest
 
 
-def remove_delta_scope(output_dir: Path) -> None:
-    """Delete the run's copy of the changed evidence; the merged rows already point back to the source root."""
+def scope_holds_source(scope_dir: Path, source_root: Path) -> bool:
+    """Whether the evidence root is the delta scope folder or lies below it."""
+    scope = scope_dir.expanduser().resolve()
+    source = source_root.expanduser().resolve()
+    return source == scope or scope in source.parents
+
+
+def remove_delta_scope(context: EvidenceDeltaContext) -> None:
+    """Delete the copy of the changed evidence this run made; the merged rows already point back to the source root."""
+    if scope_holds_source(context.scope_root, context.source_root):
+        return
     # WHY: the scope held a full copy of every changed evidence file until the next resume replaced it; a busy file left
     # behind (Windows) is scratch the next delta run deletes before copying again.
-    shutil.rmtree(Path(output_dir) / EVIDENCE_DELTA_SCOPE_DIR_NAME, ignore_errors=True)
+    shutil.rmtree(context.scope_root, ignore_errors=True)
 
 
 def _normalize_relative(path: str) -> str:

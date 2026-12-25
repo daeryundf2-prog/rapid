@@ -251,6 +251,7 @@ def run_triage_mode(
             )
 
         earlier_records: dict[Path, tuple[int, int, int]] | None = None
+        stage_state = StageState(progress, record_memory_cap, RunPaths(output_dir))
         try:
             record_memory_cap("prepare")
             feed_identities: dict[Path, FileIdentity] = {}
@@ -315,7 +316,7 @@ def run_triage_mode(
                         e01_partition_start_sector=e01_partition_start_sector,
                         source_image=source_image,
                     ),
-                    state=StageState(progress, record_memory_cap, RunPaths(output_dir)),
+                    state=stage_state,
                     memory_cap_stage_checks=memory_cap_stage_checks,
                     stage_reuse_blocked=stage_reuse_blocked,
                     live_output=live_output,
@@ -328,7 +329,9 @@ def run_triage_mode(
             progress.fail(exc)
             raise
         finally:
-            remove_delta_scope(output_dir)
+            # WHY: only an evidence delta scope this run copied is removed; a run without a delta must not touch that folder name.
+            if stage_state.delta_scope is not None:
+                remove_delta_scope(stage_state.delta_scope)
         control_watcher.stop()
         # The status follows plan.outcome (a cancel_all after the report stage started is rejected).
         progress.finish()

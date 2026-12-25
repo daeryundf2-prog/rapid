@@ -2716,7 +2716,8 @@
   every indicator type instead of the planned ranges. **Output change:** new
   `bitlocker_key_scan_ranges`.
 - `.bin` files are memory-dump candidates only when a name hint is a whole word
-  of the name (`ram.bin`, `memorydump.bin`), no longer `program.bin`,
+  of the name, CamelCase words included (`ram.bin`, `memorydump.bin`,
+  `PhysicalMemory.bin`, `CrashDump.bin`), no longer `program.bin`,
   `parameters.bin` or `telegram_cache.bin`.
 - macOS login/background item bookmarks on another volume no longer double the
   mount point (`/Volumes/Tools/Volumes/Tools/Agent.app`): bookmark tag 0x1004
@@ -2733,9 +2734,12 @@
 - `dashcam-stt` names transcripts and kept WAVs by the path below `--dir`, so two cards' `DCIM/0001.mp4` no
   longer overwrite each other's transcript. **Output change:** outputs sit in the matching subfolders and kept
   WAVs are named `<video name>.wav`.
-- Evidence is no longer hard-linked: `kakaotalk_zip_to_report.py` copies a single evidence file and `run --resume`
-  copies changed files into `incremental-delta-scope`, which the run now removes when it ends. A link changed the
-  evidence's link count and ctime. **Output change:** scope manifest entries carry `link_kind: "copy"`.
+- Evidence is no longer hard-linked (a link changed its link count and ctime). `kakaotalk_zip_to_report.py` copies a
+  single evidence file; one over the 512 MiB copy limit stops with "was NOT analyzed" and the advice to pass its
+  folder, instead of an empty report. `run --resume` copies changed files into `incremental-delta-scope`; a file
+  whose copy fails midway is removed, the run removes the scope it copied when it ends, and an evidence root inside
+  that folder gets a full recollection instead of a delta. **Output change:** scope manifest entries carry
+  `link_kind: "copy"`.
 - `source-read --json` and `source-search --json` print only the JSON; the "Saved …" lines are text-mode only.
 - The start scripts run `doctor --strict`, so an error-level doctor result stops them before the web server starts.
 - Ctrl+C during a run's output check (before its progress exists) is applied once the run starts, instead of
@@ -2788,8 +2792,9 @@
   locator instead of their page position, which named another indicator.
 - The grid row menu's verdict acts on the selection its heading names (선택 n건 · m건 숨김); a filter that hid all but
   one ticked row no longer sent the verdict to the viewer's row.
-- Shift-click over pages not yet loaded loads and selects the whole span (up to 5,000 rows), as Shift+End does,
-  instead of only the loaded pages.
+- Shift-click over pages not yet loaded loads and selects the whole span, as Shift+End does, instead of only the
+  loaded pages. The 5,000-row cap of a Shift range applies only when more than 5,000 rows still have to be loaded:
+  a span of rows already in memory is selected whole, with no "범위가 커서" announcement.
 - "다음 페이지 불러오기" after a jump to the end loads the lowest missing page; it did nothing once the loaded pages
   had a gap.
 - R/X/I/B in the viewer window marks the row it shows, not the rows ticked in the main grid.

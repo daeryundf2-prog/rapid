@@ -13,6 +13,7 @@ from ..incremental import (
     EvidenceDeltaContext,
     build_evidence_delta,
     materialize_delta_scope,
+    scope_holds_source,
 )
 from ..input_root import InputRoot
 from .incremental_indexing import (
@@ -135,6 +136,8 @@ def prove_run_input(
             options=options,
             output_dir=state.paths.output_dir,
         )
+        # WHY: the pipeline deletes the evidence delta scope this run copied when the run ends, and only that one.
+        state.delta_scope = delta_context
     return InputProof(
         evidence_identity=evidence_identity,
         fingerprint=current,
@@ -208,6 +211,13 @@ def _plan_evidence_delta(
         for record in current.get("files") or []
         if isinstance(record, Mapping) and record.get("relative_path") in delta_paths
     )
+    if delta.get("usable") and scope_holds_source(output_dir / EVIDENCE_DELTA_SCOPE_DIR_NAME, fingerprint_root):
+        # WHY: rebuilding the scope empties its folder first, which would delete evidence stored inside it.
+        delta["usable"] = False
+        delta["blockers"] = [
+            *(delta.get("blockers") or []),
+            "evidence root lies inside the delta scope folder; full recollection",
+        ]
     if not delta.get("usable"):
         return delta, None
     blockers = [str(item) for item in delta.get("blockers") or []]

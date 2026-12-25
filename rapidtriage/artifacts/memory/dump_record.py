@@ -98,8 +98,10 @@ def is_memory_dump_candidate(path: Path) -> bool:
         return True
     if suffix not in MEMORY_DUMP_GENERIC_SUFFIXES:
         return False
-    lowered_name = path.name.lower()
-    return any(MEMORY_DUMP_NAME_TOKEN_RE.fullmatch(token) for token in re.findall(r"[a-z]+", lowered_name))
+    # WHY: evidence names: acquisition tools also write CamelCase names (PhysicalMemory.bin, RamCapture.bin,
+    # CrashDump.bin) whose words only show before lowercasing; lowercase letter runs keep 'RAMdump' and 'memorydump'.
+    words = re.findall(r"[A-Z]?[a-z]+|[A-Z]+(?![a-z])", path.name) + re.findall(r"[a-z]+", path.name.lower())
+    return any(MEMORY_DUMP_NAME_TOKEN_RE.fullmatch(word.lower()) for word in words)
 
 
 def classify_memory_file(path: Path) -> str:
