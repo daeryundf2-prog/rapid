@@ -80,6 +80,7 @@ class EwfAdapter:
             limitations=[
                 "Direct E01/Ex01 support orchestrates libewf and Sleuth Kit rather than native commercial-grade parsing.",
                 "Deleted/corrupt records, encrypted volumes, and malformed images require independent validation.",
+                "The extraction does not show that all deleted files were recovered.",
             ],
             fallback_guidance=[
                 "Use a write-blocked/read-only forensic mount or vendor export if direct tools are unavailable or fail.",

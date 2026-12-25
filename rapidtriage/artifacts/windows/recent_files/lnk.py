@@ -8,6 +8,7 @@ from pathlib import Path
 
 from ..._shared import file_hashes, filetime_to_iso, flag_names
 from .constants import (
+    LINK_USER_LIMITATION,
     LNK_CLSID,
     LNK_EXTRA_DATA_SIGNATURES,
     LNK_FILE_ATTRIBUTE_NAMES,
@@ -50,6 +51,7 @@ def parse_lnk_metadata(path: Path, artifact_type: str = "recent-shortcut") -> di
     if metadata["lnk_parse_status"] == "parsed":
         metadata["lnk_field_offsets"] = lnk_field_offsets(metadata["extra_data_blocks"])
         metadata["legal_limitations"] = [
+            LINK_USER_LIMITATION,
             "Target times are link metadata; they do not show that the target file still exists.",
             "Property stores of shell items and of the PropertyStoreDataBlock are not fully decoded.",
             f"At most {MAX_LNK_EXTRA_DATA_BLOCKS} ExtraData blocks and {MAX_LNK_SHELL_ITEMS} shell items are read.",

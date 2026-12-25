@@ -57,7 +57,7 @@ class RapidTriageEvidenceAdapterTests(unittest.TestCase):
                 self.assertIn("windows_hint", row)
             self.assertEqual(result["segment_set_profile"]["segment_count"], 1)
 
-            self.assertTrue(result["limitations"])
+            self.assertIn("The extraction does not show that all deleted files were recovered.", result["limitations"])
             self.assertTrue(result["fallback_guidance"])
 
     def test_e01_identify_exposes_failure_guidance_when_tools_missing(self) -> None:

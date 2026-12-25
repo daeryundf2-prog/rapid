@@ -234,9 +234,13 @@ def collect_mail_container(
             return source
         blob, source_hashes = source.read(), source.hashes
     source_hashes = dict(source_hashes)
-    emails = sorted({item.decode("ascii", errors="ignore") for item in EMAIL_RE.findall(blob)})[:MAX_CONTAINER_CANDIDATES]
-    subjects = sorted({decode_bytes(item) for item in SUBJECT_RE.findall(blob) if decode_bytes(item)})[:MAX_CONTAINER_CANDIDATES]
-    strings = bounded_strings(blob)[:MAX_CONTAINER_CANDIDATES]
+    found = {
+        "email": sorted({item.decode("ascii", errors="ignore") for item in EMAIL_RE.findall(blob)}),
+        "subject": sorted({decode_bytes(item) for item in SUBJECT_RE.findall(blob) if decode_bytes(item)}),
+        "string": bounded_strings(blob),
+    }
+    found_counts = {kind: len(values) for kind, values in found.items()}
+    emails, subjects, strings = (values[:MAX_CONTAINER_CANDIDATES] for values in found.values())
     suffix = path.suffix.lower()
     source_format = "msg" if suffix in MSG_SUFFIXES else suffix.lstrip(".")
     mapi_profile = mapi_container_review_profile(
@@ -263,8 +267,11 @@ def collect_mail_container(
             "email_candidates": emails,
             "subject_candidates": subjects,
             "string_candidates": strings,
+            **{f"{kind}_candidates_found": count for kind, count in found_counts.items()},
+            "container_candidate_limit": MAX_CONTAINER_CANDIDATES,
+            "container_candidates_truncated": max(found_counts.values()) > MAX_CONTAINER_CANDIDATES,
             **({"mapi_container_review_profile": mapi_profile} if mapi_profile else {}),
-            "legal_limitations": container_limitations(source_format),
+            "legal_limitations": container_limitations(source_format, found_counts),
             "risk_flags": ["mailbox-container-candidate"] + (["email-address-candidates"] if emails else []),
         },
     )

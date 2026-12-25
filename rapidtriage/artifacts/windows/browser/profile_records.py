@@ -14,9 +14,12 @@ from .ai_transcript import (
     summarize_ai_conversation_sources,
 )
 from .constants import (
+    AI_STORAGE_READ_LIMITATION,
     AI_TRANSCRIPT_LIMITATIONS,
     BROWSER_PRIVACY_WARNING,
     BROWSER_SECRET_HANDLING_WARNING,
+    BROWSER_STORAGE_HEADER_BYTES,
+    MAX_BROWSER_STORAGE_CONTEXT_BYTES,
     PARSER_VERSION,
 )
 from .review import browser_validation_checks
@@ -43,7 +46,8 @@ def build_browser_storage_only_artifacts(
     ai_conversation_artifact_type: str = "browser-ai-conversation",
     storage_inventory_artifact_type: str = "browser-storage-inventory",
 ) -> list[ArtifactRecord]:
-    conversation_rows = extract_ai_conversation_candidates(profile_dir)
+    reached_limits: list[str] = []
+    conversation_rows = extract_ai_conversation_candidates(profile_dir, reached_limits=reached_limits)
     storage_inventory = inventory_browser_storage_artifacts(profile_dir)
     location = {"user": user, "browser": browser, "profile": profile, "profile_dir": profile_dir}
     records: list[ArtifactRecord] = []
@@ -65,6 +69,7 @@ def build_browser_storage_only_artifacts(
                 **location,
                 conversation_rows=conversation_rows,
                 transcript=build_ai_transcript_summary(conversation_rows),
+                conversation_limit_reached=bool(reached_limits),
                 parser_version=parser_version,
             )
         )
@@ -93,7 +98,8 @@ def build_browser_artifacts(
     ai_rows = extract_ai_usage(history_rows)
     profile_dir = source_path.parent
     source_hashes = database_copy.hashes or file_hashes(source_path)
-    conversation_rows = extract_ai_conversation_candidates(profile_dir)
+    reached_limits: list[str] = []
+    conversation_rows = extract_ai_conversation_candidates(profile_dir, reached_limits=reached_limits)
     storage_inventory = inventory_browser_storage_artifacts(profile_dir)
     location = {"user": user, "browser": browser, "profile": profile, "profile_dir": profile_dir}
     history_record = build_browser_history_record(
@@ -141,6 +147,7 @@ def build_browser_artifacts(
                 **location,
                 conversation_rows=conversation_rows,
                 transcript=transcript,
+                conversation_limit_reached=bool(reached_limits),
                 parser_version=parser_version,
             )
         )
@@ -307,6 +314,7 @@ def build_ai_conversation_record(
     profile_dir: Path,
     conversation_rows: list[dict[str, object]],
     transcript: Mapping[str, object],
+    conversation_limit_reached: bool,
     parser_version: str,
 ) -> ArtifactRecord:
     question_count = count_direction(conversation_rows, "question")
@@ -349,7 +357,8 @@ def build_ai_conversation_record(
             "conversation_candidates": conversation_rows,
             "transcript_pairs": transcript["pairs"],
             "privacy_legal_warning": BROWSER_PRIVACY_WARNING,
-            "legal_limitations": [BROWSER_PRIVACY_WARNING, *AI_TRANSCRIPT_LIMITATIONS],
+            "legal_limitations": [BROWSER_PRIVACY_WARNING, *AI_TRANSCRIPT_LIMITATIONS, AI_STORAGE_READ_LIMITATION],
+            "conversation_limit_reached": conversation_limit_reached,
             "risk_flags": ["ai-conversation-storage-candidate"],
             "triage_recommendation": (
                 "Review these recovered browser-storage snippets against the raw source files. "
@@ -393,6 +402,11 @@ def build_browser_storage_inventory_record(
             "browser_storage_review_profile": storage_review_profile,
             "storage_inventory": list(storage_inventory),
             "privacy_legal_warning": BROWSER_PRIVACY_WARNING,
+            "legal_limitations": [
+                BROWSER_PRIVACY_WARNING,
+                f"Of a sampled file at most {MAX_BROWSER_STORAGE_CONTEXT_BYTES:,} characters (extension manifest) or "
+                f"{BROWSER_STORAGE_HEADER_BYTES:,} bytes (any other file) are searched for names, keys and addresses.",
+            ],
             "browser_secret_legal_warning": BROWSER_SECRET_HANDLING_WARNING,
             "validation_checks": {
                 "raw_secret_values_extracted": False,
