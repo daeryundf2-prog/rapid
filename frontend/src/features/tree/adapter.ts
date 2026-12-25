@@ -1,14 +1,3 @@
-/**
- * Local adapter between the S4 feature code (tree, case dialogs, commands) and
- * the shell owned by S1.
- *
- * Integrated with S1: the bodies below delegate to the shell (router store,
- * runs poller). Every S4 import keeps pointing at THIS file:
- *
- *  - `navigate(route)`       -> S1 router: push a route (hash) entry.
- *  - `useRunLive(runId)`     -> S1 runs poller (one shared react-query entry).
- */
-
 import { useRunsPoll } from "../../api/runsProgress";
 import { focusGridWhenReady } from "../../commands/paneFocus";
 import type { CollectionId, ReviewStatus } from "../../contracts/collection";

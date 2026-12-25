@@ -23,7 +23,6 @@ export function useExplorerBranches({
   loadRef.current = loadChildren;
   const branchesRef = useRef(branches);
   branchesRef.current = branches;
-  /** Pages loaded on their own per parent (deep link); cleared on a new deep link. */
   const autoPages = useRef(new Map<string, number>());
   /** "더 보기" activated: focus the first newly added child of `parentId` once it is rendered. */
   const pendingMoreFocus = useRef<{ parentId: string; from: number } | null>(null);

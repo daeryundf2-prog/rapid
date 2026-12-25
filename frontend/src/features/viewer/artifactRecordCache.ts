@@ -1,8 +1,3 @@
-/**
- * Whole artifact records the viewer loaded (`fetchArtifactRecord`): one request per record,
- * shared by the full details of an artifact row and the source record of a timeline event.
- */
-
 import { useEffect, useRef, useSyncExternalStore } from "react";
 import { fetchArtifactRecord, type RawRow } from "../../api/collections";
 
@@ -55,7 +50,6 @@ export function cachedArtifactRecord(key: string): RawRow | null {
   return entry?.status === "loaded" ? entry.raw : null;
 }
 
-/** Request the record behind `key` unless it is on its way, or loaded and not asked for again. */
 export function loadArtifactRecord(key: string, again = false): void {
   const current = entries.get(key);
   if (current?.status === "loading" || (current?.status === "loaded" && !again)) return;
@@ -74,7 +68,6 @@ export function loadArtifactRecord(key: string, again = false): void {
   );
 }
 
-/** The record behind `key`, requested when it is not there yet. */
 export function useArtifactRecord(key: string | null): RecordEntry | undefined {
   const entry = useSyncExternalStore(subscribe, () => (key ? entries.get(key) : undefined));
   const previousKey = useRef<string | null>(null);

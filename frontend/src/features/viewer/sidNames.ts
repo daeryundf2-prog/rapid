@@ -49,7 +49,6 @@ export const SAM_ACCOUNT_TYPES = ["windows-sam-account", "windows-sam-account-ca
 type SamMap = { bySid: Map<string, string>; byRid: Map<string, string> };
 const cache = new Map<string, { revision: string | null; names: Promise<SamMap> }>();
 
-/** Forget the account names of a run (a re-import replaced its SAM rows). */
 export function resetSidNames(runId: string): void {
   cache.delete(runId);
 }

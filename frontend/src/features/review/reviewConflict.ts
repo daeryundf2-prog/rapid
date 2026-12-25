@@ -137,7 +137,6 @@ interface ConflictState {
   seq: number;
   open: (prompt: ConflictPrompt) => void;
   close: () => void;
-  /** The run was imported again: its open prompt would write to the earlier case. */
   dropRun: (runId: string) => void;
 }
 

@@ -1,11 +1,6 @@
 import { type APIRequestContext, expect, type Page, test } from "@playwright/test";
 import { HEADERS, openRoute, runSampleCase } from "./helpers";
 
-// Plan analysis-workbench-p1 §5 "A" + console-ia §7 (Q-IA-2, Q-IA-3): an old collection link
-// redirects to its stage URL; carving runs from the 처리 stage card → progress → done →
-// "결과 보기 →" opens 탐색 › 파일시스템 › 복구/카빙 (count = row_count) → a row opens in the
-// viewer, hex at the hit offset. Skips cleanly when the backend has no `/analyses` (§3.1).
-
 let runId = "";
 let analysesAvailable = false;
 

@@ -19,7 +19,6 @@ export const useEvidenceViews = create<Record<string, EvidenceView>>(() => ({}))
 
 const loads = new Map<string, { revision: string | null; done: Promise<void> }>();
 
-/** Forget the names and deletion marks of a run whose result was replaced: they describe other files. */
 export function resetEvidenceView(runId: string): void {
   loads.delete(runId);
   useEvidenceViews.setState(({ [runId]: _replaced, ...views }) => views, true);

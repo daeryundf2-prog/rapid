@@ -43,7 +43,6 @@ const INITIAL: CaseTagState = {
 
 export const useCaseTagStore = create<CaseTagState>(() => ({ ...INITIAL }));
 
-/** The run was imported again: its tags belong to the case it has now. */
 export function reloadReplacedTags(runId: string): void {
   if (useCaseTagStore.getState().runId !== runId) return;
   useCaseTagStore.setState({ ...INITIAL }, true);
@@ -76,7 +75,6 @@ export function loadCaseTags(runId: string, options: { force?: boolean } = {}): 
   if (inflight && state.runId === runId && !options.force) return inflight;
   if (state.runId !== runId) useCaseTagStore.setState({ ...INITIAL, runId, status: "loading" }, true);
   else useCaseTagStore.setState({ status: "loading", error: null });
-  // An answer another load of the run overtook is not stored.
   let job: Promise<CaseTag[]> | undefined;
   const current = () => useCaseTagStore.getState().runId === runId && pending.get(runId) === job;
   job = (async () => {
