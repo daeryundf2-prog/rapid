@@ -795,7 +795,7 @@ Checked on 2026-12-25 with databases made for it, whose every former row is know
 
 - **Nothing invented:** 1,600 random databases (six kinds of tables, page sizes of 512 to 4,096 bytes, UTF-8 and UTF-16) gave 69,276 rows. Every one had been stored with exactly the values shown, and none was a row that still existed unchanged. While the reader was being made, earlier rounds of other databases gave about one false row in 30,000, from remains that several later rows had partly overwritten; each led to a stricter check. Such a row stays possible, so an important one should be checked at its file offset.
 - **How much comes back:** where rows were only deleted, 44% of them were found (41,764 of 95,420). The rest had been overwritten or left a choice between two readings. Where rows were also added and changed, fewer remain.
-- **Real database:** `snapshot.db` gives ten deleted rows in six tables. Apart from the two of question 49 they were not compared with another tool.
+- **Real database:** `snapshot.db` gives nine deleted rows in five tables; one more trace, of two numbers, is counted as unclear. Apart from the two rows of question 49 they were not compared with another tool.
 
 ## Hash, malware and network capture (NIST Hacking Case)
 
