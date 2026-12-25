@@ -63,6 +63,7 @@ from .helpers import (
 from .json_rows import LazyRows, large_output_index
 from .memory_sources import RunRows, memory_sources
 from .models import CaseDbReviewBatchRequest, RunCaseDbEnsureRequest
+from .present_outputs import refuse_other_outputs, run_outputs_id
 from .routes_case_db import resolve_run_locator_targets
 from .routes_review_tools import check_tag_batch_fields
 
@@ -135,6 +136,8 @@ class MarkRequest(ActionBody):
     dry_run: StrictBool = True
     actor: ActionActor = Field(default_factory=ActionActor)
     memory: MarkMemoryNote | None = None
+    # WHY: provenance: a locator is a place in an output file; ``outputs_id`` of the preview says which files it was read from.
+    outputs_id: str | None = None
 
 
 ACTION_CATALOG: dict[str, object] = {
@@ -251,7 +254,7 @@ def check_run_targets(store: RunJobStore, run_id: str, targets: list[dict[str, s
             connection = sqlite3.connect(f"{database_path.as_uri()}?mode=ro", uri=True)
             try:
                 index = RunLocatorIndex(connection, case_id, outputs, output_dir=output_dir)
-                imported = index.evidence_source_id is not None
+                imported = index.confirmed
                 if imported:
                     resolve_run_locator_targets(targets, index.resolve)
                 if tag_ids:
@@ -345,6 +348,9 @@ def mark_selected_rows(
     if "tag_ids" in mark:
         check_tag_batch_fields(mark.get)
     reviewer = actor_reviewer(request.actor)
+    job = get_finished_job(store, run_id)
+    refuse_other_outputs(job, request.outputs_id)
+    seen = run_outputs_id(job)
     resolved = resolve_selection(request.selection, _timeline_events(store, run_id))
     summary = profile(resolved, sample=0)
     payload: dict[str, object] = {
@@ -352,6 +358,7 @@ def mark_selected_rows(
         "version": API_VERSION,
         "run_id": run_id,
         "dry_run": request.dry_run,
+        "outputs_id": seen,
         "mark": mark,
         "actor": {"kind": "agent" if reviewer.casefold().startswith(AGENT_PREFIX) else "human", "reviewer": reviewer},
         **summary,
@@ -382,6 +389,7 @@ def mark_selected_rows(
         database=str(handle["database"]),
         case_id=str(handle["case_id"]),
         run_id=run_id,
+        outputs_id=seen,
         targets=resolved.targets,
         reviewer=reviewer,
         **mark,
@@ -408,8 +416,9 @@ def build_actions_router(store: RunJobStore, case_db_router: APIRouter) -> APIRo
 
     @router.post("/api/runs/{run_id}/actions/select")
     def select_rows(run_id: str, request: SelectRequest) -> dict[str, object]:
+        seen = run_outputs_id(get_finished_job(store, run_id))
         resolved = resolve_selection(request.selection, _timeline_events(store, run_id))
-        return {"command": "actions.select", "version": API_VERSION, "run_id": run_id, **profile(resolved, sample=request.sample)}
+        return {"command": "actions.select", "version": API_VERSION, "run_id": run_id, "outputs_id": seen, **profile(resolved, sample=request.sample)}
 
     @router.post("/api/runs/{run_id}/actions/mark")
     def mark_rows(run_id: str, request: MarkRequest) -> dict[str, object]:

@@ -35,7 +35,7 @@ from collections.abc import Callable, Iterator, Mapping, Sequence
 from pathlib import Path
 
 from .case_db.run_attribution import (
-    attributed_evidence_source_id,
+    searchable_source_id,
     unread_import_warning,
 )
 from .case_db.run_search_rows import (
@@ -555,7 +555,7 @@ def fts_unified_matches(
         raise CaseIndexError(f"case DB unavailable: {exc}") from exc
     connection.row_factory = sqlite3.Row
     try:
-        evidence_source_id = attributed_evidence_source_id(connection, summary)
+        evidence_source_id = searchable_source_id(connection, summary)
         if evidence_source_id is None:
             raise CaseIndexError("case DB rows cannot be attributed to this run")
         context.evidence_source_id = evidence_source_id
@@ -601,11 +601,22 @@ def fts_unified_matches(
     return collector.matches, document_errors, ocr_errors
 
 
+def confirm_case_index(db_path: Path, summary: Mapping[str, object]) -> None:
+    """Find out whether the case DB holds the run's present rows, before the time of a search is counted.
+
+    WHY: provenance: for a case DB of an earlier version this reads every output file once; the answer is kept."""
+    try:
+        with contextlib.closing(sqlite3.connect(sqlite_file_uri(db_path), uri=True)) as connection:
+            searchable_source_id(connection, summary)
+    except sqlite3.Error:
+        return
+
+
 def case_index_warnings(db_path: Path, summary: Mapping[str, object]) -> list[str]:
     """What the case DB index of this run cannot find: an older version built it, or an output could not be read."""
     try:
         with contextlib.closing(sqlite3.connect(sqlite_file_uri(db_path), uri=True)) as connection:
-            source_id = attributed_evidence_source_id(connection, summary)
+            source_id = searchable_source_id(connection, summary)
             if source_id is None:
                 return []
             case_id = str(connection.execute("SELECT case_id FROM evidence_source WHERE id = ?", (source_id,)).fetchone()[0])
