@@ -145,6 +145,12 @@ const EVIDENCE: Record<string, string[]> = {
     "phone-link-parse-error",
   ],
   "media-player": ["media-player-recent", "media-player-inventory", "media-player-parse-error"],
+  "network-capture": [
+    "network-capture-file",
+    "network-conversation",
+    "network-dns-query",
+    "network-http-request",
+  ],
   "windows-search-index": [
     "email-message",
     "email-attachment",

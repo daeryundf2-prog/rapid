@@ -4,6 +4,11 @@
 
 ### Added
 
+- Packet captures (`pcap`, `pcapng`) are recognized by their content, whatever the file name, and read without another tool
+  (`network-capture`, 네트워크 캡처): period, who talked to whom (address, port, size), DNS queries with their answers, and
+  unencrypted HTTP requests with server, address, browser or device (User-Agent) and whether a cookie was sent. Cookie values
+  and tokens are not written. Encrypted conversations are named as unreadable. Damaged places cost only the packets in them, and
+  the report says what is missing. Network Monitor and snoop files are named as captures that are not read.
 - Every file of an NTFS image shows the four times beside its name in the `$MFT` (`$FILE_NAME`: `fn_created_at`,
   `fn_modified_at`, `fn_mft_modified_at`, `fn_accessed_at`), existing and deleted, without the separate NTFS analysis, and which of
   them differ from its other four times. The file view and the report say that a difference is common and no proof that times were

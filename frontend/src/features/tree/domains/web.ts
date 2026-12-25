@@ -192,6 +192,31 @@ export const WEB_DOMAIN: DomainDef = {
         },
       ],
     },
+    // Packet captures (artifacts/network_capture).
+    {
+      id: "web-network-capture",
+      label: "네트워크 캡처(pcap)",
+      target: a("network-capture"),
+      children: [
+        {
+          id: "web-network-http",
+          label: "HTTP 요청",
+          target: a("network-capture", ["network-http-request"]),
+          lead: true,
+        },
+        { id: "web-network-dns", label: "DNS 질의", target: a("network-capture", ["network-dns-query"]) },
+        {
+          id: "web-network-conversations",
+          label: "통신 상대",
+          target: a("network-capture", ["network-conversation"]),
+        },
+        {
+          id: "web-network-files",
+          label: "캡처 파일",
+          target: a("network-capture", ["network-capture-file"]),
+        },
+      ],
+    },
     { id: "web-carved-urls", label: "URL 카빙 후보(페이지 파일·미할당)", target: run("url-carve") },
   ],
 };

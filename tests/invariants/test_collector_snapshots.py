@@ -30,6 +30,7 @@ from rapidtriage.artifacts.windows.os_account import WindowsOsAccountProvider
 from rapidtriage.core import artifacts, collection_index, files, sqlite_snapshot
 from rapidtriage.core.native_engines import ENGINES
 from tests.collection_patch import patch_lookup
+from tests.test_network_capture import pcap, tcp
 from tests.test_parser_quality_prefetch_lnk import build_scca
 from tests.test_parser_quality_registry import REG_SZ, HiveWriter, Key, sz
 from tests.windows_artifact_fixtures import build_minimal_lnk
@@ -205,6 +206,7 @@ SQLITE_CASES = {
         "INSERT INTO Files VALUES ('0', 'HomeDomain', ?, 1)")),
 }
 CASES.update(SQLITE_CASES)
+CASES["network-capture"] = ("captures/sniffed", lambda marker: pcap([tcp(b"GET / HTTP/1.1\r\nHost: %s\r\n\r\n" % marker.encode(), 1)]))
 CASES["windows-registry:native-hive"] = (USER / "NTUSER.DAT", user_hive)
 # WHY: the "unreadable" phase denies the CASES file and needs a second evidence file of the same
 # provider, which must still be collected with its own digest.

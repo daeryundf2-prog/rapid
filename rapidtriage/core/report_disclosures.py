@@ -483,4 +483,4 @@ def _add_malware_scan(found: RunDisclosures, recorded: Mapping[str, object]) -> 
     """No step scans files for malware, whichever tools the computer has, so every recorded run says so."""
     if recorded:
         rules = _rule_count(recorded)
-        found.reading.append(_NOT_SCANNED.format(rules=f" 넣은 규칙 {rules:,}개는 규칙에 적힌 문자열만 찾습니다." if rules else ""))
+        found.reading.insert(0, _NOT_SCANNED.format(rules=f" 넣은 규칙 {rules:,}개는 규칙에 적힌 문자열만 찾습니다." if rules else ""))

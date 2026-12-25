@@ -212,6 +212,13 @@
         "artifact_count": 0
       },
       {
+        "name": "network-capture-artifacts",
+        "description": "Packet captures (pcap, pcapng): period, conversations, DNS queries and unencrypted HTTP requests",
+        "target_platform": "any",
+        "supported": true,
+        "artifact_count": 0
+      },
+      {
         "name": "claude-code",
         "description": "Claude Code 사용 기록",
         "target_platform": "any",

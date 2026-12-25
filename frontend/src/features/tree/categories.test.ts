@@ -43,6 +43,7 @@ const ENGINE_KINDS = [
   "mobile-native",
   // R5 L3
   "p2p",
+  "network-capture",
   "recent-files",
   "synthetic-media",
   "windows-execution",

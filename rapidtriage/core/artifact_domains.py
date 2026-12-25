@@ -121,6 +121,7 @@ ARTIFACT_DOMAIN_TABLE: tuple[tuple[str, str, tuple[str, ...] | None], ...] = (
     ("messaging", "windows-phone-link", ("phone-link-message",)),
     # --- R5 L3 (web · URL classes · archives · P2P · recovery) -------------
     ("web", "p2p", None),
+    ("web", "network-capture", None),
     # --- R5 L2 (OS, system, policy presence): windows-system defaults to os, windows-registry
     # to registry; these rows route the SSH / VM / wallet / AV / Office Backstage types.
     ("os", "windows-registry", ("startup-item", "desktop-wallpaper")),

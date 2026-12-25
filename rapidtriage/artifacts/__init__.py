@@ -29,6 +29,7 @@ from .media import MediaImageProvider
 from .memory import MemoryVolatilityProvider
 from .mobile import MobileExportProvider
 from .mobile_native import MobileNativeProvider
+from .network_capture import NetworkCaptureProvider
 from .p2p import P2PArtifactsProvider
 from .synthetic_media import SyntheticMediaProvider
 from .unified_log import UnifiedLogProvider
@@ -147,6 +148,7 @@ def _builtin_providers() -> list[object]:
         MobileExportProvider(),
         MobileNativeProvider(),
         P2PArtifactsProvider(),
+        NetworkCaptureProvider(),
         *(AiAgentProvider(kind) for kind in AI_AGENT_LABELS),
         KakaoTalkMacOsProvider(),
         KakaoTalkWindowsProvider(),

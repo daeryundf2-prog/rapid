@@ -438,6 +438,9 @@ TIMELINE_FIELD_MAP: dict[str, tuple[TimelineField, ...]] = {
         F("last_seen_complete_at", "last-seen-complete"),
     ),
     "p2p-shared-file": (F("file_date", "file-date"),),
+    "network-http-request": (F("timestamp", "http-request"),),
+    "network-dns-query": (F("first_seen_at", "dns-query"),),
+    "network-conversation": (F("first_seen_at", "connection-start"),),
     "browser-analytics-cookie": (
         F("current_visit_at", "ga-current-visit"),
         F("previous_visit_at", "ga-previous-visit"),
@@ -463,6 +466,8 @@ TIMELINE_EXCLUDED_TYPES: frozenset[str] = frozenset(
         "windows-execution-summary",
         "mobile-correlation-summary",
         "mobile-native-source",
+        # The first and last packet of a capture are those of its conversations.
+        "network-capture-file",
         "kakaotalk-windows-correlation-summary",
         "kakaotalk-memory-analysis-summary",
         "synthetic-media-scan-status",

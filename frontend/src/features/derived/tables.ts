@@ -73,6 +73,7 @@ const KIND_LABELS: Record<string, string> = {
   "orca-bots": "Orca 봇·작업 기록",
   browser: "브라우저",
   p2p: "P2P·토렌트",
+  "network-capture": "네트워크 캡처(pcap)",
   email: "이메일",
   "kakaotalk-windows": "카카오톡 (Windows)",
   "windows-messenger": "데스크톱 메신저 (Windows)",

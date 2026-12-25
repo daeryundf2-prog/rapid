@@ -333,6 +333,14 @@ export const KIND_COLUMNS: Record<string, KindColumnDef[]> = {
     { header: "크기", keys: ["total_size", "file_size"], width: 110, bytes: true },
     { header: "올린 바이트", keys: ["uploaded_bytes", "all_time_uploaded_bytes"], width: 110, bytes: true },
   ],
+  // 네트워크 캡처 (artifacts/network_capture): 요청·질의·통신·파일이 한 kind 에 섞인다.
+  "network-capture": [
+    { header: "보낸 쪽", keys: ["client_address"], width: 140 },
+    { header: "받은 쪽", keys: ["server_address"], width: 140 },
+    { header: "브라우저·기기", keys: ["user_agent"], width: 260 },
+    { header: "암호화", keys: ["encryption"], width: 90 },
+    { header: "안내", keys: ["content_note_ko"], width: 240 },
+  ],
   // 원격 접속 (windows/remote_access.py): .rdp 설정·캐시·레지스트리 접속 대상·타사 원격 제어.
   // 항목 열이 접속 대상/제품이므로 여기서는 역할·사용자·상대 ID 후보·위험.
   "windows-remote-access": [

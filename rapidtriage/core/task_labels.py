@@ -31,6 +31,7 @@ TASK_LABELS: dict[str, str] = {
     "browser": "브라우저(캐시·WebCache 포함)",
     **AI_AGENT_LABELS,
     "p2p": "P2P·토렌트(eMule 포함)",
+    "network-capture": "네트워크 캡처(pcap)",
     "email": "이메일(PST·ICS 포함)",
     "kakaotalk-windows": "카카오톡 (Windows)",
     "kakaotalk-macos": "카카오톡 (macOS)",
