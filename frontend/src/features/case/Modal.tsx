@@ -1,10 +1,10 @@
 import { type KeyboardEvent, type ReactNode, useEffect, useId, useRef } from "react";
+import { cycleTab } from "../../a11y/focus";
+import { getTabbables } from "../../a11y/focusable";
 import { Icon } from "../../icons";
 import "./case.css";
 
 const FIELD = "input:not([disabled]):not([type='hidden']), select:not([disabled]), textarea:not([disabled])";
-const FOCUSABLE =
-  "a[href], button:not([disabled]), input:not([disabled]), select:not([disabled]), textarea:not([disabled]), [tabindex]:not([tabindex='-1'])";
 
 /** Minimal accessible modal: labelled dialog, Esc closes, Tab is trapped, focus is restored. */
 export function Modal({
@@ -28,10 +28,11 @@ export function Modal({
     const previous = document.activeElement as HTMLElement | null;
     // Start on the first form field (not the header's 닫기 button); no field → first focusable.
     const root = ref.current;
+    if (!root) return;
     const first =
-      root?.querySelector<HTMLElement>(".case-modal-body")?.querySelector<HTMLElement>(FIELD) ??
-      root?.querySelector<HTMLElement>(FOCUSABLE);
-    (first ?? root)?.focus();
+      root.querySelector<HTMLElement>(".case-modal-body")?.querySelector<HTMLElement>(FIELD) ??
+      getTabbables(root)[0];
+    (first ?? root).focus();
     return () => previous?.focus?.();
   }, []);
 
@@ -41,18 +42,7 @@ export function Modal({
       onClose();
       return;
     }
-    if (event.key !== "Tab" || !ref.current) return;
-    const items = [...ref.current.querySelectorAll<HTMLElement>(FOCUSABLE)];
-    if (items.length === 0) return;
-    const first = items[0] as HTMLElement;
-    const last = items[items.length - 1] as HTMLElement;
-    if (event.shiftKey && document.activeElement === first) {
-      event.preventDefault();
-      last.focus();
-    } else if (!event.shiftKey && document.activeElement === last) {
-      event.preventDefault();
-      first.focus();
-    }
+    if (ref.current) cycleTab(event, ref.current);
   };
 
   return (

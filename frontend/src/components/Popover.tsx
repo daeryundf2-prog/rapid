@@ -17,7 +17,7 @@ import {
   useLayoutEffect,
   useRef,
 } from "react";
-import { useEscape } from "../a11y/focus";
+import { cycleTab, useEscape } from "../a11y/focus";
 import { getTabbables } from "../a11y/focusable";
 import "./popover.css";
 
@@ -101,26 +101,7 @@ export function Popover({
   if (!open) return null;
 
   const onKeyDown = (event: KeyboardEvent<HTMLDivElement>) => {
-    if (event.key !== "Tab") return;
-    const root = ref.current;
-    if (!root) return;
-    const tabbables = getTabbables(root);
-    if (tabbables.length === 0) {
-      event.preventDefault();
-      return;
-    }
-    const first = tabbables[0] as HTMLElement;
-    const last = tabbables[tabbables.length - 1] as HTMLElement;
-    const active = document.activeElement;
-    // Focus may start on a non-tabbable heading (initialFocus): Shift+Tab from it wraps too.
-    const outside = !tabbables.includes(active as HTMLElement);
-    if (event.shiftKey && (active === first || active === root || outside)) {
-      event.preventDefault();
-      last.focus();
-    } else if (!event.shiftKey && active === last) {
-      event.preventDefault();
-      first.focus();
-    }
+    if (ref.current) cycleTab(event, ref.current);
   };
 
   return (

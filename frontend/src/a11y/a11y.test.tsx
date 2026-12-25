@@ -3,7 +3,7 @@ import { act, cleanup, fireEvent, render, screen } from "@testing-library/react"
 import { useRef, useState } from "react";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { ANNOUNCE_HOLD_MS, announce, resetAnnouncer } from "./announcer";
-import { useEscape, useFocusTrap, useRestoreFocus } from "./focus";
+import { cycleTab, useEscape, useFocusTrap, useRestoreFocus } from "./focus";
 import { DisabledReason, LiveRegion, SkipLink } from "./primitives";
 import { type RovingOptions, useRovingTabindex } from "./useRovingTabindex";
 
@@ -180,6 +180,23 @@ describe("useFocusTrap / useEscape", () => {
     fireEvent.keyDown(document.activeElement as Element, { key: "Escape" });
     expect(screen.queryByRole("dialog")).toBeNull();
     expect(document.activeElement).toBe(opener);
+  });
+
+  it("Shift+Tab wraps from a heading before the first control, not from text between controls", () => {
+    render(
+      <div data-testid="panel" onKeyDown={(event) => cycleTab(event, event.currentTarget)}>
+        <h2 tabIndex={-1}>heading</h2>
+        <button type="button">first</button>
+        <p tabIndex={-1}>between</p>
+        <button type="button">last</button>
+      </div>,
+    );
+    screen.getByText("heading").focus();
+    fireEvent.keyDown(document.activeElement as Element, { key: "Tab", shiftKey: true });
+    expect(document.activeElement).toBe(screen.getByText("last"));
+    screen.getByText("between").focus();
+    expect(fireEvent.keyDown(document.activeElement as Element, { key: "Tab", shiftKey: true })).toBe(true);
+    expect(document.activeElement).toBe(screen.getByText("between"));
   });
 
   it("honours initialFocus and pulls back focus that escapes", () => {
