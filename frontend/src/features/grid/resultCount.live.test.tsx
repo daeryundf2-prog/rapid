@@ -220,7 +220,7 @@ it("withdraws the old count and stays silent when a folder request fails", async
   rerender(filesView("folder"));
   await advance(10);
   await advance(ANNOUNCE_DEBOUNCE_MS.polite);
-  expect(screen.getByText(/목록을 불러오지 못했습니다.*synthetic/)).toBeTruthy();
+  expect(screen.getByTestId("error-state").textContent).toMatch(/목록을 불러오지 못했습니다.*synthetic/);
   expect(polite.textContent).toBe("");
 });
 
