@@ -63,7 +63,6 @@ describe("#1 url-carve image-unallocated hits in a container image", () => {
   it("never opens the E01 at the media offset; the offset stays metadata with the note", () => {
     const row = mapUrl("D:/case/disk.E01", { ...hit, source_kind: "image-unallocated" });
     expect(row.fields.highlight).toBeUndefined();
-    expect(row.fields.viewerMode).toBeUndefined();
     expect(row.fields.sourceOffset).toBeUndefined();
     const details = row.fields.details as Record<string, unknown>;
     expect(details).toMatchObject({ offset: 1_048_576, cluster: 200, partition_start_sector: 2048 });
@@ -75,10 +74,10 @@ describe("#1 url-carve image-unallocated hits in a container image", () => {
     expect(metaLabel("partition_start_sector")).toBe("파티션 시작 섹터");
   });
 
-  it("raw / dd images still open at the offset (the media offset is the file offset)", () => {
+  it("raw / dd images still carry the offset for hex (the media offset is the file offset)", () => {
     const row = mapUrl("D:/case/disk.dd", { ...hit, source_kind: "image-unallocated" });
     expect(row.fields.highlight).toEqual({ offset: 1_048_576, length: hit.url.length });
-    expect(row.fields.viewerMode).toBe("hex");
+    expect(buildViewerTarget("run", row).highlight).toEqual({ offset: 1_048_576, length: hit.url.length });
   });
 
   it("decides by the server flag first, else the extension (split / Ex01 = container)", () => {

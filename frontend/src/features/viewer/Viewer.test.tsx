@@ -240,8 +240,8 @@ describe("Viewer: loading, modes, focus", () => {
     [{ preview_type: "sqlite", extension: ".db", sqlite: { tables: [] } }, "SQLite"],
     [{ preview_type: "email", extension: ".eml", email: { messages: [] } }, "이메일"],
     [{ preview_type: "media", extension: ".wav", size: 10, media: {} }, "미디어"],
-    [{ preview_type: "hex", extension: ".evtx" }, "헥스"],
-    [{ preview_type: "binary", extension: ".dat" }, "헥스"],
+    [{ preview_type: "hex", extension: ".evtx" }, "기록"],
+    [{ preview_type: "binary", extension: ".dat" }, "기록"],
   ])("auto-selects the mode for %o", async (body, expected) => {
     await show(
       body,
@@ -363,13 +363,13 @@ describe("Viewer: loading, modes, focus", () => {
 
   it("highlights route keywords in document text", async () => {
     window.location.hash = "#/case/run-1/explore/docs?q=계약";
-    await show({ preview_type: "text", extension: ".pdf", text: "이 계약은 무효\n다른 줄" });
+    await show({ preview_type: "text", extension: ".docx", text: "이 계약은 무효\n다른 줄" });
     const hits = document.querySelectorAll("mark.viewer-hit");
     expect(Array.from(hits).map((h) => h.textContent)).toEqual(["계약"]);
     window.location.hash = "";
   });
 
-  it("rows without a source file show metadata only", async () => {
+  it("rows without a source file open on their record; 메타 says there is no file", async () => {
     routes(preview({}));
     renderViewer();
     act(() =>
@@ -377,8 +377,9 @@ describe("Viewer: loading, modes, focus", () => {
         target({ sourcePath: null, ref: { collection: "indicators", locator: "/indicators/2" } }),
       ),
     );
-    expect(tab("메타").getAttribute("aria-selected")).toBe("true");
+    expect(tab("기록").getAttribute("aria-selected")).toBe("true");
     await waitFor(() => expect(live()).toContain("원본 파일이 없는 행입니다"));
+    fireEvent.click(tab("메타"));
     expect(screen.getByText("원본 경로 없음(파생 항목)")).toBeTruthy();
   });
 });
@@ -670,13 +671,13 @@ const EVTX_ROW: GridRow = {
 describe("Viewer: decoded artifact rows (F2)", () => {
   const artifactTarget = () => target({ ref: EVTX_ROW.ref, sourcePath: "C:/evidence/Application.evtx" });
 
-  it("prefers 메타 and renders the decoded record first, grouped", async () => {
+  it("opens on 기록 and renders the decoded record first, grouped", async () => {
     routes(preview({ preview_type: "hex", extension: ".evtx", size: 13_000_000, name: "Application.evtx" }));
     renderViewer();
     act(() => setViewerTarget(artifactTarget(), EVTX_ROW));
-    expect(tab("메타").getAttribute("aria-selected")).toBe("true");
+    expect(tab("기록").getAttribute("aria-selected")).toBe("true");
     await waitFor(() => expect(live()).toContain("원본 로드됨"));
-    expect(tab("메타").getAttribute("aria-selected")).toBe("true");
+    expect(tab("기록").getAttribute("aria-selected")).toBe("true");
     const panel = screen.getByRole("tabpanel");
     const firstHeading = panel.querySelector("h3");
     expect(firstHeading?.textContent).toMatch(/^레코드 · 이벤트 로그/);
@@ -776,7 +777,7 @@ function hexRowsFor(offset: number, length: number) {
 }
 
 describe("특이사항 banner per row (review #11)", () => {
-  it("collapsing one row's banner does not keep the next row's A banner collapsed", async () => {
+  it("opening one row's banner does not keep the next row's banner open", async () => {
     routes(preview({ preview_type: "text", text: "x" }));
     const flagged = (locator: string): GridRow =>
       ({
@@ -794,15 +795,14 @@ describe("특이사항 banner per row (review #11)", () => {
     render(<Viewer />);
     act(() => setViewerTarget({ runId: "run-1", ref: a.ref, sourcePath: null }, a));
     const first = (await screen.findByTestId("viewer-flag-banner")) as HTMLDetailsElement;
-    expect(first.open).toBe(true);
+    expect(first.open).toBe(false);
     act(() => {
-      first.open = false;
+      first.open = true;
       first.dispatchEvent(new Event("toggle"));
     });
     act(() => setViewerTarget({ runId: "run-1", ref: b.ref, sourcePath: null }, b));
-    await waitFor(() =>
-      expect((screen.getByTestId("viewer-flag-banner") as HTMLDetailsElement).open).toBe(true),
-    );
+    await waitFor(() => expect(screen.getByRole("heading", { level: 2 }).textContent).toBe(b.title));
+    expect((screen.getByTestId("viewer-flag-banner") as HTMLDetailsElement).open).toBe(false);
   });
 });
 
@@ -855,10 +855,10 @@ describe("Viewer: ensureSha256 stale response guard", () => {
         target({
           ref: { collection: "files", locator: "/candidates/1" },
           sourcePath: "C:/evidence/a.bin",
-          preferredMode: "meta",
         }),
       ),
     );
+    fireEvent.click(await screen.findByRole("tab", { name: "메타" }));
     await waitFor(() => expect(hashACalled).toBe(true));
 
     act(() =>
@@ -866,10 +866,10 @@ describe("Viewer: ensureSha256 stale response guard", () => {
         target({
           ref: { collection: "files", locator: "/candidates/3" },
           sourcePath: "C:/evidence/c.bin",
-          preferredMode: "meta",
         }),
       ),
     );
+    fireEvent.click(await screen.findByRole("tab", { name: "메타" }));
     expect(signalA?.aborted).toBe(true);
     await waitFor(() => expect(screen.getByText(SHA_C)).toBeTruthy());
 
@@ -885,10 +885,10 @@ describe("Viewer: ensureSha256 stale response guard", () => {
         target({
           ref: { collection: "files", locator: "/candidates/2" },
           sourcePath: "C:/evidence/b.bin",
-          preferredMode: "meta",
         }),
       ),
     );
+    fireEvent.click(await screen.findByRole("tab", { name: "메타" }));
     await waitFor(() => expect(hashBCalled).toBe(true));
 
     act(() =>
@@ -896,10 +896,10 @@ describe("Viewer: ensureSha256 stale response guard", () => {
         target({
           ref: { collection: "files", locator: "/candidates/3" },
           sourcePath: "C:/evidence/c.bin",
-          preferredMode: "meta",
         }),
       ),
     );
+    fireEvent.click(await screen.findByRole("tab", { name: "메타" }));
     await waitFor(() => expect(screen.getByText(SHA_C)).toBeTruthy());
 
     await act(async () => {

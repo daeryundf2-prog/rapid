@@ -4,7 +4,7 @@
   flex: 1;
   min-height: 0;
   overflow: auto;
-  padding: var(--space-3);
+  padding: var(--space-2) var(--space-3);
 }
 
 /* Empty state (U-V6): icon + one sentence, centred in the pane. */
@@ -124,32 +124,29 @@
 
 .viewer-find-bar {
   position: sticky;
-  top: calc(-1 * var(--space-3));
+  top: calc(-1 * var(--space-2));
   z-index: 1;
   display: flex;
   flex-wrap: wrap;
   align-items: center;
   gap: var(--space-1) var(--space-2);
-  margin-block-end: var(--space-2);
-  padding-block: var(--space-3) var(--space-1);
+  margin-block-start: calc(-1 * var(--space-2));
+  padding-block: var(--space-2) var(--space-1);
   background: var(--bg-panel);
 }
 
 .viewer-find-bar label {
   display: flex;
   flex: 1 1 0;
-  min-width: 200px;
+  min-width: 110px;
   align-items: center;
   gap: var(--space-2);
 }
 
 .viewer-find-bar input {
   flex: 1;
+  min-width: 0;
   border-color: var(--quiet-edge);
-}
-
-.viewer-find-count:not(:empty) {
-  min-width: 5em;
 }
 
 .viewer-find-count {

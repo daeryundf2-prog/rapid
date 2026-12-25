@@ -39,7 +39,7 @@ export function useViewerMode(
     userMode && userMode.key === key && modes.find((m) => m.mode === userMode.mode)?.available
       ? userMode.mode
       : null;
-  const activeMode: ViewerMode = userChoice ?? best ?? target?.preferredMode ?? "meta";
+  const activeMode: ViewerMode = userChoice ?? best ?? target?.preferredMode ?? "record";
   const selectMode = (mode: ViewerMode) => {
     if (key) setUserMode({ key, mode });
     setViewerRouteMode(mode);

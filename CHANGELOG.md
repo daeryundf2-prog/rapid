@@ -566,6 +566,10 @@
 
 ### Changed
 
+- The viewer opens every row on its content. 헥스 and 메타 are the last two tabs, a decoded record has its
+  own 기록 tab, and the summary, the source path and the verdict's author moved below the content. A file
+  with no view says what it is and why it is not shown instead of listing bytes. A PDF opens fitted to
+  the pane's width, and where the browser's PDF view is off its extracted text shows at once.
 - `body_sha256` of HTML mail in EML, EMLX and mbox files and in cloud mail exports differs from earlier releases: the
   text it is taken from has character references (`&nbsp;`) decoded and no comments, scripts or style sheets. Compare a
   hash cited in an earlier report with a run of that release. PST, OST and MSG rows are not affected.

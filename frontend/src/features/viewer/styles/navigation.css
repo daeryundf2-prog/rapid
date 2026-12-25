@@ -40,18 +40,6 @@
   font-weight: 600;
 }
 
-/* Modes this row cannot show are not tabs (F25): they sit in one 쓸 수 없는 보기 n disclosure after
-   the tabs, each with its reason as text (the old 45% tabs measured 2.65:1). */
-.viewer-tabs-unavailable {
-  position: relative;
-  display: inline-flex;
-  align-items: center;
-  margin-left: auto;
-  padding: 0 var(--space-2);
-  color: var(--text-muted);
-  word-break: keep-all;
-}
-
 .viewer-tabs-row {
   display: flex;
   align-items: center;
@@ -69,21 +57,46 @@
   white-space: nowrap;
 }
 
-/* 레코드 요약 (F18): 대상 · 시각 always open; 증거 · 위치 folded (the meta view repeats them)
-   with 원본 위치 열기 on the same line as the fold. */
+/* Under the content: the verdict's author, 함께 볼 것, and 출처 on one line that unfolds upward. */
+.viewer-foot {
+  flex: none;
+  max-height: 45%;
+  overflow: auto;
+  padding: var(--space-1) 0;
+  border-top: 1px solid var(--line-subtle);
+}
+
 .record-head {
   display: flex;
-  flex-direction: column;
+  align-items: flex-start;
   gap: var(--space-1);
-  padding: var(--space-1) var(--space-3);
+  padding: 0 var(--space-3);
+  font-size: var(--fs-table-aux);
+}
+
+.record-head-more {
+  flex: 1 1 auto;
+  min-width: 0;
+}
+
+.record-head-more > summary {
+  min-height: var(--control-h);
+}
+
+.record-head-term {
+  flex: none;
+}
+
+.record-head-more > summary > .mid-path {
+  flex: 1 1 0;
+  min-width: 0;
 }
 
 .record-head-lines {
   display: grid;
   grid-template-columns: max-content minmax(0, 1fr);
   gap: 0 var(--space-3);
-  margin: 0;
-  font-size: var(--fs-table-aux);
+  margin: 0 0 var(--space-1);
 }
 
 .record-head-lines dt {
@@ -95,46 +108,9 @@
   margin: 0;
 }
 
-.record-head-target {
-  font-weight: 600;
-}
-
-/* WHY: the path is the source of the evidence; a long one wraps, no folder is elided. */
-.record-head-path :is(.mid-path, .mid-path-head, .mid-path-end, .mid-path-dirs, .mid-path-tail) {
-  display: inline;
-  direction: ltr;
-  white-space: normal;
-  overflow-wrap: anywhere;
-}
-
 /* One record locator part per line (레코드= · 원본 레코드= · SQLite … · 바이트=). */
 .record-head-loc {
   display: block;
-}
-
-/* The fold and the one button of the head share a line: 440px 에서 머리글은 세 줄이면 충분하다. */
-.record-head-row {
-  display: flex;
-  align-items: flex-start;
-  gap: var(--space-2);
-}
-
-.record-head-more {
-  flex: 1 1 auto;
-  min-width: 0;
-  font-size: var(--fs-table-aux);
-}
-
-.record-head-more > .record-head-lines {
-  padding-top: var(--space-1);
-}
-
-.record-head-more > summary {
-  min-height: var(--control-h);
-}
-
-.record-head-open {
-  flex: none;
 }
 
 /* 함께 볼 것 (F19): the pivots that can run, on one line — labels are short and the count box has a
@@ -199,5 +175,3 @@
   color: var(--text-muted);
   font-variant-numeric: tabular-nums;
 }
-
-/* 누를 수 없는 피벗은 칩 대신 이 접힘 하나로 모은다 (사유는 펼치면 그대로 읽힌다). */

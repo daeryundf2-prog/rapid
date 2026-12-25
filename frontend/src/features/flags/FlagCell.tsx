@@ -183,22 +183,12 @@ export function FlagCell({ row }: { row: GridRow }) {
   );
 }
 
-/**
- * Viewer banner (U-F4): the row's 특이사항 at the very top of the viewer, in every mode. The
- * summary line names them (grade chips + labels); the body has each one's 근거 · 오탐 주의 · 출처.
- * Open by default when an A-grade flag is present.
- */
 export function FlagBanner({ row }: { row: Pick<GridRow, "fields"> | null }) {
   const flags = rowFlags(row);
   if (!flags.length) return null;
   const top = topGrade(flags);
   return (
-    <details
-      className="flag-banner"
-      data-grade={top ?? undefined}
-      data-testid="viewer-flag-banner"
-      open={top === "A"}
-    >
+    <details className="flag-banner" data-grade={top ?? undefined} data-testid="viewer-flag-banner">
       <summary className="flag-banner-summary" aria-label={`${flagsAccessibleName(flags)}: 근거 보기`}>
         <span className="flag-banner-title" aria-hidden="true">
           특이사항 {flags.length}건

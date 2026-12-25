@@ -1,27 +1,24 @@
 import { cleanup, fireEvent, render, screen } from "@testing-library/react";
 import { afterEach, describe, expect, it, vi } from "vitest";
 import type { SourcePreview } from "../../api/viewer";
+import type { RowRef } from "../../contracts/rowRef";
+import type { ViewerMode } from "../../contracts/viewer";
 import { hexRangeHandler, installFetch, preview, target } from "./testSupport";
-import { ViewerBody, type ViewerBodyProps } from "./ViewerBody";
+import { ViewerBody } from "./ViewerBody";
 
 afterEach(() => {
   cleanup();
   vi.unstubAllGlobals();
 });
 
-/** The "no viewer for this type" notice above the hex grid. */
-const notice = () => document.querySelector(".viewer-fallback .viewer-unavailable");
-/** The file facts listed under the notice, in order. */
-const facts = () => Array.from(document.querySelectorAll(".viewer-fallback dd")).map((dd) => dd.textContent);
-
-/** The hex mode of `body` (a ready preview), as the viewer renders it. */
-function showHex(body: SourcePreview, overrides: Partial<ViewerBodyProps> = {}) {
-  installFetch({ "source-hex-range": hexRangeHandler(body.size) });
+function showMode(mode: ViewerMode, body: SourcePreview, ref?: RowRef) {
+  const calls = installFetch({ "source-hex-range": hexRangeHandler(body.size) });
   const onOpenOriginal = vi.fn();
+  const onShowHex = vi.fn();
   render(
     <ViewerBody
-      target={target({ sourcePath: body.path })}
-      mode="hex"
+      target={target({ sourcePath: body.path, ...(ref ? { ref } : {}) })}
+      mode={mode}
       resolving={false}
       highlight={undefined}
       previewState={{ status: "ok", data: body, error: null }}
@@ -29,16 +26,17 @@ function showHex(body: SourcePreview, overrides: Partial<ViewerBodyProps> = {}) 
       metadataError={null}
       hashBusy={false}
       row={null}
-      terms={[]}
+      head={null}
+      terms={["계약"]}
       onComputeHash={() => undefined}
       onOpenHex={() => undefined}
       onOpenPath={() => undefined}
       onCopy={() => undefined}
       onOpenOriginal={onOpenOriginal}
-      {...overrides}
+      onShowHex={onShowHex}
     />,
   );
-  return onOpenOriginal;
+  return { calls, onOpenOriginal, onShowHex };
 }
 
 const spreadsheet = (overrides: Partial<SourcePreview> = {}) =>
@@ -52,39 +50,67 @@ const spreadsheet = (overrides: Partial<SourcePreview> = {}) =>
     ...overrides,
   });
 
-describe("ViewerBody: hex as the fallback for a type with no viewer", () => {
-  it("puts the notice, the file facts and 원본 받기 above the hex grid", () => {
-    const onOpenOriginal = showHex(spreadsheet());
-    expect(notice()).not.toBeNull();
-    expect(facts()).toEqual(["XLS", "application/vnd.ms-excel", "6,000바이트 (5.9 KB)"]);
-    expect(screen.getByRole("grid")).toBeTruthy();
+const overview = async () => (await screen.findByTestId("viewer-no-content")).textContent ?? "";
+
+describe("ViewerBody: a file whose content cannot be shown", () => {
+  it("says why and what it is, reads no bytes, and offers them on request", async () => {
+    const { calls, onOpenOriginal, onShowHex } = showMode("record", spreadsheet());
+    const text = await overview();
+    expect(text).toContain("이 문서에서 글자를 찾지 못했습니다");
+    expect(text).toContain("6,000바이트");
+    expect(text).toContain("application/vnd.ms-excel");
+    expect(screen.queryByRole("grid")).toBeNull();
+    expect(calls.filter((c) => c.url.pathname.endsWith("source-hex-range"))).toHaveLength(0);
     fireEvent.click(screen.getByRole("button", { name: "원본 받기" }));
     expect(onOpenOriginal).toHaveBeenCalledTimes(1);
+    fireEvent.click(screen.getByRole("button", { name: "헥스 보기" }));
+    expect(onShowHex).toHaveBeenCalledTimes(1);
   });
 
-  it("adds the server's message to the facts when its own preview failed", () => {
-    const message = "Text extraction failed: xlsx file exceeds text extraction size limit";
-    showHex(spreadsheet({ extension: ".xlsx", preview_type: "binary", message }));
-    expect(facts()).toEqual(["XLSX", "application/vnd.ms-excel", "6,000바이트 (5.9 KB)", message]);
+  it.each<[string, Partial<SourcePreview>, string]>([
+    [
+      "the server's own message when its preview failed",
+      { preview_type: "binary", message: "Text extraction failed: too large" },
+      "Text extraction failed: too large",
+    ],
+    ["an empty file", { size: 0 }, "빈 파일(0바이트)"],
+    ["a hive, by its name", { name: "NTUSER.DAT", extension: ".DAT" }, "레지스트리 하이브 (파일 이름 기준)"],
+    [
+      "a document inside a ZIP, whose text was never extracted",
+      { extension: ".docx", container_path: "C:/evidence/a.zip" },
+      "압축 파일 안의 문서는 여기서 글자를 뽑지 않습니다",
+    ],
+    ["a program", { name: "setup.exe", extension: ".exe" }, "실행 파일 (파일 이름 기준)"],
+  ])("%s", async (_name, overrides, expected) => {
+    showMode("record", spreadsheet(overrides));
+    expect(await overview()).toContain(expected);
   });
 
-  it("names a file without an extension as such", () => {
-    showHex(spreadsheet({ name: "NTUSER", extension: "", mime_type: "application/octet-stream" }));
-    expect(facts()[0]).toBe("확장자 없음");
+  it("offers no hex for an empty file", async () => {
+    showMode("record", spreadsheet({ size: 0 }));
+    await overview();
+    expect(screen.queryByRole("button", { name: "헥스 보기" })).toBeNull();
   });
 
-  it("shows the grid alone when hex was chosen for a type that has its own viewer", () => {
-    showHex(preview({ name: "notes.txt", extension: ".txt", preview_type: "text", text: "x" }));
+  it("a record opened by a link whose row is not found shows the file, never a blank panel", async () => {
+    showMode("record", spreadsheet(), { collection: "artifacts", kind: "browser", locator: "/artifacts/9" });
+    expect(await overview()).toContain("C:/evidence/ledger.xls");
+  });
+
+  it("a search hit in a file's own collection opens its document on the text that was hit", async () => {
+    showMode(
+      "document",
+      spreadsheet({ name: "a.pdf", extension: ".pdf", preview_type: "text", text: "이 계약은 무효" }),
+      { collection: "files", locator: "/candidates/3", source: "files" },
+    );
+    expect((await screen.findByRole("button", { name: /^추출 텍스트/ })).getAttribute("aria-pressed")).toBe(
+      "true",
+    );
+  });
+
+  it("the hex tab is the grid alone", () => {
+    showMode("hex", spreadsheet());
     expect(screen.getByRole("grid")).toBeTruthy();
-    expect(notice()).toBeNull();
-    expect(screen.queryByRole("button", { name: "원본 받기" })).toBeNull();
-  });
-
-  it("shows the grid alone when hex opens on a record's byte range", () => {
-    showHex(preview({ name: "Security.evtx", extension: ".evtx", preview_type: "hex", size: 4096 }), {
-      highlight: { offset: 512, length: 16 },
-    });
-    expect(screen.getByRole("grid")).toBeTruthy();
-    expect(notice()).toBeNull();
+    expect(screen.queryByTestId("viewer-no-content")).toBeNull();
   });
 });

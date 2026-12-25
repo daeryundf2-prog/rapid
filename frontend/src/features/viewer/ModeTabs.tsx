@@ -1,6 +1,6 @@
-import { type KeyboardEvent, useRef } from "react";
+import { type KeyboardEvent, type ReactNode, useRef } from "react";
 import type { ViewerMode, ViewerModeState } from "../../contracts/viewer";
-import { MODE_LABELS, REASONS } from "./modes";
+import { MODE_LABELS } from "./modes";
 
 /** Id of the panel shown when there are no mode tabs (empty viewer). */
 export const VIEWER_PANEL_ID = "viewer-panel";
@@ -14,48 +14,24 @@ export function panelId(mode: ViewerMode): string {
   return `viewer-panel-${mode}`;
 }
 
-/**
- * The modes that are tabs (F25): the ones this row can show, 메타 first when the row points at a
- * decoded record (record first, hex second).
- */
-export function tabModes(modes: readonly ViewerModeState[], recordFirst = false): ViewerModeState[] {
+const LAST_TABS: ReadonlySet<ViewerMode> = new Set(["hex", "meta"]);
+
+export function tabModes(modes: readonly ViewerModeState[], best: ViewerMode | null): ViewerModeState[] {
   const usable = modes.filter((m) => m.available);
-  if (!recordFirst) return usable;
-  const meta = usable.filter((m) => m.mode === "meta");
-  return [...meta, ...usable.filter((m) => m.mode !== "meta")];
-}
-
-const NOT_THIS_KIND: ReadonlySet<string | undefined> = new Set([
-  REASONS.loading,
-  REASONS.noRow,
-  REASONS.notText,
-  REASONS.documentHere,
-  REASONS.emailHere,
-  REASONS.notSqlite,
-  REASONS.notImage,
-  REASONS.notDocument,
-  REASONS.notEmail,
-  REASONS.notMedia,
-  REASONS.notArchive,
-]);
-
-export function unusableReasons(modes: readonly ViewerModeState[]): string[] {
-  const reasons = modes.flatMap((m) => (m.available || NOT_THIS_KIND.has(m.reason) ? [] : (m.reason ?? [])));
-  return [...new Set(reasons)];
+  if (!best || LAST_TABS.has(best)) return usable;
+  return [...usable.filter((m) => m.mode === best), ...usable.filter((m) => m.mode !== best)];
 }
 
 interface ModeTabsProps {
-  modes: ViewerModeState[];
+  tabs: ViewerModeState[];
+  loading: boolean;
   active: ViewerMode;
   onSelect: (mode: ViewerMode) => void;
-  recordFirst?: boolean;
+  children?: ReactNode;
 }
 
-export function ModeTabs({ modes, active, onSelect, recordFirst = false }: ModeTabsProps) {
+export function ModeTabs({ tabs, loading, active, onSelect, children }: ModeTabsProps) {
   const refs = useRef(new Map<ViewerMode, HTMLButtonElement>());
-  const tabs = tabModes(modes, recordFirst);
-  const reasons = unusableReasons(modes);
-  const loading = modes.some((m) => !m.available && m.reason === REASONS.loading);
 
   const focusAt = (index: number) => {
     const count = tabs.length;
@@ -96,7 +72,6 @@ export function ModeTabs({ modes, active, onSelect, recordFirst = false }: ModeT
 
   return (
     <div className="viewer-tabs-row">
-      {/* No usable mode (no row yet): no empty tablist — the folded list below says why. */}
       {tabs.length ? (
         <div className="viewer-tabs" role="tablist" aria-label="보기 모드" onKeyDown={onKeyDown}>
           {tabs.map((state) => {
@@ -127,13 +102,8 @@ export function ModeTabs({ modes, active, onSelect, recordFirst = false }: ModeT
           })}
         </div>
       ) : null}
-      {reasons.length ? (
-        <span className="viewer-tabs-unavailable" data-testid="viewer-unusable-modes">
-          {reasons.join(" ")}
-        </span>
-      ) : loading ? (
-        <span className="viewer-tabs-unavailable viewer-tabs-loading">보기 확인 중…</span>
-      ) : null}
+      {loading ? <span className="viewer-tabs-loading">보기 확인 중…</span> : null}
+      {children}
     </div>
   );
 }

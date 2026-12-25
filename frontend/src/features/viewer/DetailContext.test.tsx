@@ -20,7 +20,7 @@ import {
   resetGridStore,
 } from "../grid/testSupport";
 import { noteWrittenMarks, resetMarkVersions } from "../review/markVersions";
-import { DetailContext, verdictLine } from "./DetailContext";
+import { DetailContext, ListPlace, verdictLine } from "./DetailContext";
 import { layoutFields } from "./fieldSheets";
 
 const KST = "Asia/Seoul";
@@ -405,7 +405,7 @@ describe("DetailContext", () => {
           .getState()
           .setListPosition({ runId: "run-1", rowKey: "other", index: 4, count: 10, more: false }),
       );
-      render(<DetailContext row={row} runId="run-1" />);
+      render(<ListPlace row={row} runId="run-1" />);
       const nav = screen.getByRole("group", { name: "지금 조건의 목록에서 위치" });
       // WHY: While row identities differ, retaining the controls preserves focus without navigating the wrong source record.
       expect(nav.textContent).toContain("–");
@@ -493,7 +493,7 @@ describe("DataGrid publishes the focused row's place in the list", () => {
         expect(useGridLocalStore.getState().listPosition).toMatchObject({ index: 0, count: 1, more: true }),
       );
       // WHY: More source records may match than are loaded, but row navigation can only use the loaded page.
-      render(<DetailContext row={useGridLocalStore.getState().focusedRow as GridRow} runId="run-1" />);
+      render(<ListPlace row={useGridLocalStore.getState().focusedRow as GridRow} runId="run-1" />);
       const nav = screen.getByRole("group", { name: "지금 조건의 목록에서 위치" });
       expect(nav.textContent).toContain("1 / 1+");
       const down = within(nav).getByRole("button", { name: "다음 행 (J)" });

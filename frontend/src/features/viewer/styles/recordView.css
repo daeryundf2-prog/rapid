@@ -1,3 +1,20 @@
+/* The first lines of 기록: what the row is about, before its fields. */
+.record-lead {
+  margin-bottom: var(--space-3);
+}
+
+.record-lead p {
+  margin: 0;
+}
+
+.record-lead-text {
+  font-weight: 600;
+}
+
+.record-lead-actions {
+  margin-top: var(--space-3);
+}
+
 /* Record view, evidence first (viewer redesign) -------------------------------- */
 
 /* Warnings above everything: tone by left rule + tinted panel (text stays --text). */

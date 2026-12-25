@@ -176,7 +176,13 @@ function raceAbort<T>(promise: Promise<T>, signal: AbortSignal): Promise<T> {
   });
 }
 
-/** Rows the pivot's route opens; null when no API can count them (the button still works). */
+export function isCountable({ id, route }: Pivot): boolean {
+  if (!route) return false;
+  if (id === "timeline-window") return true;
+  if (id === "same-target") return route.collection === "search";
+  return route.collection === "timeline" || (route.collection === "artifacts" && Boolean(route.kind));
+}
+
 export async function countPivot(
   pivot: Pivot,
   row: GridRow,

@@ -428,8 +428,8 @@ describe("directory rows (15)", () => {
       target: target({ sourcePath: "C:/evidence/dir0" }),
       preview: preview({ preview_type: "directory", is_directory: true, size: 0 }),
     });
-    expect(resolved.best).toBe("meta");
-    expect(resolved.modes.filter((m) => m.available).map((m) => m.mode)).toEqual(["meta"]);
+    expect(resolved.best).toBe("record");
+    expect(resolved.modes.filter((m) => m.available).map((m) => m.mode)).toEqual(["record", "meta"]);
     expect(resolved.modes.find((m) => m.mode === "hex")?.reason).toContain("디렉터리");
   });
 });

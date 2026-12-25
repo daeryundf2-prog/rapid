@@ -57,11 +57,12 @@ test("S3 head ↑ / ↓ keep the keyboard focus inside the 390 viewer drawer", a
   await first.click();
   await first.focus();
   await page.keyboard.press("Enter");
-  const head = page.getByTestId("detail-context");
-  await expect(head).toBeVisible();
+  await expect(page.getByTestId("detail-context")).toBeVisible();
   await stepWithKeys(page);
   expect(
-    await page.evaluate(() => Boolean(document.activeElement?.closest('[data-testid="detail-context"]'))),
+    await page.evaluate(() =>
+      Boolean(document.activeElement?.closest('[aria-label="지금 조건의 목록에서 위치"]')),
+    ),
   ).toBe(true);
 });
 

@@ -157,20 +157,25 @@ export function SqliteView({ runId, preview, highlight, record }: SqliteViewProp
     fetchSqliteTable(runId, preview.path, table as string, offset, SQLITE_PAGE_SIZE, signal),
   );
 
+  const walState =
+    sidecar && Object.keys(sidecar).length ? (
+      <WalBanner
+        runId={runId}
+        path={preview.path}
+        profile={sidecar}
+        journalNote={sqlite.database_metadata?.sqlite_snapshot?.journal_note_ko}
+      />
+    ) : null;
+  // WHY: rows read without a WAL or journal sidecar can miss evidence, so its warning comes before them; its absence can wait.
+  const walFirst = Boolean(sidecar?.requires_wal_review);
+
   return (
     <div className="sqlite-view">
-      {sidecar && Object.keys(sidecar).length ? (
-        <WalBanner
-          runId={runId}
-          path={preview.path}
-          profile={sidecar}
-          journalNote={sqlite.database_metadata?.sqlite_snapshot?.journal_note_ko}
-        />
-      ) : null}
+      {walFirst ? walState : null}
       {!tables.length ? (
         <p className="viewer-empty">{sqlite.error || "사용자 테이블이 없는 SQLite 데이터베이스입니다."}</p>
       ) : (
-        <div className="sqlite-body">
+        <>
           <nav className="sqlite-tables" aria-label="SQLite 테이블 목록">
             <ul>
               {tables.map((item) => (
@@ -228,40 +233,6 @@ export function SqliteView({ runId, preview, highlight, record }: SqliteViewProp
             ) : null}
             {page.status === "ok" ? (
               <>
-                <div className="sqlite-pager">
-                  <span>
-                    {page.data.pagination.returned
-                      ? `${(offset + 1).toLocaleString("ko-KR")}–${(offset + page.data.pagination.returned).toLocaleString("ko-KR")}`
-                      : "0"}{" "}
-                    /{" "}
-                    {page.data.pagination.total === null
-                      ? "?"
-                      : page.data.pagination.total.toLocaleString("ko-KR")}
-                    행
-                  </span>
-                  <button
-                    data-testid="sqlite-view.button.set-offset"
-                    type="button"
-                    className="button"
-                    disabled={offset === 0}
-                    onClick={() => setOffset(Math.max(0, offset - SQLITE_PAGE_SIZE))}
-                  >
-                    이전 {SQLITE_PAGE_SIZE}행
-                  </button>
-                  <button
-                    data-testid="sqlite-view.button.set-offset-2"
-                    type="button"
-                    className="button"
-                    disabled={!page.data.pagination.has_next}
-                    onClick={() => setOffset(page.data.pagination.next_offset ?? offset + SQLITE_PAGE_SIZE)}
-                  >
-                    다음 {SQLITE_PAGE_SIZE}행
-                  </button>
-                </div>
-                <p className="viewer-note">
-                  PK는 기본 키, rowid는 SQLite 행 식별자입니다. 값 없음(NULL)과 길이가 0인 텍스트를
-                  구분합니다. 숫자의 단위나 시각 형식은 앱 스키마를 확인하세요.
-                </p>
                 <div className="viewer-table-wrap">
                   <table className="data-table viewer-table">
                     <thead>
@@ -296,11 +267,46 @@ export function SqliteView({ runId, preview, highlight, record }: SqliteViewProp
                     </tbody>
                   </table>
                 </div>
+                <div className="sqlite-pager">
+                  <span>
+                    {page.data.pagination.returned
+                      ? `${(offset + 1).toLocaleString("ko-KR")}–${(offset + page.data.pagination.returned).toLocaleString("ko-KR")}`
+                      : "0"}{" "}
+                    /{" "}
+                    {page.data.pagination.total === null
+                      ? "?"
+                      : page.data.pagination.total.toLocaleString("ko-KR")}
+                    행
+                  </span>
+                  <button
+                    data-testid="sqlite-view.button.set-offset"
+                    type="button"
+                    className="button"
+                    disabled={offset === 0}
+                    onClick={() => setOffset(Math.max(0, offset - SQLITE_PAGE_SIZE))}
+                  >
+                    이전 {SQLITE_PAGE_SIZE}행
+                  </button>
+                  <button
+                    data-testid="sqlite-view.button.set-offset-2"
+                    type="button"
+                    className="button"
+                    disabled={!page.data.pagination.has_next}
+                    onClick={() => setOffset(page.data.pagination.next_offset ?? offset + SQLITE_PAGE_SIZE)}
+                  >
+                    다음 {SQLITE_PAGE_SIZE}행
+                  </button>
+                </div>
+                <p className="viewer-note">
+                  PK는 기본 키, rowid는 SQLite 행 식별자입니다. 값 없음(NULL)과 길이가 0인 텍스트를
+                  구분합니다. 숫자의 단위나 시각 형식은 앱 스키마를 확인하세요.
+                </p>
               </>
             ) : null}
           </section>
-        </div>
+        </>
       )}
+      {walFirst ? null : walState}
     </div>
   );
 }

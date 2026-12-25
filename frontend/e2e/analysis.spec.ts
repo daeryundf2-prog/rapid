@@ -88,11 +88,14 @@ test("Q-IA-3: carve on the 처리 card → progress → done → 결과 보기 �
   await expect(firstRow).toBeVisible({ timeout: 20_000 });
   await expect(grid).toHaveAttribute("aria-rowcount", String(rowCount + 1));
 
-  // The row opens its source file in the viewer, hex mode at the hit offset.
   await firstRow.click();
   await firstRow.press("Enter");
   const hexTab = page.getByRole("tab", { name: /헥스/ });
-  await expect(hexTab).toHaveAttribute("aria-selected", "true", { timeout: 20_000 });
+  await expect(page.getByRole("tab", { name: "기록" })).toHaveAttribute("aria-selected", "true", {
+    timeout: 20_000,
+  });
+  await hexTab.click();
+  await expect(hexTab).toHaveAttribute("aria-selected", "true");
   await expect(page.locator("#viewer .is-hl").first()).toBeVisible({ timeout: 20_000 });
 });
 

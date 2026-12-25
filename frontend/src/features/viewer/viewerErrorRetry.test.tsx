@@ -33,6 +33,8 @@ describe("error alerts, retry buttons, and loading states (review #33)", () => {
       onOpenPath: vi.fn(),
       onCopy: vi.fn(),
       onOpenOriginal: vi.fn(),
+      onShowHex: vi.fn(),
+      head: null,
       onRetry,
     };
 

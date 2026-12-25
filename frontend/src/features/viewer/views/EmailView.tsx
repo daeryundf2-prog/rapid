@@ -128,7 +128,7 @@ export function EmailView({ runId, preview, terms, onCopy, selection }: EmailVie
           data-testid="email-selection"
         >
           {"reason" in selection
-            ? `${selection.reason} 메일함의 다른 메시지는 대신 표시하지 않습니다. 레코드는 메타 탭에서 확인하세요.`
+            ? `${selection.reason} 메일함의 다른 메시지는 대신 표시하지 않습니다. 레코드는 기록 탭에서 확인하세요.`
             : `선택한 레코드의 메시지(${selection.message.index}번째)만 표시합니다.`}{" "}
           <button type="button" className="button" onClick={() => setShowAll(true)}>
             메일함 전체 보기

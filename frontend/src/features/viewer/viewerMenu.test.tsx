@@ -126,7 +126,7 @@ describe("viewer header (review #6)", () => {
     }
   });
 
-  it("shows one set of verdict buttons and the path line", async () => {
+  it("shows one set of verdict buttons and the path under the content", async () => {
     await showText();
     const verdicts = Array.from(
       document.querySelectorAll<HTMLElement>(".viewer-actions [data-status-button]"),
@@ -138,10 +138,8 @@ describe("viewer header (review #6)", () => {
       "bookmark",
     ]);
     expect(verdicts.every((b) => b.getAttribute("aria-pressed") === "false")).toBe(true);
-    const path = document.querySelector(".viewer-path .mid-path") as HTMLElement;
-    expect(path.getAttribute("title")).toBe("C:\\evidence\\Users\\alice\\notes.txt");
-    expect(path.textContent).toBe("C:\\evidence\\Users\\alice");
-    expect(path.querySelector(".mid-path-tail")?.textContent).toBe("alice");
+    const path = document.querySelector(".viewer-foot .viewer-path") as HTMLElement;
+    expect(path.textContent).toBe("C:\\evidence\\Users\\alice\\notes.txt");
   });
 });
 

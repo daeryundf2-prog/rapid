@@ -182,6 +182,7 @@ describe("find in a text the viewer shows only in part", () => {
           truncated: true,
         })}
         terms={[]}
+        searchHit={false}
         onOpenOriginal={() => undefined}
       />,
     );

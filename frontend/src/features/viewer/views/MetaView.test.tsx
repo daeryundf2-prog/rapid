@@ -6,8 +6,9 @@ import { useGridLocalStore } from "../../grid/adapter";
 import { makeRow } from "../../grid/columns/common";
 import { evidenceInfo } from "../evidenceInfo";
 import { recordPivots } from "../pivots";
-import { EMPTY_META } from "../testSupport";
+import { EMPTY_META, EMPTY_RECORD } from "../testSupport";
 import { MetaView } from "./MetaView";
+import { RecordView } from "./RecordView";
 
 afterEach(cleanup);
 
@@ -18,15 +19,17 @@ const row = (fields: Record<string, unknown>) =>
     fields,
   );
 
-function show(fields: Record<string, unknown>) {
+function showRow(record: GridRow) {
+  const target = { ref: record.ref, runId: "r1", sourcePath: record.sourcePath };
   return render(
-    <MetaView
-      {...EMPTY_META}
-      target={{ ref: row(fields).ref, runId: "r1", sourcePath: "C:/e/History" }}
-      row={row(fields)}
-    />,
+    <>
+      <RecordView {...EMPTY_RECORD} target={target} row={record} />
+      <MetaView {...EMPTY_META} target={target} row={record} />
+    </>,
   );
 }
+
+const show = (fields: Record<string, unknown>) => showRow(row(fields));
 
 describe("MetaView record values", () => {
   it("renders hash bundles as rows with copy, nested objects as key/value rows, scalar arrays as lists", () => {
@@ -223,12 +226,7 @@ describe("MetaView long values and 열로 표시 (artifact-columns U-C1/U-C3)", 
       { title: "4624", sourcePath: "C:/e/Security.evtx", artifactType: "eventlog-event" },
       { detail: "summary", details },
     );
-  const showArtifact = (details: Record<string, unknown>) => {
-    const r = artifactRow(details);
-    return render(
-      <MetaView {...EMPTY_META} target={{ ref: r.ref, runId: "r1", sourcePath: r.sourcePath }} row={r} />,
-    );
-  };
+  const showArtifact = (details: Record<string, unknown>) => showRow(artifactRow(details));
 
   afterEach(() => {
     setCatalog(null);
@@ -384,16 +382,7 @@ describe("MetaView evidence-first record (viewer redesign)", () => {
       },
       { details, artifact_record: { confidence: 0.9 } },
     );
-  const render4624 = (details: Record<string, unknown>, type?: string) => {
-    const row = evtx(details, type);
-    return render(
-      <MetaView
-        {...EMPTY_META}
-        target={{ ref: row.ref, runId: "r1", sourcePath: row.sourcePath }}
-        row={row}
-      />,
-    );
-  };
+  const render4624 = (details: Record<string, unknown>, type?: string) => showRow(evtx(details, type));
   const LOGON = {
     timestamp: "2024-04-01T12:34:56.000000+00:00",
     event_id: "4624",
@@ -436,9 +425,8 @@ describe("MetaView evidence-first record (viewer redesign)", () => {
     const governance = screen.getByTestId("record-governance") as HTMLDetailsElement;
     expect(governance.open).toBe(false);
     expect(governance.textContent).toContain("내부 검증 정보(증거 아님)");
-    const view = document.querySelector(".meta-view") as HTMLElement;
-    expect(view.lastElementChild).toBe(governance);
-    const before = (view.textContent ?? "").split("내부 검증 정보(증거 아님)")[0] ?? "";
+    expect(governance.closest(".meta-view")?.lastElementChild).toBe(governance);
+    const before = (document.body.textContent ?? "").split("내부 검증 정보(증거 아님)")[0] ?? "";
     expect(before).not.toContain("상용");
     // Record XML (reconstruction) and the 컨테이너 파일 해시 heading.
     expect(screen.getByTestId("record-xml").textContent).toContain("디코딩된 레코드(재구성)");
@@ -581,13 +569,7 @@ describe("MetaView evidence-first record (viewer redesign)", () => {
         },
       },
     };
-    render(
-      <MetaView
-        {...EMPTY_META}
-        target={{ ref: row.ref, runId: "r1", sourcePath: row.sourcePath }}
-        row={row}
-      />,
-    );
+    showRow(row);
     const panel = screen.getByTestId("binary-panel");
     expect(panel.textContent).toContain("이진 값 14바이트");
     expect(panel.textContent).toContain(String.raw`C:\Win`);

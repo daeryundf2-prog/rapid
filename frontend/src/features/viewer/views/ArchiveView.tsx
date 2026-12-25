@@ -63,19 +63,17 @@ export function ArchiveView({ runId, preview, onOpenPath }: ArchiveViewProps) {
     setOffset(0);
   };
   // Keep the same keyed toolbar mounted when the list switches between loading, results and errors.
-  const toolbar = (pagination?: ReactNode) => (
+  const toolbar = (kinds?: ReactNode) => (
     <div className="archive-pager" key="archive-pager">
-      <label className="view-field">
-        이름으로 찾기
-        <input
-          type="search"
-          data-testid="archive-search"
-          value={search}
-          placeholder="파일 이름 일부"
-          onChange={(event) => narrow({ search: event.target.value })}
-        />
-      </label>
-      {pagination}
+      <input
+        type="search"
+        data-testid="archive-search"
+        aria-label="이름으로 찾기"
+        value={search}
+        placeholder="이름으로 찾기"
+        onChange={(event) => narrow({ search: event.target.value })}
+      />
+      {kinds}
     </div>
   );
   if (page.status !== "ok") {
@@ -99,67 +97,35 @@ export function ArchiveView({ runId, preview, onOpenPath }: ArchiveViewProps) {
   return (
     <div className="archive-view">
       {/* 안에 뭐가 들어 있나: counted over the whole archive, filter or not. Each is a filter. */}
-      <div className="archive-kinds" data-testid="archive-kinds">
-        <button
-          data-testid="archive-view.button.narrow"
-          type="button"
-          className="button"
-          aria-pressed={kind === ""}
-          onClick={() => narrow({ kind: "" })}
-        >
-          전체 {archiveTotal.toLocaleString("ko-KR")}
-        </button>
-        {Object.entries(kindCounts)
-          .sort((a, b) => b[1] - a[1])
-          .map(([id, count]) => (
-            <button
-              data-testid="archive-view.button.narrow-2"
-              key={id}
-              type="button"
-              className="button"
-              aria-pressed={kind === id}
-              onClick={() => narrow({ kind: kind === id ? "" : id })}
-            >
-              {ENTRY_KIND_LABELS[id] ?? id} {count.toLocaleString("ko-KR")}
-            </button>
-          ))}
-        {encryptedCount ? (
-          <span className="archive-encrypted-count">암호화 {encryptedCount.toLocaleString("ko-KR")}개</span>
-        ) : null}
-      </div>
       {toolbar(
-        <>
-          <span>
-            {filtered
-              ? `${total.toLocaleString("ko-KR")}개 / 전체 ${archiveTotal.toLocaleString("ko-KR")}개`
-              : `항목 ${total.toLocaleString("ko-KR")}개`}
-            {total > entries.length
-              ? ` 중 ${(offset + 1).toLocaleString("ko-KR")}–${(offset + entries.length).toLocaleString("ko-KR")}`
-              : ""}
-          </span>
-          {offset > 0 || hasNext ? (
-            <>
+        <div className="archive-kinds" data-testid="archive-kinds">
+          <button
+            data-testid="archive-view.button.narrow"
+            type="button"
+            className="button"
+            aria-pressed={kind === ""}
+            onClick={() => narrow({ kind: "" })}
+          >
+            전체 {archiveTotal.toLocaleString("ko-KR")}
+          </button>
+          {Object.entries(kindCounts)
+            .sort((a, b) => b[1] - a[1])
+            .map(([id, count]) => (
               <button
-                data-testid="archive-view.button.set-offset"
+                data-testid="archive-view.button.narrow-2"
+                key={id}
                 type="button"
                 className="button"
-                disabled={offset === 0}
-                onClick={() => setOffset(Math.max(0, offset - ARCHIVE_PAGE))}
+                aria-pressed={kind === id}
+                onClick={() => narrow({ kind: kind === id ? "" : id })}
               >
-                이전 {ARCHIVE_PAGE}개
+                {ENTRY_KIND_LABELS[id] ?? id} {count.toLocaleString("ko-KR")}
               </button>
-              <button
-                data-testid="archive-view.button.set-offset-2"
-                type="button"
-                className="button"
-                disabled={!hasNext}
-                onClick={() => setOffset(offset + ARCHIVE_PAGE)}
-              >
-                다음 {ARCHIVE_PAGE}개
-              </button>
-            </>
+            ))}
+          {encryptedCount ? (
+            <span className="archive-encrypted-count">암호화 {encryptedCount.toLocaleString("ko-KR")}개</span>
           ) : null}
-        </>,
+        </div>,
       )}
       {entries.length === 0 ? (
         <p className="viewer-empty" data-testid="archive-no-match">
@@ -207,6 +173,38 @@ export function ArchiveView({ runId, preview, onOpenPath }: ArchiveViewProps) {
             ))}
           </tbody>
         </table>
+      </div>
+      <div className="archive-pager">
+        <span>
+          {filtered
+            ? `${total.toLocaleString("ko-KR")}개 / 전체 ${archiveTotal.toLocaleString("ko-KR")}개`
+            : `항목 ${total.toLocaleString("ko-KR")}개`}
+          {total > entries.length
+            ? ` 중 ${(offset + 1).toLocaleString("ko-KR")}–${(offset + entries.length).toLocaleString("ko-KR")}`
+            : ""}
+        </span>
+        {offset > 0 || hasNext ? (
+          <>
+            <button
+              data-testid="archive-view.button.set-offset"
+              type="button"
+              className="button"
+              disabled={offset === 0}
+              onClick={() => setOffset(Math.max(0, offset - ARCHIVE_PAGE))}
+            >
+              이전 {ARCHIVE_PAGE}개
+            </button>
+            <button
+              data-testid="archive-view.button.set-offset-2"
+              type="button"
+              className="button"
+              disabled={!hasNext}
+              onClick={() => setOffset(offset + ARCHIVE_PAGE)}
+            >
+              다음 {ARCHIVE_PAGE}개
+            </button>
+          </>
+        ) : null}
       </div>
     </div>
   );

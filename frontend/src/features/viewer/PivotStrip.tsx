@@ -15,6 +15,7 @@ import { useAppStore } from "../../state/store";
 import {
   cachedPivotCount,
   countPivot,
+  isCountable,
   type PivotCount,
   pivotCountKey,
   pivotCountText,
@@ -101,7 +102,7 @@ export function PivotStrip({ row, runId }: { row: GridRow | null; runId: string 
     );
   }, [row, runId, tz, source?.row]);
   const counts = usePivotCounts(pivots, row, runId);
-  const live = pivots.filter((pivot) => pivot.route);
+  const live = pivots.filter(isCountable);
   if (!row || !live.length) return null;
   return (
     <nav className="viewer-pivots" aria-label="함께 볼 것" data-testid="viewer-pivots">

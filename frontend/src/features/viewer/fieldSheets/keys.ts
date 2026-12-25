@@ -32,7 +32,6 @@ export const HIDDEN_KEYS = new Set([
   "includeInReport",
   "details",
   "artifact_record",
-  "viewerMode",
   "isDirectory",
   "targetType",
   "event_tags_parsed",

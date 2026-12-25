@@ -548,7 +548,7 @@ describe("cross-case results: equal phone numbers and addresses", () => {
 
 // ---------------------------------------------------------------------------
 
-describe("carve rows open in the viewer (hex at offset)", () => {
+describe("carve rows open in the viewer on the record, with the hex offset at hand", () => {
   it("maps a carve row to the source file with a hex highlight at its offset", () => {
     const raw = { ...carveRows("c", 1)[0], _index: 0, _analysis: "c" };
     const row = analysisCollection.mapRow(raw, 0, {
@@ -559,7 +559,6 @@ describe("carve rows open in the viewer (hex at offset)", () => {
     const target = buildViewerTarget(RUN, row);
     expect(target).toMatchObject({
       sourcePath: "C:/evidence/blob0.bin",
-      preferredMode: "hex",
       highlight: { offset: 4096, length: 512 },
     });
     // Rows without a path have no viewer source (meta only).
@@ -581,7 +580,6 @@ describe("carve rows open in the viewer (hex at offset)", () => {
     const utf16 = mapUrl({ url, encoding: "utf-16le", offset: 8192 });
     expect(buildViewerTarget(RUN, utf16)).toMatchObject({
       sourcePath: "C:/evidence/pagefile.sys",
-      preferredMode: "hex",
       highlight: { offset: 8192, length: url.length * 2 },
     });
     expect(utf16.fields.recovery).toBe("carved");

@@ -52,12 +52,11 @@
   white-space: nowrap;
 }
 
-/* Parent folder under the title (review #6): the shared middle-ellipsis path, mono 11px subtle. */
+/* A target opened without its list row: the path alone, under the content. */
 .viewer-path {
-  display: flex;
   margin: 0;
-  min-width: 0;
-  color: var(--text-subtle);
+  padding: 0 var(--space-3);
+  color: var(--text-muted);
   font-size: var(--fs-aux);
 }
 

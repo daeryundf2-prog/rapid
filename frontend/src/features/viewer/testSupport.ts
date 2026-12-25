@@ -52,9 +52,18 @@ export const EMPTY_META = {
   metadata: null,
   metadataError: null,
   hashBusy: false,
-  sessionMarks: [],
   onComputeHash: () => {},
   onOpenHex: () => undefined,
+};
+
+export const EMPTY_RECORD = {
+  head: null,
+  preview: null,
+  previewError: null,
+  metadata: null,
+  metadataError: null,
+  onOpenOriginal: () => {},
+  onShowHex: () => {},
 };
 
 export function metadata(path: string, size: number, sha256?: string) {

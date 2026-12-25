@@ -331,16 +331,13 @@ describe("특이사항 (U-F4)", () => {
     expect(screen.getByText("javascript:alert(1)").closest("a")).toBeNull();
   });
 
-  it("viewer banner: open for an A flag, summary carries the accessible name", () => {
+  it("viewer banner: folded even for an A flag, summary carries the accessible name", () => {
     render(<FlagBanner row={row({ flags: RAW_FLAGS })} />);
     const banner = screen.getByTestId("viewer-flag-banner") as HTMLDetailsElement;
-    expect(banner.open).toBe(true);
+    expect(banner.open).toBe(false);
     expect(banner.querySelector("summary")?.getAttribute("aria-label")).toBe(
       "특이사항 A 1건, B 1건: 로그 삭제, RDP 활성화: 근거 보기",
     );
-    cleanup();
-    render(<FlagBanner row={row({ flags: [RAW_FLAGS[0]] })} />);
-    expect((screen.getByTestId("viewer-flag-banner") as HTMLDetailsElement).open).toBe(false);
   });
 
   it("filter conditions: grade/rule chips, server flag= / flag_grade= on artifacts, × removes one", () => {

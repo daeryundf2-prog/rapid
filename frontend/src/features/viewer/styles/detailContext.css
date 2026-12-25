@@ -28,6 +28,8 @@
   align-items: center;
   gap: 2px;
   margin-left: auto;
+  padding-right: var(--space-2);
+  font-size: var(--fs-table-aux);
 }
 
 .detail-position-text {

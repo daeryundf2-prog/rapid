@@ -162,9 +162,10 @@ test("the status bar names the time zone, also in a narrow window while an analy
   }
 });
 
-test("the viewer head shows the whole source path", async ({ page }) => {
+test("the viewer shows the whole source path on request", async ({ page }) => {
   await loadRoute(page, `#/case/${runId}/explore/files`);
   await row(page, FILE).locator(".grid-cell-first").click();
+  await page.getByTestId("record-head-more").locator("summary").click();
   const source = page.getByTestId("record-head-source");
   await expectReadable(source, "Documents");
   for (const part of [...FOLDER.split(/[\\/]/).slice(-2), FILE]) await expectReadable(source, part);

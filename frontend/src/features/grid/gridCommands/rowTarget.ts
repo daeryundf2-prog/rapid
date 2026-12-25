@@ -8,22 +8,16 @@ import { currentTimezone, isRecord } from "../columns/common";
 
 export function buildViewerTarget(runId: string, row: GridRow, mode?: ViewerMode): ViewerTarget {
   const highlight = row.fields.highlight as ViewerTarget["highlight"] | undefined;
-  // Rows that point at a decoded record open on it first (meta), hex second (F18): artifact rows,
-  // and timeline events that carry their source artifact record.
-  const isArtifact =
+  const isRecordRow =
     row.ref.collection === "artifacts" ||
     row.ref.locator.startsWith("/artifacts/") ||
     (row.ref.collection === "timeline" && isRecord(row.fields.sourceRecord));
-  // Rows may ask for a mode (analysis carve hits open their source in hex at the offset).
-  const rowMode =
-    typeof row.fields.viewerMode === "string" ? (row.fields.viewerMode as ViewerMode) : undefined;
-  const preferred = mode ?? rowMode ?? (isArtifact ? "meta" : undefined);
   return {
     ref: row.ref,
     runId,
     sourcePath: row.sourcePath,
-    ...(row.fields.isDirectory === true ? { isDirectory: true, preferredMode: "meta" as const } : {}),
-    ...(preferred && row.fields.isDirectory !== true ? { preferredMode: preferred } : {}),
+    ...(isRecordRow ? { record: true } : {}),
+    ...(row.fields.isDirectory === true ? { isDirectory: true } : mode ? { preferredMode: mode } : {}),
     ...(highlight ? { highlight } : {}),
   };
 }
