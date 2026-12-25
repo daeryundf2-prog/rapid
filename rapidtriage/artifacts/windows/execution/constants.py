@@ -2,7 +2,7 @@
 
 from __future__ import annotations
 
-PARSER_VERSION = "windows-execution-v16"
+PARSER_VERSION = "windows-execution-v17"
 PROVIDER_NAME = "windows-execution"
 STRING_CANDIDATE_LIMIT = 100
 REGISTRY_EXPORT_EXT = ".reg"

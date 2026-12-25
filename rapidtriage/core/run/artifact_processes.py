@@ -43,6 +43,10 @@ ARTIFACT_PROCESSES_ENV = "RAPIDTRIAGE_ARTIFACT_PROCESSES"
 # 453, 403, 365 and 314 MB, 520 on average. With 600 MB each and 300 MB for the run itself, the largest of them
 # together stay below the budget: 1.9 of 2 GB with two workers, 3.7 of 4 GB with six.
 WORKER_MEMORY_BYTES = 600 * 1024 * 1024
+# WHY: evidence size: every worker lists the whole evidence itself and keeps the path and lstat of each entry. That took
+# 489 MB for 181,000 entries and 1,037 MB for 392,000; eight such workers of a Windows 10 disk held 10 GB.
+WORKER_BASE_MEMORY_BYTES = 200 * 1024 * 1024
+WORKER_ENTRY_MEMORY_BYTES = 2_900
 RUN_PROCESS_MEMORY_BYTES = 300 * 1024 * 1024
 MINIMUM_RUN_MEMORY_BYTES = 2 * 1024 * 1024 * 1024
 
@@ -68,12 +72,17 @@ def run_memory_budget_bytes(memory_cap_bytes: int = 0) -> int:
     return min(budget, available_memory_bytes() // 2)
 
 
-def worker_process_count(queued: int, limit: int, *, large_evidence: bool, memory_cap_bytes: int = 0) -> int:
+def worker_memory_bytes(evidence_entries: int) -> int:
+    """Memory to plan for one worker process of an evidence tree with this many files and folders."""
+    return max(WORKER_MEMORY_BYTES, WORKER_BASE_MEMORY_BYTES + WORKER_ENTRY_MEMORY_BYTES * evidence_entries)
+
+
+def worker_process_count(queued: int, limit: int, *, evidence_entries: int, memory_cap_bytes: int = 0) -> int:
     """Worker processes for ``queued`` providers, at most ``limit``; 0 collects on threads.
 
     ``RAPIDTRIAGE_ARTIFACT_PROCESSES`` = ``1`` always uses processes, ``0`` never. Unset, processes are used for
-    ``large_evidence`` when :func:`run_memory_budget_bytes` holds two or more: starting them takes longer than
-    reading a small folder.
+    large evidence (``evidence_entries`` files and folders, 0 for a small folder) when
+    :func:`run_memory_budget_bytes` holds two or more: starting them takes longer than reading a small folder.
     """
     setting = (os.environ.get(ARTIFACT_PROCESSES_ENV) or "").strip()
     # WHY: worker_context needs -P (Python 3.11); older versions collect the evidence on threads. A frozen
@@ -82,9 +91,9 @@ def worker_process_count(queued: int, limit: int, *, large_evidence: bool, memor
         return 0
     if setting == "1":
         return min(limit, queued)
-    if not large_evidence:
+    if not evidence_entries:
         return 0
-    affordable = (run_memory_budget_bytes(memory_cap_bytes) - RUN_PROCESS_MEMORY_BYTES) // WORKER_MEMORY_BYTES
+    affordable = (run_memory_budget_bytes(memory_cap_bytes) - RUN_PROCESS_MEMORY_BYTES) // worker_memory_bytes(evidence_entries)
     workers = min(limit, queued, affordable)
     return workers if workers >= 2 else 0
 

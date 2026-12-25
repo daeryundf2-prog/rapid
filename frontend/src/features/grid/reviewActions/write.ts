@@ -19,6 +19,7 @@ import {
   noteWrittenMarks,
   resolvePin,
   reviewKey,
+  trackReviewWrite,
   type WrittenMark,
 } from "../../review/markVersions";
 import { type ConflictChoice, conflictSentence, useReviewConflict } from "../../review/reviewConflict";
@@ -236,7 +237,13 @@ function openConflictPrompt(
   return choice;
 }
 
-export async function applyBody(
+export function applyBody(runId: string, ...write: BodyWrite): Promise<ApplyResult> {
+  return trackReviewWrite(runId, writeBody(runId, ...write));
+}
+
+type BodyWrite = Parameters<typeof writeBody> extends [string, ...infer Rest] ? Rest : never;
+
+async function writeBody(
   runId: string,
   rows: GridRow[],
   body: MarkPayload,

@@ -524,7 +524,7 @@ The disk has no SRUM database, BAM entries or Amcache hive, so this round says n
 
 ### Changed after round three
 
-The tables above describe commit `4a538c439`. The full run and the count of 196 found answers were not repeated since. These gaps were closed later:
+The tables above describe commit `4a538c439`. A full run of 24 December 2026 found all 274 items, with none missing or wrong. That number does not measure how well Rapid reads an unknown disk: the gaps were closed while the same published answers were used to check them. These gaps were closed:
 
 - Bytes behind the point a file was written to are zeros now, and named streams up to 1 MB are extracted.
 - The ShimCache of Windows 7 is decoded.

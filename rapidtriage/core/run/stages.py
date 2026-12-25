@@ -25,6 +25,7 @@ from ..incremental import merge_delta_files_payload, qualify_legacy_delta_report
 from ..indicators import build_indicator_summary
 from ..input_root import InputRoot, derive_child_input_root
 from ..json_stream import RowSpool, StoredArray
+from ..link_safe_walk import count_entries
 from ..report_grade import as_mapping
 from ..timeline import (
     EventSpool,
@@ -278,7 +279,10 @@ def _run_artifacts_stage(
         collector_options=options.collector_options,
         reuse_bindings=bindings,
         # WHY: the fingerprint lists the first 5,000 evidence files; a cut list means more than that.
-        large_evidence=bool(as_mapping(proof.fingerprint.get("summary")).get("truncated")),
+        evidence_entries=(
+            count_entries(input_root.root_path)
+            if as_mapping(proof.fingerprint.get("summary")).get("truncated") else 0
+        ),
         memory_cap_bytes=options.effective_memory_cap,
     )
     write_result(scheduler_manifest, paths.scheduler)

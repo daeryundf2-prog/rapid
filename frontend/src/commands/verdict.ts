@@ -36,6 +36,7 @@ import {
   storeNotice,
 } from "../features/grid/reviewActions";
 import { reviewerLabel } from "../features/review/author";
+import { trackReviewWrite } from "../features/review/markVersions";
 import { withSubject } from "../features/review/reviewConflict";
 import { currentRowSource, type RowFocusResult } from "../features/review/rowSource";
 import { targetAsGridRow } from "../features/viewer/reviewTarget";
@@ -376,10 +377,10 @@ let writeChain: Promise<unknown> = Promise.resolve();
  * that write stored, not the one before it (a 409 against the examiner's own verdict otherwise).
  * The list moves at once; only the requests queue.
  */
-function queued<T>(write: () => Promise<T>): Promise<T> {
+function queued<T>(runId: string, write: () => Promise<T>): Promise<T> {
   const next = writeChain.then(write, write);
   writeChain = next.catch(() => undefined);
-  return next;
+  return trackReviewWrite(runId, next);
 }
 
 function tell(text: string): void {
@@ -441,7 +442,7 @@ export async function runVerdict(
     : () => {};
   let result: ApplyResult;
   try {
-    result = await queued(() =>
+    result = await queued(runId, () =>
       applyReviewAction(runId, scope.rows, action, options.tag ? { tag: options.tag } : {}),
     );
   } catch (error) {
@@ -515,7 +516,7 @@ export async function undoLastVerdict(queryClient: QueryClient | null): Promise<
     }) ?? (() => {});
   let kept: ReviewConflict[];
   try {
-    ({ kept } = await queued(() =>
+    ({ kept } = await queued(entry.runId, () =>
       restoreReviewState(entry.runId, entry.before, entry.action, entry.written),
     ));
   } catch (error) {

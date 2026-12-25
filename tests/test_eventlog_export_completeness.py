@@ -15,6 +15,7 @@
 from __future__ import annotations
 
 import hashlib
+import json
 import tempfile
 import unittest
 from pathlib import Path
@@ -138,6 +139,16 @@ class EventlogExportCompletenessTests(unittest.TestCase):
             self.assertEqual(file_rows[event["source_path"]]["source_hashes"]["sha256"], expected)
         self.assertEqual(next(iter(file_rows.values()))["export_read_status"], "complete")
 
+    def test_a_json_file_without_event_fields_is_no_damaged_event_log(self) -> None:
+        with tempfile.TemporaryDirectory() as tmp:
+            root = Path(tmp)
+            (root / "stoppedEvent.i18n.json").write_text('/* Copyright */\n{\n\t"reason.step": "단계",\n}', encoding="utf-8")
+            (root / "events.json").write_text('[{"EventID": 4624, "Channel": "Security"}, {"EventID": 46', encoding="utf-8")
+            payload = run_artifact_collection(root, kind="eventlog", use_cache=False)
+        self.assertEqual([Path(error["path"]).name for error in payload["parser_errors"]], ["events.json"])
+        files = [Path(row["path"]).name for row in payload["artifacts"] if row["artifact_type"] == "eventlog-file"]
+        self.assertEqual(files, ["events.json"])
+
     def test_application_resource_xml_is_not_read_as_an_event_log(self) -> None:
         with tempfile.TemporaryDirectory() as tmp:
             root = Path(tmp)
@@ -230,6 +241,31 @@ class EventlogExportCompletenessTests(unittest.TestCase):
             ["ParseError", "not-event-log-xml"],
         )
         self.assertEqual([row["details"]["record_id"] for row in payload["artifacts"] if row["artifact_type"] == "eventlog-event"], [])
+
+    def test_an_export_damaged_after_its_first_rows_is_still_told(self) -> None:
+        events = [{"EventID": 4624, "RecordNumber": index, "Channel": "Security", "Text": "x" * 900} for index in range(6000)]
+        whole = json.dumps(events)
+        lines = "\n".join(map(json.dumps, events[:3]))
+        with tempfile.TemporaryDirectory() as tmp:
+            root = Path(tmp)
+            (root / "small-event.json").write_text(json.dumps(events[:3])[:-40], encoding="utf-8")
+            (root / "large-event.json").write_text(whole[:-40], encoding="utf-8")
+            (root / "lines-event.jsonl").write_text(lines + '\n{"title": "x", "body": \n', encoding="utf-8")
+            payload = run_artifact_collection(root, kind="eventlog", use_cache=False)
+        files = {Path(str(row["details"].get("source_path"))).name: row["details"] for row in payload["artifacts"] if row["artifact_type"] == "eventlog-file"}
+        self.assertEqual({"small-event.json", "large-event.json", "lines-event.jsonl"}, set(files))
+        self.assertGreaterEqual(len(payload["parser_errors"]), 3, [error.get("error_type") for error in payload["parser_errors"]])
+
+    def test_an_export_damaged_at_its_start_is_still_told(self) -> None:
+        with tempfile.TemporaryDirectory() as tmp:
+            root = Path(tmp)
+            whole = json.dumps([{"EventID": 4624, "RecordNumber": index, "Channel": "Security"} for index in range(3000)]).encode()
+            (root / "damaged-event.json").write_bytes(b"\xff" * 65536 + whole[65536:])
+            (root / "cut-event.json").write_bytes(b'[ { "Even')
+            (root / "no-event.json").write_bytes(b"[]")
+            payload = run_artifact_collection(root, kind="eventlog", use_cache=False)
+        named = {Path(str(row["details"].get("source_path"))).name for row in payload["artifacts"] if row["artifact_type"] == "eventlog-file"}
+        self.assertLessEqual({"damaged-event.json", "cut-event.json", "no-event.json"}, named)
 
     def test_xml_shape_is_read_from_the_first_element_only(self) -> None:
         with tempfile.TemporaryDirectory() as tmp:
