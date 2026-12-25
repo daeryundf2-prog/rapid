@@ -1,7 +1,5 @@
-import { useQuery } from "@tanstack/react-query";
 import { useEffect } from "react";
-import { getReviewCounts } from "../../api/caseDb";
-import { useRunWithoutResults } from "../../state/hooks";
+import { useReviewCounts } from "../stages/useReviewCounts";
 import { useRunLive } from "../tree/adapter";
 import { useTreeCommands } from "../tree/commands";
 import { useCaseLinks, useRunCaseLink } from "./caseLink";
@@ -35,14 +33,7 @@ export function CaseFeature({ runId }: { runId: string | null }) {
   const close = useCaseDialogs((s) => s.close);
   const setNotice = useCaseDialogs((s) => s.setNotice);
 
-  const noResults = useRunWithoutResults(runId);
-  const review = useQuery({
-    queryKey: ["review-counts", runId],
-    queryFn: () => getReviewCounts(runId as string),
-    enabled: Boolean(runId) && !noResults,
-    retry: false,
-  });
-  const reportCandidates = review.data?.report_candidates;
+  const reportCandidates = useReviewCounts(runId).data?.report_candidates;
 
   // Case / evidence of the open run (commands' disabled reasons, citation prefix).
   useRunCaseLink(runId);
