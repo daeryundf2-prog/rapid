@@ -302,7 +302,6 @@ test("Q-F14/Q-F15: R/X/B marks show one verdict glyph each, never a row tint; th
   const judged = new Set(marks?.map((mark) => `${mark.collection}:${mark.locator}`));
   const row = page.locator('[role="grid"] [role="row"][aria-rowindex="2"]').first();
   await expect(row).toBeVisible();
-  // B on a row nobody judged (a review status wins over the 북마크 tag): a 북마크 glyph and its accessible name.
   const keys = await page
     .locator('[role="grid"] [role="row"][data-row-key]:not([aria-rowindex="2"])')
     .evaluateAll((rows) => rows.map((each) => each.getAttribute("data-row-key") ?? ""));
