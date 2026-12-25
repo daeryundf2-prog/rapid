@@ -521,9 +521,9 @@ class PrefetchReviewTests(unittest.TestCase):
             folder = Path(tmp_dir) / "Windows" / "Prefetch"
             folder.mkdir(parents=True)
             (folder / "ANYDESK.EXE-00000001.pf").write_bytes(mam(inner))
-            with mock.patch.object(prefetch.MAM_RUN_BUDGET, "used", prefetch.MAM_RUN_OUTPUT_BUDGET):
+            with mock.patch.object(prefetch.MAM_RUN_BUDGET, "used", prefetch.constants.MAM_RUN_OUTPUT_BUDGET):
                 [read] = [row.details for row in WindowsRemoteAccessProvider().collect(Path(tmp_dir))]
-                self.assertEqual(prefetch.MAM_RUN_BUDGET.used, prefetch.MAM_RUN_OUTPUT_BUDGET)
+                self.assertEqual(prefetch.MAM_RUN_BUDGET.used, prefetch.constants.MAM_RUN_OUTPUT_BUDGET)
             with mock.patch.object(prefetch.mam, "MAM_RUN_OUTPUT_BUDGET", 1):
                 [left] = [row.details for row in WindowsRemoteAccessProvider().collect(Path(tmp_dir))]
         self.assertEqual((read["artifact_role"], read["run_count"], read["last_run_times"]), ("execution-prefetch", 1, [BURST[0].isoformat()]))
