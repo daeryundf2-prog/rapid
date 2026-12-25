@@ -30,6 +30,8 @@ import {
   type ExpectedVersions,
   optimisticPatch,
   ReviewConflictError,
+  refuseReplacedRun,
+  replacementsOf,
   restoredPatch,
   restoreReviewState,
   reviewTargetOf,
@@ -337,6 +339,7 @@ interface UndoState {
   push: (entry: UndoEntry) => void;
   pop: () => UndoEntry | undefined;
   clear: () => void;
+  dropRun: (runId: string) => void;
 }
 
 export const useVerdictUndo = create<UndoState>((set, get) => ({
@@ -349,6 +352,7 @@ export const useVerdictUndo = create<UndoState>((set, get) => ({
     return last;
   },
   clear: () => set({ entries: [] }),
+  dropRun: (runId) => set({ entries: get().entries.filter((entry) => entry.runId !== runId) }),
 }));
 
 export const NOTHING_TO_UNDO_REASON = "되돌릴 판정이 없습니다";
@@ -376,8 +380,12 @@ let writeChain: Promise<unknown> = Promise.resolve();
  * that write stored, not the one before it (a 409 against the examiner's own verdict otherwise).
  * The list moves at once; only the requests queue.
  */
-function queued<T>(write: () => Promise<T>): Promise<T> {
-  const next = writeChain.then(write, write);
+function queued<T>(runId: string, seen: number, write: () => Promise<T>): Promise<T> {
+  const guarded = () => {
+    refuseReplacedRun(runId, seen);
+    return write();
+  };
+  const next = writeChain.then(guarded, guarded);
   writeChain = next.catch(() => undefined);
   return next;
 }
@@ -439,9 +447,10 @@ export async function runVerdict(
   const rollback = scope.restorable
     ? (source?.patchRows?.(keys, optimisticPatch(action, options.tag)) ?? (() => {}))
     : () => {};
+  const seen = replacementsOf(runId);
   let result: ApplyResult;
   try {
-    result = await queued(() =>
+    result = await queued(runId, seen, () =>
       applyReviewAction(runId, scope.rows, action, options.tag ? { tag: options.tag } : {}),
     );
   } catch (error) {
@@ -471,7 +480,7 @@ export async function runVerdict(
     }
     throw error;
   }
-  if (scope.restorable) {
+  if (scope.restorable && replacementsOf(runId) === seen) {
     useVerdictUndo.getState().push({
       runId,
       action,
@@ -513,15 +522,16 @@ export async function undoLastVerdict(queryClient: QueryClient | null): Promise<
       const before = byKey.get(row.rowKey);
       return before ? restoredPatch(before, entry.action)(row) : row;
     }) ?? (() => {});
+  const seen = replacementsOf(entry.runId);
   let kept: ReviewConflict[];
   try {
-    ({ kept } = await queued(() =>
+    ({ kept } = await queued(entry.runId, seen, () =>
       restoreReviewState(entry.runId, entry.before, entry.action, entry.written),
     ));
   } catch (error) {
     rollback();
     // Keep the entry: the analyst can press Z again once the server answers.
-    useVerdictUndo.getState().push(entry);
+    if (replacementsOf(entry.runId) === seen) useVerdictUndo.getState().push(entry);
     throw error;
   }
   // Back to the row that was judged, so the right key can follow at once.

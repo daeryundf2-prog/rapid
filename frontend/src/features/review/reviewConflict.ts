@@ -137,6 +137,8 @@ interface ConflictState {
   seq: number;
   open: (prompt: ConflictPrompt) => void;
   close: () => void;
+  /** The run was imported again: its open prompt would write to the earlier case. */
+  dropRun: (runId: string) => void;
 }
 
 export const useReviewConflict = create<ConflictState>((set, get) => ({
@@ -147,4 +149,10 @@ export const useReviewConflict = create<ConflictState>((set, get) => ({
     set((state) => ({ prompt, seq: state.seq + 1 }));
   },
   close: () => set({ prompt: null }),
+  dropRun: (runId) => {
+    const { prompt } = get();
+    if (prompt?.runId !== runId) return;
+    prompt.abandon?.();
+    set({ prompt: null });
+  },
 }));

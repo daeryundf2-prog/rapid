@@ -5,6 +5,7 @@ import { useTreeCommands } from "../tree/commands";
 import { useCaseLinks, useRunCaseLink } from "./caseLink";
 import { registerCaseCommands } from "./commands";
 import { useCaseDialogs } from "./dialogs";
+import { useReplacedRuns } from "./forgetRun";
 import "./case.css";
 import { lazyFeature } from "../../components/lazyFeature";
 
@@ -42,6 +43,7 @@ export function CaseFeature({ runId }: { runId: string | null }) {
   // biome-ignore lint/correctness/useExhaustiveDependencies: `link` only triggers the re-register
   useEffect(() => registerCaseCommands({ reportCandidates }), [reportCandidates, link]);
   useTreeCommands(runId);
+  useReplacedRuns();
   const target = useCaseDialogs((s) => s.target);
 
   return (

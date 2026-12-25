@@ -43,6 +43,13 @@ const INITIAL: CaseTagState = {
 
 export const useCaseTagStore = create<CaseTagState>(() => ({ ...INITIAL }));
 
+/** The run was imported again: its tags belong to the case it has now. */
+export function reloadReplacedTags(runId: string): void {
+  if (useCaseTagStore.getState().runId !== runId) return;
+  useCaseTagStore.setState({ ...INITIAL }, true);
+  loadCaseTags(runId, { force: true }).catch(() => undefined);
+}
+
 /** Tests. */
 export function resetCaseTagStore(): void {
   useCaseTagStore.setState({ ...INITIAL }, true);
@@ -69,13 +76,16 @@ export function loadCaseTags(runId: string, options: { force?: boolean } = {}): 
   if (inflight && state.runId === runId && !options.force) return inflight;
   if (state.runId !== runId) useCaseTagStore.setState({ ...INITIAL, runId, status: "loading" }, true);
   else useCaseTagStore.setState({ status: "loading", error: null });
-  const job = (async () => {
+  // An answer another load of the run overtook is not stored.
+  let job: Promise<CaseTag[]> | undefined;
+  const current = () => useCaseTagStore.getState().runId === runId && pending.get(runId) === job;
+  job = (async () => {
     try {
       const counts = await getReviewCounts(runId);
       const caseId = typeof counts?.case_id === "string" ? counts.case_id : "";
       const payload = caseId && counts.exists !== false ? await listCaseTags(runId, caseId) : null;
       const tags = Array.isArray(payload?.tags) ? payload.tags.filter((tag) => !tag.deleted_at) : [];
-      if (useCaseTagStore.getState().runId === runId) {
+      if (current()) {
         useCaseTagStore.setState({
           caseId: caseId || null,
           exists: Boolean(payload?.exists),
@@ -86,12 +96,12 @@ export function loadCaseTags(runId: string, options: { force?: boolean } = {}): 
       }
       return tags;
     } catch (error) {
-      if (useCaseTagStore.getState().runId === runId) {
+      if (current()) {
         useCaseTagStore.setState({ status: "error", error: errorText(error) });
       }
       throw error;
     } finally {
-      pending.delete(runId);
+      if (pending.get(runId) === job) pending.delete(runId);
     }
   })();
   pending.set(runId, job);
