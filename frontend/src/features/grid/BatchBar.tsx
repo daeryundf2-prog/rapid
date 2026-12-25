@@ -116,21 +116,19 @@ export function BatchBar({
   }, [promptOpen]);
 
   const barRef = useRef<HTMLDivElement>(null);
-  const heightRef = useRef(onHeight);
-  heightRef.current = onHeight;
   useEffect(() => {
     const el = barRef.current;
     if (!visible || !el) {
-      heightRef.current?.(0);
+      onHeight?.(0);
       return;
     }
-    const report = () => heightRef.current?.(el.offsetHeight);
+    const report = () => onHeight?.(el.offsetHeight);
     report();
     if (typeof ResizeObserver === "undefined") return;
     const observer = new ResizeObserver(report);
     observer.observe(el);
     return () => observer.disconnect();
-  }, [visible]);
+  }, [visible, onHeight]);
 
   if (!visible) return null;
 
