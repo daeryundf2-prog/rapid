@@ -1,5 +1,5 @@
 import { useMutation, useQueryClient } from "@tanstack/react-query";
-import { useState } from "react";
+import { useId, useState } from "react";
 import { createRun } from "../../api/runs";
 import { navigate } from "../tree/adapter";
 import { BrowsePanel } from "./BrowsePanel";
@@ -20,6 +20,7 @@ export function RunDialog({
   onNotice?: (message: string) => void;
 }) {
   const queryClient = useQueryClient();
+  const formId = useId();
   const [form, setForm] = useState<RunForm>(DEFAULT_RUN_FORM);
   const [browsing, setBrowsing] = useState(false);
   const [advanced, setAdvanced] = useState(false);
@@ -50,10 +51,24 @@ export function RunDialog({
   });
 
   return (
-    <Modal title="케이스 없이 바로 처리" onClose={onClose} wide>
+    <Modal
+      title="케이스 없이 바로 처리"
+      onClose={onClose}
+      wide
+      footer={
+        <>
+          <button type="button" className="button roomy" onClick={onClose}>
+            취소
+          </button>
+          <ReasonButton className="button primary roomy" type="submit" form={formId} reason={submitReason}>
+            실행
+          </ReasonButton>
+        </>
+      }
+    >
       <form
-        className="case-modal-body"
-        style={{ padding: 0 }}
+        id={formId}
+        className="case-form"
         onSubmit={(event) => {
           event.preventDefault();
           if (!submitReason) start.mutate();
@@ -102,14 +117,6 @@ export function RunDialog({
         </RunOptionsFields>
 
         {start.error && <ErrorText>{messageOf(start.error)}</ErrorText>}
-        <div className="case-actions">
-          <button type="button" className="button" onClick={onClose}>
-            취소
-          </button>
-          <ReasonButton className="button primary" type="submit" reason={submitReason}>
-            실행
-          </ReasonButton>
-        </div>
       </form>
     </Modal>
   );

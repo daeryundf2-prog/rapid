@@ -14,7 +14,7 @@ import { lazyFeature } from "../../components/lazyFeature";
 import { serializeRoute } from "../../router";
 import { useRoute } from "../../state/hooks";
 import { useCaseLinks } from "../case/caseLink";
-import { OTHER_EXPORT_ACTIONS, REPORT_ACTION, reportCapNotice } from "../case/exports";
+import { BUNDLE_LIMIT, OTHER_EXPORT_ACTIONS, REPORT_ACTION, reportCapNotice } from "../case/exports";
 import { useCaseDetail } from "../case/integrity";
 import { ReasonButton } from "../case/ReasonButton";
 import { formatCount } from "../grid/gridUtils";
@@ -226,26 +226,51 @@ export function ReportPage() {
           >
             보고서 내보내기…
           </ReasonButton>
-          <p className="report-export-audience">{REPORT_ACTION.audience}</p>
+          <p className="report-export-note">
+            {REPORT_ACTION.audience}용: {REPORT_ACTION.contents} ({REPORT_ACTION.file})
+          </p>
         </div>
-        <h3 className="report-export-more">다른 형식</h3>
-        <ul className="report-export-list">
-          {OTHER_EXPORT_ACTIONS.map((action) => (
-            <li key={action.commandId}>
-              <CommandButton command={action.commandId} label={`${action.label} 내보내기`} />
-              <p className="report-export-audience">{action.audience}</p>
-              {action.kind === "reviewer-bundle" ? <BundleHash runId={runId} /> : null}
-            </li>
-          ))}
-        </ul>
+        <h3 className="report-export-more" id="report-formats-title">
+          다른 형식
+        </h3>
+        <table className="data-table is-dense report-formats" aria-labelledby="report-formats-title">
+          <thead>
+            <tr>
+              <th scope="col">형식</th>
+              <th scope="col">들어 있는 것</th>
+              <th scope="col">받는 사람</th>
+              <th scope="col">파일</th>
+              <th scope="col">
+                <span className="visually-hidden">내보내기</span>
+              </th>
+            </tr>
+          </thead>
+          <tbody>
+            {OTHER_EXPORT_ACTIONS.map((action) => (
+              <tr key={action.commandId}>
+                <th scope="row">{action.label}</th>
+                <td>{action.contents}</td>
+                <td>{action.audience}</td>
+                <td>{action.file}</td>
+                <td>
+                  <CommandButton
+                    command={action.commandId}
+                    label="내보내기"
+                    accessibleName={`${action.label} 내보내기`}
+                  />
+                </td>
+              </tr>
+            ))}
+          </tbody>
+        </table>
+        <p className="report-export-note">{BUNDLE_LIMIT}</p>
+        <BundleHash runId={runId} />
         <h3 className="report-export-more">내보내기 이력</h3>
         <ExportHistory runId={runId} />
       </section>
 
       <details
         className="stage-section report-outputs"
-        id="report-outputs"
-        tabIndex={-1}
         open={outputsOpen}
         onToggle={(event) => setOutputsOpen(event.currentTarget.open)}
       >

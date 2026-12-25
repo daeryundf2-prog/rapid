@@ -511,7 +511,7 @@ describe("CaseDashboard 사건 개요 (F6/F7/F9)", () => {
       },
     });
     const briefing = screen.getByTestId("dash-briefing");
-    expect(briefing.textContent).toContain("처리가 끝까지 완료되지 않아 브리핑을 만들지 않았습니다.");
+    expect(briefing.textContent).toContain("끝까지 처리되지 않아 브리핑이 없습니다.");
     expect(briefing.textContent).not.toContain("처리가 끝나면");
   });
 
@@ -526,7 +526,7 @@ describe("CaseDashboard 사건 개요 (F6/F7/F9)", () => {
     });
     const briefing = screen.getByTestId("dash-briefing");
     await waitFor(() =>
-      expect(briefing.textContent).toContain("브리핑을 불러오지 못했습니다. briefing exploded"),
+      expect(briefing.textContent).toContain("브리핑을 불러오지 못했습니다: briefing exploded"),
     );
   });
 

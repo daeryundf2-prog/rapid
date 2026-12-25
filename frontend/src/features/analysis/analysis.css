@@ -73,9 +73,13 @@
 
 /* Run dialogs (review #4) -------------------------------------------------- */
 
-.analysis-form {
-  display: grid;
-  gap: var(--space-4); /* 16px between fields */
+.analysis-fields {
+  grid-template-columns: repeat(auto-fit, minmax(200px, 1fr));
+  align-items: start;
+}
+
+.analysis-fields > :not(:has(> .analysis-number)) {
+  grid-column: 1 / -1;
 }
 
 /* Caution: a warn bar on the left + icon on a 10% warn tint; only the title is bold. */
@@ -118,6 +122,15 @@ fieldset.analysis-field {
   display: flex;
   flex-wrap: wrap;
   gap: var(--space-2) var(--space-3);
+}
+
+.analysis-choices:has(> label:nth-child(9)) {
+  display: grid;
+  grid-template-columns: repeat(auto-fill, minmax(140px, 1fr));
+}
+
+fieldset.analysis-field > legend {
+  margin-bottom: var(--space-1);
 }
 
 .analysis-choices > label,

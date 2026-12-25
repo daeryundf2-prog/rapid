@@ -222,7 +222,7 @@ function FigureList({
               value: activity.busiestHour
                 ? `${clock(activity.busiestHour.startMs)}~${clock(activity.busiestHour.endMs - 60_000)}`
                 : busiest.label,
-              pop: `${busiest.label} · ${formatCount(activity.busiestHour?.count ?? busiest.count)}건 (시각이 확정된 ${formatCount(activity.total)}건의 ${shareText(activity.busiestHour?.count ?? busiest.count, activity.total)})${undetermined ? ` · 시간대 미확정 ${formatCount(undetermined)}건 제외` : ""}`,
+              pop: `${activity.busiestHour ? `${busiest.label} · ` : ""}${formatCount(activity.busiestHour?.count ?? busiest.count)}건 (시각이 확정된 ${formatCount(activity.total)}건의 ${shareText(activity.busiestHour?.count ?? busiest.count, activity.total)})${undetermined ? ` · 시간대 미확정 ${formatCount(undetermined)}건 제외` : ""}`,
             }
           : events === undefined || histogram.isPending
             ? { value: "…", pop: "날짜별 활동을 불러오는 중입니다" }

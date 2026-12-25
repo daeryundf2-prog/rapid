@@ -221,12 +221,13 @@ export function useCaseWizard({
     if (Object.values(results).every((result) => result.ok)) setStep(2);
   };
 
+  const showErrors = () => (step === 0 ? setInfoTouched(true) : setEvidenceAttempted(true));
+
   const next = () => {
+    showErrors();
     if (step === 0) {
-      setInfoTouched(true);
       if (!infoReason) setStep(1);
     } else if (step === 1) {
-      setEvidenceAttempted(true);
       if (!evidenceReason && !checking && !checkProblem) void checkAll();
     }
   };
@@ -241,6 +242,7 @@ export function useCaseWizard({
     step,
     back: () => setStep((s) => s - 1),
     next,
+    showErrors,
     nextReason,
     busy,
     checking,
