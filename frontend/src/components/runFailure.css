@@ -27,10 +27,6 @@
   color: var(--text-muted);
 }
 
-.run-failure summary {
-  cursor: pointer;
-}
-
 .run-failure details {
   max-width: 100%;
 }
@@ -71,6 +67,9 @@
 }
 
 .run-problem-link {
+  display: inline-flex;
+  align-items: center;
+  min-height: 24px;
   color: var(--accent);
   font-size: var(--fs-table-aux);
 }

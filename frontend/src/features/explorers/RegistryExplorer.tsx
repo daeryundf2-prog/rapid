@@ -23,7 +23,8 @@ import {
   type RegistryValues,
 } from "../../api/explorers";
 import { Icon } from "../../icons";
-import { useRoute } from "../../state/hooks";
+import { useRoute, useTimezone } from "../../state/hooks";
+import { evidenceTime } from "../../utils/time";
 import { writeClipboard } from "../viewer/commands";
 import { errorText } from "../viewer/useAsync";
 import { ExplorerTree } from "./ExplorerTree";
@@ -179,6 +180,7 @@ function LinkedRows({ data, onJump }: { data: RegistryValues; onJump: (row: Regi
 
 function KeyDetails({ runId, hive, keyPath }: { runId: string; hive: RegistryHive; keyPath: string }) {
   const { navigate } = useRoute();
+  const { timezone } = useTimezone();
   const [copied, setCopied] = useState("");
   const values = useQuery({
     queryKey: ["registry-values", runId, hive.id, keyPath],
@@ -226,7 +228,11 @@ function KeyDetails({ runId, hive, keyPath }: { runId: string; hive: RegistryHiv
         </div>
         <div>
           <dt>마지막 기록</dt>
-          <dd>{data.key.last_written_at ?? "알 수 없음"}</dd>
+          <dd title={data.key.last_written_at ?? undefined}>
+            {evidenceTime(data.key.last_written_at, timezone)?.text ??
+              data.key.last_written_at ??
+              "알 수 없음"}
+          </dd>
         </div>
         <div>
           <dt>값</dt>

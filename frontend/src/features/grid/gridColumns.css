@@ -72,6 +72,11 @@
   color: var(--text-muted);
 }
 
+.grid-stage-note {
+  padding: var(--space-2) var(--space-3) var(--space-1);
+  background: var(--bg-panel);
+}
+
 .grid-colnote-body {
   display: flex;
   flex-wrap: wrap;
@@ -377,4 +382,9 @@
   font-size: var(--fs-table-aux);
   text-overflow: ellipsis;
   white-space: nowrap;
+}
+
+/* No sort arrow, no gap for it: the heading keeps the column's whole width. */
+.grid-sort-mark:empty {
+  display: none;
 }

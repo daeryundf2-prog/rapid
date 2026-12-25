@@ -33,7 +33,7 @@ import { auxColumnIds } from "./columns/families";
 import { colsToKeys, effectiveFieldCols } from "./columns/fieldColumns";
 import { ntfsJoinOf } from "./columns/files";
 import { MAIL_DEFAULT_SORT, mailsOnly } from "./columns/mail";
-import { GridEmpty, GridEmptyFilters } from "./GridEmpty";
+import { GridEmpty, GridEmptyFilters, GridEmptyFolder } from "./GridEmpty";
 import { GridHeader } from "./GridHeader";
 import { GridNotices } from "./GridNotices";
 import { GridSkeletonRows, RowView } from "./GridRowView";
@@ -54,7 +54,7 @@ import {
   type VisibilityState,
 } from "./gridMetrics";
 import { gridRowEvents } from "./gridRowEvents";
-import { gridEmptyState, gridStatusLines, hiddenColumnNotes } from "./gridStatus";
+import { gridEmptyState, gridStatusLines, hiddenColumnNotes, isFolderListing } from "./gridStatus";
 import { exportColumnSpecs, formatCount, matchesFilter } from "./gridUtils";
 import { headerSorting } from "./headerSort";
 import { ReportStrip } from "./ReportStrip";
@@ -776,7 +776,7 @@ export function DataGrid(props: DataGridProps = {}) {
       }
     >
       {ref.id === "review" && (
-        <div className="grid-colnote">
+        <div className="grid-colnote grid-stage-note">
           원본 추출은 파일 전체를 복사합니다. 태그하지 않은 기록도 포함될 수 있습니다. 선택 행만 필요하면
           CSV를 사용하세요.
         </div>
@@ -948,6 +948,8 @@ export function DataGrid(props: DataGridProps = {}) {
                 channelGroupLabels={channelGroupLabels}
                 focusSearch={() => filterRef.current?.focus()}
               />
+            ) : runId && isFolderListing(ref) ? (
+              <GridEmptyFolder />
             ) : null}
           </GridEmpty>
         ) : null}

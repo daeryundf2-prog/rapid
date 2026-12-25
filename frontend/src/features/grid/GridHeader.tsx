@@ -78,7 +78,7 @@ export function GridHeader({
                 title={reason ? undefined : (spec.sortHint ?? hint?.text ?? header)}
                 onClick={() => cycleSort(spec)}
               >
-                {header}
+                <span className="grid-cell-text">{header}</span>
                 <span aria-hidden="true" className="grid-sort-mark">
                   {sort === "ascending" ? (
                     <Icon name="chevron-up" />

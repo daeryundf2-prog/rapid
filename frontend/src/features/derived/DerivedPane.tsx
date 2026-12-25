@@ -12,6 +12,7 @@
 
 import { useEffect, useId, useRef, useState } from "react";
 import { CommandButton } from "../../commands/CommandButton";
+import { MiddlePath } from "../../components/MiddlePath";
 import { ZoneTime } from "../../components/ZoneTime";
 import type { Route } from "../../router";
 import { useRoute, useTimezone } from "../../state/hooks";
@@ -387,10 +388,16 @@ function DerivedTablePane() {
                           title={text}
                         >
                           {text ? (
-                            column.zoneInHeader ? (
-                              <ZoneTime text={text} zone={zoneShort(timezone, new Date())} />
+                            column.path ? (
+                              <MiddlePath path={text} whole />
                             ) : (
-                              text
+                              <span className="derived-cell-text">
+                                {column.zoneInHeader ? (
+                                  <ZoneTime text={text} zone={zoneShort(timezone, new Date())} />
+                                ) : (
+                                  text
+                                )}
+                              </span>
                             )
                           ) : (
                             <span className="grid-cell-empty">—</span>

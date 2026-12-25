@@ -158,7 +158,7 @@ export function ProcessPanel() {
                   ) : null}
                 </span>
                 <StatusBadge status={shownRunStatus(run)} />
-                <span className="badge muted">{elapsed}</span>
+                {elapsed === "—" ? null : <span className="badge muted">{elapsed}</span>}
                 {errors > 0 ? <span className="badge muted">오류 {errors}</span> : null}
               </a>
               <RunIssues

@@ -395,8 +395,8 @@ kbd {
   flex: none;
 }
 
-.global-search input {
-  padding: 0 var(--space-2);
+/* `form` keeps these off the search options popover, which also lives inside .global-search. */
+.global-search form input {
   font: inherit;
   font-size: var(--fs-body);
 }
@@ -534,10 +534,9 @@ kbd {
   min-width: 0;
 }
 
-.global-search input {
+.global-search form input {
   width: 100%;
-  padding-left: calc(var(--space-2) + 22px);
-  padding-right: 36px;
+  padding: 0 36px 0 calc(var(--space-2) + 22px);
 }
 
 .global-search-icon {

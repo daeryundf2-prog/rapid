@@ -82,7 +82,7 @@ export function CasePicker({ currentRunId, onClose }: { currentRunId: string | n
         <p>열린 케이스가 없습니다. 케이스 만들기 또는 케이스 없이 바로 처리로 시작하세요.</p>
       )}
       {sortedCases.length > 0 && (
-        <ul className="case-tree" aria-label="케이스 › 증거 › 처리 작업">
+        <ul className="case-outline" aria-label="케이스 › 증거 › 처리 작업">
           {sortedCases.map((item) => (
             <li key={item.case_id}>
               <div className="case-tree-head">

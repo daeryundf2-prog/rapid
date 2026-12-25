@@ -93,6 +93,30 @@ test("evidence tree: muted count badges keep their fill; the tree region is posi
   await expect(page.getByTestId("tree-region")).toHaveCSS("position", "relative");
 });
 
+test("search options: checkboxes and fields do not take the top-bar search field's style", async ({
+  page,
+}) => {
+  await loadRoute(page, `#/case/${runId}/explore/files`);
+  await page.locator(".search-options-trigger").click();
+  const popover = page.locator(".search-options-popover");
+  const box = await styleOf(popover.locator('input[type="checkbox"]').first(), PROPS);
+  expect(pick(box, ["width", "height"])).toEqual({ width: "16px", height: "16px" });
+  const field = await styleOf(popover.locator("#so-path"), PROPS);
+  expect(field["padding-left"]).toBe("8px");
+});
+
+test("evidence tree: opening the case list does not restyle it", async ({ page }) => {
+  await loadRoute(page, `#/case/${runId}/explore/files`);
+  const tree = page.locator('[role="tree"]').first();
+  const names = ["border-left-width", "padding-left", "row-gap"];
+  const before = await styleOf(tree, names);
+  expect(before["border-left-width"]).toBe("0px");
+  await page.locator(".case-picker-trigger").click();
+  await page.getByRole("button", { name: "전환/삭제…" }).click();
+  await expect(page.getByRole("dialog")).toBeVisible();
+  expect(await styleOf(tree, names)).toEqual(before);
+});
+
 test("a lazy stylesheet that failed once is fetched again by 다시 시도", async ({ page }) => {
   let requests = 0;
   await page.route(/\/assets\/Viewer-[^/]+\.css$/, (route) => {

@@ -149,7 +149,7 @@
 
 .derived-body {
   display: grid;
-  grid-template-columns: minmax(0, 1fr) minmax(240px, 32%);
+  grid-template-columns: minmax(0, 1fr) minmax(240px, 28%);
   flex: 1;
   min-height: 0;
 }
@@ -163,7 +163,7 @@
 
 .derived-grid {
   display: grid;
-  font-size: var(--fs-body);
+  font-size: var(--fs-table);
 }
 
 .derived-grid-body {
@@ -217,6 +217,12 @@
   text-overflow: ellipsis;
 }
 
+.derived-cell-text {
+  min-width: 0;
+  overflow: hidden;
+  text-overflow: ellipsis;
+}
+
 .derived-head-cell {
   color: var(--text-muted);
   font-size: var(--fs-table-aux);
@@ -230,6 +236,16 @@
 .derived-num {
   justify-content: flex-end;
   font-variant-numeric: tabular-nums;
+}
+
+.derived-toggle {
+  align-self: flex-start;
+  margin: var(--space-1) var(--space-2);
+}
+
+/* Loading, empty and count lines under the rows start where the cells' text does. */
+.derived-grid-wrap > .derived-hint {
+  padding: var(--space-2);
 }
 
 .derived-sentinel {

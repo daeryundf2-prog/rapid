@@ -15,7 +15,7 @@
 
 .detail-verdict {
   display: inline-flex;
-  flex: 1 1 200px;
+  flex: 1 1 96px;
   align-items: center;
   gap: 6px;
   min-width: 0;

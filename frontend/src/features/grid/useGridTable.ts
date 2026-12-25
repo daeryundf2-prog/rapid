@@ -17,6 +17,9 @@ import {
 import { compareValues, fitColumnWidths } from "./gridUtils";
 import type { CellValue, ColumnSpec, GridPreset } from "./types";
 
+/** WHY: room for the evidence label, two folders and a file name; a narrower path shows "e…  …lice/a.docx". */
+const PATH_READABLE_WIDTH = 480;
+
 interface RowValueReader {
   getValue: (id: string) => unknown;
   original: GridRow;
@@ -116,6 +119,10 @@ export function useGridTable({
         grow: columnSizing.title === undefined ? specs.findIndex((s) => s.id === "title") : -1,
         available: paneWidth - SELECT_COL_WIDTH,
         shrink,
+        shareWith:
+          columnSizing.path === undefined
+            ? { index: specs.findIndex((s) => s.id === "path"), upTo: PATH_READABLE_WIDTH }
+            : undefined,
       },
     );
   }, [visibleColumns, widthPriority, specById, columnSizing, specs, paneWidth]);

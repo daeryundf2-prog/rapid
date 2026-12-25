@@ -153,29 +153,11 @@
 }
 
 .flag-banner-summary {
-  display: flex;
   flex-wrap: wrap;
-  align-items: center;
-  gap: var(--space-1);
-  cursor: pointer;
-  list-style: none;
-}
-
-.flag-banner-summary::-webkit-details-marker {
-  display: none;
 }
 
 .flag-banner-summary strong {
   margin-right: var(--space-1);
-}
-
-.flag-banner-summary::before {
-  content: "▸";
-  color: var(--text-muted);
-}
-
-.flag-banner[open] > .flag-banner-summary::before {
-  content: "▾";
 }
 
 .flag-banner-summary:focus-visible {

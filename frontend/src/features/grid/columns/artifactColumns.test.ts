@@ -99,6 +99,21 @@ describe("record-field columns: discovery and promotion", () => {
     expect(fieldMenuEntries(fields, [], "extension").map((f) => f.key)).toEqual(["referenced_extension"]);
   });
 
+  it("no kind lets a time column shrink until the time of day is cut", () => {
+    for (const kind of [
+      "browser",
+      "windows-prefetch",
+      "windows-registry",
+      "windows-filesystem",
+      "eventlog",
+    ]) {
+      for (const column of artifactColumnsForKind(kind)) {
+        if (!column.zoneInHeader || !column.presets.includes("analysis")) continue;
+        expect(column.minWidth ?? column.width, `${kind} ${column.header}`).toBeGreaterThanOrEqual(140);
+      }
+    }
+  });
+
   it("menu entries add promoted keys absent from the loaded rows and filter by key or Korean label", () => {
     const entries = fieldMenuEntries([{ key: "volume_serial", count: 2 }], ["run_count"], "");
     expect(entries.map((e) => e.key)).toEqual(["volume_serial", "run_count"]);

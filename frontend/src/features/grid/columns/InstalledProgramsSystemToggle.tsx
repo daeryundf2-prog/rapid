@@ -19,7 +19,7 @@ export function InstalledProgramsSystemToggle({
   return (
     <button
       type="button"
-      className="installed-programs-system-toggle"
+      className="view-link derived-toggle"
       data-testid="installed-programs-system-toggle"
       onClick={onToggle}
     >

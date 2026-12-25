@@ -14,8 +14,11 @@ import { useRovingTabindex } from "../../a11y";
 import { VerdictGlyph } from "../../components/VerdictGlyph";
 import type { GridRow } from "../../contracts/collection";
 import { encodeRowRef } from "../../contracts/rowRef";
+import { useTimezone } from "../../state/hooks";
+import { rowTimeZone } from "../../utils/evidenceZone";
+import { evidenceTimeTooltip, formatGridTime } from "../../utils/time";
 import { useViewerTarget } from "../grid/adapter";
-import { rowMark } from "../grid/columns/common";
+import { rowMark, rowSourceTicks } from "../grid/columns/common";
 import { buildViewerTarget } from "../grid/gridCommands";
 import { errorText } from "../viewer/useAsync";
 import {
@@ -59,8 +62,20 @@ function senderText(message: ChatMessage): string {
   return message.sender || (message.outgoing ? "기기 사용자(발신)" : "발신자 미상");
 }
 
-function bubbleLabel(message: ChatMessage): string {
-  const parts = [senderText(message), message.timestamp ?? "시각 없음", message.text];
+function messageTime(message: ChatMessage, timezone: string): string {
+  return message.timestamp
+    ? formatGridTime(message.timestamp, timezone, rowTimeZone(message.row))
+    : "시각 없음";
+}
+
+function messageTimeTooltip(message: ChatMessage, timezone: string): string | undefined {
+  return message.timestamp
+    ? evidenceTimeTooltip(message.timestamp, timezone, rowSourceTicks(message.row), rowTimeZone(message.row))
+    : undefined;
+}
+
+function bubbleLabel(message: ChatMessage, timezone: string): string {
+  const parts = [senderText(message), messageTime(message, timezone), message.text];
   if (message.attachments.length) parts.push(`첨부 ${message.attachments.length}개`);
   const mark = rowMark(message.row);
   if (mark) parts.push(mark.label);
@@ -79,6 +94,7 @@ function ConversationList({
   onEnterMessages: () => void;
 }) {
   const listRef = useRef<HTMLDivElement | null>(null);
+  const { timezone } = useTimezone();
   const selectedIndex = Math.max(
     0,
     conversations.findIndex((c) => c.id === selectedId),
@@ -103,35 +119,40 @@ function ConversationList({
         roving.containerProps.onKeyDown(event);
       }}
     >
-      {conversations.map((conversation, index) => (
-        <div
-          key={conversation.id}
-          role="option"
-          className="chat-list-item"
-          aria-selected={conversation.id === selectedId}
-          tabIndex={roving.getItemProps(index).tabIndex}
-          data-roving-index={index}
-          onFocus={roving.getItemProps(index).onFocus}
-          onClick={() => onSelect(conversation.id)}
-          onKeyDown={(event) => {
-            if (event.key === "Enter" || event.key === " ") {
-              event.preventDefault();
-              onSelect(conversation.id);
-              if (event.key === "Enter") onEnterMessages();
-            }
-          }}
-        >
-          <span className="chat-list-title">{conversation.label}</span>
-          <span className="chat-list-meta">
-            {[conversation.service, `메시지 ${conversation.messages.length.toLocaleString("ko-KR")}개`]
-              .filter(Boolean)
-              .join(" · ")}
-          </span>
-          {conversation.lastTimestamp ? (
-            <span className="chat-list-meta">{conversation.lastTimestamp}</span>
-          ) : null}
-        </div>
-      ))}
+      {conversations.map((conversation, index) => {
+        const newest = conversation.messages.find((m) => m.timestamp === conversation.lastTimestamp);
+        return (
+          <div
+            key={conversation.id}
+            role="option"
+            className="chat-list-item"
+            aria-selected={conversation.id === selectedId}
+            tabIndex={roving.getItemProps(index).tabIndex}
+            data-roving-index={index}
+            onFocus={roving.getItemProps(index).onFocus}
+            onClick={() => onSelect(conversation.id)}
+            onKeyDown={(event) => {
+              if (event.key === "Enter" || event.key === " ") {
+                event.preventDefault();
+                onSelect(conversation.id);
+                if (event.key === "Enter") onEnterMessages();
+              }
+            }}
+          >
+            <span className="chat-list-title">{conversation.label}</span>
+            <span className="chat-list-meta">
+              {[conversation.service, `메시지 ${conversation.messages.length.toLocaleString("ko-KR")}개`]
+                .filter(Boolean)
+                .join(" · ")}
+            </span>
+            {conversation.lastTimestamp && newest ? (
+              <span className="chat-list-meta" title={messageTimeTooltip(newest, timezone)}>
+                {messageTime(newest, timezone)}
+              </span>
+            ) : null}
+          </div>
+        );
+      })}
     </div>
   );
 }
@@ -152,6 +173,7 @@ function MessageList({
   onLeave: () => void;
 }) {
   const { target, publishFocusedRow, requestFocus } = useViewerTarget();
+  const { timezone } = useTimezone();
   const scrollRef = useRef<HTMLDivElement | null>(null);
   const messages = conversation.messages;
   const [activeIndex, setActive] = useItemCursor(messages, messageKeyOf);
@@ -283,7 +305,7 @@ function MessageList({
                 data-chat-index={item.index}
                 role="listitem"
                 tabIndex={item.index === activeIndex ? 0 : -1}
-                aria-label={bubbleLabel(message)}
+                aria-label={bubbleLabel(message, timezone)}
                 className={`chat-row${message.outgoing ? " is-out" : ""}${messageMatches(message, terms) ? " has-hit" : ""}`}
                 data-review={message.row.reviewStatus ?? undefined}
                 style={{ transform: `translateY(${item.start}px)` }}
@@ -329,7 +351,9 @@ function MessageList({
                       <VerdictGlyph status={mark.id} withLabel />
                     </span>
                   ) : null}
-                  <time className="chat-time">{message.timestamp ?? "시각 없음"}</time>
+                  <time className="chat-time" title={messageTimeTooltip(message, timezone)}>
+                    {messageTime(message, timezone)}
+                  </time>
                 </div>
               </div>
             );

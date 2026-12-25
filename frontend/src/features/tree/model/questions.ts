@@ -152,7 +152,7 @@ const QUESTION_TASKS: Readonly<Record<string, readonly string[]>> = {
   time: ["timeline"],
 };
 const NOT_RUN: ReadonlySet<string> = new Set(["skipped", "failed", "cancelled"]);
-const GAP_LABEL = { unprocessed: "처리 안 함", partial: "일부만 처리" } as const;
+export const GAP_LABEL = { unprocessed: "처리 안 함", partial: "일부만 처리" } as const;
 
 export function planTaskStates(summary: RunSummary | undefined): ReadonlyMap<string, string> {
   const tasks = summary?.plan?.groups?.flatMap((group) => group.tasks ?? []) ?? [];

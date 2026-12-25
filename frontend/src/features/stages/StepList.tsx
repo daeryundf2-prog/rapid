@@ -166,7 +166,7 @@ export function StepList({ runId }: { runId: string }) {
         <>
           {attention.length ? <StepTable steps={attention} timed={timed} label="확인할 처리 단계" /> : null}
           {quiet.length ? (
-            <details className="stage-details" data-testid="process-quiet-steps">
+            <details className="stage-details fold" data-testid="process-quiet-steps">
               <summary>
                 {attention.length ? "나머지 " : ""}완료·건너뛴 단계 {formatCount(quiet.length)}개
               </summary>

@@ -6622,6 +6622,17 @@
       "api": [],
       "context": "features/grid/GridEmpty.tsx#GridEmptyFilters"
     },
+    "grid-empty-subfolders": {
+      "label": "하위 폴더의 파일까지 보기",
+      "kind": "action",
+      "selector": {
+        "testId": "grid-empty-subfolders"
+      },
+      "route": "/v2/#/case/{runId}/explore/artifacts",
+      "shortcut": null,
+      "api": [],
+      "context": "features/grid/GridEmpty.tsx#GridEmptyFolder"
+    },
     "grid-flag-{id}": {
       "label": "grid-flag-{id}",
       "kind": "panel",
@@ -11188,6 +11199,17 @@
       "shortcut": null,
       "api": [],
       "context": "features/tree/TreeItem.tsx#TreeItem"
+    },
+    "tree-partial-legend": {
+      "label": "tree-partial-legend",
+      "kind": "panel",
+      "selector": {
+        "testId": "tree-partial-legend"
+      },
+      "route": "/v2/#/case/{runId}/explore/artifacts",
+      "shortcut": null,
+      "api": [],
+      "context": "features/tree/EvidenceTree.tsx#EvidenceTree"
     },
     "tree-region": {
       "label": "tree-region",

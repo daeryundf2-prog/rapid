@@ -11,6 +11,7 @@
 
 import { useMemo, useState } from "react";
 import { announce } from "../../a11y";
+import { MiddlePath } from "../../components/MiddlePath";
 import type { GridRow } from "../../contracts/collection";
 import { shownPath } from "../../state/evidenceView";
 import { useTimezone } from "../../state/hooks";
@@ -154,7 +155,7 @@ export function MapView() {
                   </span>
                   <span className="map-cluster-count">{cluster.count.toLocaleString("ko-KR")}건</span>
                   <span className="map-cluster-time">
-                    {time(cluster.first, cluster.firstZone)}
+                    {cluster.first ? time(cluster.first, cluster.firstZone) : "시각 없음"}
                     {cluster.last && cluster.last !== cluster.first
                       ? ` ~ ${time(cluster.last, cluster.lastZone)}`
                       : ""}
@@ -174,13 +175,17 @@ export function MapView() {
             </caption>
             <thead>
               <tr>
-                <th scope="col">위도</th>
-                <th scope="col">경도</th>
-                <th scope="col" title="GPS 시각이 있으면 GPS 시각, 없으면 행의 시각">
+                <th scope="col" className="map-col-coord">
+                  위도
+                </th>
+                <th scope="col" className="map-col-coord">
+                  경도
+                </th>
+                <th scope="col" className="map-col-time" title="GPS 시각이 있으면 GPS 시각, 없으면 행의 시각">
                   시각(GPS 우선)
                 </th>
                 <th scope="col">경로</th>
-                <th scope="col">
+                <th scope="col" className="map-col-open">
                   <span className="visually-hidden">열기</span>
                 </th>
               </tr>
@@ -195,7 +200,11 @@ export function MapView() {
                     className="mono map-path"
                     title={item.row.sourcePath ? shownPath(item.row.sourcePath) : item.row.title}
                   >
-                    {item.row.sourcePath ? shownPath(item.row.sourcePath) : item.row.title}
+                    {item.row.sourcePath ? (
+                      <MiddlePath path={shownPath(item.row.sourcePath)} whole />
+                    ) : (
+                      item.row.title
+                    )}
                   </td>
                   <td>
                     <button

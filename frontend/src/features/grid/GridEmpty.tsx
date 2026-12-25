@@ -138,6 +138,20 @@ export function GridEmptyFilters(props: {
   );
 }
 
+export function GridEmptyFolder() {
+  const patchRoute = useAppStore((s) => s.patchRoute);
+  return (
+    <button
+      type="button"
+      className="button"
+      data-testid="grid-empty-subfolders"
+      onClick={() => patchRoute({ rec: true, row: undefined, mode: undefined })}
+    >
+      하위 폴더의 파일까지 보기
+    </button>
+  );
+}
+
 function EmptyAction({ action }: { action: GridEmptyAction }) {
   const { command } = useCommandState(action.command);
   if (!command) return null;

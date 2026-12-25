@@ -97,36 +97,11 @@
   overflow-wrap: anywhere;
 }
 
-/* Folds (review #3): no native ▶ marker — the shared chevron, aligned with the text line. */
+/* Folds (review #3): layout and chevron are the shared fold (tokens/controls.css). */
 .viewer-details summary {
-  display: flex;
-  align-items: center;
-  gap: var(--space-1);
   margin: 0;
   line-height: var(--lh);
-  list-style: none;
-  cursor: pointer;
   color: var(--text-muted);
-}
-
-.viewer-details summary::-webkit-details-marker {
-  display: none;
-}
-
-.viewer-details summary::before {
-  content: "";
-  flex: none;
-  width: 14px;
-  height: 14px;
-  background: currentColor;
-  mask:
-    url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 24 24' fill='none' stroke='black' stroke-width='2' stroke-linecap='round' stroke-linejoin='round'%3E%3Cpath d='M9 6l6 6-6 6'/%3E%3C/svg%3E")
-    center / contain no-repeat;
-  transition: transform var(--motion) var(--ease);
-}
-
-.viewer-details[open] > summary::before {
-  transform: rotate(90deg);
 }
 
 .viewer-details summary:hover {
@@ -147,15 +122,26 @@
 }
 
 .viewer-find-bar label {
-  display: inline-flex;
+  display: flex;
+  flex: 1 1 280px;
   align-items: center;
   gap: var(--space-2);
+  min-width: 0;
+  white-space: nowrap;
+}
+
+.viewer-find-bar input {
+  flex: 1;
+  min-width: 0;
 }
 
 .viewer-find-count {
-  min-width: 5em;
   color: var(--text-muted);
   font-variant-numeric: tabular-nums;
+}
+
+.viewer-find-count:empty {
+  display: none;
 }
 
 .viewer-find-all {
