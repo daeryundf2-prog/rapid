@@ -78,7 +78,7 @@
   break-inside: avoid;
   padding-block-end: var(--space-2);
   display: flex;
-  align-items: baseline;
+  align-items: center;
   gap: var(--space-3);
 }
 
