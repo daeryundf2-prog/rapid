@@ -24,6 +24,14 @@ from rapidtriage.core.search_index.build import (
     stale_reasons,
     ts_family,
 )
+from rapidtriage.core.search_index.engine import (
+    Budget,
+    QueryRequest,
+    SearchOptions,
+    run_count,
+    run_query,
+)
+from rapidtriage.core.search_index.query import QueryError
 from rapidtriage.core.search_index.schema import (
     BUILDING_SUFFIX,
     INDEX_FILE_NAME,
@@ -235,6 +243,30 @@ class SearchIndexMutationTests(unittest.TestCase):
         build_search_index(self.run_dir, self.summary, mode="incremental", analysis_ids=["20251014T000000-bbbbbbbb"])
         self.assertEqual(self.count("SELECT COUNT(*) FROM search_doc WHERE analysis_id = ?", ("20251014T000000-bbbbbbbb",)), 1)
         self.assertEqual(self.count("SELECT COUNT(*) FROM search_text WHERE text LIKE '%gone.txt%'"), 1)
+
+    def test_incremental_commit_refuses_cursors_of_the_rows_it_replaced(self) -> None:
+        build_search_index(self.run_dir, self.summary)
+        q = "in:(files, docs, artifacts, indicators, analysis)"
+        first = run_query(self.index, index_meta(self.index), QueryRequest(q=q, limit=3), budget=Budget(15))
+        self.assertEqual(first["index"]["generation"], "")
+        analysis_id = "20251014T000000-bbbbbbbb"
+        write_analysis(self.run_dir, analysis_id, "ntfs-meta", [
+            {"artifact_type": "ntfs-meta-row", "path": "C:\\x\\gone.txt", "details": {"path": "\\x\\gone.txt", "in_use": False}},
+        ])
+        generations = []
+        for _ in range(2):
+            result = build_search_index(self.run_dir, self.summary, mode="incremental", analysis_ids=[analysis_id])
+            later = run_query(self.index, index_meta(self.index), QueryRequest(q=q, limit=3), budget=Budget(15))
+            self.assertEqual(later["index"]["build_id"], first["index"]["build_id"])
+            self.assertEqual(later["index"]["generation"], result["generation"])
+            generations.append(result["generation"])
+        self.assertTrue(all(generations))
+        self.assertNotEqual(generations[0], generations[1])
+        with self.assertRaises(QueryError) as caught:
+            run_query(self.index, index_meta(self.index), QueryRequest(q=q, limit=3, cursor=first["page"]["next_cursor"]), budget=Budget(15))
+        self.assertEqual(caught.exception.detail, "커서가 이 질의에 맞지 않습니다")
+        counted = run_count(self.index, index_meta(self.index), [{"q": "gone.txt"}], SearchOptions(), offset=0, budget=Budget(15))
+        self.assertEqual(counted["index"], {"build_id": first["index"]["build_id"], "generation": generations[1]})
 
     def test_incremental_refresh_keeps_indexed_rows_if_terminal_checkpoint_is_unavailable(self) -> None:
         with tempfile.TemporaryDirectory() as work:

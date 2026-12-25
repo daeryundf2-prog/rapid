@@ -6,6 +6,7 @@ import json
 import sqlite3
 import threading
 import uuid
+from dataclasses import replace
 from pathlib import Path
 from typing import Any
 
@@ -19,8 +20,10 @@ from ....core.case_db.intake import same_local_path
 from ....core.jobs import (
     ACTIVE_JOB_STATUSES,
     RunControlConflict,
+    RunJob,
     RunJobStore,
     RunOutputDirBusy,
+    RunRequest,
     default_output_parent,
 )
 from ....core.run.profiles import RUN_PROFILES
@@ -147,6 +150,65 @@ def _stop_unlinked_run(store: RunJobStore, run_id: str, cause: Exception) -> HTT
     return HTTPException(status_code=409, detail=f"처리 작업 {run_id}을(를) 사건에 기록하지 못했습니다({cause}). {outcome}")
 
 
+def _request_with_output_dir(job: RunJob) -> RunRequest:
+    """The run's request naming the folder the run writes, also when it asked for the default folder."""
+    output = job_output_dir(job)
+    return job.request if job.request.output_dir or output is None else replace(job.request, output_dir=str(output))
+
+
+def case_link_of(store: RunJobStore, workspace: CaseWorkspace, run_id: str) -> dict[str, object] | None:
+    """The case link of ``run_id``, else of the runs it retries (``None`` without one); 409 while the case DB cannot tell.
+
+    WHY: a retry whose link could not be saved is cancelled; the evidence of the next retry still belongs to the case."""
+    lineage: list[str] = []
+    try:
+        while run_id and run_id not in lineage:
+            linked = workspace.intake.get_snapshot(run_id)
+            if linked is not None:
+                return linked
+            lineage.append(run_id)
+            run_id = store.get(run_id).retry_of_run_id or ""
+        return None
+    except KeyError:
+        return None
+    except (CaseDatabaseError, sqlite3.Error, OSError) as exc:
+        raise HTTPException(status_code=409, detail=f"처리 작업이 사건에 연결되어 있는지 확인할 수 없습니다: {exc}") from exc
+
+
+def link_retry_to_case(store: RunJobStore, workspace: CaseWorkspace, linked: dict[str, object], job: RunJob) -> None:
+    """Record a retry under the case and evidence of the run it retries, as a case run started now.
+
+    A forced link (run path differs from the evidence path) stays forced, with its reason. A resume
+    reuses the retried run's output folder, so its snapshot file goes to the workspace instead of
+    replacing the one the retried run's case record names.
+    """
+    case_id = str(linked["case_id"])
+    previous = linked.get("snapshot")
+    forced = previous.get("forced_link") if isinstance(previous, dict) else None
+    try:
+        case = workspace.intake.get_case(case_id)
+        evidence = workspace.intake.get_evidence(case_id, str(linked["evidence_citation_id"]))
+        snapshot = build_processing_snapshot(
+            run_request=_request_with_output_dir(job), case=case, evidence=evidence, origin="case-run"
+        )
+        audit_params: dict[str, object] = {"retry_of_run_id": job.retry_of_run_id}
+        if isinstance(forced, dict):
+            snapshot["forced_link"] = dict(forced)
+            audit_params.update(forced=True, force_reason=forced.get("reason"), run_root=forced.get("run_root"),
+                                evidence_path=forced.get("evidence_path"))
+        snapshot_dir = workspace.linked_snapshot_dir(job.run_id) if job.request.resume else job_output_dir(job)
+        file_path, file_error = _write_snapshot_file(snapshot_dir, snapshot)
+        snapshot["file"] = file_path
+        audit_params.update(snapshot_file=file_path, snapshot_file_error=file_error)
+        workspace.intake.save_snapshot(
+            run_id=job.run_id, case_id=case_id, evidence_citation_id=str(evidence["citation_id"]),
+            snapshot=snapshot, actor=_actor("", str(case["examiner"])), audit_params=audit_params,
+        )
+    except (CaseDatabaseError, sqlite3.Error) as exc:
+        raise _stop_unlinked_run(store, job.run_id, exc) from exc
+    telemetry.link_run_case(job.run_id, case_id)
+
+
 def link_finished_run(
     store: RunJobStore, workspace: CaseWorkspace, case_id: str, request: CaseRunLinkRequest
 ) -> dict[str, Any]:
@@ -167,7 +229,7 @@ def link_finished_run(
     try:
         evidence, forced = _linked_evidence(workspace, case_id, request, run_root, actor)
         snapshot = build_processing_snapshot(
-            run_request=job.request, case=case, evidence=evidence, origin="linked-run", summary=job.summary
+            run_request=_request_with_output_dir(job), case=case, evidence=evidence, origin="linked-run", summary=job.summary
         )
         if forced:
             snapshot["forced_link"] = {"reason": force_reason, "run_root": run_root,

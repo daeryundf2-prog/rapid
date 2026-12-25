@@ -19,10 +19,10 @@ export function CommitInput(props: {
   const committed = useRef(props.value);
   const { onCommit, clearOnEnter } = props;
   useEffect(() => {
-    if (props.value !== committed.current) {
-      committed.current = props.value;
-      setText(props.value);
-    }
+    const own = committed.current;
+    if (props.value === own || props.value === own.trim()) return;
+    committed.current = props.value;
+    setText(props.value);
   }, [props.value]);
   useEffect(() => {
     if (clearOnEnter || text === committed.current) return;

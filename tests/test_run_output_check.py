@@ -187,6 +187,19 @@ class ApiTests(OutputCheckCase):
         self.assertEqual(self.client.post("/api/runs", json=body).status_code, 409)
         self.assertEqual((used / "rapidtriage-run-summary.json").read_text(encoding="utf-8"), "{}")
 
+    def test_the_results_of_a_run_that_failed_or_was_killed_are_not_replaced_unasked(self) -> None:
+        used = self.base / "결과"
+        with (
+            mock.patch("rapidtriage.core.run.stages._run_timeline_stage", side_effect=KeyboardInterrupt("synthetic: killed")),
+            self.assertRaises(KeyboardInterrupt),
+        ):
+            run_triage_mode(self.source, mode="fraud", output_dir=used, case_db=False)
+        self.assertFalse((used / "rapidtriage-run-summary.json").exists())
+        with self.disk(500 * GIB):
+            self.assertIn("이미 처리 결과가 있는 폴더", str(self.check(output_dir=str(used))["message"]))
+        body = {"root": str(self.source), "mode": "fraud", "output_dir": str(used)}
+        self.assertEqual(self.client.post("/api/runs", json=body).status_code, 409)
+
     def test_the_check_names_the_folder_and_leaves_nothing_behind(self) -> None:
         with self.disk(500 * GIB):
             default = self.check(mode="fraud", read_only=True)

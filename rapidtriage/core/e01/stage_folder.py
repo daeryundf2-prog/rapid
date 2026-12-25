@@ -3,16 +3,43 @@
 from __future__ import annotations
 
 import itertools
+import os
 from collections.abc import Mapping
 from pathlib import Path
 
+from ..e01_extract_engine import E01_CATALOG_FILE_NAME
+from ..e01_lazy import PLAN_FILE_NAME, SERVER_LOG_NAME, STATS_FILE_NAME, stop_lazy_tree
 from ..extraction_failures import (
     ADS_MAP_NAME,
     LONG_PATH_MAP_NAME,
+    NATIVE_ADS_SOURCE_ID,
     ZERO_BYTE_LISTING_NAME,
 )
+from ..extraction_failures.fat_listing import FAT_ENTRY_LOG_NAME, SYSTEM_DIR_NAME
+from ..extraction_failures.stage_files import (
+    ADS_DIR_NAME,
+    EXTRACTION_FAILURES_NAME,
+    EXTRACTION_INODE_MAP_NAME,
+    FLS_LISTING_NAME,
+    GAP_RECOVERY_SUMMARY_NAME,
+    LONG_PATH_DIR_NAME,
+    extended_length_path,
+)
+from ..extraction_failures.stored_times import FAT_TIMES_NAME
+from ..json_stream import read_member
+from .checkpoint import BUILT_IN_READER, SLEUTH_KIT, TOOL_UNKNOWN, recorded_tool
 from .contract import E01ExtractionError
 from .partitions import default_mmls_partition
+
+_BUILT_IN_RECORDS = (E01_CATALOG_FILE_NAME, PLAN_FILE_NAME, STATS_FILE_NAME, SERVER_LOG_NAME)
+# WHY: they describe the evidence copies of the folder, whichever tool wrote both, so they go where the copies go.
+_STAGE_RECORDS = (
+    SYSTEM_DIR_NAME, ADS_MAP_NAME, ADS_DIR_NAME, LONG_PATH_MAP_NAME, LONG_PATH_DIR_NAME, ZERO_BYTE_LISTING_NAME,
+    EXTRACTION_FAILURES_NAME, EXTRACTION_INODE_MAP_NAME, FLS_LISTING_NAME, GAP_RECOVERY_SUMMARY_NAME, FAT_TIMES_NAME,
+    *_BUILT_IN_RECORDS,
+)
+_SET_ASIDE_NAMES = {BUILT_IN_READER: "native-partial", TOOL_UNKNOWN: "earlier-partial"}
+_SET_ASIDE_PENDING = ".rapidtriage-set-aside-pending"
 
 
 def _image_files(signature: object) -> list[Mapping[str, object]]:
@@ -105,3 +132,109 @@ def claim_extraction_folder(
             f"{reason} 이전 결과를 옮기려 했지만 옮기지 못해 추출하지 않았습니다({exc}). 다른 출력 폴더를 지정하세요: {extract_dir}"
         ) from exc
     return [f"{reason} 처음부터 다시 추출했습니다. 이전 결과는 {aside}에 있습니다."]
+
+
+def stage_listing(stage: Path, extract_dir: Path, *, checkpoint_name: str) -> frozenset[tuple[str, int, int]]:
+    """Path, time and size of every file below ``extract_dir``, in ``stage`` and in its ``_system``, without the stage
+    checkpoint: a built-in attempt that wrote anything, in whatever folder of the evidence, changes it."""
+    rows: set[tuple[str, int, int]] = set()
+
+    def add(folder: str | Path, *, deep: bool) -> None:
+        try:
+            with os.scandir(folder) as entries:
+                for entry in entries:
+                    if entry.is_dir(follow_symlinks=False):
+                        if deep:
+                            add(entry.path, deep=True)
+                    elif not entry.name.startswith(checkpoint_name):
+                        status = entry.stat(follow_symlinks=False)
+                        rows.add((entry.path, status.st_mtime_ns, status.st_size))
+        except OSError:
+            # WHY: a folder that cannot be listed before and after the attempt says nothing about new evidence copies.
+            return
+
+    add(extended_length_path(extract_dir), deep=True)
+    add(stage, deep=False)
+    add(stage / SYSTEM_DIR_NAME, deep=False)
+    return frozenset(rows)
+
+
+def _unfinished_set_aside(stage: Path) -> tuple[Path, str] | None:
+    """A set-aside folder whose move an earlier run did not finish, and the tool its files are of."""
+    for tool, name in _SET_ASIDE_NAMES.items():
+        for path in sorted(stage.glob(f"{name}-*")):
+            if (path / _SET_ASIDE_PENDING).exists():
+                return path, tool
+    return None
+
+
+def earlier_output(stage: Path, extract_dir: Path, checkpoint: Mapping[str, object]) -> str:
+    """The tool whose files must leave ``extract_dir`` before Sleuth Kit writes there; ``""`` for its own, or for none.
+
+    The stage record decides. ``TOOL_UNKNOWN``: it names no tool, or it names Sleuth Kit although records only the
+    built-in readers write lie beside it (an earlier version let both write into one folder). The names in the tree
+    say nothing: both write deleted files to ``_deleted_mft``.
+    """
+    unfinished = _unfinished_set_aside(stage)
+    if unfinished is not None:
+        return unfinished[1]
+    built_in_records = _has_built_in_records(stage)
+    if not built_in_records and not holds_extracted_files(stage, extract_dir):
+        return ""
+    tool = recorded_tool(checkpoint)
+    if tool == SLEUTH_KIT:
+        return TOOL_UNKNOWN if built_in_records else ""
+    return tool
+
+
+def _has_built_in_records(stage: Path) -> bool:
+    return (
+        any((stage / name).exists() for name in _BUILT_IN_RECORDS)
+        or any((stage / SYSTEM_DIR_NAME / name).exists() for name in (FAT_ENTRY_LOG_NAME, "MFT.bin"))
+        or _built_in_ads_map(stage / ADS_MAP_NAME)
+    )
+
+
+def _built_in_ads_map(path: Path) -> bool:
+    if not path.is_file():
+        return False
+    try:
+        return read_member(path, "source_id") == NATIVE_ADS_SOURCE_ID
+    except (OSError, ValueError, KeyError):
+        return False
+
+
+def set_aside_earlier_output(stage: Path, extract_dir: Path, tool: str) -> list[str]:
+    """Move the files of ``tool`` in ``extract_dir``, and the stage records about them, to a new folder in ``stage``.
+
+    Called before Sleuth Kit writes into ``extract_dir``: files and records of two tools would be read as one tree.
+    A move an earlier run did not finish is completed in the same folder. The returned warning names where they went.
+    """
+    unfinished = _unfinished_set_aside(stage)
+    moving = [stage / name for name in _STAGE_RECORDS if (stage / name).exists()]
+    if extract_dir.is_dir() and next(extract_dir.iterdir(), None) is not None:
+        moving.insert(0, extract_dir)
+    if not moving and unfinished is None:
+        return []
+    stop_lazy_tree(extract_dir)
+    whose = "내장 판독기가 추출한" if tool == BUILT_IN_READER else "어느 도구가 추출했는지 기록으로 알 수 없는 이전"
+    try:
+        if unfinished is not None:
+            aside = unfinished[0]
+        else:
+            name = _SET_ASIDE_NAMES[tool]
+            aside = next(path for number in itertools.count(1) if not (path := stage / f"{name}-{number}").exists())
+            aside.mkdir()
+            (aside / _SET_ASIDE_PENDING).write_bytes(b"")
+        for path in moving:
+            path.rename(next(
+                target for number in itertools.count(1)
+                if not (target := aside / (path.name if number == 1 else f"{path.name}-{number}")).exists()
+            ))
+        (aside / _SET_ASIDE_PENDING).unlink()
+    except OSError as exc:
+        raise E01ExtractionError(
+            f"{whose} 파일을 옮기지 못해 외부 도구로 추출하지 않았습니다({exc}). 다른 출력 폴더를 지정하세요: {extract_dir}"
+        ) from exc
+    extract_dir.mkdir(exist_ok=True)
+    return [f"{whose} 파일은 외부 도구의 결과와 섞이지 않도록 {aside}에 옮기고 외부 도구로 처음부터 다시 추출했습니다."]

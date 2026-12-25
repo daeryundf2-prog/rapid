@@ -315,6 +315,23 @@ class ActionApiTests(unittest.TestCase):
         self.assertEqual(preview.status_code, 200, preview.text)
         self.assertTrue(preview.json()["dry_run"])
 
+    def test_reads_and_previews_pass_where_the_run_folder_cannot_be_written(self) -> None:
+        index, _ = self.timed[0]
+        selection = {"rows": [{"collection": "timeline", "locator": f"/events/{index}"}]}
+        elsewhere = Path(self.temp.name) / "other-output-root"
+        elsewhere.mkdir(exist_ok=True)
+        url = f"/api/runs/{self.run_id}"
+        with mock.patch.dict(os.environ, {"RAPIDTRIAGE_ANALYSIS_OUTPUT_ROOTS": str(elsewhere)}):
+            self.assertEqual(self._select(selection).status_code, 200)
+            self.assertEqual(self._mark(selection, {"status": "relevant"}).status_code, 200)
+            count = self.client.post(f"{url}/search/count", json={"terms": [{"q": "x"}]})
+            hashes = self.client.post(f"{url}/search/hashes", json={"hashes": ["a" * 32]})
+            applied = self._mark(selection, {"status": "relevant"}, dry_run=False)
+        for response in (count, hashes):
+            self.assertNotEqual(response.status_code, 403, response.text)
+        self.assertEqual(applied.status_code, 403, applied.text)
+        self.assertIn("RAPIDTRIAGE_ANALYSIS_OUTPUT_ROOTS", applied.json()["detail"])
+
     def test_histogram_window_counts_only_its_range(self) -> None:
         _, at = self.timed[0]
         half = dt.timedelta(minutes=30)

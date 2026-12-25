@@ -404,15 +404,16 @@ class CaseDatabase(RunImports):
             review_status=review_status,
             verification_status=verification_status,
         )
-        page_offset = decode_case_search_cursor(cursor, expected_scope=cursor_scope) if cursor else 0
+        page_offset, pinned_scan_limit = (
+            decode_case_search_cursor(cursor, expected_scope=cursor_scope) if cursor else (0, None)
+        )
         page_size = max(0, int(limit))
         retrieval_limit = page_offset + page_size + 1 if page_size else 0
-        # Matches are re-ranked by review priority across sources, so every
-        # page must be cut from the same candidate pool: fetch at least a
-        # fixed window per source (a per-page limit made page 2 re-rank a
-        # different pool and repeat page 1's row).
-        query_limit = max(retrieval_limit, CASE_SEARCH_STABLE_WINDOW) if retrieval_limit else limit
-        scan_candidate_limit = case_search_scan_candidate_limit(retrieval_limit or limit)
+        # WHY: matches are ranked by review priority within whole windows of each source. A later page adds windows and
+        # leaves the order of the evidence rows before them as it was, so no page repeats or skips one.
+        windows = -(-retrieval_limit // CASE_SEARCH_STABLE_WINDOW)
+        query_limit = windows * CASE_SEARCH_STABLE_WINDOW if retrieval_limit else limit
+        scan_candidate_limit = pinned_scan_limit or case_search_scan_candidate_limit(retrieval_limit or limit)
         with self.connect() as connection:
             apply_schema(connection)
             if connection.execute("SELECT 1 FROM case_record WHERE case_id = ?", (normalized_case_id,)).fetchone() is None:
@@ -444,6 +445,7 @@ class CaseDatabase(RunImports):
                 verification_status=verification_status,
                 query_limit=query_limit,
                 scan_candidate_limit=scan_candidate_limit,
+                window=CASE_SEARCH_STABLE_WINDOW,
             )
             warnings = [
                 warning
@@ -463,7 +465,11 @@ class CaseDatabase(RunImports):
                 has_more = total_returnable_count > page_offset + page_size
                 matches = matches[page_offset : page_offset + page_size]
                 if has_more:
-                    next_cursor = encode_case_search_cursor(offset=page_offset + page_size, scope=cursor_scope)
+                    next_cursor = encode_case_search_cursor(
+                        offset=page_offset + page_size,
+                        scope=cursor_scope,
+                        scan_candidate_limit=scan_candidate_limit,
+                    )
 
         counts = count_case_matches(matches, normalized_keywords)
         review_workflow_summary = build_case_search_review_workflow_summary(
