@@ -1,13 +1,11 @@
-/**
- * Compact batch bar for the explorer views: applies a review mark to the
- * selected rows through the shared implementation (grid/reviewActions.ts),
- * with the same optimistic patch + rollback the DataGrid uses.
- */
+/** WHY: the picture view's verdict buttons use the same write path as the keys, so Z takes back what they judged. */
 
+import { useQueryClient } from "@tanstack/react-query";
 import { useState } from "react";
 import { announce } from "../../a11y";
+import { hiddenSelectionText, runVerdict } from "../../commands/verdict";
 import type { GridRow } from "../../contracts/collection";
-import { applyReviewAction, type BatchAction, optimisticPatch, storeNotice } from "../grid/reviewActions";
+import type { BatchAction } from "../grid/reviewActions";
 
 const ACTIONS: BatchAction[] = ["relevant", "needs-review", "excluded", "bookmark"];
 /** Glossary labels (docs/console-glossary.md). */
@@ -21,14 +19,15 @@ const LABELS: Partial<Record<BatchAction, string>> = {
 export function SelectionBar({
   runId,
   rows,
-  patchRows,
+  hidden,
   onClear,
 }: {
   runId: string | null;
   rows: GridRow[];
-  patchRows: (keys: string[], patch: (row: GridRow) => GridRow) => () => void;
+  hidden: number;
   onClear: () => void;
 }) {
+  const queryClient = useQueryClient();
   const [busy, setBusy] = useState(false);
   const [message, setMessage] = useState<{ text: string; tone: "info" | "error" } | null>(null);
   if (rows.length === 0) return null;
@@ -36,17 +35,12 @@ export function SelectionBar({
   const run = async (action: BatchAction) => {
     if (!runId || busy) return;
     setBusy(true);
-    const rollback = patchRows(
-      rows.map((r) => r.rowKey),
-      optimisticPatch(action),
-    );
     try {
-      const result = await applyReviewAction(runId, rows, action);
-      const text = `${LABELS[action]}: ${result.applied}건 처리했습니다.${storeNotice(result)}`;
+      const { text } = await runVerdict(queryClient, action, {
+        ctx: { runId, selectedRowKeys: rows.map((row) => row.rowKey) },
+      });
       setMessage({ text, tone: "info" });
-      announce(text);
     } catch (error) {
-      rollback();
       const text = `${LABELS[action]} 처리에 실패했습니다. ${error instanceof Error ? error.message : String(error)}`;
       setMessage({ text, tone: "error" });
       announce(text, { politeness: "assertive" });
@@ -57,7 +51,11 @@ export function SelectionBar({
 
   return (
     <div className="view-selection-bar" role="toolbar" aria-label="선택 항목 작업">
-      <span className="view-selection-count">{rows.length.toLocaleString("ko-KR")}개 선택</span>
+      <span className="view-selection-count">
+        {[`${rows.length.toLocaleString("ko-KR")}개 선택`, hiddenSelectionText(hidden)]
+          .filter(Boolean)
+          .join(" · ")}
+      </span>
       {ACTIONS.map((action) => (
         <button
           key={action}

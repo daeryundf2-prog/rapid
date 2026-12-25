@@ -1323,6 +1323,18 @@
       ],
       "context": "features/grid/GridToolbar.tsx#GridFooter"
     },
+    "GridNotices.button.보이기": {
+      "label": "보이기",
+      "kind": "action",
+      "selector": {
+        "role": "button",
+        "name": "보이기"
+      },
+      "route": "/v2/#/case/{runId}/explore/artifacts",
+      "shortcut": null,
+      "api": [],
+      "context": "features/grid/GridNotices.tsx#GridNotices"
+    },
     "HashListsDialog.button.다시 시도": {
       "label": "다시 시도",
       "kind": "action",
@@ -6814,6 +6826,17 @@
       "shortcut": null,
       "api": [],
       "context": "features/filters/FilterBar.tsx#FilterBar"
+    },
+    "grid-narrowed-columns": {
+      "label": "grid-narrowed-columns",
+      "kind": "panel",
+      "selector": {
+        "testId": "grid-narrowed-columns"
+      },
+      "route": "/v2/#/case/{runId}/explore/artifacts",
+      "shortcut": null,
+      "api": [],
+      "context": "features/grid/GridNotices.tsx#GridNotices"
     },
     "grid-region": {
       "label": "목록",

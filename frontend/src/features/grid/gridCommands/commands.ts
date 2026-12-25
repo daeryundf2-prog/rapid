@@ -1,5 +1,5 @@
 import { useEffect, useRef } from "react";
-import { SELECTION_SCOPE_MIN, verdictDisabledReason } from "../../../commands/verdict";
+import { verdictDisabledReason } from "../../../commands/verdict";
 import type { GridRow } from "../../../contracts/collection";
 import type { Command, CommandContext } from "../../../contracts/command";
 import type { MarkAction, ViewerMode } from "../../../contracts/viewer";
@@ -73,7 +73,7 @@ function batchCommand(action: BatchAction, host: () => GridCommandHost): Command
       if (rows.length === 0) return NO_SELECTION;
       if (!h.runId) return "열린 케이스가 없습니다.";
       if (verdict) {
-        if (rows.length < SELECTION_SCOPE_MIN) return BATCH_NEEDS_TWO;
+        if ((h.getSelectedCount?.() ?? rows.length) < 2) return BATCH_NEEDS_TWO;
         return verdictDisabledReason(action as MarkAction, gridScopeContext(h, ctx));
       }
       const shown = shownSelectedRows(h);
@@ -275,6 +275,7 @@ export function useGridCommands(host: GridCommandHost): void {
         patchRows: (keys, patch) => hostRef.current.patchRows(keys, patch),
         refetch: () => hostRef.current.refetch(),
         moveFocus: (request) => hostRef.current.moveFocus?.(request) ?? "end",
+        judged: (keys) => hostRef.current.judged?.(keys),
         clearSelection: () => hostRef.current.clearSelection?.(),
         setSelection: (keys) => hostRef.current.setSelection?.(keys),
         isShown: (key) => hostRef.current.isShown?.(key) ?? true,

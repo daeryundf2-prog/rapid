@@ -68,30 +68,6 @@ export function rowFocusTarget(
   return next < 0 || next >= count ? "end" : next;
 }
 
-/** How far a followed row may have shifted (rows judged out of a filtered list in one batch). */
-const FOLLOW_WINDOW = 512;
-
-/**
- * The display index of the row the list moved to by key (verdict advance, review P1-2): when
- * judged rows leave a filtered / status-sorted list the rows below shift up, so the position the
- * cursor was given now holds another row. Finds `key` near `focus` (nearest first); `focus` when
- * the row is still there or gone.
- */
-export function followFocusKey(
-  key: string,
-  focus: number,
-  count: number,
-  rowAt: (index: number) => GridRow | undefined,
-): number {
-  if (focus < 0 || rowAt(focus)?.rowKey === key) return focus;
-  for (let d = 1; d <= FOLLOW_WINDOW; d += 1) {
-    if (focus - d >= 0 && rowAt(focus - d)?.rowKey === key) return focus - d;
-    if (focus + d < count && rowAt(focus + d)?.rowKey === key) return focus + d;
-    if (focus - d < 0 && focus + d >= count) break;
-  }
-  return focus;
-}
-
 /**
  * Grid citation: (사건 번호 · 증거 번호 when the run belongs to a case), path, locator, (container)
  * sha256, then the record id and record time.

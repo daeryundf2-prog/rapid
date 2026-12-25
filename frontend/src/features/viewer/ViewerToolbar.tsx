@@ -3,14 +3,16 @@ import { announce, DisabledReason } from "../../a11y";
 import { KeyCap } from "../../commands/CommandButton";
 import { getCommand, runCommand } from "../../commands/registry";
 import { CLEAR_VERDICT_COMMAND } from "../../commands/review";
-import { reviewScope, verdictShortcut } from "../../commands/verdict";
+import { noScopeReason, type ReviewScope, useReviewScope, verdictShortcut } from "../../commands/verdict";
 import { MenuButton, type MenuItem } from "../../components/MenuButton";
 import { STATUS_META } from "../../components/StatusChip";
 import "../../components/status.css";
 import type { GridRow } from "../../contracts/collection";
 import type { Command, CommandContext } from "../../contracts/command";
+import type { ViewerTarget } from "../../contracts/viewer";
 import { Icon, isIconName } from "../../icons";
 import { useRoute } from "../../state/hooks";
+import { rowKeyOf } from "../../state/slices/selection";
 import {
   applyNote,
   type ExpectedVersions,
@@ -20,6 +22,7 @@ import {
   unmarkActionOf,
 } from "../grid/reviewActions";
 import { getSessionNote, noteKey, setSessionNote } from "../grid/sessionNotes";
+import { useJudgeCursor } from "../review/judgeCursor";
 import { useViewerRowContext, useViewerTarget } from "./adapter";
 import { VIEWER_COMMAND_IDS } from "./commands";
 import { pivotItems, propagationItems, reviewToolItems } from "./menuItems";
@@ -40,6 +43,21 @@ interface ViewerToolbarProps {
 }
 
 const MARK_PREFIX = "viewer.mark.";
+
+function judgesOnly(scope: ReviewScope, target: ViewerTarget | null): boolean {
+  const [row] = scope.rows;
+  return (
+    scope.rows.length === 1 &&
+    scope.hidden === 0 &&
+    !!row &&
+    !!target &&
+    rowKeyOf(row.ref) === rowKeyOf(target.ref)
+  );
+}
+
+function noTarget(scope: ReviewScope): string | undefined {
+  return scope.kind === "none" ? noScopeReason(scope) : undefined;
+}
 
 type MenuStage = "root" | "copy" | "advanced" | "pivot";
 const STAGE_BACK: Record<Exclude<MenuStage, "root">, MenuStage> = {
@@ -136,7 +154,11 @@ export function ViewerToolbar({
   // 관련 있음 · 재검토 · 제외 · 북마크 are header buttons (F20); the menu keeps 보고서 포함.
   const others = markCommands.filter((command) => !HEADER_VERDICTS.includes(markOf(command)));
   // The keys' scope (F17): the header buttons are the same commands, so they act on the same rows.
-  const scope = reviewScope(ctx);
+  const scope = useReviewScope(ctx);
+  // WHY: the viewer window sends its verdicts to the main window, whose ticked rows this window cannot see.
+  const mainScope = useJudgeCursor((s) => s.mainScope);
+  const judgesOthers =
+    mainScope !== null || (scope.kind !== "row" && scope.label !== "" && !judgesOnly(scope, target));
 
   /**
    * One verdict button: the shell's review.mark.* (scope, advance, Z) in the main window, the
@@ -149,8 +171,8 @@ export function ViewerToolbar({
     const own = markCommands.find((command) => markOf(command) === action);
     const command = shell ?? own;
     if (!command) return null;
-    const reason = command.disabledReason?.(ctx);
-    const pressed = scope.kind !== "selection" && isPressed(action);
+    const reason = mainScope?.reason ?? command.disabledReason?.(ctx);
+    const pressed = !judgesOthers && isPressed(action);
     const shortcut = verdictShortcut(action);
     const label = STATUS_META[action as keyof typeof STATUS_META]?.label ?? action;
     const onClick = () => {
@@ -161,7 +183,7 @@ export function ViewerToolbar({
       const clear = pressed && unmarkActionOf(action) === "clear-review";
       const judged = key; // the row the verdict is for (the list may move on right after)
       void runCommand(clear ? CLEAR_VERDICT_COMMAND : shellId).then((result) => {
-        if (!result.ok || scope.kind === "selection") return;
+        if (!result.ok || judgesOthers) return;
         if (clear) markCleared(judged);
         else markApplied(judged, action);
       });
@@ -191,16 +213,17 @@ export function ViewerToolbar({
   /** 보고서 포함 (Shift+R) stays on the first level: it is the last step of the judging flow. */
   const markItems: MenuItem[] = others.map((command, index) => {
     const action = markOf(command);
+    const shell = judgesOthers ? getCommand(`review.mark.${action}`) : undefined;
     return {
       id: command.id,
       label: command.label.replace(/^표시: /, ""),
       command: command.id,
       status: action,
-      checked: isPressed(action),
+      checked: !judgesOthers && isPressed(action),
       shortcut: markShortcut(command, action),
-      disabledReason: command.disabledReason?.(ctx),
+      disabledReason: mainScope?.reason ?? (shell ?? command).disabledReason?.(ctx),
       section: index === 0 ? "리뷰" : undefined,
-      onSelect: () => run(command),
+      onSelect: () => (shell ? void runCommand(shell.id) : run(command)),
     };
   });
 
@@ -288,13 +311,16 @@ export function ViewerToolbar({
     }
   };
 
+  const named = mainScope ?? (scope.kind === "row" ? null : { label: scope.label, reason: noTarget(scope) });
+  const scopeText = named?.label ? (named.reason ? named.label : `${named.label}에 적용`) : "";
+
   return (
     <>
       <div className="viewer-actions">
         {HEADER_VERDICTS.map((action) => verdictButton(action))}
-        {scope.kind === "selection" ? (
+        {scopeText ? (
           <span className="viewer-scope" data-testid="viewer-verdict-scope">
-            {scope.label}에 적용
+            {scopeText}
           </span>
         ) : null}
         {openCommand && (

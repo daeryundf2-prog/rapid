@@ -1,5 +1,5 @@
 import type { Virtualizer } from "@tanstack/react-virtual";
-import { type Dispatch, type RefObject, type SetStateAction, useEffect, useState } from "react";
+import { type RefObject, useEffect, useState } from "react";
 import type { CollectionRef, ServerSort } from "../../contracts/collection";
 import type { RowRef } from "../../contracts/rowRef";
 import { rowKeyOf } from "../../state/slices/selection";
@@ -22,7 +22,7 @@ export function useRowRestore({
   serverPath,
   compactMode,
   restoredRow,
-  setFocusIdx,
+  restoreCursor,
   virtualizer,
 }: {
   cq: CollectionQueryResult;
@@ -36,7 +36,7 @@ export function useRowRestore({
   serverPath: string | undefined;
   compactMode: boolean;
   restoredRow: RefObject<boolean>;
-  setFocusIdx: Dispatch<SetStateAction<number>>;
+  restoreCursor: (index: number, key: string) => void;
   virtualizer: Virtualizer<HTMLDivElement, Element>;
 }): void {
   const { ensureRange, isLoading, artifactKindStarts, loadedRows } = cq;
@@ -128,7 +128,7 @@ export function useRowRestore({
     }
     if (row) {
       restoredRow.current = true;
-      setFocusIdx(idx);
+      restoreCursor(idx, row.rowKey);
       virtualizer.scrollToIndex(idx, { align: "center" });
     }
   }, [
@@ -145,7 +145,7 @@ export function useRowRestore({
     located,
     routeSort,
     serverPath,
-    setFocusIdx,
+    restoreCursor,
     restoredRow,
   ]);
 }

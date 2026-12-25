@@ -290,6 +290,8 @@ test("E3 fixes: propagation from the viewer acts on the viewer row; a tag key to
     page.getByText(/같은 해시 행 \d+건에 태그 '증거 B'을\(를\) 전파했습니다/).first(),
   ).toBeAttached();
 
+  await other.first().locator('input[type="checkbox"]').uncheck();
+  await tagged.click();
   // Key 7 on the viewer row: off, then (after the refetch lands) on, then off again.
   await viewer.focus();
   for (const expected of ["remove", "add", "remove"] as const) {

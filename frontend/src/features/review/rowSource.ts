@@ -37,6 +37,7 @@ export interface RowSource {
   /** Move the focused row (by key: a judged row leaving a filtered list does not shift the target). */
   moveFocus?: (request: RowFocusRequest) => RowFocusResult;
   clearSelection?: () => void;
+  judged?: (keys: readonly string[]) => void;
   /** Replace the selection (a failed verdict puts the judged selection back). */
   setSelection?: (keys: string[]) => void;
   /** The row is on screen under the current filters (selected rows may be filtered out). */

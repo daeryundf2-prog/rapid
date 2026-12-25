@@ -1,7 +1,7 @@
 import { defaultRangeExtractor, type Range, useVirtualizer } from "@tanstack/react-virtual";
-import { type Dispatch, type RefObject, type SetStateAction, useCallback, useEffect, useRef } from "react";
+import { type Dispatch, type RefObject, type SetStateAction, useCallback, useEffect } from "react";
 import type { GridRow } from "../../contracts/collection";
-import { followFocusKey } from "./gridCommands";
+import { type CursorRow, cursorPosition } from "./cursorRow";
 import type { CollectionQueryResult } from "./useCollectionQuery";
 
 export function useGridWindow({
@@ -13,6 +13,9 @@ export function useGridWindow({
   setFocusIdx,
   rowHeight,
   scrollRef,
+  cursorRef,
+  anchorRef,
+  listing,
 }: {
   cq: CollectionQueryResult;
   compactMode: boolean;
@@ -22,22 +25,34 @@ export function useGridWindow({
   setFocusIdx: Dispatch<SetStateAction<number>>;
   rowHeight: number;
   scrollRef: RefObject<HTMLDivElement | null>;
+  cursorRef: RefObject<CursorRow | null>;
+  anchorRef: RefObject<number | null>;
+  listing: string;
 }) {
-  // A verdict advance moves the cursor to a row by key; when the judged rows then leave the
-  // filtered / status-sorted list the rows shift up, and the cursor follows its row (review P1-2)
-  // until the analyst moves it.
-  const followRef = useRef<{ key: string; index: number } | null>(null);
-  if (followRef.current && followRef.current.index !== focusIdx) followRef.current = null;
-  const rawFocus = displayCount === 0 ? -1 : Math.min(focusIdx, displayCount - 1);
-  const clampedFocus = followRef.current
-    ? followFocusKey(followRef.current.key, rawFocus, displayCount, getDisplayRow)
-    : rawFocus;
+  const { clampedFocus, lost } = cursorPosition(cursorRef, {
+    focusIdx,
+    displayCount,
+    listing,
+    getDisplayRow,
+  });
   useEffect(() => {
-    const follow = followRef.current;
-    if (!follow || clampedFocus < 0 || clampedFocus === focusIdx) return;
-    follow.index = clampedFocus;
+    const cursor = cursorRef.current;
+    if (lost || clampedFocus < 0) {
+      anchorRef.current = null;
+      return;
+    }
+    if (!cursor) {
+      anchorRef.current = null;
+      const key = getDisplayRow(clampedFocus)?.rowKey;
+      if (key) cursorRef.current = { key, index: clampedFocus, listing, auto: true };
+      return;
+    }
+    if (clampedFocus === focusIdx && cursor.listing === listing) return;
+    // WHY: a Shift range starts at the evidence row under the cursor, not at the place that row had in the order before.
+    anchorRef.current = clampedFocus;
+    cursorRef.current = { ...cursor, index: clampedFocus, listing, next: undefined };
     setFocusIdx(clampedFocus);
-  }, [clampedFocus, focusIdx, setFocusIdx]);
+  }, [clampedFocus, lost, focusIdx, setFocusIdx, getDisplayRow, listing, cursorRef, anchorRef]);
 
   // The extractor identity changes with the focused row so the virtualizer recomputes and keeps it mounted.
   const rangeExtractor = useCallback(
@@ -82,5 +97,5 @@ export function useGridWindow({
       loadMore();
     }
   }, [compactMode, lastVisible, displayCount, cq.canLoadMore, loadMore, scrollRef]);
-  return { followRef, clampedFocus, virtualizer, virtualItems, firstVisible, lastVisible };
+  return { lost, clampedFocus, virtualizer, virtualItems, firstVisible, lastVisible };
 }

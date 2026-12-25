@@ -31,6 +31,7 @@ import {
 import { announce, DisabledReason } from "../../a11y";
 import type { CollectionRef, GridRow } from "../../contracts/collection";
 import { encodeRowRef } from "../../contracts/rowRef";
+import { rowKeyOf } from "../../state/slices/selection";
 import { useAppStore } from "../../state/store";
 import {
   MEDIA_PANEL_LABELS,
@@ -40,10 +41,12 @@ import {
   mediaPathKey,
   NO_ACTIVE_IMAGE_REASON,
 } from "../explorers/MediaExplorerPanel";
-import { useRoute, useSelection, useViewerTarget } from "../grid/adapter";
+import { useGridLocalStore, useRoute, useSelection, useViewerTarget } from "../grid/adapter";
 import { baseName } from "../grid/columns/common";
+import { useLostCursor } from "../grid/cursorRow";
 import { buildViewerTarget } from "../grid/gridCommands";
 import { PAGE_SIZE, useCollectionQuery } from "../grid/useCollectionQuery";
+import { cursorChosen, noteListState, publishUnchosen } from "../review/judgeCursor";
 import { MediaBlurToggle, RelatedMediaBadge } from "../review/MediaTools";
 import { THUMB_SIZES, type ThumbSizeName, useViewPrefs } from "../review/viewPrefs";
 import { errorText } from "../viewer/useAsync";
@@ -148,7 +151,19 @@ export function ThumbnailView() {
     publishFocusedRow(row, buildViewerTarget(runId, row, "image"));
   };
 
+  // WHY: a new order or filter puts another picture at this position: the active tile is the evidence row in the viewer.
+  const inViewer = useAppStore((state) => state.viewerTarget);
+  const shownKey = inViewer && inViewer.runId === runId ? rowKeyOf(inViewer.ref) : null;
+  const place = shownKey ? sorted.findIndex((row) => row.rowKey === shownKey) : activeIndex;
+  useEffect(() => {
+    if (place >= 0) setActive(place);
+  }, [place]);
+  useLostCursor(place < 0, shownKey ?? "");
+  // biome-ignore lint/correctness/useExhaustiveDependencies: once, when the gallery takes the list's place
+  useEffect(() => useGridLocalStore.getState().mirrorSelection(), []);
+
   const focusTile = (index: number) => {
+    cursorChosen();
     setActive(index);
     pendingFocus.current = index;
     virtualizer.scrollToIndex(Math.floor(index / columns), { align: "auto" });
@@ -192,6 +207,7 @@ export function ThumbnailView() {
       return;
     }
     setActive(index);
+    cursorChosen();
     publish(row);
   };
 
@@ -202,12 +218,19 @@ export function ThumbnailView() {
 
   const onFocus = (index: number) => {
     setActive(index);
-    publish(sorted[index]);
+    publishUnchosen(() => publish(sorted[index]));
   };
 
   const selectedRows = useMemo(
     () => sorted.filter((r) => selectedKeys.has(r.rowKey)),
     [sorted, selectedKeys],
+  );
+  useEffect(
+    () =>
+      noteListState(
+        `${place}|${sorted[activeIndex]?.rowKey ?? ""}|${selectedRows.length}|${selectedKeys.size}`,
+      ),
+    [place, sorted, activeIndex, selectedRows, selectedKeys],
   );
   // Shell review tools (같은 해시 행에 태그 전파, digit tag keys) act on this selection too, and
   // J / K from the viewer walk the gallery: with a picture open big, the next key is the next
@@ -222,6 +245,7 @@ export function ThumbnailView() {
     select,
     moveTo: (index: number, domFocus: boolean) => {
       setActive(index);
+      cursorChosen();
       if (domFocus) pendingFocus.current = index;
       virtualizer.scrollToIndex(Math.floor(index / columns), { align: "auto" });
       publish(sorted[index]);
@@ -407,7 +431,12 @@ export function ThumbnailView() {
           />
         </div>
       ) : null}
-      <SelectionBar runId={runId} rows={selectedRows} patchRows={cq.patchRows} onClear={() => select([])} />
+      <SelectionBar
+        runId={runId}
+        rows={selectedRows}
+        hidden={selectedKeys.size - selectedRows.length}
+        onClear={() => select([])}
+      />
       {sorted.length === 0 ? (
         <p className="explorer-note" data-testid="media-narrow-empty">
           이 묶음의 이미지가 아직 격자에 불러와지지 않았습니다. "모두 보기"로 돌아가거나 더 불러오세요.

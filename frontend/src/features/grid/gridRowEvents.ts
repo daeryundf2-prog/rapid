@@ -13,7 +13,7 @@ interface RowEventContext {
   getDisplayRow: (index: number) => GridRow | undefined;
   rangeKeys: (from: number, to: number) => string[];
   setSelectionKeys: (keys: string[]) => void;
-  setFocusIdx: (index: number) => void;
+  chooseRow: (index: number) => void;
   moveFocus: (next: number, extend: boolean) => void;
   toggleAt: (index: number) => void;
   openRow: (row: GridRow) => void;
@@ -32,7 +32,7 @@ export function gridRowEvents({
   getDisplayRow,
   rangeKeys,
   setSelectionKeys,
-  setFocusIdx,
+  chooseRow,
   moveFocus,
   toggleAt,
   openRow,
@@ -72,7 +72,11 @@ export function gridRowEvents({
     }
     if (key === "Enter") {
       const row = getDisplayRow(index);
-      if (row) handled(() => openRow(row));
+      if (row)
+        handled(() => {
+          chooseRow(index);
+          openRow(row);
+        });
       return;
     }
     if (mod && lower === "a") {
@@ -84,7 +88,7 @@ export function gridRowEvents({
     if ((key === "F10" && event.shiftKey) || key === "ContextMenu") {
       const rect = target.closest<HTMLElement>("[data-index]")?.getBoundingClientRect();
       return handled(() => {
-        setFocusIdx(index);
+        chooseRow(index);
         openMenu(index, { x: (rect?.left ?? 0) + SELECT_COL_WIDTH, y: rect?.bottom ?? 0 });
       });
     }
@@ -98,7 +102,7 @@ export function gridRowEvents({
     const row = getDisplayRow(index);
     if (!row || event.button !== 0) return;
     userNavigated.current = true;
-    setFocusIdx(index);
+    chooseRow(index);
     publishNow(row);
     if (event.shiftKey && anchorRef.current !== null) {
       const keys = rangeKeys(anchorRef.current, index);
@@ -120,7 +124,7 @@ export function gridRowEvents({
     const row = getDisplayRow(index);
     if (!row) return;
     userNavigated.current = true;
-    setFocusIdx(index);
+    chooseRow(index);
     // The menu acts on the selection when it holds this row, else on this row alone
     // (gridCommands menuRows): opening it never ticks the row's checkbox (F3).
     if (!selectedKeys.has(row.rowKey)) anchorRef.current = index;

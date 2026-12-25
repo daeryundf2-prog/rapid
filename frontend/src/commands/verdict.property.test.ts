@@ -5,11 +5,12 @@ import { connectGridToShell } from "../app/gridBridge";
 import { useGridLocalStore } from "../features/grid/adapter";
 import { makeRef, makeRow } from "../features/grid/columns/common";
 import { installFetch, quickJsonResponse, resetGridStore } from "../features/grid/testSupport";
+import { cursorChosen } from "../features/review/judgeCursor";
 import { registerRowSource } from "../features/review/rowSource";
 import { resetAppStore, useAppStore } from "../state/store";
 import { registerCommands, runCommand } from "./registry";
 import { reviewCommands } from "./review";
-import { useVerdictPrefs, useVerdictUndo } from "./verdict";
+import { CHOOSE_ROW_REASON, reviewScope, useVerdictPrefs, useVerdictUndo } from "./verdict";
 
 const labels = { relevant: "관련 있음", excluded: "제외", bookmark: "북마크", "needs-review": "재검토" };
 type Verdict = keyof typeof labels;
@@ -19,6 +20,7 @@ const action = fc.oneof(
   fc.record({ kind: fc.constant("scope" as const), index: fc.integer({ min: 0, max: 1 }) }),
   fc.record({ kind: fc.constant("mark" as const), verdict }),
   fc.record({ kind: fc.constant("undo" as const) }),
+  fc.record({ kind: fc.constant("choose" as const) }),
 );
 
 type TraceStep = typeof action extends fc.Arbitrary<infer Step> ? Step : never;
@@ -42,6 +44,7 @@ async function checkTrace(actions: TraceStep[]) {
   const history: { before: typeof expected; result: string }[] = [];
   let scope = 0;
   let selected: string[] = [];
+  let resting = false;
   let announcement = "";
   const visible = () => rows.slice(scope * 3, scope * 3 + 3);
   const grid = useGridLocalStore.getState();
@@ -92,14 +95,29 @@ async function checkTrace(actions: TraceStep[]) {
   try {
     for (const step of actions) {
       if (step.kind === "select") {
+        if (selected.length > 0) resting = step.slots.length === 0;
         selected = step.slots.map((i) => `timeline:/events/${3 * scope + i}`);
         grid.select(selected);
       } else if (step.kind === "scope") {
-        if (scope !== step.index) selected = [];
+        if (scope !== step.index) {
+          selected = [];
+          resting = false;
+        }
         scope = step.index;
         grid.enterSelectionScope(String(scope));
+      } else if (step.kind === "choose") {
+        cursorChosen();
+        resting = false;
+      } else if (step.kind === "mark" && resting && selected.length === 0) {
+        const sent = calls.length;
+        expect(await runCommand(`review.mark.${step.verdict}`, { silentWhenDisabled: true })).toMatchObject({
+          ok: false,
+          reason: CHOOSE_ROW_REASON,
+        });
+        expect(calls).toHaveLength(sent);
       } else if (step.kind === "mark") {
-        const targets = selected.length >= 2 ? selected : [`timeline:/events/${scope * 3}`];
+        const targets = selected.length > 0 ? selected : [`timeline:/events/${scope * 3}`];
+        expect(reviewScope().rows.map((row) => row.rowKey)).toEqual(targets);
         const result = `${labels[step.verdict]} ${targets.length}건`;
         history.push({ before: structuredClone(expected), result });
         if (history.length > 20) history.shift();
