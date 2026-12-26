@@ -39,6 +39,7 @@ import subprocess
 import sys
 import sysconfig
 import tempfile
+from collections.abc import Mapping
 from pathlib import Path
 
 REPO_ROOT = Path(__file__).resolve().parents[1]
@@ -78,6 +79,21 @@ def staged_name(crate: str) -> str:
     return EXTENSION_CRATES[crate][1] + str(sysconfig.get_config_var("EXT_SUFFIX"))
 
 
+def rust_flags(environment: Mapping[str, str]) -> str:
+    """``CARGO_ENCODED_RUSTFLAGS``: the caller's own flags, and names in place of this computer's folders.
+
+    rustc writes the path of every source file with a panic message into the engine, so the account name of whoever
+    built it would be handed out with the program."""
+    encoded = environment.get("CARGO_ENCODED_RUSTFLAGS")
+    flags = encoded.split("\x1f") if encoded else environment.get("RUSTFLAGS", "").split()
+    folders = (
+        (Path(environment.get("CARGO_HOME") or Path.home() / ".cargo"), "cargo"),
+        (Path(environment.get("RUSTUP_HOME") or Path.home() / ".rustup"), "rustup"),
+        (REPO_ROOT, "rapid"),
+    )
+    return "\x1f".join([*flags, *(f"--remap-path-prefix={folder}={name}" for folder, name in folders)])
+
+
 def cargo_build(crate: str, digest: str, commit: str) -> subprocess.CompletedProcess[str]:
     worker = crate == "rapid-indicators"
     features = [] if worker else ["--features", "python"]
@@ -93,6 +109,7 @@ def cargo_build(crate: str, digest: str, commit: str) -> subprocess.CompletedPro
         # one newer than pyo3 supports), and the staged module would not import here.
         env={
             **os.environ, "PYO3_PYTHON": sys.executable,
+            "CARGO_ENCODED_RUSTFLAGS": rust_flags(os.environ),
             SOURCE_DIGEST_ENV: digest,
             "RAPID_NATIVE_BUILD_COMMIT": commit,
         },

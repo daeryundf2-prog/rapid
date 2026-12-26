@@ -5,7 +5,9 @@ import hashlib
 import importlib
 import importlib.util
 import io
+import json
 import os
+import queue
 import socket
 import struct
 import tempfile
@@ -135,14 +137,27 @@ class BundleBuilderTests(TemporaryFolderTestCase):
         source.write_bytes(b"original")
         self.assertEqual(builder.fetch(source.as_uri(), hashlib.sha256(b"original").hexdigest(), self.root).read_bytes(), b"original")
 
+    def test_a_file_that_names_the_computer_it_was_built_on_is_found(self) -> None:
+        engines = self.root / "app" / "site-packages" / "rapidtriage" / "native"
+        engines.mkdir(parents=True)
+        home = str(Path.home())
+        for name, text in (("a.pyd", home.upper()), ("b.pyd", home.replace("\\", "/") + "/x"), ("c.pyd", "cargo/registry")):
+            (engines / name).write_bytes(b"\0" + text.encode() + b"\0")
+        (self.root / "manual.md").write_text(home, encoding="utf-8")
+        (self.root / "url.json").write_text(json.dumps(str(REPO_ROOT / "build")), encoding="utf-8")
+        found = [Path(name).name for name in builder.files_naming_this_computer(self.root)]
+        self.assertEqual(found, ["a.pyd", "b.pyd", "url.json"])
+
     def test_engines_of_another_commit_are_refused(self) -> None:
         current = builder.crate_source_digest("rapidcore")
         statuses = [
-            {"engine": "evtx", "crate": "rapidcore", "loaded": True, "source_digest": current, "fallback_reason": ""},
-            {"engine": "ntfs", "crate": "rapid-ntfs", "loaded": True, "source_digest": current, "fallback_reason": ""},
-            {"engine": "collect", "crate": "rapid-collect", "loaded": False, "source_digest": None, "fallback_reason": "ABI"},
+            {"engine": "evtx", "crate": "rapidcore", "loaded": True, "source_digest": current, "fallback_reason": "", "build_commit": "new"},
+            {"engine": "ntfs", "crate": "rapid-ntfs", "loaded": True, "source_digest": current, "fallback_reason": "", "build_commit": "new"},
+            {"engine": "collect", "crate": "rapid-collect", "loaded": False, "source_digest": None, "fallback_reason": "ABI", "build_commit": None},
         ]
-        self.assertEqual([line.split(":")[0] for line in builder.engine_problems(statuses)], ["collect", "ntfs"])
+        self.assertEqual([line.split(":")[0] for line in builder.engine_problems(statuses, "new")], ["collect", "ntfs"])
+        statuses[0]["build_commit"] = "old"
+        self.assertIn("evtx: names commit old, this checkout is new", " ".join(builder.engine_problems(statuses, "new")))
 
     def test_the_same_folder_gives_the_same_zip(self) -> None:
         source = self.root / "RapidTriage-1"
@@ -257,7 +272,7 @@ class BundleLauncherTests(TemporaryFolderTestCase):
 
         def app(argv: list[str]) -> int:
             ports.append(argv[-1])
-            second.append(self.run_launcher("start"))
+            second.append(self.run_launcher("start", "--no-browser"))
             return 0
 
         self.assertEqual(self.run_launcher("start", app=app)[0], 0)
@@ -265,6 +280,26 @@ class BundleLauncherTests(TemporaryFolderTestCase):
         self.assertEqual(code, 1)
         self.assertIn(f"이미 실행 중입니다(http://127.0.0.1:{ports[0]}/)", errors)
         self.assertEqual(self.run_launcher("start")[0], 0)
+
+    @unittest.skipUnless(os.name == "nt", "the bundle launcher runs on Windows only")
+    def test_a_second_start_opens_the_running_console_and_leaves_no_token_behind(self) -> None:
+        opened: queue.Queue[str] = queue.Queue()
+        seen: list[object] = []
+
+        def app(argv: list[str]) -> int:
+            os.environ["RAPIDTRIAGE_AUTH_TOKEN"] = "synthetic-token"
+            with socket.create_server((launcher.HOST, int(argv[-1]))):
+                seen.append(self.run_launcher("start"))
+                seen.append(opened.get(timeout=30))
+            seen.append(argv[-1])
+            return 0
+
+        with patch.dict(os.environ), patch.object(launcher.webbrowser, "open", side_effect=opened.put):
+            os.environ.pop("RAPIDTRIAGE_NO_BROWSER", None)
+            self.assertEqual(self.run_launcher("start", app=app)[0], 0)
+        self.assertEqual(seen, [(0, ""), f"http://127.0.0.1:{seen[2]}/#token=synthetic-token", seen[2]])
+        for path in (self.root / "data").rglob("*"):
+            self.assertNotIn(b"synthetic-token", path.read_bytes())
 
     @unittest.skipUnless(os.name == "nt", "the bundle launcher runs on Windows only")
     def test_a_failure_of_the_program_keeps_its_code_and_says_what_to_do(self) -> None:

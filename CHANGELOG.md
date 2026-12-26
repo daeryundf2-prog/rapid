@@ -1120,6 +1120,9 @@
   back two verdicts of one row, and tagging a row from its menu leaves the ticks of other rows. A late
   answer to `Z` leaves the cursor and the ticks the examiner has set since as they are.
 - `rapidtriage --version` prints the version.
+- A second start of the Windows bundle opens the running console in the browser again. The bundle holds a one-page
+  guide for the first use (`처음 쓰는 분께.txt`), and is not built when a file names a folder of the computer it is
+  built on or an engine names another commit.
 - The free space asked for before a run follows the results measured on public disk images: four times the
   size of an E01 or 1.5 times the disk inside it, whichever is less, and 20 GB. The dialog always shows it. A run that ran out of space says so with the
   number of files left in the image, and `이어서 실행` continues a stopped one once there is space.
