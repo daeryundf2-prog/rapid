@@ -17,10 +17,10 @@ const yesNo = (value: unknown) => (value ? "예" : "아니오");
 
 /**
  * WHY: where an automatic case-run output goes (api/app/routes_cases.queue_case_run): under the case
- * folder, else under a rapidtriage-case-<number> folder made beside the evidence. Every caller
- * summarizes a case run.
+ * folder, else under a rapidtriage-case-<number> folder in Documents\RapidTriage of the user. Every
+ * caller summarizes a case run.
  */
-export const AUTO_OUTPUT_TEXT = "자동 (케이스 폴더 아래 · 없으면 증거 옆 rapidtriage-case-<사건 번호> 폴더)";
+export const AUTO_OUTPUT_TEXT = "자동 (케이스 폴더 아래 · 없으면 내 문서의 RapidTriage 아래 rapidtriage-case-<사건 번호> 폴더)";
 
 /** Label + formatter for every RunCreateRequest / RunRequest key (rapidtriage/core/jobs.py). */
 const FIELDS: Record<string, { label: string; format: (value: unknown) => string }> = {
