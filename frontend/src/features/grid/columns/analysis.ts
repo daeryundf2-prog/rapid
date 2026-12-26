@@ -430,7 +430,6 @@ export const analysisCollection: CollectionDef = {
         ...(isCarveHit
           ? {
               highlight: { offset, ...(hitLength ? { length: hitLength } : {}) },
-              viewerMode: "hex",
               sourceOffset: offset,
             }
           : {}),

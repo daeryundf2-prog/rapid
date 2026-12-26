@@ -8,7 +8,6 @@ import {
 } from "../../api/viewer";
 import { collapseViewerPane } from "../../commands/builtin";
 import { runCommand as runShellCommand } from "../../commands/registry";
-import { MiddlePath } from "../../components/MiddlePath";
 import type { Command } from "../../contracts/command";
 import { Icon } from "../../icons";
 import { shownPath, useEvidenceView } from "../../state/evidenceView";
@@ -32,10 +31,11 @@ import {
 } from "./adapter";
 import { NO_TARGET_REASON, ROWS_FOR_SOURCE_COMMAND, VIEWER_COMMAND_IDS, writeClipboard } from "./commands";
 import { DeletedNotice } from "./DeletedNotice";
-import { DetailContext } from "./DetailContext";
+import { DetailContext, ListPlace } from "./DetailContext";
 import { useFullRecordStatus } from "./fullRecord";
 import { targetKey } from "./history";
 import { ModeTabs, panelId, tabId, tabModes, VIEWER_PANEL_ID } from "./ModeTabs";
+import { openedPathLocator } from "./modes";
 import { PivotStrip } from "./PivotStrip";
 import { POPOUT_COMMAND_ID } from "./popout/host";
 import { RecordHead } from "./RecordHead";
@@ -113,18 +113,11 @@ export function Viewer({ drawer = false }: { drawer?: boolean } = {}) {
   }, [target, path, previewState, title]);
 
   const { modes, best, userChoice, activeMode, selectMode } = useViewerMode(target, key, previewState);
-  // Record first (F18): artifact rows and events with a source record list 메타 before hex.
-  const recordFirst = target?.ref.collection === "artifacts" || target?.preferredMode === "meta";
-  const tabs = tabModes(modes, recordFirst);
+  const tabs = best === null && userChoice === null ? [] : tabModes(modes, best);
   const hasActiveTab = tabs.some((m) => m.mode === activeMode);
 
-  // The SHA-256 of a small file is read when the 메타 tab is on screen, which is where it is shown.
-  // Hashing every row the examiner passes through made the server read the whole file each time.
-  // 메타 counts as shown only once chosen or resolved — not as the placeholder while the preview
-  // is still deciding (a document that ends on 문서 never asked for its hash, D30-20). Record rows
-  // resolve to 메타 before their preview arrives, so the preview must have settled too.
-  const previewSettled = previewState.status !== "loading" && previewState.status !== "idle";
-  const metaShown = userChoice === "meta" || (userChoice === null && best === "meta" && previewSettled);
+  // WHY: hashing every row the examiner passes through made the server read each evidence file whole; 메타 is where the digest shows.
+  const metaShown = userChoice === "meta";
   // biome-ignore lint/correctness/useExhaustiveDependencies: hash once per file, when 메타 is shown
   useEffect(() => {
     if (!metaShown) return;
@@ -193,7 +186,11 @@ export function Viewer({ drawer = false }: { drawer?: boolean } = {}) {
     setViewerTarget(
       {
         runId: target.runId,
-        ref: { collection: target.ref.collection, kind: target.ref.kind, locator: `source:${nextPath}` },
+        ref: {
+          collection: target.ref.collection,
+          kind: target.ref.kind,
+          locator: openedPathLocator(nextPath),
+        },
         sourcePath: nextPath,
         preferredMode: "image",
       },
@@ -210,9 +207,8 @@ export function Viewer({ drawer = false }: { drawer?: boolean } = {}) {
 
   const busy = previewState.status === "loading";
 
-  // 레코드 요약 (F18): decoded-record rows open on 대상 · 시각 의미 · 증거 · 원본 위치.
   const sourceRecord = useSourceRecord(row, target?.runId ?? null);
-  const headModel =
+  const fullHead =
     target && row
       ? recordHeadModel(
           row,
@@ -238,6 +234,8 @@ export function Viewer({ drawer = false }: { drawer?: boolean } = {}) {
   const repeatsTitle =
     isMailMessage(sourceRecord?.row?.artifactType) ||
     (rowMailTitle(row) === title && !row?.fields.parentMail);
+  const headModel =
+    fullHead && repeatsTitle ? { ...fullHead, summary: "", target: null, time: null } : fullHead;
 
   return (
     <section
@@ -278,12 +276,6 @@ export function Viewer({ drawer = false }: { drawer?: boolean } = {}) {
           <h2 className="viewer-title" title={path ? shownPath(path, target?.runId) : undefined}>
             {title}
           </h2>
-          {/* Parent folder, middle-ellipsized (review #6); the full path is the tooltip. */}
-          {target?.sourcePath && !(row && headModel) ? (
-            <p className="viewer-path">
-              <MiddlePath path={shownPath(target.sourcePath, target.runId)} />
-            </p>
-          ) : null}
         </div>
         <ViewerToolbar
           sourceCommands={sourceCommands}
@@ -322,21 +314,12 @@ export function Viewer({ drawer = false }: { drawer?: boolean } = {}) {
           </button>
         )}
       </div>
-      {target && row ? <DetailContext row={row} runId={target.runId} /> : null}
       <DeletedNotice row={row} target={target} />
       {/* 특이사항 (U-F4): the row's flags with their evidence, above the tabs (every mode). */}
-      {/* Keyed by row: each row starts with its own default (open for A), never the last row's toggle. */}
       <FlagBanner key={row?.rowKey ?? key ?? "none"} row={row} />
-      {/* 함께 볼 것 (F19): ±5분 · 같은 대상 · 같은 원본 파일 with counts and keys. */}
-      {target && row && headModel ? (
-        <RecordHead
-          model={repeatsTitle ? { ...headModel, summary: "", target: null, time: null } : headModel}
-          target={target}
-          onOpen={openRecordLocation}
-        />
-      ) : null}
-      {target ? <PivotStrip row={row} runId={target.runId} /> : null}
-      <ModeTabs modes={modes} active={activeMode} onSelect={selectMode} recordFirst={recordFirst} />
+      <ModeTabs tabs={tabs} loading={busy} active={activeMode} onSelect={selectMode}>
+        {target && row ? <ListPlace row={row} runId={target.runId} /> : null}
+      </ModeTabs>
       {/* Inactive modes get an empty, hidden panel so every tab's aria-controls resolves to a
           tabpanel labelled by that tab; only the active mode renders content. */}
       {tabs
@@ -383,6 +366,7 @@ export function Viewer({ drawer = false }: { drawer?: boolean } = {}) {
             metadataError={metaState.status === "error" ? metaState.error : hashError}
             hashBusy={hashBusy}
             row={row}
+            head={headModel}
             terms={terms}
             onComputeHash={() => {
               ensureSha256().catch((error: unknown) => announce(`해시 계산 실패: ${errorText(error)}`));
@@ -394,10 +378,31 @@ export function Viewer({ drawer = false }: { drawer?: boolean } = {}) {
             onOpenPath={openGalleryPath}
             onCopy={copyAndAnnounce}
             onOpenOriginal={() => runCommand(byId(VIEWER_COMMAND_IDS.openOriginal))}
+            onShowHex={() => {
+              selectMode("hex");
+              requestViewerFocus();
+            }}
             onRetry={() => setReloadSeq((n) => n + 1)}
           />
         )}
       </div>
+      {target ? (
+        <div className="viewer-foot">
+          {row ? <DetailContext row={row} runId={target.runId} /> : null}
+          {/* 함께 볼 것 (F19): ±5분 · 같은 대상 · 같은 원본 파일 with counts and keys. */}
+          <PivotStrip row={row} runId={target.runId} />
+          {headModel ? (
+            <RecordHead
+              model={headModel}
+              target={target}
+              onOpen={openRecordLocation}
+              onCopyPath={() => runCommand(byId(VIEWER_COMMAND_IDS.copyPath))}
+            />
+          ) : path ? (
+            <p className="viewer-path mono viewer-break">{shownPath(path, target.runId)}</p>
+          ) : null}
+        </div>
+      ) : null}
     </section>
   );
 }

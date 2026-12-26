@@ -1,9 +1,7 @@
-import { useEffect, useId } from "react";
-import { announce } from "../../../a11y/announcer";
+import { useId } from "react";
 import type { SourceMetadata, SourcePreview } from "../../../api/viewer";
 import type { GridRow } from "../../../contracts/collection";
 import type { ViewerTarget } from "../../../contracts/viewer";
-import { shownPath } from "../../../state/evidenceView";
 import { useTimezone } from "../../../state/hooks";
 import { evidenceTime } from "../../../utils/time";
 import { REVIEW_LABELS, rowTimeZone } from "../../grid/columns/common";
@@ -11,10 +9,8 @@ import { NTFS_EMPTY_HINT, NTFS_RUN_COMMAND } from "../../grid/columns/files";
 import { EmptyHintLink } from "../../grid/EmptyHintLink";
 import { noteKey, useSessionNote } from "../../grid/sessionNotes";
 import { locatorText } from "../citation";
-import { isSourceMissing } from "../evidenceInfo";
 import { recordLayout } from "../fieldSheets";
-import { isDirectoryTarget } from "../modes";
-import { CrossCaseSection } from "./meta/CrossCaseSection";
+import { hasRecordTab } from "../modes";
 import { TimeValue } from "./meta/EntryValue";
 import { EvidenceTail } from "./meta/EvidenceTail";
 import { Fact } from "./meta/Fact";
@@ -22,6 +18,7 @@ import { FileFacts, HashFacts, PREVIEW_STATUS } from "./meta/fileFacts";
 import { usePromotedColumns } from "./meta/promotedColumns";
 import { ntfsProvenance, provenanceEntries } from "./meta/provenance";
 import { GovernanceSection, RecordBanners, RecordSection } from "./meta/RecordSection";
+import { SourceNotices } from "./SourceNotices";
 
 interface MetaViewProps {
   target: ViewerTarget;
@@ -51,11 +48,6 @@ export function MetaView({
     const reading = evidenceTime(value ?? null, timezone);
     return reading ? reading.text : value === undefined || value === "" ? "—" : String(value);
   };
-  const directory = isDirectoryTarget(target, preview) || metadata?.is_directory === true;
-  const sourceMissing = !directory && Boolean(target.sourcePath) && isSourceMissing(metadataError);
-  useEffect(() => {
-    if (sourceMissing) announce("원본 파일이 이 PC에 없습니다", { politeness: "assertive" });
-  }, [sourceMissing]);
   const hashes = metadata?.hashes;
   const previewStatus = preview?.viewer_metadata?.preview_status;
   const limitations = preview?.viewer_limitations ?? [];
@@ -63,28 +55,16 @@ export function MetaView({
   const ntfsHintId = useId();
   const layout = recordLayout(row);
   const columns = usePromotedColumns(row);
+  const showsRecord = !hasRecordTab(target) && Boolean(target.sourcePath);
   const hasRecord =
     layout.core.length + layout.provenance.length + layout.other.length + layout.governance.length > 0 ||
     layout.table !== null;
   const isArtifact = row?.ref.collection === "artifacts";
   return (
     <div className="meta-view">
-      <RecordBanners row={row} />
-      {sourceMissing ? (
-        <p className="meta-notice" data-testid="source-missing">
-          원본 파일이 이 PC의 다음 위치에 없습니다:{" "}
-          <span className="mono viewer-break">{target.sourcePath}</span>
-        </p>
-      ) : null}
-      {directory ? (
-        <p className="meta-notice" data-testid="directory-info">
-          디렉터리입니다. 미리보기와 해시가 없습니다. 디렉터리 안의 파일을 선택하세요. 경로:{" "}
-          <span className="mono viewer-break">
-            {target.sourcePath ? shownPath(target.sourcePath, target.runId) : ""}
-          </span>
-        </p>
-      ) : null}
-      {hasRecord ? (
+      {showsRecord ? <RecordBanners row={row} /> : null}
+      <SourceNotices target={target} preview={preview} metadata={metadata} metadataError={metadataError} />
+      {showsRecord && hasRecord ? (
         <RecordSection
           key={`record:${row?.rowKey ?? locatorText(target)}`}
           row={row}
@@ -93,7 +73,6 @@ export function MetaView({
           columns={columns}
         />
       ) : null}
-      <CrossCaseSection row={row} runId={target.runId} />
       <section aria-label="출처">
         <h3 className="viewer-subtitle">출처</h3>
         <dl className="viewer-dl">

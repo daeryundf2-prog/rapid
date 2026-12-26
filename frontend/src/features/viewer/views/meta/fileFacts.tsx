@@ -46,7 +46,11 @@ export function FileFacts({ target, preview, metadata }: FileFactsProps) {
         </Fact>
       ) : null}
       {typeof size === "number" ? <Fact term="크기">{`${size.toLocaleString("ko-KR")}바이트`}</Fact> : null}
-      {mime ? <Fact term="MIME">{mime}</Fact> : null}
+      {mime ? (
+        <Fact term="MIME" className="viewer-break">
+          {mime}
+        </Fact>
+      ) : null}
       {modified ? (
         <Fact term="수정 시각">
           {/* WHY: a ZIP member's timestamp is a DOS wall clock with no zone (APPNOTE 4.4.6): shown as recorded. */}

@@ -308,6 +308,7 @@ describe("server-masked previews say so in every text view", () => {
         runId="run-1"
         preview={preview({ name: "memo.docx", extension: ".docx", preview_type: "text", ...masked })}
         terms={[]}
+        searchHit={false}
         onOpenOriginal={() => undefined}
       />,
     );

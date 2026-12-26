@@ -70,6 +70,7 @@ const modeApis = {
   email: get("source-preview", "source-email-attachment"),
   media: get("source-preview", "source-media-cue"),
   archive: get("source-archive-entries"),
+  record: get("source-metadata"),
   meta: get("source-metadata"),
 };
 

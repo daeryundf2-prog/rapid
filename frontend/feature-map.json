@@ -842,18 +842,6 @@
       "api": [],
       "context": "features/viewer/DetailContext.tsx#DetailContext"
     },
-    "DetailContext.group.지금 조건의 목록에서 위치": {
-      "label": "지금 조건의 목록에서 위치",
-      "kind": "panel",
-      "selector": {
-        "role": "group",
-        "name": "지금 조건의 목록에서 위치"
-      },
-      "route": "/v2/#/case/{runId}/explore/artifacts?row={row}",
-      "shortcut": null,
-      "api": [],
-      "context": "features/viewer/DetailContext.tsx#DetailContext"
-    },
     "DisplaySection.group.표시": {
       "label": "표시",
       "kind": "panel",
@@ -876,18 +864,6 @@
       "route": "/v2/#/case/{runId}/explore/artifacts?row={row}",
       "shortcut": null,
       "api": ["GET /api/runs/{runId}/source-file"],
-      "context": "features/viewer/views/DocumentView.tsx#DocumentView"
-    },
-    "DocumentView.button.추출 텍스트": {
-      "label": "추출 텍스트",
-      "kind": "action",
-      "selector": {
-        "role": "button",
-        "name": "추출 텍스트"
-      },
-      "route": "/v2/#/case/{runId}/explore/artifacts?row={row}",
-      "shortcut": null,
-      "api": [],
       "context": "features/viewer/views/DocumentView.tsx#DocumentView"
     },
     "DocumentView.group.문서 표시 방식": {
@@ -1744,6 +1720,18 @@
       "api": [],
       "context": "features/explorers/RegistryExplorer.tsx#LinkedRows"
     },
+    "ListPlace.group.지금 조건의 목록에서 위치": {
+      "label": "지금 조건의 목록에서 위치",
+      "kind": "panel",
+      "selector": {
+        "role": "group",
+        "name": "지금 조건의 목록에서 위치"
+      },
+      "route": "/v2/#/case/{runId}/explore/artifacts?row={row}",
+      "shortcut": null,
+      "api": [],
+      "context": "features/viewer/DetailContext.tsx#ListPlace"
+    },
     "LoadError.button.다시 시도": {
       "label": "다시 시도",
       "kind": "action",
@@ -2179,6 +2167,30 @@
       "shortcut": null,
       "api": [],
       "context": "features/viewer/views/meta/RecordSection.tsx#RecordSection"
+    },
+    "RecordView.button.원본 받기": {
+      "label": "원본 받기",
+      "kind": "action",
+      "selector": {
+        "role": "button",
+        "name": "원본 받기"
+      },
+      "route": "/v2/#/case/{runId}/explore/artifacts?row={row}",
+      "shortcut": null,
+      "api": [],
+      "context": "features/viewer/views/RecordView.tsx#RecordView"
+    },
+    "RecordView.button.헥스 보기": {
+      "label": "헥스 보기",
+      "kind": "action",
+      "selector": {
+        "role": "button",
+        "name": "헥스 보기"
+      },
+      "route": "/v2/#/case/{runId}/explore/artifacts?row={row}",
+      "shortcut": null,
+      "api": [],
+      "context": "features/viewer/views/RecordView.tsx#RecordView"
     },
     "RegistryExplorer.region.레지스트리 하이브와 키": {
       "label": "레지스트리 하이브와 키",
@@ -3418,7 +3430,7 @@
       "context": "features/viewer/views/ArchiveView.tsx#ArchiveView"
     },
     "archive-search": {
-      "label": "archive-search",
+      "label": "이름으로 찾기",
       "kind": "action",
       "selector": {
         "testId": "archive-search"
@@ -5692,7 +5704,7 @@
       "route": "/v2/#/case/{runId}/explore/artifacts?row={row}",
       "shortcut": null,
       "api": [],
-      "context": "features/viewer/views/MetaView.tsx#MetaView"
+      "context": "features/viewer/views/SourceNotices.tsx#SourceNotices"
     },
     "disabled-reason": {
       "label": "disabled-reason",
@@ -5737,6 +5749,17 @@
       "shortcut": null,
       "api": [],
       "context": "features/grid/GridToolbar.tsx#DocsMatchedToggle"
+    },
+    "document-view.button.set-chosen": {
+      "label": "setChosen",
+      "kind": "action",
+      "selector": {
+        "testId": "document-view.button.set-chosen"
+      },
+      "route": "/v2/#/case/{runId}/explore/artifacts?row={row}",
+      "shortcut": null,
+      "api": [],
+      "context": "features/viewer/views/DocumentView.tsx#DocumentView"
     },
     "email-selection": {
       "label": "email-selection",
@@ -8639,10 +8662,21 @@
       "context": "features/viewer/views/meta/RecordSection.tsx#GovernanceSection"
     },
     "record-head": {
-      "label": "레코드 요약",
+      "label": "출처",
       "kind": "panel",
       "selector": {
         "testId": "record-head"
+      },
+      "route": "/v2/#/case/{runId}/explore/artifacts?row={row}",
+      "shortcut": null,
+      "api": [],
+      "context": "features/viewer/RecordHead.tsx#RecordHead"
+    },
+    "record-head-copy": {
+      "label": "출처 경로 복사",
+      "kind": "action",
+      "selector": {
+        "testId": "record-head-copy"
       },
       "route": "/v2/#/case/{runId}/explore/artifacts?row={row}",
       "shortcut": null,
@@ -8802,6 +8836,17 @@
       "shortcut": null,
       "api": [],
       "context": "features/viewer/views/meta/RecordSection.tsx#RecordSection"
+    },
+    "record-view": {
+      "label": "record-view",
+      "kind": "panel",
+      "selector": {
+        "testId": "record-view"
+      },
+      "route": "/v2/#/case/{runId}/explore/artifacts?row={row}",
+      "shortcut": null,
+      "api": [],
+      "context": "features/viewer/views/RecordView.tsx#RecordView"
     },
     "record-xml": {
       "label": "record-xml",
@@ -10481,7 +10526,7 @@
       "route": "/v2/#/case/{runId}/explore/artifacts?row={row}",
       "shortcut": null,
       "api": [],
-      "context": "features/viewer/views/MetaView.tsx#MetaView"
+      "context": "features/viewer/views/SourceNotices.tsx#SourceNotices"
     },
     "source-prefix-note": {
       "label": "source-prefix-note",
@@ -10999,7 +11044,7 @@
       "context": "features/review/TagManagerDialog.tsx#TagManagerDialog"
     },
     "text-find": {
-      "label": "text-find",
+      "label": "본문에서 찾기",
       "kind": "action",
       "selector": {
         "testId": "text-find"
@@ -11021,7 +11066,7 @@
       "context": "features/viewer/views/SourceView.tsx#TextLines"
     },
     "text-find-next": {
-      "label": "다음",
+      "label": "다음 일치",
       "kind": "action",
       "selector": {
         "testId": "text-find-next"
@@ -11032,7 +11077,7 @@
       "context": "features/viewer/views/SourceView.tsx#TextLines"
     },
     "text-find-prev": {
-      "label": "이전",
+      "label": "이전 일치",
       "kind": "action",
       "selector": {
         "testId": "text-find-prev"
@@ -11669,6 +11714,17 @@
       "api": [],
       "context": "features/viewer/ViewerBody.tsx#ViewerBody"
     },
+    "viewer-no-content": {
+      "label": "파일",
+      "kind": "panel",
+      "selector": {
+        "testId": "viewer-no-content"
+      },
+      "route": "/v2/#/case/{runId}/explore/artifacts?row={row}",
+      "shortcut": null,
+      "api": [],
+      "context": "features/viewer/views/RecordView.tsx#RecordView"
+    },
     "viewer-pivots": {
       "label": "함께 볼 것",
       "kind": "panel",
@@ -11768,17 +11824,6 @@
       "api": [],
       "context": "features/viewer/ViewerToolbar.tsx#ViewerToolbar"
     },
-    "viewer-unusable-modes": {
-      "label": "viewer-unusable-modes",
-      "kind": "panel",
-      "selector": {
-        "testId": "viewer-unusable-modes"
-      },
-      "route": "/v2/#/case/{runId}/explore/artifacts?row={row}",
-      "shortcut": null,
-      "api": [],
-      "context": "features/viewer/ModeTabs.tsx#ModeTabs"
-    },
     "viewer-validation": {
       "label": "viewer-validation",
       "kind": "panel",
@@ -11874,6 +11919,17 @@
       "selector": {
         "role": "tab",
         "name": "메타"
+      },
+      "shortcut": null,
+      "api": ["GET /api/runs/{runId}/source-metadata"]
+    },
+    "viewer.tab.record": {
+      "label": "기록",
+      "kind": "panel",
+      "route": "/v2/#/case/{runId}/explore/artifacts?row={row}&mode=record",
+      "selector": {
+        "role": "tab",
+        "name": "기록"
       },
       "shortcut": null,
       "api": ["GET /api/runs/{runId}/source-metadata"]

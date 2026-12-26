@@ -10,7 +10,7 @@ import type { ViewerTarget } from "../../contracts/viewer";
 import { parseHash } from "../../router";
 import { useAppStore } from "../../state/store";
 import { PivotStrip } from "./PivotStrip";
-import { RECORD_HEAD_MORE, RecordHead, resetRecordHeadFold } from "./RecordHead";
+import { RecordHead, resetRecordHeadFold } from "./RecordHead";
 import type { RecordHeadModel } from "./recordHeadModel";
 import { EvidenceTail } from "./views/meta/EvidenceTail";
 
@@ -50,64 +50,49 @@ beforeEach(() => {
 });
 afterEach(cleanup);
 
-function openLines(head: HTMLElement): string[] {
-  const lines = head.querySelector(".record-head-lines") as HTMLElement;
-  return Array.from(lines.querySelectorAll("dt")).map((dt) => dt.textContent ?? "");
-}
+const HEAD = { model: MODEL, target: TARGET, onOpen: () => {}, onCopyPath: () => {} };
+const fold = () => screen.getByTestId("record-head-more") as HTMLDetailsElement;
 
-describe("레코드 요약: 요약·시각·출처를 펴 두고 내부 값은 접는다 (F18)", () => {
-  it("요약·시각·출처가 순서대로 보이고 증거·위치는 접힘 안에 있다", () => {
-    render(<RecordHead model={MODEL} target={TARGET} onOpen={() => {}} />);
-    const head = screen.getByTestId("record-head");
-    expect(openLines(head)).toEqual(["요약", "마지막 방문 시각", "출처"]);
-    const fold = screen.getByTestId("record-head-more") as HTMLDetailsElement;
-    expect(fold.open).toBe(false);
-    expect(fold.querySelector("summary")?.textContent).toContain(RECORD_HEAD_MORE);
-    expect(fold.querySelector("summary")?.textContent).toMatch(/3개 숨김/);
-    // 접혀 있어도 값은 DOM 에 그대로 있다 (지운 것이 아니라 접은 것).
-    expect(Array.from(fold.querySelectorAll("dt")).map((dt) => dt.textContent)).toEqual(["증거", "위치"]);
+describe("출처: 내용 아래 한 줄, 누르면 전부 (F18)", () => {
+  it("접힌 줄은 출처 경로이고, 요약·시각·전체 경로·증거·위치는 그 안에 있다", () => {
+    render(<RecordHead {...HEAD} />);
+    expect(fold().open).toBe(false);
+    expect(fold().querySelector("summary")?.textContent).toBe("출처C:/e/History");
+    expect(Array.from(fold().querySelectorAll("dt")).map((dt) => dt.textContent)).toEqual([
+      "요약",
+      "마지막 방문 시각",
+      "경로",
+      "증거",
+      "위치",
+    ]);
+    expect(screen.getByTestId("record-head-source").textContent).toBe("C:/e/History");
+    expect(screen.getByTestId("record-head-locator").textContent).toContain("레코드=3");
   });
 
-  it("요약 줄을 누르면 펼쳐지고, 펼침 상태는 다음 행에서도 유지된다", async () => {
-    const view = render(<RecordHead model={MODEL} target={TARGET} onOpen={() => {}} />);
-    const fold = screen.getByTestId("record-head-more") as HTMLDetailsElement;
-    fireEvent.click(fold.querySelector("summary") as HTMLElement);
-    expect(fold.open).toBe(true);
-    expect(screen.getByTestId("record-head-locator").textContent).toContain("레코드=3");
-    // toggle 이벤트는 다음 태스크에 온다 (세션 기억은 그때 갱신된다).
+  it("접힌 채로도 경로를 복사할 수 있다", () => {
+    let copied = 0;
+    render(<RecordHead {...HEAD} onCopyPath={() => (copied += 1)} />);
+    const copy = screen.getByRole("button", { name: "출처 경로 복사" });
+    expect(copy.closest("details")).toBeNull();
+    fireEvent.click(copy);
+    expect(copied).toBe(1);
+  });
+
+  it("펼침 상태는 다음 행에서도 유지된다", async () => {
+    const view = render(<RecordHead {...HEAD} />);
+    const toggled = new Promise((resolve) => fold().addEventListener("toggle", resolve, { once: true }));
+    fireEvent.click(fold().querySelector("summary") as HTMLElement);
     await act(async () => {
-      await new Promise((resolve) => setTimeout(resolve, 0));
+      await toggled;
     });
     view.unmount();
-    render(<RecordHead model={MODEL} target={TARGET} onOpen={() => {}} />);
-    expect((screen.getByTestId("record-head-more") as HTMLDetailsElement).open).toBe(true);
-  });
-
-  it("펼친 상태에서는 요약 줄에 '숨김' 문구를 표시하지 않는다 (review #31)", async () => {
-    render(<RecordHead model={MODEL} target={TARGET} onOpen={() => {}} />);
-    const fold = screen.getByTestId("record-head-more") as HTMLDetailsElement;
-    const summary = fold.querySelector("summary") as HTMLElement;
-    expect(summary.textContent).toBe(`${RECORD_HEAD_MORE} (3개 숨김)`);
-
-    fireEvent.click(summary);
-    await act(async () => {
-      await new Promise((resolve) => setTimeout(resolve, 0));
-    });
-    expect(fold.open).toBe(true);
-    expect(summary.textContent).not.toContain("숨김");
-    expect(summary.textContent).toBe(`${RECORD_HEAD_MORE} (접기)`);
-
-    fireEvent.click(summary);
-    await act(async () => {
-      await new Promise((resolve) => setTimeout(resolve, 0));
-    });
-    expect(fold.open).toBe(false);
-    expect(summary.textContent).toBe(`${RECORD_HEAD_MORE} (3개 숨김)`);
+    render(<RecordHead {...HEAD} />);
+    expect(fold().open).toBe(true);
   });
 
   it("인용 복사는 사라지고 원본 위치 열기 하나만 남는다", () => {
     const opened: unknown[] = [];
-    render(<RecordHead model={MODEL} target={TARGET} onOpen={(o) => opened.push(o)} />);
+    render(<RecordHead {...HEAD} onOpen={(o) => opened.push(o)} />);
     expect(screen.queryByRole("button", { name: "인용 복사" })).toBeNull();
     const buttons = screen.getAllByRole("button", { name: "원본 위치 열기" });
     expect(buttons).toHaveLength(1);
@@ -119,7 +104,7 @@ describe("레코드 요약: 요약·시각·출처를 펴 두고 내부 값은 �
     const row = recordRow({ record_offset: 4096 });
     render(
       <>
-        <RecordHead model={MODEL} target={TARGET} onOpen={() => {}} />
+        <RecordHead {...HEAD} />
         <EvidenceTail target={TARGET} row={row} onOpenHex={() => {}} />
       </>,
     );

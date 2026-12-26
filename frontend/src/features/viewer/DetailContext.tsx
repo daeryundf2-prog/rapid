@@ -119,9 +119,6 @@ export function verdictLine(
 
 export function DetailContext({ row, runId }: { row: GridRow; runId: string }) {
   const { timezone } = useTimezone();
-  const position = useGridLocalStore((s) => s.listPosition);
-  const gridRunId = useGridLocalStore((s) => s.route.runId);
-  const here = gridRunId === runId && position?.runId === runId && position.rowKey === row.rowKey;
   const [open, setOpen] = useState(false);
   const historyId = useId();
   const mark = rowReviewMark(row);
@@ -178,44 +175,6 @@ export function DetailContext({ row, runId }: { row: GridRow; runId: string }) {
             판정 이력
           </button>
         ) : null}
-        {position ? (
-          /**
-           * WHY: The viewer and grid can report different row identities during navigation or filtering.
-           * Keep focus on the controls, but do not move a cursor on a different source record.
-           */
-          // biome-ignore lint/a11y/useSemanticElements: a labelled group of two buttons and a count, not a form fieldset
-          <div className="detail-position" role="group" aria-label="지금 조건의 목록에서 위치">
-            <span
-              className="detail-position-text"
-              title={
-                here ? "지금 조건(필터·정렬)의 목록에서 이 행의 위치" : "이 행은 지금 표의 커서 행이 아닙니다"
-              }
-            >
-              {here ? positionText(position) : "–"}
-            </span>
-            <StepButton
-              label={`이전 행 (${keyLabel(KEY_MAP.rowUp)})`}
-              icon="chevron-up"
-              reason={!here ? NOT_CURSOR_ROW : position.index === 0 ? "첫 행입니다" : undefined}
-              command="navigate.row.prev"
-            />
-            <StepButton
-              label={`다음 행 (${keyLabel(KEY_MAP.rowDown)})`}
-              icon="chevron-down"
-              // WHY: More source records may match than are loaded; J cannot step past the loaded rows here.
-              reason={
-                !here
-                  ? NOT_CURSOR_ROW
-                  : position.index + 1 >= position.count
-                    ? position.more
-                      ? "불러온 행의 끝입니다. 뒤에 행이 더 있을 수 있습니다"
-                      : "마지막 행입니다"
-                    : undefined
-              }
-              command="navigate.row.next"
-            />
-          </div>
-        ) : null}
       </div>
       {open && historyTarget ? (
         <div id={historyId} className="detail-history">
@@ -238,6 +197,49 @@ export function DetailContext({ row, runId }: { row: GridRow; runId: string }) {
           ) : null}
         </div>
       ) : null}
+    </div>
+  );
+}
+
+export function ListPlace({ row, runId }: { row: GridRow; runId: string }) {
+  const position = useGridLocalStore((s) => s.listPosition);
+  const gridRunId = useGridLocalStore((s) => s.route.runId);
+  if (!position) return null;
+  const here = gridRunId === runId && position.runId === runId && position.rowKey === row.rowKey;
+  return (
+    /**
+     * WHY: The viewer and grid can report different row identities during navigation or filtering.
+     * Keep focus on the controls, but do not move a cursor on a different source record.
+     */
+    // biome-ignore lint/a11y/useSemanticElements: a labelled group of two buttons and a count, not a form fieldset
+    <div className="detail-position" role="group" aria-label="지금 조건의 목록에서 위치">
+      <span
+        className="detail-position-text"
+        title={here ? "지금 조건(필터·정렬)의 목록에서 이 행의 위치" : "이 행은 지금 표의 커서 행이 아닙니다"}
+      >
+        {here ? positionText(position) : "–"}
+      </span>
+      <StepButton
+        label={`이전 행 (${keyLabel(KEY_MAP.rowUp)})`}
+        icon="chevron-up"
+        reason={!here ? NOT_CURSOR_ROW : position.index === 0 ? "첫 행입니다" : undefined}
+        command="navigate.row.prev"
+      />
+      <StepButton
+        label={`다음 행 (${keyLabel(KEY_MAP.rowDown)})`}
+        icon="chevron-down"
+        // WHY: More source records may match than are loaded; J cannot step past the loaded rows here.
+        reason={
+          !here
+            ? NOT_CURSOR_ROW
+            : position.index + 1 >= position.count
+              ? position.more
+                ? "불러온 행의 끝입니다. 뒤에 행이 더 있을 수 있습니다"
+                : "마지막 행입니다"
+              : undefined
+        }
+        command="navigate.row.next"
+      />
     </div>
   );
 }

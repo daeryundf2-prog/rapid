@@ -415,7 +415,7 @@ test("opening the same artifact index after re-import shows the replacement reco
     await row.click();
     await row.press("Enter");
     const viewer = page.getByRole("region", { name: "원본 뷰어" });
-    await viewer.getByRole("tab", { name: /메타/ }).click();
+    await expect(viewer.getByRole("tab", { name: "기록" })).toHaveAttribute("aria-selected", "true");
     await expect(viewer.getByText(`full-detail-${count}-0`, { exact: true })).toBeVisible();
   }
 });

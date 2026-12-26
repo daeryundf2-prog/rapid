@@ -35,14 +35,22 @@ function pdf(overrides: Partial<SourcePreview> = {}): SourcePreview {
   });
 }
 
-function show(body: SourcePreview, terms: string[] = []) {
+function show(body: SourcePreview, terms: string[] = [], searchHit = false) {
   const onOpenOriginal = vi.fn();
-  render(<DocumentView runId="run-1" preview={body} terms={terms} onOpenOriginal={onOpenOriginal} />);
+  render(
+    <DocumentView
+      runId="run-1"
+      preview={body}
+      terms={terms}
+      searchHit={searchHit}
+      onOpenOriginal={onOpenOriginal}
+    />,
+  );
   return onOpenOriginal;
 }
 
 const frame = () => screen.findByTitle("report.pdf PDF 보기");
-const toggle = (name: string) => screen.getByRole("button", { name });
+const toggle = (name: string) => screen.getByRole("button", { name: new RegExp(`^${name}`) });
 const unavailable = () => document.querySelector(".viewer-unavailable");
 
 describe("DocumentView: PDF", () => {
@@ -53,7 +61,7 @@ describe("DocumentView: PDF", () => {
     show(pdf());
     const element = await frame();
     expect(element.tagName).toBe("IFRAME");
-    expect(element.getAttribute("src")).toBe("blob:pdf");
+    expect(element.getAttribute("src")).toMatch(/^blob:pdf#.*view=FitH/);
     expect(framedTypes).toEqual(["application/pdf"]);
     expect(calls[0]?.url.searchParams.get("path")).toBe("C:/evidence/report.pdf");
     expect(toggle("PDF").getAttribute("aria-pressed")).toBe("true");
@@ -79,7 +87,7 @@ describe("DocumentView: PDF", () => {
     const element = await frame();
     // The browser's PDF viewer gets the bytes (and rejects them); no HTML is ever handed to the frame.
     expect(framedTypes).toEqual(["application/pdf"]);
-    expect(element.getAttribute("src")).toBe("blob:pdf");
+    expect(element.getAttribute("src")).toMatch(/^blob:pdf#.*view=FitH/);
     expect(element.hasAttribute("srcdoc")).toBe(false);
   });
 
@@ -126,6 +134,7 @@ describe("DocumentView: PDF", () => {
         runId="run-1"
         preview={pdf({ preview_type: "text", text: "본문" })}
         terms={[]}
+        searchHit={false}
         onOpenOriginal={() => undefined}
       />,
     );
@@ -133,7 +142,7 @@ describe("DocumentView: PDF", () => {
     fireEvent.click(toggle("추출 텍스트"));
     expect(document.querySelector("iframe")).toBeNull();
     fireEvent.click(toggle("PDF"));
-    expect((await frame()).getAttribute("src")).toBe("blob:pdf");
+    expect((await frame()).getAttribute("src")).toMatch(/^blob:pdf#.*view=FitH/);
     expect(calls).toHaveLength(1);
     expect(URL.createObjectURL).toHaveBeenCalledTimes(1);
     expect(URL.revokeObjectURL).not.toHaveBeenCalled();
@@ -143,21 +152,28 @@ describe("DocumentView: PDF", () => {
 
   it("does not fetch the PDF while only the extracted text has been shown", async () => {
     const calls = installFetch({ "source-file": () => new Response("%PDF-1.4") });
-    show(pdf({ preview_type: "text", text: "이 계약은 무효" }), ["계약"]);
+    show(pdf({ preview_type: "text", text: "이 계약은 무효" }), ["계약"], true);
     expect(toggle("추출 텍스트").getAttribute("aria-pressed")).toBe("true");
     fireEvent.click(toggle("추출 텍스트"));
     expect(calls).toHaveLength(0);
   });
 
-  it("opens on the highlighted text when the keywords hit it; the toggle shows the pages", async () => {
+  it("a 전체 검색 result opens on the highlighted text; the toggle shows the pages", async () => {
     installFetch({ "source-file": () => new Response("%PDF-1.4") });
-    show(pdf({ preview_type: "text", text: "이 계약은 무효\n다른 줄" }), ["계약"]);
+    show(pdf({ preview_type: "text", text: "이 계약은 무효\n다른 줄" }), ["계약"], true);
     expect(toggle("추출 텍스트").getAttribute("aria-pressed")).toBe("true");
     expect(document.querySelector("mark.viewer-hit")?.textContent).toBe("계약");
     expect(document.querySelector("iframe")).toBeNull();
     fireEvent.click(toggle("PDF"));
     expect(await frame()).toBeTruthy();
     expect(document.querySelector("mark.viewer-hit")).toBeNull();
+  });
+
+  it("any other list opens on the pages even when its search text is in the document", async () => {
+    installFetch({ "source-file": () => new Response("%PDF-1.4") });
+    show(pdf({ preview_type: "text", text: "이 계약은 무효" }), ["계약"]);
+    expect(await frame()).toBeTruthy();
+    expect(toggle("추출 텍스트").textContent).toContain("검색어 1건");
   });
 
   it("opens on the pages when no keyword hits; the toggle shows the extracted text", async () => {
@@ -201,6 +217,18 @@ describe("DocumentView: PDF", () => {
     show(pdf());
     expect(unavailable()).not.toBeNull();
     expect(document.querySelector("iframe")).toBeNull();
+    expect(calls).toHaveLength(0);
+  });
+});
+
+describe("DocumentView: a PDF whose pages cannot be shown here", () => {
+  it("shows the extracted text at once and says it is not the original's look", () => {
+    Object.defineProperty(navigator, "pdfViewerEnabled", { configurable: true, value: false });
+    const calls = installFetch({ "source-file": () => new Response("%PDF-1.4") });
+    show(pdf({ preview_type: "text", text: "본문 한 줄" }));
+    expect(screen.getByText("본문 한 줄")).toBeTruthy();
+    expect(document.querySelector(".viewer-note")?.textContent).toContain("원본 모양이 아니라");
+    expect(unavailable()).toBeNull();
     expect(calls).toHaveLength(0);
   });
 });

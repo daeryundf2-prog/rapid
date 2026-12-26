@@ -1,7 +1,8 @@
 import { describe, expect, it } from "vitest";
 import type { SourcePreview } from "../../api/viewer";
 import type { ViewerMode } from "../../contracts/viewer";
-import { naturalMode, REASONS, resolveModes } from "./modes";
+import { tabModes } from "./ModeTabs";
+import { naturalMode, openedPathLocator, REASONS, resolveModes } from "./modes";
 import { preview, target } from "./testSupport";
 
 function available(result: ReturnType<typeof resolveModes>): ViewerMode[] {
@@ -29,7 +30,7 @@ describe("resolveModes: one case per preview_type", () => {
       preview: preview({ preview_type: "text", extension: ".pdf" }),
     });
     expect(result.best).toBe("document");
-    expect(available(result)).toEqual(["hex", "document", "meta"]);
+    expect(available(result)).toEqual(["document", "hex", "meta"]);
     expect(reason(result, "source")).toBe(REASONS.documentHere);
   });
 
@@ -50,7 +51,7 @@ describe("resolveModes: one case per preview_type", () => {
       preview: preview({ preview_type: "image", extension: ".png" }),
     });
     expect(result.best).toBe("image");
-    expect(available(result)).toEqual(["hex", "image", "meta"]);
+    expect(available(result)).toEqual(["image", "hex", "meta"]);
     expect(reason(result, "sqlite")).toBe(REASONS.notSqlite);
     expect(reason(result, "source")).toBe(REASONS.notText);
   });
@@ -61,7 +62,7 @@ describe("resolveModes: one case per preview_type", () => {
       preview: preview({ preview_type: "sqlite", extension: ".db" }),
     });
     expect(result.best).toBe("sqlite");
-    expect(available(result)).toEqual(["hex", "sqlite", "meta"]);
+    expect(available(result)).toEqual(["sqlite", "hex", "meta"]);
     expect(reason(result, "image")).toBe(REASONS.notImage);
   });
 
@@ -83,13 +84,13 @@ describe("resolveModes: one case per preview_type", () => {
     expect(reason(result, "email")).toBe(REASONS.notEmail);
   });
 
-  it("hex (.evtx) → hex + meta", () => {
+  it("a type with no view (.evtx) → what it is and why, never bytes first", () => {
     const result = resolveModes({
       target: target(),
       preview: preview({ preview_type: "hex", extension: ".evtx" }),
     });
-    expect(result.best).toBe("hex");
-    expect(available(result)).toEqual(["hex", "meta"]);
+    expect(result.best).toBe("record");
+    expect(available(result)).toEqual(["record", "hex", "meta"]);
     expect(reason(result, "media")).toBe(REASONS.notMedia);
   });
 
@@ -103,11 +104,11 @@ describe("resolveModes: one case per preview_type", () => {
       }),
     });
     expect(result.best).toBe("document");
-    expect(available(result)).toEqual(["hex", "document", "meta"]);
+    expect(available(result)).toEqual(["document", "hex", "meta"]);
     expect(reason(result, "source")).toBe(REASONS.documentHere);
   });
 
-  it("docx whose extraction failed → hex; document disabled with the API message", () => {
+  it("docx whose extraction failed → the reason; document disabled with the API message", () => {
     const result = resolveModes({
       target: target(),
       preview: preview({
@@ -116,7 +117,7 @@ describe("resolveModes: one case per preview_type", () => {
         message: "Text extraction failed: bad zip",
       }),
     });
-    expect(result.best).toBe("hex");
+    expect(result.best).toBe("record");
     expect(reason(result, "document")).toBe("Text extraction failed: bad zip");
   });
 
@@ -189,10 +190,10 @@ describe("resolveModes: edge cases", () => {
     expect(available(result)).toEqual([]);
   });
 
-  it("row without a source file → meta only", () => {
+  it("row without a source file → its record and 메타", () => {
     const result = resolveModes({ target: target({ sourcePath: null }), preview: null });
-    expect(result.best).toBe("meta");
-    expect(available(result)).toEqual(["meta"]);
+    expect(result.best).toBe("record");
+    expect(available(result)).toEqual(["record", "meta"]);
     expect(reason(result, "hex")).toBe(REASONS.noPath);
   });
 
@@ -204,42 +205,41 @@ describe("resolveModes: edge cases", () => {
     expect(result.best).toBe("hex");
   });
 
-  it("an artifact row whose source is a picture opens on the picture, 메타 one click away", () => {
+  it("an artifact row whose source is a picture opens on the picture, 기록 one click away", () => {
     const artifact = { collection: "artifacts" as const, locator: "/artifacts/media-image/3" };
     const result = resolveModes({
-      target: target({ ref: artifact, preferredMode: "meta", sourcePath: "C:/evidence/photo.jpg" }),
+      target: target({ ref: artifact, sourcePath: "C:/evidence/photo.jpg" }),
       preview: preview({ preview_type: "image", extension: ".jpg" }),
     });
     expect(result.best).toBe("image");
-    expect(available(result)).toContain("meta");
+    expect(available(result)).toEqual(["image", "record", "hex", "meta"]);
   });
 
   it("the same holds for a video and a document record row", () => {
     const artifact = { collection: "artifacts" as const, locator: "/artifacts/media/1" };
     const video = resolveModes({
-      target: target({ ref: artifact, preferredMode: "meta", sourcePath: "C:/evidence/clip.mp4" }),
+      target: target({ ref: artifact, sourcePath: "C:/evidence/clip.mp4" }),
       preview: preview({ preview_type: "media", extension: ".mp4" }),
     });
     expect(video.best).toBe("media");
     const document = resolveModes({
-      target: target({ ref: artifact, preferredMode: "meta", sourcePath: "C:/evidence/report.pdf" }),
+      target: target({ ref: artifact, sourcePath: "C:/evidence/report.pdf" }),
       preview: preview({ preview_type: "text", extension: ".pdf" }),
     });
     expect(document.best).toBe("document");
   });
 
-  it("an artifact row with nothing to show still opens on 메타", () => {
+  it("an artifact row with nothing to show opens on 기록", () => {
     const result = resolveModes({
       target: target({
         ref: { collection: "artifacts", locator: "/artifacts/eventlog/9" },
-        preferredMode: "meta",
       }),
       preview: preview({ preview_type: "binary", extension: ".evtx" }),
     });
-    expect(result.best).toBe("meta");
+    expect(result.best).toBe("record");
   });
 
-  it("an explicit mode other than 메타 still wins", () => {
+  it("an explicit mode other than 기록 still wins", () => {
     const result = resolveModes({
       target: target({
         ref: { collection: "artifacts", locator: "/artifacts/media-image/3" },
@@ -254,7 +254,7 @@ describe("resolveModes: edge cases", () => {
   it("empty file disables hex", () => {
     const result = resolveModes({ target: target(), preview: preview({ preview_type: "binary", size: 0 }) });
     expect(reason(result, "hex")).toBe(REASONS.emptyFile);
-    expect(result.best).toBe("meta");
+    expect(result.best).toBe("record");
   });
 
   it("while loading, modes carry the loading reason", () => {
@@ -263,9 +263,10 @@ describe("resolveModes: edge cases", () => {
     expect(reason(result, "source")).toBe(REASONS.loading);
   });
 
-  it("preview error keeps hex + meta, and explains the rest", () => {
+  it("preview error says so first, keeps hex + meta, and explains the rest", () => {
     const result = resolveModes({ target: target(), preview: null, previewError: "403" });
-    expect(result.best).toBe("hex");
+    expect(result.best).toBe("record");
+    expect(available(result)).toEqual(["record", "hex", "meta"]);
     expect(reason(result, "image")).toContain("403");
   });
 
@@ -283,7 +284,7 @@ describe("resolveModes: edge cases", () => {
       preview: preview({ path: "C:/a.zip", preview_type: "hex", extension: ".zip" }),
     });
     expect(result.best).toBe("archive");
-    expect(available(result)).toEqual(["hex", "archive", "meta"]);
+    expect(available(result)).toEqual(["archive", "hex", "meta"]);
     expect(reason(result, "source")).toBe(REASONS.notText);
   });
 
@@ -297,10 +298,84 @@ describe("resolveModes: edge cases", () => {
         container_path: "C:/a.zip",
       }),
     });
-    expect(result.best).toBe("hex");
+    expect(result.best).toBe("record");
     expect(reason(result, "archive")).toBe(REASONS.nestedArchive);
     expect(reason(resolveModes({ target: target(), preview: preview({}) }), "archive")).toBe(
       REASONS.notArchive,
     );
+  });
+});
+
+describe("tabModes: content first, 헥스 and 메타 always last", () => {
+  const tabs = (result: ReturnType<typeof resolveModes>) =>
+    tabModes(result.modes, result.best).map((m) => m.mode);
+  const artifact = { collection: "artifacts" as const, locator: "/artifacts/browser/1" };
+
+  it.each<[string, Partial<SourcePreview>, ViewerMode]>([
+    ["a text file", { preview_type: "text", extension: ".txt" }, "source"],
+    ["a PDF", { preview_type: "text", extension: ".pdf" }, "document"],
+    ["a photo", { preview_type: "image", extension: ".jpg" }, "image"],
+    ["a mail", { preview_type: "email", extension: ".eml" }, "email"],
+    ["a video", { preview_type: "media", extension: ".mp4" }, "media"],
+    ["a database", { preview_type: "sqlite", extension: ".db" }, "sqlite"],
+    ["a program", { preview_type: "hex", extension: ".exe" }, "record"],
+  ])("%s", (_name, body, first) => {
+    const file = resolveModes({ target: target(), preview: preview(body) });
+    expect(file.best).toBe(first);
+    expect(tabs(file)).toEqual([first, "hex", "meta"]);
+  });
+
+  it("a record in a database leads with the record, then the database", () => {
+    const result = resolveModes({
+      target: target({ ref: artifact }),
+      preview: preview({ preview_type: "sqlite", extension: "" }),
+    });
+    expect(tabs(result)).toEqual(["record", "sqlite", "hex", "meta"]);
+  });
+
+  it("a timeline event keeps its 기록 tab when another view was asked for", () => {
+    const result = resolveModes({
+      target: target({
+        ref: { collection: "timeline", locator: "/events/4" },
+        record: true,
+        preferredMode: "hex",
+      }),
+      preview: preview({ preview_type: "hex", extension: ".evtx" }),
+    });
+    expect(result.best).toBe("hex");
+    expect(tabs(result)).toEqual(["record", "hex", "meta"]);
+  });
+
+  it("an analysis hit inside a photo leads with the hit, a result about the photo with the photo", () => {
+    const ref = { collection: "analysis" as const, kind: "c", locator: "/rows/0" };
+    const photo = preview({ preview_type: "image", extension: ".jpg" });
+    const hit = resolveModes({ target: target({ ref, highlight: { offset: 4096 } }), preview: photo });
+    expect(tabs(hit)).toEqual(["record", "image", "hex", "meta"]);
+    expect(tabs(resolveModes({ target: target({ ref }), preview: photo }))).toEqual([
+      "image",
+      "record",
+      "hex",
+      "meta",
+    ]);
+    const text = preview({ preview_type: "text", extension: ".txt" });
+    expect(resolveModes({ target: target({ ref }), preview: text }).best).toBe("source");
+  });
+
+  it("a ZIP member opened from an artifact row is the member, not the record", () => {
+    const path = "C:/evidence/a.zip::notes.txt";
+    const result = resolveModes({
+      target: target({ ref: { ...artifact, locator: openedPathLocator(path) }, sourcePath: path }),
+      preview: preview({ preview_type: "text", extension: ".txt", container_path: "C:/evidence/a.zip" }),
+    });
+    expect(tabs(result)).toEqual(["source", "hex", "meta"]);
+  });
+
+  it("bytes asked for by name open first but stay in their place", () => {
+    const result = resolveModes({
+      target: target({ preferredMode: "hex" }),
+      preview: preview({ preview_type: "text", extension: ".txt" }),
+    });
+    expect(result.best).toBe("hex");
+    expect(tabs(result)).toEqual(["source", "hex", "meta"]);
   });
 });

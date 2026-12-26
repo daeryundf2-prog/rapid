@@ -187,7 +187,7 @@ export const KEY_DESCRIPTIONS: Record<keyof typeof KEY_MAP, string> = {
   conditions: "조건 패널 열기/닫기",
   treeEmpty: "탐색 트리: 결과 없는 계열 표시/숨김",
   viewerPopout: "뷰어를 새 창으로",
-  viewerModes: "새 창 뷰어에서만: 모드 전환 (1–8)",
+  viewerModes: "새 창 뷰어에서만: 모드 전환 (1–8, 헥스와 메타는 탭에서 방향키)",
   tagShortcuts: "태그 단축키 1–9 (태그 관리에서 지정, 기본 1–5 = 우선순위 1–5)",
   mediaBlur: "미디어 흐리게 켜기/끄기",
   timelinePrev: "타임라인: 같은 폭의 이전 구간",

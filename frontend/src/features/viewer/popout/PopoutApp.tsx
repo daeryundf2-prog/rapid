@@ -128,7 +128,7 @@ function windowCommands(post: (message: PopoutToMain) => void): Command[] {
         id: `popout.mode.${mode}`,
         label: `뷰어 모드: ${MODE_LABELS[mode]}`,
         group: "viewer",
-        shortcut: String(index + 1),
+        shortcut: index < 8 ? String(index + 1) : undefined,
         icon: "eye",
         disabledReason: () => (getViewerTarget() ? undefined : "뷰어에 표시된 행이 없습니다"),
         run: () => selectModeTab(mode),

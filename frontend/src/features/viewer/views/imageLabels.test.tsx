@@ -2,10 +2,10 @@
 import { cleanup, render, screen } from "@testing-library/react";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { makeRow } from "../../grid/columns/common";
-import { EMPTY_META, installFetch, preview } from "../testSupport";
+import { EMPTY_RECORD, installFetch, preview } from "../testSupport";
 import { ImageView } from "./ImageView";
 import { classificationText, ocrEmptyNote, similarityLabel } from "./imageLabels";
-import { MetaView } from "./MetaView";
+import { RecordView } from "./RecordView";
 
 beforeEach(() => {
   URL.createObjectURL = vi.fn(() => "blob:mock");
@@ -128,8 +128,8 @@ describe("⑤ the file-system time names its kind and zone", () => {
       { details: { entry_name: "blue.png", source_file_mtime: "2026-11-29T03:17:41.781792+00:00" } },
     );
     render(
-      <MetaView
-        {...EMPTY_META}
+      <RecordView
+        {...EMPTY_RECORD}
         target={{ ref: row.ref, runId: "r1", sourcePath: "C:/e/blue.png" }}
         row={row}
       />,

@@ -481,12 +481,13 @@ describe("artifact-kind-aware summaries and record locators", () => {
     expect(img.fields.detail).toBe("128×64");
   });
 
-  it("record locator goes into the ViewerTarget highlight and artifact rows open on meta", () => {
+  it("record locator goes into the ViewerTarget highlight and artifact rows open on the record", () => {
     const row = map("artifacts", evtx, 0, "eventlog");
     expect(row.fields.highlight).toEqual({ offset: 4608, length: 1568 });
     const target = buildViewerTarget("r1", row);
     expect(target.highlight).toEqual({ offset: 4608, length: 1568 });
-    expect(target.preferredMode).toBe("meta");
+    expect(target.record).toBe(true);
+    expect(target.preferredMode).toBeUndefined();
     expect(buildViewerTarget("r1", row, "hex").preferredMode).toBe("hex");
     const sqlite = map(
       "artifacts",

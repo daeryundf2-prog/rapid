@@ -9,13 +9,14 @@ import type { ViewerMode, ViewerModeState, ViewerTarget } from "../../contracts/
 
 export const MODE_ORDER: ViewerMode[] = [
   "source",
-  "hex",
   "sqlite",
   "image",
   "document",
   "email",
   "media",
   "archive",
+  "record",
+  "hex",
   "meta",
 ];
 
@@ -28,6 +29,7 @@ export const MODE_LABELS: Record<ViewerMode, string> = {
   email: "이메일",
   media: "미디어",
   archive: "압축",
+  record: "기록",
   meta: "메타",
 };
 
@@ -83,16 +85,17 @@ export const REASONS = {
   noPath: "원본 파일 경로가 없는 행입니다(파생 항목).",
   loading: "원본 정보를 불러오는 중입니다.",
   emptyFile: "빈 파일(0바이트)입니다.",
-  notText: "텍스트로 읽을 수 없는 파일입니다. 헥스 탭에서 바이트를 확인하세요.",
+  notText: "텍스트로 읽을 수 없는 파일입니다.",
   documentHere: "추출 텍스트는 문서 탭에서 봅니다.",
   emailHere: "메일 헤더·본문은 이메일 탭에서 봅니다.",
+  contentHere: "내용을 바로 볼 수 있는 파일입니다.",
   notSqlite: "SQLite 데이터베이스가 아닙니다.",
   notImage: "이미지 파일이 아닙니다.",
   notDocument: "PDF·DOCX 등 문서 텍스트 추출 대상이 아닙니다.",
   notEmail: "EML/MBOX 메일 파일이 아닙니다.",
   notMedia: "오디오·비디오 파일이 아닙니다.",
   notArchive: "ZIP 압축 파일이 아닙니다.",
-  nestedArchive: "압축 파일 안의 압축 파일은 목록을 열지 않습니다. 헥스 탭에서 바이트를 확인하세요.",
+  nestedArchive: "압축 파일 안의 압축 파일은 목록을 열지 않습니다.",
   directory: "디렉터리는 미리보기가 없습니다. 디렉터리 안의 파일을 선택하세요.",
 } as const;
 
@@ -175,21 +178,25 @@ export function selectedEmailMessage(
   return { message };
 }
 
-/**
- * Rows that point at a decoded record (F2, F18): artifact rows and timeline events with a source
- * artifact record (buildViewerTarget asks for 메타) — the record first, hex second.
- */
+/** WHY: a path the viewer opened itself (a ZIP member, the next photo) is not the artifact record it was opened from. */
+export function openedPathLocator(path: string): string {
+  return `source:${path}`;
+}
+
 export function isRecordTarget(target: ViewerTarget): boolean {
-  return target.ref.collection === "artifacts" || target.preferredMode === "meta";
+  if (target.ref.locator === openedPathLocator(target.sourcePath ?? "")) return false;
+  return target.record === true || target.ref.collection === "artifacts";
+}
+
+export function hasRecordTab(target: ViewerTarget): boolean {
+  if (target.ref.locator === openedPathLocator(target.sourcePath ?? "")) return false;
+  return isRecordTarget(target) || target.ref.collection === "analysis";
 }
 
 /**
- * Modes that show the evidence itself rather than a description of it. A row whose source lands in
- * one of these opens there even when the row is a record (artifact / timeline), because that is
- * what the examiner came to look at: 그림이면 그림, 영상이면 영상. A record inside a container of
- * other records is the exception: an SQLite database opens on its rows (other records, unredacted —
- * D30-2/3) and a mailbox on its messages only when the record's own message is found (D30-22);
- * otherwise the record (메타) comes first and the container is one explicit click away.
+ * WHY: an examiner who opens a photo's artifact row wants the photo. The exception is a record inside a container of
+ * other records: an SQLite database opens on its rows (other records, unredacted, D30-2/3) and a mailbox on its
+ * messages, so those records come first unless the record's own message is found (D30-22).
  */
 const CONTENT_MODES: Partial<Record<ViewerMode, true>> = {
   image: true,
@@ -234,38 +241,39 @@ export function resolveModes(input: ResolveInput): ResolvedModes {
   if (!target) {
     return { modes: MODE_ORDER.map((mode) => state(mode, REASONS.noRow)), best: null };
   }
-  const recordFirst = isRecordTarget(target);
+  const recordTab = hasRecordTab(target);
+  // WHY: an analysis hit at a byte offset is a part of its file (a carved URL in a photo); the whole photo must not pass for the evidence that was found.
+  const partOfFile = target.ref.collection === "analysis" && target.highlight?.offset !== undefined;
+  const recordFirst = isRecordTarget(target) || partOfFile;
   if (!target.sourcePath) {
     return {
-      modes: MODE_ORDER.map((mode) => (mode === "meta" ? state("meta") : state(mode, REASONS.noPath))),
-      best: "meta",
+      modes: MODE_ORDER.map((mode) =>
+        mode === "record" || mode === "meta" ? state(mode) : state(mode, REASONS.noPath),
+      ),
+      best: "record",
     };
   }
   if (isDirectoryTarget(target, preview)) {
     return {
-      modes: MODE_ORDER.map((mode) => (mode === "meta" ? state("meta") : state(mode, REASONS.directory))),
-      best: "meta",
+      modes: MODE_ORDER.map((mode) =>
+        mode === "record" || mode === "meta" ? state(mode) : state(mode, REASONS.directory),
+      ),
+      best: "record",
     };
   }
   if (!preview) {
     const reason = previewError ? `미리보기를 불러오지 못했습니다: ${previewError}` : REASONS.loading;
     const modes = MODE_ORDER.map((mode) => {
-      if (mode === "meta") return state("meta");
+      if (mode === "meta" || (mode === "record" && (recordTab || previewError))) return state(mode);
       if (mode === "hex" && (previewError || !loading)) return hexState(null, target);
       return state(mode, reason);
     });
-    const best = recordFirst
-      ? "meta"
-      : previewError
-        ? modes.find((m) => m.mode === "hex")?.available
-          ? "hex"
-          : "meta"
-        : null;
-    return { modes, best };
+    return { modes, best: recordFirst || previewError ? "record" : null };
   }
 
   const natural = naturalMode(preview);
   const type = preview.preview_type;
+  const showsContent = natural !== "hex" && preview.size !== 0;
   const modes: ViewerModeState[] = MODE_ORDER.map((mode) => {
     switch (mode) {
       case "source":
@@ -295,31 +303,28 @@ export function resolveModes(input: ResolveInput): ResolvedModes {
         return (preview.extension || "").toLowerCase() === ".zip"
           ? state("archive", REASONS.nestedArchive)
           : state("archive", REASONS.notArchive);
+      case "record":
+        return recordTab || !showsContent ? state("record") : state("record", REASONS.contentHere);
       default:
         return state("meta");
     }
   });
   const available = (mode: ViewerMode) => modes.find((m) => m.mode === mode)?.available === true;
-  // A record row whose source is a picture, a video or a document opens on the content, not on the
-  // field list: an examiner looking at a photo wants the photo. The 메타 tab stays first in the tab
-  // strip (ModeTabs) and is one click away. Rows whose content is only hex keep opening on 메타.
-  // A single-message record (it carries its message position) opens on the mailbox only when that
-  // message is found; a whole-mailbox record (no position) is the mailbox itself (PR #162 P2-2).
+  // WHY: a single-message record opens on the mailbox evidence only when that message is found; a whole-mailbox record is the mailbox itself (PR #162 P2-2).
   const message = target.highlight?.message;
   const contentFirst =
     CONTENT_MODES[natural] === true &&
     available(natural) &&
+    !partOfFile &&
     !(
       recordFirst &&
       natural === "email" &&
       message &&
       !("message" in selectedEmailMessage(preview, message))
     );
-  let best: ViewerMode =
-    recordFirst && !contentFirst ? "meta" : available(natural) ? natural : available("hex") ? "hex" : "meta";
+  let best: ViewerMode = (recordFirst && !contentFirst) || !showsContent ? "record" : natural;
   if (target.preferredMode && available(target.preferredMode)) {
-    // 메타 is asked for by every artifact row, so it never wins over real content.
-    if (!(contentFirst && target.preferredMode === "meta")) best = target.preferredMode;
+    best = target.preferredMode;
   }
   return { modes, best };
 }

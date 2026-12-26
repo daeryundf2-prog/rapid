@@ -40,48 +40,33 @@ async function fetchPdfBlob(runId: string, path: string, signal: AbortSignal): P
   return blob.slice(0, blob.size, "application/pdf");
 }
 
-export interface PdfDocument {
-  /** At most PDF_INLINE_MAX_BYTES: fetched and shown here. */
-  inline: boolean;
-  /** False where PDFs download instead of rendering in the page (phones, a switched-off viewer). */
-  embeddable: boolean;
-  pdf: BlobUrlState;
+export function pdfPagesReason(preview: SourcePreview): string | null {
+  if (preview.size > PDF_INLINE_MAX_BYTES) return `256 MB가 넘는 PDF(${bytesLabel(preview.size)})입니다.`;
+  return navigator.pdfViewerEnabled === false ? "PDF 보기가 꺼진 브라우저입니다." : null;
 }
 
 /**
  * The PDF's bytes as a blob URL, loaded once `wanted` and kept (not refetched) while the caller
  * stays mounted; the URL is revoked when it unmounts or the file changes.
  */
-export function usePdfDocument(runId: string, preview: SourcePreview, wanted: boolean): PdfDocument {
-  const inline = preview.size <= PDF_INLINE_MAX_BYTES;
-  const embeddable = navigator.pdfViewerEnabled !== false;
-  const pdf = useBlobUrl(wanted && inline && embeddable ? `${runId}|${preview.path}` : null, (signal) =>
+export function usePdfDocument(runId: string, preview: SourcePreview, wanted: boolean): BlobUrlState {
+  return useBlobUrl(wanted && !pdfPagesReason(preview) ? `${runId}|${preview.path}` : null, (signal) =>
     fetchPdfBlob(runId, preview.path, signal),
   );
-  return { inline, embeddable, pdf };
 }
 
 interface PdfViewProps {
   preview: SourcePreview;
-  document: PdfDocument;
+  document: BlobUrlState;
   onOpenOriginal: () => void;
 }
 
-/** The PDF's pages in the browser's own PDF viewer, fed the original's bytes. */
-export function PdfView({ preview, document: { inline, embeddable, pdf }, onOpenOriginal }: PdfViewProps) {
-  if (!inline) {
+export function PdfView({ preview, document: pdf, onOpenOriginal }: PdfViewProps) {
+  const reason = pdfPagesReason(preview);
+  if (reason) {
     return (
       <Unavailable onOpenOriginal={onOpenOriginal}>
-        {bytesLabel(preview.size)} PDF는 뷰어 안에 표시하지 않습니다. 한도는 256 MB입니다. 원본 받기로
-        내려받아 확인하세요.
-      </Unavailable>
-    );
-  }
-  if (!embeddable) {
-    return (
-      <Unavailable onOpenOriginal={onOpenOriginal}>
-        이 브라우저는 내장 PDF 보기가 꺼져 있어 PDF를 화면 안에 표시하지 않습니다. 원본 받기로 내려받아
-        확인하세요.
+        {reason} 뽑아 둔 글자도 없습니다. 원본 받기로 내려받아 확인하세요.
       </Unavailable>
     );
   }
@@ -93,5 +78,11 @@ export function PdfView({ preview, document: { inline, embeddable, pdf }, onOpen
     );
   }
   if (!pdf.url) return <ViewerSkeleton label="PDF 불러오는 중…" shape="page" />;
-  return <iframe className="pdf-frame" src={pdf.url} title={`${preview.name} PDF 보기`} />;
+  return (
+    <iframe
+      className="pdf-frame"
+      src={`${pdf.url}#navpanes=0&view=FitH`}
+      title={`${preview.name} PDF 보기`}
+    />
+  );
 }

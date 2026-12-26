@@ -298,6 +298,7 @@ const VIEWER_MODES: readonly ViewerMode[] = [
   "email",
   "media",
   "archive",
+  "record",
   "meta",
 ];
 

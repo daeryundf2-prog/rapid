@@ -1,7 +1,7 @@
 import { act, cleanup, fireEvent, render, screen } from "@testing-library/react";
 import { afterEach, beforeEach, expect, it, vi } from "vitest";
 import { makeRow } from "../grid/columns/common";
-import { getViewerTarget, resetViewerAdapter, setViewerTarget } from "./adapter";
+import { getViewerTarget, resetViewerAdapter, setViewerRouteMode, setViewerTarget } from "./adapter";
 import { hexRangeHandler, installFetch, metadata, preview, target } from "./testSupport";
 import { Viewer } from "./Viewer";
 
@@ -29,9 +29,10 @@ function openMeta(gate?: Promise<void>) {
     { title: "file.bin", sourcePath: selected.sourcePath },
     { sourceOffset: 8229 },
   );
+  // WHY: a link with mode=meta chooses 메타, where the byte offset is, before the preview has answered.
+  setViewerRouteMode("meta");
   render(<Viewer />);
   act(() => setViewerTarget(selected, row));
-  fireEvent.click(tab("메타"));
   return { calls, selected };
 }
 

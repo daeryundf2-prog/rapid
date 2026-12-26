@@ -23,7 +23,7 @@ afterEach(() => {
 });
 
 describe("detail panel head cleanup (console gap #3)", () => {
-  it("shows human one-line summary -> key time -> source in order and folds locator parts with hidden count", () => {
+  it("folds the summary, the key time, the path and the locator parts, in order", () => {
     const row = makeRow(
       { collection: "artifacts", kind: "browser", locator: "/artifacts/2" },
       {
@@ -49,20 +49,16 @@ describe("detail panel head cleanup (console gap #3)", () => {
     };
 
     const model = recordHeadModel(row, row, target, "utc", true);
-    render(<RecordHead model={model} target={target} onOpen={() => {}} />);
-
-    const head = screen.getByTestId("record-head");
-    const openDl = head.querySelector(":scope > .record-head-lines") as HTMLElement;
-    const labels = Array.from(openDl.querySelectorAll("dt")).map((dt) => dt.textContent ?? "");
-    expect(labels).toEqual(["요약", "시각", "출처"]);
-    expect(screen.getByTestId("record-head-summary").textContent).toContain("https://example.invalid/page");
-    expect(screen.getByTestId("record-head-source").textContent).toContain("History");
-    expect(openDl.textContent).not.toContain("SQLite");
-    expect(openDl.textContent).not.toContain("0x00001000");
+    render(<RecordHead model={model} target={target} onOpen={() => {}} onCopyPath={() => {}} />);
 
     const fold = screen.getByTestId("record-head-more") as HTMLDetailsElement;
     expect(fold.open).toBe(false);
-    expect(fold.querySelector("summary")?.textContent).toMatch(/\d+개 숨김/);
+    const labels = Array.from(fold.querySelectorAll("dt")).map((dt) => dt.textContent ?? "");
+    expect(labels).toEqual(["요약", "시각", "경로", "증거", "위치"]);
+    expect(within(fold).getByTestId("record-head-summary").textContent).toContain(
+      "https://example.invalid/page",
+    );
+    expect(within(fold).getByTestId("record-head-source").textContent).toContain("History");
     expect(within(fold).getByTestId("record-head-locator").textContent).toContain("SQLite urls 테이블");
   });
 
@@ -101,7 +97,7 @@ describe("detail panel head cleanup (console gap #3)", () => {
     const head = await screen.findByTestId("record-head");
     expect(within(head).getByTestId("record-head-summary").textContent).toContain("report-synth.pdf");
     expect(within(head).getByTestId("record-head-source").textContent).toContain("report-synth.pdf");
-    // WHY: the record head's 출처 line already carries the source path, so the header drops its own path line.
+    // WHY: the 출처 line already carries the source path.
     expect(document.querySelector(".viewer-path")).toBeNull();
   });
 });

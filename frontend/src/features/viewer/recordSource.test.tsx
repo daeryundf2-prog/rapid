@@ -87,7 +87,7 @@ it("a record in an SQLite database opens on the record, not on the database's ot
   );
   await waitFor(() => expect(screen.getByRole("tab", { name: "SQLite" })).toBeTruthy());
   await act(async () => new Promise((resolve) => setTimeout(resolve, 50)));
-  expect(screen.getByRole("tab", { name: "메타" }).getAttribute("aria-selected")).toBe("true");
+  expect(screen.getByRole("tab", { name: "기록" }).getAttribute("aria-selected")).toBe("true");
   expect(tableRequests(calls)).toEqual([]);
   expect(screen.queryByText("session-A raw marker")).toBeNull();
 });

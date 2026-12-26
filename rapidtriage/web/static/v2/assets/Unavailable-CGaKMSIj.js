@@ -1,0 +1,1 @@
+import{M as e}from"./runtime-1XonQ-OW.js";var t=e();function n({children:e,tone:n=`note`,onOpenOriginal:r}){return(0,t.jsxs)(`div`,{className:`viewer-unavailable`,children:[(0,t.jsx)(`p`,{className:n===`error`?`error-text`:`viewer-note`,children:e}),(0,t.jsx)(`button`,{type:`button`,className:`button`,onClick:r,children:`원본 받기`})]})}export{n as t};

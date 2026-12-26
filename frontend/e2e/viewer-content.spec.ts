@@ -3,7 +3,7 @@ import { mkdtempSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { expect, type Page, test } from "@playwright/test";
-import { HEADERS, removeScratch, TOKEN } from "./helpers";
+import { HEADERS, openList, removeScratch, TOKEN } from "./helpers";
 
 let base: string | undefined;
 let runId: string;
@@ -101,9 +101,12 @@ for (const [file, body] of [
   });
 }
 
-test("PDF offers extracted text independently of the browser PDF renderer", async ({ page }) => {
+test("a PDF opens on its extracted text where the browser's PDF renderer is off", async ({ page }) => {
+  await page.addInitScript(() =>
+    Object.defineProperty(Navigator.prototype, "pdfViewerEnabled", { get: () => false }),
+  );
   const viewer = await openFile(page, "page.pdf");
-  await viewer.getByRole("button", { name: "추출 텍스트" }).click();
+  await expect(viewer.getByText(/원본 모양이 아니라 뽑은 글자/)).toBeVisible();
   await expect(viewer.locator(".viewer-lines")).toContainText("PDF sample");
 });
 
@@ -173,6 +176,40 @@ for (const width of [1440, 390]) {
         await page.screenshot({ path: `${process.env.RAPIDTRIAGE_VIEWER_CAPTURE}/loaded-${width}.png` });
     } finally {
       release?.();
+    }
+  });
+}
+
+for (const width of [1440, 1100]) {
+  test(`J opens each file on its content, near the top, whatever tab the last row was on (${width})`, async ({
+    page,
+  }) => {
+    await page.setViewportSize({ width, height: 900 });
+    await openList(page, `#/case/${runId}/explore/files`);
+    const rows = page.locator('[role="grid"] [role="row"][data-row-key]');
+    await rows.first().locator(".grid-cell-first").click();
+    if (width === 1100) await page.keyboard.press("Enter");
+    const viewer = page.getByRole("region", { name: "원본 뷰어" });
+    const tabs = viewer.getByRole("tab");
+    const place = viewer.getByRole("group", { name: "지금 조건의 목록에서 위치" });
+    const next = place.getByRole("button", { name: /^다음 행/ });
+    const count = await rows.count();
+    expect(count).toBeGreaterThan(3);
+    for (let index = 1; index <= count; index += 1) {
+      await expect(place).toContainText(new RegExp(`^${index} / `));
+      await expect(viewer).toHaveAttribute("aria-busy", "false");
+      await expect(tabs.first()).toHaveAttribute("aria-selected", "true");
+      await expect(tabs.first()).not.toHaveText(/헥스|메타/);
+      await expect(tabs.last()).toHaveText("메타");
+      const top = await viewer.evaluate((element) => {
+        const panel = [...element.querySelectorAll('[role="tabpanel"]')].find(
+          (p) => !p.hasAttribute("hidden"),
+        );
+        return (panel?.getBoundingClientRect().top ?? 1e6) - element.getBoundingClientRect().top;
+      });
+      expect(top).toBeLessThanOrEqual(150);
+      await tabs.last().click();
+      if (index < count) await next.click();
     }
   });
 }

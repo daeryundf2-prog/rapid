@@ -1,6 +1,7 @@
 import { useEffect, useMemo, useRef, useState } from "react";
 import { announce } from "../../../a11y/announcer";
 import { fetchSourceText, type SourcePreview, type SourceText } from "../../../api/viewer";
+import { Icon } from "../../../icons";
 import { bytesLabel } from "../fieldFormat";
 import { isTextPrefixPreview } from "../modes";
 import { viewerSession } from "../session";
@@ -21,6 +22,7 @@ interface TextLinesProps {
   label: string;
   partial?: boolean;
   wholeFile?: WholeFileSource;
+  note?: string;
 }
 
 function lineOfFindMatch(before: readonly number[], place: number): number {
@@ -35,7 +37,7 @@ function lineOfFindMatch(before: readonly number[], place: number): number {
 }
 
 /** Line-numbered text with windowed rendering ("더 보기" adds LINE_WINDOW lines). */
-export function TextLines({ text, terms, label, partial = false, wholeFile }: TextLinesProps) {
+export function TextLines({ text, terms, label, partial = false, wholeFile, note }: TextLinesProps) {
   const lines = useMemo(() => text.split(/\r?\n/), [text]);
   const pattern = useMemo(() => keywordPattern(terms), [terms]);
   const [shown, setShown] = useState(LINE_WINDOW);
@@ -73,13 +75,15 @@ export function TextLines({ text, terms, label, partial = false, wholeFile }: Te
   return (
     <div className="viewer-text">
       <search className="viewer-find-bar">
+        {note ? <span className="viewer-note">{note}</span> : null}
         <label>
-          본문에서 찾기
           <input
             type="search"
             data-testid="text-find"
+            aria-label="본문에서 찾기"
             value={query}
-            placeholder="Enter 다음 · Shift+Enter 이전"
+            placeholder="본문에서 찾기"
+            title="Enter 다음 · Shift+Enter 이전"
             onChange={(event) => {
               setQuery(event.target.value);
               setCurrent(0);
@@ -95,41 +99,47 @@ export function TextLines({ text, terms, label, partial = false, wholeFile }: Te
             }}
           />
         </label>
-        <span className="viewer-find-count" data-testid="text-find-count">
+        <span
+          className="viewer-find-count"
+          data-testid="text-find-count"
+          title={!query && pattern ? `검색어: ${terms.join(", ")}` : undefined}
+        >
           {query
             ? found.total
               ? `${(current + 1).toLocaleString("ko-KR")} / ${found.total.toLocaleString("ko-KR")}${partial ? " (표시한 부분)" : ""}`
               : partial
                 ? "표시한 부분에는 없음"
                 : "일치 없음"
-            : ""}
+            : pattern
+              ? `검색어 ${hits.toLocaleString("ko-KR")}건`
+              : ""}
+          {!query && pattern ? <span className="visually-hidden"> ({terms.join(", ")})</span> : null}
         </span>
         <button
           type="button"
-          className="button"
+          className="icon-btn sm"
           data-testid="text-find-prev"
+          aria-label="이전 일치"
+          title="이전 일치 (Shift+Enter)"
           disabled={!found.total}
           onClick={() => step(-1)}
         >
-          이전
+          <Icon name="chevron-up" />
         </button>
         <button
           type="button"
-          className="button"
+          className="icon-btn sm"
           data-testid="text-find-next"
+          aria-label="다음 일치"
+          title="다음 일치 (Enter)"
           disabled={!found.total}
           onClick={() => step(1)}
         >
-          다음
+          <Icon name="chevron-down" />
         </button>
       </search>
       {partial && wholeFile ? (
         <WholeFileFindPanel key={findKey(wholeFile)} source={wholeFile} query={query} />
-      ) : null}
-      {pattern ? (
-        <p className="viewer-note">
-          검색어 강조 {hits.toLocaleString("ko-KR")}건 ({terms.join(", ")})
-        </p>
       ) : null}
       <pre className="viewer-lines" title={label} ref={linesRef}>
         {visible.map((line, index) => (
