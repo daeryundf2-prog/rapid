@@ -9,6 +9,7 @@
 //      in when opening /v2).
 
 import { isPopoutWindow } from "../features/viewer/popout/protocol";
+import { parseExactJson } from "../utils/exactNumber";
 
 const TOKEN_KEY = "rapidtriage.authToken";
 
@@ -156,7 +157,8 @@ export async function api<T>(path: string, options: RequestInit = {}): Promise<T
   }
   const contentType = response.headers.get("content-type") || "";
   const hasJson = response.status !== 204 && contentType.includes("application/json");
-  return (hasJson ? response.json() : response.text()) as Promise<T>;
+  const text = await response.text();
+  return (hasJson ? parseExactJson(text) : text) as T;
 }
 
 /**

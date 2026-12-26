@@ -40,7 +40,7 @@ const isRec = (v: unknown): v is Rec => typeof v === "object" && v !== null && !
 
 function text(v: unknown): string {
   if (typeof v === "string") return v.trim();
-  if (typeof v === "number") return String(v);
+  if (typeof v === "number" || typeof v === "bigint") return String(v);
   return "";
 }
 

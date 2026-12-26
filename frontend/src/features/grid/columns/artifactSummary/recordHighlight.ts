@@ -1,3 +1,4 @@
+import { type EvidenceNumber, isEvidenceNumber } from "../../../../utils/exactNumber";
 import { str, strOrNull } from "../common";
 import { type Details, num } from "./values";
 
@@ -5,7 +6,7 @@ export interface RecordHighlight {
   offset?: number;
   length?: number;
   table?: string;
-  rowid?: number;
+  rowid?: EvidenceNumber;
   message?: { index: number; subject?: string; messageId?: string };
 }
 
@@ -45,8 +46,8 @@ export function recordHighlight(details: Details): RecordHighlight | undefined {
   // SQLite row locators: `table`/`rowid`, or `source_table`/`source_rowid` (ai_agent_editor,
   // email_clients, generic.py, …): either way the selected record's own row (D30-2).
   const table = strOrNull(details.table) ?? strOrNull(details.source_table);
-  const rowid = num(details.rowid) ?? num(details.source_rowid);
-  if (table && rowid !== null) {
+  const rowid = [details.rowid, details.source_rowid].find(isEvidenceNumber);
+  if (table && rowid !== undefined) {
     out.table = table;
     out.rowid = rowid;
   }

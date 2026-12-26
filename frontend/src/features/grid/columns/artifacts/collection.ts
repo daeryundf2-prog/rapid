@@ -7,7 +7,7 @@ import { recordHighlight, summarizeArtifact } from "../artifactSummary";
 import { isRecord, makeRef, makeRow, recoveryFields, sha256Of, str, strOrNull } from "../common";
 import { isMailMessage, mailTimeZone } from "../mail";
 import { artifactColumnsForKind, artifactWidthPriority, defaultColumns } from "./layouts";
-import { artifactRowTime } from "./rowTime";
+import { artifactRowTime, isCopyRowTime } from "./rowTime";
 
 export const artifactsCollection: CollectionDef = {
   id: "artifacts",
@@ -74,6 +74,7 @@ export const artifactsCollection: CollectionDef = {
         highlight: recordHighlight(details),
         ...recoveryFields(details.recovery),
         ...(mailZone ? { tsZone: mailZone } : {}),
+        ...(isCopyRowTime(artifactType, details) ? { modifiedOrigin: "acquisition-copy" } : {}),
         // 특이사항 (U-F4): raw API value + the parsed list the cells read.
         ...(Array.isArray(raw.flags) ? { flags: raw.flags, flagList: parseFlags(raw.flags) } : {}),
         details,

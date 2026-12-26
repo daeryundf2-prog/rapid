@@ -7,6 +7,7 @@ import { type CatalogFamily, type FamilyCatalog, familyForType } from "../flags/
 import { flagCitation, isProvisional, rowFlags } from "../flags/flags";
 import { CSV_BOM, CSV_MAX_ROWS, csvCell, itemIdOf, parserVersionOf } from "../review/csv";
 import { isRecord, REVIEW_LABELS, rowSourceTicks, rowTimeZone, sha256Of } from "./columns/common";
+import { isCopyTime } from "./columns/FileCells";
 import { cellTsKind, readColumn, tsKindLabel } from "./columns/families";
 import type { ColumnSpec } from "./types";
 
@@ -199,6 +200,7 @@ const profiles: Record<string, Profile> = {
 function scalar(v: unknown): string {
   if (typeof v === "string") return v.trim() ? v : "";
   if (typeof v === "boolean") return v ? "true" : "false";
+  if (typeof v === "bigint") return String(v);
   if (typeof v === "number" && Number.isFinite(v))
     return Number.isInteger(v) && !Number.isSafeInteger(v) ? "정밀도 미확인" : String(v);
   if (Array.isArray(v)) return v.map(scalar).filter(Boolean).join(", ");
@@ -271,7 +273,7 @@ function facts(d: Fields, family: CatalogFamily | undefined, keys: string, omitt
 }
 function sourceTime(row: GridRow, d: Fields, family: CatalogFamily | undefined, profile?: Profile) {
   const f = row.fields;
-  if (f.modifiedOrigin === "acquisition-copy") return "증거 시각 미확인 · 수집 사본 수정 시각 제외";
+  if (!profile && isCopyTime(row)) return "증거 시각 미확인 · 수집 사본 수정 시각 제외";
   const col = profile ? field(family, profile.time) : undefined;
   const reading = profile ? reportValue(d, family, profile.time) : null;
   const raw = scalar(reading?.value);

@@ -230,7 +230,7 @@ families:
   - key: normalized_action
     label: 동작 분류
   - key: modified_at
-    label: 작업 파일 수정
+    label: 작업 파일 수정(사본 기준)
     format: time
     ts_kind: modified
   rules:

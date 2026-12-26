@@ -2,6 +2,7 @@ import type { GridRow } from "../../contracts/collection";
 import { plainText } from "../../contracts/evidenceText";
 import type { RowRef } from "../../contracts/rowRef";
 import { shownPath } from "../../state/evidenceView";
+import { isEvidenceNumber } from "../../utils/exactNumber";
 import { flatValue, isScalarish } from "../../utils/flatValue";
 import type { CellValue, ColumnSpec } from "./types";
 
@@ -12,7 +13,7 @@ export function compareValues(a: CellValue, b: CellValue): number {
   if (aEmpty && bEmpty) return 0;
   if (aEmpty) return 1;
   if (bEmpty) return -1;
-  if (typeof a === "number" && typeof b === "number") return a - b;
+  if (isEvidenceNumber(a) && isEvidenceNumber(b)) return a < b ? -1 : a > b ? 1 : 0;
   return String(a).localeCompare(String(b), "ko", { numeric: true, sensitivity: "base" });
 }
 
@@ -37,7 +38,7 @@ export function rowHaystack(row: GridRow): string {
     row.tags.join(" "),
   ];
   for (const value of Object.values(row.fields)) {
-    if (typeof value === "string" || typeof value === "number") parts.push(String(value));
+    if (typeof value === "string" || isEvidenceNumber(value)) parts.push(String(value));
   }
   // Decoded artifact fields: the full (never clipped) text of every scalar / scalar-list value.
   const details = row.fields.details;

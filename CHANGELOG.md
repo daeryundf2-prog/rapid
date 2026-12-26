@@ -1072,6 +1072,9 @@
   wrote the record differently, and a masked value once per record. The media and time sections of the case report
   leave such repeated rows out too. Hiding known-good files in the search (a hash list or the list given at
   processing) also hides the document, mail, media, OCR and metadata rows of the same file, in results and counts.
+- The console shows, filters, copies and exports integers above 2^53 (file IDs, USNs, 64-bit SQLite values, message
+  IDs) with every digit. The CSV of selected rows says which times are those of the analysed copy, as the screen
+  does, and gives exact file sizes. A photo that records its time zone is listed in the display zone.
 - Results without a chosen output folder go under the case folder, else under `Documents\RapidTriage` of
   the user, no longer beside the evidence. The dialog names the folder and its free space before the
   start, and warns when the folder of an image file is chosen. The command line follows the same rule;

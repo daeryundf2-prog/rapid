@@ -38,6 +38,7 @@ export const HIDDEN_KEYS = new Set([
   "fileDeleted",
   "contentState",
   "markVersion",
+  "modifiedOrigin",
   "namedMail",
 ]);
 

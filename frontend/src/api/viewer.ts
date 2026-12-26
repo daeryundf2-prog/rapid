@@ -294,7 +294,7 @@ export interface SqliteTablePage {
   columns: string[];
   column_count: number;
   primary_key_columns?: string[];
-  rows: Array<{ row_number: number; rowid: number | string; values: Record<string, unknown> }>;
+  rows: Array<{ row_number: number; rowid: number | bigint | string; values: Record<string, unknown> }>;
   pagination: {
     offset: number;
     limit: number;

@@ -9,6 +9,7 @@ import {
   boardReportCell,
   boardReviewerCell,
   boardTimeCell,
+  FILE_TIME_QUALIFIER,
   FILE_TIME_REASON,
   NO_EVENT_TIME_REASON,
 } from "../../review/ReviewBoardCells";
@@ -255,6 +256,8 @@ const REVIEW_PRIORITY = [
   "tags",
 ] as const;
 
+const eventTime = col.timestamp(184, ["analysis", "compact", "source"]);
+
 export const reviewCollection: CollectionDef = {
   id: "review",
   label: "검토 보드",
@@ -276,9 +279,13 @@ export const reviewCollection: CollectionDef = {
     { ...col.title("대상", 300), minWidth: 160 },
     // 사건 시각 never narrower than "2026-10-18 08:02:48" at 13px; a file shows its copy's mtime, said so.
     {
-      ...col.timestamp(184, ["analysis", "compact", "source"]),
+      ...eventTime,
       header: "사건 시각",
       minWidth: 144,
+      exportFormat: (r) => {
+        const text = eventTime.exportFormat?.(r) ?? "";
+        return text && r.fields.timeKind === "file-mtime" ? `${text} (${FILE_TIME_QUALIFIER})` : text;
+      },
       render: (r) => boardTimeCell(r, boardTimeText(r)),
       tooltip: (r) =>
         r.fields.timeKind === "file-mtime"

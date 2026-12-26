@@ -30,7 +30,7 @@ export function axiomSubtitle(row: GridRow): string {
     str(f.keywords) ||
     str(f.message) ||
     str(f.preview) ||
-    (typeof f.size === "number" ? formatBytes(f.size) : "") ||
+    formatBytes(f.size) ||
     row.provider ||
     "";
   const parts = [row.artifactType, detail.replace(/\s+/g, " ").trim()].filter(Boolean);

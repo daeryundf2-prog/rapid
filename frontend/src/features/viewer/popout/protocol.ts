@@ -18,6 +18,7 @@ import type { GridRow } from "../../../contracts/collection";
 import type { ViewerMode, ViewerTarget } from "../../../contracts/viewer";
 import type { Theme } from "../../../state/slices/prefs";
 import { readStoredJson, writeStored } from "../../../state/storage";
+import { parseExactJson } from "../../../utils/exactNumber";
 
 export const POPOUT_CHANNEL = "rapidforensic.viewer";
 export const POPOUT_WINDOW_NAME = "rapidforensic-viewer";
@@ -192,7 +193,7 @@ export function cloneable<T>(value: T): T {
   try {
     return structuredClone(value);
   } catch {
-    return JSON.parse(JSON.stringify(value ?? null)) as T;
+    return parseExactJson(JSON.stringify(value ?? null)) as T;
   }
 }
 

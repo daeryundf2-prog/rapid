@@ -1,6 +1,7 @@
 import { fetchFilesPage } from "../../../api/collections";
 import type { GridRow } from "../../../contracts/collection";
 import { shownName } from "../../../state/evidenceView";
+import { type EvidenceNumber, isEvidenceNumber } from "../../../utils/exactNumber";
 import { formatGridTime } from "../../../utils/time";
 import { parseFlags } from "../../flags/flags";
 import type { CollectionDef, ColumnSpec } from "../types";
@@ -8,6 +9,7 @@ import {
   baseName,
   col,
   currentTimezone,
+  exactBytes,
   fieldStr,
   formatBytes,
   isRecord,
@@ -21,10 +23,12 @@ import {
   strOrNull,
 } from "./common";
 import {
+  COPY_TIME_MARK,
   COPY_TIME_TITLE,
   DELETION_UNKNOWN_TITLE,
   deletionCell,
   fileNameCell,
+  isCopyTime,
   modifiedCell,
   signatureCell,
 } from "./FileCells";
@@ -190,9 +194,23 @@ export function modifiedTooltip(row: GridRow): string {
  * "사본 시각 포함" when some are, null when none (or no rows yet).
  */
 export function copyTimeHeaderNote(rows: readonly { fields: Record<string, unknown> }[]): string | null {
-  const copies = rows.filter((row) => row.fields.modifiedOrigin === "acquisition-copy").length;
+  const copies = rows.filter(isCopyTime).length;
   if (copies === 0) return null;
   return copies === rows.length ? "모두 사본 시각" : "사본 시각 포함";
+}
+
+/** WHY: provenance: a copied file's time is not one the evidence records; cell, heading and CSV must all say so. */
+export function withCopyTime(column: ColumnSpec): ColumnSpec {
+  const shown = (row: GridRow) => column.format?.(row) ?? "";
+  return {
+    ...column,
+    headerNote: copyTimeHeaderNote,
+    render: (row) => modifiedCell(row, shown(row)),
+    exportFormat: (row) => {
+      const text = column.exportFormat?.(row) ?? shown(row);
+      return text && isCopyTime(row) ? `${text} (${COPY_TIME_MARK})` : text;
+    },
+  };
 }
 
 /** `deletion_state` of a files / inventory row (core/files.py deletion_state_for). */
@@ -358,7 +376,7 @@ export const filesCollection: CollectionDef = {
       },
       {
         extension: str(raw.extension),
-        size: typeof raw.size === "number" ? raw.size : null,
+        size: isEvidenceNumber(raw.size) ? raw.size : null,
         categories: Array.isArray(raw.categories)
           ? // An inventory row without a selected category is "other" (core/files.py OTHER_CATEGORY).
             (categories.length || !inventoryOnly ? categories : ["other"]).map(fileCategoryLabel).join(", ")
@@ -406,7 +424,7 @@ export const filesCollection: CollectionDef = {
     },
     // 특이사항 (U-F4): hidden while no loaded row carries a flag (FILES_PRIORITY empty-column rule).
     flagsColumn(["analysis", "compact"]),
-    {
+    withCopyTime({
       id: "timestamp",
       header: "수정",
       // Room for "2026-11-26 07:35:56 사본" and the header "수정 (KST, 사본 시각 포함)" (F27).
@@ -421,23 +439,26 @@ export const filesCollection: CollectionDef = {
         return value ? formatGridTime(value, currentTimezone(), rowTimeZone(r)) : "";
       },
       tooltip: (r) => modifiedTooltip(r),
-      render: (r) => {
-        const value = strOrNull(r.fields.modifiedAt);
-        return modifiedCell(r, value ? formatGridTime(value, currentTimezone(), rowTimeZone(r)) : "");
-      },
-      headerNote: copyTimeHeaderNote,
-    },
+    }),
     {
       ...ntfsTime("ntfsCreated", "NTFS 생성", "created_at"),
       width: 150,
       minWidth: 150,
       presets: ["analysis", "source"],
     },
-    col.field("size", "크기", 80, ["analysis", "compact"], (r) => (r.fields.size as number | null) ?? null, {
-      align: "right",
-      minWidth: 80,
-      format: (r) => formatBytes(r.fields.size),
-    }),
+    col.field(
+      "size",
+      "크기",
+      80,
+      ["analysis", "compact"],
+      (r) => (r.fields.size as EvidenceNumber | null) ?? null,
+      {
+        align: "right",
+        minWidth: 80,
+        format: (r) => formatBytes(r.fields.size),
+        exportFormat: (r) => exactBytes(r.fields.size),
+      },
+    ),
     // The whole path, its end (two folders + file name) kept (F28); 이름 takes the slack first.
     col.path(280, ["analysis", "source"]),
     { ...col.review(), width: 88, minWidth: 88 },

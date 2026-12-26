@@ -292,7 +292,7 @@ families:
   - ads-stream-candidate
   core_columns:
   - key: modified_at
-    label: 스트림 수정
+    label: 스트림 수정(사본 기준)
     format: time
     ts_kind: modified
   - key: target_name

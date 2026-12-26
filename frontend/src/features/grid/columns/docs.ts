@@ -1,8 +1,20 @@
 import { DOCS_MATCHED, DOCS_UNMATCHED, fetchDocsPage } from "../../../api/collections";
 import type { GridRow } from "../../../contracts/collection";
 import { isRecovered } from "../../../state/evidenceView";
+import { type EvidenceNumber, isEvidenceNumber } from "../../../utils/exactNumber";
 import type { CollectionDef } from "../types";
-import { baseName, col, fieldStr, formatBytes, joinList, makeRef, makeRow, str, strOrNull } from "./common";
+import {
+  baseName,
+  col,
+  exactBytes,
+  fieldStr,
+  formatBytes,
+  joinList,
+  makeRef,
+  makeRow,
+  str,
+  strOrNull,
+} from "./common";
 import { fileNameCell } from "./FileCells";
 import { mailItemLabel, mailItemTitle } from "./mail";
 
@@ -103,7 +115,7 @@ export const docsCollection: CollectionDef = {
         preview: str(raw.preview),
         // WHY: the documents output writes size 0 for an item of a mailbox, which has no byte size of its own.
         size:
-          typeof raw.size === "number" && !(raw.size === 0 && mailItemTitle(raw) !== null) ? raw.size : null,
+          isEvidenceNumber(raw.size) && !(raw.size === 0 && mailItemTitle(raw) !== null) ? raw.size : null,
         matched,
         textStatus: str(raw.text_status),
         textReason: str(raw.text_reason),
@@ -167,10 +179,18 @@ export const docsCollection: CollectionDef = {
     ),
     col.field("keywords", "일치 키워드", 180, ["analysis"], (r) => fieldStr(r, "keywords")),
     col.field("preview", "미리보기", 360, ["analysis"], (r) => fieldStr(r, "preview")),
-    col.field("size", "크기", 90, ["analysis", "compact"], (r) => (r.fields.size as number | null) ?? null, {
-      align: "right",
-      format: (r) => formatBytes(r.fields.size),
-    }),
+    col.field(
+      "size",
+      "크기",
+      90,
+      ["analysis", "compact"],
+      (r) => (r.fields.size as EvidenceNumber | null) ?? null,
+      {
+        align: "right",
+        format: (r) => formatBytes(r.fields.size),
+        exportFormat: (r) => exactBytes(r.fields.size),
+      },
+    ),
     col.path(420),
   ],
 };

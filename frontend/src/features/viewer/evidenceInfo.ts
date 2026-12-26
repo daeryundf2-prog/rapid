@@ -1,4 +1,5 @@
 import type { GridRow } from "../../contracts/collection";
+import { type EvidenceNumber, evidenceNumberOf } from "../../utils/exactNumber";
 
 /** recovery.source_id → label shown in the 증거 정보 block. */
 export const RECOVERY_LABELS: Record<string, string> = {
@@ -49,7 +50,7 @@ export interface EvidenceInfo {
   recovery: string;
   deletionState: string | null;
   deletion: string;
-  offset: number | null;
+  offset: EvidenceNumber | null;
 }
 
 function record(value: unknown): Record<string, unknown> {
@@ -62,10 +63,11 @@ function text(value: unknown): string | null {
   return typeof value === "string" && value ? value : null;
 }
 
-function offsetOf(value: unknown): number | null {
+function offsetOf(value: unknown): EvidenceNumber | null {
+  if (typeof value === "bigint") return value >= 0 ? value : null;
   if (typeof value === "number" && Number.isFinite(value) && value >= 0) return Math.floor(value);
   if (typeof value === "string" && /^(0x[0-9a-f]+|\d+)$/i.test(value.trim())) {
-    return Number(value.trim());
+    return evidenceNumberOf(value);
   }
   return null;
 }

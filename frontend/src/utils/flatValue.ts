@@ -6,7 +6,8 @@
 export function flatValue(value: unknown): string {
   if (value === null || value === undefined) return "";
   if (typeof value === "string") return value;
-  if (typeof value === "number" || typeof value === "boolean") return String(value);
+  if (typeof value === "number" || typeof value === "bigint" || typeof value === "boolean")
+    return String(value);
   if (Array.isArray(value) && value.every((item) => item === null || typeof item !== "object")) {
     return value.map((item) => String(item)).join(", ");
   }

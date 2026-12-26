@@ -96,7 +96,7 @@ describe("windows-system: 25 artifact types, one of them (WER) owned the default
   it("defaults are the keys most types write; the WER keys stay one click away", () => {
     setCatalog(EMPTY_CATALOG_FOR_TESTS, "server");
     const defaults = defaultKindColumns("windows-system");
-    expect(defaults.map((c) => c.header)).toEqual(["크기", "수정", "위험"]);
+    expect(defaults.map((c) => c.header)).toEqual(["크기", "파일 수정(사본 기준)", "위험"]);
     expect(blankOn(defaults, others())).toEqual([]);
     const all = artifactColumnsForKind("windows-system").map((c) => c.header);
     expect(all).toEqual(expect.arrayContaining(["앱", "앱 경로", "오류 모듈", "이벤트 시각", "보고서 ID"]));

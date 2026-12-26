@@ -7,6 +7,7 @@ import { shownName, shownPath } from "../../../state/evidenceView";
 import { runEvidenceTimezone } from "../../../state/hooks";
 import { currentRun } from "../../../state/slices/runs";
 import { useAppStore } from "../../../state/store";
+import { isEvidenceNumber } from "../../../utils/exactNumber";
 import {
   assumedUtcCandidates,
   compareEvidenceSortKeys,
@@ -84,13 +85,19 @@ export function rowTimeZone(row: GridRow): string | null {
   return null;
 }
 
+export function sourceTicksOf(value: unknown): string | number | null {
+  if (typeof value === "bigint") return String(value);
+  return typeof value === "string" || typeof value === "number" ? value : null;
+}
+
 /** Source FILETIME ticks of a row's time: decimal text when the source kept it, else the raw value. */
 export function rowSourceTicks(row: GridRow): string | number | null {
   const details = isRecord(row.fields.details) ? row.fields.details : {};
-  for (const value of [row.fields.tsTicks, details.timestamp_utc_ticks, details.timestamp_filetime]) {
-    if (typeof value === "string" || typeof value === "number") return value;
-  }
-  return null;
+  return (
+    sourceTicksOf(row.fields.tsTicks) ??
+    sourceTicksOf(details.timestamp_utc_ticks) ??
+    sourceTicksOf(details.timestamp_filetime)
+  );
 }
 
 function pick(record: Record<string, unknown>, keys: string[]): unknown {
@@ -128,7 +135,8 @@ export function recoveryFields(record: unknown): Record<string, unknown> {
 export function str(value: unknown): string {
   if (value == null) return "";
   if (typeof value === "string") return value;
-  if (typeof value === "number" || typeof value === "boolean") return String(value);
+  if (typeof value === "number" || typeof value === "bigint" || typeof value === "boolean")
+    return String(value);
   try {
     return JSON.stringify(value);
   } catch {
@@ -152,10 +160,10 @@ export function baseName(path: string | null | undefined): string {
 }
 
 export function formatBytes(value: unknown): string {
-  if (typeof value !== "number" || !Number.isFinite(value)) return "";
+  if (!isEvidenceNumber(value)) return "";
   if (value < 1024) return `${value} B`;
   const units = ["KB", "MB", "GB", "TB"];
-  let size = value / 1024;
+  let size = Number(value) / 1024;
   let unit = 0;
   while (size >= 1024 && unit < units.length - 1) {
     size /= 1024;
@@ -167,7 +175,13 @@ export function formatBytes(value: unknown): string {
 /** WHY: "1.2 MB" cannot be matched against another tool's record; the selection CSV adds the exact byte count of the evidence. */
 export function exactBytes(value: unknown): string {
   const text = formatBytes(value);
-  return typeof value === "number" && value >= 1024 ? `${text} (${value} B)` : text;
+  return isEvidenceNumber(value) && value >= 1024 ? `${text} (${value} B)` : text;
+}
+
+export function hexOffset(value: unknown): string {
+  if (!isEvidenceNumber(value) || value < 0) return str(value);
+  const whole = typeof value === "bigint" ? value : Math.floor(value);
+  return `0x${whole.toString(16).toUpperCase()}`;
 }
 
 export function joinList(value: unknown): string {
