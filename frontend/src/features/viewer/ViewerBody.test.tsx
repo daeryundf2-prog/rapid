@@ -67,6 +67,19 @@ describe("ViewerBody: a file whose content cannot be shown", () => {
     expect(onShowHex).toHaveBeenCalledTimes(1);
   });
 
+  it.each([
+    ["System.evtx", 1],
+    ["DemGun.lnk", 1],
+    ["setup.exe", 0],
+  ])("%s has a button to the records read out of it only when a list reads them", async (name, buttons) => {
+    showMode(
+      "record",
+      spreadsheet({ path: `C:/evidence/${name}`, name, extension: name.slice(-5), mime_type: "" }),
+    );
+    await overview();
+    expect(screen.queryAllByRole("button", { name: "뽑은 기록 보기" })).toHaveLength(buttons);
+  });
+
   it.each<[string, Partial<SourcePreview>, string]>([
     [
       "the server's own message when its preview failed",

@@ -1001,6 +1001,31 @@ describe("ChatView", () => {
     expect(reviewScope()).toMatchObject({ kind: "row" });
   });
 
+  it("the same message chosen again after Alt+← is published again", async () => {
+    installFetch({
+      "/artifacts": () =>
+        jsonResponse({ artifacts: { "mobile-export": { artifacts: CHAT_ROWS, total: CHAT_ROWS.length } } }),
+    });
+    const grid = useGridLocalStore;
+    grid.setState((s) => ({
+      route: { ...s.route, collection: { id: "artifacts", kind: "mobile-export" }, q: "" },
+    }));
+    renderQ(<ChatView />);
+    await waitFor(() => expect(document.querySelectorAll("[data-chat-index]").length).toBe(2));
+    const bubble = document.querySelector('[data-chat-index="0"]') as HTMLElement;
+    fireEvent.click(bubble);
+    const chosen = grid.getState().target;
+    expect(chosen).not.toBeNull();
+    const before = { collection: "artifacts", kind: "mobile-export", locator: "/artifacts/99" } as const;
+    const open = document.querySelector(".chat-thread");
+    expect(fireEvent.keyDown(bubble, { key: "ArrowLeft", altKey: true })).toBe(true);
+    expect(document.querySelector(".chat-thread")).toBe(open);
+    act(() => useAppStore.getState().setViewerTarget({ ref: before, runId: "run-1", sourcePath: null }));
+    fireEvent.click(bubble);
+    expect(grid.getState().target).not.toBe(chosen);
+    expect(grid.getState().target?.ref).toEqual(chosen?.ref);
+  });
+
   it("lists conversations, highlights the route keyword and opens a bubble in the viewer", async () => {
     useGridLocalStore.setState((s) => ({
       route: { ...s.route, collection: { id: "artifacts", kind: "mobile-export" }, q: "회의" },

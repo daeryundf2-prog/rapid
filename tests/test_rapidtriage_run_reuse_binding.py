@@ -250,7 +250,8 @@ class ReadOnlyOutputPlacementTests(unittest.TestCase):
                 run_cli(source, None, *flags)
 
                 self.assertEqual(tree_snapshot(source), before)
-                output = Path(tmp) / "seized-rapidtriage-run-seizure"
+                output = default_run_output_dir(source.resolve(), "seizure")
+                self.assertTrue(output.name.startswith("seized-rapidtriage-run-seizure-"))
                 self.assertTrue((output / "rapidtriage-run-summary.json").is_file())
                 self.assertEqual(
                     read_json(output / "rapidtriage-run-summary.json")["safety"]["read_only"], bool(flags)
@@ -267,12 +268,12 @@ class ReadOnlyOutputPlacementTests(unittest.TestCase):
                     run_cli(source, source / "out", *flags)
                 self.assertEqual(tree_snapshot(source), before)
 
-    def test_default_output_dir_is_a_sibling_of_a_source_folder(self) -> None:
+    def test_default_output_dir_is_away_from_a_source_folder(self) -> None:
         with tempfile.TemporaryDirectory() as tmp:
             root = Path(tmp) / "evidence-root"
             root.mkdir()
             output = default_run_output_dir(root, "seizure", run_id="abc123")
-            self.assertEqual(output.parent, root.parent)
+            self.assertFalse(output.is_relative_to(root.parent))
             self.assertEqual(output.name, "evidence-root-rapidtriage-run-seizure-abc123")
 
 

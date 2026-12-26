@@ -150,7 +150,7 @@ class CaseDbReviewBatchRequest(BaseModel):
     # locator ``{collection, kind?, locator}`` resolved against ``run_id``; either may
     # carry ``expected_version`` (int) or the older ``expected_updated_at`` (F14: any
     # changed mark → 409, nothing written). A Z (undo) write also carries ``undo_of_version``
-    # (the history version of the verdict it undoes; only the mark's current version, else 422):
+    # (the history version of the verdict it undoes; only the one in force, else 422):
     # its history row is recorded as an undo naming the verdict it puts back.
     targets: list[dict[str, str | int]] = Field(..., min_length=1)
     run_id: str | None = None

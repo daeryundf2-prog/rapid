@@ -14,6 +14,8 @@ export const PREVIEW_STATUS: Record<string, string> = {
   capped: "크기 상한 초과",
 };
 
+const UNKNOWN_TIME = "알 수 없음(증거에서 꺼낸 사본의 시각은 표시하지 않음)";
+
 interface FileFactsProps {
   target: ViewerTarget;
   preview: SourcePreview | null;
@@ -27,7 +29,7 @@ export function FileFacts({ target, preview, metadata }: FileFactsProps) {
   const file = member ? null : metadata;
   const size = file?.size ?? preview?.size;
   const mime = file?.mime_type ?? preview?.mime_type;
-  const modified = file?.modified_at ?? preview?.modified_at;
+  const modified = member ? preview?.modified_at : file?.modified_at;
   const view = useEvidenceView(target.runId);
   const shown = target.sourcePath ? shownPath(target.sourcePath, target.runId) : "";
   return (
@@ -60,10 +62,16 @@ export function FileFacts({ target, preview, metadata }: FileFactsProps) {
             <TimeValue value={modified} label="수정 시각" kind="modified" runId={target.runId} />
           )}
         </Fact>
+      ) : file ? (
+        <Fact term="수정 시각">{UNKNOWN_TIME}</Fact>
       ) : null}
-      {file?.created_at ? (
+      {file ? (
         <Fact term="생성 시각">
-          <TimeValue value={file.created_at} label="생성 시각" kind="created" runId={target.runId} />
+          {file.created_at ? (
+            <TimeValue value={file.created_at} label="생성 시각" kind="created" runId={target.runId} />
+          ) : (
+            UNKNOWN_TIME
+          )}
         </Fact>
       ) : null}
     </dl>

@@ -15,6 +15,7 @@ from typing import TypeVar
 from ..disk_image import is_raw_image_path
 from ..e01 import discover_e01_segments, is_e01_path
 from ..e01_native.limits import native_min_free_bytes
+from ..e01_native.media import NativeImageError, open_image_media
 from ..evidence import discover_raw_parts_for_guidance
 from ..local_paths import path_within
 from ..write_probe import probe_write
@@ -31,8 +32,11 @@ MIN_FREE_BYTES = 2 * 1024**3
 FOLDER_FREE_RATIO = 0.02
 """A folder run writes result files only: 1.34 GB of rows for 242 GB of source in
 docs/field-report-windows-c-drive-2026-11-28.md (0.6 %), plus the case DB and search index."""
-IMAGE_FREE_RATIO = 1.0
-"""An image run also extracts the files of the image into the output folder."""
+# WHY: an image run also copies the files of the image into the output folder. Public images measured 2026-12-26: LoneWolf
+# (12.6 GiB of E01, 46.8 GiB of results, 38.0 of them copies) and the NIST data leakage PC (7.3 GiB, 27.4 GiB, 21.4 of
+# them copies, from a disk of 20 GiB). E01 is compressed, so the file is the smaller measure; the disk inside is the limit.
+E01_OUTPUT_RATIO = 4.0
+MEDIA_OUTPUT_RATIO = 1.5
 _WINDOWS_NAME_CHARACTERS = frozenset('<>:"|?*')
 
 T = TypeVar("T")
@@ -115,9 +119,22 @@ def _wanted_free_bytes(source: Path) -> int:
     try:
         if source.is_dir():
             return max(MIN_FREE_BYTES, int(_folder_size_bytes(source) * FOLDER_FREE_RATIO))
-        return max(MIN_FREE_BYTES, _reserved_free_bytes(source) + int(evidence_size_bytes(source) * IMAGE_FREE_RATIO))
+        return max(MIN_FREE_BYTES, _reserved_free_bytes(source) + _image_output_bytes(source))
     except OSError:
         return MIN_FREE_BYTES
+
+
+def _image_output_bytes(source: Path) -> int:
+    """What the results of the image ``source`` take at most, as far as its size says."""
+    size = evidence_size_bytes(source)
+    if not is_e01_path(source):
+        return int(size * MEDIA_OUTPUT_RATIO)
+    try:
+        with open_image_media(source) as (handle, _kind):
+            media = int(handle.get_media_size())
+    except NativeImageError:
+        return int(size * E01_OUTPUT_RATIO)
+    return int(min(size * E01_OUTPUT_RATIO, media * MEDIA_OUTPUT_RATIO))
 
 
 def _reserved_free_bytes(source: Path) -> int:
@@ -182,11 +199,12 @@ def check_run_output(
     allow_in_evidence: bool = False,
     read_only: bool = False,
     measure_space: bool = True,
+    place: str | None = None,
 ) -> OutputCheck:
     """Check the folder a run of ``source`` would write to; nothing is left behind and nothing is written in evidence.
 
     ``measure_space=False`` (the start of a run) skips the free-space warning, which has to
-    measure the source.
+    measure the source. ``place`` names the folder in the message when its own name is not known yet.
     """
 
     def check() -> OutputCheck:
@@ -197,6 +215,8 @@ def check_run_output(
         problem = other_evidence_problem(source, output_dir, notes)
         if problem is not None:
             return blocked(output_dir, problem)
+        if source.is_file() and path_within(str(output_dir), str(source.parent)):
+            notes.append("증거 이미지가 있는 폴더 안입니다. 증거 디스크에 쓰지 않도록 다른 폴더를 권합니다.")
         folder, problem = _existing_folder(output_dir)
         if folder is None:
             return blocked(output_dir, str(problem))
@@ -204,6 +224,7 @@ def check_run_output(
         problem = _write_problem(folder)
         if problem is not None:
             return OutputCheck(str(output_dir), usage.free, usage.total, False, BLOCK, problem)
+        saved_to = f"{place or output_dir}에 저장합니다."
         wanted = _wanted_free_bytes(source) if measure_space else 0
         reserved = _reserved_free_bytes(source) if measure_space else 0
         if reserved and usage.free <= reserved:
@@ -215,12 +236,12 @@ def check_run_output(
         if usage.free < wanted:
             return OutputCheck(
                 str(output_dir), usage.free, usage.total, True, WARN,
-                f"출력 드라이브의 남은 공간이 부족할 수 있습니다: {size_text(usage.free)} 남음, {size_text(wanted)} 이상 권장. "
+                f"{saved_to} 출력 드라이브의 남은 공간이 부족할 수 있습니다: {size_text(usage.free)} 남음, {size_text(wanted)} 이상 권장. "
                 + " ".join(["공간을 비우거나 다른 드라이브를 지정하세요.", *notes]),
             )
         return OutputCheck(
             str(output_dir), usage.free, usage.total, True, WARN if notes else OK,
-            " ".join([*notes, f"{folder}에 저장합니다. 남은 공간 {size_text(usage.free)}."]),
+            " ".join([*notes, f"{saved_to} 남은 공간 {size_text(usage.free)}{f', 권장 {size_text(wanted)} 이상' if wanted else ''}."]),
         )
 
     try:

@@ -8848,6 +8848,17 @@
       "api": [],
       "context": "features/viewer/views/RecordView.tsx#RecordView"
     },
+    "record-view.button.navigate-records-of-file": {
+      "label": "뽑은 기록 보기",
+      "kind": "action",
+      "selector": {
+        "testId": "record-view.button.navigate-records-of-file"
+      },
+      "route": "/v2/#/case/{runId}/explore/artifacts?row={row}",
+      "shortcut": null,
+      "api": [],
+      "context": "features/viewer/views/RecordView.tsx#RecordView"
+    },
     "record-xml": {
       "label": "record-xml",
       "kind": "panel",

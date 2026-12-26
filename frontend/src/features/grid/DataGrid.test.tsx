@@ -752,6 +752,30 @@ describe("DataGrid batch commands", () => {
     expect(calls.some((c) => c.url === "/api/runs/run-1/extract" && c.method === "POST")).toBe(true);
   });
 
+  it("the row menu tags the right-clicked row and leaves the ticks as they were", async () => {
+    const { calls } = await renderFiles();
+    for (const index of [1, 2]) fireEvent.mouseDown(rowAt(index), { ctrlKey: true });
+    const ticks = [...useGridLocalStore.getState().selectedKeys];
+    const openPrompt = async (index: number) => {
+      fireEvent.contextMenu(rowAt(index));
+      fireEvent.click(within(screen.getByRole("menu")).getByRole("menuitem", { name: /^태그/ }));
+      return screen.findByPlaceholderText("태그 이름");
+    };
+    const input = await openPrompt(5);
+    fireEvent.change(input, { target: { value: "증거" } });
+    await act(async () => {
+      fireEvent.submit(input.closest("form") as HTMLFormElement);
+    });
+    await waitFor(() => expect(calls.some((c) => c.url.includes("/review-batch"))).toBe(true));
+    expect(calls.find((c) => c.url.includes("/review-batch"))?.body).toMatchObject({
+      add_tags: ["증거"],
+      targets: [{ collection: "files", locator: "/candidates/5" }],
+    });
+    expect([...useGridLocalStore.getState().selectedKeys]).toEqual(ticks);
+    fireEvent.keyDown(await openPrompt(6), { key: "Escape" });
+    expect([...useGridLocalStore.getState().selectedKeys]).toEqual(ticks);
+  });
+
   it("태그 opens a prompt and applies the typed tag to the selection", async () => {
     const { calls } = await renderFiles();
     rowAt(0).focus();

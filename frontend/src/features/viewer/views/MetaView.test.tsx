@@ -1,5 +1,6 @@
 import { cleanup, fireEvent, render, screen, waitFor, within } from "@testing-library/react";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
+import type { SourcePreview } from "../../../api/viewer";
 import type { GridRow } from "../../../contracts/collection";
 import { EMPTY_CATALOG_FOR_TESTS, setCatalog } from "../../flags/catalog";
 import { useGridLocalStore } from "../../grid/adapter";
@@ -8,6 +9,7 @@ import { evidenceInfo } from "../evidenceInfo";
 import { recordPivots } from "../pivots";
 import { EMPTY_META, EMPTY_RECORD } from "../testSupport";
 import { MetaView } from "./MetaView";
+import { FileFacts } from "./meta/fileFacts";
 import { RecordView } from "./RecordView";
 
 afterEach(cleanup);
@@ -346,6 +348,28 @@ describe("MetaView NTFS provenance (plan analysis-workbench-p1 U-P1-3)", () => {
     const link = screen.getByRole("button", { name: /NTFS 메타 분석 실행|실행/ });
     expect(link.getAttribute("data-command")).toBe("analysis.run.ntfs-meta");
     expect(screen.getByText("파일 시스템")).toBeTruthy();
+  });
+
+  it("a copy whose times in the evidence are not known says so and offers no time to pivot on", () => {
+    const metadata = {
+      path: "C:/out/a.db",
+      name: "a.db",
+      extension: ".db",
+      size: 1,
+      mime_type: "",
+      hashes: {},
+    };
+    const target = { ref: fileRow({}).ref, runId: "r1", sourcePath: "C:/out/a.db" };
+    const preview = { modified_at: 1798245951 } as SourcePreview;
+    render(
+      <FileFacts
+        target={target}
+        preview={preview}
+        metadata={{ ...metadata, created_at: null, modified_at: null, hash_status: "not-requested" }}
+      />,
+    );
+    expect(screen.getAllByText(/^알 수 없음/)).toHaveLength(2);
+    expect(document.body.textContent).not.toMatch(/\d{4}-\d{2}-\d{2}|±5분/);
   });
 
   it("after the join: file system, source image, MFT entry and NTFS times are listed", () => {

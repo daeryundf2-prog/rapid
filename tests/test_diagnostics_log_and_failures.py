@@ -23,9 +23,17 @@ from rapidtriage import cli
 from rapidtriage.api.app import create_app
 from rapidtriage.core import app_log, crash, failures
 from rapidtriage.core.archive_image import extract_archive_image_to_directory
+from rapidtriage.core.e01_extract_engine import (
+    E01_EXTRACT_SPACE_RESERVE_ERROR,
+    E01ExtractEngineError,
+)
 from rapidtriage.core.failures import explain_failure
 from rapidtriage.core.jobs import RunJobStore, RunRequest
 from rapidtriage.core.run import RunModeError
+from rapidtriage.core.run.input_preparation import (
+    image_extract_reporter,
+    prepare_run_input_root,
+)
 from rapidtriage.core.run.memory import MemoryCapExceeded
 from tests import crash_log_sandbox  # noqa: F401 - crash reports stay in a temp dir
 
@@ -253,6 +261,31 @@ class FailedRunTests(TempDirTestCase):
         text = log.read_text(encoding="utf-8")
         self.assertIn("Traceback (most recent call last)", text)
         self.assertIn("execute_run_request", text)
+
+    def test_an_image_taken_out_only_in_part_names_the_full_drive(self) -> None:
+        shown: dict[str, str] = {}
+        progress = mock.Mock(task_set_message=lambda _task, message, rows: shown.update(message=message))
+        report = image_extract_reporter(progress)
+        report({"files": 398, "bytes": 1 << 28, "disk_space_skips": 80811})
+        report.flush()
+        failure = failures.partial_result_failure([{"id": "image-extract", "status": "partial", **shown}])
+        self.assertIn("80,811개", failure["cause"])
+        self.assertIn("남은 공간이 모자라", failure["cause"])
+
+    def test_an_image_that_does_not_fit_on_the_drive_fails_as_a_full_drive(self) -> None:
+        image = self.base / "disk.E01"
+        image.write_bytes(b"synthetic")
+        full = E01ExtractEngineError("synthetic", reason=f"{E01_EXTRACT_SPACE_RESERVE_ERROR}: synthetic")
+        with (
+            mock.patch("rapidtriage.core.e01.extraction.native_e01_available", return_value=True),
+            mock.patch("rapidtriage.core.e01_native.extract_e01_native", side_effect=full),
+            mock.patch("rapidtriage.core.e01.extraction.extract_e01_external") as external,
+            self.assertRaises(RunModeError) as raised,
+        ):
+            prepare_run_input_root(image, input_kind=None, output_dir=self.base / "out")
+        self.assertEqual(explain_failure(raised.exception)["code"], failures.DISK_FULL)
+        self.assertIn("남은 공간이 부족합니다", str(raised.exception))
+        external.assert_not_called()
 
     def run_command(self, error: BaseException) -> tuple[int, str]:
         self.set_environment(RAPIDTRIAGE_TELEMETRY="off")

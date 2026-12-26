@@ -45,10 +45,9 @@ from .models import RunCreateRequest, RunOutputCheckRequest
 def checked_run_output_dir(output_dir: str | None, *, root: str, mode: str | None) -> str | None:
     """A run output folder inside ``RAPIDTRIAGE_ANALYSIS_OUTPUT_ROOTS`` and outside the evidence roots (422 otherwise; R1·R10).
 
-    ``None``/blank = the default folder next to the evidence: with
-    the list set, that default must lie inside it too (and not in an evidence
-    root), so the examiner is told to pick an output folder instead of the run
-    writing beside the evidence.
+    ``None``/blank = the default folder: with the list set, that default must
+    lie inside it too (and not in an evidence root), else the examiner is told
+    to pick an output folder.
     """
     if output_dir and output_dir.strip():
         return checked_output_path(output_dir, label="출력 폴더")
@@ -112,6 +111,7 @@ def run_output_check(request: RunOutputCheckRequest) -> OutputCheck:
         Path(explicit) if explicit else output_dir,
         allow_in_evidence=request.allow_output_in_evidence,
         read_only=request.read_only,
+        place=str(explicit) if explicit else f"{output_dir.parent} 아래 새 폴더",
     )
     # WHY: overwriting is no way out of a folder that holds another evidence source, so that reason comes first.
     used = None if checked.level == BLOCK else used_output_problem(explicit, overwrite=request.overwrite)

@@ -245,9 +245,8 @@ class ReviewMarkSubmissionTests(unittest.TestCase):
             self.assertEqual(bundle_report.count(note), 1, note)
         self.assertEqual(self.client.get(f"{self.base}/reviewer-bundle/file").status_code, 200)
 
-    def test_mark_without_citable_evidence_file_stops_report_and_bundle(self) -> None:
-        # Row 5 of the EventLog output is a logon-session row whose path is the
-        # input folder: there is no evidence file to hash for it.
+    def test_a_record_of_a_folder_is_in_the_report_and_a_missing_file_stops_it(self) -> None:
+        # Row 5 of the EventLog output is a logon-session row whose path is the input folder.
         mark = {
             **self.handle,
             "run_id": self.run_id,
@@ -259,19 +258,29 @@ class ReviewMarkSubmissionTests(unittest.TestCase):
         self.assertEqual(self.client.post("/api/case-db/review-batch", json=mark).status_code, 200)
         try:
             manifest = self.client.get(f"{self.base}/submission-manifest").json()
-            self.assertEqual(manifest["summary"]["report_candidate_count"], 11)
-            self.assertEqual(manifest["summary"]["missing_count"], 1)
-            self.assertEqual(manifest["skipped"][0]["reason"], "missing-or-not-file")
-            self.assertEqual(manifest["skipped"][0]["note"], "세션 행")
+            validate(manifest, load_schema("submission-manifest.schema.json"))
+            summary = manifest["summary"]
+            self.assertEqual((summary["report_candidate_count"], summary["missing_count"], summary["folder_item_count"]), (11, 0, 1))
+            (folder,) = [item for item in manifest["items"] if item["note"] == "세션 행"]
+            self.assertEqual((folder["evidence"]["entry_type"], folder["evidence"]["hashes"]), ("folder", {}))
             report = self.client.post(f"{self.base}/case-report", json={})
-            self.assertEqual(report.status_code, 409, report.text)
-            detail = report.json()["detail"]
-            self.assertIn("11건 중 1건", detail)
-            self.assertIn("세션 행", detail)
-            self.assertIn("파일이 아니거나 없음", detail)
-            bundle = self.client.post(f"{self.base}/reviewer-bundle", json={})
-            self.assertEqual(bundle.status_code, 409, bundle.text)
-            self.assertIn("세션 행", bundle.json()["detail"])
+            self.assertEqual(report.status_code, 200, report.text)
+            self.assertIn("세션 행", report.text)
+            self.assertIn("폴더 기록이라 해시를 계산할 내용이 없음", report.text)
+            self.assertEqual(self.client.post(f"{self.base}/reviewer-bundle", json={}).status_code, 200)
+
+            source = Path(next(item for item in manifest["items"] if item["evidence"]["hashes"])["evidence"]["path"])
+            gone = sum(item["evidence"]["path"] == str(source) for item in manifest["items"])
+            away = source.with_name("moved-away")
+            source.rename(away)
+            try:
+                for name in ("case-report", "reviewer-bundle"):
+                    refused = self.client.post(f"{self.base}/{name}", json={})
+                    self.assertEqual(refused.status_code, 409, refused.text)
+                    self.assertIn(f"11건 중 {gone}건", refused.json()["detail"])
+                    self.assertIn("파일이 아니거나 없음", refused.json()["detail"])
+            finally:
+                away.rename(source)
         finally:
             mark.update(include_in_report=False, note="", status="unreviewed")
             self.assertEqual(self.client.post("/api/case-db/review-batch", json=mark).status_code, 200)

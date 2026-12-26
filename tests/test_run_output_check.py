@@ -20,10 +20,11 @@ from rapidtriage.core.jobs import (
     RunJobStore,
     RunRequest,
     default_run_output_dir,
+    output_dirs,
 )
 from rapidtriage.core.run import RunModeError, output_check, run_triage_mode
 from rapidtriage.core.run.output_check import check_run_output
-from tests import no_browser  # noqa: F401
+from tests import crash_log_sandbox, no_browser  # noqa: F401
 
 TOKEN = "output-check-token-0123456789"
 GIB = 1024**3
@@ -85,10 +86,14 @@ class PlacementTests(OutputCheckCase):
         self.assertEqual(tree(self.base), self.before)
 
     def test_default_folders_are_outside_the_source(self) -> None:
-        self.assertEqual(
-            default_run_output_dir(self.source, "Fraud", run_id="r1"),
-            self.base / "압수물 #1 100%-rapidtriage-run-fraud-r1",
-        )
+        name = "압수물 #1 100%-rapidtriage-run-fraud-r1"
+        home = output_dirs.user_documents_dir()
+        self.assertEqual(default_run_output_dir(self.source, "Fraud", run_id="r1"), home / "RapidTriage" / name)
+        # WHY: evidence in the documents folder: its own folder and everything below take no results.
+        with mock.patch.object(output_dirs, "user_documents_dir", return_value=self.base):
+            self.assertEqual(default_run_output_dir(self.source, "fraud", run_id="r1").parent, default_app_data_dir() / "runs")
+            deeper = self.source / "docs" / "note.txt"
+            self.assertEqual(default_run_output_dir(deeper, "fraud").parent, self.base / "RapidTriage")
         drive = Path(self.base.anchor)
         output = default_run_output_dir(drive, "fraud", run_id="r1")
         self.assertEqual(output.parent, default_app_data_dir() / "runs")
@@ -100,6 +105,12 @@ class PlacementTests(OutputCheckCase):
         nested = self.source / "rapidtriage-run-fraud-abc"
         nested.mkdir()
         self.assertEqual(job.output_dir(), nested)
+
+    def test_a_queued_run_records_the_folder_it_writes_to(self) -> None:
+        with mock.patch.object(RunJobStore, "_execute", return_value={}):
+            job = RunJobStore().submit(RunRequest(root=str(self.source), mode="fraud"))
+        folder = output_dirs.user_documents_dir() / "RapidTriage" / f"{self.source.name}-rapidtriage-run-fraud-{job.run_id}"
+        self.assertEqual((job.request.output_dir, job.output_dir()), (str(folder), folder))
 
 
 class LevelTests(OutputCheckCase):
@@ -119,6 +130,30 @@ class LevelTests(OutputCheckCase):
             self.assertIn("쓸 수 없습니다", check.message)
         self.assertEqual(tree(self.base), self.before)
 
+    def test_the_folder_of_an_image_warns(self) -> None:
+        image = self.source / "disk.dd"
+        image.touch()
+        with self.disk(500 * GIB):
+            for output, level in ((self.source, "warn"), (self.source / "결과", "warn"), (self.base / "결과", "ok")):
+                check = check_run_output(image, output)
+                self.assertEqual((check.level, "증거 이미지가 있는 폴더 안" in check.message), (level, level == "warn"), output)
+
+    def test_an_image_wants_no_less_than_the_measured_results(self) -> None:
+        # E01 size, disk size and result size of the runs measured 2026-12-26 (GiB).
+        for size, media, results in ((12.6, 476.9, 46.8), (7.3, 20.0, 27.4), (0.07, 0.94, 0.08)):
+            for readable in (True, False):
+                handle = mock.MagicMock()
+                handle.__enter__.return_value = (mock.Mock(get_media_size=lambda media=media: int(media * GIB)), "ewf")
+                opened = {"return_value": handle} if readable else {"side_effect": output_check.NativeImageError("synthetic")}
+                with (
+                    self.subTest(size=size, readable=readable), self.disk(500 * GIB),
+                    mock.patch.object(output_check, "evidence_size_bytes", return_value=int(size * GIB)),
+                    mock.patch.object(output_check, "open_image_media", **opened),
+                ):
+                    wanted = output_check._wanted_free_bytes(self.base / "a.E01")
+                    self.assertGreaterEqual(wanted, (20 + results) * GIB)
+                    self.assertLessEqual(wanted, (20 + 1.6 * results + 1) * GIB)
+
     def test_a_path_too_long_for_the_results_is_refused_with_its_reason(self) -> None:
         too_long = OSError(22, "too long", None, 206) if os.name == "nt" else OSError(36, "too long")
         with self.disk(500 * GIB), mock.patch.object(Path, "mkdir", side_effect=too_long):
@@ -137,7 +172,7 @@ class LevelTests(OutputCheckCase):
             with self.disk(50 * GIB):
                 check = check_run_output(image, output)
                 self.assertEqual(check.level, "warn")
-                self.assertIn("84.0 GB 이상", check.message)
+                self.assertIn("116.0 GB 이상", check.message)
             with self.disk(20 * GIB):
                 check = check_run_output(image, output)
                 self.assertEqual(check.level, "block")
@@ -201,11 +236,16 @@ class ApiTests(OutputCheckCase):
         self.assertEqual(self.client.post("/api/runs", json=body).status_code, 409)
 
     def test_the_check_names_the_folder_and_leaves_nothing_behind(self) -> None:
+        parent = output_dirs.user_documents_dir() / "RapidTriage"
+        earlier = tree(parent)
         with self.disk(500 * GIB):
             default = self.check(mode="fraud", read_only=True)
             explicit = self.check(output_dir=str(self.base / "결과#1"))
         self.assertEqual(sorted(default), ["free_bytes", "level", "message", "output_dir", "total_bytes", "writable"])
-        self.assertEqual(default["output_dir"], str(self.base / "압수물 #1 100%-rapidtriage-run-fraud"))
+        self.assertEqual(default["output_dir"], str(default_run_output_dir(self.source.resolve(), "fraud")))
+        self.assertEqual(default["message"], f"{parent} 아래 새 폴더에 저장합니다. 남은 공간 500.0 GB, 권장 2.0 GB 이상.")
+        self.assertEqual(explicit["message"], f"{self.base / '결과#1'}에 저장합니다. 남은 공간 500.0 GB, 권장 2.0 GB 이상.")
+        self.assertEqual(tree(parent), earlier)
         self.assertEqual((default["level"], explicit["level"]), ("ok", "ok"))
         self.assertEqual(explicit["output_dir"], str(self.base / "결과#1"))
         self.assertEqual(self.check(output_dir=str(self.source / "out"))["level"], "block")

@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+import datetime as dt
 import hashlib
 import json
 import tempfile
@@ -10,12 +11,16 @@ from pathlib import Path
 
 from rapidtriage.core.case_report import build_case_report_markdown
 from rapidtriage.core.run_summary_file import recorded_path_here
+from rapidtriage.core.schema_validation import load_schema, validate
 from rapidtriage.core.silent_failure import (
     ARTIFACT_TARGET_RULES,
     _may_match,
     matches_any,
 )
-from rapidtriage.core.submission import build_submission_manifest
+from rapidtriage.core.submission import (
+    build_submission_manifest,
+    missing_submission_message,
+)
 
 
 class HeldItemTests(unittest.TestCase):
@@ -54,6 +59,23 @@ class HeldItemTests(unittest.TestCase):
         manifest = self.manifest(path, {"artifact_type": "zone-identifier", "path": path, "details": {"source_path": str(stream)}})
         (item,) = manifest["items"]
         self.assertEqual(item["evidence"]["hashes"]["sha256"], hashlib.sha256(b"[ZoneTransfer]").hexdigest())
+
+    def test_a_folder_record_is_carried_without_a_hash_and_the_other_items_stay(self) -> None:
+        folder = self.root / "Contoso.App_8wekyb3d8bbwe"
+        folder.mkdir()
+        for kind, shown in (("folder-modified", "2018-03-27"), (None, "분석한 사본의 수정 시각")):
+            with self.subTest(kind=kind):
+                details = {"modified_at": "2018-03-27T09:36:09+00:00", "timestamp": "2018-03-27T09:36:09+00:00",
+                           "package_name": folder.name, "source_path": str(folder), **({"timestamp_kind": kind} if kind else {})}
+                manifest = self.manifest(str(folder), {"artifact_type": "uwp-package", "path": str(folder), "details": details})
+                validate(manifest, load_schema("submission-manifest.schema.json"))
+                self.assertIsNone(missing_submission_message(manifest))
+                self.assertEqual((manifest["items"][0]["evidence"]["hashes"], manifest["summary"]["hashed_item_count"]), ({}, 0))
+                report = build_case_report_markdown(run_summary={}, case_payload={}, submission_manifest=manifest)
+                self.assertIn("폴더 기록이라 해시를 계산할 내용이 없음", report)
+                self.assertIn(shown, report)
+                self.assertEqual("복사할 때 바뀌었을 수 있어" in report, kind is None)
+                self.assertNotIn(f"{dt.datetime.now(dt.timezone.utc):%Y-%m-%d}T", report)
 
     def test_a_missing_mailbox_is_skipped_with_its_reason(self) -> None:
         path = f"{self.root / 'gone.pst'}::받은 편지함/1"

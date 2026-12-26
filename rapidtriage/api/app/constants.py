@@ -1,8 +1,5 @@
 from __future__ import annotations
 
-SQLITE_PREVIEW_EXTS = {".sqlite", ".sqlite3", ".db", ".db3"}
-
-
 SQLITE_HEADER = b"SQLite format 3\x00"
 
 

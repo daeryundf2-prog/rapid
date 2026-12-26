@@ -181,7 +181,7 @@ class OutputDirGuardTests(unittest.TestCase):
         # A run without an explicit folder keeps the per-run default folder.
         self.store._jobs["plain"] = RunJob(run_id="plain", request=RunRequest(root=str(self.base), mode="hacking"), status="failed")
         plain_retry = self.store.retry("plain")
-        self.assertIsNone(plain_retry.request.output_dir)
+        self.assertTrue(str(plain_retry.request.output_dir).endswith(f"-rapidtriage-run-hacking-{plain_retry.run_id}"))
         self.assertNotEqual(plain_retry.output_dir(), self.store.get("plain").output_dir())
 
     @unittest.skipUnless(HAS_FASTAPI, "fastapi is required")

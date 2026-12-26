@@ -274,6 +274,18 @@ function releaseWhenCursorMoves(judged: ReadonlySet<string>): void {
   keepSelection = stop;
 }
 
+/**
+ * WHY: a case DB on a slow disk answers after seconds. By then the examiner may have let the ticks go or chosen
+ * another evidence row; the cursor and the ticks put back late would be judged by the next key.
+ */
+function untouchedSinceNow(): () => boolean {
+  const { choices } = useJudgeCursor.getState();
+  const { selectedKeys } = useGridLocalStore.getState();
+  return () =>
+    useJudgeCursor.getState().choices === choices &&
+    useGridLocalStore.getState().selectedKeys === selectedKeys;
+}
+
 /** Said when the list stopped at its loaded end (more rows exist below). */
 export const UNLOADED_END = "불러온 마지막 행: 아래로 스크롤해 더 불러오기";
 
@@ -473,6 +485,7 @@ export async function runVerdict(
     ? (source?.patchRows?.(keys, optimisticPatch(action, options.tag)) ?? (() => {}))
     : () => {};
   const seen = replacementsOf(runId);
+  const untouched = untouchedSinceNow();
   let result: ApplyResult;
   try {
     result = await queued(runId, seen, () =>
@@ -483,7 +496,7 @@ export async function runVerdict(
     keepSelection?.();
     // The write failed: the selection and the cursor go back too, so the analyst retries the same
     // rows (review P3-3).
-    if (moves && mode !== "stay") {
+    if (moves && mode !== "stay" && untouched()) {
       if (scope.kind === "selection") source?.setSelection?.(selectedKeys);
       if (focusKey) source?.moveFocus?.({ key: focusKey, domFocus: !focusInViewer() });
     }
@@ -550,6 +563,7 @@ export async function undoLastVerdict(queryClient: QueryClient | null): Promise<
       return before ? restoredPatch(before, entry.action)(row) : row;
     }) ?? (() => {});
   const seen = replacementsOf(entry.runId);
+  const untouched = untouchedSinceNow();
   let kept: ReviewConflict[];
   try {
     ({ kept } = await queued(entry.runId, seen, () =>
@@ -563,9 +577,11 @@ export async function undoLastVerdict(queryClient: QueryClient | null): Promise<
   }
   // Back to the row that was judged, so the right key can follow at once.
   const { picked } = entry;
-  if (entry.focusKey && (!picked || picked.includes(entry.focusKey)))
-    source?.moveFocus?.({ key: entry.focusKey, domFocus: !focusInViewer() });
-  if (picked?.some((key) => source?.isShown?.(key))) source?.setSelection?.(picked);
+  if (untouched()) {
+    if (entry.focusKey && (!picked || picked.includes(entry.focusKey)))
+      source?.moveFocus?.({ key: entry.focusKey, domFocus: !focusInViewer() });
+    if (picked?.some((key) => source?.isShown?.(key))) source?.setSelection?.(picked);
+  }
   const undone = entry.before.length - kept.length;
   const text = [`되돌림: ${entry.label} ${undone.toLocaleString("ko-KR")}건`, keptByOthersText(kept)]
     .filter(Boolean)

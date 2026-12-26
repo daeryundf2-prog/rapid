@@ -269,8 +269,9 @@ export interface SourceMetadata {
   name: string;
   extension: string;
   size: number;
-  modified_at: string;
-  created_at: string;
+  /** `null`: a copy taken out of the evidence whose time there is not known. */
+  modified_at: string | null;
+  created_at: string | null;
   mime_type: string;
   hashes: { md5?: string; sha1?: string; sha256?: string };
   hash_status: "not-requested" | "computed" | string;

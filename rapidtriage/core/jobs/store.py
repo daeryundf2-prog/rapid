@@ -56,6 +56,7 @@ from .output_cache import (
 from .output_dirs import (
     _same_dir,
     confined_run_output_dir,
+    default_run_output_dir,
     fresh_retry_output_dir,
     imported_summary_path,
     imported_summary_sha256,
@@ -197,6 +198,9 @@ class RunJobStore:
         owner: str | None = None,
     ) -> RunJob:
         run_id = uuid.uuid4().hex[:12]
+        if not request.output_dir and request.root:
+            root = Path(request.approved_root or request.root).expanduser().resolve()
+            request = replace(request, output_dir=str(default_run_output_dir(root, request.mode, run_id=run_id)))
         job = RunJob(
             run_id=run_id,
             request=request,

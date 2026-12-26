@@ -130,8 +130,8 @@ describe("built-in commands", () => {
   it("register without key conflicts and explain why they are disabled", async () => {
     const client = { invalidateQueries: vi.fn() } as never;
     registerCommands([...appCommands(), ...navigateCommands(), ...caseCommands(client)]);
-    // WHY: one navigate command per COLLECTION_NODES entry that is not a stage's page (those are stage.*), plus tree.panel (N20 added user-activity/installed-programs rows); schema evidence: registry test count.
-    expect(getCommands("navigate")).toHaveLength(12);
+    // WHY: one navigate command per COLLECTION_NODES entry that is not a stage's page (those are stage.*), plus tree.panel and navigate.records-of-file (N20 added user-activity/installed-programs rows); schema evidence: registry test count.
+    expect(getCommands("navigate")).toHaveLength(13);
     expect(await runCommand("navigate.files")).toEqual({ ok: false, reason: NO_RUN_REASON });
     // No case open: the landing page mounts no viewer.
     expect(await runCommand("viewer.open")).toEqual({ ok: false, reason: "이 단계에는 뷰어가 없습니다" });

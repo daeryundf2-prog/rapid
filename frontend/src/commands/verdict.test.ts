@@ -4,6 +4,7 @@ import { makeRow } from "../features/grid/columns/common";
 import { type CursorRow, cursorPosition } from "../features/grid/cursorRow";
 import { rowFocusTarget } from "../features/grid/gridCommands";
 import { changedReviewFields, resetCaseDbHandles, restoredPatch } from "../features/grid/reviewActions";
+import { cursorChosen } from "../features/review/judgeCursor";
 import {
   type RowFocusRequest,
   type RowFocusResult,
@@ -327,6 +328,30 @@ describe("Z undo", () => {
       "excluded",
     )(row(1, { reviewStatus: "excluded", fields: { note: "y" } }));
     expect(after).toMatchObject({ reviewStatus: null, fields: { includeInReport: true, note: "y" } });
+  });
+});
+
+describe("an answer that comes after the examiner has gone on", () => {
+  it.each(["undo", "failed write"])("a late %s puts back neither the ticks nor the cursor", async (kind) => {
+    const pick = () => {
+      selected = [rows[0]?.rowKey ?? "", rows[1]?.rowKey ?? ""];
+      useAppStore.getState().setSelectedRows(selected);
+    };
+    pick();
+    if (kind === "undo") await runCommand("review.mark.relevant");
+    failBatch = kind !== "undo";
+    const late = runCommand(kind === "undo" ? "review.undo" : "review.mark.relevant");
+    const before = moves.length;
+    expect(selected).toEqual([]);
+    cursorChosen();
+    expect(
+      await late.then(
+        () => "ok",
+        () => "failed",
+      ),
+    ).toBeTruthy();
+    expect([selected, moves.length]).toEqual([[], before]);
+    expect(rows[0]?.reviewStatus ?? "unreviewed").toBe("unreviewed");
   });
 });
 

@@ -34,6 +34,7 @@ import {
   setViewerTarget,
   subscribeViewerAdapter,
 } from "../adapter";
+import { recordsKind } from "../fileKind";
 import { tabId } from "../ModeTabs";
 import { MODE_LABELS, MODE_ORDER } from "../modes";
 import { targetTitle } from "../targetTitle";
@@ -122,6 +123,15 @@ function windowCommands(post: (message: PopoutToMain) => void): Command[] {
       icon: "filter",
       disabledReason: () => (getViewerTarget()?.sourcePath ? undefined : "원본 파일 경로가 없는 행입니다."),
       run: () => post({ type: "command", id: "navigate.rows-for-source" }),
+    },
+    {
+      id: "navigate.records-of-file",
+      label: "이 파일에서 뽑은 기록 보기 (메인 창 목록)",
+      group: "navigate",
+      icon: "list",
+      disabledReason: () =>
+        recordsKind(getViewerTarget()?.sourcePath ?? "") ? undefined : "뽑은 기록 목록이 없는 파일입니다",
+      run: () => post({ type: "command", id: "navigate.records-of-file" }),
     },
     ...MODE_ORDER.map(
       (mode, index): Command => ({

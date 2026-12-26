@@ -158,7 +158,7 @@ function MessageList({
   focusRequest: number;
   onLeave: () => void;
 }) {
-  const { target, publishFocusedRow, requestFocus } = useViewerTarget();
+  const { publishFocusedRow, requestFocus } = useViewerTarget();
   const { timezone } = useTimezone();
   const scrollRef = useRef<HTMLDivElement | null>(null);
   const messages = conversation.messages;
@@ -200,6 +200,8 @@ function MessageList({
 
   const publish = (row: GridRow | undefined) => {
     if (!row || !runId) return;
+    // WHY: Alt+← can put another evidence row in the viewer than the one last chosen here; the next verdict goes to the viewer's.
+    const target = useAppStore.getState().viewerTarget;
     if (target?.runId === runId && encodeRowRef(target.ref) === encodeRowRef(row.ref)) return;
     publishFocusedRow(row, buildViewerTarget(runId, row));
   };
@@ -223,6 +225,8 @@ function MessageList({
   };
 
   const onKeyDown = (event: KeyboardEvent<HTMLDivElement>) => {
+    // WHY: Alt+arrow is the viewer's history; taken as a plain arrow it would put another evidence row in the viewer.
+    if (event.altKey) return;
     const index = Number(event.currentTarget.dataset.chatIndex ?? activeIndex);
     const page = Math.max(1, items.length - 2);
     const moves: Record<string, number> = {

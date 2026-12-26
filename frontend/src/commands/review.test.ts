@@ -124,6 +124,25 @@ describe("navigate.rows-for-source", () => {
   });
 });
 
+describe("navigate.records-of-file", () => {
+  it.each([
+    ["C:/e/Logs/System.evtx", "eventlog"],
+    ["C:/e/Recent/DemGun.lnk", "recent-files"],
+    ["C:/e/Prefetch/CMD.EXE-1.pf", "windows-prefetch"],
+    ["C:/e/config/SOFTWARE", "windows-registry"],
+    ["C:/e/a.exe", null],
+  ])("opens the records read out of %s", async (sourcePath, kind) => {
+    s().navigate({ runId: "r1", collection: "files" });
+    s().setViewerTarget({ ...target("/candidates/4"), sourcePath });
+    expect(await runCommand("navigate.records-of-file")).toEqual(
+      kind ? { ok: true } : { ok: false, reason: "뽑은 기록 목록이 없는 파일입니다" },
+    );
+    expect(s().route).toMatchObject(
+      kind ? { collection: "artifacts", kind, q: sourcePath } : { collection: "files" },
+    );
+  });
+});
+
 describe("viewerBridge", () => {
   it("syncs target and mode=, both ways", () => {
     s().navigate({ runId: "r1", collection: "files" });

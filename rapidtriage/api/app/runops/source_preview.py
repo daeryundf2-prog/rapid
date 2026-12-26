@@ -239,7 +239,7 @@ def build_source_preview(run_id: str, source_path: Path, *, max_chars: int = 200
     if mime_type.startswith("image/"):
         payload.update(build_image_preview(source_path, image_url=str(payload["download_url"]), run_id=run_id))
         return payload
-    if is_sqlite_candidate(source_path, suffix):
+    if is_sqlite_candidate(source_path):
         payload.update(build_sqlite_preview(source_path, run_id=run_id))
         return payload
     if suffix in {".json", ".jsonl", ".ndjson"}:

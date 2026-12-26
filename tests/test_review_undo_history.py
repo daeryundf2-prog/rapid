@@ -171,6 +171,28 @@ class ReviewUndoHistoryTests(unittest.TestCase):
         self.assertEqual((_row(self.path, "1")["status"], _row(self.path, "2")["status"]), ("needs-review", "relevant"))
         self.assertEqual(self._undo(3, "relevant")["marks"][0]["version"], 4)
 
+    def test_z_after_z_goes_back_one_verdict_at_a_time(self) -> None:
+        for status in ("excluded", "relevant", "needs-review"):
+            self._batch({}, status=status, reviewer="kim")
+        states = []
+        for expected, undone, status in ((3, 3, "relevant"), (4, 2, "excluded"), (5, 1, "unreviewed")):
+            self._batch({"expected_version": expected, "undo_of_version": undone}, status=status, reviewer="kim")
+            newest = self._entries()[0]
+            states.append((_row(self.path, "1")["status"], newest["undone_version"], newest["restored_version"]))
+        self.assertEqual(states, [("relevant", 3, 2), ("excluded", 2, 1), ("unreviewed", 1, None)])
+        for gone in (1, 2, 3):
+            with self.subTest(gone=gone), self.assertRaises(ReviewUndoVersionError):
+                self._batch({"undo_of_version": gone}, status="unreviewed", reviewer="kim")
+
+    def test_a_new_verdict_after_z_is_the_one_in_force(self) -> None:
+        for status in ("excluded", "relevant"):
+            self._batch({}, status=status, reviewer="kim")
+        self._undo(2, "excluded")
+        self._batch({}, status="needs-review", reviewer="lee")
+        with self.assertRaises(ReviewUndoVersionError):
+            self._batch({"undo_of_version": 1}, status="unreviewed", reviewer="kim")
+        self.assertEqual(_row(self.path, "1")["status"], "needs-review")
+
     def test_a_db_from_before_the_columns_reads_and_migrates(self) -> None:
         self._batch({}, status="relevant", reviewer="lee")
         with contextlib.closing(sqlite3.connect(self.path)) as connection:

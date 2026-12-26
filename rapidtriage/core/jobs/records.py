@@ -21,11 +21,10 @@ from ..run_summary_file import confine_imported_output_dir
 from .cancel_retry_evidence import cancellation_retry_assessment
 from .output_dirs import (
     declared_import_dir,
-    default_run_output_dir,
     imported_summary_path,
-    nested_run_output_dir,
     run_output_dir,
     summary_evidence_root,
+    unrecorded_run_output_dir,
 )
 from .profiles import (
     job_partial_output_policy,
@@ -266,9 +265,7 @@ class RunJob:
             return None
         try:
             root = Path(self.request.root).expanduser().resolve()
-            return nested_run_output_dir(root, self.request.mode, self.run_id) or default_run_output_dir(
-                root, self.request.mode, run_id=self.run_id
-            )
+            return unrecorded_run_output_dir(root, self.request.mode, self.run_id)
         except OSError:
             return None
 

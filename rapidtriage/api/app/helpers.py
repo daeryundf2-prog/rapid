@@ -70,7 +70,6 @@ from ...core.virtual_disk import is_virtual_disk_path, missing_virtual_disk_tool
 from .constants import (
     LOCAL_API_HOSTS,
     SQLITE_HEADER,
-    SQLITE_PREVIEW_EXTS,
 )
 
 
@@ -792,10 +791,8 @@ def is_probably_binary(source_path: Path, *, sample_size: int = 4096) -> bool:
     return control / len(sample) > 0.08
 
 
-def is_sqlite_candidate(path: Path, suffix: str | None = None) -> bool:
-    normalized_suffix = suffix if suffix is not None else path.suffix.lower()
-    if normalized_suffix not in SQLITE_PREVIEW_EXTS:
-        return False
+def is_sqlite_candidate(path: Path) -> bool:
+    # WHY: browsers and apps keep their databases without a file extension (Chrome ``History``, ``Cookies``, ``Web Data``).
     try:
         with path.open("rb") as handle:
             return handle.read(len(SQLITE_HEADER)) == SQLITE_HEADER
