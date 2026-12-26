@@ -87,7 +87,7 @@ def register_run_command(sub: argparse._SubParsersAction) -> None:
     run.add_argument("--max-file-count", type=int, default=0, help="Cap run docs/files candidates and copied files per extract stage (0 means unlimited)")
     run.add_argument("--memory-cap-bytes", type=int, default=0, help="Stop the run at safe stage boundaries if RSS exceeds this value (0 also honors RAPIDTRIAGE_MEMORY_CAP_BYTES when set)")
     run.add_argument("--e01-partition-start-sector", type=int, help="Use this mmls partition start sector for direct E01/Ex01 or raw/split recovery instead of the automatic recommendation")
-    run.add_argument("--overwrite", action="store_true", help="Allow extract stages to overwrite existing output files")
+    run.add_argument("--overwrite", action="store_true", help="Process into a folder that holds the results of an earlier run, and replace them. Without this or --resume such a folder is refused")
     run.add_argument(
         "--live-fingerprint-listing",
         action="store_true",

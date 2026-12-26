@@ -2,7 +2,9 @@
 
 from __future__ import annotations
 
+import contextlib
 import hashlib
+import io
 import json
 import tempfile
 import unittest
@@ -12,6 +14,7 @@ from unittest.mock import patch
 from rapidtriage.cli import main
 from rapidtriage.core.run import run_triage_mode
 from rapidtriage.core.run import stages as run_stages
+from rapidtriage.core.run.output_claim import used_output_problem
 from rapidtriage.core.run.profiles import RunModeError
 from tests.test_rapidtriage_run import build_run_fixture
 
@@ -34,11 +37,29 @@ class RunRerunOutputTests(unittest.TestCase):
     def run_cli(self, *extra: str) -> int:
         return main(["run", str(self.root), "--mode", "fraud", "--output-dir", str(self.out), *extra])
 
+    def test_the_results_of_an_earlier_run_are_not_replaced_unasked(self) -> None:
+        build_run_fixture(self.root)
+        self.assertEqual(self.run_cli(), 0)
+        for interrupted in (False, True):
+            with self.subTest(interrupted=interrupted):
+                if interrupted:
+                    (self.out / "rapidtriage-run-summary.json").unlink()
+                before = {path: path.read_bytes() for path in self.out.rglob("*") if path.is_file()}
+                error = io.StringIO()
+                with contextlib.redirect_stderr(error), self.assertRaises(SystemExit) as stopped:
+                    self.run_cli()
+                self.assertEqual(stopped.exception.code, 2)
+                for part in (str(used_output_problem(self.out)), "--resume", "--output-dir", "--overwrite"):
+                    self.assertIn(part, error.getvalue())
+                self.assertEqual({path: path.read_bytes() for path in self.out.rglob("*") if path.is_file()}, before)
+                self.assertEqual(self.run_cli("--resume"), 0)
+        self.assertEqual(self.run_cli("--overwrite"), 0)
+
     def test_a_rebuilt_extract_manifest_lists_fresh_copies_and_the_earlier_ones_move_aside(self) -> None:
         build_run_fixture(self.root)
         self.assertEqual(self.run_cli("--extract"), 0)
         first = {name: read_json(self.out / name / MANIFEST) for name in ("docs-extract", "files-extract")}
-        self.assertEqual(self.run_cli("--extract"), 0)
+        self.assertEqual(self.run_cli("--extract", "--overwrite"), 0)
         for name, earlier in first.items():
             with self.subTest(name):
                 again = read_json(self.out / name / MANIFEST)
@@ -82,7 +103,7 @@ class RunRerunOutputTests(unittest.TestCase):
             return original(path, target)
 
         with patch.object(Path, "rename", in_use):
-            self.assertEqual(self.run_cli(), 0)
+            self.assertEqual(self.run_cli("--overwrite"), 0)
         steps = {step["name"]: step for step in read_json(self.out / "rapidtriage-run-summary.json")["steps"]}
         for name, data in earlier.items():
             with self.subTest(name):

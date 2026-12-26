@@ -46,7 +46,7 @@ from ..core.run import (
     run_tool_build_identity,
     run_triage_mode,
 )
-from ..core.run.output_claim import holds_run_results
+from ..core.run.output_claim import holds_run_results, used_output_problem
 from ..core.run.plan import (
     ControlFileError,
     PlanTargetError,
@@ -708,6 +708,11 @@ def _run_from_arguments(args: argparse.Namespace, parser: argparse.ArgumentParse
                     "이어서 처리하지 않고 멈췄습니다. 바뀐 것은 없습니다. "
                     f'그 결과를 이어서 처리하려면 --output-dir "{earlier}"를 붙이고, 새로 처리하려면 --resume을 빼고 실행하세요.'
                 )
+        used = None if args.resume or args.overwrite or getattr(args, "replay_of", None) else used_output_problem(output_dir)
+        if used:
+            parser.error(
+                f"{used} 이어서 처리하려면 --resume을, 다른 폴더에 처리하려면 --output-dir을, 지워도 되면 --overwrite를 붙이세요."
+            )
         source_image = getattr(args, "source_image_record", None)
         if source_image is None and getattr(args, "source_image", None):
             image = resolved_path(args.source_image)
