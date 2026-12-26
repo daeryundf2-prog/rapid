@@ -11,7 +11,12 @@ from pathlib import Path
 from ...files import CATEGORY_RULES
 from ..query import Group, Node, Not, QueryError, Term, Value, validate_regex
 from ..regex_guard import GuardedRegex
-from ..row_values import unindexed_value_note
+from ..row_values import (
+    FILE_HASH_FIELD,
+    FILE_SUBJECT_TYPE_SUFFIXES,
+    WHOLE_FILE_KINDS,
+    unindexed_value_note,
+)
 from ..schema import TOKENIZER_TRIGRAM
 from ..textutil import HASH_LENGTHS, Zone, fold, nfc, normalize_hash, path_key
 from ..zone import offset_sql
@@ -569,6 +574,35 @@ class Compiler:
         if alias is None:
             return None
         return self.group_in("h.doc_id", f"search_hash h JOIN {alias}.hash_entry s ON s.algorithm = h.algorithm AND s.value = h.value", "1")
+
+    def hidden_clause(self, hashset_ids: Sequence[str]) -> str | None:
+        """Rows to hide: those with a hash of the lists, and those of a whole file (same path) with a row that has its hash."""
+        own = [sql for item in hashset_ids if (sql := self.hashset_clause(item, 0, missing_ok=True)) is not None]
+        if not own:
+            return None
+        aliases = list(dict.fromkeys(self.ctx.attached[item] for item in hashset_ids if item in self.ctx.attached))
+
+        def listed(algorithm: str, value: str) -> str:
+            return " OR ".join(f"EXISTS (SELECT 1 FROM {alias}.hash_entry s WHERE s.algorithm = {algorithm} AND s.value = {value})" for alias in aliases)
+
+        kinds = ", ".join(repr(kind) for kind in sorted(WHOLE_FILE_KINDS))
+        whole_file = f"d.collection IN ('docs', 'files') OR d.artifact_type = 'ocr-batch-row' OR (d.collection = 'artifacts' AND (d.kind IN ({kinds})"
+        if self.ctx.connection.execute("SELECT 1 FROM sqlite_master WHERE name = 'search_doc_file_path'").fetchone():
+            # WHY: evidence like a mailbox or a hive shares its path with thousands of rows; without that index each would read all others.
+            types = "".join(f" OR d.artifact_type GLOB '*{suffix}'" for suffix in FILE_SUBJECT_TYPE_SUFFIXES)
+            whole_file += f" OR d.kind = 'email'{types}"
+        algorithm = " ".join(f"WHEN {length} THEN '{name}'" for length, name in HASH_LENGTHS.items())
+        # WHY: format of a ``file_hash`` field: the path, a line break and the digest; the range holds the digests of one path.
+        # The lookups by path stay correlated in both modes, so a page does not read a whole NSRL list again per chunk.
+        same_file = (
+            f"d.path != '' AND ({whole_file}))) AND ("
+            "EXISTS (SELECT 1 FROM search_doc f WHERE f.collection = 'files' AND f.path_fold = d.path_fold AND f.path = d.path "
+            f"AND EXISTS (SELECT 1 FROM search_hash h WHERE h.doc_id = f.doc_id AND ({listed('h.algorithm', 'h.value')}))) "
+            f"OR EXISTS (SELECT 1 FROM search_field h WHERE h.name = '{FILE_HASH_FIELD}' "
+            "AND h.value_fold >= d.path || char(10) AND h.value_fold < d.path || char(11) "
+            f"AND ({listed(f'CASE length(h.value_fold) - length(d.path) - 1 {algorithm} END', 'substr(h.value_fold, length(d.path) + 2)')})))"
+        )
+        return " OR ".join(f"({sql})" for sql in (*own, same_file))
 
     def field_hashset(self, term: Term, value: Value, negated: bool) -> tuple[str, list[object]]:
         parts: list[str] = []

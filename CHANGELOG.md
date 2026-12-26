@@ -1068,6 +1068,10 @@
 
 ### Fixed
 
+- The comparison of cases counts a record once when its evidence was processed again, also when a newer version
+  wrote the record differently, and a masked value once per record. The media and time sections of the case report
+  leave such repeated rows out too. Hiding known-good files in the search (a hash list or the list given at
+  processing) also hides the document, mail, media, OCR and metadata rows of the same file, in results and counts.
 - Results without a chosen output folder go under the case folder, else under `Documents\RapidTriage` of
   the user, no longer beside the evidence. The dialog names the folder and its free space before the
   start, and warns when the folder of an image file is chosen. The command line follows the same rule;

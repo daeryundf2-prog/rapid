@@ -16,6 +16,7 @@ from rapidtriage.core.files.known_good import (
     parse_known_good_hash_feed,
 )
 from rapidtriage.core.hash_cache import reset_hash_cache
+from rapidtriage.core.run import run_triage_mode
 from rapidtriage.core.search import run_unified_search
 from rapidtriage.core.search_index.hashsets import create_hash_set
 
@@ -393,6 +394,78 @@ class FileKnownGoodSuppressionTests(unittest.TestCase):
         profile = hidden["known_good_search_suppression_profile"]
         self.assertTrue(profile["hide_known_good"])
         self.assertEqual(profile["suppressed_previews"][0]["title"], "known-good-note.txt")
+
+
+class KnownGoodRowsOfRunSearchTests(unittest.TestCase):
+    """Hiding known-good files in the search of a run hides every row that stands for such a file."""
+
+    @classmethod
+    def setUpClass(cls) -> None:
+        temporary = tempfile.TemporaryDirectory()
+        cls.addClassCleanup(temporary.cleanup)
+        cls.base = Path(temporary.name)
+        cls.root = cls.base / "case"
+        cls.root.mkdir()
+        (cls.root / "a-good.txt").write_text("needle in a system text", encoding="utf-8")
+        (cls.root / "b-good.eml").write_text(
+            "From: a@x.example\nTo: b@y.example\nSubject: needle\nDate: Mon, 01 Jan 2024 00:00:00 +0000\n\nneedle\n", encoding="utf-8"
+        )
+        with zipfile.ZipFile(cls.root / "c-good.docx", "w") as archive:
+            archive.writestr("word/document.xml", "<w:document xmlns:w='x'><w:body><w:p><w:r><w:t>needle</w:t></w:r></w:p></w:body></w:document>")
+            archive.writestr("docProps/core.xml", "<cp:coreProperties xmlns:cp='c' xmlns:dc='d'><dc:creator>needle</dc:creator></cp:coreProperties>")
+        cls.feed = cls.base / "feed.txt"
+        cls.feed.write_text("\n".join(hashlib.sha256(path.read_bytes()).hexdigest() for path in cls.root.iterdir()), encoding="utf-8")
+        (cls.root / "z-other.txt").write_text("needle in another text", encoding="utf-8")
+        reset_hash_cache()
+        cls.summary = run_triage_mode(cls.root, mode="fraud", output_dir=cls.base / "out", known_good_hash_feeds=[cls.feed])
+
+    def search(self, summary: dict[str, object] | None = None, **options: object) -> dict[str, object]:
+        return run_unified_search(summary or self.summary, ["needle"], include_ocr=False, **options)
+
+    def test_documents_mails_and_metadata_of_a_known_good_file_are_hidden(self) -> None:
+        for use_case_db, backend in ((True, "fts"), (False, "scan")):
+            with self.subTest(backend=backend):
+                shown = self.search(use_case_db=use_case_db)
+                hidden = self.search(use_case_db=use_case_db, hide_known_good=True)
+                self.assertEqual((shown["backend"], hidden["backend"]), (backend, backend))
+                self.assertEqual({match["source"] for match in shown["matches"]}, {"documents", "artifacts", "timeline"})
+                self.assertEqual([(match["source"], Path(match["path"]).name) for match in hidden["matches"]], [("documents", "z-other.txt")])
+                left_out = len(shown["matches"]) - 1
+                self.assertGreaterEqual(left_out, 6)
+                self.assertEqual(shown["summary"]["known_good_match_count"], left_out)
+                self.assertEqual(shown["summary"]["known_good_suppressed_count"], 0)
+                self.assertEqual(hidden["summary"]["known_good_suppressed_count"], left_out)
+                previews = hidden["known_good_search_suppression_profile"]["suppressed_previews"]
+                self.assertEqual(len(previews), left_out)
+                self.assertEqual({(row["known_good_status"], row["known_good_match"]["algorithm"]) for row in previews}, {("known-good-feed-match", "sha256")})
+
+    def test_the_limit_counts_only_the_rows_that_are_shown(self) -> None:
+        for use_case_db in (True, False):
+            with self.subTest(use_case_db=use_case_db):
+                result = self.search(use_case_db=use_case_db, hide_known_good=True, limit=1, sources=["documents"])
+                self.assertEqual([Path(match["path"]).name for match in result["matches"]], ["z-other.txt"])
+                self.assertFalse(result["truncated"])
+
+    def test_files_that_the_run_itself_left_out_are_known_good_too(self) -> None:
+        reset_hash_cache()
+        summary = run_triage_mode(
+            self.root, mode="fraud", output_dir=self.base / "out-hidden", known_good_hash_feeds=[self.feed], hide_known_good=True
+        )
+        result = self.search(summary, hide_known_good=True)
+        self.assertEqual([Path(match["path"]).name for match in result["matches"]], ["z-other.txt"])
+        self.assertEqual(result["warnings"], [])
+        files = Path(summary["outputs"]["files"])
+        payload = json.loads(files.read_text(encoding="utf-8"))
+        payload["known_good_suppression_profile"]["suppressed_count"] = 205
+        files.write_text(json.dumps(payload), encoding="utf-8")
+        warnings = self.search(summary, hide_known_good=True, use_case_db=False)["warnings"]
+        self.assertEqual([warning for warning in warnings if "정상 파일" in warning and "202개" in warning], warnings)
+
+    def test_a_run_without_a_known_good_list_hides_nothing(self) -> None:
+        summary = run_triage_mode(self.root, mode="fraud", output_dir=self.base / "out-plain")
+        result = self.search(summary, hide_known_good=True)
+        self.assertEqual(result["summary"]["known_good_suppressed_count"], 0)
+        self.assertEqual(len(result["matches"]), len(self.search()["matches"]))
 
 
 if __name__ == "__main__":

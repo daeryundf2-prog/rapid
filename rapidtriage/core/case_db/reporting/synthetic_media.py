@@ -15,6 +15,7 @@ from ..helpers import (
     stable_payload_sha256,
 )
 from ..schema import artifact_data_select_sql, artifact_row_data_json
+from ..superseded import EvidenceImports, whole_imports_sql
 
 
 def build_synthetic_media_summary(
@@ -26,15 +27,20 @@ def build_synthetic_media_summary(
     Scores are prioritization signals only: this summary orders review work and
     must never be presented as proof that media is or is not synthetic.
     """
+    whole, params = whole_imports_sql(connection, case_id, "artifact")
     rows = connection.execute(
         f"""
-        SELECT citation_id, artifact_type, {artifact_data_select_sql(connection)}
+        SELECT citation_id, evidence_source_id, artifact_type, {artifact_data_select_sql(connection)},
+            (SELECT normalized_path FROM file_record WHERE file_record.id = artifact.file_record_id) AS linked_file
         FROM artifact
-        WHERE case_id = ? AND artifact_type LIKE 'synthetic-media-%'
+        WHERE case_id = ? AND artifact_type LIKE 'synthetic-media-%'{whole}
         ORDER BY id ASC
         """,
-        (case_id,),
+        (case_id, *params),
     ).fetchall()
+    imports = EvidenceImports(connection, case_id)
+    if imports:
+        rows = imports.once(rows, lambda row: (row["artifact_type"], imports.artifact_place(row, artifact_row_data_json(row))))
     artifact_type_counts: dict[str, int] = {}
     band_counts: dict[str, int] = {}
     scan_status_counts: dict[str, int] = {}

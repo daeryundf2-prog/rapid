@@ -2,7 +2,8 @@
 
 A resumed run whose outputs changed (rules, mode, program version) is imported next to its earlier import. Only a
 row whose every stored value is the same in the later import is recorded here, one for one, and the case search
-leaves it out. A row that differs in anything stays: shown twice is better than not shown. Nothing is deleted.
+leaves it out; which file record it is linked to does not count when it names its file itself. A row that differs in
+anything else stays: shown twice is better than not shown. Nothing is deleted.
 """
 
 from __future__ import annotations
@@ -10,12 +11,16 @@ from __future__ import annotations
 import json
 import sqlite3
 from collections import Counter
-from collections.abc import Iterator
+from collections.abc import Callable, Iterator, Mapping, Sequence
+from typing import TypeVar
 
-from .helpers import stable_payload_sha256
-from .schema import artifact_data_select_sql, artifact_row_data_json
+from ..evidence_text import path_key
+from .helpers import SHARED_DETAILS_KEY, stable_payload_sha256
+from .run_attribution import replaced_stopped_imports
+from .schema import artifact_data_select_sql, artifact_row_data_json, list_tables
 
 SUPERSEDED_TABLE = "superseded_row"
+_Row = TypeVar("_Row", bound=Mapping[str, object] | sqlite3.Row)
 _FILE_PATH = "COALESCE(f.normalized_path, '') AS linked_file"
 _FILE_JOIN = "LEFT JOIN file_record f ON f.id = r.file_record_id"
 # WHY: ids, citations and import times differ between two imports of one evidence row; every other column is compared.
@@ -29,6 +34,82 @@ def has_superseded_rows(connection: sqlite3.Connection) -> bool:
     return connection.execute(
         "SELECT 1 FROM sqlite_master WHERE type = 'table' AND name = ?", (SUPERSEDED_TABLE,)
     ).fetchone() is not None
+
+
+def whole_imports_sql(connection: sqlite3.Connection, case_id: str, table: str) -> tuple[str, list[object]]:
+    """``(" AND …", parameters)`` that leave out the rows of stopped imports which a later whole import replaced."""
+    if not {"evidence_source", "audit_event"} <= set(list_tables(connection)):
+        return "", []
+    replaced = replaced_stopped_imports(connection, case_id)[0]
+    if not replaced:
+        return "", []
+    return f" AND COALESCE({table}.evidence_source_id, -1) NOT IN (SELECT value FROM json_each(?))", [json.dumps(replaced)]
+
+
+class EvidenceImports:
+    """The evidence that a case holds more than one import of (false when there is none), to count its records once."""
+
+    def __init__(self, connection: sqlite3.Connection, case_id: str) -> None:
+        imports: dict[str, list[int]] = {}
+        self._stages: dict[int, str] = {}
+        rows = (
+            connection.execute(
+                "SELECT id, original_path, staged_path FROM evidence_source WHERE case_id = ? AND original_path <> '' ORDER BY id", (case_id,)
+            )
+            if "evidence_source" in list_tables(connection)
+            else ()
+        )
+        for source_id, path, stage in rows:
+            imports.setdefault(str(path), []).append(int(source_id))
+            self._stages[int(source_id)] = path_key(str(stage or "")).rstrip("/")
+        self.first = {source_id: found[0] for found in imports.values() if len(found) > 1 for source_id in found}
+
+    def __bool__(self) -> bool:
+        return bool(self.first)
+
+    def place(self, source_id: int | None, path: str) -> str:
+        """Where ``path`` lies in the evidence: each output folder can hold its own extracted copy of an image."""
+        key, stage = path_key(path), self._stages.get(source_id or 0, "")
+        return key[len(stage) :] if stage and key.startswith(f"{stage}/") else key
+
+    def artifact_place(self, row: sqlite3.Row, text: str) -> str:
+        """The place of the file an artifact row (with ``linked_file``) was read from, by the path in its data."""
+        # WHY: provenance: the file list of a run depends on its mode, so two imports of one record can name different file
+        # records or none; the path the collector wrote stays the same.
+        try:
+            path = artifact_path(json.loads(text))
+        except ValueError:
+            path = ""
+        return self.place(row["evidence_source_id"], path or str(row["linked_file"] or ""))
+
+    def once(self, rows: Sequence[_Row], key: Callable[[_Row], tuple[object, ...]]) -> list[_Row]:
+        """``rows`` with each record that several imports gave kept once, from the latest of them (records are the same
+        when ``key`` is; what one import holds three times stays three times)."""
+        seen: Counter[tuple[object, ...]] = Counter()
+        latest: dict[tuple[object, ...], int] = {}
+        records: list[tuple[int, tuple[object, ...]] | None] = []
+        for row in rows:
+            source_id = row["evidence_source_id"]
+            if source_id not in self.first:
+                records.append(None)
+                continue
+            held = key(row)
+            seen[(source_id, held)] += 1
+            record = (self.first[source_id], held, seen[(source_id, held)])
+            latest[record] = max(source_id, latest.get(record, 0))
+            records.append((source_id, record))
+        return [row for row, item in zip(rows, records, strict=True) if item is None or latest[item[1]] == item[0]]
+
+
+def artifact_path(data: object) -> str:
+    """The evidence path in the stored data of an artifact row."""
+    if not isinstance(data, Mapping):
+        return ""
+    path = data.get("path")
+    for name in ("details", SHARED_DETAILS_KEY):
+        details = data.get(name)
+        path = path or (details.get("source_path") if isinstance(details, Mapping) else None)
+    return str(path or "")
 
 
 def record_superseded_rows(connection: sqlite3.Connection, case_id: str, current: int) -> int:
@@ -81,6 +162,13 @@ def _row_digests(connection: sqlite3.Connection, table: str, source_id: int) -> 
         values = {name: row[name] for name in row.keys() if name not in {"row_id", "data_json", "data_blob", "data_codec"}}
         if table == "artifact":
             values["data"] = _artifact_data(artifact_row_data_json(row))
+            named = artifact_path(values["data"])
+        else:
+            named = str(row["target"] or "") if table == "event" else ""
+        # WHY: provenance: a run's mode decides which files its list holds, so the linked file record tells two rows apart only
+        # when the row does not name its file itself, or names one whose text can stand for another (a lone surrogate).
+        if named and "\\" not in values.get("linked_file", ""):
+            values.pop("linked_file", None)
         yield int(row["row_id"]), stable_payload_sha256(values)
 
 

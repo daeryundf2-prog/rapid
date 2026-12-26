@@ -31,6 +31,7 @@ from .row_values import (
     doc_time,
     target_path,
     walk_values,
+    whole_file_hashes,
 )
 from .textutil import fold, normalize_hash
 
@@ -88,6 +89,7 @@ def _base_doc(ctx: BuildContext, kind: str, record_index: int, row: Mapping[str,
         doc.sig_mismatch = 1
     include_source = kind in FILE_SUBJECT_KINDS or lowered.endswith(FILE_SUBJECT_TYPE_SUFFIXES)
     _collect_hashes(details, doc, include_source=include_source)
+    doc.file_hashes = whole_file_hashes(kind, details, raw_path, include_source=include_source)
     if not include_source and (kind in CONTAINER_KINDS or artifact_type in CONTAINER_TYPES):
         doc.text_path = False
     doc.times = list(ctx.timeline.get((f"artifacts_{kind}", record_index), ()))

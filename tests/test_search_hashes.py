@@ -33,7 +33,7 @@ from rapidtriage.core.search_index.hashsets import (
 )
 from rapidtriage.core.search_index.schema import INDEX_FILE_NAME
 from rapidtriage.core.search_index.textutil import normalize_hash
-from tests.search_index_fixture import build_fixture_run, write_kind
+from tests.search_index_fixture import build_fixture_run, write_analysis, write_kind
 
 FILE_COUNT = 5000
 
@@ -256,6 +256,183 @@ class MediaHashCoverageTests(unittest.TestCase):
         self.assertEqual(item["count"], 0)
         self.assertEqual(item["media_missing_hash_counts"], {"sha1": 2})
         self.assertIn("2건", " ".join(item["warnings"]))
+
+
+class HiddenFileRowsTests(unittest.TestCase):
+    """Hiding a hash list hides every row that stands for one of its files, in each way a search is answered."""
+
+    def setUp(self) -> None:
+        temp = tempfile.TemporaryDirectory()
+        self.addCleanup(temp.cleanup)
+        base = Path(temp.name)
+        env = mock.patch.dict(os.environ, {DATA_DIR_ENV: str(base / "data")})
+        env.start()
+        self.addCleanup(env.stop)
+        fixture = build_fixture_run(base)
+        evidence, summary, run = fixture["evidence"], fixture["summary"], fixture["run_dir"]
+        good = [str(evidence / f"good{index}.txt") for index in range(6)]
+        other, member, message, picture = (str(evidence / name) for name in ("other.txt", "good0.zip::in.txt", "good1.txt.lnk", "good.png"))
+        files_path, docs_path = Path(summary["outputs"]["files"]), Path(summary["outputs"]["docs"])
+        files, docs = json.loads(files_path.read_text(encoding="utf-8")), json.loads(docs_path.read_text(encoding="utf-8"))
+        rows = [{"path": path, "name": Path(path).name, "categories": ["documents"], "hashes": _hashes(path)} for path in (*good, other, picture)]
+        files["candidates"].extend(rows)
+        docs["candidates"].extend({"path": path, "kind": "txt", "text_status": "ok"} for path in (*good, other, member))
+        files_path.write_text(json.dumps(files), encoding="utf-8")
+        docs_path.write_text(json.dumps(docs), encoding="utf-8")
+        for path in (*good, other):
+            Path(path).write_text("hiddenword in a text", encoding="utf-8")
+        write_analysis(run, "20251014T000000-bbbbbbbb", "ocr-batch", [
+            {"artifact_type": "ocr-batch-row", "path": picture, "details": {"source_path": picture, "text": "hiddenword in a picture"}},
+        ])
+        summary["outputs"]["artifacts_media-image"] = str(write_kind(run, "media-image", [
+            {"artifact_type": "media-image", "path": picture, "details": {"software": "hiddenword", "hashes": {"sha256": _hashes(picture)["sha256"]}}},
+        ]))
+        summary["outputs"]["artifacts_recent-files"] = str(write_kind(run, "recent-files", [
+            {"artifact_type": "recent-shortcut", "path": message, "details": {"target_path": good[1], "description": "hiddenword"}},
+            {"artifact_type": "recent-shortcut", "path": good[2], "details": {"description": "hiddenword"}},
+        ]))
+        build_search_index(run, summary, run_id="hide")
+        self.index, self.meta = run / INDEX_FILE_NAME, index_meta(run / INDEX_FILE_NAME)
+        self.good, self.other, self.picture = good, other, picture
+        # WHY: NSRL lists give MD5 and SHA-1 only; the media row above holds a SHA-256.
+        listed = "\n".join(_hashes(path)["md5"] for path in (*good, picture))
+        self.hidden = SearchOptions(hide_hashsets=[create_hash_set(name="정상", label="known-good", data=listed.encode())["id"]])
+
+    def query(self, q: str, options: SearchOptions, **request: object) -> dict[str, object]:
+        return run_query(
+            self.index, self.meta, QueryRequest(q=q, options=options, **request), budget=Budget(15), hashset_resolver=hash_set_path
+        )
+
+    def shown(self, q: str, options: SearchOptions, **request: object) -> list[tuple[str, str]]:
+        return sorted((str(row["artifact_type"]), Path(str(row["path"]).replace("\\", "/")).name) for row in self.query(q, options, **request)["rows"])
+
+    def test_the_rows_of_a_listed_file_are_hidden_in_every_kind_of_query(self) -> None:
+        kept = [("document-txt", "other.txt"), ("recent-shortcut", "good1.txt.lnk"), ("recent-shortcut", "good2.txt")]
+        for q in ("hiddenword", "re:/hidden[w]ord/", "hiddenword OR path:*nowhere*"):
+            for aggregates in (True, False):
+                for collapse in (True, False):
+                    with self.subTest(q=q, aggregates=aggregates, collapse=collapse):
+                        everything = self.shown(q, SearchOptions(), aggregates=aggregates, collapse=collapse)
+                        self.assertEqual(len(everything), 7 + 2 + 2)
+                        self.assertEqual(self.shown(q, self.hidden, aggregates=aggregates, collapse=collapse), kept)
+
+    def test_the_total_the_counts_and_the_facets_leave_the_hidden_rows_out(self) -> None:
+        result = self.query("hiddenword", self.hidden)
+        self.assertEqual((result["page"]["total"], result["page"]["total_exact"]), (3, True))
+        self.assertEqual(sum(item["count"] for item in result["facets"]["collection"]), 3)
+        counted = run_count(
+            self.index, self.meta, [{"q": "hiddenword"}, {"q": "in:docs hiddenword"}], self.hidden, offset=0, budget=Budget(15),
+            hashset_resolver=hash_set_path,
+        )
+        self.assertEqual([item["count"] for item in counted["items"]], [3, 1])
+
+    def test_paging_gives_each_row_that_is_not_hidden_once(self) -> None:
+        for sort in ("relevance", "path"):
+            names: list[str] = []
+            cursor = None
+            while True:
+                page = self.query("hiddenword", self.hidden, limit=1, sort=sort, aggregates=False, cursor=cursor)
+                names.extend(Path(str(row["path"]).replace("\\", "/")).name for row in page["rows"])
+                cursor = page["page"]["next_cursor"]
+                if cursor is None:
+                    break
+            self.assertEqual(sorted(names), ["good1.txt.lnk", "good2.txt", "other.txt"])
+
+    def test_a_document_inside_a_listed_archive_and_the_find_condition_keep_their_rows(self) -> None:
+        self.assertEqual(self.shown("path:*good0.zip*", self.hidden), [("document-txt", "good0.zip::in.txt")])
+        found = self.shown(f"hashset:{self.hidden.hide_hashsets[0]}", SearchOptions())
+        self.assertEqual(found, sorted([("file-candidates", f"good{index}.txt") for index in range(6)] + [("file-candidates", "good.png")]))
+
+
+class HashOfAnyRowOfTheFileTests(unittest.TestCase):
+    """A list hides a whole file whichever of its rows holds the hash; the hash of something inside a file does not."""
+
+    def setUp(self) -> None:
+        temp = tempfile.TemporaryDirectory()
+        self.addCleanup(temp.cleanup)
+        base = Path(temp.name)
+        env = mock.patch.dict(os.environ, {DATA_DIR_ENV: str(base / "data")})
+        env.start()
+        self.addCleanup(env.stop)
+        fixture = build_fixture_run(base)
+        evidence, summary, run = fixture["evidence"], fixture["summary"], fixture["run_dir"]
+        self.path = {name: str(evidence / name) for name in ("portrait.jpg", "twin.JPG", "twin.jpg", "mail.eml", "app.pf", "pack.zip", "notes.sqlite")}
+        files_path, docs_path = Path(summary["outputs"]["files"]), Path(summary["outputs"]["docs"])
+        files, docs = json.loads(files_path.read_text(encoding="utf-8")), json.loads(docs_path.read_text(encoding="utf-8"))
+        files["inventory"].extend({"path": path, "name": Path(path).name} for path in self.path.values())
+        files["inventory"][-2]["hashes"] = _hashes("pack.zip")
+        files["inventory"][-3]["hashes"] = {"md5": _hashes("app.pf")["md5"]}
+        inside = f"{self.path['pack.zip']}::inner.eml"
+        docs["candidates"].extend({"path": path, "kind": "eml", "text_status": "unsupported"} for path in (self.path["mail.eml"], inside))
+        files_path.write_text(json.dumps(files), encoding="utf-8")
+        docs_path.write_text(json.dumps(docs), encoding="utf-8")
+
+        def row(kind: str, path: str, **details: object) -> dict[str, object]:
+            return {"artifact_type": kind, "path": path, "details": {"source_path": path, **details}}
+
+        mail, photo = self.path["mail.eml"], self.path["portrait.jpg"]
+        kinds = {
+            "media-image": [
+                row("media-image", photo, hashes={"sha256": _hashes("photo")["sha256"]}),
+                row("media-image", self.path["twin.jpg"], hashes={"sha256": _hashes("twin")["sha256"]}),
+            ],
+            "email": [
+                row("email-message", mail, source_hashes=_hashes("mail")),
+                row("email-attachment", mail, source_hashes=_hashes("mail"), sha256=_hashes("attachment")["sha256"], filename="report.pdf"),
+                row("email-message", inside, source_hashes={"sha256": _hashes("inner")["sha256"]}),
+            ],
+            "windows-prefetch": [row("prefetch-file", self.path["app.pf"], source_hashes={"sha256": _hashes("app.pf")["sha256"]})],
+            "generic-documents": [
+                row("sticky-note", self.path["notes.sqlite"], sha256=_hashes("a note")["sha256"]),
+                {**row("document-metadata-risk", self.path["notes.sqlite"], source_hashes=_hashes("elsewhere")), "path": photo},
+            ],
+        }
+        for kind, rows in kinds.items():
+            summary["outputs"][f"artifacts_{kind}"] = str(write_kind(run, kind, rows))
+        write_analysis(run, "20251014T000000-cccccccc", "ocr-batch", [row("ocr-batch-row", photo, text="scanned")])
+        build_search_index(run, summary, run_id="any-row")
+        self.index, self.meta = run / INDEX_FILE_NAME, index_meta(run / INDEX_FILE_NAME)
+
+    def left(self, name: str, *digests: str) -> list[str]:
+        """The kinds of rows of the file that a list of ``digests`` leaves in the search."""
+        options = SearchOptions()
+        if digests:
+            options = SearchOptions(hide_hashsets=[create_hash_set(name="x", label="known-good", data="\n".join(digests).encode())["id"]])
+        shown = []
+        for aggregates in (True, False):
+            rows = run_query(
+                self.index, self.meta, QueryRequest(q=f"path:*{name}*", options=options, aggregates=aggregates), budget=Budget(15),
+                hashset_resolver=hash_set_path,
+            )["rows"]
+            shown.append(sorted(str(row["artifact_type"]) for row in rows if str(row["path"]).endswith(name)))
+        self.assertEqual(shown[0], shown[1])
+        return shown[0]
+
+    def test_a_hash_that_only_another_row_of_the_file_holds(self) -> None:
+        self.assertEqual(self.left("portrait.jpg"), ["document-metadata-risk", "file-inventory", "media-image", "ocr-batch-row"])
+        self.assertEqual(self.left("portrait.jpg", _hashes("photo")["sha256"]), [])
+        self.assertEqual(self.left("mail.eml"), ["document-eml", "email-attachment", "email-message", "file-inventory"])
+        self.assertEqual(self.left("mail.eml", _hashes("mail")["md5"]), [])
+
+    def test_rows_of_a_file_that_hold_different_kinds_of_hash(self) -> None:
+        self.assertEqual(self.left("app.pf"), ["file-inventory", "prefetch-file"])
+        for algorithm in ("md5", "sha256"):
+            self.assertEqual(self.left("app.pf", _hashes("app.pf")[algorithm]), [], algorithm)
+
+    def test_the_hash_of_something_inside_a_file_leaves_the_file(self) -> None:
+        self.assertEqual(self.left("mail.eml", _hashes("attachment")["sha256"]), ["document-eml", "email-message", "file-inventory"])
+        self.assertEqual(self.left("notes.sqlite", _hashes("a note")["sha256"]), ["file-inventory"])
+        self.assertEqual(self.left("pack.zip", _hashes("inner")["sha256"]), ["file-inventory"])
+        self.assertEqual(self.left("pack.zip::inner.eml", _hashes("inner")["sha256"]), [])
+        self.assertEqual(self.left("pack.zip", _hashes("pack.zip")["sha1"]), [])
+        self.assertEqual(self.left("pack.zip::inner.eml", _hashes("pack.zip")["sha1"]), ["document-eml", "email-message"])
+
+    def test_a_row_that_only_names_the_path_does_not_vouch_for_the_file(self) -> None:
+        self.assertEqual(self.left("portrait.jpg", _hashes("elsewhere")["sha256"]), ["file-inventory", "media-image", "ocr-batch-row"])
+
+    def test_names_that_differ_in_letter_case_are_two_files(self) -> None:
+        self.assertEqual(self.left("twin.jpg", _hashes("twin")["sha256"]), [])
+        self.assertEqual(self.left("twin.JPG", _hashes("twin")["sha256"]), ["file-inventory"])
 
 
 if __name__ == "__main__":
