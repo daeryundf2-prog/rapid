@@ -4,6 +4,7 @@ from __future__ import annotations
 
 import json
 from collections.abc import Iterable, Iterator, Mapping
+from contextlib import suppress
 from itertools import islice
 from pathlib import Path, PureWindowsPath
 from typing import Any
@@ -122,30 +123,44 @@ def read_payload_record(
     payload_path: Path | str | None = None,
     expand: bool = True,
 ) -> dict[str, object] | None:
-    """The artifact row a ``/artifacts/<index>`` locator cites, or ``None`` when that record holds no row.
+    """The artifact row a ``/artifacts/<index>`` locator cites, or ``None`` when that record holds no row."""
+    return read_payload_records(payload, [index], payload_path=payload_path, expand=expand).get(index)
+
+
+def read_payload_records(
+    payload: Mapping[str, object],
+    indexes: Iterable[int],
+    *,
+    payload_path: Path | str | None = None,
+    expand: bool = True,
+) -> dict[int, dict[str, object]]:
+    """The artifact rows that ``/artifacts/<index>`` locators cite, by index, read in one pass; a record without a row is left out.
 
     JSONL records are numbered as in ``api.app.jsonl_records``: only lines that start with ``{`` take an
     index. The lines before the record are not parsed, so a damaged one neither shifts nor hides it.
     """
+    wanted = {index for index in indexes if index >= 0}
     records_path = resolve_records_path(payload, payload_path)
-    row: object = None
+    found: dict[int, object] = {}
     if records_path is None:
         inline = payload.get("artifacts")
-        if isinstance(inline, list) and 0 <= index < len(inline):
-            row = inline[index]
-    else:
+        found = {index: inline[index] for index in wanted if isinstance(inline, list) and index < len(inline)}
+    elif wanted:
         with open(records_path, "rb") as handle:
             records = (line for line in map(bytes.strip, handle) if line.startswith(b"{"))
-            try:
-                row = json.loads(next(islice(records, index, None), b"null")) if index >= 0 else None
-            except ValueError:
-                return None
-    if not isinstance(row, dict):
-        return None
+            for index, line in enumerate(islice(records, max(wanted) + 1)):
+                if index in wanted:
+                    with suppress(ValueError):
+                        found[index] = json.loads(line)
+    rows = {index: row for index, row in found.items() if isinstance(row, dict)}
     profiles = payload.get(PROFILES_PAYLOAD_KEY) if expand else None
-    if isinstance(profiles, Mapping) and profiles and row.get(PROFILE_REF_KEY):
-        return expand_profile(row, profiles, copy_templates=False, native=payload_row_kernels(payload))
-    return row
+    if isinstance(profiles, Mapping) and profiles and any(row.get(PROFILE_REF_KEY) for row in rows.values()):
+        native = payload_row_kernels(payload)
+        return {
+            index: expand_profile(row, profiles, copy_templates=False, native=native) if row.get(PROFILE_REF_KEY) else row
+            for index, row in rows.items()
+        }
+    return rows
 
 
 def payload_record_count(payload: Mapping[str, object]) -> int:

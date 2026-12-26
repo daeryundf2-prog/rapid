@@ -6,6 +6,7 @@ from collections.abc import Callable, Mapping, Sequence
 from contextlib import AbstractContextManager
 from dataclasses import dataclass, field
 from pathlib import Path
+from typing import TYPE_CHECKING
 
 from ..approved_inputs import FileIdentity
 from ..extract import DEFAULT_EXTRACT_MANIFEST_NAME
@@ -18,6 +19,10 @@ from .plan import PLAN_FILE_NAME, REASON_RUNNING_CANCEL
 from .planned_out import mark_stage_cancelled
 from .profiles import RunProfile
 from .progress import RunProgress
+
+if TYPE_CHECKING:
+    from ..case_db.import_evidence import EvidenceFiles, RunEvidence
+    from ..review_carryover.resume_bookmarks import SavedBookmarks
 
 
 @dataclass(frozen=True)
@@ -116,6 +121,9 @@ class StageState:
     reused_decoder_history: dict[str, object] = field(default_factory=dict)
     delta_applied_outputs: set[str] = field(default_factory=set)
     checkpoints: list[dict[str, object]] = field(default_factory=list)
+    saved_bookmarks: SavedBookmarks | None = None
+    evidence_before: tuple[RunEvidence, ...] = ()
+    evidence_files: EvidenceFiles | None = None
 
     def finish(self, stage: str, details: Mapping[str, object] | None = None) -> None:
         self.record_memory_cap(stage)

@@ -32,8 +32,14 @@ from ..review_conflict import (
     review_conflicts,
 )
 from ..review_schema import sync_review_mark_tag_ids, tag_names_for_ids
-from ..review_undo import UNDO_OF_VERSION_KEY, check_undo_versions, undo_detail
+from ..review_undo import (
+    REPEATED_KEY,
+    UNDO_OF_VERSION_KEY,
+    check_undo_versions,
+    undo_detail,
+)
 from ..review_verdict import CarriedReviewOrigin, verdict_changed
+from ..row_links import RowLinks
 from .review_history import insert_review_history
 
 _NO_REVIEW: dict[str, object] = {
@@ -168,9 +174,14 @@ def _write_review_mark(
     effective = _effective_review(previous_review, requested, add_tags=add_tags, restore=restore)
     # P2-1: who set the verdict (status) and when, apart from the last writer of any field.
     actor = "rapidtriage-replay" if carry_origin else effective["reviewer"] or "local-user"
+    # WHY: evidence: the same verdict given again on a row whose file was not confirmed is a verdict on the row now shown.
+    repeated = (
+        requested["status"] is not None and previous_review.get("status") == effective["status"] and target.get(UNDO_OF_VERSION_KEY) is None
+        and RowLinks(connection).unproven(case_id, target_type, target_id)
+    )
     if carry_origin:
         status_by, status_at = carry_origin.status_by, carry_origin.status_at
-    elif verdict_changed(previous_review, effective["status"]):
+    elif repeated or verdict_changed(previous_review, effective["status"]):
         status_by, status_at = actor, timestamp
     elif existing is not None:
         status_by, status_at = str(existing["status_by"] or ""), str(existing["status_at"] or "")
@@ -200,6 +211,8 @@ def _write_review_mark(
         "source_citation_package_hash": package_hash,
         "updated_at": timestamp,
     }
+    if repeated:
+        current_review[REPEATED_KEY] = True
     if carry_origin:
         current_review["carried_from"] = asdict(carry_origin)
     insert_review_history(

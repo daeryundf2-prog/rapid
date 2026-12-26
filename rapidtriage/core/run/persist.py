@@ -18,13 +18,17 @@ import re
 import sqlite3
 import time
 from collections.abc import Callable, Iterator, Mapping
+from contextlib import AbstractContextManager, nullcontext
 from pathlib import Path
+from typing import TYPE_CHECKING
 
 from ..case_db.base import CaseDatabaseError, now_iso
 from ..case_db.database import CaseDatabase, iter_output_member
+from ..case_db.decision_proofs import read_before_import
+from ..case_db.import_evidence import EvidenceFiles, ImportEvidence, RunEvidence
 from ..case_db.output_contents import output_contents
 from ..case_db.parallel_fts import parallel_index_workers
-from ..case_db.row_links import link_marked_rows
+from ..case_db.row_links import carry_decisions
 from ..case_db.run_attribution import (
     RUN_CASE_DB_NAME,
     RUN_IMPORTED_ACTION,
@@ -45,6 +49,9 @@ from ..docs.archive_members import ContainerDocuments
 from ..evidence_text import json_text
 from ..provider_progress import CountMessage
 from ..run_summary_file import RUN_SUMMARY_NAME, read_run_summary_bytes
+
+if TYPE_CHECKING:
+    from ..review_carryover.resume_bookmarks import SavedBookmarks
 
 CASE_DB_FILE_NAME = RUN_CASE_DB_NAME
 DOCS_TEXT_SPOOL_NAME = "rapidtriage-docs-text.tmp.jsonl"
@@ -210,7 +217,7 @@ def _same_indexed_rows(connection: sqlite3.Connection, previous: int, current: i
 
 
 def _last_completed_source(
-    connection: sqlite3.Connection, summary: Mapping[str, object], case_id: str, fingerprint: str | None,
+    connection: sqlite3.Connection, summary: Mapping[str, object], case_id: str,
 ) -> int | None:
     latest = connection.execute("SELECT MAX(id) FROM evidence_source WHERE case_id = ?", (case_id,)).fetchone()[0]
     if latest is None or attributed_evidence_source_id(connection, summary, case_id=case_id) != latest:
@@ -226,8 +233,6 @@ def _last_completed_source(
     except (ValueError, TypeError):
         return None
     if not isinstance(params, Mapping) or params.get("evidence_source_id", latest) != latest:
-        return None
-    if params.get("input_fingerprint", fingerprint) != fingerprint:
         return None
     return latest
 
@@ -252,17 +257,13 @@ def run_before_resume(output_dir: Path) -> dict[str, object]:
 
 def _relink_bookmarks(
     connection: sqlite3.Connection, output_dir: Path, outputs: Mapping[str, object], case_id: str,
-    earlier: int, current: int, same_evidence: bool,
-) -> dict[str, list[dict[str, object]]]:
-    from ..case import CaseBookmarkError
-    from ..review_carryover.resume_bookmarks import relink_case_bookmarks
+    earlier: int, current: int, history: ImportEvidence, saved: SavedBookmarks, add_audit_event: Callable[..., str],
+) -> dict[str, object]:
+    from ..review_carryover.resume_bookmarks import carry_bookmarks
 
-    try:
-        return relink_case_bookmarks(
-            connection, output_dir, outputs, case_id, previous=earlier, current=current, same_evidence=same_evidence
-        )
-    except (OSError, CaseBookmarkError) as exc:
-        return {"moved": [], "not_moved": [{"reason": str(exc)}]}
+    return carry_bookmarks(
+        connection, output_dir, outputs, case_id, previous=earlier, current=current, history=history, saved=saved, add_audit_event=add_audit_event,
+    )
 
 
 def build_run_case_db(
@@ -271,18 +272,24 @@ def build_run_case_db(
     *,
     root: str,
     run_id: str = "",
-    input_fingerprint: str | None = None,
-    same_evidence: bool = True,
+    evidence: RunEvidence | None = None,
+    evidence_before: tuple[RunEvidence, ...] = (),
+    evidence_files: EvidenceFiles | None = None,
+    while_reading: AbstractContextManager[object] | None = None,
     docs_reused: bool = False,
     source: Mapping[str, object] | None = None,
     docs_text_spool: Path | None = None,
     on_progress: Callable[[int, str], None] | None = None,
     expected_rows: Mapping[str, int] | None = None,
+    saved_bookmarks: SavedBookmarks | None = None,
 ) -> dict[str, object]:
     """(Re)build ``<output_dir>/rapidtriage-case.db`` from the run outputs.
 
     ``on_progress(rows, message)`` follows the import (rows across all tables);
     ``expected_rows`` names the rows of each phase (``IMPORT_PHASE_LABELS``) where known.
+    ``evidence`` is what this run read, ``evidence_before`` what the folder said of earlier runs before this one wrote there.
+    ``evidence_files`` are the files read for the decisions so far; the others are read ``while_reading``, before the import begins.
+    ``saved_bookmarks``: what the bookmarks were on before this run replaced its outputs.
 
     Returns a persist record: ``status`` (``completed``/``failed``), timing,
     row counts and, on failure, the error text. Never raises for import
@@ -290,6 +297,7 @@ def build_run_case_db(
     """
     # WHY: run_case reads the import receipts through this module, so a module-level import is an ImportError.
     from ..case_db.run_case import run_case_in
+    from ..review_carryover.resume_bookmarks import SavedBookmarks
 
     db_path = output_dir / CASE_DB_FILE_NAME
     started_at = time.time()
@@ -299,6 +307,9 @@ def build_run_case_db(
         "case_id": run_case_id(output_dir),
         "document_text_source": "docs-stage-spool" if docs_text_spool and docs_text_spool.is_file() else "re-extract",
     }
+    saved_bookmarks = saved_bookmarks or SavedBookmarks()
+    if saved_bookmarks.unchecked:
+        record["bookmarks_unchecked"] = list(saved_bookmarks.unchecked)
     summary = {
         "root": root,
         "output_dir": str(output_dir),
@@ -321,12 +332,20 @@ def build_run_case_db(
         except FileExistsError:
             pass
         database = CaseDatabase(db_path, bulk_load=created)
+        evidence_files = evidence_files or EvidenceFiles()
+        if not created:
+            with while_reading or nullcontext():
+                read_before_import(output_dir, evidence, evidence_files)
         with database.atomic_run_import() as (importer, connection):
             before = {**summary, **run_before_resume(output_dir)}
             case_id = run_case_in(connection, before, run_id, new_case=run_case_id(output_dir)).case_id
             record["case_id"] = case_id
-            previous = _last_completed_source(connection, before, case_id, input_fingerprint) if same_evidence else None
+            history = ImportEvidence(connection, case_id, evidence, evidence_before, evidence_files)
+            # WHY: evidence: the verdicts are on the rows of the last import; a run in between that wrote no import says nothing about them.
+            previous = latest if history.same(latest := _last_completed_source(connection, before, case_id)) else None
             earlier = attributed_evidence_source_id(connection, before, case_id=case_id)
+            if earlier is not None:
+                history.keep_proofs(earlier)
             if previous is not None:
                 try:
                     record["search_index_upgraded"] = upgrade_run_import(connection, previous, outputs)
@@ -348,7 +367,9 @@ def build_run_case_db(
                 new_case_name=f"RapidTriage run {output_dir.name}",
                 document_texts=document_texts,
                 hash_files=False,
-                input_fingerprint=input_fingerprint,
+                evidence=evidence,
+                evidence_before=evidence_before,
+                evidence_files=evidence_files,
                 document_index_workers=parallel_index_workers(document_text_bytes),
                 on_progress=case_db_import_reporter(on_progress, expected_rows or {}) if on_progress is not None else None,
             )
@@ -367,28 +388,25 @@ def build_run_case_db(
                         case_id=case_id, action=RUN_OUTPUTS_MOVED_ACTION, target_type="evidence_source", target_id=str(previous),
                         params_json=json_text(run_import_attribution(previous, outputs, contents), sort_keys=True),
                     )
-            elif earlier is not None:
-                marks = link_marked_rows(connection, case_id, earlier, current, same_evidence=same_evidence, linked_at=now_iso())
-                if marks["linked"] or marks["not_linked"]:
-                    record["review_marks"] = marks
-                    importer.add_audit_event(
-                        case_id=case_id, action="review.rows-linked", target_type="evidence_source", target_id=str(current),
-                        params_json=json_text({"previous_evidence_source_id": earlier, "same_evidence": same_evidence, **marks}, sort_keys=True),
-                        result="partial" if marks["not_linked"] else "ok",
-                    )
             if not record.get("reused") and (same := record_superseded_rows(connection, case_id, current)):
                 record["same_rows_of_earlier_imports"] = same
             if earlier is not None:
+                kept = previous if record.get("reused") else current
+                if marks := carry_decisions(connection, case_id, previous if record.get("reused") else earlier, kept, history=history, linked_at=now_iso()):
+                    record["review_marks"] = marks
+                    importer.add_audit_event(
+                        case_id=case_id, action="review.rows-linked", target_type="evidence_source", target_id=str(kept),
+                        params_json=json_text({"previous_evidence_source_id": earlier, "same_evidence": history.same(earlier, kept), **marks}, sort_keys=True),
+                        result="partial" if marks["not_linked"] or marks.get("unproven") else "ok",
+                    )
                 # WHY: the case JSON is written before the import commits. After a stop in between, the next resume
                 # finds the bookmarks on the right rows by their digests; the other order would lose the old rows' positions.
-                moved = _relink_bookmarks(connection, output_dir, outputs, case_id, earlier, previous if record.get("reused") else current, same_evidence)
-                if any(moved.values()):
-                    record["bookmarks"] = moved
-                    importer.add_audit_event(
-                        case_id=case_id, action="review.bookmarks-linked", target_type="evidence_source", target_id=str(earlier),
-                        params_json=json_text({"same_evidence": same_evidence, **moved}, sort_keys=True),
-                        result="partial" if moved["not_moved"] else "ok",
+                record.update(
+                    _relink_bookmarks(
+                        connection, output_dir, outputs, case_id, earlier, kept, history,
+                        saved_bookmarks, importer.add_audit_event,
                     )
+                )
             connection.execute("RELEASE run_import")
     except Exception as exc:  # persist failure must not fail the run
         failed = True

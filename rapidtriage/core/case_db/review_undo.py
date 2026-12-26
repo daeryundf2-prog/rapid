@@ -44,6 +44,8 @@ from .schema import register_schema_extension
 
 UNDO_OF_VERSION_KEY = "undo_of_version"
 UNDO_KIND = "undo"
+REPEATED_KEY = "verdict_repeated"
+"""In a history snapshot: the examiner gave the same verdict again on a row whose file was not confirmed."""
 # Per-target keys a batch request carries through locator resolution to the write.
 TARGET_CARRIED_KEYS = (*EXPECTATION_KEYS, UNDO_OF_VERSION_KEY)
 
@@ -349,3 +351,35 @@ def verdict_undo(
         "restored_at": str(row[5] or ""),
         "actor": str(row[6] or ""),
     }
+
+
+def verdict_given_at(connection: sqlite3.Connection, case_id: str, target_type: str, target_id: str) -> str:
+    """When the examiner gave the verdict that a mark has now; when the mark was made, for one without a verdict.
+
+    WHY: evidence: this time tells which content the examiner judged. ``status_at`` of a Z write is the time of the Z, but the
+    verdict it puts back was given on the content shown before; a Z on a repeated verdict (:data:`REPEATED_KEY`) puts back the first one."""
+    mark = connection.execute(
+        "SELECT status_at, created_at FROM review_mark WHERE case_id = ? AND target_type = ? AND target_id = ?", (case_id, target_type, target_id)
+    ).fetchone()
+    if mark is None:
+        return ""
+    undo_sql = "kind, undone_version" if {"kind", "undone_version"} <= _history_columns(connection) else "'' AS kind, NULL AS undone_version"
+    below: int | None = None
+    known = False
+    for row in connection.execute(
+        f"SELECT version, changed_at, changed_fields_json, previous_json, current_json, {undo_sql} FROM review_mark_history "
+        "WHERE case_id = ? AND target_type = ? AND target_id = ? ORDER BY version DESC", (case_id, target_type, target_id),
+    ):
+        known = True
+        version = int(row[0])
+        if below is not None and version >= below:
+            continue
+        if row[5] == UNDO_KIND and row[6] is not None and int(row[6]) < version:
+            below = int(row[6])
+            continue
+        snapshot = json.loads(row[4] or "{}")
+        if row[5] == "carry":
+            return str((snapshot.get("carried_from") or {}).get("status_at") or mark[1])
+        if snapshot.get(REPEATED_KEY) or _sets_verdict(str(row[2] or ""), str(row[3] or ""), str(row[4] or "")):
+            return str(row[1])
+    return str(mark[1] if known else mark[0] or mark[1])

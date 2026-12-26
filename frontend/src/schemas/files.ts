@@ -89,7 +89,13 @@ inventory_category_counts?: ({
 deleted_file_count?: number
 inventory_note?: (string | null)
 }
+incremental_delta?: {
+[k: string]: unknown | undefined
+}
 candidates: {
+incremental_reuse?: {
+[k: string]: unknown | undefined
+}
 name_invalid_unicode?: true
 path: string
 name: string

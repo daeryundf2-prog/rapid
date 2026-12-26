@@ -61,6 +61,15 @@ pointer: string
 root: (string | null)
 stable_key: string
 row_sha256?: string
+artifact_row_sha256?: string
+content_sha256?: string
+file_sha256?: string
+not_followed?: {
+reason: string
+evidence?: ("changed" | "unproven" | "retimed" | "unread")
+row_sha256?: string
+content_sha256?: string
+}
 /**
  * Set when the bookmark stands for a case-DB review mark (submission view of the run's review marks)
  */

@@ -388,6 +388,9 @@
         "invalid_count": {
           "type": "integer"
         },
+        "delta_merged": {
+          "type": "boolean"
+        },
         "gui_usable": {
           "type": "boolean"
         },

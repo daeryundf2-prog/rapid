@@ -6,6 +6,7 @@ from collections import Counter
 from collections.abc import Mapping
 from pathlib import Path
 
+from ..case_db.carry_messages import carry_over_messages
 from ..collector_errors import REASON_LABELS_KO, reason_next_actions
 from ..docs.extraction import UNREAD_OUTLOOK_FILE
 from ..extract import extract_manifest_disabled
@@ -387,13 +388,13 @@ def apply_case_db_warnings(rows: list[dict[str, object]], case_db_record: Mappin
         )
     if case_db_record.get("unread_outputs"):
         messages.append(f"읽지 못한 산출물이 있어 그 행은 케이스 DB에 없습니다: {', '.join(map(str, case_db_record['unread_outputs']))}")  # type: ignore[call-overload]
-    left = 0
-    for name, key in (("review_marks", "not_linked"), ("bookmarks", "not_moved")):
-        section = case_db_record.get(name)
-        if isinstance(section, Mapping):
-            left += len(section.get(key) or [])
-    if left:
-        messages.append(f"이전 판정·북마크 {left:,}건은 새 산출물에서 같은 증거 행을 찾지 못해 표시되지 않습니다. 실행 요약의 case_db.review_marks·bookmarks를 확인하세요.")
+    if case_db_record.get("bookmarks_unchecked"):
+        reasons = "; ".join(map(str, case_db_record["bookmarks_unchecked"]))  # type: ignore[call-overload]
+        messages.append(
+            f"새로 처리하기 전에 이전 판정과 북마크의 파일과 행을 일부 확인하지 못했습니다({reasons}). "
+            "다른 근거로 확인되지 않은 북마크는 옮기지 않고 case_db.bookmarks에 적었습니다."
+        )
+    messages.extend(carry_over_messages(case_db_record))
     for row in rows:
         if messages and row.get("name") == "persist":
             row["warning_messages"] = [*(row.get("warning_messages") or []), *messages]

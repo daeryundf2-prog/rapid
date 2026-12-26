@@ -282,6 +282,10 @@
         }
       }
     },
+    "incremental_delta": {
+      "type": "object",
+      "additionalProperties": true
+    },
     "candidates": {
       "type": "array",
       "items": {
@@ -298,6 +302,10 @@
           "reasons"
         ],
         "properties": {
+          "incremental_reuse": {
+            "type": "object",
+            "additionalProperties": true
+          },
           "name_invalid_unicode": { "const": true },
           "path": {
             "type": "string"

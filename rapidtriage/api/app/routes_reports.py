@@ -31,13 +31,16 @@ from ...core.case import (
     load_case_payload,
     save_case_payload,
 )
+from ...core.case_db.import_evidence import DECISION_HASH_BYTES, EvidenceFiles
 from ...core.case_report import (
     case_report_export_paths,
     report_templates,
     write_case_report_exports,
 )
 from ...core.jobs import RunJobStore
+from ...core.moved_run import evidence_locator
 from ...core.report_run_record import load_run_audit
+from ...core.review_carryover.resume_bookmarks import add_bookmark_digests
 from ...core.submission import REPORT_MAX_ITEMS
 from .analyses import ACTIVE_STATUSES, ANALYSIS_RUNNER, public_state, run_scope
 from .analysis_kinds import ARTIFACT_EXPORT_KIND
@@ -54,6 +57,7 @@ from .helpers import (
     get_job,
     get_output_path,
     resolve_request_reviewer,
+    run_source_filter,
     served_run_output_dir,
 )
 from .models import (
@@ -267,6 +271,12 @@ def save_run_bookmark(store: RunJobStore, run_id: str, request: BookmarkCreateRe
                 )
             except (FileNotFoundError, CaseBookmarkError) as exc:
                 raise HTTPException(status_code=400, detail=str(exc))
+            if request.pointer:
+                summary = get_job(store, run_id).summary
+                add_bookmark_digests(
+                    payload, summary["outputs"],  # type: ignore[arg-type]
+                    EvidenceFiles(evidence_locator(summary), run_source_filter(summary), limit=DECISION_HASH_BYTES), pointer=request.pointer,
+                )
             save_case_payload(case_path, payload)
             audit_output = audit_path_for(case_path)
             write_audit_record(

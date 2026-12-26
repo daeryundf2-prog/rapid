@@ -202,7 +202,8 @@ def verify_reference_row(reference: dict[str, object], cache: dict[str, object])
     rows, so the pointer alone may now cite another row. The saved digest is
     the identity: the pointer is kept when its row still matches, corrected
     when exactly one row of the document matches, and the bookmark is withheld
-    (returned reason) when the row is gone or cannot be told apart.
+    (returned reason) when the row is gone or cannot be told apart, or when a
+    resume reported the bookmark and its digests do not name the reviewed row.
     ``reference`` gains a ``row_verification`` record of what was checked.
     """
     # WHY: function-local, because ``case`` imports the artifact collectors, which import this module.
@@ -223,10 +224,16 @@ def verify_reference_row(reference: dict[str, object], cache: dict[str, object])
         current = case_rows.resolve_case_source_row(payload, source_command=command, source_pointer=pointer)
     except case_rows.CaseBookmarkError:
         current = None
-    if current is not None and case_rows.source_row_sha256(current) == expected:
+    held = reference.get("artifact_row_sha256")
+    if case_rows.row_is_unknown(reference):
+        reference["row_verification"] = {"status": "reference-not-followed", "row_sha256_matches": False, "saved_pointer": pointer}
+        return "reference-not-followed"
+    if current is not None and case_rows.source_row_sha256(current) == expected and (
+        not held or held == case_rows.holding_row_sha256(payload, pointer)
+    ):
         reference["row_verification"] = {"status": "verified", "row_sha256_matches": True}
         return None
-    matches = matching_row_pointers(payload, command=command, pointer=pointer, expected=expected)
+    matches = matching_row_pointers(payload, command=command, pointer=pointer, expected=expected, held=held)
     if len(matches) == 1:
         reference["pointer"] = matches[0]
         reference["row_verification"] = {
@@ -284,18 +291,36 @@ def load_reference_document(raw_file: str, cache: dict[str, object]) -> Mapping[
     return document if isinstance(document, Mapping) else None
 
 
-def matching_row_pointers(payload: Mapping[str, object], *, command: str, pointer: str, expected: str) -> list[str]:
+def matching_row_pointers(payload: Mapping[str, object], *, command: str, pointer: str, expected: str, held: object = None) -> list[str]:
     """Every pointer of the same shape (collection index, same nested path)
     whose row hashes to ``expected``. The collection is the pointer's own:
     the source's primary rows or one of its extra row arrays
     (``case.CASE_SOURCE_EXTRA_ROWS``: files inventory, the docs listing, IOC
-    scanner hits)."""
+    scanner hits). ``held``: the digest of the whole row around a nested object."""
     from . import case as case_rows
 
+    if held:
+        # WHY: evidence: other rows can hold an equal nested object; the digest of the whole row names the reviewed one.
+        row_pointer = "/".join(pointer.split("/")[:3])
+        nested = pointer.removeprefix(row_pointer)
+        rows = iter_reference_rows(payload, command=command, pointer=row_pointer)
+        return [
+            found + nested for found, row in rows
+            if case_rows.source_row_sha256(row) == held and _digest_at(row, nested) == expected
+        ]
     return [
         candidate_pointer for candidate_pointer, row in iter_reference_rows(payload, command=command, pointer=pointer)
         if case_rows.source_row_sha256(row) == expected
     ]
+
+
+def _digest_at(row: Mapping[str, object], nested: str) -> str | None:
+    from . import case as case_rows
+
+    try:
+        return case_rows.source_row_sha256(case_rows.resolve_json_pointer(row, nested))
+    except case_rows.CaseBookmarkError:
+        return None
 
 
 def iter_reference_rows(
@@ -441,7 +466,13 @@ SKIP_REASON_LABELS = {
     "no-source-path": "원본 파일 경로가 없음",
     "outside-allowed-roots": "허용된 증거 루트 밖",
     "missing-or-not-file": "원본이 파일이 아니거나 없음",
-    "review-mark-row-not-found": "검토 표시의 행을 이 처리 작업 산출물에서 찾을 수 없음",
+    "reference-file-unavailable": "북마크가 가리키는 산출물을 읽을 수 없음",
+    "reference-row-not-found": "북마크한 행이 지금 산출물에 없음",
+    "reference-row-ambiguous": "북마크한 행과 같은 행이 둘 이상이라 하나로 정할 수 없음",
+    "reference-not-followed": "다시 처리한 뒤 북마크한 행을 확인하지 못함",
+    "review-mark-row-not-found": "검토 표시의 행을 이 처리 작업 산출물에서 찾을 수 없음(증거가 바뀌었거나 행이 없어짐)",
+    "review-mark-evidence-unread": "증거 파일을 아직 읽지 않음. 다음 전체 처리(--resume)에서 비교합니다",
+    "review-mark-evidence-unproven": "같은 파일인지 확인하지 못함. 행을 확인해 다시 판정하세요",
     "review-mark-not-citable": "분석 결과 행은 제출 항목으로 인용할 수 없음",
     "review-mark-source-unreadable": "검토 표시가 가리키는 산출물을 읽을 수 없음",
 }

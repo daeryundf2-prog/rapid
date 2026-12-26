@@ -141,10 +141,11 @@ def _find_row(
 
 
 def _find_bookmark_row(
-    original: _Rows, replay: _Rows, original_path: Path, replay_path: Path, pointer: str, expected: str
+    original: _Rows, replay: _Rows, original_path: Path, replay_path: Path, pointer: str, expected: str, held: object = None
 ) -> tuple[str | None, str]:
     """The reviewed original row: the saved pointer while it still has the saved digest; for a whole-row
-    bookmark, otherwise the one row of its collection that has it. Then find that row once in the replay."""
+    bookmark, otherwise the one row of its collection that has it. Then find that row once in the replay.
+    ``held`` is the digest of the whole row that a bookmark on an object inside it records; it finds that row the same way."""
     parts = pointer.split("/", 3)
     if len(parts) < 3 or parts[0]:
         return None, "original-row-stale"
@@ -154,22 +155,22 @@ def _find_bookmark_row(
         return None, "original-row-stale"
     try:
         try:
-            unmoved = source_row_sha256(original.row(original_path, pointer)) == expected
+            unmoved = source_row_sha256(original.row(original_path, pointer)) == expected and (
+                not held or held == source_row_sha256(original.row(original_path, "/".join(parts[:3])))
+            )
         except CaseBookmarkError:
             unmoved = False  # WHY: the original output lost the saved index; the row digest decides.
         matched: str | None = pointer
         if not unmoved:
-            if len(parts) == 4:
-                # WHY: a nested digest covers the sub-object only. Another event can hold the same payload,
-                # and a nested verdict belongs to its parent row.
-                return None, "original-row-stale"
-            located = original.digest_index(original_path, parts[1])
-            position = located.get(bytes.fromhex(expected), -1) if _SHA256.fullmatch(expected) else -1
+            # WHY: a nested digest covers the sub-object only. Another event can hold the same payload,
+            # and a nested verdict belongs to its parent row.
+            row_digest = str(held or "") if len(parts) == 4 else expected
+            position = original.digest_index(original_path, parts[1]).get(bytes.fromhex(row_digest), -1) if _SHA256.fullmatch(row_digest) else -1
             if position == -1:
                 return None, "original-row-stale"
             if position is None:
                 return None, "original-row-ambiguous"
-            matched = f"/{parts[1]}/{position}"
+            matched = "/".join(["", parts[1], str(position), *parts[3:]])
             if source_row_sha256(original.row(original_path, matched)) != expected:
                 return None, "original-row-stale"
     except (OSError, ValueError) as exc:

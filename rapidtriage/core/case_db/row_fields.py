@@ -116,3 +116,8 @@ RECORD_NUMBERS = frozenset({
     "record_offset", "recycle_id", "report_id", "rowid", "source_row_id", "source_rowid", "usn", "value_cell_offset",
 })
 """The number or place the evidence file gives the record; row numbers the program counts are not here."""
+REREAD_VALUES = frozenset({
+    "catalog_status", "decode_status", "ese_decode_status", "journal_policy", "risk_score", "row_candidate_count", "row_candidate_decode_status",
+})
+"""How far a parser decoded a record, and its rules and scores: a bookmark on an equal part of the row at the same position
+stays on it when these differ."""

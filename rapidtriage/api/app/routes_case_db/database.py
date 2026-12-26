@@ -146,6 +146,10 @@ def ensure_case_database(
                 )
                 if import_result.get("already_imported"):
                     already_imported, import_result = True, None
+            if already_imported:
+                import_result = database.check_earlier_links(
+                    job.summary, case_id, actor=resolve_request_reviewer(None) or "local-user",
+                ) or None
             storage = database.case_storage_summary(case_id)
         return {
             "command": "case-db.ensure-run",

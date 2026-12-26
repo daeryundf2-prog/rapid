@@ -18,7 +18,11 @@ from ....core.case_db import (
 from ....core.case_db.run_locator import RunLocatorIndex, canonical_run_case
 from ....core.jobs import RunJobStore
 from ..finished_runs import get_finished_job
-from ..helpers import resolve_request_reviewer, run_output_dir_or_none
+from ..helpers import (
+    keep_decided_files,
+    resolve_request_reviewer,
+    run_output_dir_or_none,
+)
 from ..models import (
     CaseDbReportExportRequest,
     CaseDbReviewBatchRequest,
@@ -186,7 +190,10 @@ def mark_review_batch(
         if request.tag_ids or request.remove_tag_ids or request.propagate_by_hash:
             return apply_review_tag_batch(database, request, targets)
         if request.run_id or request.add_tags:
-            return _mark_preserving_tags(database, request, targets)
+            result = _mark_preserving_tags(database, request, targets)
+            if request.run_id:
+                keep_decided_files(database, get_finished_job(store, request.run_id).summary, targets)
+            return result
         return database.mark_reviews_batch(
             case_id=request.case_id,
             targets=targets,

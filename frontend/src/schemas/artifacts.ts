@@ -93,6 +93,7 @@ artifact_id_scheme?: string
 record_count: number
 valid_count: number
 invalid_count: number
+delta_merged?: boolean
 gui_usable: boolean
 errors: {
 [k: string]: unknown | undefined
