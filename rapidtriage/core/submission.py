@@ -108,7 +108,8 @@ def build_submission_manifest(
         if not any(source_path.is_relative_to(root) for root in allowed):
             skipped.append(build_skip(bookmark, path=source_path, reason="outside-allowed-roots"))
             continue
-        if not source_path.is_file():
+        folder = source_path.is_dir()
+        if not folder and not source_path.is_file():
             skipped.append(build_skip(bookmark, path=source_path, reason="missing-or-not-file"))
             continue
 
@@ -116,12 +117,6 @@ def build_submission_manifest(
             skipped.append(build_skip(bookmark, path=source_path, reason=withheld))
             continue
 
-        # WHY: the evidence path is already resolved and checked. Read the timestamp
-        # and fresh digests from the same open file without resolving the path again.
-        with source_path.open("rb") as handle:
-            stat_result = os.fstat(handle.fileno())
-            hashes = hash_stream(handle)
-        recorded_times = recorded_file_times(reference_payload, source_path, source_cache)
         items.append(
             {
                 "bookmark_id": str(bookmark.get("bookmark_id") or ""),
@@ -135,13 +130,7 @@ def build_submission_manifest(
                     "path": str(source_path),
                     **({"item_path": item_path} if item_path else {}),
                     "name": source_path.name,
-                    "size": stat_result.st_size,
-                    # Integer nanoseconds, not the float: 100 ns apart stays apart.
-                    "modified_at": unix_ns_to_iso(stat_result.st_mtime_ns),
-                    "modified_at_source": "fresh-stat-st_mtime_ns",
-                    **recorded_times,
-                    "hashes": hashes,
-                    "hash_source": "fresh-file-read",
+                    **(_FOLDER_FACTS if folder else _file_facts(source_path, reference_payload, source_cache)),
                 },
             }
         )
@@ -172,13 +161,36 @@ def build_submission_manifest(
             # Bookmarks marked for the report (every bookmark with include_all);
             # a missing one is in ``skipped`` and stops the report and bundle.
             "report_candidate_count": len(items) + len(skipped),
-            "hashed_item_count": len(items),
+            "hashed_item_count": sum(bool(item["evidence"]["hashes"]) for item in items),
+            "folder_item_count": sum("entry_type" in item["evidence"] for item in items),
             "skipped_count": len(skipped),
             "missing_count": len(skipped),
-            "total_size": sum(int(item["evidence"]["size"]) for item in items),
+            "total_size": sum(int(item["evidence"].get("size", 0)) for item in items),
         },
         "items": items,
         "skipped": skipped,
+    }
+
+
+# WHY: an app or browser profile is a folder of the evidence: it has no content to hash, and its times on this disk
+# are those of the extraction. The record keeps the time the evidence gives.
+_FOLDER_FACTS = {"entry_type": "folder", "hashes": {}, "hash_source": "none-for-a-folder"}
+
+
+def _file_facts(source_path: Path, reference: Mapping[str, object], cache: dict[str, object]) -> dict[str, object]:
+    # WHY: the evidence path is already resolved and checked. Read the timestamp
+    # and fresh digests from the same open file without resolving the path again.
+    with source_path.open("rb") as handle:
+        stat_result = os.fstat(handle.fileno())
+        hashes = hash_stream(handle)
+    return {
+        "size": stat_result.st_size,
+        # Integer nanoseconds, not the float: 100 ns apart stays apart.
+        "modified_at": unix_ns_to_iso(stat_result.st_mtime_ns),
+        "modified_at_source": "fresh-stat-st_mtime_ns",
+        **recorded_file_times(reference, source_path, cache),
+        "hashes": hashes,
+        "hash_source": "fresh-file-read",
     }
 
 

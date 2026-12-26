@@ -59,6 +59,7 @@ _INDICATOR_KINDS = {"url": "URL", "domain": "도메인", "ip": "IP 주소", "ipv
 _MODIFIED_BASIS = {"filesystem": "증거의 파일시스템에 기록된 값", "listing": "증거 이미지의 파일 목록에 기록된 값"}
 _COPY_TIME = "분석한 사본의 수정 시각"
 _COPY_TIME_NOTE = "복사할 때 바뀌었을 수 있어 증거에 기록된 시각으로 볼 수 없음"
+_FOLDER_HASH = "없음(폴더 기록이라 해시를 계산할 내용이 없음)"
 _UNITS = (("_seconds", "초"), ("_minutes", "분"), ("_micros", "µs"), ("_ms", "밀리초"))
 
 
@@ -147,6 +148,9 @@ def _item(entry: Mapping[str, object], display: EvidenceDisplay, cache: dict[str
         item.hash_note = _holder_note(str(evidence.get("item_path") or ""), stored, display)
         if command == "compare":
             item.kind, item.hash_note = "파일 비교", ""
+        if evidence.get("entry_type") == "folder":
+            item.hash_note = _FOLDER_HASH
+            _mark_folder_copy_time(item, row)
         recorded = comparison_text(event_text(entry.get("summary")))
         if not item.details and recorded and recorded != item.title:
             item.details.append(("내용", markdown_text(_shortened(recorded, VALUE_LIMIT))))
@@ -160,6 +164,12 @@ def _item(entry: Mapping[str, object], display: EvidenceDisplay, cache: dict[str
     if pictures and Path(stored).suffix.lower() in PICTURE_SUFFIXES and not evidence.get("item_path"):
         item.picture = report_picture(Path(stored), PICTURE_SIZE)
     return item
+
+
+def _mark_folder_copy_time(item: ReportItem, row: Mapping[str, object]) -> None:
+    # WHY: runs made before the rows of app folders had a ``timestamp_kind`` recorded the time the folder was extracted.
+    if item.time and row.get("artifact_type") == "uwp-package" and not mapping(row.get("details")).get("timestamp_kind"):
+        item.time_label, item.time_note, item.copy_time = _COPY_TIME, _COPY_TIME_NOTE, True
 
 
 def _step_of(command: str, reference: Mapping[str, object]) -> str:

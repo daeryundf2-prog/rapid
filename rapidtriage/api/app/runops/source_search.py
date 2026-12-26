@@ -132,7 +132,7 @@ def build_source_search(
     if mime_type.startswith("image/"):
         searchable = False
         message = "Image files are not text-searchable in the file viewer. Use OCR from the full evidence search."
-    elif is_sqlite_candidate(source_path, suffix):
+    elif is_sqlite_candidate(source_path):
         try:
             matches, truncated, search_diagnostics = _search_sqlite(
                 source_path,

@@ -9,6 +9,7 @@ from collections.abc import Iterator, Mapping
 from pathlib import Path
 
 from ..core.ai_agent_kinds import AI_AGENT_LABELS
+from ..core.collector_errors import REASON_PARTLY_READ
 from ..core.sqlite_salvage import source_damage_sink
 from ._coverage import failed_source_record
 from .ai_agents import AiAgentProvider
@@ -78,7 +79,7 @@ def collect_rows(provider: object, root_path: Path) -> Iterator[object]:
         except Exception as exc:
             failure = exc
     for source, reason_ko in notes:
-        yield failed_source_record(str(getattr(provider, "name", "")), source, reason_ko, reason="sqlite-read-in-part")
+        yield failed_source_record(str(getattr(provider, "name", "")), source, reason_ko, reason=REASON_PARTLY_READ)
     if failure is not None:
         raise failure
 

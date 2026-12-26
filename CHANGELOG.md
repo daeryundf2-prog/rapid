@@ -1068,6 +1068,25 @@
 
 ### Fixed
 
+- Results without a chosen output folder go under the case folder, else under `Documents\RapidTriage` of
+  the user, no longer beside the evidence. The dialog names the folder and its free space before the
+  start, and warns when the folder of an image file is chosen. The command line follows the same rule;
+  `--resume` without a folder stops when an earlier version left results beside the evidence and names them.
+- The viewer and the UWP package rows show the times a file or folder has in the image. A time that is
+  not known there is shown as `알 수 없음`, never as the time of the extracted copy.
+- A SQLite database without a file extension (Chrome `History`, `Cookies`, `Web Data`) opens as a table.
+- A picture or message chosen again after `Alt+Left` is the one the next verdict goes to. `Z` twice takes
+  back two verdicts of one row, and tagging a row from its menu leaves the ticks of other rows. A late
+  answer to `Z` leaves the cursor and the ticks the examiner has set since as they are.
+- `rapidtriage --version` prints the version.
+- The free space asked for before a run follows the results measured on public disk images: four times the
+  size of an E01 or 1.5 times the disk inside it, whichever is less, and 20 GB. The dialog always shows it. A run that ran out of space says so with the
+  number of files left in the image, and `이어서 실행` continues a stopped one once there is space.
+- A record of a folder (an app package, a logon session of the evidence folder) goes into the report with
+  the reason why it has no hash, instead of stopping the report. A missing file still stops it.
+- A database read beside a journal that was not applied is listed as such, not as a damaged file.
+- The file view of an event log, shortcut, jump list, prefetch file or registry hive has a button to the
+  records read out of it.
 - The Recycle Bin folder is read on Linux and macOS also when it is spelled `$RECYCLE.BIN`.
 - A compressed Prefetch file left undecoded by the run's 256 MiB limit is no longer called damaged; it is marked
   `run-budget-exhausted`, its state not checked. AnyDesk and TeamViewer run times no longer disappear when the Prefetch

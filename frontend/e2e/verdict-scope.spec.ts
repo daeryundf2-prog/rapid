@@ -135,6 +135,7 @@ test("a stage without a list judges nothing, and the ticks are still the target 
   await openFiles(page);
   const two = await Promise.all([2, 4].map((i) => keyOf(page, i)));
   for (const i of [2, 4]) await box(page, i).click();
+  await expect(scopeText(page)).toHaveText("판정 대상 선택 2건");
   const sent: Request[] = [];
   page.on("request", (request) => void (isVerdict(request) && sent.push(request)));
   for (const [stage, url] of [
@@ -248,6 +249,41 @@ test("the picture view names and judges its picks, and Z takes back what its bar
   await tiles.first().click({ modifiers: ["Control"] });
   await expect(scopeText(page)).toHaveText(`판정 대상 ${CHOOSE}`);
   expect(await judge(page)).toEqual([]);
+});
+
+test("the picture chosen again after Alt+Left is the one judged", async ({ page }) => {
+  await openFiles(page);
+  await cell(page, 5).click();
+  const [row] = await judge(page);
+  await page.keyboard.press("Alt+Shift+2");
+  const tile = page.locator("[data-thumb-index]").first();
+  await tile.click();
+  const [picture] = await judge(page);
+  expect(picture).not.toBe(row);
+  await page.keyboard.press("Alt+ArrowLeft");
+  // WHY: the viewer is back on a document the picture view does not list, so no evidence row is chosen.
+  await expect(scopeText(page)).toHaveText(`판정 대상 ${CHOOSE}`);
+  expect(await judge(page, "i")).toEqual([]);
+  await tile.click();
+  expect(await judge(page, "i")).toEqual([picture]);
+});
+
+test("Z twice takes back two verdicts on one row", async ({ page }) => {
+  await openFiles(page);
+  await cell(page, 5).click();
+  for (const key of ["i", "r", "x"]) await judge(page, key);
+  for (const [undone, status] of [
+    ["제외", "relevant"],
+    ["관련 있음", "needs-review"],
+  ]) {
+    const [answer] = await Promise.all([
+      page.waitForResponse((r) => isVerdict(r.request())),
+      page.keyboard.press("z"),
+    ]);
+    expect(answer.status()).toBe(200);
+    expect(answer.request().postDataJSON().status).toBe(status);
+    await expect(page.getByText(`되돌림: ${undone} 1건`).first()).toBeAttached();
+  }
 });
 
 test("a held verdict key judges one row", async ({ page }) => {

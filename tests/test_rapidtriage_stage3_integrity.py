@@ -381,9 +381,10 @@ class Stage3SubmissionHashTests(unittest.TestCase):
                 manifest = build_submission_manifest(case, allowed_roots=[allowed])
 
             self.assertEqual([row["reason"] for row in manifest["skipped"]], [
-                "outside-allowed-roots", "missing-or-not-file", "missing-or-not-file",
+                "outside-allowed-roots", "missing-or-not-file",
             ])
-            item, = manifest["items"]
+            item, folder = manifest["items"]
+            self.assertEqual((folder["evidence"]["path"], folder["evidence"]["hashes"]), (str(allowed), {}))
             hashes = {name: hashlib.new(name, data, usedforsecurity=False).hexdigest() for name in ("md5", "sha1", "sha256")}
             self.assertEqual(item["evidence"]["hashes"], hashes)
             self.assertEqual(item["evidence"]["size"], len(data))

@@ -147,7 +147,7 @@ class RapidTriageRunTests(unittest.TestCase):
         self.assertIn("--byte-offset", commands["source-search"].format_help())
         self.assertIn("--sqlite-row-scan-limit", commands["source-search"].format_help())
 
-    def test_default_run_output_dir_for_file_root_uses_sibling_directory(self) -> None:
+    def test_default_run_output_dir_for_file_root_is_away_from_the_image(self) -> None:
         from rapidtriage.core.jobs import default_run_output_dir
 
         with tempfile.TemporaryDirectory() as tmp_dir:
@@ -156,12 +156,10 @@ class RapidTriageRunTests(unittest.TestCase):
 
             output_dir = default_run_output_dir(image, "fraud", run_id="abc123")
 
-            self.assertEqual(output_dir.parent, image.parent)
-            self.assertIn("case", output_dir.name)
-            self.assertIn("rapidtriage-run-fraud-abc123", output_dir.name)
-            self.assertNotEqual(output_dir.parent, image)
+            self.assertEqual(output_dir.name, "case-rapidtriage-run-fraud-abc123")
+            self.assertFalse(output_dir.is_relative_to(image.parent))
 
-    def test_default_run_output_dir_for_directory_root_is_a_sibling(self) -> None:
+    def test_default_run_output_dir_for_directory_root_is_away_from_it(self) -> None:
         from rapidtriage.core.jobs import default_run_output_dir
 
         with tempfile.TemporaryDirectory() as tmp_dir:
@@ -170,7 +168,8 @@ class RapidTriageRunTests(unittest.TestCase):
 
             output_dir = default_run_output_dir(root, "seizure", run_id="abc123")
 
-            self.assertEqual(output_dir, root.parent / "evidence-root-rapidtriage-run-seizure-abc123")
+            self.assertEqual(output_dir.name, "evidence-root-rapidtriage-run-seizure-abc123")
+            self.assertFalse(output_dir.is_relative_to(root.parent))
 
     def test_run_fraud_mode_writes_component_outputs_summary_and_report(self) -> None:
         self.assert_run_mode_outputs("fraud")

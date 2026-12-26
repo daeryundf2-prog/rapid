@@ -106,7 +106,7 @@ message: string
 /**
  * Why the collection failed, decided from the exception type and the raising layer's code: Win32 winerror, SQLite result code, POSIX errno (core/collector_errors.py)
  */
-reason?: ("locked" | "permission" | "busy" | "io" | "corrupt" | "unknown")
+reason?: ("locked" | "permission" | "busy" | "io" | "corrupt" | "sqlite-read-in-part" | "unknown")
 /**
  * One line telling the analyst what to do, e.g. read the locked file from a volume shadow copy
  */

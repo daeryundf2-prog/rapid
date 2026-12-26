@@ -335,9 +335,9 @@ class RemotePathConfinementTests(unittest.TestCase):
     # --- PR #91 review F2: import and writes into evidence -----------------------------
 
     def _legacy_run_inside_evidence(self) -> tuple[str, Path]:
-        # The old API default (read_only=false, no output_dir) writes the run into the evidence folder.
+        # WHY: earlier versions wrote a run without output_dir beside its source, so into the evidence folder.
         with self._no_roots():
-            legacy = self._run(self.case_dir, None, read_only=False)
+            legacy = self._run(self.case_dir, self.evidence / "case1-rapidtriage-run-fraud", read_only=False)
         self.assertEqual(legacy.status_code, 202, legacy.text)
         output_dir = Path(legacy.json()["summary"]["output_dir"]).resolve()
         self.assertTrue(output_dir.is_relative_to(self.evidence.resolve()), output_dir)
@@ -386,11 +386,11 @@ class RemotePathConfinementTests(unittest.TestCase):
         overlap = {ROOTS_ENV: str(self.evidence), OUTPUT_ROOTS_ENV: str(self.evidence.parent)}
         with patch.dict(os.environ, overlap):
             explicit = self._run(self.case_dir, self.case_dir / "overlap-out")
-            default_inside_evidence = self._run(self.case_dir, None, read_only=False)
+            default_outside_the_roots = self._run(self.case_dir, None, read_only=False)
             beside = self._run(self.case_dir, self.evidence.parent / "beside-out")
-        for response in (explicit, default_inside_evidence):
+        for response, named in ((explicit, ROOTS_ENV), (default_outside_the_roots, OUTPUT_ROOTS_ENV)):
             self.assertEqual(response.status_code, 422, response.text)
-            self.assertIn(ROOTS_ENV, response.json()["detail"])
+            self.assertIn(named, response.json()["detail"])
         self.assertEqual(beside.status_code, 202, beside.text)
         self.assertFalse((self.case_dir / "overlap-out").exists())
         self.assertEqual([path.name for path in self.case_dir.iterdir()], ["docs"])

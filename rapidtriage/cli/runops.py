@@ -34,6 +34,7 @@ from ..core.failures import (
 from ..core.files import MOBILE_INNER_DIR_NAME, path_is_within
 from ..core.input_root import resolve_input_root
 from ..core.jobs import default_run_output_dir
+from ..core.jobs.output_dirs import earlier_results_dir
 from ..core.keyword_packs import keyword_pack_library_assessment, list_keyword_packs
 from ..core.report_text import TEXT_STATUS_LABELS, counts_text, step_label
 from ..core.review_carryover import CARRYOVER_FILE_NAME, carry_review_decisions
@@ -45,6 +46,7 @@ from ..core.run import (
     run_tool_build_identity,
     run_triage_mode,
 )
+from ..core.run.output_claim import holds_run_results
 from ..core.run.plan import (
     ControlFileError,
     PlanTargetError,
@@ -697,6 +699,15 @@ def _run_from_arguments(args: argparse.Namespace, parser: argparse.ArgumentParse
         if getattr(args, "print_plan", None):
             _print_run_plan(args, parser, skip_groups, skip_tasks)
             return 0
+        if args.resume and not args.output_dir and not holds_run_results(output_dir):
+            earlier = earlier_results_dir(root, args.mode)
+            # WHY: starting over in a new folder would leave the verdicts of the earlier results behind unsaid.
+            if earlier is not None:
+                parser.error(
+                    f"--resume: 이전 버전이 처리한 결과가 {earlier}에 있습니다. 지금 버전의 기본 출력 폴더는 {output_dir}이라 "
+                    "이어서 처리하지 않고 멈췄습니다. 바뀐 것은 없습니다. "
+                    f'그 결과를 이어서 처리하려면 --output-dir "{earlier}"를 붙이고, 새로 처리하려면 --resume을 빼고 실행하세요.'
+                )
         source_image = getattr(args, "source_image_record", None)
         if source_image is None and getattr(args, "source_image", None):
             image = resolved_path(args.source_image)

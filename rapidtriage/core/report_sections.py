@@ -140,7 +140,7 @@ def _item_facts(item: ReportItem, detail: str) -> list[Fact]:
     if detail != "brief":
         facts += [(f"검색 인용 {index}" if len(item.quotes) > 1 else "검색 인용", quote) for index, quote in enumerate(item.quotes, start=1)]
         digest = item.hashes.get("sha256")
-        facts.append(("SHA-256", f"{markdown_code(digest)}{f'{LINE_BREAK}{item.hash_note}' if item.hash_note else ''}" if digest else UNKNOWN))
+        facts.append(("SHA-256", LINE_BREAK.join(part for part in (markdown_code(digest) if digest else "", item.hash_note) if part) or UNKNOWN))
     facts += [("그 밖의 태그", tags), ("인용 번호", markdown_code(item.citation))]
     return facts
 
@@ -402,6 +402,7 @@ def review_facts(case_payload: Mapping[str, object], manifest: Mapping[str, obje
         ("보고서 포함 항목 수", f"{case.get('report_item_count', 0)}건"),
         ("해시 산출 항목 수", f"{summary.get('hashed_item_count', 0)}건"),
         ("해시 산출 제외 항목 수", f"{summary.get('skipped_count', 0)}건"),
+        ("폴더 기록 항목 수(해시 없음)", f"{summary['folder_item_count']}건" if summary.get("folder_item_count") else ""),
     ]
 
 
@@ -438,12 +439,13 @@ def hash_section(items: Sequence[ReportItem], number: str) -> list[str]:
     """Every included file with all recorded digests and the time as recorded, to the last digit."""
     body = []
     for index, item in enumerate(items, start=1):
-        values = [f"{name} {markdown_code(item.hashes[key])}" for key, name in _HASH_NAMES if item.hashes.get(key)] or [UNKNOWN]
+        values = [f"{name} {markdown_code(item.hashes[key])}" for key, name in _HASH_NAMES if item.hashes.get(key)]
+        described = [f"{size_text(item.size) or '크기 기록 없음'}{f'{LINE_BREAK}{item.hash_note}' if item.hash_note else ''}", *(values or [UNKNOWN])]
+        if not values and item.hash_note:
+            described = [item.hash_note]
         if item.time:
-            values.append(f"기록된 시각 원문 {markdown_code(item.time)}")
-        note = f"{LINE_BREAK}{item.hash_note}" if item.hash_note else ""
-        size = size_text(item.size) or "크기 기록 없음"
-        body.append([f"{number}.{index}", LINE_BREAK.join([item.file_place, f"{size}{note}", *values])])
+            described.append(f"기록된 시각 원문 {markdown_code(item.time)}")
+        body.append([f"{number}.{index}", LINE_BREAK.join([item.file_place, *described])])
     if not body:
         return ["해시를 계산한 파일이 없습니다.", ""]
     fresh = "해시는 보고서를 만들 때 분석 사본을 다시 읽어 계산했습니다. 삭제된 파일은 복구한 사본의 해시입니다."

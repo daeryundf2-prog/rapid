@@ -88,7 +88,6 @@ class RapidTriageSqliteFuzzTests(unittest.TestCase):
                         self.assertIsInstance(core_is_probably_binary(path), bool)
                         self.assertIsInstance(is_probably_binary_bytes(payload), bool)
                         self.assertIsInstance(is_sqlite_candidate(path), bool)
-                        self.assertIsInstance(is_sqlite_candidate(path, suffix), bool)
 
     def test_sqlite_preview_returns_failed_payload_not_exception(self) -> None:
         with tempfile.TemporaryDirectory() as tmp_dir:

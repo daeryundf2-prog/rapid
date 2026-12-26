@@ -218,6 +218,7 @@ export const TIMESTAMP_KIND_LABELS: Readonly<Record<string, string>> = {
   share: "공유",
   "sign-in": "계정 로그인",
   "sign-out": "계정 로그아웃",
+  "folder-modified": "폴더 수정",
   // R5 L3 Phone Link (phone_link.py row timestamp_kind).
   "call-start": "통화 시작",
   "photo-taken": "사진 촬영",

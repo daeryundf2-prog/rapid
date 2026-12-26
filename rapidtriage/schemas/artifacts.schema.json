@@ -433,6 +433,7 @@
               "busy",
               "io",
               "corrupt",
+              "sqlite-read-in-part",
               "unknown"
             ]
           },

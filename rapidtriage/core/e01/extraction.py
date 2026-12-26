@@ -19,7 +19,7 @@ from ..e01_native import (
     open_ewf_segments,
 )
 from ..extraction_failures import StreamRunner
-from ..failures import missing_tools_error
+from ..failures import DISK_FULL, explain_failure, missing_tools_error
 from .checkpoint import (
     BUILT_IN_READER,
     EARLIER_OUTPUT_PENDING,
@@ -202,6 +202,9 @@ def extract_e01_to_directory(
                 replace(context, earlier_output=attempted), engine_note="preferred", on_progress=on_progress
             )
         except E01ExtractionError as exc:
+            # WHY: the files of the evidence do not fit on a full drive with another tool either.
+            if explain_failure(exc)["code"] == DISK_FULL:
+                raise
             native_failure = exc
             if stage_listing(stage, extract_dir, checkpoint_name=E01_STAGE_CHECKPOINT_NAME) != before:
                 earlier = attempted

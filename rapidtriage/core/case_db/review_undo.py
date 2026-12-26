@@ -14,10 +14,10 @@ history version of the verdict it undoes -- and its ``review_mark_history`` row 
   (``NULL`` / ``""`` when the row had no verdict before). When that version was itself an
   undo, its own restored verdict is named, so the original author stays visible.
 
-Only the mark's current version can be undone (re-review P3-D1): ``undo_of_version`` must be
-the newest history version of the mark at the write, else :class:`ReviewUndoVersionError`
-(422) and nothing is written -- the append-only history never records an undo of a version
-that does not exist or was already superseded.
+Only the verdict in force can be undone (re-review P3-D1): ``undo_of_version`` must be the newest
+history version of the mark at the write, or the version whose state the newest undo put back
+(Z twice after two verdicts), else :class:`ReviewUndoVersionError` (422) and nothing is written --
+the append-only history never records an undo of a version that does not exist or was superseded.
 
 The write puts back exactly the state before ``undo_of_version`` (audit 2026-11-29 #2): the
 status, report flag, verification, tags and note that version changed are stored with their
@@ -174,13 +174,29 @@ def _undone_state(
     return _review_fields(before), _review_fields(after)
 
 
+def _version_in_force(connection: sqlite3.Connection, case_id: str, target_type: str, target_id: str) -> int:
+    """The version whose state the mark has now: an undo of version n puts back what version n - 1 stored."""
+    version = mark_version(connection, case_id, target_type, target_id)
+    undone = {
+        int(row[0]): int(row[1])
+        for row in connection.execute(
+            "SELECT version, undone_version FROM review_mark_history WHERE case_id = ? AND target_type = ? "
+            "AND target_id = ? AND kind = ? AND undone_version < version",
+            (case_id, target_type, target_id, UNDO_KIND),
+        )
+    }
+    while version in undone:
+        version = undone[version] - 1
+    return version
+
+
 def check_undo_versions(
     connection: sqlite3.Connection,
     case_id: str,
     targets: Iterable[Mapping[str, object]],
     requested: Mapping[str, object] | None = None,
 ) -> dict[tuple[str, str], dict[str, object]]:
-    """Every Z write undoes its mark's current version and restores exactly the state before it.
+    """Every Z write undoes the version in force of its mark and restores exactly the state before it.
 
     Checked for every target before the first write. ``requested`` holds the review fields the
     write sets (``None`` = left as stored). A value that differs from the one before the undone
@@ -202,7 +218,7 @@ def check_undo_versions(
                 f"{target_type}:{target_id}을(를) 한 요청에서 두 번 되돌릴 수 없어 아무것도 바꾸지 않았습니다."
             )
         current = mark_version(connection, case_id, target_type, target_id)
-        if version != current:
+        if version not in (current, _version_in_force(connection, case_id, target_type, target_id)):
             raise ReviewUndoVersionError(
                 f"되돌릴 수 있는 것은 지금 판정(v{current})뿐입니다: {target_type}:{target_id}의 "
                 f"undo_of_version v{version}은 현재 버전이 아니라 아무것도 바꾸지 않았습니다."
@@ -279,7 +295,7 @@ def undo_detail(
     """The undo record of a target's ``undo_of_version`` (``None`` when the write is no undo).
 
     Call before the write's own history row exists; :func:`check_undo_versions` already
-    confirmed the version is the mark's current one.
+    confirmed the version is the one in force.
     """
     version = _undo_version(raw)
     if version is None:

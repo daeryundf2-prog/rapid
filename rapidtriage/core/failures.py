@@ -49,7 +49,8 @@ PARTIAL_RESULT = "partial_result"
 _TEXT: dict[str, tuple[str, str]] = {
     DISK_FULL: (
         "저장할 드라이브의 남은 공간이 부족합니다.",
-        "불필요한 파일을 지우거나 여유 공간이 있는 드라이브로 출력 폴더를 바꾼 뒤 다시 실행하세요.",
+        "불필요한 파일을 지우거나 여유 공간이 있는 드라이브로 출력 폴더를 바꾼 뒤 다시 실행하세요. "
+        "멈춘 처리 작업은 공간을 비운 뒤 ‘이어서 실행’을 누르면 끝난 단계는 다시 하지 않습니다.",
     ),
     ACCESS_DENIED: (
         "파일이나 폴더에 접근할 권한이 없습니다.",
@@ -124,6 +125,8 @@ _SQLITE_CODES = {7: OUT_OF_MEMORY, 8: ACCESS_DENIED, 10: DEVICE_ERROR, 11: DATAB
 _REASON_CODES = {REASON_LOCKED: FILE_LOCKED, REASON_BUSY: FILE_LOCKED, REASON_PERMISSION: ACCESS_DENIED}
 _WINDOWS_MAX_PATH = 260
 _PARTIAL_NAMES_MAX = 3
+IMAGE_SPACE_SHORT = "디스크 여유 공간 부족으로"
+"""In the message of the image extraction task when the output drive could not take every file."""
 _LOST_RESULTS = {
     "persist": "검색이 색인 없이 제한된 범위만 찾습니다",
     "timeline": "타임라인에 빠진 사건이 있습니다",
@@ -179,6 +182,8 @@ def _failure_code(exc: BaseException) -> str | None:
         return MEMORY_CAP
     if isinstance(exc, MemoryError):
         return OUT_OF_MEMORY
+    if getattr(exc, "space_reserve_reached", False):
+        return DISK_FULL
     if getattr(exc, "missing_tools", None) or isinstance(exc, ImportError):
         return MISSING_TOOL
     if isinstance(exc, sqlite3.Error):
@@ -225,6 +230,14 @@ def _lost_result(task: Mapping[str, object]) -> str:
 
 def partial_result_failure(tasks: Sequence[Mapping[str, object]]) -> Failure:
     """Which ``tasks`` of a finished run did not run to their end, what the results lack, and what to do."""
+    message = next((str(task.get("message") or "") for task in tasks if task.get("id") == "image-extract"), "")
+    if IMAGE_SPACE_SHORT in message:
+        return Failure(
+            code=PARTIAL_RESULT,
+            cause=f"저장할 드라이브의 남은 공간이 모자라 증거 이미지의 파일을 일부만 꺼내 분석했습니다({message}).",
+            action="공간을 비우거나 다른 드라이브를 출력 폴더로 정해 같은 증거를 새로 처리하세요. "
+            "그 전에는 찾는 자료가 증거에 없다고 판단하지 마세요.",
+        )
     names = ", ".join(f"‘{task.get('label') or task.get('id')}’" for task in tasks[:_PARTIAL_NAMES_MAX])
     if len(tasks) > _PARTIAL_NAMES_MAX:
         names += f" 외 {len(tasks) - _PARTIAL_NAMES_MAX}개"

@@ -24,6 +24,7 @@ export const META_LABELS: Record<string, string> = {
   tsLabels: "시각 종류(원문)",
   last_run_times: "실행 시각 목록",
   modified_at: "수정 시각",
+  modified_at_status: "수정 시각 상태",
   created_at: "생성 시각",
   edited_at: "편집 시각",
   event_id: "이벤트 ID",

@@ -85,7 +85,7 @@ export function ThumbnailView() {
     [withArtifacts, routeRows, mediaRows],
   );
   const { selectedKeys, select } = useSelection();
-  const { target, publishFocusedRow, requestFocus } = useViewerTarget();
+  const { publishFocusedRow, requestFocus } = useViewerTarget();
   const [sort, setSort] = useState<ThumbSort>("name-asc");
   const allSorted = useMemo(() => sortThumbs(rows, sort), [rows, sort]);
   // 미디어 탐색기: panel mode and the result set the grid is narrowed to (null = every image).
@@ -143,6 +143,8 @@ export function ThumbnailView() {
 
   const publish = (row: GridRow | undefined) => {
     if (!row || !runId) return;
+    // WHY: Alt+← can put another evidence row in the viewer than the one last chosen here; the next verdict goes to the viewer's.
+    const target = useAppStore.getState().viewerTarget;
     const same =
       target?.runId === runId &&
       target.preferredMode === "image" &&
@@ -177,6 +179,8 @@ export function ThumbnailView() {
   };
 
   const onKeyDown = (event: KeyboardEvent<HTMLDivElement>) => {
+    // WHY: Alt+arrow is the viewer's history; taken as a plain arrow it would put another evidence row in the viewer.
+    if (event.altKey) return;
     const index = Number(event.currentTarget.dataset.thumbIndex ?? activeIndex);
     const row = sorted[index];
     const pageRows = Math.max(1, virtualRows.length - 2);

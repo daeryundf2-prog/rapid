@@ -1,11 +1,12 @@
 import type { SourceMetadata, SourcePreview } from "../../../api/viewer";
+import { CommandButton } from "../../../commands/CommandButton";
 import type { GridRow } from "../../../contracts/collection";
 import type { ViewerTarget } from "../../../contracts/viewer";
 import { ErrorState } from "../../views/ViewState";
 import { locatorText } from "../citation";
 import { isSourceMissing } from "../evidenceInfo";
 import { recordLayout } from "../fieldSheets";
-import { fileKind } from "../fileKind";
+import { fileKind, recordsKind } from "../fileKind";
 import { DOCUMENT_EXTENSIONS, hasRecordTab, isDirectoryTarget, naturalMode, REASONS } from "../modes";
 import type { RecordHeadModel } from "../recordHeadModel";
 import { CrossCaseSection } from "./meta/CrossCaseSection";
@@ -88,6 +89,9 @@ export function RecordView(props: RecordViewProps) {
           <FileFacts target={target} preview={preview} metadata={metadata} />
           {target.sourcePath ? (
             <div className="viewer-row record-lead-actions">
+              {recordsKind(target.sourcePath) ? (
+                <CommandButton command="navigate.records-of-file" label="뽑은 기록 보기" />
+              ) : null}
               {preview?.size === 0 ? null : (
                 <button type="button" className="button" onClick={props.onShowHex}>
                   헥스 보기

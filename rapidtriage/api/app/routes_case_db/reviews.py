@@ -230,7 +230,7 @@ def register_review_routes(router: APIRouter, store: RunJobStore, open_request_c
         mark's ``version`` from the review map or a write answer, ``0`` = no mark; the older
         ``expected_updated_at`` still works): when any stored mark changed since, the answer is 409
         with every conflict and nothing is written (F14). A Z write's ``undo_of_version`` must be
-        the mark's current version, else 422 and nothing is written. Each answered mark carries
+        the verdict in force, else 422 and nothing is written. Each answered mark carries
         its new ``version`` and the ``previous_version`` it replaced."""
         return mark_review_batch(store, open_request_case_database, request)
 

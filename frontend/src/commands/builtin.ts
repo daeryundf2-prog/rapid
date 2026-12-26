@@ -15,6 +15,7 @@ import { COLLECTION_NODES, runDisplayName } from "../app/collections";
 import { type Command, type CommandContext, KEY_MAP } from "../contracts/command";
 import { conditionsCommand } from "../features/filters/conditionPanel";
 import { treeEmptyCommand } from "../features/tree/treePrefs";
+import { recordsKind } from "../features/viewer/fileKind";
 import { focusPopout } from "../features/viewer/popout/host";
 import { NO_VIEWER_REASON, stageHasPanel, stageHasViewer, stageOf } from "../router";
 import { shownPath } from "../state/evidenceView";
@@ -340,6 +341,24 @@ export function caseCommands(queryClient: QueryClient): Command[] {
           kind: current === "artifacts" ? route.kind : undefined,
           q: shownPath(viewerTarget.sourcePath),
         });
+        focusGridWhenReady();
+      },
+    },
+    {
+      id: "navigate.records-of-file",
+      label: "이 파일에서 뽑은 기록 보기",
+      group: "navigate",
+      icon: "list",
+      disabledReason: (ctx) => {
+        if (!ctx.runId) return NO_RUN_REASON;
+        const path = store().viewerTarget?.sourcePath;
+        return path && recordsKind(path) ? undefined : "뽑은 기록 목록이 없는 파일입니다";
+      },
+      run: () => {
+        const path = store().viewerTarget?.sourcePath;
+        const kind = path ? recordsKind(path) : null;
+        if (!path || !kind) return;
+        store().openCollection("artifacts", { kind, q: shownPath(path) });
         focusGridWhenReady();
       },
     },

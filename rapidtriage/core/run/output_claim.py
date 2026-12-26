@@ -63,6 +63,14 @@ def recorded_evidence_path(output_dir: Path) -> str | None:
     return None
 
 
+def holds_results_of(source: Path, output_dir: Path) -> bool:
+    """Whether a run of ``source`` wrote into ``output_dir``; results that name no evidence count as its own."""
+    if not holds_run_results(output_dir):
+        return False
+    recorded = recorded_evidence_path(output_dir)
+    return recorded is None or _same_path(recorded, str(source))
+
+
 def _same_path(left: str, right: str) -> bool:
     if os.path.normcase(left) == os.path.normcase(right):
         return True

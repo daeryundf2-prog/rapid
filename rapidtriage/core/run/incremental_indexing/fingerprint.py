@@ -14,6 +14,7 @@ from ... import collection_index
 from ...disk_image import discover_split_image_parts, is_raw_image_path
 from ...e01 import discover_e01_segments, is_e01_path
 from ...link_safe_walk import info_is_link
+from ...local_paths import one_spelling
 from ...provider_progress import (
     StageCancelled,
     raise_if_stage_cancelled,
@@ -57,9 +58,9 @@ def build_run_evidence_identity(source_path: str, *, input_kind: str, scan_root:
         resolved = source.absolute()
     identity: dict[str, object] = {
         "profile_version": RUN_EVIDENCE_IDENTITY_PROFILE_VERSION,
-        "source_path": str(resolved),
+        "source_path": str(one_spelling(resolved)),
         "input_kind": input_kind,
-        "scan_root": str(scan_root),
+        "scan_root": str(one_spelling(scan_root)),
     }
     try:
         if resolved.is_file():

@@ -2,8 +2,10 @@
 
 from __future__ import annotations
 
+import logging
 import mimetypes
 import sqlite3
+from contextlib import closing
 from pathlib import Path
 from typing import Annotated, Any
 from urllib.parse import quote
@@ -15,8 +17,14 @@ from fastapi.responses import (
 )
 
 from ...core.archive_entry import ArchiveEntry, ArchiveEntryError, list_archive_entries
+from ...core.case_db.helpers import normalize_path_for_db
+from ...core.case_db.run_locator import canonical_run_case
 from ...core.evidence_text import plain_text
+from ...core.extraction_failures import extraction_stage_for_root, is_extracted_copy
+from ...core.extraction_failures.existing_listing import folder_times
 from ...core.jobs import RunJobStore
+from ...core.local_paths import path_within
+from ...core.moved_run import evidence_locator
 from ...core.pst.errors import PstError
 from ...core.sqlite_wal import SqliteWalPreviewError, build_sqlite_wal_preview
 from .analyses import AnalysisRowRef, analysis_row_ref
@@ -50,6 +58,7 @@ from .helpers import (
     is_sqlite_candidate,
     is_video_preview_candidate,
     resolve_allowed_source_file,
+    run_output_dir_or_none,
     viewer_scratch,
 )
 from .hex import (
@@ -99,6 +108,9 @@ SOURCE_FILE_PASSIVE_TYPES = frozenset({"application/pdf", "text/plain"})
 # WHY: on Windows mimetypes also reads the registry, where an evidence suffix such as .mjs can map to
 # text/plain; plain text is trusted only for these suffixes.
 SOURCE_FILE_PLAIN_TEXT_SUFFIXES = frozenset({".txt", ".text", ".log"})
+
+
+LOGGER = logging.getLogger(__name__)
 
 
 def source_file_media_type(name: str) -> str:
@@ -523,6 +535,49 @@ def _register_ocr_routes(router: APIRouter, store: RunJobStore) -> None:
         return package
 
 
+def times_in_evidence(store: RunJobStore, run_id: str, path: Path) -> dict[str, str | None] | None:
+    """Creation and modification time of a copy the run made; ``None`` when ``path`` is a file of the evidence itself.
+
+    WHY: the file system gives a copy the time of the copying as its creation time, and a copied folder also as its
+    modification time. Shown as they are, the examiner's own day looks like a time of the evidence.
+    """
+    summary = get_job(store, run_id).summary or {}
+    output = run_output_dir_or_none(get_job(store, run_id))
+    if output is None or not path_within(str(path), str(output)):
+        return {"created_at": None} if is_extracted_copy(path) else None
+    source = summary.get("source")
+    stage = str(source.get("stage_dir") or "") if isinstance(source, dict) else ""
+    here = str(Path(evidence_locator(summary)(stage)).resolve()) if stage else ""
+    if not stage or not path_within(str(path), here):
+        return {"created_at": None, "modified_at": None}
+    if path.is_dir():
+        folder = path.resolve()
+        tree = next((parent for parent in folder.parents if extraction_stage_for_root(parent) is not None), None)
+        times = folder_times(tree, folder) if tree is not None else (None, None)
+        return dict(zip(("created_at", "modified_at"), times, strict=True))
+    recorded = _recorded_times(store, run_id, str(Path(stage) / path.resolve().relative_to(here)))
+    if recorded is not None:
+        return recorded
+    # WHY: the extraction sets the modification time of a file to the one the evidence gives; only the creation time is its own.
+    return {"created_at": None}
+
+
+def _recorded_times(store: RunJobStore, run_id: str, recorded_path: str) -> dict[str, str | None] | None:
+    database, case_id = canonical_run_case(get_job(store, run_id).summary, run_id)
+    if not database.is_file():
+        return None
+    try:
+        with closing(sqlite3.connect(f"{database.as_uri()}?mode=ro", uri=True)) as connection:
+            row = connection.execute(
+                "SELECT created_at, modified_at FROM file_record WHERE case_id = ? AND normalized_path = ? ORDER BY id LIMIT 1",
+                (case_id, normalize_path_for_db(recorded_path)),
+            ).fetchone()
+    except sqlite3.Error as exc:
+        LOGGER.warning("times of an extracted file not read from %s: %s", database, exc)
+        return None
+    return {"created_at": row[0], "modified_at": row[1]} if row else None
+
+
 def _register_metadata_routes(router: APIRouter, store: RunJobStore) -> None:
     """File and folder metadata."""
 
@@ -534,9 +589,9 @@ def _register_metadata_routes(router: APIRouter, store: RunJobStore) -> None:
         hash: bool = False,
     ) -> dict[str, object]:
         source_path = resolve_allowed_source_file(store, run_id, path, allow_directory=True, **row_ref)
-        if source_path.is_dir():
-            return build_directory_metadata(source_path)
-        return build_source_metadata(source_path, include_hashes=hash)
+        payload = build_directory_metadata(source_path) if source_path.is_dir() else build_source_metadata(source_path, include_hashes=hash)
+        payload.update(times_in_evidence(store, run_id, source_path) or {})
+        return payload
 
 
 def build_media_router(

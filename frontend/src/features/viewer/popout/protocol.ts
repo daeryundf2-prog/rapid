@@ -47,6 +47,7 @@ export const FORWARDED_COMMANDS: ReadonlySet<string> = new Set([
   "review.clear",
   // "같은 출처의 다른 행" from the window's toolbar: the main grid filters.
   "navigate.rows-for-source",
+  "navigate.records-of-file",
 ]);
 
 export interface PopoutState {

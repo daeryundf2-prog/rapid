@@ -206,9 +206,9 @@ describe("review 3: forced link", () => {
 });
 
 describe("review 6: automatic output location text", () => {
-  it("names the case folder made beside the evidence", () => {
+  it("names the case folder made in the documents folder", () => {
     const row = summarizeRunRequest({ output_dir: null }).find((r) => r.key === "output_dir");
-    expect(row?.value).toContain("rapidtriage-case-<사건 번호>");
+    expect(row?.value).toContain("RapidTriage 아래 rapidtriage-case-<사건 번호>");
   });
 });
 

@@ -92,8 +92,7 @@ export function buildRowTagCommand(hostRef: { current: GridCommandHost }): Comma
       const row = h.getFocusedRow();
       if (!row) return;
       const ticked = h.getSelectedRows();
-      if (!ticked.some((r) => r.rowKey === row.rowKey)) h.setSelection?.([row.rowKey]);
-      h.openTagPrompt();
+      h.openTagPrompt(ticked.some((r) => r.rowKey === row.rowKey) ? undefined : row.rowKey);
     },
   };
 }

@@ -2,6 +2,7 @@ from __future__ import annotations
 
 import contextlib
 import hashlib
+import importlib
 import importlib.util
 import io
 import os
@@ -113,6 +114,8 @@ class BundleBuilderTests(TemporaryFolderTestCase):
         (problem,) = builder.closure_problems(self.root)
         self.assertIn("loop is missing", problem)
         self.distribution("loop", "3.0")
+        # WHY: the folder listing is kept until the folder's timestamp changes, which two writes in one clock tick do not do.
+        importlib.invalidate_caches()
         self.assertEqual(builder.closure_problems(self.root), [])
 
     def test_a_library_needing_the_visual_cpp_redistributable_is_refused(self) -> None:

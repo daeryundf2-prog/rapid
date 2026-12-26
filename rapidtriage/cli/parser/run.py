@@ -67,8 +67,8 @@ def register_run_command(sub: argparse._SubParsersAction) -> None:
     run.add_argument(
         "--output-dir",
         help="Directory that receives the generated JSON, extract manifests (with --extract), "
-        "and execution report (default: a sibling ROOT-rapidtriage-run-MODE folder outside the source; for a whole "
-        "drive, the app data folder). A folder inside ROOT is rejected",
+        "and execution report (default: a ROOT-rapidtriage-run-MODE-ID folder, one for each source path, in Documents\\RapidTriage of the user, "
+        "or in the app data folder when the evidence lies in Documents). A folder inside ROOT is rejected",
     )
     run.add_argument(
         "--allow-output-in-evidence",

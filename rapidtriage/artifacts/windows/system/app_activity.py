@@ -7,6 +7,9 @@ from collections.abc import Iterable, Mapping, Sequence
 from pathlib import Path
 
 from ....core.audit import compute_sha256
+from ....core.collection_scope import image_copy
+from ....core.extraction_failures import is_extracted_copy
+from ....core.extraction_failures.existing_listing import folder_times
 from ....core.filetime import UNDECLARED_WALL_CLOCK_TIMEZONE
 from ....core.models import ArtifactRecord
 from ..._shared import mapping_field
@@ -29,7 +32,9 @@ def collect_activity_notification_uwp_artifacts(root: Path) -> Iterable[Artifact
         elif path.is_file() and name in {"wpndatabase.db", "notifications.db"}:
             yield from build_activity_style_records(path, "notification-database", "windows-notifications", root)
         elif path.is_dir() and path.parent.name.lower() == "packages" and "appdata" in str(path).lower():
-            stat_result = path.stat()
+            # WHY: a folder taken out of an image got its times from this program, not from the evidence.
+            copied = image_copy.get() or is_extracted_copy(path)
+            modified_at = folder_times(root, path)[1] if copied else isoformat_from_timestamp(path.stat().st_mtime)
             child_names = safe_child_names(path)
             profile_attribution = attributions.of(path)
             yield ArtifactRecord(
@@ -46,8 +51,10 @@ def collect_activity_notification_uwp_artifacts(root: Path) -> Iterable[Artifact
                     "package_identity": uwp_package_identity(path.name),
                     "profile_attribution": profile_attribution,
                     "child_names": child_names,
-                    "modified_at": isoformat_from_timestamp(stat_result.st_mtime),
-                    "timestamp": isoformat_from_timestamp(stat_result.st_mtime),
+                    "modified_at": modified_at,
+                    "timestamp": modified_at,
+                    "timestamp_kind": "folder-modified",
+                    **({} if modified_at else {"modified_at_status": "이미지에서 확인하지 못함"}),
                     "coverage_status": "package-directory-inventory",
                     "reportability": "triage",
                     "parser_confidence": "medium",

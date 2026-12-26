@@ -39,6 +39,7 @@ from rapidtriage.core.jobs import (
     RunJobStore,
     RunRequest,
     default_run_output_dir,
+    output_dirs,
 )
 from tests import crash_log_sandbox  # noqa: F401 - crash reports stay in a temp dir
 
@@ -1141,10 +1142,11 @@ class CaseIntakeApiTests(unittest.TestCase):
         run = response.json()["run"]
         self.assertEqual(run["status"], "completed")
         self.assertEqual(run["request"]["root"], str(self.image))
-        # WHY: no case folder: one case folder is made beside the evidence image and the run goes inside it.
+        # WHY: no case folder: one folder per case is made away from the evidence image and the run goes inside it.
         snapshot_file = Path(response.json()["snapshot_file"])
         case_folder = snapshot_file.parent.parent
-        self.assertTrue(os.path.samefile(case_folder.parent, self.image.parent))
+        self.assertTrue(os.path.samefile(case_folder.parent, output_dirs.user_documents_dir() / "RapidTriage"))
+        self.assertFalse(case_folder.is_relative_to(self.image.parent))
         self.assertEqual(case_folder.name, "rapidtriage-case-2026-고단-1234")
         self.assertTrue(snapshot_file.parent.name.startswith("E-01-rapidtriage-run-fraud-"))
         # WHY: a second run of the same case and evidence lands in the same case folder.

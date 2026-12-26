@@ -252,6 +252,7 @@ export function DataGrid(props: DataGridProps = {}) {
   }, []);
   const { menuAnchor, menuRow, menuId, openMenu, closeMenu, onMenuButton } = useRowMenuState(chooseRow);
   const [tagPromptOpen, setTagPromptOpen] = useState(false);
+  const ticksAside = useRef<{ row: string; ticks: string[] } | null>(null);
   const [extractResult, setExtractResult] = useState<RunExtractResult | null>(null);
   useEffect(() => {
     if (extractResult) announce(extractSentence(extractResult));
@@ -564,6 +565,16 @@ export function DataGrid(props: DataGridProps = {}) {
     pendingRange,
   });
 
+  // WHY: the examiner's ticks name the evidence rows of the next verdict; tagging another row must not change them.
+  const changeTagPrompt = (open: boolean) => {
+    setTagPromptOpen(open);
+    const aside = ticksAside.current;
+    if (open || !aside) return;
+    ticksAside.current = null;
+    const grid = useGridLocalStore.getState();
+    if (grid.selectedKeys.size === 1 && grid.selectedKeys.has(aside.row)) grid.release(aside.ticks);
+  };
+
   const host: GridCommandHost = {
     reportDraft: reporting ? { reason: draftReason, download: exportDraft } : undefined,
     exportIssue: ref.id === "review" && selectedKeys.size ? draftReason : undefined,
@@ -578,7 +589,11 @@ export function DataGrid(props: DataGridProps = {}) {
     toast: toast.show,
     refetch: cq.refetch,
     showExtract: setExtractResult,
-    openTagPrompt: () => setTagPromptOpen(true),
+    openTagPrompt: (row) => {
+      ticksAside.current = row ? { row, ticks: [...selectedKeys] } : null;
+      if (row) setSelectionKeys([row]);
+      setTagPromptOpen(true);
+    },
     // Uniform / empty columns hidden on screen still go to the CSV (review P2-1).
     getExportColumns: () =>
       exportColumnSpecs(
@@ -1029,7 +1044,7 @@ export function DataGrid(props: DataGridProps = {}) {
           onClear={() => setSelectionKeys([])}
           onTag={(tag) => void runBatch(host, "tag", tag)}
           tagPromptOpen={tagPromptOpen}
-          onTagPromptChange={setTagPromptOpen}
+          onTagPromptChange={changeTagPrompt}
           onNote={runId ? (note) => void runNote(host, note) : undefined}
           onHeight={setBatchHeight}
         />

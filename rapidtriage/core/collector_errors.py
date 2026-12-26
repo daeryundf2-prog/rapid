@@ -48,10 +48,11 @@ REASON_PERMISSION = "permission"
 REASON_BUSY = "busy"
 REASON_IO = "io"
 REASON_CORRUPT = "corrupt"
+REASON_PARTLY_READ = "sqlite-read-in-part"
 REASON_UNKNOWN = "unknown"
 
 #: Every reason code, in triage order (what the analyst can act on first).
-PARSER_ERROR_REASONS = (REASON_LOCKED, REASON_PERMISSION, REASON_BUSY, REASON_IO, REASON_CORRUPT, REASON_UNKNOWN)
+PARSER_ERROR_REASONS = (REASON_LOCKED, REASON_PERMISSION, REASON_BUSY, REASON_IO, REASON_CORRUPT, REASON_PARTLY_READ, REASON_UNKNOWN)
 
 REASON_LABELS_KO = {
     REASON_LOCKED: "윈도우가 잠근 파일 (섀도 복사본 필요)",
@@ -59,6 +60,7 @@ REASON_LABELS_KO = {
     REASON_BUSY: "다른 연결이 데이터베이스를 잠금 (잠금이 풀린 뒤 재수집)",
     REASON_IO: "입출력 오류",
     REASON_CORRUPT: "파일 손상·형식 불일치",
+    REASON_PARTLY_READ: "기록은 읽었지만 손상되었거나 저장이 끝나지 않은 흔적이 있는 DB",
     REASON_UNKNOWN: "원인 미상",
 }
 

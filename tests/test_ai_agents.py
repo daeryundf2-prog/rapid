@@ -21,6 +21,7 @@ from rapidtriage.artifacts.ai_agents import LINE_BYTES
 from rapidtriage.core.ai_agent_kinds import AI_AGENT_LABELS
 from rapidtriage.core.artifact_domains import artifact_type_domain
 from rapidtriage.core.artifacts import run_artifact_collection
+from rapidtriage.core.collector_errors import classify_row_parser_error
 from rapidtriage.core.run.profiles import RUN_PROFILES
 from rapidtriage.core.schema_validation import load_schema, validate
 from rapidtriage.core.timeline import extract_artifact_events
@@ -543,6 +544,7 @@ class AdversarialAgentTests(AgentFixture):
         message, note = collect_rows(get_artifact_collector("editor-chat"), self.root)
         self.assertEqual(message.details["text"], "x")
         self.assertEqual((note.artifact_type, note.details["reason"]), ("collection-error", "sqlite-read-in-part"))
+        self.assertEqual(classify_row_parser_error(note.details), "sqlite-read-in-part")
         self.assertIn("저널을 적용하지 않고", note.details["reason_ko"])
         self.assertEqual(note.path, str(path))
         self.assertEqual({p.name: p.read_bytes() for p in path.parent.iterdir()}, before)

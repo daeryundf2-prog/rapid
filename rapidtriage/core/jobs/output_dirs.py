@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+import hashlib
 import os
 import re
 import uuid
@@ -10,6 +11,8 @@ from pathlib import Path
 from typing import TYPE_CHECKING
 
 from ..doctor import default_app_data_dir
+from ..local_paths import one_spelling, path_within
+from ..run.output_claim import holds_results_of
 from ..run_summary_file import RUN_SUMMARY_NAME
 from .statuses import UNCONFINED_IMPORT_MESSAGE
 
@@ -33,25 +36,56 @@ def fresh_retry_output_dir(previous: RunJob) -> str | None:
     return str(base.with_name(f"{name}-retry-{uuid.uuid4().hex[:8]}"))
 
 
-def default_output_parent(root: Path) -> Path:
-    """Folder that holds the default output folders of ``root``: beside it, or for a whole drive the app data.
+def user_documents_dir() -> Path:
+    # WHY: the results hold copies of the evidence files. Windows can move Documents into OneDrive, which would
+    # upload them, so the folder in the user profile is used and not the one Windows names.
+    return Path.home() / "Documents"
 
-    A live system drive holds the app data too; the start check then asks for another drive.
+
+def default_output_parent(root: Path) -> Path:
+    """Folder that holds the default output folders: the user's documents, never where the evidence ``root`` lies.
+
+    When the evidence lies in the documents folder or above it, the app data is used. A live system drive holds
+    that too; the start check then asks for another drive.
     """
-    return root.parent if root.parent != root else default_app_data_dir() / "runs"
+    parents = (user_documents_dir() / "RapidTriage", default_app_data_dir() / "runs")
+    return next((parent for parent in parents if not path_within(str(parent), str(root.parent))), parents[-1])
+
+
+def _run_folder_name(root: Path, mode: str | None, run_id: str | None) -> str:
+    suffix = "-".join(part for part in ("rapidtriage-run", (mode or "").lower(), run_id) if part)
+    label = root.stem if root.is_file() else root.name or re.sub(r"\W+", "-", root.anchor).strip("-") or "root"
+    return f"{label}-{suffix}"
 
 
 def default_run_output_dir(root: Path, mode: str | None, *, run_id: str | None = None) -> Path:
-    """Default run output folder ``<source>-rapidtriage-run-<mode>-<run id>``, never inside the source folder."""
-    suffix = "-".join(part for part in ("rapidtriage-run", (mode or "").lower(), run_id) if part)
-    label = root.stem if root.is_file() else root.name or re.sub(r"\W+", "-", root.anchor).strip("-") or "root"
-    return default_output_parent(root) / f"{label}-{suffix}"
+    """Default run output folder ``<source>-rapidtriage-run-<mode>-<run id>`` in :func:`default_output_parent`.
+
+    Without a run id (the command line, whose ``--resume`` has to find the folder again) a digest of the source path
+    takes its place: the folders of all sources are side by side, and two images are often both called ``image.E01``."""
+    # WHY: one evidence source has one folder however it is spelled (short name, relative path, letter case, prefix).
+    root = one_spelling(root)
+    source_id = hashlib.sha256(os.path.normcase(root).encode("utf-8", "surrogatepass")).hexdigest()[:8]
+    return default_output_parent(root) / _run_folder_name(root, mode, run_id or source_id)
 
 
-def nested_run_output_dir(root: Path, mode: str, run_id: str) -> Path | None:
-    """The output folder an earlier version made inside the source folder for this run, when it exists."""
-    nested = root / f"rapidtriage-run-{mode.lower()}-{run_id}"
-    return nested if nested.is_dir() else None
+def _earlier_output_dirs(root: Path, mode: str, run_id: str | None) -> tuple[Path, Path]:
+    """The default folders of earlier versions: inside the source folder, then beside it."""
+    nested = root / "-".join(part for part in ("rapidtriage-run", mode.lower(), run_id) if part)
+    parent = root.parent if root.parent != root else default_app_data_dir() / "runs"
+    return nested, parent / _run_folder_name(root, mode, run_id)
+
+
+def unrecorded_run_output_dir(root: Path, mode: str, run_id: str) -> Path:
+    """Where a run whose record names no output folder wrote: an earlier version started it."""
+    nested, beside = _earlier_output_dirs(root, mode, run_id)
+    return nested if nested.is_dir() else beside
+
+
+def earlier_results_dir(root: Path, mode: str) -> Path | None:
+    """The folder where the command line of an earlier version left results of ``root`` without ``--output-dir``."""
+    folders = reversed(_earlier_output_dirs(one_spelling(root), mode, None))
+    return next((folder for folder in folders if holds_results_of(root, folder)), None)
 
 
 def resolve_run_summary_path(output_dir_or_summary: Path) -> Path:

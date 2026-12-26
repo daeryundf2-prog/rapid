@@ -19,7 +19,7 @@ from ..helpers import is_sqlite_candidate
 def source_viewer_family(source_path: Path, *, suffix: str, mime_type: str) -> str:
     if mime_type.startswith("image/"):
         return "image-gallery-preview"
-    if is_sqlite_candidate(source_path, suffix):
+    if is_sqlite_candidate(source_path):
         return "sqlite-table-preview"
     if suffix in {".json", ".jsonl", ".ndjson"}:
         return "json-structured-preview"
@@ -115,7 +115,7 @@ def source_viewer_limitations(source_path: Path, *, suffix: str, mime_type: str,
     ]
     if mime_type.startswith("image/"):
         limitations.append("사진 속 글자는 글자 인식(OCR)을 실행해야 읽을 수 있습니다.")
-    if is_sqlite_candidate(source_path, suffix):
+    if is_sqlite_candidate(source_path):
         limitations.append("SQLite 미리보기는 표와 행의 일부만 보여 줍니다. 전체는 파일 안 검색이나 데이터베이스 도구로 확인하세요.")
     if suffix in {".json", ".jsonl", ".ndjson", ".xml"} and source_path.stat().st_size > STRUCTURED_PREVIEW_MAX_BYTES:
         limitations.append("아주 큰 JSON·XML 파일은 구조로 보여 주지 않습니다. 파일 안 검색이나 다른 도구로 확인하세요.")

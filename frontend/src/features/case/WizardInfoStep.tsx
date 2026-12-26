@@ -106,7 +106,7 @@ export function WizardInfoStep({
         />
         <p id={`${baseId}-root-hint`} className={infoErrors.caseRoot ? "error-text" : "case-reason"}>
           {infoErrors.caseRoot ??
-            "처리 결과를 저장할 폴더입니다. 비우면 증거 옆에 rapidtriage-case-<사건 번호> 폴더를 만듭니다."}
+            "처리 결과를 저장할 폴더입니다. 비우면 내 문서의 RapidTriage 폴더 아래에 rapidtriage-case-<사건 번호> 폴더를 만듭니다."}
         </p>
       </div>
     </section>

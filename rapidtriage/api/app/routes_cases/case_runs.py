@@ -333,9 +333,8 @@ def _linked_evidence(
 
 
 def _default_run_output_dir(case: dict[str, object], evidence: dict[str, object], case_id: str, root: str, mode: str) -> str:
-    # WHY: no output folder given: the run goes under the case folder, else under one case folder
-    # made beside the evidence (in the E01's own folder), so a case's runs stay together instead of
-    # each landing next to the image or inside an evidence folder.
+    # WHY: no output folder given: the run goes under the case folder, else under one folder per case
+    # away from the evidence, so a case's runs stay together and nothing is written to the evidence disk.
     case_folder = (
         Path(str(case["case_root"]))
         if case.get("case_root")

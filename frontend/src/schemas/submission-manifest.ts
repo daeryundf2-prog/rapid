@@ -23,6 +23,7 @@ case_bookmark_count: number
  */
 report_candidate_count?: number
 hashed_item_count: number
+folder_item_count?: number
 skipped_count: number
 /**
  * Report candidates the submission cannot carry (listed in skipped); the case report and reviewer bundle refuse while it is not 0
@@ -47,8 +48,13 @@ snapshot?: {
 evidence: {
 path: string
 name: string
-size: number
-modified_at: string
+size?: number
+/**
+ * WHY: a folder of the evidence has no content to hash and no size
+ */
+entry_type?: "folder"
+item_path?: string
+modified_at?: string
 modified_at_source?: string
 modified_at_subject?: ("acquisition-copy" | "original-filesystem" | "unrecorded")
 modified_at_label?: string
@@ -61,9 +67,9 @@ limits: string[]
 }
 hash_source: string
 hashes: {
-md5: string
-sha1: string
-sha256: string
+md5?: string
+sha1?: string
+sha256?: string
 }
 }
 }[]

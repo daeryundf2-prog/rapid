@@ -43,3 +43,17 @@ export function fileKind(name: string, extension: string): string | null {
     return "점프 목록";
   return KIND_BY_EXTENSION[extension.toLowerCase()] ?? null;
 }
+
+const RECORDS_BY_KIND: Record<string, string> = {
+  "레지스트리 하이브": "windows-registry",
+  "바로 가기": "recent-files",
+  "점프 목록": "recent-files",
+  프리페치: "windows-prefetch",
+  "Windows 이벤트 로그": "eventlog",
+};
+
+export function recordsKind(path: string): string | null {
+  const name = path.split(/[\\/]/).pop() ?? "";
+  const kind = fileKind(name, name.slice(name.lastIndexOf(".")));
+  return (kind && RECORDS_BY_KIND[kind]) ?? null;
+}

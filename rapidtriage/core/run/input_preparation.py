@@ -32,6 +32,12 @@ from ..e01 import (
     is_e01_path,
 )
 from ..e01_extract_engine import e01_extract_finished_props
+from ..failures import (
+    DISK_FULL,
+    IMAGE_SPACE_SHORT,
+    explain_failure,
+    failure_text,
+)
 from ..input_root import InputRoot, resolve_input_root
 from ..virtual_disk import (
     VirtualDiskExtractionError,
@@ -103,7 +109,7 @@ class _ImageExtractReporter:
         if skipped:
             message += f" · 상한 초과 {skipped:,}개 건너뜀"
         if no_space:
-            message += f" · 디스크 여유 공간 부족으로 {no_space:,}개 중단"
+            message += f" · {IMAGE_SPACE_SHORT} {no_space:,}개 중단"
         self._progress.task_set_message("image-extract", message, rows=files)
 
 
@@ -161,6 +167,9 @@ def prepare_run_input_root(
                 on_progress=on_extract_progress,
             )
         except E01ExtractionError as exc:
+            failure = explain_failure(exc)
+            if failure["code"] == DISK_FULL:
+                raise RunModeError(failure_text(failure)) from exc
             guidance = e01_failure_guidance(str(exc))
             next_actions = "; ".join(str(item) for item in guidance.get("next_actions") or [])
             raise RunModeError(
