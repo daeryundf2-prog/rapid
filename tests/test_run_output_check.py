@@ -2,17 +2,23 @@
 
 from __future__ import annotations
 
+import contextlib
+import ctypes
+import io
+import json
 import os
 import subprocess
 import tempfile
 import threading
 import unittest
 from collections import namedtuple
+from dataclasses import replace
 from pathlib import Path
 from unittest import mock
 
 from fastapi.testclient import TestClient
 
+from rapidtriage import cli
 from rapidtriage.api.app import create_app
 from rapidtriage.core.doctor import default_app_data_dir
 from rapidtriage.core.jobs import (
@@ -105,6 +111,76 @@ class PlacementTests(OutputCheckCase):
         nested = self.source / "rapidtriage-run-fraud-abc"
         nested.mkdir()
         self.assertEqual(job.output_dir(), nested)
+
+    def spellings(self) -> dict[str, str]:
+        """Other ways to write the evidence folder; a short name only where the volume makes them."""
+        self.addCleanup(os.chdir, os.getcwd())
+        os.chdir(self.base)
+        found = {
+            "relative": self.source.name,
+            "through a folder": str(self.source / "docs" / ".."),
+            "separator at the end": str(self.source) + os.sep,
+        }
+        if os.name == "nt":
+            found |= {"letter case": str(self.source).swapcase(), "extended prefix": "\\\\?\\" + str(self.source)}
+            short = ctypes.create_unicode_buffer(1024)
+            ctypes.windll.kernel32.GetShortPathNameW(str(self.source), short, len(short))
+            if short.value and "~" in short.value:
+                found["short name"] = short.value
+        return found
+
+    def test_one_evidence_folder_has_one_default_folder_however_it_is_written(self) -> None:
+        expected = default_run_output_dir(self.source, "fraud")
+        for label, text in self.spellings().items():
+            with self.subTest(label):
+                self.assertEqual(default_run_output_dir(Path(text), "fraud"), expected)
+
+    def test_a_short_name_gives_the_same_folder(self) -> None:
+        if "short name" not in self.spellings():
+            self.skipTest("this volume makes no 8.3 short names")
+        self.assertNotIn("~", default_run_output_dir(Path(self.spellings()["short name"]), "fraud").name)
+
+    def test_resume_on_the_command_line_finds_the_folder_from_every_spelling(self) -> None:
+        self.command("run", str(self.source), "--mode", "seizure")
+        folder = default_run_output_dir(self.source, "seizure")
+        for label, text in self.spellings().items():
+            with self.subTest(label):
+                self.command("run", text, "--mode", "seizure", "--resume")
+                summary = json.loads((folder / "rapidtriage-run-summary.json").read_text(encoding="utf-8"))
+                self.assertIn("files", summary["safety"]["reused_outputs"])
+        self.assertEqual([path.name for path in folder.parent.iterdir() if path.name.startswith(self.source.name)], [folder.name])
+
+    def command(self, *arguments: str) -> str:
+        with contextlib.redirect_stdout(io.StringIO()), contextlib.redirect_stderr(io.StringIO()) as errors:
+            cli.main([*arguments])
+        return errors.getvalue()
+
+    def test_resume_stops_at_the_results_an_earlier_version_left_beside_the_evidence(self) -> None:
+        earlier = self.base / f"{self.source.name}-rapidtriage-run-seizure"
+        self.command("run", str(self.source), "--mode", "seizure", "--output-dir", str(earlier))
+        before = tree(earlier)
+        with contextlib.redirect_stderr(io.StringIO()) as errors, self.assertRaises(SystemExit):
+            cli.main(["run", str(self.source), "--mode", "seizure", "--resume"])
+        self.assertIn(f'--output-dir "{earlier}"', errors.getvalue())
+        self.assertEqual(tree(earlier), before)
+        self.assertFalse(default_run_output_dir(self.source, "seizure").exists())
+        self.command("run", str(self.source), "--mode", "seizure", "--resume", "--output-dir", str(earlier))
+        summary = json.loads((earlier / "rapidtriage-run-summary.json").read_text(encoding="utf-8"))
+        self.assertIn("files", summary["safety"]["reused_outputs"])
+
+    def test_the_console_resumes_an_earlier_version_s_run_in_its_folder(self) -> None:
+        store = RunJobStore()
+        self.addCleanup(store._executor.shutdown, wait=True)
+        with mock.patch.object(RunJobStore, "_execute", return_value={}):
+            job = store.submit(RunRequest(root=str(self.source), mode="seizure"))
+            store.completion_future(job.run_id).result(timeout=30)
+            job.request, job.status = replace(job.request, output_dir=None), "interrupted"
+            folder = self.base / f"{self.source.name}-rapidtriage-run-seizure-{job.run_id}"
+            client = TestClient(create_app(store, require_auth=False), base_url="http://127.0.0.1")
+            answer = client.post(f"/api/runs/{job.run_id}/retry", json={"resume": True})
+        self.assertEqual(answer.status_code, 202, answer.text)
+        resumed = store.get(answer.json()["run_id"])
+        self.assertEqual((resumed.request.resume, resumed.output_dir()), (True, folder))
 
     def test_a_queued_run_records_the_folder_it_writes_to(self) -> None:
         with mock.patch.object(RunJobStore, "_execute", return_value={}):

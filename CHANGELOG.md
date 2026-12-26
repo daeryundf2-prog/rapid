@@ -1070,7 +1070,8 @@
 
 - Results without a chosen output folder go under the case folder, else under `Documents\RapidTriage` of
   the user, no longer beside the evidence. The dialog names the folder and its free space before the
-  start, and warns when the folder of an image file is chosen. The command line follows the same rule.
+  start, and warns when the folder of an image file is chosen. The command line follows the same rule;
+  `--resume` without a folder stops when an earlier version left results beside the evidence and names them.
 - The viewer and the UWP package rows show the times a file or folder has in the image. A time that is
   not known there is shown as `알 수 없음`, never as the time of the extracted copy.
 - A SQLite database without a file extension (Chrome `History`, `Cookies`, `Web Data`) opens as a table.

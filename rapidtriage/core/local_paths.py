@@ -13,6 +13,7 @@ import logging
 import ntpath
 import os
 import unicodedata
+from pathlib import Path
 
 LOGGER = logging.getLogger(__name__)
 
@@ -88,13 +89,18 @@ def configured_root_entries(env: str) -> list[str]:
     return entries
 
 
-def _without_extended_prefix(key: str) -> str:
+def _without_extended_prefix(path: str) -> str:
     if os.name != "nt":
-        return key
+        return path
     for prefix, replacement in _EXTENDED_KEY_PREFIXES:
-        if key.startswith(prefix):
-            return replacement + key[len(prefix):]
-    return key
+        if path[:len(prefix)].lower() == prefix:
+            return replacement + path[len(prefix):]
+    return path
+
+
+def one_spelling(path: Path) -> Path:
+    """``path`` as the file system names it: links, 8.3 short names, relative parts, letter case and a ``\\\\?\\`` prefix resolved."""
+    return Path(_without_extended_prefix(os.path.realpath(path)))
 
 
 def _root_keys(entry: str) -> set[str]:
