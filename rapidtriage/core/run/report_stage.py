@@ -16,6 +16,7 @@ from ..files import MOBILE_INNER_DIR_NAME, MOBILE_INNER_INDEX_NAME
 from ..input_root import InputRoot
 from ..mediascan_engine import execution_outcome as mediascan_execution_outcome
 from ..mediascan_engine import receipt_builds
+from ..merged_results import remove_merge_leftovers
 from .checkpoints import write_run_checkpoints
 from .columnar_sidecar import (
     COLUMNAR_ARTIFACTS_SIDECAR_NAME,
@@ -81,6 +82,8 @@ def run_report_stage(
     """Write the summary, report and audit of the finished stages and return the summary payload."""
     paths = state.paths
     state.progress.begin_stage("report")
+    # WHY: provenance: a run stopped before all outputs are written anew leaves merged ones, which the manifest helps to find.
+    remove_merge_leftovers(paths.output_dir)
     write_run_checkpoints(
         paths.checkpoints,
         output_dir=paths.output_dir,

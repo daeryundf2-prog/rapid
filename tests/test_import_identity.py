@@ -8,6 +8,7 @@ import os
 import shutil
 import sqlite3
 import tempfile
+import time
 import unittest
 from collections.abc import Callable, Sequence
 from contextlib import closing
@@ -15,6 +16,7 @@ from pathlib import Path
 from unittest import mock
 
 from rapidtriage.core.case_db import CaseDatabase
+from rapidtriage.core.case_db import output_contents as output_contents_module
 from rapidtriage.core.case_db.database.run_import import RunImports
 from rapidtriage.core.case_db.output_contents import (
     WHOLE_BYTES,
@@ -472,11 +474,20 @@ class LargeOutputMarkTests(unittest.TestCase):
     def test_an_unchanged_output_is_read_once(self) -> None:
         first = self.mark_of(self.names)
         os.utime(self.output, (1_700_000_000, 1_700_000_000))
-        with mock.patch.object(hashlib, "file_digest", wraps=hashlib.file_digest) as read:
+        now = time.time_ns()
+        with mock.patch.object(output_contents_module.time, "time_ns", return_value=now + 10**10), mock.patch.object(hashlib, "file_digest", wraps=hashlib.file_digest) as read:
             for _ in range(3):
                 self.assertEqual(output_contents({"files": str(self.output)}), first)
             self.assertEqual(read.call_count, 1)
             self.assertNotEqual(self.mark_of(self.names[::-1]), first)
+
+    def test_an_output_written_a_moment_ago_is_read_every_time(self) -> None:
+        self.mark_of(self.names)
+        os.utime(self.output, None)
+        with mock.patch.object(hashlib, "file_digest", wraps=hashlib.file_digest) as read:
+            for _ in range(2):
+                output_contents({"files": str(self.output)})
+        self.assertEqual(read.call_count, 2)
 
     def test_a_mark_over_parts_of_the_output_proves_nothing(self) -> None:
         whole = self.mark_of(self.names)

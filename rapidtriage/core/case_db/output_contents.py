@@ -94,7 +94,7 @@ def _whole_sha256(path: Path, handle: BinaryIO) -> str:
         known = _DIGESTS.pop(state[0], None)
         if known is None or known[0] != state:
             known = (state, hashlib.file_digest(handle, "sha256").hexdigest())
-            if _file_state(path, handle) != state or time.time_ns() - state[2] < _SETTLED_NS:
+            if _file_state(path, handle) != state or time.time_ns() - max(state[2:4]) < _SETTLED_NS:
                 return known[1]
         _DIGESTS[state[0]] = known
         while len(_DIGESTS) > _DIGESTS_MAX:
@@ -104,7 +104,7 @@ def _whole_sha256(path: Path, handle: BinaryIO) -> str:
 
 def _file_state(path: Path, handle: BinaryIO) -> _FileState:
     found = os.fstat(handle.fileno())
-    # WHY: provenance: the change time tells a rewrite with an old file time apart; Windows reports the creation time in its place.
+    # WHY: provenance: the change time tells a rewrite with an old file time apart. Python 3.11 on Windows gives the creation time in its place.
     return str(path), found.st_size, found.st_mtime_ns, found.st_ctime_ns, found.st_ino, found.st_dev
 
 

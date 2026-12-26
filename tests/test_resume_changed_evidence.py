@@ -9,6 +9,7 @@ import io
 import json
 import os
 import shutil
+import stat
 import tempfile
 import unittest
 import zipfile
@@ -191,6 +192,53 @@ class ResumeChangedEvidenceTests(unittest.TestCase):
         self.assertIn("이전 버전이", self.errors)
         self.assertNotIn(MERGED_RESULT_NOTICE, [finding.text for finding in collect_disclosures(healed).affecting])
         self.assert_as_full_run()
+
+    def test_merged_results_are_named_until_every_output_was_written_again(self) -> None:
+        self.evidence.mkdir()
+        put(self.evidence / "a.txt", "a")
+        summary = self.run_mode()
+        self.merge_as_an_earlier_version()
+        with mock.patch.object(run_stages, "_run_files_stage", side_effect=KeyboardInterrupt("synthetic: killed")), self.assertRaises(KeyboardInterrupt):
+            self.run_mode(resume=True)
+        self.assertIn(MERGED_RESULT_NOTICE, [finding.text for finding in collect_disclosures(summary).affecting])
+        self.run_mode(resume=True)
+        self.assertFalse((self.output / MERGE_MANIFEST_NAME).exists())
+        self.assert_as_full_run()
+
+    def test_a_leftover_that_cannot_be_deleted_does_not_stop_the_run_or_change_the_evidence(self) -> None:
+        self.evidence.mkdir()
+        evidence = self.evidence / "a.txt"
+        put(evidence, "a")
+        self.run_mode()
+        self.merge_as_an_earlier_version()
+        scope = self.output / "incremental-delta-scope"
+        scope.mkdir()
+        os.link(evidence, scope / "a.txt")
+        evidence.chmod(stat.S_IREAD)
+        self.addCleanup(lambda: [path.chmod(stat.S_IWRITE) for path in (evidence, scope / "a.txt") if path.exists()])
+        before = evidence.stat()
+        remove = shutil.rmtree
+
+        def as_windows_does(path: Path, *args: object, **options: object) -> None:
+            if Path(path) == scope:
+                raise PermissionError("synthetic: read-only")
+            remove(path, *args, **options)  # type: ignore[arg-type]
+
+        with mock.patch.object(shutil, "rmtree", as_windows_does), self.assertLogs("rapidtriage.core.merged_results", "WARNING"):
+            self.run_mode(resume=True)
+        self.assertEqual((evidence.stat().st_mode, evidence.stat().st_mtime_ns), (before.st_mode, before.st_mtime_ns))
+        self.assertFalse((self.output / MERGE_MANIFEST_NAME).exists())
+
+    def test_carving_starts_over_when_a_file_was_replaced_by_an_equal_copy(self) -> None:
+        self.options = {"carve": True}
+        self.evidence.mkdir()
+        put(self.evidence / "a.txt", "memo")
+        self.run_mode()
+        put(self.base / "copy", "memo")
+        (self.base / "copy").replace(self.evidence / "a.txt")
+        summary = self.run_mode(resume=True)
+        self.assertTrue(summary["safety"]["resume_effective"])  # type: ignore[index]
+        self.assertEqual(summary["carving"]["status"], "complete")  # type: ignore[index]
 
     def test_whole_results_beside_the_manifest_of_an_earlier_merge_are_not_named(self) -> None:
         self.evidence.mkdir()

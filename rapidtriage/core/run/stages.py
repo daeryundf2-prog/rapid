@@ -129,7 +129,7 @@ def _run_triage_stages(
     docs_payload = _run_docs_stage(scan_input_root, options, state, manifest_payload, reuse)
     with RowSpool(paths.inventory_spool) as inventory_spool:
         files_payload = _run_files_stage(scan_input_root, options, state, reuse, inventory_spool)
-        carve_payload, carve_step = _run_carve_stage(scan_input_root, options, state, proof) if options.carve else (None, None)
+        carve_payload, carve_step = _run_carve_stage(scan_input_root, options, state) if options.carve else (None, None)
 
         write_result(docs_payload, paths.docs)
         write_result(files_payload, paths.files)
@@ -493,7 +493,7 @@ def _run_files_stage(
 
 
 def _run_carve_stage(
-    scan_input_root: InputRoot, options: RunOptions, state: StageState, proof: InputProof
+    scan_input_root: InputRoot, options: RunOptions, state: StageState
 ) -> tuple[dict[str, object] | None, dict[str, object] | None]:
     """``(carve payload, step row)``; the step row only when the plan left carving out."""
     paths = state.paths
@@ -508,10 +508,10 @@ def _run_carve_stage(
         try:
             payload = run_bounded_carving(scan_input_root, paths.carve.parent, resume=options.resume)
         except CarvingError:
-            if not options.resume or proof.resume:
+            if not options.resume:
                 raise
-            # WHY: provenance: carving refuses sources that differ from its checkpoint and records the refusal; a run
-            # that could not prove the same evidence reads everything from the start, so carving does too.
+            # WHY: provenance: carving refuses sources that differ from its checkpoint, a file replaced by an equal copy too,
+            # and records the refusal. Every later resume would end here, so carving starts over.
             payload = run_bounded_carving(scan_input_root, paths.carve.parent)
     except CarvingError as exc:
         raise RunModeError(f"carve stage failed: {exc}") from exc

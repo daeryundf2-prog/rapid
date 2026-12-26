@@ -10,7 +10,7 @@ from pathlib import Path
 from ..docs import write_result
 from ..hash_cache import invalidate_hash_cache_paths
 from ..input_root import InputRoot
-from ..merged_results import is_merged_result, remove_merge_leftovers
+from ..merged_results import is_merged_result
 from .incremental_indexing import (
     build_incremental_reuse_plan,
     build_run_evidence_identity,
@@ -105,7 +105,6 @@ def prove_run_input(
         print(restart_notice, file=sys.stderr, flush=True)
     if previous is not None and changed:
         _forget_changed_digests(previous, current, input_root.root_path)
-    remove_merge_leftovers(state.paths.output_dir)
     if options.resume and changed:
         current["core_accuracy_gates"] = _reuse_disabled_gates(current)
     if previous:

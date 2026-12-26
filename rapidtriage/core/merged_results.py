@@ -8,9 +8,12 @@ collected from the start since then; this module finds such older results, so th
 from __future__ import annotations
 
 import json
+import logging
 import shutil
 from collections.abc import Mapping
 from pathlib import Path
+
+LOGGER = logging.getLogger(__name__)
 
 MERGED_RESULT_KEY = "incremental_delta"
 """Marks a stage output that was merged."""
@@ -41,10 +44,15 @@ def _is_marked(path: Path) -> bool:
 
 
 def remove_merge_leftovers(output_dir: Path) -> None:
-    """Delete what the merge wrote beside its results, before they are collected again."""
+    """Delete what the merge wrote beside its results, once every output was written anew or was not merged."""
     for name in _MERGE_LEFTOVERS:
         path = output_dir / name
-        if path.is_dir():
-            shutil.rmtree(path)
-        else:
-            path.unlink(missing_ok=True)
+        try:
+            if path.is_dir():
+                shutil.rmtree(path)
+            else:
+                path.unlink(missing_ok=True)
+        except OSError as exc:
+            # WHY: evidence: the merge linked its files to the evidence, so making a read-only one deletable would change the
+            # evidence file. No result is read from what stays.
+            LOGGER.warning("leftover %s of an earlier merge stays: %s", path, exc)
