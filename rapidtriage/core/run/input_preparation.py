@@ -123,6 +123,19 @@ def image_extract_reporter(progress: RunProgress, *, interval: float = 1.0) -> _
     return _ImageExtractReporter(progress, interval=interval)
 
 
+_FILE_READERS = (is_e01_path, is_raw_image_path, is_disc_image_path, is_archive_image_path, is_virtual_disk_path)
+
+
+def refuse_unreadable_file(path: Path) -> None:
+    """Refuse a single file that no reader opens: its run would end with 0 files, which reads as evidence without data."""
+    if path.is_file() and not any(reads(path) for reads in _FILE_READERS):
+        raise RunModeError(
+            f"바로 처리할 수 없는 형식의 파일입니다: {path}. "
+            "디스크 이미지인데 확장자가 다르면 사본의 확장자를 .dd나 .E01로 바꾸고, 압축 파일이면 새 폴더에 풀고, "
+            "그 밖의 파일이면 그 파일이 든 폴더를 지정하세요."
+        )
+
+
 def _damaged_image_error(exc: BaseException) -> RunModeError | None:
     """Why the files of an image cannot be listed when its own first places are damaged: no tool is missing then."""
     cause: BaseException | None = exc

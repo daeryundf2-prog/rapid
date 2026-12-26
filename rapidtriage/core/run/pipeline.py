@@ -37,6 +37,7 @@ from .feed_archive import archive_known_good_feeds
 from .input_preparation import (
     image_extract_reporter,
     prepare_run_input_root,
+    refuse_unreadable_file,
     set_unproven_copy_aside,
 )
 from .memory import enforce_memory_cap, memory_cap_source, resolve_memory_cap_bytes
@@ -183,6 +184,7 @@ def run_triage_mode(
     output_dir = output_dir.expanduser().resolve()
     source_path = Path(root.source_path if isinstance(root, InputRoot) else root).expanduser().resolve()
     warn_wsl_drive_paths(source_path, output_dir, mode=normalized_mode, read_only=read_only, dry_run=dry_run)
+    refuse_unreadable_file(Path(root.root_path) if isinstance(root, InputRoot) else source_path)
     output_check = check_run_output(
         source_path, output_dir, allow_in_evidence=allow_output_in_evidence, read_only=read_only, measure_space=False
     )
