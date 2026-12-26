@@ -365,5 +365,7 @@ def register_case_bookmark_command(sub: argparse._SubParsersAction) -> None:
     case_parser.add_argument("--tag", action="append", help="Bookmark tag (repeatable)")
     case_parser.add_argument("--note", help="Bookmark note text")
     case_parser.add_argument("--review-status", choices=REVIEW_STATUSES, help="Analyst review decision for the bookmark")
-    case_parser.add_argument("--include-in-report", action="store_true", help="Mark the bookmark as a report candidate")
+    report_flag = case_parser.add_mutually_exclusive_group()
+    report_flag.add_argument("--include-in-report", dest="include_in_report", action="store_true", default=None, help="Mark the bookmark as a report candidate")
+    report_flag.add_argument("--exclude-from-report", dest="include_in_report", action="store_false", help="Remove the bookmark from the report candidates")
     case_parser.add_argument("--show", action="store_true", help="Load an existing case JSON and print it to stdout")

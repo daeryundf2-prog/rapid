@@ -10,6 +10,7 @@ from ..case import (
     CaseBookmarkError,
     create_or_update_case_payload,
     load_case_payload,
+    row_is_unknown,
     save_case_payload,
 )
 from .matching import _find_bookmark_row
@@ -62,8 +63,11 @@ def _carry_case_bookmarks(original: _Rows, replay: _Rows, original_output: Path,
             if not expected:
                 entry["reason"] = "original-row-digest-missing"
                 continue
+            if row_is_unknown(reference):
+                entry["reason"] = "original-bookmark-not-followed"
+                continue
             searched[raw_file] = (original_path, replay_path)
-            new_pointer, how = _find_bookmark_row(original, replay, original_path, replay_path, pointer, expected)
+            new_pointer, how = _find_bookmark_row(original, replay, original_path, replay_path, pointer, expected, reference.get("artifact_row_sha256"))
             if new_pointer is None:
                 entry["reason"] = how
                 continue

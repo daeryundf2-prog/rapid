@@ -36,6 +36,8 @@ from .case_db.run_locator import RunLocatorIndex, location_source
 MARK_ROW_NOT_FOUND = "review-mark-row-not-found"
 MARK_NOT_CITABLE = "review-mark-not-citable"
 MARK_SOURCE_UNREADABLE = "review-mark-source-unreadable"
+MARK_EVIDENCE_UNPROVEN = "review-mark-evidence-unproven"
+MARK_EVIDENCE_UNREAD = "review-mark-evidence-unread"
 
 
 def review_mark_bookmarks(
@@ -89,7 +91,11 @@ def review_mark_bookmarks(
             location = index.locate(target_type, target_id)
             source = location_source(location) if location is not None else None
             reason = MARK_ROW_NOT_FOUND if location is None else MARK_NOT_CITABLE if source is None else ""
+            if location is None and index.links.waits(target_type, target_id):
+                reason = MARK_EVIDENCE_UNREAD
             bookmark = None
+            if source is not None and index.links.unproven(case_id, target_type, target_id):
+                source, reason = None, MARK_EVIDENCE_UNPROVEN
             if source is not None:
                 output_name, pointer = source
                 case_db["locator"] = dict(location or {})

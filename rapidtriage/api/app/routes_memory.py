@@ -49,7 +49,7 @@ from ...core.case_db.run_locator import RunLocatorIndex, canonical_run_case
 from ...core.jobs import UNCONFINED_IMPORT_MESSAGE, RunJobStore, is_unconfined_import
 from .case_workspace import CaseWorkspace
 from .finished_runs import get_finished_job
-from .helpers import get_job, run_output_dir_or_none
+from .helpers import get_job, keep_decided_files, run_output_dir_or_none
 from .memory_sources import RunRows, check_source, memory_sources
 from .models import RunCaseDbEnsureRequest
 from .present_outputs import OUTPUTS_CHANGED, refuse_other_outputs
@@ -221,6 +221,7 @@ def write_memory(
             draft.sources = memory_sources(rows, targets)
         with database.write_transaction() as connection:
             written = write_entries(connection, case_id, checked, author=author, session_ref=session_ref)
+        keep_decided_files(database, summary, [target for targets in resolved for target in targets])
     except CaseMemoryError as exc:
         raise memory_http_error(exc) from exc
     except CaseDatabaseError as exc:

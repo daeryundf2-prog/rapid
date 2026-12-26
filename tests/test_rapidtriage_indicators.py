@@ -383,7 +383,7 @@ TOOL_PAYLOAD_MEMBERS = {
         "command", "core_accuracy_gates", "duplicate_content_manifest", "duplicate_detection_assessment",
         "file_exclusions", "file_signature_profile", "filters", "generated_at", "hash_cache_assessment",
         "hash_cache_manifest", "known_good_suppression_profile", "plan_reason", "plan_status", "root", "rule_set",
-        "scan_scope_root", "stage_reuse", "summary", "time_provenance",
+        "incremental_delta", "scan_scope_root", "stage_reuse", "summary", "time_provenance",
     },
     "docs": {
         "command", "generated_at", "index", "manifest", "plan_reason", "plan_status", "root", "rule_set",

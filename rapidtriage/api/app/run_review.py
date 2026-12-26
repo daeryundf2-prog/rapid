@@ -21,6 +21,7 @@ from ...core.case_db.helpers import (
     parse_json_object,
     stable_payload_sha256,
 )
+from ...core.case_db.import_evidence import UNPROVEN_TEXT, UNREAD_REASON
 from ...core.case_db.review import load_review_target_match
 from ...core.case_db.review_conflict import (
     ACTIVE_MARK_SQL,
@@ -179,6 +180,10 @@ def review_map_entries(
         location = index.locate(target_type, target_id)
         if location is not None:
             entry.update(location)
+            if index.links.unproven(case_id, target_type, target_id):
+                entry["evidence_unproven"] = UNPROVEN_TEXT
+        elif index.links.waits(target_type, target_id):
+            entry["evidence_unproven"] = UNREAD_REASON
         if target_type == ANALYSIS_ROW_TARGET:
             analysis_entries.append(entry)
             entries.append(entry)

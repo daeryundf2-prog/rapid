@@ -18,12 +18,12 @@ def follow(old: Rows, new: Rows, *, kind: str = "shimcache-entry", same_evidence
     """``{place in old: place in new}`` of the rows a mark is carried over for; every row of ``old`` is marked."""
     connection = sqlite3.connect(":memory:")
     connection.row_factory = sqlite3.Row
-    connection.execute("CREATE TABLE artifact (id INTEGER PRIMARY KEY, evidence_source_id, artifact_type, parser_name, title, data_json)")
+    connection.execute("CREATE TABLE artifact (id INTEGER PRIMARY KEY, evidence_source_id, artifact_type, parser_name, title, data_json, file_record_id)")
     for source, base, rows in ((1, 0, old), (2, 1000, new)):
         for place, details in enumerate(rows):
             data = {"path": "C:/Windows/SYSTEM", "details": details, "source_locator": {"output_name": "artifacts_x", "row_index": place}}
             title = artifact_title({"artifact_type": kind, "details": details})
-            connection.execute("INSERT INTO artifact VALUES (?, ?, ?, 'p', ?, ?)", (base + place, source, kind, title, json.dumps(data)))
+            connection.execute("INSERT INTO artifact VALUES (?, ?, ?, 'p', ?, ?, NULL)", (base + place, source, kind, title, json.dumps(data)))
     found = row_links.follow_rows(connection, "artifact", range(len(old)), 1, 2, same_evidence=same_evidence)
     connection.close()
     return {place: row_id - 1000 for place, row_id in found.items()}

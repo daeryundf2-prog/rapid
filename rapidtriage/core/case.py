@@ -292,12 +292,29 @@ def upsert_bookmark(
     ``actor`` (the server's actor for web writes) is recorded as the bookmark's ``created_by``
     / ``updated_by`` and on each history entry; ``None`` (CLI) records no name.
     """
-    source_command = str(source_payload.get("command") or "").strip()
-    item = resolve_case_source_row(source_payload, source_command=source_command, source_pointer=source_pointer)
-
     bookmarks = payload.setdefault("bookmarks", [])
     if not isinstance(bookmarks, list):
         raise CaseBookmarkError("case payload bookmarks must be a list")
+    if (marked := _marked_bookmark(bookmarks, bookmark_id, source_path, source_pointer)) is not None:
+        # WHY: provenance: another row, or none, stands at this position now; the decision about the earlier row can still be changed.
+        _update_bookmark(
+            marked,
+            bookmark_id=str(marked["bookmark_id"]),
+            now=now_iso(),
+            summary=str(marked.get("summary") or ""),
+            reference=marked["reference"],  # type: ignore[arg-type]
+            snapshot=marked["snapshot"],  # type: ignore[arg-type]
+            tags=normalize_tags(tags),
+            remove_tags=remove_tags,
+            note=note,
+            review_status=review_status,
+            include_in_report=include_in_report,
+            reassigned=False,
+            actor=actor,
+        )
+        return
+    source_command = str(source_payload.get("command") or "").strip()
+    item = resolve_case_source_row(source_payload, source_command=source_command, source_pointer=source_pointer)
 
     source_command = str(source_payload.get("command") or "unknown")
     now = now_iso()
@@ -309,6 +326,7 @@ def upsert_bookmark(
     # Two rows that share path, instant and type (two logons of one EVTX in the
     # same 100 ns) differ in content: the row digest keeps their bookmarks apart.
     row_sha256 = source_row_sha256(item)
+    artifact_row_sha256 = holding_row_sha256(source_payload, source_pointer)
     stable_key = build_stable_bookmark_key(
         source_command=source_command,
         source_file=str(source_path),
@@ -334,12 +352,14 @@ def upsert_bookmark(
         source_path=source_path,
         source_pointer=source_pointer,
         snapshot=snapshot,
+        artifact_row_sha256=artifact_row_sha256,
     )
     existing, bookmark_id, reassigned = _bookmark_target(
         bookmarks,
         existing,
         requested_id=(bookmark_id or "").strip(),
         stable_key=stable_key,
+        artifact_row_sha256=artifact_row_sha256,
         review_status=review_status,
     )
     merged_tags = normalize_tags(tags)
@@ -350,6 +370,8 @@ def upsert_bookmark(
         source_root=str(source_payload.get("root")) if source_payload.get("root") else None,
         stable_key=stable_key,
         row_sha256=row_sha256,
+        artifact_row_sha256=artifact_row_sha256,
+        content_sha256=event_content_sha256(source_payload, source_pointer) if source_command == "timeline" else None,
     )
 
     if existing is None:
@@ -391,22 +413,44 @@ def _bookmark_target(
     *,
     requested_id: str,
     stable_key: str,
+    artifact_row_sha256: str | None,
     review_status: str | None,
 ) -> tuple[dict[str, object] | None, str, bool]:
     """``(bookmark to update or None, its ID, reassigned)``; an ID another row holds is refused or reassigned."""
     # WHY: a fresh verdict can reassign a named bookmark. A tag edit must never move a
     # decision to another row, and two bookmarked rows cannot share the same ID.
     prior_id = str(existing.get("bookmark_id") or "").strip() if existing is not None else ""
+    holders = {str(other.get("bookmark_id")): other for other in bookmarks if isinstance(other, dict) and other is not existing}
     bookmark_id = requested_id or prior_id or stable_key
-    reassigned = False
-    for other in bookmarks:
-        if not isinstance(other, dict) or other is existing or other.get("bookmark_id") != bookmark_id:
-            continue
-        if existing is not None or not requested_id or review_status is None:
-            raise CaseBookmarkError("이 북마크 ID는 다른 행에 사용 중입니다. 다른 ID를 지정하세요.")
-        existing = other
-        reassigned = True
-    return existing, bookmark_id, reassigned
+    holder = holders.get(bookmark_id)
+    if existing is None and holder is not None and not requested_id:
+        # WHY: provenance: the holder's note and verdict are about another row: one with an equal part, or the one that stood here before.
+        generated = [stable_key, *([f"{stable_key}-{artifact_row_sha256[:8]}"] if artifact_row_sha256 else [])]
+        bookmark_id = next((name for name in generated if name not in holders), bookmark_id)
+        holder = holders.get(bookmark_id)
+    if holder is None:
+        return existing, bookmark_id, False
+    if existing is not None or not requested_id or review_status is None:
+        raise CaseBookmarkError("이 북마크 ID는 다른 행에 사용 중입니다. 다른 ID를 지정하세요.")
+    return holder, bookmark_id, True
+
+
+def _marked_bookmark(bookmarks: list[object], bookmark_id: str | None, source_path: Path, source_pointer: str) -> dict[str, object] | None:
+    """The bookmark with this ID at this place, if a run marked it as not followed."""
+    for item in bookmarks if bookmark_id else ():
+        reference = item.get("reference") if isinstance(item, dict) and item.get("bookmark_id") == str(bookmark_id).strip() else None
+        if isinstance(reference, dict) and reference.get("not_followed") and reference.get("pointer") == source_pointer:
+            return item if Path(str(reference.get("file") or "")).name == source_path.name else None  # type: ignore[return-value]
+    return None
+
+
+def row_is_unknown(reference: Mapping[str, object]) -> bool:
+    """Whether a run marked the bookmark as not followed and its digests do not name the row it was saved on, or that row is on another file."""
+    mark = reference.get("not_followed")
+    if not isinstance(mark, Mapping):
+        return False
+    part = str(reference.get("pointer") or "").count("/") > 2
+    return bool(mark.get("evidence")) or not mark.get("row_sha256") or mark["row_sha256"] != reference.get("artifact_row_sha256" if part else "row_sha256")
 
 
 def _new_bookmark(
@@ -538,29 +582,35 @@ def find_existing_bookmark(
     source_path: Path,
     source_pointer: str,
     snapshot: Mapping[str, object],
+    artifact_row_sha256: str | None,
 ) -> dict[str, object] | None:
     """The bookmark of this row: same stable key (row content
-    included), or a bookmark saved before row digests existed that points at the
-    same output row and recorded the same snapshot. A different row at the same
-    pointer or instant never matches."""
+    included), or a bookmark saved before row digests (for an object inside a row:
+    the digest of that row) existed that points at the same output row and recorded the
+    same snapshot. A different row at the same pointer or instant never matches,
+    nor does a bookmark that a resume reported on an unknown row."""
     normalized_source_path = str(source_path)
+    older = None
     for item in bookmarks:
         if not isinstance(item, dict):
             continue
         reference = item.get("reference")
         if not isinstance(reference, Mapping):
             continue
-        if reference.get("stable_key") == stable_key:
+        if row_is_unknown(reference):
+            continue
+        same_part = reference.get("stable_key") == stable_key
+        if same_part and reference.get("artifact_row_sha256") == artifact_row_sha256:
             return item
         if (
-            not reference.get("row_sha256")
+            (not reference.get("row_sha256") or (same_part and not reference.get("artifact_row_sha256")))
             and reference.get("file") == normalized_source_path
             and reference.get("pointer") == source_pointer
             # WHY: format: snapshots saved before record_state and time_zone existed lack those keys.
             and _without_record_state(item.get("snapshot")) == _without_record_state(snapshot)
         ):
-            return item
-    return None
+            older = older or item
+    return older
 
 
 def _without_record_state(snapshot: object) -> object:
@@ -617,6 +667,40 @@ def resolve_case_source_row(
     if not isinstance(nested_item, dict):
         raise CaseBookmarkError("artifact bookmark pointer must resolve to a JSON object row")
     return nested_item
+
+
+def holding_row_sha256(source: Mapping[str, object], pointer: str) -> str | None:
+    """Digest of the whole artifact row that holds the object ``pointer`` names inside it; ``None`` for a pointer to a row."""
+    parts = pointer.split("/")
+    if len(parts) <= 3:
+        return None
+    return source_row_sha256(resolve_case_source_row(source, source_command=str(source.get("command") or ""), source_pointer="/".join(parts[:3])))
+
+
+_EVENT_PLACES = frozenset({"source_record", "also_in", "also_in_count", "also_in_truncated"})
+
+
+def event_content(event: Mapping[str, object]) -> dict[str, object]:
+    """A timeline event without the places of its rows in the run's own outputs, which one more artifact row before them shifts."""
+
+    def kept(details: Mapping[str, object]) -> dict[str, object]:
+        found = {key: value for key, value in details.items() if key not in _EVENT_PLACES}
+        if isinstance(rows := found.get("detections"), list):
+            found["detections"] = [kept(row) if isinstance(row, Mapping) else row for row in rows]
+        if isinstance(rows := found.get("key_rows"), list):
+            places = ("output", "row_index", "input_file")
+            found["key_rows"] = [{key: value for key, value in row.items() if key not in places} if isinstance(row, Mapping) else row for row in rows]
+        return found
+
+    details = event.get("details")
+    content = {key: value for key, value in event.items() if key != "input_file"}
+    return {**content, "details": kept(details)} if isinstance(details, Mapping) else content
+
+
+def event_content_sha256(source: Mapping[str, object], pointer: str) -> str:
+    """Digest of the evidence content of the whole timeline event at, or around, ``pointer``."""
+    row = resolve_case_source_row(source, source_command="timeline", source_pointer="/".join(pointer.split("/")[:3]))
+    return source_row_sha256(event_content(row))
 
 
 def split_json_pointer(pointer: str) -> list[str]:
@@ -806,6 +890,8 @@ def build_bookmark_reference(
     source_root: str | None,
     stable_key: str,
     row_sha256: str | None = None,
+    artifact_row_sha256: str | None = None,
+    content_sha256: str | None = None,
 ) -> dict[str, str | None]:
     reference: dict[str, str | None] = {
         "command": source_command,
@@ -817,6 +903,11 @@ def build_bookmark_reference(
     if row_sha256:
         # Content digest of the bookmarked row: the reviewed row can be verified later.
         reference["row_sha256"] = row_sha256
+    if artifact_row_sha256:
+        # WHY: evidence: two events can hold the same EventData; only the whole row says on which of them the bookmark is.
+        reference["artifact_row_sha256"] = artifact_row_sha256
+    if content_sha256:
+        reference["content_sha256"] = content_sha256
     return reference
 
 

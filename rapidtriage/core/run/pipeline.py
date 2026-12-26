@@ -12,6 +12,7 @@ from ...artifacts import clear_collect_cache
 from ...artifacts.media import MEDIA_HASH_PROFILES
 from .. import collection_index, telemetry
 from ..approved_inputs import FileIdentity
+from ..e01.result import E01ExtractionResult
 from ..files import (
     DEFAULT_KNOWN_GOOD_MAX_HASH_BYTES,
     MOBILE_INNER_DIR_NAME,
@@ -26,6 +27,7 @@ from ..files import (
 )
 from ..input_root import InputRoot
 from ..native_engines import collection_index_enabled
+from ..provider_progress import stage_control
 from ..rules import RuleSet
 from ..run_resources import collect_run_resources
 from ..wsl import warn_wsl_drive_paths
@@ -191,6 +193,13 @@ def run_triage_mode(
         # ``plan_status``/``inputs_partial`` (load_reusable_json), so a chain of
         # resumes never carries a placeholder forward. Provider outputs are judged
         # one by one.
+        # WHY: the case DB locator reads the import receipts through this package, so a module-level import is an ImportError.
+        from ..case_db.decision_proofs import keep_decision_proofs
+        from ..case_db.import_evidence import EvidenceFiles, evidence_before_run
+        from ..case_db.run_attribution import RUN_CASE_DB_NAME
+        from ..review_carryover.resume_bookmarks import bookmarks_before_run
+
+        evidence_before = evidence_before_run(output_dir) if (output_dir / RUN_CASE_DB_NAME).is_file() else ()
         previous_progress = read_run_progress(output_dir) if resume else None
         previous_plan = previous_progress.get("plan") if isinstance(previous_progress, Mapping) else None
         stage_reuse_blocked = isinstance(previous_plan, Mapping) and recorded_plan_outcome(previous_plan) != "complete"
@@ -246,6 +255,13 @@ def run_triage_mode(
 
         try:
             record_memory_cap("prepare")
+            evidence_files = EvidenceFiles()
+            # WHY: evidence: the files of the last import are read before an image is extracted over them.
+            with stage_control(progress.cancel_checker("persist"), progress.message_reporter("image-extract")):
+                proofs_missing = keep_decision_proofs(output_dir, evidence_before, evidence_files)
+            saved_bookmarks = bookmarks_before_run(output_dir)
+            if proofs_missing:
+                saved_bookmarks = saved_bookmarks._replace(unchecked=(*saved_bookmarks.unchecked, proofs_missing))
             feed_identities: dict[Path, FileIdentity] = {}
             feed_skipped_links: list[str] = []
             known_good_feed_records = archive_known_good_feeds(
@@ -266,6 +282,10 @@ def run_triage_mode(
             finally:
                 # The last throttled-away update: the task ends on the recovered tree's real counts.
                 extract_reporter.flush()
+            # WHY: evidence: an image that was extracted again left other files at these paths; only an E01 result says that it kept them.
+            kept = isinstance(image_result, E01ExtractionResult) and image_result.resume_status.get("resumed_from_checkpoint")
+            if image_result is not None and not kept:
+                evidence_files.forget(output_dir)
             progress.set_run_root(str(input_root.root_path))
             if image_result is None:
                 progress.task_finished("image-extract", status="skipped", reason=REASON_FOLDER_INPUT)
@@ -306,7 +326,7 @@ def run_triage_mode(
                         e01_partition_start_sector=e01_partition_start_sector,
                         source_image=source_image,
                     ),
-                    state=StageState(progress, record_memory_cap, RunPaths(output_dir)),
+                    state=StageState(progress, record_memory_cap, RunPaths(output_dir), saved_bookmarks=saved_bookmarks, evidence_before=evidence_before, evidence_files=evidence_files),
                     memory_cap_stage_checks=memory_cap_stage_checks,
                     stage_reuse_blocked=stage_reuse_blocked,
                     live_output=live_output,

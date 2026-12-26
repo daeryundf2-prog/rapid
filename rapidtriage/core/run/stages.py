@@ -11,6 +11,7 @@ from typing import NamedTuple
 
 from ...artifacts import all_providers, clear_collect_cache
 from ..carving import CarvingError, run_bounded_carving
+from ..case_db.import_evidence import run_evidence
 from ..derived.stage import run_derived_stage
 from ..docs import (
     build_manifest,
@@ -26,6 +27,7 @@ from ..indicators import build_indicator_summary
 from ..input_root import InputRoot, derive_child_input_root
 from ..json_stream import RowSpool, StoredArray
 from ..link_safe_walk import count_entries
+from ..provider_progress import stage_control
 from ..report_grade import as_mapping
 from ..timeline import (
     EventSpool,
@@ -866,13 +868,16 @@ def _run_persist_stage(
             {**stage_outputs, "indicators": paths.indicators},
             root=str(input_root.root_path),
             run_id=progress.run_id,
-            input_fingerprint=str(proof.fingerprint["fingerprint"]),
-            same_evidence=not proof.changed,
+            evidence=run_evidence(proof.fingerprint),
+            evidence_before=state.evidence_before,
+            evidence_files=state.evidence_files,
+            while_reading=stage_control(progress.cancel_checker("persist"), progress.message_reporter("persist")),
             docs_reused="docs" in state.reused_outputs,
             source={"type": input_root.kind, "analysis_root": str(input_root.root_path)},
             docs_text_spool=paths.docs_text_spool,
             on_progress=lambda rows, message: progress.task_progress("persist", rows=rows, message=message),
             expected_rows=expected_rows,
+            saved_bookmarks=state.saved_bookmarks,
         )
     else:
         paths.docs_text_spool.unlink(missing_ok=True)

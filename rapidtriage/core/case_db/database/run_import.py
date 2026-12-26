@@ -9,6 +9,7 @@ import sqlite3
 from collections.abc import Callable, Iterable, Iterator, Mapping
 from contextlib import nullcontext
 from pathlib import Path
+from typing import TYPE_CHECKING
 
 from ...artifact_store import read_jsonl_artifacts, validate_artifact_record
 from ...docs import OFFICE_SEARCH_TEXT_KINDS, OFFICE_SEARCH_TEXT_VERSION
@@ -35,6 +36,7 @@ from ..bulk_import import (
     bulk_import_run_events,
     iter_artifact_views,
 )
+from ..carry_messages import carry_over_messages
 from ..citations import CitationAllocator, next_citation_id_for_connection
 from ..fts import (
     batched_fts_rows,
@@ -59,10 +61,22 @@ from ..helpers import (
     worker_artifact_row,
     worker_record_index_text,
 )
+from ..import_evidence import (
+    DECISION_HASH_BYTES,
+    EvidenceFiles,
+    ImportEvidence,
+    RunEvidence,
+    evidence_before_run,
+    finished_run_evidence,
+    keep_copy_times,
+    keep_file_proofs,
+    row_copy_time,
+)
 from ..output_contents import built_from_present_outputs, output_contents
 from ..parallel_fts import ParallelTextIndex, parallel_index_workers
-from ..row_links import link_marked_rows
+from ..row_links import carry_decisions, check_earlier_links, link_marked_rows
 from ..run_attribution import (
+    RUN_CASE_DB_NAME,
     RUN_IMPORTED_ACTION,
     RUN_OUTPUTS_MOVED_ACTION,
     earlier_imports,
@@ -93,6 +107,9 @@ from .run_rows import (
     recorded_candidate_hashes,
     sync_artifact_fts_nfc,
 )
+
+if TYPE_CHECKING:
+    from ...review_carryover.resume_bookmarks import SavedBookmarks
 
 # Rows between two ``import_run_output`` progress callbacks of one phase.
 IMPORT_PROGRESS_INTERVAL = 1000
@@ -205,7 +222,9 @@ class RunImports:
         source_allowed: Callable[[str], bool] | None = None,
         api_run_id: str | None = None,
         actor: str = "local-user",
-        input_fingerprint: str | None = None,
+        evidence: RunEvidence | None = None,
+        evidence_before: tuple[RunEvidence, ...] = (),
+        evidence_files: EvidenceFiles | None = None,
         document_index_workers: int = 1,
         only_once: bool = False,
     ) -> dict[str, object]:
@@ -236,6 +255,10 @@ class RunImports:
         ``document_index_workers`` above 1 tokenizes the documents of a DB that
         holds none yet on that many connections (see ``parallel_fts``).
 
+        ``evidence`` is what the run read; it is recorded, so that a later import can tell whether it read the same.
+        ``evidence_before`` is what the folder said of earlier runs before this one wrote there; ``only_once`` reads it.
+        ``evidence_files`` are the files the caller read before it took the write lock.
+
         ``only_once`` adds nothing when the case already holds this run (another request
         may have finished the import meanwhile); the result is then ``{"already_imported": True}``.
         """
@@ -249,6 +272,21 @@ class RunImports:
             stored_id = self._stored_case_id(case_id, case_name)
             if only_once and self._confirm_earlier_import(stored_id, summary, api_run_id, actor):
                 return {"case_id": stored_id, "already_imported": True}
+        folder = Path(str(summary.get("output_dir") or "")).expanduser()
+        before = evidence_before_run(folder) if only_once and summary.get("output_dir") else evidence_before
+        evidence = evidence or (finished_run_evidence(before) if only_once else None)
+        # WHY: import order: the bookmark check reads the import receipts through this package, so a module-level import is an ImportError.
+        from ...review_carryover.resume_bookmarks import bookmarks_before_run
+        from ..decision_proofs import keep_decision_proofs, read_before_import
+
+        own = only_once and bool(summary.get("output_dir")) and self.path.resolve() == folder.resolve() / RUN_CASE_DB_NAME
+        files = evidence_files or EvidenceFiles(evidence_locator(summary), source_allowed, limit=DECISION_HASH_BYTES)
+        proofs_missing = keep_decision_proofs(folder.resolve(), before, files) if own else ""
+        saved = bookmarks_before_run(folder.resolve()) if own else None
+        if saved is not None and proofs_missing:
+            saved = saved._replace(unchecked=(*saved.unchecked, proofs_missing))
+        if own:
+            read_before_import(folder.resolve(), evidence, files)
         # WHY: hashing an evidence image takes hours; it is done before the write lock on the case is taken.
         source_facts = _source_facts(summary, hash_source=hash_files, source_allowed=source_allowed)
         reader = EvidenceReader(evidence_locator(summary), source_allowed)
@@ -257,6 +295,7 @@ class RunImports:
                 self.path.parent.mkdir(parents=True, exist_ok=True)
                 reader.read_ahead(outputs, self.path, hash_files=hash_files, texts=document_texts is None)
             with self._one_transaction() as importer:
+                importer._evidence_before, importer._evidence_files = before, files
                 stored_id = importer._stored_case_id(case_id, case_name)
                 earlier: list[int] = []
                 if only_once:
@@ -277,12 +316,33 @@ class RunImports:
                     on_progress=on_progress,
                     api_run_id=api_run_id,
                     actor=actor,
-                    input_fingerprint=input_fingerprint,
+                    evidence=evidence,
                     document_index_workers=document_index_workers,
                 )
-                return {**result, **importer._follow_earlier_import(stored_id, earlier[-1], actor=actor)} if earlier else result
+                if not earlier:
+                    return result
+                followed = importer._follow_earlier_import(
+                    stored_id, earlier[-1], folder.resolve(), outputs, evidence=evidence, saved=saved, actor=actor
+                )
+                messages = carry_over_messages(followed)
+                return {**result, **followed, **({"messages": messages} if messages else {})}
         finally:
             reader.close()
+
+    def check_earlier_links(self, summary: Mapping[str, object], case_id: str, *, actor: str) -> dict[str, object]:
+        """Compare the rows an earlier version linked with the rows the decisions were made on; what was undone or is not confirmed."""
+        before = evidence_before_run(Path(str(summary.get("output_dir") or "")).expanduser()) if summary.get("output_dir") else ()
+        with self.write_transaction() as connection:
+            history = ImportEvidence(connection, case_id, finished_run_evidence(before), before)
+            found = check_earlier_links(connection, case_id, history, checked_at=now_iso())
+        if not any(found.values()):
+            return {}
+        marks = {"linked": 0, **found}
+        self.add_audit_event(
+            case_id=case_id, action="review.rows-linked", target_type="case", target_id=case_id, actor=actor,
+            params_json=json_text(marks, sort_keys=True), result="partial",
+        )
+        return {"review_marks": marks, "messages": carry_over_messages({"review_marks": marks})}
 
     def _confirm_earlier_import(self, case_id: str, summary: Mapping[str, object], api_run_id: str | None, actor: str) -> bool:
         """Record what an import without content marks read, when the run's own records prove that the outputs are still those."""
@@ -304,21 +364,39 @@ class RunImports:
         )
         return True
 
-    def _follow_earlier_import(self, case_id: str, earlier: int, *, actor: str) -> dict[str, object]:
-        """Let the verdicts made on the earlier import of this folder name the same records of this one; count the others."""
+    def _follow_earlier_import(
+        self, case_id: str, earlier: int, output_dir: Path, outputs: Mapping[str, object], *,
+        evidence: RunEvidence | None, saved: SavedBookmarks | None, actor: str,
+    ) -> dict[str, object]:
+        """Let the verdicts, notes and bookmarks made on the earlier import of this folder name the same records of this one; list the others."""
         with self.connect() as connection:
             current = int(connection.execute("SELECT MAX(id) FROM evidence_source WHERE case_id = ?", (case_id,)).fetchone()[0])
-            # WHY: evidence: only a record with the same name, times and values is the one the verdict was made on.
-            marks = link_marked_rows(connection, case_id, earlier, current, same_evidence=False, linked_at=now_iso(), by_content=True)
+            history = ImportEvidence(connection, case_id, evidence, self._evidence_before, self._evidence_files)
+            history.keep_proofs(earlier)
+            same = history.same(earlier, current)
+            marks = carry_decisions(connection, case_id, earlier, current, history=history, linked_at=now_iso())
             superseded = record_superseded_rows(connection, case_id, current)
         result: dict[str, object] = {"same_rows_of_earlier_imports": superseded} if superseded else {}
-        if marks["linked"] or marks["not_linked"]:
+        if marks:
             result["review_marks"] = marks
             self.add_audit_event(
                 case_id=case_id, action="review.rows-linked", target_type="evidence_source", target_id=str(current), actor=actor,
-                params_json=json_text({"previous_evidence_source_id": earlier, "same_evidence": False, **marks}, sort_keys=True),
-                result="partial" if marks["not_linked"] else "ok",
+                params_json=json_text({"previous_evidence_source_id": earlier, "same_evidence": same, **marks}, sort_keys=True),
+                result="partial" if marks["not_linked"] or marks.get("unproven") else "ok",
             )
+        if unread := self._evidence_files.unread:
+            result["unread_files"] = sorted(unread.values())
+        if saved is not None:
+            from ...review_carryover.resume_bookmarks import carry_bookmarks
+
+            with self.connect() as connection:
+                history = ImportEvidence(connection, case_id, evidence, self._evidence_before, self._evidence_files)
+                result.update(
+                    carry_bookmarks(
+                        connection, output_dir, outputs, case_id, previous=earlier, current=current, history=history, saved=saved,
+                        add_audit_event=self.add_audit_event, actor=actor,
+                    )
+                )
         return result
 
     def _import_run_rows(
@@ -336,7 +414,7 @@ class RunImports:
         on_progress: ImportProgress | None,
         api_run_id: str | None,
         actor: str,
-        input_fingerprint: str | None,
+        evidence: RunEvidence | None,
         document_index_workers: int,
     ) -> dict[str, object]:
         source = summary.get("source")
@@ -382,6 +460,8 @@ class RunImports:
             except CaseDatabaseError as exc:
                 # WHY: the evidence rows are in; a search index that cannot be made must not cost the case its database.
                 index_error = str(exc)
+            if evidence is not None:
+                keep_file_proofs(connection, evidence_source_id, evidence)
         counts["hash_record_count"] = self._hash_record_count
         counts.update(getattr(self, "_indicator_disclosure", {}) or {})
         counts["artifact_table_row_count"] = int(counts["artifact_count"]) + int(counts["indicator_count"])
@@ -407,12 +487,12 @@ class RunImports:
                     "counts": counts,
                     **unread,
                     **attribution,
-                    **({"input_fingerprint": input_fingerprint} if input_fingerprint is not None else {}),
+                    **({"input_fingerprint": evidence.digest} if evidence is not None else {}),
                 },
                 sort_keys=True,
             ),
         )
-        completed = self._complete_stopped_imports(case_id, stopped, evidence_source_id, actor=actor) if stopped else {}
+        completed = self._complete_stopped_imports(case_id, stopped, evidence_source_id, evidence, actor=actor) if stopped else {}
         return {
             "case_id": case_id,
             "audit_citation_id": audit_id,
@@ -421,15 +501,17 @@ class RunImports:
             **completed,
         }
 
-    def _complete_stopped_imports(self, case_id: str, stopped: list[int], current: int, *, actor: str) -> dict[str, object]:
+    def _complete_stopped_imports(self, case_id: str, stopped: list[int], current: int, evidence: RunEvidence | None, *, actor: str) -> dict[str, object]:
         """Let the verdicts made on a stopped import of the same evidence name the rows of this whole one."""
         with self.connect() as connection:
             path = "SELECT original_path, staged_path FROM evidence_source WHERE id = ?"
             now = tuple(connection.execute(path, (current,)).fetchone())
             replaced = [source for source in stopped if tuple(connection.execute(path, (source,)).fetchone()) == now]
-            marks = [
-                link_marked_rows(connection, case_id, source, current, same_evidence=True, linked_at=now_iso()) for source in replaced
-            ]
+            history = ImportEvidence(connection, case_id, evidence, self._evidence_before, self._evidence_files)
+            marks = []
+            for source in replaced:
+                history.keep_proofs(source)
+                marks.append(link_marked_rows(connection, case_id, source, current, history=history, linked_at=now_iso()))
         if not replaced:
             return {}
         result = {"replaced_stopped_imports": replaced, "review_marks": marks}
@@ -597,6 +679,7 @@ class RunImports:
             ((row, True) for row in iter_output_member(outputs, "files", "inventory", on_unread=self._unread_outputs.add)),
         )
         count = 0
+        copy_times: list[tuple[int, int]] = []
         self._report_import("files", 0, force=True)
         with (
             self.connect() as connection,
@@ -647,6 +730,11 @@ class RunImports:
                     ),
                 )
                 file_id = int(cursor.lastrowid)
+                if (copied := row_copy_time(row)) is not None:
+                    copy_times.append((file_id, copied))
+                    if len(copy_times) >= IMPORT_PROGRESS_INTERVAL:
+                        keep_copy_times(connection, copy_times)
+                        copy_times.clear()
                 self._file_ids.setdefault(normalize_path_for_db(path), file_id)
                 for algorithm, value in hashes.items():
                     connection.execute(
@@ -671,6 +759,7 @@ class RunImports:
                 search_rows.append((file_id, normalize_nfc(path), normalize_nfc(extension), recorded))
                 count += 1
                 self._report_import("files", count)
+            keep_copy_times(connection, copy_times)
         return count
 
     def _parallel_document_index(

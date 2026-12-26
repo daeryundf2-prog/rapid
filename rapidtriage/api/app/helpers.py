@@ -1,10 +1,12 @@
 from __future__ import annotations
 
+import contextlib
 import datetime as dt
 import hashlib
 import json
 import mimetypes
 import os
+import sqlite3
 import stat
 from collections.abc import Callable, Iterable, Iterator, Mapping
 from contextlib import contextmanager
@@ -22,6 +24,9 @@ from ...core.case import (
     build_case_summary,
     load_case_payload,
 )
+from ...core.case_db import CaseDatabase
+from ...core.case_db.decision_proofs import hash_decided_files
+from ...core.case_db.import_evidence import DECISION_HASH_BYTES, EvidenceFiles
 from ...core.collection_index import scratch_outside
 from ...core.compare import stable_payload_sha256  # noqa: F401 - re-exported
 from ...core.disk_image import (
@@ -595,6 +600,14 @@ def run_source_filter(summary: Mapping[str, object]) -> Callable[[str], bool] | 
         return any(resolved == root or is_relative_to(resolved, root) for root in roots)
 
     return allowed
+
+
+def keep_decided_files(database: CaseDatabase, summary: Mapping[str, object], targets: Iterable[Mapping[str, object]]) -> None:
+    """Keep the digests of the evidence files that new verdicts or notes are on, so that a later import can tell them from other content."""
+    files = EvidenceFiles(evidence_locator(summary), run_source_filter(summary), limit=DECISION_HASH_BYTES)
+    with contextlib.suppress(sqlite3.Error), database.connect() as connection:
+        # WHY: evidence: the decision is stored by now; the next run reads the files that could not be read here.
+        hash_decided_files(connection, [(str(target["target_type"]), str(target["target_id"])) for target in targets], files)
 
 
 CASE_DB_SUFFIXES = (".db", ".sqlite", ".sqlite3")

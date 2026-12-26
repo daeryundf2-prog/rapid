@@ -9,6 +9,7 @@ from unittest import mock
 import rapidtriage.core.run as run_module
 from rapidtriage.cli import main
 from rapidtriage.core.artifact_profiles import iter_payload_records
+from rapidtriage.core.case import load_source_payload
 from rapidtriage.core.incremental import (
     EVIDENCE_DELTA_MANIFEST_NAME,
     EVIDENCE_DELTA_SCOPE_MANIFEST_NAME,
@@ -346,7 +347,10 @@ class RapidTriageIncrementalIngestTests(unittest.TestCase):
                 for path in (output_dir / "artifacts").glob("rapidtriage-artifacts-*.json")
             ]
             merged_with_delta = 0
+            load_source_payload(output_dir / "rapidtriage-files.json")
             for artifact_path in artifact_outputs:
+                # WHY: schema: an output that its schema refuses takes no bookmark.
+                load_source_payload(artifact_path)
                 payload = json.loads(artifact_path.read_text(encoding="utf-8"))
                 if "incremental_delta" not in payload:
                     continue

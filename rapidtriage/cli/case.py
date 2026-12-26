@@ -18,6 +18,8 @@ from ..core.case import (
 )
 from ..core.case_catalog import CaseCatalog, CaseCatalogError
 from ..core.case_db import CaseDatabaseError, open_case_database
+from ..core.case_db.decision_proofs import hash_decided_files
+from ..core.case_db.import_evidence import DECISION_HASH_BYTES, EvidenceFiles
 from ..core.case_export import CaseExportError, export_case_uco_jsonld
 from ..core.cross_case import (
     CrossCaseError,
@@ -87,7 +89,7 @@ def handle_case(args: argparse.Namespace, parser: argparse.ArgumentParser, rule_
                     tags=args.tag or [],
                     note=args.note,
                     review_status=args.review_status,
-                    include_in_report=args.include_in_report or None,
+                    include_in_report=args.include_in_report,
                 )
                 save_case_payload(case_path, payload)
                 audit_output = _write_case_audit(args, case_path, source_path)
@@ -386,6 +388,8 @@ def handle_case_review(args: argparse.Namespace, parser: argparse.ArgumentParser
                 include_in_report=args.include_in_report,
                 source_citation_package=source_citation_package,
             )
+            with database.connect() as connection:
+                hash_decided_files(connection, [(str(payload["target_type"]), str(payload["target_id"]))], EvidenceFiles(limit=DECISION_HASH_BYTES))
         except (CaseDatabaseError, ValueError) as exc:
             parser.error(str(exc))
         if args.json:

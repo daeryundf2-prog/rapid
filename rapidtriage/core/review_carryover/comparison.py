@@ -8,6 +8,7 @@ from collections.abc import Mapping
 
 from ..artifact_store import (
     ARTIFACT_ID_ENGINE_PROVENANCE_PREFIXES,
+    COPY_HOST_FILE_KEYS,
     evidence_details,
     without_copy_host_times,
 )
@@ -203,6 +204,32 @@ def _without_added_poster_reasons(details: Mapping, before: Mapping) -> Mapping:
                 normalized = list(sidecars)
             normalized[index] = {**current, "image_profile": {key: item for key, item in profile.items() if key != "reason"}}
     return details if normalized is None else {**details, "preview_sidecars": normalized}
+
+
+_SNAPSHOT_BLOCKS = ("sqlite_snapshot", "sqlite_snapshot_provenance")
+
+
+def without_copy_identity(row: object) -> object:
+    """:func:`_without_engine_provenance`, also without the volume, the number and the creation time that the host gave the copy of each database file.
+
+    WHY: evidence: they change when unchanged evidence is copied to its place again. Path, size, modification time and SHA-256 of
+    the file stand beside them and keep counting."""
+    kept = _without_engine_provenance(row)
+    return {**kept, "details": _without_file_numbers(kept["details"])} if isinstance(kept, Mapping) and "details" in kept else kept
+
+
+def _without_file_numbers(value: object, block: str = "") -> object:
+    if isinstance(value, Mapping):
+        return {
+            name: [_without_members(item) for item in member] if block in _SNAPSHOT_BLOCKS and name == "files" and isinstance(member, list)
+            else _without_file_numbers(member, str(name))
+            for name, member in value.items()
+        }
+    return [_without_file_numbers(item) for item in value] if isinstance(value, list) else value
+
+
+def _without_members(file: object) -> object:
+    return {name: member for name, member in file.items() if name not in COPY_HOST_FILE_KEYS} if isinstance(file, Mapping) else file
 
 
 def _without_engine_provenance(row: object) -> object:

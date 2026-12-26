@@ -79,6 +79,12 @@ class ReplayBookmarkTests(unittest.TestCase):
         decision = self.replay_bookmark([reviewed, other], [other, later], [other, later], "/artifacts/0/details/data")
         self.assert_unmatched(decision, "original-row-stale")
 
+    def test_nested_bookmark_on_a_rewritten_output_is_not_carried_from_another_event_with_the_same_payload(self):
+        data = {"param1": "Windows Update", "param2": "running"}
+        reviewed, later = ({"record_id": record_id, "data": data} for record_id in (1, 2))
+        decision = self.replay_bookmark([reviewed], [later], [later], "/artifacts/0/details/data")
+        self.assert_unmatched(decision, "original-row-stale")
+
     def test_old_xml_export_row_accepts_only_the_guid_of_its_serialized_provider(self):
         import tempfile
 
