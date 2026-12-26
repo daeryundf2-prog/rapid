@@ -4,9 +4,12 @@ from __future__ import annotations
 
 import hashlib
 import json
+import os
 import shutil
 import sqlite3
-from collections.abc import Callable
+import tempfile
+import unittest
+from collections.abc import Callable, Sequence
 from contextlib import closing
 from pathlib import Path
 from unittest import mock
@@ -14,8 +17,11 @@ from unittest import mock
 from rapidtriage.core.case_db import CaseDatabase
 from rapidtriage.core.case_db.database.run_import import RunImports
 from rapidtriage.core.case_db.output_contents import (
+    WHOLE_BYTES,
     built_from_present_outputs,
+    marks_whole_files,
     output_contents,
+    outputs_id,
     same_contents,
 )
 from rapidtriage.core.case_db.run_locator import ShownFile
@@ -435,3 +441,45 @@ def test_a_mark_changes_with_the_content_of_either_file(tmp_path: Path) -> None:
     assert not same_contents(seen[-1], output_contents(outputs))
     rows.unlink()
     assert same_contents(seen[-1], output_contents(outputs))
+
+
+class LargeOutputMarkTests(unittest.TestCase):
+    """Marks of an output above the size that earlier versions read whole."""
+
+    names = tuple(f"f{number:05d}" for number in range(9000))
+
+    def setUp(self) -> None:
+        folder = tempfile.TemporaryDirectory()
+        self.addCleanup(folder.cleanup)
+        self.output = Path(folder.name) / "rapidtriage-files.json"
+
+    def mark_of(self, names: Sequence[str]) -> dict[str, str]:
+        rows = [{"path": f"C:/evidence/{name}.txt", "note": "x" * 100} for name in names]
+        self.output.write_text(json.dumps({"candidates": rows}), encoding="utf-8")
+        self.assertGreater(self.output.stat().st_size, WHOLE_BYTES)
+        return output_contents({"files": str(self.output)})
+
+    def test_two_rows_that_change_places_change_the_mark(self) -> None:
+        before = self.mark_of(self.names)
+        for place in range(500, 8500, 1000):
+            with self.subTest(place=place):
+                swapped = [*self.names]
+                swapped[place], swapped[place + 1] = swapped[place + 1], swapped[place]
+                after = self.mark_of(swapped)
+                self.assertFalse(same_contents(before, after))
+                self.assertNotEqual(outputs_id(before), outputs_id(after))
+
+    def test_an_unchanged_output_is_read_once(self) -> None:
+        first = self.mark_of(self.names)
+        os.utime(self.output, (1_700_000_000, 1_700_000_000))
+        with mock.patch.object(hashlib, "file_digest", wraps=hashlib.file_digest) as read:
+            for _ in range(3):
+                self.assertEqual(output_contents({"files": str(self.output)}), first)
+            self.assertEqual(read.call_count, 1)
+            self.assertNotEqual(self.mark_of(self.names[::-1]), first)
+
+    def test_a_mark_over_parts_of_the_output_proves_nothing(self) -> None:
+        whole = self.mark_of(self.names)
+        size, _whole, digest = whole["files"].split("-")
+        self.assertTrue(marks_whole_files({**whole, "docs": "12-0123456789abcdef", "timeline": "missing-0123456789abcdef"}))
+        self.assertFalse(marks_whole_files({"docs": "12-0123456789abcdef", "files": f"{size}-{digest}"}))
