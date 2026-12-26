@@ -335,7 +335,7 @@ class RemotePathConfinementTests(unittest.TestCase):
     # --- PR #91 review F2: import and writes into evidence -----------------------------
 
     def _legacy_run_inside_evidence(self) -> tuple[str, Path]:
-        # Earlier versions wrote a run without output_dir beside its source, so into the evidence folder.
+        # WHY: earlier versions wrote a run without output_dir beside its source, so into the evidence folder.
         with self._no_roots():
             legacy = self._run(self.case_dir, self.evidence / "case1-rapidtriage-run-fraud", read_only=False)
         self.assertEqual(legacy.status_code, 202, legacy.text)

@@ -114,7 +114,8 @@ class BundleBuilderTests(TemporaryFolderTestCase):
         (problem,) = builder.closure_problems(self.root)
         self.assertIn("loop is missing", problem)
         self.distribution("loop", "3.0")
-        importlib.invalidate_caches()  # The listing of the folder is kept for as long as its time in clock ticks is the same.
+        # WHY: the folder listing is kept until the folder's timestamp changes, which two writes in one clock tick do not do.
+        importlib.invalidate_caches()
         self.assertEqual(builder.closure_problems(self.root), [])
 
     def test_a_library_needing_the_visual_cpp_redistributable_is_refused(self) -> None:

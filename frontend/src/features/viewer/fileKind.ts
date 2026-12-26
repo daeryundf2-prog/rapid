@@ -52,7 +52,6 @@ const RECORDS_BY_KIND: Record<string, string> = {
   "Windows 이벤트 로그": "eventlog",
 };
 
-/** The artifact kind that lists the records read out of this file; `null` for a file no list reads. */
 export function recordsKind(path: string): string | null {
   const name = path.split(/[\\/]/).pop() ?? "";
   const kind = fileKind(name, name.slice(name.lastIndexOf(".")));

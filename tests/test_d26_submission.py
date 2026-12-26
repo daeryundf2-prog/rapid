@@ -246,7 +246,7 @@ class ReviewMarkSubmissionTests(unittest.TestCase):
         self.assertEqual(self.client.get(f"{self.base}/reviewer-bundle/file").status_code, 200)
 
     def test_a_record_of_a_folder_is_in_the_report_and_a_missing_file_stops_it(self) -> None:
-        # Row 5 of the EventLog output is a logon-session row whose path is the input folder.
+        # WHY: row 5 of the event log output is a logon session, whose path is the evidence folder itself.
         mark = {
             **self.handle,
             "run_id": self.run_id,

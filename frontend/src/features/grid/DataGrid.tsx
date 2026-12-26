@@ -252,7 +252,6 @@ export function DataGrid(props: DataGridProps = {}) {
   }, []);
   const { menuAnchor, menuRow, menuId, openMenu, closeMenu, onMenuButton } = useRowMenuState(chooseRow);
   const [tagPromptOpen, setTagPromptOpen] = useState(false);
-  /** The ticks put aside while the prompt tags one other row. */
   const ticksAside = useRef<{ row: string; ticks: string[] } | null>(null);
   const [extractResult, setExtractResult] = useState<RunExtractResult | null>(null);
   useEffect(() => {

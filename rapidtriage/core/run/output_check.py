@@ -32,7 +32,7 @@ MIN_FREE_BYTES = 2 * 1024**3
 FOLDER_FREE_RATIO = 0.02
 """A folder run writes result files only: 1.34 GB of rows for 242 GB of source in
 docs/field-report-windows-c-drive-2026-11-28.md (0.6 %), plus the case DB and search index."""
-# WHY: an image run also copies the files of the image into the output folder. Public images measured 2026-12-26: LoneWolf
+# WHY: an image run also copies the files of the evidence into the output folder. Public images measured 2026-12-26: LoneWolf
 # (12.6 GiB of E01, 46.8 GiB of results, 38.0 of them copies) and the NIST data leakage PC (7.3 GiB, 27.4 GiB, 21.4 of
 # them copies, from a disk of 20 GiB). E01 is compressed, so the file is the smaller measure; the disk inside is the limit.
 E01_OUTPUT_RATIO = 4.0

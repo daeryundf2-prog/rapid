@@ -23,9 +23,6 @@ case_bookmark_count: number
  */
 report_candidate_count?: number
 hashed_item_count: number
-/**
- * Items that are a folder and so have no hash
- */
 folder_item_count?: number
 skipped_count: number
 /**
@@ -53,12 +50,9 @@ path: string
 name: string
 size?: number
 /**
- * A folder: it has no content to hash and no size
+ * WHY: a folder of the evidence has no content to hash and no size
  */
 entry_type?: "folder"
-/**
- * The item inside the hashed file (a mail of a mailbox)
- */
 item_path?: string
 modified_at?: string
 modified_at_source?: string

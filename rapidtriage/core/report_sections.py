@@ -440,7 +440,6 @@ def hash_section(items: Sequence[ReportItem], number: str) -> list[str]:
     body = []
     for index, item in enumerate(items, start=1):
         values = [f"{name} {markdown_code(item.hashes[key])}" for key, name in _HASH_NAMES if item.hashes.get(key)]
-        # An item without a digest whose note says why (a folder) has no size either.
         described = [f"{size_text(item.size) or '크기 기록 없음'}{f'{LINE_BREAK}{item.hash_note}' if item.hash_note else ''}", *(values or [UNKNOWN])]
         if not values and item.hash_note:
             described = [item.hash_note]

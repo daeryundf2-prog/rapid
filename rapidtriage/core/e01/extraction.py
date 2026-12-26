@@ -202,8 +202,9 @@ def extract_e01_to_directory(
                 replace(context, earlier_output=attempted), engine_note="preferred", on_progress=on_progress
             )
         except E01ExtractionError as exc:
+            # WHY: the files of the evidence do not fit on a full drive with another tool either.
             if explain_failure(exc)["code"] == DISK_FULL:
-                raise  # No other tool fits the files of the image on this drive either.
+                raise
             native_failure = exc
             if stage_listing(stage, extract_dir, checkpoint_name=E01_STAGE_CHECKPOINT_NAME) != before:
                 earlier = attempted

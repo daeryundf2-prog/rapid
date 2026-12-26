@@ -22,7 +22,6 @@ export interface GridCommandHost {
   refetch: () => void;
   /** Show the extract manifest summary + download button. */
   showExtract: (result: RunExtractResult) => void;
-  /** `row`: tag this row alone, whatever is ticked. */
   openTagPrompt: (row?: string) => void;
   /** Visible column specs in display order (CSV export of the selection, AXIOM E3). */
   getExportColumns?: () => ColumnSpec[];

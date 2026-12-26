@@ -261,7 +261,7 @@ test("the picture chosen again after Alt+Left is the one judged", async ({ page 
   const [picture] = await judge(page);
   expect(picture).not.toBe(row);
   await page.keyboard.press("Alt+ArrowLeft");
-  // The viewer is back on the document, which the picture view does not list.
+  // WHY: the viewer is back on a document the picture view does not list, so no evidence row is chosen.
   await expect(scopeText(page)).toHaveText(`판정 대상 ${CHOOSE}`);
   expect(await judge(page, "i")).toEqual([]);
   await tile.click();

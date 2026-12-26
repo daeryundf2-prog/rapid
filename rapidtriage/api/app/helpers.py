@@ -792,7 +792,7 @@ def is_probably_binary(source_path: Path, *, sample_size: int = 4096) -> bool:
 
 
 def is_sqlite_candidate(path: Path) -> bool:
-    # WHY: browsers and apps keep their databases without a file extension (Chrome ``History``, ``Cookies``, ``Web Data``).
+    # WHY: browsers and apps keep SQLite files without an extension (Chrome ``History``, ``Cookies``, ``Web Data``).
     try:
         with path.open("rb") as handle:
             return handle.read(len(SQLITE_HEADER)) == SQLITE_HEADER

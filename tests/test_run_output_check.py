@@ -139,7 +139,7 @@ class LevelTests(OutputCheckCase):
                 self.assertEqual((check.level, "증거 이미지가 있는 폴더 안" in check.message), (level, level == "warn"), output)
 
     def test_an_image_wants_no_less_than_the_measured_results(self) -> None:
-        # E01 size, disk size and result size of the runs measured 2026-12-26 (GiB).
+        # WHY: E01, disk and result sizes (GiB) of public evidence images processed 2026-12-26.
         for size, media, results in ((12.6, 476.9, 46.8), (7.3, 20.0, 27.4), (0.07, 0.94, 0.08)):
             for readable in (True, False):
                 handle = mock.MagicMock()

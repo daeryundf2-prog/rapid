@@ -558,7 +558,7 @@ def times_in_evidence(store: RunJobStore, run_id: str, path: Path) -> dict[str, 
     recorded = _recorded_times(store, run_id, str(Path(stage) / path.resolve().relative_to(here)))
     if recorded is not None:
         return recorded
-    # The extraction sets the modification time of a file to the one in the image.
+    # WHY: the extraction sets the modification time of a file to the one the evidence gives; only the creation time is its own.
     return {"created_at": None}
 
 
