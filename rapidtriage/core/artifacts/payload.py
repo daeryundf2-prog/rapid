@@ -36,12 +36,11 @@ def media_hash_audit_files(
             perceptual = "not-applicable"
         else:
             perceptual = details.get("perceptual_hash_status") or details.get("decode_status", "unavailable")
-        decision = (row.get("incremental_reuse") or {}).get("decision", "collected")
         files.append({
             "path": row["path"],
             "algorithms": algorithms,
             "perceptual_hash_status": perceptual,
-            "collection": "reused-checkpoint" if reused else decision,
+            "collection": "reused-checkpoint" if reused else "collected",
         })
     return files
 

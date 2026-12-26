@@ -9,6 +9,7 @@ from collections.abc import Mapping, Sequence
 from pathlib import Path
 
 from ...hash_cache import HASH_ALGORITHMS
+from ...merged_results import MERGED_RESULT_KEY
 from ...native_engines import running_build
 from ..constants import DEFAULT_REUSABLE_JSON_MAX_BYTES, REUSABLE_JSON_MAX_BYTES_ENV
 
@@ -76,14 +77,11 @@ def load_reusable_json(
     required_keys: Sequence[str],
     max_load_bytes: int | None = None,
     reuse_binding: Mapping[str, str] | None = None,
-    same_input: bool = True,
     same_producer: bool = True,
 ) -> dict[str, object] | None:
     """Valid stage payload at ``path`` or ``None``.
 
-    ``reuse_binding`` must match the payload's ``stage_reuse`` stamp; with
-    ``same_input=False`` (evidence-delta merges) the input fingerprint may
-    differ but the evidence identity and options must still match. With
+    ``reuse_binding`` must match the payload's ``stage_reuse`` stamp. With
     ``same_producer=False`` another build may have written it
     (:func:`other_build_producer` tells).
     """
@@ -105,7 +103,7 @@ def load_reusable_json(
     if stage_payload_incomplete(payload):
         return None
     if reuse_binding is not None and not stage_reuse_binding_matches(
-        payload, reuse_binding, same_input=same_input, same_producer=same_producer
+        payload, reuse_binding, same_producer=same_producer
     ):
         return None
     return payload
@@ -116,8 +114,11 @@ def stage_payload_incomplete(payload: Mapping[str, object]) -> bool:
 
     A stage the plan skipped/cancelled leaves a zero-row payload with
     ``plan_status``; a stage built after a cancelled/skipped provider carries
-    ``inputs_partial``. Neither may be reused by ``--resume``.
+    ``inputs_partial``. Neither may be reused by ``--resume``, nor a payload
+    that an earlier version merged from the changed files alone.
     """
+    if MERGED_RESULT_KEY in payload:
+        return True
     summary = payload.get("summary") if isinstance(payload.get("summary"), Mapping) else {}
     for holder in (payload, summary):
         status = holder.get("plan_status")
@@ -162,15 +163,12 @@ def stage_reuse_binding_matches(
     payload: Mapping[str, object],
     binding: Mapping[str, str],
     *,
-    same_input: bool = True,
     same_producer: bool = True,
 ) -> bool:
     stored = payload.get("stage_reuse")
     if not isinstance(stored, Mapping):
         return False
-    keys = ["profile_version", "evidence_identity", "options"]
-    if same_input:
-        keys.append("input_fingerprint")
+    keys = ["profile_version", "evidence_identity", "options", "input_fingerprint"]
     if same_producer:
         keys.extend(running_build())
     return all(str(stored.get(key) or "") == str(binding.get(key) or "") and binding.get(key) for key in keys)

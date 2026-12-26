@@ -114,7 +114,6 @@ class StageState:
     paths: RunPaths
     reused_outputs: set[str] = field(default_factory=set)
     reused_decoder_history: dict[str, object] = field(default_factory=dict)
-    delta_applied_outputs: set[str] = field(default_factory=set)
     checkpoints: list[dict[str, object]] = field(default_factory=list)
 
     def finish(self, stage: str, details: Mapping[str, object] | None = None) -> None:
@@ -163,12 +162,11 @@ class StageState:
         path: Path,
         *,
         reused: bool,
-        delta_merged: bool = False,
         planned: tuple[str | None, str | None] | None = None,
     ) -> None:
         """Record ``stage``'s output; ``planned`` is its ``(plan status, reason)`` when the plan changed it."""
         status, reason = planned or (None, None)
         record_run_checkpoint(
             self.checkpoints, stage, path,
-            reused=reused, delta_merged=delta_merged, plan_status=status, plan_reason=reason,
+            reused=reused, plan_status=status, plan_reason=reason,
         )

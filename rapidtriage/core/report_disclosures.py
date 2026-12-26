@@ -9,9 +9,11 @@ from __future__ import annotations
 import re
 from collections.abc import Iterable, Mapping
 from dataclasses import dataclass, field
+from pathlib import Path
 
 from .ai_agent_kinds import AI_AGENT_LABELS
 from .evidence_display import EvidenceDisplay
+from .merged_results import MERGED_RESULT_NOTICE, is_merged_result
 from .report_codes import (
     NOT_CHOSEN,
     limit_sentences,
@@ -84,6 +86,10 @@ def collect_disclosures(run_summary: Mapping[str, object]) -> RunDisclosures:
     found = RunDisclosures(recorded="disclosures" in run_summary)
     recorded = mapping(run_summary.get("disclosures"))
     planned = _plan_tasks(run_summary)
+    if _holds_merged_results(run_summary):
+        found.add(MERGED_RESULT_NOTICE)
+    if recorded.get("resume_restarted"):
+        found.reading.append(str(recorded["resume_restarted"]))
     _add_checks(found, run_summary)
     notes: list[Finding] = []
     for step in rows(run_summary.get("steps")):
@@ -102,6 +108,11 @@ def collect_disclosures(run_summary: Mapping[str, object]) -> RunDisclosures:
     _add_tools(found, run_summary, recorded)
     _add_carving(found, mapping(run_summary.get("carving")), EvidenceDisplay.for_run(run_summary))
     return found
+
+
+def _holds_merged_results(run_summary: Mapping[str, object]) -> bool:
+    files = mapping(run_summary.get("outputs")).get("files")
+    return bool(mapping(run_summary.get("safety")).get("delta_applied_outputs")) or bool(files) and is_merged_result(Path(str(files)).parent)
 
 
 def absent_sentence(kinds: list[str]) -> str:

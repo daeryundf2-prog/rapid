@@ -18,6 +18,7 @@ from fastapi import HTTPException
 from ...core.collector_errors import PARSER_ERROR_REASONS, REASON_LABELS_KO
 from ...core.evidence_display import EvidenceDisplay
 from ...core.jobs import RunJob, RunJobStore
+from ...core.merged_results import MERGED_RESULT_NOTICE
 from ...core.moved_run import evidence_locator
 from ...core.report_codes import message_sentences
 from ...core.report_disclosures import (
@@ -65,6 +66,7 @@ WARNING_REASONS: tuple[tuple[str, str, re.Pattern[str]], ...] = (
     ("file-count-cap", "파일 수 상한", re.compile(r"파일 수 상한|미선별")),
 )
 FIXED_REASONS = {
+    "merged-result": "다시 처리해야 하는 예전 결과",
     "parser-error": "파서 오류",
     "step-failed": "실패한 단계",
     "step-skipped": "실행하지 않은 처리",
@@ -163,7 +165,7 @@ def summary_problem_items(summary: Mapping[str, object]) -> list[dict[str, Any]]
         items.append(_item("silent-failure", level, message_text(check.get("message")) + (f" ({detail})" if detail else ""), source="silent_failure"))
     failed = {item["step"] for item in items if item["reason_id"] == "step-failed"}
     items += [
-        _item("limit", "warning", finding.text, step=finding.step)
+        _item("merged-result" if finding.text == MERGED_RESULT_NOTICE else "limit", "warning", finding.text, step=finding.step)
         for finding in found.affecting
         if not (finding.step in unread and _RESTATED.match(finding.text) or finding.step in failed and finding.text.startswith(_UNFINISHED))
     ]

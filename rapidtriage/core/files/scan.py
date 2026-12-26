@@ -131,7 +131,6 @@ def run_files_scan(
     known_good_max_hash_bytes: int = DEFAULT_KNOWN_GOOD_MAX_HASH_BYTES,
     inventory_all_files: bool = False,
     keep_deleted_files: bool = False,
-    duplicate_report_root: Path | None = None,
     inventory_spool: RowSpool | None = None,
 ) -> dict[str, object]:
     """Scan files; ``inventory_all_files`` also records every non-candidate
@@ -214,7 +213,6 @@ def run_files_scan(
         visible_candidates,
         candidate_payloads,
         exclusions,
-        report_root=duplicate_report_root,
         hashes=computed_hashes if combined_hashes else None,
         hash_stats=computed_stats if combined_hashes else None,
     )
@@ -309,7 +307,6 @@ def _find_duplicates(
     candidate_payloads: Sequence[dict[str, object]],
     exclusions: Mapping[str, object],
     *,
-    report_root: Path | None,
     hashes: dict[str, dict[str, str]] | None,
     hash_stats: dict[str, os.stat_result] | None,
 ) -> _Duplicates:
@@ -318,7 +315,7 @@ def _find_duplicates(
     fuzzy_stats: dict[str, object] = {}
     hashes_by_path: dict[str, dict[str, str]] = {}
     duplicate_groups = build_duplicate_content_groups(
-        visible_candidates, stats=duplicate_stats, hashes_by_path=hashes_by_path, report_root=report_root,
+        visible_candidates, stats=duplicate_stats, hashes_by_path=hashes_by_path,
         precomputed_hashes=hashes,
         precomputed_stats=hash_stats,
     )
@@ -332,7 +329,7 @@ def _find_duplicates(
     # WHY: On resume, a reused row whose bytes were unread or skipped at the cap could still match new text.
     text_status: dict[str, str] = {}
     fuzzy_text_groups = build_fuzzy_text_duplicate_groups(
-        visible_candidates, stats=fuzzy_stats, text_status=text_status, report_root=report_root,
+        visible_candidates, stats=fuzzy_stats, text_status=text_status,
     )
     for row in candidate_payloads:
         row["fuzzy_text_eligibility"] = text_status.get(row["path"], "ineligible")

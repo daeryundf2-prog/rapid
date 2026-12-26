@@ -617,7 +617,9 @@ class RunProgress:
             }
         telemetry.record("provider_finished", props, run_id=self.run_id)
 
-    def provider_reused(self, kind: str, *, artifact_count: int, output: Mapping[str, object] | None = None) -> None:
+    def provider_reused(
+        self, kind: str, *, artifact_count: int, parser_error_count: int = 0, output: Mapping[str, object] | None = None
+    ) -> None:
         with self._lock:
             entry = self._providers.setdefault(str(kind), self._new_entry())
             if entry["status"] in PROVIDER_TERMINAL_STATUSES:
@@ -631,9 +633,11 @@ class RunProgress:
                 status="completed",
                 artifact_count=int(artifact_count),
                 output=output,
+                parser_error_count=parser_error_count,
                 reused=True,
                 message="이전 처리 작업 출력 재사용",
             )
+            self._parser_error_total += int(parser_error_count)
             self._refresh_counts_locked()
             self._write_locked()
 

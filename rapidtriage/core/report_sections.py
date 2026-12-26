@@ -8,6 +8,7 @@ from __future__ import annotations
 
 from collections.abc import Iterable, Mapping, Sequence
 
+from .merged_results import MERGED_RESULT_NOTICE
 from .report_codes import comparison_text
 from .report_disclosures import (
     FINISHED_STATUSES,
@@ -165,7 +166,7 @@ def key_limits(
     disclosures: RunDisclosures, items: Sequence[ReportItem], run_summary: Mapping[str, object], run_audit: Mapping[str, object] | None
 ) -> list[str]:
     """The limits that bear on the included items and this evidence, most relevant first."""
-    limits: list[str] = []
+    limits = [finding.line for finding in disclosures.affecting if finding.text == MERGED_RESULT_NOTICE]
     deleted = sum(item.deleted for item in items)
     if deleted:
         limits.append(

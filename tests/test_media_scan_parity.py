@@ -242,7 +242,7 @@ class MediaScanParityTests(unittest.TestCase):
         self.assertEqual(empty["row_builds"], [])
         self.assertEqual(replay_engine_differences([empty], [current]), [])
 
-    def test_delta_preserves_distinct_native_builds_across_replacement(self):
+    def test_a_resume_on_changed_images_names_only_the_build_that_read_them(self):
         source = self.root / "source"
         source.mkdir()
         path = source / "first.jpg"
@@ -254,7 +254,7 @@ class MediaScanParityTests(unittest.TestCase):
             (source / "second.jpg").write_bytes(b"\xff\xd8\xff\xd9")
             both = self.run_image_stage("rust")
             self.assertEqual(both["executed"], "rust")
-            self.assertCountEqual([b["sha256"] for b in both["row_builds"]], ["a" * 64, "b" * 64])
+            self.assertEqual([(b["sha256"], b["row_count"]) for b in both["row_builds"]], [("b" * 64, 2)])
             path.write_bytes(b"\xff\xd8\xff\xd9changed")
             replaced = self.run_image_stage("rust")
             self.assertEqual([(b["sha256"], b["row_count"]) for b in replaced["row_builds"]], [("b" * 64, 2)])

@@ -7809,6 +7809,17 @@
       "shortcut": null,
       "api": []
     },
+    "merged-result-notice": {
+      "label": "merged-result-notice",
+      "kind": "panel",
+      "selector": {
+        "testId": "merged-result-notice"
+      },
+      "route": "/v2/#/case/{runId}/explore/artifacts",
+      "shortcut": null,
+      "api": [],
+      "context": "shell/MergedResultNotice.tsx#MergedResultNotice"
+    },
     "message-list.list.chat-scroll": {
       "label": "{label} 메시지 {length}개",
       "kind": "panel",
