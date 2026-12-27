@@ -5,14 +5,18 @@ from __future__ import annotations
 import datetime as dt
 import hashlib
 import re
-from collections.abc import Iterable, Sequence
+from collections.abc import Iterable, Mapping, Sequence
 from pathlib import Path
+from typing import TYPE_CHECKING
 from urllib.parse import urlparse
 
 from ..provider_progress import raise_if_stage_cancelled
 from ..stream_digest import update_digests
 from ..textnorm import normalize_search_term
 from .model import Rule, RuleConfigError
+
+if TYPE_CHECKING:
+    from ..timeline.field_map import TimelineField
 
 # Rule IOC hashes: MD5, SHA-1 or SHA-256 (indicator rows carry all three;
 # file content matching compares SHA-256 only).
@@ -171,21 +175,27 @@ def iter_scalar_strings(value: object) -> Iterable[str]:
 
 
 def find_primary_timestamp(details: object, artifact_type: str = "") -> str | None:
-    """The time of a record for a ``date`` condition: a common time key, else the first top-level field that the
-    timeline maps for ``artifact_type`` (``sent_at`` of a mail), else the first common time key nested deeper."""
+    """The UTC time of a record for a ``date`` condition: a common time key, else the first top-level field that the
+    timeline maps for ``artifact_type`` (``sent_at`` of a mail), else the first common time key nested deeper.
+
+    A value counts only as an instant: with its own offset, or offset-free in a known zone (the row's
+    ``<field>_timezone``, else the zone the timeline declares for the field, else UTC for a key the timeline does
+    not map). A wall clock of undetermined zone is passed over, so a row with only such times has no time."""
     if isinstance(details, dict):
-        for key in ("modified_at", "last_visited_at", "started_at", "ended_at", "timestamp"):
-            value = details.get(key)
-            if isinstance(value, str) and value:
-                return value
+        fields: dict[str, TimelineField] = {}
         if artifact_type:
             # WHY: the timeline package imports the rule engine, so its field map is read when first needed.
             from ..timeline.field_map import TIMELINE_FIELD_MAP
 
-            for field in TIMELINE_FIELD_MAP.get(artifact_type, ()):
-                value = details.get(field.path)
-                if isinstance(value, str) and value:
-                    return value
+            fields = {field.path: field for field in TIMELINE_FIELD_MAP.get(artifact_type, ())}
+        for key in ("modified_at", "last_visited_at", "started_at", "ended_at", "timestamp"):
+            instant = _zoned_instant(details, key, fields.get(key))
+            if instant:
+                return instant
+        for field in fields.values():
+            instant = _zoned_instant(details, field.path, field)
+            if instant:
+                return instant
         for item in details.values():
             nested = find_primary_timestamp(item)
             if nested:
@@ -197,6 +207,28 @@ def find_primary_timestamp(details: object, artifact_type: str = "") -> str | No
             if nested:
                 return nested
     return None
+
+
+def _zoned_instant(details: Mapping[str, object], key: str, field: TimelineField | None) -> str | None:
+    """UTC ISO text of ``details[key]`` read in the zone the timeline gives it, or ``None`` when the value is absent,
+    unreadable or a wall clock whose zone is not known."""
+    value = details.get(key)
+    if not isinstance(value, str) or not value:
+        return None
+    from ..timeline.field_map import field_timezone
+    from ..timeline.times import normalize_event_time
+
+    if field is not None:
+        timezone = field_timezone(field, details)
+    else:
+        declared = details.get(f"{key}_timezone")
+        timezone = declared.strip() if isinstance(declared, str) and declared.strip() else "UTC"
+    normalized = normalize_event_time(value, stats=None, event_type="", field_path=key, timezone=timezone)
+    # WHY: a mail Date without a zone (sent_at_timezone local-unknown) is any instant within -12:00..+14:00 of its
+    # digits; read as UTC, a dated rule would match or miss it by up to 14 hours and report that as certain.
+    if normalized is None or normalized[1] != "UTC":
+        return None
+    return normalized[0]
 
 
 def extract_urls(text_values: Sequence[str]) -> list[str]:

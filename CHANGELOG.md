@@ -1317,6 +1317,10 @@
 - A Volatility `netscan` peer in IPv6 unique-local space (`fd12:…`, `fc00::/7`) or an IPv4-mapped private address
   (`::ffff:192.168.1.10`) is local, as `192.168.1.10` and `fe80::` are, and no longer flagged
   `external-network-connection`.
+- A `--rules` `date` condition reads a time without an offset in the zone of its field (the row's
+  `<field>_timezone`, else the zone the timeline gives the field). A mail `Date` without a zone, an installation
+  date or a USB connection time of unknown zone is no longer compared as UTC, which matched or missed a dated rule
+  by up to 14 hours; the row's next time of known zone is used, and a row with none does not match.
 - What is not known is no longer shown as known. Event records of a log with a damaged file signature are
   `활성 여부 미상` in the timeline and the report, not recovered or inactive records. The viewer shows a file
   with a very long path with the times of the evidence, not with the time its copy was recovered. A deleted
