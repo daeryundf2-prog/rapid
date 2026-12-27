@@ -1098,6 +1098,9 @@
   before it is opened for writing; before, the backup went ahead and the `-wal` was written into the evidence file.
 - The folder of a `--resume` that collected an added or changed file again passes `rapidtriage verify`. Its audit
   listed the temporary copy of that file, which the run deletes at its end, so verify called it missing.
+- A file that became unreadable since the last run stays in the file list of a `--resume`, as in a first run:
+  when a changed file cannot be copied for the resume, everything is collected again and the evidence delta
+  says why. Before, the file was left out without a word in the report.
 - What is not known is no longer shown as known. Event records of a log with a damaged file signature are
   `활성 여부 미상` in the timeline and the report, not recovered or inactive records. The viewer shows a file
   with a very long path with the times of the evidence, not with the time its copy was recovered. A deleted

@@ -46,6 +46,27 @@ class ResumeChangedEvidenceTests(unittest.TestCase):
         result = verify_deliverable(self.out)
         self.assertEqual(result["verdict"], "passed", [item for item in result["items"] if item["status"] != "pass"])
 
+    def listed(self, output: Path) -> list[str]:
+        payload = json.loads((output / "rapidtriage-files.json").read_text(encoding="utf-8"))
+        return sorted(row["relative_path"] for row in payload["candidates"])
+
+    @unittest.skipIf(os.name == "nt" or os.geteuid() == 0, "needs POSIX permissions that bind the user")
+    def test_a_file_that_became_unreadable_stays_listed_as_in_a_first_run(self) -> None:
+        unreadable = self.docs / "a.txt"
+        unreadable.write_text("invoice password a\n", encoding="utf-8")
+        (self.docs / "b.txt").write_text("invoice b\n", encoding="utf-8")
+        self.run_cli(self.out)
+        later = unreadable.stat().st_mtime + 10
+        os.utime(unreadable, (later, later))
+        unreadable.chmod(0)
+        self.addCleanup(unreadable.chmod, 0o644)
+        self.run_cli(self.out, "--resume")
+        self.run_cli(self.base / "fresh")
+        self.assertEqual(self.listed(self.out), ["Users/u/Documents/a.txt", "Users/u/Documents/b.txt"])
+        self.assertEqual(self.listed(self.out), self.listed(self.base / "fresh"))
+        delta = json.loads((self.out / "rapidtriage-run-evidence-delta.json").read_text(encoding="utf-8"))["delta"]
+        self.assertIn("1 added or changed file(s) could not be copied for the delta (copy-failed 1); full recollection", delta["blockers"])
+
 
 if __name__ == "__main__":
     unittest.main()

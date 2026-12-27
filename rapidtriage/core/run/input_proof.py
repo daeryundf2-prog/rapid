@@ -2,6 +2,8 @@
 
 from __future__ import annotations
 
+import shutil
+from collections import Counter
 from collections.abc import Mapping, Sequence
 from dataclasses import dataclass
 from pathlib import Path
@@ -223,6 +225,17 @@ def _plan_evidence_delta(
         output_dir / EVIDENCE_DELTA_SCOPE_DIR_NAME,
         delta.get("scope_paths") or [],
     )
+    if skipped := scope_manifest.get("skipped"):
+        # WHY: the files stage of the delta never sees a file that could not be copied, and the merge drops its earlier row
+        # as changed; a first run lists it from its folder entry, so this run collects everything again.
+        shutil.rmtree(scope_manifest["scope_root"], ignore_errors=True)
+        reasons = ", ".join(f"{reason} {count}" for reason, count in sorted(Counter(str(row["reason"]) for row in skipped).items()))
+        delta["usable"] = False
+        delta["blockers"] = [
+            *(delta.get("blockers") or []),
+            f"{len(skipped)} added or changed file(s) could not be copied for the delta ({reasons}); full recollection",
+        ]
+        return delta, None
     files_delta_enabled = options.known_good_unset
     if not files_delta_enabled:
         blockers.append(
