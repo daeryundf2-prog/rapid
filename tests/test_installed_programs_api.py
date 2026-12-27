@@ -3,6 +3,7 @@ and its run-output scan cache (rapidtriage/api/app/routes_installed_programs.py)
 
 from __future__ import annotations
 
+import json
 import tempfile
 import unittest
 from pathlib import Path
@@ -110,6 +111,21 @@ class InstalledProgramsRowsCacheTests(unittest.TestCase):
             self.output.write_text("{}\n{}\n", encoding="utf-8")
             routes._installed_program_rows(object(), "run-a")
             self.assertEqual(scans.call_count, 2)
+
+    def test_prefetch_output_changes_the_cached_trace_only_programs(self) -> None:
+        pf = self.output.with_name("prefetch.json")
+        store = mock.Mock()
+        paths = {"artifacts_windows-prefetch": pf}
+        store.output_path.side_effect = lambda _, name: paths[name]
+        store.read_output.side_effect = lambda _, name: json.loads(paths[name].read_text())
+        for name in ("lab.exe", "second.exe"):
+            details = {"executable_hint": name, "run_count": 4}
+            pf.write_text(json.dumps({"artifacts": [{"artifact_type": kind, "details": details}
+                                                     for kind in ("prefetch-file", "prefetch-reference")]}))
+            rows, unread = routes._installed_program_rows(store, "prefetch-only")
+            self.assertEqual(unread, {})
+            self.assertEqual([(r.name, r.status, r.run_count, r.linked_trace_count) for r in rows],
+                             [(name[:-4], STATUS_TRACE_ONLY, 4, 1)])
 
     def test_the_cache_keeps_a_bounded_number_of_runs(self) -> None:
         with (
