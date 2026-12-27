@@ -40,7 +40,7 @@ def mplog_event_kind(body: str) -> str:
 
 def mplog_path_from_body(body: str) -> str:
     match = MPLOG_PATH_RE.search(body)
-    return match.group(0) if match else ""
+    return match.group(0).rstrip() if match else ""
 
 
 def decode_mplog_text(data: bytes) -> tuple[str, str, list[str]]:

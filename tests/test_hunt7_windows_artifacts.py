@@ -310,5 +310,23 @@ class MplogDecodeTests(unittest.TestCase):
         self.assertEqual((file_row["coverage_status"], file_row["event_count"]), ("no-mplog-lines-recognized", 0))
 
 
+class MplogPathTests(unittest.TestCase):
+    """W08: the MPLog path runs to the end of its field, spaces included."""
+
+    def test_path_with_spaces_and_following_fields(self) -> None:
+        from rapidtriage.artifacts.windows.eventlog.mplog import mplog_path_from_body
+
+        rows = mplog_rows(b"\xff\xfe" + ("\r\n".join(MPLOG_LINES) + "\r\n").encode("utf-16-le"))
+        paths = [row.details["path"] for row in rows if row.artifact_type == "defender-mplog-event"]
+        self.assertEqual(paths, ["C:\\Users\\alice\\Downloads\\x.exe", "C:\\Program Files\\Vendor Tool\\agent.exe", ""])
+        for body, expected in (
+            ("DETECTIONEVENT X file:C:\\Program Files\\a b\\x.exe;", "C:\\Program Files\\a b\\x.exe"),
+            ("ProcessImageName: C:\\Program Files\\V\\MsMpEng.exe, TotalTime: 6, Count: 1", "C:\\Program Files\\V\\MsMpEng.exe"),
+            ("file:C:\\a\\one.exe file:C:\\b\\two.exe", "C:\\a\\one.exe"),
+            ("Quarantine C:\\Fixtures\\sample.exe  ", "C:\\Fixtures\\sample.exe"),
+        ):
+            self.assertEqual(mplog_path_from_body(body), expected, body)
+
+
 if __name__ == "__main__":
     unittest.main()
