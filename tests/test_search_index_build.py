@@ -239,6 +239,15 @@ class SearchIndexMutationTests(unittest.TestCase):
             for pos, text in enumerate(texts, 1):
                 self.assertEqual(db.execute("SELECT locator FROM search_doc WHERE text LIKE ?", (f"%{text}%",)).fetchall(),
                                  [(f"/candidates/{pos}",)])
+        # An older case DB has no candidate locator: the place among the imported rows binds the body while the docs output is the one read.
+        with closing(sqlite3.connect(self.run_dir / "rapidtriage-case.db")) as db:
+            db.execute("UPDATE indexed_document SET candidate_locator = NULL")
+            db.commit()
+        for rows, expected in ((candidates, [("/candidates/1",)]), ([candidates[2], candidates[1]], [])):
+            docs.write_text(json.dumps({"command": "docs", "candidates": rows}))
+            build_search_index(self.run_dir, self.summary)
+            with closing(sqlite3.connect(self.index)) as db:
+                self.assertEqual(db.execute("SELECT locator FROM search_doc WHERE text LIKE '%ALPHAONLY text%'").fetchall(), expected)
 
     def test_incremental_adds_and_replaces_analysis_rows(self) -> None:
         build_search_index(self.run_dir, self.summary)

@@ -21,7 +21,7 @@ from ..artifact_profiles import (
     read_artifact_output_head,
     resolve_records_path,
 )
-from ..case_db.run_attribution import attributed_evidence_source_id
+from ..case_db.run_attribution import attributed_evidence_source_id, searchable_source_id
 from ..docs import (
     MAX_EXTRACT_TEXT_BYTES,
     OFFICE_SEARCH_TEXT_KINDS,
@@ -29,6 +29,7 @@ from ..docs import (
 )
 from ..evidence_text import stored_path
 from ..json_stream import iter_array_items
+from ..textnorm import normalize_nfc
 from .row_values import MAX_TIMES_PER_ROW, TEXT_MAX_CHARS, DocTime, doc_time
 
 LOGGER = logging.getLogger("rapidtriage.core.search_index.build")
@@ -158,8 +159,16 @@ def load_timeline_times(
     return times
 
 
+def imported_document_key(ordinal: int, name: str) -> str:
+    """Key of a document by its place among the imported rows of the docs output, and its name."""
+    return f"row:{ordinal}\0{normalize_nfc(name)}"
+
+
 def load_document_bodies(case_db: Path | None, summary: Mapping[str, object]) -> dict[str, tuple[str, bool, bool]]:
-    """Bodies by stored candidate locator, or by exact file record path for older imports.
+    """Bodies by stored candidate locator; for older imports, by exact file record path.
+
+    An older import of a document without a file record (an item of an Outlook mailbox) is under its
+    :func:`imported_document_key`, and only when the docs output still holds the rows that import read.
 
     ``legacy`` marks an Office body stored without the current ``office_text_revision`` (flat text
     without deleted-revision labels or unreferenced shared strings).
@@ -177,17 +186,18 @@ def load_document_bodies(case_db: Path | None, summary: Mapping[str, object]) ->
             return bodies
         columns = {col[1] for col in connection.execute("PRAGMA table_info(indexed_document)")}
         locator = "d.candidate_locator" if "candidate_locator" in columns else "NULL"
+        same_rows = searchable_source_id(connection, summary) == source_id
         rows = connection.execute(
-            f"SELECT f.path, f.normalized_path, {locator}, substr(d.body, 1, ?), length(d.body) > ?, "
+            f"SELECT f.path, f.normalized_path, {locator}, d.title, substr(d.body, 1, ?), length(d.body) > ?, "
             "d.field_name IN (?, ?, ?) AND s.value IS NOT ? "
             "FROM indexed_document d LEFT JOIN file_record f ON f.id = d.file_record_id AND f.evidence_source_id = d.evidence_source_id "
             "LEFT JOIN schema_info s ON s.key = 'office_text_revision:' || d.evidence_source_id "
-            "WHERE d.source_type = 'document' AND d.evidence_source_id = ?",
+            "WHERE d.source_type = 'document' AND d.evidence_source_id = ? ORDER BY d.id",
             (TEXT_MAX_CHARS, TEXT_MAX_CHARS, *OFFICE_SEARCH_TEXT_KINDS, OFFICE_SEARCH_TEXT_VERSION, source_id),
         )
-        for path, path_key, candidate, body, cut, legacy in rows:
-            if body and (candidate or path):
-                key = candidate if candidate else "file:" + stored_path(str(path), str(path_key))
+        for ordinal, (path, path_key, candidate, title, body, cut, legacy) in enumerate(rows):
+            if body and (candidate or path or same_rows):
+                key = candidate or ("file:" + stored_path(str(path), str(path_key)) if path else imported_document_key(ordinal, str(title)))
                 known = bodies.get(key)
                 if known is None or (known[2] and not legacy):
                     bodies[key] = (str(body), bool(cut), bool(legacy))

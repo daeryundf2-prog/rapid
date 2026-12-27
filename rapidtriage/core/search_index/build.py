@@ -63,6 +63,7 @@ from .build_inputs import (
     _requires_office_text_rebuild,
     _source_present,
     extract_document_body,
+    imported_document_key,
     indexable_analyses,
     iter_jsonl_rows,
     load_document_bodies,
@@ -157,14 +158,20 @@ def _index_documents(
     sources[str(docs_path)] = source_signature(docs_path)
     bodies = load_document_bodies(case_db, summary)
     locate = evidence_locator(summary)
+    imported = -1  # the case DB import skips an invalid row
     for index, row in enumerate(iter_array_items(docs_path, "candidates")):
         if index % CANCEL_EVERY_ROWS == 0:
             hooks.check_cancel()
         if not isinstance(row, dict):
             ctx.skipped["invalid-record"] += 1
             continue
+        imported += 1
         path = str(row.get("path") or "")
-        stored = (bodies.get(json_text([index, path])) or bodies.get("file:" + path)) if bodies else None
+        stored = (
+            bodies.get(json_text([index, path]))
+            or bodies.get("file:" + path)
+            or bodies.get(imported_document_key(imported, Path(path).name))
+        ) if bodies else None
         loaded = stored[:2] if stored is not None and not stored[2] else None
         kind = str(row.get("kind") or "")
         status = row.get("text_status")
