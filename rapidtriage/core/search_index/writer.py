@@ -33,7 +33,6 @@ from .build_inputs import (
 from .flatteners import document_meta, flatten_analysis_row, flatten_artifact_row
 from .row_values import (
     ARTIFACT_TEXT_MAX_CHARS,
-    DATA_PAIR_MARK,
     FIELDS_MAX_CHARS,
     LIST_MAX_ITEMS,
     ORIGINAL_PATH_FIELD,
@@ -62,7 +61,7 @@ SMALL_TYPE_LIST_MAX_ITEMS = 1000
 
 DOC_COLUMNS = (
     "doc_id, group_id, collection, kind, locator, analysis_id, domain, artifact_type, title, path, path_fold, path2, path2_fold, "
-    "ext, size, ts, ts_wall, ts_kind, ts_family, ts_labels, actor, actor_sid, computer, md5, sha1, sha256, text, fields_json, deleted, "
+    "ext, size, ts, ts_wall, ts_kind, ts_family, ts_labels, actor, actor_sid, computer, md5, sha1, sha256, text, data_lines, fields_json, deleted, "
     "sig_mismatch, in_archive, pii_count, truncated"
 )
 DOC_INSERT = f"INSERT INTO search_doc ({DOC_COLUMNS}) VALUES ({', '.join('?' for _ in DOC_COLUMNS.split(','))})"
@@ -114,18 +113,24 @@ class IndexWriter:
 
     def add(self, doc: Doc) -> None:
         display_path = self.ctx.evidence_path(doc.path)
-        body = "\n".join(
-            (DATA_PAIR_MARK if isinstance(part, DataPair) else "") + part.replace(DATA_PAIR_MARK, " ") for part in doc.body if part
-        )
+        parts = [part for part in doc.body if part]
+        body = "\n".join(parts)
         if len(body) > doc.text_cap:
             body = body[: doc.text_cap]
             doc.cuts["text-truncated:body"] += 1
         # WHY: SQLite text functions, LIKE and the trigram tokenizer end at U+0000; record values can hold one.
-        head = "\n".join(part for part in (doc.title, display_path if doc.text_path else "") if part).replace(DATA_PAIR_MARK, " ")
+        head = "\n".join(part for part in (doc.title, display_path if doc.text_path else "") if part)
         text = nfc("\n".join(part for part in (head, body) if part)).replace("\0", " ")
         if len(text) > doc.text_cap + 1024:
             text = text[: doc.text_cap + 1024]
             doc.cuts["text-truncated:title"] += 1
+        # WHY: the lines are named beside the text; a mark inside it hid the pairs from a regex over line starts and ends.
+        line = head.count("\n") + 1 if head else 0
+        data_lines = []
+        for part in parts:
+            if isinstance(part, DataPair):
+                data_lines.append(str(line))
+            line += part.count("\n") + 1
         truncated = 1 if doc.cuts else 0
         for key, count in doc.cuts.items():
             reason, _sep, name = key.partition(":")
@@ -182,6 +187,7 @@ class IndexWriter:
                     hashes.get("sha1", ""),
                     hashes.get("sha256", ""),
                     text if position == 0 else None,
+                    ",".join(data_lines) if position == 0 else "",
                     fields_json if position == 0 else "{}",
                     doc.deleted,
                     doc.sig_mismatch,

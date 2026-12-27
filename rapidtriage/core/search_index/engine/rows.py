@@ -7,17 +7,18 @@ import functools
 import json
 import re
 import sqlite3
-from bisect import bisect_left
 
 from ...docs.mail_text import attachment_at, indexed_attachments
 from ...evidence_text import INVALID_UNICODE_FIELD, flagged
 from ..regex_guard import GuardedRegex
-from ..row_values import DATA_PAIR_MARK, ORIGINAL_PATH_FIELD
+from ..row_values import ORIGINAL_PATH_FIELD
 from ..textutil import ms_to_iso
 
 SNIPPET_BEFORE = 80
 SNIPPET_AFTER = 200
 MAX_MARKS = 20
+# A snippet is one line: a line feed and a record separator of the evidence text show as spaces.
+_LINE_ENDS = str.maketrans("\n\x1e", "  ")
 
 
 # ---------------------------------------------------------------------------
@@ -67,7 +68,7 @@ def build_snippet(
     if not spans:
         body = text.split("\n", 1)
         excerpt = (body[1] if len(body) > 1 else body[0])[: SNIPPET_AFTER + SNIPPET_BEFORE]
-        return {"text": " ".join(excerpt.replace(DATA_PAIR_MARK, "").split()), "marks": []}, matched, None
+        return {"text": " ".join(excerpt.split()), "marks": []}, matched, None
     first = min(spans)[0]
     start = max(0, first - SNIPPET_BEFORE)
     end = min(len(text), first + SNIPPET_AFTER)
@@ -89,11 +90,8 @@ def build_snippet(
     prefix = "…" if start > 0 else ""
     suffix = "…" if end < len(text) else ""
     shift = len(prefix)
-    # The marks of EventData lines are not evidence text.
-    left_out = [at for at, char in enumerate(window) if char == DATA_PAIR_MARK]
-    shown = window.replace(DATA_PAIR_MARK, "").replace("\n", " ")
-    spans = [[a + shift - bisect_left(left_out, a), b + shift - bisect_left(left_out, b)] for a, b in marks]
-    return {"text": prefix + shown + suffix, "marks": spans}, matched, first
+    shown = window.translate(_LINE_ENDS)
+    return {"text": prefix + shown + suffix, "marks": [[a + shift, b + shift] for a, b in marks]}, matched, first
 
 
 def _row_payload(

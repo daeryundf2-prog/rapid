@@ -187,22 +187,24 @@ class Compiler:
         return self.ctx.tokenizer == TOKENIZER_TRIGRAM and len(literal) >= 3 and "%" not in literal and "_" not in literal
 
     def text_check(self, literal: str, extra: str = "", extra_params: Sequence[object] = ()) -> tuple[str, list[object]]:
-        """Rows whose primary text contains ``literal`` (+ ``extra`` on ``{text}``)."""
+        """Rows whose primary text contains ``literal`` (+ ``extra`` on ``{text}`` and ``{data_lines}``)."""
         if self.mode == "row":
             sql = "p.text IS NOT NULL AND instr(lower(p.text), ?) > 0"
             params: list[object] = [ascii_lower(literal)]
             if extra:
-                sql += " AND " + extra.format(text="p.text")
+                sql += " AND " + extra.format(text="p.text", data_lines="p.data_lines")
                 params.extend(extra_params)
             return f"EXISTS (SELECT 1 FROM search_doc p WHERE p.doc_id = d.group_id AND {sql})", params
         if self._fts_ok(literal):
             sql = "SELECT rowid FROM search_text WHERE text LIKE ?"
             params = [f"%{literal}%"]
+            data_lines = "(SELECT data_lines FROM search_doc WHERE doc_id = search_text.rowid)"
         else:
             sql = "SELECT doc_id FROM search_doc WHERE text IS NOT NULL AND instr(lower(text), ?) > 0"
             params = [ascii_lower(literal)]
+            data_lines = "data_lines"
         if extra:
-            sql += " AND " + extra.format(text="text")
+            sql += " AND " + extra.format(text="text", data_lines=data_lines)
             params.extend(extra_params)
         return f"d.group_id IN ({sql})", params
 
@@ -329,7 +331,7 @@ class Compiler:
             self.warn_letter_case(literal)
             if len(items) == 1:
                 self.add_driver(literal, negated, top)
-            sql, sql_params = self.text_check(literal, "sx_data({text}, ?, ?, ?)", (data_name, wanted, 1 if prefix else 0))
+            sql, sql_params = self.text_check(literal, "sx_data({text}, {data_lines}, ?, ?, ?)", (data_name, wanted, 1 if prefix else 0))
             parts.append(sql)
             params.extend(sql_params)
         return " OR ".join(parts), params

@@ -17,6 +17,8 @@ Deviations from the plan text (documented in docs/plans/search-2026-10-13.md §3
 * ``path2``/``path2_fold``: the row's target path (LNK/Jump List target,
   Prefetch executable, Amcache/ShimCache/BAM executable, download target);
   ``path:``/``under:`` match ``path_fold`` or ``path2_fold``.
+* ``data_lines``: the numbers (from 0, comma-separated) of the lines of ``text``
+  that start an EventData ``Name=Value`` pair (``data.<Name>``).
 * ``truncated``: 1 when any value, list or the row text was cut at a cap
   (counted per field in ``summary.skipped`` / ``summary.skipped_fields``).
 """
@@ -30,7 +32,7 @@ from ..evidence_text import EvidenceConnection, json_text
 
 INDEX_FILE_NAME = "rapidtriage-search.db"
 BUILDING_SUFFIX = ".building"
-INDEX_VERSION = "search-index-v4"
+INDEX_VERSION = "search-index-v5"
 # Bump when the flattening rules change: an index of an older rule set is stale.
 FLATTEN_VERSION = "flatten-v6"
 
@@ -76,6 +78,7 @@ CREATE TABLE IF NOT EXISTS search_doc (
     sha1 TEXT NOT NULL DEFAULT '',
     sha256 TEXT NOT NULL DEFAULT '',
     text TEXT,
+    data_lines TEXT NOT NULL DEFAULT '',
     fields_json TEXT NOT NULL DEFAULT '{}',
     deleted INTEGER NOT NULL DEFAULT 0,
     sig_mismatch INTEGER NOT NULL DEFAULT 0,

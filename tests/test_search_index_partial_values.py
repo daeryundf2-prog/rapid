@@ -92,6 +92,17 @@ class PartialValueTests(unittest.TestCase):
         self.assertEqual([shown[a:b] for a, b in hit["snippet"]["marks"]], ["LogonType=3"])
         self.assertIn("example LogonType=10", shown)
 
+    def test_a_regex_sees_line_starts_and_ends_around_eventdata(self):
+        root = self.run_dir()
+        data = {"LogonType": "3", "TargetUserName": "kim"}
+        row = {"artifact_type": "eventlog-event", "path": "/ev/s.evtx", "details": {"event_id": 4624, "event_message": "hello", "event_data": data}}
+        query = self.query_rows(root, {"artifacts_eventlog": write_kind(root, "eventlog", [row])})
+        for regex, count in ((r"/(?m)^LogonType=3$/", 1), (r"/LogonType=3\nTargetUserName=kim/", 1), (r"/3\sTargetUserName/", 1),
+                             (r"-/(?m)^LogonType=3/ type:eventlog-event", 0), (r"/(?m)^ogonType/", 0)):
+            with self.subTest(regex=regex):
+                self.assertEqual(len(query(regex)), count)
+        self.assertEqual([len(query(f"data.TargetUserName:{name}")) for name in ("kim", "ki*", "lee")], [1, 1, 0])
+
     def test_ios_file_id_is_an_identifier_and_no_hash(self):
         root = self.run_dir()
         file_id, amcache = "05f34e483519f39f73b5f287343efdef1c312850", "a94a8fe5ccb19ba61c4c0873d391e987982fbbd3"

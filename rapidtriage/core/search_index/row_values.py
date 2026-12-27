@@ -29,8 +29,6 @@ FIELDS_MAX_CHARS = 16 * 1024
 # WHY: the path column can hold a name that is not valid Unicode only as plain text; this field keeps the evidence path.
 # No evidence field has this name: a recycle bin row has an ``original_path`` of its own.
 ORIGINAL_PATH_FIELD = "$evidence_path"
-DATA_PAIR_MARK = "\x1e"
-"""Starts each line of the row text that is an EventData ``Name=Value`` pair (``data.<Name>``); other text never holds it."""
 FIELDS_MAX_ENTRIES = 20
 LIST_MAX_ITEMS = 200
 MAX_TIMES_PER_ROW = 2000

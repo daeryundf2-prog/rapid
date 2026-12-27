@@ -10,7 +10,6 @@ import sqlite3
 from collections.abc import Iterator
 
 from ...filetime import clock_in_window, is_date_only, parse_iso_utc
-from ..row_values import DATA_PAIR_MARK
 from ..textutil import EPOCH, fold, nfc
 
 # ---------------------------------------------------------------------------
@@ -89,16 +88,17 @@ def sx_near(text: object, left: object, right: object, distance: object, cased: 
     return 1
 
 
-def sx_data(text: object, name: object, value: object, prefix: object) -> int:
+def sx_data(text: object, data_lines: object, name: object, value: object, prefix: object) -> int:
     """An EventData ``Name=Value`` line of the row text equals (or, with ``prefix``, starts with) the value."""
-    if not isinstance(text, str) or not isinstance(name, str):
+    if not isinstance(text, str) or not data_lines or not isinstance(name, str):
         return 0
     wanted_name = fold(name)
     wanted = fold(value)
-    for line in text.split("\n"):
-        if not line.startswith(DATA_PAIR_MARK):
-            continue
-        key, sep, rest = line[1:].partition("=")
+    lines = text.split("\n")
+    for number in str(data_lines).split(","):
+        if int(number) >= len(lines):  # the row text was cut before this pair
+            break
+        key, sep, rest = lines[int(number)].partition("=")
         if not sep or fold(key) != wanted_name:
             continue
         candidate = fold(rest)
@@ -130,5 +130,5 @@ def sx_wall(text: object, windows: str) -> int | None:
 def register_functions(connection: sqlite3.Connection) -> None:
     connection.create_function("sx_word", 3, sx_word, deterministic=True)
     connection.create_function("sx_near", 5, sx_near, deterministic=True)
-    connection.create_function("sx_data", 4, sx_data, deterministic=True)
+    connection.create_function("sx_data", 5, sx_data, deterministic=True)
     connection.create_function("sx_wall", 2, sx_wall, deterministic=True)
