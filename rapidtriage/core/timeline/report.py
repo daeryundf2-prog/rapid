@@ -161,6 +161,7 @@ _OTHER_RECYCLE_BODIES = {
     "incomplete-copy": "$R을 이미지에서 끝까지 꺼내지 못함",
     "folder-files": "지워진 폴더 안의 파일을 복구함",
     "unreadable": "$R을 읽지 못함",
+    "unlisted": "휴지통 폴더 목록을 읽지 못해 $R이 있는지 모름",
     "ambiguous": "$R이 어느 것인지 알 수 없음",
 }
 

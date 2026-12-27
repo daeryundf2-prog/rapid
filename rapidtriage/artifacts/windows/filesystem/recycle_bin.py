@@ -76,6 +76,13 @@ class _Index(NamedTuple):
         return self.path.parent.name != DELETED_SWEEP_DIR
 
 
+class _Siblings(NamedTuple):
+    """What could be listed of a folder: its entries by case-folded name, each list in name order."""
+
+    by_name: dict[str, list[Path]]
+    complete: bool
+
+
 class _Payload(NamedTuple):
     """The ``$R`` of a ``$I``; ``candidates`` when several files fit and none can be named; ``members``: recovered files of a recycled folder."""
 
@@ -89,7 +96,7 @@ class _DeletedFiles:
     """What the deleted-file folder of one volume still has of its Recycle Bin."""
 
     def __init__(self, volume: Path) -> None:
-        self._siblings = recycle_bin_sibling_index(volume / DELETED_SWEEP_DIR)
+        self._siblings, self.listed = recycle_bin_sibling_index(volume / DELETED_SWEEP_DIR)
         self._recycled = recycled_files(volume)
         self._volume = volume
         self._members: dict[str, dict[tuple[int, tuple[str, ...]], tuple[str, RecycledFile]]] = {}
@@ -157,7 +164,8 @@ def _index_files(root: Path) -> Iterator[_Index]:
     folders = (root,) if bin_only else sorted((path for path in iter_evidence_paths(root, RECYCLE_BIN_PATTERN) if path.is_dir()), key=lambda item: str(item).lower())
     for folder in folders:
         for path in sorted(iter_evidence_paths(folder, "$I*"), key=lambda item: str(item).lower()):
-            if bin_only and path.parent != root and path.parent.parent != root:
+            # WHY: Windows keeps an index beside its $R in the folder of the user; one inside a recycled folder is a file of that folder.
+            if folder not in (path.parent, path.parent.parent):
                 continue
             record = None if bin_only else deleted_record_of(path)
             if record is not None:
@@ -176,9 +184,9 @@ def _index_files(root: Path) -> Iterator[_Index]:
 
 
 def collect_recycle_bin_artifacts(root: Path, notes: list[str] | None = None) -> Iterable[ArtifactRecord]:
-    sibling_indexes: dict[Path, dict[str, list[Path]]] = {}
+    sibling_indexes: dict[Path, _Siblings] = {}
     volumes: dict[Path, _Volume] = {}
-    unreadable = 0
+    unreadable = unlisted = 0
     indexes: list[_Index] = []
     owners: dict[tuple[Path, str], Counter[str]] = {}
     bin_only = root.name.casefold() == "$recycle.bin"
@@ -212,10 +220,13 @@ def collect_recycle_bin_artifacts(root: Path, notes: list[str] | None = None) ->
         # A recycled folder's $R is a directory: it is the payload (its tree),
         # not a missing file, and it has no file hash of its own.
         payload = _Payload()
+        listed = volume.deleted.listed if volume else True
         if index.in_bin:
             if metadata_path.parent not in sibling_indexes:
                 sibling_indexes[metadata_path.parent] = recycle_bin_sibling_index(metadata_path.parent)
-            payload = recycle_bin_payload_for(index.name, sibling_indexes[metadata_path.parent])
+            siblings = sibling_indexes[metadata_path.parent]
+            listed = listed and siblings.complete
+            payload = recycle_bin_payload_for(index.name, siblings.by_name)
         # WHY: Sleuth Kit writes the deleted files of a folder of the evidence to their old place, which makes the folder again.
         if volume and (payload.path is None or payload.kind == "directory" and holds_only_deleted_files(payload.path)):
             payload = volume.deleted.payload_for(index, owners[index.volume, index.name.casefold()])
@@ -227,7 +238,10 @@ def collect_recycle_bin_artifacts(root: Path, notes: list[str] | None = None) ->
                 deleted_content(paired_payload) if volume and paired_payload and payload_kind == "file" else "",
             )
         )
+        if body_status == "missing" and not listed:
+            body_status = "unlisted"
         unreadable += body_status == "unreadable"
+        unlisted += body_status == "unlisted"
         presence = None
         if volume and index.deleted and observed_copy is None:
             presence = volume.tree.recorded_path(str(parsed["original_path"]))
@@ -300,6 +314,8 @@ def collect_recycle_bin_artifacts(root: Path, notes: list[str] | None = None) ->
         )
     if unreadable and notes is not None:
         notes.append(f"휴지통의 $R 파일 {unreadable:,}개는 읽지 못해 본문이 남아 있는지 확인하지 못했습니다.")
+    if unlisted and notes is not None:
+        notes.append(f"휴지통 항목 {unlisted:,}개는 폴더의 목록을 끝까지 읽지 못해 대응 $R 파일이 있는지 확인하지 못했습니다.")
 
 
 PRESENCE_LIMITATIONS = {
@@ -336,7 +352,7 @@ def recycle_body_status(
         return "incomplete-copy"
     try:
         size = payload.stat().st_size
-        size_known = index["metadata_status"] != "unreadable"
+        size_known = index["deleted_file_size"] is not None
         if not size:
             return "present" if size_known and index["deleted_file_size"] == 0 else "empty"
         if content == CONTENT_PARTLY_REUSED:
@@ -363,18 +379,23 @@ def _body_note(payload: _Payload) -> str:
     return ""
 
 
-def recycle_bin_sibling_index(directory: Path) -> dict[str, list[Path]]:
-    """Entries of one SID directory (or of the deleted-record folder, without their record number) by case-folded name, each list in name order."""
+def recycle_bin_sibling_index(directory: Path) -> _Siblings:
+    """Entries of one SID directory, or of the deleted-record folder without their record number."""
     swept = directory.name == DELETED_SWEEP_DIR
-    index: dict[str, list[Path]] = {}
+    entries: list[Path] = []
+    complete = True
     try:
-        entries = sorted(directory.iterdir(), key=lambda item: item.name)
+        for entry in directory.iterdir():
+            entries.append(entry)
+    except FileNotFoundError:
+        pass  # a volume without recovered files has no deleted-record folder
     except OSError:
-        return index
-    for entry in entries:
+        complete = False
+    index: dict[str, list[Path]] = {}
+    for entry in sorted(entries, key=lambda item: item.name):
         name = entry.name.partition("-")[2] if swept else entry.name
         index.setdefault(name.casefold(), []).append(entry)
-    return index
+    return _Siblings(index, complete)
 
 
 def recycle_bin_payload_for(index_name: str, siblings: Mapping[str, list[Path]]) -> _Payload:
@@ -424,6 +445,7 @@ def metadata_status_validation(metadata_status: str) -> str:
 
 _FILE_LIMITATIONS = {
     "missing": "no $R file of this entry was found in the evidence, among the recovered deleted files either.",
+    "unlisted": "the folder that would hold the $R file could not be listed in full, so whether there is one is unknown.",
     "present": "content recovery requires the paired $R payload.",
     "ambiguous": "more than one recovered $I or $R file has this name, so none of the $R files is named as its content.",
     "unreadable": "the paired $R file could not be read, so whether it holds the content is unknown.",
@@ -470,22 +492,26 @@ def parse_recycle_bin_i_file(path: Path) -> dict[str, object]:
 
     ``metadata_status`` is ``parsed`` only when the whole declared structure
     is present; ``partial`` keeps the fixed header but withholds the path;
-    ``unreadable`` keeps nothing.
+    ``unreadable`` keeps the size of a supported version when its 8 bytes are there. ``None`` is not known.
     """
     blob = read_prefix(path, 28 + RECYCLE_V2_MAX_PATH_CHARS * 2)
     empty: dict[str, object] = {
-        "format_version": 0,
-        "deleted_file_size": 0,
+        "format_version": None,
+        "deleted_file_size": None,
         "deleted_at": "",
         "deleted_at_100ns": "",
         "deleted_at_filetime": 0,
         "original_path": "",
         "metadata_status": "unreadable",
     }
-    if len(blob) < 24:
-        return {**empty, "metadata_issue": f"header-truncated-{len(blob)}-of-24-bytes"}
     version = int.from_bytes(blob[0:8], "little", signed=False)
-    if version not in (1, 2):
+    supported = len(blob) >= 8 and version in (1, 2)
+    if len(blob) < 24:
+        if supported:
+            size = int.from_bytes(blob[8:16], "little", signed=False) if len(blob) >= 16 else None
+            empty.update(format_version=version, deleted_file_size=size)
+        return {**empty, "metadata_issue": f"header-truncated-{len(blob)}-of-24-bytes"}
+    if not supported:
         return {**empty, "metadata_issue": f"unsupported-version-{version}"}
     deleted_filetime = int.from_bytes(blob[16:24], "little", signed=False)
     header: dict[str, object] = {

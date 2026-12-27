@@ -1,5 +1,5 @@
 {
- "version": "38ffd08b8b2129eb",
+ "version": "43df555296ae68a1",
  "families": [
   {
    "id": "sam-account",
@@ -11453,6 +11453,7 @@
       "incomplete-copy": "대응 $R 파일을 이미지에서 끝까지 꺼내지 못함(사본이 불완전함)",
       "folder-files": "지워진 폴더 안에 있던 파일을 복구함",
       "unreadable": "대응 $R 파일을 읽지 못함",
+      "unlisted": "휴지통 폴더의 목록을 끝까지 읽지 못해 대응 본문이 있는지 알 수 없음",
       "ambiguous": "이름이 같은 $I나 $R가 여럿이라 어느 파일의 본문인지 알 수 없음"
      }
     },

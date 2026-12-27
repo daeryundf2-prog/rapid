@@ -41,6 +41,7 @@ _RECYCLE_BODY_TEXTS = {
     "unconfirmed": "대응 $R 파일을 복구했지만 원래 내용인지 확인하지 못함",
     "incomplete-copy": "대응 $R 파일을 이미지에서 끝까지 꺼내지 못함(사본이 불완전함)",
     "unreadable": "대응 $R 파일을 읽지 못함",
+    "unlisted": "휴지통 폴더의 목록을 끝까지 읽지 못해 대응 본문이 있는지 알 수 없음",
     "ambiguous": "이름이 같은 $I나 $R가 여럿이라 어느 파일의 본문인지 알 수 없음",
 }
 

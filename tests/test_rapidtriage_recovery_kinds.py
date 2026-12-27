@@ -376,6 +376,46 @@ class FilesystemRecoveryTests(unittest.TestCase):
                 [row] = [record.details for record in collect_recycle_bin_artifacts(Path(tmp_dir))]
                 self.assertEqual((row["metadata_status"], row["recycle_body_status"]), ("unreadable", status))
 
+    def bin_rows(self, files: dict[str, bytes]) -> list[dict[str, object]]:
+        with tempfile.TemporaryDirectory() as tmp_dir:
+            for name, content in files.items():
+                path = Path(tmp_dir, "$Recycle.Bin", USER, name)
+                path.parent.mkdir(parents=True, exist_ok=True)
+                path.write_bytes(content)
+            return [record.details for record in collect_recycle_bin_artifacts(Path(tmp_dir))]
+
+    def test_index_inside_a_recycled_folder_is_a_file_of_that_folder(self) -> None:
+        files = {"$IFOLDER": index_file("C:\\archive", 0), "$RFOLDER/$IABCDEF.txt": index_file("C:\\old.docx")}
+        [row] = self.bin_rows(files)
+        self.assertEqual((row["original_path"], row["paired_payload_entry_count"]), ("C:\\archive", 1))
+
+    def test_cut_index_keeps_the_fields_that_are_whole(self) -> None:
+        whole = index_file("C:\\a.txt", 4096)
+        for length, version, size in ((23, 1, 4096), (16, 1, 4096), (15, 1, None), (8, 1, None), (7, None, None), (0, None, None)):
+            with self.subTest(length=length):
+                [row] = self.bin_rows({"$IAAAAAA.txt": whole[:length]})
+                self.assertEqual((row["metadata_status"], row["format_version"], row["deleted_file_size"]), ("unreadable", version, size))
+        [row] = self.bin_rows({"$IAAAAAA.txt": (9).to_bytes(8, "little") + whole[8:]})
+        self.assertEqual((row["format_version"], row["deleted_file_size"]), (None, None))
+        [row] = self.bin_rows({"$IAAAAAA.txt": index_file("C:\\a.txt", 0)[:20]})
+        self.assertEqual(row["deleted_file_size"], 0)
+
+    def test_folder_that_cannot_be_listed_does_not_make_a_body_missing(self) -> None:
+        files = {"$IAAAAAA.txt": index_file("C:\\a.txt"), "$RAAAAAA.txt": b"twelve bytes", "$IBBBBBB.txt": index_file("C:\\b.txt")}
+        real = Path.iterdir
+
+        def cut(path: Path):
+            if path.name != USER:
+                yield from real(path)
+                return
+            yield from sorted(item for item in real(path) if item.name.startswith("$RA"))
+            raise OSError("directory damaged after these entries")
+
+        with unittest.mock.patch.object(Path, "iterdir", cut):
+            rows = {row["original_path"]: row["recycle_body_status"] for row in self.bin_rows(files)}
+        self.assertEqual(rows, {"C:\\a.txt": "present", "C:\\b.txt": "unlisted"})
+        self.assertEqual({row["recycle_body_status"] for row in self.bin_rows({"$IBBBBBB.txt": files["$IBBBBBB.txt"]})}, {"missing"})
+
     def test_an_item_put_back_from_the_bin_is_not_called_deleted(self) -> None:
         """Restoring deletes the $I file as emptying does; then the original path exists."""
         original = "C:\\Users\\kim\\flower.jpg"
