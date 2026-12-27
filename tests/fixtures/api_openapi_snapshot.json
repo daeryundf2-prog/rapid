@@ -189,6 +189,10 @@
     "/api/runs/{run_id}/docs": {
       "get": "get_run_docs_api_runs__run_id__docs_get"
     },
+    "/api/runs/{run_id}/earlier-decisions": {
+      "get": "get_earlier_decisions_api_runs__run_id__earlier_decisions_get",
+      "post": "post_earlier_decisions_api_runs__run_id__earlier_decisions_post"
+    },
     "/api/runs/{run_id}/evidence-paths": {
       "get": "get_run_evidence_paths_api_runs__run_id__evidence_paths_get"
     },

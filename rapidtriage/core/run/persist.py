@@ -17,14 +17,18 @@ import json
 import re
 import sqlite3
 import time
-from collections.abc import Callable, Iterator, Mapping
+from collections.abc import Callable, Collection, Iterator, Mapping
 from pathlib import Path
 
-from ..case_db.base import CaseDatabaseError, now_iso
+from ..case_db.base import CaseDatabaseError
 from ..case_db.database import CaseDatabase, iter_output_member
+from ..case_db.earlier_decisions import (
+    carry_marks,
+    import_evidence,
+    why_not_same,
+)
 from ..case_db.output_contents import output_contents
 from ..case_db.parallel_fts import parallel_index_workers
-from ..case_db.row_links import link_marked_rows
 from ..case_db.run_attribution import (
     RUN_CASE_DB_NAME,
     RUN_IMPORTED_ACTION,
@@ -42,6 +46,7 @@ from ..case_db.run_search_rows import (
 from ..case_db.superseded import record_superseded_rows
 from ..docs import extract_document_text
 from ..docs.archive_members import ContainerDocuments
+from ..evidence_state import NO_STATE, EvidenceState
 from ..evidence_text import json_text
 from ..provider_progress import CountMessage
 from ..run_summary_file import RUN_SUMMARY_NAME, read_run_summary_bytes
@@ -209,9 +214,7 @@ def _same_indexed_rows(connection: sqlite3.Connection, previous: int, current: i
     return True
 
 
-def _last_completed_source(
-    connection: sqlite3.Connection, summary: Mapping[str, object], case_id: str, fingerprint: str | None,
-) -> int | None:
+def _last_completed_source(connection: sqlite3.Connection, summary: Mapping[str, object], case_id: str) -> int | None:
     latest = connection.execute("SELECT MAX(id) FROM evidence_source WHERE case_id = ?", (case_id,)).fetchone()[0]
     if latest is None or attributed_evidence_source_id(connection, summary, case_id=case_id) != latest:
         return None
@@ -226,8 +229,6 @@ def _last_completed_source(
     except (ValueError, TypeError):
         return None
     if not isinstance(params, Mapping) or params.get("evidence_source_id", latest) != latest:
-        return None
-    if params.get("input_fingerprint", fingerprint) != fingerprint:
         return None
     return latest
 
@@ -251,16 +252,15 @@ def run_before_resume(output_dir: Path) -> dict[str, object]:
 
 
 def _relink_bookmarks(
-    connection: sqlite3.Connection, output_dir: Path, outputs: Mapping[str, object], case_id: str,
-    earlier: int, current: int, same_evidence: bool,
+    database: CaseDatabase, output_dir: Path, outputs: Mapping[str, object], case_id: str,
+    current: int, evidence: EvidenceState, *, made_now: Collection[int],
 ) -> dict[str, list[dict[str, object]]]:
     from ..case import CaseBookmarkError
     from ..review_carryover.resume_bookmarks import relink_case_bookmarks
 
     try:
-        return relink_case_bookmarks(
-            connection, output_dir, outputs, case_id, previous=earlier, current=current, same_evidence=same_evidence
-        )
+        with database.connect() as connection:
+            return relink_case_bookmarks(connection, output_dir, outputs, case_id, current=current, evidence=evidence, made_now=made_now)
     except (OSError, CaseBookmarkError) as exc:
         return {"moved": [], "not_moved": [{"reason": str(exc)}]}
 
@@ -272,7 +272,7 @@ def build_run_case_db(
     root: str,
     run_id: str = "",
     input_fingerprint: str | None = None,
-    same_evidence: bool = True,
+    evidence: EvidenceState = NO_STATE,
     docs_reused: bool = False,
     source: Mapping[str, object] | None = None,
     docs_text_spool: Path | None = None,
@@ -282,7 +282,8 @@ def build_run_case_db(
     """(Re)build ``<output_dir>/rapidtriage-case.db`` from the run outputs.
 
     ``on_progress(rows, message)`` follows the import (rows across all tables);
-    ``expected_rows`` names the rows of each phase (``IMPORT_PHASE_LABELS``) where known.
+    ``evidence`` is the state of the evidence files this run read: verdicts of the import before go along only when that
+    one read the same (:mod:`..case_db.earlier_decisions`). ``expected_rows`` names the rows of each phase (``IMPORT_PHASE_LABELS``) where known.
 
     Returns a persist record: ``status`` (``completed``/``failed``), timing,
     row counts and, on failure, the error text. Never raises for import
@@ -304,6 +305,7 @@ def build_run_case_db(
         "output_dir": str(output_dir),
         "source": dict(source or {}),
         "outputs": {key: str(value) for key, value in outputs.items()},
+        "evidence_state": evidence.record(),
     }
     document_texts = None
     document_text_bytes = docs_text_spool.stat().st_size if docs_text_spool and docs_text_spool.is_file() else 0
@@ -325,8 +327,9 @@ def build_run_case_db(
             before = {**summary, **run_before_resume(output_dir)}
             case_id = run_case_in(connection, before, run_id, new_case=run_case_id(output_dir)).case_id
             record["case_id"] = case_id
-            previous = _last_completed_source(connection, before, case_id, input_fingerprint) if same_evidence else None
             earlier = attributed_evidence_source_id(connection, before, case_id=case_id)
+            unproven = why_not_same(import_evidence(connection, case_id, earlier), evidence) if earlier is not None else ""
+            previous = _last_completed_source(connection, before, case_id) if not unproven else None
             if previous is not None:
                 try:
                     record["search_index_upgraded"] = upgrade_run_import(connection, previous, outputs)
@@ -368,28 +371,25 @@ def build_run_case_db(
                         params_json=json_text(run_import_attribution(previous, outputs, contents), sort_keys=True),
                     )
             elif earlier is not None:
-                marks = link_marked_rows(connection, case_id, earlier, current, same_evidence=same_evidence, linked_at=now_iso())
+                marks = carry_marks(connection, case_id, current)
                 if marks["linked"] or marks["not_linked"]:
                     record["review_marks"] = marks
                     importer.add_audit_event(
                         case_id=case_id, action="review.rows-linked", target_type="evidence_source", target_id=str(current),
-                        params_json=json_text({"previous_evidence_source_id": earlier, "same_evidence": same_evidence, **marks}, sort_keys=True),
+                        params_json=json_text({"previous_evidence_source_id": earlier, **marks}, sort_keys=True),
                         result="partial" if marks["not_linked"] else "ok",
                     )
             if not record.get("reused") and (same := record_superseded_rows(connection, case_id, current)):
                 record["same_rows_of_earlier_imports"] = same
-            if earlier is not None:
-                # WHY: the case JSON is written before the import commits. After a stop in between, the next resume
-                # finds the bookmarks on the right rows by their digests; the other order would lose the old rows' positions.
-                moved = _relink_bookmarks(connection, output_dir, outputs, case_id, earlier, previous if record.get("reused") else current, same_evidence)
-                if any(moved.values()):
-                    record["bookmarks"] = moved
-                    importer.add_audit_event(
-                        case_id=case_id, action="review.bookmarks-linked", target_type="evidence_source", target_id=str(earlier),
-                        params_json=json_text({"same_evidence": same_evidence, **moved}, sort_keys=True),
-                        result="partial" if moved["not_moved"] else "ok",
-                    )
             connection.execute("RELEASE run_import")
+        reused = bool(record.get("reused"))
+        moved = _relink_bookmarks(database, output_dir, outputs, case_id, previous if reused else current, evidence, made_now=() if reused else (current,))
+        if any(moved.values()):
+            record["bookmarks"] = moved
+            database.add_audit_event(
+                case_id=case_id, action="review.bookmarks-linked", target_type="evidence_source", target_id=str(current),
+                params_json=json_text(moved, sort_keys=True), result="partial" if moved["not_moved"] else "ok",
+            )
     except Exception as exc:  # persist failure must not fail the run
         failed = True
         record.update(

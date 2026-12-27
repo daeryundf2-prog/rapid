@@ -34,6 +34,7 @@ from .report_sections import (
     Fact,
     bullets,
     disclosure_section,
+    evidence_limits,
     fact_table,
     hash_section,
     item_blocks,
@@ -162,7 +163,7 @@ class _CaseReport:
         with_pictures = template not in ("executive-summary", "hash-only")
         self.items: list[ReportItem] = included_items(manifest, run_summary, pictures=with_pictures)
         self.disclosures: RunDisclosures = collect_disclosures(run_summary)
-        self.limits = key_limits(self.disclosures, self.items, run_summary, run_audit)
+        self.limits = [*evidence_limits(case_payload, run_summary), *key_limits(self.disclosures, self.items, run_summary, run_audit)]
         self.pictures: list[bytes] = []
 
     def markdown(self) -> str:

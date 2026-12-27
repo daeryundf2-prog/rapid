@@ -20,6 +20,7 @@ from rapidtriage.api.app import create_app
 from rapidtriage.core.case_db import CaseDatabase, helpers, open_case_database
 from rapidtriage.core.case_db.database import evidence_reads
 from rapidtriage.core.case_db.database.run_import import RunImports
+from rapidtriage.core.evidence_state import NO_STATE
 from rapidtriage.core.jobs import RunJobStore
 from rapidtriage.core.search import load_run_summary
 from tests import no_browser  # noqa: F401
@@ -200,13 +201,17 @@ class WholeRunImportTests(unittest.TestCase):
         answer = self.ensure().json()
 
         self.assertTrue(answer["imported"])
-        self.assertEqual(answer["import_result"]["review_marks"], [{"linked": 1, "not_linked": []}])
+        (left,) = answer["import_result"]["review_marks"]["not_linked"]
+        self.assertEqual(left["reason"], NO_STATE.reason)
         self.assertEqual((self.search()["backend"], self.search()["summary"]["match_count"]), ("fts", 3))
         self.assertEqual(self.case_search(handle), (3, False))
         marks = self.client.get(f"/api/runs/{self.run_id}/review-map").json()["marks"]
-        self.assertEqual([(mark["locator"], mark["note"]) for mark in marks], [("/candidates/1", "판정 메모")])
-        report = self.client.post(f"/api/runs/{self.run_id}/case-report", json={})
-        self.assertIn("판정 메모", report.json().get("markdown", report.text))
+        self.assertEqual(marks, [])
+        listed = self.client.get(f"/api/runs/{self.run_id}/earlier-decisions").json()
+        self.assertEqual([(entry["note"], entry["row_now"]["locator"]) for entry in listed["entries"]], [("판정 메모", "/candidates/1")])
+        report = self.client.post(f"/api/runs/{self.run_id}/case-report", json={}).json()["markdown"]
+        self.assertNotIn("판정 메모", report)
+        self.assertIn("이전 결과에서 한 판정과 북마크 1건", report)
 
     def test_a_worker_import_that_stops_leaves_nothing(self) -> None:
         records = self.base / "worker.jsonl"

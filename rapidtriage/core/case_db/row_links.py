@@ -3,6 +3,9 @@
 Review marks, their history, report items and case-memory notes name a case DB row by ``target_type`` +
 ``target_id``, and history and notes are append-only. When a resumed run imports changed outputs, the rows get
 new ids. A link then says which row of the latest import is the evidence row a mark names; the mark stays as it is.
+
+WHY: evidence: a link is made only between two imports of evidence proven the same (:mod:`.earlier_decisions`); the marks on
+other rows stay on the earlier import and are listed for the examiner.
 """
 
 from __future__ import annotations
@@ -11,12 +14,12 @@ import json
 import re
 import sqlite3
 from collections import Counter
-from collections.abc import Callable, Collection, Hashable, Iterator, Mapping
+from collections.abc import Callable, Collection, Hashable, Iterable, Iterator, Mapping
 from functools import lru_cache
 from typing import NamedTuple
 
 from ..evidence_text import stored_path
-from .helpers import SHARED_DETAILS_KEY, stable_payload_sha256
+from .helpers import SHARED_DETAILS_KEY, normalize_path_for_db, stable_payload_sha256
 from .row_fields import (
     DERIVED_BLOCKS,
     DERIVED_LABELS,
@@ -26,13 +29,15 @@ from .row_fields import (
 )
 from .schema import artifact_data_select_sql, artifact_row_data_json
 
-ROW_LINK_TABLE = "evidence_row_link"
+ROW_LINK_TABLE = "proven_row_link"
+# WHY: provenance: versions before 2026-12-27 linked rows in this table without proof that the evidence is the same.
+UNPROVEN_LINK_TABLE = "evidence_row_link"
 _TARGET_TABLES = ("review_mark", "review_mark_history", "report_item", "case_memory_source")
-_ROW_TABLES = ("file_record", "indexed_document", "artifact", "event")
+ROW_TABLES = ("file_record", "indexed_document", "artifact", "event")
 _INDICATOR_PARSER = "rapidtriage-indicators"
 
 
-def _has_table(connection: sqlite3.Connection, name: str) -> bool:
+def has_table(connection: sqlite3.Connection, name: str) -> bool:
     return connection.execute("SELECT 1 FROM sqlite_master WHERE type = 'table' AND name = ?", (name,)).fetchone() is not None
 
 
@@ -41,7 +46,7 @@ class RowLinks:
 
     def __init__(self, connection: sqlite3.Connection) -> None:
         self._connection = connection
-        self._linked = _has_table(connection, ROW_LINK_TABLE)
+        self._linked = has_table(connection, ROW_LINK_TABLE)
 
     def _id(self, wanted: str, given: str, target_type: str, row_id: str) -> str:
         if not self._linked:
@@ -67,7 +72,7 @@ def _artifact_details(data: Mapping[str, object]) -> dict[str, object]:
     return details
 
 
-def _artifact_keys(row: sqlite3.Row, *, same_evidence: bool) -> list[object]:
+def _artifact_keys(row: sqlite3.Row) -> list[object]:
     data = json.loads(artifact_row_data_json(row))
     details = _artifact_details(data)
     if row["parser_name"] == _INDICATOR_PARSER:
@@ -78,17 +83,14 @@ def _artifact_keys(row: sqlite3.Row, *, same_evidence: bool) -> list[object]:
     locator = data.pop("source_locator", None)
     named = [(locator or {}).get("output_name"), row["artifact_type"], data.get("path"), row["title"]]
     whole_row = data.get("indexed_row_sha256") or stable_payload_sha256(data)
-    keys: list[object] = [[*named, whole_row], [*named, _without_engine_provenance({"details": details})]]
     # WHY: imports of older versions stored only the varying evidence values of a row, not those its type shares.
-    return [*keys, [*named, data.get("details")]] if same_evidence else keys
+    return [[*named, whole_row], [*named, _without_engine_provenance({"details": details})], [*named, data.get("details")]]
 
 
-def _file_keys(row: sqlite3.Row, *, same_evidence: bool) -> list[object]:
-    # WHY: with unchanged evidence a path names one file whatever a newer build reads about it; with changed
-    # evidence the verdict belongs to the file content, which size, times and digests tell apart.
+def _file_keys(row: sqlite3.Row) -> list[object]:
+    # WHY: with unchanged evidence a path names one file whatever a newer build reads about it.
     content = [row[name] for name in ("size_bytes", "modified_at", "hash_md5", "hash_sha1", "hash_sha256", "is_deleted", "source_offset")]
-    keys: list[object] = [[row["normalized_path"], content]]
-    return [*keys, [row["normalized_path"], row["is_deleted"], row["source_offset"]]] if same_evidence else keys
+    return [[row["normalized_path"], content], [row["normalized_path"], row["is_deleted"], row["source_offset"]]]
 
 
 def _linked_file_path(row: sqlite3.Row, shown: str) -> str:
@@ -96,20 +98,18 @@ def _linked_file_path(row: sqlite3.Row, shown: str) -> str:
     return stored_path(shown, str(row["file_key"])) if shown == row["file_path"] else shown
 
 
-def _document_keys(row: sqlite3.Row, *, same_evidence: bool) -> list[object]:
+def _document_keys(row: sqlite3.Row) -> list[object]:
     named = [row["field_name"], row["title"], _linked_file_path(row, str(row["file_path"]))]
-    keys: list[object] = [[*named, row["body"]]]
-    return [*keys, named] if same_evidence else keys
+    return [[*named, row["body"]], named]
 
 
-def _event_keys(row: sqlite3.Row, *, same_evidence: bool) -> list[object]:
+def _event_keys(row: sqlite3.Row) -> list[object]:
     named = [row[name] for name in ("event_type", "timestamp", "timestamp_kind", "timezone", "source")]
     named.append(_linked_file_path(row, str(row["target"])))
-    keys: list[object] = [[*named, row["description"]]]
-    return [*keys, named] if same_evidence else keys
+    return [[*named, row["description"]], named]
 
 
-_KEYS: dict[str, Callable[..., list[object]]] = {
+_KEYS: dict[str, Callable[[sqlite3.Row], list[object]]] = {
     "file_record": _file_keys, "indexed_document": _document_keys, "artifact": _artifact_keys, "event": _event_keys,
 }
 
@@ -119,7 +119,7 @@ def _rows(connection: sqlite3.Connection, table: str, source_id: int, artifact_t
     columns = "r.*"
     join = ""
     if table == "artifact":
-        columns = f"r.id, r.artifact_type, r.parser_name, r.title, {artifact_data_select_sql(connection, 'r')}"
+        columns = f"r.id, r.evidence_source_id, r.artifact_type, r.parser_name, r.title, {artifact_data_select_sql(connection, 'r')}"
         where += f" AND r.artifact_type IN ({', '.join('?' for _ in artifact_types)})"
         params.extend(sorted(artifact_types))  # type: ignore[arg-type]
     elif table in ("indexed_document", "event"):
@@ -128,35 +128,36 @@ def _rows(connection: sqlite3.Connection, table: str, source_id: int, artifact_t
     return connection.execute(f"SELECT {columns} FROM {table} r{join} WHERE {where} ORDER BY r.id", params)
 
 
+def named_targets(connection: sqlite3.Connection, case_id: str) -> list[tuple[str, str]]:
+    """Every ``(target_type, target_id)`` that a mark, report item or note of the case names."""
+    names = " UNION ".join(f"SELECT target_type, target_id FROM {table} WHERE case_id = :case" for table in _TARGET_TABLES[:3])
+    if has_table(connection, "case_memory_source"):
+        names += " UNION SELECT s.target_type, s.target_id FROM case_memory_source s JOIN case_memory_entry e ON e.id = s.entry_id WHERE e.case_id = :case"
+    return [(str(row[0]), str(row[1])) for row in connection.execute(names, {"case": case_id})]
+
+
 def link_marked_rows(
-    connection: sqlite3.Connection, case_id: str, previous: int, current: int, *, same_evidence: bool, linked_at: str,
-    by_content: bool = False,
-) -> dict[str, object]:
+    connection: sqlite3.Connection, case_id: str, previous: int, current: int, *, linked_at: str, leave: Collection[tuple[str, str]] = (),
+    also: Iterable[tuple[str, str]] = (),
+) -> int:
     """Link every row of import ``previous`` that a mark, report item or note names to the same row of ``current``.
 
-    ``by_content``: a file record without a time or a digest is not followed; path and size do not tell two contents apart.
-    A row is followed when the same number of rows hold its identity in both imports (copies keep their order).
-    Returns ``{"linked": n, "not_linked": [{target_type, target_id, reason}]}``.
+    Both imports were made from the same evidence. A row is followed when the same number of rows hold its identity in both imports (copies keep their order).
+    ``also`` names more rows, ``leave`` rows that are not followed. Returns the number of links.
     """
-    names = " UNION ".join(f"SELECT target_type, target_id FROM {table} WHERE case_id = :case" for table in _TARGET_TABLES[:3])
-    if _has_table(connection, "case_memory_source"):
-        names += " UNION SELECT s.target_type, s.target_id FROM case_memory_source s JOIN case_memory_entry e ON e.id = s.entry_id WHERE e.case_id = :case"
     links = RowLinks(connection)
     named: dict[str, dict[int, str]] = {}
-    for target_type, target_id in connection.execute(names, {"case": case_id}).fetchall():
-        if target_type in _ROW_TABLES and str(target_id).isdigit():
-            row_id = int(links.current(target_type, str(target_id)))
+    for target_type, target_id in {*named_targets(connection, case_id), *also}:
+        if target_type in ROW_TABLES and target_id.isdigit() and (target_type, target_id) not in leave:
+            row_id = int(links.current(target_type, target_id))
             if connection.execute(f"SELECT 1 FROM {target_type} WHERE id = ? AND evidence_source_id = ?", (row_id, previous)).fetchone():
-                named.setdefault(target_type, {})[row_id] = str(target_id)
+                named.setdefault(target_type, {})[row_id] = target_id
     linked = 0
-    not_linked: list[dict[str, object]] = []
     for table, targets in named.items():
-        followed = _with_content(connection, targets) if by_content and table == "file_record" else targets
-        found = follow_rows(connection, table, followed, previous, current, same_evidence=same_evidence)
+        found = follow_rows(connection, table, targets, previous, current)
         for row_id, target_id in targets.items():
             new_id = found.get(row_id)
             if new_id is None:
-                not_linked.append({"target_type": table, "target_id": target_id, "reason": "the new outputs hold no single row with this evidence"})
                 continue
             connection.execute(
                 f"CREATE TABLE IF NOT EXISTS {ROW_LINK_TABLE} (target_type TEXT NOT NULL, target_id TEXT NOT NULL, "
@@ -167,28 +168,28 @@ def link_marked_rows(
                 (table, target_id, str(new_id), linked_at),
             )
             linked += 1
-    return {"linked": linked, "not_linked": not_linked}
-
-
-def _with_content(connection: sqlite3.Connection, targets: Collection[int]) -> set[int]:
-    told = "SELECT id FROM file_record WHERE id IN (SELECT value FROM json_each(?)) AND COALESCE(modified_at, hash_md5, hash_sha1, hash_sha256) IS NOT NULL"
-    return {int(row[0]) for row in connection.execute(told, (json.dumps(list(targets)),))}
+    return linked
 
 
 def follow_rows(
-    connection: sqlite3.Connection, table: str, targets: Collection[int], previous: int, current: int, *, same_evidence: bool,
+    connection: sqlite3.Connection, table: str, targets: Collection[int], previous: int, current: int,
 ) -> dict[int, int]:
     """``{row id in previous: row id in current}`` of the targets whose identity both imports hold equally often.
 
-    With ``same_evidence``, an artifact row a newer parser reads differently is followed too (:func:`_follow_reread_rows`)."""
+    An artifact row a newer parser reads differently is followed too (:func:`_follow_reread_rows`)."""
     keys_of = _KEYS[table]
     artifact_types: set[str] = set()
     if table == "artifact":
         types = "SELECT DISTINCT artifact_type FROM artifact WHERE id IN (SELECT value FROM json_each(?))"
         artifact_types = {str(row[0]) for row in connection.execute(types, (json.dumps(list(targets)),))}
 
+    folders = {source: _folder_texts(connection, source) for source in (previous, current)}
+    moved = folders[previous] != folders[current]
+
     def digests_of(row: sqlite3.Row) -> list[str]:
-        return [stable_payload_sha256([level, key]) for level, key in enumerate(keys_of(row, same_evidence=same_evidence))]
+        # WHY: provenance: the files taken out of an image lie in the output folder, whose path changes when the folder is moved.
+        texts = folders[row["evidence_source_id"]] if moved else ()
+        return [stable_payload_sha256([level, _without_folder(key, texts)]) for level, key in enumerate(keys_of(row))]
 
     digests = {
         int(row["id"]): digests_of(row) for row in _rows(connection, table, previous, artifact_types) if int(row["id"]) in targets
@@ -211,10 +212,25 @@ def follow_rows(
             if new and len(old) == len(new):
                 found[row_id] = new[old.index(row_id)]
                 break
-    if table == "artifact" and same_evidence and len(found) < len(digests):
+    if table == "artifact" and len(found) < len(digests):
         rest = {row_id for row_id in digests if row_id not in found}
         found.update(_follow_reread_rows(connection, rest, previous, current, artifact_types))
     return found
+
+
+def _folder_texts(connection: sqlite3.Connection, source_id: int) -> tuple[str, ...]:
+    """The folder that the paths of an import start with, as its rows write it."""
+    row = connection.execute("SELECT staged_path FROM evidence_source WHERE id = ?", (source_id,)).fetchone() if has_table(connection, "evidence_source") else None
+    folder = str(row[0] or "").rstrip("/\\") if row is not None else ""
+    return (folder, folder.replace("\\", "/"), normalize_path_for_db(folder).rstrip("/")) if folder else ()
+
+
+def _without_folder(value: object, texts: tuple[str, ...]) -> object:
+    if isinstance(value, str):
+        return next((value[len(text) :].replace("\\", "/") for text in texts if value.startswith(text) and value[len(text) : len(text) + 1] in ("/", "\\", "")), value)
+    if isinstance(value, list):
+        return [_without_folder(item, texts) for item in value] if texts else value
+    return {key: _without_folder(item, texts) for key, item in value.items()} if texts and isinstance(value, Mapping) else value
 
 
 _TIME = re.compile(r"(^|_)(timestamp|time|date|at|filetime)(_utc|_100ns)?$")

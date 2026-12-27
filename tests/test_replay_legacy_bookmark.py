@@ -2,6 +2,7 @@ import json
 import tempfile
 import unittest
 from pathlib import Path
+from unittest import mock
 
 from rapidtriage.core.case import create_or_update_case_payload, save_case_payload
 from rapidtriage.core.review_carryover import (
@@ -12,6 +13,10 @@ from tests.test_rapidtriage_bookmark_tags import _timeline_payload
 
 
 class LegacyBookmarkReplayTests(unittest.TestCase):
+    def setUp(self):
+        # WHY: timestamp: the files are written again within the second of the bookmark; the rule on their times has its own test.
+        self.enterContext(mock.patch("rapidtriage.core.bookmark_state._older_than_output", return_value=False))
+
     def test_missing_original_digest_cannot_certify_a_replaced_row(self):
         with tempfile.TemporaryDirectory() as directory:
             original, replay = (Path(directory).resolve() / name for name in ("original", "replay"))
@@ -27,7 +32,8 @@ class LegacyBookmarkReplayTests(unittest.TestCase):
                 case, source_path=source, source_pointer="/events/0", note="Reviewed event 10",
                 review_status="relevant",
             )
-            del saved["bookmarks"][0]["reference"]["row_sha256"]
+            for name in ("row_sha256", "output_content"):
+                del saved["bookmarks"][0]["reference"][name]
             save_case_payload(case, saved)
             event["details"] = {"record_id": 12}
             replacement = json.dumps(timeline)

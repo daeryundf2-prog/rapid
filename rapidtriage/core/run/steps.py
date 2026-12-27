@@ -415,7 +415,10 @@ def apply_case_db_warnings(rows: list[dict[str, object]], case_db_record: Mappin
         if isinstance(section, Mapping):
             left += len(section.get(key) or [])
     if left:
-        messages.append(f"이전 판정·북마크 {left:,}건은 새 산출물에서 같은 증거 행을 찾지 못해 표시되지 않습니다. 실행 요약의 case_db.review_marks·bookmarks를 확인하세요.")
+        messages.append(
+            f"이전 판정·북마크 {left:,}건은 지금 결과의 행에 붙이지 않고 '다시 확인할 이전 판정'에 두었습니다. "
+            "같은 증거라는 것이 확인되지 않았거나 같은 행을 하나로 정할 수 없습니다. 콘솔 보고 화면의 목록에 항목별 이유가 있습니다."
+        )
     for row in rows:
         if messages and row.get("name") == "persist":
             row["warning_messages"] = [*(row.get("warning_messages") or []), *messages]

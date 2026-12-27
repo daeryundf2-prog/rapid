@@ -19,6 +19,7 @@ from ..docs import (
     run_docs_search,
     write_result,
 )
+from ..evidence_state import EvidenceState, stable_state
 from ..extract import build_disabled_extract_payload, run_extract
 from ..files import run_files_scan
 from ..indicators import build_indicator_summary
@@ -162,8 +163,9 @@ def _run_triage_stages(
             **{f"artifacts_{kind}": payload for kind, payload in artifacts.payloads.items()},
         },
     )
+    evidence = _evidence_after(input_root, options, state)
     case_db_record = _run_persist_stage(
-        input_root, options, state, proof, stage_outputs, partial_kinds,
+        input_root, options, state, proof, evidence, stage_outputs, partial_kinds,
         expected_rows={
             "files": _listed_file_count(files_payload),
             "docs": len(docs_payload["candidates"]),
@@ -205,6 +207,7 @@ def _run_triage_stages(
             timeline=timeline_payload,
             indicators=indicators_payload,
             case_db_record=case_db_record,
+            evidence_state=evidence,
             extra_steps=[*([carve_step] if carve_step is not None else []), triage_step, derived_step],
         ),
         memory_cap_stage_checks=memory_cap_stage_checks,
@@ -768,11 +771,18 @@ def _run_indicators_stage(
     return payload
 
 
+def _evidence_after(input_root: InputRoot, options: RunOptions, state: StageState) -> EvidenceState:
+    """The state of the evidence that every output of this run was made from."""
+    with state.reporting("persist"):
+        return stable_state(options.evidence_state, Path(input_root.source_path)).of_part(input_root.kind, input_root.source_path, options.image_partition)
+
+
 def _run_persist_stage(
     input_root: InputRoot,
     options: RunOptions,
     state: StageState,
     proof: InputProof,
+    evidence: EvidenceState,
     stage_outputs: Mapping[str, Path],
     partial_kinds: Sequence[str],
     *,
@@ -797,7 +807,7 @@ def _run_persist_stage(
             root=str(input_root.root_path),
             run_id=progress.run_id,
             input_fingerprint=str(proof.fingerprint["fingerprint"]),
-            same_evidence=not proof.changed,
+            evidence=evidence,
             docs_reused="docs" in state.reused_outputs,
             source={"type": input_root.kind, "analysis_root": str(input_root.root_path)},
             docs_text_spool=paths.docs_text_spool,

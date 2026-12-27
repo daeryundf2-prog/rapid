@@ -82,6 +82,8 @@ def result_rows(output: Path) -> dict[str, object]:
         else:
             found[name] = path.stat().st_size
     found["rapidtriage-run-summary.json"]["case_db"].pop("size_bytes")  # type: ignore[index]
+    # WHY: provenance: the mark of the output files covers the time at which each was written.
+    found["rapidtriage-run-summary.json"]["evidence_state"].pop("outputs_id")  # type: ignore[index]
     with closing(sqlite3.connect(output / "rapidtriage-case.db")) as connection:
         latest = connection.execute("SELECT MAX(id) FROM evidence_source").fetchone()[0]
         for (table,) in connection.execute("SELECT name FROM sqlite_master WHERE type = 'table'").fetchall():

@@ -16,6 +16,7 @@ from fastapi import HTTPException
 
 from ...core.artifact_profiles import expand_profile, read_artifact_output_head
 from ...core.case_db.constants import ANALYSIS_ROW_TARGET
+from ...core.case_db.earlier_decisions import earlier_targets
 from ...core.case_db.helpers import (
     SHARED_DETAILS_KEY,
     parse_json_object,
@@ -102,7 +103,7 @@ def analysis_row_entries(output_dir: Path | None, target_ids: Iterable[str]) -> 
     return result
 
 
-def _mark_entry(row: Sequence[object]) -> dict[str, object]:
+def mark_entry(row: Sequence[object]) -> dict[str, object]:
     """One ``review_mark`` row as the board lists it, before its locator is known."""
     try:
         tags = json.loads(str(row[4] or "[]"))
@@ -130,7 +131,7 @@ def _mark_entry(row: Sequence[object]) -> dict[str, object]:
     }
 
 
-def _row_title(entry: Mapping[str, object], data: Mapping[str, object]) -> str:
+def row_title(entry: Mapping[str, object], data: Mapping[str, object]) -> str:
     """The stored title of an artifact without its type code; a stored path is shortened, so its file is named instead."""
     text = str(entry["title"]).removeprefix(str(data.get("artifact_type") or "")).lstrip(": ")
     if "\\" in text or "/" in text:
@@ -156,13 +157,16 @@ def review_map_entries(
     (``version``: a write sends it back as ``expected_version``; F14).
     """
     index = index or RunLocatorIndex(connection, case_id, outputs, output_dir=output_dir)
+    # WHY: evidence: a mark on earlier results is listed apart (GET /api/runs/{id}/earlier-decisions), never on the board.
+    apart = json.dumps([f"{kind}:{row_id}" for kind, row_id in earlier_targets(connection, case_id, index.evidence_source_id)])
     rows = connection.execute(
         "SELECT citation_id, target_type, target_id, status, tags_json, note, include_in_report, updated_at, "
         f"reviewer, created_at, {verdict_select_sql(connection)}, "
         "(SELECT COALESCE(MAX(h.version), 0) FROM review_mark_history h WHERE h.case_id = review_mark.case_id "
         "AND h.target_type = review_mark.target_type AND h.target_id = review_mark.target_id) "
-        f"FROM review_mark WHERE case_id = ? AND {ACTIVE_MARK_SQL} ORDER BY updated_at DESC, id DESC LIMIT ?",
-        (case_id, limit + 1),
+        f"FROM review_mark WHERE case_id = ? AND {ACTIVE_MARK_SQL} "
+        "AND target_type || ':' || target_id NOT IN (SELECT value FROM json_each(?)) ORDER BY updated_at DESC, id DESC LIMIT ?",
+        (case_id, apart, limit + 1),
     ).fetchall()
     truncated = len(rows) > limit
     entries: list[dict[str, object]] = []
@@ -170,7 +174,7 @@ def review_map_entries(
     artifact_columns: str | None = None
     templates = {}
     for row in rows[:limit]:
-        entry = _mark_entry(row)
+        entry = mark_entry(row)
         target_type, target_id = str(row[1]), str(row[2])
         # The current verdict came from a Z write: the board says what it undid (re-review P2).
         undo = verdict_undo(connection, case_id, target_type, target_id)
@@ -206,7 +210,7 @@ def review_map_entries(
                 if record is not None:
                     data = parse_json_object(artifact_row_data_json(record))
                     title, time = record_heading(data, str(entry["kind"]))
-                    entry["title"] = title or _row_title(entry, data)
+                    entry["title"] = title or row_title(entry, data)
                     entry["timestamp"] = entry["timestamp"] or str(data.get("timestamp") or "") or time
                     if project:
                         name = "artifacts_" + str(entry["kind"])

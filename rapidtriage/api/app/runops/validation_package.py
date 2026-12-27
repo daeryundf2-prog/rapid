@@ -36,7 +36,7 @@ def build_run_validation_package(store: RunJobStore, run_id: str) -> dict[str, o
     generated_at = dt.datetime.now(dt.timezone.utc).isoformat()
     source_integrity = build_run_validation_source_integrity(summary)
     output_hashes = build_run_validation_output_hashes(summary, output_dir=output_dir)
-    review_status = build_run_validation_review_status(case_path)
+    review_status = build_run_validation_review_status(case_path, summary)
     warning_inventory = build_run_validation_warning_inventory(summary)
     diff_inventory = build_run_validation_diff_inventory(summary)
     diff_attached = bool(diff_inventory.get("attached"))

@@ -41,6 +41,13 @@ status: ("unreviewed" | "relevant" | "needs-review" | "not-relevant" | "excluded
 include_in_report: boolean
 reviewed_at: (string | null)
 }
+earlier?: {
+reason: string
+at: string
+answer?: "set-aside"
+answered_by?: string
+answered_at?: string
+}
 review_history?: {
 action: ("created" | "updated")
 at: string
@@ -61,6 +68,7 @@ pointer: string
 root: (string | null)
 stable_key: string
 row_sha256?: string
+output_content?: string
 /**
  * Set when the bookmark stands for a case-DB review mark (submission view of the run's review marks)
  */

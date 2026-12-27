@@ -27,6 +27,7 @@ from ...core.artifact_domains import (
     DOMAIN_LABELS,
     artifact_type_domain,
 )
+from ...core.case import CaseBookmarkError
 from ...core.eventlog_channels import (
     CHANNEL_COUNTS_KEY,
     CHANNEL_OVERFLOW_KEY,
@@ -36,6 +37,7 @@ from ...core.eventlog_channels import (
     channel_group_nodes,
 )
 from ...core.jobs import RunJobStore, read_output_json
+from ...core.review_submission import present_case
 from ...core.run.plan import plan_counts_brief
 from .analyses import ANALYSIS_RUNNER
 from .artifact_filter import record_field_value
@@ -373,11 +375,10 @@ def _case_bookmark_count(store: RunJobStore, run_id: str) -> int:
     if case_path is None or not case_path.exists():
         return 0
     try:
-        payload = json.loads(case_path.read_text(encoding="utf-8"))
-    except (OSError, json.JSONDecodeError):
+        payload = present_case(case_path, get_job(store, run_id).summary or {})
+    except (OSError, ValueError, CaseBookmarkError):
         return 0
-    bookmarks = payload.get("bookmarks") if isinstance(payload, dict) else None
-    return len(bookmarks) if isinstance(bookmarks, list) else 0
+    return len(payload["bookmarks"])  # type: ignore[arg-type]
 
 
 LIVE_MESSAGE = "처리 작업 진행 중 · 완료된 그룹만 표시 · 검색/타임라인은 마무리 후"

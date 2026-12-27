@@ -43,13 +43,14 @@ _ListedFile = tuple[Path, int, int, float, str]
 RUN_EVIDENCE_IDENTITY_PROFILE_VERSION = "run-evidence-identity-v1"
 
 
-def build_run_evidence_identity(source_path: str, *, input_kind: str, scan_root: Path) -> dict[str, object]:
+def build_run_evidence_identity(source_path: str, *, input_kind: str, scan_root: Path, source_state: str = "") -> dict[str, object]:
     """Which evidence a run read: the analyst's input path, its kind and the scanned root.
 
     An image/archive input also records the container file's size and
     mtime (its extracted tree lives under the output directory, so the scan
     root alone would not tell two images apart); an E01 or raw image records
-    those of every file of its set.
+    those of every file of its set, and ``source_state`` (:mod:`...evidence_state`), which also tells an image
+    that was written to at the same size and time.
     """
     source = Path(source_path).expanduser()
     try:
@@ -67,6 +68,8 @@ def build_run_evidence_identity(source_path: str, *, input_kind: str, scan_root:
             stat = resolved.stat()
             identity["source_size_bytes"] = stat.st_size
             identity["source_mtime_ns"] = int(stat.st_mtime_ns)
+            if source_state:
+                identity["source_state"] = source_state
             if parts := _image_parts(resolved):
                 identity["source_parts"] = [[path.name, info.st_size, int(info.st_mtime_ns)] for path in parts for info in (path.stat(),)]
     except OSError:

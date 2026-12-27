@@ -15,7 +15,11 @@ cannot be told apart is not carried and is listed with the reason in
 from __future__ import annotations
 
 from ..case import source_row_sha256
-from .carry import carry_review_decisions
+from .carry import (
+    carry_review_decisions,
+    not_carried_by_replay,
+    original_outputs_id,
+)
 from .case_db_marks import _carry_case_db_marks
 from .case_memory import _carry_case_memory
 from .comparison import ADDED_PROVENANCE_DETAIL_KEYS
@@ -32,5 +36,7 @@ __all__ = [
     "_carry_case_memory",
     "_find_row",
     "carry_review_decisions",
+    "not_carried_by_replay",
+    "original_outputs_id",
     "source_row_sha256",
 ]

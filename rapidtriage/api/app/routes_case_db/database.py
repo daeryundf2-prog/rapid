@@ -6,18 +6,21 @@ import json
 import sqlite3
 import threading
 import weakref
-from collections.abc import Callable
+from collections.abc import Callable, Mapping
 from dataclasses import asdict
 from pathlib import Path
 
 from fastapi import APIRouter, HTTPException
 
+from ....core.case import CaseBookmarkError
 from ....core.case_db import ACTIVE_MARK_SQL, CaseDatabase, CaseDatabaseError
+from ....core.case_db.earlier_decisions import earlier_targets
 from ....core.case_db.given_case_id import stored_case_id
 from ....core.case_db.run_attribution import run_is_imported
 from ....core.case_db.run_case import find_run_case
-from ....core.case_db.run_locator import canonical_run_case
+from ....core.case_db.run_locator import RunLocatorIndex, canonical_run_case
 from ....core.jobs import RunJobStore
+from ....core.review_submission import present_case
 from ....core.search import SearchError
 from ....core.submission import bookmark_in_report
 from ..finished_runs import get_finished_job
@@ -34,7 +37,7 @@ from ..models import (
 from ..present_outputs import run_outputs_id
 
 
-def _mark_counts(database_path: Path, case_id: str) -> tuple[dict[str, int], int, int]:
+def _mark_counts(database_path: Path, case_id: str, outputs: object, output_dir: Path) -> tuple[dict[str, int], int, int]:
     """``(marks by status, marks in the report, cleared marks)``; all zero when the DB cannot be read."""
     by_status: dict[str, int] = {}
     in_report = 0
@@ -42,12 +45,17 @@ def _mark_counts(database_path: Path, case_id: str) -> tuple[dict[str, int], int
     try:
         connection = sqlite3.connect(f"{database_path.as_uri()}?mode=ro", uri=True)
         try:
+            connection.row_factory = sqlite3.Row
             # Cleared marks (back to defaults) stay in the DB for the audit
             # trail but are not review items: counted apart, never in by_status.
+            present = RunLocatorIndex(connection, case_id, outputs if isinstance(outputs, dict) else {}, output_dir=output_dir).evidence_source_id
+            # WHY: evidence: marks on earlier results are not on these rows; GET /api/runs/{id}/earlier-decisions counts them.
+            apart = json.dumps([f"{kind}:{row_id}" for kind, row_id in earlier_targets(connection, case_id, present)])
             for status, include, active, count in connection.execute(
                 f"SELECT status, include_in_report, {ACTIVE_MARK_SQL} AS active, COUNT(*) FROM review_mark "
-                "WHERE case_id = ? GROUP BY status, include_in_report, active",
-                (case_id,),
+                "WHERE case_id = ? AND target_type || ':' || target_id NOT IN (SELECT value FROM json_each(?)) "
+                "GROUP BY status, include_in_report, active",
+                (case_id, apart),
             ):
                 if not active:
                     cleared += int(count)
@@ -62,18 +70,15 @@ def _mark_counts(database_path: Path, case_id: str) -> tuple[dict[str, int], int
     return by_status, in_report, cleared
 
 
-def _bookmark_counts(case_json: Path) -> tuple[int, int]:
+def _bookmark_counts(case_json: Path, summary: Mapping[str, object]) -> tuple[int, int]:
     """``(bookmarks, bookmarks in the report)`` of the case JSON; zero when it is missing or unreadable."""
     if not case_json.is_file():
         return 0, 0
     try:
-        payload = json.loads(case_json.read_text(encoding="utf-8"))
-    except (OSError, json.JSONDecodeError):
+        items = [item for item in present_case(case_json, summary)["bookmarks"] if isinstance(item, dict)]  # type: ignore[attr-defined]
+    except (OSError, ValueError, CaseBookmarkError):
         return 0, 0
-    items = payload.get("bookmarks") if isinstance(payload, dict) else None
-    if not isinstance(items, list):
-        return 0, 0
-    return len(items), sum(1 for item in items if isinstance(item, dict) and bookmark_in_report(item))
+    return len(items), sum(1 for item in items if bookmark_in_report(item))
 
 
 def review_counts(store: RunJobStore, run_id: str) -> dict[str, object]:
@@ -83,8 +88,8 @@ def review_counts(store: RunJobStore, run_id: str) -> dict[str, object]:
     found = find_run_case(job.summary, run_id)
     database_path, case_id = found.database, found.case_id
     db_exists = database_path.is_file()
-    by_status, db_include, cleared = _mark_counts(database_path, case_id) if db_exists else ({}, 0, 0)
-    bookmarks, bookmarks_in_report = _bookmark_counts(output_dir / "rapidtriage-case.json")
+    by_status, db_include, cleared = _mark_counts(database_path, case_id, job.summary.get("outputs"), output_dir) if db_exists else ({}, 0, 0)
+    bookmarks, bookmarks_in_report = _bookmark_counts(output_dir / "rapidtriage-case.json", job.summary)
     return {
         "command": "case-db.review-counts",
         "run_id": run_id,

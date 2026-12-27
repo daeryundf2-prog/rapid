@@ -13,9 +13,15 @@ from rapidtriage.core import case
 from rapidtriage.core.artifact_profiles import hoist_constant_blocks
 from rapidtriage.core.case_db import CaseDatabase, run_search_rows
 from rapidtriage.core.case_db.audit_trail.audit_chain import build_audit_integrity_chain
+from rapidtriage.core.case_db.earlier_decisions import EVIDENCE_CHANGED
 from rapidtriage.core.case_db.helpers import SHARED_DETAILS_KEY
 from rapidtriage.core.case_db.run_locator import RunLocatorIndex
 from rapidtriage.core.case_db.schema import encode_artifact_data
+from rapidtriage.core.evidence_state import (
+    CHANGED_DURING_RUN,
+    NO_STATE,
+    EvidenceState,
+)
 from rapidtriage.core.evidence_text import json_text
 from rapidtriage.core.run.persist import (
     CASE_DB_FILE_NAME,
@@ -65,6 +71,7 @@ class ResumeReviewLinkTests(unittest.TestCase):
             ("artifacts_browser", {"command": "artifacts", "artifacts": rows, "artifact_type_profiles": profiles}),
         ):
             Path(self.outputs[name]).write_text(json.dumps(payload), encoding="utf-8")
+        options.setdefault("evidence", EvidenceState("unchanged"))
         record = build_run_case_db(self.output_dir, self.outputs, root="C:/", input_fingerprint="same", **options)
         self.assertEqual(record["status"], "completed", record.get("error"))
         return record
@@ -230,13 +237,33 @@ class ResumeReviewLinkTests(unittest.TestCase):
         self.assertEqual({(item["target_type"], item["target_id"]) for item in record["review_marks"]["not_linked"]}, {gone, copied})
         self.assertEqual([self.row_of(gone), self.row_of(copied)], [None, None])
 
-    def test_changed_evidence_does_not_pass_a_verdict_to_new_content(self) -> None:
-        self.persist()
-        changed, same = self.mark("files", "/candidates/1"), self.mark("files", "/candidates/2")
-        self.files[1] = {**self.files[1], "size": 999}
-        record = self.persist(same_evidence=False)
-        self.assertEqual([(item["target_type"], item["target_id"]) for item in record["review_marks"]["not_linked"]], [changed])
-        self.assertEqual(self.row_of(same), self.files[2])
+    def test_no_verdict_or_bookmark_goes_along_without_proof_of_the_same_evidence(self) -> None:
+        same = EvidenceState("unchanged")
+        cases = (
+            (same, EvidenceState("other"), EVIDENCE_CHANGED), (NO_STATE, same, NO_STATE.reason),
+            (same, EvidenceState("", CHANGED_DURING_RUN), CHANGED_DURING_RUN), (NO_STATE, NO_STATE, NO_STATE.reason),
+        )
+        for before, now, reason in cases:
+            with self.subTest(before=before, now=now):
+                self.setUp()
+                self.persist(evidence=before)
+                targets = [self.mark("files", "/candidates/1"), self.mark("timeline", "/events/1")]
+                case_json = self.output_dir / "rapidtriage-case.json"
+                with mock.patch.object(case, "load_source_payload", read_json):
+                    case.save_case_payload(case_json, case.create_or_update_case_payload(case_json, source_path=Path(self.outputs["files"]), source_pointer="/candidates/3"))
+                decisions = self.decisions()
+                # WHY: evidence: the outputs are the same byte for byte, so nothing but the state tells the evidence apart.
+                record = self.persist(evidence=now)
+                self.assertNotIn("reused", record)
+                self.assertEqual(
+                    sorted((item["target_type"], item["target_id"], item["reason"]) for item in record["review_marks"]["not_linked"]),
+                    sorted((*target, reason) for target in targets),
+                )
+                self.assertEqual([self.row_of(target) for target in targets], [None, None])
+                self.assertEqual(self.decisions(), decisions)
+                self.assertEqual([item["reason"] for item in record["bookmarks"]["not_moved"]], [reason])
+                (bookmark,) = read_json(case_json)["bookmarks"]
+                self.assertEqual(bookmark["earlier"]["reason"], reason)
 
     def use_names_that_are_not_valid_unicode(self) -> None:
         names = [*NAMES, DOCX]

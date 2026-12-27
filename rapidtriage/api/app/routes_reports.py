@@ -37,8 +37,10 @@ from ...core.case_report import (
     write_case_report_exports,
 )
 from ...core.jobs import RunJobStore
+from ...core.moved_run import evidence_locator
 from ...core.report_run_record import load_run_audit
-from ...core.submission import REPORT_MAX_ITEMS
+from ...core.review_submission import split_earlier
+from ...core.submission import REPORT_MAX_ITEMS, bookmarks_here
 from .analyses import ACTIVE_STATUSES, ANALYSIS_RUNNER, public_state, run_scope
 from .analysis_kinds import ARTIFACT_EXPORT_KIND
 from .case_workspace import CaseWorkspace
@@ -333,7 +335,8 @@ def _register_submission_routes(router: APIRouter, store: RunJobStore) -> None:
         if not case_path.is_file():
             return {"exists": False, "case_path": str(case_path), "case": None}
         try:
-            return {"exists": True, "case_path": str(case_path), "case": load_case_payload(case_path)}
+            case = bookmarks_here(load_case_payload(case_path), evidence_locator(get_job(store, run_id).summary or {}))
+            return {"exists": True, "case_path": str(case_path), "case": split_earlier(case)}
         except CaseBookmarkError as exc:
             raise HTTPException(status_code=409, detail=str(exc))
 

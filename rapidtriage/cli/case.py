@@ -10,11 +10,11 @@ from ..core.audit import audit_path_for, write_audit_record
 from ..core.backup import BackupError, build_case_backup, restore_case_backup
 from ..core.bundle import BundleError, build_submission_bundle
 from ..core.case import (
-        CaseBookmarkError,
-        case_json_lock,
-        create_or_update_case_payload,
-        load_case_payload,
-        save_case_payload,
+    CaseBookmarkError,
+    case_json_lock,
+    create_or_update_case_payload,
+    load_case_payload,
+    save_case_payload,
 )
 from ..core.case_catalog import CaseCatalog, CaseCatalogError
 from ..core.case_db import CaseDatabaseError, open_case_database
@@ -27,11 +27,14 @@ from ..core.cross_case import (
 )
 from ..core.docs import write_result
 from ..core.keyword_packs import KeywordPackError, resolve_keyword_packs
+from ..core.moved_run import evidence_locator
 from ..core.report_number_check import check_report_numbers
 from ..core.report_run_record import load_run_records
+from ..core.review_submission import split_earlier
 from ..core.run import RunModeError
 from ..core.run_summary_file import RUN_SUMMARY_NAME
 from ..core.sample_case import SampleCaseError, create_sample_case, run_sample_workflow
+from ..core.submission import bookmarks_here
 from .helpers import (
     build_source_read_review_note,
     load_source_read_review_package,
@@ -618,6 +621,9 @@ def handle_report_numbers(args: argparse.Namespace, parser: argparse.ArgumentPar
             }
         except (OSError, ValueError) as exc:
             parser.error(str(exc))
+        if isinstance(records.get("case"), dict) and isinstance(records["case"].get("bookmarks"), list):
+            # WHY: evidence: a report counts only the decisions on the present results.
+            records["case"] = split_earlier(bookmarks_here(records["case"], evidence_locator(records.get("run_summary") or {})))
         result = check_report_numbers(markdown, records)
         if args.json:
             print_json(result)

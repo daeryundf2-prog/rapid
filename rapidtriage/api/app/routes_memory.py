@@ -45,6 +45,7 @@ from ...core.case_db.case_memory import (
     validate_draft,
     write_entries,
 )
+from ...core.case_db.earlier_decisions import not_attached
 from ...core.case_db.run_locator import RunLocatorIndex, canonical_run_case
 from ...core.jobs import UNCONFINED_IMPORT_MESSAGE, RunJobStore, is_unconfined_import
 from .case_workspace import CaseWorkspace
@@ -160,6 +161,7 @@ def read_memory_entry(store: RunJobStore, run_id: str, citation_id: str, *, veri
         try:
             entry = get_entry(connection, case_id, citation_id)
             tampered = integrity_warnings(connection, case_id, citation_id) if verify else []
+            apart = not_attached(connection, case_id) if verify else set()
         except CaseMemoryError as exc:
             raise memory_http_error(exc) from exc
     payload: dict[str, object] = {"command": "memory.get", "run_id": run_id, "case_id": case_id, **entry}
@@ -170,6 +172,8 @@ def read_memory_entry(store: RunJobStore, run_id: str, citation_id: str, *, veri
             source["row_check"] = check_source(rows, source)
             if source["row_check"]["status"] != "ok":
                 warnings.append({"locator": source["locator"], "type": source["row_check"]["status"]})
+            if (source["target_type"], source["target_id"]) in apart:
+                warnings.append({"locator": source["locator"], "type": "earlier-results"})
             if source["verdict_changed"]:
                 warnings.append(
                     {"locator": source["locator"], "type": "verdict-changed", "was": source["verdict_status"] or "unreviewed",

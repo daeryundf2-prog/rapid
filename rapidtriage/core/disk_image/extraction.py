@@ -238,7 +238,8 @@ class DiskImageExtractionResult:
         }
 
 
-def raw_image_source_signature(image_paths: Sequence[Path]) -> dict[str, object]:
+def raw_image_source_signature(image_paths: Sequence[Path], source_state: str = "") -> dict[str, object]:
+    """Path, size and time of the image files, and the state of the evidence (:mod:`..evidence_state`) when a run names it."""
     return {
         "profile_version": "raw-image-source-signature-v2",
         "parts": [
@@ -246,6 +247,7 @@ def raw_image_source_signature(image_paths: Sequence[Path]) -> dict[str, object]
                 "path": str(path),
                 "size": path.stat().st_size,
                 "mtime_ns": path.stat().st_mtime_ns,
+                **({"evidence_state": source_state} if source_state else {}),
             }
             for path in image_paths
         ],
@@ -254,7 +256,7 @@ def raw_image_source_signature(image_paths: Sequence[Path]) -> dict[str, object]
 
 
 def claim_raw_extraction_folder(
-    stage: Path, signed_paths: Sequence[Path], *, partition_start_sector: int | None = None, former_path: Path | None = None
+    stage: Path, signed_paths: Sequence[Path], *, partition_start_sector: int | None = None, former_path: Path | None = None, source_state: str = "",
 ) -> list[str]:
     """:func:`claim_extraction_folder` for the image that ``signed_paths`` identify."""
     checkpoint = load_e01_stage_checkpoint(stage / RAW_IMAGE_STAGE_STATUS_NAME)
@@ -264,7 +266,7 @@ def claim_raw_extraction_folder(
             stage,
             stage / "filesystem",
             checkpoint,
-            raw_image_source_signature(signed_paths),
+            raw_image_source_signature(signed_paths, source_state),
             other_partition=partition_start_sector is not None and partition_start_sector != (recorded or 0),
             former_path=former_path,
         )
@@ -360,6 +362,7 @@ def extract_raw_image_to_directory(
     partition_start_sector: int | None = None,
     on_progress: ExtractProgress | None = None,
     signed_paths: Sequence[Path] | None = None,
+    source_state: str = "",
 ) -> DiskImageExtractionResult:
     """Recover one partition with Sleuth Kit, or with the built-in readers where it is not installed or
     the image is a UDF or ISO 9660 disc.
@@ -391,11 +394,11 @@ def extract_raw_image_to_directory(
     split_part_warnings = tuple(split_set_profile["warnings"])
     stage = stage_dir.expanduser().resolve()
     signed = tuple(signed_paths or image_paths)
-    set_aside = claim_raw_extraction_folder(stage, signed, partition_start_sector=partition_start_sector)
+    set_aside = claim_raw_extraction_folder(stage, signed, partition_start_sector=partition_start_sector, source_state=source_state)
     if set_aside:
         result = extract_raw_image_to_directory(
             image_path, stage_dir, runner=runner, stream_runner=stream_runner, tool_resolver=tool_resolver,
-            partition_start_sector=partition_start_sector, on_progress=on_progress, signed_paths=signed_paths,
+            partition_start_sector=partition_start_sector, on_progress=on_progress, signed_paths=signed_paths, source_state=source_state,
         )
         return replace(result, warnings=(*set_aside, *result.warnings))
     extract_dir = stage / "filesystem"
@@ -403,7 +406,7 @@ def extract_raw_image_to_directory(
     extract_dir.mkdir(parents=True, exist_ok=True)
 
     checkpoint_path = stage / RAW_IMAGE_STAGE_STATUS_NAME
-    source_signature = raw_image_source_signature(signed)
+    source_signature = raw_image_source_signature(signed, source_state)
     checkpoint = load_e01_stage_checkpoint(checkpoint_path)
     earlier_sector = int(str(checkpoint.get("partition_start_sector") or 0)) if holds_extracted_files(stage, extract_dir) else None
     resume_ready = raw_image_checkpoint_resume_ready(

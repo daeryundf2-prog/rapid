@@ -6,9 +6,10 @@ import json
 from collections.abc import Mapping
 from pathlib import Path
 
-from ....core.case import CaseBookmarkError, load_case_payload
+from ....core.case import CaseBookmarkError
 from ....core.hash_cache import compute_hashes_fresh
 from ....core.jobs import is_relative_to
+from ....core.review_submission import present_case
 from ..helpers import (
     dt_from_epoch,
     extract_external_command_history,
@@ -87,7 +88,7 @@ def build_run_validation_output_hashes(summary: Mapping[str, object], *, output_
     }
 
 
-def build_run_validation_review_status(case_path: Path) -> dict[str, object]:
+def build_run_validation_review_status(case_path: Path, run_summary: Mapping[str, object]) -> dict[str, object]:
     if not case_path.is_file():
         return {
             "exists": False,
@@ -98,7 +99,7 @@ def build_run_validation_review_status(case_path: Path) -> dict[str, object]:
             "limitations": ["case review file has not been created for this run"],
         }
     try:
-        case_payload = load_case_payload(case_path)
+        case_payload = present_case(case_path, run_summary)
     except (FileNotFoundError, CaseBookmarkError) as exc:
         return {
             "exists": False,

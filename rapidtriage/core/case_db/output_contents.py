@@ -52,6 +52,11 @@ def output_contents(outputs: Mapping[str, object]) -> dict[str, str]:
     return {name: _content(paths) for name, paths in row_files(outputs).items()}
 
 
+def output_mark(path: str) -> str:
+    """The mark of one row output."""
+    return output_contents({"files": path})["files"]
+
+
 def same_contents(imported: Mapping[str, str], present: Mapping[str, str]) -> bool:
     """Whether an import with these marks read every row output that is there now."""
     # WHY: evidence: a file that is gone shows no rows, so it cannot name a wrong one.

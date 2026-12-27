@@ -14,12 +14,17 @@ from ....core.case import CaseBookmarkError, build_empty_case_payload, load_case
 from ....core.case_db.case_memory import case_memory_markdown, case_memory_report
 from ....core.case_db.intake import CaseIntake
 from ....core.case_db.reading import CaseDatabaseUnreadableError
-from ....core.case_db.run_locator import canonical_run_case
+from ....core.case_db.run_locator import RunLocatorIndex, canonical_run_case
 from ....core.case_report import build_case_report_markdown, case_report_export_paths
 from ....core.jobs import RunJobStore
 from ....core.moved_run import evidence_locator
 from ....core.report_run_record import load_run_audit
-from ....core.review_submission import review_mark_bookmarks, with_review_marks
+from ....core.review_carryover import not_carried_by_replay
+from ....core.review_submission import (
+    review_mark_bookmarks,
+    split_earlier,
+    with_review_marks,
+)
 from ....core.source_handling import acquisition_records
 from ....core.submission import (
     bookmarks_here,
@@ -62,7 +67,7 @@ def unreadable_case_database(exc: CaseDatabaseUnreadableError) -> HTTPException:
 def load_run_review_payload(store: RunJobStore, run_id: str) -> dict[str, object]:
     """The run's review decisions as one case payload: the case-JSON bookmarks
     plus every active review mark of the run's canonical case DB (the V2
-    review board) — the payload every submission output reads, so the review
+    review board); the ones on earlier results are in ``earlier_decisions`` — the payload every submission output reads, so the review
     counts, the manifest, the report and the bundle name the same items.
     409 when the case DB cannot be read."""
     job = get_finished_job(store, run_id)
@@ -83,7 +88,9 @@ def load_run_review_payload(store: RunJobStore, run_id: str) -> dict[str, object
     except CaseDatabaseUnreadableError as exc:
         raise unreadable_case_database(exc) from exc
     payload = with_review_marks(case_payload, marks) if marks else case_payload
-    return bookmarks_here(payload, evidence_locator(job.summary))
+    payload = split_earlier(bookmarks_here(payload, evidence_locator(job.summary)))
+    waiting = [*payload.get("earlier_decisions", []), *not_carried_by_replay(served_run_output_dir(job))]  # type: ignore[misc]
+    return {**payload, "earlier_decisions": waiting} if waiting else payload
 
 
 def build_run_submission_manifest(
@@ -207,7 +214,10 @@ def run_case_memory_appendix(store: RunJobStore, run_id: str, summary: Mapping[s
         rows = RunRows(store, run_id, run_output_dir_or_none(get_job(store, run_id)))
         connection = sqlite3.connect(f"{database_path.as_uri()}?mode=ro", uri=True)
         try:
-            report = case_memory_report(connection, case_id, check_row=lambda source: check_source(rows, source))
+            connection.row_factory = sqlite3.Row
+            outputs = summary.get("outputs")
+            index = RunLocatorIndex(connection, case_id, outputs if isinstance(outputs, Mapping) else {}, output_dir=run_output_dir_or_none(get_job(store, run_id)))
+            report = case_memory_report(connection, case_id, check_row=lambda source: check_source(rows, source), present=index.evidence_source_id, locate=index.locate)
         except sqlite3.Error as exc:
             raise HTTPException(status_code=400, detail=f"케이스 DB를 읽을 수 없습니다: {exc}") from exc
         finally:

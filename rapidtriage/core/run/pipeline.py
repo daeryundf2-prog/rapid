@@ -12,6 +12,7 @@ from ...artifacts import clear_collect_cache
 from ...artifacts.media import MEDIA_HASH_PROFILES
 from .. import collection_index, telemetry
 from ..approved_inputs import FileIdentity
+from ..evidence_state import LIVE, OUTPUT_INSIDE, EvidenceState, evidence_state
 from ..files import (
     DEFAULT_KNOWN_GOOD_MAX_HASH_BYTES,
     MOBILE_INNER_DIR_NAME,
@@ -25,13 +26,19 @@ from ..files import (
     unregister_tool_output_dir,
 )
 from ..input_root import InputRoot
+from ..merged_results import start_reading_again
 from ..native_engines import collection_index_enabled
+from ..provider_progress import stage_control
 from ..rules import RuleSet
 from ..run_resources import collect_run_resources
 from ..wsl import warn_wsl_drive_paths
 from .constants import IMPLEMENTED_RUN_MODES, SUPPORTED_RUN_MODES
 from .feed_archive import archive_known_good_feeds
-from .input_preparation import image_extract_reporter, prepare_run_input_root
+from .input_preparation import (
+    image_extract_reporter,
+    prepare_run_input_root,
+    set_unproven_copy_aside,
+)
 from .memory import enforce_memory_cap, memory_cap_source, resolve_memory_cap_bytes
 from .output_check import BLOCK, check_run_output
 from .output_claim import OutputFolderBusy, claimed_output_dir
@@ -260,6 +267,12 @@ def run_triage_mode(
                 approved_inputs=approved_inputs, observed=feed_identities, skipped_links=feed_skipped_links,
             )
             extract_reporter = image_extract_reporter(progress)
+            if source_path.is_dir():
+                # WHY: evidence: earlier versions left hard links to evidence files in the folder; removing one moves the change time.
+                start_reading_again(output_dir)
+            evidence_before = _evidence_before(source_path, output_dir, progress, live=live_fingerprint_listing)
+            if not evidence_before.digest and not (resume and RunPaths(output_dir).fingerprint.is_file()):
+                set_unproven_copy_aside(output_dir)
             try:
                 input_root, image_result = prepare_run_input_root(
                     root,
@@ -269,6 +282,7 @@ def run_triage_mode(
                     e01_partition_start_sector=e01_partition_start_sector,
                     on_extract_progress=extract_reporter,
                     approved_inputs=approved_inputs,
+                    source_state=evidence_before.digest,
                 )
             finally:
                 # The last throttled-away update: the task ends on the recovered tree's real counts.
@@ -312,6 +326,8 @@ def run_triage_mode(
                         skip_tasks=plan["options"]["skip_tasks"],
                         e01_partition_start_sector=e01_partition_start_sector,
                         source_image=source_image,
+                        evidence_state=evidence_before,
+                        image_partition=getattr(image_result, "partition_start_sector", None),
                     ),
                     state=StageState(progress, record_memory_cap, RunPaths(output_dir)),
                     memory_cap_stage_checks=memory_cap_stage_checks,
@@ -327,6 +343,15 @@ def run_triage_mode(
         # The status follows plan.outcome (a cancel_all after the report stage started is rejected).
         progress.finish()
         return summary_payload
+
+
+def _evidence_before(source: Path, output_dir: Path, progress: RunProgress, *, live: bool) -> EvidenceState:
+    if live:
+        return EvidenceState("", LIVE)
+    if source.is_dir() and path_is_within(output_dir, source) and not inner_dir_pruned_below(source, output_dir):
+        return EvidenceState("", OUTPUT_INSIDE)
+    with stage_control(progress.cancel_checker("fingerprint"), progress.message_reporter("fingerprint")):
+        return evidence_state(source)
 
 
 @contextmanager
