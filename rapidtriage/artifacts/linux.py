@@ -25,7 +25,7 @@ from ._walk import sorted_evidence_files
 from .linux_accounts import shadow_accounts
 from .linux_login import collect_login_accounting
 from .linux_packages import apt_transactions, rpm_events
-from .linux_units import Unit, home_units, system_units, timer_details
+from .linux_units import Unit, home_units, in_root, system_units, timer_details
 from .windows.system_extras.ssh import b64_blob, parse_public_key_line
 
 PARSER_VERSION = "linux-system-v3"
@@ -102,7 +102,7 @@ class LinuxSystemArtifactsProvider:
         yield from isolated_rows(
             self.name, root / "etc" / "passwd", lambda: collect_linux_users(root), subject_ko="계정 목록(passwd)을"
         )
-        yield from collect_linux_homes(root, lambda home: collect_home_artifacts(root, home))
+        yield from collect_linux_homes(root, lambda home, user: collect_home_artifacts(root, home, user))
         for collector in (
             collect_auth_logs,
             collect_auditd_logs,
@@ -172,7 +172,7 @@ def collect_linux_users(root: Path) -> Iterable[ArtifactRecord]:
     passwd_path = root / "etc" / "passwd"
     if not passwd_path.is_file():
         yield from collect_linux_homes(
-            root, lambda home: [linux_user_record(home.name, str(home), "", "", source_path=home)]
+            root, lambda home, user: [linux_user_record(user, str(home), "", "", source_path=home)]
         )
         return
     source_hashes, lines = yield from hashed_text_lines(passwd_path)
@@ -264,37 +264,74 @@ def is_login_shell(shell: str) -> bool:
     return bool(shell) and shell.rsplit("/", 1)[-1] not in {"nologin", "false", "true", "sync", "shutdown", "halt"}
 
 
-def collect_linux_homes(root: Path, collect_home: Callable[[Path], Iterable[ArtifactRecord]]) -> Iterable[ArtifactRecord]:
-    """``collect_home`` rows of ``/home/*`` and ``/root``; an unreadable home gives one row and the next user follows."""
+def collect_linux_homes(root: Path, collect_home: Callable[[Path, str], Iterable[ArtifactRecord]]) -> Iterable[ArtifactRecord]:
+    """``collect_home(home, user)`` rows of ``/home/*``, ``/root`` and every other home that ``/etc/passwd`` names;
+    an unreadable home gives one row and the next user follows."""
     home_root = root / "home"
     provider = LinuxSystemArtifactsProvider.name
+    # WHY: evidence identity: a home that is an absolute link names a folder of the evidence, not of this machine.
+    names: dict[Path, str] = {}
+
+    def listed(entries: Iterable[Path]) -> list[Path]:
+        homes = []
+        for entry in entries:
+            if (home := in_root(root, entry)) is not None and home not in names:
+                names[home] = entry.name
+                homes.append(home)
+        return homes
+
     yield from collect_homes(
         provider,
         home_root,
-        lambda: sorted(home_root.iterdir(), key=lambda item: item.name.lower()) if home_root.is_dir() else (),
-        collect_home,
+        lambda: listed(sorted(home_root.iterdir(), key=lambda item: item.name.lower()) if home_root.is_dir() else ()),
+        lambda home: collect_home(home, names[home]),
     )
-    yield from collect_homes(provider, root, lambda: (root / "root",), collect_home)
+    yield from collect_homes(provider, root, lambda: listed((root / "root",)), lambda home: collect_home(home, names[home]))
+    # WHY: evidence completeness: a service account (www-data in /var/www, postgres in /var/lib/postgresql) keeps its
+    # shell history, SSH keys and user units in the home passwd(5) names.
+    for user, home in passwd_homes(root):
+        if home not in names:
+            names[home] = user
+            yield from collect_homes(provider, root, lambda home=home: (home,), lambda found, user=user: collect_home(found, user))
 
 
-def collect_home_artifacts(root: Path, user_root: Path) -> Iterable[ArtifactRecord]:
+def passwd_homes(root: Path) -> list[tuple[str, Path]]:
+    """``(user, home)`` of every ``/etc/passwd`` line whose home is a folder of the evidence, links followed inside it.
+
+    An unreadable passwd gives none here; the account inventory reports it."""
+    passwd = in_root(root, root / "etc" / "passwd")
+    try:
+        text = passwd.read_bytes()[:MAX_TEXT_BYTES].decode("utf-8", errors="replace") if passwd is not None else ""
+    except OSError:
+        return []
+    homes = []
+    for line in text.splitlines():
+        parts = line.split(":")
+        if len(parts) >= 7 and not line.startswith("#") and parts[5].startswith("/"):
+            home = in_root(root, root.joinpath(*Path(parts[5]).parts[1:]))
+            if home is not None and home.is_dir():
+                homes.append((parts[0], home))
+    return homes
+
+
+def collect_home_artifacts(root: Path, user_root: Path, user: str) -> Iterable[ArtifactRecord]:
     provider = LinuxSystemArtifactsProvider.name
-    yield from isolated_rows(provider, user_root, lambda: collect_shell_history(user_root), subject_ko="셸 명령 기록을")
-    yield from isolated_rows(provider, user_root / ".ssh", lambda: collect_ssh_artifacts(user_root), subject_ko="SSH 파일을")
+    yield from isolated_rows(provider, user_root, lambda: collect_shell_history(user_root, user), subject_ko="셸 명령 기록을")
+    yield from isolated_rows(provider, user_root / ".ssh", lambda: collect_ssh_artifacts(user_root, user), subject_ko="SSH 파일을")
     yield from isolated_rows(
         provider,
         user_root,
-        lambda: unit_records("user", user_root.name, home_units(root, user_root)),
+        lambda: unit_records("user", user, home_units(root, user_root)),
         subject_ko="사용자 systemd 설정을",
     )
 
 
-def collect_shell_history(user_root: Path) -> Iterable[ArtifactRecord]:
+def collect_shell_history(user_root: Path, user: str) -> Iterable[ArtifactRecord]:
     for name in SHELL_HISTORY_NAMES:
         path = user_root / name
         if not path.is_file():
             continue
-        source_hashes, rows = yield from shell_history_rows(path, name, user_root.name)
+        source_hashes, rows = yield from shell_history_rows(path, name, user)
         for row in rows:
             yield source_record("linux-shell-history", path, source_hashes, row, artifact_type="linux-shell-history")
 
@@ -356,7 +393,7 @@ def parse_shell_history_line(line: str) -> tuple[str, str]:
     return line.strip(), ""
 
 
-def collect_ssh_artifacts(user_root: Path) -> Iterable[ArtifactRecord]:
+def collect_ssh_artifacts(user_root: Path, user: str) -> Iterable[ArtifactRecord]:
     ssh_dir = user_root / ".ssh"
     if not ssh_dir.is_dir():
         return
@@ -376,7 +413,7 @@ def collect_ssh_artifacts(user_root: Path) -> Iterable[ArtifactRecord]:
                 source_hashes,
                 {
                     **line_locator(index),
-                    "user": user_root.name,
+                    "user": user,
                     **parsed,
                     "risk_flags": ssh_key_risk_flags(parsed),
                 },
@@ -400,7 +437,7 @@ def collect_ssh_artifacts(user_root: Path) -> Iterable[ArtifactRecord]:
                 source_hashes,
                 {
                     **line_locator(index),
-                    "user": user_root.name,
+                    "user": user,
                     "host_pattern": parts[0] if parts else "",
                     "marker": marker,
                     "key_type": key["key_type"],

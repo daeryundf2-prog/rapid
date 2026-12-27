@@ -1209,6 +1209,9 @@
 - An account with two lines in `/etc/shadow` shows the first one, which is the one a login uses (glibc, pam_unix),
   not the last: an empty password followed by a locked line is `empty` with `login-without-password`. The later
   lines are named in `shadow_duplicate_lines` with the flag `duplicate-shadow-entry`.
+- The Linux collector reads the shell history, SSH keys and user systemd units of every home that `/etc/passwd`
+  names (`www-data` in `/var/www`, a database account in `/var/lib/…`), not only of `/home/*` and `/root`; their
+  rows carry the account name. A home that is an absolute link is followed inside the evidence.
 - What is not known is no longer shown as known. Event records of a log with a damaged file signature are
   `활성 여부 미상` in the timeline and the report, not recovered or inactive records. The viewer shows a file
   with a very long path with the times of the evidence, not with the time its copy was recovered. A deleted
