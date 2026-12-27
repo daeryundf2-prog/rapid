@@ -301,12 +301,16 @@ class LivePhotoOrphan(Rule):
     selector = IMAGES
     needs = "file-listing"
 
+    def missing_input(self, ctx: FlagContext) -> str:
+        """The listing counts as given when it is complete and holds HEIC/MOV files, landmark folders or not."""
+        return "" if ctx.shared.get("live_photo_paths") else super().missing_input(ctx)
+
     def apply(self, row: RowView, ctx: FlagContext) -> RuleResult | None:
-        if not ctx.file_paths_known or extension(row.path()) not in {"heic", "heif"}:
+        listed = ctx.shared.get("live_photo_paths")
+        if not listed or extension(row.path()) not in {"heic", "heif"}:
             return None
         # WHY: evidence paths of a phone extraction have no volume landmark folder, so the listing's
         # volume-relative keys never hold them; the row and the listing share the host path instead.
-        listed = ctx.shared.get("live_photo_paths") or set()
         key = shortcut_key(row.path())
         if key not in listed:
             return None

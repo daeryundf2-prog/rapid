@@ -28,6 +28,8 @@ ADMIN_GROUP_SIDS = frozenset({"S-1-5-32-544"})
 ADMIN_GROUP_NAMES = frozenset({"administrators", "관리자", "domain admins", "enterprise admins"})
 TASK = select(types={"task-scheduler-task"})
 _MINUTE_REPETITION = re.compile(r"PT(\d+)M\b", re.IGNORECASE)
+# WHY: format of a task command line: an argument is a quoted string or a run without blanks or rundll32's entry-point comma.
+_ARGUMENT = re.compile(r'"[^"]*"|[^\s,"]+')
 
 
 @register("accounts.new_account")
@@ -88,8 +90,9 @@ class TaskSuspicious(Rule):
         ) or row.text("command_line", "action_preview")
         reasons = suspicious_command(command, PERSISTENCE_MARKERS) if command else []
         builtin = _builtin_task(row.text("task_uri"), command)
-        if builtin and "http" not in command.lower():
-            # WHY: evidence of stock Windows 10/11 tasks (Autochk\Proxy, StartupAppTask): rundll32 from System32.
+        if builtin and "http" not in command.lower() and _system_arguments(command):
+            # WHY: evidence of stock Windows 10/11 tasks (Autochk\Proxy, StartupAppTask): System32 rundll32 loading a
+            # DLL by bare name; a DLL in ProgramData, a user folder or a UNC share keeps the LOLBin reason.
             reasons = [reason for reason in reasons if not reason.startswith("LOLBin")]
         hidden = row.flag("hidden") is True
         minutes = [int(value) for value in _MINUTE_REPETITION.findall(_repetition_text(row.get("trigger_details", "trigger_types")))]
@@ -126,6 +129,12 @@ def _builtin_task(uri: str, command: str) -> bool:
     if not uri.replace("/", "\\").lower().startswith("\\microsoft\\windows\\"):
         return False
     return not command or under_system_dir(command)
+
+
+def _system_arguments(command: str) -> bool:
+    """Every path among the program's arguments is under Windows / Program Files (a bare ``acproxy.dll`` is loaded from there)."""
+    arguments = [token.strip('"') for token in _ARGUMENT.findall(command)][1:]
+    return all(under_system_dir(token) for token in arguments if "\\" in token or "/" in token[1:])
 
 
 def _task_key(value: str) -> str:

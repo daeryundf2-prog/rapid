@@ -108,7 +108,11 @@ def build_email_attachment_package(
     elif attachment_index == cut_attachment_index(source):
         # WHY: the parse above stops at EMAIL_PREVIEW_MESSAGE_MAX_BYTES; a hash of the cut part matches no copy of the file.
         hashes, size, payload = _whole_attachment(source_path, suffix, message_index, attachment_index)
-        if size is None:
+        facts = _stored_facts(source_path, attachment_index) if size is None else None
+        if facts is not None:
+            hashes, size = {"sha256": str(facts["sha256"])}, int(str(facts["size"]))
+            provenance = {**provenance, "hash_basis": str(facts["hash_basis"])}
+        elif size is None:
             provenance = {**provenance, "hash_basis": TRUNCATED_HASH_BASIS, "truncated": True}
     else:
         hashes, size = compute_hashes_for_bytes(payload), len(payload)
@@ -119,6 +123,9 @@ def build_email_attachment_package(
             content_status = "truncated"
         elif size > EMAIL_ATTACHMENT_EXPORT_MAX_BYTES:
             content_status = "too-large"
+        elif len(payload) != size:
+            # WHY: stored facts give the size and hash of an attachment whose parsed bytes were cut short.
+            content_status = "truncated"
         else:
             content_b64 = base64.b64encode(payload).decode("ascii")
             content_status = "included-base64"
@@ -240,6 +247,17 @@ def _whole_attachment(
     finally:
         found.close()
     return {name: digest.hexdigest() for name, digest in digests.items()}, size, bytes(kept)
+
+
+def _stored_facts(source_path: Path, attachment_index: int) -> Mapping[str, object] | None:
+    """Size and SHA-256 an Outlook item (:class:`~..mailbox_items.MailboxItemFile`) holds for the attachment, if any."""
+    # WHY: mailbox_items imports email.enclosed, so a module-level import here would be circular.
+    from ..mailbox_items import MailboxItemFile
+
+    if not isinstance(source_path, MailboxItemFile) or attachment_index > len(source_path.stored):
+        return None
+    facts = source_path.stored[attachment_index - 1]
+    return facts if isinstance(facts.get("size"), int) and facts.get("sha256") else None
 
 
 def build_email_attachment_proof_manifest(

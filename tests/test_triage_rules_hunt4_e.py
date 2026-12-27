@@ -94,17 +94,18 @@ class ListingKeyTests(unittest.TestCase):
         self.assertEqual(hits([image_scan, evil], "execution.deleted_executable"), {1})
         self.assertEqual(hits([profile_scan, evil], "execution.deleted_executable"), {1})
 
-    def test_live_photo_of_a_phone_extraction_is_compared_by_host_path(self) -> None:
+    def test_live_photo_of_a_phone_only_extraction_is_compared_by_host_path(self) -> None:
         dcim = r"D:\Case\private\var\mobile\Media\DCIM\100APPLE"
         rows = [
             camera("IMG_0001.HEIC", dcim, content_format="heic"),
             listed_inventory(dcim + r"\IMG_0001.HEIC"),
-            listed_inventory(r"C:\Users\bob\Documents\notes.txt"),
             camera("IMG_0002.HEIC", dcim, content_format="heic"),
             listed_inventory(dcim + r"\IMG_0002.HEIC"),
             listed_inventory(dcim + r"\IMG_0002.MOV"),
         ]
-        self.assertEqual(hits(rows, "media.live_photo_orphan"), {0})
+        flagged, _expected, summary = run_case({"rows": rows}, "media.live_photo_orphan")
+        self.assertEqual({index for index, ref in enumerate(row_refs(rows)) if ref in flagged}, {0})
+        self.assertNotIn("media.live_photo_orphan", {entry["id"] for entry in summary["not_evaluated"]})
 
 
 class AccountRuleTests(unittest.TestCase):
@@ -120,8 +121,11 @@ class AccountRuleTests(unittest.TestCase):
             task(r"\Microsoft\Windows\Application Experience\StartupAppTask", r"%windir%\system32\rundll32.exe", "Startupscan.dll,SusRunTask"),
             task(r"\Microsoft\Windows\Fake\Update", r"%windir%\system32\rundll32.exe", r"C:\Users\bob\AppData\Roaming\x.dll,Run"),
             task(r"\Evil", r"%windir%\system32\rundll32.exe", "shell32.dll,Control_RunDLL"),
+            task(r"\Microsoft\Windows\Fake\Data", r"%windir%\system32\rundll32.exe", r"C:\ProgramData\x.dll,Run"),
+            task(r"\Microsoft\Windows\Fake\Share", r"%windir%\system32\rundll32.exe", r"\\10.0.0.5\s\x.dll,Run"),
+            task(r"\Microsoft\Windows\Fake\Quoted", r"%windir%\system32\rundll32.exe", r'"C:\Program Files\Vendor\v.dll",Run'),
         ]
-        self.assertEqual(hits(rows, "accounts.task_suspicious"), {3, 4})
+        self.assertEqual(hits(rows, "accounts.task_suspicious"), {3, 4, 5, 6})
 
     def test_xp_profiles_under_systemdrive_are_normal(self) -> None:
         self.assertEqual(split_windows_path(r"%SystemDrive%\Documents and Settings\bob"), ("c", "documents and settings\\bob"))
