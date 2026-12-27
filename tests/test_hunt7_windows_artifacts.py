@@ -149,5 +149,52 @@ class DamagedTaskFileTests(unittest.TestCase):
         self.assertNotIn("없음", notes["evil"])
 
 
+def legacy_evt(*records: tuple[int, str]) -> bytes:
+    """A clean pre-Vista ``.evt`` log holding ``(event id, insertion string)`` records numbered from 1."""
+    import struct
+
+    def utf16z(text: str) -> bytes:
+        return text.encode("utf-16-le", errors="surrogatepass") + b"\0\0"
+
+    body = b""
+    for number, (event_id, insertion) in enumerate(records, 1):
+        names = utf16z("Synthetic") + utf16z("HOST1")
+        strings = utf16z(insertion)
+        size = 56 + len(names) + len(strings) + 4
+        size += (-size) % 4
+        header = struct.pack(
+            "<I4sIIII HHHH IIIIII", size, b"LfLe", number, 1_100_000_000 + number, 1_100_000_000 + number,
+            event_id, 4, 1, 0, 0, 0, 56 + len(names), 0, 0, 0, 0,
+        )
+        body += header + names + strings + b"\0" * (size - 60 - len(names) - len(strings)) + struct.pack("<I", size)
+    start, end, following = 48, 48 + len(body), len(records) + 1
+    eof = struct.pack("<5I", 40, 0x11111111, 0x22222222, 0x33333333, 0x44444444) + struct.pack("<4I", start, end, following, 1)
+    eof += struct.pack("<I", 40)
+    total = end + len(eof) + 64
+    return struct.pack("<I4sII4IIIII", 48, b"LfLe", 1, 1, start, end, following, 1, total, 0, 0, 48) + body + eof + b"\0" * 64
+
+
+class LegacyEvtStringTests(unittest.TestCase):
+    """W04: an unpaired UTF-16 surrogate in one insertion string does not end the walk of a pre-Vista log."""
+
+    def test_bad_string_is_replaced_and_marked_and_later_records_are_read(self) -> None:
+        from rapidtriage.artifacts.windows.eventlog.exports import collect_legacy_evt
+
+        with tempfile.TemporaryDirectory() as tmp:
+            path = Path(tmp) / "AppEvent.Evt"
+            path.write_bytes(legacy_evt((1000, "first"), (1001, "bad \ud800 name"), (1002, "third")))
+            rows = list(collect_legacy_evt(path))
+        events = {row.details["event_id"]: row.details for row in rows if row.artifact_type == "eventlog-event"}
+        [file_row] = [row.details for row in rows if row.artifact_type == "eventlog-file"]
+        self.assertEqual(sorted(events), ["1000", "1001", "1002"])
+        self.assertEqual(file_row["native_parse_status"], "complete-active-record-walk")
+        self.assertEqual(file_row["native_invalid_utf16_record_count"], 1)
+        bad = events["1001"]
+        self.assertEqual(bad["data"]["Insertion1"], "bad \ufffd name")
+        self.assertEqual(bad["evt_string_status"], "invalid-utf16-replaced")
+        self.assertEqual(bad["evt_invalid_utf16_strings_hex"], {"Insertion1": "bad \ud800 name".encode("utf-16-le", "surrogatepass").hex()})
+        self.assertNotIn("evt_string_status", events["1002"])
+
+
 if __name__ == "__main__":
     unittest.main()

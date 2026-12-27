@@ -1146,6 +1146,9 @@
 - A scheduled task file that is present but damaged or unreadable is no longer reported as missing from the
   Tasks folder (`TaskCache에는 있으나 작업 파일이 없음`): the TaskCache check says the file is there and could
   not be read.
+- A pre-Vista `.evt` record with an invalid UTF-16 character in one of its strings no longer ends the reading
+  of the log: the character is shown as `�`, the record keeps the stored bytes of that string, and the
+  records after it are read.
 - What is not known is no longer shown as known. Event records of a log with a damaged file signature are
   `활성 여부 미상` in the timeline and the report, not recovered or inactive records. The viewer shows a file
   with a very long path with the times of the evidence, not with the time its copy was recovered. A deleted

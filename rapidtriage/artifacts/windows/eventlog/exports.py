@@ -76,13 +76,14 @@ def mapping_has_event_identity(row: object) -> bool:
 def collect_legacy_evt(path: Path) -> Iterable[ArtifactRecord]:
     common = {
         "parser": "windows-eventlog-evt-native",
-        "parser_version": "evt-v2",
+        "parser_version": "evt-v3",
         "source_format": "evt",
         "source_path": resolved_path_text(path),
         "source_hashes": file_hashes(path),
     }
     channel = {"appevent": "Application", "secevent": "Security", "sysevent": "System"}.get(path.stem.lower(), "")
     count = 0
+    replaced = 0
     status = "complete-active-record-walk"
     try:
         with open_evtx_binary_view(path) as blob:
@@ -97,6 +98,7 @@ def collect_legacy_evt(path: Path) -> Iterable[ArtifactRecord]:
                     "reportability": "triage",
                 })
                 count += 1
+                replaced += "evt_string_status" in fields
     except EvtFormatError as exc:
         status = str(exc)
     yield ArtifactRecord(
@@ -111,6 +113,7 @@ def collect_legacy_evt(path: Path) -> Iterable[ArtifactRecord]:
             "reportability": "inventory-only",
             "native_parse_status": status,
             "native_record_count": count,
+            "native_invalid_utf16_record_count": replaced,
         },
     )
 
