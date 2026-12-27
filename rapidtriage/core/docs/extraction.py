@@ -55,6 +55,7 @@ from .formats import (
     TextExtractionTooLarge,
 )
 from .mail_text import (
+    _email_part_to_text,
     _extract_bounded_container_text,
     _strip_markup,
     attachment_heading,
@@ -191,10 +192,11 @@ def _extract_mail_text(path: Path, kind: str, *, max_input_bytes: int, depth: in
     attachments: list[dict[str, object]] = []
     title = ""
     for message in iter_mail_messages(path, kind):
-        texts.append(email_message_to_text(message))
+        attached_parts = dict.fromkeys(iter_attachment_parts(message, message.walk()))
+        texts.append(email_message_to_text(message, attached_parts))
         if kind == "eml":
             title = " ".join(str(message.get("Subject") or "").split())
-        for part in iter_attachment_parts(message, message.walk()):
+        for part in attached_parts:
             name = part.get_filename() or ""
             result, attached_kind, size, nested = _extract_attachment(
                 path, name, part, max_input_bytes=max_input_bytes, depth=depth
@@ -214,7 +216,7 @@ def _extract_attachment(
 ) -> tuple[DocumentText, str, int, list[dict[str, object]]]:
     """``(text and status, kind, size, attachments of an attached mail)`` of one attachment.
 
-    Text parts and enclosed messages give no text here: the caller's message walk already reads them.
+    Enclosed messages have their own parts in the caller's message walk.
     """
     content_type = part.get_content_type()
     suffix = Path(name).suffix.lower() or (mimetypes.guess_extension(content_type) or "")
@@ -223,7 +225,7 @@ def _extract_attachment(
         return DocumentText(""), "eml", 0, []
     data = part.get_payload(decode=True) or b""
     if content_type in {"text/plain", "text/html"}:
-        return DocumentText(""), kind or "txt", len(data), []
+        return DocumentText(_email_part_to_text(part)), kind or "txt", len(data), []
     return _extract_file_bytes(mail, name, suffix, data, max_input_bytes=max_input_bytes, depth=depth)
 
 

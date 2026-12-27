@@ -142,6 +142,37 @@ class MailInZipTests(unittest.TestCase):
         cloud = next(row for row in CloudExportProvider().collect(self.root) if row.artifact_type == "cloud-mail")
         self.assertEqual((cloud.details["timestamp"], cloud.details["raw"]["date"]), ("2026-01-05T00:30:00+00:00", DATE))
 
+    def test_search_distinguishes_text_attachments_from_the_message_body(self) -> None:
+        from rapidtriage.core.docs.mail_text import document_hit
+
+        source = self.root / "mail.eml"
+        for subtype, disposition, name, in_attachment in (
+            ("plain", None, None, False), ("html", None, None, False),
+            ("plain", "inline", None, False), ("html", "inline", None, False),
+            ("plain", None, "message.txt", False),  # A name on the sole body is not another file.
+            ("plain", "attachment", "note.txt", True), ("html", "attachment", "note.html", True),
+        ):
+            with self.subTest(subtype=subtype, disposition=disposition, name=name):
+                message = EmailMessage()
+                message["Subject"] = "Cover"
+                text = "ATTACHONLY" if subtype == "plain" else "<p>ATTACHONLY</p>"
+                if in_attachment:
+                    message.set_content("body")
+                    message.add_attachment(text, subtype=subtype, filename=name)
+                else:
+                    message.set_content(text, subtype=subtype)
+                    if disposition:
+                        message["Content-Disposition"] = disposition
+                    if name:
+                        message.set_param("name", name)
+                source.write_bytes(message.as_bytes())
+                candidate, = run_docs_search(self.root, ["ATTACHONLY"])["candidates"]
+                body = extract_document_text(source, "eml").text
+                self.assertEqual(body.count("ATTACHONLY"), 1)
+                hit = document_hit(candidate, body, "ATTACHONLY")["metadata"]
+                self.assertEqual(hit.get("matched_attachment"), name if in_attachment else None)
+                self.assertNotIn("matched_attachment", document_hit(candidate, body, "Cover")["metadata"])
+
     def test_attachment_text_is_searchable_and_unread_attachments_are_counted(self) -> None:
         write_zip(
             self.root / "a.zip",

@@ -5,7 +5,7 @@ from __future__ import annotations
 import email
 import html
 import re
-from collections.abc import Iterator, Mapping, Sequence
+from collections.abc import Collection, Iterator, Mapping, Sequence
 from email.message import EmailMessage
 from pathlib import Path
 
@@ -87,26 +87,18 @@ def _read_prefix(path: Path, limit: int) -> bytes:
         return handle.read(limit)
 
 
-def email_message_to_text(message: EmailMessage) -> str:
+def email_message_to_text(message: EmailMessage, attachments: Collection[EmailMessage]) -> str:
     header_names = ("From", "To", "Cc", "Bcc", "Subject", "Date", "Message-ID", "In-Reply-To")
     sections: list[str] = []
     for name in header_names:
         value = message.get(name)
         if value:
             sections.append(f"{name}: {value}")
-    body_parts: list[str] = []
-    if message.is_multipart():
-        for part in message.walk():
-            if part.get_content_maintype() == "multipart":
-                continue
+    for part in message.walk():
+        if part not in attachments:
             body = _email_part_to_text(part)
             if body:
-                body_parts.append(body)
-    else:
-        body = _email_part_to_text(message)
-        if body:
-            body_parts.append(body)
-    sections.extend(body_parts)
+                sections.append(body)
     return "\n".join(sections)
 
 
