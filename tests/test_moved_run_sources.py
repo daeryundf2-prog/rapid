@@ -165,6 +165,19 @@ class MovedImageRunTests(unittest.TestCase):
 
 
 class RecordedPathTests(unittest.TestCase):
+    def test_case_only_move_uses_the_new_posix_folder(self) -> None:
+        with tempfile.TemporaryDirectory() as tmp:
+            base = Path(tmp)
+            for old, new in (("a", "b"), ("old", "moved"), ("1", "2"), ("이전", "사본"), ("a b", "a-b"), ("Case", "case")):
+                with self.subTest(old=old, new=new):
+                    original, moved = base / old, base / new
+                    moved.mkdir()
+                    if original.exists():
+                        continue  # These spellings name the same folder on this volume.
+                    (moved / "note").write_bytes(b"copy")
+                    here = recorded_path_here({"recorded_output_dir": str(original), "output_dir": str(moved)}, str(original / "note"))
+                    self.assertEqual(Path(here).read_bytes(), b"copy")
+
     SUMMARY: ClassVar = {"recorded_output_dir": "D:\\case\\run", "output_dir": str(Path("/new/run").absolute())}
 
     def test_only_paths_below_the_recorded_folder_move(self) -> None:
