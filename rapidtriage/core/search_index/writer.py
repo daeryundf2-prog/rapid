@@ -109,6 +109,10 @@ class IndexWriter:
         times = sorted(set(doc.times), key=lambda item: (item.millis is None, item.millis or 0, item.wall, item.label)) or [DocTime(None, "")]
         primary = self.next_id
         fields = doc.fields
+        size = doc.size
+        if size is not None and not -(1 << 63) <= size < (1 << 63):
+            fields = {**fields, "size_raw": str(size), "size_status": "outside-integer-range"}
+            size = None
         if is_invalid_unicode(display_path):
             fields = {INVALID_UNICODE_FIELD: True, ORIGINAL_PATH_FIELD: display_path, **fields}
         fields_json = json_text(fields, default=str)[:FIELDS_MAX_CHARS] if fields else "{}"
@@ -132,7 +136,7 @@ class IndexWriter:
                     path2[:2048],
                     path2_fold[:2048],
                     ext[:16],
-                    doc.size,
+                    size,
                     millis,
                     wall[:64],
                     label,
