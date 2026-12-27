@@ -535,7 +535,7 @@ def _merge_files_delta(
             "files",
             lambda: run_files_scan(
                 derive_child_input_root(input_root, context.scope_root),
-                duplicate_report_root=context.source_root,
+                report_root=context.source_root,
                 inventory_all_files=options.profile.inventory_all_files,
                 categories=options.profile.file_scan_categories,
                 path_contains=options.profile.file_scan_path_contains or None,

@@ -163,7 +163,8 @@ def build_evidence_delta(
     and for files whose content hash matches on both sides; a file without a
     content hash on either side (above the hash cap, unreadable, or a
     metadata-only fingerprint) cannot prove it is unchanged and is collected
-    again (listed in ``metadata_only``).
+    again (listed in ``metadata_only``). So is a file whose content is the same
+    but whose modification time is not: its rows show the time.
     """
     blockers: list[str] = []
     previous_files = fingerprint_file_index(previous_fingerprint)
@@ -199,7 +200,7 @@ def build_evidence_delta(
         previous_hash = str(previous.get("sha256") or "")
         current_hash = str(current.get("sha256") or "")
         if previous_hash and current_hash:
-            if previous_hash == current_hash:
+            if previous_hash == current_hash and previous.get("mtime_ns") == current.get("mtime_ns"):
                 unchanged.append(path)
             else:
                 changed.append(path)
@@ -667,7 +668,7 @@ def merge_delta_files_payload(
     merged["generated_at"] = dt.datetime.now(dt.timezone.utc).isoformat()
 
     category_counts: Counter[str] = Counter()
-    modified_values: list[str] = []
+    times: dict[str, list[str]] = {"fs_modified_at": [], "source_file_mtime": []}
     for row in kept:
         if not isinstance(row, Mapping):
             continue
@@ -675,9 +676,9 @@ def merge_delta_files_payload(
         if isinstance(categories, list):
             for category in categories:
                 category_counts[str(category)] += 1
-        modified = str(row.get("modified_at") or "")
-        if modified:
-            modified_values.append(modified)
+        for field, values in times.items():
+            if row.get(field):
+                values.append(str(row[field]))
     summary = dict(merged.get("summary")) if isinstance(merged.get("summary"), Mapping) else {}
     delta_scanned = (
         int(summary.get("scanned_file_count") or 0)
@@ -700,8 +701,13 @@ def merge_delta_files_payload(
     summary["raw_candidate_count"] = reused_count + recollected_count
     summary["category_counts"] = dict(category_counts)
     summary["scanned_file_count"] = delta_scanned + len(delta.unchanged)
-    summary["newest_modified_at"] = max(modified_values) if modified_values else None
-    summary["oldest_modified_at"] = min(modified_values) if modified_values else None
+    # As in a full scan: only filesystem times are the evidence's; those of the copies have their own range.
+    summary["newest_modified_at"] = max(times["fs_modified_at"], default=None)
+    summary["oldest_modified_at"] = min(times["fs_modified_at"], default=None)
+    summary["source_file_mtime_range"] = {
+        "oldest": min(times["source_file_mtime"], default=None),
+        "newest": max(times["source_file_mtime"], default=None),
+    }
     merged["summary"] = summary
 
     entries = delta.scope_manifest.get("entries") or []
