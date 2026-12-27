@@ -212,6 +212,13 @@ function FigureList({
   const verdicts = verdictCount(review);
   const busiest = activity.busiest;
   const undetermined = histogram.data?.zone_undetermined_events ?? 0;
+  const dateOnly = histogram.data?.date_only_events ?? 0;
+  const left = [
+    undetermined ? `시간대 미확정 ${formatCount(undetermined)}건` : "",
+    dateOnly ? `날짜만 기록됨 ${formatCount(dateOnly)}건` : "",
+  ]
+    .filter(Boolean)
+    .join(" · ");
   const busiestText =
     events === 0
       ? { value: "없음", pop: "시각이 있는 이벤트가 없습니다" }
@@ -222,14 +229,14 @@ function FigureList({
               value: activity.busiestHour
                 ? `${clock(activity.busiestHour.startMs)}~${clock(activity.busiestHour.endMs - 60_000)}`
                 : busiest.label,
-              pop: `${activity.busiestHour ? `${busiest.label} · ` : ""}${formatCount(activity.busiestHour?.count ?? busiest.count)}건 (시각이 확정된 ${formatCount(activity.total)}건의 ${shareText(activity.busiestHour?.count ?? busiest.count, activity.total)})${undetermined ? ` · 시간대 미확정 ${formatCount(undetermined)}건 제외` : ""}`,
+              pop: `${activity.busiestHour ? `${busiest.label} · ` : ""}${formatCount(activity.busiestHour?.count ?? busiest.count)}건 (시각이 확정된 ${formatCount(activity.total)}건의 ${shareText(activity.busiestHour?.count ?? busiest.count, activity.total)})${left ? ` · ${left} 제외` : ""}`,
             }
           : events === undefined || histogram.isPending
             ? { value: "…", pop: "날짜별 활동을 불러오는 중입니다" }
             : {
                 value: "—",
-                pop: undetermined
-                  ? `시각이 확정된 이벤트가 없습니다 · 시간대 미확정 ${formatCount(undetermined)}건만 있음`
+                pop: left
+                  ? `시각이 확정된 이벤트가 없습니다 · ${left}만 있음`
                   : "시각이 확정된 이벤트가 없습니다",
               };
   const isEmpty = (card: QuestionCard) => card.count === 0;
