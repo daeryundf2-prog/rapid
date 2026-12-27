@@ -156,8 +156,10 @@ def _index_files(root: Path) -> Iterator[_Index]:
     for folder in sorted(path for path in iter_evidence_paths(root, DELETED_SWEEP_DIR) if path.is_dir()):
         for path in sorted(iter_evidence_paths(folder, "*-$I*")):
             swept = SWEPT_RECYCLE_INDEX_NAME.fullmatch(path.name)
+            if not swept:
+                continue
             record = int(path.name.partition("-")[0])
-            if swept and (folder.parent, record) not in also_in_the_bin:
+            if (folder.parent, record) not in also_in_the_bin:
                 yield _Index(path, swept[1], "", folder.parent, record)
 
 

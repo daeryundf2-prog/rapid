@@ -281,6 +281,7 @@ class FilesystemRecoveryTests(unittest.TestCase):
             (swept / "74700-$RKXD1U3.jpg").write_bytes(b"twelve bytes")
             (swept / "74311-$I55Z163").write_bytes(index_file("C:\\Users\\kim\\Burn\\pd"))
             (swept / "80000-$Info.txt").write_bytes(index_file("not an index file"))
+            (swept / "copy-$IABCDEF.txt").write_bytes(index_file("unattributed copy"))
             rows = {str(row.details["original_path"]): row.details for row in collect_recycle_bin_artifacts(Path(tmp_dir))}
 
         self.assertEqual(set(rows), {"C:\\Users\\kim\\Burn\\flower.jpg", "C:\\Users\\kim\\Burn\\pd"})
