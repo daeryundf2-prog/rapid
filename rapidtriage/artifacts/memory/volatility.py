@@ -25,10 +25,13 @@ from .constants import (
 )
 from .pivot_values import command_line_indicators
 
-# WHY: format: Volatility 3 writes ISO 8601 with an offset; Volatility 2 writes "2024-03-01 09:15:00 UTC+0000". Both are UTC.
+# WHY: format: Volatility 3 writes ISO 8601 with an offset. Volatility 2 writes "%Y-%m-%d %H:%M:%S %Z%z": "2024-03-01
+# 09:15:00 UTC+0000", with --tz=Asia/Seoul "2024-03-01 18:15:00 KST+0900", a zone without a name "+04+0400", and
+# without pytz only the name ("… KST"). The offset, when written, states the zone.
 VOLATILITY_TIME_RE = re.compile(
-    r"^(\d{4}-\d{2}-\d{2})[T ](\d{2}:\d{2}:\d{2})(\.\d+)?\s*(?:UTC)?(Z|[+-]\d{2}:?\d{2})?$"
+    r"^(\d{4}-\d{2}-\d{2})[T ](\d{2}:\d{2}:\d{2})(\.\d+)?\s*([A-Za-z]{1,6}|[+-]\d{2}(?=[+-]))?([+-]\d{2}:?\d{2})?$"
 )
+UTC_ZONE_NAMES = frozenset({"UTC", "GMT", "Z"})
 
 
 def collect_volatility_output(path: Path, *, plugin: str) -> Iterable[ArtifactRecord]:
@@ -195,8 +198,24 @@ def normalize_row(row: Mapping[str, object], *, plugin: str) -> dict[str, object
     offset = first_text(row, "Offset", "Offset(V)", "Offset(P)", "OFFSET (V)", "offset")
     # WHY: format: Volatility 3 pslist/psscan/pstree write CreateTime/ExitTime and netscan Created; Volatility 2
     # pslist writes Start/Exit, psscan "Time created"/"Time exited" and netscan Created.
-    created_at = volatility_time(first_text(row, "CreateTime", "Created", "Start", "Time created", "created_at"))
-    exited_at = volatility_time(first_text(row, "ExitTime", "Exit", "Time exited", "exited_at"))
+    times: dict[str, object] = {}
+    unparsed: list[str] = []
+    for field, columns in (
+        ("created_at", ("CreateTime", "Created", "Start", "Time created", "created_at")),
+        ("exited_at", ("ExitTime", "Exit", "Time exited", "exited_at")),
+    ):
+        column, cell = first_cell(row, *columns)
+        moment, zone_name = volatility_time(cell)
+        times[field] = moment
+        if zone_name:
+            # WHY: a zone name alone ("KST", "CST", "IST") does not fix an offset; the clock stays a wall clock of
+            # unknown zone, as the timeline shows it, instead of being dropped or read as UTC.
+            times[f"{field}_timezone"] = "local-unknown"
+            times[f"{field}_zone_name"] = zone_name
+        elif cell and not moment and not is_placeholder_time(cell):
+            unparsed.append(column)
+    if unparsed:
+        times["time_unparsed"] = unparsed
     flags = build_risk_flags(
         plugin=plugin,
         process_name=process_name,
@@ -216,8 +235,7 @@ def normalize_row(row: Mapping[str, object], *, plugin: str) -> dict[str, object
         "foreign_address": foreign_address,
         "state": state,
         "offset": offset,
-        "created_at": created_at,
-        "exited_at": exited_at,
+        **times,
         "reconstruction_status": "volatility-row-normalized",
         "validation_status": "external-parser-row",
         "risk_flags": flags,
@@ -226,35 +244,49 @@ def normalize_row(row: Mapping[str, object], *, plugin: str) -> dict[str, object
 
 
 def first_text(row: Mapping[str, object], *keys: str) -> str:
-    lowered = {str(key).lower(): value for key, value in row.items()}
+    return first_cell(row, *keys)[1]
+
+
+def first_cell(row: Mapping[str, object], *keys: str) -> tuple[str, str]:
+    """``(column, text)`` of the first of ``keys`` with a value in ``row``; ``("", "")`` when none has one."""
+    lowered = {str(key).lower(): (key, value) for key, value in row.items()}
     for key in keys:
         value = row.get(key)
         if value not in (None, ""):
-            return str(value)
-        value = lowered.get(key.lower())
+            return key, str(value)
+        column, value = lowered.get(key.lower(), ("", None))
         if value not in (None, ""):
-            return str(value)
-    return ""
+            return str(column), str(value)
+    return "", ""
 
 
-def volatility_time(value: str) -> str:
-    """A Volatility time cell as ISO 8601 UTC; "" when it holds no time."""
+def volatility_time(value: str) -> tuple[str, str]:
+    """``(time, zone name)`` of a Volatility time cell: ISO 8601 UTC with an empty name, or for a cell that names its
+    zone without an offset the offset-free wall clock and that name; ``("", "")`` when it holds no readable time."""
     match = VOLATILITY_TIME_RE.match(value.strip())
     if not match:
-        return ""
-    day, clock, fraction, zone = match.groups()
-    offset = (zone or "+00:00").replace("Z", "+00:00")
+        return "", ""
+    day, clock, fraction, name, zone = match.groups()
+    local = not zone and bool(name) and name.upper() not in UTC_ZONE_NAMES
+    offset = "" if local else (zone or "+00:00")
     if len(offset) == 5:
         offset = f"{offset[:3]}:{offset[3:]}"
     try:
         moment = dt.datetime.fromisoformat(f"{day}T{clock}{(fraction or '')[:7]}{offset}")
     except ValueError:
-        return ""
+        return "", ""
     # WHY: Volatility prints FILETIME 0 as 1601-01-01 and Unix time 0 as 1970-01-01 for a process or socket without
     # that time; no memory image holds a real process from before 1980.
     if moment.year < 1980:
-        return ""
-    return moment.astimezone(dt.timezone.utc).isoformat()
+        return "", ""
+    if local:
+        return moment.isoformat(), name
+    return moment.astimezone(dt.timezone.utc).isoformat(), ""
+
+
+def is_placeholder_time(value: str) -> bool:
+    """Whether a time cell is Volatility's "no time" text: FILETIME 0 or Unix time 0 (see volatility_time)."""
+    return value.strip()[:4] in {"1601", "1970"}
 
 
 def with_port(address: str, port: str) -> str:

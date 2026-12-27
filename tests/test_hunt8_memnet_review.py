@@ -171,5 +171,34 @@ class ChatLinkLabelTests(unittest.TestCase):
                 self.assertEqual(urls, ["https://en.wikipedia.org/wiki/foo_(bar)", "https://example.org/a_(b)|c"])
 
 
+class VolatilityZoneNameTests(unittest.TestCase):
+    """R-5: Volatility 2 times written with --tz ("KST+0900", "KST") are read or kept as a clock of unknown zone."""
+
+    def test_named_zone_with_and_without_offset(self) -> None:
+        from rapidtriage.artifacts.memory.volatility import normalize_row
+        from rapidtriage.core.timeline.detail_events import iter_artifact_detail_events
+
+        row = normalize_row(
+            {"Name": "cmd.exe", "PID": 1880, "Time created": "2024-03-01 18:15:00 KST+0900", "Time exited": "2024-03-01 18:20:00 KST"},
+            plugin="psscan",
+        )
+        self.assertEqual(row["created_at"], "2024-03-01T09:15:00+00:00")
+        self.assertEqual(
+            (row["exited_at"], row["exited_at_timezone"], row["exited_at_zone_name"]), ("2024-03-01T18:20:00", "local-unknown", "KST")
+        )
+        self.assertNotIn("created_at_timezone", row)
+        events = [(event["timestamp"], event["timezone"]) for event in iter_artifact_detail_events("memory-process", row)]
+        self.assertEqual(events, [("2024-03-01T09:15:00+00:00", "UTC"), ("2024-03-01T18:20:00", "local-unknown")])
+
+    def test_unnamed_zone_utc_name_and_unreadable_cell(self) -> None:
+        from rapidtriage.artifacts.memory.volatility import normalize_row
+
+        row = normalize_row({"Name": "a.exe", "Start": "2024-03-01 13:15:00 +04+0400", "Exit": "2024-03-01 09:20:00 GMT"}, plugin="pslist")
+        self.assertEqual((row["created_at"], row["exited_at"]), ("2024-03-01T09:15:00+00:00", "2024-03-01T09:20:00+00:00"))
+        self.assertNotIn("time_unparsed", row)
+        bad = normalize_row({"Name": "b.exe", "Created": "01/03/2024 09:15", "ExitTime": "1970-01-01 00:00:00 UTC+0000"}, plugin="netscan")
+        self.assertEqual((bad["created_at"], bad["exited_at"], bad["time_unparsed"]), ("", "", ["Created"]))
+
+
 if __name__ == "__main__":
     unittest.main()

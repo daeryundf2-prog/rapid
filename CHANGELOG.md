@@ -1335,6 +1335,10 @@
   when they disagree. The range's judgement was dropped without notice.
 - A chat link with parentheses in its path (`<https://en.wikipedia.org/wiki/Foo_(bar)|Foo>`) gives the URL without
   its label; the label after `|` was joined to the URL indicator, with or without the native worker.
+- Volatility 2 times written with `--tz` are read: `2024-03-01 18:15:00 KST+0900` by its offset, and a time that
+  names its zone without an offset (`… KST`) as a clock of unknown zone (`created_at_timezone: local-unknown`,
+  `created_at_zone_name`) that the timeline shows as such. Both were dropped without notice; a time cell that
+  still cannot be read is named in `time_unparsed`.
 - What is not known is no longer shown as known. Event records of a log with a damaged file signature are
   `활성 여부 미상` in the timeline and the report, not recovered or inactive records. The viewer shows a file
   with a very long path with the times of the evidence, not with the time its copy was recovered. A deleted
