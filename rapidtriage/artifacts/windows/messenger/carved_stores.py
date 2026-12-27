@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 import marshal
+import re
 import tempfile
 import zlib
 from collections.abc import Mapping
@@ -18,7 +19,7 @@ from ..leveldb import (
 )
 from .app_run import AppRun
 from .carving import json_fragments, localstorage_text, v8_key_objects, walk_dicts
-from .classify import classify_object
+from .classify import classify_object, sent_text_key
 from .files import GZIP_MAGIC, _inflate_gzip
 
 MAX_GZIP_MEMBERS_PER_CACHE_FILE = 64  # Chromium blockfile data_N files hold many bodies
@@ -113,8 +114,11 @@ def _carve_blob(run: AppRun, path: Path, source_format: str, blob: bytes, *, off
                 extra: Mapping[str, object], local_storage: bool = False, deleted: bool = False) -> None:
     limits = run.limits
     objects: list[tuple[int, Mapping[object, object], str, int]] = []
+    sent_texts: list[str] = []
     for position, group in v8_key_objects(blob):
         objects.append((position, group, "v8-key-run", 0))
+        key = sent_text_key(group)
+        sent_texts.extend(text for name, text in group.items() if key and name.lower() == key and "{" in text)
     if local_storage:
         text = localstorage_text(blob)
     elif source_format == "chromium-cache" or blob[:1] != b"\xff":
@@ -123,8 +127,11 @@ def _carve_blob(run: AppRun, path: Path, source_format: str, blob: bytes, *, off
     else:
         text = blob.decode("latin-1")
     if "\"" in text:
+        sent_spans = [(match.start(), match.end()) for sent in sent_texts for match in re.finditer(re.escape(sent), text)]
         for position, value in json_fragments(text, max_attempts=limits.max_json_attempts, max_window=limits.max_json_window):
-            for index, record in enumerate(walk_dicts(value)):
+            if any(start <= position < end for start, end in sent_spans):
+                continue  # JSON that a user wrote in a message
+            for index, record in enumerate(walk_dicts(value, content_key=sent_text_key)):
                 objects.append((position, record, "json-fragment", index))
     for position, record, method, index in objects:
         for candidate in classify_object(record, max_text_chars=limits.max_text_chars, owner=run.owner):

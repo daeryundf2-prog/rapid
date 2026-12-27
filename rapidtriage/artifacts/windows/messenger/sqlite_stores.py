@@ -218,16 +218,14 @@ def _viber_store(run: AppRun, path: Path, connection: sqlite3.Connection, lowere
             "timestamp": event.get("timestamp"),
             "conversationid": event.get("chatid"),
             "conversation_name": chats.get(str(event.get("chatid")), ""),
-            "sender": owner if outgoing else counterpart,
-            "to": counterpart if outgoing else owner,
             "messagetype": message.get("type"),
         }
         if outgoing is not None:
-            record["outgoing"] = outgoing
+            record.update(outgoing=outgoing, sender=owner if outgoing else counterpart, to=counterpart if outgoing else owner)
         payload = str(message.get("payloadpath") or "")
         if payload:
             record["files"] = [{"filepath": payload}]
-        for candidate in classify_object(record, max_text_chars=run.limits.max_text_chars, owner=owner):
+        for candidate in classify_object(record, max_text_chars=run.limits.max_text_chars, owner=owner, known_message=True):
             run.emit(
                 candidate, path, "sqlite", recovery_method="sqlite-table", offset=None,
                 extra={
@@ -235,6 +233,7 @@ def _viber_store(run: AppRun, path: Path, connection: sqlite3.Connection, lowere
                     "source_row": index,
                     "sqlite_snapshot": snapshot,
                     "viber_direction_raw": direction_raw,
+                    **({"viber_counterpart": counterpart} if outgoing is None and counterpart else {}),
                     "direction_basis": "viber-Events.Direction(0=수신·1=발신으로 해석, 공급사 문서 없음)",
                 },
                 raw=record,
