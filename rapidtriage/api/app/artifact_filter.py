@@ -8,6 +8,7 @@ import re
 import sys
 import threading
 from array import array
+from bisect import bisect_left
 from collections import OrderedDict
 from collections.abc import Callable, Collection, Iterable, Iterator, Mapping, Sequence
 from dataclasses import dataclass
@@ -16,7 +17,7 @@ from pathlib import Path
 
 from ...core.artifact_profiles import payload_record_count
 from ...core.eventlog_channels import GROUP_LABELS, ChannelFilter
-from .json_rows import Revision, file_revision, open_file_revision
+from .json_rows import JsonRowIndex, LazyRows, PrefetchedRows, Revision, file_revision, open_file_revision
 from .jsonl_records import (
     expand_row,
     iter_artifact_records,
@@ -785,11 +786,93 @@ def filter_files_by_category(
         if matched >= offset and (limit <= 0 or len(page_rows) < limit):
             page_rows.append({**row, "record_index": record_index})
         matched += 1
+    return _files_category_page(
+        payload,
+        collection,
+        wanted,
+        page_rows,
+        matched=matched,
+        scanned=scanned,
+        exhausted=exhausted,
+        record_count=len(source),
+        offset=offset,
+        limit=limit,
+        undecided=undecided,
+    )
+
+
+def files_category_positions(index: JsonRowIndex, collection: str) -> dict[str, array]:
+    """Ascending row positions per category (:func:`file_row_categories`) of ``collection`` of an
+    indexed files output: one pass over its rows per file revision, kept with the row index."""
+
+    def build() -> dict[str, array]:
+        positions: dict[str, array] = {}
+        for position, row in enumerate(LazyRows(index, collection)):
+            for value in dict.fromkeys(file_row_categories(row, collection)):
+                positions.setdefault(value, array("q")).append(position)
+        return positions
+
+    return index.derived(("files-categories", collection), build)
+
+
+def filter_indexed_files_by_category(
+    payload: Mapping[str, object],
+    categories: Collection[str],
+    *,
+    index: JsonRowIndex,
+    offset: int,
+    limit: int,
+    collection: str = "candidates",
+    scan_cap: int = ARTIFACT_PATH_FILTER_SCAN_CAP,
+) -> dict[str, object]:
+    """:func:`filter_files_by_category` (non-empty ``categories``, ``limit`` > 0, no ``row_filter``) of a
+    large files output read through its row ``index``: the matches come from
+    :func:`files_category_positions` and only the page's rows are parsed. ``payload`` holds the
+    top-level values (the row lists may be placeholders); the page is the same."""
+    wanted = frozenset(categories)
+    record_count = index.count(collection) or 0
+    scanned = min(record_count, scan_cap)
+    found = files_category_positions(index, collection)
+    lists = [found[value] for value in wanted if value in found]
+    matches: Sequence[int] = lists[0] if len(lists) == 1 else sorted(set().union(*lists))
+    matched = bisect_left(matches, scanned)
+    window = list(matches[offset : min(offset + limit, matched)])
+    rows = PrefetchedRows(index, collection, window)
+    page_rows: list[object] = [{**rows[position], "record_index": position} for position in window]  # type: ignore[dict-item]
+    return _files_category_page(
+        payload,
+        collection,
+        wanted,
+        page_rows,
+        matched=matched,
+        scanned=scanned,
+        exhausted=record_count <= scan_cap,
+        record_count=record_count,
+        offset=offset,
+        limit=limit,
+    )
+
+
+def _files_category_page(
+    payload: Mapping[str, object],
+    collection: str,
+    wanted: frozenset[str],
+    page_rows: list[object],
+    *,
+    matched: int,
+    scanned: int,
+    exhausted: bool,
+    record_count: int,
+    offset: int,
+    limit: int,
+    undecided: int = 0,
+) -> dict[str, object]:
+    """The files page of :func:`filter_files_by_category` around its matched ``page_rows``."""
     total = matched if exhausted else None
     has_more = (offset + len(page_rows) < matched) if limit > 0 else False
     page = files_page_base(payload, collection)
     page[collection] = page_rows
-    page["record_count"] = len(source)
+    page["record_count"] = record_count
     page["matched"] = total
     page["pagination"] = {
         "collection": collection,

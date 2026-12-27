@@ -717,3 +717,145 @@
     height: 40px;
   }
 }
+
+/* AI 대화: one card per prompt, its results indented under it --------------------- */
+
+.ai-thread {
+  display: flex;
+  flex-direction: column;
+  min-height: 0;
+}
+
+.ai-turns {
+  flex: 1;
+  min-height: 0;
+  margin: 0;
+  padding: var(--space-3);
+  overflow: auto;
+  list-style: none;
+}
+
+.ai-turn {
+  margin-bottom: var(--space-4);
+  padding-bottom: var(--space-3);
+  border-bottom: 1px solid var(--line-subtle);
+}
+
+.ai-prompt,
+.ai-step {
+  position: relative;
+  display: flex;
+  flex-direction: column;
+  gap: var(--space-1);
+  width: 100%;
+  padding: var(--space-2) var(--space-3);
+  border: 1px solid var(--line-subtle);
+  border-radius: 8px;
+  background: var(--bg-raised);
+  color: var(--text);
+  font: inherit;
+  text-align: left;
+  cursor: pointer;
+}
+
+.ai-prompt {
+  border-left: 4px solid var(--accent);
+  background: var(--bg-selected);
+}
+
+.ai-steps {
+  display: flex;
+  flex-direction: column;
+  gap: var(--space-2);
+  margin: var(--space-2) 0 0 var(--space-5, 24px);
+  padding-left: var(--space-3);
+  border-left: 2px dashed var(--line);
+}
+
+.ai-step-tool-call,
+.ai-step-tool-result {
+  background: var(--bg);
+}
+
+.ai-prompt[data-selected],
+.ai-step[data-selected] {
+  outline: 2px solid var(--accent);
+  outline-offset: 1px;
+}
+
+.ai-step-head {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: baseline;
+  gap: var(--space-2);
+  font-size: var(--fs-table-aux);
+}
+
+.ai-step-label {
+  font-weight: 600;
+}
+
+.ai-time {
+  color: var(--text-muted);
+  font-variant-numeric: tabular-nums;
+}
+
+.ai-mark {
+  margin-left: auto;
+}
+
+.ai-text {
+  white-space: pre-wrap;
+  word-break: break-word;
+  line-height: 1.6;
+}
+
+.ai-code {
+  margin: 0;
+  font-family: var(--font-mono);
+  font-size: var(--fs-table-aux);
+  white-space: pre-wrap;
+  word-break: break-word;
+}
+
+/* The card's head button; its ::after covers the card so a click anywhere selects the record. */
+.ai-card-hit {
+  padding: 0;
+  border: 0;
+  background: none;
+  color: inherit;
+  font: inherit;
+  text-align: left;
+  cursor: pointer;
+}
+
+.ai-card-hit::after {
+  content: "";
+  position: absolute;
+  inset: 0;
+  border-radius: 8px;
+}
+
+.ai-card-hit:focus-visible::after {
+  outline: 2px solid var(--accent);
+  outline-offset: 1px;
+}
+
+.ai-fold {
+  position: relative;
+  z-index: 1;
+  padding: 0;
+  border: 0;
+  background: none;
+  align-self: flex-start;
+  color: var(--accent);
+  font-size: var(--fs-table-aux);
+  text-decoration: underline;
+  cursor: pointer;
+}
+
+.ai-orphan {
+  margin: var(--space-1) 0;
+  color: var(--text-muted);
+  font-size: var(--fs-table-aux);
+}

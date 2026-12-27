@@ -114,6 +114,18 @@
       "api": [],
       "context": "features/case/CaseDialogs.tsx#AddRunDialog"
     },
+    "AiChatView.button.더 불러오기": {
+      "label": "더 불러오기",
+      "kind": "action",
+      "selector": {
+        "role": "button",
+        "name": "더 불러오기"
+      },
+      "route": "/v2/#/case/{runId}/explore/artifacts",
+      "shortcut": null,
+      "api": [],
+      "context": "features/views/AiChatView.tsx#AiChatView"
+    },
     "AnalysisDialog.button.취소": {
       "label": "취소",
       "kind": "action",
@@ -3197,6 +3209,105 @@
       "shortcut": null,
       "api": [],
       "context": "shell/HelpOverlay.tsx#AdvanceSetting"
+    },
+    "ai-chat-view": {
+      "label": "ai-chat-view",
+      "kind": "panel",
+      "selector": {
+        "testId": "ai-chat-view"
+      },
+      "route": "/v2/#/case/{runId}/explore/artifacts",
+      "shortcut": null,
+      "api": [],
+      "context": "features/views/AiChatView.tsx#AiChatView"
+    },
+    "ai-chat-view.checkbox.hide-automated": {
+      "label": "hideAutomated",
+      "kind": "action",
+      "selector": {
+        "testId": "ai-chat-view.checkbox.hide-automated"
+      },
+      "route": "/v2/#/case/{runId}/explore/artifacts",
+      "shortcut": null,
+      "api": [],
+      "context": "features/views/AiChatView.tsx#AiChatView"
+    },
+    "ai-chat-view.listbox.chat-list": {
+      "label": "AI 세션 목록, {length}개",
+      "kind": "panel",
+      "selector": {
+        "testId": "ai-chat-view.listbox.chat-list"
+      },
+      "route": "/v2/#/case/{runId}/explore/artifacts",
+      "shortcut": null,
+      "api": [],
+      "context": "features/views/AiChatView.tsx#AiChatView"
+    },
+    "ai-chat-view.option.set-selected-id": {
+      "label": "setSelectedId",
+      "kind": "action",
+      "selector": {
+        "testId": "ai-chat-view.option.set-selected-id"
+      },
+      "route": "/v2/#/case/{runId}/explore/artifacts",
+      "shortcut": null,
+      "api": [],
+      "context": "features/views/AiChatView.tsx#AiChatView"
+    },
+    "ai-fold": {
+      "label": "ai-fold",
+      "kind": "action",
+      "selector": {
+        "testId": "ai-fold"
+      },
+      "route": "/v2/#/case/{runId}/explore/artifacts",
+      "shortcut": null,
+      "api": [],
+      "context": "features/views/AiChatView.tsx#Folded"
+    },
+    "ai-hide-automated": {
+      "label": "ai-hide-automated",
+      "kind": "panel",
+      "selector": {
+        "testId": "ai-hide-automated"
+      },
+      "route": "/v2/#/case/{runId}/explore/artifacts",
+      "shortcut": null,
+      "api": [],
+      "context": "features/views/AiChatView.tsx#AiChatView"
+    },
+    "ai-raw": {
+      "label": "ai-raw",
+      "kind": "action",
+      "selector": {
+        "testId": "ai-raw"
+      },
+      "route": "/v2/#/case/{runId}/explore/artifacts",
+      "shortcut": null,
+      "api": [],
+      "context": "features/views/AiChatView.tsx#PromptBody"
+    },
+    "ai-turn": {
+      "label": "ai-turn",
+      "kind": "panel",
+      "selector": {
+        "testId": "ai-turn"
+      },
+      "route": "/v2/#/case/{runId}/explore/artifacts",
+      "shortcut": null,
+      "api": [],
+      "context": "features/views/AiChatView.tsx#SessionThread"
+    },
+    "ai-turns": {
+      "label": "ai-turns",
+      "kind": "panel",
+      "selector": {
+        "testId": "ai-turns"
+      },
+      "route": "/v2/#/case/{runId}/explore/artifacts",
+      "shortcut": null,
+      "api": [],
+      "context": "features/views/AiChatView.tsx#SessionThread"
     },
     "analysis-cancel": {
       "label": "분석 취소",
@@ -10396,6 +10507,28 @@
       "api": [],
       "context": "features/views/SelectionBar.tsx#SelectionBar"
     },
+    "session-thread.button.ai-card-hit": {
+      "label": "ai-card-hit",
+      "kind": "action",
+      "selector": {
+        "testId": "session-thread.button.ai-card-hit"
+      },
+      "route": "/v2/#/case/{runId}/explore/artifacts",
+      "shortcut": null,
+      "api": [],
+      "context": "features/views/AiChatView.tsx#SessionThread"
+    },
+    "session-thread.region.ai-thread": {
+      "label": "AI 세션 {id}",
+      "kind": "panel",
+      "selector": {
+        "testId": "session-thread.region.ai-thread"
+      },
+      "route": "/v2/#/case/{runId}/explore/artifacts",
+      "shortcut": null,
+      "api": [],
+      "context": "features/views/AiChatView.tsx#SessionThread"
+    },
     "settings-button": {
       "label": "설정",
       "kind": "action",
@@ -10827,6 +10960,17 @@
       "shortcut": null,
       "api": [],
       "context": "shell/StatusBar.tsx#StatusBar"
+    },
+    "step-block.button.on-pick": {
+      "label": "onPick",
+      "kind": "action",
+      "selector": {
+        "testId": "step-block.button.on-pick"
+      },
+      "route": "/v2/#/case/{runId}/explore/artifacts",
+      "shortcut": null,
+      "api": [],
+      "context": "features/views/AiChatView.tsx#StepBlock"
     },
     "step-button.button.props-label": {
       "label": "props.label",

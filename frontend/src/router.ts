@@ -243,19 +243,27 @@ export function parseSortParam(value: string): ServerSort | null {
   return { key, order: rawOrder };
 }
 
-/** WHY: a node's default view (evidence pictures open as thumbnails, other rows as columns) is never written to the URL; any other choice is. */
+/** WHY: a node's default view (evidence pictures open as thumbnails, AI agent records as the prompt → result conversation, other rows as columns) is never written to the URL; any other choice is. */
 export type ExplorerView = "columns" | "thumbnails" | "chat" | "histogram" | "map";
 export const EXPLORER_VIEWS: readonly ExplorerView[] = ["columns", "thumbnails", "chat", "histogram", "map"];
 
 export const THUMBNAIL_KINDS: readonly string[] = ["media-image", "synthetic-media"];
+/** AI agent kinds: their rows are prompts and what the agent did; they open on the prompt → result view. */
+export const AI_CHAT_KINDS: readonly string[] = [
+  "claude-code",
+  "codex-cli",
+  "gemini-cli",
+  "omp-pi",
+  "editor-chat",
+];
 
 export function defaultExplorerView(
   collection: string | null | undefined,
   kind: string | undefined,
 ): ExplorerView {
-  return collection === "artifacts" && kind !== undefined && THUMBNAIL_KINDS.includes(kind)
-    ? "thumbnails"
-    : "columns";
+  if (collection !== "artifacts" || kind === undefined) return "columns";
+  if (THUMBNAIL_KINDS.includes(kind)) return "thumbnails";
+  return AI_CHAT_KINDS.includes(kind) ? "chat" : "columns";
 }
 
 function listParam(value: string): string[] {
