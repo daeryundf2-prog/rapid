@@ -4,6 +4,7 @@ from __future__ import annotations
 
 import json
 import os
+import re
 import zipfile
 from io import BytesIO
 from pathlib import Path
@@ -18,11 +19,13 @@ from rapidtriage.api.app import create_app
 from rapidtriage.api.app.pagination import docs_page
 from rapidtriage.core.docs import run_docs_search
 from rapidtriage.core.docs.formats import LISTED_DOC_EXTS
+from rapidtriage.core.e01_native.extraction import ExtractSpaceGuard
+from rapidtriage.core.e01_native.media import ntfs_engine_choice
 from rapidtriage.core.files.categories import CATEGORY_RULES
 from rapidtriage.core.files.deleted_rows import deleted_positions
 from rapidtriage.core.jobs import RunJobStore
 from rapidtriage.core.report_disclosures import collect_disclosures, failure_checks
-from rapidtriage.core.run import run_triage_mode
+from rapidtriage.core.run import RunModeError, run_triage_mode
 from tests import ntfs_volume_gen as gen
 from tests.search_index_fixture import build_fixture_run, write_kind
 
@@ -150,7 +153,8 @@ def test_an_image_answers_with_the_files_of_the_evidence(image_run: Run) -> None
     assert listed <= set(paths)
 
     _, deleted = image_run.opened(questions["hidden"]["rows"])
-    names = [row["name"].partition("-")[2] for row in deleted]
+    # The built-in reader writes the record number in front of the name, Sleuth Kit the name alone.
+    names = [re.sub(r"^\d+-", "", row["name"]) for row in deleted]
     assert "퇴사 전 정리.docx" in names
     records = [row["recovery"]["mft_ref"] for row in deleted]
     assert len(records) == len(set(records))
@@ -222,11 +226,17 @@ def test_written_documents_and_mail_come_before_text_and_log_files() -> None:
     assert [row["path"] for row in unordered["candidates"]] == ["a", "b", "c", "d", "e"]
 
 
+@pytest.mark.skipif(ntfs_engine_choice()[0] is None, reason="the free-space reserve is kept by the built-in NTFS reader")
 def test_an_image_that_could_not_be_copied_whole_is_never_reported_as_complete(tmp_path: Path) -> None:
     image = tmp_path / "kim.dd"
     gen.build_disk_image(image, bulk_files=2, bulk_dirs=1)
-    with patch.dict(os.environ, {"RAPIDTRIAGE_NATIVE_MIN_FREE_GB": "99999999"}):
-        summary = run_triage_mode(image, mode="fraud", output_dir=tmp_path / "out")
+    # Without Sleuth Kit on the path the built-in reader copies the image and leaves the reserve free.
+    with patch.dict(os.environ, {"PATH": str(tmp_path), "RAPIDTRIAGE_NATIVE_MIN_FREE_GB": "0"}):
+        with patch.object(ExtractSpaceGuard, "_probe", lambda _guard: 0), pytest.raises(RunModeError, match="여유 공간"):
+            run_triage_mode(image, mode="fraud", output_dir=tmp_path / "nothing")
+        # Room for the registry hives and logs, which are copied first, but not for every file.
+        with patch.object(ExtractSpaceGuard, "_probe", lambda _guard: (1 << 30) + (17 << 18)):
+            summary = run_triage_mode(image, mode="fraud", output_dir=tmp_path / "out")
     assert summary["plan"]["outcome"] == "partial"
     limits = "\n".join(finding.text for finding in collect_disclosures(summary).affecting)
     assert summary["source"]["extraction_left_out"] > 0

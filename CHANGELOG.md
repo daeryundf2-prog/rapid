@@ -1087,6 +1087,7 @@
 - Browser hosts with an IPv6 address, mail and cloud hosts, Viber counterparts, repeated chat texts, iOS backup lists
   without a `Files` table, search hits inside one archive and Windows Search items of a renamed file are told apart.
 - A submitted copy that changed while it was read is left out with its reason, and a copy that lost data says so.
+- The document list of an image copied with Sleuth Kit also holds its documents of 0 bytes.
 - Stored results of the corrected readers and search indexes are made again on the next `--resume` or search.
 - The number check of a report (`report-numbers`) no longer passes what it did not compare. It reads the
   sizes of the hash list, the number of folder items and values with a space before the unit; a size

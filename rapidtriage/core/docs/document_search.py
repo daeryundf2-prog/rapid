@@ -9,7 +9,12 @@ from pathlib import Path
 
 from .. import collection_index
 from ..doc_text import DocumentText
+from ..extraction_failures import (
+    ZERO_BYTE_SOURCE_ID,
+    iter_extraction_sidecar_files,
+)
 from ..files import file_time_origin_for_input_kind, is_tool_output_dir
+from ..files.candidates import TIME_ORIGIN_LISTING
 from ..input_root import InputRoot, resolve_input_root
 from ..link_safe_walk import RootLinkGuard
 from ..models import DocumentCandidate, DocumentMatch
@@ -60,7 +65,30 @@ def scan_document_candidates(
     its Outlook mailboxes (``mail.pst::folder/0x200024``), also of those inside a ZIP file."""
     archives = archives if archives is not None else ContainerDocuments()
     with archives:
-        return _scan_candidates(root, limit, on_progress, archives, archive_scan or ArchiveScan(), mailbox_scan or MailboxScan())
+        candidates = _scan_candidates(root, limit, on_progress, archives, archive_scan or ArchiveScan(), mailbox_scan or MailboxScan())
+    if not stage_cancelled():
+        candidates.extend(_listed_empty_documents(resolve_input_root(root).root_path))
+    return candidates[:limit] if limit else candidates
+
+
+def _listed_empty_documents(root: Path) -> Iterator[DocumentCandidate]:
+    """Documents of 0 bytes that Sleuth Kit writes no copy of: the image extraction only lists them, as the file list does."""
+    for listed in iter_extraction_sidecar_files(root):
+        suffix = Path(listed.relative_path).suffix.lower()
+        if listed.source_id != ZERO_BYTE_SOURCE_ID or suffix not in LISTED_DOC_EXTS:
+            continue
+        path = root.joinpath(*listed.relative_path.strip("/").split("/"))
+        if collection_index.present(path):
+            continue
+        yield DocumentCandidate(
+            path=str(path),
+            kind=suffix.lstrip("."),
+            size=0,
+            modified_at=listed.modified_at or "",
+            modified_at_origin=TIME_ORIGIN_LISTING,
+            text_status="no-text",
+            text_reason="파일 크기가 0바이트",
+        )
 
 
 def _scan_candidates(
@@ -181,6 +209,8 @@ def _extract_candidate_text(candidate: DocumentCandidate, archives: ContainerDoc
     """``(text and status, exception text, skipped-document record)``; the last two are empty for a readable document."""
     try:
         path = Path(candidate.path)
+        if candidate.text_status == "no-text":
+            return DocumentText("", status=candidate.text_status, reason=candidate.text_reason), "", None
         if candidate.text_status == "error":
             raise collection_index.ChangedDuringCollectionError(path)
         return extract_document_text(path, candidate.kind, archives=archives), "", None
