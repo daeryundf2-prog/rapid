@@ -501,6 +501,23 @@ describe("레지스트리 탐색기", () => {
     });
   });
 
+  it("shows a QWORD's exact decimal even after JSON number rounding", async () => {
+    installFetch({
+      "/registry-tree": () => jsonResponse({ run_id: RUN, hives: [HIVE], index: null }),
+      "/registry-values": () =>
+        jsonResponse({
+          ...VALUES,
+          values: [{
+            ...VALUES.values[0], type: "REG_QWORD", type_code: 11,
+            decoded: JSON.parse("9007199254740993"), decoded_hex: "0x20000000000001",
+          }],
+        }),
+    });
+    useAppStore.getState().navigate({ runId: RUN, collection: "registry", kind: HIVE.id, key: VALUES.key.key_path });
+    renderWithClient(<RegistryExplorer />);
+    expect(await screen.findByText("9007199254740993 (0x20000000000001)")).toBeTruthy();
+  });
+
   it("says why there is nothing to explore, and shows names-only values with the reason", async () => {
     installFetch({
       "/registry-tree": () =>

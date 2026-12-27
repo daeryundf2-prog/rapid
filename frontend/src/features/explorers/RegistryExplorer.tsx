@@ -78,8 +78,13 @@ export function keyAncestorIds(hive: RegistryHive | undefined, key: string): str
 
 function decodedText(value: RegistryValue): ReactNode {
   switch (value.decoded_kind) {
-    case "number":
-      return `${value.decoded} (${value.decoded_hex ?? ""})`;
+    case "number": {
+      const decimal =
+        !Number.isSafeInteger(value.decoded) && value.decoded_hex
+          ? BigInt(value.decoded_hex).toString()
+          : value.decoded;
+      return `${decimal} (${value.decoded_hex ?? ""})`;
+    }
     case "list":
       return Array.isArray(value.decoded) ? value.decoded.join(" · ") : "";
     case "text":
