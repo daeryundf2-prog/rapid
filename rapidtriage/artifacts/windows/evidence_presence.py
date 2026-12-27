@@ -87,12 +87,15 @@ class EvidenceTree:
 
     def presence(self, path: str, *, folder: bool) -> Presence:
         """Whether ``path`` (``C:\\Users\\...``) is in the tree; ``None`` when the tree cannot tell."""
-        drive, _colon, rest = path.partition("\\")
+        drive, separator, rest = path.partition("\\")
         if self.unknown_ko:
             return Presence(None, self.unknown_ko)
         if drive.upper() != SYSTEM_DRIVE:
             return Presence(None, f"색인이 있는 볼륨(C:)이 아닌 위치({drive})의 파일" if drive else "네트워크 위치의 파일")
-        return self._find(tuple(part for part in rest.split("\\") if part), folder=folder)
+        parts = tuple(part for part in rest.split("\\") if part)
+        if not parts:
+            return Presence(True, is_folder=True) if separator and not rest else Presence(None, BAD_PATH_KO)
+        return self._find(parts, folder=folder)
 
     def recorded_path(self, path: str) -> Presence:
         """Whether ``path``, which a record of this very volume names, is in the tree, whatever its drive letter was."""
