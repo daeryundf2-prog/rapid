@@ -86,6 +86,7 @@ from .status import (
     derive_group_status,
     find_group,
     find_task,
+    incomplete_run_failure,
     interrupted_plan_view,
     iter_tasks,
     plan_counts_brief,
@@ -94,6 +95,7 @@ from .status import (
     recorded_plan_outcome,
     refresh_plan,
     settled_run_plan,
+    summary_outcome,
     unfinished_tasks,
 )
 
@@ -138,6 +140,7 @@ __all__ = [
     "evaluate_control",
     "find_group",
     "find_task",
+    "incomplete_run_failure",
     "interrupted_plan_view",
     "iter_tasks",
     "orphan_reason",
@@ -153,6 +156,7 @@ __all__ = [
     "refresh_plan",
     "report_started",
     "settled_run_plan",
+    "summary_outcome",
     "unfinished_tasks",
     "utc_now",
     "validate_skip_targets",

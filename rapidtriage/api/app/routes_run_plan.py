@@ -23,6 +23,7 @@ from ...core.run.plan import (
     parse_utc,
     plan_preview,
     settled_run_plan,
+    summary_outcome,
     utc_now,
 )
 from ...core.run.profiles import RUN_PROFILES
@@ -88,7 +89,8 @@ def build_plan_response(store: RunJobStore, run_id: str) -> dict[str, Any]:
         plan["updated_at"] = job.updated_at
         progress = None
     elif job.summary is not None:
-        plan = settled_run_plan({**job.summary, "plan": plan}) or plan
+        summary = {**job.summary, "plan": plan}
+        plan = {**(settled_run_plan(summary) or plan), "outcome": summary_outcome(summary)}
     response = {**plan, "groups": [_with_shown_messages(group) for group in plan.get("groups") or []]}
     run_status = job.status
     if run_status in LIVE_STATUSES and isinstance(progress, dict) and progress.get("status") == "interrupted":

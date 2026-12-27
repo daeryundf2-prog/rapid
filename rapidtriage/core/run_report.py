@@ -6,7 +6,6 @@ import re
 from collections.abc import Iterable, Mapping, Sequence
 
 from .evidence_display import EvidenceDisplay
-from .failures import READ_IN_PART, partial_result_failure
 from .report_disclosures import RunDisclosures, collect_disclosures
 from .report_document import meta_line
 from .report_evidence import evidence_facts, evidence_name, size_text
@@ -37,7 +36,7 @@ from .report_text import (
     output_label,
 )
 from .report_times import short_time, time_cell
-from .run.plan import read_in_part, settled_run_plan, unfinished_tasks
+from .run.plan import incomplete_run_failure, summary_outcome
 from .timeline import ActivityCounts
 
 DOCUMENT_LIMIT = 10
@@ -129,14 +128,11 @@ def build_run_report(
 
 def run_outcome(summary: Mapping[str, object]) -> str:
     """Whether every stage ran to its end; otherwise which one did not and what the results lack."""
-    plan = settled_run_plan(summary)
-    outcome = str(plan.get("outcome") or "") if plan else ""
+    outcome = summary_outcome(summary)
     if not outcome:
         return ""
     text = PLAN_OUTCOME_TEXT.get(outcome, outcome)
-    if outcome == "complete" and read_in_part(summary):
-        return READ_IN_PART["cause"]
-    return text if outcome in ("complete", "cancelled") else f"{text}. {partial_result_failure(unfinished_tasks(plan or {}))['cause']}"
+    return text if outcome in ("complete", "cancelled") else f"{text}. {incomplete_run_failure(summary)['cause']}"
 
 
 def _summary(summary: Mapping[str, object], disclosures: RunDisclosures, timeline: Mapping[str, object]) -> list[str]:

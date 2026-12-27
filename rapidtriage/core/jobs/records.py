@@ -11,13 +11,11 @@ from ..approved_inputs import FileIdentity
 from ..failures import (
     INTERRUPTED,
     NOT_RECORDED,
-    READ_IN_PART,
     Failure,
     known_failure,
-    partial_result_failure,
 )
 from ..files import DEFAULT_KNOWN_GOOD_MAX_HASH_BYTES
-from ..run.plan import read_in_part, settled_run_plan, unfinished_tasks
+from ..run.plan import incomplete_run_failure, summary_outcome
 from ..run_summary_file import confine_imported_output_dir
 from .cancel_retry_evidence import cancellation_retry_assessment
 from .output_dirs import (
@@ -194,10 +192,8 @@ class RunJob:
 
     @property
     def plan_outcome(self) -> str | None:
-        plan = settled_run_plan(self.summary) if self.summary else None
-        outcome = normalize_run_status(plan["outcome"]) if plan and plan["outcome"] else None
-        # WHY: a run that met evidence it could not read lacks what was in it, so it never reads as 완료.
-        return "partial" if outcome == "complete" and self.summary and read_in_part(self.summary) else outcome
+        outcome = summary_outcome(self.summary) if self.summary else None
+        return normalize_run_status(outcome) if outcome else None
 
     @property
     def stated_failure(self) -> Failure | None:
@@ -209,8 +205,7 @@ class RunJob:
         if self.status == "interrupted":
             return known_failure(INTERRUPTED)
         if self.status == "completed" and self.plan_outcome not in {None, "complete", "cancelled"}:
-            tasks = unfinished_tasks(settled_run_plan(self.summary) or {})
-            return partial_result_failure(tasks) if tasks else READ_IN_PART
+            return incomplete_run_failure(self.summary or {})
         return None
 
     def to_dict(self, *, include_summary: bool = False) -> dict[str, object]:

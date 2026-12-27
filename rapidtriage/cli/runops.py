@@ -26,11 +26,9 @@ from ..core.collection_index import scratch_outside
 from ..core.docs import write_result
 from ..core.doctor import format_doctor_text, run_doctor
 from ..core.failures import (
-    READ_IN_PART,
     UNKNOWN,
     explain_failure,
     failure_text,
-    partial_result_failure,
 )
 from ..core.files import MOBILE_INNER_DIR_NAME, path_is_within
 from ..core.input_root import resolve_input_root
@@ -54,13 +52,14 @@ from ..core.run.plan import (
     append_control_request,
     build_run_plan,
     evaluate_control,
+    incomplete_run_failure,
     plan_counts_brief,
-    read_in_part,
     recorded_plan_outcome,
-    unfinished_tasks,
+    summary_outcome,
 )
 from ..core.run.progress import active_run_progress, load_run_progress_view
 from ..core.run_report import PLAN_OUTCOME_TEXT, document_index_counts
+from ..core.run_summary_file import RUN_SUMMARY_NAME, read_run_summary_bytes
 from ..core.worker import RustWorkerClient, WorkerError
 from .helpers import (
     eventlog_collector_options,
@@ -113,14 +112,15 @@ def format_scan_scope_line(payload: Mapping[str, object]) -> str:
     )
 
 
-def format_plan_table(plan: Mapping[str, object]) -> str:
-    """Plain-text run plan: one line per group, indented task lines."""
+def format_plan_table(plan: Mapping[str, object], outcome: str | None = None) -> str:
+    """Plain-text run plan: one line per group, indented task lines. ``outcome`` is how its run ended (:func:`summary_outcome`)."""
+    outcome = outcome or recorded_plan_outcome(plan)
     brief = plan_counts_brief(plan) or {}
     lines = [
         f"그룹 {brief.get('groups', 0)} / 태스크 {brief.get('tasks', 0)}"
         f" · 완료 {brief.get('completed', 0)} · 부분 {brief.get('partial', 0)} · 건너뜀 {brief.get('skipped', 0)}"
         f" · 취소 {brief.get('cancelled', 0)} · 실패 {brief.get('failed', 0)}"
-        + (f" · 결과 {PLAN_OUTCOME_TEXT.get(outcome, outcome)}" if (outcome := recorded_plan_outcome(plan)) else "")
+        + (f" · 결과 {PLAN_OUTCOME_TEXT.get(outcome, outcome)}" if outcome else "")
     ]
     for group in plan.get("groups") or []:
         if not isinstance(group, Mapping):
@@ -668,13 +668,11 @@ def _report_run_result(payload: Mapping[str, object], replay_of: Mapping[str, ob
                 print(f"  {reason}")
         message, memory_complete = carry_replay_review_decisions(replay_of, output_dir, payload)
         print(message)
-    outcome = recorded_plan_outcome(plan) or "complete"
+    outcome = summary_outcome(payload) or "complete"
     if outcome != "complete":
         print(f"처리 결과: {PLAN_OUTCOME_TEXT.get(outcome, outcome)} (처리 계획: {payload['outputs'].get('plan')})")
     if outcome not in {"complete", "cancelled"}:
-        print(failure_text(partial_result_failure(unfinished_tasks(plan))))
-    elif outcome == "complete" and read_in_part(payload):
-        print(failure_text(READ_IN_PART))
+        print(failure_text(incomplete_run_failure(payload)))
     stuck = [item for item in plan.get("stuck_providers") or [] if isinstance(item, Mapping)]
     if stuck:
         print(
@@ -795,15 +793,25 @@ def handle_run_plan(args: argparse.Namespace, parser: argparse.ArgumentParser, r
                 plan = json.loads(plan_file.read_text(encoding="utf-8"))
             except (OSError, ValueError):
                 parser.error(f"run plan not found in {output_dir}")
-        if args.json:
-            print_json({**plan, "run_status": (progress or {}).get("status")})
-            return 0
         status = (progress or {}).get("status")
+        outcome = _finished_run_outcome(output_dir, plan) if status != "running" else None
+        if args.json:
+            print_json({**plan, **({"outcome": outcome} if outcome else {}), "run_status": status})
+            return 0
         print(f"처리 작업 상태: {RUN_STATUS_LABELS.get(str(status), status)}" + (" · 응답 없음(심장박동 90초 넘게 없음)" if (progress or {}).get("stale") else ""))
         if (progress or {}).get("heartbeat_at"):
             print(f"마지막 신호: {progress['heartbeat_at']}")
-        print(format_plan_table(plan))
+        print(format_plan_table(plan, outcome))
         return 0
+
+
+def _finished_run_outcome(output_dir: Path, plan: Mapping[str, object]) -> str | None:
+    """How the finished run in ``output_dir`` ended by its summary, which also says what it could not read; ``None`` without one."""
+    try:
+        summary = json.loads(read_run_summary_bytes(output_dir / RUN_SUMMARY_NAME))
+    except (OSError, ValueError):
+        return None
+    return summary_outcome({**summary, "plan": plan}) if isinstance(summary, dict) else None
 
 
 def parse_control_targets(raw_targets: list[str]) -> list[dict[str, str]]:

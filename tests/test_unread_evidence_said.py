@@ -16,6 +16,7 @@ from rapidtriage.api.app.email.messages import (
     read_email_messages_with_diagnostics,
 )
 from rapidtriage.artifacts.email.sources import collect_eml
+from rapidtriage.cli import main
 from rapidtriage.core.docs.mail_text import iter_mail_messages
 from rapidtriage.core.jobs import RunJobStore
 from rapidtriage.core.run import run_triage_mode
@@ -229,3 +230,18 @@ def test_a_mail_is_read_past_what_a_program_put_before_its_headers(tmp_path: Pat
 @pytest.mark.parametrize(("content", "kind"), [(b"only words, no header\n", "email-message"), ("제목만 있는 글\n".encode("cp949"), "email-message"), (b"\x00\xff\x00\x01" * 200, "collection-error"), (b"\n\n", "collection-error")])
 def test_only_bytes_that_are_no_text_are_called_damaged(tmp_path: Path, content: bytes, kind: str) -> None:
     assert [row.artifact_type for row in collect_eml(_put(tmp_path, "a.eml", content))] == [kind]
+
+
+def test_the_run_command_says_partial_for_evidence_it_could_not_read(tmp_path: Path, capsys: pytest.CaptureFixture[str]) -> None:
+    root, output = tmp_path / "evidence", tmp_path / "out"
+    _put(root, f"{LOGS}/Security.evtx", b"")
+    assert main(["run", str(root), "--mode", "seizure", "--output-dir", str(output)]) == 0
+    said = capsys.readouterr().out
+    assert "처리 결과: 일부 완료" in said
+    assert "읽지 못한 폴더나 파일이 있어" in said
+    assert main(["run-plan", str(output)]) == 0
+    assert "결과 일부 완료" in capsys.readouterr().out
+    assert main(["run-plan", str(output), "--json"]) == 0
+    assert json.loads(capsys.readouterr().out)["outcome"] == "partial"
+    assert RunJobStore().import_completed_run(output).plan_outcome == "partial"
+    assert "| 처리 결과 | 일부 완료." in (output / "rapidtriage-run-report.md").read_text(encoding="utf-8")

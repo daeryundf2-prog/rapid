@@ -5,6 +5,7 @@ from __future__ import annotations
 import copy
 from collections.abc import Iterator, Mapping, Sequence
 
+from ...failures import READ_IN_PART, Failure, partial_result_failure
 from ...task_labels import TASK_LABELS
 from .catalog import (
     REASON_INTERRUPTED,
@@ -215,6 +216,22 @@ def read_in_part(summary: Mapping[str, object]) -> bool:
     files = disclosures.get("files") if isinstance(disclosures, Mapping) else None
     counts = files.get("exclusion_reason_counts") if isinstance(files, Mapping) else None
     return isinstance(counts, Mapping) and any(counts.get(reason) for reason in UNREAD_REASONS)
+
+
+def summary_outcome(summary: Mapping[str, object]) -> str | None:
+    """How a run ended, for the console, the reports and the command line alike; ``None`` for a run without a plan.
+
+    ``partial`` is also a run whose stages all finished but which met evidence it could not read (:func:`read_in_part`).
+    """
+    plan = settled_run_plan(summary)
+    outcome = str(plan["outcome"]) if plan and plan["outcome"] else None
+    return "partial" if outcome == "complete" and read_in_part(summary) else outcome
+
+
+def incomplete_run_failure(summary: Mapping[str, object]) -> Failure:
+    """Why the finished run of ``summary`` is partial: the stages that did not end, else the evidence that was not read."""
+    plan = settled_run_plan(summary) or {}
+    return READ_IN_PART if plan.get("outcome") == "complete" else partial_result_failure(unfinished_tasks(plan))
 
 
 def interrupted_plan_view(plan: Mapping[str, object], *, at: str | None = None) -> dict[str, object]:
