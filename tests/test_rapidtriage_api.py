@@ -4639,6 +4639,28 @@ class RapidTriageApiTests(unittest.TestCase):
             self.assertEqual(entry["sha256"], hashlib.sha256(content).hexdigest())
             self.assertEqual(entry["size"], len(content))
 
+    def test_run_extract_zip_clamps_only_the_header_for_old_files(self) -> None:
+        with tempfile.TemporaryDirectory() as tmp:
+            root, _, run, client = self._artifact_run_fixture(tmp)
+            old = root / "old.txt"
+            other = root / "other.txt"
+            old.write_bytes(b"old")
+            other.write_bytes(b"other")
+            os.utime(old, (170812800,) * 2)
+            result = client.post(f"/api/runs/{run}/extract", json={"rows": [{"path": str(p)} for p in (old, other)]})
+            self.assertEqual(result.status_code, 200, result.text)
+            response = client.get(result.json()["download_url"])
+            self.assertEqual(response.status_code, 200)
+            with zipfile.ZipFile(io.BytesIO(response.content)) as archive:
+                manifest = json.loads(archive.read("rapidtriage-extract-manifest.json"))
+                for entry, src in zip(manifest["entries"], (old, other), strict=True):
+                    name = entry["relative_path"]
+                    self.assertEqual(archive.read(name), src.read_bytes())
+                    self.assertEqual(entry["sha256"], hashlib.sha256(src.read_bytes()).hexdigest())
+                    if src == old:
+                        self.assertEqual(archive.getinfo(name).date_time, (1980, 1, 1, 0, 0, 0))
+                        self.assertTrue(entry["modified_at"].startswith("1975-"))
+
     def test_run_extract_zip_is_published_only_after_a_complete_write(self) -> None:
         with tempfile.TemporaryDirectory() as temp:
             root, run_dir, run_id, client = self._artifact_run_fixture(temp)
