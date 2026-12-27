@@ -7,6 +7,7 @@ import hashlib
 import json
 import tempfile
 import unittest
+import zipfile
 from pathlib import Path
 from unittest.mock import patch
 
@@ -60,6 +61,29 @@ class HeldItemTests(unittest.TestCase):
         manifest = self.manifest(path, {"artifact_type": "zone-identifier", "path": path, "details": {"source_path": str(stream)}})
         (item,) = manifest["items"]
         self.assertEqual(item["evidence"]["hashes"]["sha256"], hashlib.sha256(b"[ZoneTransfer]").hexdigest())
+
+    def test_a_document_in_a_zip_labels_the_archive_hash_and_keeps_the_member_time(self) -> None:
+        archive = self.root / "box.zip"
+        with zipfile.ZipFile(archive, "w") as file:
+            file.writestr(zipfile.ZipInfo("memo.txt", (2020, 2, 3, 4, 5, 6)), b"note")
+        path = f"{archive}::memo.txt"
+        row = {"path": path, "size": 4, "modified_at": "2020-02-03T04:05:06", "modified_at_origin": "zip-entry-local-time"}
+        source = self.root / "docs.json"
+        source.write_text(json.dumps({"command": "docs", "candidates": [row]}), encoding="utf-8")
+        bookmark = {
+            "bookmark_id": "B-1", "snapshot": {"path": path}, "review": {"include_in_report": True},
+            "reference": {"command": "docs", "file": str(source), "pointer": "/candidates/0"},
+        }
+        manifest = build_submission_manifest({"bookmarks": [bookmark]}, allowed_roots=[self.root])
+        report = build_case_report_markdown(run_summary={"root": str(self.root)}, case_payload={}, submission_manifest=manifest)
+        finding = report.split("### 2.1 memo.txt", 1)[1].split("## 3.", 1)[0]
+        self.assertIn(hashlib.sha256(archive.read_bytes()).hexdigest(), finding)
+        self.assertIn("이 기록이 들어 있는 파일 `box.zip`의 해시", finding)
+        self.assertNotIn(f"{archive.stat().st_size}바이트", finding)
+        self.assertIn("2020-02-03 04:05:06 (증거에 적힌 현지 시각, 시간대 미확정)", finding)
+        self.assertNotIn("분석한 사본의 수정 시각", finding)
+        without_root = build_case_report_markdown(run_summary={}, case_payload={}, submission_manifest=manifest)
+        self.assertIn("### 2.1 memo.txt", without_root)
 
     def test_a_folder_record_is_carried_without_a_hash_and_the_other_items_stay(self) -> None:
         folder = self.root / "Contoso.App_8wekyb3d8bbwe"

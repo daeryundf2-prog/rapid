@@ -121,7 +121,8 @@ def _item(entry: Mapping[str, object], display: EvidenceDisplay, cache: dict[str
     row = mapping(cited_row(reference, cache)) if reference else {}
     command = str(reference.get("command") or "files")
     stored = str(evidence.get("path") or entry.get("path") or "")
-    subject = str(evidence.get("item_path") or stored)
+    item_path = str(evidence.get("item_path") or "")
+    subject = item_path or stored
     located = display.locate(subject)
     note, quotes = _note_parts(str(entry.get("note") or ""))
     item = ReportItem(
@@ -136,10 +137,14 @@ def _item(entry: Mapping[str, object], display: EvidenceDisplay, cache: dict[str
         quotes=quotes,
         tags=tuple(str(tag) for tag in entry.get("tags") or () if tag),  # type: ignore[union-attr]
         hashes=mapping(evidence.get("hashes")) or {"sha256": entry.get("sha256") or ""},
-        file_place=_place(located if evidence.get("item_path") and display.locate(stored) is None else display.locate(stored), stored),
+        file_place=_place(located if item_path and display.locate(stored) is None else display.locate(stored), stored),
         step=_step_of(command, reference),
     )
     if command in ("files", "docs"):
+        if item_path:
+            item.hash_note = _holder_note(item_path, stored, display)
+            if not located:
+                item.title = file_name(item_path.partition(ARCHIVED_SOURCE_SEPARATOR)[2] or item_path)
         _fill_file(item, row, evidence, stored)
         if command == "docs" and evidence.get("item_path") and ARCHIVED_SOURCE_SEPARATOR in subject:
             item.hash_note = _holder_note(subject, stored, display)
@@ -148,7 +153,7 @@ def _item(entry: Mapping[str, object], display: EvidenceDisplay, cache: dict[str
         _fill_indicator(item, row, entry)
     else:
         _fill_record(item, row, command, display, subject)
-        item.hash_note = _holder_note(str(evidence.get("item_path") or ""), stored, display)
+        item.hash_note = _holder_note(item_path, stored, display)
         if command == "compare":
             item.kind, item.hash_note = "파일 비교", ""
         if evidence.get("entry_type") == "folder":
@@ -164,7 +169,7 @@ def _item(entry: Mapping[str, object], display: EvidenceDisplay, cache: dict[str
         item.time = source_row_time(row) or snapshot["timestamp"]
         item.time_label, item.time_zone = "기록 시각", source_row_zone(row) or snapshot.get("time_zone")
     _add_record_state(item, str(snapshot.get("record_state") or entry.get("record_state") or ""))
-    if pictures and Path(stored).suffix.lower() in PICTURE_SUFFIXES and not evidence.get("item_path"):
+    if pictures and Path(stored).suffix.lower() in PICTURE_SUFFIXES and not item_path:
         item.picture = report_picture(Path(stored), PICTURE_SIZE)
     return item
 
@@ -229,6 +234,10 @@ def _fill_file(item: ReportItem, row: Mapping[str, object], evidence: Mapping[st
 
 
 def _fill_file_time(item: ReportItem, row: Mapping[str, object], evidence: Mapping[str, object]) -> None:
+    if evidence.get("item_path"):
+        # The fresh stat belongs to the ZIP or mailbox. Only the cited row dates the member.
+        item.time_label, item.time, item.time_zone = "기록 시각", source_row_time(row), source_row_zone(row)
+        return
     original = evidence.get("original_modified_at") or row.get("fs_modified_at")
     if original:
         item.time_label, item.time = "파일 수정 시각", original
