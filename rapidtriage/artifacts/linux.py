@@ -22,7 +22,13 @@ from ._coverage import (
     isolated_rows,
     truncated_source_record,
 )
-from ._shared import JSON_READ_ERRORS, SNAPSHOT_MEMORY_LIMIT, TailBuffer, hashed_source_or_refusal, unpacked_prefix
+from ._shared import (
+    JSON_READ_ERRORS,
+    SNAPSHOT_MEMORY_LIMIT,
+    TailBuffer,
+    hashed_source_or_refusal,
+    unpacked_prefix,
+)
 from ._walk import sorted_evidence_files
 from .linux_accounts import shadow_accounts
 from .linux_login import collect_login_accounting

@@ -13,7 +13,6 @@ from pathlib import Path
 from unittest import mock
 
 from rapidtriage.artifacts import linux
-
 from rapidtriage.artifacts.journald import JournaldProvider
 from rapidtriage.artifacts.linux import (
     LinuxSystemArtifactsProvider,

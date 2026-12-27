@@ -387,9 +387,9 @@ class _Reader:
         between."""
         try:
             yield from self._index(path, slots)
-        except JournalError as error:
+        except JournalError:
             yield from self._in_order(path, slots)
-            raise error
+            raise
         yield from self._in_order(path, slots)
 
     @staticmethod
