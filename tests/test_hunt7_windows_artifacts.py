@@ -265,5 +265,50 @@ class TaskUserFolderVariableTests(unittest.TestCase):
         self.assertEqual(suspicious_command('"%ProgramFiles%\\Vendor\\agent.exe"'), [])
 
 
+MPLOG_LINES = (
+    "2026-01-02T03:04:05.123Z DETECTIONEVENT MPSOURCE_REALTIME Trojan:Win32/Synthetic file:C:\\Users\\alice\\Downloads\\x.exe",
+    "2026-01-02T03:04:06.000Z Process Exclusion added: C:\\Program Files\\Vendor Tool\\agent.exe",
+    "2026-01-02T03:04:07.000Z Scan started by user",
+)
+
+
+def mplog_rows(raw: bytes) -> list[ArtifactRecord]:
+    from rapidtriage.artifacts.windows.eventlog.mplog import collect_mplog_events
+
+    with tempfile.TemporaryDirectory() as tmp:
+        path = Path(tmp) / "MPLog-20260102-030405.log"
+        path.write_bytes(raw)
+        return list(collect_mplog_events(path))
+
+
+class MplogDecodeTests(unittest.TestCase):
+    """W07: one stray trailing byte or one unpaired surrogate does not turn a UTF-16 MPLog into zero events."""
+
+    def test_odd_tail_and_lone_surrogate_keep_the_events_and_say_so(self) -> None:
+        text = "\r\n".join(MPLOG_LINES) + "\r\n"
+        clean = b"\xff\xfe" + text.encode("utf-16-le")
+        extra = "2026-01-02T03:04:08.000Z scan file:C:\\tmp\\a\ud800b.txt\r\n"
+        cases = {
+            "odd tail": (clean + b"2", 3, ["odd-trailing-byte-left-out:32"]),
+            "lone surrogate": (b"\xff\xfe" + (text + extra).encode("utf-16-le", "surrogatepass"), 4, ["invalid-utf16-replaced"]),
+            "clean": (clean, 3, []),
+        }
+        for name, (raw, expected, notes) in cases.items():
+            with self.subTest(name):
+                rows = mplog_rows(raw)
+                events = [row.details for row in rows if row.artifact_type == "defender-mplog-event"]
+                [file_row] = [row.details for row in rows if row.artifact_type == "defender-mplog-file"]
+                self.assertEqual(len(events), expected)
+                self.assertEqual((file_row["event_count"], file_row["decode_notes"]), (expected, notes))
+                self.assertEqual(file_row["text_encoding"], "utf-16le")
+        events = [row.details for row in mplog_rows(cases["lone surrogate"][0]) if row.artifact_type == "defender-mplog-event"]
+        self.assertEqual(events[-1]["line_decode_status"], "invalid-utf16-replaced")
+        self.assertNotIn("line_decode_status", events[0])
+
+    def test_log_without_recognized_lines_still_has_a_file_row(self) -> None:
+        [file_row] = [row.details for row in mplog_rows(b"\x00\x01garbage-not-a-log-line\x00")]
+        self.assertEqual((file_row["coverage_status"], file_row["event_count"]), ("no-mplog-lines-recognized", 0))
+
+
 if __name__ == "__main__":
     unittest.main()

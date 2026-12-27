@@ -14,7 +14,7 @@ EVENTLOG_SUFFIXES = EVENT_EXPORT_SUFFIXES | ETL_SUFFIXES | {".evtx", ".evt"}
 MPLOG_FILENAME_RE = re.compile(r"^mplog-.*\.log$", re.IGNORECASE)
 MPLOG_LINE_RE = re.compile(r"^(?P<time>\d{4}-\d{2}-\d{2}T[0-9:.]+Z?)\s+(?P<body>.+)$")
 MPLOG_PATH_RE = re.compile(r"[A-Za-z]:\\[^\s]+")
-MPLOG_PARSER_VERSION = "defender-mplog-v1"
+MPLOG_PARSER_VERSION = "defender-mplog-v2"
 ETL_SCAN_LIMIT = 4 * 1024 * 1024
 ETL_PROVIDER_HINTS = (
     "Microsoft-Windows-Kernel-PnP",
