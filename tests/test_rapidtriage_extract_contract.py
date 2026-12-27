@@ -35,7 +35,7 @@ class RapidTriageExtractContractTests(unittest.TestCase):
 
     def test_source_read_error_preserves_other_files_and_existing_output(self) -> None:
         with tempfile.TemporaryDirectory() as tmp_dir:
-            root = Path(tmp_dir)
+            root = Path(tmp_dir).resolve()
             out = root / "export"
             out.mkdir()
             paths = [root / name for name in ("a.bin", "b.bin", "c.bin")]
