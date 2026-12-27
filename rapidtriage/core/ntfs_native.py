@@ -50,8 +50,8 @@ ENGINES = (AUTO_ENGINE, PYTHON_ENGINE, RUST_ENGINE)
 # and is not used; bump both together whenever either parser changes. This is
 # the crate's contract number: the extension's surface changed in 0.1.1
 # (byte_entropy / looks_like_text), so a 0.1.0 build must not be loaded.
-# WHY: Record schema: 0.1.2 has stream names, 128-bit file IDs, more flag names and one record per intact slot.
-RAPID_NTFS_VERSION = "0.1.2"
+# WHY: Record schema: 0.1.3 reads no value that overlaps the header or name of its attribute and warns of it and of a cut name.
+RAPID_NTFS_VERSION = "0.1.3"
 
 # Field groups of the Python records that the Rust records leave out.
 PYTHON_ONLY_FIELDS = {
