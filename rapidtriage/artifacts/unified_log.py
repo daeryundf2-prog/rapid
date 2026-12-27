@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+import errno
 import mmap
 import os
 import re
@@ -12,6 +13,7 @@ from itertools import islice
 from pathlib import Path
 
 from ..core.models import ArtifactRecord
+from ._coverage import with_unread_files
 from .unified_sidecars import SidecarError, Sidecars
 from .unified_trace import parse_trace
 
@@ -25,6 +27,9 @@ MAX_ROWS = 50_000
 # WHY: evidence size: a Windows 10 disk has 180,707 entries; the search ended inside its Windows folder and said that a
 # Unified Log was partly read.
 MAX_DIRECTORY_ENTRIES = 5_000_000
+# WHY: a whole trace holds chunks and entries of kinds this reader does not decode, and bytes left over from older
+# entries; a row of its own names each, but none of them means that the file was cut or damaged.
+UNDECODED_KINDS = ("unsupported-entry", "unsupported-chunk", "unsupported-inner-chunk", "unparsed-firehose-remnant")
 RAW_TREE = ("private", "var", "db", "diagnostics")
 HEX_UUID = re.compile(r"[0-9a-fA-F]{32}")
 
@@ -125,7 +130,7 @@ def _record(path: Path, fields: dict) -> ArtifactRecord:
     if diagnostic:
         details["reason"] = diagnostic
         details["format_reference"] = FORMAT_REFERENCE
-    details.update(parser="macos-unified-log", parser_version="unified-log-v2",
+    details.update(parser="macos-unified-log", parser_version="unified-log-v3",
                    coverage_status="partial", reportability="triage", source_path=str(path),
                    source_offset=details.pop("offset", 0), source_offset_unit="byte")
     kind = "diagnostic" if diagnostic else "event"
@@ -146,8 +151,18 @@ def _read_error(path: Path, exc: Exception) -> ArtifactRecord:
         path = Path(exc.filename)
     elif isinstance(exc, _Issue):
         path = exc.path
-    reason = "read-error" if isinstance(exc, OSError) else str(exc)
-    return _record(path, {"diagnostic": reason, "offset": getattr(exc, "offset", 0)})
+    if isinstance(exc, OSError):
+        return _record(path, {"diagnostic": "read-error", "offset": 0, "errno": exc.errno or errno.EIO})
+    return _record(path, {"diagnostic": str(exc), "offset": getattr(exc, "offset", 0)})
+
+
+def _costs_events(diagnostic: ArtifactRecord) -> bool:
+    if diagnostic.details["reason"] in UNDECODED_KINDS:
+        return False
+    # WHY: the search for archives walks every folder of the evidence; one that refuses outside a log store holds no
+    # Unified Log as far as anyone knows, and the file list already names it.
+    path = Path(diagnostic.path)
+    return not diagnostic.details.get("unread_directory") or any(map(_is_store, (path, *path.parents)))
 
 
 def _newest_first(path: Path) -> tuple[bool, int, bool, str]:
@@ -269,6 +284,9 @@ class UnifiedLogProvider:
         return True
 
     def collect(self, root: Path) -> Iterator[ArtifactRecord]:
+        yield from with_unread_files(self.name, self._rows(root), subject_ko="통합 로그를", is_loss=_costs_events)
+
+    def _rows(self, root: Path) -> Iterator[ArtifactRecord]:
         if root.is_symlink() or not root.is_dir():
             return
         root = root.resolve()

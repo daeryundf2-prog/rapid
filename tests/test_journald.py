@@ -13,6 +13,11 @@ from tests.unified_trace_fixture import lz4_block
 FILE_ID = bytes(range(16, 32))
 
 
+def collected(root):
+    """Entries and diagnostics; the row that names a file read in part is tested in ``test_unread_evidence_said``."""
+    return [row for row in journald.JournaldProvider().collect(root) if row.artifact_type != "collection-error"]
+
+
 class Packed(bytes):
     """Compressed bytes that remember their text."""
 
@@ -105,7 +110,7 @@ class JournalTests(unittest.TestCase):
 
     def rows(self, data):
         self.path.write_bytes(data)
-        return [row.details for row in journald.JournaldProvider().collect(self.root)]
+        return [row.details for row in collected(self.root)]
 
     def test_regular_and_compact_entries_with_both_hash_modes(self):
         expected = {
@@ -294,7 +299,7 @@ class JournalTests(unittest.TestCase):
         for name in ("system@b.journal", "system@a.journal~", "system.journal"):
             (self.path.parent / name).write_bytes(data)
         with patch.object(journald, "MAX_FILES", 2):
-            rows = list(journald.JournaldProvider().collect(self.root))
+            rows = collected(self.root)
         self.assertEqual([Path(row.path).name for row in rows],
                          ["system.journal", "system@a.journal~", "system@b.journal"])
         self.assertEqual(rows[-1].details["reason"], "file-limit")

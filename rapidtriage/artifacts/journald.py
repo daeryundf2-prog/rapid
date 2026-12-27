@@ -14,6 +14,7 @@ from typing import BinaryIO
 
 from ..core.evidence_volumes import unix_volume_roots
 from ..core.models import ArtifactRecord
+from ._coverage import with_unread_files
 from ._lz4 import Lz4Error, decode_lz4_block
 from ._walk import iter_evidence_paths
 from ._zstd import zstd_module
@@ -140,7 +141,7 @@ def _row(path: Path, kind: str, offset: int, **details: object) -> ArtifactRecor
         provider=JournaldProvider.name, artifact_type="linux-journald-" + kind,
         path=str(path), supported=kind == "entry",
         details={
-            "parser": "linux-journald", "parser_version": "journald-v3",
+            "parser": "linux-journald", "parser_version": "journald-v4",
             "source_path": str(path), "source_offset": offset, "source_offset_unit": "byte",
             "reportability": "triage", "coverage_status": "partial", **details,
         },
@@ -495,6 +496,11 @@ def _newest_entry_time(path: Path) -> int:
     return struct.unpack_from("<Q", header, 192)[0] if len(header) == HEADER_SIZE and header[:8] == b"LPKSHHRH" else 0
 
 
+def _costs_entries(diagnostic: ArtifactRecord) -> bool:
+    # WHY: a journal copied from a running system is in the online state; that alone leaves no entry of the evidence unread.
+    return diagnostic.details["reason"] != "online-state"
+
+
 class JournaldProvider:
     name = "linux-journald"
     collector_kind = "linux-journald"
@@ -506,7 +512,7 @@ class JournaldProvider:
 
     def collect(self, root: Path) -> Iterator[ArtifactRecord]:
         for volume in unix_volume_roots(root):
-            yield from self.collect_volume(volume)
+            yield from with_unread_files(self.name, self.collect_volume(volume), subject_ko="시스템 저널을", is_loss=_costs_entries)
 
     def collect_volume(self, root: Path) -> Iterator[ArtifactRecord]:
         directory = root.resolve()

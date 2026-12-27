@@ -1365,6 +1365,9 @@
   sides, and the file has to have as many such rows as before. Otherwise the verdict is counted and named as not carried
   over, as for a memory connection whose address text changed (`45.33.32.9` to `45.33.32.9:443`, `::1:5357` to
   `[::1]:5357`).
+- A systemd journal or a macOS Unified Log file that is refused, cut or damaged is named in the report and in 처리 문제 with
+  the reason, and the run is `일부`, not `전부 완료` / `이상 없음`. One read up to a limit of the program is named with the
+  number of records read.
 - What is not known is no longer shown as known. Event records of a log with a damaged file signature are
   `활성 여부 미상` in the timeline and the report, not recovered or inactive records. The viewer shows a file
   with a very long path with the times of the evidence, not with the time its copy was recovered. A deleted

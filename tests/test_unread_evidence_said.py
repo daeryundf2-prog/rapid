@@ -19,6 +19,8 @@ from rapidtriage.artifacts.email.sources import collect_eml
 from rapidtriage.core.docs.mail_text import iter_mail_messages
 from rapidtriage.core.jobs import RunJobStore
 from rapidtriage.core.run import run_triage_mode
+from tests.test_journald import make_journal
+from tests.unified_log_fixture import write_fixture
 from tests.windows_artifact_fixtures import build_evtx_with_checked_chunk
 
 WHEN = dt.datetime(2026, 12, 4, 1, tzinfo=dt.timezone.utc)
@@ -136,6 +138,62 @@ def test_a_chat_export_is_not_said_to_be_absent_and_bytes_are_no_mail(tmp_path: 
     mails = json.loads(Path(summary["outputs"]["artifacts_email"]).read_text(encoding="utf-8"))["artifacts"]
     assert [Path(row["path"]).name for row in mails if row["artifact_type"] == "email-message"] == ["ok.eml"]
     assert "broken.eml" in report
+
+
+JOURNAL = "var/log/journal/m/system.journal"
+MAC_LOGS = "private/var/db/diagnostics"
+
+
+def _journal() -> bytes:
+    return bytes(make_journal([[f"MESSAGE=entry {number}".encode()] for number in range(1, 7)])[0])
+
+
+def _partial(output: Path, report: str, *names: str) -> None:
+    shown = RunJobStore().import_completed_run(output).to_dict()
+    assert shown["plan_outcome"] == "partial"
+    assert "전부 완료" not in report and "이상 없음" not in report
+    for name in names:
+        assert name in report
+
+
+def test_a_whole_journal_and_unified_log_are_read_to_their_end(tmp_path: Path) -> None:
+    root = tmp_path / "evidence"
+    _put(root, "etc/passwd", b"root:x:0:0:root:/root:/bin/bash\n")
+    _put(root, JOURNAL, bytes(make_journal([[b"MESSAGE=a"]], state=1)[0]))
+    write_fixture(root / MAC_LOGS, root / "private/var/db/uuidtext")
+    summary, report = _run(root, tmp_path / "out")
+    assert not [step["name"] for step in summary["steps"] if step.get("parser_error_count")]
+    assert "전부 완료" in report
+
+
+def test_a_cut_journal_and_trace_are_named_as_read_in_part(tmp_path: Path) -> None:
+    root = tmp_path / "evidence"
+    whole = _journal()
+    _put(root, JOURNAL, whole[: len(whole) // 2])
+    write_fixture(root / MAC_LOGS, root / "private/var/db/uuidtext")
+    trace = root / MAC_LOGS / "Persist/sample.tracev3"
+    trace.write_bytes(trace.read_bytes()[:-20])
+    summary, report = _run(root, tmp_path / "out")
+
+    _partial(tmp_path / "out", report, "system.journal", "sample.tracev3")
+    errors = {step["name"]: step["parser_error_count"] for step in summary["steps"] if step.get("parser_error_count")}
+    assert errors == {"artifacts-linux-journald": 1, "artifacts-macos-unified-log": 1}
+
+
+@pytest.mark.skipif(not LOCKABLE, reason="needs a file system permission this user cannot pass")
+def test_a_refused_journal_and_trace_are_named_with_the_reason(tmp_path: Path) -> None:
+    root = tmp_path / "evidence"
+    locked = [_put(root, JOURNAL, _journal())]
+    write_fixture(root / MAC_LOGS, root / "private/var/db/uuidtext")
+    locked.append(root / MAC_LOGS / "Persist/sample.tracev3")
+    for path in locked:
+        path.chmod(0)
+    try:
+        _summary, report = _run(root, tmp_path / "out")
+    finally:
+        for path in locked:
+            path.chmod(0o600)
+    _partial(tmp_path / "out", report, "system.journal", "sample.tracev3", "권한 부족")
 
 
 MAIL = b"From: Kim <kim@corp.example>\nTo: lee@corp.example\nSubject: plan\nDate: Fri, 01 Mar 2024 08:30:00 +0900\n\nsee http://45.33.32.9/a\n"

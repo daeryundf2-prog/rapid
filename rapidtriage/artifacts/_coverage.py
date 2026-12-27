@@ -9,6 +9,7 @@ summary turns it into a step warning). ``reason_ko`` says why and what to do nex
 from __future__ import annotations
 
 import os
+from collections import Counter
 from collections.abc import Callable, Iterable, Iterator
 from pathlib import Path
 
@@ -114,6 +115,56 @@ def _coverage_record(provider: str, path: Path, reason_ko: str, details: dict[st
         supported=True,
         details={"source_path": source_path, "reason_ko": reason_ko, "error": reason_ko, **details},
     )
+
+
+def with_unread_files(
+    provider: str, records: Iterable[ArtifactRecord], *, subject_ko: str, is_loss: Callable[[ArtifactRecord], bool]
+) -> Iterator[ArtifactRecord]:
+    """``records``, then one row per file that their diagnostic rows (``supported`` false) say was not read to its end.
+
+    A diagnostic names one place of a file by its ``reason``; the run counts files. ``is_loss`` leaves out diagnostics that
+    cost no record. One with an ``errno`` is a refused read, a reason ending in ``-limit`` a limit of this program, any
+    other damage."""
+    refused: dict[str, OSError] = {}
+    damaged: dict[str, Counter[str]] = {}
+    limited: dict[str, Counter[str]] = {}
+    read: Counter[str] = Counter()
+    for record in records:
+        yield record
+        reason = str(record.details.get("reason") or "")
+        if record.supported:
+            read[record.path] += 1
+        elif not is_loss(record):
+            continue
+        elif isinstance(number := record.details.get("errno"), int):
+            refused.setdefault(record.path, OSError(number, os.strerror(number), record.path))
+        else:
+            (limited if reason.endswith("-limit") else damaged).setdefault(record.path, Counter())[reason] += 1
+    for path, exc in refused.items():
+        yield unreadable_path_record(provider, Path(path), exc, subject_ko=subject_ko)
+    for path, reasons in damaged.items():
+        if path in refused:
+            continue
+        name = Path(path).name
+        yield failed_source_record(
+            provider,
+            Path(path),
+            f"{name}: {subject_ko} 끝까지 읽지 못했습니다. 잘렸거나 손상된 곳이 {reasons.total():,}군데 있고 기록 {read[path]:,}건을 "
+            "읽었습니다. 빠진 기록이 있을 수 있으니 원본에서 확인하세요.",
+            collection_status=DAMAGED,
+            unread_reasons=dict(reasons),
+            rows_read=read[path],
+        )
+    for path, reasons in limited.items():
+        if path in refused or path in damaged:
+            continue
+        yield truncated_source_record(
+            provider,
+            Path(path),
+            f"{Path(path).name}: {subject_ko} 읽기 상한까지만 읽었습니다(기록 {read[path]:,}건). 나머지는 원본에서 직접 확인하세요.",
+            rows_read=read[path],
+            unread_reasons=dict(reasons),
+        )
 
 
 def isolated_rows(

@@ -17,7 +17,8 @@ from tests.unified_trace_fixture import CACHE, MAIN, make_trace
 
 
 def records(root):
-    return list(unified_log.UnifiedLogProvider().collect(root))
+    """Events and diagnostics; the row that names a file read in part is tested in ``test_unread_evidence_said``."""
+    return [row for row in unified_log.UnifiedLogProvider().collect(root) if row.artifact_type != "collection-error"]
 
 
 class UnifiedLogProviderTests(unittest.TestCase):
