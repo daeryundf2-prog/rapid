@@ -3,13 +3,17 @@ import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { LiveRegion } from "../../a11y";
 import { resetAnnouncer } from "../../a11y/announcer";
 import type { ReviewMapMark } from "../../api/caseDb";
-import { getCommand, registerCommands } from "../../commands/registry";
-import { CLEAR_VERDICT_COMMAND } from "../../commands/review";
+import { connectViewerToShell } from "../../app/viewerBridge";
+import { getCommand, registerCommands, resetCommandRegistry } from "../../commands/registry";
+import { reviewCommands } from "../../commands/review";
+import { resetAppStore } from "../../state/store";
 import { makeRef, makeRow } from "../grid/columns/common";
 import { resetCaseDbHandles } from "../grid/reviewActions";
 import { NOTE_PANEL_COMMAND, TAG_MANAGER_COMMAND } from "../review/commands";
 import { PROPAGATE_COMMAND } from "../review/gridTools";
+import { listRow } from "../review/listedRow.testSupport";
 import { rememberReviewMarks, resetMarkVersions } from "../review/markVersions";
+import { resetRowSources } from "../review/rowSource";
 import { resetViewerAdapter, setViewerTarget } from "./adapter";
 import { installFetch, metadata, preview, target } from "./testSupport";
 import { Viewer } from "./Viewer";
@@ -52,6 +56,11 @@ const commandsOf = (menu: HTMLElement) =>
   [...menu.querySelectorAll<HTMLElement>("[data-command]")].map((item) => item.dataset.command);
 
 describe("viewer header (review #6)", () => {
+  beforeEach(() => {
+    registerCommands(reviewCommands(null));
+  });
+  afterEach(resetCommandRegistry);
+
   it("one ⋯ menu: the judging flow on the first level, the rest one level in", async () => {
     await showText();
     const header = screen.getByRole("region", { name: "원본 뷰어" });
@@ -65,7 +74,7 @@ describe("viewer header (review #6)", () => {
     // the rest (console complexity review: 20 entries on one level). 인용 복사 stays one click:
     // citing the row is part of recording evidence, not a rare copy.
     expect(commandsOf(root)).toEqual([
-      "viewer.mark.include-in-report",
+      "review.mark.include-in-report",
       "viewer.note",
       "viewer.cite",
       "navigate.rows-for-source",
@@ -144,44 +153,59 @@ describe("viewer header (review #6)", () => {
 });
 
 describe("viewer review toggles", () => {
-  it("keeps 보고서 포함 un-pressed when the verdict is cleared before the row refreshes", async () => {
-    installFetch({
+  it("shows the verdict of the row in the list, also after another verdict, and clears only what it has", async () => {
+    const calls = installFetch({
       "source-preview": () => preview({ preview_type: "text", text: "hello" }),
       "source-metadata": (url) => metadata(url.searchParams.get("path") || "", 64),
       ensure: () => ({ database: "D:/case.db", case_id: "c" }),
       "review-batch": () => ({ updated_count: 1, targets: [], marks: [] }),
     });
-    const clearVerdict = vi.fn();
-    const unregister = registerCommands([
-      { id: "review.mark.relevant", label: "관련 있음", group: "review", run: () => undefined },
-      { id: CLEAR_VERDICT_COMMAND, label: "판정 해제", group: "review", run: clearVerdict },
-    ]);
+    registerCommands(reviewCommands(null));
+    const off = connectViewerToShell();
+    resetAppStore({ route: { runId: "run-1", collection: "files" } });
     try {
       renderViewer();
-      const row = makeRow(
-        makeRef("files", "/candidates/7"),
-        { title: "notes.txt", reviewStatus: "relevant" },
-        { includeInReport: true },
+      const ref = target().ref;
+      act(
+        () =>
+          void listRow(
+            makeRow(ref, { title: "notes.txt", reviewStatus: "relevant" }, { includeInReport: true }),
+            "run-1",
+          ),
       );
-      act(() => setViewerTarget(target(), row));
-      const relevant = () => document.querySelector('[data-status-button="relevant"]') as HTMLElement;
+      const button = (status: string) =>
+        document.querySelector(`[data-status-button="${status}"]`) as HTMLElement;
       const report = () => {
         const trigger = screen.getByRole("button", { name: "더보기" });
         if (trigger.getAttribute("aria-expanded") !== "true") fireEvent.click(trigger);
-        return document.querySelector('[data-command="viewer.mark.include-in-report"]') as HTMLElement;
+        return document.querySelector('[data-command="review.mark.include-in-report"]') as HTMLElement;
       };
-      expect(relevant().getAttribute("aria-pressed")).toBe("true");
+      const stored = () =>
+        calls
+          .filter((c) => c.url.pathname.endsWith("review-batch"))
+          .map((c) => JSON.parse(String(c.init?.body)));
+      expect(button("relevant").getAttribute("aria-pressed")).toBe("true");
       expect(report().getAttribute("aria-checked")).toBe("true");
-
-      fireEvent.click(report());
-      await waitFor(() => expect(report().getAttribute("aria-checked")).toBe("false"));
-      fireEvent.click(relevant());
-      await waitFor(() => expect(relevant().getAttribute("aria-pressed")).toBe("false"));
-      expect(clearVerdict).toHaveBeenCalledOnce();
+      fireEvent.click(button("excluded"));
+      await waitFor(() => expect(button("excluded").getAttribute("aria-pressed")).toBe("true"));
+      expect(button("relevant").getAttribute("aria-pressed")).toBe("false");
       expect(report().getAttribute("aria-checked")).toBe("false");
+      // WHY: evidence judged 제외 and then 관련 있음 is relevant; the button took the verdict away instead.
+      fireEvent.click(button("relevant"));
+      await waitFor(() => expect(stored()).toHaveLength(2));
+      expect(stored()[1]).toMatchObject({ status: "relevant" });
+      expect(button("relevant").getAttribute("aria-pressed")).toBe("true");
+      fireEvent.click(report());
+      await waitFor(() => expect(stored()).toHaveLength(3));
+      expect(stored()[2]).toMatchObject({ include_in_report: true });
+      fireEvent.click(report());
+      await waitFor(() => expect(stored()).toHaveLength(4));
+      expect(stored()[3]).toMatchObject({ include_in_report: false });
     } finally {
+      off();
       cleanup();
-      unregister();
+      resetRowSources();
+      resetCommandRegistry();
     }
   });
 });

@@ -13,16 +13,15 @@ import { type KeyboardEvent, useEffect, useMemo, useRef, useState } from "react"
 import { useRovingTabindex } from "../../a11y";
 import { VerdictGlyph } from "../../components/VerdictGlyph";
 import type { GridRow } from "../../contracts/collection";
-import { encodeRowRef } from "../../contracts/rowRef";
+import { sameEvidenceRow } from "../../contracts/rowRef";
 import { useTimezone } from "../../state/hooks";
-import { rowKeyOf } from "../../state/slices/selection";
 import { useAppStore } from "../../state/store";
 import { formatTimestamp } from "../../utils/time";
 import { useViewerTarget } from "../grid/adapter";
 import { rowMark } from "../grid/columns/common";
-import { useLostCursor } from "../grid/cursorRow";
 import { buildViewerTarget } from "../grid/gridCommands";
 import { cursorChosen } from "../review/judgeCursor";
+import { useOpenedRow } from "../review/useChosenRow";
 import { errorText } from "../viewer/useAsync";
 import {
   type ChatMessage,
@@ -150,12 +149,14 @@ function MessageList({
   terms,
   runId,
   focusRequest,
+  opened,
   onLeave,
 }: {
   conversation: Conversation;
   terms: readonly string[];
   runId: string | null;
   focusRequest: number;
+  opened: GridRow | undefined;
   onLeave: () => void;
 }) {
   const { publishFocusedRow, requestFocus } = useViewerTarget();
@@ -189,6 +190,18 @@ function MessageList({
     if (focusRequest > 0) focusMessage(activeIndex);
   }, [focusRequest]);
 
+  const openedIndex = opened ? messages.findIndex((message) => message.row === opened) : -1;
+  // biome-ignore lint/correctness/useExhaustiveDependencies: runs when another message is opened
+  useEffect(() => {
+    if (openedIndex < 0) return;
+    setActive(openedIndex);
+    // WHY: Alt+← opens another evidence row while the keyboard is still on the message chosen last.
+    const held = document.activeElement?.closest<HTMLElement>("[data-chat-index]");
+    if (!held || !scrollRef.current?.contains(held) || held.dataset.chatIndex === String(openedIndex)) return;
+    pendingFocus.current = openedIndex;
+    virtualizer.scrollToIndex(openedIndex, { align: "auto" });
+  }, [openedIndex]);
+
   useEffect(() => {
     if (pendingFocus.current === null) return;
     const el = scrollRef.current?.querySelector<HTMLElement>(`[data-chat-index="${pendingFocus.current}"]`);
@@ -202,7 +215,7 @@ function MessageList({
     if (!row || !runId) return;
     // WHY: Alt+← can put another evidence row in the viewer than the one last chosen here; the next verdict goes to the viewer's.
     const target = useAppStore.getState().viewerTarget;
-    if (target?.runId === runId && encodeRowRef(target.ref) === encodeRowRef(row.ref)) return;
+    if (target?.runId === runId && sameEvidenceRow(target.ref, row.ref)) return;
     publishFocusedRow(row, buildViewerTarget(runId, row));
   };
 
@@ -297,6 +310,7 @@ function MessageList({
                 data-chat-index={item.index}
                 role="listitem"
                 tabIndex={item.index === activeIndex ? 0 : -1}
+                aria-current={message.row === opened ? "true" : undefined}
                 aria-label={bubbleLabel(message, timezone)}
                 className={`chat-row${message.outgoing ? " is-out" : ""}${messageMatches(message, terms) ? " has-hit" : ""}`}
                 data-review={message.row.reviewStatus ?? undefined}
@@ -369,9 +383,8 @@ export function ChatView() {
   const layoutRef = useRef<HTMLDivElement | null>(null);
   const conversation = conversations.find((c) => c.id === selectedId) ?? conversations[0];
   // WHY: a filter or another conversation can hide the evidence row the viewer still shows; it is judged only while listed.
-  const inViewer = useAppStore((state) => state.viewerTarget);
-  const shownKey = inViewer ? rowKeyOf(inViewer.ref) : "";
-  useLostCursor(shownKey !== "" && !conversation?.messages.some((m) => m.row.rowKey === shownKey), shownKey);
+  const shownRows = useMemo(() => conversation?.messages.map((m) => m.row) ?? [], [conversation]);
+  const opened = useOpenedRow(shownRows, cq);
 
   if (cq.error && cq.loadedCount === 0) {
     return <ErrorState message={`대화를 불러오지 못했습니다. ${errorText(cq.error)}`} onRetry={cq.refetch} />;
@@ -416,6 +429,7 @@ export function ChatView() {
           terms={terms}
           runId={runId}
           focusRequest={focusRequest}
+          opened={opened}
           onLeave={() =>
             layoutRef.current
               ?.querySelector<HTMLElement>('.chat-list [role="option"][aria-selected="true"]')

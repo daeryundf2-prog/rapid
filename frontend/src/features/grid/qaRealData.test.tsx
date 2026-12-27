@@ -13,13 +13,17 @@ import { LiveRegion } from "../../a11y";
 import { resetAnnouncer } from "../../a11y/announcer";
 import { fetchFilesPage, fetchIndicatorsPage, resetArtifactCountsCache } from "../../api/collections";
 import type { RunWithProgress } from "../../api/runsProgress";
-import { resetCommandRegistry } from "../../commands/registry";
+import { connectViewerToShell } from "../../app/viewerBridge";
+import { registerCommands, resetCommandRegistry } from "../../commands/registry";
+import { reviewCommands } from "../../commands/review";
 import type { GridRow } from "../../contracts/collection";
 import { EMPTY_ROUTE, parseHash } from "../../router";
 import { useAppStore } from "../../state/store";
 import { useAnalysisStore } from "../analysis/store";
 import { partitionFilters, typeMatches } from "../filters/filterModel";
 import { useFilterStore } from "../filters/filterStore";
+import { listRow } from "../review/listedRow.testSupport";
+import { resetRowSources } from "../review/rowSource";
 import { resetViewerAdapter, setViewerTarget } from "../viewer/adapter";
 import { resolveModes } from "../viewer/modes";
 import { targetTitle } from "../viewer/targetTitle";
@@ -369,20 +373,24 @@ describe("pressed review toggles clear the mark (4)", () => {
         <LiveRegion />
       </>,
     );
-    act(() => setViewerTarget(target({ sourcePath: row.sourcePath, ref: row.ref }), row));
+    registerCommands(reviewCommands(null));
+    useAppStore.getState().navigate({ runId: RUN, collection: "files" });
+    const off = connectViewerToShell();
+    act(() => void listRow(row, RUN));
     // 재검토 is a header verdict button with its key (F20); pressed = this row is 재검토.
     const item = () => {
       const el = document.querySelector<HTMLElement>('.viewer-actions [data-status-button="needs-review"]');
       if (!el) throw new Error("no verdict button");
       return el;
     };
-    const button = await waitFor(item);
-    expect(button.getAttribute("aria-pressed")).toBe("true");
-    fireEvent.click(button);
+    await waitFor(() => expect(item().getAttribute("aria-pressed")).toBe("true"));
+    fireEvent.click(item());
     await waitFor(() => expect(calls.some((c) => c.url.pathname.endsWith("review-batch"))).toBe(true));
     const post = calls.find((c) => c.url.pathname.endsWith("review-batch"));
     expect(JSON.parse(String(post?.init?.body))).toMatchObject({ status: "unreviewed" });
     await waitFor(() => expect(item().getAttribute("aria-pressed")).toBe("false"));
+    off();
+    resetRowSources();
   });
 
   it("the grid overlay and optimistic patch clear the status", () => {

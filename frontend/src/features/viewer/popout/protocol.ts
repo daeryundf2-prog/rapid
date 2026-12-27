@@ -46,6 +46,8 @@ export const FORWARDED_COMMANDS: ReadonlySet<string> = new Set([
   "review.mark.bookmark",
   "review.mark.include-in-report",
   "review.clear",
+  "review.unreport",
+  "review.undo",
   // "같은 출처의 다른 행" from the window's toolbar: the main grid filters.
   "navigate.rows-for-source",
   "navigate.records-of-file",

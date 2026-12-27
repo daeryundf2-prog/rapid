@@ -2,6 +2,8 @@ import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { connectViewerToShell } from "../app/viewerBridge";
 import type { ViewerTarget } from "../contracts/viewer";
 import { resetCaseDbHandles } from "../features/grid/reviewActions";
+import { listRow } from "../features/review/listedRow.testSupport";
+import { resetRowSources } from "../features/review/rowSource";
 import {
   getViewerRouteMode,
   getViewerTarget,
@@ -9,13 +11,14 @@ import {
   setViewerRouteMode,
   setViewerTarget,
 } from "../features/viewer/adapter";
+import { targetAsGridRow } from "../features/viewer/reviewTarget";
 import { parseHash } from "../router";
 import { dispatchShortcut } from "../shortcuts";
 import { resetAppStore, useAppStore } from "../state/store";
 import { caseCommands, NO_RUN_REASON, ROWS_FOR_SOURCE_INTAKE_REASON } from "./builtin";
 import { registerCommands, resetCommandRegistry, runCommand } from "./registry";
 import { reviewCommands } from "./review";
-import { NO_ROW_REASON } from "./verdict";
+import { NO_LIST_REASON } from "./verdict";
 
 const s = () => useAppStore.getState();
 const target = (locator: string): ViewerTarget => ({
@@ -46,6 +49,7 @@ beforeEach(() => {
 });
 
 afterEach(() => {
+  resetRowSources();
   resetCommandRegistry();
   vi.unstubAllGlobals();
   resetCaseDbHandles();
@@ -55,12 +59,12 @@ describe("review keys", () => {
   it("explain why they cannot run", async () => {
     expect(await runCommand("review.mark.relevant")).toEqual({ ok: false, reason: NO_RUN_REASON });
     s().navigate({ runId: "r1", collection: "files" });
-    expect(await runCommand("review.priority.3")).toEqual({ ok: false, reason: NO_ROW_REASON });
+    expect(await runCommand("review.priority.3")).toEqual({ ok: false, reason: NO_LIST_REASON });
   });
 
   it("R marks the context row through the shared bookmark/review implementation", async () => {
     s().navigate({ runId: "r1", collection: "files" });
-    s().setViewerTarget(target("/candidates/1"));
+    listRow(targetAsGridRow(target("/candidates/1")));
     const row = document.createElement("div");
     row.setAttribute("role", "row");
     document.body.append(row);
@@ -80,7 +84,7 @@ describe("review keys", () => {
 
   it("Shift+R marks 보고서 포함, the status every report export needs", async () => {
     s().navigate({ runId: "r1", collection: "files" });
-    s().setViewerTarget(target("/candidates/3"));
+    listRow(targetAsGridRow(target("/candidates/3")));
     const row = document.createElement("div");
     row.setAttribute("role", "row");
     document.body.append(row);

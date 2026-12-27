@@ -1,3 +1,4 @@
+import { sameEvidenceRow } from "../../contracts/rowRef";
 import type { ViewerTarget } from "../../contracts/viewer";
 
 export const HISTORY_LIMIT = 50;
@@ -20,6 +21,14 @@ export class TargetHistory {
     if (current && targetKey(current) === targetKey(target)) {
       this.entries[this.index] = target;
       return;
+    }
+    // WHY: an address names an evidence row without the place of its file; that is the row on screen, not one more step.
+    if (current && current.runId === target.runId && sameEvidenceRow(current.ref, target.ref)) {
+      if (!target.sourcePath) return;
+      if (!current.sourcePath) {
+        this.entries[this.index] = target;
+        return;
+      }
     }
     this.entries = this.entries.slice(0, this.index + 1);
     this.entries.push(target);

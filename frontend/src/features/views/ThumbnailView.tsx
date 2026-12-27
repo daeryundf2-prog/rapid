@@ -30,7 +30,7 @@ import {
 } from "react";
 import { announce, DisabledReason } from "../../a11y";
 import type { CollectionRef, GridRow } from "../../contracts/collection";
-import { encodeRowRef } from "../../contracts/rowRef";
+import { sameEvidenceRow } from "../../contracts/rowRef";
 import { rowKeyOf } from "../../state/slices/selection";
 import { useAppStore } from "../../state/store";
 import {
@@ -48,6 +48,7 @@ import { buildViewerTarget } from "../grid/gridCommands";
 import { PAGE_SIZE, useCollectionQuery } from "../grid/useCollectionQuery";
 import { cursorChosen, noteListState, publishUnchosen } from "../review/judgeCursor";
 import { MediaBlurToggle, RelatedMediaBadge } from "../review/MediaTools";
+import { useRowInViewer } from "../review/useChosenRow";
 import { THUMB_SIZES, type ThumbSizeName, useViewPrefs } from "../review/viewPrefs";
 import { errorText } from "../viewer/useAsync";
 import { isFolded, mergeImageRows, narrowedActiveIndex, narrowRows, tileIndexForPath } from "./mediaRows";
@@ -146,9 +147,7 @@ export function ThumbnailView() {
     // WHY: Alt+← can put another evidence row in the viewer than the one last chosen here; the next verdict goes to the viewer's.
     const target = useAppStore.getState().viewerTarget;
     const same =
-      target?.runId === runId &&
-      target.preferredMode === "image" &&
-      encodeRowRef(target.ref) === encodeRowRef(row.ref);
+      target?.runId === runId && target.preferredMode === "image" && sameEvidenceRow(target.ref, row.ref);
     if (same) return;
     publishFocusedRow(row, buildViewerTarget(runId, row, "image"));
   };
@@ -157,10 +156,19 @@ export function ThumbnailView() {
   const inViewer = useAppStore((state) => state.viewerTarget);
   const shownKey = inViewer && inViewer.runId === runId ? rowKeyOf(inViewer.ref) : null;
   const place = shownKey ? sorted.findIndex((row) => row.rowKey === shownKey) : activeIndex;
+  // biome-ignore lint/correctness/useExhaustiveDependencies: runs when the picture in the viewer changes
   useEffect(() => {
-    if (place >= 0) setActive(place);
+    if (place < 0) return;
+    setActive(place);
+    // WHY: Alt+← changes the evidence row while the keyboard is still on the picture chosen last; Space and the arrows would act there.
+    const held = document.activeElement?.closest<HTMLElement>("[data-thumb-index]");
+    if (!held || !scroller?.contains(held) || held.dataset.thumbIndex === String(place)) return;
+    pendingFocus.current = place;
+    virtualizer.scrollToIndex(Math.floor(place / columns), { align: "auto" });
   }, [place]);
-  useLostCursor(place < 0, shownKey ?? "");
+  // WHY: the first picture has a frame before anyone chose it; only the evidence row that the viewer shows is judged.
+  useLostCursor(place < 0 || !shownKey, shownKey ?? "");
+  useRowInViewer(place >= 0 ? sorted[place] : undefined);
   // biome-ignore lint/correctness/useExhaustiveDependencies: once, when the gallery takes the list's place
   useEffect(() => useGridLocalStore.getState().mirrorSelection(), []);
 
@@ -181,7 +189,7 @@ export function ThumbnailView() {
   const onKeyDown = (event: KeyboardEvent<HTMLDivElement>) => {
     // WHY: Alt+arrow is the viewer's history; taken as a plain arrow it would put another evidence row in the viewer.
     if (event.altKey) return;
-    const index = Number(event.currentTarget.dataset.thumbIndex ?? activeIndex);
+    const index = place >= 0 ? activeIndex : Number(event.currentTarget.dataset.thumbIndex ?? activeIndex);
     const row = sorted[index];
     const pageRows = Math.max(1, virtualRows.length - 2);
     const next = gridMove(index, event, columns, sorted.length, pageRows);

@@ -4,8 +4,8 @@
  *
  * One function, `reviewScope()`, answers "which rows": any selected row → the selected rows the
  * list shows now ("선택 n건"; selected rows the filters hide are left out and named, "숨은 선택 m건
- * 제외"); otherwise the viewer's row, which follows the grid's focused row ("08:02:48 행"); no row
- * while the cursor rests (features/review/judgeCursor.ts).
+ * 제외"); otherwise the row that the list on screen highlights ("08:02:48 행"). No list on screen, no
+ * highlighted row or another row in the viewer: no row (features/review/rowSource.ts `chosenRow`).
  * The status-bar hint, the announcement and the write all read it, so a key never marks rows other
  * than the ones the screen named.
  *
@@ -18,6 +18,8 @@ import type { QueryClient } from "@tanstack/react-query";
 import { create } from "zustand";
 import { announce } from "../a11y";
 import type { ReviewConflict } from "../api/caseDb";
+import { ApiError } from "../api/client";
+import type { CaseTag } from "../api/reviewTools";
 import type { GridRow } from "../contracts/collection";
 import { type CommandContext, KEY_MAP } from "../contracts/command";
 import type { MarkAction } from "../contracts/viewer";
@@ -40,10 +42,10 @@ import {
 } from "../features/grid/reviewActions";
 import { reviewerLabel } from "../features/review/author";
 import { cursorResting, useJudgeCursor } from "../features/review/judgeCursor";
-import { trackReviewWrite } from "../features/review/markVersions";
+import { reviewWritesSettled, trackReviewWrite } from "../features/review/markVersions";
 import { withSubject } from "../features/review/reviewConflict";
-import { currentRowSource, type RowFocusResult } from "../features/review/rowSource";
-import { targetAsGridRow } from "../features/viewer/reviewTarget";
+import { chosenRow, currentRowSource, type RowFocusResult } from "../features/review/rowSource";
+import { type ContextRow, toggleCaseTagOnContextRow } from "../features/review/tagKeys";
 import { stageHasViewer, stageOf } from "../router";
 import { readStored, writeStored } from "../state/storage";
 import { useAppStore } from "../state/store";
@@ -53,6 +55,7 @@ import { getCommand } from "./registry";
 
 export const NO_ROW_REASON = "표시할 행이 없습니다. 그리드에서 행을 선택하세요";
 export const CHOOSE_ROW_REASON = "판정할 행을 고르세요";
+export const NO_LIST_REASON = "이 화면에는 판정할 행이 없습니다. 목록에서 행을 고르세요";
 export const NO_LIST_STAGE_REASON = "이 단계에는 판정할 행이 없습니다. 탐색이나 검토에서 행을 고르세요";
 export const ALL_SELECTED_HIDDEN_REASON =
   "선택한 행이 모두 목록에 보이지 않습니다. 필터를 풀거나 행을 다시 선택하세요";
@@ -67,11 +70,6 @@ export interface ReviewScope {
   /** Selected rows left out because the list does not show them (filtered out, not loaded). */
   hidden: number;
   runId: string | null;
-  /**
-   * The rows' previous review state is known (grid rows): Z can restore it. A viewer target
-   * reached through the viewer's own history has no grid row, so its old state is unknown.
-   */
-  restorable: boolean;
 }
 
 const NO_SCOPE: ReviewScope = {
@@ -80,7 +78,6 @@ const NO_SCOPE: ReviewScope = {
   label: "",
   hidden: 0,
   runId: null,
-  restorable: false,
 };
 
 /** "숨은 선택 2건 제외": what a selection verdict left out. */
@@ -93,7 +90,8 @@ export function rowScopeLabel(row: GridRow, tz: string = currentTimezone()): str
   const mail = isMailMessage(row.artifactType) || row.fields.namedMail === true;
   if (row.timestamp && !mail) {
     const text = formatGridTime(row.timestamp, tz, rowTimeZone(row));
-    const clock = /\d{2}:\d{2}:\d{2}/.exec(text)?.[0];
+    // WHY: evidence: EXIF writes a date with colons too (2026:04:02), which is no time of day.
+    const clock = /(?<![\d:])\d{2}:\d{2}:\d{2}/.exec(text)?.[0];
     if (clock) return `${clock} 행`;
   }
   const name = mail ? row.title : baseName(row.sourcePath ?? row.title ?? row.ref.locator).trim();
@@ -109,7 +107,7 @@ export function reviewScope(ctx?: Pick<CommandContext, "selectedRowKeys" | "runI
   // WHY: 접수 · 처리 · 보고 show no evidence row and no 판정 대상; the viewer's last row must not be judged from there.
   if ((state.route.collection || !currentRowSource()) && !stageHasViewer(stageOf(state.route)))
     return { ...NO_SCOPE, reason: NO_LIST_STAGE_REASON, runId };
-  if (selectedKeys.length > 0) {
+  if (selectedKeys.length > 0 && currentRowSource()?.ticks !== false) {
     // Selection survives filter changes: only the selected rows on screen are judged (review P2-1).
     const source = currentRowSource();
     const loaded = source?.getSelectedRows() ?? [];
@@ -124,7 +122,6 @@ export function reviewScope(ctx?: Pick<CommandContext, "selectedRowKeys" | "runI
         label: hidden > 0 ? `${count} · ${hiddenSelectionText(hidden)}` : count,
         hidden,
         runId,
-        restorable: true,
       };
     }
     // Every selected row is filtered out / not loaded: nothing on screen to judge. Never fall
@@ -132,31 +129,14 @@ export function reviewScope(ctx?: Pick<CommandContext, "selectedRowKeys" | "runI
     const label = `없음 · ${hiddenSelectionText(hidden)}`;
     return { ...NO_SCOPE, label, reason: ALL_SELECTED_HIDDEN_REASON, hidden, runId };
   }
-  if (cursorResting()) return { ...NO_SCOPE, label: CHOOSE_ROW_REASON, reason: CHOOSE_ROW_REASON, runId };
-  const target = state.viewerTarget;
-  if (!target) {
-    // No viewer target yet (the shell has not mirrored the grid's focus): the list's own cursor row.
-    const focused = currentRowSource()?.getFocusedRow?.();
-    if (!focused || !runId) return NO_SCOPE;
-    return {
-      kind: "row",
-      rows: [focused],
-      label: rowScopeLabel(focused),
-      hidden: 0,
-      runId,
-      restorable: true,
-    };
+  const row = chosenRow();
+  if (!row) {
+    const source = currentRowSource();
+    const picked = cursorResting() || source?.getFocusedRow() || state.viewerTarget;
+    const reason = !source ? NO_LIST_REASON : picked ? CHOOSE_ROW_REASON : NO_ROW_REASON;
+    return { ...NO_SCOPE, label: reason, reason, runId };
   }
-  const known = state.viewerRow;
-  const row = known ?? targetAsGridRow(target);
-  return {
-    kind: "row",
-    rows: [row],
-    label: rowScopeLabel(row),
-    hidden: 0,
-    runId: target.runId,
-    restorable: !!known,
-  };
+  return { kind: "row", rows: [row], label: rowScopeLabel(row), hidden: 0, runId };
 }
 
 export function noScopeReason(scope: ReviewScope): string {
@@ -173,7 +153,7 @@ export function useReviewScope(ctx: Pick<CommandContext, "selectedRowKeys" | "ru
 export const NO_LOCATION_REASON = "출처 위치를 알 수 없는 행은 표시할 수 없습니다";
 
 /** A row the case DB (or the case.json fallback) cannot locate cannot carry a verdict. */
-export function verdictRowReason(row: GridRow, action: MarkAction): string | undefined {
+export function verdictRowReason(row: GridRow, action: MarkAction | "tag"): string | undefined {
   if (reviewTargetOf(row)) return undefined;
   return action === "bookmark" ? "북마크할 수 있는 위치 정보가 없는 행입니다" : NO_LOCATION_REASON;
 }
@@ -274,6 +254,9 @@ function releaseWhenCursorMoves(judged: ReadonlySet<string>): void {
   keepSelection = stop;
 }
 
+const sameKeys = (a: ReadonlySet<string>, b: ReadonlySet<string>) =>
+  a.size === b.size && [...a].every((key) => b.has(key));
+
 /**
  * WHY: a case DB on a slow disk answers after seconds. By then the examiner may have let the ticks go or chosen
  * another evidence row; the cursor and the ticks put back late would be judged by the next key.
@@ -283,7 +266,7 @@ function untouchedSinceNow(): () => boolean {
   const { selectedKeys } = useGridLocalStore.getState();
   return () =>
     useJudgeCursor.getState().choices === choices &&
-    useGridLocalStore.getState().selectedKeys === selectedKeys;
+    sameKeys(useGridLocalStore.getState().selectedKeys, selectedKeys);
 }
 
 /** Said when the list stopped at its loaded end (more rows exist below). */
@@ -355,6 +338,22 @@ interface UndoEntry {
 
 export const CONFLICT_WRITE_UNDO_REASON = "충돌 창에서 저장한 판정은 Z로 되돌릴 수 없습니다";
 
+/**
+ * WHY: a write that changed nothing on a row has no verdict of its own: undoing it would take back the older one, perhaps
+ * another examiner's. Z skips such rows, and says so when no row is left.
+ */
+function undoable(
+  label: string,
+  before: GridRow[],
+  written: ExpectedVersions | undefined,
+  unchanged: readonly number[] = [],
+): Pick<UndoEntry, "before" | "written" | "blocked"> {
+  const changed = <T>(values: readonly T[]) => values.filter((_, index) => !unchanged.includes(index));
+  const rows = changed(before);
+  if (rows.length === 0) return { before: [], blocked: `${label}: 이미 있던 표시라 되돌릴 것이 없습니다` };
+  return { before: rows, ...(written ? { written: changed(written) } : {}) };
+}
+
 /** "lee가 바꾼 2건은 그대로 둠": rows Z left because their mark changed since and the examiner kept it. */
 export function keptByOthersText(kept: readonly ReviewConflict[]): string {
   if (kept.length === 0) return "";
@@ -387,10 +386,7 @@ export const useVerdictUndo = create<UndoState>((set, get) => ({
   dropRun: (runId) => set({ entries: get().entries.filter((entry) => entry.runId !== runId) }),
 }));
 
-/** WHY: after a write Z cannot take back, Z must say so instead of undoing an older verdict on another evidence row. */
-export function blockUndo(runId: string, blocked: string): void {
-  useVerdictUndo.getState().push({ runId, action: "tag", label: "", before: [], focusKey: null, blocked });
-}
+const REFUSED: ReadonlySet<number> = new Set([400, 404, 409, 422]);
 
 export const NOTHING_TO_UNDO_REASON = "되돌릴 판정이 없습니다";
 
@@ -436,7 +432,7 @@ function tell(text: string): void {
 
 /** Why a verdict key cannot run now (no run, no row, a row without a review location). */
 export function verdictDisabledReason(
-  action: MarkAction,
+  action: MarkAction | "tag",
   ctx: Pick<CommandContext, "runId" | "selectedRowKeys">,
 ): string | undefined {
   if (!ctx.runId) return NO_RUN_REASON;
@@ -462,9 +458,15 @@ export interface VerdictResult {
 export async function runVerdict(
   queryClient: QueryClient | null,
   action: BatchAction,
-  options: { tag?: string; advance?: boolean; ctx?: Pick<CommandContext, "selectedRowKeys" | "runId"> } = {},
+  options: {
+    tag?: string;
+    advance?: boolean;
+    ctx?: Pick<CommandContext, "selectedRowKeys" | "runId">;
+    /** WHY: the evidence rows as they were at the key press, when something was awaited since. */
+    scope?: ReviewScope;
+  } = {},
 ): Promise<VerdictResult> {
-  const scope = reviewScope(options.ctx);
+  const scope = options.scope ?? reviewScope(options.ctx);
   if (scope.kind === "none" || !scope.runId) throw new Error(noScopeReason(scope));
   const runId = scope.runId;
   const source = currentRowSource();
@@ -472,7 +474,7 @@ export async function runVerdict(
   const focusKey =
     scope.kind === "row"
       ? (scope.rows[0]?.rowKey ?? null)
-      : (source?.getFocusedRow?.()?.rowKey ?? useAppStore.getState().focusedRowKey);
+      : (source?.getFocusedRow()?.rowKey ?? useAppStore.getState().focusedRowKey);
   const keys = scope.rows.map((row) => row.rowKey);
   const selectedKeys = [...(options.ctx?.selectedRowKeys ?? useAppStore.getState().selectedRowKeys)];
   const mode = useVerdictPrefs.getState().advance;
@@ -481,9 +483,7 @@ export async function runVerdict(
   const moved: RowFocusResult = moves ? advanceAfter(scope, mode, selectedKeys) : "moved";
   if (moves && mode === "stay" && scope.kind === "selection") releaseWhenCursorMoves(new Set(keys));
   if (moves && scope.kind === "row") source?.judged?.(keys);
-  const rollback = scope.restorable
-    ? (source?.patchRows?.(keys, optimisticPatch(action, options.tag)) ?? (() => {}))
-    : () => {};
+  const rollback = source?.patchRows?.(keys, optimisticPatch(action, options.tag)) ?? (() => {});
   const seen = replacementsOf(runId);
   const untouched = untouchedSinceNow();
   let result: ApplyResult;
@@ -518,28 +518,50 @@ export async function runVerdict(
     }
     throw error;
   }
-  if (scope.restorable && replacementsOf(runId) === seen) {
+  if (replacementsOf(runId) === seen) {
     useVerdictUndo.getState().push({
       runId,
       action,
       label: verdictLabel(action, options.tag),
-      before,
-      ...(result.versions ? { written: result.versions } : {}),
+      ...undoable(verdictLabel(action, options.tag), before, result.versions, result.unchanged),
       focusKey,
       ...(scope.kind === "selection" ? { picked: keys } : {}),
     });
   }
-  if (!scope.restorable) blockUndo(runId, "이전 상태를 모르는 판정은 Z로 되돌릴 수 없습니다");
   const count = scope.rows.length.toLocaleString("ko-KR");
-  const tail = [
-    scope.restorable ? "Z 되돌리기" : "이전 상태를 몰라 되돌릴 수 없음",
-    hiddenSelectionText(scope.hidden),
-    advanceStopText(moved, mode),
-  ].filter(Boolean);
+  const tail = ["Z 되돌리기", hiddenSelectionText(scope.hidden), advanceStopText(moved, mode)].filter(
+    Boolean,
+  );
   const text = `${verdictLabel(action, options.tag)} ${count}건 · ${tail.join(" · ")}${storeNotice(result)}`;
   tell(text);
   await refresh(queryClient, runId);
   return { scope, text };
+}
+
+/** WHY: Z undoes a digit key like a verdict, so the tag of an evidence row is written on the same way. */
+export async function toggleTag(
+  queryClient: QueryClient | null,
+  tag: CaseTag,
+  { runId, row }: ContextRow,
+): Promise<void> {
+  const before = [snapshot(row)];
+  const seen = replacementsOf(runId);
+  const stored = await toggleCaseTagOnContextRow(tag, { runId, row });
+  if (stored && replacementsOf(runId) === seen)
+    useVerdictUndo.getState().push({
+      runId,
+      action: "tag",
+      label: verdictLabel("tag", tag.name),
+      ...undoable(
+        verdictLabel("tag", tag.name),
+        before,
+        stored.version === undefined ? undefined : [stored.version],
+        stored.unchanged ? [0] : [],
+      ),
+      focusKey: row.rowKey,
+    });
+  // WHY: evidence: the row shows the stored tag by now, so a press during the reload takes it back instead of being lost.
+  await refresh(queryClient, runId);
 }
 
 /**
@@ -549,6 +571,10 @@ export async function runVerdict(
  * retries over a kept change (review P1-1).
  */
 export async function undoLastVerdict(queryClient: QueryClient | null): Promise<string> {
+  // WHY: a verdict still on its way is the last one; before it is noted, Z would take back an older one on another evidence row.
+  const { runId } = useAppStore.getState().route;
+  const untouched = untouchedSinceNow();
+  if (runId) await reviewWritesSettled(runId);
   const entry = useVerdictUndo.getState().pop();
   if (!entry) throw new Error(NOTHING_TO_UNDO_REASON);
   if (entry.blocked) {
@@ -563,7 +589,6 @@ export async function undoLastVerdict(queryClient: QueryClient | null): Promise<
       return before ? restoredPatch(before, entry.action)(row) : row;
     }) ?? (() => {});
   const seen = replacementsOf(entry.runId);
-  const untouched = untouchedSinceNow();
   let kept: ReviewConflict[];
   try {
     ({ kept } = await queued(entry.runId, seen, () =>
@@ -571,7 +596,11 @@ export async function undoLastVerdict(queryClient: QueryClient | null): Promise<
     ));
   } catch (error) {
     rollback();
-    // Keep the entry: the analyst can press Z again once the server answers.
+    // WHY: refused because the evidence row changed since, it is refused every time; the entry goes, and Z reaches the verdict before.
+    if (error instanceof ApiError && REFUSED.has(error.status))
+      throw new Error(
+        `${entry.label} 판정 뒤에 같은 행이 다시 바뀌어 되돌리지 않았습니다. 행을 확인하고 직접 고치세요`,
+      );
     if (replacementsOf(entry.runId) === seen) useVerdictUndo.getState().push(entry);
     throw error;
   }

@@ -1,12 +1,11 @@
 import { announce } from "../../a11y";
 import { fetchSourceBlob } from "../../api/viewer";
 import type { GridRow } from "../../contracts/collection";
-import type { MarkAction, ViewerTarget } from "../../contracts/viewer";
+import type { ViewerTarget } from "../../contracts/viewer";
 import { shownName, shownPath } from "../../state/evidenceView";
 import { resolveCaseLink } from "../case/caseLink";
 import { currentTimezone } from "../grid/columns/common";
-import { storeNotice } from "../grid/reviewActions";
-import { applyMark, buildCitation, MARK_LABELS } from "./citation";
+import { buildCitation } from "./citation";
 import { type ViewerController, writeClipboard } from "./commands";
 import { layoutFields } from "./fieldSheets";
 import { PARTIAL_COPY_REASON } from "./fullRecord";
@@ -117,19 +116,6 @@ export function viewerActions({
         announce("레코드 JSON을 복사했습니다.");
       } catch (error) {
         announce(`복사 실패: ${errorText(error)}`);
-      }
-    },
-    mark: async (action: MarkAction) => {
-      if (!target) return;
-      try {
-        const result = await applyMark(target, action, row);
-        announce(`표시됨: ${MARK_LABELS[action]}${storeNotice(result)}`);
-        // The viewer window (U-F2) tells the main window to refresh its grid's review data.
-        window.dispatchEvent(
-          new CustomEvent("rapidtriage:viewer-marked", { detail: { runId: target.runId } }),
-        );
-      } catch (error) {
-        announce(`표시 실패: ${errorText(error)}`);
       }
     },
   };

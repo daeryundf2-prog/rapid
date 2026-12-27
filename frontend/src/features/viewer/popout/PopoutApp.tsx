@@ -25,6 +25,7 @@ import { applyThemeAttribute } from "../../../state/slices/prefs";
 import { useAppStore } from "../../../state/store";
 import { forgetRun } from "../../case/forgetRun";
 import { useFamilyCatalogLoader } from "../../flags/catalog";
+import { onReviewApplied } from "../../grid/reviewActions";
 import { useJudgeCursor } from "../../review/judgeCursor";
 import {
   getViewerRouteMode,
@@ -79,6 +80,7 @@ const MARK_KEYS: ReadonlyArray<{ id: string; shortcut?: string; label: string }>
     label: "보고서 포함 표시",
   },
   { id: "review.clear", label: "판정 해제 (미판정으로)" },
+  { id: "review.unreport", label: "보고서 포함 해제" },
 ];
 
 function windowBounds() {
@@ -116,6 +118,14 @@ function windowCommands(post: (message: PopoutToMain) => void): Command[] {
         run: () => post({ type: "command", id }),
       }),
     ),
+    {
+      id: "review.undo",
+      label: "판정 되돌리기 (메인 창에서)",
+      group: "review",
+      shortcut: KEY_MAP.undoVerdict,
+      icon: "refresh",
+      run: () => post({ type: "command", id: "review.undo" }),
+    },
     {
       id: "navigate.rows-for-source",
       label: "같은 출처의 다른 행 (메인 창 목록)",
@@ -298,7 +308,6 @@ export function PopoutApp() {
       }
     });
 
-    // A toolbar mark inside the window changed review data: the main grid refetches.
     // Route links inside the viewer (원본 행, IOC 발생 위치, 케이스 링크) open in the main window.
     const onLinkClick = (event: MouseEvent) => {
       if (event.defaultPrevented || event.button !== 0 || event.metaKey || event.ctrlKey || event.shiftKey)
@@ -311,11 +320,8 @@ export function PopoutApp() {
     };
     document.addEventListener("click", onLinkClick, true);
 
-    const onMarked = (event: Event) => {
-      const runId = (event as CustomEvent<{ runId?: string }>).detail?.runId;
-      if (runId) post({ type: "invalidate", runId });
-    };
-    window.addEventListener("rapidtriage:viewer-marked", onMarked);
+    // WHY: a note written in this window belongs to the evidence row of the main window's list, which reads it again.
+    const offReview = onReviewApplied((runId) => post({ type: "invalidate", runId }));
 
     let boundsTimer: ReturnType<typeof setTimeout> | undefined;
     const onResize = () => {
@@ -339,12 +345,12 @@ export function PopoutApp() {
       clearTimeout(boundsTimer);
       window.removeEventListener("message", onToken);
       document.removeEventListener("click", onLinkClick, true);
-      window.removeEventListener("rapidtriage:viewer-marked", onMarked);
       window.removeEventListener("resize", onResize);
       window.removeEventListener("beforeunload", onUnload);
       window.removeEventListener("pagehide", onUnload);
       offAdapter();
       offCommands();
+      offReview();
       channel?.close();
       channelRef.current = null;
     };

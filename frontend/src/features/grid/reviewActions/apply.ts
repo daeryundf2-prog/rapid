@@ -148,16 +148,19 @@ export async function restoreReviewState(
   previous.forEach((row, index) => {
     const body: MarkPayload = {};
     const mark: ReviewMarkBody = {};
-    if (changed.status) {
+    /* WHY: a verdict given before the list had its stored verdicts does not know the one it replaced. The server does, and
+       puts it back when the request names only the version. */
+    const unknown = written?.[index] !== undefined && typeof row.fields.markVersion !== "number";
+    if (changed.status && !unknown) {
       body.review_status = storedStatusOf(row);
       body.status = storedStatusOf(row);
       mark.status = storedStatusOf(row);
     }
-    if (changed.report) {
+    if (changed.report && !unknown) {
       body.include_in_report = inReportOf(row);
       mark.include_in_report = inReportOf(row);
     }
-    if (changed.tags) {
+    if (changed.tags && !unknown) {
       body.tags = [...row.tags];
       mark.tags = [...row.tags];
     }

@@ -1,9 +1,9 @@
 /**
- * Review keys (plan U5, design-viewer-keys F17): R / X / I / B give a verdict, Z undoes the last
+ * WHY: every verdict on an evidence row goes through these keys (plan U5, design-viewer-keys F17): R / X / I / B give a verdict, Z undoes the last
  * one, J / K move the list's row (also while the viewer has focus), 1–9 tag keys.
  *
- * R / X / I / B act on `reviewScope()` (commands/verdict.ts): every selected row when two or
- * more are selected, else the viewer's row (which follows the grid's focused row). The batch bar,
+ * All of them act on `reviewScope()` (commands/verdict.ts): every selected row, else the row that
+ * the list on screen highlights. The batch bar,
  * the row menu and the viewer header buttons run these same commands, and the status-bar hint
  * names the same scope, so what is announced is what is marked.
  */
@@ -12,31 +12,19 @@ import type { QueryClient } from "@tanstack/react-query";
 import { announce } from "../a11y";
 import type { CaseTag } from "../api/reviewTools";
 import { type Command, KEY_MAP } from "../contracts/command";
-import type { MarkAction, ViewerTarget } from "../contracts/viewer";
-import { applyReviewAction, type BatchAction, storeNotice } from "../features/grid/reviewActions";
+import type { MarkAction } from "../contracts/viewer";
 import { currentRowSource } from "../features/review/rowSource";
-import {
-  type ContextRow,
-  captureContextRow,
-  NO_CONTEXT_ROW_REASON,
-  resolveTagKey,
-  TAG_KEY_DIGITS,
-  tagKeyReason,
-  toggleCaseTagOnContextRow,
-} from "../features/review/tagKeys";
+import { resolveTagKey, TAG_KEY_DIGITS, tagKeyReason } from "../features/review/tagKeys";
 import { useCaseTagStore } from "../features/review/tagStore";
-import { markDisabledReason } from "../features/viewer/reviewTarget";
-import { useAppStore } from "../state/store";
-import { NO_RUN_REASON } from "./reasons";
 import { relabelCommand } from "./registry";
 import {
   ADVANCE_LABELS,
   ADVANCE_MODES,
-  blockUndo,
   focusInViewer,
-  NO_ROW_REASON,
+  noScopeReason,
   reviewScope,
   runVerdict,
+  toggleTag,
   UNLOADED_END,
   undoDisabledReason,
   undoLastVerdict,
@@ -56,19 +44,7 @@ const MARKS: ReadonlyArray<{ action: MarkAction; label: string; shortcut?: strin
   { action: "include-in-report", label: "보고서 포함 표시", shortcut: KEY_MAP.markIncludeInReport },
 ];
 
-/** The row the tag keys act on: the viewer target (it follows grid focus). */
-export function reviewTarget(): ViewerTarget | null {
-  return useAppStore.getState().viewerTarget;
-}
-
-function reasonFor(action: MarkAction, runId: string | null): string | undefined {
-  if (!runId) return NO_RUN_REASON;
-  const target = reviewTarget();
-  if (!target) return NO_ROW_REASON;
-  return markDisabledReason(target, action);
-}
-
-export const NO_LIST_REASON = "행 목록이 열려 있지 않습니다";
+export const NO_LIST_OPEN_REASON = "행 목록이 열려 있지 않습니다";
 
 /** J / K as commands: the grid handles them on its own rows; these serve focus elsewhere (the viewer). */
 function rowStepCommand(step: 1 | -1): Command {
@@ -78,7 +54,7 @@ function rowStepCommand(step: 1 | -1): Command {
     group: "navigate",
     shortcut: step === 1 ? KEY_MAP.rowDown : KEY_MAP.rowUp,
     icon: step === 1 ? "chevron-down" : "chevron-up",
-    disabledReason: () => (currentRowSource()?.moveFocus ? undefined : NO_LIST_REASON),
+    disabledReason: () => (currentRowSource()?.moveFocus ? undefined : NO_LIST_OPEN_REASON),
     run: () => {
       // From the viewer the viewer keeps focus (it follows the new row); elsewhere focus lands on the row.
       const moved = currentRowSource()?.moveFocus?.({ step, domFocus: !focusInViewer() });
@@ -120,26 +96,6 @@ export function verdictFlowCommands(queryClient: QueryClient | null): Command[] 
     rowStepCommand(1),
     rowStepCommand(-1),
   ];
-}
-
-/** Apply a mark or tag to `context` (captured at the key press); refreshes cached grid pages of the run on success. */
-export async function applyToContextRow(
-  queryClient: QueryClient | null,
-  { target, row }: ContextRow,
-  action: BatchAction,
-  label: string,
-  tag?: string,
-): Promise<void> {
-  const result = await applyReviewAction(target.runId, [row], action, {
-    ...(tag ? { tag } : {}),
-    surface: "shortcut",
-  });
-  const text = `${label}: 1건 처리했습니다${storeNotice(result)}`;
-  announce(text);
-  useAppStore.getState().showNotice(text);
-  await queryClient?.invalidateQueries({
-    predicate: (query) => query.queryKey.includes(target.runId),
-  });
 }
 
 /** Command id of digit `level`'s tag key (review.priority.1–5 kept for 1–5). */
@@ -227,29 +183,17 @@ export function reviewCommands(queryClient: QueryClient | null): Command[] {
     shortcut: String(level),
     icon: "tag",
     disabledReason: (ctx) => {
-      const scope = reviewScope(ctx);
-      if (scope.reason) return scope.reason;
-      const unmirrored = scope.rows.length > 0 && !reviewTarget();
-      return (unmirrored ? undefined : reasonFor("relevant", ctx.runId)) ?? tagKeyReason(ctx.runId, level);
+      const reason = verdictDisabledReason("tag", ctx);
+      return reason ?? tagKeyReason(ctx.runId, level);
     },
     run: async (ctx) => {
       // WHY: the evidence rows are fixed at the key press: the bindings load below may outlast a cursor move.
       const scope = reviewScope(ctx);
-      if (scope.rows.length > 1 && scope.runId) {
-        const { name } = await resolveTagKey(scope.runId, level);
-        await runVerdict(queryClient, "tag", { tag: name, ctx });
-        return;
-      }
-      const [picked] = scope.kind === "selection" || !reviewTarget() ? scope.rows : [];
-      const context =
-        picked && scope.runId
-          ? { target: { ref: picked.ref, runId: scope.runId, sourcePath: picked.sourcePath }, row: picked }
-          : captureContextRow();
-      if (!context) throw new Error(NO_CONTEXT_ROW_REASON);
-      const resolved = await resolveTagKey(context.target.runId, level);
-      blockUndo(context.target.runId, "태그 키로 바꾼 태그는 Z로 되돌릴 수 없습니다");
-      if (resolved.tag) await toggleCaseTagOnContextRow(queryClient, resolved.tag, context);
-      else await applyToContextRow(queryClient, context, "tag", `태그 '${resolved.name}'`, resolved.name);
+      const [row] = scope.rows;
+      if (!row || !scope.runId) throw new Error(noScopeReason(scope));
+      const { tag, name } = await resolveTagKey(scope.runId, level);
+      if (tag && scope.rows.length === 1) await toggleTag(queryClient, tag, { runId: scope.runId, row });
+      else await runVerdict(queryClient, "tag", { tag: name, ctx, scope });
     },
   });
   const priorities = PRIORITY_LEVELS.map((level) => tagKey(level, tagKeyCommandId(level)));

@@ -2,6 +2,7 @@ import { afterEach, beforeEach, expect, it, vi } from "vitest";
 import type { ViewerTarget } from "../contracts/viewer";
 import { resetCaseDbHandles } from "../features/grid/reviewActions";
 import { deferred, installFetch, jsonResponse } from "../features/grid/testSupport";
+import { listRow } from "../features/review/listedRow.testSupport";
 import { registerRowSource, resetRowSources } from "../features/review/rowSource";
 import { resetTagKeyFlights } from "../features/review/tagKeys";
 import { resetCaseTagStore } from "../features/review/tagStore";
@@ -36,7 +37,11 @@ function selection(draw: (n: number) => number, state: "visible" | "filtered" | 
   const visible = loaded.filter((_, index) => state === "visible" && (index === 0 || draw(3) !== 0));
   const shown = new Set(visible.map((r) => r.rowKey));
   resetRowSources();
-  registerRowSource({ getSelectedRows: () => loaded, isShown: (key) => shown.has(key) });
+  registerRowSource({
+    getFocusedRow: () => undefined,
+    getSelectedRows: () => loaded,
+    isShown: (key) => shown.has(key),
+  });
   useAppStore.getState().setViewerTarget(target(first + rows.length), { syncUrl: false });
   useAppStore.getState().setSelectedRows(rows.map((r) => r.rowKey));
   return visible.map((row) => row.ref);
@@ -107,8 +112,8 @@ it("PR #165 keeps the pressed row through a delayed name or ID tag lookup and cu
       "/case-db/ensure": () => jsonResponse(handle),
       "/review-batch": () => jsonResponse({ ok: true, marks: [] }),
     });
-    const select = (n: number) => useAppStore.getState().setViewerTarget(target(n), { syncUrl: false });
-    select(start);
+    const list = listRow(targetAsGridRow(target(start)), "run-1");
+    const select = (n: number) => list.show(targetAsGridRow(target(n)));
     const command = runCommand(`review.priority.${digit}`);
     expect(calls.some((call) => call.url.includes("/review-counts"))).toBe(true);
     const moves = 1 + draw(6);
@@ -116,6 +121,7 @@ it("PR #165 keeps the pressed row through a delayed name or ID tag lookup and cu
     release(jsonResponse({ case_id: "sample", exists: bound }));
     expect(await command).toEqual({ ok: true });
     const writes = calls.filter((call) => call.url.endsWith("/review-batch"));
+    list.off();
     expect(writes.map((call) => call.body)).toMatchObject([
       {
         targets: [target(start).ref],

@@ -70,10 +70,6 @@ const MENU_OF: Record<string, string> = {
   "viewer.cite": "더보기",
   "viewer.copyRecordJson": "더보기",
   "navigate.rows-for-source": "더보기",
-  "viewer.mark.needs-review": "더보기",
-  "viewer.mark.excluded": "더보기",
-  "viewer.mark.include-in-report": "더보기",
-  "viewer.mark.bookmark": "더보기",
   "viewer.note": "더보기",
 };
 /** Commands one level inside the menu (console complexity review): the entry that opens the level. */
@@ -128,7 +124,6 @@ describe("Viewer: empty state and toolbar", () => {
       expect(tool(id).getAttribute("aria-disabled")).toBe("true");
       expect(tool(id).getAttribute("data-disabled-reason")).toBe("뷰어에 표시된 행이 없습니다.");
     }
-    expect(tool("viewer.mark.relevant").getAttribute("aria-disabled")).toBe("true");
     expect(screen.queryAllByRole("tab")).toHaveLength(0);
     expect(screen.queryByTestId("viewer-unusable-modes")).toBeNull();
   });
@@ -141,11 +136,6 @@ describe("Viewer: empty state and toolbar", () => {
       "viewer.hash",
       "viewer.copy-path",
       "viewer.cite",
-      "viewer.mark.relevant",
-      "viewer.mark.needs-review",
-      "viewer.mark.excluded",
-      "viewer.mark.include-in-report",
-      "viewer.mark.bookmark",
       "viewer.back",
       "viewer.forward",
     ]) {
@@ -154,7 +144,6 @@ describe("Viewer: empty state and toolbar", () => {
     expect(getCommand("viewer.copy-path")?.disabledReason?.(ctx(false))).toBe("뷰어에 표시된 행이 없습니다.");
     act(() => setViewerTarget(target()));
     expect(getCommand("viewer.copy-path")?.disabledReason?.(ctx(true))).toBeUndefined();
-    expect(getCommand("viewer.mark.relevant")?.disabledReason?.(ctx(true))).toBeUndefined();
     act(() => setViewerTarget(target({ sourcePath: null })));
     expect(getCommand("viewer.open-original")?.disabledReason?.(ctx(true))).toContain(
       "원본 파일 경로가 없는",
@@ -478,91 +467,6 @@ describe("Viewer: toolbar actions", () => {
     expect(
       calls.some((c) => c.url.pathname.endsWith("source-metadata") && c.url.searchParams.get("hash")),
     ).toBe(true);
-  });
-
-  it("marks through the case DB with the run locator when the row has no case-db id", async () => {
-    const calls = await show(
-      { preview_type: "text", extension: ".txt", text: "hi" },
-      {},
-      {
-        ensure: () => ({ database: "D:/out/rapidtriage-case.db", case_id: "run-out" }),
-        "review-batch": () => ({ ok: true }),
-      },
-    );
-    fireEvent.click(tool("viewer.mark.relevant"));
-    await waitFor(() => expect(live()).toBe("표시됨: 관련 있음"));
-    const post = calls.find((c) => c.url.pathname === "/api/case-db/review-batch");
-    expect(post?.init?.method).toBe("POST");
-    expect(JSON.parse(String(post?.init?.body))).toEqual({
-      database: "D:/out/rapidtriage-case.db",
-      case_id: "run-out",
-      run_id: "run-1",
-      targets: [{ collection: "files", locator: "/candidates/7" }],
-      reviewer: "web-ui",
-      status: "relevant",
-    });
-    fireEvent.click(tool("viewer.mark.include-in-report"));
-    await waitFor(() => expect(live()).toBe("표시됨: 보고서 포함"));
-    const last = calls.filter((c) => c.url.pathname.endsWith("review-batch")).at(-1);
-    expect(JSON.parse(String(last?.init?.body))).toMatchObject({ include_in_report: true });
-    expect(calls.filter((c) => c.url.pathname.endsWith("ensure"))).toHaveLength(1); // once per run
-  });
-
-  it("falls back to the case.json bookmark only when no case DB can be created, and says so", async () => {
-    const calls = await show(
-      { preview_type: "text", extension: ".txt", text: "hi" },
-      {},
-      {
-        ensure: () => jsonResponse({ detail: "case DB unavailable" }, 400),
-        bookmarks: () => ({ ok: true }),
-      },
-    );
-    fireEvent.click(tool("viewer.mark.relevant"));
-    await waitFor(() => expect(live()).toContain("case.json 북마크에 저장했습니다"));
-    const post = calls.find((c) => c.url.pathname === "/api/runs/run-1/bookmarks");
-    expect(JSON.parse(String(post?.init?.body))).toEqual({
-      source: "files",
-      pointer: "/candidates/7",
-      review_status: "relevant",
-    });
-  });
-
-  it("marks persisted rows through the shared review implementation (POST /api/case-db/review-batch)", async () => {
-    const calls = await show(
-      { preview_type: "text", extension: ".txt", text: "hi" },
-      {
-        ref: { collection: "artifacts", kind: "eventlog", locator: "artifacts_eventlog:row:3", caseDbId: 42 },
-      },
-      {
-        ensure: () => ({ database: "D:/case.db", case_id: "run-run-1" }),
-        "review-batch": () => ({ ok: true }),
-      },
-    );
-    fireEvent.click(tool("viewer.mark.excluded"));
-    await waitFor(() => expect(live()).toBe("표시됨: 제외"));
-    const review = calls.find((c) => c.url.pathname === "/api/case-db/review-batch");
-    expect(JSON.parse(String(review?.init?.body))).toEqual({
-      database: "D:/case.db",
-      case_id: "run-run-1",
-      run_id: "run-1",
-      targets: [{ target_type: "artifact", target_id: "42" }],
-      reviewer: "web-ui",
-      status: "excluded",
-      include_in_report: false,
-    });
-  });
-
-  it("reports API failures in the live region", async () => {
-    await show(
-      { preview_type: "text", extension: ".txt", text: "hi" },
-      {},
-      {
-        ensure: () => ({ database: "D:/case.db", case_id: "run-run-1" }),
-        "review-batch": () => jsonResponse({ detail: "case DB has no row for run locator(s)" }, 400),
-      },
-    );
-    fireEvent.click(tool("viewer.mark.bookmark"));
-    await waitFor(() => expect(live()).toBe("표시 실패: case DB has no row for run locator(s)"));
   });
 
   it("a citation whose hash failed keeps sha256=none machine-readable and says 해시=없음 separately", async () => {

@@ -1,6 +1,6 @@
 import type { StateCreator } from "zustand";
 import type { GridRow } from "../../contracts/collection";
-import { encodeRowRef } from "../../contracts/rowRef";
+import { sameEvidenceRow } from "../../contracts/rowRef";
 import type { ViewerMode, ViewerTarget } from "../../contracts/viewer";
 import type { AppState } from "../store";
 
@@ -41,13 +41,10 @@ export const createViewerSlice: StateCreator<AppState, [], [], ViewerSlice> = (s
   requestViewerFocus: () => set({ viewerFocusSeq: get().viewerFocusSeq + 1 }),
   setViewerTarget: (target, options = {}) => {
     const { route, patchRoute } = get();
-    const row =
-      target && options.row && encodeRowRef(options.row.ref) === encodeRowRef(target.ref)
-        ? options.row
-        : null;
+    const row = target && options.row && sameEvidenceRow(options.row.ref, target.ref) ? options.row : null;
     if (options.syncUrl === false) {
       // Drop a stale `row=` (it names another row) before publishing; never add one.
-      if (route.row && (!target || encodeRowRef(route.row) !== encodeRowRef(target.ref))) {
+      if (route.row && (!target || !sameEvidenceRow(route.row, target.ref))) {
         patchRoute({ row: undefined, mode: undefined }, { replace: true });
       }
       set({ viewerTarget: target, viewerRow: row });
@@ -58,7 +55,7 @@ export const createViewerSlice: StateCreator<AppState, [], [], ViewerSlice> = (s
       if (route.row) patchRoute({ row: undefined, mode: undefined }, { replace: true });
       return;
     }
-    const sameRow = route.row ? encodeRowRef(route.row) === encodeRowRef(target.ref) : false;
+    const sameRow = route.row ? sameEvidenceRow(route.row, target.ref) : false;
     if (!sameRow) patchRoute({ row: target.ref, mode: undefined }, { replace: true });
   },
   setViewerMode: (mode) => {

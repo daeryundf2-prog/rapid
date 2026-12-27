@@ -144,21 +144,15 @@ export function parseHighlightTerms(hash: string, mode: SearchOptions["mode"] = 
 
 const shellOffs = new Map<string, () => void>();
 
-/**
- * Register locally (toolbar lookups, tests) and in the S1 registry (palette,
- * key map, help). `viewer.mark.*` stay local: the shell's `review.mark.*`
- * commands (R/X/I/B) cover them with the same shared implementation.
- */
+/** WHY: the toolbar of the evidence viewer looks commands up here; the palette, the key map and the help in the S1 registry. */
 export function registerCommand(command: Command): () => void {
   commands.set(command.id, command);
   let offShell: (() => void) | null = null;
-  if (!command.id.startsWith("viewer.mark.")) {
-    try {
-      offShell = registerShellCommand(command);
-      shellOffs.set(command.id, offShell);
-    } catch (error) {
-      console.warn(error instanceof Error ? error.message : error);
-    }
+  try {
+    offShell = registerShellCommand(command);
+    shellOffs.set(command.id, offShell);
+  } catch (error) {
+    console.warn(error instanceof Error ? error.message : error);
   }
   setState({ commandsVersion: state.commandsVersion + 1 });
   return () => {

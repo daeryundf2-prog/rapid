@@ -223,6 +223,49 @@ describe("main window host (U-F2)", () => {
     expect(received).toHaveLength(count);
   });
 
+  it("sends the row again when only its verdict, tags or report flag changed", () => {
+    const bus = makeBus();
+    setChannelFactory(bus.factory);
+    vi.stubGlobal("BroadcastChannel", class {});
+    vi.spyOn(window, "open").mockReturnValue(fakePopup() as unknown as Window);
+    useAppStore.getState().setViewerTarget(target, { row });
+    openViewerPopout();
+    const received: unknown[] = [];
+    bus.peer().onmessage = (event) => received.push(event.data);
+    const excluded = { ...row, reviewStatus: "excluded" as const };
+    for (const next of [
+      excluded,
+      { ...excluded, tags: ["북마크"] },
+      { ...excluded, fields: { includeInReport: true } },
+    ]) {
+      useAppStore.getState().setViewerTarget(target, { row: next, syncUrl: false });
+      expect(received.at(-1)).toMatchObject({ type: "state", row: next });
+    }
+    expect(received).toHaveLength(3);
+    // WHY: the stored verdict comes with the refreshed list; without it the window says 저장 확인 중 for ever.
+    const stored = {
+      ...excluded,
+      fields: { includeInReport: true, reviewMark: { version: 2, change_count: 2 } },
+    };
+    useAppStore
+      .getState()
+      .setViewerTarget(target, { row: { ...excluded, fields: { includeInReport: true } }, syncUrl: false });
+    useAppStore.getState().setViewerTarget(target, { row: stored, syncUrl: false });
+    expect(received.at(-1)).toMatchObject({ type: "state", row: stored });
+  });
+
+  it("Z in the window takes back the last verdict of the main window", async () => {
+    const bus = makeBus();
+    setChannelFactory(bus.factory);
+    vi.stubGlobal("BroadcastChannel", class {});
+    vi.spyOn(window, "open").mockReturnValue(fakePopup() as unknown as Window);
+    const undone = vi.fn();
+    registerCommand({ id: "review.undo", label: "되돌리기", group: "review", run: undone });
+    openViewerPopout();
+    bus.peer().postMessage({ type: "command", id: "review.undo" });
+    await waitFor(() => expect(undone).toHaveBeenCalledTimes(1));
+  });
+
   it("the popup closing (× or 되돌리기) brings the pane back; blocked popups say why", () => {
     const bus = makeBus();
     setChannelFactory(bus.factory);

@@ -4,6 +4,7 @@ import type { RowRef } from "../../contracts/rowRef";
 import type { ViewerTarget } from "../../contracts/viewer";
 import { publishUnchosen } from "../review/judgeCursor";
 import { useGridLocalStore } from "./adapter";
+import type { CursorRow } from "./cursorRow";
 import { buildViewerTarget } from "./gridCommands";
 import type { CollectionQueryResult } from "./useCollectionQuery";
 
@@ -15,6 +16,8 @@ export function useFocusedRowPublishing({
   displayCount,
   compactMode,
   userNavigated,
+  cursorRef,
+  addressPending,
   setFocused,
   publishFocusedRow,
   setRow,
@@ -26,6 +29,8 @@ export function useFocusedRowPublishing({
   displayCount: number;
   compactMode: boolean;
   userNavigated: RefObject<boolean>;
+  cursorRef: RefObject<CursorRow | null>;
+  addressPending: RefObject<string | null>;
   setFocused: (key: string | null) => void;
   publishFocusedRow: (row: GridRow | null, target: ViewerTarget | null) => void;
   setRow: (ref: RowRef | null) => void;
@@ -43,6 +48,11 @@ export function useFocusedRowPublishing({
     [runId, publishFocusedRow, setRow],
   );
   useEffect(() => {
+    // WHY: the address names another evidence row, and the list is on its way there.
+    const leaving =
+      addressPending.current !== null ||
+      (focusedRow && cursorRef.current?.key && cursorRef.current.key !== focusedRow.rowKey);
+    if (leaving) return;
     if (!focusedRow || !userNavigated.current || !runId) {
       setFocused(focusedRow?.rowKey ?? null);
       // Automatic focus (first loaded row, deep-link restore): the viewer loads the row too.
@@ -54,7 +64,16 @@ export function useFocusedRowPublishing({
       return;
     }
     if (lastPublished.current !== focusedRow) publishUnchosen(() => publishNow(focusedRow));
-  }, [focusedRow, runId, setFocused, publishNow, publishFocusedRow, userNavigated]);
+  }, [
+    focusedRow,
+    runId,
+    setFocused,
+    publishNow,
+    publishFocusedRow,
+    userNavigated,
+    cursorRef,
+    addressPending,
+  ]);
   // WHY: A count over only the loaded source records is a lower bound, not the full filtered total.
   const positionMore = compactMode ? cq.canLoadMore : cq.total === null || cq.capped;
   useEffect(() => {

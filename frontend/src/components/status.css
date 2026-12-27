@@ -49,8 +49,9 @@
 }
 
 /* Toggle buttons that carry a status (viewer mark buttons, batch bar): pressed = filled, and a
-   glyph inside follows the button's text colour. */
-[data-status-button][aria-pressed="true"] {
+   glyph inside follows the button's text colour. WHY: the evidence verdict stays readable under the pointer, so the
+   doubled attributes outrank the :hover and :active rules of .button.ghost. */
+[data-status-button][data-status-button][aria-pressed="true"][aria-pressed="true"] {
   background: var(--chip-bg);
   color: var(--chip-fg);
   border-color: var(--chip-bg);
