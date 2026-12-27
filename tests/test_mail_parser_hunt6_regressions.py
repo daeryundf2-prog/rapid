@@ -137,7 +137,8 @@ class MailParserHunt6Tests(unittest.TestCase):
             item_dir = self.root / f"Message{number:05d}"
             item_dir.mkdir()
             (item_dir / "ConversationIndex.txt").write_text(
-                "Conversation index:\nHeader block:\n\tFiletime:\tJan 05, 2026 00:30:00 UTC\n\tGUID:\t\t00010203-0405\n" + children)
+                "Conversation index:\nHeader block:\n\tFiletime:\tJan 05, 2026 00:30:00 UTC\n\tGUID:\t\t00010203-0405\n" + children,
+                encoding="utf-8")
             pff.append(pffexport_message(item_dir, folder="", deleted=""))
         self.assertEqual(pff[0]["thread_id"], pff[1]["thread_id"])
         self.assertNotEqual(pff[0]["conversation_index"], pff[1]["conversation_index"])

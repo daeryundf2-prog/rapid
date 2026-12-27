@@ -266,6 +266,26 @@ class EvidenceStagingTests(unittest.TestCase):
             self.assertFalse((scope / "note.txt").exists())
         self.assertEqual((manifest["file_count"], manifest["skipped"]), (0, [{"relative_path": "note.txt", "reason": "copy-failed"}]))
 
+    def test_an_interrupted_copy_removes_the_delta_scope(self) -> None:
+        def interrupted_copy(source: Path, destination: Path) -> None:
+            Path(destination).write_bytes(Path(source).read_bytes()[:2])
+            raise KeyboardInterrupt
+
+        with tempfile.TemporaryDirectory() as tmp_dir:
+            source_root = Path(tmp_dir) / "evidence"
+            source_root.mkdir()
+            for name in ("a.txt", "b.txt"):
+                (source_root / name).write_text("evidence bytes", encoding="utf-8")
+            scope = Path(tmp_dir) / "out" / "incremental-delta-scope"
+            copies = [shutil.copy2, interrupted_copy]
+            with (
+                patch("rapidtriage.core.incremental.shutil.copy2", side_effect=lambda *a: copies.pop(0)(*a)),
+                self.assertRaises(KeyboardInterrupt),
+            ):
+                materialize_delta_scope(source_root, scope, ["a.txt", "b.txt"])
+            self.assertFalse(scope.exists())
+            self.assertEqual(sorted(path.name for path in source_root.iterdir()), ["a.txt", "b.txt"])
+
     def test_a_scope_folder_holding_the_evidence_is_never_deleted(self) -> None:
         with tempfile.TemporaryDirectory() as tmp_dir:
             scope = Path(tmp_dir) / "out" / "incremental-delta-scope"

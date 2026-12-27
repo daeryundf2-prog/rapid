@@ -272,13 +272,37 @@ def materialize_delta_scope(
     if scope_dir.exists():
         shutil.rmtree(scope_dir)
     scope_dir.mkdir(parents=True, exist_ok=True)
+    try:
+        entries, skipped, truncated = _copy_delta_scope_files(source_root, scope_dir, scope_paths, max_files=max_files)
+        manifest = {
+            "command": "evidence-delta-scope",
+            "generated_at": dt.datetime.now(dt.timezone.utc).isoformat(),
+            "source_root": str(source_root),
+            "scope_root": str(scope_dir),
+            "file_count": len(entries),
+            "truncated": truncated,
+            "entries": entries,
+            "skipped": skipped,
+            "commercial_claim_allowed": False,
+        }
+        write_result(manifest, scope_dir.parent / EVIDENCE_DELTA_SCOPE_MANIFEST_NAME)
+    except BaseException:
+        # WHY: the run records the scope for removal only after this returns, so a second Ctrl+C during a long copy
+        # or a full disk at the manifest would leave copies of changed evidence (and a half file) in the output.
+        shutil.rmtree(scope_dir, ignore_errors=True)
+        raise
+    return manifest
+
+
+def _copy_delta_scope_files(
+    source_root: Path, scope_dir: Path, scope_paths: Sequence[str], *, max_files: int
+) -> tuple[list[dict[str, object]], list[dict[str, str]], bool]:
+    """``(entries, skipped, truncated)`` of copying ``scope_paths`` from ``source_root`` into ``scope_dir``."""
     entries: list[dict[str, object]] = []
     skipped: list[dict[str, str]] = []
-    truncated = False
     for relative_path in scope_paths:
         if len(entries) >= max_files:
-            truncated = True
-            break
+            return entries, skipped, True
         rel = Path(str(relative_path))
         if rel.is_absolute() or ".." in rel.parts:
             skipped.append({"relative_path": str(relative_path), "reason": "unsafe-path"})
@@ -314,19 +338,7 @@ def materialize_delta_scope(
                 "link_kind": "copy",
             }
         )
-    manifest = {
-        "command": "evidence-delta-scope",
-        "generated_at": dt.datetime.now(dt.timezone.utc).isoformat(),
-        "source_root": str(source_root),
-        "scope_root": str(scope_dir),
-        "file_count": len(entries),
-        "truncated": truncated,
-        "entries": entries,
-        "skipped": skipped,
-        "commercial_claim_allowed": False,
-    }
-    write_result(manifest, scope_dir.parent / EVIDENCE_DELTA_SCOPE_MANIFEST_NAME)
-    return manifest
+    return entries, skipped, False
 
 
 def scope_holds_source(scope_dir: Path, source_root: Path) -> bool:

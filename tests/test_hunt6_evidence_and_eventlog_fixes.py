@@ -16,6 +16,7 @@ from rapidtriage.artifacts.windows.execution.summary import ExecutionSummaryBuil
 from rapidtriage.core.jobs import RunJobStore
 from rapidtriage.core.models import ArtifactRecord
 from rapidtriage.core.report_evidence import evidence_facts
+from tests import crash_log_sandbox  # noqa: F401 - crash reports stay in a temp dir
 
 HAS_FASTAPI = True
 try:

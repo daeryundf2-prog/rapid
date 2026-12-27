@@ -5557,6 +5557,10 @@
             "location": "recent",
             "jumplist_kind": "automatic",
             "application_id_hash": "5f7b5f1e01b83767",
+            "application_name": "",
+            "application_path": "",
+            "application_name_status": "appid-not-matched-in-evidence",
+            "application_name_basis": "",
             "source_path": "<ROOT>/Users/alice/AppData/Roaming/Microsoft/Windows/Recent/AutomaticDestinations/5f7b5f1e01b83767.automaticDestinations-ms",
             "source_hashes": {
               "sha256": "ae143e19a1ddda24e8396b307d423f857ba63cbfcf31cbb4537c1e36d0c22eee"
@@ -5605,6 +5609,10 @@
             "location": "recent",
             "jumplist_kind": "custom",
             "application_id_hash": "9b9cdc69c1c24e2b",
+            "application_name": "",
+            "application_path": "",
+            "application_name_status": "appid-not-matched-in-evidence",
+            "application_name_basis": "",
             "source_path": "<ROOT>/Users/alice/AppData/Roaming/Microsoft/Windows/Recent/CustomDestinations/9b9cdc69c1c24e2b.customDestinations-ms",
             "source_hashes": {
               "sha256": "c04f2f402446ea24335c08475374b0167bc59f82017cb8c64ef9cf95f2eb382d"
