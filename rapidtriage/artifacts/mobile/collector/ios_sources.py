@@ -36,7 +36,7 @@ from .records import build_record
 
 
 def collect_ios_backup_metadata(path: Path) -> Iterable[ArtifactRecord]:
-    if path.name == "Manifest.db":
+    if path.name.lower() == "manifest.db":
         yield from collect_ios_manifest_db(path)
         return
     yield collect_ios_plist_metadata(path)

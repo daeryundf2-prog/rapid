@@ -33,6 +33,33 @@ class BackupCollectionTests(unittest.TestCase):
         rows = self.check_manifest(self.backup('keychain-review'))
         self.assertFalse(any(r.artifact_type == 'ios-keychain-inventory' for r in rows))
 
+    def test_backup_rows_cite_the_discovered_spelling(self):
+        root = self.backup("B")
+        for path in root.iterdir():
+            path.rename(path.with_name(path.name.lower()))
+        rows = self.check_manifest(root)
+        self.assertEqual({Path(r.path).name for r in rows}, {"manifest.db", "info.plist", "status.plist"})
+        profile = next(r.details["ios_backup_root_profile"] for r in rows if r.artifact_type == "ios-backup-source")
+        self.assertEqual(profile["device_name"], "Fixture")
+        self.assertEqual(profile["snapshot_state"], "finished")
+        self.assertEqual({Path(f["path"]).name for f in profile["required_files"].values()},
+                         {"manifest.db", "info.plist", "status.plist"})
+
+    def test_case_colliding_companion_names_are_not_a_device_identification(self):
+        from rapidtriage.artifacts.mobile.ios.backup import build_ios_backup_root_profile
+
+        root = self.backup("B")
+        other = root / "info.plist"
+        if not other.exists():
+            other.write_bytes(plistlib.dumps({"Device Name": "Other"}))
+        entries = [root / "Info.plist", other, root / "Status.plist"]
+        # A case-insensitive host cannot itself enumerate both names of a case-sensitive backup.
+        with patch.object(Path, "glob", return_value=iter(entries)):
+            profile = build_ios_backup_root_profile(root / "Manifest.db", [], {"opened_readonly": True})
+        self.assertCountEqual(profile["required_files"]["Info.plist"]["candidate_paths"], [str(p) for p in entries[:2]])
+        self.assertEqual(profile["device_name"], "")
+        self.assertEqual(profile["snapshot_state"], "finished")
+
     def test_unreadable_companion_does_not_fail_the_manifest(self):
         root = self.backup("Backup")
         read = Path.open

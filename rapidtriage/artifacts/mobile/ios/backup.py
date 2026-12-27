@@ -27,7 +27,6 @@ from ..helpers import (
     first_truthy,
     ios_backup_file_risk_flags,
     is_message_store_name,
-    looks_like_ios_backup_path,
     normalize_timestamp,
     sha256_text,
     source_record_id,
@@ -71,11 +70,26 @@ def build_ios_backup_root_profile(
     validation: Mapping[str, object],
 ) -> dict[str, object]:
     backup_root = manifest_path.parent
-    required = ("Manifest.db", "Info.plist", "Status.plist")
-    root_files = {name: ios_backup_root_file_profile(backup_root / name) for name in required}
+    root_files = {"Manifest.db": ios_backup_root_file_profile(manifest_path)}
+    companions: dict[str, list[Path]] = {"info.plist": [], "status.plist": []}
+    for entry in backup_root.glob("*"):
+        matches = companions.get(entry.name.lower())
+        if matches is not None and entry.is_file():
+            matches.append(entry)
+    metadata = {}
+    for name in ("Info.plist", "Status.plist"):
+        matches = companions[name.lower()]
+        if len(matches) > 1:
+            root_files[name] = {"name": name, "present": True, "read_error": "ambiguous-name",
+                                "candidate_paths": sorted(str(path) for path in matches)}
+            metadata[name] = {}
+        else:
+            path = matches[0] if matches else backup_root / name
+            root_files[name] = ios_backup_root_file_profile(path)
+            metadata[name] = load_ios_plist_metadata(path)
     keychain_profile = ios_backup_root_file_profile(backup_root / "keychain-2.db")
-    info_metadata = load_ios_plist_metadata(backup_root / "Info.plist")
-    status_metadata = load_ios_plist_metadata(backup_root / "Status.plist")
+    info_metadata = metadata["Info.plist"]
+    status_metadata = metadata["Status.plist"]
     # WHY: the iOS backup format records IsEncrypted in Manifest.plist, not in Info.plist or Status.plist.
     encrypted_hint = first_truthy(
         *(
@@ -665,4 +679,4 @@ def build_ios_backup_parser_manifest(
 
 
 def is_ios_backup_metadata_file(path: Path) -> bool:
-    return path.name in {"Manifest.db", "Info.plist", "Status.plist"} and looks_like_ios_backup_path(path)
+    return path.name.lower() in {"manifest.db", "info.plist", "status.plist"}
