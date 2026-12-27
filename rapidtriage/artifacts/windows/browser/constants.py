@@ -4,6 +4,7 @@ from __future__ import annotations
 
 import re
 from collections.abc import Sequence
+from pathlib import Path
 
 from ....core.ai_service_domains import AI_CHAT_SERVICE_DOMAINS
 
@@ -31,6 +32,27 @@ CHROMIUM_SINGLE_PROFILE_ROOTS: tuple[tuple[str, Sequence[str], Sequence[str]], .
         ("AppData", "Local", "Opera Software", "Opera GX Stable"),
     ),
 )
+
+
+def xp_profile_parts(parts: Sequence[str]) -> tuple[str, ...]:
+    r"""The Windows XP/2003 place of a folder below ``AppData``: ``Local Settings\Application Data`` for
+    ``AppData\Local``, ``Application Data`` for ``AppData\Roaming`` (Chrome, Edge and Opera ran on XP)."""
+    if tuple(parts[:2]) == ("AppData", "Local"):
+        return ("Local Settings", "Application Data", *parts[2:])
+    if tuple(parts[:2]) == ("AppData", "Roaming"):
+        return ("Application Data", *parts[2:])
+    return tuple(parts)
+
+
+def profile_folder(user_root: Path, parts: Sequence[str]) -> Path:
+    """``user_root/parts``, or its Windows XP/2003 place when only that one exists."""
+    folder = user_root.joinpath(*parts)
+    if folder.is_dir():
+        return folder
+    legacy = user_root.joinpath(*xp_profile_parts(parts))
+    return legacy if legacy.is_dir() else folder
+
+
 PROVIDER_NAME = "windows-browser-artifacts"
 FIREFOX_PROFILE_ROOT = ("AppData", "Roaming", "Mozilla", "Firefox", "Profiles")
 PARSER_VERSION = "windows-browser-v13"

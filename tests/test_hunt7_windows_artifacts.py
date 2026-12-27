@@ -328,5 +328,38 @@ class MplogPathTests(unittest.TestCase):
             self.assertEqual(mplog_path_from_body(body), expected, body)
 
 
+class XpChromiumProfileTests(unittest.TestCase):
+    """W09: a Chrome profile under the Windows XP folder Local Settings\\Application Data is collected."""
+
+    def test_xp_chrome_history_is_read(self) -> None:
+        import sqlite3
+
+        from rapidtriage.artifacts.windows.browser.provider import WindowsBrowserArtifactsProvider
+
+        with tempfile.TemporaryDirectory() as tmp:
+            root = Path(tmp)
+            history = root.joinpath(
+                "Documents and Settings", "alice", "Local Settings", "Application Data", "Google", "Chrome", "User Data", "Default", "History"
+            )
+            history.parent.mkdir(parents=True)
+            con = sqlite3.connect(history)
+            con.execute(
+                "CREATE TABLE urls(id INTEGER PRIMARY KEY, url TEXT, title TEXT, visit_count INTEGER, typed_count INTEGER,"
+                " last_visit_time INTEGER, hidden INTEGER)"
+            )
+            con.execute(
+                "CREATE TABLE visits(id INTEGER PRIMARY KEY, url INTEGER, visit_time INTEGER, from_visit INTEGER, transition INTEGER,"
+                " visit_duration INTEGER)"
+            )
+            con.execute("INSERT INTO urls VALUES(1,'https://example.org/xp','XP visit',1,0,12900000000000000,0)")
+            con.execute("INSERT INTO visits VALUES(1,1,12900000000000000,0,805306368,0)")
+            con.commit()
+            con.close()
+            rows = [record for record in WindowsBrowserArtifactsProvider().collect(root) if record.artifact_type == "browser-history"]
+        self.assertTrue(rows)
+        self.assertTrue(all(row.details.get("browser") == "chrome" for row in rows), [row.details.get("browser") for row in rows])
+        self.assertIn("https://example.org/xp", json.dumps([row.details for row in rows], default=str))
+
+
 if __name__ == "__main__":
     unittest.main()
