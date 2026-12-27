@@ -49,13 +49,46 @@ class SqliteFreelistDeletedRecordTests(unittest.TestCase):
             db_path = Path(tmp) / "History"
             build_synthetic_history_db(db_path)
 
-            rows = list(collect_sqlite_deleted_record_rows(provider="windows-browser", source_path=db_path))
+            notes: list[str] = []
+            rows = list(collect_sqlite_deleted_record_rows(provider="windows-browser", source_path=db_path, notes=notes))
 
         self.assertTrue(rows)
         for row in rows:
             self.assertEqual(row.artifact_type, "sqlite-deleted-record")
             self.assertEqual(row.details["source_db"], str(db_path.resolve()))
             self.assertTrue(row.details["validation_required"])
+        # 195 deleted rows do not fit the row limit: every row and the collection notes say what was left.
+        self.assertEqual(rows[0].details["recovery_limits"]["max_rows"], len(rows))
+        self.assertEqual(len(notes), 1)
+        self.assertIn(f"{len(rows)}행을 꺼냈고", notes[0])
+
+    def test_what_the_reading_limits_leave_out_is_counted(self) -> None:
+        with tempfile.TemporaryDirectory() as tmp:
+            db_path = Path(tmp) / "History"
+            build_synthetic_history_db(db_path)
+            capped: dict[str, int] = {}
+            rows = sqlite_freelist_deleted_table_rows(db_path, limits=capped)
+            uncapped: dict[str, int] = {}
+            every = sqlite_freelist_deleted_table_rows(db_path, max_rows=10**6, limits=uncapped)
+            small = Path(tmp) / "small"
+            connection = sqlite3.connect(str(small))
+            connection.execute("PRAGMA secure_delete = OFF")
+            connection.execute("CREATE TABLE urls (id INTEGER PRIMARY KEY, url TEXT)")
+            connection.executemany("INSERT INTO urls (url) VALUES (?)", [("x" * 1500,) for _ in range(6)])
+            connection.commit()
+            connection.execute("DELETE FROM urls WHERE id > 1")
+            connection.commit()
+            connection.close()
+            whole: dict[str, int] = {}
+            small_rows = sqlite_freelist_deleted_table_rows(small, limits=whole)
+
+        self.assertEqual((len(rows), capped["max_rows"]), (20, 20))
+        self.assertGreater(capped["freelist_pages_not_examined"] + capped["cells_not_read"], 0)
+        self.assertGreater(len(every), len(rows))
+        self.assertNotIn("max_rows", uncapped)
+        self.assertNotIn("freelist_pages_not_examined", uncapped)
+        self.assertTrue(small_rows)
+        self.assertEqual(whole, {})
 
     def test_db_without_deleted_rows_yields_nothing(self) -> None:
         with tempfile.TemporaryDirectory() as tmp:

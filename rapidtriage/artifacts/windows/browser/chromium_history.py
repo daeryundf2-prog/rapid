@@ -64,11 +64,12 @@ CHROMIUM_DOWNLOAD_DANGER = {
 }
 
 
-def collect_sqlite_deleted_record_rows(*, provider: str, source_path: Path) -> Iterable[ArtifactRecord]:
+def collect_sqlite_deleted_record_rows(*, provider: str, source_path: Path, notes: list[str]) -> Iterable[ArtifactRecord]:
     """``sqlite-deleted-record`` rows carved from this database's own freelist pages.
 
     WHY: a History-like SQLite file this provider already opened is read a second time (its own
     bytes, not another provider's data) as evidence of rows a DELETE left behind without VACUUM.
+    What the reading limits left out is in every row (``recovery_limits``) and in ``notes``.
     """
     # WHY: a module-level import of the SQLite freelist reader would cycle back through core.docs into this package.
     from ....core.sqlite_wal import (
@@ -76,10 +77,17 @@ def collect_sqlite_deleted_record_rows(*, provider: str, source_path: Path) -> I
         sqlite_freelist_deleted_table_rows,
     )
 
+    limits: dict[str, int] = {}
     try:
-        candidates = sqlite_freelist_deleted_table_rows(source_path)
+        candidates = sqlite_freelist_deleted_table_rows(source_path, limits=limits)
     except (OSError, ValueError):
         return
+    if limits:
+        notes.append(
+            f"{source_path}: 지운 SQLite 행 복구가 읽기 상한에서 멈췄습니다 — {len(candidates)}행을 꺼냈고, "
+            f"살펴보지 않은 빈 페이지 {limits.get('freelist_pages_not_examined', 0)}쪽과 읽지 않은 칸 "
+            f"{limits.get('cells_not_read', 0)}개가 남았습니다. 신뢰 도구로 전체를 복구해 확인하세요."
+        )
     for candidate in candidates:
         yield ArtifactRecord(
             provider=provider,
@@ -100,6 +108,7 @@ def collect_sqlite_deleted_record_rows(*, provider: str, source_path: Path) -> I
                 "recovered_values_preview": candidate.get("values_preview", []),
                 "schema_mapping": candidate.get("schema_mapping", {}),
                 "payload_sha256": candidate.get("payload_sha256", ""),
+                **({"recovery_limits": dict(limits)} if limits else {}),
                 "evidence_strength": "carve-candidate",
                 "validation_required": True,
                 "validation_guidance": (

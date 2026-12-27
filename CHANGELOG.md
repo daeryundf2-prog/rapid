@@ -1106,6 +1106,9 @@
   and the file list counts the folder as unread (`directory-unreadable`) as a first run does.
 - `rapidtriage bundle` into the folder of a finished bundle keeps that bundle until the new one is complete: a
   rebuild that fails part way (full disk) leaves the earlier bundle as it was, and its folder still verifies.
+- Deleted rows read back from the free pages of a browser `History` database say when the reading limits (20 rows,
+  20 cells per page, 10 free-list trunks) stopped the recovery: every `sqlite-deleted-record` row carries
+  `recovery_limits` with the free pages not examined and the cells not read, and the collection notes say it too.
 - A photo whose GPS position has no N/S or E/W reference is no longer put in the northern and eastern half of the
   world: it has no latitude, longitude or map marker (`gps-hemisphere-unknown`), and the stored degrees stay in
   `coordinate_degrees_without_hemisphere`.

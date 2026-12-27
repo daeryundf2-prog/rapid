@@ -232,7 +232,9 @@ class WindowsBrowserArtifactsProvider:
             history_rows, download_rows = extract_chromium_history_and_downloads(
                 history_path, database_copy=database_copy
             )
-            yield from collect_sqlite_deleted_record_rows(provider=self.name, source_path=history_path)
+            yield from collect_sqlite_deleted_record_rows(
+                provider=self.name, source_path=history_path, notes=self.collection_notes
+            )
         if not history_rows and not download_rows:
             # An unreadable or empty History must not hide the rest of
             # the profile: keep the storage-only inventory.
