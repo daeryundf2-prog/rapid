@@ -96,7 +96,13 @@ class _DeletedFiles:
         # WHY: the evidence log names a deleted file that a folder still lists twice; its copy in the deleted-file folder comes first.
         for file in self._recycled.values():
             sid, name, in_folder = file.bin_entry()
-            if in_folder:
+            direct_bin = len(file.parts) >= 3 and file.parts[0].casefold() == "$recycle.bin" and file.parts[2] == name
+            if file.complete_path and (not direct_bin or in_folder):
+                if (paths := self._siblings.get(Path(file.output_path).name.partition("-")[2].casefold())):
+                    copy = volume / file.output_path
+                    if copy in paths:
+                        paths.remove(copy)
+            if in_folder and (not file.complete_path or direct_bin):
                 self._members.setdefault(name.casefold(), {}).setdefault((file.record, file.parts), (sid, file))
 
     def sid_of(self, path: Path) -> str:

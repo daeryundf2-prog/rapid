@@ -13,6 +13,7 @@ from .extraction_failures.deleted_listing import (
     CONTENT_PARTLY_REUSED,
     CONTENT_REUSED,
     CONTENT_UNKNOWN,
+    PATH_COMPLETE,
     deleted_log_path,
     is_extraction_root,
     load_deleted_listing,
@@ -27,6 +28,7 @@ class RecycledFile(NamedTuple):
     parts: tuple[str, ...]
     content: str
     record: int
+    complete_path: bool
 
     def bin_entry(self) -> tuple[str, str, bool]:
         """``(SID, name in the bin, whether the file was in a recycled folder of that name)``; the SID is empty when its folder is not known."""
@@ -115,5 +117,5 @@ def _load(root: Path, _version: tuple[int, int]) -> _Listing:
             in_place[key] = int(row["record"])
         parts = tuple(str(row.get("source_path") or "").split("/"))
         if row.get("written", True) and any(map(_is_bin_name, parts)):
-            recycled[key] = RecycledFile(str(row["output_path"]), parts, str(row["content"]), int(row["record"]))
+            recycled[key] = RecycledFile(str(row["output_path"]), parts, str(row["content"]), int(row["record"]), row.get("path_state") == PATH_COMPLETE)
     return _Listing(reused, in_place, recycled)

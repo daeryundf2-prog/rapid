@@ -524,6 +524,22 @@ class FilesystemRecoveryTests(unittest.TestCase):
 
         self.assertEqual(self.emptied({}, sleuth_kit, prepare=with_a_live_file)["$IAAAAAA"]["recycle_body_status"], "present")
 
+    def test_swept_body_needs_a_compatible_original_location(self) -> None:
+        body = "12-$RAAAAAA.txt"
+        for folder, state, expected in (
+            (f"$Recycle.Bin/{USER}", "complete", "present"),
+            (f"$RECYCLE.BIN/{USER}", "complete", "present"),
+            (f"$Recycle.Bin/{OTHER_USER}", "complete", "missing"),
+            ("(상위 폴더 12번 기록 없음)", "parent-gone", "present"),
+            (f"$Recycle.Bin/{USER}", "", "present"),
+            ("Users/Public/lab", "complete", "missing"),
+        ):
+            with self.subTest(folder=folder, state=state):
+                rows = [logged("10-$IAAAAAA.txt"), logged(body, folder=folder, path_state=state)]
+                row = self.emptied({"10-$IAAAAAA.txt": index_file("C:\\a.txt", 4), body: b"data"}, rows)["10-$IAAAAAA.txt"]
+                self.assertEqual(row["recycle_body_status"], expected)
+                self.assertEqual(bool(row["paired_payload_hashes"]), expected == "present")
+
     def test_a_live_index_file_names_its_deleted_and_recovered_body(self) -> None:
         def live(root: Path) -> None:
             (root / "$Recycle.Bin" / USER).mkdir(parents=True)
