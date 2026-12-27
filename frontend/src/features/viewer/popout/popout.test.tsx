@@ -462,6 +462,8 @@ describe("viewer window (PopoutApp)", () => {
     expect(outputsIdField("r1")).toEqual(outputs);
     expect(useAppStore.getState().runs).toEqual([run]);
     setSessionNote(noteKey("r1", target.ref), "earlier record");
+    act(() => main.postMessage({ type: "run-replaced", runId: "another" }));
+    expect(useAppStore.getState().runs).toEqual([run]);
     act(() => main.postMessage({ type: "run-replaced", runId: "r1" }));
     expect(getViewerTarget()).toBeNull();
     expect(useAppStore.getState().runs).toEqual([]);

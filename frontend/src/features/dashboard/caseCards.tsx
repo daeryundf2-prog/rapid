@@ -53,6 +53,7 @@ export function useCaseIntakeData(
   runId: string,
   snapshot: ProcessingSnapshot | undefined,
   runFinished: boolean,
+  state: string,
 ) {
   const caseId = snapshot?.source === "case-db" ? snapshot.case_id : null;
   const detail = useCaseDetail(caseId);
@@ -63,7 +64,7 @@ export function useCaseIntakeData(
     retry: false,
   });
   const problems = useQuery({
-    queryKey: ["run-problems", runId],
+    queryKey: ["run-problems", runId, state],
     queryFn: () => getRunProblems(runId, { limit: PROBLEM_PREVIEW }),
     enabled: runFinished,
     retry: false,

@@ -2,7 +2,7 @@ import { useQuery, useQueryClient } from "@tanstack/react-query";
 import { useId, useState } from "react";
 import { type CaseDetail, listCases } from "../../api/cases";
 import { setAuthToken } from "../../api/client";
-import { isRerun, shownRunStatus } from "../../api/runs";
+import { shownRunStatus } from "../../api/runs";
 import { RUNS_QUERY_KEY, type RunWithProgress } from "../../api/runsProgress";
 import { RUN_MODE_LABEL, runDisplayName } from "../../app/collections";
 import { CommandButton } from "../../commands/CommandButton";
@@ -127,6 +127,7 @@ function RecentCases() {
     .map((run) => ({ run, row: recentCaseRow(run, index) }))
     .sort((a, b) => b.row.activeAt.localeCompare(a.row.activeAt))
     .slice(0, LANDING_RECENT_COUNT);
+  const lead = shownRunStatus(recent[0]?.run ?? {});
   return (
     <section className="landing-recent" aria-labelledby="landing-recent-title">
       <h2 id="landing-recent-title" className="landing-section-title">
@@ -136,7 +137,7 @@ function RecentCases() {
         <ProcessingSummary
           runId={recent[0].run.run_id}
           name={recent[0].row.name}
-          later={isRerun(recent[0].run) ? statusLabel(shownRunStatus(recent[0].run)) : undefined}
+          later={lead === "completed" ? undefined : statusLabel(lead)}
         />
       ) : null}
       {recent.length === 0 ? (
