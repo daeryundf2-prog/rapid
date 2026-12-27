@@ -1261,6 +1261,8 @@
 - On a disk that ignores case (macOS, Windows), a systemd unit link or a passwd home that differs from an evidence
   folder only in case (`/OPT/App`, `/Var/WWW` for `opt/app`, `var/www`) no longer reaches that folder; Linux names
   are compared as stored, so such a link is missing and such a home has no files, as on the evidence system.
+- A job of `/etc/crontab` on a macOS volume is one `macos-cron-entry` row; the Linux collector no longer reads that
+  file too, which gave a second `linux-cron-entry` row and a second hit of the autorun rule.
 - What is not known is no longer shown as known. Event records of a log with a damaged file signature are
   `활성 여부 미상` in the timeline and the report, not recovered or inactive records. The viewer shows a file
   with a very long path with the times of the evidence, not with the time its copy was recovered. A deleted

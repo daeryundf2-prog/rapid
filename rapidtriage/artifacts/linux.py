@@ -976,11 +976,18 @@ def auth_log_risk_score(flags: list[str]) -> int:
 def collect_cron(root: Path) -> Iterable[ArtifactRecord]:
     # WHY: format rule (at(1)): the at spools below /var/spool/cron hold job scripts and their output, not crontabs.
     at_spools = [root.joinpath(*parts) for parts in (*AT_SPOOLS, *AT_OUTPUT_SPOOLS)]
+    # WHY: evidence identity: the /etc/crontab of a macOS volume is a macos-cron-entry of the macOS collector; read here
+    # too, each job of it was two rows and met the autorun rule twice. Imported late: macos imports this module.
+    from .macos import looks_like_macos_evidence
+
+    macos_volume = looks_like_macos_evidence(root)
     for relative_parts in CRON_PATHS:
         path = root.joinpath(*relative_parts)
         files = [path] if path.is_file() else sorted_evidence_files(path) if path.is_dir() else []
         for cron_file in files:
             if any(cron_file.is_relative_to(spool) for spool in at_spools):
+                continue
+            if relative_parts == ("etc", "crontab") and macos_volume:
                 continue
             # WHY: format rule (crontab(5)): only the system tables under /etc name the user to run as.
             yield from collect_cron_file(cron_file, owner=cron_file.name, has_user_field=relative_parts[0] == "etc")
