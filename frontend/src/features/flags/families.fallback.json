@@ -1,5 +1,5 @@
 {
- "version": "bf7c1db2d98a336d",
+ "version": "a64669c32a12117d",
  "families": [
   {
    "id": "sam-account",
@@ -7200,6 +7200,16 @@
     {
      "key": "run_as",
      "label": "sudo 대상 계정",
+     "format": "mono"
+    },
+    {
+     "key": "run_as_candidates",
+     "label": "sudo 대상 계정 후보(줄만으로 못 가림)",
+     "format": "mono"
+    },
+    {
+     "key": "cwd_candidates",
+     "label": "sudo 작업 폴더 후보(줄만으로 못 가림)",
      "format": "mono"
     },
     {

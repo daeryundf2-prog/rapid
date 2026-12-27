@@ -88,6 +88,12 @@ families:
   - key: run_as
     label: sudo 대상 계정
     format: mono
+  - key: run_as_candidates
+    label: sudo 대상 계정 후보(줄만으로 못 가림)
+    format: mono
+  - key: cwd_candidates
+    label: sudo 작업 폴더 후보(줄만으로 못 가림)
+    format: mono
   - key: denied_reason
     label: sudo 거부 사유
   - key: repeat_count

@@ -940,7 +940,7 @@ What a collector could not read, or read only in part, is stated in the output. 
 ### Linux and macOS rows
 
 - All text rows: `source_offset` is the line number (`source_offset_unit: "line"`).
-- `linux-auth-log-event`: `years_before_last_line` (a syslog time names no year; this counts the year changes after the line; `-1` for a line of the year after the last line's, when a late Dec 31 line ends the log), `repeat_count`, `invalid_user`; sudo: `run_as`, `cwd`, `tty`, `denied_reason`, event type `sudo-denied`.
+- `linux-auth-log-event`: `years_before_last_line` (a syslog time names no year; this counts the year changes after the line; `-1` for a line of the year after the last line's, when a late Dec 31 line ends the log), `repeat_count`, `invalid_user`; sudo: `run_as`, `cwd`, `tty`, `denied_reason`, event type `sudo-denied`. When the folder or the arguments make a sudo line readable in more than one way, `sudo_fields_ambiguous` is true, the risk flag `sudo-fields-ambiguous` is set, a field the readings disagree on is empty with its readings in `run_as_candidates` / `cwd_candidates`, and `command` is the longest reading.
 - Logs (`auth.log`, `secure`, `audit.log`, `dpkg.log`, apt and yum logs) keep their last 100,000 lines and 16 MiB; the `read-limit-reached` row gives `kept_rows: "newest"`, `first_line_read`, `first_line_read_time` (as the log wrote it) and `rows_total`. `linux-login-accounting-summary` of `wtmp`/`btmp` over its limit: `kept_rows: "newest"`, `earliest_read_at`.
 - `linux-auditd-event`: `command_line`, `acct`, `addr`, `success`. `linux-shell-history`: `timestamp_line`.
 - SSH keys: `fingerprint_sha256` as `ssh-keygen` prints it, `key_sha256` of the key data; known hosts add `marker`.

@@ -36,7 +36,7 @@ from .linux_packages import apt_transactions, rpm_events
 from .linux_units import Unit, home_units, in_root, system_units, timer_details
 from .windows.system_extras.ssh import KEY_LINE_FIELD, b64_blob, parse_public_key_line
 
-PARSER_VERSION = "linux-system-v3"
+PARSER_VERSION = "linux-system-v4"
 SKIP_USERS = {"daemon", "nobody", "sync", "shutdown", "halt", "mail", "news", "uucp", "operator", "games"}
 MAX_TEXT_BYTES = 16 * 1024 * 1024
 MAX_LOG_LINES = 100_000
@@ -81,11 +81,10 @@ MONTHS = ("Jan", "Feb", "Mar", "Apr", "May", "Jun", "Jul", "Aug", "Sep", "Oct", 
 SSHD_RESULT = re.compile(
     r"(?P<result>Accepted|Failed) \S+ for (?P<invalid>invalid user )?(?P<user>.*) from (?P<src_ip>\S+) port (?P<src_port>\d+)"
 )
-# WHY: format of sudo's log line (sudoers(5), "LOG FORMAT"; sudo logging.c new_logline): fields in this order.
-SUDO_FIELDS = re.compile(
-    r"(?:(?P<reason>.*?) ; )?TTY=(?P<tty>[^ ;]*) ; PWD=(?P<pwd>.*?) ; USER=(?P<user>[^ ;]*)"
-    r"(?: ; GROUP=[^ ;]*)?(?: ; TSID=[^ ;]*)?(?: ; ENV=.*?)? ; COMMAND=(?P<command>.*)"
-)
+# WHY: format of sudo's log line (sudoers(5), "LOG FORMAT"; sudo logging.c new_logline): fields in this order. A refusal
+# reason is sudo's own text and never starts with a field, so " ; TTY=" in the command cannot become the reason.
+SUDO_HEAD = re.compile(r"(?:(?P<reason>(?![A-Z]+=).*?) ; )?TTY=(?P<tty>[^ ;]*) ; PWD=")
+SUDO_AFTER_PWD = re.compile(r"USER=(?P<user>[^ ;]*)(?: ; GROUP=[^ ;]*)?(?: ; TSID=[^ ;]*)?(?: ; ENV=.*)?")
 NEW_USER = re.compile(r"new user: name=(?P<user>[^,]+)")
 CRON_COMMAND = re.compile(r"\((?P<user>[^)]*)\) CMD \((?P<command>.*)\)\s*$")
 SUSPICIOUS_COMMAND_TOKENS = (
@@ -865,31 +864,68 @@ def auth_event(program: str, message: str) -> dict[str, object]:
     return {}
 
 
+def _sudo_cwd(path: str) -> bool:
+    """A folder as getcwd(3) names it: absolute, no empty, "." or ".." part, no slash at the end; sudo logs that."""
+    if path in {"/", "unknown"}:
+        return True
+    return path.startswith("/") and not path.endswith("/") and not set(path[1:].split("/")) & {"", ".", ".."}
+
+
+def sudo_field_splits(rest: str) -> list[tuple[str, str, str]]:
+    """Every (PWD, USER, COMMAND) that the text after "PWD=" can be read as, in sudo's field order."""
+    users = [match.start() for match in re.finditer(" ; USER=", rest)]
+    commands = [match.start() for match in re.finditer(" ; COMMAND=", rest)]
+    splits = []
+    for at_user in users:
+        for at_command in commands:
+            if at_command > at_user and (after := SUDO_AFTER_PWD.fullmatch(rest, at_user + 3, at_command)):
+                splits.append((rest[:at_user], after["user"], rest[at_command + len(" ; COMMAND="):]))
+    # WHY: evidence attribution: a split whose PWD getcwd could not have given is no reading of the line; when none
+    # is such a folder (a hand-made line) all of them stay.
+    return [split for split in splits if _sudo_cwd(split[0])] or splits
+
+
 def sudo_event(message: str) -> dict[str, object]:
     """sudoers(5), LOG FORMAT: ``user : [reason ;] TTY=… ; PWD=… ; USER=… ; COMMAND=…``; a reason means it was refused.
 
-    The working folder and the command are named by the user and can hold " ; COMMAND=": the fields are taken in the
-    order sudo writes them, and a user name (USER=) holds no space."""
+    The working folder and the command are named by the user and can hold " ; USER=" and " ; COMMAND=": the fields are
+    taken in the order sudo writes them, a user name (USER=) holds no space and the folder is one getcwd gives. When the
+    line can still be read in more than one way, a field the readings disagree on is left empty and its readings are
+    listed (``run_as_candidates``, ``cwd_candidates``); the command keeps the longest reading, which holds the others."""
     user, separator, entry = message.strip().partition(" : ")
     if not separator:
         return {}
-    if ordered := SUDO_FIELDS.fullmatch(entry):
-        fields = {"TTY": ordered["tty"], "PWD": ordered["pwd"], "USER": ordered["user"]}
-        command, refused = ordered["command"], ordered["reason"] or ""
+    head = SUDO_HEAD.match(entry)
+    splits = sudo_field_splits(entry[head.end():]) if head else []
+    extra: dict[str, object] = {}
+    if splits:
+        tty, refused = head["tty"], head["reason"] or ""
+        cwds, run_as, commands = (list(dict.fromkeys(values)) for values in zip(*splits))
+        cwd = cwds[0] if len(cwds) == 1 else ""
+        command = max(commands, key=len)
+        if len(splits) > 1:
+            extra["sudo_fields_ambiguous"] = True
+            if len(run_as) > 1:
+                extra["run_as_candidates"] = run_as
+            if len(cwds) > 1:
+                extra["cwd_candidates"] = cwds
+        run_as_value = run_as[0] if len(run_as) == 1 else ""
     else:
         match = re.search(r"(?:^| ; )COMMAND=(?P<command>.*)$", entry)
         if match is None:
             return {}
         fields = dict(part.split("=", 1) for part in entry[: match.start()].split(" ; ") if re.match(r"[A-Z]+=", part))
         command, refused = match["command"], "" if re.match(r"[A-Z]+=", entry) else entry.split(" ; ", 1)[0]
+        tty, cwd, run_as_value = fields.get("TTY", ""), fields.get("PWD", ""), fields.get("USER", "")
     return {
         "event_type": "sudo-denied" if refused else "sudo-command",
         "user": user,
-        "run_as": fields.get("USER", ""),
-        "cwd": fields.get("PWD", ""),
-        "tty": fields.get("TTY", ""),
+        "run_as": run_as_value,
+        "cwd": cwd,
+        "tty": tty,
         "command": command,
         "denied_reason": refused,
+        **extra,
     }
 
 
@@ -913,6 +949,8 @@ def auth_log_risk_flags(parsed: dict[str, object]) -> list[str]:
     if event_type == "sudo-command":
         flags.append("sudo-command")
         flags.extend(command_risk_flags(str(parsed.get("command") or "")))
+    if parsed.get("sudo_fields_ambiguous"):
+        flags.append("sudo-fields-ambiguous")
     if event_type == "user-added":
         flags.append("account-created")
     if event_type == "cron-command":
@@ -927,6 +965,7 @@ def auth_log_risk_score(flags: list[str]) -> int:
         "remote-login": 20,
         "sudo-command": 20,
         "sudo-denied": 20,
+        "sudo-fields-ambiguous": 10,
         "account-created": 25,
         "cron-execution": 10,
         "suspicious-command-token": 25,

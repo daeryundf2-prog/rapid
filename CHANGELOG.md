@@ -1248,6 +1248,10 @@
 - The crontabs of macOS are read: the users' tables (`/usr/lib/cron/tabs`, a link to `/private/var/at/tabs`) and
   `/etc/crontab` give `macos-cron-entry` rows (`macOS 예약 작업(cron)` in the tree) with the risk flags of Linux cron
   rows, and the rule `antiforensics.linux_autorun_runs_something_changeable` (version 3) judges them too.
+- A sudo command whose arguments hold ` ; TTY=… ; USER=… ; COMMAND=…` stays a run command with its real run-as user;
+  it was read as refused, with the fake fields. A line that a folder holding ` ; USER=` makes readable in more than
+  one way leaves the run-as user and the folder empty, lists the readings (`run_as_candidates`, `cwd_candidates`) and
+  has the risk flag `sudo-fields-ambiguous`, instead of taking the first one.
 - What is not known is no longer shown as known. Event records of a log with a damaged file signature are
   `활성 여부 미상` in the timeline and the report, not recovered or inactive records. The viewer shows a file
   with a very long path with the times of the evidence, not with the time its copy was recovered. A deleted
