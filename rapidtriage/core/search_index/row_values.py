@@ -27,7 +27,10 @@ PAYLOAD_KEYS = frozenset(
 )
 FIELDS_MAX_CHARS = 16 * 1024
 # WHY: the path column can hold a name that is not valid Unicode only as plain text; this field keeps the evidence path.
-ORIGINAL_PATH_FIELD = "original_path"
+# No evidence field has this name: a recycle bin row has an ``original_path`` of its own.
+ORIGINAL_PATH_FIELD = "$evidence_path"
+DATA_PAIR_MARK = "\x1e"
+"""Starts each line of the row text that is an EventData ``Name=Value`` pair (``data.<Name>``); other text never holds it."""
 FIELDS_MAX_ENTRIES = 20
 LIST_MAX_ITEMS = 200
 MAX_TIMES_PER_ROW = 2000
@@ -53,12 +56,13 @@ ISO_LIKE_RE = re.compile(r"\d{4}-\d{2}-\d{2}[T ]\d{2}:\d{2}(:\d{2}([.,]\d+)?)?\s
 LONG_HEX_RE = re.compile(r"^(0x)?[0-9a-fA-F]{24,}$")
 EMPTY_VALUES = frozenset({"", "-", "0", "none", "null", "n/a", "{00000000-0000-0000-0000-000000000000}"})
 
-HASH_DETAIL_KEYS = ("md5", "sha1", "sha256", "media_sha256", "file_sha1", "file_sha256", "file_md5", "file_id", "sha1_candidates")
+HASH_DETAIL_KEYS = ("md5", "sha1", "sha256", "media_sha256", "file_sha1", "file_sha256", "file_md5", "sha1_candidates")
 # Kinds/types whose ``source_hashes`` describe the row's own subject file.
 FILE_SUBJECT_KINDS = frozenset({"media-image", "synthetic-media", "generic-documents", "windows-filesystem", "android-apk", "email"})
 FILE_SUBJECT_TYPE_SUFFIXES = ("-file", "-hive", "-database")
 CONTAINER_KINDS = frozenset({"eventlog", "windows-registry", "windows-shellbags"})
-CONTAINER_TYPES = frozenset({"prefetch-reference"})
+# WHY: an iOS backup row is a file the Manifest.db lists; the row's source hashes are those of the Manifest.db.
+CONTAINER_TYPES = frozenset({"prefetch-reference", "ios-backup-file"})
 
 ACTOR_KEYS = ("target_user_name", "user_name", "username", "user", "account_name", "subject_user_name", "owner")
 SID_KEYS = ("target_user_sid", "user_sid", "sid", "subject_user_sid")
@@ -95,6 +99,12 @@ def ts_family(label: str) -> str:
 # ---------------------------------------------------------------------------
 # documents of the index
 # ---------------------------------------------------------------------------
+
+
+class DataPair(str):
+    """A body part of a :class:`Doc` that is an EventData ``Name=Value`` pair, not text that looks like one."""
+
+    __slots__ = ()
 
 
 class DocTime(NamedTuple):
@@ -385,6 +395,11 @@ def _collect_hashes(details: Mapping[str, object], doc: Doc, *, include_source: 
                 add(item)
         else:
             add(value)
+    # WHY: Record format: an Amcache FileId is "0000" and the SHA-1 of the file. Other file ids (iOS backup: the SHA-1 of
+    # domain and path) say nothing about the content.
+    file_id = details.get("file_id")
+    if isinstance(file_id, str) and len(file_id.strip()) == 44:
+        add(file_id)
     hashes = details.get("hashes")
     if isinstance(hashes, Mapping):
         for value in hashes.values():

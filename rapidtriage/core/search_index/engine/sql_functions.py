@@ -10,6 +10,7 @@ import sqlite3
 from collections.abc import Iterator
 
 from ...filetime import clock_in_window, is_date_only, parse_iso_utc
+from ..row_values import DATA_PAIR_MARK
 from ..textutil import EPOCH, fold, nfc
 
 # ---------------------------------------------------------------------------
@@ -95,7 +96,9 @@ def sx_data(text: object, name: object, value: object, prefix: object) -> int:
     wanted_name = fold(name)
     wanted = fold(value)
     for line in text.split("\n"):
-        key, sep, rest = line.partition("=")
+        if not line.startswith(DATA_PAIR_MARK):
+            continue
+        key, sep, rest = line[1:].partition("=")
         if not sep or fold(key) != wanted_name:
             continue
         candidate = fold(rest)

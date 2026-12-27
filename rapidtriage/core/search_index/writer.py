@@ -33,11 +33,13 @@ from .build_inputs import (
 from .flatteners import document_meta, flatten_analysis_row, flatten_artifact_row
 from .row_values import (
     ARTIFACT_TEXT_MAX_CHARS,
+    DATA_PAIR_MARK,
     FIELDS_MAX_CHARS,
     LIST_MAX_ITEMS,
     ORIGINAL_PATH_FIELD,
     VALUE_MAX_CHARS,
     BuildContext,
+    DataPair,
     Doc,
     DocTime,
     _usable_text,
@@ -112,12 +114,15 @@ class IndexWriter:
 
     def add(self, doc: Doc) -> None:
         display_path = self.ctx.evidence_path(doc.path)
-        body = "\n".join(part for part in doc.body if part)
+        body = "\n".join(
+            (DATA_PAIR_MARK if isinstance(part, DataPair) else "") + part.replace(DATA_PAIR_MARK, " ") for part in doc.body if part
+        )
         if len(body) > doc.text_cap:
             body = body[: doc.text_cap]
             doc.cuts["text-truncated:body"] += 1
         # WHY: SQLite text functions, LIKE and the trigram tokenizer end at U+0000; record values can hold one.
-        text = nfc("\n".join(part for part in (doc.title, display_path if doc.text_path else "", body) if part)).replace("\0", " ")
+        head = "\n".join(part for part in (doc.title, display_path if doc.text_path else "") if part).replace(DATA_PAIR_MARK, " ")
+        text = nfc("\n".join(part for part in (head, body) if part)).replace("\0", " ")
         if len(text) > doc.text_cap + 1024:
             text = text[: doc.text_cap + 1024]
             doc.cuts["text-truncated:title"] += 1
