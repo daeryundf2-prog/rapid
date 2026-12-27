@@ -25,11 +25,12 @@ from .cloud import distance_km
 
 CALLS_MESSAGES = select(types={"mobile-call", "mobile-message"})
 DELETED_STATES = frozenset({"deleted", "recovered", "freelist", "free-page", "journal", "wal", "unallocated", "carved"})
-# WHY: export wording (Cellebrite "Incoming"/"Outgoing", Android "inbox"/"sent", iOS "is_from_me"); a draft is the owner's.
+# WHY: words of the export formats (Cellebrite "Incoming"/"Outgoing", Android "inbox"/"sent", iOS "is_from_me"); a draft is
+# the owner's.
 INCOMING_WORDS = frozenset({"in", "incoming", "inbound", "inbox", "received", "receive", "수신", "받은"})
 OUTGOING_WORDS = frozenset({"out", "outgoing", "outbound", "outbox", "sent", "send", "draft", "발신", "보낸"})
 _DIRECTION_WORD = re.compile(r"[a-z]+|수신|발신|받은|보낸")
-# WHY: export wording: "Not deleted", "Non-deleted", "No" deny the state they name ("Intact" names none).
+# WHY: in the export formats "Not deleted", "Non-deleted", "No" deny the state they name ("Intact" names none).
 _NEGATIONS = frozenset({"not", "non", "no", "never"})
 _WORD = re.compile(r"[a-z]+")
 

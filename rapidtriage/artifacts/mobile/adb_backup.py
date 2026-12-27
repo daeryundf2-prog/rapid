@@ -630,7 +630,7 @@ def _handed_records(path: Path, extractor: _InnerExtractor, errors: list[str]) -
                 category = android_app_data_category(hint)
                 record.details["data_category"] = category
                 record.details["risk_flags"] = android_app_data_risk_flags(hint, category)
-        except Exception as exc:  # one broken inner database never drops the backup
+        except Exception as exc:  # WHY: one broken inner database never drops the other evidence of the backup
             errors.append(f"{entry['member_name']}: {type(exc).__name__}"[:300])
             continue
         record.provider = "mobile-export-artifacts"

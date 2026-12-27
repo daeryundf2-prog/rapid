@@ -173,7 +173,7 @@ class RecordedPathTests(unittest.TestCase):
                     original, moved = base / old, base / new
                     moved.mkdir()
                     if original.exists():
-                        continue  # These spellings name the same folder on this volume.
+                        continue  # WHY: these spellings name the same evidence folder on this volume.
                     (moved / "note").write_bytes(b"copy")
                     here = recorded_path_here({"recorded_output_dir": str(original), "output_dir": str(moved)}, str(original / "note"))
                     self.assertEqual(Path(here).read_bytes(), b"copy")

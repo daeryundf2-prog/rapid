@@ -103,7 +103,7 @@ def extract_mapping_rows(value: object) -> Iterable[Mapping[str, object]]:
         one_chat = value.get("type") in TELEGRAM_CHAT_TYPES
         for key, child in value.items():
             if key == ACCOUNT_SECTION and isinstance(child, Mapping):
-                # WHY: Telegram Desktop "Export Telegram data" (result.json) keeps the exporting account in
+                # WHY: the Telegram Desktop "Export Telegram data" format (result.json) keeps the exporting account in
                 # "personal_information" beside its "contacts" list; the owner is the account, not a contact.
                 if CUT_MARK not in child:
                     yield {EXPORT_SECTION_KEY: ACCOUNT_SECTION, **flatten_mapping(child)}

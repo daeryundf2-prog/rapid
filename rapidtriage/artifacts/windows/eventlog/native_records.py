@@ -172,7 +172,7 @@ def collect_native_evtx_events(
                 counters["invalid_file_signature"] = 1
                 file_header["validation_status"] = "invalid-file-signature"
                 declared_chunks = 0
-                # WHY: without the header every readable chunk may be active; a slack copy of its records is still no second event.
+                # WHY: without the EVTX header every readable chunk may be active; a slack copy of its records is still no second event.
                 live_ids = native_evtx_live_record_ids(blob, len(blob) // EVTX_CHUNK_SIZE + 1)
             context = NativeEvtxFileContext(
                 path=path,
@@ -198,7 +198,7 @@ def collect_native_evtx_events(
                 if first < declared_chunks:
                     walked_active_chunks.add(first)
                 yield from _native_chunk_rows(context, first, second, native_decoder)
-            # A damaged header can declare billions of chunks: count without listing them.
+            # WHY: a damaged EVTX header can declare billions of chunks: count without listing them.
             counters["missing_declared_chunk_count"] = declared_chunks - len(walked_active_chunks)
             counters["first_missing_declared_chunk_index"] = next(
                 (index for index in range(min(declared_chunks, len(walked_active_chunks) + 1)) if index not in walked_active_chunks), -1

@@ -137,7 +137,7 @@ class RegistryCollectionContext:
                     relative = re.sub(r"^(?:[a-z]:|%systemdrive%)\\", "", image)
                     for label in (relative, folder):
                         if sids.setdefault(label, str(key.name)) != str(key.name):
-                            sids[label] = ""  # more than one SID claims this path or basename
+                            sids[label] = ""  # WHY: more than one SID claims this path or basename, so the evidence names no single owner
         finally:
             hive.close()
         return sids

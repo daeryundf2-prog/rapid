@@ -596,12 +596,11 @@ class Compiler:
                 if not pattern:
                     if len(patterns) == 1:
                         continue
-                    # A bare drive (path:C:) means everything on that volume,
-                    # like under:C:; evidence paths start at the volume root.
+                    # WHY: a bare drive (path:C:) means everything on that volume, like under:C:; evidence paths start at the volume root.
                     pattern = "/"
                 if "*" not in pattern and "?" not in pattern:
-                    # The drive-free alternative of C:/logs must start at the
-                    # volume root. A leading wildcard also admits D:/logs.
+                    # WHY: the drive-free alternative of C:/logs must start at the volume root of the evidence. A leading wildcard
+                    # also admits D:/logs.
                     pattern = f"{pattern}*" if len(patterns) > 1 else f"*{pattern}*"
                 clauses.append("d.path_fold GLOB ? OR d.path2_fold GLOB ?")
                 params.extend([glob_escape(pattern)] * 2)

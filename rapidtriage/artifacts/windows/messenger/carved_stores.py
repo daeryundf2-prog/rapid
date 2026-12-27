@@ -35,8 +35,8 @@ def read_leveldb_store(run: AppRun, directory: Path) -> None:
         files = files[: run.limits.max_store_files]
     store_entry: dict[str, object] = {"path": str(directory), "kind": "leveldb", "files": len(files), "status": "read"}
     run.stores.append(store_entry)
-    # Read evidence once. Tombstones may be in the last file: keep the value stream in
-    # a private spool rather than merging versions before their deletion state is known.
+    # WHY: evidence is read once and tombstones may be in the last file: the value stream is kept in a private spool
+    # rather than merging versions before their deletion state is known.
     local_storage = directory.name.lower() == "leveldb" and directory.parent.name.lower() == "local storage"
     with tempfile.SpooledTemporaryFile(max_size=1024 * 1024) as values:
         deleted_keys: dict[bytes, int] = {}
@@ -130,7 +130,7 @@ def _carve_blob(run: AppRun, path: Path, source_format: str, blob: bytes, *, off
     if "\"" in text:
         for position, value in json_fragments(text, max_attempts=limits.max_json_attempts, max_window=limits.max_json_window):
             if any(start <= position < end for start, end in sent_spans):
-                continue  # JSON that a user wrote in a message
+                continue  # WHY: this JSON is text that a user wrote in a message, not an artifact of the messenger
             for index, record in enumerate(walk_dicts(value, content_key=sent_text_key)):
                 objects.append((position, record, "json-fragment", index))
     for position, record, method, index in objects:

@@ -21,7 +21,7 @@ from ..provider_progress import raise_if_stage_cancelled
 # timestamp for identity, and its stat-compatible seconds value for the summary.
 FileMetadata = tuple[Path, int, int, float]
 DirectoryReader = Callable[[Path], list[tuple[str, bool, bool, int, int]]]
-# ``unreadable_directories``: relative paths ("" for the root) of the folders the listing could not read.
+# WHY: ``unreadable_directories`` has the relative path ("" for the root) of every evidence folder the listing could not read.
 Listing = dict[str, object]
 
 
@@ -36,7 +36,7 @@ def _walk_paths(root: Path, stats: WalkStats, selection: Listing) -> Iterator[Pa
 
 
 def _record_unreadable(root: Path, stats: WalkStats, selection: Listing) -> None:
-    # WHY: a folder that could not be listed hides its files; a later --resume must not call them removed.
+    # WHY: an evidence folder that could not be listed hides its files; a later --resume must not call them removed.
     selection["unreadable_dirs"] = stats.unreadable_dirs
     selection["unreadable_directories"] = sorted(
         "" if (relative := path.relative_to(root).as_posix()) == "." else relative for path in stats.unreadable_paths

@@ -408,7 +408,7 @@ def append_lnk_destinations(
                 }
             )
         else:
-            # No stream was read: the digest is of the link itself, ``lnk_size`` bytes at ``lnk_offset`` of the file.
+            # WHY: no stream was read: the digest is of the link itself, ``lnk_size`` bytes at ``lnk_offset`` of the file.
             destination.update(
                 {"stream_name": "container-scan", "stream_path": "", "stream_sha256": "", "lnk_sha256": sha256_bytes(tail[:length])}
             )

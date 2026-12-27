@@ -47,7 +47,7 @@ def prefetch_header_hints(path: Path, budget: MamRunBudget = MAM_RUN_BUDGET) -> 
 
 def prefetch_run_hints(decoded: Mapping[str, object]) -> dict[str, object]:
     """Run count, run times and the numbered ``run_time_<n>`` fields of the file row."""
-    # One element per slot of the file, ``""`` for a slot without a readable time: only slot 1 is the last run.
+    # WHY: the artifact has one element per slot, ``""`` for a slot without a readable time: only slot 1 is the last run.
     run_times = list(decoded["run_times"])
     run_times_100ns = list(decoded["run_times_100ns"])
     filetimes = list(decoded["run_filetimes"])
@@ -582,7 +582,7 @@ def prefetch_volume_candidates_from_table(
     candidates = []
     for volume in volumes:
         device_path = str(volume.get("volume_device_path") or "")
-        # The separator keeps ``HarddiskVolume10`` out of the files of ``HarddiskVolume1``.
+        # WHY: the separator keeps evidence paths of ``HarddiskVolume10`` out of the files of ``HarddiskVolume1``.
         prefix = device_path.upper().rstrip("\\") + "\\"
         samples = [path for path in referenced_paths if len(prefix) > 1 and (path.upper() + "\\").startswith(prefix)]
         candidates.append(

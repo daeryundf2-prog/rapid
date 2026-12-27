@@ -57,7 +57,7 @@ class SqliteFreelistDeletedRecordTests(unittest.TestCase):
             self.assertEqual(row.artifact_type, "sqlite-deleted-record")
             self.assertEqual(row.details["source_db"], str(db_path.resolve()))
             self.assertTrue(row.details["validation_required"])
-        # 195 deleted rows do not fit the row limit: every row and the collection notes say what was left.
+        # WHY: 195 deleted rows do not fit the row limit: every evidence row and the collection notes say what was left.
         self.assertEqual(rows[0].details["recovery_limits"]["max_rows"], len(rows))
         self.assertEqual(len(notes), 1)
         self.assertIn(f"{len(rows)}행을 꺼냈고", notes[0])
@@ -102,7 +102,7 @@ class SqliteFreelistDeletedRecordTests(unittest.TestCase):
             connection.commit()
             connection.close()
             data = bytearray(db_path.read_bytes())
-            # SQLite file format, header offset 36: the total number of freelist pages, here 50 more than the chain holds.
+            # WHY: SQLite file format, header offset 36: the total number of freelist pages, here 50 more than the chain holds.
             data[36:40] = (int.from_bytes(data[36:40], "big") + 50).to_bytes(4, "big")
             db_path.write_bytes(bytes(data))
             limits: dict[str, int] = {}

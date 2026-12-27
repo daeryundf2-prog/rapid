@@ -65,7 +65,7 @@ class RereadRowTests(unittest.TestCase):
         self.assertEqual(follow([old], [{**old, "parser_version": "v2"}]), {0: 0})
         for other in ({**old, "size": 6}, {**old, "scan_bytes": 5}, {"size": 5, "found_text": ["b"]}):
             self.assertEqual(follow([old], [other]), {}, other)
-        # A list of records is compared like the row: without the versions the program writes, and with every other field.
+        # WHY: a list of source records is compared like the row: without the versions the program writes, and with every other field.
         listed = {"stores": [{"name": "a.db", "parser_version": "v1"}]}
         self.assertEqual(follow([listed], [{"stores": [{"name": "a.db", "parser_version": "v2"}]}]), {0: 0})
         for store in ({"name": "b.db"}, {"name": "a.db", "rows": 3}):
@@ -85,7 +85,7 @@ class RereadRowTests(unittest.TestCase):
         new = [table(family, "v2") for family in ("push", "network-usage", "energy-usage")]
         self.assertEqual(follow(old, new), {0: 1, 1: 2, 2: 0})
         self.assertEqual(follow(old, new, same_evidence=False), {})
-        # Another place in the file, a new field or a copy more is no equal record.
+        # WHY: another byte offset in the file, a new field or a copy more is no equal record.
         self.assertEqual(follow(old[:2], [table("network-usage", "v2", source_offsets=[64]), table("energy-usage", "v2", rows=3)]), {})
         self.assertEqual(follow(old[:2], [new[1], new[1], new[2]]), {1: 2})
         self.assertEqual(follow([old[0], old[0]], [new[1], new[1]]), {0: 0, 1: 1})

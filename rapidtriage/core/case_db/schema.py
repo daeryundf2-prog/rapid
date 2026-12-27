@@ -492,7 +492,7 @@ def get_schema_version(connection: sqlite3.Connection) -> int:
     if version is None:
         return 0
     value = version[0]
-    # WHY: int() also takes " 2", "+2" or "٢"; a stored value Rapid never writes is refused, not read as another number.
+    # WHY: int() also takes " 2", "+2" or "٢"; a stored schema version Rapid never writes is refused, not read as another number.
     if isinstance(value, int) and not isinstance(value, bool):
         return value
     if isinstance(value, str) and value.isascii() and value.isdigit():

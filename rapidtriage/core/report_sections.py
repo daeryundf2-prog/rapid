@@ -466,7 +466,7 @@ def hash_section(items: Sequence[ReportItem], number: str) -> list[str]:
             described.append(" ".join(item.incomplete))
         if item.time:
             described.append(f"기록된 시각 원문 {markdown_code(item.time)}")
-        # WHY: this list also stands alone (hash-only report); the citation ties the size to its item in the manifest.
+        # WHY: this list also stands alone (hash-only report); the citation ties the size to its evidence item in the manifest.
         if item.citation:
             described.append(f"인용 번호 {markdown_code(item.citation)}")
         body.append([f"{number}.{index}", LINE_BREAK.join([item.file_place, *described])])

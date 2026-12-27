@@ -301,7 +301,7 @@ class TaskUserFolderVariableTests(unittest.TestCase):
         ]
         for kind, rows, rule in (("registry", run_rows, "registry.run_user_path"), ("windows-registry", startup_rows, "execution.startup_user_path")):
             with self.subTest(rule):
-                # Only DropperVar: OneDrive is excluded in both forms.
+                # WHY: only the DropperVar artifact counts: OneDrive is excluded in both forms.
                 self.assertEqual(run_rules(kind, rows)["by_rule"].get(rule), 1)
 
 

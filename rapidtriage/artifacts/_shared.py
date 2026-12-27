@@ -108,7 +108,7 @@ class HashedSnapshot:
         self.hashes: dict[str, str] = {}
         self.size = 0
         self._retain = retain
-        # ``tail``: keep the last ``retain`` bytes in memory instead of the first; ``dropped_newlines`` counts the line
+        # WHY: ``tail`` keeps the last ``retain`` bytes in memory instead of the first; ``dropped_newlines`` counts the line
         # ends of what was left out, so a line keeps its number in the file.
         self._tail = TailBuffer(retain) if tail and retain is not None else None
         self.dropped_newlines = 0

@@ -381,7 +381,7 @@ def eventlog_detail_event(artifact_type: str, details: Mapping[str, object]) -> 
     # Slack/inactive-chunk/outside-chunk recoveries are recovery candidates,
     # never normal events: own event type, state and source offset.
     record_state = str(details.get("evtx_record_state") or "")
-    # WHY: a damaged file signature leaves open whether the record was in use; that is neither live nor recovered.
+    # WHY: a damaged EVTX file signature leaves open whether the record was in use; that is neither live nor recovered.
     activity_unknown = record_state == "chunk-activity-unknown"
     recovery_candidate = bool(record_state) and record_state != "live" and not activity_unknown
     if record_state:

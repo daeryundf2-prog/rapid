@@ -25,10 +25,9 @@ class Unit:
     file: Path | None = None
     overridden_by: Path | None = None
     drop_ins: list[Path] = field(default_factory=list)
-    #: The link in a search directory that led to ``file``, and the target it names.
     link: Path | None = None
     link_target: str = ""
-    #: Links of the unit (its file or a drop-in) whose target is not in the evidence, with the target they name.
+    # WHY: a link of the unit (its file or a drop-in) whose target is not in the evidence is reported with the target it names.
     missing: list[tuple[Path, str]] = field(default_factory=list)
 
     @property

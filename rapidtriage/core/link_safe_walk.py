@@ -43,7 +43,7 @@ class WalkStats:
     skipped_links: int = 0
     pruned_dirs: int = 0
     unreadable_dirs: int = 0
-    # The folders counted in ``unreadable_dirs``: what is below them is not known.
+    # WHY: what lies below these evidence folders, counted in ``unreadable_dirs``, is not known.
     unreadable_paths: list[Path] = field(default_factory=list)
 
 

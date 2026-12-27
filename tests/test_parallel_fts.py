@@ -110,7 +110,7 @@ class ParallelDocumentIndexTests(unittest.TestCase):
         with closing(sqlite3.connect(":memory:")) as connection:
             connection.execute("CREATE VIRTUAL TABLE docs USING fts5(body)")
             index = parallel_fts.ParallelTextIndex(connection, ["docs"], scratch=self.root / "index", workers=1)
-            # Bound both sides of the queue so a missing consumer or a second wait for None fails the test.
+            # WHY: both sides of the queue of evidence rows are bounded so a missing consumer or a second wait for None fails the test.
             get = index._rows.get
             timed_out = False
 

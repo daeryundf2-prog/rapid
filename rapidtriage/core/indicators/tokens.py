@@ -15,7 +15,7 @@ URL_RE = re.compile(
     re.IGNORECASE,
 )
 # WHY: URL_RE stops at "(" and ")" so that a URL in parentheses ends before them; a pair inside the path
-# (invoice(1).exe, Foo_(bar)) is part of the URL and continues it.
+# (invoice(1).exe, Foo_(bar)) is part of the URL in the evidence and continues it.
 URL_PAREN_TAIL_RE = re.compile(r"\([^\s\]\[\)\(\}\{\"'<>]*\)[^\s\]\[\)\(\}\{\"'<>]*")
 # WHY: a chat link "<https://host/Foo_(bar)|label>" ends at "|" after its parentheses too, like URL_RE after "<".
 URL_LABELLED_PAREN_TAIL_RE = re.compile(r"\([^\s\]\[\)\(\}\{\"'<>|]*\)[^\s\]\[\)\(\}\{\"'<>|]*")
@@ -138,8 +138,9 @@ def is_version_like_ipv4(text: str, start: int, end: int) -> bool:
     if (len(before) == 2 and before[1] == "." and before[0].isdigit()) or (after[:1] == "." and after[1:2].isdigit()):
         return True  # part of a longer dotted sequence (10.0.19041.1)
     previous = text[start - 1] if start > 0 else ""
-    # WHY: "@" before an address is the target host of ssh/scp and of URLs with credentials (root@203.0.113.50);
-    # a version after "@" (pkg@1.2.3.4) is still caught by the octet shape checks of ipv4_indicator_status.
+    # WHY: in evidence text "@" before an address is the target host of ssh/scp and of URLs with credentials
+    # (root@203.0.113.50); a version after "@" (pkg@1.2.3.4) is still caught by the octet shape checks of
+    # ipv4_indicator_status.
     if previous and (previous.isalnum() or previous in "-_+~"):
         return True  # app-1.0.0.30, v1.2.3.4
     following = text[end] if end < len(text) else ""

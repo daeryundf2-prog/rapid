@@ -311,10 +311,10 @@ class ExportLoadingTests(_Temp):
             ("cp949", body.encode("cp949"), "cp949", ["세시에 보자"], 0),
             ("utf-16", body.encode("utf-16"), "utf-16", ["세시에 보자"], 0),
             ("damaged utf-8", body.encode().replace("세".encode(), b"\xff\xfe\x80"), "utf-8", ["\ufffd\ufffd\ufffd시에 보자"], 1),
-            # UTF-8 C3 A9 is a cp949 character too: one damaged byte must not turn every message into cp949.
+            # WHY: the UTF-8 bytes C3 A9 are a cp949 character too: one damaged byte must not turn every message into cp949.
             ("damaged latin utf-8", latin.encode().replace("é".encode(), b"\xc3A", 1), "utf-8", ["Caf\ufffdA à demain", "Très bien"], 1),
             ("none fits", damaged_cp949, "", [damaged_cp949.decode("utf-8", "replace").split(",")[-1].rstrip()], 1),
-            # A UTF-16 file copied one byte short: still UTF-16, read as UTF-8 it split each message into several rows.
+            # WHY: a UTF-16 file one byte short is still UTF-16; read as UTF-8 it split each message into several rows.
             ("utf-16 one byte short", latin.encode("utf-16")[:-1], "utf-16", ["Café à demain", "Très bien"], 1),
         ):
             with self.subTest(label):

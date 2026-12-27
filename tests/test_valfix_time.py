@@ -304,7 +304,7 @@ class SearchDaylightTests(unittest.TestCase):
         for local in ("2025-03-09T02:30", "2025-11-02T01:30"):
             with self.subTest(local=local), self.assertRaisesRegex(QueryError, "오프셋"):
                 clocks(local)
-        # A whole local day still spans both occurrences of the repeated hour.
+        # WHY: a whole local day still spans both UTC instants of the repeated hour.
         self.assertEqual(clocks("2025-03-09T03:30"), ["2025-03-09T03:30:00.000-04:00"])
         self.assertEqual(len(clocks("2025-11-02")), 2)
         for offset in ("-04:00", "-05:00"):

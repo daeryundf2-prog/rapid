@@ -185,7 +185,7 @@ class TruncatedPrefetchTests(unittest.TestCase):
         self.assertEqual([row.artifact_type for row in rows], ["prefetch-invalid-content"])
         incomplete = rows[0].details["prefetch_incomplete_input"]
         self.assertEqual(incomplete["available_bytes"], 0xEF)
-        # The values that are there are shown with their offsets, not called missing.
+        # WHY: the values that are there are shown with their offsets, not called missing.
         self.assertEqual(
             [(field["field"], field["offset"], field["value"]) for field in incomplete["observed_fields"]],
             [("header_executable_name", 0x10, "SAMPLE.EXE"), ("header_prefetch_hash", 0x4C, "1A2B3C4D"),

@@ -83,13 +83,13 @@ PRIVATE_BROWSING_TERMS = (
     "off the record",
     "guest profile",
 )
-# Query fields of a prompt in the URL of an AI service; search engines are read by browser.urls.search_query.
+# WHY: these are prompt fields in the URL of an AI service; search engines are read by browser.urls.search_query, as in browser artifacts.
 SEARCH_QUERY_PARAM_NAMES = {"q", "query", "search", "search_query", "text", "prompt", "p"}
 BITLOCKER_RECOVERY_KEY_RE = re.compile(rb"\b(?:\d{6}-){7}\d{6}\b")
 BITLOCKER_RECOVERY_KEY_TEXT_RE = re.compile(r"\b(?:\d{6}-){7}\d{6}\b")
 URL_RE = re.compile(rb"https?://[A-Za-z0-9._~:/?#\[\]@!$&'()*+,;=%-]{4,240}")
 URL_TEXT_RE = re.compile(r"https?://[A-Za-z0-9._~:/?#\[\]@!$&'()*+,;=%-]{4,240}")
-# The rest of a URL that URL_RE cut at its bound, read up to this many more characters to measure it.
+# WHY: URL_RE cuts a URL of the evidence at its bound; up to this many more characters are read to measure it.
 URL_TAIL_LIMIT = 65536
 URL_TEXT_TAIL_RE = re.compile(rf"[A-Za-z0-9._~:/?#\[\]@!$&'()*+,;=%-]{{0,{URL_TAIL_LIMIT}}}")
 URL_TAIL_RE = re.compile(URL_TEXT_TAIL_RE.pattern.encode("ascii"))

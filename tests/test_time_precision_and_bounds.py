@@ -62,7 +62,7 @@ class RowTimeTests(unittest.TestCase):
                 inside(event("2024-03-10T07:20:00Z"), *bounds, tz=zone)
         self.assertTrue(inside(event("2024-03-10T07:20:00Z"), "2024-03-10T03:15", "2024-03-10T03:30", tz=zone))
         self.assertTrue(inside(event("2024-03-10T07:20:00Z"), "2024-03-10T02:15-05:00", None, tz=zone))
-        # A day whose midnight was skipped is still a day.
+        # WHY: a local day whose midnight was skipped still holds its UTC instants.
         self.assertTrue(inside(event("2018-11-04T12:00:00Z"), "2018-11-04", "2018-11-04", tz="America/Sao_Paulo"))
 
     def test_end_date_covers_its_day_from_any_start_in_it(self) -> None:

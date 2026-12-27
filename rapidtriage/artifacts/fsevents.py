@@ -80,7 +80,7 @@ def decode_fsevents(data: bytes, *, limit: int) -> tuple[dict[str, object], list
             break
         versions.add(signature[:1].decode("ascii"))
         if page + size > len(blob) and status == "parsed":
-            # A short page can end exactly between records.
+            # WHY: a short page can end exactly between records, so its missing bytes are noted here and not only at a cut record.
             status = "truncated-page"
         position, page_end = page + PAGE_HEADER.size, min(page + size, len(blob))
         while position < page_end:

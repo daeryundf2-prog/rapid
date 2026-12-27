@@ -339,7 +339,7 @@ def build_prefetch_reference_record(
             # prefetch-file row (run_time_1..8).
             "timestamp": "",
             "timestamp_source": "none-reference-row-see-prefetch-file-run-times",
-            # The index of the file metrics entry; a path found without one has no known load order.
+            # WHY: this is the index of the artifact's file metrics entry; a path found without one has no known load order.
             "load_order_index": load_order_index,
             "evidence_strength": "prefetch-file-reference",
             "validation_required": True,

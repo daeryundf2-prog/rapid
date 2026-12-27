@@ -126,7 +126,7 @@ class EvidenceTree:
             listed = self._entries(directory)
             if listed is None:
                 return Presence(None, UNREADABLE_KO)
-            # WHY: a case-sensitive copy can hold ``A`` and ``a``; Windows itself finds a name in any case.
+            # WHY: a case-sensitive evidence copy can hold ``A`` and ``a``; Windows itself finds a name in any case.
             entry = listed.exact.get(part) or listed.folded.get(part.casefold())
             if entry is None:
                 if part.casefold() in listed.folded:

@@ -110,7 +110,7 @@ class RapidTriageExtractContractTests(unittest.TestCase):
                     run_extract(root / "files.json", root / "export-full", payload=payload)
 
     def test_zip_member_names_of_two_undecodable_names_differ(self) -> None:
-        # Two Linux names with undecodable bytes that read the same as plain text, and a file really called that.
+        # WHY: two Linux names with undecodable bytes that read the same as plain text, and a file really called that.
         names = [os.fsdecode(b"\x80%udc81.txt"), os.fsdecode(b"%udc80\x81.txt"), "%udc80%udc81.txt", "%udc80%udc81.txt_"]
         written: dict[str, str] = {}
         with (

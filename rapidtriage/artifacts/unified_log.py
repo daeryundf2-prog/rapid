@@ -40,7 +40,7 @@ class _Budget:
         self.visits = MAX_DIRECTORY_ENTRIES
         self.files = MAX_FILES
         self.bytes = MAX_BYTES
-        # Folders a walk could not list; whoever reads the walk reports them and the walk goes on with the next folder.
+        # WHY: an evidence folder that a walk could not list is reported by whoever reads the walk; the walk goes on with the next one.
         self.unreadable: list[tuple[Path, OSError]] = []
 
     def walk(self, root: Path, descend: Callable[[Path], bool]) -> Iterator[tuple[Path, bool]]:

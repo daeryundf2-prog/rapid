@@ -67,7 +67,7 @@ _MODIFIED_BASIS = {"filesystem": "증거의 파일시스템에 기록된 값", "
 _FILE_TIME = "파일 수정 시각"
 _COPY_TIME = "분석한 사본의 수정 시각"
 _COPY_TIME_NOTE = "복사할 때 바뀌었을 수 있어 증거에 기록된 시각으로 볼 수 없음"
-# WHY: a collector fills these from a stat of the file it read, which for a file taken out of an image is the copy.
+# WHY: a collector fills these from a stat of the file it read, which for evidence taken out of an image is the copy.
 _FILE_STAT_FIELDS = frozenset({"source_file_mtime", "source_file_modified_at", "source_modified_at", "host_timestamps.mtime"})
 _FOLDER_HASH = "없음(폴더 기록이라 해시를 계산할 내용이 없음)"
 _UNITS = (("_seconds", "초"), ("_minutes", "분"), ("_micros", "µs"), ("_ms", "밀리초"))
@@ -91,9 +91,9 @@ class ReportItem:
     recovered_record: bool = False
     activity_unknown: bool = False
     size: object = None
-    # What the copy lacks: ``(label, sentence)`` when the extraction could not copy the file in full.
+    # WHY: a copy the extraction could not make in full must not pass for the evidence: ``(label, sentence)`` says what it lacks.
     incomplete: tuple[str, str] = ("", "")
-    unread: str = ""  # What of the file or record could not be read.
+    unread: str = ""
     details: list[tuple[str, str]] = field(default_factory=list)
     excerpt: str = ""
     picture: bytes | None = None
@@ -294,7 +294,7 @@ def _fill_file(item: ReportItem, row: Mapping[str, object], evidence: Mapping[st
 
 def _fill_file_time(item: ReportItem, row: Mapping[str, object], evidence: Mapping[str, object]) -> None:
     if evidence.get("item_path"):
-        # The fresh stat belongs to the ZIP or mailbox. Only the cited row dates the member.
+        # WHY: the fresh stat belongs to the ZIP or mailbox; only the cited row dates the member.
         item.time_label, item.time, item.time_zone = "기록 시각", source_row_time(row), source_row_zone(row)
         return
     original = evidence.get("original_modified_at") or row.get("fs_modified_at")
@@ -375,7 +375,7 @@ def _fill_record(
                 item.time, item.time_label, item.time_zone = value, shown, zone
                 continue
             values = value if isinstance(value, list) else [value]
-            # WHY: the place in this list is the slot of the file: without a word for a slot that holds no time, the first
+            # WHY: the place in this list is the slot of the artifact: without a word for a slot that holds no time, the first
             # time shown reads as the last run.
             slots = fields.get("last_run_time_slot_status") if name == "last_run_times" else None
             blanks = [_RUN_SLOTS.get(str(slot), "") for slot in slots] if isinstance(slots, list) else []

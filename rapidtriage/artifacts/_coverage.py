@@ -84,7 +84,7 @@ def _topmost_denied_folder(path: Path) -> Path:
     return denied
 
 
-#: ``collection_status`` of a source whose bytes are damaged: it was read as far as it can be, and reading it again gives the same.
+# WHY: a source with damaged bytes was read as far as it can be, and reading it again gives the same.
 DAMAGED = "damaged"
 
 

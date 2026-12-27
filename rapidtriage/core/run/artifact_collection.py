@@ -480,8 +480,8 @@ class _ArtifactStage:
         self._check_memory(kind)
 
     def _recollect_incomplete(self, item: _QueuedKind, reason: str) -> None:
-        # Do not replace the old rows until the full collection succeeds. If it
-        # is partial too, publish its own output and leave the old pair intact.
+        # WHY: the old evidence rows are replaced only when the full collection succeeds. If it is partial too, it
+        # publishes its own output and leaves the old pair intact.
         directory = Path(tempfile.mkdtemp(prefix=f"recollect-{item.kind}-", dir=item.path.parent))
         output = directory / item.path.name
         records = artifact_records_path(output)

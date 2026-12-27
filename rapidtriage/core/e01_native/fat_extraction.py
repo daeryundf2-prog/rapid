@@ -394,7 +394,7 @@ class _FatWalk:
         if node.size and not size:
             self._without_content(STATUS_OVERWRITTEN, "deleted_overwritten", node, source)
             return
-        # A new VAT can remap the file entry or just its data, leaving the UDF directory entry unchanged.
+        # WHY: a new VAT can remap the file entry or just its data, leaving the bytes of the UDF directory entry unchanged.
         version = f"{node.first_cluster}-{self.volume.vat_block}" if isinstance(self.volume, UdfVolume) else None
         target = self.names.deleted_dir.child(self._deleted_name(node, version), node, node.name, version=version)
         if not self._write(node, target, source, size, content):

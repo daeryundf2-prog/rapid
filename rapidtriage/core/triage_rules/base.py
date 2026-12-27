@@ -600,8 +600,8 @@ def split_windows_path(raw: object) -> tuple[str, str]:
     folders they name (``users\\%username%\\appdata\\local\\…``)."""
     drive, rest = _split_windows_path(raw)
     if "%" in rest:
-        # WHY: one expansion for every reader: the catalogue exclusions (\appdata\local\microsoft\) and the user-writable
-        # markers must see the same text, else a REG_EXPAND_SZ autostart passed the markers and missed the exclusions.
+        # WHY: one expansion for every reader: the catalogue exclusions (\appdata\local\microsoft\) and the user-writable markers
+        # must see the same evidence text, else a REG_EXPAND_SZ autostart passed the markers and missed the exclusions.
         for variable, folder in _USER_FOLDER_VARIABLES:
             rest = rest.replace(variable, folder)
         rest = rest.lstrip("\\")
@@ -649,7 +649,7 @@ USER_WRITABLE_MARKERS = (
 )
 
 
-# WHY: task actions, services and Run values store these unexpanded; each always names a folder below a user
+# WHY: artifacts (task actions, services and Run values) store these unexpanded; each always names a folder below a user
 # profile, Public or ProgramData, so it carries the marker its expanded path would.
 _USER_FOLDER_VARIABLES = (
     ("%appdata%\\", "\\users\\%username%\\appdata\\roaming\\"),

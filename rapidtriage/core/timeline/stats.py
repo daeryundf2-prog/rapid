@@ -130,7 +130,7 @@ class TimelineStats:
         for key, value in details.items():
             name = str(key)
             if name == "native_records_truncated":
-                continue  # WHY: a damaged event log lost whole records; no value was cut, and its error row says so.
+                continue  # WHY: a damaged event log lost whole evidence records; no value was cut, and its error row says so.
             if value is True and (name.endswith("_truncated") or name in ("truncated", "scan_capped", "capped")):
                 if name.endswith("may_be_truncated"):
                     continue

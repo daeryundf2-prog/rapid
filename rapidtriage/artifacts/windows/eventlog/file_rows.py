@@ -37,7 +37,7 @@ from .values import (
     unique_texts,
 )
 
-MAX_CHUNK_COUNT = 0xFFFF  # The file header counts its chunks in 16 bits.
+MAX_CHUNK_COUNT = 0xFFFF  # WHY: the EVTX file header counts its chunks in 16 bits.
 
 
 def unread_part_ko(stats: Mapping[str, int]) -> str:

@@ -14,9 +14,9 @@ export interface ChatMessage {
   row: GridRow;
   conversationId: string;
   conversationLabel: string;
-  /** Account and database the conversation belongs to: one id in two stores is two conversations. */
+  /** WHY: account and database the conversation belongs to: one id in two evidence stores is two conversations. */
   store: string;
-  /** Messenger account of `store` as shown beside a repeated label ("" when the store names it). */
+  /** WHY: messenger account shown beside a repeated label ("" when the evidence store names it). */
   account: string;
   service: string;
   sender: string;
@@ -128,7 +128,7 @@ function isOutgoing(sources: Rec[]): boolean {
 
 /**
  * WHY: a desktop messenger numbers its conversations per account, so 5 in two accounts (or in two
- * services) of one Windows user is two rooms. Without the account a database stands for it; the
+ * services) of one Windows user is two rooms. Without the account an evidence database stands for it; the
  * LevelDB and cache stores of one service carry ids of the service, and share its conversations.
  */
 function messengerAccount(details: Rec): { key: string[]; shown: string } {

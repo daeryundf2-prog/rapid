@@ -448,8 +448,8 @@ class _Reader:
             contents = self.read(array + 24 + first * slot.size, (count - first) * slot.size)
             for index, (offset,) in enumerate(slot.iter_unpack(contents), first):
                 position = array + 24 + index * slot.size
-                # A corrupt high pointer must not disqualify every later slot.
-                # Only recheck a previous target when the offsets go backwards.
+                # WHY: a corrupt high offset must not disqualify every later slot, so a previous target is rechecked only when the
+                # offsets go backwards.
                 while slots and offset < slots[-1][2]:
                     _, previous_slot, previous = slots[-1]
                     try:

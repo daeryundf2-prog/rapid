@@ -13,9 +13,9 @@ from ..base import (
     select,
 )
 
-#: 리눅스·macOS 에서 "알아서 도는 것" 들. 예약 작업과 서비스는 영속화의 두 기둥이다.
-#: macOS 의 cron 은 리눅스 수집기와 같은 함수로 판정한다(``macos_history.py`` ``collect_crontabs``). 바꿔 쓸 수
-#: 있는 자리만 macOS 것(``MACOS_CHANGEABLE_DIRS``)을 쓴다.
+# WHY: 리눅스·macOS 에서 "알아서 도는 것" 들. 예약 작업과 서비스는 영속화의 두 기둥이다. macOS 의 cron 아티팩트는 리눅스
+# 수집기와 같은 함수로 판정한다(``macos_history.py`` ``collect_crontabs``). 바꿔 쓸 수 있는 자리만 macOS
+# 것(``MACOS_CHANGEABLE_DIRS``)을 쓴다.
 UNIX_AUTORUN_TYPES = frozenset({"linux-cron-entry", "linux-systemd-service", "macos-cron-entry"})
 
 

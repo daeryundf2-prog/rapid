@@ -251,7 +251,7 @@ def _whole_attachment(
 
 def _stored_facts(source_path: Path, attachment_index: int) -> Mapping[str, object] | None:
     """Size and SHA-256 an Outlook item (:class:`~..mailbox_items.MailboxItemFile`) holds for the attachment, if any."""
-    # WHY: mailbox_items imports email.enclosed, so a module-level import here would be circular.
+    # WHY: mailbox_items reads enclosed mail evidence through email.enclosed, so a module-level import here would be circular.
     from ..mailbox_items import MailboxItemFile
 
     if not isinstance(source_path, MailboxItemFile) or attachment_index > len(source_path.stored):

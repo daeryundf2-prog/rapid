@@ -41,8 +41,8 @@ def classify_memory_url(url: str, context_preview: str = "") -> dict[str, object
         categories.append("private-browsing-context")
     if host and is_search_engine_host(host):
         categories.append("search-engine")
-    # WHY: a field named q, p or text is a search only on a search engine's result page or in a prompt to an AI service;
-    # elsewhere it is a page number or a post id (blog.example/?p=4512).
+    # WHY: a field named q, p or text is evidence of a search only on a search engine's result page or in a prompt to an AI
+    # service; elsewhere it is a page number or a post id (blog.example/?p=4512).
     if service:
         query_terms = extract_url_query_terms(parsed.query if parsed else "")
     else:

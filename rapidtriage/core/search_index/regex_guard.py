@@ -63,7 +63,7 @@ ROW_MAX_CHARS = 64 * 1024
 SLICE_CHARS = 384
 SLICE_OVERLAP = 128
 ROW_SECONDS = 0.05
-LONG_ROW_SECONDS = 2.0  # For the whole of one row past ROW_MAX_CHARS, such as a chat export or a log.
+LONG_ROW_SECONDS = 2.0  # WHY: bounds the whole of one evidence row past ROW_MAX_CHARS, such as a chat export or a log.
 COMPLEX = "정규식이 너무 복잡합니다"
 
 _MAXREPEAT = _sre.MAXREPEAT

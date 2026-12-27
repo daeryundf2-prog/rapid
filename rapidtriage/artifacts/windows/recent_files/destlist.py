@@ -67,7 +67,7 @@ def parse_destlist_entries_strict(
     offset = DESTLIST_HEADER_SIZE
     while offset + fixed_size <= len(data):
         if not any(data[offset : offset + fixed_size]) and not any(data[offset:]):
-            break  # zero padding behind the last entry
+            break  # WHY: zero bytes behind the last entry are padding
         path_chars = read_u16(data, offset + fixed_size - 2)
         path_end = offset + fixed_size + path_chars * 2
         property_store_size = read_u32(data, path_end) if trailer else 0
@@ -241,7 +241,7 @@ def parse_destlist_metadata(ole_streams: Sequence[dict[str, object]]) -> dict[st
         for summary in stream_summaries
     )
     if entry_candidates and not decoded_count:
-        # The heuristic scan names places that look like entries; none of them is a decoded one.
+        # WHY: the heuristic scan names byte ranges that look like entries; none of them is a decoded one.
         entry_coverage = "candidates-only"
     elif unparsed_entry_count or unparsed_stream_bytes or any(e.get("path_status") == "invalid-text" for e in entry_candidates):
         entry_coverage = "partial"

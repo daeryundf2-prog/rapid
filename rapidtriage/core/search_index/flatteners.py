@@ -260,7 +260,7 @@ def flatten_messenger(ctx: BuildContext, kind: str, record_index: int, row: Mapp
     doc, details = _base_doc(ctx, kind, record_index, row)
     body = _first_text(details, ("message", "message_text", "body", "text", "content", "candidate_value", "subject"))
     partner = _first_text(details, ("sender", "from", "to", "partner", "chat_name", "room_name"))
-    # The name of the stored file in an iOS backup folder: found as an identifier, not as a hash of its content.
+    # WHY: the name of the stored evidence file in an iOS backup folder is found as an identifier, not as a hash of its content.
     stored = _first_text(details, ("file_id",)) if doc.artifact_type == "ios-backup-file" else ""
     parts = [part for part in (body, partner, stored) if part]
     walk_values(text, parts, set(parts), doc.text_cap, list_cap=doc.list_cap, cuts=doc.cuts)

@@ -31,7 +31,6 @@ from ..helpers import (
 from ..models import RunExtractRequest
 
 EXTRACT_ZIP_MAX_BYTES = 2 * 1024 * 1024 * 1024
-# The name a request may give; the folder made for it adds the time and, when taken, a number.
 OUTPUT_NAME_PATTERN = re.compile(r"[A-Za-z0-9._-]{1,64}")
 
 

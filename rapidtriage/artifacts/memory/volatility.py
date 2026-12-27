@@ -275,8 +275,8 @@ def volatility_time(value: str) -> tuple[str, str]:
         moment = dt.datetime.fromisoformat(f"{day}T{clock}{(fraction or '')[:7]}{offset}")
     except ValueError:
         return "", ""
-    # WHY: Volatility prints FILETIME 0 as 1601-01-01 and Unix time 0 as 1970-01-01 for a process or socket without
-    # that time; no memory image holds a real process from before 1980.
+    # WHY: Volatility prints a timestamp of FILETIME 0 as 1601-01-01 and of Unix time 0 as 1970-01-01 for a process or socket
+    # without that time; no memory image holds a real process from before 1980.
     if moment.year < 1980:
         return "", ""
     if local:
@@ -353,10 +353,10 @@ def is_local_address(value: str) -> bool:
         address = ipaddress.ip_address(host)
     except ValueError:
         return False
-    # WHY: a dual-stack socket writes an IPv4 peer as ::ffff:a.b.c.d; it is local when the IPv4 address is.
+    # WHY: a dual-stack socket records an IPv4 peer in the format ::ffff:a.b.c.d; it is local when the IPv4 address is.
     if isinstance(address, ipaddress.IPv6Address) and address.ipv4_mapped is not None:
         address = address.ipv4_mapped
-    # WHY: an IPv6 link-local peer (fe80::/10) is on the same segment, as the private IPv4 ranges are.
+    # WHY: an IPv6 link-local peer (fe80::/10) is evidence of the same segment, as the private IPv4 ranges are.
     return (
         address.is_unspecified
         or address.is_loopback

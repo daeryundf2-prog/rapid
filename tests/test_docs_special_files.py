@@ -25,7 +25,7 @@ class SpecialFileDocumentTests(unittest.TestCase):
             worker.start()
             worker.join(30)
             if worker.is_alive():
-                # Release a reader stuck in open(2) so the folder can be removed.
+                # WHY: a reader stuck in open(2) on the evidence pipe has to be released before the folder can be removed.
                 os.close(os.open(pipe, os.O_WRONLY | os.O_NONBLOCK))
                 worker.join(10)
                 self.fail("the docs search blocked on the named pipe")

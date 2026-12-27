@@ -24,7 +24,7 @@ def build_timeline_report(payload: Mapping[str, object]) -> str:
 
 
 def write_timeline_report(payload: Mapping[str, object], output: Path) -> None:
-    # WHY: a --resume writes the report again over the finished one; a write cut by a full disk keeps the earlier report.
+    # WHY: a --resume writes the report again over the finished one; a write cut by a full disk keeps the earlier report's bytes.
     with replaced_atomically(output, errors=PLAIN_ERRORS) as handle:
         for line in _report_lines(payload):
             handle.write(line)

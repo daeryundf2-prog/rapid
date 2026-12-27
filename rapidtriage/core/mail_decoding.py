@@ -182,7 +182,7 @@ def _day_clock(match: re.Match[str]) -> str:
     return f"{hour:02}{match[2]} "
 
 
-# A numeric zone right after the clock: ``08:30:00 +0900``, before an optional comment or the end.
+# WHY: in the mail date format a numeric zone stands right after the clock: ``08:30:00 +0900``, before an optional comment or the end.
 _NUMERIC_ZONE = re.compile(r"(?<=\d:\d\d)\s*[+-](\d{2})(\d{2})(?=\s*(?:\(|$))")
 
 

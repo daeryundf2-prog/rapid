@@ -16,7 +16,6 @@ from tests.windows_artifact_fixtures import build_windows_artifact_fixture
 
 LONG_URL = "https://long.example/" + "a" * 100_000 + "?q=" + "가" * 20_000 + "#" + "%41" * 500
 
-# (stored URL, its domain)
 ODD_URL_DOMAINS = (
     ("", ""),
     ("https://bücher.example/straße?q=ä", "bücher.example"),

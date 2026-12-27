@@ -104,7 +104,7 @@ function decodedText(value: RegistryValue): ReactNode {
 
 function ValueTable({ data }: { data: RegistryValues }) {
   if (data.values.length === 0) {
-    if (data.values_status === "partial") return null; // The key panel shows the declared/read counts.
+    if (data.values_status === "partial") return null; // WHY: the key panel shows the declared/read counts of the evidence.
     return (
       <p className="explorer-note">
         {data.values_status === "names-only"

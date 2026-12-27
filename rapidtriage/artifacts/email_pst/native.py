@@ -245,7 +245,7 @@ class NativeMailbox(ItemRows):
                 self.counts["errors"] += 1
                 store.problems.note(ITEM_UNREADABLE, f"{name}: {exc}")
                 row = entry.row
-                # PidTagLtpRowId in the row itself must agree with the table index.
+                # WHY: the row stores PidTagLtpRowId itself; one that disagrees with the table index is not evidence of this item.
                 if row is None or row.integer(0x67F2) & 0xFFFFFFFF != entry.nid:
                     return
                 records = [ArtifactRecord(

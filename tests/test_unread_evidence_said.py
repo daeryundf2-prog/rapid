@@ -82,7 +82,7 @@ def test_a_refused_event_log_folder_and_recycle_index_are_named(tmp_path: Path) 
     refused = {item["message"] for group in problems["groups"] if group["reason_id"].startswith("parser-error") for item in group["items"]}
     assert any("Security.evtx" in message for message in refused)
     assert sum(any(mark in item["message"] for mark in ("폴더 1개를", "읽지 못한 폴더나")) for group in problems["groups"] for item in group["items"]) == 1
-    # The address of the format description a collector cites is no address of the evidence.
+    # WHY: the address of the format description a collector cites is no address of the evidence.
     indicators = json.loads(Path(summary["outputs"]["indicators"]).read_text(encoding="utf-8"))
     assert not [row["value"] for row in indicators["indicators"] if "github" in row["value"]]
 

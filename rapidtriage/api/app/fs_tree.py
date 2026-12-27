@@ -118,7 +118,7 @@ def _relative_to_roots(raw: str, roots: Sequence[str]) -> tuple[str, ...] | None
     text = raw.replace("\\", "/")
     parts = text.split("/")
     for root in roots:
-        # WHY: folded text can be longer ("ß" -> "ss"), so the root is taken off by its folders, never by its folded length.
+        # WHY: folded text can be longer ("ß" -> "ss"), so the root is taken off an evidence path by its folders, never by its folded length.
         above = root.split("/")
         if len(parts) > len(above) and [_fold(part) for part in parts[: len(above)]] == [_fold(part) for part in above]:
             return _clean_parts("/".join(parts[len(above) :]))
@@ -166,9 +166,9 @@ class FsIndex:
     parents: array = field(default_factory=lambda: array("i", [-1]))
     children: dict[int, list[int]] = field(default_factory=dict)
     lookup: dict[tuple[int, str], int] = field(default_factory=dict)
-    # Spellings of a folder other than the first one seen -> that folder, or their own one on a case-sensitive medium.
+    # WHY: a case-sensitive evidence medium can hold folders whose names differ only in case, so a spelling other than the first one
+    # seen leads to that folder or to its own one.
     spellings: dict[tuple[int, str], int] = field(default_factory=dict)
-    # Folded keys of ``lookup`` that stand for more than one folder.
     split: set[tuple[int, str]] = field(default_factory=set)
     # [scope] -> per folder: direct count/size, recursive count/size
     direct_n: dict[str, array] = field(default_factory=dict)
@@ -426,7 +426,7 @@ def _is_absolute(text: str) -> bool:
 
 def parse_folder_path(value: str | None, roots: Sequence[str]) -> tuple[str, ...]:
     """Folder segments relative to the volume root (see module doc for the rules)."""
-    # WHY: a folder name can end with a space, "Lab " beside "Lab"; only a path typed as absolute loses the space before it.
+    # WHY: an evidence folder name can end with a space, "Lab " beside "Lab"; only a path typed as absolute loses the space before it.
     text = value or ""
     absolute = text.lstrip()
     if _is_absolute(absolute):

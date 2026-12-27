@@ -207,7 +207,6 @@ describe("RunDialog", () => {
     await waitFor(() => expect(submit.getAttribute("aria-disabled")).toBe("true"));
     expect(submit.getAttribute("title")).toBe("처리 중입니다");
     fireEvent.click(submit);
-    // The button is in the dialog's footer and names its form.
     fireEvent.submit((submit as HTMLButtonElement).form as HTMLFormElement);
     release();
     await waitFor(() => expect(onClose).toHaveBeenCalled());

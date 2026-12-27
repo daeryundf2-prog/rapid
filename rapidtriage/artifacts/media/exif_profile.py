@@ -14,7 +14,7 @@ from .tiff import EXIF_GPS_TAGS, exif_scalar
 
 EXIF_DATETIME_RE = re.compile(r"^\s*(\d{4})[:\-](\d{2})[:\-](\d{2})[ T](\d{2}):(\d{2}):(\d{2})")
 EXIF_OFFSET_RE = re.compile(r"^[+-]\d{2}:\d{2}$")
-# WHY: Exif 2.32 4.6.6: GPSLatitudeRef is "N" or "S", GPSLongitudeRef "E" or "W"; the coordinate itself has no sign.
+# WHY: by the Exif 2.32 specification, 4.6.6, GPSLatitudeRef is "N" or "S", GPSLongitudeRef "E" or "W"; the coordinate itself has no sign.
 HEMISPHERE_SIGNS = {"latitude": {"N": 1, "S": -1}, "longitude": {"E": 1, "W": -1}}
 
 
@@ -163,7 +163,7 @@ def apply_gps_fields(profile: dict[str, object], gps: Mapping[str, object], *, l
     lon_ref = exif_scalar(gps.get("longitude_ref"))
     latitude = gps_coordinate_to_decimal(gps.get("latitude"), lat_ref, axis="latitude")
     longitude = gps_coordinate_to_decimal(gps.get("longitude"), lon_ref, axis="longitude")
-    # A coordinate without its N/S or E/W reference is the stored degrees with an unknown sign, never a place.
+    # WHY: a coordinate without its N/S or E/W reference is the stored degrees with an unknown sign, never evidence of a place.
     without_hemisphere = {
         axis: degrees
         for axis, signed in (("latitude", latitude), ("longitude", longitude))

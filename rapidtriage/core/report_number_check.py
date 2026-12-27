@@ -124,7 +124,7 @@ def check_report_numbers(markdown: str, records: Mapping[str, object]) -> dict[s
     open_size: tuple[int, str] | None = None
 
     def close_item() -> None:
-        # WHY: only the citation row names the manifest item; an item table that lost it cannot vouch for its size.
+        # WHY: only the citation row names the evidence item in the manifest; an item table that lost it cannot vouch for its size.
         if open_size is not None:
             bound.append(_item_size_entry(*open_size, None, records))
             bound_lines.add(open_size[0])
@@ -144,7 +144,7 @@ def check_report_numbers(markdown: str, records: Mapping[str, object]) -> dict[s
             continue
         hash_row = _HASH_ROW.match(line)
         if hash_row:
-            # WHY: a path in a code span can hold any text, also a line break and a size.
+            # WHY: an evidence path in a code span can hold any text, also a line break and a size.
             parts = _CODE_SPAN.sub("", hash_row["cell"]).split(LINE_BREAK)
             size_part = next((part.strip() for part in parts if _SIZE.fullmatch(part.strip())), None)
             cited = _HASH_ROW_CITATION.search(hash_row["cell"])

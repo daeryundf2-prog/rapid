@@ -289,7 +289,7 @@ class NativeFilterParityTests(unittest.TestCase):
         rows = [
             {"profile_ref": "kind", "path": "ctx", "context_ref": True, "details": {}},
             {"profile_ref": "kind", "details": {"created_at": 0}},
-            # A code outside the list is not the last label: the row has no known time.
+            # WHY: a code outside the list is not the last label: the row has no known timestamp.
             {"profile_ref": "kind", "details": {"created_at": -1}},
             {"details": {"created_at": "2024-03-14T00:00:00.0000009Z"}},
             {"details": {"timestamp": {"bad": True}, "created_at": stamp}},

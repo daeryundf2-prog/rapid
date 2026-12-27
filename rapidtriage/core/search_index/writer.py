@@ -104,8 +104,8 @@ class IndexWriter:
         self.by_domain: Counter[str] = Counter()
 
     def _indexed_integer(self, name: str, value: int | None) -> int | None:
-        # The source can hold unsigned 64-bit values. Keep their original
-        # representation in the row, but never bind them as rounded numbers.
+        # WHY: the evidence can hold unsigned 64-bit values. Their original representation stays in the row, but they are
+        # never bound as rounded numbers.
         if value is None or -(2**63) <= value < 2**63:
             return value
         reason = "integer-out-of-range"
@@ -126,7 +126,7 @@ class IndexWriter:
         if len(text) > doc.text_cap + 1024:
             text = text[: doc.text_cap + 1024]
             doc.cuts["text-truncated:title"] += 1
-        # WHY: the lines are named beside the text; a mark inside it hid the pairs from a regex over line starts and ends.
+        # WHY: the lines are named beside the evidence text; a mark inside it hid the pairs from a regex over line starts and ends.
         line = head.count("\n") + 1 if head else 0
         data_lines = []
         for part in parts:

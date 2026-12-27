@@ -224,7 +224,7 @@ def build_ntfs_index(key: tuple[str, str, int, int], rows_path: Path) -> NtfsInd
                 except ValueError:
                     number = None
             if type(number) is not int or not 0 <= number < 2**63:
-                # A namesake must not become a unique match when this record cannot be identified.
+                # WHY: a namesake must not become the unique match of an evidence record that cannot be identified.
                 entries[hashed] = _AMBIGUOUS_IN_USE
                 invalid_numbers += 1
                 first_invalid_line = first_invalid_line or line_number
@@ -301,7 +301,7 @@ def clear_ntfs_index_cache() -> None:
         _PREFIX_CACHE.clear()
 
 
-# Rows for the prefix detection, or a function that reads them: the prefix is kept, so most requests need none.
+# WHY: the prefix is kept, so most requests need no rows of the evidence: a function reads them only when they are needed.
 PrefixSample = Sequence[object] | Callable[[], Sequence[object]]
 
 
@@ -350,11 +350,11 @@ def detect_volume_prefix(
         beside = [parts for row in sample if (parts := _relative_parts(row.get("path"), mft_root))]
         if any(parts[0].casefold() in top_level for parts in beside):
             return str(mft_root), "source-mft"
-        # An exported $MFT can lie in a folder of its own, away from the files of its volume.
+        # WHY: an $MFT exported as evidence can lie in a folder of its own, away from the files of its volume.
         if any(not parts[0].startswith("$") for parts in beside):
             return None, "no-sentinel-at-mft-root"
     for depth in range(MAX_PREFIX_DEPTH + 1):
-        found: dict[Path, bool] = {}  # whether a folder that only some volumes have is below it
+        found: dict[Path, bool] = {}
         for root in roots:
             for row in sample:
                 parts = _relative_parts(row.get("path"), root)
@@ -569,7 +569,7 @@ def join_files_page(
     rows = rows if isinstance(rows, list) else []
     join, source_image, index, prefix = _join_context(scope, sample or rows)
     join["total"] = len(rows)
-    # A joined row lies in the image the analysis read, a row without a record only in that of the run.
+    # WHY: a joined row is evidence from the image the analysis read, a row without a record only from that of the run.
     joined_image = source_image if source_image or join["analysis_source_kind"] != "image" else str(join["analysis_source"])
     matched = 0
     joined: list[object] = []

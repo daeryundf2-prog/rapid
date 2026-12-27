@@ -996,14 +996,14 @@ describe("chat model", () => {
       ["업무", ["m1", "m3"]],
       ["가족", ["m2"]],
     ]);
-    // No account recorded: the database tells them apart, and a repeated label says which one.
+    // WHY: no account recorded: the evidence database tells them apart, and a repeated label says which one.
     expect(shown(message(1, {}), message(2, { store_path: "C:/b/main.db" })).map(([label]) => label)).toEqual(
       ["5: Skype · C:/b/main.db", "5: Skype · C:/Users/Lab/AppData/Roaming/Skype/a/main.db"],
     );
     expect(
       shown(message(1, { account_owner: "x" }), message(2, { account_owner: "x", app_id: "viber" })),
     ).toHaveLength(2);
-    // Ids of the service itself: its LevelDB and its cache hold one conversation.
+    // WHY: ids of the service itself: its LevelDB and cache artifacts hold one conversation.
     const slack = { app_id: "slack", service: "Slack", conversation_id: "C1" };
     expect(
       shown(

@@ -116,7 +116,7 @@ def collect_mplog_events(path: Path) -> Iterable[ArtifactRecord]:
                 **({"line_decode_status": "invalid-utf16-replaced"} if replaced and "\ufffd" in line else {}),
             },
         )
-    # WHY: a log whose lines match no MPLog line is told, with its counts, instead of leaving no row at all.
+    # WHY: a log whose lines do not match the MPLog format is told, with its counts, instead of leaving no row at all.
     yield ArtifactRecord(
         provider=PROVIDER_NAME,
         artifact_type="defender-mplog-file",

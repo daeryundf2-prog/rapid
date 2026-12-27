@@ -153,7 +153,7 @@ def test_an_image_answers_with_the_files_of_the_evidence(image_run: Run) -> None
     assert listed <= set(paths)
 
     _, deleted = image_run.opened(questions["hidden"]["rows"])
-    # The built-in reader writes the record number in front of the name, Sleuth Kit the name alone.
+    # WHY: the built-in reader writes the record number in front of an evidence name, Sleuth Kit the name alone.
     names = [re.sub(r"^\d+-", "", row["name"]) for row in deleted]
     assert "퇴사 전 정리.docx" in names
     records = [row["recovery"]["mft_ref"] for row in deleted]
@@ -230,11 +230,11 @@ def test_written_documents_and_mail_come_before_text_and_log_files() -> None:
 def test_an_image_that_could_not_be_copied_whole_is_never_reported_as_complete(tmp_path: Path) -> None:
     image = tmp_path / "kim.dd"
     gen.build_disk_image(image, bulk_files=2, bulk_dirs=1)
-    # Without Sleuth Kit on the path the built-in reader copies the image and leaves the reserve free.
+    # WHY: without Sleuth Kit on the path the built-in reader copies the evidence image and leaves the reserve free.
     with patch.dict(os.environ, {"PATH": str(tmp_path), "RAPIDTRIAGE_NATIVE_MIN_FREE_GB": "0"}):
         with patch.object(ExtractSpaceGuard, "_probe", lambda _guard: 0), pytest.raises(RunModeError, match="여유 공간"):
             run_triage_mode(image, mode="fraud", output_dir=tmp_path / "nothing")
-        # Room for the registry hives and logs, which are copied first, but not for every file.
+        # WHY: there is room for the registry hives and logs, which are copied first, but not for every evidence file.
         with patch.object(ExtractSpaceGuard, "_probe", lambda _guard: (1 << 30) + (17 << 18)):
             summary = run_triage_mode(image, mode="fraud", output_dir=tmp_path / "out")
     assert summary["plan"]["outcome"] == "partial"

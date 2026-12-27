@@ -184,7 +184,7 @@ def find_primary_timestamp(details: object, artifact_type: str = "") -> str | No
     if isinstance(details, dict):
         fields: dict[str, TimelineField] = {}
         if artifact_type:
-            # WHY: the timeline package imports the rule engine, so its field map is read when first needed.
+            # WHY: the timeline package imports the rule engine, so its map of artifact time fields is read when first needed.
             from ..timeline.field_map import TIMELINE_FIELD_MAP
 
             fields = {field.path: field for field in TIMELINE_FIELD_MAP.get(artifact_type, ())}

@@ -269,8 +269,10 @@ function displayValue(
     const written = typeof value === "string" ? value.replace(EXIF_TIME, "$1-$2-$3") : value;
     return formatGridTime(written, currentTimezone(), sourceZone);
   }
-  // A list of times (Prefetch's 8 run times): each in the display timezone, never raw UTC. A slot
-  // without a time is named, else the next one reads as the last run.
+  /*
+   * WHY: a list of timestamps (Prefetch's 8 run times) shows each in the display timezone, never raw UTC. A slot
+   * without a time is named, else the next one reads as the last run.
+   */
   if (def.format === "time" && Array.isArray(value)) {
     return clipValue(
       value

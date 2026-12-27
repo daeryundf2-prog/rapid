@@ -180,7 +180,7 @@ describe("#3 Prefetch volumes and run times", () => {
     expect(list.format?.(row({ last_run_times: times }))).toBe(
       times.map((t) => formatGridTime(t, "Asia/Seoul")).join(", "),
     );
-    // A slot without a readable time is named: the next time is not the last run.
+    // WHY: a slot without a readable timestamp is named: the next time is not the last run.
     const damaged = {
       last_run_times: ["", times[0], ""],
       last_run_time_slot_status: ["unreadable", "decoded", "empty"],

@@ -71,8 +71,8 @@ def iter_artifact_events(
     if payload.get("kind") == "browser" and (
         not (types := _payload_artifact_types(payload)) or {"browser-history", "browser-visit"} <= types
     ):
-        # A history row may precede or follow its visits. Keep only the lookup keys on disk,
-        # not a second in-memory copy of a potentially JSONL-backed browser history.
+        # WHY: a history artifact may precede or follow its visits. Only the lookup keys are kept, on disk, not a second
+        # in-memory copy of a potentially JSONL-backed browser history.
         with closing(sqlite3.connect("")) as visits:
             visits.execute("CREATE TABLE visit (k BLOB PRIMARY KEY, source TEXT) WITHOUT ROWID")
             for index, row in enumerate(iter_payload_records(payload, payload_path=input_path)):

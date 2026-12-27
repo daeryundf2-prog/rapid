@@ -5,7 +5,7 @@
 
 export const EVIDENCE_SEPARATOR = " › ";
 export const UNKNOWN_FOLDER = "(삭제 전 위치 기록 없음)";
-/** A damaged line of the recovery log may be the record of this very copy. */
+/** WHY: a damaged line of the recovery log may be the source record of this very copy. */
 export const UNREADABLE_FOLDER = "(삭제 전 위치 확인 불가, 복구 기록 일부 손상)";
 const DELETED_DIR = "_deleted_mft/";
 const MEMBER = "::";
@@ -16,7 +16,7 @@ export interface EvidencePaths {
   extracted: boolean;
   windows?: boolean;
   recovered: Record<string, Array<string | [string, string]>>;
-  /** Line numbers of the recovery logs that could not be read, by log name. */
+  /** WHY: line numbers of the recovery logs that could not be read, by log name: each may be the source record of a copy. */
   recovery_log_issues?: Record<string, number[]>;
 }
 

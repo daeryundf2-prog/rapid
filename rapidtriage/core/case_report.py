@@ -62,7 +62,7 @@ CASE_REPORT_EXPORTS = {
     "pdf": "rapidtriage-case-report.pdf",
     "manifest": "rapidtriage-case-report.exports.json",
 }
-# WHY: the marks of the console are in the case DB, which goes on changing; this is what the report was made from.
+# WHY: the marks of the console are in the case DB, which goes on changing; these are the source records the report was made from.
 REVIEW_RECORDS_NAME = "rapidtriage-review-records.json"
 RUN_FOLDER_FILES = (
     (REVIEW_RECORDS_NAME, "이 보고서를 만들 때 읽은 검토·북마크 기록"),

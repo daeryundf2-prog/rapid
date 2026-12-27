@@ -63,7 +63,7 @@ class MediaImageProvider:
                     record = changed_source_record(self.name, path)
                 except OSError as exc:
                     record = unreadable_source_record(self.name, path, exc)
-                except Exception as exc:  # one file the readers cannot take never drops the files after it
+                except Exception as exc:  # WHY: one evidence file the readers cannot take never drops the files after it
                     self.collection_notes.append(f"{path}: {type(exc).__name__}: {exc} — 이 파일의 행을 만들지 못했습니다."[:500])
                     continue
                 yield record

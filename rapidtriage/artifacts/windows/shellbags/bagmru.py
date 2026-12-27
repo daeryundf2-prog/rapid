@@ -215,7 +215,7 @@ def iter_bagmru_entries(
             for name, value in sorted(slot_values.items(), key=lambda item: int(item[0]))
             if name not in child_slots
         ]
-        # Keep a dangling reference in the inventory even when there is no value to name a folder.
+        # WHY: a dangling reference is evidence even when there is no value to name a folder, so it stays in the inventory.
         slots.extend((name, None, None) for name in conflicts if name not in child_slots and name not in slot_values)
         children = []
         for slot_name, child, item_value in slots:

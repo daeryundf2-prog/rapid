@@ -158,13 +158,13 @@ def sqlite_freelist_deleted_table_rows(
     except OSError:
         return []
     anomalies = [str(item) for item in freelist_profile.get("anomalies", []) if item != "freelist-trunk-preview-limit-reached"]
-    # Freed pages the chain names beyond the leaf limit (a trunk itself is a freed page that was read).
+    # WHY: in the SQLite freelist a trunk itself is a freed page that was read, so only leaves beyond the limit are cut.
     leaf_cut = 0
     for trunk in trunk_pages:
         if isinstance(trunk, dict) and "freelist-leaf-count-exceeds-page" not in trunk.get("anomalies", []):
             leaf_cut += int(trunk.get("leaf_pointer_count") or 0) - len(trunk.get("leaf_pages_preview", []) or [])
     remaining = int(freelist_profile.get("total_freelist_pages") or 0) - len(trunk_pages) - len(leaf_pages) - leaf_cut
-    # WHY: only the trunk limit stops the chain early on purpose; else the pages the header counts beyond the chain are
+    # WHY: only the trunk limit stops the SQLite chain early on purpose; else the pages the header counts beyond the chain are
     # lost to damage (a wrong header count, a loop, a page out of range), which is no reading limit.
     stopped_by_limit = "freelist-trunk-preview-limit-reached" in freelist_profile.get("anomalies", [])
     unreachable = 0 if stopped_by_limit else max(0, remaining)

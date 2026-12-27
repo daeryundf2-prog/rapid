@@ -159,7 +159,7 @@ def _index_documents(
     sources[str(docs_path)] = source_signature(docs_path)
     bodies = DocumentBodies(case_db, summary)
     locate = evidence_locator(summary)
-    imported = -1  # the case DB import skips an invalid row
+    imported = -1  # WHY: the case DB import skips an invalid evidence row
     for index, row in enumerate(iter_array_items(docs_path, "candidates")):
         if index % CANCEL_EVERY_ROWS == 0:
             hooks.check_cancel()

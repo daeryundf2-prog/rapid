@@ -226,7 +226,7 @@ def _plan_evidence_delta(
         delta.get("scope_paths") or [],
     )
     if skipped := scope_manifest.get("skipped"):
-        # WHY: the files stage of the delta never sees a file that could not be copied, and the merge drops its earlier row
+        # WHY: the files stage of the delta never sees evidence that could not be copied, and the merge drops its earlier row
         # as changed; a first run lists it from its folder entry, so this run collects everything again.
         shutil.rmtree(scope_manifest["scope_root"], ignore_errors=True)
         reasons = ", ".join(f"{reason} {count}" for reason, count in sorted(Counter(str(row["reason"]) for row in skipped).items()))

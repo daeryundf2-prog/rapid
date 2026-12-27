@@ -46,7 +46,7 @@ class WindowsShellbagsProvider:
             if not _is_bagmru_key(str(record.details.get("key") or "")):
                 continue
             if record.artifact_type == "registry-user-activity" and row is not None:
-                # The activity row of a key follows its key row.
+                # WHY: the export yields the activity artifact of a key right after its key row.
                 row.details["user_activity"] = {name: value for name, value in record.details.items() if name not in row.details}
                 continue
             if row is not None:

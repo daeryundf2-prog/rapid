@@ -108,7 +108,7 @@ class ParallelTextIndex:
 
     def _index(self, path: Path) -> None:
         """Thread body. After a failure it still takes rows, so :meth:`add` never waits for a dead worker."""
-        # Each worker gets one sentinel. Its iterator stays exhausted if finalizing the index fails.
+        # WHY: each worker of the evidence index gets one sentinel; its iterator stays exhausted if finalizing the index fails.
         batches = iter(self._rows.get, None)
         try:
             self._index_rows(path, batches)

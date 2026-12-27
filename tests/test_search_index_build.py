@@ -233,13 +233,14 @@ class SearchIndexMutationTests(unittest.TestCase):
             p.write_text(text, encoding="utf-8")
         CaseDatabase(self.run_dir / "rapidtriage-case.db").import_run_output(self.summary, case_id="notes", hash_files=False)
         for p in paths:
-            p.unlink()  # Only a correctly bound stored body can answer.
+            p.unlink()  # WHY: with the evidence file gone, only a correctly bound stored body can answer.
         build_search_index(self.run_dir, self.summary)
         with closing(sqlite3.connect(self.index)) as db:
             for pos, text in enumerate(texts, 1):
                 self.assertEqual(db.execute("SELECT locator FROM search_doc WHERE text LIKE ?", (f"%{text}%",)).fetchall(),
                                  [(f"/candidates/{pos}",)])
-        # An older case DB has no candidate locator: the place among the imported rows binds the body while the docs output is the one read.
+        # WHY: an older case DB has no candidate locator: the place among the imported evidence rows binds the body while the docs output
+        # is the one read.
         with closing(sqlite3.connect(self.run_dir / "rapidtriage-case.db")) as db:
             db.execute("UPDATE indexed_document SET candidate_locator = NULL")
             db.commit()

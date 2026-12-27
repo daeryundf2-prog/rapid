@@ -455,7 +455,7 @@ def artifact_kind_pages(
                     records = jsonl_records_path(payload, path)
                     if len(wanted_kinds) == 1 or records is None or exc.filename != str(records):
                         raise
-                    # A stored preview has no verified JSONL positions; keep it apart from citable rows.
+                    # WHY: a stored preview has no verified JSONL positions; keep it apart from citable rows.
                     pages[kind] = {
                         **payload, "artifacts": [], "preview": payload.get("artifacts") or [], "records_status": "missing-record-stream",
                         "pagination": {"offset": decode_pagination_cursor(cursor) if cursor else offset, "limit": limit,

@@ -157,7 +157,7 @@ def summary_problem_items(summary: Mapping[str, object]) -> list[dict[str, Any]]
     for check in failure_checks(summary):
         level = _level(check.get("level"))
         kind = str(check.get("id") or "").removeprefix(PARSER_CHECK)
-        # WHY: the files step says the same with its counts.
+        # WHY: the files step says the same of the unread evidence with its counts.
         if level not in ("error", "warning") or check.get("id") == "files-readable" or f"artifacts-{kind}" in unread and str(check.get("id")).startswith(PARSER_CHECK):
             continue
         detail = detail_text(check.get("detail"))

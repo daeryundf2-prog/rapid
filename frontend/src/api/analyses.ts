@@ -144,7 +144,7 @@ export interface AnalysisRowsQuery {
   /** 특이사항 filters (`flag=` repeated, `flag_grade=`). */
   flags?: string[];
   flagGrade?: string;
-  /** Exact `details` filters (`source=` / `signature_kind=` / `recovery_method=` / `deletion_state=` / `in_use=`, repeated). */
+  /** WHY: exact artifact `details` filters (`source=` / `signature_kind=` / `recovery_method=` / `deletion_state=` / `in_use=`, repeated). */
   detailFilters?: Record<string, string[]>;
 }
 

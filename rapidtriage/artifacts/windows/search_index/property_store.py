@@ -38,7 +38,7 @@ UNREPLAYED_LOG_KO = "색인이 정상 종료되지 않았고 트랜잭션 로그
 NO_PROPERTY_TABLE_KO = "속성 표 없음"
 DAMAGED_PAGE_KO = "체크섬이 맞지 않는 색인 페이지에서 읽은 값이 있습니다. 이 행의 값이 틀릴 수 있습니다."
 PROGRESS_EVERY = 20_000
-# The properties that decide whether an item gets a row, and whether the evidence holds it as a file or a folder.
+# WHY: these properties decide whether an item gets a row, and whether the evidence holds it as a file or a folder.
 SELECTOR_PROPERTIES = frozenset({"System_FileAttributes", "System_ItemUrl", "System_Kind", "System_MIMEType"})
 _ESE_ID_COLUMNS = ("DocID", "WorkID")
 _COLUMN_NUMBER = re.compile(r"^\d+F?-")

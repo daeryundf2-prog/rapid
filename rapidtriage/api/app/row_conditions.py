@@ -467,7 +467,7 @@ def row_content_types(row: Mapping[str, object], collection: str) -> set[str]:
     details = _details(row)
     artifact_type = str(row.get("artifact_type") or details.get("artifact_type") or "").lower()
     target = ""
-    # An iOS backup row points at Manifest.db; the listed file is its ``relative_path``.
+    # WHY: an iOS backup row points at Manifest.db; the listed evidence file is its ``relative_path``.
     target_keys = ("relative_path",) if artifact_type == "ios-backup-file" else TARGET_PATH_KEYS
     for key in target_keys:
         value = details.get(key)
@@ -705,7 +705,7 @@ class RowConditions:
     time_to: dt.datetime | None = None
     # Exclusive end: ``time_to`` + the unit it was written to (:func:`bound_unit`); None = open.
     time_until: dt.datetime | None = None
-    # 100 ns steps behind ``time_from`` / ``time_until``, which hold microseconds.
+    # WHY: evidence timestamps have 100 ns steps, but ``time_from`` / ``time_until`` hold microseconds; these are the steps behind them.
     from_tenth: int = 0
     until_tenth: int = 0
     weekdays: frozenset[int] | None = None

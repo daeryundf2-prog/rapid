@@ -58,7 +58,7 @@ class BackupCollectionTests(unittest.TestCase):
         if not other.exists():
             other.write_bytes(plistlib.dumps({"Device Name": "Other"}))
         entries = [root / "Info.plist", other, root / "Status.plist"]
-        # A case-insensitive host cannot itself enumerate both names of a case-sensitive backup.
+        # WHY: a case-insensitive host cannot itself enumerate both names of a case-sensitive evidence backup.
         with patch.object(Path, "glob", return_value=iter(entries)):
             profile = build_ios_backup_root_profile(root / "Manifest.db", [], {"opened_readonly": True})
         self.assertCountEqual(profile["required_files"]["Info.plist"]["candidate_paths"], [str(p) for p in entries[:2]])

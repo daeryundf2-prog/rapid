@@ -77,7 +77,7 @@ class DeclaredBoundsTests(unittest.TestCase):
             shifted = bytearray(good[:4096] + bytes(added) + good[4096:])
             with self.subTest(added=added):
                 self.assertEqual([int(row["record_id"]) for row in collect(bytes(shifted))["eventlog-event"]], list(range(1, number)))
-            # The size at the end of a record is damaged: what is behind it still shows where it ends.
+            # WHY: the size at the end of a record is damaged: the bytes behind it still show where it ends.
             crossing = shifted.rfind(b"**\0\0", 0, 4096 + CHUNK_SIZE)
             size = struct.unpack_from("<I", shifted, crossing + 4)[0]
             self.assertGreater(crossing + size, 4096 + CHUNK_SIZE)

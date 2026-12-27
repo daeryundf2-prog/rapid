@@ -222,7 +222,7 @@ def build_logon_session_record(
     )
     risk_flags = logon_session_risk_flags(logon_type, source_ip, event_ids)
     if not events:
-        # WHY: a record of a log with a damaged file header may be live, so its session is not called a recovered one.
+        # WHY: a record of an EVTX log with a damaged file header may be live, so its session is not called a recovered one.
         unknown = any(item.get("evtx_record_state") == EVTX_RECORD_STATE_UNKNOWN for item in candidates)
         session_status = "activity-unknown-records-only" if unknown else "recovery-candidates-only"
         risk_flags.append(session_status)

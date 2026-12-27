@@ -265,7 +265,7 @@ def _carve_sources(
             "candidate_cap_reached": cap_reached or tally.candidates >= options.max_candidates,
             "kind_counts": dict(tally.kind_counts),
             "status_counts": dict(tally.status_counts),
-            # Candidates by the state of the source they lie in: a picture in a document is not from free space.
+            # WHY: a picture carved out of a document is not evidence from free space, so candidates are counted by the state of their source.
             "deletion_state_counts": dict(tally.deletion_state_counts),
             "search_coverage": (
                 "partial" if partly_searched_count or cap_reached or skipped or rejection_capped else "complete"

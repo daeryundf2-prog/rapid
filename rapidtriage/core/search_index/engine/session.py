@@ -37,7 +37,7 @@ from .wall_clocks import undecided_count_sql
 TOTAL_CAP = 1_000_000
 GRACE_SECONDS = QUERY_GRACE_SECONDS
 PROGRESS_OPCODES = 20_000
-REGEX_FETCH = 16  # A document row holds its whole text, up to 50 MB.
+REGEX_FETCH = 16  # WHY: a document row holds its whole evidence text, up to 50 MB.
 REGEX_CHECK_ROWS = 64
 UNDECIDED_COUNT_MAX = 10_000
 UNDECIDED_COUNT_SECONDS = 0.5

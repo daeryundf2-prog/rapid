@@ -31,7 +31,7 @@ class NameLookupTests(unittest.TestCase):
             return [tree.presence(f"C:\\Users\\kim\\Desktop\\{name}", folder=False).state for name in names]
 
     def entry(self, name: str) -> SimpleNamespace:
-        # The host of the tests may fold case itself, so two names that differ in case are made up here.
+        # WHY: the host of the tests may fold case itself, so two evidence names that differ in case are made up here.
         return SimpleNamespace(name=name, path=str(self.root / name), is_dir=lambda follow_symlinks: False)
 
     def test_names_that_differ_in_case_are_told_apart(self) -> None:

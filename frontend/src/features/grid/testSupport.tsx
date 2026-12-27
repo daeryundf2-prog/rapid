@@ -23,7 +23,6 @@ export function jsonResponse(body: unknown, status = 200): Response {
   });
 }
 
-/** The `cross_kind` part of an answer that holds every match of several kinds. */
 export function crossKindOf(byKind: Record<string, { artifacts: Array<{ record_index: number }> }>) {
   const order = Object.entries(byKind).flatMap(([kind, page]) =>
     page.artifacts.map((row) => [kind, row.record_index]),

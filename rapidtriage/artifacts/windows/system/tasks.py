@@ -86,7 +86,7 @@ def collect_task_scheduler(root: Path) -> Iterable[ArtifactRecord]:
             xml_root = safe_xml_parse(path).getroot()
         except OSError as exc:
             record = unreadable_source_record(PROVIDER_NAME, path, exc)
-            # WHY: the file is there; TaskCache comparison must not call it missing.
+            # WHY: the task file is in the evidence; the TaskCache comparison must not call it missing.
             record.details["task_uri"] = path_uri
             yield record
             continue
@@ -116,7 +116,7 @@ def collect_task_scheduler(root: Path) -> Iterable[ArtifactRecord]:
         sole = principal_details[0] if len(principal_details) == 1 else {}
         principal = next((item for item in principal_details if item["id"] == context), sole)
         temporal_profile = task_temporal_profile(xml_root, stat_result.st_mtime, trigger_details)
-        # WHY: every action runs; an Exec appended after a benign one is judged as the first is.
+        # WHY: every action of the task artifact runs; an Exec appended after a benign one is judged as the first is.
         risk_flags = unique_preserve_order([
             flag
             for action in ([item for item in action_details if item["command"]] or [primary_action])

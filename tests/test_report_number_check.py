@@ -54,7 +54,7 @@ class ReportNumberCheckTest(unittest.TestCase):
 
     def test_a_rounded_size_that_does_not_fit_its_bytes_fails(self):
         result = check_report_numbers(report().replace("2.3 KB (2,400바이트)", "2.9 KB (2,400바이트)"), RECORDS)
-        # The item table and the hash list both state it.
+        # WHY: the evidence item table and the hash list both state the size.
         self.assertEqual((result["verdict"], len(result["mismatches"])), ("failed", 2))
 
     def test_a_report_delivered_in_the_earlier_layout_is_still_checked(self):

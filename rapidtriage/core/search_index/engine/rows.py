@@ -17,7 +17,7 @@ from ..textutil import ms_to_iso
 SNIPPET_BEFORE = 80
 SNIPPET_AFTER = 200
 MAX_MARKS = 20
-# A snippet is one line: a line feed and a record separator of the evidence text show as spaces.
+# WHY: a snippet is one line: a line feed and a record separator of the evidence text show as spaces.
 _LINE_ENDS = str.maketrans("\n\x1e", "  ")
 
 

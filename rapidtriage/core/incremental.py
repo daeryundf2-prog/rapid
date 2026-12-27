@@ -191,7 +191,7 @@ def build_evidence_delta(
 
     added = sorted(path for path in current_files if path not in previous_files)
     removed = sorted(path for path in previous_files if path not in current_files)
-    # WHY: a folder that could not be listed now hides its files; they are not known to be removed, and their rows can
+    # WHY: an evidence folder that could not be listed now hides its files; they are not known to be removed, and their rows can
     # neither be reused nor dropped, so the run collects everything again as a first run would.
     listing = current_fingerprint.get("listing")
     unlisted_dirs = sorted(str(path) for path in (listing.get("unreadable_directories") if isinstance(listing, Mapping) else None) or [])
@@ -254,7 +254,7 @@ def build_evidence_delta(
         },
         "added": added,
         "removed": removed,
-        # Files of the earlier run below a folder this run could not list: present or removed is not known.
+        # WHY: whether evidence files of the earlier run below a folder this run could not list are present or removed is not known.
         "unlisted": unlisted,
         "unlisted_directories": unlisted_dirs,
         "changed": changed,
@@ -715,7 +715,7 @@ def merge_delta_files_payload(
     summary["raw_candidate_count"] = reused_count + recollected_count
     summary["category_counts"] = dict(category_counts)
     summary["scanned_file_count"] = delta_scanned + len(delta.unchanged)
-    # As in a full scan: only filesystem times are the evidence's; those of the copies have their own range.
+    # WHY: as in a full scan, only filesystem times are the evidence's; those of the copies have their own range.
     summary["newest_modified_at"] = max(times["fs_modified_at"], default=None)
     summary["oldest_modified_at"] = min(times["fs_modified_at"], default=None)
     summary["source_file_mtime_range"] = {

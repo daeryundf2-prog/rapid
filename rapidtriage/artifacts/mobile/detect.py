@@ -27,7 +27,7 @@ from .constants import (
 from .helpers import is_whatsapp_jid, mobile_artifact_goal
 
 _HINT_WORD_RE = re.compile(r"[^0-9a-z]+")
-# The section of a structured export a row was read from, when the section says what the row is (see loaders).
+# WHY: the section of a structured export is part of a row's provenance when it says what the row is (see loaders).
 EXPORT_SECTION_KEY = "export.section"
 ACCOUNT_SECTION = "personal_information"
 

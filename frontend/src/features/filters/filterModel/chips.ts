@@ -81,7 +81,7 @@ export const RECOVERY_METHOD_LABELS: Readonly<Record<string, string>> = {
   rejected: "거부됨(오탐)",
 };
 
-/** Korean readings of the carve rows' `details.deletion_state`: where the bytes of the match lie. */
+/** WHY: the carve rows' `details.deletion_state` says where the bytes of the match lie; these are its Korean readings. */
 export const CARVED_FROM_LABELS: Readonly<Record<string, string>> = {
   allocated: "삭제되지 않은 파일 안",
   deleted: "삭제된 파일 안",

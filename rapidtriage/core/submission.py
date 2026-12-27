@@ -110,7 +110,7 @@ def build_submission_manifest(
             continue
         folder = source_path.is_dir()
         if folder and str(reference_payload.get("command") or "") in {"files", "docs"}:
-            # The rows of these outputs are files: a folder of that name is not the marked evidence.
+            # WHY: the rows of these outputs are files: a folder of that name is not the marked evidence.
             skipped.append(build_skip(bookmark, path=source_path, reason="file-became-folder"))
             continue
         if not folder and not source_path.is_file():
@@ -405,7 +405,7 @@ def document_row_beside(reference: Mapping[str, object], path: str, cache: dict[
     return cache[key].get(path)  # type: ignore[attr-defined]
 
 
-# WHY: only these collectors keep a damaged file as a row of its own type instead of a read error.
+# WHY: only these collectors keep a damaged evidence file as a row of its own type instead of a read error.
 _COLLECTORS_BY_SUFFIX = {
     **dict.fromkeys((".jpg", ".jpeg", ".png", ".gif", ".bmp", ".tif", ".tiff", ".webp", ".heic", ".heif"), "media-image"),
     ".lnk": "recent-files",
@@ -467,7 +467,7 @@ def recorded_file_times(reference: Mapping[str, object], source_path: Path, cach
             # filesystem-origin row took them from the original's own stat timestamp.
             original_origin = "filesystem" if subject == "original-filesystem" else "listing"
     elif row is not None and isinstance(row_path, str):
-        # An item inside another file (a member of a ZIP, a mail): only the loss of the file that holds it bears on the item.
+        # WHY: for evidence inside another file (a member of a ZIP, a mail) only the loss of the file that holds it bears on the item.
         holder = _file_row_beside(reference, row_path.partition(ARCHIVED_SOURCE_SEPARATOR)[0], cache)
         if holder is not None and Path(str(holder["path"])).name == source_path.name:
             deletion = recorded_incomplete_copy(holder)

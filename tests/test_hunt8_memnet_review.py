@@ -26,7 +26,7 @@ class RuleDateZoneTests(unittest.TestCase):
     def test_mail_time_of_unknown_zone_does_not_match_a_dated_rule(self) -> None:
         details = {"sent_at": "2024-03-01T23:30:00", "sent_at_timezone": "local-unknown"}
         self.assertEqual(self.matched("email-message", details, {"after": "2024-03-01T20:00:00+00:00"}), ["undated"])
-        # The declared zone of sent_at is "" (undetermined) even without the row label.
+        # WHY: the declared zone of the sent_at timestamp is "" (undetermined) even without the row label.
         self.assertEqual(self.matched("email-message", {"sent_at": "2024-03-01T23:30:00"}, {"after": "2024-03-01T20:00:00+00:00"}), ["undated"])
 
     def test_mail_time_with_offset_matches(self) -> None:
@@ -69,7 +69,7 @@ class TextFeedRangeTests(unittest.TestCase):
             with self.subTest(value=value):
                 self.assertIsNone(matched_on(value))
         self.assertEqual(matched_on("45.33.32.156"), "cidr-range")
-        # An address listed by itself is kept: the analyst named that host.
+        # WHY: an address listed by itself still matches the evidence: the analyst named that host.
         self.assertEqual(matched_on("10.1.2.3"), "exact")
         self.assertEqual((source["indicator_count"], source["skipped_range_count"]), (2, 5))
         self.assertEqual(source["skipped_range_samples"], ["10.0.0.0/8", "172.16.0.0/12", "192.168.0.0/16", "0.0.0.0/0", "fc00::/7"])
@@ -161,14 +161,14 @@ class ChatLinkLabelTests(unittest.TestCase):
 
         text = "<https://en.wikipedia.org/wiki/Foo_(bar)|Foo> and https://example.org/a_(b)|c"
         start = text.index("https")
-        # The worker (scan.rs) ends a labelled URL at "(", as URL_RE does.
+        # WHY: the worker (scan.rs) ends the byte span of a labelled URL at "(", as URL_RE does.
         rust_spans = [(0, start, text.index("(")), (0, text.index("https://example"), text.index("(b)"))]
         for spans in (None, rust_spans):
             with self.subTest(spans=spans):
                 accumulator: dict = {}
                 collect_indicators_from_text(text, accumulator, source={}, max_sources_per_indicator=5, rejections=Counter(), spans=spans)
                 urls = sorted(value for kind, value in accumulator if kind == "url")
-                # Without "<" before it, "|" stays part of the URL as before.
+                # WHY: without "<" before it, "|" stays part of the URL in the evidence as before.
                 self.assertEqual(urls, ["https://en.wikipedia.org/wiki/foo_(bar)", "https://example.org/a_(b)|c"])
 
 

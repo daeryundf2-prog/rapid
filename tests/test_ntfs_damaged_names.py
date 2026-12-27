@@ -88,7 +88,7 @@ class MftRowTests(unittest.TestCase):
                 for n in range(24, 40)
             ]
             blob = bytearray(synth.build_mft(specs))
-            struct.pack_into("<I", blob, 30 * 1024 + 0x1C, 4096)  # the allocated length of record 30; its second sector is lost
+            struct.pack_into("<I", blob, 30 * 1024 + 0x1C, 4096)  # WHY: the allocated length of record 30 in bytes; its second sector is lost
             with self.subTest(lost_parent=lost_parent), tempfile.TemporaryDirectory() as tmp:
                 Path(tmp, "$MFT").write_bytes(bytes(blob[: 30 * 1024 + 512] + blob[31 * 1024 :]))
                 rows = [row.details for row in filesystem.WindowsFilesystemProvider().collect(Path(tmp)) if row.artifact_type == "mft-record"]

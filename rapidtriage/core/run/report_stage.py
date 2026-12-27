@@ -198,7 +198,7 @@ def run_report_stage(
     # WHY: function-local, because the report reads the plan of this package to word what the artifact steps left out.
     from ..run_report import build_run_report
 
-    # WHY: a --resume writes the report again over the finished one; a write cut by a full disk keeps the earlier report.
+    # WHY: a --resume writes the report again over the finished one; a write cut by a full disk keeps the earlier report's bytes.
     write_text_atomic(
         paths.report,
         build_run_report(

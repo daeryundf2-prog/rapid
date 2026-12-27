@@ -417,7 +417,7 @@ class ReviewRegressionTests(unittest.TestCase):
             root = Path(temp)
             store = root.joinpath("Users", "u", *fx.ROAMING, "Slack", "IndexedDB", "test.leveldb")
             message = b'{"id":"m","text":"ok","user":"U","channel":"C"}'
-            # Visit the newest value first; the tombstone is in a different file.
+            # WHY: the newest value is visited first; the tombstone is in a different evidence file.
             for name, seq, value in (("1", 3, message), ("2", 1, message), ("3", 2, None), ("4", 3, message)):
                 fx.write(store / f"{name}.log", fx.leveldb_log([fx.write_batch(seq, [(b"k", value)])]))
             rows = [details(r) for r in by_app(collect(root), "slack", "chat-message")]

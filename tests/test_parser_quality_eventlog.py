@@ -830,7 +830,7 @@ class SlackAndRangeTests(unittest.TestCase):
         recovered = next(item for item in events if item["evtx_record_state"] == "slack-recovered")
         self.assertEqual(recovered["user_name"], "deleted-user")
 
-        # A damaged file signature hides which chunks are active, not which records of a chunk are slack.
+        # WHY: a damaged EVTX file signature hides which chunks are active, not which records of a chunk are slack.
         with tempfile.TemporaryDirectory() as tmp:
             path = write_evtx(Path(tmp) / "Security.evtx", writer)
             data = bytearray(path.read_bytes())

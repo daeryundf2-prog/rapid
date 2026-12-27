@@ -170,7 +170,7 @@ def parse_minidump_system_info(data: bytes | mmap.mmap, rva: int) -> dict[str, o
 
 def parse_minidump_misc_info(data: bytes | mmap.mmap, size: int, rva: int) -> dict[str, object]:
     if size < 24 or rva + 24 > len(data):
-        # WHY: the process ID and creation time are lost; raised so that the stream is named as unreadable.
+        # WHY: the process ID and creation timestamp are lost; raised so that the stream is named as unreadable.
         raise struct.error(f"MiscInfo stream of {size} bytes at {rva} is not in the {len(data)}-byte dump")
     _size, flags, pid, create_time, user_time, kernel_time = struct.unpack_from("<IIIIII", data, rva)
     info: dict[str, object] = {"flags": f"0x{flags:x}"}

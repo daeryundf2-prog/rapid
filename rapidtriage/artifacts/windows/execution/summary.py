@@ -226,7 +226,7 @@ def execution_group_correlation_status(signal_types: Sequence[str]) -> str:
     signals = independent_signals(signal_types)
     if len(signals) >= 2 and signals & {"bam-entry", "powershell-history-command", "srum"}:
         return "multi-signal-corroborated"
-    # WHY: two representations of a registry signal still need review, but tables from one SRUDB.dat are one source.
+    # WHY: two representations of a registry signal still need review, but tables from one SRUDB.dat are one source of evidence.
     if len(_signal_types_by_source(signal_types)) >= 2:
         return "multi-signal-review-required"
     return "single-signal-correlation-required"

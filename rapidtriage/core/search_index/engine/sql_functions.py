@@ -96,7 +96,7 @@ def sx_data(text: object, data_lines: object, name: object, value: object, prefi
     wanted = fold(value)
     lines = text.split("\n")
     for number in str(data_lines).split(","):
-        if int(number) >= len(lines):  # the row text was cut before this pair
+        if int(number) >= len(lines):  # WHY: the evidence text of the row was cut before this pair
             break
         key, sep, rest = lines[int(number)].partition("=")
         if not sep or fold(key) != wanted_name:

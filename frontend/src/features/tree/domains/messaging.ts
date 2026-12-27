@@ -174,7 +174,7 @@ export const MESSAGING_DOMAIN: DomainDef = {
         { id: "msg-contacts", label: "메일 연락처(Outlook)", target: a("email", ["contact"]) },
         { id: "msg-calendar", label: "일정(Outlook·ICS)", target: a("email", ["calendar-event"]) },
         {
-          // The item itself could not be read; the folder's table still names it.
+          // WHY: the item itself could not be read; the folder's table is the evidence that still names it.
           id: "msg-email-listed-only",
           label: "폴더 목록에만 남은 항목(PST/OST)",
           target: a("email", ["outlook-contents-table-entry"]),

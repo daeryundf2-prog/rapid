@@ -149,7 +149,7 @@ class MailInZipTests(unittest.TestCase):
         for subtype, disposition, name, in_attachment in (
             ("plain", None, None, False), ("html", None, None, False),
             ("plain", "inline", None, False), ("html", "inline", None, False),
-            ("plain", None, "message.txt", False),  # A name on the sole body is not another file.
+            ("plain", None, "message.txt", False),  # WHY: a name on the sole body is not evidence of another file.
             ("plain", "attachment", "note.txt", True), ("html", "attachment", "note.html", True),
         ):
             with self.subTest(subtype=subtype, disposition=disposition, name=name):

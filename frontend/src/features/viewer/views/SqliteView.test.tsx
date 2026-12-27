@@ -160,7 +160,7 @@ describe("SqliteView", () => {
     const intact = await show({ header: { checksum_valid: true }, frames: [frame(1, true)] });
     expect(intact.text).not.toContain("체크섬이 맞지 않");
     expect(intact.text).not.toContain("끝나지 않은 쓰기");
-    // File format 4.4: a valid frame after the last commit frame belongs to a write that never committed.
+    // WHY: SQLite file format 4.4: a valid frame after the last commit frame belongs to a write that never committed.
     const unfinished = await show({
       header: { checksum_valid: true },
       frames: [

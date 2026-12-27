@@ -632,7 +632,7 @@ def build_ios_backup_parser_manifest(
         "source_index": source_index,
         "source_path": str(source_path.resolve()),
         "source_sha256": source_hashes.get("sha256", ""),
-        # The hash above is of Manifest.db alone; rows of its WAL need the files read together.
+        # WHY: the digest above is of Manifest.db alone; rows of its WAL need the files read together.
         **({"source_snapshot": details["source_snapshot"]} if details.get("source_snapshot") else {}),
         "source_record_id": source_record_id(details, source_index),
         "source_viewer_locator": {

@@ -45,7 +45,7 @@ def shortcut_location(path: Path, user_root: Path) -> str:
         return "office-recent"
     relative = "\\" + str(local).replace("/", "\\").lower()
     if relative.startswith("\\" + "\\".join(RECENT_ROOT).lower() + "\\"):
-        return "other-profile"  # a nested archive, not a second system shortcut directory
+        return "other-profile"  # WHY: a nested evidence archive is not a second system shortcut directory
     for marker, label in SHORTCUT_LOCATION_MARKERS:
         if marker in relative:
             return label

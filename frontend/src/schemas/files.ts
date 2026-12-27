@@ -56,9 +56,6 @@ source_file_mtime_range?: {
 [k: string]: unknown | undefined
 }
 excluded_file_count?: number
-/**
- * Folders and files the walk could not open (at most 200); exclusion_reason_counts has their number.
- */
 unread_paths?: string[]
 exclusion_reason_counts?: {
 [k: string]: unknown | undefined
@@ -95,9 +92,6 @@ inventory_note?: (string | null)
 }
 candidates: {
 name_invalid_unicode?: true
-/**
- * --resume: whether this row was kept from the earlier run or collected again, and why
- */
 incremental_reuse?: {
 [k: string]: unknown | undefined
 }
@@ -264,9 +258,6 @@ file_exclusions?: {
 [k: string]: unknown | undefined
 }
 inventory?: (unknown[] | null)
-/**
- * --resume: rows kept from the earlier run and rows collected again from the changed evidence
- */
 incremental_delta?: {
 [k: string]: unknown | undefined
 }

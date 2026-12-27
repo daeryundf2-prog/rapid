@@ -31,7 +31,8 @@ PAGE_TYPE = "windows-search-indexed-page"
 NOTE_TYPE = "windows-search-indexed-note"
 _DRIVE_URL = re.compile(r"^file:/*([A-Za-z]:)(.*)$", re.IGNORECASE | re.DOTALL)
 _SHARE_URL = re.compile(r"^(?:file://|csc://\{[^}]*\}/)([^/].*)$", re.IGNORECASE | re.DOTALL)
-# WHY: the per-user stores (``csc://{SID}/...``) begin with the SID of their user; in a file name the text says nothing.
+# WHY: in the URL format of the per-user stores (``csc://{SID}/...``) the SID is that of their user; in a file name the text
+# says nothing.
 _STORE_SID = re.compile(r"^(?!file:)[a-z0-9]+://\{(S-1-[\d-]+)\}", re.IGNORECASE)
 _DIRECTORY = 0x10
 _UNSET_YEAR = "1601-"

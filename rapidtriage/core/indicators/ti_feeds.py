@@ -198,7 +198,7 @@ def read_ti_text(path: Path) -> tuple[list[dict[str, object]], list[str]]:
             continue
         rows.append({"value": words[0], "source": path.name})
         if len(words) > 1:
-            # WHY: a description after the value ("phish.example impersonates paypal.com") names hosts that are not
+            # WHY: a description after the value ("phish.example impersonates paypal.com") names hosts that are not evidence of
             # the listed indicator; loaded, paypal.com would be a malicious feed value. It is counted, not loaded.
             ignored.append(text[len(words[0]) :].strip())
     return rows, ignored
@@ -218,7 +218,7 @@ def lookup_ti_enrichment(
         if host:
             keys.append(("domain", host.lower(), "url-host-domain"))
     if indicator_type == "ip" and classify_indicator("ip", value) == "global":
-        # WHY: like rules, a range never matches a private, reserved or other non-global address.
+        # WHY: like rules, a range never matches a private, reserved or other non-global address of the evidence.
         keys.extend(("cidr", network, "cidr-range") for network in enclosing_networks(value))
     hits = [(enrichment[(feed_type, feed_value)], matched_on) for feed_type, feed_value, matched_on in keys if (feed_type, feed_value) in enrichment]
     if not hits:

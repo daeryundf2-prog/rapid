@@ -40,7 +40,7 @@ PARSER_VERSION = "linux-system-v4"
 SKIP_USERS = {"daemon", "nobody", "sync", "shutdown", "halt", "mail", "news", "uucp", "operator", "games"}
 MAX_TEXT_BYTES = 16 * 1024 * 1024
 MAX_LOG_LINES = 100_000
-# WHY: a compressed rotated log is unpacked to its end to keep its newest lines; this bounds a damaged or hostile file.
+# WHY: a compressed rotated log is unpacked to its end to keep its newest lines; this bounds a damaged or hostile evidence file.
 MAX_UNPACKED_LOG_BYTES = 64 * MAX_TEXT_BYTES
 COMPRESSED_SUFFIXES = (".gz", ".bz2", ".xz", ".zst", ".lz4", ".Z")
 AUDIT_TIME = re.compile(r"audit\((\d{9,11})\.\d+:")
@@ -488,7 +488,7 @@ def parse_authorized_key(line: str) -> dict[str, object]:
     key_type, options, comment = (str(parsed[name]) for name in ("key_type", "options", "key_comment"))
     if not key_type:
         return {"key_type": "", "key_comment": "", "options": "", "key_sha256": "", "fingerprint_sha256": "", "raw_preview": line[:240]}
-    # WHY: the key type can also stand inside an option (command="…/ssh-ed25519-audit"); take the field after the type.
+    # WHY: the key type can also stand inside an option (command="…/ssh-ed25519-audit"); the key bytes are the field after the type.
     parts = KEY_LINE_FIELD.findall(line)
     blob = b64_blob(parts[parts.index(key_type) + 1])
     return {
@@ -1392,7 +1392,7 @@ def hashed_log_lines(path: Path, *, provider: str = "linux-system-artifacts") ->
             tail = TailBuffer(MAX_TEXT_BYTES)
             with source.open() as raw, opener(raw) as stream:
                 try:
-                    # WHY: read1() hands over what is unpacked before it raises, so a damaged end costs no line before it.
+                    # WHY: read1() hands over what is unpacked before it raises, so a damaged end costs no evidence line before it.
                     while chunk := stream.read1(65536):
                         room = MAX_UNPACKED_LOG_BYTES - tail.size
                         tail.add(chunk[:room])

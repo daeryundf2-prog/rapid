@@ -104,7 +104,7 @@ def registry_hive_coverage(completeness: Mapping[str, object], include_key_tree:
     if not include_key_tree:
         return "native-hive-inventory", 0.72 if status == "complete" else 0.5, "not-run"
     if status == "incomplete":
-        # An unread rest of a bin hides deleted cells only; the live keys are read by their references.
+        # WHY: unread bytes of a bin hide deleted cells only; the live keys are read by their references.
         only_cells = all(loss["kind"] == "cell-walk-break" for loss in completeness["loss_locations"])
         return "native-hive-partial-walk", 0.5, "walked" if only_cells else "partial"
     return "native-hive-full-walk", 0.9, "walked"

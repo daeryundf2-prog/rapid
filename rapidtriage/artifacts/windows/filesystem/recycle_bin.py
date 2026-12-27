@@ -166,7 +166,8 @@ def _index_files(root: Path) -> Iterator[_Index]:
     folders = (root,) if bin_only else sorted((path for path in iter_evidence_paths(root, RECYCLE_BIN_PATTERN) if path.is_dir()), key=lambda item: str(item).lower())
     for folder in folders:
         for path in sorted(iter_evidence_paths(folder, "$I*"), key=lambda item: str(item).lower()):
-            # WHY: Windows keeps an index beside its $R in the folder of the user; one inside a recycled folder is a file of that folder.
+            # WHY: Windows keeps an index beside its $R in the folder of the user; in the evidence, one inside a recycled folder is a file
+            # of that folder.
             if folder not in (path.parent, path.parent.parent):
                 continue
             record = None if bin_only else deleted_record_of(path)
@@ -210,7 +211,7 @@ def collect_recycle_bin_artifacts(root: Path, notes: list[str] | None = None) ->
         parsed = parse_recycle_bin_i_file(metadata_path)
         observed_copy = None
         if index.deleted and deleted_content(metadata_path) == CONTENT_REUSED:
-            # These bytes are readable, but belong to the new occupant rather than this $I record.
+            # WHY: these bytes are readable, but belong to the new occupant rather than this $I record.
             observed_copy = parsed
             parsed = {
                 "metadata_status": "unreadable", "metadata_issue": "index-storage-reused",
@@ -220,7 +221,7 @@ def collect_recycle_bin_artifacts(root: Path, notes: list[str] | None = None) ->
         metadata_status = str(parsed["metadata_status"])
         metadata_complete = metadata_status == "parsed"
         if metadata_status == "unreadable" and not index.deleted:
-            # WHY: without its $I the entry has no deletion time, so no event of the timeline shows that it exists.
+            # WHY: without its $I the entry has no deletion time, so the timeline holds no evidence that it exists.
             yield _unread_index_record(metadata_path)
         # A recycled folder's $R is a directory: it is the payload (its tree),
         # not a missing file, and it has no file hash of its own.
@@ -407,7 +408,7 @@ def recycle_bin_sibling_index(directory: Path) -> _Siblings:
         for entry in directory.iterdir():
             entries.append(entry)
     except FileNotFoundError:
-        pass  # a volume without recovered files has no deleted-record folder
+        pass  # WHY: an evidence volume without recovered files has no deleted-record folder
     except OSError:
         complete = False
     index: dict[str, list[Path]] = {}

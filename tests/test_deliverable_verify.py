@@ -130,7 +130,7 @@ class BundleVerifyTests(_Sandbox):
         replace = os.replace
 
         def held_open(source: os.PathLike[str], target: os.PathLike[str]) -> None:
-            # A PDF that a viewer holds open on Windows cannot be moved.
+            # WHY: a PDF that a viewer holds open on Windows cannot be moved.
             if Path(source).name == "rapidtriage-case-report.pdf" and Path(target).name.endswith(".previous"):
                 raise PermissionError(errno.EACCES, "The process cannot access the file", str(source))
             replace(source, target)

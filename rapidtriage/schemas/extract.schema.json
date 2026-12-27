@@ -78,10 +78,10 @@
           "evidence_path": { "type": "string" },
           "original_path": { "type": "string" },
           "reason": { "type": "string" },
-          "error": { "type": "string", "description": "the system's message for source-unreadable and destination-path-too-long" },
+          "error": { "type": "string", "$comment": "the system's message for source-unreadable and destination-path-too-long" },
           "destination_path_length": {
             "type": "integer",
-            "description": "destination-path-too-long: characters of the copy's path in the output folder"
+            "$comment": "destination-path-too-long: characters of the copy's path in the output folder"
           }
         }
       }

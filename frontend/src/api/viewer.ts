@@ -273,7 +273,7 @@ export interface SourceMetadata {
   /** WHY: `null` for a copy taken out of the evidence whose time there is not known. */
   modified_at: string | null;
   created_at: string | null;
-  /** `local-unknown`: the times are the recording computer's wall clock (FAT) and its zone is not known. */
+  /** WHY: `local-unknown`: the times are the recording computer's wall clock (FAT) and its zone is not known. */
   fs_timezone?: string;
   mime_type: string;
   hashes: { md5?: string; sha1?: string; sha256?: string };

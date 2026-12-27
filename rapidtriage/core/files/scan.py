@@ -616,7 +616,7 @@ class _CandidateWalk:
         self.fat_rows = load_fat_listing(tree)
         self.deleted_listing = load_deleted_listing(tree)
         self.existing_listing = open_existing_listing(tree)
-        # A folder of the evidence can have the name of the tool's own deleted-file folder.
+        # WHY: a folder of the evidence can have the name of the tool's own deleted-file folder.
         self.has_sweep_folder = extracted or bool(self.fat_rows or self.deleted_listing.source or self.existing_listing) or (
             is_extraction_root(tree) and (tree.parent / RAW_IMAGE_STAGE_STATUS_NAME).is_file()
         )
@@ -666,7 +666,7 @@ class _CandidateWalk:
                             self.on_disk_keys.add(key)
                         yield _ListedFile(Path(entry.path), entry_stat, key, self.root)
             except OSError:
-                # WHY: a folder past the path limit (ENAMETOOLONG) or on a failing medium is one unread folder, not the end of the run.
+                # WHY: an evidence folder past the path limit (ENAMETOOLONG) or on a failing medium is one unread folder, not the end of the run.
                 self.reason_counts["directory-unreadable"] += 1
                 self._add_unread(current)
                 continue

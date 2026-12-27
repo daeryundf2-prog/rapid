@@ -228,7 +228,7 @@ class ResumeReviewLinkTests(unittest.TestCase):
     def test_marks_on_a_prefetch_file_follow_the_fields_a_later_parser_adds(self) -> None:
         new = self.prefetch_rows("CMD.EXE", "ANYDESK.EXE")
         self.visits = json.loads(json.dumps(new))
-        for row in self.visits:  # as prefetch-inventory-v12 wrote the row
+        for row in self.visits:  # WHY: the artifact row as prefetch-inventory-v12 wrote it
             details = row["details"]
             details["parser_version"] = "prefetch-inventory-v12"
             for name in ("prefetch_hash_source", "filename_prefetch_hash_hint"):

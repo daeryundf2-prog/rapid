@@ -169,7 +169,7 @@ export function rowContentTypes(row: GridRow): Set<ContentTypeId> {
   const details = detailsOf(row);
   const type = String(details.artifact_type ?? row.artifactType ?? "").toLowerCase();
   let target = "";
-  // An iOS backup row points at Manifest.db; the listed file is its `relative_path`.
+  // WHY: an iOS backup row points at Manifest.db; the listed evidence file is its `relative_path`.
   const targetKeys = type === "ios-backup-file" ? ["relative_path"] : TARGET_PATH_KEYS;
   for (const key of targetKeys) {
     target = pathExtension(details[key]);

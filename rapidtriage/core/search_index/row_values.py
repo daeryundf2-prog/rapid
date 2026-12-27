@@ -62,7 +62,7 @@ HASH_DETAIL_KEYS = ("md5", "sha1", "sha256", "media_sha256", "file_sha1", "file_
 FILE_SUBJECT_KINDS = frozenset({"media-image", "synthetic-media", "generic-documents", "windows-filesystem", "android-apk", "email"})
 FILE_SUBJECT_TYPE_SUFFIXES = ("-file", "-hive", "-database")
 CONTAINER_KINDS = frozenset({"eventlog", "windows-registry", "windows-shellbags"})
-# WHY: an iOS backup row is a file the Manifest.db lists; the row's source hashes are those of the Manifest.db.
+# WHY: an iOS backup row is a file the Manifest.db lists; the digests of the row's source are those of the Manifest.db.
 CONTAINER_TYPES = frozenset({"prefetch-reference", "ios-backup-file"})
 
 ACTOR_KEYS = ("target_user_name", "user_name", "username", "user", "account_name", "subject_user_name", "owner")

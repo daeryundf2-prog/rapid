@@ -149,7 +149,7 @@ def _scan_candidates(
             except OSError:
                 continue
             if not stat_mode.S_ISREG(stat.st_mode):
-                # WHY: opening a named pipe blocks until a writer comes; a cancel cannot reach a reader stuck in open(2).
+                # WHY: opening a named pipe of the evidence blocks until a writer comes; a cancel cannot reach a reader stuck in open(2).
                 candidates.append(_special_file_candidate(path, suffix, stat, origin))
                 if limit and len(candidates) >= limit:
                     return candidates

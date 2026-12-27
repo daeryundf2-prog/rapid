@@ -165,7 +165,7 @@ def test_backup_of_a_database_that_is_no_case_db_is_refused_unchanged(tmp_path: 
 
     assert {name: (tmp_path / name).read_bytes() for name in seized} == seized
     assert not (tmp_path / "b").exists()
-    # The refusal names the WAL index SQLite wrote beside the evidence, instead of saying no file changed.
+    # WHY: the refusal names the WAL index SQLite wrote beside the evidence, instead of saying no file changed.
     shm_created = "evidence.db-shm" not in seized and (tmp_path / "evidence.db-shm").exists()
     assert ("evidence.db-shm" in str(refused.value)) is shm_created
     assert ("파일은 바꾸지 않았습니다" in str(refused.value)) is not shm_created
