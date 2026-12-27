@@ -128,6 +128,19 @@ class PackedTextTests(unittest.TestCase):
 
 
 class SearchIndexMailTests(unittest.TestCase):
+    def test_attachment_names_cancel_independent_rows_one_for_one(self) -> None:
+        for names, stored in [(0, 0), (1, 0), (0, 1), (1, 1), (2, 0), (2, 1), (1, 2)]:
+            with self.subTest(names=names, stored=stored):
+                url = f"{STORE}/Inbox/A"
+                props = {"System_ItemUrl": url, "System_Message_AttachmentNames": "\0".join(["t.txt"] * names).encode("utf-16-le")}
+                items = [IndexItem(1, props, IndexReadStatus(), False, {})] + [
+                    IndexItem(i + 2, {"System_ItemUrl": f"{url}/at={i}:t.txt", "System_FileName": "t.txt", "System_Size": 41}, IndexReadStatus(), False, {})
+                    for i in range(stored)
+                ]
+                records, counts = mail_index_rows(items, {"source_path": "Windows.db"})
+                self.assertEqual(counts["attachment_rows"], max(names, stored))
+                self.assertEqual([r.details["size"] for r in records[1:]], [41] * stored + [None] * max(0, names - stored))
+
     def test_kind_identifies_a_contact_without_a_mapi_class(self) -> None:
         cases = [("email", ""), ("communication", ""), ("", ""), ("email", "IPM.Note"), ("calendar", "IPM.Schedule.Meeting.Request"), ("contact", "")]
         items = [IndexItem(n, {"System_ItemUrl": f"{STORE}/{n}", "System_Subject": str(n),

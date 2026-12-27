@@ -9,6 +9,7 @@ from __future__ import annotations
 
 import mimetypes
 import re
+from collections import Counter
 from collections.abc import Iterable, Iterator, Mapping
 from dataclasses import replace
 
@@ -112,8 +113,13 @@ def _rows(
         indexed = attachments.pop(key) if key in attachments and len(parents[key]) == 1 and parents[key][0] is item else []
         message = {**_message_fields(item), **_mail_item_fields(item, url)}
         own = [_attachment_fields(found) for found in indexed]
-        stored = {entry["filename"] for entry in own}
-        named = [_named_attachment(name) for name in item.texts("System_Message_AttachmentNames") if name not in stored]
+        stored = Counter(entry["filename"] for entry in own)
+        named = []
+        for name in item.texts("System_Message_AttachmentNames"):
+            if stored[name]:
+                stored[name] -= 1
+            else:
+                named.append(_named_attachment(name))
         message["attachments"] = [*own, *named]
         message["attachment_count"] = len(own) + len(named)
         first, *rest = message_records(message, base=base)
