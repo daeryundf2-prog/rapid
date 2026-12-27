@@ -37,6 +37,7 @@ def build_email_threads(messages: list[dict[str, object]]) -> list[dict[str, obj
     buckets = {key: sorted(rows, key=message_date_sort_key) for key, rows in buckets.items()}
     for key, rows in sorted(buckets.items(), key=lambda item: (thread_sort_date(item[1]), item[0])):
         root = next((row for row in rows if str(row.get("message_id") or "").strip() == key), rows[0])
+        blind = sorted({str(row["bcc"]) for row in rows if row.get("bcc")})
         threads.append(
             {
                 "thread_id": hashlib.sha256(key.encode("utf-8", "surrogatepass")).hexdigest()[:16],
@@ -50,10 +51,12 @@ def build_email_threads(messages: list[dict[str, object]]) -> list[dict[str, obj
                             str(row.get("from") or ""),
                             str(row.get("to") or ""),
                             str(row.get("cc") or ""),
+                            str(row.get("bcc") or ""),
                         )
                         if value
                     }
                 )[:20],
+                **({"bcc_participants": blind} if blind else {}),
                 "message_indices": [int(row["index"]) for row in rows if isinstance(row.get("index"), int)],
                 "first_date": rows[0].get("date") or "",
                 "last_date": rows[-1].get("date") or "",
@@ -78,6 +81,7 @@ def build_email_conversation_viewer(
                 "subject": thread.get("subject"),
                 "message_count": len(rows),
                 "participants": thread.get("participants", []),
+                **({"bcc_participants": thread["bcc_participants"]} if thread.get("bcc_participants") else {}),
                 "first_date": thread.get("first_date", ""),
                 "last_date": thread.get("last_date", ""),
                 "attachment_count": thread.get("attachment_count", 0),
@@ -157,6 +161,7 @@ def build_email_conversation_manifest(
             "subject": str(thread.get("subject") or ""),
             "message_count": int(thread.get("message_count") or 0),
             "participants": list(thread.get("participants") or []),
+            **({"bcc_participants": thread["bcc_participants"]} if thread.get("bcc_participants") else {}),
             "first_date": str(thread.get("first_date") or ""),
             "last_date": str(thread.get("last_date") or ""),
             "attachment_count": int(thread.get("attachment_count") or 0),

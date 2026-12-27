@@ -173,6 +173,19 @@ class ReviewFindingTests(unittest.TestCase):
             )
             return build_email_preview(mbox, ".mbox", run_id="run-mail")["email"]
 
+    def test_thread_includes_bcc_only_when_recorded(self) -> None:
+        from rapidtriage.api.app.email.conversation import build_email_threads
+
+        for n in range(6):
+            row = {"from": f"{n}@example.test", "to": "to@example.test", "cc": "cc@example.test"}
+            expected = set(row.values())
+            if n == 5:
+                row["bcc"] = "blind@example.test"
+                expected.add(row["bcc"])
+            thread, = build_email_threads([row])
+            self.assertEqual(set(thread["participants"]), expected)
+            self.assertEqual(thread.get("bcc_participants", []), [row["bcc"]] if n == 5 else [])
+
     def test_replies_follow_parents_across_more_than_one_generation(self) -> None:
         from rapidtriage.api.app.email.conversation import build_email_threads
 
