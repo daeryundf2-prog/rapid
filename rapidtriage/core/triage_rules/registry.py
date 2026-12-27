@@ -50,7 +50,7 @@ def removable_or_network(path: str, removable_letters: set[str]) -> str:
 
 
 # Squirrel (Electron) per-user install: ``<LocalAppData>\<app>\<app>.exe`` directly under the app folder.
-_SQUIRREL_EXE = re.compile(r"\\(?:appdata\\local|%localappdata%)\\(?!temp\\|tmp\\)[^\\]+\\[^\\]+\.exe$")
+_SQUIRREL_EXE = re.compile(r"\\appdata\\local\\(?!temp\\|tmp\\)[^\\]+\\[^\\]+\.exe$")
 _EXE_PREFIX = re.compile(r"^\s*\"?([^\"]*?\.exe)", re.IGNORECASE)
 
 

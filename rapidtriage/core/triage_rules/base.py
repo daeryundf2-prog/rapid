@@ -594,7 +594,21 @@ _DRIVE = re.compile(r"^([a-z]):\\", re.IGNORECASE)
 
 
 def split_windows_path(raw: object) -> tuple[str, str]:
-    """``(drive, rest)``: drive letter (lowercase), ``"unc"``, ``"volume"`` or ``""``; ``rest`` casefolded, ``\\``-joined."""
+    """``(drive, rest)``: drive letter (lowercase), ``"unc"``, ``"volume"`` or ``""``; ``rest`` casefolded, ``\\``-joined.
+
+    ``%APPDATA%``, ``%LOCALAPPDATA%``, ``%TEMP%``, ``%PUBLIC%`` and the other user-folder variables in ``rest`` are the
+    folders they name (``users\\%username%\\appdata\\local\\…``)."""
+    drive, rest = _split_windows_path(raw)
+    if "%" in rest:
+        # WHY: one expansion for every reader: the catalogue exclusions (\appdata\local\microsoft\) and the user-writable
+        # markers must see the same text, else a REG_EXPAND_SZ autostart passed the markers and missed the exclusions.
+        for variable, folder in _USER_FOLDER_VARIABLES:
+            rest = rest.replace(variable, folder)
+        rest = rest.lstrip("\\")
+    return drive, rest
+
+
+def _split_windows_path(raw: object) -> tuple[str, str]:
     text = str(raw or "").strip().strip('"').replace("/", "\\")
     if not text:
         return "", ""
@@ -653,13 +667,10 @@ _USER_FOLDER_VARIABLES = (
 def user_writable_marker(raw: object, markers: Iterable[str] = USER_WRITABLE_MARKERS) -> str:
     """The user-writable path marker in ``raw`` (``""`` when none); ``%APPDATA%``, ``%TEMP%``, ``%PUBLIC%`` and the
     other user-folder variables count as the folders they name."""
-    drive, rest = split_windows_path(raw)
+    _drive, rest = split_windows_path(raw)
     if not rest:
         return ""
     probe = "\\" + rest
-    if "%" in probe:
-        for variable, folder in _USER_FOLDER_VARIABLES:
-            probe = probe.replace(variable, folder)
     for marker in markers:
         if marker in probe:
             return marker.strip("\\")

@@ -282,6 +282,28 @@ class TaskUserFolderVariableTests(unittest.TestCase):
         self.assertEqual(suspicious_command("%windir%\\system32\\svchost.exe -k netsvcs"), [])
         self.assertEqual(suspicious_command('"%ProgramFiles%\\Vendor\\agent.exe"'), [])
 
+    def test_excluded_folder_written_as_a_variable_stays_excluded(self) -> None:
+        """The catalogue exclusions (\\AppData\\Local\\Microsoft\\ …) hold for a REG_EXPAND_SZ autostart as for its expanded form."""
+        commands = {
+            "OneDriveLiteral": '"C:\\Users\\alice\\AppData\\Local\\Microsoft\\OneDrive\\OneDrive.exe" /background',
+            "OneDriveVar": '"%LOCALAPPDATA%\\Microsoft\\OneDrive\\OneDrive.exe" /background',
+            "DropperVar": '"%LOCALAPPDATA%\\Dropper\\sub\\drop.exe"',
+        }
+        run_rows = [
+            {"provider": "windows-registry-artifacts", "artifact_type": "registry-persistence-entry", "path": "NTUSER.DAT",
+             "details": {"key_path": "HKCU\\Software\\Microsoft\\Windows\\CurrentVersion\\Run", "value_name": name, "command": command}}
+            for name, command in commands.items()
+        ]
+        startup_rows = [
+            {"provider": "windows-registry-artifacts", "artifact_type": "startup-item", "path": "NTUSER.DAT",
+             "details": {"item_name": name, "command": command, "enabled": True}}
+            for name, command in commands.items()
+        ]
+        for kind, rows, rule in (("registry", run_rows, "registry.run_user_path"), ("windows-registry", startup_rows, "execution.startup_user_path")):
+            with self.subTest(rule):
+                # Only DropperVar: OneDrive is excluded in both forms.
+                self.assertEqual(run_rules(kind, rows)["by_rule"].get(rule), 1)
+
 
 MPLOG_LINES = (
     "2026-01-02T03:04:05.123Z DETECTIONEVENT MPSOURCE_REALTIME Trojan:Win32/Synthetic file:C:\\Users\\alice\\Downloads\\x.exe",

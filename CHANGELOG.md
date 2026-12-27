@@ -1183,7 +1183,9 @@
 - A Windows 2003–7 ShimCache whose header counts more entries than its table holds is decoded: its entries
   keep their times and cache order, and `cache_decode_status` is `fewer-entries-than-header`.
 - A scheduled task, service or 4698 command written as `%APPDATA%`, `%LOCALAPPDATA%`, `%TEMP%`, `%PUBLIC%`,
-  `%USERPROFILE%` or `%ProgramData%` counts as the user-writable folder it names, as its expanded path does.
+  `%USERPROFILE%` or `%ProgramData%` counts as the user-writable folder it names, as its expanded path does. The
+  folders the rules leave out (`%LOCALAPPDATA%\Microsoft\OneDrive` and the other per-user updaters) are left out in
+  that form too, so such an autostart is no longer flagged only because it is stored as a variable.
 - A Defender MPLog copied with one stray byte at its end, or holding an invalid UTF-16 character, gives its
   events instead of none; every MPLog has a file row with its line and event counts and what was replaced.
 - The `path` of a Defender MPLog line runs to the end of its field: `C:\Program Files\Vendor Tool\agent.exe`
