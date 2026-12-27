@@ -128,6 +128,7 @@ def recover_raw_image(
     extract_dir: Path,
     *,
     parts_problem: str,
+    parts_doubt: str,
     partition_start_sector: int | None,
     on_progress: ExtractProgress | None,
 ) -> NativeRawRecovery:
@@ -142,15 +143,15 @@ def recover_raw_image(
             raw=True,
         )
     except Exception as exc:
-        reason = with_parts_problem(exc, parts_problem)
-        raise DiskImageExtractionError(f"내장 판독기로 RAW 이미지를 추출하지 못했습니다: {reason}") from failure_cause(exc, parts_problem)
+        reason = with_parts_problem(exc, parts_problem or parts_doubt)
+        raise DiskImageExtractionError(f"내장 판독기로 RAW 이미지를 추출하지 못했습니다: {reason}") from failure_cause(exc, parts_problem or parts_doubt)
     rows = _enrich_native_partitions(list(result["partition_table"]))
     start_sector = int(result["selected_start_sector"])
     partitions = mark_selected_partition(
         rows, start_sector, recommended_start_sector=default_native_partition(rows)
     )
     engine = _reader_label(result)
-    manifest = {**native_recovered_manifest(extract_dir, result, partitions, parts_problem=parts_problem), "engine": engine}
+    manifest = {**native_recovered_manifest(extract_dir, result, partitions, parts_problem=parts_problem, parts_doubt=parts_doubt), "engine": engine}
     return NativeRawRecovery(
         start_sector=start_sector,
         whole_image=bool(result["selected_partition"].get("whole_media")),

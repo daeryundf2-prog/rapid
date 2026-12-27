@@ -42,7 +42,7 @@ def build_split_set_profile(
 ) -> dict[str, object]:
     parts = list(image_paths)
     checked = raw_image_parts(parts)
-    warnings = [checked.problem] if checked.problem else []
+    warnings = [note for note in (checked.problem, checked.doubt) if note]
     numbers = [int(path.suffix[1:]) for path in parts if is_numbered(path)]
     selected = selected_path.resolve() if selected_path else (parts[0].resolve() if parts else None)
     first = parts[0].resolve() if parts else None

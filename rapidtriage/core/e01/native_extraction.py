@@ -209,11 +209,11 @@ def _extract_e01_native_fallback(
 
 
 def native_recovered_manifest(
-    extract_dir: Path, result: Mapping[str, object], partitions: Sequence[Mapping[str, object]], *, parts_problem: str = ""
+    extract_dir: Path, result: Mapping[str, object], partitions: Sequence[Mapping[str, object]], *, parts_problem: str = "", parts_doubt: str = "",
 ) -> dict[str, object]:
     """Recovered-root manifest of an ``extract_e01_native`` result, with what it left out; the caller adds ``engine``.
 
-    ``parts_problem``: the files of the image that are missing or not whole, in Korean."""
+    ``parts_problem``: the files of the image that are missing or not whole, ``parts_doubt``: that nothing proves them whole, in Korean."""
     stats = dict(result.get("stats") or {})
     # Present only when the Rust engine ran or a requested/attempted one fell back (e01_native).
     extract_engine = dict(result.get("extract_engine") or {})
@@ -247,7 +247,7 @@ def native_recovered_manifest(
         **({"usn_journal": usn_journal} if usn_journal else {}),
         "image_parts_problem": parts_problem,
         "extraction_notes_ko": notes,
-        "extraction_reading_notes_ko": reading,
+        "extraction_reading_notes_ko": [*([parts_doubt] if parts_doubt else []), *reading],
     }
 
 

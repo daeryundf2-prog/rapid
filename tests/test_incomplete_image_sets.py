@@ -156,7 +156,7 @@ class RawSetTests(SetCase):
                 self.assertEqual("확정할 수 없어" in problem, name == "two halves")
         (self.base / "two.001").write_bytes(whole[: 10 * SECTOR])
         (self.base / "two.002").write_bytes(whole[PART : 2 * PART])
-        self.assertIn("확정할 수 없어", raw_image_parts([self.base / "two.001", self.base / "two.002"]).problem)
+        self.assertIn("확정할 수 없어", raw_image_parts([self.base / "two.001", self.base / "two.002"]).doubt)
 
     def test_without_the_first_part_nothing_is_read(self) -> None:
         self.write(stamped(450), without=[1])

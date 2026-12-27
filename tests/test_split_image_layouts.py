@@ -10,13 +10,14 @@ from functools import cache
 from pathlib import Path
 from unittest import mock
 
+from rapidtriage.api.app.run_problems import summary_problem_items
 from rapidtriage.core.disk_image import (
     DiskImageExtractionError,
     extract_raw_image_to_directory,
 )
 from rapidtriage.core.e01_native import NativeImageError, open_image_media
 from rapidtriage.core.image_parts import raw_image_parts
-from rapidtriage.core.run import RunModeError
+from rapidtriage.core.run import RunModeError, run_triage_mode
 from rapidtriage.core.run.input_preparation import prepare_run_input_root
 from tests import ntfs_volume_gen
 from tests.fat_volume_gen import ExfatBuilder, FatBuilder, mbr
@@ -164,7 +165,65 @@ class WholeImageTests(LayoutCase):
         self.assertEqual(read, image[: -64 * KIB])
 
 
+    def test_an_image_shorter_than_it_states_is_read_with_a_warning(self) -> None:
+        """The last part may have lost its end, or the table names more than the disk had: neither hides a file."""
+        folderless = FatBuilder(16, 5000, per_cluster=4)
+        for number in range(12):
+            folderless.add(folderless.root, f"note{number}.txt", random.Random(number).randbytes(700_000))
+        volume = folderless.image()
+        larger = bytearray(mbr([(6, volume)]))
+        larger[0x1BE + 12 : 0x1BE + 16] = (len(volume) // SECTOR + 2048).to_bytes(4, "little")
+        for name, image, lost in (("cut", mbr([(6, volume)]), SECTOR), ("table", bytes(larger), 0)):
+            with self.subTest(name):
+                parts = cut(image, [6 * MIB])
+                read, problem = self.read(self.write([parts[0], parts[1][: len(parts[1]) - lost]]))
+                self.assertEqual(read, image[: len(image) - lost])
+                self.assertIn("짧습니다", problem)
+                self.assertNotIn("잘렸습니다", problem)
+
+
 class ExtractionTests(LayoutCase):
+    def run_of(self, name: str, parts: Sequence[bytes]) -> tuple[dict[str, object], str, str]:
+        """The summary, the report and the messages of 처리 문제 of a run on ``parts``."""
+        source, output = self.write(parts), self.base / name
+        with mock.patch("shutil.which", no_tools):
+            summary = run_triage_mode(source, mode="recovery", output_dir=output)
+        report = (output / "rapidtriage-run-report.md").read_text(encoding="utf-8")
+        return summary, report, "\n".join(item["message"] for item in summary_problem_items(summary))
+
+    def test_a_short_image_is_partly_done_and_an_unproven_one_done_with_a_note(self) -> None:
+        image = images()["camera card with free space behind"]
+        first, last = layouts(image)["larger first of two"]
+
+        def outcome(report: str) -> list[str]:
+            return [line for line in report.splitlines() if line.startswith(("| 처리 결과", "| 누락 위험 점검"))][:2]
+
+        whole = outcome(self.run_of("whole", [image])[1])
+        self.assertEqual(len(whole), 2)
+        summary, report, problems = self.run_of("unproven", [first, last])
+        for text in (report, problems):
+            self.assertIn("잘린 조각이 있는지 확정할 수 없어", text)
+        self.assertNotIn("image_parts_missing", summary["source"])
+        self.assertEqual(outcome(report), whole)
+
+        summary, report, problems = self.run_of("short", [first, last[: -MIB - SECTOR]])
+        for text in (report, problems):
+            self.assertIn("기록된 크기보다 짧습니다", text)
+        self.assertTrue(summary["source"]["image_parts_missing"])
+        self.assertRegex(outcome(report)[0], "일부 완료.*증거 이미지 추출")
+        self.assertNotIn("이상 없음", "".join(outcome(report)))
+
+    def test_sleuth_kit_gets_every_part_of_a_short_image(self) -> None:
+        image = random.Random(4).randbytes(5 * MIB)
+        table = bytearray(SECTOR)
+        table[0x1BE + 4], table[510:] = 0x83, b"\x55\xaa"
+        table[0x1BE + 8 : 0x1BE + 16] = (64).to_bytes(4, "little") + (len(image) // SECTOR - 64).to_bytes(4, "little")
+        image, tools = bytes(table) + image[SECTOR:], SleuthKit()
+        source = self.write([image[: 3 * MIB], image[3 * MIB : -SECTOR]])
+        result = extract_raw_image_to_directory(source, self.base / "stage", runner=tools, tool_resolver=tools.resolve)
+        self.assertEqual((result.extract_dir / "media.bin").read_bytes(), image[:-SECTOR])
+        self.assertIn("짧습니다", result.recovered_root_manifest["image_parts_problem"])
+
     def files(self, source: Path, name: str) -> dict[str, bytes]:
         folder = extract_raw_image_to_directory(source, self.base / name, tool_resolver=no_tools).extract_dir
         return {path.relative_to(folder).as_posix(): path.read_bytes() for path in folder.rglob("*") if path.is_file()}

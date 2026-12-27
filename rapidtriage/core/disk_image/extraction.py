@@ -249,7 +249,8 @@ def raw_image_source_signature(image_paths: Sequence[Path], source_state: str = 
         }
         for path in image_paths
     ]
-    if raw_image_parts(image_paths).problem:
+    checked = raw_image_parts(image_paths)
+    if checked.problem or checked.doubt:
         # WHY: versions without this mark joined what was left of an incomplete set of evidence parts; their copies are not reused.
         parts[0]["incomplete_set"] = True
     return {
@@ -442,6 +443,7 @@ def extract_raw_image_to_directory(
                     extract_dir=extract_dir,
                     image_paths=readable,
                     parts_problem=parts_problem,
+                    parts_doubt=image_parts.doubt,
                     start_sector=checkpoint.get("partition_start_sector"),
                     sector_size=table_sector_size(checkpoint.get("partition_table") or ()),
                     runner=runner,
@@ -520,6 +522,7 @@ def extract_raw_image_to_directory(
                 stage,
                 extract_dir,
                 parts_problem=parts_problem,
+                parts_doubt=image_parts.doubt,
                 partition_start_sector=partition_start_sector,
                 on_progress=on_progress,
             )
@@ -655,6 +658,7 @@ def extract_raw_image_to_directory(
         extract_dir=extract_dir,
         image_paths=readable,
         parts_problem=parts_problem,
+        parts_doubt=image_parts.doubt,
         start_sector=start_sector,
         sector_size=sector_size,
         runner=runner,

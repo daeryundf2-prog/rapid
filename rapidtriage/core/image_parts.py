@@ -19,9 +19,13 @@ from pathlib import Path
 _LETTERS = "ABCDEFGHIJKLMNOPQRSTUVWXYZ"
 _NAMES_SHOWN = 5
 WHOLE_SET_NEEDED = "온전한 조각을 모두 같은 폴더에 두고 다시 처리하세요."
-_SHORT_SOMEWHERE = (
-    "이미지 조각을 모두 이어도 이미지에 기록된 크기나 위치와 맞지 않습니다. 어느 조각이 잘렸거나 빠졌는지 확정할 수 없습니다. "
+_MOVED = (
+    "뒤 조각의 내용이 이미지에 기록된 위치보다 앞에 있습니다. 앞쪽 조각이 잘렸으며, 어느 조각인지는 확정할 수 없습니다. "
     "조각마다 크기나 해시를 취득 기록과 비교하세요."
+)
+_SHORT = (
+    "이미지 조각을 모두 이어도 이미지에 기록된 크기보다 짧습니다. 어느 조각이 짧은지 확정할 수 없어 모든 조각을 이어 읽었습니다. "
+    "마지막이 아닌 조각이 잘렸다면 그 뒤에 있던 파일은 내용이 틀릴 수 있습니다. 조각마다 크기나 해시를 취득 기록과 비교하세요."
 )
 _UNPROVEN = (
     "이미지 조각의 크기만으로는 잘린 조각이 있는지 확정할 수 없어 모든 조각을 이어 읽었습니다. "
@@ -39,18 +43,20 @@ class ImageParts:
     """``found``: every file of the image, in order. ``readable``: those before the first gap.
 
     ``fault`` names (Korean) the files that are missing or not whole; empty for a set without a gap.
-    ``doubt`` says that the place of the later files cannot be proven although they are read."""
+    ``short`` says that all of them are read although the image states more bytes than they have, ``doubt`` that
+    nothing in the image proves the place of the later ones."""
 
     found: tuple[Path, ...]
     readable: tuple[Path, ...]
     fault: str = ""
+    short: str = ""
     doubt: str = ""
 
     @property
     def problem(self) -> str:
-        """``fault``, what it means for the results, and what to do; ``doubt`` for a set without a gap."""
+        """Why the image is not whole, what it means for the results, and what to do; empty for a set that can be whole."""
         if not self.fault:
-            return self.doubt
+            return self.short
         if not self.readable:
             effect = "첫 조각부터 원래 위치를 알 수 없어 이미지를 읽지 않았습니다."
         else:
@@ -130,10 +136,10 @@ def raw_image_parts(found: Sequence[Path]) -> ImageParts:
         if place == "in-place" or place != "moved" and not wrong and (len(found) > 2 or sizes[0] == sizes[1]):
             return ImageParts(found, found)
         compared = counts[usual] > 1 and wrong
-        if place in ("moved", "short") and not compared:
-            return ImageParts(found, found[:1], _SHORT_SOMEWHERE)
-        if place == "unknown" and not (compared and any(sizes[index] < usual for index in wrong)):
-            return ImageParts(found, found, doubt=_UNPROVEN)
+        if place == "moved" and not compared:
+            return ImageParts(found, found[:1], _MOVED)
+        if place != "moved" and not (compared and any(sizes[index] < usual for index in wrong)):
+            return ImageParts(found, found, short=_SHORT) if place == "short" else ImageParts(found, found, doubt=_UNPROVEN)
     if count:
         names = (f"{found[0].stem}.{number:0{width}d}" for number in absent)
         reasons.append(f"이미지 조각이 없습니다: {_listed(names, count)}.")

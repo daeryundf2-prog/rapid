@@ -359,7 +359,8 @@ def later_part_refusal(path: Path) -> str:
 def open_image_media(image: Path):
     """Yield ``(handle, media_kind)`` for an E01/Ex01 segment set (pyewf) or a raw image, split or not (stdlib).
 
-    ``handle.parts_problem`` names the files of the image that could not be read; empty for a whole one.
+    ``handle.parts_problem`` names the files of the image that could not be read, or says that nothing proves the set
+    whole; empty for a whole one.
     Raises ``NativeImageError`` (Korean) when an EWF image needs pyewf and it is missing, or no file can be read."""
     try:
         parts = image_parts(Path(image))
@@ -383,7 +384,7 @@ def open_image_media(image: Path):
         except OSError as exc:
             raise NativeImageError(f"이미지를 열 수 없습니다: {exc}") from exc
         kind = "raw"
-    handle.parts_problem = parts.problem
+    handle.parts_problem = parts.problem or parts.doubt
     try:
         yield handle, kind
     except NativeImageError as exc:
