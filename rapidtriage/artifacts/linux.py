@@ -794,14 +794,20 @@ def container_risk_flags(details: dict[str, object]) -> list[str]:
 def years_before_last_line(lines: list[str]) -> list[int]:
     """For each line, how many year changes follow it in the file: a BSD syslog time has no year of its own."""
     left = [0] * len(lines)
-    years, later = 0, 0
+    years, later = 0, ""
     for index in range(len(lines) - 1, -1, -1):
         if lines[index][:3] in MONTHS:
-            month = MONTHS.index(lines[index][:3]) + 1
+            day = f"{lines[index][:3]} {lines[index][4:6].strip().lstrip('0')}"
+            if later == "Dec 31" and day == "Jan 1":
+                # WHY: evidence order: a line of Dec 31 written late, after lines of Jan 1, is of the old year; the
+                # Jan 1 line before it is of the new one, so it is no second year change. It can be -1: the line is of
+                # the year after the last line's.
+                left[index] = years - 1
+                continue
             # WHY: evidence order: lines of neighbouring months can change places without a new year.
-            if later and month - later > 1:
+            if later and MONTHS.index(day[:3]) - MONTHS.index(later[:3]) > 1:
                 years += 1
-            later = month
+            later = day
         left[index] = years
     return left
 

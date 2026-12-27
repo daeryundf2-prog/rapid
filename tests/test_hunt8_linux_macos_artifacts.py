@@ -15,7 +15,7 @@ from unittest import mock
 from rapidtriage.artifacts import linux
 
 from rapidtriage.artifacts.journald import JournaldProvider
-from rapidtriage.artifacts.linux import LinuxSystemArtifactsProvider, parse_auth_log_line
+from rapidtriage.artifacts.linux import LinuxSystemArtifactsProvider, parse_auth_log_line, years_before_last_line
 from rapidtriage.artifacts.macos import MacOsSystemArtifactsProvider
 from rapidtriage.artifacts.unified_log import UnifiedLogProvider
 from tests.test_journald import make_journal
@@ -322,6 +322,18 @@ class SystemdNumericRootTests(_Evidence):
         self.assertEqual(rows["a.service"]["risk_flags"], rows["b.service"]["risk_flags"])
         self.assertIn("runs-as-root", rows["a.service"]["risk_flags"])
         self.assertEqual(rows["a.service"]["risk_score"], rows["b.service"]["risk_score"])
+
+
+class SyslogYearBoundaryTests(unittest.TestCase):
+    """H8-14: a December line written late after the new year's first line is not a second year change."""
+
+    def test_late_december_line(self) -> None:
+        lines = [f"{day} host cron[1]: x" for day in ("Dec 31 23:59:58", "Jan  1 00:00:01", "Dec 31 23:59:59", "Jan 01 00:00:02")]
+        self.assertEqual(years_before_last_line(lines), [1, 0, 1, 0])
+
+    def test_sparse_log_over_a_year(self) -> None:
+        lines = [f"{day} 10:00:00 host yum[1]: Installed: x" for day in ("Jan  5", "Dec 20", "Jan  3")]
+        self.assertEqual(years_before_last_line(lines), [1, 1, 0])
 
 
 if __name__ == "__main__":
