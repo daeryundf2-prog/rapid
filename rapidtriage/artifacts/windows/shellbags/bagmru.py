@@ -228,7 +228,7 @@ def iter_bagmru_entries(
             items = split_shell_item_list(raw)
             decoded = decode_shell_item_entry(items[0]) if items else {}
             item_name = str(decoded.get("name") or "") or f"<슬롯 {slot_name}>"
-            if decoded.get("name_truncated"):
+            if decoded.get("name_cut"):
                 item_name += "…"
             shell_path = join_shell_path([parent_shell_path, item_name]) if child is not None or item_value is not None else ""
             slot_number = int(slot_name) if slot_name.isdecimal() else None
@@ -307,7 +307,7 @@ def _shellbag_entry_record(
         "",
     )
     decoded_ok = bagmru_root or (
-        bool(decoded) and not decoded.get("item_truncated") and str(decoded.get("decode_method") or "") not in {"unresolved", "unsupported-type", "truncated"}
+        bool(decoded) and not decoded.get("item_cut") and str(decoded.get("decode_method") or "") not in {"unresolved", "unsupported-type", "truncated"}
     )
     details: dict[str, object] = {
         "parser": "windows-shellbags-native-hive",
@@ -330,8 +330,8 @@ def _shellbag_entry_record(
         "shellbag_section": "bagmru",
         "shell_path": shell_path,
         **(
-            {"shell_path_truncated": True, "shell_path_note": "이름이 끝까지 남아 있지 않은 폴더가 경로에 있습니다(… 표시)."}
-            if any(item.get("name_truncated") for item in [*parent_items, decoded])
+            {"shell_path_partial": True, "shell_path_note": "이름이 끝까지 남아 있지 않은 폴더가 경로에 있습니다(… 표시)."}
+            if any(item.get("name_cut") for item in [*parent_items, decoded])
             else {}
         ),
         "slot_name": slot_name,

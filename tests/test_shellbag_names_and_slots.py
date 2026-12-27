@@ -67,10 +67,10 @@ class ShellbagRowTests(unittest.TestCase):
         tree = GenKey("BagMRU", values=[GenValue("0", REG_BINARY, cut)], children=[slot(folder("CHILD"), GenKey("0"))])
         parent, child = self.entries(tree)
         self.assertEqual((parent["item_name"], parent["shell_path"], child["shell_path"]), ("LONGNA", "LONGNA…", "LONGNA…\\CHILD"))
-        self.assertEqual((parent["shell_path_truncated"], child["shell_path_truncated"]), (True, True))
+        self.assertEqual((parent["shell_path_partial"], child["shell_path_partial"]), (True, True))
         self.assertEqual([row["validation_checks"]["shellitem_decoded"] for row in (parent, child)], [False, True])
         whole = self.entries(GenKey("BagMRU", values=[GenValue("0", REG_BINARY, folder("LONGNAME"))]))[0]
-        self.assertNotIn("shell_path_truncated", whole)
+        self.assertNotIn("shell_path_partial", whole)
 
     def test_exported_keys(self) -> None:
         base = "HKEY_CURRENT_USER\\Software\\Microsoft\\Windows\\"
@@ -93,9 +93,9 @@ class ItemNameTests(unittest.TestCase):
     def test_long_name_that_is_whole_in_a_cut_item_is_not_partial(self) -> None:
         whole = file_entry(0x31, b"SHORT~1\0", attributes=FOLDER, extension=beef0004(9, "보고서", CREATED, ACCESSED))
         decoded = decode_shell_item_entry(whole[:-2])
-        self.assertEqual((decoded["name"], decoded["item_truncated"], decoded["name_truncated"]), ("보고서", True, False))
+        self.assertEqual((decoded["name"], decoded["item_cut"], decoded["name_cut"]), ("보고서", True, False))
         decoded = decode_shell_item_entry(whole[:-6])
-        self.assertEqual((decoded["name"], decoded["name_truncated"]), ("보고", True))
+        self.assertEqual((decoded["name"], decoded["name_cut"]), ("보고", True))
 
     def test_delegate_folder_is_named_by_its_inner_entry(self) -> None:
         for flag, stored in ((0x35, utf16z("ALPHA")), (0x31, b"ALPHA\0")):

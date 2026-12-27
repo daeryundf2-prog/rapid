@@ -210,13 +210,13 @@ def decode_beef0004_block(item: bytes) -> dict[str, object]:
 def decode_shell_item_entry(item: bytes) -> dict[str, object]:
     """Decode one SHITEMID into kind/name/times; never raises.
 
-    ``item_truncated``: the bytes end before the size the item declares; ``name_truncated``: its name may go on there."""
+    ``item_cut``: the bytes end before the size the item declares; ``name_cut``: its name may go on there."""
     if len(item) < 3:
         return {"item_kind": "truncated", "name": "", "item_type": 0, "decode_method": "truncated"}
     result = _decode_shell_item(item)
     if int.from_bytes(item[:2], "little") > len(item):
-        result["item_truncated"] = True
-        result["name_truncated"] = not _name_ends_in(item, str(result["name"]), str(result["decode_method"]))
+        result["item_cut"] = True
+        result["name_cut"] = not _name_ends_in(item, str(result["name"]), str(result["decode_method"]))
     return result
 
 
