@@ -381,11 +381,14 @@ def eventlog_detail_event(artifact_type: str, details: Mapping[str, object]) -> 
     # Slack/inactive-chunk/outside-chunk recoveries are recovery candidates,
     # never normal events: own event type, state and source offset.
     record_state = str(details.get("evtx_record_state") or "")
-    recovery_candidate = bool(record_state) and record_state != "live"
+    # WHY: a damaged file signature leaves open whether the record was in use; that is neither live nor recovered.
+    activity_unknown = record_state == "chunk-activity-unknown"
+    recovery_candidate = bool(record_state) and record_state != "live" and not activity_unknown
     if record_state:
         context["record_state"] = record_state
     if recovery_candidate:
         context["recovery_candidate"] = True
+    if recovery_candidate or activity_unknown:
         if details.get("evtx_record_offset") not in (None, ""):
             context["record_offset"] = details.get("evtx_record_offset")
     if details.get("timestamp_utc_basis") == "iso-no-offset-assumed-utc":
@@ -395,11 +398,13 @@ def eventlog_detail_event(artifact_type: str, details: Mapping[str, object]) -> 
         event_type = "eventlog-detection"
     elif recovery_candidate:
         event_type = "eventlog-recovery-candidate"
+    elif activity_unknown:
+        event_type = "eventlog-activity-unknown"
     else:
         event_type = f"eventlog-{category}"
     field_path = f"details.{time_field}"
     identity = f"record_id={details.get('record_id')}" if details.get("record_id") not in (None, "") else ""
-    if identity and recovery_candidate:
+    if identity and (recovery_candidate or activity_unknown):
         identity = f"{identity}|state={record_state}|offset={details.get('evtx_record_offset')}"
     return {
         "timestamp": timestamp,

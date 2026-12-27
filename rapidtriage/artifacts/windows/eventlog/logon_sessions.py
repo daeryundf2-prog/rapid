@@ -8,7 +8,12 @@ from pathlib import Path
 
 from ....core.models import ArtifactRecord
 from ..._shared import counter_items, mapping_field
-from .constants import LOGON_SESSION_EVENT_IDS, PARSER_VERSION, PROVIDER_NAME
+from .constants import (
+    EVTX_RECORD_STATE_UNKNOWN,
+    LOGON_SESSION_EVENT_IDS,
+    PARSER_VERSION,
+    PROVIDER_NAME,
+)
 from .provider_identity import PROVIDER_SECURITY_AUDITING
 from .values import (
     event_order_ticks,
@@ -217,8 +222,10 @@ def build_logon_session_record(
     )
     risk_flags = logon_session_risk_flags(logon_type, source_ip, event_ids)
     if not events:
-        risk_flags.append("recovery-candidates-only")
-        session_status = "recovery-candidates-only"
+        # WHY: a record of a log with a damaged file header may be live, so its session is not called a recovered one.
+        unknown = any(item.get("evtx_record_state") == EVTX_RECORD_STATE_UNKNOWN for item in candidates)
+        session_status = "activity-unknown-records-only" if unknown else "recovery-candidates-only"
+        risk_flags.append(session_status)
     elif started and ended:
         session_status = "closed"
     else:
@@ -275,7 +282,7 @@ def build_logon_session_record(
             "recovery_candidate_policy": "excluded-from-session-status-time-and-duration",
             "timestamp": started_at or (str(events[0].get("timestamp") or "") if events else ""),
             "timestamp_source": (
-                "logon-event" if started else "first_correlated_logon_event" if events else "recovery-candidates-only"
+                "logon-event" if started else "first_correlated_logon_event" if events else session_status
             ),
             "risk_flags": risk_flags,
             "validation_required": True,

@@ -12,6 +12,7 @@ from .constants import (
     EVENTLOG_TRIAGE_PAYLOAD_MAX_CHARS,
     EVENTLOG_TRIAGE_TEXT_MAX_CHARS,
     EVTX_NATIVE_PARSER,
+    EVTX_RECORD_STATE_UNKNOWN,
     EVTX_SEQUENCED_RECORD_STATES,
     NATIVE_EVTX_CAPABILITIES,
     NATIVE_EVTX_REPORT_GRADE_BLOCKERS,
@@ -82,6 +83,7 @@ class EventlogSummaryAccumulator:
     def _recovery_candidate(self, details: Mapping[str, object], source_path: str, timestamp: str) -> None:
         """Slack/inactive/outside-chunk recoveries: counted and listed, never in the event time range."""
         self.counts["recovery_candidate_event"] += 1
+        self.counts["activity_unknown_event"] += details.get("evtx_record_state") == EVTX_RECORD_STATE_UNKNOWN
         if len(self.recovery_candidates) < self.RECOVERY_CANDIDATE_KEEP:
             self.recovery_candidates.append(
                 {
@@ -357,6 +359,7 @@ class EventlogSummaryAccumulator:
             "event_count": self.counts["event"],
             "event_count_scope": "live-and-recovery-candidate-rows",
             "live_event_count": self.counts["event"] - self.counts["recovery_candidate_event"],
+            "activity_unknown_event_count": self.counts["activity_unknown_event"],
             "detection_count": self.counts["detection"],
             "parsed_row_count": self.counts["event"] + self.counts["detection"] + self.counts["candidate"],
             "inventory_count": self.counts["inventory"],
@@ -436,6 +439,7 @@ class EventlogSummaryAccumulator:
                 "최초/최종 시각은 활성(live) 이벤트만 UTC 시각(100ns FILETIME 단위)으로 비교해 정했습니다. 시각 범위(1980년 이전 또는 수집 시각+1일 이후)를 벗어난 타임스탬프는 최초/최종 시각과 레코드 ID 간격 통계에서 제외했고, 슬랙·비활성 청크·청크 밖 복구 레코드는 시각 범위에 넣지 않고 복구 후보(recovery_candidate_events: 원본 파일·오프셋)로만 집계했습니다.",
                 "event_count counts live and recovery-candidate rows together (live_event_count / recovery_candidate_event_count state each part); event_id/category/family/channel/user/IP/process breakdowns and detection_rule_counts count live records only, and recovery_candidate_event_id_counts / recovery_candidate_detection_rule_counts list the candidates.",
                 "logon_success_counts: 활성(live) 로그온 성공과 복원 후보(슬랙·비활성 청크) 로그온 성공을 따로 셉니다. 복원 후보는 활성 로그온 합계에 넣지 않습니다.",
+                "activity_unknown_event_count: 파일 헤더가 손상되어 활성 여부를 알 수 없는 기록의 수입니다. 활성이라고 확인할 수 없어 recovery_candidate_* 집계에 함께 들어 있지만, 비활성으로 확인된 것은 아닙니다.",
             ],
         }
         return ArtifactRecord(

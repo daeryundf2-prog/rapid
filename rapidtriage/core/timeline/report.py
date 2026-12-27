@@ -172,6 +172,7 @@ class ActivityCounts:
     def __init__(self) -> None:
         self.active: Counter[str] = Counter()
         self.recovered: Counter[str] = Counter()
+        self.unknown: Counter[str] = Counter()
         self.recycle: Counter[str] = Counter()
 
     def add(self, event: Mapping[str, object]) -> None:
@@ -181,6 +182,8 @@ class ActivityCounts:
             self.active[str(details.get("logon_type") or "?")] += 1
         elif event_type == "eventlog-recovery-candidate" and details.get("event_category") == "logon-success":
             self.recovered[str(details.get("logon_type") or "?")] += 1
+        elif event_type == "eventlog-activity-unknown" and details.get("event_category") == "logon-success":
+            self.unknown[str(details.get("logon_type") or "?")] += 1
         elif details.get("artifact_type") == "recycle-bin-entry":
             self.recycle[str(details.get("recycle_body_status") or "unknown")] += 1
 
@@ -197,6 +200,11 @@ class ActivityCounts:
                 f"- 로그온 성공(4624): 활성 {sum(active.values())}건 ({by_type(active)})"
                 f" / 복원 후보 {sum(recovered.values())}건 ({by_type(recovered)})"
                 ": 복원 후보(슬랙·비활성 레코드)는 활성 로그온 합계에 넣지 않습니다."
+            )
+        if self.unknown:
+            lines.append(
+                f"- 로그온 성공(4624), 활성 여부 미상: {sum(self.unknown.values())}건 ({by_type(self.unknown)})"
+                ": 이벤트 로그 파일의 헤더가 손상되어 활성 기록인지 확인하지 못했으며, 위 합계에 넣지 않습니다."
             )
         if recycle:
             unknown = sum(count for status, count in recycle.items() if status not in ("present", "missing", *_OTHER_RECYCLE_BODIES))

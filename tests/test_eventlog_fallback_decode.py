@@ -15,6 +15,7 @@ from rapidtriage.artifacts.windows.eventlog import (
 from rapidtriage.artifacts.windows.eventlog.indicators import (
     native_evtx_promoted_fields,
 )
+from rapidtriage.core.timeline.detail_events import eventlog_detail_event
 from tests.evtx_engine_corpus import (
     BASE_TIME,
     CHUNK_SIZE,
@@ -60,6 +61,11 @@ class DamagedFileHeaderTests(unittest.TestCase):
             self.assertIsNone(row["evtx_chunk_active"])
             self.assertEqual(row["evtx_record_state"], "chunk-activity-unknown")
             self.assertTrue(row["evtx_validation_required"])
+            event = eventlog_detail_event("eventlog-event", row)
+            self.assertEqual(event["event_type"], "eventlog-activity-unknown")
+            self.assertNotIn("recovery_candidate", event["context"])
+            self.assertEqual((event["context"]["record_state"], event["context"]["record_offset"]),
+                             ("chunk-activity-unknown", row["evtx_record_offset"]))
         self.assertEqual(event_details(b"not an event log" + bytes(blob)), [])
 
 

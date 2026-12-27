@@ -79,6 +79,7 @@ class ReportItem:
     state: str = ""
     deleted: bool = False
     recovered_record: bool = False
+    activity_unknown: bool = False
     size: object = None
     details: list[tuple[str, str]] = field(default_factory=list)
     excerpt: str = ""
@@ -197,6 +198,9 @@ def _place(located: EvidencePath | None, stored: str) -> str:
 def _add_record_state(item: ReportItem, state: str) -> None:
     if state == "live":
         item.state = "활성 기록"
+    elif state == "chunk-activity-unknown":
+        item.activity_unknown = True
+        item.state = "이벤트 로그 파일의 헤더가 손상되어 활성 여부를 확인하지 못한 기록"
     elif state:
         item.recovered_record = True
         item.state = "지워졌거나 비활성인 영역에서 복원한 후보 기록이며 활성 기록이 아님"

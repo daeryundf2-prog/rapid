@@ -337,6 +337,8 @@ _EVENT_PREFIXES = (
     ("Document keyword hit: ", "문서 키워드 일치: "),
     ("EventLog detection: ", "이벤트 로그 탐지: "),
     ("EventLog event: ", "이벤트 로그: "),
+    ("EventLog detection (live state unknown: damaged file header): ", "이벤트 로그 탐지(파일 헤더 손상, 활성 여부 미상): "),
+    ("EventLog event (live state unknown: damaged file header): ", "이벤트 로그(파일 헤더 손상, 활성 여부 미상): "),
 )
 _RECOVERED_EVENT = re.compile(r"EventLog recovery candidate \((.*?), not a live record\): ")
 

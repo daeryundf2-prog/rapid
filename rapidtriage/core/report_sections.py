@@ -175,6 +175,9 @@ def key_limits(
     recovered = sum(item.recovered_record for item in items)
     if recovered:
         limits.append(f"이 보고서의 항목 중 {recovered}건은 비활성 영역에서 복원한 후보 기록입니다. 정상 기록과 같은 신뢰도로 볼 수 없습니다.")
+    unknown = sum(item.activity_unknown for item in items)
+    if unknown:
+        limits.append(f"이 보고서의 항목 중 {unknown}건은 이벤트 로그 파일의 헤더가 손상되어 활성 기록인지 확인하지 못했습니다.")
     copied = sum(item.copy_time for item in items)
     if copied:
         limits.append(f"파일 {copied}건의 수정 시각은 분석한 사본의 것만 있습니다. 증거의 파일시스템에 기록된 시각과 대조해야 합니다.")

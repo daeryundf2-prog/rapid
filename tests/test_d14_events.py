@@ -24,6 +24,7 @@ from rapidtriage.artifacts.windows.recent_files import (
 )
 from rapidtriage.core.case_db import open_case_database
 from rapidtriage.core.case_export import export_case_uco_jsonld
+from rapidtriage.core.report_text import event_text
 from rapidtriage.core.run.incremental_indexing import (
     build_run_evidence_identity,
     build_run_input_fingerprint,
@@ -36,6 +37,7 @@ from rapidtriage.core.timeline import (
     extract_artifact_events,
     write_timeline_result,
 )
+from rapidtriage.core.timeline.report import ActivityCounts
 from rapidtriage.core.timeline_export import build_unified_timeline_export
 from tests.test_d12_eventlog import (
     SECOND,
@@ -98,6 +100,26 @@ class SlackLogoffIsARecoveryCandidateTests(unittest.TestCase):
         self.assertNotIn("logoff", live[0]["event_type"])
         self.assertEqual(live[0]["event_type"], "eventlog-logon-success")
         self.assertEqual(live[0]["details"]["record_state"], "live")
+
+    def test_a_damaged_file_signature_makes_no_record_a_recovered_one(self) -> None:
+        log = self.root / "events.evtx"
+        blob = bytearray(log.read_bytes())
+        blob[0] ^= 1
+        log.write_bytes(blob)
+        rows = collect(self.root)
+        events = {event["details"]["record_id"]: event for event in eventlog_timeline(rows, self.root)}
+        self.assertEqual((events["51"]["event_type"], events["7"]["event_type"]),
+                         ("eventlog-activity-unknown", "eventlog-recovery-candidate"))
+        self.assertNotIn("recover", events["51"]["summary"])
+        self.assertIn("활성 여부 미상", event_text(events["51"]["summary"]))
+        counts = ActivityCounts()
+        for event in events.values():
+            counts.add(event)
+        self.assertIn("활성 여부 미상: 1건", "\n".join(counts.lines()))
+        [summary] = details_of(rows, "eventlog-summary")
+        self.assertEqual((summary["live_event_count"], summary["recovery_candidate_event_count"], summary["activity_unknown_event_count"]), (0, 2, 1))
+        [session] = details_of(rows, "eventlog-logon-session")
+        self.assertEqual(session["session_status"], "activity-unknown-records-only")
 
     def test_timeline_export_carries_the_candidate_state(self) -> None:
         events = eventlog_timeline(self.rows, self.root)

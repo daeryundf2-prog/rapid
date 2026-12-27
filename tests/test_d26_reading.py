@@ -205,14 +205,18 @@ class D26BookmarkRecordStateTests(unittest.TestCase):
                 "items": [
                     item("live-82", "2026-11-20T06:08:00+00:00", "live"),
                     item("slack-51", "2026-11-20T06:00:00+00:00", "slack-recovered"),
+                    item("unknown-90", "2026-11-20T06:09:00+00:00", "chunk-activity-unknown"),
                 ]
             },
         )
-        recovered, live = markdown.partition("## 3. 한계")[0].split("\n### 2.")[1:]
+        recovered, live, unknown = markdown.partition("## 3. 한계")[0].split("\n### 2.")[1:]
         self.assertIn("2026-11-20 15:00:00 (KST, UTC+09:00) / 2026-11-20 06:00:00 (UTC)", recovered)
         self.assertRegex(recovered, r"\| 상태 \| .*복원")
         self.assertIn("2026-11-20 15:08:00 (KST, UTC+09:00) / 2026-11-20 06:08:00 (UTC)", live)
         self.assertNotIn("복원", live)
+        self.assertRegex(unknown, r"\| 상태 \| .*활성 여부를 확인하지 못한 기록")
+        self.assertNotIn("복원", unknown)
+        self.assertRegex(markdown, r"1건은 이벤트 로그 파일의 헤더가 손상되어 활성 기록인지 확인하지 못했습니다")
         self.assertRegex(markdown, r"1건은 비활성 영역에서 복원한 후보 기록입니다")
 
 

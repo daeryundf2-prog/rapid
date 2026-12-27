@@ -297,6 +297,8 @@ def build_artifact_summary(artifact_type: str, artifact_path: str, context: Mapp
         label = "EventLog detection" if artifact_type == "eventlog-detection" else "EventLog event"
         if context.get("recovery_candidate"):
             label = f"EventLog recovery candidate ({context.get('record_state')}, not a live record)"
+        elif context.get("record_state") == "chunk-activity-unknown":
+            label += " (live state unknown: damaged file header)"
         bits = [
             field_label("id", context.get("event_id")),
             str(context.get("event_category") or ""),
