@@ -4,7 +4,8 @@ from __future__ import annotations
 
 import datetime as dt
 from collections import Counter
-from collections.abc import Callable, Mapping
+from collections.abc import Callable, Iterator, Mapping
+from pathlib import Path
 
 from ....core.audit import audit_path_for, staged_files, write_audit_record
 from ....core.evidence_display import EvidenceDisplay
@@ -38,6 +39,31 @@ def _integrity_state(summary: Mapping[str, object], audit: Mapping[str, object] 
     return f"원본 SHA-256 기록 {computed}/{len(parts)}개 파일(취득 해시와의 대조 여부는 기록 없음): {listed}"
 
 
+def _export_rows(
+    path: Path, head: Mapping[str, object], records: Path | None, on_invalid: Callable[[int], None] | None = None
+) -> Iterator[dict[str, object]]:
+    from ....core.artifact_profiles import (
+        PROFILE_REF_KEY, MissingRecordsError, expand_profile, iter_artifact_output_rows, payload_record_count, payload_row_kernels,
+    )
+    from ..jsonl_records import iter_jsonl_records, payload_profiles
+
+    if records is None:
+        yield from iter_artifact_output_rows(path)
+        return
+    profiles = payload_profiles(head)
+    native = payload_row_kernels(head) if profiles else None
+    positions = 0
+    for index, _, row, line in iter_jsonl_records(records):
+        positions = index + 1
+        if row is not None:
+            yield expand_profile(row, profiles, copy_templates=False, native=native) if profiles and row.get(PROFILE_REF_KEY) else row
+        elif on_invalid is not None:
+            on_invalid(line)
+    recorded = payload_record_count(head)
+    if positions < recorded:
+        raise MissingRecordsError(records, positions, recorded)
+
+
 def build_run_artifact_export(
     store: RunJobStore,
     run_id: str,
@@ -65,7 +91,6 @@ def build_run_artifact_export(
     )
     from ....core.artifact_profiles import (
         MissingRecordsError,
-        iter_artifact_output_rows,
         read_artifact_output_head,
         resolve_records_path,
     )
@@ -98,14 +123,22 @@ def build_run_artifact_export(
         fields: set[str] = set()
         detail_rows: Counter[str] = Counter()
         head: Mapping[str, object] = {}
-        row_count = 0
+        row_count = invalid = first_invalid = 0
+
+        def note_invalid(line: int) -> None:
+            nonlocal invalid, first_invalid
+            invalid += 1
+            if invalid == 1:
+                first_invalid = line
+
+        records = None
         try:
             head = read_artifact_output_head(path)
             records = resolve_records_path(head, path)
             if records is not None and not records.resolve().is_relative_to(output_dir):
                 unread.append(f"{kind}: 처리 작업 결과 폴더 밖의 행 파일이라 읽지 않음")
                 continue
-            for row_count, row in enumerate(iter_artifact_output_rows(path), start=1):
+            for row_count, row in enumerate(_export_rows(path, head, records, note_invalid), start=1):
                 details = row.get("details")
                 if isinstance(details, Mapping):
                     detail_rows.update(details.keys())
@@ -114,15 +147,17 @@ def build_run_artifact_export(
                 if progress is not None and row_count % 5000 == 0:
                     progress(0)  # WHY: allow cancellation while scanning evidence before any rows are written.
         except MissingRecordsError as exc:
-            unread.append(f"{kind}: 기록된 {exc.recorded:,}행 중 {exc.given:,}행만 읽음")
+            unread.append(f"{kind}: 기록된 {exc.recorded:,}행 중 {row_count:,}행만 읽음")
         except (JsonStreamError, UnicodeDecodeError, OSError) as exc:
             # WHY: one damaged artifact output must not stop the export; the rows before the damage go in and the cover names the output.
             unread.append(f"{kind}: {row_count}행까지만 읽음 ({type(exc).__name__})")
+        if invalid:
+            unread.append(f"{kind}: {row_count:,}행 읽음, JSONL {invalid:,}행 판독 불가 (첫 위치: {first_invalid:,}번째 줄)")
         if not row_count:
             continue
         type_id = str(head.get("kind") or kind)
         header_pairs = with_evidence_paths(infer_header_pairs(dict.fromkeys(fields), detail_rows), extracted=bool(display.stage))
-        rows = rows_with_evidence_paths(rows_with_detail_columns(iter_artifact_output_rows(path), header_pairs), display)
+        rows = rows_with_evidence_paths(rows_with_detail_columns(_export_rows(path, head, records), header_pairs), display)
         type_sources.append(ArtifactTypeSource(type_id, rows, row_count, header_pairs))
         total_rows += row_count
 

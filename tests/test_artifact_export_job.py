@@ -245,13 +245,13 @@ class ArtifactExportJobTests(unittest.TestCase):
 
             workbook = load_workbook(result["output"])
             try:
-                self.assertEqual([row[0] for row in workbook["damaged"].values][2:], ["a.txt"])
+                self.assertEqual([row[0] for row in workbook["damaged"].values][2:], ["a.txt", "c.txt"])
                 self.assertEqual([row[0] for row in workbook["whole"].values][2:], ["w.txt"])
                 cover = {row[0]: row[1] for row in workbook["표지"].values}
             finally:
                 workbook.close()
-            self.assertEqual(cover["범위"], "전체 아티팩트 (2건)")
-            self.assertEqual(cover["읽지 못한 산출물"], "damaged: 1행까지만 읽음 (JsonStreamError); gone: 파일 없음")
+            self.assertEqual(cover["범위"], "전체 아티팩트 (3건)")
+            self.assertEqual(cover["읽지 못한 산출물"], "damaged: 2행 읽음, JSONL 1행 판독 불가 (첫 위치: 2번째 줄); gone: 파일 없음")
             self.assertEqual(len(result["unread_outputs"]), 2)
 
     def test_export_manifest_hashes_match_every_listed_file_after_close(self) -> None:
