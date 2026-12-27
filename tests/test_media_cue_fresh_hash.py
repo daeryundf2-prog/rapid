@@ -37,7 +37,7 @@ class MediaCueFreshHashTests(unittest.TestCase):
             sidecar = Path(tmp) / "call.srt"
             media.write_bytes(b"A" * 4096)
             sidecar.write_text(SRT, encoding="utf-8")
-            compute_hashes(media)  # warm the metadata-keyed cache with the old bytes
+            compute_hashes(media)  # WHY: warm the metadata-keyed cache with the old bytes
             compute_hashes(sidecar)
             rewrite_keeping_metadata(media, b"B" * 4096)
             new_srt = SRT.replace("안녕", "잘가").encode("utf-8")

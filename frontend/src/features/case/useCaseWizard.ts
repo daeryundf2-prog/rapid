@@ -13,6 +13,7 @@ import { ApiError } from "../../api/client";
 import { setReviewer, useReviewerName } from "../review/author";
 import { navigate } from "../tree/adapter";
 import { messageOf } from "./messageOf";
+import { PENDING_REASON } from "./ReasonButton";
 import { NO_APPLIED_RUN_PLAN } from "./RunPlanGroupsField";
 import { caseRunBody, caseRunFormReason, DEFAULT_RUN_FORM, type RunForm, validateRunForm } from "./runForm";
 import { OUTPUT_BLOCKED_REASON, useOutputCheck } from "./useOutputCheck";
@@ -124,7 +125,7 @@ export function useCaseWizard({
     overwrite: runForm.overwrite,
   });
   const submitReason = busy
-    ? "처리 중입니다"
+    ? PENDING_REASON
     : (infoReason ??
       evidenceReason ??
       uncheckedReason ??
@@ -211,8 +212,8 @@ export function useCaseWizard({
     const results: Record<string, DraftCheck> = {};
     for (const draft of drafts) {
       const current = checks[draft.key];
-      // WHY: a failed or register-only result may come from an unplugged drive or a transient read
-      // of the evidence; only a clean result is reused, the rest are checked again on 다음.
+      /* WHY: a failed or register-only result may come from an unplugged drive or a transient read
+         of the evidence; only a clean result is reused, the rest are checked again on 다음. */
       const reusable =
         current?.for === draftCheckKey(draft) && current.ok && current.runnable && !current.unverified;
       results[draft.key] = reusable && current ? current : await checkDraft(draft);

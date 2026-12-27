@@ -7,8 +7,9 @@ from collections.abc import Mapping
 
 from ..filetime import parse_iso_utc
 
-# Roots whose files are a disk image's volume (extracted or mounted): their mtimes are the volume's $SI modified
-# times, which bound neither the volume's own metadata ($SI/$FN created/changed, USN, $MFT) nor lazily stamped logs.
+# WHY: roots whose files are a disk image's volume (extracted or mounted): their mtimes are the volume's NTFS $SI
+# modified times, which bound neither the volume's own metadata ($SI/$FN created/changed, USN, $MFT) nor lazily
+# stamped logs.
 IMAGE_VOLUME_INPUT_KINDS = frozenset({"mounted-image", "e01-derived", "disk-image-derived", "archive-image-derived"})
 
 

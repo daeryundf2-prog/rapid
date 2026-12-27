@@ -28,3 +28,29 @@ export function isTextEntry(el: EventTarget | null): boolean {
   if (!(el instanceof HTMLElement)) return false;
   return el.isContentEditable || /^(INPUT|TEXTAREA|SELECT)$/.test(el.tagName);
 }
+
+/** Input types with no caret: a click on them is not typing (checkbox, radio, pickers, buttons). */
+const NON_TYPING_INPUTS: ReadonlySet<string> = new Set([
+  "button",
+  "checkbox",
+  "color",
+  "date",
+  "datetime-local",
+  "file",
+  "hidden",
+  "image",
+  "month",
+  "radio",
+  "range",
+  "reset",
+  "submit",
+  "time",
+  "week",
+]);
+
+/** A field the examiner types text into (caret, word moves, paste): not a checkbox or a select. */
+export function isTypingField(el: EventTarget | null): boolean {
+  if (!(el instanceof HTMLElement)) return false;
+  if (el.isContentEditable || el instanceof HTMLTextAreaElement) return true;
+  return el instanceof HTMLInputElement && !NON_TYPING_INPUTS.has(el.type);
+}

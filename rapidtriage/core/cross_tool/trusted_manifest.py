@@ -416,7 +416,7 @@ def file_integrity(path: Path) -> dict[str, object]:
         for entry in sorted(resolved.rglob("*")):
             if not entry.is_file():
                 continue
-            # WHY: Resource limit: staged trees hold multi-GB files (pagefile.sys, E01); hash them in chunks.
+            # WHY: Resource limit: staged evidence trees hold multi-GB files (pagefile.sys, E01); hash them in chunks.
             entry_hash = streamed_sha256(entry)
             hasher.update(f"{entry.relative_to(resolved).as_posix()}|{entry.stat().st_size}|{entry_hash}\n".encode("utf-8", "surrogatepass"))
             size += entry.stat().st_size

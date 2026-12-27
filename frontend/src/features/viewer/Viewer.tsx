@@ -10,6 +10,7 @@ import { collapseViewerPane } from "../../commands/builtin";
 import { runCommand as runShellCommand } from "../../commands/registry";
 import type { Command } from "../../contracts/command";
 import { Icon } from "../../icons";
+import { eventToShortcut, textFieldOwnsKey } from "../../shortcuts";
 import { shownPath, useEvidenceView } from "../../state/evidenceView";
 import { useAppStore } from "../../state/store";
 import { FlagBanner } from "../flags/FlagCell";
@@ -177,6 +178,9 @@ export function Viewer({ drawer = false }: { drawer?: boolean } = {}) {
 
   const onKeyDown = (event: KeyboardEvent<HTMLElement>) => {
     if (!event.altKey || (event.key !== "ArrowLeft" && event.key !== "ArrowRight")) return;
+    /* WHY: macOS Option+arrow in the note, find or hex/archive fields moves the caret by word; the
+       viewer took it as history back, so an examiner editing a note about the evidence lost the caret. */
+    if (textFieldOwnsKey(eventToShortcut(event.nativeEvent) ?? "", event.target)) return;
     event.preventDefault();
     event.stopPropagation();
     runCommand(byId(event.key === "ArrowLeft" ? VIEWER_COMMAND_IDS.back : VIEWER_COMMAND_IDS.forward));

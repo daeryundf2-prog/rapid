@@ -3,7 +3,7 @@
 from __future__ import annotations
 
 MAX_ROWS_PER_TOOL = 100_000
-# WHY: report size; the written report lists this many record keys of a dataset, the comparison uses them all.
+# WHY: report size; the written report lists this many artifact record keys of a dataset, the comparison uses them all.
 MAX_REPORT_KEYS = 5_000
 MAX_RECORD_FIELD_DIFF_ROWS = 5_000
 MAX_REGISTRY_FIELD_DIFF_ROWS = 5_000

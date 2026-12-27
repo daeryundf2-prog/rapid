@@ -16,7 +16,7 @@ def build_compare_review_profile(
     selection_rationale: str = "",
     review_notes: Sequence[str] | None = None,
 ) -> dict[str, object]:
-    # WHY: CLI contract: the Nth --review-note belongs to the Nth comparison, so a blank note keeps its position.
+    # WHY: CLI argument format: the Nth --review-note belongs to the Nth comparison, so a blank note keeps its position.
     positional_notes = [str(note).strip() for note in (review_notes or [])]
     normalized_notes = [note for note in positional_notes if note]
     review_queue = []

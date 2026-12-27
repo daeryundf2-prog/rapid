@@ -262,7 +262,7 @@ def _carve_sources(
             "search_coverage": (
                 "partial" if partly_searched_count or cap_reached or skipped or rejection_capped else "complete"
             ),
-            # Signature kind -> sources where it stopped being checked after too many structural rejections.
+            # WHY: signature kind -> evidence sources where it stopped being checked after too many structural rejections.
             "rejection_capped_kinds": rejection_capped,
             "partly_searched_count": partly_searched_count,
             "partly_searched": partly_searched,

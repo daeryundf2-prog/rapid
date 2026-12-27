@@ -49,7 +49,7 @@ export interface RunListItem {
   status: RunStatus | string;
   created_at?: string;
   updated_at?: string;
-  /** Set when the run settles (completed, failed, cancelled, interrupted); a retry leaves it. */
+  /** WHY: timestamp set when the run settles (completed, failed, cancelled, interrupted); a retry leaves it. */
   completed_at?: string | null;
   request?: RunRequest;
   origin?: string;

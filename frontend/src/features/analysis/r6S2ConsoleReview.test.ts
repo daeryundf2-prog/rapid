@@ -232,7 +232,7 @@ describe("#6 keyed meta value labels and the antivirus 조치", () => {
 });
 
 describe("hunt4 #1: signature-carve coverage notes", () => {
-  it("says the candidate cap, the partly searched files and the unreadable files", () => {
+  it("says the candidate cap, the partly searched, unreadable and rejection-capped coverage", () => {
     const notes = summaryNotes(
       job(
         "carve",
@@ -240,21 +240,39 @@ describe("hunt4 #1: signature-carve coverage notes", () => {
           candidate_count: 250,
           candidate_cap_reached: true,
           search_coverage: "partial",
+          source_file_count: 40,
+          scanned_file_count: 12,
           partly_searched_count: 2,
           skipped_count: 1,
+          rejection_capped_kinds: { png: 1, jpeg: 3 },
         },
         250,
       ),
     );
     expect(notes).toEqual([
-      "후보 상한 도달(250건): 남은 파일은 훑지 않았습니다",
+      "후보 상한 도달(250건): 소스 파일 40개 중 12개만 스캔",
       "일부만 스캔: 파일 2개",
       "읽지 못한 파일 1개",
+      "검증 실패가 많아 도중에 검사를 멈춘 종류: jpeg(소스 3개), png(소스 1개)",
     ]);
     expect(
       summaryNotes(
         job("carve", { candidate_cap_reached: false, partly_searched_count: 0, skipped_count: 0 }),
       ),
     ).toEqual([]);
+  });
+
+  it("hunt4 review #3: a cap reached on the last file claims no unscanned files", () => {
+    const notes = summaryNotes(
+      job("carve", {
+        candidate_count: 250,
+        candidate_cap_reached: true,
+        source_file_count: 13,
+        scanned_file_count: 12,
+        skipped_count: 1,
+        rejection_capped_kinds: {},
+      }),
+    );
+    expect(notes).toEqual(["후보 상한 도달(250건)", "읽지 못한 파일 1개"]);
   });
 });
