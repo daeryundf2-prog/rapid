@@ -5,6 +5,8 @@
 
 export const EVIDENCE_SEPARATOR = " › ";
 export const UNKNOWN_FOLDER = "(삭제 전 위치 기록 없음)";
+/** A damaged line of the recovery log may be the record of this very copy. */
+export const UNREADABLE_FOLDER = "(삭제 전 위치 확인 불가, 복구 기록 일부 손상)";
 const DELETED_DIR = "_deleted_mft/";
 const MEMBER = "::";
 
@@ -14,6 +16,8 @@ export interface EvidencePaths {
   extracted: boolean;
   windows?: boolean;
   recovered: Record<string, Array<string | [string, string]>>;
+  /** Line numbers of the recovery logs that could not be read, by log name. */
+  recovery_log_issues?: Record<string, number[]>;
 }
 
 export interface EvidenceView {
@@ -22,6 +26,7 @@ export interface EvidenceView {
   windows: boolean;
   roots: string[];
   originals: ReadonlyMap<string, string>;
+  logDamaged?: boolean;
 }
 
 export interface EvidencePlace {
@@ -46,6 +51,7 @@ export function evidenceView(paths: EvidencePaths): EvidenceView {
     windows: paths.windows ?? false,
     roots: paths.roots.map((root) => slashed(root).replace(/\/+$/, "").toLowerCase()),
     originals,
+    logDamaged: Object.keys(paths.recovery_log_issues ?? {}).length > 0,
   };
 }
 
@@ -64,7 +70,8 @@ function insideEvidence(container: string, view: EvidenceView, location: boolean
 
 function beforeDeletion(leaf: string, view: EvidenceView): string {
   const known = view.originals.get(leaf.normalize("NFC").toLowerCase());
-  return known ?? `${UNKNOWN_FOLDER}/${/^\d+-./.test(leaf) ? leaf.slice(leaf.indexOf("-") + 1) : leaf}`;
+  const folder = view.logDamaged ? UNREADABLE_FOLDER : UNKNOWN_FOLDER;
+  return known ?? `${folder}/${/^\d+-./.test(leaf) ? leaf.slice(leaf.indexOf("-") + 1) : leaf}`;
 }
 
 export function locateInEvidence(

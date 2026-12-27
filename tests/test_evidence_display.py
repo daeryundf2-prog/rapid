@@ -135,6 +135,8 @@ def test_readable_recovery_paths_on_both_sides_of_a_damaged_line(tmp_path: Path,
     view = EvidenceDisplay.for_run(summary).console_view()
     assert view["roots"] == [str(root)]
     assert view["recovered"] == {f"folder/{n}/": [f"{n}-x"] for n in range(6)}
+    folder = "삭제 전 위치 확인 불가, 복구 기록 일부 손상" if damaged else "삭제 전 위치 기록 없음"
+    assert EvidenceDisplay.for_run(summary).show(str(root / "_deleted_mft/99-y")).replace("\\", "/") == f"kim.dd › /({folder})/y"
     if damaged:
         assert view["recovery_log_issues"] == {log.name: [3]}
 

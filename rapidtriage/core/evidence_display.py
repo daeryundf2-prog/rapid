@@ -30,6 +30,7 @@ from .zip_members import ARCHIVED_SOURCE_SEPARATOR
 
 EVIDENCE_SEPARATOR = " › "
 UNKNOWN_FOLDER = "(삭제 전 위치 기록 없음)"
+UNREADABLE_FOLDER = "(삭제 전 위치 확인 불가, 복구 기록 일부 손상)"
 _DELETED_PREFIX = f"{DELETED_SWEEP_DIR}/"
 _STAGE_DIRS = ("_e01", "_disk_image", "_archive_image", "_virtual_disk")
 _EXTRACT_DIRS = (E01_EXTRACT_DIR_NAME, *E01_LEGACY_EXTRACT_DIR_NAMES)
@@ -150,11 +151,12 @@ class EvidenceDisplay:
         return _recovered_files(self.stage, *_log_times(self.stage)) if self.stage else ({}, {})
 
     def _before_deletion(self, leaf: str) -> str:
-        known = self._recovered[0].get(normalize_relative_key(leaf))
+        recovered, issues = self._recovered
+        known = recovered.get(normalize_relative_key(leaf))
         if known:
             return known[1]
         number, dash, name = leaf.partition("-")
-        return f"{UNKNOWN_FOLDER}/{name if dash and name and number.isdigit() else leaf}"
+        return f"{UNREADABLE_FOLDER if issues else UNKNOWN_FOLDER}/{name if dash and name and number.isdigit() else leaf}"
 
 
 def _last_name(path: str) -> str:
