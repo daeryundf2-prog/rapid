@@ -120,7 +120,8 @@ def test_a_moved_run_shows_the_recorded_and_the_present_path_alike(tmp_path: Pat
     moved = {**summary, "root": source["analysis_root"], "recorded_output_dir": recorded, "source": source}
     display = EvidenceDisplay.for_run(moved)
     assert display.show(recorded + r"\_disk_image\filesystem\_deleted_mft\31-a_b.txt") == r"kim.dd › \Users\kim\a?b.txt"
-    assert display.show(f"{root.as_posix()}/_deleted_mft/31-a_b.txt") == "kim.dd › /Users/kim/a?b.txt"
+    # A run recorded on Windows keeps Windows-style paths wherever it is opened (0450c9cf4).
+    assert display.show(f"{root.as_posix()}/_deleted_mft/31-a_b.txt") == r"kim.dd › \Users\kim\a?b.txt"
 
 
 @pytest.mark.parametrize("damaged", [False, True])
