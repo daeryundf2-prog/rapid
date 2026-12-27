@@ -163,7 +163,6 @@ PATH_IS_CONTENT_TYPES = frozenset(
     {
         "file",
         "file-signature-mismatch",
-        "ios-backup-file",
         "cloud-sync-file",
         "kakaotalk-shared-picture",
         "email-attachment",
@@ -429,7 +428,9 @@ def row_content_types(row: Mapping[str, object], collection: str) -> set[str]:
     details = _details(row)
     artifact_type = str(row.get("artifact_type") or details.get("artifact_type") or "").lower()
     target = ""
-    for key in TARGET_PATH_KEYS:
+    # An iOS backup row points at Manifest.db; the listed file is its ``relative_path``.
+    target_keys = ("relative_path",) if artifact_type == "ios-backup-file" else TARGET_PATH_KEYS
+    for key in target_keys:
         value = details.get(key)
         if isinstance(value, str) and path_extension(value):
             target = path_extension(value)

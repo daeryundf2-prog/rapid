@@ -706,14 +706,12 @@ def _ios_backup_checks(artifact_type: str, details: Mapping[str, object]) -> lis
     satisfied.extend(_plan_checks(details, "ios_backup_report_grade_validation_plan", "iOS backup report-grade validation plan", "iOS backup validation ready slots"))
     if as_mapping(details.get("mobile_schema_compatibility_matrix")).get("matrix_rows"):
         satisfied.append("mobile schema compatibility matrix")
-    if artifact_type == "ios-backup-source" and validation.get("manifest_db_present"):
+    if artifact_type == "ios-backup-source" and validation.get("file_mapping_columns_present"):
         satisfied.append("Manifest.db domain/fileID mapping")
     if artifact_type == "ios-backup-metadata" and validation.get("plist_parseable"):
         satisfied.append("Info/Status plist consistency")
     if details.get("legal_warning") or details.get("commercial_grade_blockers") or not validation.get("encrypted_backup_unlocked", False):
         satisfied.append("encrypted backup authority gate")
-    if "message-store-candidate" in details.get("risk_flags", []) or "structured-data-file" in details.get("risk_flags", []):
-        satisfied.append("app database schema detection")
     if details.get("commercial_grade_blockers"):
         satisfied.append("deleted-record limitation warning")
     if as_mapping(details.get("mobile_trusted_diff")).get("status") == "pass":

@@ -50,6 +50,7 @@ def collect_ios_manifest_db(path: Path) -> Iterable[ArtifactRecord]:
         "manifest_db_present": True,
         "opened_readonly": False,
         "files_table_present": False,
+        "file_mapping_columns_present": False,
         "row_limit": MAX_IOS_BACKUP_FILES,
     }
     snapshot_provenance: dict[str, object] = {}
@@ -59,6 +60,7 @@ def collect_ios_manifest_db(path: Path) -> Iterable[ArtifactRecord]:
             validation["opened_readonly"] = True
             columns = sqlite_columns(connection, "Files")
             validation["files_table_present"] = bool(columns)
+            validation["file_mapping_columns_present"] = {"fileID", "domain", "relativePath"}.issubset(columns)
             if columns:
                 selected = [name for name in ("fileID", "domain", "relativePath", "flags") if name in columns]
                 if selected:
@@ -74,7 +76,7 @@ def collect_ios_manifest_db(path: Path) -> Iterable[ArtifactRecord]:
                             source_hashes=database_copy.hashes,
                             source_format="ios-manifest-db",
                             source_tool="ios-backup",
-                            details=normalize_ios_backup_file(row_dict, validation),
+                            details={**normalize_ios_backup_file(row_dict, validation), **database_copy.citation()},
                         )
     except sqlite3.Error as error:
         validation["sqlite_error"] = str(error)[:240]

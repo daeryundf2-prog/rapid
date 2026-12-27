@@ -86,7 +86,9 @@ def build_ios_backup_root_profile(
         else:
             path = matches[0] if matches else backup_root / name
             root_files[name] = ios_backup_root_file_profile(path)
-            metadata[name] = load_ios_plist_metadata(path)
+            metadata[name], problem = _read_ios_plist(path)
+            if problem and not root_files[name].get("read_error"):
+                root_files[name]["metadata_error"] = problem
     keychain_profile = ios_backup_root_file_profile(backup_root / "keychain-2.db")
     info_metadata = metadata["Info.plist"]
     status_metadata = metadata["Status.plist"]
@@ -128,11 +130,12 @@ def build_ios_backup_root_profile(
         "product_version": optional_text(info_metadata.get("product_version")),
         "last_backup_date": normalize_timestamp(info_metadata.get("last_backup_date", "")),
         "snapshot_state": optional_text(status_metadata.get("snapshot_state")),
-        "is_full_backup": None if root_files["Status.plist"].get("read_error") else bool(status_metadata.get("is_full_backup")),
+        "is_full_backup": bool(status_metadata["is_full_backup"]) if "is_full_backup" in status_metadata else None,
         "encrypted_backup_state": "encrypted-or-unknown" if encrypted_hint else "not-indicated",
         "encrypted_backup_unlock": "authority-required-if-encrypted",
         "validation_status": "inventory-ready"
-        if all(file.get("sha256") for file in root_files.values()) and validation.get("opened_readonly")
+        if all(file.get("sha256") and not file.get("metadata_error") for file in root_files.values())
+        and validation.get("opened_readonly") and validation.get("file_mapping_columns_present")
         else "review-required",
         "reporting_status": "backup-root-inventory-not-content-decode",
     }
@@ -377,7 +380,10 @@ def build_ios_backup_report_grade_validation_plan(
             "label": "Info/Status plist device and backup status metadata",
             "status": "complete"
             if validation.get("info_plist_present") and validation.get("status_plist_present")
-            and not any(as_mapping(required_files.get(name)).get("read_error") for name in ("Info.plist", "Status.plist"))
+            and not any(
+                as_mapping(required_files.get(name)).get(key)
+                for name in ("Info.plist", "Status.plist") for key in ("read_error", "metadata_error")
+            )
             else "review-required",
             "required_before_report": True,
             "device_name": optional_text(root_profile.get("device_name")),
@@ -498,13 +504,20 @@ def ios_backup_root_file_profile(path: Path) -> dict[str, object]:
 
 
 def load_ios_plist_metadata(path: Path) -> dict[str, object]:
+    return _read_ios_plist(path)[0]
+
+
+def _read_ios_plist(path: Path) -> tuple[dict[str, object], str]:
+    """The selected fields of a plist and why there are none; both empty when there is no such file."""
     if not path.is_file():
-        return {}
+        return {}, ""
     try:
         payload = plistlib.loads(path.read_bytes())
-        return sanitize_ios_plist(payload) if isinstance(payload, Mapping) else {}
-    except PLIST_READ_ERRORS:
-        return {}
+    except PLIST_READ_ERRORS as error:
+        return {}, f"{type(error).__name__}: {error}"
+    if not isinstance(payload, Mapping):
+        return {}, "not-a-dictionary"
+    return sanitize_ios_plist(payload), ""
 
 
 def build_ios_backup_file_profile(
@@ -619,6 +632,8 @@ def build_ios_backup_parser_manifest(
         "source_index": source_index,
         "source_path": str(source_path.resolve()),
         "source_sha256": source_hashes.get("sha256", ""),
+        # The hash above is of Manifest.db alone; rows of its WAL need the files read together.
+        **({"source_snapshot": details["source_snapshot"]} if details.get("source_snapshot") else {}),
         "source_record_id": source_record_id(details, source_index),
         "source_viewer_locator": {
             "viewer": viewer,
