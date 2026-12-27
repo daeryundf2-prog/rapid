@@ -78,6 +78,24 @@ class RapidTriageExtractTests(unittest.TestCase):
                     self.assertEqual(copy.read_text(), Path(row["original_path"]).name)
                     self.assertEqual(sha256_file(copy), row["sha256"])
 
+    @unittest.skipIf(os.name == "nt", "colon is a valid source filename character on POSIX")
+    def test_sanitized_name_collision_preserves_both_selected_files(self) -> None:
+        for overwrite in (False, True):
+            with self.subTest(overwrite=overwrite), tempfile.TemporaryDirectory() as tmp:
+                base = Path(tmp)
+                paths = [base / "a:b.txt", base / "a_b.txt"]
+                for p in paths:
+                    p.write_text(p.name)
+                index, out = base / "files.json", base / "out"
+                index.write_text(json.dumps({"command": "files", "candidates": [{"path": str(p)} for p in paths]}))
+                self.assertEqual(main(["extract", str(index), str(out), *(["--overwrite"] if overwrite else [])]), 0)
+                rows = json.loads((out / "rapidtriage-extract-manifest.json").read_bytes())["entries"]
+                self.assertEqual(len(rows), 2)
+                for row in rows:
+                    dest = Path(row["extracted_path"])
+                    self.assertEqual(dest.read_text(), Path(row["original_path"]).name)
+                    self.assertEqual(sha256_file(dest), row["sha256"])
+
     def test_extract_command_copies_selected_files_candidates(self) -> None:
         with tempfile.TemporaryDirectory() as tmp_dir:
             root = Path(tmp_dir)

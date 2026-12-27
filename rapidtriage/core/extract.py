@@ -105,6 +105,7 @@ def run_extract(
     skipped_entries: list[dict[str, object]] = []
     copied_bytes = 0
     reserved = {str(path.resolve()).casefold() for path in reserved_outputs}
+    copied_sources: dict[tuple[int, int], Path] = {}
     for item, source_path in selected_items:
         if split_member_path(source_path) is not None:
             skipped_entries.append({"original_path": str(source_path), "reason": "inside-archive"})
@@ -128,7 +129,11 @@ def run_extract(
                 }
             )
             continue
-        if str(destination_path.resolve()).casefold() in reserved:
+        prior_source = None
+        if copied_sources and destination_path.is_file():
+            existing = destination_path.stat()
+            prior_source = copied_sources.get((existing.st_dev, existing.st_ino))
+        if str(destination_path.resolve()).casefold() in reserved or (prior_source is not None and prior_source != source_path):
             destination_path = _unused_copy_path(destination_path, reserved)
             destination_relative = destination_path.relative_to(output_dir)
         destination_path.parent.mkdir(parents=True, exist_ok=True)
@@ -164,7 +169,9 @@ def run_extract(
             continue
 
         shutil.copy2(source_path, destination_path)
-        entry = _extracted_entry(item, source_path, source_stat, destination_path, destination_relative, source_command)
+        copied = destination_path.stat()
+        copied_sources[copied.st_dev, copied.st_ino] = source_path
+        entry = _extracted_entry(item, source_path, source_stat, destination_path, destination_relative, source_command, copied.st_size)
         extracted_entries.append(entry)
         copied_bytes += entry["size"]
 
@@ -217,6 +224,7 @@ def _extracted_entry(
     destination_path: Path,
     destination_relative: Path,
     source_command: str,
+    copied_size: int,
 ) -> dict[str, object]:
     """Manifest row of one copied file."""
     entry: dict[str, object] = {
@@ -226,7 +234,7 @@ def _extracted_entry(
         # WHY: this identifies the exported bytes, not a separate acquisition-time source hash.
         "sha256": compute_sha256(destination_path),
         "modified_at": dt.datetime.fromtimestamp(source_stat.st_mtime, tz=dt.timezone.utc).isoformat(),
-        "size": destination_path.stat().st_size,
+        "size": copied_size,
     }
     if isinstance(item.get("recovery"), dict):
         entry["recovery"] = dict(item["recovery"])
