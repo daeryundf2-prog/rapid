@@ -104,6 +104,8 @@ def _generic_tables(run: AppRun, path: Path, connection: sqlite3.Connection, low
                 record["outgoing"] = {"1": False, "2": True}.get(transfer_type)
                 record.setdefault("to", record.get("partner_handle"))
             for candidate in classify_object(record, max_text_chars=run.limits.max_text_chars, owner=run.owner):
+                if run.owner and candidate.artifact_type == "chat-message":
+                    candidate.fields["account_owner"] = run.owner
                 if skype_transfer and candidate.artifact_type == "chat-attachment":
                     _apply_skype_transfer(candidate, record, run.owner, receiver_text.get(record.get("pk_id"), ""))
                 if candidate.artifact_type in ("chat-message", "chat-attachment"):

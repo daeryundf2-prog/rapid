@@ -231,7 +231,7 @@ def _fingerprint(app_id: str, user: str, candidate: Candidate, extra: Mapping[st
     extra = extra or {}
     if candidate.artifact_type == "chat-message":
         parts = (fields.get("conversation_id"), fields.get("timestamp") or fields.get("local_timestamp"), fields.get("sender"),
-                 fields.get("message_text_sha256"))
+                 fields.get("message_text_sha256"), fields.get("account_owner"))
     elif candidate.artifact_type == "chat-attachment":
         # The same file sent to two people (or at two times, or received back) is two transfers.
         parts = (fields.get("file_name"), fields.get("file_size"), fields.get("url"), fields.get("file_path"),

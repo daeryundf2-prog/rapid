@@ -44,6 +44,16 @@ class MessengerMessageIdentityTests(unittest.TestCase):
         shutil.copy(path, copy / "main.db")
         self.assertEqual([(row["message_id"], row.get("duplicate_count")) for row in self.messages()], [("1", 1), ("2", 1)])
 
+    def test_identical_incoming_records_in_distinct_accounts(self) -> None:
+        for account in ("A", "B"):
+            path = self.store("id INTEGER, convo_id INTEGER, author TEXT, timestamp INTEGER, body_xml TEXT",
+                              [(1, 5, "peer", 1705282200, "확인")], account=account)
+            with sqlite3.connect(path) as db:
+                db.execute("CREATE TABLE Accounts (skypename TEXT, fullname TEXT)")
+                db.execute("INSERT INTO Accounts VALUES (?, ?)", (account, account))
+            db.close()
+        self.assertCountEqual([(r["recipient"], r["account_owner"]) for r in self.messages()], [("A", "A"), ("B", "B")])
+
     def test_rows_without_an_id_are_counted_by_row(self) -> None:
         self.store("chat_id TEXT, author TEXT, timestamp INTEGER, body TEXT", [("r1", "lee", 1705282200, "네")] * 3)
         self.assertEqual(len(self.messages()), 3)
