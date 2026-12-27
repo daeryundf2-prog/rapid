@@ -76,13 +76,17 @@ def collect_task_scheduler(root: Path) -> Iterable[ArtifactRecord]:
     if not tasks_root.is_dir():
         return
     for path in sorted_evidence_files(tasks_root):
+        path_uri = "\\" + str(path.relative_to(tasks_root)).replace("/", "\\")
         try:
             xml_root = safe_xml_parse(path).getroot()
         except OSError as exc:
-            yield unreadable_source_record(PROVIDER_NAME, path, exc)
+            record = unreadable_source_record(PROVIDER_NAME, path, exc)
+            # WHY: the file is there; TaskCache comparison must not call it missing.
+            record.details["task_uri"] = path_uri
+            yield record
             continue
         except (ET.ParseError, UnsafeXmlError) as exc:
-            yield damaged_task_record(path, exc)
+            yield damaged_task_record(path, exc, path_uri)
             continue
         stat_result = path.stat()
         source_hashes = {"sha256": compute_sha256(path)}
@@ -96,7 +100,7 @@ def collect_task_scheduler(root: Path) -> Iterable[ArtifactRecord]:
         arguments = str(primary_action.get("arguments") or "")
         working_directory = str(primary_action.get("working_directory") or "")
         normalized_action = normalized_task_action(command, arguments, working_directory)
-        uri = first_text(xml_root, "URI") or "\\" + str(path.relative_to(tasks_root)).replace("/", "\\")
+        uri = first_text(xml_root, "URI") or path_uri
         triggers = [local_name(child.tag) for child in find_children(xml_root, "Triggers")]
         trigger_details = task_trigger_details(xml_root)
         principal_details = task_principal_details(xml_root)
@@ -189,8 +193,9 @@ def collect_task_scheduler(root: Path) -> Iterable[ArtifactRecord]:
         )
 
 
-def damaged_task_record(path: Path, exc: Exception) -> ArtifactRecord:
-    """Row for a task file that is not readable XML: the task exists, its actions could not be decoded."""
+def damaged_task_record(path: Path, exc: Exception, uri: str) -> ArtifactRecord:
+    """Row for a task file that is not readable XML: the task exists, its actions could not be decoded.
+    ``uri`` is the task path below the Tasks folder (the XML's own URI could not be read)."""
     return ArtifactRecord(
         provider=PROVIDER_NAME,
         artifact_type="collection-error",
@@ -200,6 +205,7 @@ def damaged_task_record(path: Path, exc: Exception) -> ArtifactRecord:
             **source_details(path, "task-xml"),
             "parser_error": True,
             "reason": "invalid-task-xml",
+            "task_uri": uri,
             "error": str(exc)[:300],
             "collection_status": "unreadable-partial",
             "source_hashes": {"sha256": compute_sha256(path)},
