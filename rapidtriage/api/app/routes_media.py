@@ -22,6 +22,7 @@ from ...core.case_db.run_locator import canonical_run_case
 from ...core.evidence_text import plain_text
 from ...core.extraction_failures import extraction_stage_for_root, is_extracted_copy
 from ...core.extraction_failures.existing_listing import folder_times
+from ...core.extraction_failures.stage_files import LONG_PATH_DIR_NAME
 from ...core.jobs import RunJobStore
 from ...core.local_paths import path_within
 from ...core.moved_run import evidence_locator
@@ -54,6 +55,7 @@ from .email.attachment_file import (
     mailbox_attachment,
 )
 from .helpers import (
+    full_evidence_path,
     get_job,
     is_image_preview_candidate,
     is_sqlite_candidate,
@@ -536,8 +538,10 @@ def _register_ocr_routes(router: APIRouter, store: RunJobStore) -> None:
         return package
 
 
-def times_in_evidence(store: RunJobStore, run_id: str, path: Path) -> dict[str, str | None] | None:
+def times_in_evidence(store: RunJobStore, run_id: str, path: Path, asked: str) -> dict[str, str | None] | None:
     """Creation and modification time of a copy the run made; ``None`` when ``path`` is a file of the evidence itself.
+
+    ``asked`` is the path the caller named: that of a file whose copy (``path``) is kept elsewhere under another name.
 
     WHY: the file system gives a copy the time of the copying as its creation time, and a copied folder also as its
     modification time. Shown as they are, the examiner's own day looks like a time of the evidence.
@@ -559,6 +563,10 @@ def times_in_evidence(store: RunJobStore, run_id: str, path: Path) -> dict[str, 
     recorded = _recorded_times(store, run_id, str(Path(stage) / path.resolve().relative_to(here)))
     if recorded is not None:
         return recorded
+    if path.parent == Path(here) / LONG_PATH_DIR_NAME:
+        # WHY: the recovery of a long path writes the bytes alone, so the copy has the time of that writing.
+        recorded = _recorded_times(store, run_id, full_evidence_path(get_job(store, run_id), asked))
+        return recorded or {"created_at": None, "modified_at": None}
     # WHY: the extraction sets the modification time of a file to the one the evidence gives; only the creation time is its own.
     return {"created_at": None}
 
@@ -591,7 +599,7 @@ def _register_metadata_routes(router: APIRouter, store: RunJobStore) -> None:
     ) -> dict[str, object]:
         source_path = resolve_allowed_source_file(store, run_id, path, allow_directory=True, **row_ref)
         payload = build_directory_metadata(source_path) if source_path.is_dir() else build_source_metadata(source_path, include_hashes=hash)
-        payload.update(times_in_evidence(store, run_id, source_path) or {})
+        payload.update(times_in_evidence(store, run_id, source_path, path) or {})
         return payload
 
 
