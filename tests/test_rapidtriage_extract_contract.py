@@ -4,6 +4,7 @@ import json
 import tempfile
 import unittest
 from pathlib import Path
+from unittest.mock import patch
 
 from rapidtriage.cli import main
 from rapidtriage.core.extract import ExtractError, run_extract
@@ -31,6 +32,42 @@ class RapidTriageExtractContractTests(unittest.TestCase):
             self.assertEqual(relative_paths, {"alpha/evidence.txt", "beta/evidence.txt"})
             self.assertEqual((out_dir / "alpha" / "evidence.txt").read_text(encoding="utf-8"), "alpha")
             self.assertEqual((out_dir / "beta" / "evidence.txt").read_text(encoding="utf-8"), "beta")
+
+    def test_source_read_error_preserves_other_files_and_existing_output(self) -> None:
+        with tempfile.TemporaryDirectory() as tmp_dir:
+            root = Path(tmp_dir)
+            out = root / "export"
+            out.mkdir()
+            paths = [root / name for name in ("a.bin", "b.bin", "c.bin")]
+            for path in paths:
+                path.write_bytes(path.name.encode())
+            (out / "b.bin").write_bytes(b"previous copy")
+            payload = {"command": "files", "root": str(root), "candidates": [{"path": str(p)} for p in paths]}
+
+            class BrokenReader:
+                def __enter__(self):
+                    return self
+
+                def __exit__(self, *args):
+                    pass
+
+                def read(self, size=-1):
+                    if size != -1 and not hasattr(self, "started"):
+                        self.started = True
+                        return b"partial"
+                    raise OSError("source read failed")
+
+            original_open = Path.open
+            with patch.object(Path, "open", lambda p, *a, **kw: BrokenReader() if p == paths[1] else original_open(p, *a, **kw)):
+                manifest = run_extract(root / "files.json", out, payload=payload, overwrite=True)
+            self.assertEqual([e["relative_path"] for e in manifest["entries"]], ["a.bin", "c.bin"])
+            self.assertEqual(manifest["skipped"], [{"original_path": str(paths[1]), "reason": "source-unreadable", "error": "source read failed"}])
+            self.assertEqual({p.name: p.read_bytes() for p in out.iterdir()},
+                             {"a.bin": b"a.bin", "b.bin": b"previous copy", "c.bin": b"c.bin"})
+            with patch.object(Path, "replace", side_effect=OSError("output failed")):
+                with self.assertRaisesRegex(OSError, "output failed"):
+                    run_extract(root / "files.json", out, payload=payload, overwrite=True)
+            self.assertEqual(sorted(p.name for p in out.iterdir()), ["a.bin", "b.bin", "c.bin"])
 
     def test_extract_rejects_absolute_source_outside_declared_root(self) -> None:
         with tempfile.TemporaryDirectory() as tmp_dir:

@@ -4619,19 +4619,18 @@ class RapidTriageApiTests(unittest.TestCase):
                     self.assertEqual(hashlib.sha256(data).hexdigest(), item["sha256"])
 
     def test_run_extract_hash_describes_copied_bytes_when_source_is_updated(self) -> None:
-        import shutil
+        from rapidtriage.core.extract import _copy_source
 
         with tempfile.TemporaryDirectory() as temp:
             root, _, run_id, client = self._artifact_run_fixture(temp)
             source = root / "sample.txt"
             source.write_bytes(b"synthetic original")
-            copy2 = shutil.copy2
 
             def copy_and_update(src: Path, dst: Path) -> None:
-                copy2(src, dst)
+                self.assertIsNone(_copy_source(src, dst))
                 source.write_bytes(b"synthetic updated revision")
 
-            with patch("rapidtriage.core.extract.shutil.copy2", side_effect=copy_and_update):
+            with patch("rapidtriage.core.extract._copy_source", side_effect=copy_and_update):
                 response = client.post(f"/api/runs/{run_id}/extract", json={"rows": [{"path": str(source)}]})
             self.assertEqual(response.status_code, 200, response.text)
             entry = response.json()["entries"][0]

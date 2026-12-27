@@ -4,6 +4,8 @@ import datetime as dt
 import json
 import os
 import shutil
+import stat
+import tempfile
 from collections.abc import Iterable, Mapping, Sequence
 from pathlib import Path
 
@@ -110,7 +112,14 @@ def run_extract(
         if split_member_path(source_path) is not None:
             skipped_entries.append({"original_path": str(source_path), "reason": "inside-archive"})
             continue
-        if not source_path.exists() or not source_path.is_file():
+        try:
+            source_stat = source_path.stat()
+        except (FileNotFoundError, NotADirectoryError):
+            source_stat = None
+        except OSError as exc:
+            skipped_entries.append({"original_path": str(source_path), "reason": "source-unreadable", "error": str(exc)})
+            continue
+        if source_stat is None or not stat.S_ISREG(source_stat.st_mode):
             skipped_entries.append(
                 {
                     "original_path": str(source_path),
@@ -137,7 +146,6 @@ def run_extract(
             destination_path = _unused_copy_path(destination_path, reserved)
             destination_relative = destination_path.relative_to(output_dir)
         destination_path.parent.mkdir(parents=True, exist_ok=True)
-        source_stat = source_path.stat()
 
         reason = ""
         if dry_run:
@@ -158,17 +166,25 @@ def run_extract(
             # wallet/credential/browser-login stores, private keys and texts holding saved passwords
             # (WinSCP INI/.reg, FileZilla <Pass>; R5 L2 + review) are never copied verbatim:
             # the manifest keeps the hash for chain of custody.
+            try:
+                digest = compute_sha256(source_path)
+            except OSError as exc:
+                skipped_entries.append({"original_path": str(source_path), "reason": "source-unreadable", "error": str(exc)})
+                continue
             skipped_entries.append(
                 {
                     "original_path": str(source_path),
                     "reason": "secret-redacted",
-                    "sha256": compute_sha256(source_path),
+                    "sha256": digest,
                     "size": source_stat.st_size,
                 }
             )
             continue
 
-        shutil.copy2(source_path, destination_path)
+        error = _copy_source(source_path, destination_path)
+        if error is not None:
+            skipped_entries.append({"original_path": str(source_path), "reason": "source-unreadable", "error": str(error)})
+            continue
         copied = destination_path.stat()
         copied_sources[copied.st_dev, copied.st_ino] = source_path
         entry = _extracted_entry(item, source_path, source_stat, destination_path, destination_relative, source_command, copied.st_size)
@@ -206,6 +222,34 @@ def run_extract(
         "entries": extracted_entries,
         "skipped": skipped_entries,
     }
+
+
+def _copy_source(source: Path, destination: Path) -> OSError | None:
+    """Return only source read errors; an output failure must still fail the extraction."""
+    if destination.exists() and source.samefile(destination):
+        raise shutil.SameFileError(f"{source} and {destination} are the same file")
+    try:
+        reader = source.open("rb")
+    except OSError as exc:
+        return exc
+    with reader:
+        writer = tempfile.NamedTemporaryFile(dir=destination.parent, delete=False)
+        staged = Path(writer.name)
+        try:
+            with writer:
+                while True:
+                    try:
+                        block = reader.read(1024 * 1024)
+                    except OSError as exc:
+                        return exc
+                    if not block:
+                        break
+                    writer.write(block)
+            shutil.copystat(source, staged)
+            staged.replace(destination)
+        finally:
+            staged.unlink(missing_ok=True)
+    return None
 
 
 def _unused_copy_path(path: Path, reserved: set[str]) -> Path:
