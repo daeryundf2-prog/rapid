@@ -209,9 +209,27 @@ def first_text(row: Mapping[str, object], *keys: str) -> str:
 def with_port(address: str, port: str) -> str:
     """``address:port`` when the export has a separate port column; IPv6 hosts go in brackets."""
     # WHY: format: Volatility 3 netscan writes LocalAddr/LocalPort and ForeignAddr/ForeignPort as separate columns.
-    if not address or not port:
+    if not address:
         return address
+    if not port:
+        return bracketed_endpoint(address)
     return f"[{address}]:{port}" if ":" in address else f"{address}:{port}"
+
+
+def bracketed_endpoint(value: str) -> str:
+    """``[host]:port`` for an IPv6 endpoint written as ``host:port`` without brackets; any other value unchanged."""
+    # WHY: format: Volatility 2 netscan writes every endpoint as "{addr}:{port}" without brackets, so a TCPv6
+    # listener's peer is ":::0" and an IPv6 loopback peer "::1:5357"; the text after the last colon is the port.
+    if value.startswith("[") or value.count(":") < 2:
+        return value
+    host, _, port = value.rpartition(":")
+    if not (port.isdigit() or port == "*"):
+        return value
+    try:
+        ipaddress.IPv6Address(host)
+    except ValueError:
+        return value
+    return f"[{host}]:{port}"
 
 
 def build_risk_flags(

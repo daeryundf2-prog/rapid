@@ -6,7 +6,7 @@ import ipaddress
 import re
 
 PROVIDER_NAME = "memory-volatility-artifacts"
-PARSER_VERSION = "memory-volatility-v4"
+PARSER_VERSION = "memory-volatility-v5"
 MEMORY_OUTPUT_SUFFIXES = {".json", ".jsonl", ".ndjson"}
 MEMORY_DUMP_SUFFIXES = {".dmp", ".hpak", ".mem", ".raw", ".vmem", ".vmsn", ".vmss"}
 MEMORY_DUMP_GENERIC_SUFFIXES = {".bin"}

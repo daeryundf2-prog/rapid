@@ -1267,6 +1267,9 @@
   the autorun rule, as a LaunchAgent running it does; macOS cron rows used the folders of Linux (`/home`, `/dev/shm`).
 - An at job written by at 3.1.14 or later (RHEL 10, current Debian) no longer has the two lines of at's here-document
   (`${SHELL:-/bin/sh} << 'marcinDELIMITER…'` and the closing delimiter) as scheduled commands with risk scores.
+- Volatility 2 `netscan`: an IPv6 endpoint written without brackets (`:::0` of every TCPv6 listener,
+  `::1:5357` of a loopback connection) is read as `[host]:port`, so these rows are no longer flagged
+  `external-network-connection`.
 - What is not known is no longer shown as known. Event records of a log with a damaged file signature are
   `활성 여부 미상` in the timeline and the report, not recovered or inactive records. The viewer shows a file
   with a very long path with the times of the evidence, not with the time its copy was recovered. A deleted
