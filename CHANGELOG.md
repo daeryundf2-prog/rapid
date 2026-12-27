@@ -1128,7 +1128,8 @@
   from the evidence. The evidence delta lists them as `unlisted` with the folder, everything is collected again,
   and the file list counts the folder as unread (`directory-unreadable`) as a first run does.
 - `rapidtriage bundle` into the folder of a finished bundle keeps that bundle until the new one is complete: a
-  rebuild that fails part way (full disk) leaves the earlier bundle as it was, and its folder still verifies.
+  rebuild that fails part way (full disk) leaves the earlier bundle as it was, and its folder still verifies. This
+  holds too when a member cannot be set aside because a program holds it open (a PDF in a viewer on Windows).
 - Stored results of the photo, mobile export, adb backup and browser readers corrected below are made again on the
   next `--resume`.
 - A full Telegram Desktop export (`result.json`) gives its owner (`personal_information`) as a `mobile-account` row with

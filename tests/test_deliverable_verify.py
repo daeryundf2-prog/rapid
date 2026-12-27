@@ -122,6 +122,29 @@ class BundleVerifyTests(_Sandbox):
         self.assertEqual(verify_deliverable(self.folder)["verdict"], "passed")
         self.assertEqual(sorted(snapshot()), sorted(before))
 
+    def test_a_rebuild_that_cannot_move_a_member_aside_leaves_the_earlier_bundle(self) -> None:
+        def snapshot() -> dict[str, bytes]:
+            return {path.relative_to(self.root).as_posix(): path.read_bytes() for path in (self.root / "work").rglob("*") if path.is_file()}
+
+        before = snapshot()
+        replace = os.replace
+
+        def held_open(source: os.PathLike[str], target: os.PathLike[str]) -> None:
+            # A PDF that a viewer holds open on Windows cannot be moved.
+            if Path(source).name == "rapidtriage-case-report.pdf" and Path(target).name.endswith(".previous"):
+                raise PermissionError(errno.EACCES, "The process cannot access the file", str(source))
+            replace(source, target)
+
+        with mock.patch("rapidtriage.core.bundle.builder.os.replace", side_effect=held_open):
+            with self.assertRaises(PermissionError):
+                build_submission_bundle(
+                    case_json=self.root / "case.json", output_dir=self.folder, allowed_roots=[self.root / "evidence"],
+                    case_payload={"case_id": "synthetic", "bookmarks": []},
+                )
+        self.assertIn("bundle/rapidtriage-case-report.pdf", {name.removeprefix("work/") for name in before})
+        self.assertEqual(snapshot(), before)
+        self.assertEqual(verify_deliverable(self.folder)["verdict"], "passed")
+
     def test_an_added_plain_file_is_extra(self) -> None:
         result = verify_deliverable(self.rewritten(lambda members: members.update({"added.txt": b"x"})))
         self.assertEqual((result["verdict"], statuses(result)), ("failed", {"added.txt": "extra"}))

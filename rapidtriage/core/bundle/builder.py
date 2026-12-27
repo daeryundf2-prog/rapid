@@ -102,17 +102,23 @@ def _previous_bundle_kept(paths: Sequence[Path]) -> Iterator[None]:
     files it wrote are removed, so a folder never holds members of two bundles."""
     token = uuid.uuid4().hex[:12]
     aside = {path: path.with_name(f".{path.name}.{token}.previous") for path in paths if path.is_file()}
-    for path, kept in aside.items():
-        os.replace(path, kept)
+    moved: dict[Path, Path] = {}
     try:
+        # WHY: Windows refuses to move a member a program holds open (a PDF in Acrobat); the members moved before it
+        # are put back, else they stayed under hidden names and the folder lost them.
+        for path, kept in aside.items():
+            os.replace(path, kept)
+            moved[path] = kept
         yield
     except BaseException:
         for path in paths:
+            if path in aside and path not in moved:
+                continue
             path.unlink(missing_ok=True)
-            if path in aside:
-                os.replace(aside[path], path)
+            if path in moved:
+                os.replace(moved[path], path)
         raise
-    for kept in aside.values():
+    for kept in moved.values():
         kept.unlink(missing_ok=True)
 
 
