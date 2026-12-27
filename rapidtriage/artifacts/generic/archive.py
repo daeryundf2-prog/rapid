@@ -69,8 +69,22 @@ def collect_archive_inventory(root: Path) -> Iterable[ArtifactRecord]:
                     "archive-family-trusted-parser-diff-required",
                 ],
                 "risk_flags": risk_flags,
+                **_unread_archive_fields(profile),
             },
         )
+
+
+def _unread_archive_fields(profile: Mapping[str, object]) -> dict[str, object]:
+    """The parser error of an EGG, ALZ or ISO file whose entries were not all listed; the mail collector reports a ZIP file."""
+    status = str(profile.get("analysis_status") or "")
+    if not status.startswith(tuple(EXTENDED_ARCHIVE_FORMATS.values())) or not status.endswith(("-open-failed", "-partial")):
+        return {}
+    failed = "열지 못해 안의 파일을 확인하지 못했습니다" if status.endswith("-open-failed") else "끝까지 읽지 못해 목록이 일부만 있습니다"
+    return {
+        "parser_error": True,
+        "error_type": "archive-not-read",
+        "error": f"압축 파일을 {failed}. 손상됐거나 잘렸거나 다른 형식입니다.",
+    }
 
 
 def archive_profile_and_hashes(path: Path, size: int) -> tuple[dict[str, object], dict[str, str]]:

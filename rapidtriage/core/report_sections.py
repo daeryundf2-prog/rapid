@@ -273,8 +273,9 @@ def side_notes(disclosures: RunDisclosures, run_audit: Mapping[str, object] | No
         reading.append(f"분석한 컴퓨터에 없던 보조 프로그램: {idle}. 이번 증거의 결과에는 영향이 없습니다.")
     if reading:
         lines += ["### 결과를 읽을 때 알아 둘 점", "", *bullets(reading)]
-    if disclosures.unread_paths:
-        lines += ["### 읽지 못한 폴더와 파일", "", *(f"- {markdown_code(path)}" for path in disclosures.unread_paths), ""]
+    if disclosures.unread_files:
+        named = (f"- {markdown_code(path)}{f': {markdown_text(why)}' if why else ''}" for path, why in disclosures.unread_files)
+        lines += ["### 읽지 못한 폴더와 파일", "", *named, ""]
     if disclosures.skipped_paths:
         lines += ["### 카빙에서 건너뛴 파일", "", *(f"- {markdown_code(path)}" for path in disclosures.skipped_paths), ""]
     if disclosures.partly_searched:

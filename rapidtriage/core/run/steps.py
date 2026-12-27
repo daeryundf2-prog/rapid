@@ -636,11 +636,14 @@ def unread_files_message(payload: Mapping[str, object]) -> str:
         return ""
     folders, files = int(counts.get("directory-unreadable") or 0), int(counts.get("stat-error") or 0)
     unread = [text for count, text in ((folders, f"폴더 {folders:,}개"), (files, f"파일 정보 {files:,}개")) if count]
+    unopened = int(counts.get("file-unreadable") or 0)
+    said = f"파일 {unopened:,}개를 열지 못했습니다. 이름은 목록에 있지만 내용은 검색하거나 분석하지 못했습니다." if unopened else ""
     if not unread:
-        return ""
+        return said
     return (
         f"{'와 '.join(unread)}를 읽지 못했습니다. 그 안의 파일은 목록·검색·타임라인에 없으며, "
         "기록이 없다고 나온 항목도 거기에 있었을 수 있습니다."
+        + (f" {said}" if said else "")
     )
 
 

@@ -20,9 +20,20 @@ from .report_codes import (
     row_cut_sentence,
 )
 from .report_run_record import mapping, rows
-from .report_text import CATEGORY_LABELS, NO_ROWS_NOTICE, counts_text, step_label
+from .report_text import (
+    CATEGORY_LABELS,
+    NO_ROWS_NOTICE,
+    counts_text,
+    message_text,
+    step_label,
+)
 from .report_times import time_lines
-from .run.plan import UNREAD_REASONS, iter_tasks, settled_run_plan
+from .run.plan import (
+    UNREAD_REASONS,
+    iter_tasks,
+    settled_run_plan,
+    unread_document_count,
+)
 from .run.steps import NTFS_METADATA_SCAN_FLAGS, SCAN_CAP_FLAGS
 from .run.summary.disclosures import cut_row_counts
 
@@ -64,7 +75,8 @@ class RunDisclosures:
     codes: list[Finding] = field(default_factory=list)
     checks_to_review: list[str] = field(default_factory=list)
     skipped_paths: list[str] = field(default_factory=list)
-    unread_paths: list[str] = field(default_factory=list)
+    unread_files: list[tuple[str, str]] = field(default_factory=list)
+    """``(path, why)`` of the folders and files that did not open or are damaged; ``why`` is empty when only that is known."""
     partly_searched: list[tuple[str, int, int]] = field(default_factory=list)
     skipped_links: list[str] = field(default_factory=list)
     recorded: bool = True
@@ -104,6 +116,26 @@ def collect_disclosures(run_summary: Mapping[str, object]) -> RunDisclosures:
     _add_tools(found, run_summary, recorded)
     _add_carving(found, mapping(run_summary.get("carving")), display)
     return found
+
+
+def unread_files(recorded: Mapping[str, object]) -> tuple[int, dict[str, str]]:
+    """How many folders, files and documents the listing and the document search of a run could not read, and
+    ``{path: why}`` of those it named. What a collector named as its own parser error is left out.
+
+    ``recorded`` is ``disclosures`` of the run summary."""
+    files, documents = mapping(recorded.get("files")), mapping(recorded.get("documents"))
+    counts = mapping(files.get("exclusion_reason_counts"))
+    count = sum(int(counts.get(reason) or 0) for reason in UNREAD_REASONS) + unread_document_count(documents)  # type: ignore[call-overload]
+    named = [(str(path), "") for path in files.get("unread_paths") or ()]  # type: ignore[attr-defined]
+    named += [(str(row.get("path")), str(row.get("reason") or "")) for row in rows(mapping(documents.get("unread")).get("files"))]
+    collected = mapping(recorded.get("unread_sources"))
+    found: dict[str, str] = {}
+    for path, why in named:
+        if path in found or path in collected:
+            count -= 1
+        if path not in collected:
+            found[path] = why or found.get(path, "")
+    return count, found
 
 
 def absent_sentence(kinds: list[str]) -> str:
@@ -443,7 +475,10 @@ def _add_reading_notes(found: RunDisclosures, recorded: Mapping[str, object], di
     if isinstance(wall_clock, int) and wall_clock:
         found.reading.append(f"시간대를 알 수 없는 현지 시각 {wall_clock:,}건은 바꾸지 않고 기록된 그대로 저장했습니다.")
     files = mapping(recorded.get("files"))
-    found.unread_paths = [display.show(str(path)) for path in files.get("unread_paths") or ()]  # type: ignore[attr-defined]
+    found.unread_files = [(display.show(path), message_text(why)) for path, why in unread_files(recorded)[1].items()]
+    found.unread_files += [
+        (display.show(str(path)), message_text(why)) for path, why in mapping(recorded.get("unread_sources")).items()
+    ]
     if files.get("excluded_file_count"):
         kinds = counts_text(mapping(files.get("excluded_category_counts")), CATEGORY_LABELS)
         excluded = {reason: count for reason, count in mapping(files.get("exclusion_reason_counts")).items() if reason not in UNREAD_REASONS}

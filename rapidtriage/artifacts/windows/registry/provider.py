@@ -248,6 +248,13 @@ def collect_registry_hive(
             )
         if completeness["status"] != "complete":
             record.details["risk_flags"] = sorted({*record.details["risk_flags"], f"registry-hive-{completeness['status']}"})
+        if key_tree_status in ("root-unresolved", "partial"):
+            record.details.update(
+                parser_error=True,
+                error_type=coverage_status,
+                error="레지스트리 하이브가 손상되어 "
+                + ("키를 읽지 못했습니다." if key_tree_status == "root-unresolved" else "키를 일부만 읽었습니다."),
+            )
         record.details["native_header"] = {
             key: value for key, value in metadata.items() if key not in {"native_walk"}
         }

@@ -1080,8 +1080,11 @@
   so separately when the file listing was cut at its limit, not read to the end or lacks the file. A web page
   taken out by Sleuth Kit is likewise not compared with the web log, and the time of its extraction is no
   longer given as the time of the page.
-- A run that finished its stages but could not read a folder or file (a damaged event log, say) is shown as
-  일부 with the reason in the console, in the report and by `rapidtriage run` and `run-plan`, not as 완료.
+- A run that finished its stages but met evidence it could not open or found damaged is shown as 일부 in the
+  console, in the report and by `rapidtriage run` and `run-plan`, not as 완료, and 처리 문제 and the report name
+  the file. That covers folders and files that do not open, damaged documents, ZIP, EGG, ALZ and ISO files,
+  Outlook mailboxes and items, pictures, shortcuts, Jump Lists, Prefetch files, registry hives and event logs,
+  and empty or zeroed pictures and videos. Damage inside a RAR, 7z or video file is not detected.
 - What a run could not read is no longer reported as finished or absent. An event log, `.evt` file or
   Recycle Bin record that is refused or damaged, and a folder that cannot be opened, are named in the
   report, in 처리 문제 and in 분석 못 한 데이터. An event log with zeroed blocks is said to be read in

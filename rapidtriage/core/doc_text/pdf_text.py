@@ -9,7 +9,7 @@ from pathlib import Path
 
 from .decoding import DocumentText, clean_extracted_text, finalize
 from .inflate import MAX_DECOMPRESSED_STREAM_BYTES, TextTooLarge
-from .ole import read_document_bytes
+from .ole import is_blank, read_document_bytes
 from .pdf_document import _PDF_NOT_TEXT_RE, _PDF_PAGE_RE, _PdfDocument
 from .pdf_fonts import _UNKNOWN_FONT, _pdf_font_map, _pdf_global_font_map, _PdfFont
 from .pdf_syntax import (
@@ -242,6 +242,7 @@ def _pdf_has_older_text(doc: _PdfDocument, pages: Iterable[_PdfObject], fonts: M
 
 PDF_HEADER_MISSING = "PDF 헤더 없음"
 """``reason`` of a file without a PDF header in its first 1,024 bytes: no PDF to any reader."""
+PDF_WITHOUT_PAGES = "PDF 안에 페이지가 없음(파일 손상 가능성)"
 
 
 def extract_pdf_document_text(path: Path, *, max_stream_bytes: int = MAX_DECOMPRESSED_STREAM_BYTES) -> DocumentText:
@@ -249,7 +250,8 @@ def extract_pdf_document_text(path: Path, *, max_stream_bytes: int = MAX_DECOMPR
     # WHY: PDF readers accept bytes before the header (Adobe PDF Reference, Appendix H: anywhere in the first 1,024 bytes).
     displaced = not data.lstrip()[:5].startswith(b"%PDF")
     if displaced and b"%PDF-" not in data[:1024]:
-        return DocumentText("", status="unsupported", method="pdf-native", reason=PDF_HEADER_MISSING)
+        status = "error" if is_blank(data[:1024]) else "unsupported"
+        return DocumentText("", status=status, method="pdf-native", reason=PDF_HEADER_MISSING)
     doc = _PdfDocument(data, max_stream_bytes=max_stream_bytes)
     if not doc.readable():
         return finalize(
@@ -322,6 +324,8 @@ def extract_pdf_document_text(path: Path, *, max_stream_bytes: int = MAX_DECOMPR
         reason = " · ".join(item for item in (glyph_note or image_note, unread_note) if item)
         reason = reason or "텍스트 객체 없음 또는 ToUnicode 없는 CID 글꼴"
         reason = f"{reason} · {older_note}" if older_note else reason
+        if not pages:
+            return DocumentText("", status="error", method="pdf-native", reason=PDF_WITHOUT_PAGES, warnings=warnings + notes)
     result = finalize(body, method="pdf-native", empty_reason=reason, warnings=warnings + notes)
     if notes and result.status == "ok":
         # WHY: what the PDF text leaves out travels with the document row (docs collection, search

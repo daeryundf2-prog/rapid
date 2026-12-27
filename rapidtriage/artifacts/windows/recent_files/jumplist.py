@@ -160,6 +160,7 @@ def jump_list_metadata(
         # application_name_status 가 그 사실을 적는다 — 이름을 지어내지 않는다.
         **appid_resolution_fields(application_id_hash, appid_index),
         "ole_parse_status": "parsed" if ole_streams else "not-ole" if not is_ole else "no-streams",
+        **_unread_jumplist_fields(artifact_type, data, bool(ole_streams or destinations)),
         "ole_stream_count": len(ole_streams),
         "ole_streams": stream_summaries,
         "ole_streams_truncated": stream_summaries_truncated,
@@ -321,6 +322,21 @@ def jumplist_entry_payloads(
         payload["timestamp_kind"] = ""
         payloads.append(payload)
     return payloads
+
+
+# WHY: format: a .customDestinations-ms file starts with the version 2 as 32 bits; one without entries is still whole.
+_CUSTOM_VERSION = b"\x02\x00\x00\x00"
+
+
+def _unread_jumplist_fields(artifact_type: str, data: bytes, found: bool) -> dict[str, object]:
+    """The parser error of a Jump List file whose container could not be read."""
+    if found or (artifact_type == "jumplist-custom" and data.startswith(_CUSTOM_VERSION)):
+        return {}
+    return {
+        "parser_error": True,
+        "error_type": "jumplist-not-read",
+        "error": "점프 목록 파일을 읽지 못했습니다: 비어 있거나 손상됐습니다.",
+    }
 
 
 def extract_jumplist_destinations(

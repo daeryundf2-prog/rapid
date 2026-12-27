@@ -7,6 +7,7 @@ from collections.abc import Callable, Mapping
 from pathlib import Path
 
 from ...core import mediascan_engine
+from ...core.collector_errors import REASON_CORRUPT
 from ...core.hash_cache import compute_hashes_cached
 from ...core.image_io import IMAGE_MAX_SOURCE_BYTES
 from ...core.models import ArtifactRecord
@@ -140,6 +141,11 @@ def build_media_av_record(
         ],
     }
     details.update(media_container_timestamp_fields(container_profile))
+    if container_profile.get("parse_status") == "empty-or-zero-filled":
+        details.update(
+            parser_error=True, error_type="media-file-blank", reason=REASON_CORRUPT,
+            error="파일이 비어 있거나 앞부분이 모두 0이라 읽지 못했습니다(내용을 꺼내지 못한 사본일 수 있음).",
+        )
     return ArtifactRecord(
         provider=PROVIDER_NAME,
         artifact_type=f"media-{media_kind}",
@@ -231,6 +237,9 @@ def _undecoded_image_fields(
     damaged = decode_status in PIXELS_NOT_READ_STATUSES and bool(structure_problem(structure))
     metadata_only = decode_status in METADATA_ONLY_DECODE_STATUSES and not damaged
     fields["coverage_status"] = "container-metadata-only" if metadata_only else "unreadable-image-content"
+    # WHY: evidence of another kind under a picture's name was read and is a signature mismatch, not a damaged picture.
+    if not metadata_only and decode_status != "content-not-image":
+        fields.update(parser_error=True, error_type="media-image-unreadable", error=decode_reason, reason=REASON_CORRUPT)
     return "media-image" if metadata_only else "media-image-unreadable", fields
 
 

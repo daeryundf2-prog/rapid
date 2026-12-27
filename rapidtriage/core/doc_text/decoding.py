@@ -42,7 +42,7 @@ class DocumentText:
     @property
     def not_indexed(self) -> str:
         """``"status: reason"`` of a document whose text was not extracted although nothing failed, else empty."""
-        return f"{self.status}: {self.reason}" if self.status in {"encrypted", "binary-rejected", "unsupported"} else ""
+        return f"{self.status}: {self.reason}" if self.status in {"encrypted", "binary-rejected", "unsupported", "error"} else ""
 
 
 # --- text hygiene -----------------------------------------------------------

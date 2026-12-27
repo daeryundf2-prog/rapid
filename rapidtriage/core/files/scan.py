@@ -108,6 +108,7 @@ from .text_duplicates import (
 
 EXCLUSION_CATEGORY_NOT_SELECTED = "category-not-selected"
 MAX_UNREAD_PATHS = 200
+EXCLUSION_FILE_UNREADABLE = "file-unreadable"
 INVENTORY_NOTE = (
     "선택되지 않은 범주(기타 포함)의 파일도 경로·크기·시각·범주·속성만 inventory에 기록합니다 "
     "(해시·내용 스캔은 선택 범주만). 케이스 DB file_record와 이벤트·아티팩트 연결에 쓰입니다."
@@ -221,6 +222,7 @@ def run_files_scan(
         hashes=computed_hashes if combined_hashes else None,
         hash_stats=computed_stats if combined_hashes else None,
     )
+    _add_unopened_files(exclusions, signature_result["unopened_paths"])
     change_check_complete = True
     if collection_index.index_for(input_root.root_path) is not None:
         change_check_complete = _mark_changed_rows(candidate_payloads, inventory)
@@ -435,6 +437,13 @@ def _files_summary(
             SIGNATURE_MISMATCH_GAP_ID,
         ],
     }
+
+
+def _add_unopened_files(exclusions: dict[str, Any], unopened: Sequence[str]) -> None:
+    """Count and name the listed files whose content did not open, beside the folders the walk could not open."""
+    if unopened:
+        exclusions["reasons"][EXCLUSION_FILE_UNREADABLE] = len(unopened)
+        exclusions["unread_paths"] = [*exclusions.get("unread_paths", ()), *unopened][:MAX_UNREAD_PATHS]
 
 
 def _mark_changed_rows(candidates: list[dict[str, object]], inventory: list[dict[str, object]] | RowSpool | None) -> bool:

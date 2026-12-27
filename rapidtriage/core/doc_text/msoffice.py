@@ -64,7 +64,7 @@ def extract_doc_text(path: Path) -> DocumentText:
     try:
         ole = open_ole(path)
     except OleError as exc:
-        return DocumentText("", status="unsupported", method="doc-ole", reason=f"OLE2 문서 아님: {exc}")
+        return DocumentText("", status=exc.text_status, method="doc-ole", reason=f"OLE2 문서 아님: {exc}")
     if not ole.exists("WordDocument"):
         return DocumentText("", status="unsupported", method="doc-ole", reason="WordDocument 스트림 없음")
     word = ole.read("WordDocument")
@@ -181,7 +181,7 @@ def extract_xls_text(path: Path) -> DocumentText:
     try:
         ole = open_ole(path)
     except OleError as exc:
-        return DocumentText("", status="unsupported", method="xls-biff8", reason=f"OLE2 문서 아님: {exc}")
+        return DocumentText("", status=exc.text_status, method="xls-biff8", reason=f"OLE2 문서 아님: {exc}")
     stream_name = "Workbook" if ole.exists("Workbook") else ("Book" if ole.exists("Book") else "")
     if not stream_name:
         return DocumentText("", status="unsupported", method="xls-biff8", reason="Workbook 스트림 없음")
@@ -287,7 +287,7 @@ def extract_ppt_text(path: Path) -> DocumentText:
     try:
         ole = open_ole(path)
     except OleError as exc:
-        return DocumentText("", status="unsupported", method="ppt-records", reason=f"OLE2 문서 아님: {exc}")
+        return DocumentText("", status=exc.text_status, method="ppt-records", reason=f"OLE2 문서 아님: {exc}")
     if not ole.exists("PowerPoint Document"):
         return DocumentText("", status="unsupported", method="ppt-records", reason="PowerPoint Document 스트림 없음")
     data = ole.read("PowerPoint Document")

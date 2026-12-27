@@ -17,9 +17,8 @@ from typing import Any
 from ...core.app_data_coverage import scan_unclaimed_app_data
 from ...core.evidence_display import EvidenceDisplay
 from ...core.moved_run import evidence_locator
-from ...core.report_disclosures import stopped_tasks
+from ...core.report_disclosures import stopped_tasks, unread_files
 from ...core.report_text import step_label
-from ...core.run.plan import UNREAD_REASONS
 from ...core.task_labels import TASK_LABELS
 
 # WHY: keyed by the run_problems.py groups schema's reason_id; only "could not read" reasons appear.
@@ -68,14 +67,13 @@ def _image_files_left_out(summary: Mapping[str, object] | None) -> int:
 
 
 def _unread_paths(summary: Mapping[str, object] | None) -> tuple[int, list[str]]:
-    """How many folders and files of the evidence the walk could not open, and which (a bounded list)."""
+    """How many folders, files and documents of the evidence did not open or are damaged, and which (a bounded list)."""
     disclosures = summary.get("disclosures") if isinstance(summary, Mapping) else None
-    files = disclosures.get("files") if isinstance(disclosures, Mapping) else None
-    counts = files.get("exclusion_reason_counts") if isinstance(files, Mapping) else None
-    if not isinstance(files, Mapping) or not isinstance(counts, Mapping):
+    if summary is None or not isinstance(disclosures, Mapping):
         return 0, []
+    count, named = unread_files(disclosures)
     display = EvidenceDisplay.for_run(summary)
-    return sum(int(counts.get(reason) or 0) for reason in UNREAD_REASONS), [display.show(str(path)) for path in files.get("unread_paths") or ()]
+    return count, [display.show(path) for path in named]
 
 
 def _unclaimed_app_data_counts(summary: Mapping[str, object] | None) -> dict[str, int]:

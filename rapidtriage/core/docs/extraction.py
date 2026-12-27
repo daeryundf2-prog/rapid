@@ -27,6 +27,7 @@ from ..doc_text import (
     extract_pdf_document_text,
     extract_ppt_text,
     extract_xls_text,
+    is_blank,
     open_ole,
     read_document_bytes,
 )
@@ -81,7 +82,7 @@ _ZIP_KINDS_OF_OLE_NAMES = {"doc": "docx", "xls": "xlsx", "ppt": "pptx", "hwp": "
 """The ZIP format read for a ZIP file under the name of an OLE format."""
 _OLE_DOCUMENT_STREAMS = (("WordDocument", "doc"), ("Workbook", "xls"), ("Book", "xls"), ("PowerPoint Document", "ppt"), ("FileHeader", "hwp"))
 """The legacy kind an OLE file is by the main stream it holds."""
-_PDF_READER_ANSWERS = frozenset({"ok", "encrypted", "no-text", "binary-rejected"})
+_PDF_READER_ANSWERS = frozenset({"ok", "encrypted", "no-text", "binary-rejected", "error"})
 """Statuses of the PDF reader that stand; on the others the string scan reads a file that has a PDF header."""
 DOCUMENT_READ_ERRORS = (
     OSError, ValueError, ET.ParseError, struct.error, IndexError, KeyError,
@@ -98,7 +99,7 @@ def extract_document_text(
     max_input_bytes: int = MAX_EXTRACT_TEXT_BYTES,
     archives: ContainerDocuments | None = None,
 ) -> DocumentText:
-    """Text plus status (ok/encrypted/no-text/binary-rejected/unsupported).
+    """Text plus status (ok/encrypted/no-text/binary-rejected/unsupported; ``error`` for a damaged file).
 
     Native binary formats (HWP/HWPX/DOC/XLS/PPT, PDF) go through
     ``core.doc_text``; the other kinds wrap :func:`extract_text`. A file whose container differs from the one its
@@ -165,7 +166,7 @@ def _extract_document_text(path: Path, kind: str, *, max_input_bytes: int, depth
         return _with_pdf_string_scan(path, extract_pdf_document_text(path), max_stream_bytes=MAX_PDF_STREAM_DECOMPRESSED_BYTES)
     if kind in OFFICE_OPEN_XML_EXTS or kind in HANCOM_OOXML_KINDS or kind in OPEN_DOCUMENT_EXTS:
         if not head.startswith(b"PK"):
-            return DocumentText("", status="unsupported", method="ooxml", reason="ZIP/OLE 헤더 없음")
+            return DocumentText("", status="error" if is_blank(head) else "unsupported", method="ooxml", reason="ZIP/OLE 헤더 없음")
         effective = HANCOM_OOXML_KINDS.get(kind, kind)
         text = extract_text(path, effective, max_input_bytes=max_input_bytes)
         return finalize_document_text(text, method=f"{effective}-xml")
@@ -197,7 +198,7 @@ def _ole_document(path: Path) -> DocumentText:
     try:
         ole = open_ole(path)
     except OleError as exc:
-        return DocumentText("", status="unsupported", method="ole", reason=f"OLE 컨테이너를 읽지 못함: {exc}")
+        return DocumentText("", status=exc.text_status, method="ole", reason=f"OLE 컨테이너를 읽지 못함: {exc}")
     # WHY: MS-OFFCRYPTO specification: an encrypted OOXML file is an OLE file with EncryptionInfo and EncryptedPackage.
     if ole.exists("EncryptionInfo") or ole.exists("EncryptedPackage"):
         return finalize_document_text("", method="ooxml", encrypted=True, empty_reason="암호화된 Office 문서(OLE EncryptionInfo 컨테이너)")

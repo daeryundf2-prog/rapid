@@ -26,6 +26,7 @@ from ...core.report_disclosures import (
     collect_disclosures,
     failure_checks,
     grouped_lines,
+    unread_files,
 )
 from ...core.report_evidence import evidence_timezone
 from ...core.report_text import (
@@ -69,6 +70,7 @@ FIXED_REASONS = {
     "step-failed": "실패한 단계",
     "step-skipped": "실행하지 않은 처리",
     "silent-failure": "놓친 기록이 있을 수 있음",
+    "path-unreadable": "읽지 못한 폴더·파일",
     "limit": "결과에 영향을 주는 한계",
     "reading-note": "결과를 읽을 때 알아 둘 점",
     "no-rows": "확인했으나 기록이 없는 항목",
@@ -170,6 +172,12 @@ def summary_problem_items(summary: Mapping[str, object]) -> list[dict[str, Any]]
     ]
     if found.recorded and not evidence_timezone(summary):
         items.append(_item("limit", "warning", "증거에 설정된 시간대를 확인하지 못했습니다. 화면의 시각은 UTC로 저장한 값을 고른 시간대로 바꾼 것입니다."))
+    disclosures = summary.get("disclosures")
+    display = EvidenceDisplay.for_run(summary)
+    items += [
+        _item("path-unreadable", "warning", f"{display.show(path)}: {message_text(why) if why else '열지 못했습니다'}", step="files")
+        for path, why in (unread_files(disclosures)[1].items() if isinstance(disclosures, Mapping) else ())
+    ]
     items += [_item("reading-note", "notice", text) for text in _reading_notes(summary, found.reading, found.idle_tools)]
     items += [_item("step-skipped", "notice", line) for line in grouped_lines(found.left_out)]
     if found.absent:

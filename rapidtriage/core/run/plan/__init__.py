@@ -97,6 +97,7 @@ from .status import (
     settled_run_plan,
     summary_outcome,
     unfinished_tasks,
+    unread_document_count,
 )
 
 __all__ = [
@@ -158,6 +159,7 @@ __all__ = [
     "settled_run_plan",
     "summary_outcome",
     "unfinished_tasks",
+    "unread_document_count",
     "utc_now",
     "validate_skip_targets",
 ]

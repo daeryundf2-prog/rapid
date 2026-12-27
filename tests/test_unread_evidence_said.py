@@ -20,6 +20,7 @@ from rapidtriage.cli import main
 from rapidtriage.core.docs.mail_text import iter_mail_messages
 from rapidtriage.core.jobs import RunJobStore
 from rapidtriage.core.run import run_triage_mode
+from rapidtriage.core.run.plan import summary_outcome
 from tests.test_journald import make_journal
 from tests.unified_log_fixture import write_fixture
 from tests.windows_artifact_fixtures import build_evtx_with_checked_chunk
@@ -27,6 +28,8 @@ from tests.windows_artifact_fixtures import build_evtx_with_checked_chunk
 WHEN = dt.datetime(2026, 12, 4, 1, tzinfo=dt.timezone.utc)
 LOGS = "Windows/System32/winevt/Logs"
 BIN = "$Recycle.Bin/S-1-5-21-1-2-3-1001"
+RECENT = "Users/kim/AppData/Roaming/Microsoft/Windows/Recent"
+OLE = b"\xd0\xcf\x11\xe0\xa1\xb1\x1a\xe1"
 LOCKABLE = os.name == "posix" and os.geteuid() != 0
 
 
@@ -232,6 +235,81 @@ def test_only_bytes_that_are_no_text_are_called_damaged(tmp_path: Path, content:
     assert [row.artifact_type for row in collect_eml(_put(tmp_path, "a.eml", content))] == [kind]
 
 
+DAMAGED = {
+    "Users/kim/Documents/bad.docx": b"PK\x03\x04garbage" * 40,
+    "Users/kim/Documents/empty.docx": b"",
+    "Users/kim/Documents/bad.xls": OLE + b"g" * 900,
+    "Users/kim/Documents/bad.pdf": b"%PDF-1.4 garbage",
+    "Users/kim/Documents/zero.pdf": bytes(900),
+    "Users/kim/Documents/bad.msg": OLE + b"g" * 900,
+    "Users/kim/Documents/bad.iso": b"garbage" * 40,
+    "Users/kim/Pictures/bad.jpg": b"\xff\xd8\xff\xe0garbage",
+    "Users/kim/Pictures/zero.jpg": bytes(900),
+    "Users/kim/Videos/empty.mp4": b"",
+    "Users/kim/NTUSER.DAT": b"regf" + b"garbage" * 4000,
+    f"{RECENT}/empty.lnk": b"",
+    f"{RECENT}/AutomaticDestinations/5d696d521de238c3.automaticDestinations-ms": b"garbage" * 30,
+    f"{RECENT}/CustomDestinations/5d696d521de238c3.customDestinations-ms": b"garbage" * 30,
+    "Windows/Prefetch/A.EXE-11111111.pf": b"garbage" * 20,
+}
+
+
+def _said(output: Path, name: str, capsys: pytest.CaptureFixture[str]) -> None:
+    """Every place that says how the run ended says 일부, and the console and the report name ``name``."""
+    job = RunJobStore().import_completed_run(output).to_dict()
+    assert job["plan_outcome"] == "partial"
+    assert job["failure"]["cause"].endswith("일부만 있습니다.")
+    problems = _problems(output)
+    assert [item for group in problems["groups"] for item in group["items"] if name in item["message"] and item["level"] in ("error", "warning")]
+    report = (output / "rapidtriage-run-report.md").read_text(encoding="utf-8")
+    assert "| 처리 결과 | 일부 완료." in report
+    assert name in report.split("### 읽지 못한 폴더와 파일", 1)[1].split("###", 1)[0]
+    capsys.readouterr()
+    assert main(["run-plan", str(output)]) == 0
+    assert "결과 일부 완료" in capsys.readouterr().out
+    assert main(["run-plan", str(output), "--json"]) == 0
+    assert json.loads(capsys.readouterr().out)["outcome"] == "partial"
+
+
+@pytest.mark.parametrize("name", DAMAGED)
+def test_a_damaged_file_makes_the_run_partial_everywhere_and_is_named(name: str, tmp_path: Path, capsys: pytest.CaptureFixture[str]) -> None:
+    root = tmp_path / "evidence"
+    _put(root, "Users/kim/Documents/a.txt", b"hello")
+    _put(root, name, DAMAGED[name])
+    _run(root, tmp_path / "out")
+    _said(tmp_path / "out", name.rsplit("/", 1)[-1], capsys)
+
+
+@pytest.mark.skipif(not LOCKABLE, reason="needs a file system permission this user cannot pass")
+@pytest.mark.parametrize("name", ["secret.docx", "secret.txt", "secret.exe", "secret"])
+def test_a_refused_file_makes_the_run_partial_everywhere_and_is_named(name: str, tmp_path: Path, capsys: pytest.CaptureFixture[str]) -> None:
+    root = tmp_path / "evidence"
+    _put(root, "Users/kim/Documents/a.txt", b"hello")
+    locked = _put(root, f"Users/kim/Documents/{name}", b"MZ hello")
+    locked.chmod(0)
+    try:
+        _run(root, tmp_path / "out")
+    finally:
+        locked.chmod(0o600)
+    _said(tmp_path / "out", name, capsys)
+    unanalyzed = _problems(tmp_path / "out")["unanalyzed"]["groups"]
+    [group] = [group for group in unanalyzed if group["reason_id"] == "path-unreadable"]
+    assert group["count"] == 1 and group["detail_ko"][0].endswith(name)
+
+
+def test_files_that_were_read_leave_the_run_complete(tmp_path: Path, capsys: pytest.CaptureFixture[str]) -> None:
+    root, output = tmp_path / "evidence", tmp_path / "out"
+    _put(root, "Users/kim/Documents/a.txt", b"hello")
+    _put(root, "Users/kim/Documents/empty.txt", b"")
+    _put(root, "Users/kim/Documents/~$report.docx", b"\x03kim" + bytes(158))
+    _put(root, "Users/kim/Documents/picture.docx", b"\x89PNG\r\n\x1a\n" + b"0" * 90)
+    _put(root, "Users/kim/Pictures/page.jpg", b"<html>hello</html>")
+    assert main(["run", str(root), "--mode", "seizure", "--output-dir", str(output)]) == 0
+    assert "일부" not in capsys.readouterr().out
+    assert RunJobStore().import_completed_run(output).plan_outcome == "complete"
+    assert "| 처리 결과 | 전부 완료 |" in (output / "rapidtriage-run-report.md").read_text(encoding="utf-8")
+
+
 def test_the_run_command_says_partial_for_evidence_it_could_not_read(tmp_path: Path, capsys: pytest.CaptureFixture[str]) -> None:
     root, output = tmp_path / "evidence", tmp_path / "out"
     _put(root, f"{LOGS}/Security.evtx", b"")
@@ -239,9 +317,11 @@ def test_the_run_command_says_partial_for_evidence_it_could_not_read(tmp_path: P
     said = capsys.readouterr().out
     assert "처리 결과: 일부 완료" in said
     assert "읽지 못한 폴더나 파일이 있어" in said
-    assert main(["run-plan", str(output)]) == 0
-    assert "결과 일부 완료" in capsys.readouterr().out
-    assert main(["run-plan", str(output), "--json"]) == 0
-    assert json.loads(capsys.readouterr().out)["outcome"] == "partial"
-    assert RunJobStore().import_completed_run(output).plan_outcome == "partial"
-    assert "| 처리 결과 | 일부 완료." in (output / "rapidtriage-run-report.md").read_text(encoding="utf-8")
+
+
+def test_a_run_recorded_before_unread_documents_were_named_is_partial_too() -> None:
+    documents = {"text_status_counts": {"ok": 3, "error": 1}}
+    summary = {"plan": {"outcome": "complete", "groups": []}, "steps": [], "disclosures": {"documents": documents}}
+    assert summary_outcome(summary) == "partial"
+    documents["text_status_counts"]["error"] = 0
+    assert summary_outcome(summary) == "complete"

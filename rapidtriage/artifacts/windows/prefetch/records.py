@@ -143,6 +143,9 @@ def build_prefetch_invalid_content_record(
         status_fields = {
             "coverage_status": "invalid-content",
             "prefetch_parse_status": "size-exceeded" if size_exceeded else "invalid-content",
+            "parser_error": True,
+            "error_type": "prefetch-invalid-content",
+            "error": f"프리페치 파일을 읽지 못했습니다: {content_label}.",
             "risk_flags": ["prefetch-size-exceeded"] if size_exceeded else ["prefetch-invalid-content", "signature-extension-mismatch"],
             "note": (
                 "파일명은 Prefetch(.pf)이지만 내용이 SCCA/MAM Prefetch 구조가 아닙니다"

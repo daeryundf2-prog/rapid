@@ -187,6 +187,7 @@ REASON_TEXT: Mapping[str, str] = {
     "binary-rejected": "글자가 아닌 내용",
     "database": "데이터베이스",
     "directory-unreadable": "읽지 못한 폴더",
+    "file-unreadable": "열지 못한 파일",
     "stat-error": "정보를 읽지 못한 파일",
     "document": "설정·로그·마크업 파일",
     "email": "메일 보관 파일",

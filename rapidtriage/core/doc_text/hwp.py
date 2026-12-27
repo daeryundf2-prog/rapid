@@ -102,7 +102,7 @@ def extract_hwp_text(path: Path) -> DocumentText:
     try:
         ole = open_ole(path)
     except OleError as exc:
-        return DocumentText("", status="unsupported", method="hwp5-ole", reason=f"HWP 5.0(OLE) 형식 아님: {exc}")
+        return DocumentText("", status=exc.text_status, method="hwp5-ole", reason=f"HWP 5.0(OLE) 형식 아님: {exc}")
     if not ole.exists("FileHeader"):
         return DocumentText("", status="unsupported", method="hwp5-ole", reason="FileHeader 스트림 없음")
     header = ole.read("FileHeader")

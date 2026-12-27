@@ -409,6 +409,8 @@ def undecoded_reason(
         status = str(structure.get("structure_status") or "")
         if status == "empty-or-unreadable":
             return "empty-or-unreadable", "파일이 비어 있거나 읽을 수 없습니다."
+        if status == "zero-filled":
+            return "empty-or-unreadable", "파일 앞부분이 모두 0입니다(내용을 꺼내지 못한 사본일 수 있음)."
         return "content-not-image", "이미지 확장자이지만 파일 내용이 알려진 이미지 시그니처와 일치하지 않습니다."
     if content_format not in DECODABLE_IMAGE_FORMATS:
         return (

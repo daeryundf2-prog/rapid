@@ -74,6 +74,9 @@ def lnk_invalid_content_details(path: Path) -> dict[str, object]:
     label = CONTENT_KIND_LABELS_KO.get(kind, kind)
     return {
         "lnk_parse_status": "invalid-content",
+        "parser_error": True,
+        "error_type": "lnk-invalid-content",
+        "error": f"바로 가기 파일을 읽지 못했습니다: 내용이 Shell Link 구조가 아닙니다({label}).",
         "detected_content_kind": kind,
         "detected_content_label": label,
         "detected_content_basis": content["basis"],

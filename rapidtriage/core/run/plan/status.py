@@ -203,19 +203,38 @@ def settled_run_plan(summary: Mapping[str, object]) -> dict[str, object] | None:
     return settled
 
 
-# WHY: these count what the walk of the evidence could not open; those files are in no list at all.
-UNREAD_REASONS = frozenset({"directory-unreadable", "stat-error"})
+# WHY: these count what the file listing could not open: the files of such a folder are in no list at all, and of a
+# listed file that did not open no byte of evidence was read.
+UNREAD_REASONS = frozenset({"directory-unreadable", "stat-error", "file-unreadable"})
 
 
 def read_in_part(summary: Mapping[str, object]) -> bool:
-    """Whether the run met evidence it could not read, or not to its end, though its stages all ran."""
+    """Whether the run met evidence it could not read, or not to its end, though its stages all ran.
+
+    That is a parser error of a collector, a folder or file the listing could not open, and a document, ZIP file or
+    Outlook mailbox that did not open or is damaged. A password, a size limit and a format Rapid does not read are
+    limits the run states on their own.
+    """
     steps = summary.get("steps")
     if any(isinstance(step, Mapping) and step.get("parser_error_count") for step in (steps if isinstance(steps, list) else [])):
         return True
-    disclosures = summary.get("disclosures")
-    files = disclosures.get("files") if isinstance(disclosures, Mapping) else None
-    counts = files.get("exclusion_reason_counts") if isinstance(files, Mapping) else None
-    return isinstance(counts, Mapping) and any(counts.get(reason) for reason in UNREAD_REASONS)
+    disclosures = _mapping(summary.get("disclosures"))
+    counts = _mapping(_mapping(disclosures.get("files")).get("exclusion_reason_counts"))
+    return any(counts.get(reason) for reason in UNREAD_REASONS) or unread_document_count(_mapping(disclosures.get("documents"))) > 0
+
+
+def unread_document_count(documents: Mapping[str, object]) -> int:
+    """The documents of ``disclosures.documents`` that did not open or are damaged.
+
+    A run recorded before these were named has only the number of failed extractions."""
+    unread = documents.get("unread")
+    if isinstance(unread, Mapping):
+        return int(unread.get("count") or 0)
+    return int(_mapping(documents.get("text_status_counts")).get("error") or 0)  # type: ignore[call-overload]
+
+
+def _mapping(value: object) -> Mapping[str, object]:
+    return value if isinstance(value, Mapping) else {}
 
 
 def summary_outcome(summary: Mapping[str, object]) -> str | None:

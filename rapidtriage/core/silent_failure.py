@@ -167,7 +167,7 @@ def build_core_stage_checks(
     doc_match_count = int_value(doc_summary, "match_count")
     timeline_count = int_value(timeline_summary, "event_count")
     reasons = file_summary.get("exclusion_reason_counts") if isinstance(file_summary, Mapping) else None
-    unread = sum(int_value(reasons, reason) for reason in ("directory-unreadable", "stat-error")) if isinstance(reasons, Mapping) else 0
+    unread = sum(int_value(reasons, reason) for reason in ("directory-unreadable", "stat-error", "file-unreadable")) if isinstance(reasons, Mapping) else 0
     checks = [
         make_check(
             "files-scanned",

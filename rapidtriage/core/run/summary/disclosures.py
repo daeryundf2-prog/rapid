@@ -6,6 +6,8 @@ import re
 from collections import Counter
 from collections.abc import Mapping, Sequence
 
+from ...collector_errors import REASON_LABELS_KO, classify_row_parser_error
+from ...docs.extraction import UNREAD_OUTLOOK_FILE
 from ...textnorm import normalize_nfc
 
 REGISTRY_CONTEXT_KEYS = (
@@ -59,6 +61,7 @@ def not_indexed_document_status_counts(docs_payload: Mapping[str, object]) -> di
 
 _CHAT_EXPORT_NAME = re.compile(r"KakaoTalk(?:_|Chats).*\.(?:txt|csv)", re.IGNORECASE)
 UNREAD_SOURCE_LIMIT = 500
+UNREAD_DOCUMENT_LIMIT = 200
 
 
 def chat_export_count(docs_payload: Mapping[str, object]) -> int:
@@ -68,6 +71,53 @@ def chat_export_count(docs_payload: Mapping[str, object]) -> int:
         return 0
     paths = (str(item.get("path") or "") for item in candidates if isinstance(item, Mapping))
     return sum(_CHAT_EXPORT_NAME.fullmatch(normalize_nfc(re.split(r"[\\/]|::", path)[-1])) is not None for path in paths)
+
+
+def unread_documents(docs_payload: Mapping[str, object]) -> dict[str, object]:
+    """``{count, files: [{path, reason}]}`` of the documents, mail attachments, ZIP files and Outlook mailboxes that did not
+    open or are damaged; at most :data:`UNREAD_DOCUMENT_LIMIT` are named."""
+    errors = {str(error.get("path")): error for error in _rows(docs_payload.get("extraction_errors"))}
+    count = 0
+    files: list[dict[str, str]] = []
+
+    def add(path: object, reason: str) -> None:
+        nonlocal count
+        count += 1
+        if len(files) < UNREAD_DOCUMENT_LIMIT:
+            files.append({"path": str(path), "reason": reason})
+
+    for item in _rows(docs_payload.get("candidates")):
+        path = str(item.get("path"))
+        if item.get("text_status") == "error":
+            add(path, _read_error_text(errors.get(path) or {}))
+        elif item.get("extraction_method") == UNREAD_OUTLOOK_FILE:
+            add(path, "메일로 읽지 못해 찾은 문자열만 색인함")
+        for attachment in _rows(item.get("attachments_not_indexed")):
+            if attachment.get("status") == "error":
+                add(f"{path}::{attachment.get('name') or ''}", "메일 첨부를 읽지 못함")
+    summary = docs_payload.get("summary")
+    for name, unopened in (("archives", "ZIP 파일을 열지 못함"), ("mailboxes", "Outlook 메일함을 열지 못함")):
+        held = summary.get(name) if isinstance(summary, Mapping) else None
+        if not isinstance(held, Mapping):
+            continue
+        listed = _rows(held.get("unreadable"))
+        for row in listed:
+            add(row.get("path"), unopened)
+        count += int(held.get("unreadable_count") or 0) - len(listed)
+        for row in _rows(held.get("damaged")):
+            add(row.get("path"), "손상되어 일부만 읽음")
+    return {"count": count, "files": files}
+
+
+def _rows(value: object) -> list[Mapping[str, object]]:
+    return [row for row in value if isinstance(row, Mapping)] if isinstance(value, list) else []
+
+
+def _read_error_text(error: Mapping[str, object]) -> str:
+    """Why a document was not read; one without an ``extraction_errors`` entry opened and is damaged."""
+    if error.get("reason") == "changed-during-collection":
+        return "처리하는 동안 파일이 바뀜"
+    return REASON_LABELS_KO[classify_row_parser_error({"error_type": error.get("error_type")})]
 
 
 def unread_sources(artifact_payloads: Mapping[str, Mapping[str, object]]) -> dict[str, str]:
@@ -148,6 +198,7 @@ def build_run_disclosures(
             "not_indexed_status_counts": not_indexed_document_status_counts(docs_payload),
             # Text-extraction byte caps (core/docs.py build_docs_size_cap_disclosure).
             "chat_export_count": chat_export_count(docs_payload),
+            "unread": unread_documents(docs_payload),
             "attachments": dict(docs_summary.get("attachments") or {}),
             "archives": dict(docs_summary.get("archives") or {}),
             "mailboxes": dict(docs_summary.get("mailboxes") or {}),

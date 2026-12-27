@@ -22,7 +22,20 @@ _RUN_BYTES = 1024 * 1024
 
 
 class OleError(ValueError):
-    pass
+    """An OLE file whose structure is damaged."""
+
+    text_status = "error"
+
+
+class NotOleError(OleError):
+    """Content of another kind."""
+
+    text_status = "unsupported"
+
+
+def is_blank(head: bytes) -> bool:
+    """Whether the first bytes of a file are missing or all zero: its content was not kept, whatever its name says."""
+    return not head.strip(b"\0")
 
 
 class OleEntry(NamedTuple):
@@ -44,7 +57,7 @@ class OleFile:
         self.problems: list[str] = []
         header = self.read_at(0, 512)
         if len(header) < 512 or not header.startswith(OLE_SIGNATURE):
-            raise OleError("not an OLE2 compound file")
+            raise (OleError if header.startswith(OLE_SIGNATURE) or is_blank(header) else NotOleError)("not an OLE2 compound file")
         sector_shift, mini_shift = struct.unpack_from("<HH", header, 0x1E)
         if sector_shift not in (9, 12) or mini_shift != 6:
             raise OleError("unsupported OLE sector size")
