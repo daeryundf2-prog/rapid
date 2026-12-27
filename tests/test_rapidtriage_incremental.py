@@ -196,7 +196,7 @@ class RapidTriageIncrementalIngestTests(unittest.TestCase):
     @unittest.skipUnless(os.name == "posix", "a backslash can be part of a POSIX filename")
     def test_delta_keeps_a_literal_backslash_distinct_from_a_directory(self) -> None:
         with tempfile.TemporaryDirectory() as tmp:
-            root, output = Path(tmp) / "E", Path(tmp) / "O"
+            root, output = Path(tmp).resolve() / "E", Path(tmp).resolve() / "O"
             root.mkdir()
             names = ["a.txt", "한글.txt", "with space.txt", "under_score.txt", "part/memo.txt"]
             for i, name in enumerate(names, 1):
@@ -227,7 +227,7 @@ class RapidTriageIncrementalIngestTests(unittest.TestCase):
 
     def test_delta_keeps_current_inventory_and_removes_deleted_entries(self) -> None:
         with tempfile.TemporaryDirectory() as tmp:
-            evidence, output = Path(tmp) / "E", Path(tmp) / "O"
+            evidence, output = Path(tmp).resolve() / "E", Path(tmp).resolve() / "O"
             evidence.mkdir()
             controls = {f"{i}.txt": i for i in range(1, 6)}
             for name, size in controls.items():
