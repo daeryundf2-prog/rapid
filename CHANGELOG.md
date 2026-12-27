@@ -1358,6 +1358,8 @@
 - An `.eml` that starts with a UTF-8 byte order mark, empty lines or a `>From ` line is read as the mail it is, in the
   mail list, the document search and the viewer. A file is called a damaged mail only when it has no header and its bytes
   are not text; a text without headers is listed with its body.
+- A verdict on a row of a Google Takeout, iCloud or Microsoft 365 export, or on the export archive itself, stays when only
+  the program's own manifest, its hashes and its list of open checks changed.
 - What is not known is no longer shown as known. Event records of a log with a damaged file signature are
   `활성 여부 미상` in the timeline and the report, not recovered or inactive records. The viewer shows a file
   with a very long path with the times of the evidence, not with the time its copy was recovered. A deleted
