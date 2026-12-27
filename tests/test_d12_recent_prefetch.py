@@ -329,6 +329,19 @@ class RecentSiblingFolderTests(unittest.TestCase):
             rows = list(WindowsRecentFilesProvider().collect(Path(tmp)))
             self.assertEqual({Path(r.path).parent.relative_to(home).as_posix(): r.artifact_type for r in rows}, cases)
 
+    def test_archived_links_under_recent_are_shell_links(self) -> None:
+        with tempfile.TemporaryDirectory() as temp:
+            root = Path(temp)
+            recent = root.joinpath("Users", "sample", *RECENT_ROOT)
+            for name in ("direct.lnk", "saved/nested.LNK", "saved/Microsoft/Office/Recent/copy.lnk"):
+                path = recent / name
+                path.parent.mkdir(parents=True, exist_ok=True)
+                path.write_bytes(network_lnk("data"))
+            rows = list(WindowsRecentFilesProvider().collect(root))
+        self.assertCountEqual([(Path(r.path).name, r.artifact_type, r.details["location"]) for r in rows],
+                              [("direct.lnk", "recent-shortcut", "recent"), ("nested.LNK", "shell-shortcut", "other-profile"),
+                               ("copy.lnk", "shell-shortcut", "other-profile")])
+
     def test_documents_opened_in_office_are_recent_items(self) -> None:
         """Office keeps ``AppData\\Roaming\\Microsoft\\Office\\Recent`` and writes the extension in capitals."""
         with tempfile.TemporaryDirectory() as tmp:

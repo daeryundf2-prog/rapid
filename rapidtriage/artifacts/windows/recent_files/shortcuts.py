@@ -7,20 +7,16 @@ from pathlib import Path
 
 from ..._shared import file_hashes
 from ..filesystem import CONTENT_KIND_LABELS_KO, sniff_content_kind
-from .constants import SHORTCUT_PATTERN
+from .constants import RECENT_ROOT, SHORTCUT_PATTERN
 from .jumplist import jump_list_metadata
 from .lnk import parse_lnk_metadata
 
 
 def iter_profile_shortcuts(user_root: Path, recent_root: Path) -> Iterable[Path]:
-    """``.lnk`` files under the profile outside the Recent folder (the Recent walk owns that subtree).
-
-    Containment is decided per path component, case-insensitively, so a sibling such as
-    ``Recent-Archive`` is not mistaken for ``Recent``.
-    """
+    """Profile links except those directly in Recent, already emitted by the Recent walk."""
     recent_parts = tuple(part.lower() for part in recent_root.parts)
     for candidate in sorted(user_root.rglob(SHORTCUT_PATTERN), key=lambda item: str(item).lower()):
-        if tuple(part.lower() for part in candidate.parts[: len(recent_parts)]) == recent_parts:
+        if len(candidate.parts) == len(recent_parts) + 1 and tuple(part.lower() for part in candidate.parent.parts) == recent_parts:
             continue
         if candidate.is_file():
             yield candidate
@@ -48,6 +44,8 @@ def shortcut_location(path: Path, user_root: Path) -> str:
     ):
         return "office-recent"
     relative = "\\" + str(local).replace("/", "\\").lower()
+    if relative.startswith("\\" + "\\".join(RECENT_ROOT).lower() + "\\"):
+        return "other-profile"  # a nested archive, not a second system shortcut directory
     for marker, label in SHORTCUT_LOCATION_MARKERS:
         if marker in relative:
             return label
