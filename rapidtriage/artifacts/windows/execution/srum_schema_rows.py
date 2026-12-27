@@ -369,5 +369,8 @@ def srum_schema_row_identities(row: Mapping[str, object], id_map: object) -> dic
 
 
 def srum_timestamp_utc(value: object) -> str:
-    """SRUM TimeStamp (OLE Automation date, UTC) with its offset; empty when the column holds no date."""
-    return f"{value}+00:00" if isinstance(value, str) and value else ""
+    """SRUM TimeStamp (OLE Automation date, UTC) with its offset; empty when the column holds no date.
+
+    WHY: OLE date 0.0 (1899-12-30) is the "no date" value, and SRUM has no records before 1900: such a stored value
+    stays in ``row_fields`` and is no record time."""
+    return f"{value}+00:00" if isinstance(value, str) and value >= "1900-01-01" else ""

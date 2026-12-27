@@ -344,6 +344,21 @@ class TaskEveryActionTests(unittest.TestCase):
         self.assertEqual(risk["\\Benign"], [])
 
 
+class SrumZeroDateTests(unittest.TestCase):
+    """W11: a SRUM row whose TimeStamp holds OLE date 0.0 has no record time."""
+
+    def test_ole_date_zero_is_not_a_time(self) -> None:
+        from tests.test_srum_usage_rows import ID_MAP_COLUMNS, NETWORK_USAGE, USAGE_COLUMNS, collect, usage_row
+
+        _inventory, rows = collect(
+            [("SruDbIdMapTable", ID_MAP_COLUMNS, []), (NETWORK_USAGE, USAGE_COLUMNS, [usage_row(1, 0.0, 5, 6), usage_row(2, 45000.25, 5, 6)])]
+        )
+        by_id = {row["row_fields"].get("AutoIncId"): row for row in rows}
+        self.assertEqual((by_id[1]["timestamp"], by_id[1]["timestamp_source"]), ("", "not-decoded"))
+        self.assertTrue(str(by_id[1]["row_fields"].get("TimeStamp", "")).startswith("1899-12-30"))
+        self.assertEqual((by_id[2]["timestamp"], by_id[2]["timestamp_source"]), ("2023-03-15T06:00:00+00:00", "native-ese-row-field"))
+
+
 class XpChromiumProfileTests(unittest.TestCase):
     """W09: a Chrome profile under the Windows XP folder Local Settings\\Application Data is collected."""
 
