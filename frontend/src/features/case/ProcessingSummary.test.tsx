@@ -46,6 +46,7 @@ it("shows processing counts and only the file types present, never a rule or sea
 it("reads the whole image as the scope", async () => {
   mockFetch({
     "GET /api/runs/r3/summary": {
+      generated_at: "2026-12-27T17:39:00Z",
       root: "C:/out/_e01/fs",
       scan_scope_root: "C:/out/_e01/fs",
       summary: {
@@ -56,8 +57,11 @@ it("reads the whole image as the scope", async () => {
     },
   });
   renderWithQuery(<ProcessingSummary runId="r3" name="Synthetic" later="다시 처리하다 멈춤" />);
-  expect(screen.getByTestId("processing-summary").textContent).toContain("다시 처리하다 멈춤");
   await waitFor(() => expect(screen.getByTestId("summary-processed").textContent).toContain("이미지 전체"));
+  expect(screen.getByTestId("processing-summary").textContent).toContain(
+    "다시 처리하다 멈춤 · 앞 처리 2026-",
+  );
+  expect(screen.getByTestId("processing-summary").textContent).not.toContain("처리 완료");
 });
 
 it("says the summary could not be read instead of showing zeros", async () => {

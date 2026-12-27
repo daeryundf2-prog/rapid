@@ -74,8 +74,8 @@ export function ProcessingSummary({ runId, name, later }: { runId: string; name:
         <strong>처리 현황</strong>
         <span>
           {name}
-          {finished ? ` · 처리 완료 ${finished}` : ""}
           {later ? ` · ${later}` : ""}
+          {finished ? ` · ${later ? "앞 처리" : "처리 완료"} ${finished}` : ""}
         </span>
       </div>
       <ol className="ps-flow" aria-label="파일을 어디까지 처리했는지">
