@@ -453,6 +453,8 @@ class CaseDatabase(RunImports):
                     unread_import_warning(connection, normalized_case_id),
                     outdated_import_warning(connection, run_imports(connection, normalized_case_id), self.path, SHARED_VALUES_MISSED),
                     partial_search_warning(large_case_search_plan, row_filter.cut_sources),
+                    f"이전 결과에서 한 판정 {row_filter.earlier_count}건은 지금 결과와 같은 증거에서 나왔다는 것이 확인되지 않아 찾지 않았습니다. "
+                    "보고 화면의 '다시 확인할 이전 판정'에 있습니다" if row_filter.earlier_count else "",
                 )
                 if warning
             ]

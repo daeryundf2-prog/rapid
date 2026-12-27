@@ -2,6 +2,7 @@ from __future__ import annotations
 
 import datetime as dt
 import hashlib
+import itertools
 import json
 import os
 import re
@@ -292,6 +293,9 @@ def upsert_bookmark(
     ``actor`` (the server's actor for web writes) is recorded as the bookmark's ``created_by``
     / ``updated_by`` and on each history entry; ``None`` (CLI) records no name.
     """
+    # WHY: evidence: the case DB package imports the collectors, which import this module, so this import is function-local.
+    from .bookmark_state import bookmark_waits
+
     source_command = str(source_payload.get("command") or "").strip()
     item = resolve_case_source_row(source_payload, source_command=source_command, source_pointer=source_pointer)
 
@@ -328,13 +332,16 @@ def upsert_bookmark(
         record_state=find_first_string(item, RECORD_STATE_KEYS),
         time_zone=source_row_zone(item),
     )
+    # WHY: evidence: a bookmark of earlier results keeps its verdict and note for itself; the present row gets a new one.
+    waiting = [item for item in bookmarks if isinstance(item, dict) and bookmark_waits(item)]
     existing = find_existing_bookmark(
-        bookmarks,
+        [item for item in bookmarks if item not in waiting],
         stable_key=stable_key,
         source_path=source_path,
         source_pointer=source_pointer,
         snapshot=snapshot,
     )
+    _free_bookmark_id(bookmarks, waiting, (bookmark_id or "").strip() or stable_key)
     existing, bookmark_id, reassigned = _bookmark_target(
         bookmarks,
         existing,
@@ -383,6 +390,14 @@ def upsert_bookmark(
         reassigned=reassigned,
         actor=actor,
     )
+
+
+def _free_bookmark_id(bookmarks: list[object], waiting: list[dict[str, object]], bookmark_id: str) -> None:
+    """Give a waiting bookmark with this ID another one, so that it stays beside the new bookmark."""
+    used = {str(item.get("bookmark_id") or "") for item in bookmarks if isinstance(item, dict)}
+    for item in waiting:
+        if item.get("bookmark_id") == bookmark_id:
+            item["bookmark_id"] = next(name for count in itertools.count(2) if (name := f"{bookmark_id}-{count}") not in used)
 
 
 def _bookmark_target(
@@ -807,6 +822,9 @@ def build_bookmark_reference(
     stable_key: str,
     row_sha256: str | None = None,
 ) -> dict[str, str | None]:
+    # WHY: evidence: the case DB package imports the collectors, which import this module, so this import is function-local.
+    from .case_db.output_contents import output_mark
+
     reference: dict[str, str | None] = {
         "command": source_command,
         "file": source_file,
@@ -817,6 +835,8 @@ def build_bookmark_reference(
     if row_sha256:
         # Content digest of the bookmarked row: the reviewed row can be verified later.
         reference["row_sha256"] = row_sha256
+        # WHY: provenance: names the run result the row was read from, whatever later results stand at the same path.
+        reference["output_content"] = output_mark(source_file)
     return reference
 
 

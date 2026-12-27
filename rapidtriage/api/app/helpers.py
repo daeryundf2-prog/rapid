@@ -19,8 +19,6 @@ from ...core.archive_image import is_archive_image_path, missing_archive_image_t
 from ...core.browse import foreign_path_message
 from ...core.case import (
     CaseBookmarkError,
-    build_case_summary,
-    load_case_payload,
 )
 from ...core.collection_index import scratch_outside
 from ...core.compare import stable_payload_sha256  # noqa: F401 - re-exported
@@ -53,6 +51,7 @@ from ...core.jobs import (
 from ...core.local_paths import CASE_DB_ROOTS_ENV, configured_root_entries
 from ...core.moved_run import evidence_locator, moved_folder_note
 from ...core.report_text import shown_run_messages
+from ...core.review_submission import present_case
 from ...core.run.approved_image import approved_image, check_approved_root
 from ...core.run.plan import plan_counts_brief
 from ...core.run.summary import derive_counts
@@ -366,16 +365,12 @@ def validate_run_evidence_source(raw_root: str, approved_inputs: Mapping[str, Fi
         )
 
 
-def case_report_item_count(case_path: Path) -> int:
+def case_report_item_count(case_path: Path, run_summary: Mapping[str, object]) -> int:
     try:
-        payload = load_case_payload(case_path)
+        payload = present_case(case_path, run_summary)
     except (CaseBookmarkError, FileNotFoundError, OSError, ValueError):
         return 0
-    summary = payload.get("summary")
-    if isinstance(summary, Mapping):
-        return int(summary.get("report_item_count") or 0)
-    bookmarks = payload.get("bookmarks")
-    return int(build_case_summary(bookmarks).get("report_item_count") or 0) if isinstance(bookmarks, list) else 0
+    return int(payload["summary"].get("report_item_count") or 0)  # type: ignore[attr-defined]
 
 
 def enrich_summary_counts(summary: Mapping[str, object], case_path: Path | None = None) -> dict[str, object]:
@@ -391,7 +386,7 @@ def enrich_summary_counts(summary: Mapping[str, object], case_path: Path | None 
     raw_counts = inner.get("counts")
     counts = dict(raw_counts) if isinstance(raw_counts, Mapping) else derive_counts(payload)
     if case_path is not None:
-        counts["review_items"] = case_report_item_count(case_path)
+        counts["review_items"] = case_report_item_count(case_path, summary)
     inner["counts"] = counts
     payload["summary"] = inner
     return payload

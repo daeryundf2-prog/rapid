@@ -1180,6 +1180,18 @@
   built-in reader could not be used; `--resume` corrects earlier results.
 - A mail date with a 12-hour clock (`Jan 15, 2024, 1:30:00 PM UTC` in an export, `1:30:00 PM +0900` in a header) was read
   as the morning and lost its zone. Mail files, mail folders and cloud exports show the afternoon now.
+- Verdicts, notes and bookmarks go along to new results of a folder only when the evidence is proven the same: nothing wrote to
+  the evidence files between the two runs or during them. All others are listed in the report stage as 다시 확인할 이전 판정, each
+  with the reason and the row at its place now; the examiner attaches or sets aside each one. None is deleted. A report,
+  a submission and the exports hold only the attached ones, and the report says how many are listed.
+  Decisions made with an earlier version are listed once after the first new run, because it recorded no state of the evidence.
+  The same holds for a run with `--replay-audit`, which carries a note only when every row it cites is found.
+- A report says when the evidence was written to after the run, and a note in it cites its row where the present results hold it.
+- A case search by verdict says how many verdicts on earlier results it leaves out.
+- An image that changed since the last run is read from the start on `--resume` and `--overwrite`, and so is, once, an image processed
+  by an earlier version. The files taken out of it before are moved to `<folder>-previous-<n>`. Where a change cannot be told, the
+  results say so.
+- A bookmark on a file of a recovery run, or on a document when a `desktop.ini` was among the hits, was refused with a schema error.
 - A resumed run that collects a kind again with a newer parser keeps review marks and bookmarks on their artifact rows
   when the evidence is unchanged and the recorded names, times and values of the row agree. A mark whose row cannot be
   told for certain, or whose recorded value was corrected, is listed as not carried over.

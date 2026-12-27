@@ -23,6 +23,7 @@ from ...core.collector_errors import (
     without_exception,
 )
 from ...core.evidence_display import EVIDENCE_SEPARATOR, EvidenceDisplay
+from ...core.evidence_state import mixed_evidence
 from ...core.jobs import RunJob, RunJobStore
 from ...core.merged_results import MERGED_RESULT_NOTICE
 from ...core.moved_run import evidence_locator
@@ -43,6 +44,7 @@ from ...core.report_text import (
     parser_error_text,
     step_label,
 )
+from .earlier_decisions import earlier_decision_count
 from .helpers import allowed_source_roots, get_job, get_output_path
 from .tree import read_output_key
 from .unanalyzed import build_unanalyzed_summary
@@ -82,6 +84,7 @@ FIXED_REASONS = {
     "step-failed": "실패한 단계",
     "step-skipped": "실행하지 않은 처리",
     "silent-failure": "놓친 기록이 있을 수 있음",
+    "earlier-decisions": "다시 확인할 이전 판정",
     "limit": "결과에 영향을 주는 한계",
     "reading-note": "결과를 읽을 때 알아 둘 점",
     "no-rows": "확인했으나 기록이 없는 항목",
@@ -182,6 +185,8 @@ def summary_problem_items(summary: Mapping[str, object]) -> list[dict[str, Any]]
     ]
     if found.recorded and not evidence_timezone(summary):
         items.append(_item("limit", "warning", "증거에 설정된 시간대를 확인하지 못했습니다. 화면의 시각은 UTC로 저장한 값을 고른 시간대로 바꾼 것입니다."))
+    if mixed := mixed_evidence(summary):
+        items.append(_item("limit", "warning", f"{mixed}."))
     items += [_item("reading-note", "notice", text) for text in _reading_notes(summary, found.reading, found.idle_tools)]
     items += [_item("step-skipped", "notice", line) for line in grouped_lines(found.left_out)]
     if found.absent:
@@ -297,7 +302,19 @@ def collect_problem_items(store: RunJobStore, run_id: str, job: RunJob) -> list[
         ),
         *_parser_error_items(store, run_id, summary, unread),
         *_beside_parser_errors(summary),
+        *_earlier_decision_items(store, run_id),
     ]
+
+
+def _earlier_decision_items(store: RunJobStore, run_id: str) -> list[dict[str, Any]]:
+    waiting = earlier_decision_count(store, run_id)
+    if not waiting:
+        return []
+    message = (
+        f"이전 결과에서 한 판정, 메모, 북마크 {waiting}건은 지금 결과의 행에 붙이지 않았습니다. "
+        "보고 화면의 '다시 확인할 이전 판정'에서 이유를 보고 지금 행을 확인하세요."
+    )
+    return [_item("earlier-decisions", "warning", message, count=waiting)]
 
 
 def group_problems(items: list[dict[str, Any]], *, limit: int) -> list[dict[str, Any]]:

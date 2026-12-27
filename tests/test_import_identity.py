@@ -19,6 +19,7 @@ from unittest import mock
 from rapidtriage.core.case_db import CaseDatabase
 from rapidtriage.core.case_db import output_contents as output_contents_module
 from rapidtriage.core.case_db.database.run_import import RunImports
+from rapidtriage.core.case_db.earlier_decisions import UNFINISHED
 from rapidtriage.core.case_db.output_contents import (
     WHOLE_BYTES,
     built_from_present_outputs,
@@ -105,10 +106,14 @@ class ImportIdentityTests(MovedRunCase):
                 url = self.open(self.output)
                 handle = self.ensure(url)
                 self.assertTrue(handle["imported"])
-                self.assertEqual(handle["import_result"]["review_marks"], {"linked": 1, "not_linked": []})
+                # WHY: evidence: the run did not end, so nothing says that its rows come from the evidence of the earlier verdict.
+                marks = handle["import_result"]["review_marks"]
+                self.assertEqual((marks["linked"], [item["reason"] for item in marks["not_linked"]]), (0, [UNFINISHED]))
                 added = self.shown(url).index("added.txt")
                 self.assertEqual(self.judge(url, added, handle, outputs_id=handle["outputs_id"]), 200)
-                self.assertEqual(self.judged(url), {first: first, "added.txt": "added.txt"})
+                self.assertEqual(self.judged(url), {"added.txt": "added.txt"})
+                (waiting,) = self.client.get(f"{url}/earlier-decisions").json()["entries"]
+                self.assertEqual(waiting["title"], first)
                 self.assertFalse(self.ensure(url)["imported"])
                 self.assertEqual(self.sources(self.output), 2)
 
@@ -196,7 +201,8 @@ class ImportIdentityTests(MovedRunCase):
         self.process_again_without_the_last_step()
         url = self.open(moved)
         self.assertEqual([self.ensure(url)["imported"] for _ in range(2)], [True, False])
-        self.assertEqual((self.sources(moved), self.judged(url)), (2, {judged: judged}))
+        self.assertEqual((self.sources(moved), self.judged(url)), (2, {}))
+        self.assertEqual([entry["title"] for entry in self.client.get(f"{url}/earlier-decisions").json()["entries"]], [judged])
 
     def test_a_failed_case_db_step_and_an_import_beside_it_leave_the_run_judgeable(self) -> None:
         url = self.open(self.output)

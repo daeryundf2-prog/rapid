@@ -8,6 +8,7 @@ from dataclasses import dataclass, field
 from pathlib import Path
 
 from ..approved_inputs import FileIdentity
+from ..evidence_state import EvidenceState
 from ..extract import DEFAULT_EXTRACT_MANIFEST_NAME
 from ..files import DEFAULT_KNOWN_GOOD_MAX_HASH_BYTES
 from ..provider_progress import stage_control
@@ -52,6 +53,10 @@ class RunOptions:
     skip_tasks: Sequence[str]
     e01_partition_start_sector: int | None
     source_image: Mapping[str, object] | None
+    evidence_state: EvidenceState
+    """The state of the evidence before anything of it was read."""
+    image_partition: int | None
+    """Start sector of the part of an image that is read."""
 
     @property
     def scan_limit(self) -> int:

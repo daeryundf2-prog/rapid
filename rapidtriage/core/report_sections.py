@@ -8,6 +8,7 @@ from __future__ import annotations
 
 from collections.abc import Iterable, Mapping, Sequence
 
+from .evidence_state import changed_since, mixed_evidence
 from .merged_results import MERGED_RESULT_NOTICE
 from .report_codes import comparison_text
 from .report_disclosures import (
@@ -208,6 +209,34 @@ def partly_read_sentence(sources: Sequence[str]) -> str:
     """Which sources this program read only up to its own limit; the first few by name."""
     more = f" 외 {len(sources) - _NAMED_SOURCES:,}개" if len(sources) > _NAMED_SOURCES else ""
     return f"다음 자료는 프로그램의 상한까지만 읽어 나머지 기록이 결과에 없습니다: {', '.join(sources[:_NAMED_SOURCES])}{more}."
+
+
+def evidence_limits(case_payload: Mapping[str, object], run_summary: Mapping[str, object]) -> list[str]:
+    """Whether the evidence was written to while it was read, and how many earlier decisions the report leaves out because
+    their evidence is not proven the same."""
+    mixed = mixed_evidence(run_summary)
+    limits = [f"{mixed}."] if mixed else []
+    if _is_of_present_outputs(run_summary) and changed_since(run_summary):
+        limits.append(
+            "이 결과를 만든 뒤에 증거 파일에 변경 기록이 생겼습니다. 판정은 처리할 때의 내용을 본 것이고, 항목의 파일 해시는 지금 파일의 값일 수 있습니다. "
+            "증거를 다시 처리해 확인하세요."
+        )
+    waiting = rows(case_payload.get("earlier_decisions"))
+    if not waiting:
+        return limits
+    marked = sum(bool(mapping(item.get("review")).get("include_in_report")) for item in waiting)
+    return [
+        *limits,
+        f"이전 결과에서 한 판정과 북마크 {len(waiting)}건(보고서 포함으로 표시한 것 {marked}건)은 지금 결과와 같은 증거에서 나왔다는 것이 "
+        "확인되지 않아 이 보고서에 넣지 않았습니다. '다시 확인할 이전 판정' 목록에 있습니다."
+    ]
+
+
+def _is_of_present_outputs(run_summary: Mapping[str, object]) -> bool:
+    """``False`` when a stopped run left newer outputs beside the summary: what it says about the evidence is not about them."""
+    from .case_db.output_contents import output_contents, outputs_id
+
+    return mapping(run_summary.get("evidence_state")).get("outputs_id") == outputs_id(output_contents(mapping(run_summary.get("outputs"))))
 
 
 def _failed_steps(run_summary: Mapping[str, object], related: set[str]) -> str:

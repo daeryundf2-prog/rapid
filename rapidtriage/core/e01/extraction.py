@@ -108,6 +108,7 @@ def extract_e01_to_directory(
     tool_resolver: ToolResolver = shutil.which,
     stream_runner: StreamRunner | None = None,
     on_progress: ExtractProgress | None = None,
+    source_state: str = "",
 ) -> E01ExtractionResult:
     source_path = e01_path.expanduser().resolve()
     if not source_path.is_file():
@@ -120,7 +121,7 @@ def extract_e01_to_directory(
     checkpoint_path = stage / E01_STAGE_CHECKPOINT_NAME
     checkpoint = load_e01_stage_checkpoint(checkpoint_path)
     extract_dir = resolve_e01_extract_dir(stage, checkpoint)
-    source_signature = e01_source_signature(source_path)
+    source_signature = e01_source_signature(source_path, source_state)
     earlier_request = checkpoint.get("requested_start_sector")
     earlier_selection = dict(checkpoint.get("partition_selection") or {}).get("selected_start_sector")
     set_aside = claim_extraction_folder(
@@ -130,7 +131,7 @@ def extract_e01_to_directory(
     if set_aside:
         result = extract_e01_to_directory(
             e01_path, stage_dir, partition_start_sector=partition_start_sector, engine=engine, runner=runner,
-            tool_resolver=tool_resolver, stream_runner=stream_runner, on_progress=on_progress,
+            tool_resolver=tool_resolver, stream_runner=stream_runner, on_progress=on_progress, source_state=source_state,
         )
         return replace(result, warnings=(*set_aside, *result.warnings))
     stage.mkdir(parents=True, exist_ok=True)

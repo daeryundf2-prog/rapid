@@ -14,7 +14,7 @@ from rapidtriage.core.case_db.helpers import artifact_title
 Rows = list[dict[str, object]]
 
 
-def follow(old: Rows, new: Rows, *, kind: str = "shimcache-entry", same_evidence: bool = True) -> dict[int, int]:
+def follow(old: Rows, new: Rows, *, kind: str = "shimcache-entry") -> dict[int, int]:
     """``{place in old: place in new}`` of the rows a mark is carried over for; every row of ``old`` is marked."""
     connection = sqlite3.connect(":memory:")
     connection.row_factory = sqlite3.Row
@@ -24,7 +24,7 @@ def follow(old: Rows, new: Rows, *, kind: str = "shimcache-entry", same_evidence
             data = {"path": "C:/Windows/SYSTEM", "details": details, "source_locator": {"output_name": "artifacts_x", "row_index": place}}
             title = artifact_title({"artifact_type": kind, "details": details})
             connection.execute("INSERT INTO artifact VALUES (?, ?, ?, 'p', ?, ?)", (base + place, source, kind, title, json.dumps(data)))
-    found = row_links.follow_rows(connection, "artifact", range(len(old)), 1, 2, same_evidence=same_evidence)
+    found = row_links.follow_rows(connection, "artifact", range(len(old)), 1, 2)
     connection.close()
     return {place: row_id - 1000 for place, row_id in found.items()}
 
@@ -104,7 +104,6 @@ class RereadRowTests(unittest.TestCase):
 
     def test_a_corrected_evidence_value_is_not_followed(self) -> None:
         self.assertEqual(follow([entry("a.exe", 0, process_id=4)], [entry("a.exe", 0, process_id=856)]), {})
-        self.assertEqual(follow([entry("a.exe", 0)], [entry("a.exe", 0, x=1)], same_evidence=False), {})
 
     def test_a_file_with_too_many_rows_is_reported_not_searched(self) -> None:
         old, new = [entry("a.exe", 0), entry("bb.exe", 1)], [entry("a.exe", 0, x=1), entry("bb.exe", 1, x=1)]

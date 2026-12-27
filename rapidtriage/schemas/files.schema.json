@@ -44,6 +44,10 @@
         "limit"
       ],
       "properties": {
+        "keep_deleted_files": {
+          "const": true,
+          "$comment": "Recovery runs: path_contains let every deleted file through"
+        },
         "categories": {
           "type": "array",
           "items": {

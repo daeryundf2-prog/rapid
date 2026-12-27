@@ -36,6 +36,12 @@ from ..bulk_import import (
     iter_artifact_views,
 )
 from ..citations import CitationAllocator, next_citation_id_for_connection
+from ..earlier_decisions import (
+    carry_marks,
+    earlier_decisions,
+    own_folder_record,
+    run_evidence,
+)
 from ..fts import (
     batched_fts_rows,
     sync_fts_row_nfc,
@@ -59,9 +65,12 @@ from ..helpers import (
     worker_artifact_row,
     worker_record_index_text,
 )
-from ..output_contents import built_from_present_outputs, output_contents
+from ..output_contents import (
+    built_from_present_outputs,
+    output_contents,
+    outputs_id,
+)
 from ..parallel_fts import ParallelTextIndex, parallel_index_workers
-from ..row_links import link_marked_rows
 from ..run_attribution import (
     RUN_IMPORTED_ACTION,
     RUN_OUTPUTS_MOVED_ACTION,
@@ -308,15 +317,14 @@ class RunImports:
         """Let the verdicts made on the earlier import of this folder name the same records of this one; count the others."""
         with self.connect() as connection:
             current = int(connection.execute("SELECT MAX(id) FROM evidence_source WHERE case_id = ?", (case_id,)).fetchone()[0])
-            # WHY: evidence: only a record with the same name, times and values is the one the verdict was made on.
-            marks = link_marked_rows(connection, case_id, earlier, current, same_evidence=False, linked_at=now_iso(), by_content=True)
+            marks = carry_marks(connection, case_id, current)
             superseded = record_superseded_rows(connection, case_id, current)
         result: dict[str, object] = {"same_rows_of_earlier_imports": superseded} if superseded else {}
         if marks["linked"] or marks["not_linked"]:
             result["review_marks"] = marks
             self.add_audit_event(
                 case_id=case_id, action="review.rows-linked", target_type="evidence_source", target_id=str(current), actor=actor,
-                params_json=json_text({"previous_evidence_source_id": earlier, "same_evidence": False, **marks}, sort_keys=True),
+                params_json=json_text({"previous_evidence_source_id": earlier, **marks}, sort_keys=True),
                 result="partial" if marks["not_linked"] else "ok",
             )
         return result
@@ -389,6 +397,9 @@ class RunImports:
         if output_contents(outputs) != contents:
             raise CaseDatabaseError("가져오는 동안 처리 결과 파일이 바뀌어 가져오지 않았습니다. 처리가 끝난 뒤 다시 시도하세요.")
         attribution = run_import_attribution(evidence_source_id, recorded_outputs(summary), contents)
+        # WHY: provenance: a case DB can be moved, copied, or take in other runs; this says which imports are of the run it belongs to.
+        with self.connect() as connection:
+            attribution.update(own_folder_record(connection, case_id, self.path, outputs, evidence_source_id))
         if api_run_id is not None:
             attribution["api_run_id"] = api_run_id
         # WHY: an output the import could not read leaves evidence rows out of the case; the result and the audit event name it.
@@ -407,6 +418,7 @@ class RunImports:
                     "counts": counts,
                     **unread,
                     **attribution,
+                    "evidence_state": run_evidence(summary, outputs_id(contents)).record(),
                     **({"input_fingerprint": input_fingerprint} if input_fingerprint is not None else {}),
                 },
                 sort_keys=True,
@@ -422,21 +434,19 @@ class RunImports:
         }
 
     def _complete_stopped_imports(self, case_id: str, stopped: list[int], current: int, *, actor: str) -> dict[str, object]:
-        """Let the verdicts made on a stopped import of the same evidence name the rows of this whole one."""
+        """Name the stopped imports that this whole one of the same source replaces. They recorded no evidence, so no verdict follows."""
         with self.connect() as connection:
             path = "SELECT original_path, staged_path FROM evidence_source WHERE id = ?"
             now = tuple(connection.execute(path, (current,)).fetchone())
             replaced = [source for source in stopped if tuple(connection.execute(path, (source,)).fetchone()) == now]
-            marks = [
-                link_marked_rows(connection, case_id, source, current, same_evidence=True, linked_at=now_iso()) for source in replaced
-            ]
+            left = [item._asdict() for item in earlier_decisions(connection, case_id) if item.source_id in replaced]
         if not replaced:
             return {}
-        result = {"replaced_stopped_imports": replaced, "review_marks": marks}
+        result = {"replaced_stopped_imports": replaced, "review_marks": {"linked": 0, "not_linked": left}}
         self.add_audit_event(
             case_id=case_id, action="run.stopped-import-replaced", target_type="evidence_source", target_id=str(current),
             actor=actor, params_json=json_text(result, sort_keys=True),
-            result="partial" if any(item["not_linked"] for item in marks) else "ok",
+            result="partial" if left else "ok",
         )
         return result
 

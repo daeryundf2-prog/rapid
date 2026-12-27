@@ -4,6 +4,7 @@ import json
 import tempfile
 import unittest
 from pathlib import Path
+from unittest import mock
 
 from rapidtriage.core import review_carryover as carry
 from rapidtriage.core.case import create_or_update_case_payload, save_case_payload
@@ -11,6 +12,10 @@ from rapidtriage.core.case import create_or_update_case_payload, save_case_paylo
 
 class ReplayBookmarkReorderTests(unittest.TestCase):
     def setUp(self):
+        # WHY: provenance: these are bookmarks of earlier versions, which do not name the content of the output they were saved on.
+        self.enterContext(mock.patch("rapidtriage.core.case_db.output_contents.output_mark", return_value=""))
+        # WHY: timestamp: the files are written again within the second of the bookmark; the rule on their times has its own test.
+        self.enterContext(mock.patch("rapidtriage.core.bookmark_state._older_than_output", return_value=False))
         temp = tempfile.TemporaryDirectory()
         self.addCleanup(temp.cleanup)
         self.original = Path(temp.name).resolve() / "original"

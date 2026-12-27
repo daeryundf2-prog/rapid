@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+import itertools
 import stat
 import time
 from collections.abc import Callable, Mapping
@@ -31,8 +32,11 @@ from ..e01 import (
     extract_e01_to_directory,
     is_e01_path,
 )
+from ..e01.checkpoint import SLEUTH_KIT, load_e01_stage_checkpoint, recorded_tool
+from ..e01.contract import E01_STAGE_CHECKPOINT_NAME
 from ..e01_extract_engine import e01_extract_finished_props
 from ..e01_native import DamagedImageError
+from ..extraction_failures.stage_files import RAW_IMAGE_STAGE_STATUS_NAME
 from ..failures import (
     DISK_FULL,
     IMAGE_SPACE_SHORT,
@@ -132,6 +136,23 @@ def _damaged_image_error(exc: BaseException) -> RunModeError | None:
     return None
 
 
+def set_unproven_copy_aside(output_dir: Path) -> None:
+    """Before a run that reads an image whose state cannot be told from the start: move away what the Sleuth Kit took out before.
+
+    WHY: evidence: the extraction would use those files again when only the size and time of the image are the same."""
+    for name, record in (("_e01", E01_STAGE_CHECKPOINT_NAME), ("_disk_image", RAW_IMAGE_STAGE_STATUS_NAME), ("_virtual_disk/raw-extract", RAW_IMAGE_STAGE_STATUS_NAME)):
+        stage = output_dir / name
+        if recorded_tool(load_e01_stage_checkpoint(stage / record)) != SLEUTH_KIT:
+            continue
+        aside = next(path for number in itertools.count(1) if not (path := stage.with_name(f"{stage.name}-previous-{number}")).exists())
+        try:
+            stage.rename(aside)
+        except OSError as exc:
+            raise RunModeError(
+                f"앞에서 이미지에서 꺼낸 폴더를 옮기지 못해 처리하지 않았습니다({exc}). 폴더를 사용 중인 프로그램을 닫거나 다른 출력 폴더를 지정하세요: {stage}"
+            ) from exc
+
+
 def prepare_run_input_root(
     root: InputRoot | Path,
     *,
@@ -141,6 +162,7 @@ def prepare_run_input_root(
     approved_inputs: Mapping[str, FileIdentity] | None = None,
     on_extract_progress: Callable[[Mapping[str, int]], None] | None = None,
     run_id: str | None = None,
+    source_state: str = "",
 ) -> tuple[
     InputRoot,
     ImageExtraction | None,
@@ -162,7 +184,7 @@ def prepare_run_input_root(
             prepared, result = prepare_run_input_root(
                 image_path, input_kind=input_kind, output_dir=output_dir,
                 e01_partition_start_sector=e01_partition_start_sector, on_extract_progress=on_extract_progress,
-                run_id=run_id,
+                run_id=run_id, source_state=source_state,
             )
             if result is None:
                 raise RunModeError(f"Approved file has no image reader: {root_path}")
@@ -179,6 +201,7 @@ def prepare_run_input_root(
                 output_dir / "_e01",
                 partition_start_sector=e01_partition_start_sector,
                 on_progress=on_extract_progress,
+                source_state=source_state,
             )
         except E01ExtractionError as exc:
             failure = explain_failure(exc)
@@ -210,6 +233,7 @@ def prepare_run_input_root(
                 output_dir / "_disk_image",
                 partition_start_sector=e01_partition_start_sector,
                 on_progress=on_extract_progress,
+                source_state=source_state,
             )
         except DiskImageExtractionError as exc:
             raise _damaged_image_error(exc) or RunModeError(str(exc)) from exc
@@ -222,7 +246,7 @@ def prepare_run_input_root(
         return InputRoot(source_path=str(root_path), root_path=result.extract_dir, kind="archive-image-derived"), result
     if is_virtual_disk_path(root_path):
         try:
-            result = extract_virtual_disk_to_directory(root_path, output_dir / "_virtual_disk")
+            result = extract_virtual_disk_to_directory(root_path, output_dir / "_virtual_disk", source_state=source_state)
         except VirtualDiskExtractionError as exc:
             raise _damaged_image_error(exc) or RunModeError(str(exc)) from exc
         return InputRoot(source_path=str(root_path), root_path=result.extract_dir, kind="disk-image-derived"), result

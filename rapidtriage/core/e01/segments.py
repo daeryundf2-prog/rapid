@@ -218,8 +218,9 @@ def build_e01_intake_profile(
     return profile
 
 
-def e01_source_signature(path: Path) -> dict[str, object]:
-    """Bind a checkpoint to every discovered source segment, not just the selected file."""
+def e01_source_signature(path: Path, source_state: str = "") -> dict[str, object]:
+    """Bind a checkpoint to every discovered source segment, not just the selected file, and to the state of the evidence
+    (:mod:`..evidence_state`) when a run names it."""
     segments = discover_e01_segments(path)
     rows: list[dict[str, object]] = []
     for segment in segments:
@@ -228,7 +229,7 @@ def e01_source_signature(path: Path) -> dict[str, object]:
         except OSError:
             rows.append({"path": str(segment), "missing": True})
             continue
-        rows.append({"path": str(segment), "size": stat.st_size, "mtime_ns": stat.st_mtime_ns})
+        rows.append({"path": str(segment), "size": stat.st_size, "mtime_ns": stat.st_mtime_ns, **({"evidence_state": source_state} if source_state else {})})
     return {
         "profile_version": "e01-source-signature-v2",
         "selected_path": str(path),

@@ -8,6 +8,7 @@ from collections.abc import Mapping
 from pathlib import Path
 
 from ..case_db import CaseDatabase, CaseDatabaseError
+from ..case_db.earlier_decisions import EarlierDecision, original_decisions
 from ..case_db.review_conflict import ACTIVE_MARK_SQL
 from ..case_db.review_verdict import CarriedReviewOrigin, verdict_select_sql
 from ..case_db.run_locator import RunLocatorIndex, location_source
@@ -23,6 +24,7 @@ def _carry_case_db_marks(
     original_outputs: Mapping[str, object],
     replay_outputs: Mapping[str, object],
     replay_output: Path,
+    unproven: str = "",
 ) -> list[dict[str, object]]:
     database_path = original.output_dir / CASE_DB_FILE_NAME
     if not database_path.is_file():
@@ -54,6 +56,7 @@ def _carry_case_db_marks(
         if replay_connection is not None:
             replay_connection.row_factory = sqlite3.Row
         indexes: dict[str, RunLocatorIndex] = {}
+        left_behind: dict[str, dict[tuple[str, str], EarlierDecision | str]] = {}
         try:
             replay_index = (
                 RunLocatorIndex(replay_connection, replay_case, replay_outputs, output_dir=replay_output, compares_rows=True)
@@ -67,13 +70,22 @@ def _carry_case_db_marks(
                     "citation_id": citation_id,
                     "target_type": target_type,
                     "target_id": target_id,
+                    "status": str(row[4] or ""),
                     "note": str(row[7] or ""),
                     "include_in_report": bool(row[8]),
                     "carried": False,
                 }
-                entries.append(entry)
                 if case_id not in indexes:
                     indexes[case_id] = RunLocatorIndex(source, case_id, translated, output_dir=original.output_dir, compares_rows=True)
+                    left_behind[case_id] = original_decisions(source, case_id, indexes[case_id].evidence_source_id)
+                waits = left_behind[case_id].get((target_type, target_id))
+                if waits is not None and (isinstance(waits, str) or waits.notes_only):
+                    # WHY: provenance: a confirmed verdict was written to the present row, too, and is carried from there.
+                    continue
+                entries.append(entry)
+                if waits is not None or unproven:
+                    entry["reason"] = waits.reason if waits is not None else unproven
+                    continue
                 location = indexes[case_id].locate(target_type, target_id)
                 cited = location_source(location) if location is not None else None
                 if cited is None:

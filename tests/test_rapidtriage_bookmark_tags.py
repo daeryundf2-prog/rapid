@@ -59,11 +59,25 @@ class BookmarkTagToggleTests(unittest.TestCase):
             timeline["events"] = [dict(TIMELINE_EVENT, details={"record_id": 2})]
             source.write_text(json.dumps(timeline), encoding="utf-8")
             updated = _apply(case, **target, review_status="needs-review", tags=["p2"])
-            (bookmark,) = updated["bookmarks"]
+            # WHY: evidence: the output was written anew, so the first decision stays by itself and waits for the examiner.
+            earlier, bookmark = updated["bookmarks"]
+            self.assertEqual((earlier["bookmark_id"], earlier["note"], earlier["tags"]), ("decision-2", "first", ["p1"]))
+            self.assertEqual(bookmark["bookmark_id"], "decision")
             self.assertEqual(bookmark["review"]["status"], "needs-review")
             self.assertFalse(bookmark["review"]["include_in_report"])
-            self.assertEqual(bookmark["note"], "")
-            self.assertEqual(bookmark["tags"], ["p2"])
+            self.assertEqual((bookmark["note"], bookmark["tags"]), ("", ["p2"]))
+
+    def test_explicit_new_verdict_moves_the_id_to_another_row_of_the_same_output(self) -> None:
+        with tempfile.TemporaryDirectory() as tmp_dir:
+            case, source = Path(tmp_dir) / "case.json", Path(tmp_dir) / "timeline.json"
+            timeline = _timeline_payload()
+            timeline["events"] = [TIMELINE_EVENT, dict(TIMELINE_EVENT, details={"record_id": 2})]
+            timeline["summary"]["event_count"] = 2  # type: ignore[index]
+            source.write_text(json.dumps(timeline), encoding="utf-8")
+            _apply(case, source_path=source, source_pointer="/events/0", bookmark_id="decision", review_status="relevant", note="first", tags=["p1"])
+            updated = _apply(case, source_path=source, source_pointer="/events/1", bookmark_id="decision", review_status="needs-review", tags=["p2"])
+            (bookmark,) = updated["bookmarks"]
+            self.assertEqual((bookmark["note"], bookmark["tags"]), ("", ["p2"]))
             self.assertEqual(bookmark["review_history"][0]["note"], "first")
             self.assertIn("reference", bookmark["review_history"][-1]["changed_fields"])
 
@@ -80,8 +94,8 @@ class BookmarkTagToggleTests(unittest.TestCase):
             source.write_text(json.dumps(timeline), encoding="utf-8")
             _apply(case, bookmark_id=generated, **target)
             source.write_text(json.dumps(_timeline_payload()), encoding="utf-8")
-            with self.assertRaises(CaseBookmarkError):
-                _apply(case, **target)
+            ids = [bookmark["bookmark_id"] for bookmark in _apply(case, **target)["bookmarks"]]
+            self.assertEqual(ids, [f"{generated}-2", generated])
 
     def test_bookmark_id_cannot_move_review_to_a_different_row(self) -> None:
         with tempfile.TemporaryDirectory() as tmp_dir:
@@ -110,11 +124,9 @@ class BookmarkTagToggleTests(unittest.TestCase):
             timeline["events"].reverse()
             source.write_text(json.dumps(timeline), encoding="utf-8")
             updated = _apply(case, source_path=source, source_pointer="/events/1", bookmark_id="A", tags=["p1"])
-            a, b = updated["bookmarks"]
-            self.assertEqual(a["reference"]["pointer"], "/events/1")
-            self.assertEqual(a["note"], "reviewed first event")
-            self.assertTrue(a["review"]["include_in_report"])
-            self.assertFalse(b["review"]["include_in_report"])
+            earlier, _b, new = updated["bookmarks"]
+            self.assertEqual((earlier["reference"]["pointer"], earlier["note"]), ("/events/0", "reviewed first event"))
+            self.assertEqual((new["bookmark_id"], new["reference"]["pointer"], new["note"]), ("A", "/events/1", ""))
 
     def test_remove_tags_toggles_priority_tag_off(self) -> None:
         with tempfile.TemporaryDirectory() as tmp_dir:

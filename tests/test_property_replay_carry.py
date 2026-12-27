@@ -6,6 +6,7 @@ import tempfile
 import unittest
 from contextlib import closing
 from pathlib import Path
+from unittest import mock
 
 from hypothesis import example, given, settings
 from hypothesis import strategies as st
@@ -53,6 +54,12 @@ DECISIONS = st.dictionaries(
 
 
 class ReplayCarryProperties(unittest.TestCase):
+    def setUp(self):
+        # WHY: provenance: these are bookmarks of earlier versions, which do not name the content of the output they were saved on.
+        self.enterContext(mock.patch("rapidtriage.core.case_db.output_contents.output_mark", return_value=""))
+        # WHY: timestamp: the files are written again within the second of the bookmark; the rule on their times has its own test.
+        self.enterContext(mock.patch("rapidtriage.core.bookmark_state._older_than_output", return_value=False))
+
     def check_replay(self, decisions, order, new_provenance):
         with tempfile.TemporaryDirectory() as tmp:
             original, replay = Path(tmp).resolve() / "original", Path(tmp).resolve() / "replay"

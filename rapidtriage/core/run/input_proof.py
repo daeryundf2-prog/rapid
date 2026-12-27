@@ -64,6 +64,7 @@ def prove_run_input(
         input_root.source_path,
         input_kind=input_root.kind,
         scan_root=scan_root,
+        source_state=options.evidence_state.digest,
     )
     merged = start_reading_again(state.paths.output_dir)
     current = state.run_cancellable(
@@ -97,9 +98,14 @@ def prove_run_input(
         options, changed=changed, identity_blockers=identity_blockers, stage_reuse_blocked=stage_reuse_blocked, merged=merged
     )
     restart_notice = (
-        _restart_notice(merged=merged, proven=not identity_blockers)
+        _restart_notice(merged=merged, proven=not identity_blockers or _only_state_differs(previous, current))
         if options.resume and not resume and state.paths.fingerprint.is_file() else ""
     )
+    if resume and Path(input_root.source_path).is_file() and options.evidence_state.reason:
+        restart_notice = (
+            f"이미지가 앞 처리 때와 같은지 확인할 수 없는 채 크기와 시각만 견주어 이어서 처리했습니다. {options.evidence_state.reason}. "
+            "내용이 바뀌었을 수 있으면 처음부터 다시 처리하세요."
+        )
     if restart_notice:
         state.progress.task_set_message("fingerprint", restart_notice)
         print(restart_notice, file=sys.stderr, flush=True)
@@ -177,6 +183,14 @@ def _reuse_disabled_gates(fingerprint: Mapping[str, object]) -> object:
         reuse_disabled=True,
         content_hashed_files=int(summary.get("content_hashed_file_count", 0)),
     )
+
+
+def _only_state_differs(previous: Mapping[str, object] | None, current: Mapping[str, object]) -> bool:
+    """Whether the image has the path, size and time of the earlier run and was written to since."""
+    before, now = ((payload or {}).get("evidence_identity") for payload in (previous, current))
+    if not isinstance(before, Mapping) or not isinstance(now, Mapping) or not (before.get("source_state") and now.get("source_state")):
+        return False
+    return {**before, "source_state": ""} == {**now, "source_state": ""}
 
 
 def _restart_notice(*, merged: bool, proven: bool) -> str:
