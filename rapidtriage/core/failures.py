@@ -264,6 +264,13 @@ def partial_result_failure(tasks: Sequence[Mapping[str, object]]) -> Failure:
     return Failure(code=PARTIAL_RESULT, cause=cause, action=action)
 
 
+READ_IN_PART = Failure(
+    code=PARTIAL_RESULT,
+    cause="모든 단계를 실행했지만 읽지 못한 폴더나 파일이 있어 결과가 일부만 있습니다.",
+    action="처리 화면의 ‘처리 문제’에서 어느 파일인지와 이유를 확인하세요. 그 전에는 거기에 있던 기록이 없다고 판단하지 마세요.",
+)
+
+
 def explain_failure(exc: BaseException) -> Failure:
     """The Korean cause and next action for ``exc``.
 

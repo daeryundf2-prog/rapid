@@ -6,8 +6,8 @@ import re
 from collections.abc import Iterable, Mapping, Sequence
 
 from .evidence_display import EvidenceDisplay
-from .failures import partial_result_failure
-from .report_disclosures import UNREAD_REASONS, RunDisclosures, collect_disclosures
+from .failures import READ_IN_PART, partial_result_failure
+from .report_disclosures import RunDisclosures, collect_disclosures
 from .report_document import meta_line
 from .report_evidence import evidence_facts, evidence_name, size_text
 from .report_markdown import (
@@ -37,7 +37,7 @@ from .report_text import (
     output_label,
 )
 from .report_times import short_time, time_cell
-from .run.plan import settled_run_plan, unfinished_tasks
+from .run.plan import read_in_part, settled_run_plan, unfinished_tasks
 from .timeline import ActivityCounts
 
 DOCUMENT_LIMIT = 10
@@ -134,10 +134,8 @@ def run_outcome(summary: Mapping[str, object]) -> str:
     if not outcome:
         return ""
     text = PLAN_OUTCOME_TEXT.get(outcome, outcome)
-    skipped = mapping(mapping(mapping(summary.get("disclosures")).get("files")).get("exclusion_reason_counts"))
-    refused = any(step.get("parser_error_count") for step in rows(summary.get("steps")))
-    if outcome == "complete" and (refused or any(skipped.get(reason) for reason in UNREAD_REASONS)):
-        return "모든 단계를 실행했지만 읽지 못한 폴더나 파일이 있어 결과가 일부만 있습니다."
+    if outcome == "complete" and read_in_part(summary):
+        return READ_IN_PART["cause"]
     return text if outcome in ("complete", "cancelled") else f"{text}. {partial_result_failure(unfinished_tasks(plan or {}))['cause']}"
 
 

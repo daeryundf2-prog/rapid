@@ -202,6 +202,21 @@ def settled_run_plan(summary: Mapping[str, object]) -> dict[str, object] | None:
     return settled
 
 
+# Reasons the listing leaves a folder or file out because it could not be read.
+UNREAD_REASONS = frozenset({"directory-unreadable", "stat-error"})
+
+
+def read_in_part(summary: Mapping[str, object]) -> bool:
+    """Whether the run met evidence it could not read, or not to its end, though its stages all ran."""
+    steps = summary.get("steps")
+    if any(isinstance(step, Mapping) and step.get("parser_error_count") for step in (steps if isinstance(steps, list) else [])):
+        return True
+    disclosures = summary.get("disclosures")
+    files = disclosures.get("files") if isinstance(disclosures, Mapping) else None
+    counts = files.get("exclusion_reason_counts") if isinstance(files, Mapping) else None
+    return isinstance(counts, Mapping) and any(counts.get(reason) for reason in UNREAD_REASONS)
+
+
 def interrupted_plan_view(plan: Mapping[str, object], *, at: str | None = None) -> dict[str, object]:
     """Copy of ``plan`` as served after its run process died (the file is not rewritten)."""
     view = copy.deepcopy(dict(plan))

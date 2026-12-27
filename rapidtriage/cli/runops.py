@@ -26,6 +26,7 @@ from ..core.collection_index import scratch_outside
 from ..core.docs import write_result
 from ..core.doctor import format_doctor_text, run_doctor
 from ..core.failures import (
+    READ_IN_PART,
     UNKNOWN,
     explain_failure,
     failure_text,
@@ -54,6 +55,7 @@ from ..core.run.plan import (
     build_run_plan,
     evaluate_control,
     plan_counts_brief,
+    read_in_part,
     recorded_plan_outcome,
     unfinished_tasks,
 )
@@ -671,6 +673,8 @@ def _report_run_result(payload: Mapping[str, object], replay_of: Mapping[str, ob
         print(f"처리 결과: {PLAN_OUTCOME_TEXT.get(outcome, outcome)} (처리 계획: {payload['outputs'].get('plan')})")
     if outcome not in {"complete", "cancelled"}:
         print(failure_text(partial_result_failure(unfinished_tasks(plan))))
+    elif outcome == "complete" and read_in_part(payload):
+        print(failure_text(READ_IN_PART))
     stuck = [item for item in plan.get("stuck_providers") or [] if isinstance(item, Mapping)]
     if stuck:
         print(

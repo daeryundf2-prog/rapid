@@ -22,7 +22,7 @@ from .report_codes import (
 from .report_run_record import mapping, rows
 from .report_text import CATEGORY_LABELS, NO_ROWS_NOTICE, counts_text, step_label
 from .report_times import time_lines
-from .run.plan import iter_tasks, settled_run_plan
+from .run.plan import UNREAD_REASONS, iter_tasks, settled_run_plan
 from .run.steps import NTFS_METADATA_SCAN_FLAGS, SCAN_CAP_FLAGS
 from .run.summary.disclosures import cut_row_counts
 
@@ -31,7 +31,6 @@ FINISHED_STATUSES = frozenset({"completed", "reused", "ok"})
 _NOT_RUN = frozenset({"skipped", "cancelled", "queued"})
 _PLAN_NOTE = re.compile(r".+ (?:건너뜀|취소|일부 완료): ")
 # WHY: these count what the walk of the evidence could not open; those files are in no list at all.
-UNREAD_REASONS = frozenset({"directory-unreadable", "stat-error"})
 _CAP_MESSAGE = "상한/절단 적용"
 _CHECK_MESSAGE = "누락 위험 점검"
 _ACTORS = {"cli": "명령줄"}

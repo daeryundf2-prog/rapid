@@ -108,6 +108,10 @@ def test_a_zeroed_event_log_is_damaged_not_shortened(tmp_path: Path) -> None:
     _put(root, f"{LOGS}/Security.evtx", log[:4096] + bytes(len(log) - 4096))
     _summary, report = _run(root, tmp_path / "out")
 
+    job = RunJobStore().import_completed_run(tmp_path / "out")
+    shown = job.to_dict()
+    assert (shown["status"], shown["plan_outcome"]) == ("completed", "partial")
+    assert shown["failure"]["cause"] == "모든 단계를 실행했지만 읽지 못한 폴더나 파일이 있어 결과가 일부만 있습니다."
     assert "이벤트 로그를 끝까지 읽지 못했습니다" in report
     assert "긴 값의 일부만 저장" not in report
     assert "전부 완료" not in report

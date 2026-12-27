@@ -82,6 +82,7 @@ from .control_file import (
 )
 from .owner import boot_id, orphan_reason, owner_record, pid_alive
 from .status import (
+    UNREAD_REASONS,
     derive_group_status,
     find_group,
     find_task,
@@ -89,6 +90,7 @@ from .status import (
     iter_tasks,
     plan_counts_brief,
     plan_outcome,
+    read_in_part,
     recorded_plan_outcome,
     refresh_plan,
     settled_run_plan,
@@ -120,6 +122,7 @@ __all__ = [
     "STAGE_TASKS",
     "TASK_STATUSES",
     "TERMINAL_TASK_STATUSES",
+    "UNREAD_REASONS",
     "UNSKIPPABLE_GROUPS",
     "ControlFileError",
     "PlanTargetError",
@@ -145,6 +148,7 @@ __all__ = [
     "plan_outcome",
     "plan_preview",
     "read_control_requests",
+    "read_in_part",
     "recorded_plan_outcome",
     "refresh_plan",
     "report_started",

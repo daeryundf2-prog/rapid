@@ -17,8 +17,9 @@ from typing import Any
 from ...core.app_data_coverage import scan_unclaimed_app_data
 from ...core.evidence_display import EvidenceDisplay
 from ...core.moved_run import evidence_locator
-from ...core.report_disclosures import UNREAD_REASONS, stopped_tasks
+from ...core.report_disclosures import stopped_tasks
 from ...core.report_text import step_label
+from ...core.run.plan import UNREAD_REASONS
 from ...core.task_labels import TASK_LABELS
 
 # WHY: keyed by the run_problems.py groups schema's reason_id; only "could not read" reasons appear.
