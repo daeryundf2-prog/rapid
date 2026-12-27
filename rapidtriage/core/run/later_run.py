@@ -31,9 +31,13 @@ _TITLE = re.compile(r"^# .*$", re.MULTILINE)
 
 @lru_cache(maxsize=1024)
 def _has_ended(progress_file: str, _changed: int, _size: int) -> bool:
-    """Whether the last run of a folder reached its end; asked again only for a file that changed since."""
+    """Whether the last run of a folder reached its end; asked again only for a file that changed since.
+
+    A file that another program holds for a moment raises, because an answer would be kept."""
     progress = read_run_progress(Path(progress_file).parent)
-    return progress is None or progress.get("status") in {"completed", "cancelled"}
+    if progress is None:
+        raise BlockingIOError(progress_file)
+    return progress.get("status") in {"completed", "cancelled"}
 
 
 def later_unfinished_run(summary: Mapping[str, object], output_dir: Path) -> dict[str, object] | None:
@@ -41,9 +45,9 @@ def later_unfinished_run(summary: Mapping[str, object], output_dir: Path) -> dic
     file = output_dir / RUN_PROGRESS_FILE_NAME
     try:
         info = file.stat()
+        if _has_ended(str(file), info.st_mtime_ns, info.st_size):
+            return None
     except OSError:
-        return None
-    if _has_ended(str(file), info.st_mtime_ns, info.st_size):
         return None
     progress = load_run_progress_view(output_dir)
     plan = progress.get("plan") if progress is not None else None

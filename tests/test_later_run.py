@@ -17,8 +17,8 @@ from rapidtriage.core.jobs import RunJobStore
 from rapidtriage.core.jobs.execution import poke_run_control
 from rapidtriage.core.report_disclosures import collect_disclosures
 from rapidtriage.core.report_sections import key_limits
+from rapidtriage.core.run import later_run, run_triage_mode
 from rapidtriage.core.run import pipeline as run_pipeline
-from rapidtriage.core.run import run_triage_mode
 from rapidtriage.core.run import stages as run_stages
 from rapidtriage.core.run.later_run import (
     CHECK_LABEL,
@@ -114,6 +114,15 @@ class LaterRunTests(unittest.TestCase):
         self.assertEqual(listed.plan_outcome, "complete")
         self.assertNotIn(EARLIER_RESULT_NOTICE, self.report())
         self.assertNotIn(EARLIER_RESULT_NOTICE, self.first_limit(healed))
+
+    def test_a_progress_file_that_was_held_for_a_moment_is_read_again(self) -> None:
+        self.run_mode()
+        listed = RunJobStore().import_completed_run(self.output)
+        with mock.patch.object(run_stages, "_run_docs_stage", side_effect=MemoryError()), self.assertRaises(MemoryError):
+            self.run_mode(overwrite=True)
+        with mock.patch.object(later_run, "read_run_progress", return_value=None):
+            self.assertEqual(listed.plan_outcome, "complete")
+        self.assertEqual(listed.plan_outcome, RERUN_STOPPED)
 
     def test_a_clock_that_was_set_back_hides_no_stopped_run(self) -> None:
         self.run_mode()
