@@ -5,7 +5,7 @@ from collections.abc import Iterable, Mapping, Sequence
 from pathlib import Path
 
 from ...core.report_grade import as_list, as_mapping
-from .._shared import optional_text
+from .._shared import normalize_key, optional_text
 from .constants import (
     ACCOUNT_KEYS,
     APP_KEYS,
@@ -27,6 +27,9 @@ from .constants import (
 from .helpers import is_whatsapp_jid, mobile_artifact_goal
 
 _HINT_WORD_RE = re.compile(r"[^0-9a-z]+")
+# The section of a structured export a row was read from, when the section says what the row is (see loaders).
+EXPORT_SECTION_KEY = "export.section"
+ACCOUNT_SECTION = "personal_information"
 
 
 def _hint_words(path: Path) -> set[str]:
@@ -50,6 +53,8 @@ def detect_artifact_type(row: Mapping[str, object], path: Path) -> str:
     path tokens are matched as whole words, never as absolute-path substrings.
     """
 
+    if row.get(normalize_key(EXPORT_SECTION_KEY)) == ACCOUNT_SECTION:
+        return "mobile-account"
     words = _hint_words(path)
     keys = set(row)
     # WHY: format: a JSON log names every field of its schema on every line; a null party, conversation or URL is no evidence

@@ -13,6 +13,8 @@ from .._export_rows import export_text_encoding
 from .._json_prefix import CUT_MARK, json_until_break
 from .._shared import CSV_EXTRA_FIELDS_KEY, JSON_READ_ERRORS
 from .detect import (
+    ACCOUNT_SECTION,
+    EXPORT_SECTION_KEY,
     detect_artifact_type,
 )
 from .helpers import (
@@ -97,7 +99,12 @@ def extract_mapping_rows(value: object) -> Iterable[Mapping[str, object]]:
             yield flatten_mapping(value)
         one_chat = value.get("type") in TELEGRAM_CHAT_TYPES
         for key, child in value.items():
-            if one_chat and key == "messages" and isinstance(child, list):
+            if key == ACCOUNT_SECTION and isinstance(child, Mapping):
+                # WHY: Telegram Desktop "Export Telegram data" (result.json) keeps the exporting account in
+                # "personal_information" beside its "contacts" list; the owner is the account, not a contact.
+                if CUT_MARK not in child:
+                    yield {EXPORT_SECTION_KEY: ACCOUNT_SECTION, **flatten_mapping(child)}
+            elif one_chat and key == "messages" and isinstance(child, list):
                 yield from _message_rows(value)
             elif isinstance(child, (list, tuple)):
                 yield from _listed_rows(child)

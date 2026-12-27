@@ -358,6 +358,20 @@ class ExportLoadingTests(_Temp):
         self.assertEqual([(r["conversation_id"], r["conversation_title"], r["message_id"], r["message_text"]) for r in rows],
                          [("7", "Chat 7", "1", "hi"), ("7", "Chat 7", "2", "yo"), ("8", "Chat 8", "1", "안녕"), ("9", "Chat 9", "1", "bye")])
 
+    def test_full_telegram_export_owner_is_the_account_and_contacts_have_names(self) -> None:
+        """Telegram Desktop "Export Telegram data": ``personal_information`` is the exporting account; ``contacts.list[]``
+        writes names as ``first_name`` / ``last_name``."""
+        payload = {
+            "personal_information": {"user_id": 1, "first_name": "Kim", "last_name": "", "phone_number": "+82 10 9999 0000"},
+            "contacts": {"list": [{"user_id": 2, "first_name": "Lee", "last_name": "Park", "phone_number": "+82 10 3333 4444", "date": "2023-05-01T09:00:00"}]},
+            "chats": {"list": []},
+        }
+        rows = list(collect_mobile_export(self.write("result.json", json.dumps(payload))))
+        self.assertEqual([(r.details["contact_name"], r.details["phone_number"]) for r in rows if r.artifact_type == "mobile-contact"],
+                         [("Lee Park", "+82 10 3333 4444")])
+        self.assertEqual([(r.details["account_identifier"], r.details["account_name"], r.details["phone_number"]) for r in rows if r.artifact_type == "mobile-account"],
+                         [("1", "Kim", "+82 10 9999 0000")])
+
     def test_call_rows_from_the_file_name(self) -> None:
         """A call log without a call column is recognised by its file name; the same row in any other file is not a call."""
         body = "number,date,duration\n+8210,1700000000,61\n"

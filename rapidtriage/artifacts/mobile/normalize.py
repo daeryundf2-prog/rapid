@@ -1,6 +1,6 @@
 from __future__ import annotations
 
-from collections.abc import Mapping
+from collections.abc import Mapping, Sequence
 from pathlib import Path
 
 from .._shared import normalize_key, optional_text
@@ -226,13 +226,21 @@ def normalize_call(row: Mapping[str, object], times: ExportTimes) -> dict[str, o
     }
 
 
+def person_name(row: Mapping[str, object], keys: Sequence[str]) -> str:
+    """The first of ``keys`` that has a name, else first and last name joined (Telegram Desktop, vCard-like exports)."""
+    named = optional_text(first_value(row, keys))
+    if named:
+        return named
+    return " ".join(part for key in ("firstname", "lastname") if (part := optional_text(row.get(key)).strip()))
+
+
 def normalize_contact(row: Mapping[str, object], times: ExportTimes) -> dict[str, object]:
     email = optional_text(first_value(row, ("email", "emailaddress", "mail")))
     phone = optional_text(first_value(row, ("phone", "phonenumber", "mobile", "number")))
     return {
         "event_type": "contact",
         **times.row(row),
-        "contact_name": optional_text(first_value(row, ("displayname", "fullname", "name", "contact", "contactname"))),
+        "contact_name": person_name(row, ("displayname", "fullname", "name", "contact", "contactname")),
         "phone_number": phone,
         "email": email,
         "organization": optional_text(first_value(row, ("organization", "company"))),
@@ -282,8 +290,9 @@ def normalize_file(row: Mapping[str, object], times: ExportTimes) -> dict[str, o
 
 def normalize_account(row: Mapping[str, object], times: ExportTimes) -> dict[str, object]:
     identifier = optional_text(first_value(row, ("accountid", "userid", "profileid", "handle", "email", "username", "account")))
-    account_name = optional_text(first_value(row, ("accountname", "username", "displayname", "fullname", "name", "email")))
+    account_name = person_name(row, ("accountname", "username", "displayname", "fullname", "name", "email"))
     service = optional_text(first_value(row, ("service", "platform", "app", "appname", "application", "source")))
+    phone = optional_text(first_value(row, ("phonenumber", "phone", "mobile")))
     return {
         "event_type": "account",
         **times.row(row),
@@ -291,6 +300,7 @@ def normalize_account(row: Mapping[str, object], times: ExportTimes) -> dict[str
         "account_identifier": identifier,
         "account_identifier_sha256": sha256_text(identifier) if identifier else "",
         "account_name": account_name,
+        **({"phone_number": phone} if phone else {}),
         "risk_flags": ["mobile-account"] + (["ai-service-account"] if "chatgpt" in f"{service} {account_name}".lower() else []),
         "validation_checks": row_validation_checks(row, required=("accountid", "userid", "profileid", "email", "username")),
         "commercial_grade_blockers": mobile_export_blockers("vendor-account-export"),

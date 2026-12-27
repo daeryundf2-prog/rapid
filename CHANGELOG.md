@@ -1106,6 +1106,8 @@
   and the file list counts the folder as unread (`directory-unreadable`) as a first run does.
 - `rapidtriage bundle` into the folder of a finished bundle keeps that bundle until the new one is complete: a
   rebuild that fails part way (full disk) leaves the earlier bundle as it was, and its folder still verifies.
+- A full Telegram Desktop export (`result.json`) gives its owner (`personal_information`) as a `mobile-account` row with
+  the phone number, not as one more contact, and contacts are named from `first_name` and `last_name`.
 - The WAL frame preview of the SQLite viewer says which frames SQLite applies (`committed`, column `SQLite 적용`): frames
   after the last commit frame belong to a write that never finished and are not applied even when their checksum holds.
   Before, they read as valid frames only. A preview that stops before the end of the WAL leaves them `미확인`.
