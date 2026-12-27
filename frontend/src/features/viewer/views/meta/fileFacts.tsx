@@ -59,7 +59,13 @@ export function FileFacts({ target, preview, metadata }: FileFactsProps) {
           {member ? (
             `${zipTimeLabel(String(modified))} (ZIP 기록 · 시간대 미상)`
           ) : (
-            <TimeValue value={modified} label="수정 시각" kind="modified" runId={target.runId} />
+            <TimeValue
+              value={modified}
+              label="수정 시각"
+              kind="modified"
+              sourceZone={file?.fs_timezone}
+              runId={target.runId}
+            />
           )}
         </Fact>
       ) : file ? (
@@ -68,7 +74,13 @@ export function FileFacts({ target, preview, metadata }: FileFactsProps) {
       {file ? (
         <Fact term="생성 시각">
           {file.created_at ? (
-            <TimeValue value={file.created_at} label="생성 시각" kind="created" runId={target.runId} />
+            <TimeValue
+              value={file.created_at}
+              label="생성 시각"
+              kind="created"
+              sourceZone={file.fs_timezone}
+              runId={target.runId}
+            />
           ) : (
             UNKNOWN_TIME
           )}

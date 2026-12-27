@@ -372,6 +372,32 @@ describe("MetaView NTFS provenance (plan analysis-workbench-p1 U-P1-3)", () => {
     expect(document.body.textContent).not.toMatch(/\d{4}-\d{2}-\d{2}|±5분/);
   });
 
+  it("shows the times of a FAT volume as the clock the evidence recorded, not moved by a zone", () => {
+    render(
+      <FileFacts
+        target={{ ref: fileRow({}).ref, runId: "r1", sourcePath: "C:/out/photo1.jpg" }}
+        preview={null}
+        metadata={{
+          path: "C:/out/photo1.jpg",
+          name: "photo1.jpg",
+          extension: ".jpg",
+          size: 1,
+          mime_type: "",
+          hashes: {},
+          hash_status: "not-requested",
+          modified_at: "2026-12-02T15:31:10",
+          created_at: "2026-12-02T15:31:12",
+          fs_timezone: "local-unknown",
+        }}
+      />,
+    );
+    const text = document.body.textContent ?? "";
+    expect(text).toContain("2026-12-02 15:31:10");
+    expect(text).toContain("2026-12-02 15:31:12");
+    expect(text).toContain("현지");
+    expect(text).not.toMatch(/2026-12-03|UTC 2026|KST/);
+  });
+
   it("after the join: file system, source image, MFT entry and NTFS times are listed", () => {
     showFile({
       ntfs: {

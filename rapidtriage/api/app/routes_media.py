@@ -20,9 +20,14 @@ from ...core.archive_entry import ArchiveEntry, ArchiveEntryError, list_archive_
 from ...core.case_db.helpers import normalize_path_for_db
 from ...core.case_db.run_locator import canonical_run_case
 from ...core.evidence_text import plain_text
-from ...core.extraction_failures import extraction_stage_for_root, is_extracted_copy
+from ...core.extraction_failures import (
+    extraction_stage_for_root,
+    has_wall_clock,
+    is_extracted_copy,
+)
 from ...core.extraction_failures.existing_listing import folder_times
 from ...core.extraction_failures.stage_files import LONG_PATH_DIR_NAME
+from ...core.filetime import UNDECLARED_WALL_CLOCK_TIMEZONE
 from ...core.jobs import RunJobStore
 from ...core.local_paths import path_within
 from ...core.moved_run import evidence_locator
@@ -600,6 +605,9 @@ def _register_metadata_routes(router: APIRouter, store: RunJobStore) -> None:
         source_path = resolve_allowed_source_file(store, run_id, path, allow_directory=True, **row_ref)
         payload = build_directory_metadata(source_path) if source_path.is_dir() else build_source_metadata(source_path, include_hashes=hash)
         payload.update(times_in_evidence(store, run_id, source_path, path) or {})
+        if has_wall_clock({name: str(payload[name]) for name in ("created_at", "modified_at") if payload.get(name)}):
+            # WHY: FAT keeps the clock of the computer without its zone; read as UTC, a Korean file moves by nine hours.
+            payload["fs_timezone"] = UNDECLARED_WALL_CLOCK_TIMEZONE
         return payload
 
 
