@@ -7,11 +7,13 @@ import { registerCommand, resetCommandRegistry } from "../../../commands/registr
 import type { GridRow } from "../../../contracts/collection";
 import type { ViewerTarget } from "../../../contracts/viewer";
 import { parseHash } from "../../../router";
+import { currentRun } from "../../../state/slices/runs";
 import { useAppStore } from "../../../state/store";
 import { forgetRun } from "../../case/forgetRun";
 import { commandContext, renderWithQuery } from "../../case/testUtils";
 import { getSessionNote, noteKey, setSessionNote } from "../../grid/sessionNotes";
 import { getViewerTarget, resetViewerAdapter } from "../adapter";
+import { importedJob } from "../reimport.testSupport";
 import { installFetch, preview } from "../testSupport";
 import {
   openViewerPopout,
@@ -176,8 +178,13 @@ describe("main window host (U-F2)", () => {
     expect((received[0] as { target: ViewerTarget }).target.ref.locator).toBe("/files/2");
     act(() => useAppStore.getState().navigate({ runId: "r1", collection: "files" }));
     followOutputsId("r1", { outputs_id: "files-a" });
+    act(() => useAppStore.getState().setRuns([{ ...importedJob("first"), run_id: "r1" }]));
     act(() => useAppStore.getState().setViewerTarget(target, { row }));
-    expect(received.at(-1)).toMatchObject({ runId: "r1", outputs: { outputs_id: "files-a" } });
+    expect(received.at(-1)).toMatchObject({
+      runId: "r1",
+      outputs: { outputs_id: "files-a" },
+      run: { run_id: "r1" },
+    });
     // A second Ctrl+Shift+V focuses the open window.
     expect(openViewerPopout()).toBe("focused");
     expect(popup.focus).toHaveBeenCalled();
@@ -447,12 +454,17 @@ describe("viewer window (PopoutApp)", () => {
     main.onmessage = (event) => fromPopout.push(event.data);
     renderWithQuery(<PopoutApp />);
     const outputs = { outputs_id: "files-a" };
-    act(() => main.postMessage({ type: "state", target, row, tz: "utc", theme: null, runId: "r1", outputs }));
+    const run = { ...importedJob("first"), run_id: "r1", file_times_recorded: true };
+    act(() =>
+      main.postMessage({ type: "state", target, row, tz: "utc", theme: null, runId: "r1", outputs, run }),
+    );
     await waitFor(() => expect(getViewerTarget()?.ref.locator).toBe("/files/1"));
     expect(outputsIdField("r1")).toEqual(outputs);
+    expect(useAppStore.getState().runs).toEqual([run]);
     setSessionNote(noteKey("r1", target.ref), "earlier record");
     act(() => main.postMessage({ type: "run-replaced", runId: "r1" }));
     expect(getViewerTarget()).toBeNull();
+    expect(useAppStore.getState().runs).toEqual([]);
     expect(getSessionNote(noteKey("r1", target.ref))).toBeUndefined();
     expect(outputsIdField("r1")).toEqual({});
     expect(fromPopout.map((message) => message.type)).not.toContain("history");

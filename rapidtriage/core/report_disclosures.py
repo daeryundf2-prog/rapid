@@ -29,7 +29,7 @@ from .report_evidence import file_name
 from .report_run_record import mapping, rows
 from .report_text import CATEGORY_LABELS, NO_ROWS_NOTICE, counts_text, step_label
 from .report_times import time_lines
-from .run.later_run import later_run_failure, later_unfinished_run
+from .run.later_run import STATE_UNKNOWN, later_run_failure, later_unfinished_run
 from .run.plan import (
     REASON_DAMAGED_IMAGE,
     REASON_SOURCE_NOT_READ,
@@ -132,15 +132,17 @@ class RunDisclosures:
                 self.codes.append(finding)
 
 
-def collect_disclosures(run_summary: Mapping[str, object]) -> RunDisclosures:
+def collect_disclosures(run_summary: Mapping[str, object], *, for_report: bool = False) -> RunDisclosures:
+    """``for_report``: a report stays as it is written, so a folder that cannot be read is tried again before it says so."""
     found = RunDisclosures(recorded="disclosures" in run_summary)
     recorded = mapping(run_summary.get("disclosures"))
     planned = _plan_tasks(run_summary)
     files = mapping(run_summary.get("outputs")).get("files")
-    later = later_unfinished_run(run_summary, Path(str(files)).parent) if files else None
+    later = later_unfinished_run(run_summary, Path(str(files)).parent, wait=for_report) if files else None
     if later is not None:
         failure = later_run_failure(later)
         found.add(f"{failure['cause']} {failure['action']}", missing=True)
+    if later is not None and later["status"] != STATE_UNKNOWN:
         left = [str(task.get("id")) for task in unfinished_tasks({**mapping(later.get("plan")), "outcome": "interrupted"})]
         found.add(f"끝나지 않은 단계가 {len(left):,}개입니다: {_task_names(left)}.", missing=True)
     if _holds_merged_results(run_summary):
@@ -154,7 +156,7 @@ def collect_disclosures(run_summary: Mapping[str, object]) -> RunDisclosures:
         if step.get("name") != SILENT_STEP:
             _add_step(found, notes, step, recorded, planned, display)
     found.reading += grouped_lines(notes)
-    if later is None:
+    if later is None or later["status"] == STATE_UNKNOWN:
         _add_unfinished_tasks(found, run_summary, planned)
     named = {step.get("name") for step in rows(run_summary.get("steps"))}
     for name, codes in mapping(recorded.get("caps")).items():

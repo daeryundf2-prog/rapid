@@ -14,6 +14,7 @@
  * own origin, and the popout accepts it only from `window.opener`; it is kept in sessionStorage.
  */
 
+import type { RunWithProgress } from "../../../api/runsProgress";
 import type { GridRow } from "../../../contracts/collection";
 import type { ViewerMode, ViewerTarget } from "../../../contracts/viewer";
 import type { Theme } from "../../../state/slices/prefs";
@@ -66,6 +67,8 @@ export interface PopoutState {
   q?: string;
   runId: string | null;
   outputs?: { outputs_id?: string };
+  /** WHY: provenance: whether a file time is that of a copy is decided by what the run recorded. */
+  run?: RunWithProgress;
   scope?: { label: string; reason?: string };
 }
 

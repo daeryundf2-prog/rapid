@@ -13,6 +13,8 @@ import unittest
 from pathlib import Path
 from unittest import mock
 
+from rapidtriage.artifacts import get_artifact_collector
+from rapidtriage.core.case_report import build_case_report_markdown
 from rapidtriage.core.jobs import RunJobStore
 from rapidtriage.core.jobs.execution import poke_run_control
 from rapidtriage.core.report_disclosures import collect_disclosures
@@ -26,6 +28,8 @@ from rapidtriage.core.run.later_run import (
     OUTCOME_LABEL,
     RERUN_RUNNING,
     RERUN_STOPPED,
+    STATE_UNKNOWN,
+    UNKNOWN_STATE_NOTICE,
 )
 from rapidtriage.core.run.plan import append_control_request
 from rapidtriage.core.run_report import PLAN_OUTCOME_TEXT
@@ -85,7 +89,7 @@ class LaterRunTests(unittest.TestCase):
     def test_a_second_run_that_stops_takes_the_verdict_out_of_every_report(self) -> None:
         first = self.run_mode()
         listed = RunJobStore().import_completed_run(self.output)
-        places = f"| {OUTCOME_LABEL} | `{self.output}"
+        places = f"| {OUTCOME_LABEL} | `{self.output.resolve()}"
         self.assertIn(PLAN_OUTCOME_TEXT["complete"], self.report())
         self.assertEqual(len(self.verdicts()), 2)
         self.assertNotIn(EARLIER_RESULT_NOTICE, " ".join([*self.verdicts(), self.first_limit(first)]))
@@ -120,9 +124,23 @@ class LaterRunTests(unittest.TestCase):
         listed = RunJobStore().import_completed_run(self.output)
         with mock.patch.object(run_stages, "_run_docs_stage", side_effect=MemoryError()), self.assertRaises(MemoryError):
             self.run_mode(overwrite=True)
-        with mock.patch.object(later_run, "read_run_progress", return_value=None):
-            self.assertEqual(listed.plan_outcome, "complete")
+        with (
+            mock.patch.object(later_run, "read_run_progress", return_value=None),
+            mock.patch.object(later_run, "_READ_AGAIN_SECONDS", (0, 0)),
+        ):
+            self.assertEqual(listed.plan_outcome, STATE_UNKNOWN)
+            self.assertIn(UNKNOWN_STATE_NOTICE, build_case_report_markdown(run_summary=listed.summary or {}, case_payload={}, submission_manifest={}))
         self.assertEqual(listed.plan_outcome, RERUN_STOPPED)
+
+    def test_a_folder_that_is_out_of_reach_is_not_called_complete(self) -> None:
+        self.run_mode()
+        listed = RunJobStore().import_completed_run(self.output)
+        away = self.output.rename(self.output.with_name("away"))
+        self.assertEqual(listed.plan_outcome, STATE_UNKNOWN)
+        self.assertEqual((listed.stated_failure or {})["cause"], UNKNOWN_STATE_NOTICE)
+        away.rename(self.output)
+        (self.output / "rapidtriage-run-progress.json").unlink()
+        self.assertEqual((listed.plan_outcome, listed.stated_failure), ("complete", None))
 
     def test_a_clock_that_was_set_back_hides_no_stopped_run(self) -> None:
         self.run_mode()
@@ -139,12 +157,29 @@ class LaterRunTests(unittest.TestCase):
         for module, stage in ((run_pipeline, "prepare_run_input_root"), (run_stages, "_run_docs_stage")):
             with self.subTest(stage):
                 first = self.run_mode(overwrite=True)
+                listed = RunJobStore().import_completed_run(self.output)
                 with mock.patch.object(module, stage, self.cancelling(getattr(module, stage))):
                     cancelled = self.run_mode(overwrite=True)
                 self.assertGreater(str(cancelled["generated_at"]), str(first["generated_at"]))
                 self.assertTrue(self.verdicts()[0].startswith(PLAN_OUTCOME_TEXT["cancelled"]), self.verdicts())
                 self.assertNotIn(PLAN_OUTCOME_TEXT["complete"], self.report())
                 self.assertEqual(RunJobStore().import_completed_run(self.output).plan_outcome, "cancelled")
+                self.assertEqual(listed.plan_outcome, RERUN_STOPPED)
+                self.assertIn("취소", (listed.stated_failure or {})["cause"])
+                self.assertTrue(self.first_limit(first).startswith(EARLIER_RESULT_NOTICE))
+
+    def test_a_second_run_that_leaves_steps_undone_takes_the_complete_from_the_first(self) -> None:
+        first = self.run_mode()
+        listed = RunJobStore().import_completed_run(self.output)
+        with mock.patch.object(type(get_artifact_collector("browser")), "collect", side_effect=ValueError("synthetic")):
+            self.run_mode(overwrite=True)
+        self.assertEqual((listed.plan_outcome, (listed.stated_failure or {})["code"]), ("partial", "partial"))
+        self.assertIn("다시 처리했고", self.first_limit(first))
+        again = RunJobStore().import_completed_run(self.output)
+        self.assertEqual(again.plan_outcome, "partial")
+        self.assertNotIn("다시 처리했고", self.first_limit(again.summary or {}))
+        self.run_mode(overwrite=True)
+        self.assertEqual((listed.plan_outcome, again.plan_outcome), ("complete", "partial"))
 
     def test_a_second_run_that_is_killed_while_it_is_cancelled_counts_as_stopped(self) -> None:
         first = self.run_mode()

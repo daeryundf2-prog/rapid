@@ -21,8 +21,8 @@ export interface RunFailure {
   action: string;
 }
 
-/** WHY: provenance: in the folder of such a finished run a later one stopped or is at work, so its results are of both. */
-const RERUN_OUTCOMES: ReadonlySet<string> = new Set(["rerun-stopped", "rerun-running"]);
+/** WHY: provenance: a later run stopped or is at work in the folder of such a finished run, or the folder cannot be read now. */
+const RERUN_OUTCOMES: ReadonlySet<string> = new Set(["rerun-stopped", "rerun-running", "state-unknown"]);
 
 export function isRerun(run: { status?: unknown; plan_outcome?: string | null }): boolean {
   return normalizeRunStatus(run.status) === "completed" && RERUN_OUTCOMES.has(run.plan_outcome ?? "");

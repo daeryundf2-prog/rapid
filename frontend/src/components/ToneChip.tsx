@@ -24,6 +24,7 @@ const TONES: Record<string, ChipTone> = {
   interrupted: "warn",
   "rerun-stopped": "warn",
   "rerun-running": "warn",
+  "state-unknown": "warn",
   completed_with_errors: "warn",
   warning: "warn",
   queued: "info",

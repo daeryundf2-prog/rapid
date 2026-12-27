@@ -16,7 +16,12 @@ from ..failures import (
     partial_result_failure,
 )
 from ..files import DEFAULT_KNOWN_GOOD_MAX_HASH_BYTES
-from ..run.later_run import later_run_failure, later_run_outcome, later_unfinished_run
+from ..run.later_run import (
+    STATE_UNKNOWN,
+    later_run_failure,
+    later_run_outcome,
+    later_unfinished_run,
+)
 from ..run.plan import settled_run_plan, unfinished_tasks
 from ..run_summary_file import confine_imported_output_dir, leave_out_outside_outputs
 from .cancel_retry_evidence import cancellation_retry_assessment
@@ -206,10 +211,11 @@ class RunJob:
 
     @property
     def plan_outcome(self) -> str | None:
-        if (later := self.later_run) is not None:
-            return later_run_outcome(later)
         plan = settled_run_plan(self.summary) if self.summary else None
-        return normalize_run_status(plan["outcome"]) if plan and plan["outcome"] else None
+        own = normalize_run_status(plan["outcome"]) if plan and plan["outcome"] else None
+        progress = self.later_run
+        later = later_run_outcome(progress) if progress is not None else own
+        return own if later == STATE_UNKNOWN and own != "complete" else later
 
     @property
     def stated_failure(self) -> Failure | None:
@@ -220,9 +226,10 @@ class RunJob:
             return known_failure(NOT_RECORDED)
         if self.status == "interrupted":
             return known_failure(INTERRUPTED)
-        if (later := self.later_run) is not None:
+        outcome = self.plan_outcome
+        if (later := self.later_run) is not None and outcome == later_run_outcome(later):
             return later_run_failure(later)
-        if self.status == "completed" and self.plan_outcome not in {None, "complete", "cancelled"}:
+        if self.status == "completed" and outcome not in {None, "complete", "cancelled"}:
             return partial_result_failure(unfinished_tasks(settled_run_plan(self.summary) or {}))
         return None
 
