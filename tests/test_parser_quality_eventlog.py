@@ -482,6 +482,15 @@ class NativeEvtxDecodeTests(unittest.TestCase):
         self.assertEqual(len(events), 1)
         return events[0]
 
+    def test_eventdata_names_do_not_replace_record_provenance(self) -> None:
+        for offset in ("0", "unknown"):
+            event = Event(record_id=17, provider=SECURITY, event_id=4624, channel="Security", when=filetime(BASE_TIME),
+                          data=[("evtx_record_offset", wstr(offset)), ("record_id", wstr("other"))])
+            details = self._single(event)
+            self.assertEqual((details["evtx_record_offset"], details["record_id"]), (4608, "17"))
+            self.assertEqual(details["evtx_record_provenance"]["record_offset"], 4608)
+            self.assertEqual(details["binxml_event_data_fields"], {"evtx_record_offset": offset, "record_id": "other"})
+
     def test_decodes_4624_eventdata_with_korean_strings_and_sid(self) -> None:
         details = self._single(logon_event(653881, filetime(BASE_TIME, 4109), user="홍길동", logon_id=0x1A2B))
         self.assertEqual(details["evtx_binxml_status"], "decoded")
