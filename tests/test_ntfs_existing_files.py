@@ -326,6 +326,11 @@ class LaterRenameTests(unittest.TestCase):
         self.assertIn("3건", found.note())
         self.assertEqual(self.find(body, start=4096).of_user_files, 1)
 
+    def test_overrun_at_eof_does_not_hide_the_following_rename(self) -> None:
+        body = struct.pack("<IHH", 4096, 2, 0) + rename("a.docx", "b.docx", 42, 10)
+        found = self.find(body)
+        self.assertEqual([(r["file_name"], r["record_offset"]) for r in found.listed], [("a.docx", 8), ("b.docx", 80)])
+
     def test_a_record_cut_by_the_read_size_is_read_whole(self) -> None:
         body = b"".join(rename(f"문서{index}.docx", f"그림{index}.png", index + 1, index * 1000) for index in range(1200))
         with patch.object(usn_renames, "NATIVE_SCAN_LIMIT", 70_000):
