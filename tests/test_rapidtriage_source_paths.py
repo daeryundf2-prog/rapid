@@ -23,6 +23,13 @@ class RapidTriageSourcePathTests(unittest.TestCase):
 
             self.assertEqual(resolved, source.resolve())
 
+    def test_file_name_is_not_display_text(self) -> None:
+        with tempfile.TemporaryDirectory() as tmp_dir:
+            root = Path(tmp_dir).resolve()
+            for name in ("note", "note.txt", "신고.txt", ".private", "a b", "note.txt "):
+                with self.subTest(name=name):
+                    self.assertEqual(resolve_source_path_in_roots(str(root / name), [root]), root / name)
+
     def test_windows_absolute_path_can_map_to_extracted_e01_tree(self) -> None:
         with tempfile.TemporaryDirectory() as tmp_dir:
             root = Path(tmp_dir) / "e01-extract"

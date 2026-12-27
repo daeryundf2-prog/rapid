@@ -334,7 +334,7 @@ export const filesCollection: CollectionDef = {
     // A category-filtered page is not candidate-ordered: keep the candidate's own index.
     const own = typeof raw.candidate_index === "number" ? raw.candidate_index : raw.record_index;
     const index = typeof own === "number" && Number.isInteger(own) && own >= 0 ? own : position;
-    const path = strOrNull(raw.path);
+    const path = typeof raw.path === "string" && raw.path.trim() ? raw.path : null;
     // Inventory rows (files outside the selected categories, `scope=inventory`) live in `inventory`.
     const inventoryOnly = raw.inventory_only === true;
     const recovery = isRecord(raw.recovery) ? raw.recovery : {};

@@ -33,6 +33,12 @@ afterEach(() => {
 const column = (columns: ColumnSpec[], id: string) => columns.find((c) => c.id === id) as ColumnSpec;
 const mapFile = (raw: Record<string, unknown>) => filesCollection.mapRow(raw, 0, { ref: { id: "files" } });
 
+it("keeps the file row's exact viewer path", () => {
+  for (const path of ["/note", "/note.txt", "/신고.txt", "/.private", "/a b", "/note.txt "]) {
+    expect(mapFile({ path }).sourcePath).toBe(path);
+  }
+});
+
 describe("files 수정 cell (parser-quality r1 time origin)", () => {
   it("prefers fs_modified_at, then the NTFS $SI join for an acquisition copy", () => {
     expect(
