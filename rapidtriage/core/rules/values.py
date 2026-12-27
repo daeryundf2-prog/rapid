@@ -170,12 +170,22 @@ def iter_scalar_strings(value: object) -> Iterable[str]:
     yield str(value)
 
 
-def find_primary_timestamp(details: object) -> str | None:
+def find_primary_timestamp(details: object, artifact_type: str = "") -> str | None:
+    """The time of a record for a ``date`` condition: a common time key, else the first top-level field that the
+    timeline maps for ``artifact_type`` (``sent_at`` of a mail), else the first common time key nested deeper."""
     if isinstance(details, dict):
         for key in ("modified_at", "last_visited_at", "started_at", "ended_at", "timestamp"):
             value = details.get(key)
             if isinstance(value, str) and value:
                 return value
+        if artifact_type:
+            # WHY: the timeline package imports the rule engine, so its field map is read when first needed.
+            from ..timeline.field_map import TIMELINE_FIELD_MAP
+
+            for field in TIMELINE_FIELD_MAP.get(artifact_type, ()):
+                value = details.get(field.path)
+                if isinstance(value, str) and value:
+                    return value
         for item in details.values():
             nested = find_primary_timestamp(item)
             if nested:

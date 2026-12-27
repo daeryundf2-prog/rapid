@@ -160,5 +160,24 @@ class AddressAfterAtSignTests(unittest.TestCase):
         self.assertEqual(ips, {"45.33.32.156", "93.184.216.34"})
 
 
+class RuleDateOfMappedTimeTests(unittest.TestCase):
+    """HM-06: a date condition reads the time the timeline takes from the row (sent_at of a mail)."""
+
+    def test_dated_rule_matches_a_mail_by_its_sent_time(self) -> None:
+        from rapidtriage.core.rules import annotate_artifacts_payload, parse_rule_set
+
+        rules = parse_rule_set(
+            Path("rules.json"),
+            json.dumps([
+                {"id": "dated", "domain": "evil-example.net", "date": {"after": "2024-02-29T00:00:00+00:00", "before": "2024-03-01T23:59:59+00:00"}},
+                {"id": "too-late", "domain": "evil-example.net", "date": {"after": "2024-03-02T00:00:00+00:00"}},
+                {"id": "undated", "domain": "evil-example.net"},
+            ]),
+        )
+        payload = {"artifacts": [{"artifact_type": "email-message", "path": "a.eml", "details": {"sent_at": "2024-02-29T23:30:00+00:00", "body_preview": "http://pay.evil-example.net/x"}}]}
+        annotate_artifacts_payload(payload, rules)
+        self.assertEqual(sorted(payload["artifacts"][0]["matched_rules"]), ["dated", "undated"])
+
+
 if __name__ == "__main__":
     unittest.main()

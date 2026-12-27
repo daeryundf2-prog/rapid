@@ -37,7 +37,7 @@ A rule matches a record when **every** condition in it matches. A condition with
 | `hash` | `hashes`, `sha256` | The hash of the file. Files are compared by SHA-256; MD5 and SHA-1 values match only rows of the indicator list. |
 | `domain` | `domains` | A domain and its subdomains: `t.co` matches `a.t.co`, not `microsoft.com`. A value without a dot matches a whole label: `naver` matches `mail.naver.com`, not `navercorp.com`. |
 | `url` | `urls` | A part of a URL or of the text. |
-| `date` | `date_after`, `date_before`, `date_on` | The time of the record, with the keys `after`, `before` and `on`. A value without an offset is UTC; `on` is a UTC day. A record without a time does not match. |
+| `date` | `date_after`, `date_before`, `date_on` | The time of the record, with the keys `after`, `before` and `on`. For an artifact row this is its modified, visit, start, end or `timestamp` time, else the first time the timeline takes from that row (the sent time of a mail, the start of a process in memory). A value without an offset is UTC; `on` is a UTC day. A record without a time does not match. |
 
 Use only one name for each condition. The conditions may also stand in an object `conditions` inside the rule.
 

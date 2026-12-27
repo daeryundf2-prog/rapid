@@ -149,13 +149,14 @@ def context_from_doc_result(
 def context_from_artifact(artifact: Mapping[str, object]) -> RecordContext:
     path = str(artifact.get("path", ""))
     details = evidence_details(artifact)
-    strings = [path, str(artifact.get("provider", "")), str(artifact.get("artifact_type", ""))]
+    artifact_type = str(artifact.get("artifact_type", ""))
+    strings = [path, str(artifact.get("provider", "")), artifact_type]
     strings.extend(iter_scalar_strings(details))
     return build_context(
         path=path,
         extension=Path(path).suffix,
-        artifact_type=str(artifact.get("artifact_type", "")),
-        timestamp=find_primary_timestamp(details),
+        artifact_type=artifact_type,
+        timestamp=find_primary_timestamp(details, artifact_type),
         text_values=strings,
         hash_path=path,
     )

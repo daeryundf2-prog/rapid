@@ -1281,6 +1281,9 @@
   `memory-dump-read-error`, and the recommendation says that the unread part was not searched.
 - A public IPv4 address after `@` is an indicator: the target of `ssh root@203.0.113.50`, `scp … admin@…:/tmp/`
   and of a URL with credentials was dropped as a version string (`ip:version-like`).
+- A `--rules` rule with a `date` condition matches an artifact row by the time the timeline takes from it
+  when the row has no modified, visit, start, end or `timestamp` time: a mail by its sent time, a Volatility
+  process by its start. Before, these rows never matched a dated rule.
 - What is not known is no longer shown as known. Event records of a log with a damaged file signature are
   `활성 여부 미상` in the timeline and the report, not recovered or inactive records. The viewer shows a file
   with a very long path with the times of the evidence, not with the time its copy was recovered. A deleted
