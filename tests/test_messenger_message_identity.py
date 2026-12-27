@@ -74,6 +74,22 @@ class MessengerMessageIdentityTests(unittest.TestCase):
         events = [r.details for r in rows if r.artifact_type == "chat-unlinked-row"]
         self.assertEqual([(e["source_table"], e["source_row"]) for e in events], [("Events", i) for i in range(4, 8)])
 
+    def test_message_table_at_and_after_the_schema_limit(self) -> None:
+        path = self.store("id INTEGER PRIMARY KEY, author TEXT, body_xml TEXT", [(1, "peer", "last table")])
+        db = sqlite3.connect(path)
+        self.addCleanup(db.close)
+        for index in range(199):
+            db.execute(f"CREATE TABLE A{index:03d}(x)")
+        for skipped in (0, 1):
+            if skipped:
+                db.execute("CREATE TABLE A199(x)")
+            db.commit()
+            rows = list(WindowsMessengerProvider().collect(self.root))
+            inventory, = [r.details for r in rows if r.artifact_type == "chat-app-inventory"]
+            self.assertEqual([r.details["message_text"] for r in rows if r.artifact_type == "chat-message"], ["last table"])
+            self.assertEqual(inventory["stores"][0].get("tables_skipped", 0), skipped)
+            self.assertEqual("sqlite-table-cap" in inventory["caps_hit"], bool(skipped))
+
     def test_rows_without_an_id_are_counted_by_row(self) -> None:
         self.store("chat_id TEXT, author TEXT, timestamp INTEGER, body TEXT", [("r1", "lee", 1705282200, "네")] * 3)
         self.assertEqual(len(self.messages()), 3)

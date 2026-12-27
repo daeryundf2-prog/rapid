@@ -47,23 +47,34 @@ def read_sqlite_store(run: AppRun, path: Path) -> None:
     with open_sqlite_snapshot(path, provenance=provenance) as connection:
         # Probe the schema outside the helpers (which swallow errors): a damaged DB must become a parse-error row.
         connection.execute("SELECT name FROM sqlite_master LIMIT 1").fetchall()
-        tables = sqlite_table_names(connection)[: run.limits.max_sqlite_tables]
+        tables = sqlite_table_names(connection)
+        profile = chat_app_profile(run.spec.profile_service) or {}
+        profile_tables = tuple(str(item) for item in profile.get("message_tables", ()))
+        store = {"path": str(path), "kind": "sqlite", "encryption_state": "plaintext-sqlite", "status": "read"}
+        if len(tables) > run.limits.max_sqlite_tables:
+            run.cap("sqlite-table-cap")
+            store["tables_skipped"] = len(tables) - run.limits.max_sqlite_tables
+            priority = set(profile_tables)
+            if run.spec.app_id == "skype":
+                priority.update(("accounts", "transfers"))
+            elif run.spec.sqlite_mapper == "viber":
+                priority.update(("events", "contact", "chatinfo"))
+            elif run.spec.sqlite_mapper == "fb-msys":
+                priority.add("contacts")
+            tables.sort(key=lambda name: name.lower() not in priority)
+            tables = sorted(tables[:run.limits.max_sqlite_tables])
+        store["tables"] = len(tables)
         lowered = {table.lower(): table for table in tables}
         mapper = _SQLITE_MAPPERS.get(run.spec.sqlite_mapper)
         if mapper is not None and mapper(run, path, connection, lowered, provenance):
-            run.stores.append(
-                {"path": str(path), "kind": "sqlite", "encryption_state": "plaintext-sqlite", "tables": len(tables),
-                 "mapper": run.spec.sqlite_mapper, "status": "read"}
-            )
-            return
-        tables_read = _generic_tables(run, path, connection, lowered, tables, provenance)
-    run.stores.append(
-        {"path": str(path), "kind": "sqlite", "encryption_state": "plaintext-sqlite", "tables": len(tables), "tables_read": tables_read, "status": "read"}
-    )
+            store["mapper"] = run.spec.sqlite_mapper
+        else:
+            store["tables_read"] = _generic_tables(run, path, connection, lowered, tables, profile_tables, provenance)
+    run.stores.append(store)
 
 
 def _generic_tables(run: AppRun, path: Path, connection: sqlite3.Connection, lowered: Mapping[str, str], tables: list[str],
-                    provenance: Mapping[str, object]) -> int:
+                    profile_tables: tuple[str, ...], provenance: Mapping[str, object]) -> int:
     """Emit the rows of every table that looks like messages, contacts or files; returns how many were read."""
     if "accounts" in lowered:
         owner_row = _select(run, connection, lowered["accounts"], ("skypename", "fullname"), 1)
@@ -73,8 +84,6 @@ def _generic_tables(run: AppRun, path: Path, connection: sqlite3.Connection, low
     if "conversations" in lowered:
         for item in _select(run, connection, lowered["conversations"], ("id", "displayname", "identity"), run.limits.max_sqlite_rows):
             conversations[str(item.get("id"))] = str(item.get("displayname") or item.get("identity") or "")
-    profile = chat_app_profile(run.spec.profile_service) or {}
-    profile_tables = tuple(str(item) for item in profile.get("message_tables", ()))  # type: ignore[union-attr]
     tables_read = 0
     for table in tables:
         columns = sqlite_columns(connection, table)
