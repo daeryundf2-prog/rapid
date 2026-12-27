@@ -1,5 +1,6 @@
 """Logical file names with content stored separately by long-path extraction."""
 
+import mmap
 from collections.abc import Mapping
 from functools import lru_cache
 from pathlib import Path
@@ -11,6 +12,10 @@ from .json_rows import LazyRows, large_output_index
 
 @lru_cache(maxsize=4)
 def recovered_paths(report: Path, revision: Revision) -> dict[str, str | None]:
+    # WHY: a files output can list a million files and hardly ever a long path; finding none must not cost a parse.
+    with report.open("rb") as stream, mmap.mmap(stream.fileno(), 0, access=mmap.ACCESS_READ) as data:
+        if data.find(LONG_PATH_SOURCE_ID.encode()) < 0:
+            return {}
     index = large_output_index(report)
     payload = {} if index else read_output_json(report)
     copies: dict[str, str | None] = {}
