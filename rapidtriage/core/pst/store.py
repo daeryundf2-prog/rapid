@@ -191,6 +191,7 @@ class PstStore:
         try:
             table = self._table(folder, NID_CONTENTS)
             if table is None:
+                self._damaged_tables.add(folder.nid)
                 return
             for nid, cells in table.rows() if with_rows else ((nid, None) for nid in table.row_ids()):
                 if nid & 0x1F != NID_MESSAGE:

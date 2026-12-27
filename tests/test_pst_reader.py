@@ -382,6 +382,20 @@ class DamageTests(PstCase):
         self.assertIn("체크섬 불일치", changed[0]["read_problems"][0])
         self.assertEqual(rows[-1].details["damage_counts"], {"block-crc": 1})
 
+    def test_absent_contents_table_is_not_an_intact_empty_table(self) -> None:
+        builder = PstBuilder()
+        missing = builder.folder("missing")
+        builder.message(missing, mail("unverified"))
+        for n in range(5):
+            folder = builder.folder(f"intact {n}")
+            builder.message(folder, mail(f"orphan {n}"), listed=False)
+        write_table = builder._folder_table
+        with mock.patch.object(builder, "_folder_table", side_effect=lambda f, k, c, r: None if (f, k) == (missing, 0x0E) else write_table(f, k, c, r)):
+            rows = self.rows(builder.build())
+        messages = self.of(rows, "email-message")
+        self.assertEqual({r["subject"] for r in messages if r["deleted_state"] == "orphan"}, {f"orphan {n}" for n in range(5)})
+        self.assertEqual([r["subject"] for r in messages if r.get("folder_table_damaged")], ["unverified"])
+
     def test_items_of_a_damaged_folder_table_are_kept_and_not_called_orphans(self) -> None:
         builder, inbox, _nids = self.mailbox()
         builder.message(builder.folder("다른 폴더"), mail("숨은 메일"), listed=False)
