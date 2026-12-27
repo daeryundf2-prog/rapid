@@ -129,13 +129,21 @@ def build_image_gallery_page(
     }
 
 
+def _readable_hashes(path: Path) -> dict[str, str]:
+    """Hashes of a picture the decoder refused; empty when the file cannot be read, which must not cost the other pictures."""
+    try:
+        return compute_hashes(path) if path.is_file() else {}
+    except OSError:
+        return {}
+
+
 def image_gallery_item_summary(*, run_id: str, path: Path, anchor_path: Path) -> dict[str, object]:
     try:
         from ....artifacts.media import build_image_record
 
         details = build_image_record(path).details
     except Exception as exc:
-        details = {"decoded": False, "error": str(exc), "hashes": compute_hashes(path) if path.is_file() else {}}
+        details = {"decoded": False, "error": str(exc), "hashes": _readable_hashes(path)}
     thumbnail = details.get("thumbnail_preview") if isinstance(details.get("thumbnail_preview"), Mapping) else {}
     hashes = details.get("hashes") if isinstance(details.get("hashes"), Mapping) else {}
     bucket = str(details.get("similarity_bucket") or "")
