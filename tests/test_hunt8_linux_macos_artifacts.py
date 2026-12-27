@@ -4,6 +4,7 @@ launchd plists, FSEvents, journald arrays, drop-in sources, sudo lines, syslog y
 from __future__ import annotations
 
 import gzip
+import hashlib
 import os
 import struct
 import tempfile
@@ -265,6 +266,20 @@ class JournalSlotOrderTests(_Evidence):
         issues = [row.details for row in rows if row.artifact_type == "linux-journald-diagnostic"]
         self.assertEqual([(row["reason"], row["source_offset"]) for row in issues],
                          [("invalid-entry-order", offsets["arrays"][1] + 24)])
+
+
+class DropInProvenanceTests(_Evidence):
+    """H8-10: a service row cites the drop-ins it read and the file its ExecStart came from."""
+
+    def test_exec_start_from_a_drop_in(self) -> None:
+        write(self.root / "lib/systemd/system/ssh.service", "[Service]\nExecStart=/usr/sbin/sshd -D\n")
+        drop = write(self.root / "etc/systemd/system/ssh.service.d/override.conf", "[Service]\nExecStart=\nExecStart=/dev/shm/.k/sshd -D\n")
+        write(self.root / "etc/systemd/system/ssh.service.d/zz-env.conf", "[Service]\nEnvironment=A=1\n")
+        [row] = self.rows("linux-systemd-service")
+        self.assertEqual(row["exec_start"], ["/dev/shm/.k/sshd -D"])
+        self.assertEqual([Path(path) for path in row["exec_start_files"]], [drop.resolve()])
+        self.assertEqual(row["drop_in_sha256"][0], hashlib.sha256(drop.read_bytes()).hexdigest())
+        self.assertEqual(len(row["drop_in_sha256"]), len(row["drop_in_files"]))
 
 
 if __name__ == "__main__":

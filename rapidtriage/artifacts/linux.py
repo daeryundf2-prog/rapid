@@ -1030,17 +1030,24 @@ def unit_records(scope: str, user: str, units: list[Unit]) -> Iterable[ArtifactR
             continue
         lines: list[str] = []
         hashes: dict[str, str] = {}
+        drop_in_sha256: list[str] = []
+        exec_start_files: list[str] = []
         for path in (unit.file, *unit.drop_ins):
             if path is not None:
                 # WHY: format rule (systemd.unit(5)): drop-in files are read after the unit file, so their settings win.
                 path_hashes, path_lines = yield from hashed_text_lines(path)
                 hashes = hashes or path_hashes
+                if path is not unit.file:
+                    drop_in_sha256.append(path_hashes.get("sha256", ""))
+                exec_start_files = setting_files(path_lines, str(path.resolve()), "ExecStart", exec_start_files)
                 lines += [*path_lines, ""]
         shared = {
             "unit_name": unit.name,
             "unit_scope": scope,
             "unit_owner": user,
             "drop_in_files": [str(path.resolve()) for path in unit.drop_ins],
+            # WHY: evidence provenance: a drop-in can replace what the unit file says; every file read is cited.
+            "drop_in_sha256": drop_in_sha256,
             "unit_file_found": unit.file is not None,
             "overridden_by": str(unit.overridden_by.resolve()) if unit.overridden_by else "",
             **({"unit_link_path": str(unit.link.absolute()), "unit_link_target": unit.link_target} if unit.link else {}),
@@ -1061,8 +1068,29 @@ def unit_records(scope: str, user: str, units: list[Unit]) -> Iterable[ArtifactR
         if scope == "user":
             flags = [flag for flag in flags if flag != "runs-as-root"]
         command = " ".join(details.get("exec_start", []))
-        fields = {**shared, **details, "risk_flags": flags, "risk_score": command_risk_score([*flags, *command_risk_flags(command)])}
+        fields = {
+            **shared,
+            **details,
+            "exec_start_files": exec_start_files,
+            "risk_flags": flags,
+            "risk_score": command_risk_score([*flags, *command_risk_flags(command)]),
+        }
         yield source_record("linux-systemd-service", unit.path, hashes, fields, artifact_type="linux-systemd-service")
+
+
+def setting_files(lines: list[str], path: str, key: str, files: list[str]) -> list[str]:
+    """The files that give the ``[Service]`` list ``key`` its value, after the lines of ``path``.
+
+    systemd.service(5): an empty assignment empties the list, so only the files after the last one count."""
+    section = ""
+    for line in unit_lines(lines):
+        if line.startswith("[") and line.endswith("]"):
+            section = line.strip("[]")
+            continue
+        name, separator, value = (part.strip() for part in line.partition("="))
+        if section == "Service" and separator and name == key:
+            files = list(dict.fromkeys([*files, path])) if value else []
+    return files
 
 
 def unit_lines(lines: list[str]) -> Iterable[str]:
