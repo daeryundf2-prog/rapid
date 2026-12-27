@@ -11,6 +11,7 @@ from .row_values import (
     ACTOR_KEYS,
     CONTAINER_KINDS,
     CONTAINER_TYPES,
+    DOCUMENT_TEXT_MAX_CHARS,
     EMPTY_VALUES,
     EVENTLOG_TEXT_MAX_CHARS,
     FILE_SUBJECT_KINDS,
@@ -355,12 +356,12 @@ def flatten_file(ctx: BuildContext, scope: str, index: int, row: Mapping[str, ob
 
 
 def flatten_doc(ctx: BuildContext, index: int, row: Mapping[str, object], body: str | None, *, body_cut: bool = False) -> Doc:
-    """Document candidate: title + body (<= 64 KB) + metadata (author, last saved by, template, company)."""
+    """Document candidate: title + whole body + metadata (author, last saved by, template, company)."""
     raw_path = str(row.get("path") or "")
     doc = Doc(collection="docs", locator=f"/candidates/{index}", domain="media", artifact_type=f"document-{row.get('kind') or 'file'}", path=raw_path)
     doc.title = document_title(row)
     doc.size = _int_or_none(row.get("size"))
-    doc.text_cap = TEXT_MAX_CHARS
+    doc.text_cap = DOCUMENT_TEXT_MAX_CHARS
     if body_cut:
         doc.cuts["text-truncated:body"] += 1
     meta = ctx.doc_meta.get(os.path.normcase(raw_path), {})

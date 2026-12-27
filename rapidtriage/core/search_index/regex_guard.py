@@ -31,7 +31,8 @@ can hold a worker (and the GIL) for minutes. The guard has two layers:
    ``\\Z``, ``\\b``, lookaheads) may have read the window end instead of the
    row is re-checked with more text or left to the next window. A row longer
    than ``ROW_MAX_CHARS`` without a match in its first ``ROW_MAX_CHARS``
-   characters is reported as partly checked (:class:`RowTruncated`). A match
+   characters (:class:`RowTruncated`) is searched to its end within
+   ``LONG_ROW_SECONDS``, else reported as partly checked. A match
    longer than the overlap that crosses a window boundary is not found
    (documented limit).
 
@@ -62,6 +63,7 @@ ROW_MAX_CHARS = 64 * 1024
 SLICE_CHARS = 384
 SLICE_OVERLAP = 128
 ROW_SECONDS = 0.05
+LONG_ROW_SECONDS = 2.0  # For the whole of one row past ROW_MAX_CHARS, such as a chat export or a log.
 COMPLEX = "정규식이 너무 복잡합니다"
 
 _MAXREPEAT = _sre.MAXREPEAT
@@ -537,6 +539,11 @@ class GuardedRegex:
         if found is None and limit < length:
             raise RowTruncated(limit)
         return found
+
+    def search_whole(self, text: str, deadline: float) -> tuple[int, int] | None:
+        """First match span in all of ``text``, in the windows of :meth:`search`; :class:`RowTimeout` when that is not known by
+        ``deadline`` (``time.monotonic``)."""
+        return self._first(text, len(text), SLICE_CHARS, deadline)
 
     def matches_by(self, text: str, deadline: float) -> bool:
         """Whether the pattern matches anywhere in the whole ``text``; :class:`RowTimeout` when

@@ -5,18 +5,20 @@ from __future__ import annotations
 import datetime as dt
 import functools
 import sqlite3
+import time
 from collections.abc import Iterable, Mapping
 from dataclasses import dataclass, field
 from pathlib import Path
 
 from ..query import MAX_LIST_ITEMS, ParsedQuery, QueryError
-from ..regex_guard import RowTimeout, RowTruncated
+from ..regex_guard import LONG_ROW_SECONDS, RowTimeout, RowTruncated
 from ..schema import (
     QUERY_GRACE_SECONDS,
     TOKENIZER_TRIGRAM,
     media_missing_hash_counts,
     open_read_only,
 )
+from ..staleness import CUT_ROW_NAMES
 from ..textutil import parse_offset
 from ..zone import index_zone
 from .budget import Budget, Interrupted
@@ -35,7 +37,7 @@ from .wall_clocks import undecided_count_sql
 TOTAL_CAP = 1_000_000
 GRACE_SECONDS = QUERY_GRACE_SECONDS
 PROGRESS_OPCODES = 20_000
-REGEX_FETCH = 256
+REGEX_FETCH = 16  # A document row holds its whole text, up to 50 MB.
 REGEX_CHECK_ROWS = 64
 UNDECIDED_COUNT_MAX = 10_000
 UNDECIDED_COUNT_SECONDS = 0.5
@@ -54,13 +56,16 @@ class Prepared:
     regex_unchecked: int = 0
     regex_long_rows: int = 0
     regex_row_cap: int = 0
+    regex_long_names: list[str] = field(default_factory=list)
 
 
 def long_row_warning(prepared: Prepared) -> str:
-    """Warning for rows the regex pre-pass checked only up to the per-row cap."""
+    """Warning for long rows the regex pre-pass could not check to their end in the time it has."""
+    names = prepared.regex_long_names
+    more = " 등" if prepared.regex_long_rows > len(names) else ""
     return (
-        f"정규식은 행당 앞 {prepared.regex_row_cap:,}자만 확인합니다: 더 긴 행 {prepared.regex_long_rows:,}개는 "
-        "그 앞에서 일치하지 않아 뒷부분을 확인하지 못했습니다"
+        f"본문이 긴 행 {prepared.regex_long_rows:,}개는 정규식으로 앞 {prepared.regex_row_cap:,}자만 확인했고 "
+        f"뒷부분은 시간 안에 끝까지 확인하지 못했습니다: {', '.join(names)}{more}"
     )
 
 
@@ -268,9 +273,14 @@ class SearchIndex:
                             prepared.regex_unchecked += 1
                             continue
                         except RowTruncated as exc:
-                            prepared.regex_long_rows += 1
-                            prepared.regex_row_cap = exc.limit
-                            continue
+                            try:
+                                span = job.matcher.search_whole(str(text), min(self.budget.deadline, time.monotonic() + LONG_ROW_SECONDS))
+                            except RowTimeout:
+                                prepared.regex_long_rows += 1
+                                prepared.regex_row_cap = exc.limit
+                                if len(prepared.regex_long_names) < CUT_ROW_NAMES:
+                                    prepared.regex_long_names.append(self._row_name(doc_id))
+                                continue
                         if span is not None:
                             found.append((int(doc_id), span[0], span[1]))
                             spans[int(doc_id)] = span
@@ -286,6 +296,10 @@ class SearchIndex:
                 cursor.close()
                 if found:
                     self.connection.executemany(f"INSERT OR IGNORE INTO temp.{job.table} VALUES (?, ?, ?)", found)
+
+    def _row_name(self, doc_id: int) -> str:
+        path, title = self.connection.execute("SELECT path, title FROM search_doc WHERE doc_id = ?", (doc_id,)).fetchone()
+        return str(path or title)
 
     def materialize(self, where: str, params: list[object], *, table: str = "m") -> tuple[int, bool]:
         """One pass of the predicate -> ``temp.<table>`` (at most ``TOTAL_CAP + 1`` rows); ``(rows, capped)``."""

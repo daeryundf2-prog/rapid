@@ -33,7 +33,7 @@ from ..docs import (
 from ..evidence_text import stored_path
 from ..json_stream import iter_array_items
 from ..textnorm import normalize_nfc
-from .row_values import MAX_TIMES_PER_ROW, TEXT_MAX_CHARS, DocTime, doc_time
+from .row_values import DOCUMENT_TEXT_MAX_CHARS, MAX_TIMES_PER_ROW, DocTime, doc_time
 
 LOGGER = logging.getLogger("rapidtriage.core.search_index.build")
 
@@ -178,8 +178,9 @@ def imported_document_key(ordinal: int, name: str) -> str:
     return f"row:{ordinal}\0{normalize_nfc(name)}"
 
 
-def load_document_bodies(case_db: Path | None, summary: Mapping[str, object]) -> dict[str, tuple[str, bool, bool]]:
-    """Bodies by stored candidate locator; for older imports, by exact file record path.
+class DocumentBodies:
+    """Bodies by stored candidate locator; for older imports, by exact file record path. Each is read when it is asked for:
+    the bodies of a case together can be larger than memory.
 
     An older import of a document without a file record (an item of an Outlook mailbox) is under its
     :func:`imported_document_key`, and only when the docs output still holds the rows that import read.
@@ -187,39 +188,57 @@ def load_document_bodies(case_db: Path | None, summary: Mapping[str, object]) ->
     ``legacy`` marks an Office body stored without the current ``office_text_revision`` (flat text
     without deleted-revision labels or unreferenced shared strings).
     """
-    bodies: dict[str, tuple[str, bool, bool]] = {}
-    if case_db is None or not case_db.is_file():
-        return bodies
-    try:
-        connection = sqlite3.connect(f"{case_db.resolve().as_uri()}?mode=ro", uri=True)
-    except sqlite3.Error:
-        return bodies
-    try:
+
+    def __init__(self, case_db: Path | None, summary: Mapping[str, object]) -> None:
+        self.rows: dict[str, tuple[int, bool]] = {}
+        self.connection: sqlite3.Connection | None = None
+        if case_db is None or not case_db.is_file():
+            return
+        try:
+            self.connection = sqlite3.connect(f"{case_db.resolve().as_uri()}?mode=ro", uri=True)
+            self._find(self.connection, summary)
+        except sqlite3.Error as exc:
+            LOGGER.warning("search index: document bodies unavailable from %s: %s", case_db, exc)
+
+    def _find(self, connection: sqlite3.Connection, summary: Mapping[str, object]) -> None:
         source_id = attributed_evidence_source_id(connection, summary)
         if source_id is None:
-            return bodies
+            return
         columns = {col[1] for col in connection.execute("PRAGMA table_info(indexed_document)")}
         locator = "d.candidate_locator" if "candidate_locator" in columns else "NULL"
         same_rows = searchable_source_id(connection, summary) == source_id
         rows = connection.execute(
-            f"SELECT f.path, f.normalized_path, {locator}, d.title, substr(d.body, 1, ?), length(d.body) > ?, "
+            f"SELECT d.id, f.path, f.normalized_path, {locator}, d.title, d.body IS NOT NULL AND d.body != '', "
             "d.field_name IN (?, ?, ?) AND s.value IS NOT ? "
             "FROM indexed_document d LEFT JOIN file_record f ON f.id = d.file_record_id AND f.evidence_source_id = d.evidence_source_id "
             "LEFT JOIN schema_info s ON s.key = 'office_text_revision:' || d.evidence_source_id "
             "WHERE d.source_type = 'document' AND d.evidence_source_id = ? ORDER BY d.id",
-            (TEXT_MAX_CHARS, TEXT_MAX_CHARS, *OFFICE_SEARCH_TEXT_KINDS, OFFICE_SEARCH_TEXT_VERSION, source_id),
+            (*OFFICE_SEARCH_TEXT_KINDS, OFFICE_SEARCH_TEXT_VERSION, source_id),
         )
-        for ordinal, (path, path_key, candidate, title, body, cut, legacy) in enumerate(rows):
-            if body and (candidate or path or same_rows):
+        for ordinal, (document_id, path, path_key, candidate, title, has_body, legacy) in enumerate(rows):
+            if has_body and (candidate or path or same_rows):
                 key = candidate or ("file:" + stored_path(str(path), str(path_key)) if path else imported_document_key(ordinal, str(title)))
-                known = bodies.get(key)
-                if known is None or (known[2] and not legacy):
-                    bodies[key] = (str(body), bool(cut), bool(legacy))
-    except sqlite3.Error as exc:
-        LOGGER.warning("search index: document bodies unavailable from %s: %s", case_db, exc)
-    finally:
-        connection.close()
-    return bodies
+                known = self.rows.get(key)
+                if known is None or (known[1] and not legacy):
+                    self.rows[key] = (document_id, bool(legacy))
+
+    def get(self, *keys: str) -> tuple[str, bool, bool] | None:
+        """``(body, cut, legacy)`` of the first known key."""
+        row = next((self.rows[key] for key in keys if key in self.rows), None)
+        if row is None or self.connection is None:
+            return None
+        try:
+            found = self.connection.execute(
+                "SELECT substr(body, 1, ?), length(body) > ? FROM indexed_document WHERE id = ?", (DOCUMENT_TEXT_MAX_CHARS, DOCUMENT_TEXT_MAX_CHARS, row[0])
+            ).fetchone()
+        except sqlite3.Error as exc:
+            LOGGER.warning("search index: the body of document %d is unavailable: %s", row[0], exc)
+            return None
+        return (str(found[0]), bool(found[1]), row[1]) if found else None
+
+    def close(self) -> None:
+        if self.connection is not None:
+            self.connection.close()
 
 
 def _legacy_empty_office_source(path: str, kind: str, status: object, summary: Mapping[str, object]) -> bool:
@@ -271,7 +290,7 @@ def extract_document_body(path: str, kind: str) -> tuple[str, bool] | None:
         if split_member_path(path) is None and (not source.is_file() or source.stat().st_size > DOC_BODY_MAX_FILE_BYTES):
             return None
         text = extract_text(source, kind, max_input_bytes=DOC_BODY_MAX_FILE_BYTES)
-        return text[:TEXT_MAX_CHARS], len(text) > TEXT_MAX_CHARS
+        return text[:DOCUMENT_TEXT_MAX_CHARS], len(text) > DOCUMENT_TEXT_MAX_CHARS
     except Exception:  # extraction failures never stop the build
         return None
 

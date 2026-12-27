@@ -59,6 +59,7 @@ from .build_inputs import (
     OUTSIDE_ROOTS_DOC_SKIP,
     OUTSIDE_ROOTS_OUTPUT_SKIP,
     SEARCH_INDEX_KIND,
+    DocumentBodies,
     _legacy_empty_office_source,
     _requires_office_text_rebuild,
     _source_present,
@@ -66,7 +67,6 @@ from .build_inputs import (
     imported_document_key,
     indexable_analyses,
     iter_jsonl_rows,
-    load_document_bodies,
     load_timeline_times,
     run_outputs,
     source_signature,
@@ -98,6 +98,7 @@ from .staleness import (
     skipped_fields_payload,
     stale_reasons,
     truncated_by_domain,
+    truncated_names,
 )
 from .textutil import format_offset
 from .writer import (
@@ -156,7 +157,7 @@ def _index_documents(
         ctx.rows_not_read("docs", 1)
         return
     sources[str(docs_path)] = source_signature(docs_path)
-    bodies = load_document_bodies(case_db, summary)
+    bodies = DocumentBodies(case_db, summary)
     locate = evidence_locator(summary)
     imported = -1  # the case DB import skips an invalid row
     for index, row in enumerate(iter_array_items(docs_path, "candidates")):
@@ -167,11 +168,7 @@ def _index_documents(
             continue
         imported += 1
         path = str(row.get("path") or "")
-        stored = (
-            bodies.get(json_text([index, path]))
-            or bodies.get("file:" + path)
-            or bodies.get(imported_document_key(imported, Path(path).name))
-        ) if bodies else None
+        stored = bodies.get(json_text([index, path]), "file:" + path, imported_document_key(imported, Path(path).name))
         loaded = stored[:2] if stored is not None and not stored[2] else None
         kind = str(row.get("kind") or "")
         status = row.get("text_status")
@@ -188,6 +185,7 @@ def _index_documents(
                 ctx.skipped["doc-body-unavailable"] += 1
         body, body_cut = loaded if loaded is not None else (None, False)
         writer.add(flatten_doc(ctx, index, row, body, body_cut=body_cut))
+    bodies.close()
 
 
 def _index_files(
@@ -342,6 +340,7 @@ def build_search_index(
             "skipped": dict(ctx.skipped),
             "skipped_fields": skipped_fields_payload(ctx.skipped_fields),
             "truncated_by_domain": truncated_by_domain(connection),
+            "truncated_names": truncated_names(connection),
             "shared_values": ctx.shared_values,
             "tokenizer": tokenizer,
         }
@@ -533,6 +532,7 @@ def _build_incremental(
             "skipped": dict(skipped),
             "skipped_fields": skipped_fields,
             "truncated_by_domain": truncated_by_domain(connection),
+            "truncated_names": truncated_names(connection),
             "zone_undetermined_count": zone_undetermined_count(connection),
             "tokenizer": meta.get("tokenizer") or "",
         }

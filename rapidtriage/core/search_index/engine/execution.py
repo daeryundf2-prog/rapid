@@ -11,7 +11,7 @@ from pathlib import Path
 from ..query import ParsedQuery, QueryError, parse_query
 from ..row_values import NO_MATCH_NOTE
 from ..schema import INDEX_VERSION
-from ..staleness import rows_not_read
+from ..staleness import CUT_ROW_NAMES, rows_not_read
 from ..textutil import fold, ms_to_iso
 from .aggregates import BUCKETS, EMPTY_FACETS, build_aggregates
 from .budget import Budget, Interrupted
@@ -81,7 +81,10 @@ def truncated_warning(meta: Mapping[str, object], domains: Iterable[str]) -> str
     if not hits:
         return None
     detail = ", ".join(f"{name} {count:,}건" for name, count in sorted(hits.items(), key=lambda item: -item[1])[:6])
-    return f"색인 상한에서 본문 일부가 잘린 행이 있어 그 부분은 검색되지 않습니다({detail})"
+    named = summary.get("truncated_names") if isinstance(summary.get("truncated_names"), Mapping) else {}
+    names = [str(item) for domain in hits for item in named.get(domain) or ()][:CUT_ROW_NAMES]
+    listed = f". 해당 자료: {', '.join(names)}{' 등' if sum(hits.values()) > len(names) else ''}" if names else ""
+    return f"색인 상한에서 본문 일부가 잘린 행이 있어 그 부분은 검색되지 않습니다({detail}){listed}"
 
 
 def stale_index_warnings(reasons: Sequence[str]) -> list[str]:

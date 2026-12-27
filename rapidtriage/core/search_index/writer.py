@@ -49,6 +49,7 @@ from .textutil import fold, format_offset, nfc, parse_offset, path_key, target_p
 from .zone import daylight_zone_name
 
 BATCH_ROWS = 4000
+BATCH_TEXT_BYTES = 64 * 1024 * 1024
 # Small artifact types (aggregates such as browser-history-downloads, jumplist
 # automatic destinations) keep up to the plan's 64 KB / 1,000 list items.
 SMALL_TYPE_TEXT_MAX_CHARS = 64 * 1024
@@ -99,6 +100,7 @@ class IndexWriter:
         self.doc_count = 0
         self.row_count = 0
         self.text_bytes = 0
+        self.pending_bytes = 0
         self.by_domain: Counter[str] = Counter()
 
     def _indexed_integer(self, name: str, value: int | None) -> int | None:
@@ -202,12 +204,15 @@ class IndexWriter:
         self.fields.extend((primary, name, value, self._indexed_integer(name, value_int)) for name, value, value_int in doc.search_fields)
         self.hashes.extend((alg, value, primary) for alg, value in doc.hashes)
         self.doc_count += 1
-        self.text_bytes += len(text.encode("utf-8", "surrogatepass"))
+        size_bytes = len(text.encode("utf-8", "surrogatepass"))
+        self.text_bytes += size_bytes
+        self.pending_bytes += size_bytes
         self.by_domain[doc.domain] += 1
-        if len(self.docs) >= BATCH_ROWS:
+        if len(self.docs) >= BATCH_ROWS or self.pending_bytes >= BATCH_TEXT_BYTES:
             self.flush()
 
     def flush(self) -> None:
+        self.pending_bytes = 0
         if self.docs:
             self.connection.executemany(DOC_INSERT, self.docs)
             self.docs.clear()

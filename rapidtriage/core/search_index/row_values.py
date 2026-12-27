@@ -10,11 +10,14 @@ from dataclasses import dataclass, field
 from pathlib import Path
 from typing import NamedTuple
 
+from ..docs import MAX_EXTRACT_TEXT_BYTES
 from ..evidence_zone import field_time_zone
 from ..filetime import is_date_only, is_undetermined_time
 from .textutil import normalize_hash, parse_ts_ms
 
 TEXT_MAX_CHARS = 64 * 1024
+# WHY: a KakaoTalk export or a log goes on for megabytes; a word past a cap would be searched with 0 hits. No extracted text is longer.
+DOCUMENT_TEXT_MAX_CHARS = MAX_EXTRACT_TEXT_BYTES
 ARTIFACT_TEXT_MAX_CHARS = 8 * 1024
 EVENTLOG_TEXT_MAX_CHARS = 64 * 1024
 VALUE_MAX_CHARS = 1024
