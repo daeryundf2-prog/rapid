@@ -312,6 +312,23 @@ class RecentSiblingFolderTests(unittest.TestCase):
         self.assertEqual((by_name["copy.lnk"].artifact_type, by_name["copy.lnk"].details["location"]), ("shell-shortcut", "other-profile"))
         self.assertEqual(by_name["copy.lnk"].details["source_hashes"]["sha256"], sha256(blob))
 
+    def test_copied_office_recent_is_an_ordinary_shortcut(self) -> None:
+        cases = {
+            "AppData/Roaming/Microsoft/Office/Recent": "recent-shortcut",
+            "AppData/Roaming/Microsoft/Windows/Recent": "recent-shortcut",
+            "Documents": "shell-shortcut",
+            "Downloads": "shell-shortcut",
+            "Desktop": "shell-shortcut",
+            "Documents/backup/Microsoft/Office/Recent": "shell-shortcut",
+        }
+        with tempfile.TemporaryDirectory() as tmp:
+            home = Path(tmp) / "Users" / "sample"
+            for folder in cases:
+                (home / folder).mkdir(parents=True)
+                (home / folder / "a.LNK").write_bytes(network_lnk("data"))
+            rows = list(WindowsRecentFilesProvider().collect(Path(tmp)))
+            self.assertEqual({Path(r.path).parent.relative_to(home).as_posix(): r.artifact_type for r in rows}, cases)
+
     def test_documents_opened_in_office_are_recent_items(self) -> None:
         """Office keeps ``AppData\\Roaming\\Microsoft\\Office\\Recent`` and writes the extension in capitals."""
         with tempfile.TemporaryDirectory() as tmp:

@@ -32,7 +32,6 @@ SHORTCUT_LOCATION_MARKERS = (
     ("\\internet explorer\\quick launch\\user pinned\\taskbar\\", "taskbar-pinned"),
     ("\\internet explorer\\quick launch\\", "quick-launch"),
     ("\\microsoft\\windows\\winx\\", "winx-menu"),
-    ("\\microsoft\\office\\recent\\", "office-recent"),
     ("\\desktop\\", "desktop"),
     ("\\documents\\", "documents"),
     ("\\downloads\\", "downloads"),
@@ -42,7 +41,13 @@ SHORTCUT_LOCATION_MARKERS = (
 
 
 def shortcut_location(path: Path, user_root: Path) -> str:
-    relative = "\\" + str(path.relative_to(user_root)).replace("/", "\\").lower()
+    local = path.relative_to(user_root)
+    if tuple(part.casefold() for part in local.parent.parts) in (
+        ("appdata", "roaming", "microsoft", "office", "recent"),
+        ("application data", "microsoft", "office", "recent"),
+    ):
+        return "office-recent"
+    relative = "\\" + str(local).replace("/", "\\").lower()
     for marker, label in SHORTCUT_LOCATION_MARKERS:
         if marker in relative:
             return label
