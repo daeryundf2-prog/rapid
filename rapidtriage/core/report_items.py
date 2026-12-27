@@ -141,6 +141,9 @@ def _item(entry: Mapping[str, object], display: EvidenceDisplay, cache: dict[str
     )
     if command in ("files", "docs"):
         _fill_file(item, row, evidence, stored)
+        if command == "docs" and evidence.get("item_path") and ARCHIVED_SOURCE_SEPARATOR in subject:
+            item.hash_note = _holder_note(subject, stored, display)
+            item.details.append(("크기", size_text(row.get("size")) or "문서 크기 기록 없음"))
     elif command == "indicators":
         _fill_indicator(item, row, entry)
     else:
