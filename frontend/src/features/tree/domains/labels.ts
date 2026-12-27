@@ -66,7 +66,7 @@ export const EMAIL_TYPE_LABELS: Readonly<Record<string, string>> = {
   "email-attachment": "메일 첨부",
   contact: "메일 연락처(Outlook)",
   "calendar-event": "일정(Outlook·ICS)",
-  "outlook-contents-table-entry": "폴더 목록에만 남은 메일(PST/OST)",
+  "outlook-contents-table-entry": "폴더 목록에만 남은 항목(PST/OST)",
   "email-mailbox": "메일함 문자열(PST/OST)",
   "email-container-inventory": "메일 컨테이너(PST/OST)",
 };

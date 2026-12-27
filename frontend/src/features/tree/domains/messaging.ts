@@ -176,7 +176,7 @@ export const MESSAGING_DOMAIN: DomainDef = {
         {
           // The item itself could not be read; the folder's table still names it.
           id: "msg-email-listed-only",
-          label: "폴더 목록에만 남은 메일(PST/OST)",
+          label: "폴더 목록에만 남은 항목(PST/OST)",
           target: a("email", ["outlook-contents-table-entry"]),
         },
         {

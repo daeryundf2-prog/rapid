@@ -24,7 +24,13 @@ from ...core.pst.items import Attachment, StoredItem
 from ...core.pst.mail import header_text, mail_headers
 from ...core.pst.mailbox import MAIL_KINDS, entry_name, folder_text, item_kind
 from ...core.pst.msg import MAX_ATTACHED_MSG_BYTES, MSG_SUFFIXES, MsgFile
-from ...core.pst.store import STATE_ORPHAN, STATE_UNLISTED, ItemEntry, PstStore
+from ...core.pst.store import (
+    STATE_ORPHAN,
+    STATE_PARENT_CONFLICT,
+    STATE_UNLISTED,
+    ItemEntry,
+    PstStore,
+)
 from ...core.triage_rules.email import folder_is_deleted
 from ...core.zip_members import ARCHIVED_SOURCE_SEPARATOR
 from .constants import ATTACHMENT_HASH_LIMIT, EXPORT_ITEM_LIMIT, PROVIDER_NAME
@@ -245,7 +251,8 @@ class NativeMailbox(ItemRows):
                 records = [ArtifactRecord(
                     provider=PROVIDER_NAME, artifact_type="outlook-contents-table-entry",
                     path=str(self.path), supported=True, details={
-                        **self._base, "folder": folder, "subject": row.text(pst_items.PR_SUBJECT),
+                        **self._base, "folder": folder, "deleted_state": deleted,
+                        "message_class": row.text(pst_items.PR_MESSAGE_CLASS), "subject": row.text(pst_items.PR_SUBJECT),
                         "delivery_time": time_text(row.filetime(pst_items.PR_DELIVERY_TIME)),
                         "read_error": str(exc), "evidence_basis": "folder-contents-table-only",
                     },
@@ -263,6 +270,10 @@ class NativeMailbox(ItemRows):
             citation["folder_name_source"] = "parent-hierarchy-table"
         if entry.state == STATE_UNLISTED:
             citation["folder_table_damaged"] = True
+        if entry.state == STATE_PARENT_CONFLICT:
+            citation["folder_parent_conflict"] = {
+                "listed_in_node_id": f"0x{entry.listed_in:X}", "index_parent_node_id": f"0x{entry.index_parent:X}",
+            }
         for record in records:
             record.details.update(citation)
             yield replace(record, path=located)

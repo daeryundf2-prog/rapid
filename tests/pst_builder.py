@@ -91,6 +91,8 @@ class PstBuilder:
         self._children: dict[int, list[int]] = {ROOT: []}
         self.block_offsets: dict[int, int] = {}
         self.password_crc = 0
+        self.listed_columns: list[tuple[int, int]] = []
+        """Columns of the contents tables besides subject, times and size."""
 
     def _add_block(self, data: bytes, *, internal: bool = False) -> int:
         bid = self._next["bid"] | (2 if internal else 0)
@@ -388,7 +390,7 @@ class PstBuilder:
             self._nodes[nid] = (data, self._subnodes(subnodes), self._folders[nid][1])
             self._folder_table(nid, 0x0D, [(0x3001, self._text)], {child: {0x3001: self._folders[child][0]} for child in self._children[nid]})
             rows = {item: {prop: value for (prop, _kind), value in self._subjects[item].items()} for item in items}
-            columns = [(0x0037, self._text), (0x0E06, TIME), (0x0E08, INT32), (0x3008, TIME)]
+            columns = [*self.listed_columns, (0x0037, self._text), (0x0E06, TIME), (0x0E08, INT32), (0x3008, TIME)]
             self._folder_table(nid, 0x0E, columns, rows)
         store = {(0x3001, self._text): "합성 메일함", (0x67FF, INT32): self.password_crc}
         self._nodes[STORE] = (self._properties(store, {}), 0, 0)

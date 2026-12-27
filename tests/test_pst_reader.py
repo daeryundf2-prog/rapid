@@ -321,6 +321,9 @@ class DamageTests(PstCase):
                 else:
                     self.assertNotIn(message["folder"], ("Trash", "Inbox"))
                 self.assertEqual(rows[-1].details["damage_counts"], {"folder-parent-mismatch": 1})
+                self.assertNotIn("folder_table_damaged", message)
+                self.assertEqual(message.get("folder_parent_conflict"), None if listed else {
+                    "listed_in_node_id": f"0x{trash:X}", "index_parent_node_id": f"0x{inbox:X}"})
 
     def test_contents_index_pointing_at_another_row_cannot_supply_item_properties(self) -> None:
         builder = PstBuilder()
@@ -353,6 +356,31 @@ class DamageTests(PstCase):
         [discarded] = [r for r in rows if r["subject"] == "Discarded"]
         self.assertEqual((discarded["folder"], discarded["deleted_state"]), ("Trash", "deleted-folder"))
         self.assertEqual(discarded["folder_name_source"], "parent-hierarchy-table")
+
+    def test_the_source_of_a_folder_name_is_kept_below_that_folder(self) -> None:
+        builder, _, _ = self.mailbox()
+        trash = builder.folder("Trash")
+        builder.message(builder.folder("Child", trash), mail("InChild"))
+        data = bytearray(builder.build())
+        start, size = self.block_of(bytes(data), trash)
+        data[start:start + size] = bytes(size)
+        messages = self.of(self.rows(bytes(data)), "email-message")
+        [child] = [r for r in messages if r["subject"] == "InChild"]
+        self.assertEqual((child["folder"], child["deleted_state"], child["folder_name_source"]),
+                         ("Trash/Child", "deleted-folder", "parent-hierarchy-table"))
+        self.assertFalse([r for r in messages if r["folder"] == f"{TOP}/{INBOX}" and "folder_name_source" in r])
+
+    def test_an_unreadable_item_of_a_deleted_folder_keeps_its_deleted_state(self) -> None:
+        builder = PstBuilder()
+        builder.listed_columns = [(0x001A, STRING)]
+        trash = builder.folder("Trash")
+        gone = builder.message(trash, mail("Gone"))
+        data = bytearray(builder.build())
+        start, size = self.block_of(bytes(data), gone)
+        data[start:start + size] = b"\xaa" * size
+        [listed] = self.of(self.rows(bytes(data)), "outlook-contents-table-entry")
+        self.assertEqual((listed["subject"], listed["deleted_state"]), ("Gone", "deleted-folder"))
+        self.assertEqual(listed["message_class"], "IPM.Note")
 
     def test_recovered_child_created_before_parent_keeps_folder_path(self) -> None:
         builder, inbox, nids = self.mailbox()

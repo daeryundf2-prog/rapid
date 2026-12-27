@@ -28,6 +28,7 @@ PR_PST_PASSWORD = 0x67FF
 PR_CONTAINER_CLASS = 0x3613
 STATE_ORPHAN = "orphan"
 STATE_UNLISTED = "folder-table-damaged"
+STATE_PARENT_CONFLICT = "folder-parent-conflict"
 _PAGE_BITS = 16
 
 
@@ -54,6 +55,8 @@ class _NidSet:
 
 @dataclass(frozen=True)
 class Folder:
+    """``hierarchy_name``: a name in ``path`` comes from the folder list of its parent, not from the folder itself."""
+
     nid: int
     path: tuple[str, ...]
     container_class: str = ""
@@ -65,12 +68,15 @@ class ItemEntry:
     """An item of a folder's contents table (``state`` empty) or one that only the node index still has.
 
     ``orphan``: its folder's table is intact and does not list it. ``folder-table-damaged``: it may well be listed there.
+    ``folder-parent-conflict``: only folder ``listed_in`` lists it, but the node index names folder ``index_parent``.
     """
 
     nid: int
     folder: Folder
     state: str = ""
     row: TableRow | None = field(default=None, repr=False)
+    listed_in: int = 0
+    index_parent: int = 0
 
 
 class PstStore:
@@ -85,7 +91,7 @@ class PstStore:
         self.associated_item_count = 0
         self.has_password = False
         self._damaged_tables: set[int] = set()
-        self._conflicting_items = _NidSet()
+        self._conflicting_items: dict[int, int] = {}
         self.display_name, number = "", 0
         try:
             node = self.ndb.node(STORE_NID)
@@ -118,7 +124,7 @@ class PstStore:
         """
         seen_folders, seen_items = _NidSet(), _NidSet()
         parents: dict[int, Folder] = {}
-        yield from self._folder_entries(ROOT_FOLDER_NID, (), seen_folders, seen_items, parents, with_rows)
+        yield from self._folder_entries(ROOT_FOLDER_NID, None, seen_folders, seen_items, parents, with_rows)
         # WHY: the format also keeps every folder in the node index with its parent's id, which survives a damaged table.
         unlinked = {node.nid: node.parent_nid for node in self.ndb.nodes() if node.nid & 0x1F == NID_FOLDER and node.nid not in seen_folders}
         for nid in list(unlinked):
@@ -130,32 +136,32 @@ class PstStore:
                 nid = unlinked[nid]
             for folder_id in reversed(chain):
                 if folder_id not in seen_folders:
-                    parent = parents.get(chain[folder_id])
                     self.unlinked_folder_count += 1
-                    yield from self._folder_entries(folder_id, parent.path if parent else (), seen_folders, seen_items, parents, with_rows)
+                    yield from self._folder_entries(folder_id, parents.get(chain[folder_id]), seen_folders, seen_items, parents, with_rows)
         for node in self.ndb.nodes():
             if node.nid & 0x1F == NID_MESSAGE and seen_items.add(node.nid):
                 if node.nid in self._conflicting_items:
-                    yield ItemEntry(node.nid, Folder(0, ()), STATE_UNLISTED)
+                    yield ItemEntry(node.nid, Folder(0, ()), STATE_PARENT_CONFLICT,
+                                    listed_in=self._conflicting_items[node.nid], index_parent=node.parent_nid)
                     continue
                 state = STATE_UNLISTED if node.parent_nid in self._damaged_tables else STATE_ORPHAN
                 yield ItemEntry(node.nid, parents.get(node.parent_nid) or Folder(node.parent_nid, ()), state)
 
     def _folder_entries(
-        self, root: int, path: tuple[str, ...], seen_folders: _NidSet, seen_items: _NidSet, parents: dict[int, Folder], with_rows: bool
+        self, root: int, above: Folder | None, seen_folders: _NidSet, seen_items: _NidSet, parents: dict[int, Folder], with_rows: bool
     ) -> Iterator[ItemEntry]:
-        stack: list[tuple[int, tuple[str, ...], TableRow | None]] = [(root, path, None)]
+        stack: list[tuple[int, Folder | None, TableRow | None]] = [(root, above, None)]
         while stack:
-            nid, parent_path, listed = stack.pop()
+            nid, parent, listed = stack.pop()
             if not seen_folders.add(nid):
                 self.problems.note(FOLDER_UNREADABLE, f"폴더 0x{nid:X}이 두 번 나옴")
                 continue
-            folder = self._folder(nid, parent_path, listed)
+            folder = self._folder(nid, parent, listed)
             parents[nid] = folder
             yield from self._contents(folder, seen_items, with_rows)
-            stack.extend((child, folder.path, row) for child, row in reversed(self._children(folder)) if child & 0x1F == NID_FOLDER)
+            stack.extend((child, folder, row) for child, row in reversed(self._children(folder)) if child & 0x1F == NID_FOLDER)
 
-    def _folder(self, nid: int, parent_path: tuple[str, ...], listed: TableRow | None) -> Folder:
+    def _folder(self, nid: int, parent: Folder | None, listed: TableRow | None) -> Folder:
         self.folder_count += 1
         name = container_class = ""
         try:
@@ -169,7 +175,8 @@ class PstStore:
         if nid == ROOT_FOLDER_NID:
             return Folder(nid, (), container_class)
         fallback = listed.text(PR_DISPLAY_NAME) if not name and listed is not None and listed.integer(0x67F2) & 0xFFFFFFFF == nid else ""
-        return Folder(nid, (*parent_path, name or fallback or f"0x{nid:X}"), container_class, bool(fallback))
+        parent = parent or Folder(0, ())
+        return Folder(nid, (*parent.path, name or fallback or f"0x{nid:X}"), container_class, bool(fallback) or parent.hierarchy_name)
 
     def _table(self, folder: Folder, table_type: int) -> TableContext | None:
         node = self.ndb.node(folder.nid & ~0x1F | table_type)
@@ -211,7 +218,7 @@ class PstStore:
                     node = None
                 if node is not None and node.parent_nid and node.parent_nid != folder.nid:
                     self.problems.note(FOLDER_PARENT_MISMATCH, f"항목 0x{nid:X}: 목록 0x{folder.nid:X}, 부모 0x{node.parent_nid:X}")
-                    self._conflicting_items.add(nid)
+                    self._conflicting_items.setdefault(nid, folder.nid)
                     continue
                 if not seen_items.add(nid):
                     self.problems.note(ITEM_LISTED_TWICE, f"항목 0x{nid:X}(폴더 0x{folder.nid:X})")
