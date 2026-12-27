@@ -1217,6 +1217,10 @@
   no longer the line that is cut. The row of the limit names the first line read (`first_line_read`,
   `first_line_read_time`, `kept_rows: newest`) and every row keeps its line number in the file. `wtmp` and `btmp`
   keep their newest 10,000 records the same way (`kept_rows`, `earliest_read_at` in the summary).
+- A pending at(1) job (`/var/spool/cron/atjobs`, `/var/spool/at`) is no longer read as a crontab, which put a
+  download command in the schedule column and dropped its risk flags. Each command of the job is a cron row with
+  parser `linux-at-job`, the run time of the job name (`scheduled_at`), its queue and number, and the uid, gid and
+  account from atrun's header; the at output spools are not read as crontabs.
 - What is not known is no longer shown as known. Event records of a log with a damaged file signature are
   `활성 여부 미상` in the timeline and the report, not recovered or inactive records. The viewer shows a file
   with a very long path with the times of the evidence, not with the time its copy was recovered. A deleted

@@ -54,6 +54,15 @@ CRON_PATHS = (
     ("etc", "cron.d"),
     ("var", "spool", "cron"),
 )
+# WHY: format of at(1) spools: Debian keeps jobs in /var/spool/cron/atjobs and their output in atspool; Red Hat uses
+# /var/spool/at and /var/spool/at/spool. A job is a shell script, not a crontab.
+AT_SPOOLS = (("var", "spool", "cron", "atjobs"), ("var", "spool", "at"))
+AT_OUTPUT_SPOOLS = (("var", "spool", "cron", "atspool"), ("var", "spool", "at", "spool"))
+# WHY: format of at's job names (at.c ``writefile``): queue letter, job number (5 hex digits), run time in minutes since
+# 1970 (8 hex digits); atrun's header names the user.
+AT_JOB_NAME = re.compile(r"(?P<queue>[a-zA-Z=])(?P<number>[0-9a-f]{5})(?P<minutes>[0-9a-f]{8})")
+AT_OWNER = re.compile(r"# atrun uid=(?P<uid>\d+) gid=(?P<gid>\d+)")
+AT_PREAMBLE = re.compile(r"#.*|umask [0-7]+|[A-Za-z_]\w*=.*; export [A-Za-z_]\w*")
 # WHY: format of a syslog line: BSD time (RFC 3164: no year, no zone) or RFC 3339 time, host, program, message.
 SYSLOG_LINE = re.compile(
     r"^(?P<stamp>[A-Z][a-z]{2} [ \d]\d \d\d:\d\d:\d\d|\d{4}-\d\d-\d\dT\d\d:\d\d:\d\d\S*)"
@@ -117,6 +126,7 @@ class LinuxSystemArtifactsProvider:
             collect_package_transactions,
             collect_container_artifacts,
             collect_cron,
+            collect_at_jobs,
             collect_systemd_units,
         ):
             yield from isolated_rows(
@@ -137,7 +147,7 @@ def looks_like_linux_evidence(root: Path) -> bool:
             root / "var" / "log",
             root / "home",
             root / "root",
-            *(root.joinpath(*parts) for parts in (*SYSTEMD_ROOTS, *CRON_PATHS, DPKG_STATUS, DOCKER_CONTAINER_ROOT)),
+            *(root.joinpath(*parts) for parts in (*SYSTEMD_ROOTS, *CRON_PATHS, *AT_SPOOLS, DPKG_STATUS, DOCKER_CONTAINER_ROOT)),
         )
     )
 
@@ -302,19 +312,21 @@ def collect_linux_homes(root: Path, collect_home: Callable[[Path, str], Iterable
             yield from collect_homes(provider, root, lambda home=home: (home,), lambda found, user=user: collect_home(found, user))
 
 
-def passwd_homes(root: Path) -> list[tuple[str, Path]]:
-    """``(user, home)`` of every ``/etc/passwd`` line whose home is a folder of the evidence, links followed inside it.
-
-    An unreadable passwd gives none here; the account inventory reports it."""
+def passwd_entries(root: Path) -> list[list[str]]:
+    """The fields of every ``/etc/passwd`` line; an unreadable passwd gives none here, the account inventory reports it."""
     passwd = in_root(root, root / "etc" / "passwd")
     try:
         text = passwd.read_bytes()[:MAX_TEXT_BYTES].decode("utf-8", errors="replace") if passwd is not None else ""
     except OSError:
         return []
+    return [parts for line in text.splitlines() if len(parts := line.split(":")) >= 7 and not line.startswith("#")]
+
+
+def passwd_homes(root: Path) -> list[tuple[str, Path]]:
+    """``(user, home)`` of every ``/etc/passwd`` line whose home is a folder of the evidence, links followed inside it."""
     homes = []
-    for line in text.splitlines():
-        parts = line.split(":")
-        if len(parts) >= 7 and not line.startswith("#") and parts[5].startswith("/"):
+    for parts in passwd_entries(root):
+        if parts[5].startswith("/"):
             home = in_root(root, root.joinpath(*Path(parts[5]).parts[1:]))
             if home is not None and home.is_dir():
                 homes.append((parts[0], home))
@@ -890,10 +902,14 @@ def auth_log_risk_score(flags: list[str]) -> int:
 
 
 def collect_cron(root: Path) -> Iterable[ArtifactRecord]:
+    # WHY: format rule (at(1)): the at spools below /var/spool/cron hold job scripts and their output, not crontabs.
+    at_spools = [root.joinpath(*parts) for parts in (*AT_SPOOLS, *AT_OUTPUT_SPOOLS)]
     for relative_parts in CRON_PATHS:
         path = root.joinpath(*relative_parts)
         files = [path] if path.is_file() else sorted_evidence_files(path) if path.is_dir() else []
         for cron_file in files:
+            if any(cron_file.is_relative_to(spool) for spool in at_spools):
+                continue
             # WHY: format rule (crontab(5)): only the system tables under /etc name the user to run as.
             yield from collect_cron_file(cron_file, owner=cron_file.name, has_user_field=relative_parts[0] == "etc")
 
@@ -914,6 +930,61 @@ def collect_cron_file(path: Path, *, owner: str, has_user_field: bool) -> Iterab
                 **line_locator(index),
                 "owner": owner,
                 **parsed,
+                "risk_flags": sorted(set(flags)),
+                "risk_score": command_risk_score(flags),
+            },
+            artifact_type="linux-cron-entry",
+        )
+
+
+def collect_at_jobs(root: Path) -> Iterable[ArtifactRecord]:
+    """Pending at(1) jobs: one ``linux-cron-entry`` row per command of the job, with its run time and user."""
+    users = {fields[2]: fields[0] for fields in passwd_entries(root)}
+    for parts in AT_SPOOLS:
+        spool = root.joinpath(*parts)
+        if not spool.is_dir():
+            continue
+        for path in sorted(spool.iterdir(), key=lambda item: item.name):
+            # WHY: format rule (at.c): ".SEQ" holds the last job number; a folder is the output spool of Red Hat.
+            if path.name.startswith(".") or path.is_symlink() or not path.is_file():
+                continue
+            yield from collect_at_job(path, users)
+
+
+def collect_at_job(path: Path, users: Mapping[str, str]) -> Iterable[ArtifactRecord]:
+    source_hashes, lines = yield from hashed_text_lines(path)
+    owner = next((match for line in lines[:8] if (match := AT_OWNER.fullmatch(line.strip()))), None)
+    uid, gid = (owner["uid"], owner["gid"]) if owner else ("", "")
+    name = AT_JOB_NAME.fullmatch(path.name)
+    run_at = isoformat_from_unix(str(int(name["minutes"], 16) * 60)) if name else ""
+    # WHY: format of the script atd writes: a preamble (umask, exported environment) ends with
+    # "cd <directory> || {" ... "}"; the user's commands follow it.
+    start = 0
+    for index, line in enumerate(lines):
+        if re.fullmatch(r"cd .* \|\| \{", line.strip()):
+            start = next((after + 1 for after in range(index + 1, len(lines)) if lines[after].strip() == "}"), 0)
+            break
+    for index in range(start, len(lines)):
+        command = lines[index].strip()
+        if not command or (start == 0 and AT_PREAMBLE.fullmatch(command)) or command.startswith("#"):
+            continue
+        flags = ["scheduled-command", *command_risk_flags(command)]
+        yield source_record(
+            "linux-at-job",
+            path,
+            source_hashes,
+            {
+                **line_locator(index),
+                "scheduler": "at",
+                "owner": users.get(uid, ""),
+                "user": users.get(uid, ""),
+                "uid": uid,
+                "gid": gid,
+                "at_queue": name["queue"] if name else "",
+                "at_job_number": int(name["number"], 16) if name else None,
+                "schedule": f"at {run_at}" if run_at else "at",
+                "scheduled_at": run_at,
+                "command": command,
                 "risk_flags": sorted(set(flags)),
                 "risk_score": command_risk_score(flags),
             },
