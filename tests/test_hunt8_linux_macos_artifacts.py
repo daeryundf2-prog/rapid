@@ -13,9 +13,11 @@ from unittest import mock
 
 from rapidtriage.artifacts import linux
 
+from rapidtriage.artifacts.journald import JournaldProvider
 from rapidtriage.artifacts.linux import LinuxSystemArtifactsProvider
 from rapidtriage.artifacts.macos import MacOsSystemArtifactsProvider
 from rapidtriage.artifacts.unified_log import UnifiedLogProvider
+from tests.test_journald import make_journal
 from tests.unified_log_fixture import write_fixture
 
 
@@ -245,6 +247,24 @@ class FsEventsVersionThreeTests(_Evidence):
         self.assertEqual((first["path"], first["event_id"], first["node_id"], first["v3_unknown_value"]),
                          ("Users/alice/Desktop/plan.docx", 1000, 77, 501))
         self.assertEqual(row["fsevents_records"][1]["flag_names"], ["Renamed", "IsFile"])
+
+
+class JournalSlotOrderTests(_Evidence):
+    """H8-09: one array slot pointing at a later valid entry costs that slot, not the entries between."""
+
+    def test_slot_pointing_ahead(self) -> None:
+        path = self.root / "var/log/journal/m/system.journal"
+        path.parent.mkdir(parents=True)
+        data, offsets = make_journal([[f"MESSAGE=entry {i}".encode()] for i in range(1, 7)])
+        struct.pack_into("<Q", data, offsets["arrays"][1] + 24, offsets["entries"][5])
+        path.write_bytes(bytes(data))
+        rows = list(JournaldProvider().collect(self.root))
+        entries = [row.details for row in rows if row.artifact_type == "linux-journald-entry"]
+        self.assertEqual([row["fields"]["MESSAGE"] for row in entries], [f"entry {i}" for i in (1, 3, 4, 5, 6)])
+        self.assertEqual(entries[-1]["entry_array_offset"], offsets["arrays"][5])
+        issues = [row.details for row in rows if row.artifact_type == "linux-journald-diagnostic"]
+        self.assertEqual([(row["reason"], row["source_offset"]) for row in issues],
+                         [("invalid-entry-order", offsets["arrays"][1] + 24)])
 
 
 if __name__ == "__main__":

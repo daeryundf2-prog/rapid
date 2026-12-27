@@ -1226,6 +1226,8 @@
   starts nothing. White space before the XML header, which launchd accepts, no longer stops the reading.
 - FSEvents logs of macOS 14 and later (`3SLD` pages) are read: paths, flags, event and node identifiers, and the
   record's added 4-byte value as `v3_unknown_value`. They had zero records (`unsupported-page`).
+- A journald entry-array slot that points at a later, valid entry no longer hides the intact entries between: the
+  slots kept are the longest run whose offsets grow, and only the slot out of order is an `invalid-entry-order` row.
 - What is not known is no longer shown as known. Event records of a log with a damaged file signature are
   `활성 여부 미상` in the timeline and the report, not recovered or inactive records. The viewer shows a file
   with a very long path with the times of the evidence, not with the time its copy was recovered. A deleted

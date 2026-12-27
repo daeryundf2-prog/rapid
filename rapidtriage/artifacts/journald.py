@@ -2,6 +2,7 @@
 from __future__ import annotations
 
 import base64
+import bisect
 import datetime as dt
 import lzma
 import os
@@ -139,7 +140,7 @@ def _row(path: Path, kind: str, offset: int, **details: object) -> ArtifactRecor
         provider=JournaldProvider.name, artifact_type="linux-journald-" + kind,
         path=str(path), supported=kind == "entry",
         details={
-            "parser": "linux-journald", "parser_version": "journald-v1",
+            "parser": "linux-journald", "parser_version": "journald-v2",
             "source_path": str(path), "source_offset": offset, "source_offset_unit": "byte",
             "reportability": "triage", "coverage_status": "partial", **details,
         },
@@ -379,7 +380,49 @@ class _Reader:
             raise index_error
 
     def index(self, path: Path, slots: list[tuple[int, int, int]]) -> Iterator[ArtifactRecord]:
-        """Fill ``slots`` with (array, slot, entry) offsets of the newest entries that the budget allows."""
+        """Fill ``slots`` with (array, slot, entry) offsets of the newest entries that the budget allows.
+
+        Entry offsets grow along the index. Slots that break that order are left out with an ``invalid-entry-order``
+        row, the fewest possible: one slot that points at a later valid entry costs that slot, not the entries
+        between."""
+        try:
+            yield from self._index(path, slots)
+        except JournalError as error:
+            yield from self._in_order(path, slots)
+            raise error
+        yield from self._in_order(path, slots)
+
+    @staticmethod
+    def _in_order(path: Path, slots: list[tuple[int, int, int]]) -> Iterator[ArtifactRecord]:
+        # WHY: evidence completeness: the longest increasing run of offsets keeps every slot that agrees with its
+        # neighbours (patience sorting, the earliest slot of an equal offset is replaced by the later one).
+        tails: list[int] = []
+        tail_slots: list[int] = []
+        previous = [-1] * len(slots)
+        for index, (_, _, offset) in enumerate(slots):
+            place = bisect.bisect_left(tails, offset)
+            if place == len(tails):
+                tails.append(offset)
+                tail_slots.append(index)
+            else:
+                tails[place], tail_slots[place] = offset, index
+            previous[index] = tail_slots[place - 1] if place else -1
+        keep = set()
+        index = tail_slots[-1] if tail_slots else -1
+        while index >= 0:
+            keep.add(index)
+            index = previous[index]
+        if len(keep) == len(slots):
+            return
+        ordered = []
+        for index, (array, position, offset) in enumerate(slots):
+            if index in keep:
+                ordered.append((array, position, offset))
+            else:
+                yield _diagnostic(path, JournalError("invalid-entry-order", position, target_offset=offset))
+        slots[:] = ordered
+
+    def _index(self, path: Path, slots: list[tuple[int, int, int]]) -> Iterator[ArtifactRecord]:
         remaining = self.n_entries
         self.skipped_entries = max(0, remaining - self.budget.entries_left)
         skip = self.skipped_entries
@@ -420,7 +463,7 @@ class _Reader:
                         yield _diagnostic(path, error)
                     else:
                         break
-                if not offset or (slots and offset <= slots[-1][2]):
+                if not offset:
                     yield _diagnostic(path, JournalError("invalid-entry-order", position, target_offset=offset))
                     continue
                 slots.append((array, position, offset))
