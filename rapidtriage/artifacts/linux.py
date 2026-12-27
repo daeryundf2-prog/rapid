@@ -1369,18 +1369,22 @@ def hashed_log_lines(path: Path, *, provider: str = "linux-system-artifacts") ->
     if isinstance(source, ArtifactRecord):
         yield source
         return LogText({}, [])
+    error, unpack_limited = "", False
     with source:
         if opener is None:
             data, dropped, cut = source.read(), source.dropped_newlines, source.size > MAX_TEXT_BYTES
         else:
-            tail, error = TailBuffer(MAX_TEXT_BYTES), ""
+            tail = TailBuffer(MAX_TEXT_BYTES)
             with source.open() as raw, opener(raw) as stream:
                 try:
                     # WHY: read1() hands over what is unpacked before it raises, so a damaged end costs no line before it.
                     while chunk := stream.read1(65536):
-                        tail.add(chunk)
-                        if tail.size > MAX_UNPACKED_LOG_BYTES:
-                            error = f"unpacked size over {MAX_UNPACKED_LOG_BYTES:,} bytes"
+                        room = MAX_UNPACKED_LOG_BYTES - tail.size
+                        tail.add(chunk[:room])
+                        if len(chunk) > room or (tail.size == MAX_UNPACKED_LOG_BYTES and stream.read1(1)):
+                            # WHY: evidence completeness: a healthy file over the unpack limit is not damaged; stopping
+                            # here keeps the end of its unpacked start, not its newest lines, and is told as such.
+                            unpack_limited = True
                             break
                 except (OSError, EOFError, zlib.error, lzma.LZMAError) as exc:
                     error = f"{type(exc).__name__}: {exc}"
@@ -1398,26 +1402,62 @@ def hashed_log_lines(path: Path, *, provider: str = "linux-system-artifacts") ->
         # WHY: the byte limit starts the kept text inside a line; its rest is counted with the lines left out.
         lines.pop(0)
         dropped += 1
-    if not lines[-1]:
+    if unpack_limited and len(lines) > 1:
+        # WHY: the unpack limit ends the text inside a line, as the byte limit starts it inside one; that piece is no line.
+        lines.pop()
+    elif not lines[-1]:
         lines.pop()
     omitted = max(0, len(lines) - MAX_LOG_LINES)
     log = LogText(source.hashes, lines[omitted:], dropped + omitted)
-    if log.first_index:
+    if log.first_index or unpack_limited:
         first_time = next((stamp for line in log.lines[:1000] if (stamp := line_time(line))), "")
-        yield truncated_source_record(
-            provider,
-            path,
-            f"{path.name}의 마지막 {len(log.lines):,}줄({log.first_index + 1:,}번째 줄{f', {first_time}' if first_time else ''}부터)만 "
-            f"읽었습니다. 그 앞의 {log.first_index:,}줄은 원본 파일에서 직접 확인하세요.",
-            rows_read=len(log.lines),
-            rows_total=log.first_index + len(log.lines),
-            reason="read-limit-reached",
-            kept_rows="newest",
-            first_line_read=log.first_index + 1,
-            first_line_read_time=first_time,
-            read_byte_limit=MAX_TEXT_BYTES,
-            source_hashes=source.hashes,
-        )
+        first = f"{log.first_index + 1:,}번째 줄{f', {first_time}' if first_time else ''}부터"
+        if unpack_limited:
+            # WHY: evidence completeness: the lines after the limit were not read, so the file's line count is unknown.
+            yield truncated_source_record(
+                provider,
+                path,
+                f"{path.name}은 손상되지 않았지만 풀린 크기가 {MAX_UNPACKED_LOG_BYTES:,}바이트를 넘어 그만큼만 풀었습니다. "
+                f"그 가운데 끝부분 {len(log.lines):,}줄({first})만 읽었고, 그 앞의 {log.first_index:,}줄과 상한 뒤의 줄은 "
+                f"읽지 않았습니다. 원본 파일에서 직접 확인하세요.",
+                rows_read=len(log.lines),
+                reason="unpacked-size-limit",
+                kept_rows="end-of-unpacked-part",
+                first_line_read=log.first_index + 1,
+                first_line_read_time=first_time,
+                read_byte_limit=MAX_TEXT_BYTES,
+                unpacked_byte_limit=MAX_UNPACKED_LOG_BYTES,
+                source_hashes=source.hashes,
+            )
+        elif error:
+            yield truncated_source_record(
+                provider,
+                path,
+                f"{path.name}의 풀 수 있었던 부분 가운데 마지막 {len(log.lines):,}줄({first})만 읽었습니다. "
+                f"그 앞의 {log.first_index:,}줄은 원본 파일에서 직접 확인하세요.",
+                rows_read=len(log.lines),
+                reason="read-limit-reached",
+                kept_rows="end-of-unpacked-part",
+                first_line_read=log.first_index + 1,
+                first_line_read_time=first_time,
+                read_byte_limit=MAX_TEXT_BYTES,
+                source_hashes=source.hashes,
+            )
+        else:
+            yield truncated_source_record(
+                provider,
+                path,
+                f"{path.name}의 마지막 {len(log.lines):,}줄({first})만 "
+                f"읽었습니다. 그 앞의 {log.first_index:,}줄은 원본 파일에서 직접 확인하세요.",
+                rows_read=len(log.lines),
+                rows_total=log.first_index + len(log.lines),
+                reason="read-limit-reached",
+                kept_rows="newest",
+                first_line_read=log.first_index + 1,
+                first_line_read_time=first_time,
+                read_byte_limit=MAX_TEXT_BYTES,
+                source_hashes=source.hashes,
+            )
     return log
 
 

@@ -1254,6 +1254,10 @@
   has the risk flag `sudo-fields-ambiguous`, instead of taking the first one.
 - journald entry-array slots that go backwards to something that is not an entry are left out one by one; a run of
   them no longer outnumbers the intact entries before and drops those as `invalid-entry-order`.
+- A healthy compressed log that unpacks past 1 GiB is no longer called damaged (`damaged-compression`): its row is
+  `unpacked-size-limit`, says that the kept lines end where unpacking stopped and that the lines after it were not
+  read, gives no line count of the file, and the cut piece of a line at the stop is not a line. A damaged log's limit
+  row no longer calls the end of what could be unpacked the file's last lines.
 - What is not known is no longer shown as known. Event records of a log with a damaged file signature are
   `활성 여부 미상` in the timeline and the report, not recovered or inactive records. The viewer shows a file
   with a very long path with the times of the evidence, not with the time its copy was recovered. A deleted

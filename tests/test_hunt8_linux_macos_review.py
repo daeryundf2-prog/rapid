@@ -3,11 +3,14 @@ evidence names on a case-insensitive disk, macOS crontabs and at-job here-docume
 
 from __future__ import annotations
 
+import gzip
 import struct
 import tempfile
 import unittest
 from pathlib import Path
+from unittest import mock
 
+from rapidtriage.artifacts import linux
 from rapidtriage.artifacts.journald import JournaldProvider
 from rapidtriage.artifacts.linux import auth_log_risk_flags, parse_auth_log_line
 from tests.test_journald import make_journal
@@ -71,6 +74,29 @@ class JournalBackwardSlotTests(_Evidence):
         issues = [row.details for row in rows if row.artifact_type == "linux-journald-diagnostic"]
         self.assertEqual(sorted(row["reference_offset"] for row in issues),
                          [offsets["arrays"][slot] + 24 for slot in range(4, 9)])
+
+
+class UnpackLimitTests(_Evidence):
+    """R-03: a healthy compressed log over the unpack limit is not damaged, and its kept lines are not its last ones."""
+
+    def test_healthy_gzip_over_the_unpack_limit(self) -> None:
+        text = [f"Jan  1 00:00:{i % 60:02d} host sshd[1]: line {i}" for i in range(20_000)]
+        path = self.root / "auth.log.2.gz"
+        path.write_bytes(gzip.compress("".join(line + "\n" for line in text).encode()))
+        rows = []
+        with mock.patch.object(linux, "MAX_TEXT_BYTES", 100_000), mock.patch.object(linux, "MAX_UNPACKED_LOG_BYTES", 400_000):
+            reader = linux.hashed_log_lines(path)
+            try:
+                while True:
+                    rows.append(next(reader).details)
+            except StopIteration as stop:
+                log = stop.value
+        self.assertEqual([row["reason"] for row in rows], ["unpacked-size-limit"])
+        [row] = rows
+        self.assertNotIn("rows_total", row)
+        self.assertEqual((row["kept_rows"], row["first_line_read"]), ("end-of-unpacked-part", log.first_index + 1))
+        self.assertEqual(log.lines, text[log.first_index:log.first_index + len(log.lines)])
+        self.assertLess(log.first_index + len(log.lines), len(text))
 
 
 if __name__ == "__main__":
