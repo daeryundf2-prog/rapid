@@ -644,6 +644,7 @@ def _run_extract_stage(
                 max_extract_size_bytes=options.max_extract_size_bytes,
                 max_file_count=options.max_file_count,
                 overwrite=options.overwrite,
+                reserved_outputs=(manifest,),
                 payload=payload,
                 **selection,
             )

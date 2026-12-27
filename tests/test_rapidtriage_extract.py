@@ -56,6 +56,28 @@ def sha256_file(path: Path) -> str:
 
 
 class RapidTriageExtractTests(unittest.TestCase):
+    def test_selected_manifest_and_audit_names_keep_their_original_bytes(self) -> None:
+        for custom in (False, True):
+            with self.subTest(custom=custom), tempfile.TemporaryDirectory() as tmp:
+                base = Path(tmp)
+                source, out = base / "input", base / "out"
+                source.mkdir()
+                name = "subset.json" if custom else "rapidtriage-extract-manifest.json"
+                manifest = out / name
+                paths = [source / name, source / f"{manifest.stem}.audit.json"]
+                for path in paths:
+                    path.write_text(path.name)
+                index = base / "files.json"
+                index.write_text(json.dumps({"command": "files", "root": str(source), "candidates": [{"path": str(p)} for p in paths]}))
+                args = ["--manifest", str(manifest)] if custom else []
+                self.assertEqual(main(["extract", str(index), str(out), *args]), 0)
+                rows = json.loads(manifest.read_bytes())["entries"]
+                self.assertEqual(len(rows), 2)
+                for row in rows:
+                    copy = Path(row["extracted_path"])
+                    self.assertEqual(copy.read_text(), Path(row["original_path"]).name)
+                    self.assertEqual(sha256_file(copy), row["sha256"])
+
     def test_extract_command_copies_selected_files_candidates(self) -> None:
         with tempfile.TemporaryDirectory() as tmp_dir:
             root = Path(tmp_dir)

@@ -70,6 +70,7 @@ def run_extract(
     max_extract_size_bytes: int = 0,
     max_file_count: int = 0,
     overwrite: bool = False,
+    reserved_outputs: Sequence[Path] = (),
     payload: Mapping[str, object] | None = None,
 ) -> dict[str, object]:
     if payload is None:
@@ -103,6 +104,7 @@ def run_extract(
     extracted_entries: list[dict[str, object]] = []
     skipped_entries: list[dict[str, object]] = []
     copied_bytes = 0
+    reserved = {str(path.resolve()).casefold() for path in reserved_outputs}
     for item, source_path in selected_items:
         if split_member_path(source_path) is not None:
             skipped_entries.append({"original_path": str(source_path), "reason": "inside-archive"})
@@ -126,6 +128,9 @@ def run_extract(
                 }
             )
             continue
+        if str(destination_path.resolve()).casefold() in reserved:
+            destination_path = _unused_copy_path(destination_path, reserved)
+            destination_relative = destination_path.relative_to(output_dir)
         destination_path.parent.mkdir(parents=True, exist_ok=True)
         source_stat = source_path.stat()
 
@@ -194,6 +199,15 @@ def run_extract(
         "entries": extracted_entries,
         "skipped": skipped_entries,
     }
+
+
+def _unused_copy_path(path: Path, reserved: set[str]) -> Path:
+    number = 1
+    while True:
+        candidate = path.with_name(f"{path.stem}-{number}{path.suffix}")
+        if not os.path.lexists(candidate) and str(candidate.resolve()).casefold() not in reserved:
+            return candidate
+        number += 1
 
 
 def _extracted_entry(

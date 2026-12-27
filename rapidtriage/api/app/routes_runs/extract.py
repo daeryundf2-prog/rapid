@@ -101,6 +101,7 @@ def extract_rows(store: RunJobStore, run_id: str, request: RunExtractRequest) ->
             output_dir,
             target,
             payload={"command": "files", "candidates": items},
+            reserved_outputs=(target / DEFAULT_EXTRACT_MANIFEST_NAME,),
             read_only=bool(run_request and run_request.read_only),
             max_extract_size_bytes=int(run_request.max_extract_size_bytes) if run_request else 0,
             max_file_count=int(run_request.max_file_count) if run_request else 0,
