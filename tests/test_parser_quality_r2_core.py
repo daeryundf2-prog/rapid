@@ -174,6 +174,28 @@ class TimelineDedupeTests(unittest.TestCase):
         )
         self.assertEqual(extract_artifact_events(sessions, Path("e.json"), stats=stats), [])
 
+    def test_simultaneous_visits_stay_separate_and_only_a_unique_visit_gets_the_history_label(self) -> None:
+        from rapidtriage.core.timeline import TimelineBuilder
+
+        early, late = "2024-01-01T00:00:00+00:00", "2024-01-01T00:00:01+00:00"
+        def row(kind, table, number, stamp, label):
+            return {"artifact_type": kind, "path": "History", "details": {
+                "source_table": table, "source_row_id": number, "url_id": 7, "url": "https://a.example/",
+                "timestamp": stamp, "timestamp_kind": label,
+            }}
+
+        visits = [row("browser-visit", "visits", number, stamp, "visited")
+                  for number, stamp in ((41, early), (42, early), (43, late))]
+        for stamp, expected in ((early, 4), (late, 3)):
+            history = row("browser-history", "urls", 7, stamp, "last-visited")
+            for rows in ([history, *visits], [*visits, history]):
+                builder = TimelineBuilder(TimelineStats())
+                builder.extend(extract_artifact_events(artifacts_payload("browser", rows), Path("a.json")))
+                events = builder.events()
+                self.assertEqual(len(events), expected)
+                joined = [e for e in events if {"visited", "last-visited"} <= set(e.get("labels", []))]
+                self.assertEqual([e["timestamp"] for e in joined], [late] if stamp == late else [])
+
     def test_a_browser_profile_without_own_rows_keeps_its_summary_times(self) -> None:
         """The summary of a profile comes before its rows; rows of another profile do not carry its visits."""
         visit = "2025-02-25T23:59:15+00:00"
