@@ -1091,6 +1091,9 @@
 - A result file of a run, scan or report (`rapidtriage-files.json` and the others) is written beside and put in
   place when it is complete: a run again or a `--resume` into a finished folder that fails on a full disk or is
   stopped leaves the earlier complete file, not a cut one, and a first run leaves no empty file.
+- With `--extract`, a copy whose path in the output folder would be longer than the system allows is left out
+  with the reason `destination-path-too-long` and its path length in the extract list, and the other files are
+  copied, instead of ending the run without a summary or report. A full disk still stops the extraction.
 - What is not known is no longer shown as known. Event records of a log with a damaged file signature are
   `활성 여부 미상` in the timeline and the report, not recovered or inactive records. The viewer shows a file
   with a very long path with the times of the evidence, not with the time its copy was recovered. A deleted

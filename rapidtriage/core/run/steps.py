@@ -702,6 +702,8 @@ def extract_warning_messages(
         messages.append("선택한 원본 경로 일부를 찾을 수 없습니다.")
     if "destination-exists" in skip_reason_counts:
         messages.append("이미 있는 파일은 덮어쓰지 않았습니다.")
+    if "destination-path-too-long" in skip_reason_counts:
+        messages.append("출력 폴더 안의 복사본 경로가 너무 길어 일부 파일을 추출하지 않았습니다. 추출 목록에 파일별로 적었습니다.")
     return messages
 
 

@@ -13,6 +13,7 @@ from ..artifacts.windows.antiforensics import file_holds_recovery_secret
 from ..artifacts.windows.system_extras import file_holds_store_secret
 from .audit import compute_sha256
 from .docs.archive_members import split_member_path
+from .failures import is_path_too_long
 from .files import (
     ALL_FILE_CATEGORIES,
     normalize_extensions,
@@ -130,22 +131,26 @@ def run_extract(
 
         destination_relative = build_destination_relative_path(source_path, root)
         destination_path = output_dir / destination_relative
-        if destination_path.is_symlink() or not destination_path.resolve().is_relative_to(resolved_output_dir):
-            skipped_entries.append(
-                {
-                    "original_path": str(source_path),
-                    "reason": "destination-outside-output-dir",
-                }
-            )
+        try:
+            if destination_path.is_symlink() or not destination_path.resolve().is_relative_to(resolved_output_dir):
+                skipped_entries.append(
+                    {
+                        "original_path": str(source_path),
+                        "reason": "destination-outside-output-dir",
+                    }
+                )
+                continue
+            prior_source = None
+            if copied_sources and destination_path.is_file():
+                existing = destination_path.stat()
+                prior_source = copied_sources.get((existing.st_dev, existing.st_ino))
+            if str(destination_path.resolve()).casefold() in reserved or (prior_source is not None and prior_source != source_path):
+                destination_path = _unused_copy_path(destination_path, reserved)
+                destination_relative = destination_path.relative_to(output_dir)
+            destination_path.parent.mkdir(parents=True, exist_ok=True)
+        except OSError as exc:
+            skipped_entries.append(_long_destination_skip(source_path, destination_path, exc))
             continue
-        prior_source = None
-        if copied_sources and destination_path.is_file():
-            existing = destination_path.stat()
-            prior_source = copied_sources.get((existing.st_dev, existing.st_ino))
-        if str(destination_path.resolve()).casefold() in reserved or (prior_source is not None and prior_source != source_path):
-            destination_path = _unused_copy_path(destination_path, reserved)
-            destination_relative = destination_path.relative_to(output_dir)
-        destination_path.parent.mkdir(parents=True, exist_ok=True)
 
         reason = ""
         if dry_run:
@@ -181,7 +186,11 @@ def run_extract(
             )
             continue
 
-        error = _copy_source(source_path, destination_path)
+        try:
+            error = _copy_source(source_path, destination_path)
+        except OSError as exc:
+            skipped_entries.append(_long_destination_skip(source_path, destination_path, exc))
+            continue
         if error is not None:
             skipped_entries.append({"original_path": str(source_path), "reason": "source-unreadable", "error": str(error)})
             continue
@@ -221,6 +230,19 @@ def run_extract(
         },
         "entries": extracted_entries,
         "skipped": skipped_entries,
+    }
+
+
+def _long_destination_skip(source: Path, destination: Path, exc: OSError) -> dict[str, object]:
+    """The skipped entry of a copy whose path in the output folder is longer than the system allows; any other output
+    failure (full disk, no permission) still fails the extraction."""
+    if not is_path_too_long(exc):
+        raise exc
+    return {
+        "original_path": str(source),
+        "reason": "destination-path-too-long",
+        "destination_path_length": len(str(destination)),
+        "error": str(exc),
     }
 
 

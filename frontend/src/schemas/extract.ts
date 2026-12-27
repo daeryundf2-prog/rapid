@@ -51,6 +51,14 @@ skipped: {
 evidence_path?: string
 original_path: string
 reason: string
+/**
+ * the system's message for source-unreadable and destination-path-too-long
+ */
+error?: string
+/**
+ * destination-path-too-long: characters of the copy's path in the output folder
+ */
+destination_path_length?: number
 }[]
 /**
  * Run stage reuse binding a --resume run must match: evidence identity digest, input fingerprint, stage options digest

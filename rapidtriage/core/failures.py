@@ -169,6 +169,11 @@ def _missing_path_code(exc: OSError) -> str:
     return DRIVE_MISSING if anchor and not os.path.exists(anchor) else PATH_MISSING
 
 
+def is_path_too_long(exc: OSError) -> bool:
+    """Whether the system refused ``exc``'s path for its length (ENAMETOOLONG, Windows MAX_PATH)."""
+    return _os_error_code(exc) == PATH_TOO_LONG
+
+
 def _os_error_code(exc: OSError) -> str | None:
     code = _WINERROR_CODES.get(getattr(exc, "winerror", None)) or _ERRNO_CODES.get(exc.errno)
     if code is not None:

@@ -1,5 +1,6 @@
 from __future__ import annotations
 
+import errno
 import json
 import os
 import tempfile
@@ -10,6 +11,7 @@ from unittest.mock import patch
 from rapidtriage.cli import main
 from rapidtriage.core import extract_zip
 from rapidtriage.core.extract import ExtractError, run_extract
+from rapidtriage.core.schema_validation import load_schema, validate
 
 
 class RapidTriageExtractContractTests(unittest.TestCase):
@@ -70,6 +72,42 @@ class RapidTriageExtractContractTests(unittest.TestCase):
                 with self.assertRaisesRegex(OSError, "output failed"):
                     run_extract(root / "files.json", out, payload=payload, overwrite=True)
             self.assertEqual(sorted(p.name for p in out.iterdir()), ["a.bin", "b.bin", "c.bin"])
+
+    def test_copy_whose_output_path_is_too_long_is_skipped_and_the_rest_copied(self) -> None:
+        with tempfile.TemporaryDirectory() as tmp_dir:
+            root = Path(tmp_dir).resolve()
+            (root / "deep").mkdir()
+            paths = [root / "a.txt", root / "deep" / "far.txt", root / "deep" / "near.txt"]
+            for path in paths:
+                path.write_text(path.name, encoding="utf-8")
+            payload = {"command": "files", "root": str(root), "candidates": [{"path": str(p)} for p in paths]}
+            out = root / "export"
+            far, near = out / "deep" / "far.txt", out / "deep" / "near.txt"
+            original_is_symlink, original_replace = Path.is_symlink, Path.replace
+
+            def is_symlink(path):
+                if path == far:
+                    raise OSError(errno.ENAMETOOLONG, "File name too long", str(path))
+                return original_is_symlink(path)
+
+            def replace(path, target):
+                if Path(target) == near:
+                    raise OSError(errno.ENAMETOOLONG, "File name too long", str(target))
+                return original_replace(path, target)
+
+            with patch.object(Path, "is_symlink", is_symlink), patch.object(Path, "replace", replace):
+                manifest = run_extract(root / "files.json", out, payload=payload)
+            self.assertEqual([entry["relative_path"] for entry in manifest["entries"]], ["a.txt"])
+            self.assertEqual(
+                [(entry["original_path"], entry["reason"], entry["destination_path_length"]) for entry in manifest["skipped"]],
+                [(str(paths[1]), "destination-path-too-long", len(str(far))),
+                 (str(paths[2]), "destination-path-too-long", len(str(near)))],
+            )
+            self.assertEqual(sorted(p.name for p in (out / "deep").iterdir()), [])
+            validate(json.loads(json.dumps(manifest)), load_schema("extract.schema.json"))
+            with patch.object(Path, "replace", side_effect=OSError(errno.ENOSPC, "No space left on device")):
+                with self.assertRaisesRegex(OSError, "No space left"):
+                    run_extract(root / "files.json", root / "export-full", payload=payload)
 
     def test_zip_member_names_of_two_undecodable_names_differ(self) -> None:
         # Two Linux names with undecodable bytes that read the same as plain text, and a file really called that.

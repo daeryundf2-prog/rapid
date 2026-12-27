@@ -104,6 +104,7 @@ SKIP_REASON_LABELS = {
     "missing": "원본 파일 없음",
     "destination-exists": "대상 파일이 이미 있음",
     "destination-outside-output-dir": "대상 경로가 산출물 폴더 밖",
+    "destination-path-too-long": "복사본 경로가 너무 김",
     "secret-redacted": "비밀 값이라 추출하지 않음",
 }
 TIME_ORIGIN_LABELS = {
