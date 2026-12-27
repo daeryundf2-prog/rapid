@@ -1,5 +1,5 @@
 {
- "version": "a256a771b1fd5c65",
+ "version": "6dda0e5d87b306d2",
  "families": [
   {
    "id": "sam-account",
@@ -19390,7 +19390,7 @@
     "https://pds-ppi.igpp.ucla.edu/volume/PV01_0001/SOFTWARE/SOURCE/ZIP_WARE/APPNOTE.TXT",
     "https://host-aws.elcomsoft.com/presentations/20190504_forensic_anlysis_cryptocontainers_en.pdf"
    ],
-   "version": 1,
+   "version": 2,
    "status": "provisional",
    "params": {
     "window_hours": 24
@@ -19516,7 +19516,7 @@
     "https://pds-ppi.igpp.ucla.edu/volume/PV01_0001/SOFTWARE/SOURCE/ZIP_WARE/APPNOTE.TXT",
     "https://host-aws.elcomsoft.com/presentations/20190504_forensic_anlysis_cryptocontainers_en.pdf"
    ],
-   "version": 1,
+   "version": 2,
    "status": "verified",
    "params": {
     "slack_hours": 24
@@ -20150,7 +20150,7 @@
     "https://learn.microsoft.com/en-us/windows/win32/stg/implementing-the-summary-information-property-set",
     "https://api-reference.pdf-tools.com/pdfsdk/1.20/dotnet/html/T_PdfTools_Pdf_Metadata.htm"
    ],
-   "version": 2,
+   "version": 3,
    "status": "verified",
    "params": {
     "max_gap_hours": 24
@@ -21262,7 +21262,7 @@
     "https://exiftool.org/forum/index.php?msg=85494",
     "https://exiftool.org/TagNames/Composite.html"
    ],
-   "version": 1,
+   "version": 2,
    "status": "verified",
    "params": {
     "tz_offset_hours": 9,
@@ -21281,7 +21281,7 @@
     "https://exiftool.org/forum/index.php?msg=85494",
     "https://exiftool.org/TagNames/Composite.html"
    ],
-   "version": 1,
+   "version": 2,
    "status": "verified",
    "params": {
     "tz_offset_hours": 9,
@@ -22488,7 +22488,7 @@
     "https://www.it-connect.tech/windows-forensics-usb-history/",
     "https://hackmd.io/@M4shl3/USB-Forensics"
    ],
-   "version": 2,
+   "version": 3,
    "status": "provisional",
    "params": {
     "exclude_terms": [

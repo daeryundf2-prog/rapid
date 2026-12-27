@@ -429,7 +429,7 @@ rules:
   - https://exiftool.org/TagNames/EXIF.html
   - https://exiftool.org/forum/index.php?msg=85494
   - https://exiftool.org/TagNames/Composite.html
-  version: 1
+  version: 2
   status: verified
   params:
     tz_offset_hours: 9
@@ -441,7 +441,7 @@ rules:
   rationale_ko: '촬영 시각이 파일 수정 시각보다 하루 넘게 늦거나 기준 연도 이전: 날조.'
   false_positive_ko: 카메라 시계 오설정.
   sources: *id001
-  version: 1
+  version: 2
   status: verified
   params:
     tz_offset_hours: 9
