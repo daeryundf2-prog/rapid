@@ -2,7 +2,7 @@
 
 ## Required Checks
 
-- Run `python -m unittest discover -s tests`.
+- Run `python scripts/run-tests.py` (all tests; `python -m unittest discover -s tests` leaves out those written for pytest).
 - Run `python -m compileall -q rapidtriage`.
 - Run `python -m ruff check rapidtriage tests scripts`.
 - Run `python -m vulture rapidtriage tests scripts --min-confidence 80`.

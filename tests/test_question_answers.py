@@ -98,7 +98,9 @@ def image_run(tmp_path_factory: pytest.TempPathFactory) -> Run:
     )
     image = folder / "kim.dd"
     gen.build_disk_image(image, bulk_files=2, bulk_dirs=1, builder=volume)
-    run_triage_mode(image, mode="fraud", output_dir=folder / "out")
+    # WHY: format: the rows below are those of the built-in reader; an installed Sleuth Kit would be used instead of it.
+    with patch.dict(os.environ, {"PATH": ""}):
+        run_triage_mode(image, mode="fraud", output_dir=folder / "out")
     return Run(folder / "out")
 
 
@@ -225,7 +227,7 @@ def test_written_documents_and_mail_come_before_text_and_log_files() -> None:
 def test_an_image_that_could_not_be_copied_whole_is_never_reported_as_complete(tmp_path: Path) -> None:
     image = tmp_path / "kim.dd"
     gen.build_disk_image(image, bulk_files=2, bulk_dirs=1)
-    with patch.dict(os.environ, {"RAPIDTRIAGE_NATIVE_MIN_FREE_GB": "99999999"}):
+    with patch.dict(os.environ, {"RAPIDTRIAGE_NATIVE_MIN_FREE_GB": "99999999", "PATH": ""}):
         summary = run_triage_mode(image, mode="fraud", output_dir=tmp_path / "out")
     assert summary["plan"]["outcome"] == "partial"
     limits = "\n".join(finding.text for finding in collect_disclosures(summary).affecting)
