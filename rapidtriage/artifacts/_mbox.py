@@ -37,7 +37,7 @@ class MboxReader:
     """Messages of an mbox stream, one in memory at a time, each at most ``MBOX_MESSAGE_MAX_BYTES``.
 
     A message ends before a line ``From <text>``; the line break before that line belongs to neither
-    message. Past ``message_limit`` messages the rest is only counted, so ``total`` is always the number
+    message, nor do blank lines right after it. Past ``message_limit`` messages the rest is only counted, so ``total`` is always the number
     of messages in the part of the stream that could be read and ``read`` how many were handed out.
     """
 
@@ -60,12 +60,14 @@ class MboxReader:
                         yield message
                 kept, kept_bytes, size, blank = [], 0, 0, True
                 start = offset + len(line)
+            elif blank and not line.strip():
+                start = offset + len(line)
             else:
+                blank = False
                 if self.read < self._limit and kept_bytes < MBOX_MESSAGE_MAX_BYTES:
                     kept.append(line)
                     kept_bytes += len(line)
                 size += len(line)
-                blank = blank and not line.strip()
             offset += len(line)
             line_start = line.endswith(b"\n")
         if not blank:
