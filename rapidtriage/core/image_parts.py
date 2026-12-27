@@ -15,6 +15,7 @@ import zlib
 from collections.abc import Iterable, Iterator, Sequence
 from dataclasses import dataclass
 from pathlib import Path
+from typing import NamedTuple
 
 LOGGER = logging.getLogger(__name__)
 _LETTERS = "ABCDEFGHIJKLMNOPQRSTUVWXYZ"
@@ -44,8 +45,8 @@ class ImageParts:
     """``found``: every file of the image, in order. ``readable``: those before the first gap.
 
     ``fault`` names (Korean) the files that are missing or not whole; empty for a set without a gap.
-    ``short`` says that all of them are read although the image states more bytes than they have or records something at
-    another place, ``doubt`` that nothing in the image proves the place of the later ones."""
+    ``short`` says that files are read although their content can be wrong: the image states more bytes than they have, or
+    records something at another place. ``doubt`` is a note on a set that can be whole."""
 
     found: tuple[Path, ...]
     readable: tuple[Path, ...]
@@ -63,7 +64,7 @@ class ImageParts:
         else:
             unplaced = "뒤 조각은 원래 위치를 알 수 없어 읽지 않았습니다. " if len(self.readable) < len(self.found) else ""
             effect = f"읽을 수 있는 조각은 {self.readable[-1].name}까지입니다. {unplaced}그 뒤에 있던 파일과 기록은 결과에 없거나 일부만 있습니다."
-        return f"{self.fault} {effect} {WHOLE_SET_NEEDED}"
+        return " ".join(filter(None, (self.fault, effect, WHOLE_SET_NEEDED, self.short)))
 
 
 def _number(path: Path) -> int:
@@ -189,9 +190,20 @@ def ewf_segment_suffixes(selected_suffix: str) -> Iterator[str]:
             yield f".{lead}{high}{low}"
 
 
-def _ewf_descriptor(data: bytes) -> bytes:
-    """``data`` when it is a section descriptor whose closing Adler-32 holds, else nothing."""
-    return data if len(data) > 4 and zlib.adler32(data[:-4]) == int.from_bytes(data[-4:], "little") else b""
+class _Segment(NamedTuple):
+    """How the section list of an EWF segment file ends (:func:`ewf_segment_end`), and what libewf finds in it.
+
+    ``chunks`` is the number of chunks in its tables, ``total`` that of the image (0: not stated here), both of version 1 only.
+    The tables of version 2 state their first chunk: they are ``numbered``."""
+
+    end: str
+    chunks: int = 0
+    total: int = 0
+    numbered: bool = False
+
+
+def _checksum_holds(descriptor: bytes) -> bool:
+    return len(descriptor) > 4 and zlib.adler32(descriptor[:-4]) == int.from_bytes(descriptor[-4:], "little")
 
 
 def ewf_segment_end(path: Path, *, max_sections: int | None = None) -> str:
@@ -199,35 +211,63 @@ def ewf_segment_end(path: Path, *, max_sections: int | None = None) -> str:
 
     Empty for a file that is not EWF. Past ``max_sections`` only the last bytes of the file are looked at, and
     ``unknown`` is the answer when they are no last section."""
+    return _ewf_segment(path, max_sections).end
+
+
+def _ewf_segment(path: Path, max_sections: int | None) -> _Segment:
     with path.open("rb") as handle:
         signature = handle.read(8)
         size = handle.seek(0, 2)
         if signature == _EWF2_SIGNATURE:
             handle.seek(max(size - _EWF2_DESCRIPTOR, 0))
-            descriptor = _ewf_descriptor(handle.read(_EWF2_DESCRIPTOR))
-            return _EWF2_KINDS.get(int.from_bytes(descriptor[:4], "little"), "cut")
+            descriptor = handle.read(_EWF2_DESCRIPTOR)
+            end = _EWF2_KINDS.get(int.from_bytes(descriptor[:4], "little"), "cut") if _checksum_holds(descriptor) else "cut"
+            return _Segment(end, numbered=True)
         if signature != _EWF1_SIGNATURE:
-            return ""
-        offset = _EWF1_FILE_HEADER
+            return _Segment("")
+        offset, chunks, total = _EWF1_FILE_HEADER, 0, 0
         for number in itertools.count(1):
             handle.seek(offset)
-            descriptor = _ewf_descriptor(handle.read(_EWF1_DESCRIPTOR))
-            kind, following = struct.unpack_from("<16sQ", descriptor.ljust(_EWF1_DESCRIPTOR, b"\0"))
-            if kind.rstrip(b"\0") in (b"next", b"done"):
-                return kind.rstrip(b"\0").decode()
-            if number > (max_sections or number):
-                return "unknown"
+            descriptor = handle.read(_EWF1_DESCRIPTOR)
+            body = handle.read(8)
+            past = number > (max_sections or number)
+            if not _checksum_holds(descriptor):
+                # WHY: evidence: libewf, too, reads a segment file only up to a section that it cannot read.
+                return _Segment("unknown" if past else "cut", chunks, total)
+            raw_kind, following = struct.unpack_from("<16sQ", descriptor)
+            kind = raw_kind.rstrip(b"\0")
+            if kind in (b"next", b"done"):
+                return _Segment(kind.decode(), chunks, total)
+            if past:
+                return _Segment("unknown", chunks, total)
+            if kind == b"table" and len(body) == 8:
+                chunks += int.from_bytes(body[:4], "little")
+            elif kind in (b"volume", b"disk") and len(body) == 8:
+                total = int.from_bytes(body[4:], "little")
             if following <= offset:
-                return "cut"
+                return _Segment("cut", chunks, total)
             offset = size - _EWF1_DESCRIPTOR if number == max_sections else following
     raise AssertionError("unreachable")
 
 
-def ewf_image_parts(found: Sequence[Path], *, max_sections: int | None = None) -> ImageParts:
-    """The segment files of an E01 or Ex01 image.
+def _ewf_header_number(path: Path) -> int:
+    """The segment number that an EWF file states itself; 0 for a file that is not EWF or cannot be read."""
+    try:
+        with path.open("rb") as handle:
+            header = handle.read(16)
+    except OSError:
+        return 0
+    if len(header) < 16 or header[:8] not in (_EWF1_SIGNATURE, _EWF2_SIGNATURE):
+        return 0
+    return int(struct.unpack_from("<H", header, 9)[0] if header[:8] == _EWF1_SIGNATURE else struct.unpack_from("<I", header, 12)[0])
 
-    The chunk tables of version 1 have no chunk number, so libewf puts those behind an incomplete file too early.
-    Within that file the place is certain: it is still read, as the last one. ``max_sections`` is for the whole set."""
+
+def ewf_image_parts(found: Sequence[Path], *, max_sections: int | None = None) -> ImageParts:
+    """The segment files of an E01 or Ex01 image. ``max_sections`` is for the whole set.
+
+    WHY: evidence: only behind a missing number, and behind a file of version 1 that lacks chunks, are files not read: the chunk tables of
+    that version have no chunk number, so libewf puts those behind the gap too early. Within the file itself the place is certain. When
+    the tables hold every chunk that the image states, no damage of a file moves one. Whatever else is found out is said beside the results."""
     found = tuple(found)
     if max_sections is not None:
         max_sections = max(1, max_sections // max(1, len(found)))
@@ -235,26 +275,48 @@ def ewf_image_parts(found: Sequence[Path], *, max_sections: int | None = None) -
     # WHY: File format: a set starts at .E01, so .raw or .img on one EWF file is a name of its own and not number 8,904 of a set.
     if not found or len(numbers) != len(found) or numbers[0] > 99:
         return ImageParts(found, found)
-    reasons = []
+    reasons, warnings, notes = [], [], []
+    stated = [_ewf_header_number(path) for path in found]
+    if stated != numbers and sorted(stated) == list(range(1, len(found) + 1)):
+        # WHY: evidence: a file can be renamed; the number in its header is the one that the acquisition tool gave it.
+        moved = [path.name for path, number, named in zip(found, stated, numbers, strict=True) if number != named]
+        notes.append(f"파일 이름의 번호가 조각 안에 적힌 번호와 다릅니다: {_listed(iter(moved), len(moved))}. 조각 안에 적힌 번호의 순서로 읽었습니다.")
+        found, numbers = tuple(path for _number, path in sorted(zip(stated, found, strict=True))), sorted(stated)
     absent, count = _missing(numbers, 1)
+    in_place = sum(1 for _ in itertools.takewhile(lambda pair: pair[0] == pair[1], enumerate(numbers, start=1)))
     if count:
         reasons.append(f"이미지 조각이 없습니다: {_listed((_ewf_name(found[0], number) for number in absent), count)}.")
-    in_place = sum(1 for _ in itertools.takewhile(lambda pair: pair[0] == pair[1], enumerate(numbers, start=1)))
-    for index, path in enumerate(found[:in_place]):
-        last = index == len(found) - 1
+    segments: list[_Segment] = []
+    for path in found[:in_place]:
         try:
-            end = ewf_segment_end(path, max_sections=max_sections)
-        except OSError as exc:
-            reasons.append(f"이미지 조각을 읽지 못했습니다: {path.name}({exc.strerror}).")
-            in_place = index
-            break
-        if end == "next" and last:
-            reasons.append(f"이미지 조각이 없습니다: {_ewf_name(path, numbers[index] + 1)}부터.")
-        elif end == "cut" or not last and end in ("done", ""):
-            reasons.append(f"이미지 조각이 온전하지 않습니다: {path.name}.")
-            in_place = index + 1
-            break
-    return ImageParts(found, found[:in_place], " ".join(reasons))
+            segments.append(_ewf_segment(path, max_sections))
+        except Exception as exc:
+            LOGGER.warning("the end of %s could not be checked", path, exc_info=True)
+            segments.append(_Segment("unknown"))
+            why = getattr(exc, "strerror", None) or type(exc).__name__
+            warnings.append(f"이미지 조각이 온전한지 확인하지 못했습니다: {path.name}({why}). 모든 조각을 이어 읽었습니다. {_COMPARE}")
+    total = segments[0].total if segments else 0
+    last = next((index for index, segment in enumerate(segments) if segment.end == "done"), None)
+    whole = bool(total) and sum(segment.chunks for segment in segments[: None if last is None else last + 1]) == total
+    damaged = [index for index, segment in enumerate(segments) if segment.end == "cut" or index < len(found) - 1 and segment.end == ""]
+    if damaged and whole:
+        names = [found[index].name for index in damaged]
+        notes.append(f"이미지 조각의 구역 표지가 손상되었습니다: {_listed(iter(names), len(names))}. 증거 내용은 모두 있어 이어 읽었습니다. {_COMPARE}")
+    elif damaged:
+        first = damaged[0]
+        fault = f"이미지 조각이 온전하지 않습니다: {found[first].name}."
+        if segments[first].numbered:
+            warnings.append(f"{fault} {_CUT_COULD_BE}")
+        else:
+            reasons.append(fault)
+            in_place = first + bool(segments[first].end)
+    if last is not None and last < in_place and last < len(found) - 1 and not count:
+        behind = [path.name for path in found[last + 1 :]]
+        text = f"{found[last].name}에 이미지의 마지막 조각이라고 적혀 있는데 조각이 더 있습니다: {_listed(iter(behind), len(behind))}."
+        (notes if whole else warnings).append(text if whole else f"{text} {_CUT_COULD_BE}")
+    elif segments and in_place == len(found) and segments[-1].end == "next":
+        reasons.append(f"이미지 조각이 없습니다: {_ewf_name(found[-1], numbers[-1] + 1)}부터.")
+    return ImageParts(found, found[:in_place], " ".join(reasons), " ".join(warnings), " ".join(notes))
 
 
 def _ewf_name(sibling: Path, number: int) -> str:

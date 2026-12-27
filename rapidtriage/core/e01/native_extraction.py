@@ -161,7 +161,7 @@ def _extract_e01_native_fallback(
             extract_dir.parent, segments=segments, partition_offset=partition_offset, partition_size=partition_size
         )
     recovered_manifest = {
-        **native_recovered_manifest(extract_dir, result, marked, parts_problem=parts.problem),
+        **native_recovered_manifest(extract_dir, result, marked, parts_problem=parts.problem, parts_doubt=parts.doubt),
         "engine": engine_label,
         # WHY: e01_catalog records the catalog JSONL pass's stats (files/bytes/errors/seconds) when
         # written, else {"written": False, "reason": ...}, for the recovered-root manifest's provenance.

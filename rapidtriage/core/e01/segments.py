@@ -51,7 +51,7 @@ def build_e01_segment_set_profile(source_path: Path) -> dict[str, object]:
     segments = discover_e01_segments(source_path)
     numbers = [number for path in segments if (number := ewf_segment_number(path)) is not None]
     checked = ewf_image_parts(segments, max_sections=QUICK_LOOK_SECTIONS)
-    warnings = [checked.problem] if checked.problem else []
+    warnings = [note for note in (checked.problem, checked.doubt) if note]
     acquisition_errors = acquisition_error_facts(segments, max_sections=QUICK_LOOK_SECTIONS)
     if source_path.resolve() != segments[0].resolve():
         warnings.append(f"Selected segment is not the first discovered EWF segment: first={segments[0].name}")

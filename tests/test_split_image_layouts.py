@@ -113,7 +113,7 @@ class LayoutCase(unittest.TestCase):
     def read(self, source: Path) -> tuple[bytes, str]:
         try:
             with open_image_media(source) as (handle, _kind):
-                return handle.read(), handle.parts_problem
+                return handle.read(), handle.parts_problem or handle.parts_doubt
         except NativeImageError as exc:
             return b"", str(exc)
 

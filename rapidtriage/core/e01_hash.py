@@ -57,8 +57,8 @@ def compute_ewf_media_hash(
     """
     if pyewf is None:
         return _media_hash_unavailable("pyewf is not installed; cannot decode the EWF media stream")
-    if problem := ewf_image_parts(segment_paths).problem:
-        return _media_hash_unavailable(f"매체 해시를 계산하지 못했습니다. {problem}")
+    if (parts := ewf_image_parts(segment_paths)).fault:
+        return _media_hash_unavailable(f"매체 해시를 계산하지 못했습니다. {parts.problem}")
     try:
         handle = pyewf.handle()
         handle.open([str(path) for path in segment_paths])
