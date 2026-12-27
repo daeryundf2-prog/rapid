@@ -160,11 +160,15 @@ def test_backup_of_a_database_that_is_no_case_db_is_refused_unchanged(tmp_path: 
             shutil.copy(tmp_path / "live.db-wal", tmp_path / "evidence.db-wal")
     seized = {path.name: path.read_bytes() for path in tmp_path.glob("evidence.db*")}
 
-    with pytest.raises(backup.BackupError, match="unversioned database"):
+    with pytest.raises(backup.BackupError, match="unversioned database") as refused:
         backup.build_case_backup(database_path=evidence, output_dir=tmp_path / "b")
 
     assert {name: (tmp_path / name).read_bytes() for name in seized} == seized
     assert not (tmp_path / "b").exists()
+    # The refusal names the WAL index SQLite wrote beside the evidence, instead of saying no file changed.
+    shm_created = "evidence.db-shm" not in seized and (tmp_path / "evidence.db-shm").exists()
+    assert ("evidence.db-shm" in str(refused.value)) is shm_created
+    assert ("파일은 바꾸지 않았습니다" in str(refused.value)) is not shm_created
 
 
 @pytest.mark.skipif(os.name == "nt" or os.geteuid() == 0, reason="needs POSIX folder permissions that bind the user")
