@@ -1242,6 +1242,9 @@
   `key_sha256`; it was empty.
 - A user timer in a home that starts a system-wide user unit (`/usr/lib/systemd/user`, `/etc/systemd/user`) shows
   that unit's command in `exec_start`, as systemd's user manager joins both places; a unit of the home still wins.
+- A FSEvents log whose gzip stream is damaged before its first page is `damaged-compression` with no records, and
+  one that unpacks to no FSEvents pages is `unrecognized-content`; neither offers text found in its compressed
+  bytes as paths or strings.
 - What is not known is no longer shown as known. Event records of a log with a damaged file signature are
   `활성 여부 미상` in the timeline and the report, not recovered or inactive records. The viewer shows a file
   with a very long path with the times of the evidence, not with the time its copy was recovered. A deleted

@@ -369,5 +369,17 @@ class UserTimerScopeTests(_Evidence):
         self.assertEqual(len(self.rows("linux-systemd-service")), 3)
 
 
+class FsEventsDamagedGzipTests(_Evidence):
+    """H8-17: a damaged gzip FSEvents log says so and offers no strings of its compressed bytes."""
+
+    def test_damaged_deflate_stream(self) -> None:
+        write(self.root / "System/Library/.keep", "")
+        raw = gzip.compress(fsevents_page(b"2SLD", [("Users/alice/Desktop/plan.docx", 1000, 0x00800001)]) * 50, mtime=0)
+        write(self.root / ".fseventsd/0000000000003000", raw[:10] + bytes([raw[10] ^ 0xFF]) + raw[11:])
+        [row] = [row.details for row in MacOsSystemArtifactsProvider().collect(self.root) if row.artifact_type == "macos-fsevents-file"]
+        self.assertEqual((row["fsevents_status"], row["fsevents_record_count"]), ("damaged-compression", 0))
+        self.assertEqual((row["string_samples"], row["path_candidates"]), ([], []))
+
+
 if __name__ == "__main__":
     unittest.main()

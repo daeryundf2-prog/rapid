@@ -53,14 +53,16 @@ def decode_fsevents(data: bytes, *, limit: int) -> tuple[dict[str, object], list
     """Summary fields of a gzip-compressed log and its first paths; None when ``data`` is not one.
 
     A record says that a path changed in a way (its flags) after the record with the next lower event identifier;
-    it holds no time."""
+    it holds no time. A log that does not unpack to pages has no records and no paths: text in compressed bytes is
+    chance, not evidence."""
     if data[:2] != b"\x1f\x8b":
         return None
     blob, error = unpacked_prefix(gzip.GzipFile(fileobj=io.BytesIO(data)), limit + 1)
     status = "damaged-compression" if error else "size-limit" if len(blob) > limit else "parsed"
     blob = blob[:limit]
     if blob[:4] not in RECORD_TAILS and blob[1:4] != b"SLD":
-        return None
+        status = "damaged-compression" if error else "unrecognized-content"
+        blob = b""
     counts: Counter[str] = Counter()
     samples: list[dict[str, object]] = []
     paths: dict[str, None] = {}
