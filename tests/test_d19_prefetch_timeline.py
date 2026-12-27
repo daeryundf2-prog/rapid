@@ -32,7 +32,7 @@ def compressed_prefetch_timeline(version: int, first: int, second: int) -> tuple
             paths=[directory + r"\Fixtures\SAMPLE.EXE"],
             run_times=[clock, clock],
             run_count=2,
-            volumes=[(directory, 0x12345678, clock, [])],
+            volumes=[(directory, 0x12345678, clock, []), (r"\Device\HarddiskVolume2", 0xABCDEF01, clock, [])],
         )
     )
     struct.pack_into("<QQ", inner, 0x80, PREFETCH_BASE_TICKS + first, PREFETCH_BASE_TICKS + second)
@@ -67,12 +67,18 @@ class CompressedPrefetchRunTimeTests(unittest.TestCase):
                     )
                     self.assertEqual(
                         sorted(event["timestamp"] for event in events),
-                        ["2024-01-01T00:00:00.0000001+00:00", "2024-01-01T00:00:00.0000007+00:00"],
+                        ["2024-01-01T00:00:00+00:00"] * 2 + ["2024-01-01T00:00:00.0000001+00:00", "2024-01-01T00:00:00.0000007+00:00"],
                     )
+
+                    self.assertCountEqual([e["details"]["volume_serial_number"] for e in events if e["timestamp_kind"] == "volume-created"],
+                                          ["12345678", "ABCDEF01"])
 
     def test_same_instant_labels_still_merge(self) -> None:
         _details, events = compressed_prefetch_timeline(30, 7, 7)
-        self.assertEqual([event["timestamp"] for event in events], ["2024-01-01T00:00:00.0000007+00:00"])
+        self.assertCountEqual([(e["timestamp_kind"], e["timestamp"]) for e in events], [
+            ("run-1", "2024-01-01T00:00:00.0000007+00:00"),
+            ("volume-created", "2024-01-01T00:00:00+00:00"), ("volume-created", "2024-01-01T00:00:00+00:00"),
+        ])
 
 
 if __name__ == "__main__":
