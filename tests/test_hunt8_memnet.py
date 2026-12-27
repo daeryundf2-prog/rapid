@@ -8,7 +8,11 @@ import tempfile
 import unittest
 from pathlib import Path
 
-from rapidtriage.artifacts.memory.volatility import collect_volatility_output, infer_plugin, normalize_row
+from rapidtriage.artifacts.memory.volatility import (
+    collect_volatility_output,
+    infer_plugin,
+    normalize_row,
+)
 from rapidtriage.core.timeline.detail_events import iter_artifact_detail_events
 
 
@@ -94,7 +98,9 @@ class MinidumpStreamPastEndTests(unittest.TestCase):
     def test_header_time_and_pid_survive_an_exception_stream_past_eof(self) -> None:
         import struct
 
-        from rapidtriage.artifacts.memory.dump_record import collect_memory_dump_indicators
+        from rapidtriage.artifacts.memory.dump_record import (
+            collect_memory_dump_indicators,
+        )
 
         streams = [(15, 24, 0x40), (6, 168, 0x10000)]
         data = bytearray(struct.pack("<4sIIIIIQ", b"MDMP", 0xA793, len(streams), 0x20, 0, 1_700_000_000, 0))
@@ -119,7 +125,9 @@ class UnreadableMemoryDumpTests(unittest.TestCase):
 
     @unittest.skipIf(not hasattr(os, "geteuid") or os.geteuid() == 0, "root reads a mode-000 file")
     def test_unopenable_dump_is_an_unreadable_source_row(self) -> None:
-        from rapidtriage.artifacts.memory.dump_record import collect_memory_dump_indicators
+        from rapidtriage.artifacts.memory.dump_record import (
+            collect_memory_dump_indicators,
+        )
 
         with tempfile.TemporaryDirectory() as tmp:
             path = Path(tmp) / "memdump.raw"
@@ -138,7 +146,9 @@ class UnreadableMemoryDumpTests(unittest.TestCase):
         from unittest.mock import patch
 
         from rapidtriage.artifacts.memory import dump_scan
-        from rapidtriage.artifacts.memory.dump_record import collect_memory_dump_indicators
+        from rapidtriage.artifacts.memory.dump_record import (
+            collect_memory_dump_indicators,
+        )
 
         with tempfile.TemporaryDirectory() as tmp:
             path = Path(tmp) / "memdump.raw"
@@ -218,7 +228,10 @@ class TextFeedLineTests(unittest.TestCase):
     """HM-09: CIDR, hosts-file and commented lines of a text TI feed are read as what they hold."""
 
     def test_range_hosts_line_and_comment(self) -> None:
-        from rapidtriage.core.indicators.ti_feeds import load_ti_feeds, lookup_ti_enrichment
+        from rapidtriage.core.indicators.ti_feeds import (
+            load_ti_feeds,
+            lookup_ti_enrichment,
+        )
 
         with tempfile.TemporaryDirectory() as tmp:
             feed = Path(tmp) / "feed.txt"
@@ -244,7 +257,10 @@ class DuplicateFeedValueTests(unittest.TestCase):
     """HM-10: a value in two feeds keeps both listings and says that they disagree."""
 
     def test_second_feed_does_not_replace_the_first(self) -> None:
-        from rapidtriage.core.indicators.ti_feeds import load_ti_feeds, lookup_ti_enrichment
+        from rapidtriage.core.indicators.ti_feeds import (
+            load_ti_feeds,
+            lookup_ti_enrichment,
+        )
 
         with tempfile.TemporaryDirectory() as tmp:
             root = Path(tmp)
@@ -340,7 +356,11 @@ class ApacheEscapedQuoteTests(unittest.TestCase):
     """HM-15: an escaped quote inside a quoted Apache field does not end it."""
 
     def test_user_agent_with_escaped_quotes_is_whole(self) -> None:
-        from rapidtriage.artifacts.windows.system.web_logs import normalized_request_uri, parse_apache_combined_line, web_request_risk_flags
+        from rapidtriage.artifacts.windows.system.web_logs import (
+            normalized_request_uri,
+            parse_apache_combined_line,
+            web_request_risk_flags,
+        )
 
         user_agent = 'Mozilla/5.0 \\"x\\" () { :; }; /bin/bash -c powershell whoami \\\\'
         line = f'203.0.113.9 - - [01/Mar/2024:10:00:00 +0900] "GET /index.php HTTP/1.1" 200 512 "https://ref.example/\\"q" "{user_agent}"'
