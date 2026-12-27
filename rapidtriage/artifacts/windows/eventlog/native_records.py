@@ -17,7 +17,6 @@ from ..._shared import (
     counter_items,
     file_hashes,
     mapping_field,
-    read_u16,
     read_u64,
     stable_json_sha256_lossy,
 )
@@ -160,7 +159,7 @@ def collect_native_evtx_events(
             source_hashes = file_hashes(path)
             file_header = native_evtx_file_header(blob)
             if file_header["signature_valid"]:
-                declared_chunks = read_u16(blob, 42)
+                declared_chunks = int(file_header["chunk_count"])
                 declared_end = EVTX_FILE_HEADER_SIZE + declared_chunks * EVTX_CHUNK_SIZE
                 counters["declared_chunk_count"] = declared_chunks
                 counters["declared_end_offset"] = declared_end
@@ -197,9 +196,11 @@ def collect_native_evtx_events(
                 if first < declared_chunks:
                     walked_active_chunks.add(first)
                 yield from _native_chunk_rows(context, first, second, native_decoder)
-            missing_chunks = [index for index in range(declared_chunks) if index not in walked_active_chunks]
-            counters["missing_declared_chunk_count"] = len(missing_chunks)
-            counters["first_missing_declared_chunk_index"] = missing_chunks[0] if missing_chunks else -1
+            # A damaged header can declare billions of chunks: count without listing them.
+            counters["missing_declared_chunk_count"] = declared_chunks - len(walked_active_chunks)
+            counters["first_missing_declared_chunk_index"] = next(
+                (index for index in range(min(declared_chunks, len(walked_active_chunks) + 1)) if index not in walked_active_chunks), -1
+            )
     except OSError:
         return
 
