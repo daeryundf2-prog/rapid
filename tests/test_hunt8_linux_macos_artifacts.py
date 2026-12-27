@@ -282,5 +282,16 @@ class DropInProvenanceTests(_Evidence):
         self.assertEqual(len(row["drop_in_sha256"]), len(row["drop_in_files"]))
 
 
+class EmptyShellAccountTests(_Evidence):
+    """H8-11: a system account with an empty shell field (/bin/sh) can log on and is listed."""
+
+    def test_daemon_with_empty_shell(self) -> None:
+        write(self.root / "etc/passwd", "root:x:0:0:root:/root:/bin/bash\ndaemon:x:1:1:daemon:/usr/sbin:\ngames:x:5:60:games:/usr/games:/usr/sbin/nologin\n")
+        write(self.root / "etc/shadow", "root:!:19000::::::\ndaemon:$6$salt$abcdefghijklmnop:19000::::::\ngames:*:19000::::::\n")
+        users = {row["user"]: row for row in self.rows("linux-user-profile")}
+        self.assertEqual(sorted(users), ["daemon", "root"])
+        self.assertIn("interactive-shell", users["daemon"]["risk_flags"])
+
+
 if __name__ == "__main__":
     unittest.main()

@@ -205,8 +205,9 @@ def collect_linux_users(root: Path) -> Iterable[ArtifactRecord]:
         if len(parts) < 7:
             continue
         user, password, uid, gid, gecos, home, shell = parts[:7]
-        # WHY: a system account that can log on or holds uid 0 is evidence of tampering, not noise.
-        if user.lower() in SKIP_USERS and uid != "0" and not is_login_shell(shell):
+        # WHY: a system account that can log on or holds uid 0 is evidence of tampering, not noise. An empty shell field
+        # is /bin/sh (passwd(5)), a shell that logs on.
+        if user.lower() in SKIP_USERS and uid != "0" and not is_login_shell(shell or "/bin/sh"):
             continue
         yield linux_user_record(
             user,
