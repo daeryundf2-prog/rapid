@@ -20,6 +20,7 @@ from .ti_policy import (
 from .tokens import (
     HASH_RE,
     URL_RE,
+    classify_indicator,
     domain_indicator_status,
     hash_type,
     indicator_compare_key,
@@ -53,6 +54,8 @@ def load_ti_feeds(paths: Sequence[Path]) -> tuple[dict[tuple[str, str], dict[str
             "indicator_count": 0,
             "skipped_value_count": 0,
             "skipped_value_samples": [],
+            "skipped_range_count": 0,
+            "skipped_range_samples": [],
             "local_only": True,
             "commercial_gap_ids": [IOC_TI_GAP_ID],
             "validation_status": "analyst-feed-provenance-review-required",
@@ -71,6 +74,15 @@ def load_ti_feeds(paths: Sequence[Path]) -> tuple[dict[tuple[str, str], dict[str
                     samples.append(raw_value.strip()[:200])
                 continue
             indicator_type, value = usable
+            if indicator_type == "cidr" and not is_global_range(value):
+                # WHY: block lists such as FireHOL level1 list the bogon ranges (10.0.0.0/8, 192.168.0.0/16, …) next to
+                # attacker networks; loaded, every private address of the evidence would be a high-severity TI hit.
+                feed_source["skipped_range_count"] = int(feed_source["skipped_range_count"]) + 1
+                samples = feed_source["skipped_range_samples"]
+                if isinstance(samples, list) and len(samples) < 5:
+                    samples.append(value)
+                feed_source["skipped_range_note"] = SKIPPED_RANGE_NOTE
+                continue
             feed_source["indicator_count"] = int(feed_source["indicator_count"]) + 1
             feed_row = build_ti_feed_row(
                 row,
@@ -188,13 +200,36 @@ def lookup_ti_enrichment(
         host = urlparse(value).hostname
         if host:
             keys.append(("domain", host.lower(), "url-host-domain"))
-    if indicator_type == "ip":
+    if indicator_type == "ip" and classify_indicator("ip", value) == "global":
+        # WHY: like rules, a range never matches a private, reserved or other non-global address.
         keys.extend(("cidr", network, "cidr-range") for network in enclosing_networks(value))
     for feed_type, feed_value, matched_on in keys:
         key = (feed_type, feed_value)
         if key in enrichment:
             return {**dict(enrichment[key]), "matched_on": matched_on}
     return None
+
+
+# WHY: IANA special-purpose address registries (RFC 6890) and multicast/reserved space: no global host lives here.
+NON_GLOBAL_NETWORKS = tuple(
+    ipaddress.ip_network(value)
+    for value in (
+        "0.0.0.0/8", "10.0.0.0/8", "100.64.0.0/10", "127.0.0.0/8", "169.254.0.0/16", "172.16.0.0/12", "192.0.0.0/24",
+        "192.0.2.0/24", "192.88.99.0/24", "192.168.0.0/16", "198.18.0.0/15", "198.51.100.0/24", "203.0.113.0/24",
+        "224.0.0.0/3", "::/127", "::ffff:0:0/96", "64:ff9b:1::/48", "100::/64", "2001::/23", "2001:db8::/32",
+        "fc00::/7", "fe80::/10", "ff00::/8",
+    )
+)
+SKIPPED_RANGE_NOTE = (
+    "An address range that holds private, reserved or other non-global addresses is not loaded: it would make every "
+    "such address of the evidence a TI hit. Addresses listed one by one are loaded."
+)
+
+
+def is_global_range(value: str) -> bool:
+    """Whether the network ``value`` holds no private, reserved or other non-global address."""
+    network = ipaddress.ip_network(value)
+    return not any(network.overlaps(special) for special in NON_GLOBAL_NETWORKS if special.version == network.version)
 
 
 def enclosing_networks(value: str) -> Iterator[str]:

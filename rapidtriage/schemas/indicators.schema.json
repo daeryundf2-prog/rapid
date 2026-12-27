@@ -290,6 +290,18 @@
               "type": "string"
             }
           },
+          "skipped_range_count": {
+            "type": "integer"
+          },
+          "skipped_range_samples": {
+            "type": "array",
+            "items": {
+              "type": "string"
+            }
+          },
+          "skipped_range_note": {
+            "type": "string"
+          },
           "local_only": {
             "type": "boolean"
           },

@@ -1321,6 +1321,10 @@
   `<field>_timezone`, else the zone the timeline gives the field). A mail `Date` without a zone, an installation
   date or a USB connection time of unknown zone is no longer compared as UTC, which matched or missed a dated rule
   by up to 14 hours; the row's next time of known zone is used, and a row with none does not match.
+- A TI feed address range that holds private, reserved or other non-global addresses (the bogons `10.0.0.0/8`,
+  `172.16.0.0/12` and `192.168.0.0/16` that FireHOL level1 lists next to attacker networks, or `0.0.0.0/0`) is
+  not loaded and is counted in the feed source's `skipped_range_count` with samples and a note, and a range never
+  matches a non-global address. Every private address of the evidence was a high-severity TI hit.
 - What is not known is no longer shown as known. Event records of a log with a damaged file signature are
   `활성 여부 미상` in the timeline and the report, not recovered or inactive records. The viewer shows a file
   with a very long path with the times of the evidence, not with the time its copy was recovered. A deleted

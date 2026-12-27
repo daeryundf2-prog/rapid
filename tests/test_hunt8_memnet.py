@@ -222,15 +222,15 @@ class TextFeedLineTests(unittest.TestCase):
 
         with tempfile.TemporaryDirectory() as tmp:
             feed = Path(tmp) / "feed.txt"
-            feed.write_text("203.0.113.0/24\n0.0.0.0 evil-hosts.example other-hosts.example\nc2.example # cobalt strike\nhttps://evil.example/a#frag\nnot a host\n")
+            feed.write_text("45.33.32.0/24\n0.0.0.0 evil-hosts.example other-hosts.example\nc2.example # cobalt strike\nhttps://evil.example/a#frag\nnot a host\n")
             feeds, (source,) = load_ti_feeds([feed])
 
         def matched_on(kind: str, value: str) -> str | None:
             hit = lookup_ti_enrichment({"type": kind, "value": value}, feeds)
             return None if hit is None else str(hit["matched_on"])
 
-        self.assertEqual(matched_on("ip", "203.0.113.9"), "cidr-range")
-        self.assertIsNone(matched_on("ip", "203.0.114.9"))
+        self.assertEqual(matched_on("ip", "45.33.32.156"), "cidr-range")
+        self.assertIsNone(matched_on("ip", "45.33.33.156"))
         for name in ("evil-hosts.example", "other-hosts.example", "c2.example"):
             with self.subTest(name=name):
                 self.assertEqual(matched_on("domain", name), "exact")

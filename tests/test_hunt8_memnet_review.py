@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 import json
+import tempfile
 import unittest
 from pathlib import Path
 
@@ -44,6 +45,49 @@ class RuleDateZoneTests(unittest.TestCase):
         offset = {"timestamp": "2024-03-01T23:30:00", "timestamp_timezone": "+09:00"}
         self.assertEqual(self.matched("custom-row", offset, {"before": "2024-03-01T15:00:00+00:00"}), ["dated", "undated"])
         self.assertEqual(self.matched("custom-row", {"timestamp": "2024-03-01T23:30:00"}, {"on": "2024-03-01"}), ["dated", "undated"])
+
+
+class TextFeedRangeTests(unittest.TestCase):
+    """R-3a: a feed range never makes a private, reserved or other non-global address a TI hit."""
+
+    def test_bogon_ranges_are_skipped_and_disclosed(self) -> None:
+        from rapidtriage.core.indicators.ti_feeds import (
+            load_ti_feeds,
+            lookup_ti_enrichment,
+        )
+
+        with tempfile.TemporaryDirectory() as tmp:
+            feed = Path(tmp) / "firehol_level1.netset"
+            feed.write_text("10.0.0.0/8\n172.16.0.0/12\n192.168.0.0/16\n0.0.0.0/0\nfc00::/7\n45.33.32.0/24\n10.1.2.3\n")
+            feeds, (source,) = load_ti_feeds([feed])
+
+        def matched_on(value: str) -> str | None:
+            hit = lookup_ti_enrichment({"type": "ip", "value": value}, feeds)
+            return None if hit is None else str(hit["matched_on"])
+
+        for value in ("192.168.1.10", "10.9.9.9", "172.16.0.5", "fd00::5", "8.8.8.8"):
+            with self.subTest(value=value):
+                self.assertIsNone(matched_on(value))
+        self.assertEqual(matched_on("45.33.32.156"), "cidr-range")
+        # An address listed by itself is kept: the analyst named that host.
+        self.assertEqual(matched_on("10.1.2.3"), "exact")
+        self.assertEqual((source["indicator_count"], source["skipped_range_count"]), (2, 5))
+        self.assertEqual(source["skipped_range_samples"], ["10.0.0.0/8", "172.16.0.0/12", "192.168.0.0/16", "0.0.0.0/0", "fc00::/7"])
+        self.assertIn("not loaded", source["skipped_range_note"])
+
+    def test_range_listed_in_a_csv_feed_does_not_match_a_non_global_address(self) -> None:
+        from rapidtriage.core.indicators.ti_feeds import (
+            load_ti_feeds,
+            lookup_ti_enrichment,
+        )
+
+        with tempfile.TemporaryDirectory() as tmp:
+            feed = Path(tmp) / "a.csv"
+            feed.write_text("value,classification\n100.64.0.0/10,cgnat\n45.0.0.0/8,c2\n")
+            feeds, (source,) = load_ti_feeds([feed])
+        self.assertEqual(source["skipped_range_samples"], ["100.64.0.0/10"])
+        self.assertIsNone(lookup_ti_enrichment({"type": "ip", "value": "100.64.1.1"}, feeds))
+        self.assertEqual(lookup_ti_enrichment({"type": "ip", "value": "45.33.32.156"}, feeds)["classification"], "c2")
 
 
 if __name__ == "__main__":
