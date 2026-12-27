@@ -1106,6 +1106,10 @@
   and the file list counts the folder as unread (`directory-unreadable`) as a first run does.
 - `rapidtriage bundle` into the folder of a finished bundle keeps that bundle until the new one is complete: a
   rebuild that fails part way (full disk) leaves the earlier bundle as it was, and its folder still verifies.
+- adb backups (`.ab`): the row counts of a database member include its `-wal` (and `-journal`) from the same
+  backup when the database is unpacked for the app readers, so a WhatsApp `msgstore.db` with its messages in the WAL
+  no longer reads 0 rows. A count made without a companion that is in the backup names it in
+  `companion_members_not_counted`.
 - Deleted rows read back from the free pages of a browser `History` database say when the reading limits (20 rows,
   20 cells per page, 10 free-list trunks) stopped the recovery: every `sqlite-deleted-record` row carries
   `recovery_limits` with the free pages not examined and the cells not read, and the collection notes say it too.
