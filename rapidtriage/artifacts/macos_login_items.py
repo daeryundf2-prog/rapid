@@ -260,12 +260,19 @@ def bookmark_fields(data: bytes) -> dict[str, object]:
         if not following:
             break
         toc = area + following
-    return _target_fields("/".join(_text(part) for part in tags.get(0x1004) or []), tags.get(0x2002), tags.get(0x2010), tags.get(0x1040), tags.get(0x2013), tags.get(0xF017))
+    path = "/".join(_text(part) for part in tags.get(0x1004) or [])
+    mount = _text(tags.get(0x2002)).rstrip("/")
+    # WHY: format: bookmark tag 0x1004 holds the path components from the file system root, so a target on another
+    # volume already begins with its mount point (Volumes/Tools/Agent.app beside 0x2002 /Volumes/Tools).
+    target = f"/{path.lstrip('/')}" if path else ""
+    if target and mount and target != mount and not target.startswith(f"{mount}/"):
+        target = f"{mount}{target}"
+    return _target_fields(target, tags.get(0x2010), tags.get(0x1040), tags.get(0x2013), tags.get(0xF017))
 
 
-def _target_fields(path: str, mount: object, volume: object, created: object, volume_created: object, name: object) -> dict[str, object]:
+def _target_fields(target_path: str, volume: object, created: object, volume_created: object, name: object) -> dict[str, object]:
     return {
-        "target_path": f"{_text(mount).rstrip('/')}/{path.lstrip('/')}" if path else "",
+        "target_path": target_path,
         "target_name": _text(name),
         "target_created_at": _text(created),
         "volume_name": _text(volume),
@@ -296,4 +303,6 @@ def _alias_fields(data: bytes) -> dict[str, object]:
         position += 4 + length + length % 2
     name, volume = ((tags.get(tag) or b"")[2:].decode("utf-16-be", "replace") for tag in (0x0E, 0x0F))
     path, mount = ((tags.get(tag) or b"").decode("utf-8", "replace") for tag in (0x12, 0x13))
-    return _target_fields(path, mount, volume, _hfs_time(target_created), _hfs_time(volume_created), name)
+    # WHY: format: alias tag 0x12 is the path relative to the volume, so the 0x13 mount point always goes in front.
+    target = f"{mount.rstrip('/')}/{path.lstrip('/')}" if path else ""
+    return _target_fields(target, volume, _hfs_time(target_created), _hfs_time(volume_created), name)

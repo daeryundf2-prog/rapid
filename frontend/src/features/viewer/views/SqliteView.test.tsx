@@ -107,6 +107,15 @@ describe("SqliteView", () => {
     expect(calls.at(-1)?.url.searchParams.get("offset")).toBe("0");
   });
 
+  it("says how many columns the table has when only the first ones are shown", async () => {
+    installFetch({ "source-sqlite-table": (url: URL) => ({ ...tablePage(url), column_count: 26 }) });
+    render(<SqliteView runId="r1" preview={sqlitePreview()} />);
+    await waitFor(() => expect(screen.getByText("메시지 1")).toBeTruthy());
+    expect(screen.getByTestId("sqlite-columns-truncated").textContent).toBe(
+      "열 26개 중 앞 2개만 표시합니다.",
+    );
+  });
+
   it("says which WAL frames SQLite would not apply", async () => {
     const show = async (wal: object) => {
       installFetch({

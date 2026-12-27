@@ -12,6 +12,7 @@ from pathlib import Path
 
 from ...core.models import ArtifactRecord
 from .._coverage import isolated_rows, unreadable_path_record
+from .._mbox import MESSAGE_PARSE_ERRORS
 from ..email_pst import (
     HEADER_POLICY,
     base_details,
@@ -188,35 +189,44 @@ class EmailClientsProvider:
             action()
         except Exception as exc:  # one unreadable source never stops the client
             run.sources.append({"path": str(path), "format": source_format, "status": "parse-error"})
-            run.errors.append(
-                ArtifactRecord(
-                    provider=self.name,
-                    artifact_type="email-client-parse-error",
-                    path=str(path),
-                    supported=True,
-                    details={
-                        **self._attribution(run, account="", store=path, recovery_method="none"),
-                        "source_path": str(path),
-                        "source_format": source_format,
-                        "parser_error": True,
-                        "coverage_status": "parser-error",
-                        "error_type": type(exc).__name__,
-                        "error": str(exc)[:500],
-                        "reason_ko": f"{CLIENT_LABELS_KO[run.client]} 원본({path.name})을 읽지 못해 건너뜀({type(exc).__name__}); 나머지는 계속 처리",
-                        "timestamp": "",
-                        "timestamp_source": "none-parse-error",
-                    },
-                )
-            )
+            run.errors.append(self._parse_error(
+                run, path, source_format, exc,
+                f"{CLIENT_LABELS_KO[run.client]} 원본({path.name})을 읽지 못해 건너뜀({type(exc).__name__}); 나머지는 계속 처리",
+            ))
 
-    def _add(self, run: _ClientRun, record: ArtifactRecord) -> None:
-        run.rows.append(ArtifactRecord(provider=self.name, artifact_type=record.artifact_type, path=record.path,
-                                       supported=True, details=record.details))
+    def _parse_error(self, run: _ClientRun, path: Path, source_format: str, exc: BaseException, reason_ko: str,
+                     **extra: object) -> ArtifactRecord:
+        return ArtifactRecord(
+            provider=self.name,
+            artifact_type="email-client-parse-error",
+            path=str(path),
+            supported=True,
+            details={
+                **self._attribution(run, account="", store=path, recovery_method="none"),
+                "source_path": str(path),
+                "source_format": source_format,
+                **extra,
+                "parser_error": True,
+                "coverage_status": "parser-error",
+                "error_type": type(exc).__name__,
+                "error": str(exc)[:500],
+                "reason_ko": reason_ko,
+                "timestamp": "",
+                "timestamp_source": "none-parse-error",
+            },
+        )
+
+    def _add(self, run: _ClientRun, record: ArtifactRecord) -> ArtifactRecord:
+        kept = ArtifactRecord(provider=self.name, artifact_type=record.artifact_type, path=record.path,
+                              supported=True, details=record.details)
+        run.rows.append(kept)
         run.counts[record.artifact_type] = run.counts.get(record.artifact_type, 0) + 1
+        return kept
 
     def _message(self, run: _ClientRun, raw: bytes, *, store: Path, source_format: str, folder: str, account: str,
-                 recovery_method: str, offset: int | None, index: int, truncated: bool, source_sha256: str) -> list[ArtifactRecord]:
-        """Normalised rows of one RFC 5322 message (``email_pst.mbox_message`` + client attribution)."""
+                 recovery_method: str, offset: int | None, index: int, truncated: bool, source_sha256: str,
+                 extra: dict[str, object] | None = None) -> list[ArtifactRecord]:
+        """Keeps the normalised rows of one RFC 5322 message (``email_pst.mbox_message`` + client attribution)."""
         from ...core.triage_rules.email import folder_is_deleted
 
         parsed = email.message_from_bytes(raw, policy=HEADER_POLICY)
@@ -234,12 +244,13 @@ class EmailClientsProvider:
         base = base_details(source_path=store, source_sha256=source_sha256, source_format=source_format,
                             recovery_method=recovery_method, parser_version=PARSER_VERSION)
         base.update(self._attribution(run, account=account, store=store, recovery_method=recovery_method))
-        base.update({"source_offset": offset, "source_index": index, "message_truncated": truncated})
-        records = message_records(message, base=base)
+        base.update({"source_offset": offset, "source_index": index, "message_truncated": truncated, **(extra or {})})
+        kept = [self._add(run, record) for record in message_records(message, base=base)]
+        # WHY: the Gloda pass (global-messages-db.sqlite) skips every message ID in this set as already parsed, so an ID enters it only with its kept rows.
         message_id = normalize_message_id(message.get("message_id"))
         if message_id:
             run.message_ids.add(message_id)
-        return records
+        return kept
 
     # -- Thunderbird ---------------------------------------------------------------------------
 
@@ -302,29 +313,42 @@ class EmailClientsProvider:
             run.folders.append({"folder": folder, "path": str(path), "bytes": size, "status": "skipped-byte-cap"})
             return
         digest = hashlib.sha256()
-        produced: list[ArtifactRecord] = []
+        kept: list[ArtifactRecord] = []
         parsed = 0
-        for index, (offset, raw, truncated) in enumerate(iter_mbox_messages(path, read_limit=budget, digest=digest)):
-            if run.messages >= MAX_MESSAGES_PER_ROOT:
-                run.cap("message-cap")
-                break
-            run.messages += 1
-            parsed += 1
-            produced.extend(self._message(run, raw, store=path, source_format="thunderbird-mbox", folder=folder,
+        complete = False
+        try:
+            for index, (offset, raw, truncated) in enumerate(iter_mbox_messages(path, read_limit=budget, digest=digest)):
+                if run.messages >= MAX_MESSAGES_PER_ROOT:
+                    run.cap("message-cap")
+                    break
+                run.messages += 1
+                parsed += 1
+                try:
+                    kept += self._message(run, raw, store=path, source_format="thunderbird-mbox", folder=folder,
                                           account=account, recovery_method="mbox-parse", offset=offset, index=index,
-                                          truncated=truncated, source_sha256=""))
-        read = min(size, budget)
-        run.mbox_bytes += read
-        complete = read >= size and run.messages < MAX_MESSAGES_PER_ROOT
-        sha256 = digest.hexdigest() if complete else ""
-        if not complete:
-            run.cap("mbox-read-cap")
-        for record in produced:
-            record.details["source_sha256"] = sha256
-            record.details["source_sha256_status"] = "full-file" if sha256 else "not-computed-partial-read"
-            self._add(run, record)
-        run.folders.append({"folder": folder, "account": account, "path": str(path), "bytes": size, "messages": parsed,
-                            "msf_present": path.with_name(path.name + ".msf").is_file(), "complete": complete})
+                                          truncated=truncated, source_sha256="")
+                except MESSAGE_PARSE_ERRORS as exc:
+                    # WHY: one damaged message used to drop every artifact row of the folder; like email/sources.py message_rows,
+                    # it becomes its own row and the next message is still read.
+                    run.errors.append(self._parse_error(
+                        run, path, "thunderbird-mbox", exc,
+                        f"{CLIENT_LABELS_KO[run.client]} {folder} 폴더의 {index + 1:,}번째 메일을 해석하지 못해 건너뜀"
+                        f"({type(exc).__name__}); 다음 메일은 계속 처리",
+                        source_index=index, source_offset=offset,
+                    ))
+            read = min(size, budget)
+            run.mbox_bytes += read
+            complete = read >= size and run.messages < MAX_MESSAGES_PER_ROOT
+            if not complete:
+                run.cap("mbox-read-cap")
+            run.folders.append({"folder": folder, "account": account, "path": str(path), "bytes": size, "messages": parsed,
+                                "msf_present": path.with_name(path.name + ".msf").is_file(), "complete": complete})
+        finally:
+            # WHY: rows kept before a read error stay in the output; only a fully read file has a whole-file digest.
+            sha256 = digest.hexdigest() if complete else ""
+            for record in kept:
+                record.details["source_sha256"] = sha256
+                record.details["source_sha256_status"] = "full-file" if sha256 else "not-computed-partial-read"
 
     @staticmethod
     def _table_rows(run: _ClientRun, connection: sqlite3.Connection, table: str) -> list[dict[str, object]]:
@@ -559,10 +583,9 @@ class EmailClientsProvider:
         raw = raw[:MAX_EML_BYTES]
         sha256 = hashlib.sha256(raw).hexdigest() if not truncated else ""
         run.messages += 1
-        for record in self._message(run, raw, store=path, source_format=source_format, folder=folder, account=account,
-                                    recovery_method="eml-parse", offset=0, index=0, truncated=truncated, source_sha256=sha256):
-            record.details["source_size"] = size
-            self._add(run, record)
+        self._message(run, raw, store=path, source_format=source_format, folder=folder, account=account,
+                      recovery_method="eml-parse", offset=0, index=0, truncated=truncated, source_sha256=sha256,
+                      extra={"source_size": size})
 
     def _oeaccount(self, run: _ClientRun, path: Path, account: str) -> None:
         text = _read_text(path, 1024 * 1024)

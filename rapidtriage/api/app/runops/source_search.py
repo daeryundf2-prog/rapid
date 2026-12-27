@@ -257,6 +257,8 @@ def build_archived_source_search(
             entry_name=entry_name,
             max_chars=MAX_SOURCE_SEARCH_ARCHIVE_TEXT_CHARS,
             hex_bytes=HEX_PREVIEW_MAX_BYTES,
+            # WHY: test_source_text_redaction requires the ZIP member's source-preview masked; its search snippets match it.
+            masked=True,
         )
     except SourceReadError as exc:
         raise HTTPException(status_code=400, detail=str(exc)) from exc

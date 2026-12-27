@@ -70,6 +70,18 @@ describe("useCollectionQuery paging", () => {
     expect(calls.length).toBe(2);
   });
 
+  it("loadMore after a jump to the end fills the lowest page not loaded yet", async () => {
+    installFetch({ "/files": filesHandler(2000) });
+    const { wrapper } = queryWrapper();
+    const { result } = renderHook(() => useCollectionQuery(filesQuery, { runId: "run-1" }), { wrapper });
+    await waitFor(() => expect(result.current.total).toBe(2000));
+    act(() => result.current.ensureRange(1990, 1990));
+    await waitFor(() => expect(result.current.getRow(1990)?.rowKey).toBe("files:/candidates/1990"));
+    expect(result.current.canLoadMore).toBe(true);
+    act(() => result.current.loadMore());
+    await waitFor(() => expect(result.current.getRow(250)?.rowKey).toBe("files:/candidates/250"));
+  });
+
   it("uses stable keys: re-render does not refetch", async () => {
     const calls = installFetch({ "/files": filesHandler(100) });
     const { wrapper } = queryWrapper();

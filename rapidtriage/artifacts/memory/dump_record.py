@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+import re
 from collections.abc import Mapping
 from pathlib import Path
 
@@ -24,6 +25,12 @@ from .minidump import minidump_top_level_fields, parse_minidump
 from .pivot_values import compute_text_sha256, environment_variables_from_pivots
 from .web_urls import build_memory_web_recovery_profile
 
+# WHY: evidence names: a hint must be a whole word of the file name ('ram.bin', 'win10_memorydump.bin'); as a bare
+# substring 'ram' also matches 'program.bin', 'parameters.bin' and 'telegram_cache.bin'.
+MEMORY_DUMP_NAME_TOKEN_RE = re.compile(
+    "(?:" + "|".join(sorted(MEMORY_DUMP_NAME_HINTS, key=len, reverse=True)) + ")+"
+)
+
 
 def collect_memory_dump_indicators(path: Path) -> ArtifactRecord:
     try:
@@ -32,10 +39,12 @@ def collect_memory_dump_indicators(path: Path) -> ArtifactRecord:
         file_size = 0
     source_hashes = safe_memory_source_hashes(path, file_size=file_size)
     scan_ranges = build_scan_ranges(file_size)
-    pivots = scan_memory_dump(path, scan_ranges)
+    coverage: dict[str, list[tuple[int, int]]] = {}
+    pivots = scan_memory_dump(path, scan_ranges, coverage)
+    indicator_ranges = coverage.get("indicators", [])
     memory_file_kind = classify_memory_file(path)
     web_recovery_profile = build_memory_web_recovery_profile(pivots, memory_file_kind=memory_file_kind)
-    flags = build_memory_dump_flags(pivots=pivots, file_size=file_size, scan_ranges=scan_ranges)
+    flags = build_memory_dump_flags(pivots=pivots, file_size=file_size, scan_ranges=indicator_ranges)
     minidump = parse_minidump(path)
     if minidump and minidump.get("status") == "parsed":
         flags.append("minidump-header-parsed")
@@ -54,8 +63,13 @@ def collect_memory_dump_indicators(path: Path) -> ArtifactRecord:
             "source_size": file_size,
             "source_hashes": source_hashes,
             "scan_limit_bytes": MEMORY_DUMP_SCAN_LIMIT,
-            "scan_ranges": [{"start": start, "end": end} for start, end in scan_ranges],
-            "scan_truncated": scanned_bytes(scan_ranges) < file_size,
+            # WHY: evidence coverage: these are the byte ranges searched for every indicator type, cut where the pivot
+            # limit stopped the scan; BitLocker keys alone are searched on through the planned ranges.
+            "scan_ranges": [{"start": start, "end": end} for start, end in indicator_ranges],
+            "bitlocker_key_scan_ranges": [
+                {"start": start, "end": end} for start, end in coverage.get("bitlocker_keys", [])
+            ],
+            "scan_truncated": scanned_bytes(indicator_ranges) < file_size,
             "indicator_pivots": pivots,
             "pivot_limit": MEMORY_DUMP_PIVOT_LIMIT,
             "pivots_truncated": len(pivots) >= MEMORY_DUMP_PIVOT_LIMIT,
@@ -85,7 +99,7 @@ def is_memory_dump_candidate(path: Path) -> bool:
     if suffix not in MEMORY_DUMP_GENERIC_SUFFIXES:
         return False
     lowered_name = path.name.lower()
-    return any(hint in lowered_name for hint in MEMORY_DUMP_NAME_HINTS)
+    return any(MEMORY_DUMP_NAME_TOKEN_RE.fullmatch(token) for token in re.findall(r"[a-z]+", lowered_name))
 
 
 def classify_memory_file(path: Path) -> str:

@@ -84,7 +84,9 @@ BARE_DRIVE_RE = re.compile(r"^[A-Za-z]:\\?$")
 # checked in this order: a "DeleteUploadedFile" function is a delete; "SharedFolder" and "SharePoint"
 # are not a share; "Dehydrate" (free local space) is not a download; "RemoveFromCache" is not a delete.
 OPERATION_PATTERNS: tuple[tuple[str, re.Pattern[str]], ...] = (
-    ("share", re.compile(r"(?:un)?shar(?:e|es|ing)")),
+    # WHY: an UnshareItem record is evidence of the opposite act; reporting it as a share inverts the log.
+    ("unshare", re.compile(r"unshar(?:e|es|ed|ing)")),
+    ("share", re.compile(r"shar(?:e|es|ing)")),
     ("delete", re.compile(r"delete[ds]?|deleting|deletion|recycle[ds]?|recycling|remove[ds]?|removing|removal")),
     ("rename", re.compile(r"rename[ds]?|renaming|move[ds]?|moving")),
     ("upload", re.compile(r"upload(?:s|ed|ing|er)?")),

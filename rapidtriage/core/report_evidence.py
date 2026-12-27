@@ -7,6 +7,8 @@ from collections.abc import Mapping
 from pathlib import Path
 
 from ..artifacts.windows.registry.timezone import TIME_ZONE_KO_LABELS
+from .disk_image import is_raw_image_path
+from .evidence import discover_raw_parts_for_guidance
 from .report_markdown import LINE_BREAK, markdown_code, markdown_text
 from .report_run_record import HASH_STATUS_TEXT, UNKNOWN, mapping, rows
 from .report_text import SOURCE_KIND_LABELS
@@ -188,7 +190,13 @@ def _hash_facts(
         facts.append(("의뢰 때 받은 해시", markdown_code(expected)))
     if computed:
         label, read = ("디스크 내용의 해시", "디스크 내용을") if kind == "e01" else ("등록 때 계산한 해시", "파일을")
-        facts.append((label, f"{_digest_lines(computed)}{LINE_BREAK}사건에 증거를 등록할 때 {read} 끝까지 읽어 계산한 값입니다."))
+        scope = ""
+        if kind != "e01" and (split := _raw_split_part_count(intake)) > 1:
+            # WHY: the registration hash of a split RAW reads the selected part only (e01_hash.py hash_scope),
+            # yet the evidence row stood unnamed beside a size that adds every part.
+            label += f" ({markdown_text(file_name(intake.get('path')))})"
+            scope = f"{LINE_BREAK}이 조각 파일 하나의 값입니다. 분할 이미지 파일 {split}개 전체의 해시가 아닙니다."
+        facts.append((label, f"{_digest_lines(computed)}{LINE_BREAK}사건에 증거를 등록할 때 {read} 끝까지 읽어 계산한 값입니다.{scope}"))
     elif kind == "e01" and intake.get("hash_status") in _MEDIA_UNREAD_STATUSES:
         # WHY: "failed" also means that the evidence file changed while it was read, so the reason is the recorded one.
         reason = markdown_text(intake.get("hash_message")) if intake.get("hash_status") == "failed" else ""
@@ -214,6 +222,15 @@ def _hash_facts(
     if checked:
         facts.append(("해시 확인 시각", checked))
     return facts if parts else [*facts, *_inventory_facts(run_audit)]
+
+
+def _raw_split_part_count(intake: Mapping[str, object]) -> int:
+    """Files of the split RAW set the registered evidence file belongs to (1: not a split RAW, or not found)."""
+    recorded = str(intake.get("path") or "")
+    path = Path(recorded)
+    if not recorded or not is_raw_image_path(path) or not path.is_file():
+        return 1
+    return len(discover_raw_parts_for_guidance(path))
 
 
 def _stored_hash_cell(recorded: list[Mapping[str, object]]) -> str:

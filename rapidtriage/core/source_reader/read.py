@@ -82,6 +82,7 @@ def run_source_read(
             entry_name=str(archive_request["entry_name"]),
             max_chars=max_chars,
             hex_bytes=hex_bytes,
+            masked=True,
         )
     elif sqlite_table:
         if bool(sqlite_where_column) != bool(sqlite_where_contains):

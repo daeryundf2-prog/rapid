@@ -57,7 +57,11 @@ def cloud_file_risk_flags(name: str, url: str) -> list[str]:
     flags = ["cloud-file"]
     if any(token in lowered for token in ("share", "download", "public", "anonymous")):
         flags.append("sharing-or-download-context")
-    if any(lowered.endswith(suffix) for suffix in (".pst", ".ost", ".zip", ".7z", ".docx", ".xlsx", ".pdf")):
+    # WHY: the file format lives at the end of the name or of the URL path; "{name} {url}" never ends in
+    # ".zip" once a URL follows the name or the URL carries a ?query.
+    reviewable = (".pst", ".ost", ".zip", ".7z", ".docx", ".xlsx", ".pdf")
+    url_path = url.split("#", 1)[0].split("?", 1)[0]
+    if name.lower().endswith(reviewable) or url_path.lower().endswith(reviewable):
         flags.append("reviewable-document-or-archive")
     return flags
 

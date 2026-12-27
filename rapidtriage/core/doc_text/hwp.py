@@ -59,10 +59,15 @@ def hwp_para_text(payload: bytes) -> str:
     while index < count:
         code = payload[index * 2] | (payload[index * 2 + 1] << 8)
         if code >= 32:
-            if 0xD800 <= code <= 0xDBFF and index + 1 < count:
-                low = payload[index * 2 + 2] | (payload[index * 2 + 3] << 8)
-                out.append(chr(0x10000 + ((code - 0xD800) << 10) + (low - 0xDC00)) if 0xDC00 <= low <= 0xDFFF else " ")
-                index += 2
+            if 0xD800 <= code <= 0xDFFF:
+                low = payload[index * 2 + 2] | (payload[index * 2 + 3] << 8) if code <= 0xDBFF and index + 1 < count else 0
+                # WHY: carved evidence can end in or hold half a UTF-16 pair; a lone surrogate fails the case DB's UTF-8 insert.
+                if 0xDC00 <= low <= 0xDFFF:
+                    out.append(chr(0x10000 + ((code - 0xD800) << 10) + (low - 0xDC00)))
+                    index += 2
+                else:
+                    out.append("\ufffd")
+                    index += 1
                 continue
             out.append(chr(code))
             index += 1

@@ -14,6 +14,8 @@ const RANGE_LOAD_CAP_ROWS = 5000;
 interface PendingRange {
   anchor: number;
   target: number;
+  /** WHY: evidence rows already selected that a Ctrl+Shift-click range keeps beside its own rows. */
+  base: readonly string[];
   applied: ReadonlySet<string>;
   owner: symbol;
   complete: boolean;
@@ -83,25 +85,21 @@ export function useRangeSelection({
     [getDisplayRow],
   );
 
-  const moveFocus = (next: number, extend: boolean) => {
-    if (displayCount === 0) return;
-    const clamped = Math.max(0, Math.min(displayCount - 1, next));
-    userNavigated.current = true;
-    wantDomFocus.current = true;
-    if (extend) {
-      const anchor = anchorRef.current ?? clampedFocus;
+  const extendRange = useCallback(
+    (anchor: number, end: number, base: readonly string[] = []) => {
       anchorRef.current = anchor;
-      const span = Math.abs(clamped - anchor) + 1;
+      const span = Math.abs(end - anchor) + 1;
       // Load what the range covers, up to a cap: Shift+End on a million rows must not queue
       // hundreds of page requests. The selection follows as the pages arrive.
       const loadable = Math.min(span, RANGE_LOAD_CAP_ROWS);
-      const target = anchor + Math.sign(clamped - anchor) * (loadable - 1);
+      const target = anchor + Math.sign(end - anchor) * (loadable - 1);
       const keys = rangeKeys(anchor, target);
-      setSelectionKeys(keys);
+      setSelectionKeys([...new Set([...base, ...keys])]);
       const owner = Symbol("range selection");
       pendingRange.current = {
         anchor,
         target,
+        base,
         applied: useGridLocalStore.getState().selectedKeys,
         owner,
         complete: keys.length >= loadable,
@@ -119,8 +117,17 @@ export function useRangeSelection({
           politeOwner: owner,
         });
       }
-    }
-    if (!extend) anchorRef.current = clamped;
+    },
+    [ensureRange, rangeKeys, setSelectionKeys, anchorRef, pendingRange],
+  );
+
+  const moveFocus = (next: number, extend: boolean) => {
+    if (displayCount === 0) return;
+    const clamped = Math.max(0, Math.min(displayCount - 1, next));
+    userNavigated.current = true;
+    wantDomFocus.current = true;
+    if (extend) extendRange(anchorRef.current ?? clampedFocus, clamped);
+    else anchorRef.current = clamped;
     chooseRow(clamped);
     const nextRow = getDisplayRow(clamped);
     if (nextRow) publishNow(nextRow);
@@ -146,7 +153,7 @@ export function useRangeSelection({
     const span = Math.abs(pending.target - pending.anchor) + 1;
     const keys = rangeKeys(pending.anchor, pending.target);
     if (keys.length === 0) return;
-    selectRaw(keys);
+    selectRaw([...new Set([...pending.base, ...keys])]);
     pending.applied = useGridLocalStore.getState().selectedKeys;
     pending.complete = keys.length >= span;
   }, [rangeKeys, selectRaw, cq.error, cancelRange, pendingRange]);
@@ -164,5 +171,5 @@ export function useRangeSelection({
     },
     [getDisplayRow, selectedKeys, setSelectionKeys, anchorRef],
   );
-  return { setSelectionKeys, rangeKeys, moveFocus, toggleAt };
+  return { setSelectionKeys, rangeKeys, extendRange, moveFocus, toggleAt };
 }

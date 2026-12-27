@@ -16,6 +16,7 @@ from pathlib import Path
 from typing import BinaryIO, NamedTuple
 
 from ..doc_text import detect_and_decode_text
+from ..docs.redaction import MASKED_HIT_SNIPPET, redact_document_text
 from ..sqlite_snapshot import open_sqlite_snapshot
 from ..textnorm import FoldedText, first_hits, normalize_nfc
 from ..zip_members import SourceReadError
@@ -44,6 +45,9 @@ from .values import (
 _CHARACTER_LOOKBACK_BYTES = 4096
 _ESCAPED_BYTE = re.compile("[\udc80-\udcff]")
 _MAX_CHARACTER_BYTES = 12  # WHY: evidence from macOS holds a Hangul syllable as up to three characters of three bytes; UTF-32 needs 3 x 4.
+# WHY: test_source_text_redaction evidence: a secret the window cuts (a PEM body without its BEGIN line, half a recovery
+# password) is only recognised with the text around it, so this much is read on both sides, as the console does.
+_REDACTION_MARGIN_BYTES = 64 * 1024
 
 
 def run_source_search(
@@ -98,6 +102,7 @@ def run_source_search(
             context=context,
             byte_offset=byte_offset,
             max_search_bytes=max_search_bytes or max_chars,
+            redaction_path=source_path,
         )
         searchable = stream_summary["stream_status"] == "searched"
         sqlite_summary = stream_summary
@@ -254,7 +259,15 @@ def _read_mixed_line(raw: bytes) -> _MixedLine:
 
 
 def _search_mixed_text(
-    blob: bytes, following: bytes, keywords: Sequence[str], *, relative_path: str, limit: int, context: int
+    blob: bytes,
+    following: bytes,
+    keywords: Sequence[str],
+    *,
+    relative_path: str,
+    limit: int,
+    context: int,
+    redaction_path: Path | None = None,
+    redaction_prefix: str = "",
 ) -> tuple[list[dict[str, object]], int, str]:
     """``(matches that start in blob, bytes of blob read, encodings)`` of a window no single encoding reads.
 
@@ -268,7 +281,15 @@ def _search_mixed_text(
     starts = list(accumulate((len(line.text) + 1 for line in lines), initial=0))
     other_starts = list(accumulate((len(line.other) + 1 for line in lines), initial=0))
     stop = starts[last] + len(inside)
-    search = functools.partial(search_preview_text, keywords=keywords, relative_path=relative_path, limit=limit, context=context)
+    search = functools.partial(
+        search_preview_text,
+        keywords=keywords,
+        relative_path=relative_path,
+        limit=limit,
+        context=context,
+        redaction_path=redaction_path,
+        redaction_prefix=redaction_prefix,
+    )
     matches = search("\n".join(line.text for line in lines), stop=stop)
     found = {(match["keyword"], match["offset"]) for match in matches}
     current = -1
@@ -297,20 +318,26 @@ def search_plain_text_source_stream(
     context: int,
     byte_offset: int,
     max_search_bytes: int,
+    redaction_path: Path | None = None,
 ) -> tuple[list[dict[str, object]], dict[str, object]]:
+    """Matches in one byte window of a text file; with ``redaction_path`` their snippets are masked as its text is."""
     normalized_offset = max(0, int_or_default(byte_offset, 0))
     normalized_bytes = normalize_limit(
         max_search_bytes,
         default=DEFAULT_SOURCE_SEARCH_BYTES,
         maximum=MAX_SOURCE_SEARCH_BYTES,
     )
+    margin = _REDACTION_MARGIN_BYTES if redaction_path is not None else 0
     try:
         total_size = source_path.stat().st_size
         with source_path.open("rb") as handle:
             head = handle.read(DEFAULT_SOURCE_SEARCH_BYTES)
             normalized_offset, blob, following, codec, damaged = _read_text_window(
-                handle, head, min(normalized_offset, total_size), normalized_bytes, _MAX_CHARACTER_BYTES * max(map(len, keywords), default=0)
+                handle, head, min(normalized_offset, total_size), normalized_bytes, max(_MAX_CHARACTER_BYTES * max(map(len, keywords), default=0), margin)
             )
+            left = max(0, normalized_offset - margin)
+            handle.seek(left)
+            prefix = handle.read(normalized_offset - left).decode(codec, "replace") if margin else ""
     except OSError as exc:
         return [], {
             "plain_text_stream_search": True,
@@ -340,7 +367,14 @@ def search_plain_text_source_stream(
             cut = blob.rindex(b"\n") + 1
             blob, following = blob[:cut], blob[cut:] + following
         matches, length, codec = _search_mixed_text(
-            blob, following, keywords, relative_path=relative_path, limit=limit, context=context
+            blob,
+            following,
+            keywords,
+            relative_path=relative_path,
+            limit=limit,
+            context=context,
+            redaction_path=redaction_path,
+            redaction_prefix=prefix,
         )
         blob = blob[:length]
     else:
@@ -354,6 +388,8 @@ def search_plain_text_source_stream(
             limit=limit,
             context=context,
             stop=len(inside),
+            redaction_path=redaction_path,
+            redaction_prefix=prefix,
         )
     for match in matches:
         local_offset = int_or_default(match.get("offset"), 0)
@@ -392,19 +428,27 @@ def search_preview_text(
     limit: int,
     context: int,
     stop: int | None = None,
+    redaction_path: Path | None = None,
+    redaction_prefix: str = "",
 ) -> list[dict[str, object]]:
-    """Matches of ``keywords`` in ``text`` that start before ``stop`` (``None``: anywhere)."""
+    """Matches of ``keywords`` in ``text`` that start before ``stop`` (``None``: anywhere).
+
+    With ``redaction_path`` each snippet is taken from ``redaction_prefix`` (the file's text before ``text``) and
+    ``text`` masked as that file's text is (:func:`~rapidtriage.core.docs.redact_document_text`); offsets stay
+    those of ``text``."""
     normalized_limit = normalize_limit(limit, default=100, maximum=10_000)
     normalized_context = normalize_limit(context, default=120, maximum=2_000)
     folded = FoldedText(text)
+    whole = redaction_prefix + text if redaction_path is not None else text
+    shift = len(whole) - len(text)
+    masked = redact_document_text(redaction_path, whole) if redaction_path is not None else whole
     matches: list[dict[str, object]] = []
     for offset, end, keyword in islice(first_hits(folded, keywords), normalized_limit):
         if stop is not None and offset >= stop:
             break
         line = text.count("\n", 0, offset) + 1
         line_start = text.rfind("\n", 0, offset) + 1
-        snippet_start = max(0, offset - normalized_context)
-        snippet_end = min(len(text), end + normalized_context)
+        snippet = _snippet(whole, masked, offset + shift, end + shift, normalized_context, redaction_path)
         matches.append(
             {
                 "match_id": _match_id(relative_path, keyword, offset),
@@ -412,12 +456,26 @@ def search_preview_text(
                 "line": line,
                 "offset": offset,
                 "line_offset": offset - line_start,
-                "snippet": text[snippet_start:snippet_end].replace("\n", "\\n"),
+                "snippet": snippet,
                 "citation": f"{relative_path} line {line} offset {offset} keyword {keyword}",
                 "source_path": relative_path,
             }
         )
     return matches
+
+
+def _snippet(text: str, masked: str, begin: int, end: int, context: int, redaction_path: Path | None) -> str:
+    """The context of ``text[begin:end]`` as masking leaves it in ``masked``.
+
+    Text up to the match is masked on its own: when the result is how ``masked`` starts, the match sits at its end;
+    when the two part, a secret covers or crosses the match and only :data:`MASKED_HIT_SNIPPET` is shown."""
+    if redaction_path is not None and masked != text:
+        shown = redact_document_text(redaction_path, text[:end])
+        place = len(shown) - (end - begin)
+        if place < 0 or shown[place:] != text[begin:end] or not masked.startswith(shown):
+            return MASKED_HIT_SNIPPET
+        text, begin, end = masked, place, place + end - begin
+    return text[max(0, begin - context) : min(len(text), end + context)].replace("\n", "\\n")
 
 
 def search_sqlite_source(

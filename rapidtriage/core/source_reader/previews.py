@@ -7,7 +7,7 @@ import zipfile
 from collections.abc import Mapping
 from pathlib import Path
 
-from ..docs import SUPPORTED_DOC_EXTS, extract_text
+from ..docs import SUPPORTED_DOC_EXTS, extract_text, redact_document_text
 from ..source_paths import is_relative_to
 from ..zip_members import ARCHIVED_SOURCE_SEPARATOR, SourceReadError, find_zip_entry
 from ..zip_names import (
@@ -41,7 +41,7 @@ def build_source_read_preview(source_path: Path, *, max_chars: int, hex_bytes: i
 
     if source_path.stat().st_size <= max_chars and not is_probably_binary(source_path):
         try:
-            text = source_path.read_text(encoding="utf-8", errors="replace")
+            text = redact_document_text(source_path, source_path.read_text(encoding="utf-8", errors="replace"))
             return text_preview_payload(text, max_chars=max_chars, strategy="bounded-plain-text")
         except OSError as exc:
             return {
@@ -60,7 +60,10 @@ def build_archived_source_preview(
     entry_name: str,
     max_chars: int,
     hex_bytes: int,
+    masked: bool = False,
 ) -> tuple[dict[str, object], dict[str, object]]:
+    """The preview of one ZIP member and its locator. ``masked``: its text with secrets masked as a file of the
+    member's name would be (:func:`~rapidtriage.core.docs.redact_document_text`); else the member's own text."""
     try:
         with zipfile.ZipFile(archive_path) as archive:
             entry_index, info = find_zip_entry(archive, entry_name.replace("\\", "/"))
@@ -112,6 +115,8 @@ def build_archived_source_preview(
 
     if whole and len(blob) <= max_chars and not is_probably_binary_bytes(blob):
         text = blob.decode("utf-8", errors="replace")
+        if masked:
+            text = redact_document_text(Path(zip_entry_name(info)[0]), text)
         preview = text_preview_payload(text, max_chars=max_chars, strategy="bounded-zip-entry-text")
     else:
         preview = hex_preview_payload_from_bytes(blob, hex_bytes=hex_bytes, total_size=info.file_size)

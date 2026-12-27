@@ -431,6 +431,7 @@ def _page_payload(
                 regexes=regexes,
                 highlight=request.highlight,
                 ts_kinds=kinds.get(rid) if request.collapse else None,
+                case_sensitive=ctx.options.case_sensitive,
             )
         )
     if review_lookup is not None:
@@ -560,7 +561,11 @@ def _lookup_hashes(
             details.update(fetch_rows(connection, wanted_ids[start : start + 500]))
             budget.check()
         for (algorithm, value), ids in sorted(hits.items()):
-            docs = [_row_payload(details[doc_id], tz=tz, terms=[], regexes=[], highlight=False, ts_kinds=None) for doc_id in ids if doc_id in details]
+            docs = [
+                _row_payload(details[doc_id], tz=tz, terms=[], regexes=[], highlight=False, ts_kinds=None, case_sensitive=False)
+                for doc_id in ids
+                if doc_id in details
+            ]
             matched.append({"hash": value, "algorithm": algorithm, "docs": docs, "doc_count": counts[algorithm, value]})
         unique = int(connection.execute("SELECT COUNT(*) FROM temp.wanted").fetchone()[0])
     return {

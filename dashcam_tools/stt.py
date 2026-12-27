@@ -54,8 +54,14 @@ def transcribe_video(
     model_name: str = "",
     language: str | None = "ko",
     keep_wav: bool = False,
+    relative_name: Path | None = None,
 ) -> dict[str, Any]:
-    """Probe, extract, and transcribe one video. Returns a status row."""
+    """Probe, extract, and transcribe one video. Returns a status row.
+
+    ``relative_name`` is the video's path below the scanned folder; outputs keep those subfolders.
+    """
+    # WHY: two ingested cards both hold DCIM/0001.mp4; with the transcript artifact named by the file name alone, the second overwrote the first.
+    name = relative_name or Path(video.name)
     row: dict[str, Any] = {
         "path": str(video),
         "sha256": "",
@@ -76,7 +82,7 @@ def transcribe_video(
 
     wav_dir = out_dir / "_wav" if keep_wav else None
     with tempfile.TemporaryDirectory(prefix="dashcam-stt-") as tmp:
-        wav_path = Path(wav_dir or tmp) / (video.stem + ".wav")
+        wav_path = Path(wav_dir or tmp) / name.parent / f"{name.name}.wav"
         if not extract_audio_wav(video, wav_path):
             row["status"] = "audio-extract-failed"
             return row
@@ -106,9 +112,9 @@ def transcribe_video(
         "text": str(result.get("text") or "").strip(),
         "note": "Local whisper transcript for reviewer triage; verify against audio before citing.",
     }
-    out_dir.mkdir(parents=True, exist_ok=True)
-    json_path = out_dir / f"{video.name}.transcript.json"
-    txt_path = out_dir / f"{video.name}.transcript.txt"
+    json_path = out_dir / name.parent / f"{name.name}.transcript.json"
+    txt_path = out_dir / name.parent / f"{name.name}.transcript.txt"
+    json_path.parent.mkdir(parents=True, exist_ok=True)
     json_path.write_text(json.dumps(transcript, ensure_ascii=False, indent=2) + "\n", encoding="utf-8")
     lines = [f"[{seg['start']:>8.1f} - {seg['end']:>8.1f}] {seg['text']}" for seg in segments]
     txt_path.write_text("\n".join(lines) + "\n", encoding="utf-8")
@@ -167,10 +173,12 @@ def cli(argv: list[str] | None = None) -> int:
                 }
             )
         else:
+            relative_name = p.relative_to(root) if root.is_dir() else Path(p.name)
             rows.append(
                 transcribe_video(
-                p, out_dir, model, model_name=args.model, language=language, keep_wav=args.keep_wav
-            )
+                    p, out_dir, model, model_name=args.model, language=language, keep_wav=args.keep_wav,
+                    relative_name=relative_name,
+                )
             )
 
     status_counts: dict[str, int] = {}

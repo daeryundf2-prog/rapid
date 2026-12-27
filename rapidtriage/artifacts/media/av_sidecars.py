@@ -15,6 +15,7 @@ from .pixels import preview_image_profile
 from .text_sidecars import (
     contains_hangul,
     ocr_sidecar_candidates,
+    stem_shared_with_sibling,
     translation_sidecar_candidates,
 )
 from .values import parse_float, parse_int
@@ -28,17 +29,35 @@ def media_preview_candidates(path: Path) -> Iterator[Path]:
         yield path.parent / f"{path.stem}.poster{suffix}"
 
 
+def _adoptable_sidecars(path: Path, candidates: Iterator[Path]) -> Iterator[Path]:
+    """Existing sidecar files of ``path``, each once.
+
+    A name that starts with ``path.name`` belongs to this file. A stem-only name
+    (``clip.srt``, ``clip.jpg``) is adopted only while no other video (for audio: audio)
+    file shares the stem (``clip.mp4`` and ``clip.mov``): it could belong to either.
+    """
+    shared: bool | None = None
+    seen: set[Path] = set()
+    for candidate in candidates:
+        if candidate in seen or not candidate.is_file():
+            continue
+        seen.add(candidate)
+        # WHY: clip.srt beside clip.mp4 and clip.mov cannot be paired with one source digest.
+        if not candidate.name.startswith(path.name):
+            if shared is None:
+                shared = stem_shared_with_sibling(path)
+            if shared:
+                continue
+        yield candidate
+
+
 def find_media_preview_sidecars(
     path: Path, *, source_sha256: str | None = None, source_hashes: Callable[[Path], dict[str, str]] = compute_hashes,
     preview_hashes: Callable[[Path], dict[str, str]] | None = None,
     media_hash_profile: str = "full",
 ) -> list[dict[str, object]]:
     sidecars: list[dict[str, object]] = []
-    seen: set[str] = set()
-    for candidate in media_preview_candidates(path):
-        if str(candidate) in seen or not candidate.is_file():
-            continue
-        seen.add(str(candidate))
+    for candidate in _adoptable_sidecars(path, media_preview_candidates(path)):
         image_profile = preview_image_profile(candidate, capped=media_hash_profile == "evidence")
         sidecars.append(
             {
@@ -78,11 +97,7 @@ def find_codec_metadata_sidecars(
     path: Path, *, source_sha256: str | None = None, source_hashes: Callable[[Path], dict[str, str]] = compute_hashes,
 ) -> list[dict[str, object]]:
     sidecars: list[dict[str, object]] = []
-    seen: set[Path] = set()
-    for candidate in av_metadata_candidates(path, CODEC_METADATA_SUFFIXES):
-        if candidate in seen or not candidate.is_file():
-            continue
-        seen.add(candidate)
+    for candidate in _adoptable_sidecars(path, av_metadata_candidates(path, CODEC_METADATA_SUFFIXES)):
         payload, parse_status, error = read_codec_metadata_payload(candidate)
         sidecar: dict[str, object] = {
             "path": str(candidate.resolve()),
@@ -199,11 +214,7 @@ def find_transcript_sidecars(
     path: Path, *, source_sha256: str | None = None, source_hashes: Callable[[Path], dict[str, str]] = compute_hashes,
 ) -> list[dict[str, object]]:
     sidecars: list[dict[str, object]] = []
-    seen: set[Path] = set()
-    for candidate in av_metadata_candidates(path, TRANSCRIPT_SUFFIXES):
-        if candidate in seen or not candidate.is_file():
-            continue
-        seen.add(candidate)
+    for candidate in _adoptable_sidecars(path, av_metadata_candidates(path, TRANSCRIPT_SUFFIXES)):
         try:
             text = candidate.read_text(encoding="utf-8", errors="replace")
         except OSError:

@@ -202,16 +202,32 @@ def normalize_execution_group(group: Mapping[str, object]) -> dict[str, object]:
     }
 
 
-def independent_signals(signal_types: Sequence[str]) -> set[str]:
-    """``signal_types`` with the tables of SRUDB.dat as one: they are rows of the same evidence file, written together."""
+# WHY: hive-decoded rows carry their own types (bam_dam.py bam-schema-entry, amcache.py amcache-schema-row) for the
+# same evidence a .reg export gives as bam-entry/amcache-entry; one source read twice is not corroboration.
+_EXECUTION_SIGNAL_FAMILY = {
+    "bam-schema-entry": "bam-entry",
+    "userassist-schema-entry": "userassist-entry",
+    "amcache-schema-row": "amcache-entry",
+    "amcache-hive": "amcache-entry",
+    "shimcache-schema-entry": "shimcache-entry",
+}
+
+
+def _signal_types_by_source(signal_types: Sequence[str]) -> set[str]:
+    """The tables of SRUDB.dat are rows of the same evidence file, written together."""
     return {"srum" if name.startswith("srum-") else name for name in signal_types}
+
+
+def independent_signals(signal_types: Sequence[str]) -> set[str]:
+    return {_EXECUTION_SIGNAL_FAMILY.get(name, name) for name in _signal_types_by_source(signal_types)}
 
 
 def execution_group_correlation_status(signal_types: Sequence[str]) -> str:
     signals = independent_signals(signal_types)
-    if len(signals) >= 2 and signals & {"bam-entry", "prefetch-file", "powershell-history-command", "srum"}:
+    if len(signals) >= 2 and signals & {"bam-entry", "powershell-history-command", "srum"}:
         return "multi-signal-corroborated"
-    if len(signals) >= 2:
+    # WHY: two representations of a registry signal still need review, but tables from one SRUDB.dat are one source.
+    if len(_signal_types_by_source(signal_types)) >= 2:
         return "multi-signal-review-required"
     return "single-signal-correlation-required"
 

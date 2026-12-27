@@ -60,6 +60,8 @@ def dropbox_operation(event: str, direction: str) -> str | None:
         return "delete"
     if "rename" in text or "move" in text:
         return "rename"
+    if "unshare" in text:
+        return "unshare"  # WHY: a sync_history unshare event is evidence of revoked sharing, never a share
     if "share" in text:
         return "share"
     if "upload" in text:

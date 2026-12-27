@@ -13,7 +13,7 @@ import { announce } from "../../../a11y";
 import { authToken } from "../../../api/client";
 import { outputsIdField } from "../../../api/outputsId";
 import { viewerTargetKey } from "../../../app/viewerBridge";
-import { runCommand } from "../../../commands/registry";
+import { getCommandContext, runCommand } from "../../../commands/registry";
 import { noScopeReason, reviewScope } from "../../../commands/verdict";
 import { type Command, KEY_MAP } from "../../../contracts/command";
 import { encodeRowRef } from "../../../contracts/rowRef";
@@ -74,8 +74,13 @@ export function popoutHostId(): string {
   return HOST_ID;
 }
 
+// WHY: the popout shows a single evidence row. Its label and verdict must agree even when the grid has ticks.
+function popoutContext() {
+  return { ...getCommandContext(), selectedRowKeys: [] };
+}
+
 function scopeField(): Pick<PopoutState, "scope"> {
-  const scope = reviewScope();
+  const scope = reviewScope(popoutContext());
   if (scope.kind === "row" || !useAppStore.getState().viewerTarget) return {};
   if (scope.kind === "selection") return { scope: { label: scope.label } };
   const reason = noScopeReason(scope);
@@ -192,7 +197,7 @@ function onMessage(data: unknown): void {
       if (app.route.row && app.route.mode !== message.mode) app.setViewerMode(message.mode);
       return;
     case "command":
-      void runCommand(message.id);
+      void runCommand(message.id, { ctx: popoutContext() });
       return;
     case "invalidate":
       void queryClient?.invalidateQueries({ predicate: (query) => query.queryKey.includes(message.runId) });

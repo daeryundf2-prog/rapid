@@ -310,7 +310,8 @@ def _event_pivot_fields(
         "thread_id": thread_id,
         "process_name": process_name or new_process_name,
         "new_process_name": new_process_name,
-        "parent_process_name": pick("ParentProcessName", "CreatorProcessName"),
+        # WHY: the Sysmon event 1 schema names the parent in ParentImage (Security 4688: ParentProcessName).
+        "parent_process_name": pick("ParentProcessName", "CreatorProcessName", "ParentImage"),
         "parent_command_line": pick("ParentCommandLine", "ParentProcessCommandLine"),
         "command_line": command_line or pick("CommandLine", "ProcessCommandLine") or script_block_text,
         "script_block_text": script_block_text,
@@ -334,7 +335,8 @@ def _event_pivot_fields(
         "job_id": pick("JobId", "JobID", "TransferId", "TransferID", "DisplayName", *(("Param1",) if print_job else ())),
         "url": pick("URL", "Url", "RemoteName", "OwnerUrl"),
         "remote_name": pick("RemoteName", "RemoteFileName", "RemoteUrl", "URL", "Url"),
-        "local_file": pick("LocalFile", "LocalName", "FileName", "Path"),
+        # WHY: the Sysmon event 11/23 schema names the created or deleted file in TargetFilename.
+        "local_file": pick("LocalFile", "LocalName", "FileName", "Path", "TargetFilename"),
     }
 
 

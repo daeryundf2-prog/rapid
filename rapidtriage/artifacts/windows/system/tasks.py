@@ -214,7 +214,9 @@ def task_scheduler_risk_flags(command: str, arguments: str, working_directory: s
     for term in TASK_SUSPICIOUS_TERMS:
         if term in haystack:
             flags.append(f"task-string:{term.strip('-').replace('://', '')}")
-    normalized_command = command.strip().lower().replace("/", "\\").rsplit("\\", 1)[-1]
+    # WHY: Task XML format: <Command> is often quoted ("C:\Windows\System32\schtasks.exe"); the quote is not part of
+    # the executable name.
+    normalized_command = windows_executable_name(command).lower()
     if normalized_command in TASK_LOLBINS:
         flags.append(f"task-lolbin:{normalized_command}")
     if any(term in haystack for term in TASK_USER_WRITABLE_PATH_TERMS):

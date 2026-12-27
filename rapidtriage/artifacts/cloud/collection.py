@@ -42,6 +42,7 @@ from .classification import (
     detect_row_export_type,
     extract_google_location_rows,
     extract_list_or_single_rows,
+    in_provider_content_folder,
     whole_cloud_records,
 )
 from .constants import (
@@ -68,7 +69,7 @@ from .scope import (
     self_describing_cloud_scope,
     with_cloud_scope,
 )
-from .values import CsvExportRows, first_csv_row, parse_json_export
+from .values import CsvExportRows, first_csv_row, json_export_head, parse_json_export
 
 ZIP_ENCRYPTED_FLAG = 0x1
 ZIP_STREAM_BUFFER_BYTES = 64 * 1024
@@ -126,7 +127,8 @@ def collect_cloud_archive(
     except ZIP_MEMBER_ERRORS as exc:
         if scope is None and TAKEOUT_SPLIT_ARCHIVE_RE.match(path.name):
             yield _unreadable_archive_record(path, exc)
-    if archive_scope is None and scope is not None:
+    # WHY: a user's own ZIP stored under Takeout/Drive/ is content, not a provider export; only its own signature makes it evidence of one.
+    if archive_scope is None and scope is not None and not in_provider_content_folder(scope.hint_for(path)):
         archive_scope = CloudExportScope(path, scope.family, scope.service, f"inherited:{scope.signature}")
     if archive_scope is None:
         return
@@ -674,18 +676,10 @@ def collect_cloud_json(
     scope: CloudExportScope | None = None,
     walk_root: Path | None = None,
 ) -> Iterable[ArtifactRecord]:
-    try:
-        data = path.read_bytes()
-    except OSError as exc:
-        # WHY: outside an export root a .json file is not cloud evidence until its content says so.
-        if scope is not None:
-            yield with_cloud_scope(unreadable_path_record(PROVIDER_NAME, path, exc), scope, walk_root)
-        return
-    document = parse_json_export(data)
     if scope is None:
-        # Outside an export root only self-describing audit-log schemas count.
+        # WHY: outside an export root only self-describing audit-log schemas count, told from the head.
         hint = _relative_hint(path, walk_root)
-        payload = whole_cloud_records(document[0])
+        payload = whole_cloud_records(json_export_head(path))
         detected = detect_export_type(hint, payload, family="")
         rows = extract_list_or_single_rows(payload)
         if not detected or not rows:
@@ -694,6 +688,12 @@ def collect_cloud_json(
         source_path = hint
     else:
         source_path = scope.hint_for(path)
+    try:
+        data = path.read_bytes()
+    except OSError as exc:
+        yield with_cloud_scope(unreadable_path_record(PROVIDER_NAME, path, exc), scope, walk_root)
+        return
+    document = parse_json_export(data)
     source_hashes = {name: hashlib.new(name, data).hexdigest() for name in SNAPSHOT_HASH_ALGORITHMS}
     recognized = yield from _scoped(
         _json_document_rows(

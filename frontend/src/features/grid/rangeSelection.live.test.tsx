@@ -168,3 +168,47 @@ it.each([0, 160])(
   },
   PENDING_RANGE_BUDGET_MS,
 );
+
+it(
+  "Shift-click over unloaded pages selects the whole span once the pages arrive",
+  async () => {
+    const files = filesHandler(1000);
+    const { promise: middle, resolve: release } = deferred();
+    installFetch({
+      "/files": async (url, init) => {
+        const offset = Number(url.searchParams.get("offset"));
+        if (offset === 250 || offset === 500) await middle;
+        return files(url, init);
+      },
+    });
+    renderWithClient(<DataGrid />);
+    try {
+      const first = await waitFor(() => {
+        const row = document.querySelector<HTMLElement>('[role="row"][data-index="0"]');
+        if (!row) throw new Error("Waiting for the first file");
+        return row;
+      }, WAIT_FOR);
+      fireEvent.mouseDown(first, { button: 0 });
+      // WHY: End moves the evidence cursor and its range anchor. Scrolling leaves the first row as the anchor.
+      const grid = screen.getByRole("grid");
+      const body = grid.querySelector(".grid-body") as HTMLElement;
+      Object.defineProperty(grid, "scrollTop", {
+        configurable: true,
+        value: Number.parseFloat(body.style.height) - grid.offsetHeight,
+      });
+      fireEvent.scroll(grid);
+      const last = await waitFor(() => {
+        const row = document.querySelector<HTMLElement>('[data-index="999"][data-row-key]');
+        if (!row) throw new Error("the last page is not loaded yet");
+        return row;
+      }, WAIT_FOR);
+      fireEvent.mouseDown(last, { button: 0, shiftKey: true });
+      expect(useGridLocalStore.getState().selectedKeys.size).toBeLessThan(1000);
+      await act(async () => release());
+      await waitFor(() => expect(useGridLocalStore.getState().selectedKeys.size).toBe(1000), WAIT_FOR);
+    } finally {
+      release();
+    }
+  },
+  PENDING_RANGE_BUDGET_MS,
+);

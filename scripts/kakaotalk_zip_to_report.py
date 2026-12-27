@@ -15,7 +15,6 @@ import csv
 import datetime as dt
 import hashlib
 import json
-import os
 import shutil
 import sqlite3
 import sys
@@ -247,11 +246,7 @@ def resolve_source_root(source: Path, temp_roots: list[tempfile.TemporaryDirecto
 
 
 def stage_single_evidence_file(source: Path, target: Path) -> None:
-    try:
-        os.link(source, target)
-        return
-    except OSError:
-        pass
+    # WHY: os.link bumps the evidence file's link count and ctime, a metadata change on evidence read only.
     size = source.stat().st_size
     if size <= SINGLE_FILE_COPY_LIMIT_BYTES:
         shutil.copy2(source, target)

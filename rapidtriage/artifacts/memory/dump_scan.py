@@ -16,6 +16,7 @@ from .constants import (
     IP_RE,
     IP_TEXT_RE,
     MEMORY_DUMP_CHUNK_SIZE,
+    MEMORY_DUMP_KEY_PIVOT_RESERVE,
     MEMORY_DUMP_OVERLAP,
     MEMORY_DUMP_PIVOT_LIMIT,
     MEMORY_DUMP_PROCESS_CANDIDATE_LIMIT,
@@ -74,34 +75,107 @@ def scanned_bytes(scan_ranges: list[tuple[int, int]]) -> int:
     return sum(max(0, end - start) for start, end in scan_ranges)
 
 
-def scan_memory_dump(path: Path, scan_ranges: list[tuple[int, int]]) -> list[dict[str, object]]:
+def scan_memory_dump(
+    path: Path,
+    scan_ranges: list[tuple[int, int]],
+    coverage: dict[str, list[tuple[int, int]]] | None = None,
+) -> list[dict[str, object]]:
     """Pivots whose first byte lies in one of ``scan_ranges``.
 
     Each chunk is searched together with ``MEMORY_DUMP_OVERLAP`` bytes on both sides, also outside the range, and
     reports only the values that start in it: a value on a seam is read whole, once, with the text around it.
+
+    Once the pivot limit is reached only BitLocker recovery keys are searched for, in their reserved slots.
+    ``coverage``, when given, receives the ranges actually searched: ``"indicators"`` for every pivot type and
+    ``"bitlocker_keys"`` for the keys.
     """
+    coverage = {} if coverage is None else coverage
+    indicator_ranges = coverage.setdefault("indicators", [])
+    key_ranges = coverage.setdefault("bitlocker_keys", [])
+    key_limit = MEMORY_DUMP_PIVOT_LIMIT + MEMORY_DUMP_KEY_PIVOT_RESERVE
     pivots: list[dict[str, object]] = []
     seen: set[tuple[str, str, int]] = set()
     try:
         with path.open("rb") as handle:
-            for start, end in scan_ranges:
+            for range_start, end in scan_ranges:
+                start = indicators_end = keys_end = range_start
                 data = b""
                 data_offset = max(0, start - MEMORY_DUMP_OVERLAP)
                 handle.seek(data_offset)
-                while start < end and len(pivots) < MEMORY_DUMP_PIVOT_LIMIT:
+                while start < end and len(pivots) < key_limit:
                     owned = (start, min(end, start + MEMORY_DUMP_CHUNK_SIZE))
                     data += handle.read(owned[1] + MEMORY_DUMP_OVERLAP - data_offset - len(data))
                     if data_offset + len(data) <= start:
                         break
-                    collect_memory_pivots(data, data_offset, pivots, seen, owned)
-                    collect_memory_process_candidates(data, data_offset, pivots, seen, owned)
+                    if len(pivots) < MEMORY_DUMP_PIVOT_LIMIT:
+                        collect_memory_pivots(data, data_offset, pivots, seen, owned)
+                        collect_memory_process_candidates(data, data_offset, pivots, seen, owned)
+                        # WHY: evidence coverage: a chunk in which the limit was reached was not searched for every
+                        # type, so the indicator range ends before it.
+                        if len(pivots) < MEMORY_DUMP_PIVOT_LIMIT:
+                            indicators_end = owned[1]
+                    else:
+                        collect_bitlocker_key_pivots(data, data_offset, pivots, seen, owned)
+                    if len(pivots) < key_limit:
+                        keys_end = owned[1]
                     start = owned[1]
                     next_offset = max(data_offset, start - MEMORY_DUMP_OVERLAP)
                     data = data[next_offset - data_offset :]
                     data_offset = next_offset
+                if indicators_end > range_start:
+                    indicator_ranges.append((range_start, indicators_end))
+                if keys_end > range_start:
+                    key_ranges.append((range_start, keys_end))
     except OSError:
         return pivots
     return pivots
+
+
+def collect_bitlocker_key_pivots(
+    data: bytes,
+    data_offset: int,
+    pivots: list[dict[str, object]],
+    seen: set[tuple[str, str, int]],
+    owned: tuple[int, int],
+) -> None:
+    """BitLocker recovery keys of ``data``, ANSI and UTF-16LE, that start in the file range ``owned``."""
+    add_ansi_bitlocker_keys(data, data_offset, pivots, seen, owned[0] - data_offset, owned[1] - data_offset)
+    text, base = utf16_aligned_text(data, data_offset)
+    add_utf16_bitlocker_keys(text, base, pivots, seen, (owned[0] - base + 1) // 2, (owned[1] - base + 1) // 2)
+
+
+def add_ansi_bitlocker_keys(
+    data: bytes, data_offset: int, pivots: list[dict[str, object]], seen: set[tuple[str, str, int]], first: int, last: int
+) -> None:
+    """Pivot each ANSI BitLocker recovery key that starts at a ``data`` index in ``[first, last)``."""
+    for match in BITLOCKER_RECOVERY_KEY_RE.finditer(data):
+        if first <= match.start() < last:
+            add_memory_pivot(
+                pivots,
+                seen,
+                pivot_type="bitlocker-recovery-key",
+                value=match.group(0).decode("ascii", errors="ignore"),
+                offset=data_offset + match.start(),
+                evidence_strength="strong",
+                sensitive=True,
+            )
+
+
+def add_utf16_bitlocker_keys(
+    text: str, base: int, pivots: list[dict[str, object]], seen: set[tuple[str, str, int]], first: int, last: int
+) -> None:
+    """Pivot each UTF-16LE BitLocker recovery key that starts at a ``text`` index in ``[first, last)``."""
+    for match in BITLOCKER_RECOVERY_KEY_TEXT_RE.finditer(text):
+        if first <= match.start() < last:
+            add_memory_pivot(
+                pivots,
+                seen,
+                pivot_type="bitlocker-recovery-key",
+                value=match.group(0),
+                offset=base + (match.start() * 2),
+                evidence_strength="strong",
+                sensitive=True,
+            )
 
 
 def collect_memory_process_candidates(
@@ -210,19 +284,7 @@ def collect_memory_pivots(
     """Pivots of ``data`` that start in the file range ``owned`` (all of ``data`` by default)."""
     owned = owned or (data_offset, data_offset + len(data))
     first, last = owned[0] - data_offset, owned[1] - data_offset
-    for match in BITLOCKER_RECOVERY_KEY_RE.finditer(data):
-        if not first <= match.start() < last:
-            continue
-        value = match.group(0).decode("ascii", errors="ignore")
-        add_memory_pivot(
-            pivots,
-            seen,
-            pivot_type="bitlocker-recovery-key",
-            value=value,
-            offset=data_offset + match.start(),
-            evidence_strength="strong",
-            sensitive=True,
-        )
+    add_ansi_bitlocker_keys(data, data_offset, pivots, seen, first, last)
     latin_text = data.decode("latin-1")
     latin_folded = fold_case(latin_text)
     for term in MEMORY_SUSPICIOUS_TERMS:
@@ -304,18 +366,7 @@ def collect_utf16_memory_pivots(
     text, base = utf16_aligned_text(data, data_offset)
     # WHY: ``text`` holds one character per two bytes from ``base``, so file offsets become character indexes.
     first, last = (owned[0] - base + 1) // 2, (owned[1] - base + 1) // 2
-    for match in BITLOCKER_RECOVERY_KEY_TEXT_RE.finditer(text):
-        if not first <= match.start() < last:
-            continue
-        add_memory_pivot(
-            pivots,
-            seen,
-            pivot_type="bitlocker-recovery-key",
-            value=match.group(0),
-            offset=base + (match.start() * 2),
-            evidence_strength="strong",
-            sensitive=True,
-        )
+    add_utf16_bitlocker_keys(text, base, pivots, seen, first, last)
     folded = fold_case(text)
     for term in MEMORY_SUSPICIOUS_TERMS:
         index = first_non_environment_index(term, text, folded, first, last)

@@ -10583,6 +10583,17 @@
       "api": [],
       "context": "features/viewer/views/SourceView.tsx#SourceView"
     },
+    "sqlite-columns-truncated": {
+      "label": "sqlite-columns-truncated",
+      "kind": "panel",
+      "selector": {
+        "testId": "sqlite-columns-truncated"
+      },
+      "route": "/v2/#/case/{runId}/explore/artifacts?row={row}",
+      "shortcut": null,
+      "api": [],
+      "context": "features/viewer/views/SqliteView.tsx#SqliteView"
+    },
     "sqlite-record-unlocated": {
       "label": "sqlite-record-unlocated",
       "kind": "panel",

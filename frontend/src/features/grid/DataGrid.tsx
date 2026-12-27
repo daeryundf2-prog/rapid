@@ -491,7 +491,7 @@ export function DataGrid(props: DataGridProps = {}) {
     }
   }, [itemSignature, displayCount]);
 
-  const { setSelectionKeys, rangeKeys, moveFocus, toggleAt } = useRangeSelection({
+  const { setSelectionKeys, rangeKeys, extendRange, moveFocus, toggleAt } = useRangeSelection({
     cq,
     selectRaw: selection.select,
     selectedKeys,
@@ -529,6 +529,7 @@ export function DataGrid(props: DataGridProps = {}) {
     getDisplayRow,
     rangeKeys,
     setSelectionKeys,
+    extendRange,
     chooseRow,
     moveFocus,
     toggleAt,

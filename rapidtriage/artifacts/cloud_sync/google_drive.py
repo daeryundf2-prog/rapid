@@ -133,13 +133,20 @@ def google_account_hints(connection: sqlite3.Connection, tables: Mapping[str, Se
 
 
 def google_stub_rows(collector: CloudSyncCollector) -> Iterator[ArtifactRecord]:
-    stubs = sorted(collector.google_stubs, key=lambda item: str(item).lower())
-    first = stubs[0]
+    by_profile: dict[str, list[Path]] = {}
+    for path in sorted(collector.google_stubs, key=lambda item: str(item).lower()):
+        by_profile.setdefault(profile_for(path, collector.root), []).append(path)
+    # WHY: each row's user_profile is evidence attribution; alice's and bob's .gdoc stubs are two scopes, not one.
+    for profile, stubs in by_profile.items():
+        yield from _google_stub_profile_rows(collector, profile, stubs)
+
+
+def _google_stub_profile_rows(collector: CloudSyncCollector, profile: str, stubs: list[Path]) -> Iterator[ArtifactRecord]:
     instance = ClientInstance(
         client="google-drive",
-        key="google-drive|doc-stubs",
-        root=str(first.parent),
-        user_profile=profile_for(first, collector.root),
+        key=f"google-drive|doc-stubs|{profile}",
+        root=str(stubs[0].parent),
+        user_profile=profile,
     )
     instance.notes.append("Google 문서 바로가기(.gdoc 등) 파일: 문서 내용은 클라우드에만 있음(바로가기의 문서 ID·계정·URL만)")
     if collector.google_stubs_truncated:
