@@ -412,6 +412,18 @@ class ReviewRegressionTests(unittest.TestCase):
             states = {details(row)["message_text"]: details(row)["deleted_state"] for row in rows}
             self.assertEqual(states, {"지워질 메시지": "deleted", "남은 메시지": "unknown"})
 
+    def test_same_message_rewritten_after_tombstone_retains_both_versions(self) -> None:
+        with tempfile.TemporaryDirectory() as temp:
+            root = Path(temp)
+            store = root.joinpath("Users", "u", *fx.ROAMING, "Slack", "IndexedDB", "test.leveldb")
+            message = b'{"id":"m","text":"ok","user":"U","channel":"C"}'
+            # Visit the newest value first; the tombstone is in a different file.
+            for name, seq, value in (("1", 3, message), ("2", 1, message), ("3", 2, None), ("4", 3, message)):
+                fx.write(store / f"{name}.log", fx.leveldb_log([fx.write_batch(seq, [(b"k", value)])]))
+            rows = [details(r) for r in by_app(collect(root), "slack", "chat-message")]
+            self.assertEqual([(r["leveldb_sequence"], r["deleted_state"], r.get("duplicate_count")) for r in rows],
+                             [(3, "unknown", 1), (1, "deleted", None)])
+
     def test_whatsapp_contact_objects(self) -> None:
         found = classify_object({"id": "821012345678@c.us", "name": "홍길동", "pushname": "Gildong", "isMyContact": True}, max_text_chars=100)
         self.assertEqual([(item.artifact_type, item.fields["contact_name"]) for item in found], [("chat-contact", "홍길동")])

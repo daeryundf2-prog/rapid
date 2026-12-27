@@ -117,6 +117,8 @@ class AppRun:
             details["store_path"] = str(path.parent)
         fingerprint = None if candidate.artifact_type == "chat-unlinked-row" else _fingerprint(self.spec.app_id, self.user, candidate, extra)
         if candidate.artifact_type == "chat-message":
+            if extra and extra.get("deleted_basis") == "leveldb-tombstone-newer-than-value":
+                fingerprint += "|tombstoned"
             fingerprint = self._message_fingerprint(fingerprint, candidate, path, extra or {})
         record = ArtifactRecord(provider=PARSER, artifact_type=candidate.artifact_type, path=str(path), supported=True, details=details)
         before = len(self.rows)
