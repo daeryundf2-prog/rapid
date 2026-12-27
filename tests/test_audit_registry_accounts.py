@@ -816,6 +816,18 @@ class ProfileSidTests(unittest.TestCase):
 
 
 class ProfileHiveTests(CollectorTestCase):
+    def test_distinguishes_profile_paths_with_the_same_basename(self) -> None:
+        from rapidtriage.artifacts.windows.registry.mounts import RegistryCollectionContext
+
+        software = Key("ROOT")
+        profiles = software.path(r"Microsoft\Windows NT\CurrentVersion\ProfileList")
+        for rid, profile in enumerate((r"C:\Users\Lab", r"C:\Profiles\Lab", r"C:\Else\Other", r"C:\Archive\Other"), 1001):
+            profiles.path(f"S-1-5-21-1-2-3-{rid}").value("ProfileImagePath", REG_SZ, sz(profile))
+        write_hive(self.root, "Windows/System32/config/SOFTWARE", HiveWriter().build(software))
+        context = RegistryCollectionContext(self.root)
+        self.assertEqual(context.user_sid_for_hive(self.root / "Users/Lab/NTUSER.DAT"), ("S-1-5-21-1-2-3-1001", "software-profilelist"))
+        self.assertEqual(context.user_sid_for_hive(self.root / "Users/Other/NTUSER.DAT"), ("", ""))
+
     def test_sid_comes_from_the_profile_list_of_a_real_size_hive(self) -> None:
         """ProfileList\\<SID>\\ProfileImagePath of the SOFTWARE hive; that hive is tens of megabytes on any system."""
         from rapidtriage.artifacts.windows.system.profile_attribution import (
