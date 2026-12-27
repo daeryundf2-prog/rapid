@@ -1,6 +1,6 @@
 from __future__ import annotations
 
-PARSER_VERSION = "mobile-export-v5"
+PARSER_VERSION = "mobile-export-v6"
 
 
 FUNCTIONAL_SOURCE_BATCH_ID = "commercial-uplift-046-050"

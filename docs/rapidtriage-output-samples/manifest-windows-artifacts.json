@@ -244,7 +244,7 @@
           "supported": true,
           "details": {
             "parser": "browser-profile-rows-v1",
-            "parser_version": "windows-browser-v11",
+            "parser_version": "windows-browser-v12",
             "coverage_status": "parsed",
             "user": "alice",
             "browser": "chrome",
@@ -300,7 +300,7 @@
           "supported": true,
           "details": {
             "parser": "browser-profile-rows-v1",
-            "parser_version": "windows-browser-v11",
+            "parser_version": "windows-browser-v12",
             "coverage_status": "parsed",
             "user": "alice",
             "browser": "edge",
@@ -354,7 +354,7 @@
           "supported": true,
           "details": {
             "parser": "browser-profile-rows-v1",
-            "parser_version": "windows-browser-v11",
+            "parser_version": "windows-browser-v12",
             "coverage_status": "parsed",
             "user": "alice",
             "browser": "chrome",
@@ -390,7 +390,7 @@
           "supported": true,
           "details": {
             "parser": "browser-profile-rows-v1",
-            "parser_version": "windows-browser-v11",
+            "parser_version": "windows-browser-v12",
             "coverage_status": "parsed",
             "user": "alice",
             "browser": "chrome",
@@ -426,7 +426,7 @@
           "supported": true,
           "details": {
             "parser": "browser-profile-rows-v1",
-            "parser_version": "windows-browser-v11",
+            "parser_version": "windows-browser-v12",
             "coverage_status": "parsed",
             "user": "alice",
             "browser": "edge",
@@ -462,7 +462,7 @@
           "supported": true,
           "details": {
             "parser": "browser-profile-rows-v1",
-            "parser_version": "windows-browser-v11",
+            "parser_version": "windows-browser-v12",
             "coverage_status": "parsed",
             "user": "alice",
             "browser": "firefox",
@@ -498,7 +498,7 @@
           "supported": true,
           "details": {
             "parser": "browser-history",
-            "parser_version": "windows-browser-v11",
+            "parser_version": "windows-browser-v12",
             "coverage_status": "parsed",
             "reportability": "triage",
             "source_path": "<ROOT>/Users/alice/AppData/Local/Google/Chrome/User Data/Default/History",
@@ -832,7 +832,7 @@
             "browser_storage_citation_manifest_hash": "<DYNAMIC_MANIFEST_HASH>",
             "browser_storage_depth_manifest": {
               "manifest_version": "browser-storage-depth-manifest-v1",
-              "parser_version": "windows-browser-v11",
+              "parser_version": "windows-browser-v12",
               "commercial_batch_id": "commercial-uplift-016-020",
               "item_number": 19,
               "gap_id": "#19",
@@ -1196,7 +1196,7 @@
             "browser_history_download_citation_manifest_hash": "<DYNAMIC_MANIFEST_HASH>",
             "browser_timeline_depth_manifest": {
               "manifest_version": "browser-timeline-depth-manifest-v1",
-              "parser_version": "windows-browser-v11",
+              "parser_version": "windows-browser-v12",
               "commercial_batch_id": "commercial-uplift-016-020",
               "item_number": 20,
               "gap_id": "#20",
@@ -1874,7 +1874,7 @@
           "supported": true,
           "details": {
             "parser": "browser-history",
-            "parser_version": "windows-browser-v11",
+            "parser_version": "windows-browser-v12",
             "coverage_status": "parsed",
             "reportability": "triage",
             "source_path": "<ROOT>/Users/alice/AppData/Local/Microsoft/Edge/User Data/Profile 1/History",
@@ -2132,7 +2132,7 @@
             "browser_storage_citation_manifest_hash": "<DYNAMIC_MANIFEST_HASH>",
             "browser_storage_depth_manifest": {
               "manifest_version": "browser-storage-depth-manifest-v1",
-              "parser_version": "windows-browser-v11",
+              "parser_version": "windows-browser-v12",
               "commercial_batch_id": "commercial-uplift-016-020",
               "item_number": 19,
               "gap_id": "#19",
@@ -2440,7 +2440,7 @@
             "browser_history_download_citation_manifest_hash": "<DYNAMIC_MANIFEST_HASH>",
             "browser_timeline_depth_manifest": {
               "manifest_version": "browser-timeline-depth-manifest-v1",
-              "parser_version": "windows-browser-v11",
+              "parser_version": "windows-browser-v12",
               "commercial_batch_id": "commercial-uplift-016-020",
               "item_number": 20,
               "gap_id": "#20",
@@ -3113,7 +3113,7 @@
           "supported": true,
           "details": {
             "parser": "browser-history",
-            "parser_version": "windows-browser-v11",
+            "parser_version": "windows-browser-v12",
             "coverage_status": "parsed",
             "reportability": "triage",
             "source_path": "<ROOT>/Users/alice/AppData/Roaming/Mozilla/Firefox/Profiles/default-release/places.sqlite",
@@ -3298,7 +3298,7 @@
             "browser_storage_citation_manifest_hash": "<DYNAMIC_MANIFEST_HASH>",
             "browser_storage_depth_manifest": {
               "manifest_version": "browser-storage-depth-manifest-v1",
-              "parser_version": "windows-browser-v11",
+              "parser_version": "windows-browser-v12",
               "commercial_batch_id": "commercial-uplift-016-020",
               "item_number": 19,
               "gap_id": "#19",
@@ -3548,7 +3548,7 @@
             "browser_history_download_citation_manifest_hash": "<DYNAMIC_MANIFEST_HASH>",
             "browser_timeline_depth_manifest": {
               "manifest_version": "browser-timeline-depth-manifest-v1",
-              "parser_version": "windows-browser-v11",
+              "parser_version": "windows-browser-v12",
               "commercial_batch_id": "commercial-uplift-016-020",
               "item_number": 20,
               "gap_id": "#20",
@@ -4214,7 +4214,7 @@
           "supported": true,
           "details": {
             "parser": "browser-profile-rows-v1",
-            "parser_version": "windows-browser-v11",
+            "parser_version": "windows-browser-v12",
             "coverage_status": "parsed",
             "user": "alice",
             "browser": "firefox",
@@ -4261,7 +4261,7 @@
           "supported": true,
           "details": {
             "parser": "windows-recent-files",
-            "parser_version": "windows-recent-files-v10",
+            "parser_version": "windows-recent-files-v11",
             "user": "alice",
             "location": "recent",
             "profile_template": false,
@@ -4334,7 +4334,8 @@
                 "tracker_machine_id": "ALICE-PC",
                 "stream_name": "container-scan",
                 "stream_path": "",
-                "stream_sha256": "ae143e19a1ddda24e8396b307d423f857ba63cbfcf31cbb4537c1e36d0c22eee"
+                "stream_sha256": "",
+                "lnk_sha256": "93debeb08da1aac00128392a8f574844e49817440a100d5e13fef7b48d4c09e7"
               }
             ],
             "destinations_truncated": false,
@@ -4749,7 +4750,7 @@
             },
             "jumplist_destlist_depth_manifest": {
               "manifest_version": "jumplist-destlist-depth-manifest-v1",
-              "parser_version": "windows-recent-files-v10",
+              "parser_version": "windows-recent-files-v11",
               "commercial_batch_id": "commercial-uplift-011-015",
               "item_number": 14,
               "qc_prep_item_number": 29,
@@ -4906,7 +4907,7 @@
           "supported": true,
           "details": {
             "parser": "windows-recent-files",
-            "parser_version": "windows-recent-files-v10",
+            "parser_version": "windows-recent-files-v11",
             "user": "alice",
             "location": "recent",
             "profile_template": false,
@@ -4979,7 +4980,8 @@
                 "tracker_machine_id": "ALICE-PC",
                 "stream_name": "container-scan",
                 "stream_path": "",
-                "stream_sha256": "c04f2f402446ea24335c08475374b0167bc59f82017cb8c64ef9cf95f2eb382d"
+                "stream_sha256": "",
+                "lnk_sha256": "02b74e1c4df30a7e84c3f31b188fb339dcd025d93be7b435882dc21144176e0d"
               }
             ],
             "destinations_truncated": false,
@@ -5394,7 +5396,7 @@
             },
             "jumplist_destlist_depth_manifest": {
               "manifest_version": "jumplist-destlist-depth-manifest-v1",
-              "parser_version": "windows-recent-files-v10",
+              "parser_version": "windows-recent-files-v11",
               "commercial_batch_id": "commercial-uplift-011-015",
               "item_number": 14,
               "qc_prep_item_number": 29,
@@ -5551,7 +5553,7 @@
           "supported": true,
           "details": {
             "parser": "windows-recent-files",
-            "parser_version": "windows-recent-files-v10",
+            "parser_version": "windows-recent-files-v11",
             "artifact_type": "jumplist-entry",
             "user": "alice",
             "location": "recent",
@@ -5589,8 +5591,10 @@
             "tracker_machine_id": "ALICE-PC",
             "has_tracker_data": true,
             "lnk_stream_name": "container-scan",
-            "lnk_stream_sha256": "ae143e19a1ddda24e8396b307d423f857ba63cbfcf31cbb4537c1e36d0c22eee",
+            "lnk_stream_sha256": "",
             "lnk_offset": 14,
+            "lnk_size": 310,
+            "lnk_sha256": "93debeb08da1aac00128392a8f574844e49817440a100d5e13fef7b48d4c09e7",
             "timestamp": "",
             "timestamp_source": "none-lnk-target-times-are-target-file-metadata",
             "timestamp_kind": ""
@@ -5603,7 +5607,7 @@
           "supported": true,
           "details": {
             "parser": "windows-recent-files",
-            "parser_version": "windows-recent-files-v10",
+            "parser_version": "windows-recent-files-v11",
             "artifact_type": "jumplist-entry",
             "user": "alice",
             "location": "recent",
@@ -5641,8 +5645,10 @@
             "tracker_machine_id": "ALICE-PC",
             "has_tracker_data": true,
             "lnk_stream_name": "container-scan",
-            "lnk_stream_sha256": "c04f2f402446ea24335c08475374b0167bc59f82017cb8c64ef9cf95f2eb382d",
+            "lnk_stream_sha256": "",
             "lnk_offset": 16,
+            "lnk_size": 306,
+            "lnk_sha256": "02b74e1c4df30a7e84c3f31b188fb339dcd025d93be7b435882dc21144176e0d",
             "timestamp": "",
             "timestamp_source": "none-lnk-target-times-are-target-file-metadata",
             "timestamp_kind": ""
@@ -5655,7 +5661,7 @@
           "supported": true,
           "details": {
             "parser": "windows-recent-files",
-            "parser_version": "windows-recent-files-v10",
+            "parser_version": "windows-recent-files-v11",
             "user": "alice",
             "location": "recent",
             "profile_template": false,
@@ -5679,6 +5685,7 @@
             "file_attribute_names": [
               "ARCHIVE"
             ],
+            "target_is_directory": false,
             "target_created_at": "2024-03-05T06:07:08+00:00",
             "target_accessed_at": "2024-03-05T06:07:08+00:00",
             "target_modified_at": "2024-03-05T06:07:08+00:00",
@@ -5968,7 +5975,7 @@
             "artifact_type": "recent-shortcut",
             "lnk_target_context_citation_profile": {
               "profile_version": "lnk-target-context-citation-profile-v1",
-              "parser_version": "windows-recent-files-v10",
+              "parser_version": "windows-recent-files-v11",
               "commercial_batch_id": "commercial-uplift-016-020",
               "item_number": 17,
               "gap_id": "#17",
@@ -6188,9 +6195,9 @@
                   "LECmd or known-answer corpus attached for critical shortcuts"
                 ]
               },
-              "profile_sha256": "a2cc33694a801ce92961ea4a783ec5f5fea1e43d7265a66b87f7b9381094a7dc"
+              "profile_sha256": "2241badd90e1fccd41425e79c4d6ffa24a2eea2be90a4b6d431bdffabe6accdf"
             },
-            "lnk_target_context_citation_profile_hash": "a2cc33694a801ce92961ea4a783ec5f5fea1e43d7265a66b87f7b9381094a7dc",
+            "lnk_target_context_citation_profile_hash": "2241badd90e1fccd41425e79c4d6ffa24a2eea2be90a4b6d431bdffabe6accdf",
             "commercial_uplift_evidence": {
               "batch_id": "commercial-uplift-016-020",
               "item_numbers": [
@@ -6225,11 +6232,11 @@
                 "source_sha256:9acc17da47c5d23d5d4c6307982fe7726fa5714d1fb26f5ae429d06b0a463f8d",
                 "target_path:C:\\Users\\alice\\Documents\\Case Notes.docx",
                 "artifact_type:recent-shortcut",
-                "target_context_profile_sha256:a2cc33694a801ce92961ea4a783ec5f5fea1e43d7265a66b87f7b9381094a7dc"
+                "target_context_profile_sha256:2241badd90e1fccd41425e79c4d6ffa24a2eea2be90a4b6d431bdffabe6accdf"
               ],
               "implemented_controls": {
                 "target_context_citation_profile_present": true,
-                "target_context_citation_profile_hash": "a2cc33694a801ce92961ea4a783ec5f5fea1e43d7265a66b87f7b9381094a7dc",
+                "target_context_citation_profile_hash": "2241badd90e1fccd41425e79c4d6ffa24a2eea2be90a4b6d431bdffabe6accdf",
                 "field_source_count": 14,
                 "extra_data_bound_count": 1
               },
@@ -6306,7 +6313,7 @@
                 "max_extra_data_blocks": 64,
                 "max_shell_items": 128,
                 "target_context_citation_profile_present": true,
-                "target_context_citation_profile_hash": "a2cc33694a801ce92961ea4a783ec5f5fea1e43d7265a66b87f7b9381094a7dc",
+                "target_context_citation_profile_hash": "2241badd90e1fccd41425e79c4d6ffa24a2eea2be90a4b6d431bdffabe6accdf",
                 "property_store_decode_required_for_commercial_claims": true
               },
               "next_internal_step": "Finish Shell Item property store semantics and tracker/LinkInfo known-answer corpus validation.",
@@ -6339,7 +6346,7 @@
                 "target_modified_at",
                 "target_accessed_at"
               ],
-              "target_context_citation_profile_hash": "a2cc33694a801ce92961ea4a783ec5f5fea1e43d7265a66b87f7b9381094a7dc",
+              "target_context_citation_profile_hash": "2241badd90e1fccd41425e79c4d6ffa24a2eea2be90a4b6d431bdffabe6accdf",
               "source_field_values": {
                 "target_path": "C:\\Users\\alice\\Documents\\Case Notes.docx",
                 "working_dir": "C:\\Users\\alice\\Documents",
@@ -6381,7 +6388,7 @@
             },
             "lnk_metadata_depth_manifest": {
               "manifest_version": "lnk-metadata-depth-manifest-v1",
-              "parser_version": "windows-recent-files-v10",
+              "parser_version": "windows-recent-files-v11",
               "commercial_batch_id": "commercial-uplift-016-020",
               "item_number": 17,
               "gap_id": "#17",
@@ -6475,7 +6482,7 @@
               },
               "target_context_citation_profile": {
                 "profile_version": "lnk-target-context-citation-profile-v1",
-                "profile_sha256": "a2cc33694a801ce92961ea4a783ec5f5fea1e43d7265a66b87f7b9381094a7dc",
+                "profile_sha256": "2241badd90e1fccd41425e79c4d6ffa24a2eea2be90a4b6d431bdffabe6accdf",
                 "field_source_count": 14,
                 "extra_data_bound_count": 1,
                 "viewer": "lnk-shell-link"
@@ -6515,7 +6522,7 @@
                 },
                 {
                   "kind": "lnk-target-context-profile",
-                  "profile_sha256": "a2cc33694a801ce92961ea4a783ec5f5fea1e43d7265a66b87f7b9381094a7dc",
+                  "profile_sha256": "2241badd90e1fccd41425e79c4d6ffa24a2eea2be90a4b6d431bdffabe6accdf",
                   "target_identity_hash": "77fc2b6f245a33fef9db6f91bb2056cb01e033595ad499cb4a1c8b49b099932d"
                 }
               ],
@@ -15009,7 +15016,7 @@
           "supported": true,
           "details": {
             "parser": "windows-ads-stream-inventory",
-            "parser_version": "windows-filesystem-v11",
+            "parser_version": "windows-filesystem-v12",
             "coverage_status": "ads-export-file-inventory",
             "reportability": "triage",
             "source_path": "<ROOT>/Users/alice/Downloads/report.zip.Zone.Identifier",
@@ -15162,7 +15169,7 @@
           "supported": true,
           "details": {
             "parser": "windows-eventlog-builtin-rulepack",
-            "parser_version": "eventlog-normalized-v22",
+            "parser_version": "eventlog-normalized-v23",
             "rulepack_version": "eventlog-builtin-rules-v2",
             "coverage_status": "detected-by-rule",
             "reportability": "triage",
@@ -15282,7 +15289,7 @@
           "supported": true,
           "details": {
             "parser": "windows-eventlog-xml",
-            "parser_version": "eventlog-normalized-v22",
+            "parser_version": "eventlog-normalized-v23",
             "coverage_status": "mapped",
             "reportability": "reportable",
             "parser_confidence": 0.9,
@@ -15534,7 +15541,7 @@
           "supported": false,
           "details": {
             "parser": "windows-eventlog-export-inventory",
-            "parser_version": "eventlog-normalized-v22",
+            "parser_version": "eventlog-normalized-v23",
             "coverage_status": "detected",
             "reportability": "inventory-only",
             "source_path": "<ROOT>/Windows/System32/winevt/Logs/Security.xml",
@@ -15568,7 +15575,7 @@
           "supported": true,
           "details": {
             "parser": "windows-eventlog-logon-session-builder",
-            "parser_version": "eventlog-normalized-v22",
+            "parser_version": "eventlog-normalized-v23",
             "coverage_status": "logon-events-correlated-by-logon-id-or-pivots",
             "reportability": "triage",
             "source_path": "<ROOT>",
@@ -15660,7 +15667,7 @@
           "supported": true,
           "details": {
             "parser": "windows-eventlog-summary",
-            "parser_version": "eventlog-normalized-v22",
+            "parser_version": "eventlog-normalized-v23",
             "coverage_status": "summarized",
             "reportability": "triage",
             "source_path": "<ROOT>",
@@ -15904,7 +15911,7 @@
           "supported": true,
           "details": {
             "parser": "windows-registry-reg-export",
-            "parser_version": "registry-native-walk-v15",
+            "parser_version": "registry-native-walk-v16",
             "coverage_status": "mapped",
             "reportability": "triage",
             "source_path": "<ROOT>/Users/alice/NTUSER-shellbags.reg",
@@ -15971,7 +15978,7 @@
           "supported": true,
           "details": {
             "parser": "windows-registry-reg-export",
-            "parser_version": "registry-native-walk-v15",
+            "parser_version": "registry-native-walk-v16",
             "coverage_status": "mapped",
             "reportability": "triage",
             "source_path": "<ROOT>/Windows/System32/config/rdp.reg",
@@ -16036,7 +16043,7 @@
           "supported": true,
           "details": {
             "parser": "windows-registry-reg-export",
-            "parser_version": "registry-native-walk-v15",
+            "parser_version": "registry-native-walk-v16",
             "coverage_status": "mapped",
             "reportability": "triage",
             "source_path": "<ROOT>/Windows/System32/config/software.reg",
@@ -16113,7 +16120,7 @@
           "supported": true,
           "details": {
             "parser": "windows-registry-summary",
-            "parser_version": "registry-native-walk-v15",
+            "parser_version": "registry-native-walk-v16",
             "coverage_status": "summarized",
             "reportability": "triage",
             "source_path": "<ROOT>",
@@ -16382,7 +16389,7 @@
           "supported": true,
           "details": {
             "parser": "windows-registry-reg-export",
-            "parser_version": "registry-native-walk-v15",
+            "parser_version": "registry-native-walk-v16",
             "coverage_status": "mapped",
             "reportability": "triage",
             "source_path": "<ROOT>/Windows/System32/config/software.reg",
@@ -16452,7 +16459,7 @@
           "supported": true,
           "details": {
             "parser": "windows-registry-user-hive-activity",
-            "parser_version": "registry-native-walk-v15",
+            "parser_version": "registry-native-walk-v16",
             "coverage_status": "mapped-reg-export",
             "reportability": "review",
             "source_path": "<ROOT>/Users/alice/NTUSER-shellbags.reg",
@@ -16711,7 +16718,7 @@
           "supported": true,
           "details": {
             "parser": "windows-registry-user-hive-activity",
-            "parser_version": "registry-native-walk-v15",
+            "parser_version": "registry-native-walk-v16",
             "coverage_status": "mapped-reg-export",
             "reportability": "review",
             "source_path": "<ROOT>/Windows/System32/config/software.reg",
@@ -18023,7 +18030,7 @@
                 "색인이 정상 종료되지 않았고 트랜잭션 로그는 반영하지 않음: 마지막 변경이 빠졌을 수 있음"
               ],
               "error": "unsupported-format-major=0",
-              "parser_version": "windows-search-index-rows-v3"
+              "parser_version": "windows-search-index-rows-v4"
             }
           }
         },
@@ -27925,266 +27932,7 @@
           "supported": true,
           "details": {
             "parser": "windows-shellbags-reg-export",
-            "parser_version": "registry-native-walk-v15",
-            "coverage_status": "mapped-reg-export",
-            "reportability": "review",
-            "source_path": "<ROOT>/Users/alice/NTUSER-shellbags.reg",
-            "source_format": "reg",
-            "source_hashes": {
-              "sha256": "0f139d73d428d6766d10fca441717b54de3ef17f11947d296c2ba37d5c5cafb4"
-            },
-            "hive_hint": "HKEY_CURRENT_USER",
-            "user_hive_scope": "exported-user-hive",
-            "user_activity_category": "shellbag",
-            "activity_label": "ShellBags BagMRU",
-            "key": "HKEY_CURRENT_USER\\Software\\Classes\\Local Settings\\Software\\Microsoft\\Windows\\Shell\\BagMRU\\0",
-            "value_count": 2,
-            "value_names": [
-              "0",
-              "NodeSlot"
-            ],
-            "decoded_values": {
-              "0": {
-                "raw": "hex:43,00,3a,00,5c,00,43,00,61,00,73,00,65,00,73,00,00,00",
-                "value_name": "0",
-                "mru_position": null,
-                "binary_payload": {
-                  "byte_count": 18,
-                  "sha256": "8d73b708f0070e92e700e38718dbf8fb09a01ecc43824c4d3e69de276694c550",
-                  "utf16le_strings": [
-                    "C:\\Cases",
-                    "㨀尀䌀愀猀攀猀"
-                  ],
-                  "decode_status": "bounded-payload-hash-and-string-scan"
-                },
-                "value": "hex:43,00,3a,00,5c,00,43,00,61,00,73,00,65,00,73,00,00,00",
-                "activity_value": "hex:43,00,3a,00,5c,00,43,00,61,00,73,00,65,00,73,00,00,00"
-              },
-              "NodeSlot": {
-                "raw": "dword:00000001",
-                "value_name": "NodeSlot",
-                "mru_position": null,
-                "value": "dword:00000001",
-                "activity_value": "dword:00000001"
-              }
-            },
-            "normalized_activity_rows": [
-              {
-                "activity_family": "shellbag",
-                "activity_label": "ShellBags BagMRU",
-                "key": "HKEY_CURRENT_USER\\Software\\Classes\\Local Settings\\Software\\Microsoft\\Windows\\Shell\\BagMRU\\0",
-                "value_name": "0",
-                "display_value": "hex:43,00,3a,00,5c,00,43,00,61,00,73,00,65,00,73,00,00,00",
-                "source_format": "reg",
-                "mru_position": null,
-                "binary_payload_sha256": "8d73b708f0070e92e700e38718dbf8fb09a01ecc43824c4d3e69de276694c550",
-                "binary_payload_byte_count": 18,
-                "confidence": 0.86,
-                "reportability": "review-pivot",
-                "normalization_status": "value-normalized",
-                "citation": {
-                  "registry_key": "HKEY_CURRENT_USER\\Software\\Classes\\Local Settings\\Software\\Microsoft\\Windows\\Shell\\BagMRU\\0",
-                  "value_name": "0"
-                }
-              },
-              {
-                "activity_family": "shellbag",
-                "activity_label": "ShellBags BagMRU",
-                "key": "HKEY_CURRENT_USER\\Software\\Classes\\Local Settings\\Software\\Microsoft\\Windows\\Shell\\BagMRU\\0",
-                "value_name": "NodeSlot",
-                "display_value": "dword:00000001",
-                "source_format": "reg",
-                "mru_position": null,
-                "binary_payload_sha256": "",
-                "binary_payload_byte_count": 0,
-                "confidence": 0.86,
-                "reportability": "review-pivot",
-                "normalization_status": "value-normalized",
-                "citation": {
-                  "registry_key": "HKEY_CURRENT_USER\\Software\\Classes\\Local Settings\\Software\\Microsoft\\Windows\\Shell\\BagMRU\\0",
-                  "value_name": "NodeSlot"
-                }
-              }
-            ],
-            "normalized_activity_row_count": 2,
-            "registry_user_activity_profile": {
-              "profile_version": "registry-user-activity-normalization-v1",
-              "commercial_batch_id": "commercial-uplift-011-015",
-              "item_number": 11,
-              "target_artifacts": [
-                "UserAssist",
-                "RecentDocs",
-                "RunMRU",
-                "TypedURLs",
-                "TypedPaths",
-                "OpenSavePidlMRU",
-                "LastVisitedPidlMRU",
-                "MUICache",
-                "Clipboard",
-                "ShellBags",
-                "MountPoints2",
-                "Network",
-                "ComDlg32"
-              ],
-              "activity_category": "shellbag",
-              "activity_label": "ShellBags BagMRU",
-              "matched_pattern": "\\shell\\bagmru",
-              "source_format": "reg",
-              "current_decode_level": "normalized-values",
-              "decoded_value_count": 2,
-              "normalized_activity_row_count": 2,
-              "normalized_activity_schema": {
-                "fields": [
-                  "activity_family",
-                  "activity_label",
-                  "key",
-                  "value_name",
-                  "display_value",
-                  "mru_position",
-                  "binary_payload_sha256",
-                  "citation"
-                ],
-                "safe_for_search_index": true,
-                "binary_payload_policy": "hash-and-bounded-string-scan-only"
-              },
-              "target_artifact_coverage": {
-                "matched_targets": [
-                  "ShellBags"
-                ],
-                "missing_in_this_row": [
-                  "UserAssist",
-                  "RecentDocs",
-                  "RunMRU",
-                  "TypedURLs",
-                  "TypedPaths",
-                  "OpenSavePidlMRU",
-                  "LastVisitedPidlMRU",
-                  "MUICache",
-                  "Clipboard",
-                  "MountPoints2",
-                  "Network",
-                  "ComDlg32"
-                ],
-                "coverage_note": "Coverage is row-local; full case coverage is summarized by registry-summary user_activity_entries."
-              },
-              "source_integrity": {
-                "source_sha256": "0f139d73d428d6766d10fca441717b54de3ef17f11947d296c2ba37d5c5cafb4",
-                "regf_valid": true,
-                "key_or_string_present": true
-              },
-              "reportability_decision": {
-                "decision": "review-grade-user-activity-pivot",
-                "allowed_use": "searchable-user-activity-row",
-                "validation_required": false,
-                "required_before_report": [
-                  "replay NTUSER.DAT/UsrClass.dat LOG transaction files when present",
-                  "decode binary UserAssist/ShellBag/MRU payloads with source offsets",
-                  "cross-check timestamps and user attribution against profile path and account SID",
-                  "diff critical rows against RECmd/ShellBagsExplorer/UserAssist parser output"
-                ]
-              },
-              "large_data_controls": {
-                "normalized_row_is_small": true,
-                "raw_binary_payloads_are_not_expanded": true,
-                "safe_for_case_db_indexing": true
-              },
-              "analyst_wording": "Registry export row normalized into a user activity artifact.",
-              "commercial_grade_ready": false,
-              "commercial_grade_blockers": [
-                "native-user-hive-binary-payload-decode-required",
-                "ntuser-usrclass-transaction-log-replay-required",
-                "trusted-user-activity-parser-diff-required"
-              ]
-            },
-            "registry_analyst_review_profile": {
-              "profile_version": "registry-analyst-review-profile-v1",
-              "artifact_type": "registry-user-activity",
-              "category": "shellbag",
-              "catalog_key": "shellbag",
-              "source_format": "reg",
-              "hive_name": "",
-              "hive_hint": "HKEY_CURRENT_USER",
-              "key_path": "HKEY_CURRENT_USER\\Software\\Classes\\Local Settings\\Software\\Microsoft\\Windows\\Shell\\BagMRU\\0",
-              "name": "",
-              "severity": "info",
-              "summary": "ShellBag registry location; decode shell items and correlate folder browsing with filesystem evidence.",
-              "analyst_questions": [
-                "Which folder path is represented after shell item decoding?",
-                "Does UsrClass/NTUSER transaction-log context change the interpretation?",
-                "Can filesystem or shortcut artifacts corroborate folder access?"
-              ],
-              "primary_pivots": [
-                "key_path",
-                "decoded_values",
-                "raw_preview"
-              ],
-              "source_field_values": {
-                "key_path": "HKEY_CURRENT_USER\\Software\\Classes\\Local Settings\\Software\\Microsoft\\Windows\\Shell\\BagMRU\\0",
-                "decoded_values": {
-                  "0": {
-                    "raw": "hex:43,00,3a,00,5c,00,43,00,61,00,73,00,65,00,73,00,00,00",
-                    "value_name": "0",
-                    "mru_position": null,
-                    "binary_payload": {
-                      "byte_count": 18,
-                      "sha256": "8d73b708f0070e92e700e38718dbf8fb09a01ecc43824c4d3e69de276694c550",
-                      "utf16le_strings": [
-                        "C:\\Cases",
-                        "㨀尀䌀愀猀攀猀"
-                      ],
-                      "decode_status": "bounded-payload-hash-and-string-scan"
-                    },
-                    "value": "hex:43,00,3a,00,5c,00,43,00,61,00,73,00,65,00,73,00,00,00",
-                    "activity_value": "hex:43,00,3a,00,5c,00,43,00,61,00,73,00,65,00,73,00,00,00"
-                  },
-                  "NodeSlot": {
-                    "raw": "dword:00000001",
-                    "value_name": "NodeSlot",
-                    "mru_position": null,
-                    "value": "dword:00000001",
-                    "activity_value": "dword:00000001"
-                  }
-                }
-              },
-              "correlation_targets": [
-                "shellbags-native",
-                "mft-usn",
-                "lnk",
-                "jumplist",
-                "removable-media"
-              ],
-              "risk_tags": [
-                "folder-browsing",
-                "folder-view-history",
-                "user-activity",
-                "user-activity:shellbag"
-              ],
-              "validation_required": false,
-              "transaction_log_status": "not-evaluated",
-              "report_grade_ready": false,
-              "commercial_blockers": [],
-              "report_guidance": "Use this registry row as a review/search pivot. Final reporting needs source hive hash, transaction-log handling, parser-version disclosure, and trusted parser or known-answer validation."
-            },
-            "parser_confidence": 0.86,
-            "evidence_strength": "registry-export-key",
-            "risk_flags": [
-              "folder-view-history",
-              "user-activity:shellbag"
-            ],
-            "risk_score": 60,
-            "validation_required": false,
-            "validation_guidance": "Registry export keys preserve explicit paths and values, but report-grade user activity should still be cross-checked against source hive hashes and collection context.",
-            "raw_preview": "[HKEY_CURRENT_USER\\Software\\Classes\\Local Settings\\Software\\Microsoft\\Windows\\Shell\\BagMRU\\0]"
-          }
-        },
-        {
-          "provider": "windows-shellbags",
-          "artifact_type": "shellbag-key",
-          "path": "<ROOT>/Users/alice/NTUSER-shellbags.reg",
-          "supported": true,
-          "details": {
-            "parser": "windows-shellbags-reg-export",
-            "parser_version": "registry-native-walk-v15",
+            "parser_version": "registry-native-walk-v16",
             "coverage_status": "mapped",
             "reportability": "triage",
             "source_path": "<ROOT>/Users/alice/NTUSER-shellbags.reg",
@@ -28241,7 +27989,238 @@
             "usb_device": {},
             "risk_flags": [],
             "risk_score": 0,
-            "raw_preview": "[HKEY_CURRENT_USER\\Software\\Classes\\Local Settings\\Software\\Microsoft\\Windows\\Shell\\BagMRU\\0]"
+            "raw_preview": "[HKEY_CURRENT_USER\\Software\\Classes\\Local Settings\\Software\\Microsoft\\Windows\\Shell\\BagMRU\\0]",
+            "user_activity": {
+              "user_hive_scope": "exported-user-hive",
+              "user_activity_category": "shellbag",
+              "activity_label": "ShellBags BagMRU",
+              "decoded_values": {
+                "0": {
+                  "raw": "hex:43,00,3a,00,5c,00,43,00,61,00,73,00,65,00,73,00,00,00",
+                  "value_name": "0",
+                  "mru_position": null,
+                  "binary_payload": {
+                    "byte_count": 18,
+                    "sha256": "8d73b708f0070e92e700e38718dbf8fb09a01ecc43824c4d3e69de276694c550",
+                    "utf16le_strings": [
+                      "C:\\Cases",
+                      "㨀尀䌀愀猀攀猀"
+                    ],
+                    "decode_status": "bounded-payload-hash-and-string-scan"
+                  },
+                  "value": "hex:43,00,3a,00,5c,00,43,00,61,00,73,00,65,00,73,00,00,00",
+                  "activity_value": "hex:43,00,3a,00,5c,00,43,00,61,00,73,00,65,00,73,00,00,00"
+                },
+                "NodeSlot": {
+                  "raw": "dword:00000001",
+                  "value_name": "NodeSlot",
+                  "mru_position": null,
+                  "value": "dword:00000001",
+                  "activity_value": "dword:00000001"
+                }
+              },
+              "normalized_activity_rows": [
+                {
+                  "activity_family": "shellbag",
+                  "activity_label": "ShellBags BagMRU",
+                  "key": "HKEY_CURRENT_USER\\Software\\Classes\\Local Settings\\Software\\Microsoft\\Windows\\Shell\\BagMRU\\0",
+                  "value_name": "0",
+                  "display_value": "hex:43,00,3a,00,5c,00,43,00,61,00,73,00,65,00,73,00,00,00",
+                  "source_format": "reg",
+                  "mru_position": null,
+                  "binary_payload_sha256": "8d73b708f0070e92e700e38718dbf8fb09a01ecc43824c4d3e69de276694c550",
+                  "binary_payload_byte_count": 18,
+                  "confidence": 0.86,
+                  "reportability": "review-pivot",
+                  "normalization_status": "value-normalized",
+                  "citation": {
+                    "registry_key": "HKEY_CURRENT_USER\\Software\\Classes\\Local Settings\\Software\\Microsoft\\Windows\\Shell\\BagMRU\\0",
+                    "value_name": "0"
+                  }
+                },
+                {
+                  "activity_family": "shellbag",
+                  "activity_label": "ShellBags BagMRU",
+                  "key": "HKEY_CURRENT_USER\\Software\\Classes\\Local Settings\\Software\\Microsoft\\Windows\\Shell\\BagMRU\\0",
+                  "value_name": "NodeSlot",
+                  "display_value": "dword:00000001",
+                  "source_format": "reg",
+                  "mru_position": null,
+                  "binary_payload_sha256": "",
+                  "binary_payload_byte_count": 0,
+                  "confidence": 0.86,
+                  "reportability": "review-pivot",
+                  "normalization_status": "value-normalized",
+                  "citation": {
+                    "registry_key": "HKEY_CURRENT_USER\\Software\\Classes\\Local Settings\\Software\\Microsoft\\Windows\\Shell\\BagMRU\\0",
+                    "value_name": "NodeSlot"
+                  }
+                }
+              ],
+              "normalized_activity_row_count": 2,
+              "registry_user_activity_profile": {
+                "profile_version": "registry-user-activity-normalization-v1",
+                "commercial_batch_id": "commercial-uplift-011-015",
+                "item_number": 11,
+                "target_artifacts": [
+                  "UserAssist",
+                  "RecentDocs",
+                  "RunMRU",
+                  "TypedURLs",
+                  "TypedPaths",
+                  "OpenSavePidlMRU",
+                  "LastVisitedPidlMRU",
+                  "MUICache",
+                  "Clipboard",
+                  "ShellBags",
+                  "MountPoints2",
+                  "Network",
+                  "ComDlg32"
+                ],
+                "activity_category": "shellbag",
+                "activity_label": "ShellBags BagMRU",
+                "matched_pattern": "\\shell\\bagmru",
+                "source_format": "reg",
+                "current_decode_level": "normalized-values",
+                "decoded_value_count": 2,
+                "normalized_activity_row_count": 2,
+                "normalized_activity_schema": {
+                  "fields": [
+                    "activity_family",
+                    "activity_label",
+                    "key",
+                    "value_name",
+                    "display_value",
+                    "mru_position",
+                    "binary_payload_sha256",
+                    "citation"
+                  ],
+                  "safe_for_search_index": true,
+                  "binary_payload_policy": "hash-and-bounded-string-scan-only"
+                },
+                "target_artifact_coverage": {
+                  "matched_targets": [
+                    "ShellBags"
+                  ],
+                  "missing_in_this_row": [
+                    "UserAssist",
+                    "RecentDocs",
+                    "RunMRU",
+                    "TypedURLs",
+                    "TypedPaths",
+                    "OpenSavePidlMRU",
+                    "LastVisitedPidlMRU",
+                    "MUICache",
+                    "Clipboard",
+                    "MountPoints2",
+                    "Network",
+                    "ComDlg32"
+                  ],
+                  "coverage_note": "Coverage is row-local; full case coverage is summarized by registry-summary user_activity_entries."
+                },
+                "source_integrity": {
+                  "source_sha256": "0f139d73d428d6766d10fca441717b54de3ef17f11947d296c2ba37d5c5cafb4",
+                  "regf_valid": true,
+                  "key_or_string_present": true
+                },
+                "reportability_decision": {
+                  "decision": "review-grade-user-activity-pivot",
+                  "allowed_use": "searchable-user-activity-row",
+                  "validation_required": false,
+                  "required_before_report": [
+                    "replay NTUSER.DAT/UsrClass.dat LOG transaction files when present",
+                    "decode binary UserAssist/ShellBag/MRU payloads with source offsets",
+                    "cross-check timestamps and user attribution against profile path and account SID",
+                    "diff critical rows against RECmd/ShellBagsExplorer/UserAssist parser output"
+                  ]
+                },
+                "large_data_controls": {
+                  "normalized_row_is_small": true,
+                  "raw_binary_payloads_are_not_expanded": true,
+                  "safe_for_case_db_indexing": true
+                },
+                "analyst_wording": "Registry export row normalized into a user activity artifact.",
+                "commercial_grade_ready": false,
+                "commercial_grade_blockers": [
+                  "native-user-hive-binary-payload-decode-required",
+                  "ntuser-usrclass-transaction-log-replay-required",
+                  "trusted-user-activity-parser-diff-required"
+                ]
+              },
+              "registry_analyst_review_profile": {
+                "profile_version": "registry-analyst-review-profile-v1",
+                "artifact_type": "registry-user-activity",
+                "category": "shellbag",
+                "catalog_key": "shellbag",
+                "source_format": "reg",
+                "hive_name": "",
+                "hive_hint": "HKEY_CURRENT_USER",
+                "key_path": "HKEY_CURRENT_USER\\Software\\Classes\\Local Settings\\Software\\Microsoft\\Windows\\Shell\\BagMRU\\0",
+                "name": "",
+                "severity": "info",
+                "summary": "ShellBag registry location; decode shell items and correlate folder browsing with filesystem evidence.",
+                "analyst_questions": [
+                  "Which folder path is represented after shell item decoding?",
+                  "Does UsrClass/NTUSER transaction-log context change the interpretation?",
+                  "Can filesystem or shortcut artifacts corroborate folder access?"
+                ],
+                "primary_pivots": [
+                  "key_path",
+                  "decoded_values",
+                  "raw_preview"
+                ],
+                "source_field_values": {
+                  "key_path": "HKEY_CURRENT_USER\\Software\\Classes\\Local Settings\\Software\\Microsoft\\Windows\\Shell\\BagMRU\\0",
+                  "decoded_values": {
+                    "0": {
+                      "raw": "hex:43,00,3a,00,5c,00,43,00,61,00,73,00,65,00,73,00,00,00",
+                      "value_name": "0",
+                      "mru_position": null,
+                      "binary_payload": {
+                        "byte_count": 18,
+                        "sha256": "8d73b708f0070e92e700e38718dbf8fb09a01ecc43824c4d3e69de276694c550",
+                        "utf16le_strings": [
+                          "C:\\Cases",
+                          "㨀尀䌀愀猀攀猀"
+                        ],
+                        "decode_status": "bounded-payload-hash-and-string-scan"
+                      },
+                      "value": "hex:43,00,3a,00,5c,00,43,00,61,00,73,00,65,00,73,00,00,00",
+                      "activity_value": "hex:43,00,3a,00,5c,00,43,00,61,00,73,00,65,00,73,00,00,00"
+                    },
+                    "NodeSlot": {
+                      "raw": "dword:00000001",
+                      "value_name": "NodeSlot",
+                      "mru_position": null,
+                      "value": "dword:00000001",
+                      "activity_value": "dword:00000001"
+                    }
+                  }
+                },
+                "correlation_targets": [
+                  "shellbags-native",
+                  "mft-usn",
+                  "lnk",
+                  "jumplist",
+                  "removable-media"
+                ],
+                "risk_tags": [
+                  "folder-browsing",
+                  "folder-view-history",
+                  "user-activity",
+                  "user-activity:shellbag"
+                ],
+                "validation_required": false,
+                "transaction_log_status": "not-evaluated",
+                "report_grade_ready": false,
+                "commercial_blockers": [],
+                "report_guidance": "Use this registry row as a review/search pivot. Final reporting needs source hive hash, transaction-log handling, parser-version disclosure, and trusted parser or known-answer validation."
+              },
+              "parser_confidence": 0.86,
+              "evidence_strength": "registry-export-key",
+              "validation_required": false,
+              "validation_guidance": "Registry export keys preserve explicit paths and values, but report-grade user activity should still be cross-checked against source hive hashes and collection context."
+            }
           }
         }
       ]
@@ -28259,7 +28238,7 @@
           "supported": true,
           "details": {
             "parser": "windows-prefetch-inventory",
-            "parser_version": "prefetch-inventory-v12",
+            "parser_version": "prefetch-inventory-v13",
             "artifact_type": "prefetch-file",
             "coverage_status": "detected",
             "reportability": "triage",
@@ -28360,7 +28339,7 @@
             },
             "prefetch_section_bounds_profile": {
               "profile_version": "prefetch-section-bounds-profile-v1",
-              "parser_version": "prefetch-inventory-v12",
+              "parser_version": "prefetch-inventory-v13",
               "prefetch_version": 30,
               "layout_name": "windows-10",
               "actual_file_size": 512,
@@ -28425,7 +28404,7 @@
                 }
               ],
               "decode_boundary": "file metrics, filename strings and volume records are decoded natively (not corpus-validated); trace chains are counted only",
-              "section_profile_hash": "4fa94b71b3d95ba99e459f2d3b896fd9f881783f29e0f847843a4cbcba435b07"
+              "section_profile_hash": "6203e3761f236a9390ecd1a62a41313b6f4bfd39649f2d756b69a91026458d0d"
             },
             "prefetch_validation_checks": {
               "has_scca_signature": true,
@@ -28499,6 +28478,8 @@
               "trace_chains": "not-declared"
             },
             "prefetch_hash": "12345678",
+            "prefetch_hash_source": "filename",
+            "filename_prefetch_hash_hint": "12345678",
             "entry_name": "POWERSHELL.EXE-12345678.pf",
             "size": 512,
             "reference_row_count": 1,
@@ -28686,7 +28667,7 @@
                 "source_index:",
                 "source_sha256:4ed0441ececfe85a462ba5770a37ae31ada11a969d8a3f75ab7fa567ed6c0d5a",
                 "artifact_type:prefetch-file",
-                "section_profile_hash:4fa94b71b3d95ba99e459f2d3b896fd9f881783f29e0f847843a4cbcba435b07"
+                "section_profile_hash:6203e3761f236a9390ecd1a62a41313b6f4bfd39649f2d756b69a91026458d0d"
               ],
               "passed_validation_matrix_ids": [
                 "scca-signature",
@@ -28751,7 +28732,7 @@
                 "prefetch_version": 30,
                 "section_bounds_status": "section-locators-recorded",
                 "section_count_declared": 0,
-                "section_profile_hash": "4fa94b71b3d95ba99e459f2d3b896fd9f881783f29e0f847843a4cbcba435b07",
+                "section_profile_hash": "6203e3761f236a9390ecd1a62a41313b6f4bfd39649f2d756b69a91026458d0d",
                 "full_file_metrics_decode_required_for_commercial_claims": true
               },
               "next_internal_step": "Diff decoded file metrics, MFT references, volumes and run times against a PECmd known-answer cross-version corpus.",
@@ -28820,7 +28801,7 @@
                 "prefetch_version": 30,
                 "section_bounds_status": "section-locators-recorded",
                 "section_count_declared": 0,
-                "section_profile_hash": "4fa94b71b3d95ba99e459f2d3b896fd9f881783f29e0f847843a4cbcba435b07",
+                "section_profile_hash": "6203e3761f236a9390ecd1a62a41313b6f4bfd39649f2d756b69a91026458d0d",
                 "run_count": 3,
                 "last_run_at": "2024-04-01T09:10:11+00:00",
                 "referenced_path_count": 1
@@ -28858,7 +28839,7 @@
             },
             "prefetch_execution_depth_manifest": {
               "manifest_version": "prefetch-execution-depth-manifest-v1",
-              "parser_version": "prefetch-inventory-v12",
+              "parser_version": "prefetch-inventory-v13",
               "commercial_batch_id": "commercial-uplift-016-020",
               "item_number": 16,
               "gap_id": "#16",
@@ -28904,7 +28885,7 @@
                 "declared_file_size": 512,
                 "actual_file_size": 512,
                 "file_size_matches_declared": true,
-                "section_bounds_profile_hash": "4fa94b71b3d95ba99e459f2d3b896fd9f881783f29e0f847843a4cbcba435b07",
+                "section_bounds_profile_hash": "6203e3761f236a9390ecd1a62a41313b6f4bfd39649f2d756b69a91026458d0d",
                 "section_bounds_status": "section-locators-recorded",
                 "section_count_declared": 0,
                 "declared_sections_within_file": false
@@ -28962,7 +28943,7 @@
                 "bounds_status": "section-locators-recorded",
                 "section_count_declared": 0,
                 "declared_sections_within_file": false,
-                "section_profile_hash": "4fa94b71b3d95ba99e459f2d3b896fd9f881783f29e0f847843a4cbcba435b07",
+                "section_profile_hash": "6203e3761f236a9390ecd1a62a41313b6f4bfd39649f2d756b69a91026458d0d",
                 "sections": [
                   {
                     "section": "file_metrics_array",
@@ -29050,7 +29031,7 @@
                 {
                   "kind": "prefetch-section-bounds",
                   "bounds_status": "section-locators-recorded",
-                  "section_profile_hash": "4fa94b71b3d95ba99e459f2d3b896fd9f881783f29e0f847843a4cbcba435b07"
+                  "section_profile_hash": "6203e3761f236a9390ecd1a62a41313b6f4bfd39649f2d756b69a91026458d0d"
                 },
                 {
                   "kind": "prefetch-compression-state",
@@ -29090,7 +29071,7 @@
           "supported": true,
           "details": {
             "parser": "windows-prefetch-reference",
-            "parser_version": "prefetch-inventory-v12",
+            "parser_version": "prefetch-inventory-v13",
             "artifact_type": "prefetch-reference",
             "coverage_status": "native-reference-string",
             "reportability": "triage",
@@ -29106,6 +29087,8 @@
             "prefetch_entry_name": "POWERSHELL.EXE-12345678.pf",
             "executable_hint": "POWERSHELL.EXE",
             "prefetch_hash": "12345678",
+            "prefetch_hash_source": "filename",
+            "filename_prefetch_hash_hint": "12345678",
             "referenced_path": "\\DEVICE\\HARDDISKVOLUME3\\WINDOWS\\SYSTEM32\\WINDOWSPOWERSHELL\\V1.0\\POWERSHELL.EXE",
             "referenced_file_name": "POWERSHELL.EXE",
             "referenced_extension": ".exe",
@@ -29114,7 +29097,7 @@
             "last_run_at": "2024-04-01T09:10:11+00:00",
             "timestamp": "",
             "timestamp_source": "none-reference-row-see-prefetch-file-run-times",
-            "load_order_index": 0,
+            "load_order_index": null,
             "evidence_strength": "prefetch-file-reference",
             "validation_required": true,
             "core_accuracy_gates": [
@@ -29293,7 +29276,7 @@
                 "source_index:0",
                 "source_sha256:4ed0441ececfe85a462ba5770a37ae31ada11a969d8a3f75ab7fa567ed6c0d5a",
                 "artifact_type:prefetch-reference",
-                "section_profile_hash:4fa94b71b3d95ba99e459f2d3b896fd9f881783f29e0f847843a4cbcba435b07"
+                "section_profile_hash:6203e3761f236a9390ecd1a62a41313b6f4bfd39649f2d756b69a91026458d0d"
               ],
               "passed_validation_matrix_ids": [
                 "scca-signature",
@@ -29358,7 +29341,7 @@
                 "prefetch_version": 30,
                 "section_bounds_status": "section-locators-recorded",
                 "section_count_declared": 0,
-                "section_profile_hash": "4fa94b71b3d95ba99e459f2d3b896fd9f881783f29e0f847843a4cbcba435b07",
+                "section_profile_hash": "6203e3761f236a9390ecd1a62a41313b6f4bfd39649f2d756b69a91026458d0d",
                 "full_file_metrics_decode_required_for_commercial_claims": true
               },
               "next_internal_step": "Diff decoded file metrics, MFT references, volumes and run times against a PECmd known-answer cross-version corpus.",
