@@ -231,5 +231,39 @@ class ShimCacheHeaderCountTests(unittest.TestCase):
         self.assertEqual({row["cache_decode_status"] for row in self.rows(2)}, {"decoded"})
 
 
+def suspicious_tasks(tasks: dict[str, str]) -> tuple[dict[str, list[str]], set[str]]:
+    """``({task uri: collector risk flags}, {task uri flagged by accounts.task_suspicious})``."""
+    with tempfile.TemporaryDirectory() as tmp:
+        rows = write_tasks(Path(tmp), tasks)
+    risk = {row["details"]["task_uri"]: row["details"]["risk_flags"] for row in rows}
+    flagged = {
+        flag["evidence"]["task"]
+        for line in flags_of({"windows-system": rows})
+        for flag in line["flags"]
+        if flag["id"] == "accounts.task_suspicious"
+    }
+    return risk, flagged
+
+
+class TaskUserFolderVariableTests(unittest.TestCase):
+    """W06: a task action stored as %APPDATA%, %TEMP% or %PUBLIC% is a user-writable path like its expanded form."""
+
+    def test_environment_variable_paths_are_flagged(self) -> None:
+        from rapidtriage.core.triage_rules.base import suspicious_command
+
+        commands = {
+            "Literal": "C:\\Users\\alice\\AppData\\Roaming\\Updater\\upd.exe",
+            "AppData": "%APPDATA%\\Updater\\upd.exe",
+            "Temp": "%TEMP%\\upd.exe",
+            "Public": "%PUBLIC%\\upd.exe",
+        }
+        risk, flagged = suspicious_tasks({name: task_xml(name, command) for name, command in commands.items()})
+        self.assertEqual(flagged, {f"\\{name}" for name in commands})
+        for name in commands:
+            self.assertIn("task-user-writable-path", risk[f"\\{name}"], name)
+        self.assertEqual(suspicious_command("%windir%\\system32\\svchost.exe -k netsvcs"), [])
+        self.assertEqual(suspicious_command('"%ProgramFiles%\\Vendor\\agent.exe"'), [])
+
+
 if __name__ == "__main__":
     unittest.main()

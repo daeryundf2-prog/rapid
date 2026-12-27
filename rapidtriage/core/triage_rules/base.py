@@ -635,12 +635,31 @@ USER_WRITABLE_MARKERS = (
 )
 
 
+# WHY: task actions, services and Run values store these unexpanded; each always names a folder below a user
+# profile, Public or ProgramData, so it carries the marker its expanded path would.
+_USER_FOLDER_VARIABLES = (
+    ("%appdata%\\", "\\users\\%username%\\appdata\\roaming\\"),
+    ("%localappdata%\\", "\\users\\%username%\\appdata\\local\\"),
+    ("%temp%\\", "\\users\\%username%\\appdata\\local\\temp\\"),
+    ("%tmp%\\", "\\users\\%username%\\appdata\\local\\temp\\"),
+    ("%userprofile%\\", "\\users\\%username%\\"),
+    ("%homepath%\\", "\\users\\%username%\\"),
+    ("%public%\\", "\\users\\public\\"),
+    ("%programdata%\\", "\\programdata\\"),
+    ("%allusersprofile%\\", "\\programdata\\"),
+)
+
+
 def user_writable_marker(raw: object, markers: Iterable[str] = USER_WRITABLE_MARKERS) -> str:
-    """The user-writable path marker in ``raw`` (``""`` when none)."""
+    """The user-writable path marker in ``raw`` (``""`` when none); ``%APPDATA%``, ``%TEMP%``, ``%PUBLIC%`` and the
+    other user-folder variables count as the folders they name."""
     drive, rest = split_windows_path(raw)
     if not rest:
         return ""
     probe = "\\" + rest
+    if "%" in probe:
+        for variable, folder in _USER_FOLDER_VARIABLES:
+            probe = probe.replace(variable, folder)
     for marker in markers:
         if marker in probe:
             return marker.strip("\\")

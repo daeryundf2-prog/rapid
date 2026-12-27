@@ -56,6 +56,11 @@ TASK_USER_WRITABLE_PATH_TERMS = (
     "%localappdata%",
     "%temp%",
     "%tmp%",
+    "%userprofile%",
+    "%homepath%",
+    "%public%",
+    "%programdata%",
+    "%allusersprofile%",
 )
 TASK_LOLBINS = {
     "bitsadmin.exe",
