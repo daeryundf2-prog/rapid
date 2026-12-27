@@ -373,6 +373,20 @@ class ExplorersApiTests(unittest.TestCase):
         multi = self.get("/registry-values", hive=hive["id"], key=r"HKLM\SYSTEM\ControlSet001\Services\Tcpip")
         self.assertEqual((multi["values"][0]["decoded_kind"], multi["values"][0]["decoded"]), ("list", ["a", "b"]))
 
+    def test_registry_siblings_with_trailing_space_keep_their_own_values(self) -> None:
+        root = Key("ROOT")
+        for n, label in enumerate(("Lab", "Lab ")):
+            root.path(label).value("Marker", REG_DWORD, n.to_bytes(4, "little"))
+        data = HiveWriter().build(root)
+        self.hive_path.write_bytes(data)
+        rows = key_tree_rows(data, str(self.hive_path), r"HKLM\SYSTEM")
+        (self.run_dir / "registry.jsonl").write_text("".join(json.dumps(row) + "\n" for row in rows), encoding="utf-8")
+        hive_id = self.hive()["id"]
+        for n, label in enumerate(("Lab", "Lab ")):
+            path = "HKLM\\SYSTEM\\" + label
+            result = self.get("/registry-values", hive=hive_id, key=path)
+            self.assertEqual((result["key"]["key_path"], result["values"][0]["decoded"]), (path, n))
+
     def test_registry_value_distinguishes_empty_missing_and_partial_bytes(self) -> None:
         hive = NativeRegistryHive.from_bytes(self.hive_bytes)
         current = hive.value(hive.open_key("Select"), "Current")
