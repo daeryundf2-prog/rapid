@@ -88,6 +88,7 @@ CATEGORY_LABELS = {
 TEXT_STATUS_LABELS = {
     "ok": "본문 있음",
     "no-text": "본문 없음",
+    "zero-byte": "크기가 0바이트(내용을 꺼내지 못한 사본 포함)",
     "encrypted": "암호화",
     "binary-rejected": "이진 본문 제외",
     "unsupported": "지원 안 함",
