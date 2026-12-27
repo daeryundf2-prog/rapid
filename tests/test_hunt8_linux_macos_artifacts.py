@@ -353,5 +353,21 @@ class AuthorizedKeyHashTests(unittest.TestCase):
         self.assertEqual(with_option["options"], 'command="/usr/local/bin/ssh-ed25519-audit"')
 
 
+class UserTimerScopeTests(_Evidence):
+    """H8-16: a home's user timer that starts a system-wide user unit shows that unit's command."""
+
+    def test_home_timer_for_a_usr_lib_user_service(self) -> None:
+        write(self.root / "etc/passwd", "alice:x:1000:1000::/home/alice:/bin/bash\n")
+        write(self.root / "usr/lib/systemd/user/sync.service", "[Service]\nExecStart=/tmp/sync.sh\n")
+        write(self.root / "home/alice/.config/systemd/user/sync.timer", "[Timer]\nOnCalendar=hourly\n")
+        write(self.root / "home/alice/.config/systemd/user/own.timer", "[Timer]\nOnCalendar=daily\n")
+        write(self.root / "home/alice/.config/systemd/user/own.service", "[Service]\nExecStart=/home/alice/own\n")
+        write(self.root / "usr/lib/systemd/user/own.service", "[Service]\nExecStart=/usr/bin/vendor\n")
+        timers = {row["unit_name"]: row for row in self.rows("linux-systemd-timer")}
+        self.assertEqual(timers["sync.timer"]["exec_start"], ["/tmp/sync.sh"])
+        self.assertEqual(timers["own.timer"]["exec_start"], ["/home/alice/own"])
+        self.assertEqual(len(self.rows("linux-systemd-service")), 3)
+
+
 if __name__ == "__main__":
     unittest.main()

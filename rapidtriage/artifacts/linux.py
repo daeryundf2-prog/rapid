@@ -123,7 +123,9 @@ class LinuxSystemArtifactsProvider:
         yield from isolated_rows(
             self.name, root / "etc" / "passwd", lambda: collect_linux_users(root), subject_ko="계정 목록(passwd)을"
         )
-        yield from collect_linux_homes(root, lambda home, user: collect_home_artifacts(root, home, user))
+        # WHY: format rule (systemd.unit(5), user unit search path): a home's timer can start a unit of /usr/lib/systemd/user.
+        user_services = user_scope_services(root)
+        yield from collect_linux_homes(root, lambda home, user: collect_home_artifacts(root, home, user, user_services))
         for collector in (
             collect_auth_logs,
             collect_auditd_logs,
@@ -339,14 +341,16 @@ def passwd_homes(root: Path) -> list[tuple[str, Path]]:
     return homes
 
 
-def collect_home_artifacts(root: Path, user_root: Path, user: str) -> Iterable[ArtifactRecord]:
+def collect_home_artifacts(
+    root: Path, user_root: Path, user: str, user_services: Mapping[str, dict[str, object]]
+) -> Iterable[ArtifactRecord]:
     provider = LinuxSystemArtifactsProvider.name
     yield from isolated_rows(provider, user_root, lambda: collect_shell_history(user_root, user), subject_ko="셸 명령 기록을")
     yield from isolated_rows(provider, user_root / ".ssh", lambda: collect_ssh_artifacts(user_root, user), subject_ko="SSH 파일을")
     yield from isolated_rows(
         provider,
         user_root,
-        lambda: unit_records("user", user, home_units(root, user_root)),
+        lambda: unit_records("user", user, home_units(root, user_root), user_services),
         subject_ko="사용자 systemd 설정을",
     )
 
@@ -1035,8 +1039,30 @@ def collect_systemd_units(root: Path) -> Iterable[ArtifactRecord]:
         yield from unit_records(scope, "", units)
 
 
-def unit_records(scope: str, user: str, units: list[Unit]) -> Iterable[ArtifactRecord]:
+def user_scope_services(root: Path) -> dict[str, dict[str, object]]:
+    """The settings of the system-wide user services (``/etc/systemd/user``, ``/usr/lib/systemd/user``), by name.
+
+    Their rows, and the refusal of a file or folder that cannot be read, come from :func:`collect_systemd_units`."""
     services: dict[str, dict[str, object]] = {}
+    try:
+        for _ in unit_records("user", "", dict(system_units(root))["user"], services=services):
+            pass
+    except OSError:
+        return {}
+    return services
+
+
+def unit_records(
+    scope: str,
+    user: str,
+    units: list[Unit],
+    outer: Mapping[str, dict[str, object]] | None = None,
+    *,
+    services: dict[str, dict[str, object]] | None = None,
+) -> Iterable[ArtifactRecord]:
+    """Rows of service and timer units; a timer whose unit is not among ``units`` takes it from ``outer``."""
+    services = {} if services is None else services
+    outer = outer or {}
     for unit in sorted(units, key=lambda unit: (not unit.name.endswith(".service"), unit.name.lower(), str(unit.path).lower())):
         for link, target in unit.missing:
             yield failed_source_record(
@@ -1078,7 +1104,7 @@ def unit_records(scope: str, user: str, units: list[Unit]) -> Iterable[ArtifactR
         if unit.name.endswith(".timer"):
             details = timer_details(unit.name, unit_lines(lines))
             if details:
-                service = services.get(str(details["activates"]), {})
+                service = services.get(str(details["activates"])) or outer.get(str(details["activates"]), {})
                 fields = {**shared, **details, "exec_start": service.get("exec_start", []), "user": service.get("user", "")}
                 yield source_record("linux-systemd-timer", unit.path, hashes, fields, artifact_type="linux-systemd-timer")
             continue

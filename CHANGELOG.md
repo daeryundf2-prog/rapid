@@ -1240,6 +1240,8 @@
   `years_before_last_line` of the lines before it is one year, not two (BSD-time logs: `auth.log`, `yum.log`).
 - An `authorized_keys` line whose option names the key type (`command="…/ssh-ed25519-audit"`) keeps its
   `key_sha256`; it was empty.
+- A user timer in a home that starts a system-wide user unit (`/usr/lib/systemd/user`, `/etc/systemd/user`) shows
+  that unit's command in `exec_start`, as systemd's user manager joins both places; a unit of the home still wins.
 - What is not known is no longer shown as known. Event records of a log with a damaged file signature are
   `활성 여부 미상` in the timeline and the report, not recovered or inactive records. The viewer shows a file
   with a very long path with the times of the evidence, not with the time its copy was recovered. A deleted
