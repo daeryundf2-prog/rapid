@@ -161,16 +161,23 @@ def _message_fields(item: IndexItem) -> dict[str, object]:
     sent, received = item.time("System_Message_DateSent"), item.time("System_Message_DateReceived")
     folder = item.text("System_ItemFolderPathDisplay")
     excerpt = item.text("System_Search_AutoSummary")
-    names = item.texts("System_Message_FromName") or item.texts("System_Message_SenderName")
-    addresses = item.texts("System_Message_FromAddress") or item.texts("System_Message_SenderAddress")
+    names = item.texts("System_Message_FromName")
+    addresses = item.texts("System_Message_FromAddress")
+    sender_names = item.texts("System_Message_SenderName")
+    sender_addresses = item.texts("System_Message_SenderAddress")
+    sender = _people(sender_names, sender_addresses)
+    from_person = _people(names, addresses) if names or addresses else sender
+    address_fields = sender_addresses if sender_names or sender_addresses else addresses
     flags = item.integer("System_Message_Flags")
     fields: dict[str, object] = {
-        "from": _people(names, addresses) or item.text("System_ItemAuthors"),
+        "from": from_person or item.text("System_ItemAuthors"),
+        **({"sender": sender} if sender else {}),
         "to": _recipients(item, "To"),
         "cc": _recipients(item, "Cc"),
         "bcc": _recipients(item, "Bcc"),
-        "sender_smtp_address": next((address for address in addresses if "@" in address), ""),
-        "sender_x500_address": next((address for address in addresses if "@" not in address), ""),
+        "sender_smtp_address": next((address for address in address_fields if "@" in address), ""),
+        "sender_x500_address": next((address for address in address_fields if "@" not in address), ""),
+        **({"from_addresses": addresses} if addresses and (sender_names or sender_addresses) else {}),
         "subject": item.text("System_Subject") or item.text("System_Title") or item.text("System_ItemName"),
         "date": sent or received,
         "submit_time": sent,

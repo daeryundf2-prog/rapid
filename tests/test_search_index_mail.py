@@ -124,6 +124,22 @@ class PackedTextTests(unittest.TestCase):
 
 
 class SearchIndexMailTests(unittest.TestCase):
+    def test_from_and_sending_delegate_keep_their_own_addresses(self) -> None:
+        for props, expected in (
+            ({"FromName": "A"}, "A"),
+            ({"FromAddress": "a@example.invalid"}, "a@example.invalid"),
+            ({"FromName": "A", "FromAddress": "a@example.invalid"}, "A <a@example.invalid>"),
+            ({"SenderName": "B"}, "B"),
+            ({"SenderAddress": "b@example.invalid"}, "b@example.invalid"),
+            ({"FromName": "A", "SenderName": "B", "SenderAddress": "b@example.invalid"}, "A"),
+        ):
+            with self.subTest(props=props):
+                item = IndexItem(1, {f"System_Message_{k}": v for k, v in props.items()}, IndexReadStatus(), False, {})
+                records, _ = mail_index_rows([item], {"source_path": "Windows.db"})
+                self.assertEqual(records[0].details["from"], expected)
+                if "FromName" in props and "SenderName" in props:
+                    self.assertEqual(records[0].details["sender"], "B <b@example.invalid>")
+
     def test_windows_7_index_gives_mails_attachments_and_says_what_it_left_out(self) -> None:
         inbox = mail(
             "A1", "받은 편지함", System_Subject="견적서 송부", System_Message_FromName="이영희",
