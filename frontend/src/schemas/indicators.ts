@@ -89,6 +89,13 @@ version: string
 sha256?: string
 size_bytes?: number
 indicator_count: number
+skipped_value_count?: number
+skipped_value_samples?: string[]
+skipped_range_count?: number
+skipped_range_samples?: string[]
+skipped_range_note?: string
+ignored_text_count?: number
+ignored_text_samples?: string[]
 local_only: boolean
 commercial_gap_ids?: string[]
 validation_status?: string
@@ -176,6 +183,10 @@ feed_path?: string
 feed_row_hash?: string
 matched_on?: string
 note?: string
+other_feed_rows?: {
+[k: string]: unknown | undefined
+}[]
+feed_conflict?: boolean
 commercial_gap_ids?: string[]
 validation_status?: string
 }
