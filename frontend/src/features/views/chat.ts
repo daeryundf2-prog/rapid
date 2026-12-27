@@ -14,7 +14,10 @@ export interface ChatMessage {
   row: GridRow;
   conversationId: string;
   conversationLabel: string;
+  /** Account and database the conversation belongs to: one id in two stores is two conversations. */
   store: string;
+  /** Messenger account of `store` as shown beside a repeated label ("" when the store names it). */
+  account: string;
   service: string;
   sender: string;
   recipient: string;
@@ -123,6 +126,19 @@ function isOutgoing(sources: Rec[]): boolean {
   return false;
 }
 
+/**
+ * WHY: a desktop messenger numbers its conversations per account, so 5 in two accounts (or in two
+ * services) of one Windows user is two rooms. Without the account a database stands for it; the
+ * LevelDB and cache stores of one service carry ids of the service, and share its conversations.
+ */
+function messengerAccount(details: Rec): { key: string[]; shown: string } {
+  const app = text(details.app_id);
+  if (!app) return { key: [], shown: "" };
+  const owner = text(details.account_owner);
+  const database = !owner && text(details.source_format) === "sqlite" ? text(details.store_path) : "";
+  return { key: [app, owner || database], shown: owner || (database ? shownPath(database) : "") };
+}
+
 export function chatMessageFromRow(row: GridRow): ChatMessage {
   const details = isRec(row.fields.details) ? row.fields.details : {};
   const raw = isRec(details.raw) ? details.raw : {};
@@ -144,11 +160,13 @@ export function chatMessageFromRow(row: GridRow): ChatMessage {
   const database = (row.artifactType ?? "").toLowerCase().startsWith("kakaotalk-")
     ? text(details.source_path) || row.sourcePath || ""
     : "";
+  const account = messengerAccount(details);
   return {
     row,
     conversationId,
     conversationLabel: isUnresolvedId(label) ? `${label} ${UNRESOLVED_NAME_HINT}` : label,
-    store: [text(details.user), database].filter(Boolean).join("\n"),
+    store: [text(details.user), database, ...account.key].filter(Boolean).join("\n"),
+    account: account.shown,
     service: serviceOf(details, row),
     sender: firstText(sources, ["sender", "sender_name", "from", "author", "user_name", "remotejid"]),
     recipient: firstText(sources, ["recipient", "to", "receiver"]),
@@ -167,9 +185,10 @@ function timeValue(value: string | null): number | null {
   return Number.isNaN(ms) ? null : ms;
 }
 
-function accountOf(store: string): string {
+function accountOf({ store, account, service }: ChatMessage): string {
   const user = store.match(/[\\/]Users[\\/]([^\\/\n]+)[\\/](?:AppData|Library)[\\/]/i)?.[1] ?? "";
   const folder = store.match(/[\\/]users[\\/]([0-9a-f]{40}[^\\/\n]*)/i)?.[1] ?? "";
+  if (account) return [service, account].filter(Boolean).join(" · ");
   return (
     [user, folder].filter(Boolean).join(" · ") ||
     store
@@ -209,9 +228,9 @@ export function groupConversations(rows: readonly GridRow[]): Conversation[] {
   const labelCounts = new Map<string, number>();
   for (const { label } of conversations) labelCounts.set(label, (labelCounts.get(label) ?? 0) + 1);
   for (const conversation of conversations) {
-    const store = conversation.messages[0]?.store;
-    if (store && (labelCounts.get(conversation.label) ?? 0) > 1) {
-      conversation.label = `${conversation.label}: ${accountOf(store)}`;
+    const first = conversation.messages[0];
+    if (first?.store && (labelCounts.get(conversation.label) ?? 0) > 1) {
+      conversation.label = `${conversation.label}: ${accountOf(first)}`;
     }
     const indexed = conversation.messages.map((m, i) => ({ m, i, t: timeValue(m.timestamp) }));
     indexed.sort((a, b) => {

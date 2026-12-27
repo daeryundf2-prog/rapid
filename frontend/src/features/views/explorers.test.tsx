@@ -833,6 +833,38 @@ describe("탐색기 리뷰 수정", () => {
     expect(calls.filter((call) => call.url.includes("after="))).toHaveLength(MAX_AUTO_PAGES);
   });
 
+  it("a special node of an analysis opens only the rows it counts", async () => {
+    installFetch({
+      "/fs-tree": () =>
+        jsonResponse(
+          fsPage("", [folder("Users", 8, 1)], {
+            special_nodes: [
+              {
+                id: "unallocated",
+                label: "미할당 공간",
+                count: 2,
+                source: "carve",
+                analysis: { analysis_id: "a1", kind: "carve" },
+                rows_query: { deletion_state: "unallocated-candidate", recovery_method: "carved" },
+              },
+            ],
+          }),
+        ),
+    });
+    useAppStore.getState().navigate({ runId: RUN, collection: "files", dir: "" });
+    renderFs();
+    fireEvent.click(await screen.findByRole("treeitem", { name: /미할당 공간, 2건/ }));
+    expect(useAppStore.getState().route).toMatchObject({
+      collection: "analysis",
+      kind: "carve",
+      analysisId: "a1",
+      cf: [
+        { col: "f:deletion_state", op: ":", value: "unallocated-candidate" },
+        { col: "f:recovery_method", op: ":", value: "carved" },
+      ],
+    });
+  });
+
   it("an empty folder list still offers the special nodes", async () => {
     installFetch({
       "/fs-tree": () =>

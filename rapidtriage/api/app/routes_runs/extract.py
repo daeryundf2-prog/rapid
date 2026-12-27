@@ -20,6 +20,7 @@ from ....core.extract_zip import ExtractZipError, verified_extract_zip
 from ....core.jobs import RunJobStore, confined_run_output_dir
 from ....core.local_paths import lexically_within, names_remote_or_device
 from ....core.moved_run import evidence_locator
+from ..constants import EXTRACT_FOLDER_PATTERN
 from ..finished_runs import get_finished_job
 from ..helpers import (
     allowed_source_roots,
@@ -30,7 +31,8 @@ from ..helpers import (
 from ..models import RunExtractRequest
 
 EXTRACT_ZIP_MAX_BYTES = 2 * 1024 * 1024 * 1024
-EXTRACT_NAME_PATTERN = re.compile(r"^[A-Za-z0-9._-]{1,64}$")
+# The name a request may give; the folder made for it adds the time and, when taken, a number.
+OUTPUT_NAME_PATTERN = re.compile(r"[A-Za-z0-9._-]{1,64}")
 
 
 def _extract_items(
@@ -87,7 +89,7 @@ def extract_rows(store: RunJobStore, run_id: str, request: RunExtractRequest) ->
     items, requested = _extract_items(request.model_copy(update={"rows": rows}), roots, evidence_locator(job.summary))
     name = dt.datetime.now(dt.timezone.utc).strftime("%Y%m%dT%H%M%S%f")
     if request.output_name:
-        if not EXTRACT_NAME_PATTERN.fullmatch(request.output_name):
+        if not OUTPUT_NAME_PATTERN.fullmatch(request.output_name):
             raise HTTPException(
                 status_code=400,
                 detail="output_name may only contain letters, digits, '.', '_' and '-'",
@@ -142,7 +144,7 @@ def register_extract_routes(router: APIRouter, store: RunJobStore) -> None:
     @router.get("/api/runs/{run_id}/extract/{name}/file")
     def download_run_extract(run_id: str, name: str) -> FileResponse:
         job = get_finished_job(store, run_id)
-        if name in {".", ".."} or not EXTRACT_NAME_PATTERN.fullmatch(name):
+        if name in {".", ".."} or not EXTRACT_FOLDER_PATTERN.fullmatch(name):
             raise HTTPException(status_code=400, detail="invalid extract name")
         try:
             base = confined_run_output_dir(job) / "extract"

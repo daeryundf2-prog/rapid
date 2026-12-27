@@ -46,6 +46,8 @@ export interface FsSpecialNode {
   source: "files" | "ntfs-meta" | "carve";
   files_query?: { special: string };
   analysis?: { analysis_id: string; kind: string };
+  /** `details` filters that leave exactly the counted rows of the analysis. */
+  rows_query?: Record<string, string>;
   note?: string;
 }
 

@@ -97,13 +97,13 @@ def source_parts(run_summary: Mapping[str, object], run_audit: Mapping[str, obje
     return list(found.values())
 
 
-def _unhashed_segments(image: Mapping[str, object], parts: list[tuple[str, int | None, str]]) -> list[tuple[str, int]]:
+def _unhashed_segments(image: Mapping[str, object], parts: list[tuple[str, int | None, str]]) -> list[tuple[str, int | None]]:
     """``(path, size)`` of the segment files of an E01 set that ``parts`` leaves out: a run records only the first."""
     known = {file_name(path).casefold() for path, _size, _digest in parts}
     return [
-        (str(row.get("path") or ""), size)
+        (str(row.get("path") or ""), size if isinstance(size := row.get("size"), int) else None)
         for row in rows(mapping(image.get("segment_set_profile")).get("segments"))
-        if isinstance(size := row.get("size"), int) and file_name(row.get("path")).casefold() not in known
+        if file_name(row.get("path")).casefold() not in known
     ]
 
 
@@ -127,7 +127,8 @@ def evidence_facts(
     intake = intake or {}
     image = image_output(run_summary)
     others = _unhashed_segments(image, parts)
-    size = sum(part[1] for part in parts if part[1] is not None) + sum(size for _path, size in others) or intake.get("size_bytes")
+    sizes = [size for size in (*(part[1] for part in parts), *(size for _path, size in others)) if size is not None]
+    size = sum(sizes) if sizes else intake.get("size_bytes")
     files = len(parts) + len(others)
     name = evidence_name(run_summary)
     facts = [
@@ -136,7 +137,13 @@ def evidence_facts(
         ("종류", markdown_text(SOURCE_KIND_LABELS.get(kind) or kind or UNKNOWN) + (f", 파일 {files}개로 나뉨" if files > 1 else "")),
     ]
     if size_text(size):
-        note = f"파일 {files}개를 더한 크기입니다." if files > 1 else ""
+        note = ""
+        if not sizes and files > 1:
+            note = "사건에 증거를 등록할 때 기록한 크기입니다. 나뉜 파일 각각의 크기는 확인하지 못했습니다."
+        elif len(sizes) < files:
+            note = f"파일 {files}개 중 크기를 확인한 {len(sizes)}개만 더한 소계이며 전체 크기가 아닙니다." if sizes else ""
+        elif files > 1:
+            note = f"파일 {files}개를 더한 크기입니다."
         if kind == "e01" and not image:
             note = "이미지 추출 기록을 읽지 못해, 나뉜 이미지라면 첫 파일만의 크기입니다."
         facts.append(("크기", size_text(size) + (LINE_BREAK + note if note else "")))

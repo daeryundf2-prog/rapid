@@ -20,6 +20,7 @@ from rapidtriage.core.case_report import (
     write_case_report_exports,
 )
 from rapidtriage.core.report_document import read_report
+from rapidtriage.core.report_evidence import evidence_facts
 from tests.report_pdf_reader import ReadPdf
 
 IMAGE = "D:\\evidence\\노트북.dd"
@@ -164,6 +165,22 @@ class SegmentedImageTests(unittest.TestCase):
         self.assertNotIn("SHA-256", shown)
         self.assertIn("a" * 64, shown["SHA-256 (disk.E01)"])
         self.assertIn("나머지 2개 파일", shown["SHA-256 (disk.E01)"])
+
+    def test_a_file_of_unknown_size_makes_the_size_a_subtotal(self) -> None:
+        parts = [{"path": "/e/disk.001", "size": 600, "sha256": "a" * 64}, {"path": "/e/disk.002", "hash_status": "unavailable"}]
+        empty = [{**parts[0], "size": 0}, parts[1]]
+        for integrity, size in ((parts, "600바이트"), (empty, "0바이트")):
+            with self.subTest(size=size):
+                shown = dict(evidence_facts({"source": {"type": "raw", "source_path": "/e/disk.001", "source_integrity": integrity}}, None))
+                self.assertTrue(shown["크기"].startswith(size))
+                self.assertIn("2개 중 크기를 확인한 1개만 더한 소계", shown["크기"])
+        with tempfile.TemporaryDirectory() as folder:
+            image = Path(folder) / "image.json"
+            image.write_text(json.dumps({"segment_set_profile": {"segments": [{"path": "/e/disk.E01", "size": 600}, {"path": "/e/disk.E02"}]}}), encoding="utf-8")
+            source = {"type": "e01", "source_path": "/e/disk.E01", "source_integrity": [{"path": "/e/disk.E01", "size": 600}]}
+            shown = dict(evidence_facts({"source": source, "outputs": {"e01": str(image)}}, None))
+        self.assertIn("파일 2개로 나뉨", shown["종류"])
+        self.assertIn("2개 중 크기를 확인한 1개만 더한 소계", shown["크기"])
 
     def test_the_stored_acquisition_hash_is_shown_apart_from_the_file_digest(self) -> None:
         for segments in (1, 3):

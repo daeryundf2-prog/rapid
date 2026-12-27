@@ -1088,6 +1088,23 @@
   without a `Files` table, search hits inside one archive and Windows Search items of a renamed file are told apart.
 - A submitted copy that changed while it was read is left out with its reason, and a copy that lost data says so.
 - Stored results of the corrected readers and search indexes are made again on the next `--resume` or search.
+- The number check of a report (`report-numbers`) no longer passes what it did not compare. It reads the
+  sizes of the hash list, the number of folder items and values with a space before the unit; a size
+  without its citation, or of an item without a recorded size, is `incomplete`. Large whole numbers are
+  compared exactly, and the size of a document in a ZIP is not compared with that of the ZIP. Rows of the
+  hash list name their citation.
+- A report says how many bookmarks it was made from instead of calling all of them reviewed, and calls the
+  size of a split image a subtotal while the size of a part is unknown.
+- Files get the same NTFS times whichever list was opened first, a file deleted by its MFT record is also in
+  the list of deleted files, and an exported `$MFT` is not shown as the source image of a file.
+- The folder tree opens a folder whose name ends with a space, an absolute path below a folder with a letter
+  such as `ß`, and each of two folders that differ only in case on a medium that keeps them apart.
+- 미할당 공간 counts and opens only carved matches found in free space, not those inside files. A carve made
+  before this version has no such record; run it again to tell them apart. Its rows say where they were found
+  (`찾은 곳`, `deletion_state=`).
+- Conversations of two messenger accounts, or of two messengers, with the same number are two conversations.
+- A list across several kinds counts unreadable rows once and keeps skipping to the requested row after a
+  short page. An extraction with a long name can be downloaded and is in the export history.
 - A record is no longer shown with facts of another one. Registry values are read from the selected key;
   a folder name shared by two profiles gives no SID; NTFS times join only the volume of their `$MFT`; a
   mailbox item keeps its own folder, size and time; a jump list time belongs to the first link of its

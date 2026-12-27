@@ -4,7 +4,7 @@ from __future__ import annotations
 
 import json
 from collections import Counter
-from collections.abc import Iterator
+from collections.abc import Iterator, Mapping
 from pathlib import Path
 
 from pydantic import Field, field_validator
@@ -22,6 +22,7 @@ from ....core.carving import (
     normalize_extensions,
     partly_searched_row,
 )
+from ....core.carving.allocation import UNKNOWN
 from ....core.link_safe_walk import WalkStats
 from ..analyses import AnalysisContext, AnalysisFailure, RunScope
 from .base import GIB, _Options, iter_evidence_files
@@ -118,11 +119,14 @@ class _CarveTally:
         self.last_offset = 0
         self.kind_counts: Counter[str] = Counter()
         self.status_counts: Counter[str] = Counter()
+        self.deletion_state_counts: Counter[str] = Counter()
 
     def write(self, entry: dict[str, object]) -> None:
         # Rows are written as each candidate is built, so a cancel inside a
         # large file keeps the candidates found before it.
         status = str(entry.get("status") or "")
+        recovery = entry.get("recovery")
+        deletion_state = recovery.get("deletion_state") if isinstance(recovery, Mapping) else None
         if status == STATUS_REJECTED:
             self.rejected += 1
             if not self.options.include_rejected or self.rejected_rows >= self.options.max_candidates:
@@ -132,6 +136,7 @@ class _CarveTally:
             self.candidates += 1
             self.last_offset = int(entry.get("offset") or 0)  # type: ignore[call-overload]
             self.kind_counts[str(entry.get("kind"))] += 1
+            self.deletion_state_counts[str(deletion_state or UNKNOWN)] += 1
         self.status_counts[status] += 1
         notes = status
         if entry.get("rejected_reason"):
@@ -161,6 +166,7 @@ class _CarveTally:
                         else carved_family(str(entry.get("kind") or ""))
                     ),
                     "source_offset": entry.get("offset"),
+                    "deletion_state": deletion_state or UNKNOWN,
                 },
                 path=str(entry.get("source_path") or ""),
             )
@@ -259,6 +265,8 @@ def _carve_sources(
             "candidate_cap_reached": cap_reached or tally.candidates >= options.max_candidates,
             "kind_counts": dict(tally.kind_counts),
             "status_counts": dict(tally.status_counts),
+            # Candidates by the state of the source they lie in: a picture in a document is not from free space.
+            "deletion_state_counts": dict(tally.deletion_state_counts),
             "search_coverage": (
                 "partial" if partly_searched_count or cap_reached or skipped or rejection_capped else "complete"
             ),

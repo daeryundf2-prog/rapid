@@ -144,7 +144,7 @@ export interface AnalysisRowsQuery {
   /** 특이사항 filters (`flag=` repeated, `flag_grade=`). */
   flags?: string[];
   flagGrade?: string;
-  /** Exact `details` filters (`source=` / `signature_kind=` / `recovery_method=` / `in_use=`, repeated). */
+  /** Exact `details` filters (`source=` / `signature_kind=` / `recovery_method=` / `deletion_state=` / `in_use=`, repeated). */
   detailFilters?: Record<string, string[]>;
 }
 
@@ -153,6 +153,7 @@ export const ANALYSIS_DETAIL_FILTER_KEYS: readonly string[] = [
   "source",
   "signature_kind",
   "recovery_method",
+  "deletion_state",
   // MFT record allocation state (`true` / `false`): 타임스탬프 불일치 defaults to in-use records.
   "in_use",
   "indicator_kind",

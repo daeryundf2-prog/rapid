@@ -965,6 +965,54 @@ describe("chat model", () => {
     ]);
   });
 
+  it("keeps the same conversation number of two messenger accounts or services apart", () => {
+    const message = (id: number, details: Record<string, unknown>) =>
+      row({
+        rowKey: `d${id}`,
+        artifactType: "chat-message",
+        fields: {
+          details: {
+            user: "Lab",
+            app_id: "skype",
+            service: "Skype",
+            source_format: "sqlite",
+            store_path: "C:/Users/Lab/AppData/Roaming/Skype/a/main.db",
+            conversation_id: "5",
+            message_text: `m${id}`,
+            timestamp: `2024-01-15T01:0${id}:00Z`,
+            ...details,
+          },
+        },
+      });
+    const shown = (...rows: ReturnType<typeof message>[]) =>
+      groupConversations(rows).map((c) => [c.label, c.messages.map((m) => m.text)]);
+    expect(
+      shown(
+        message(1, { account_owner: "lab.a", conversation_title: "업무" }),
+        message(2, { account_owner: "lab.b", conversation_title: "가족" }),
+        message(3, { account_owner: "lab.a", conversation_title: "업무", store_path: "C:/copy/main.db" }),
+      ),
+    ).toEqual([
+      ["업무", ["m1", "m3"]],
+      ["가족", ["m2"]],
+    ]);
+    // No account recorded: the database tells them apart, and a repeated label says which one.
+    expect(shown(message(1, {}), message(2, { store_path: "C:/b/main.db" })).map(([label]) => label)).toEqual(
+      ["5: Skype · C:/b/main.db", "5: Skype · C:/Users/Lab/AppData/Roaming/Skype/a/main.db"],
+    );
+    expect(
+      shown(message(1, { account_owner: "x" }), message(2, { account_owner: "x", app_id: "viber" })),
+    ).toHaveLength(2);
+    // Ids of the service itself: its LevelDB and its cache hold one conversation.
+    const slack = { app_id: "slack", service: "Slack", conversation_id: "C1" };
+    expect(
+      shown(
+        message(1, { ...slack, source_format: "leveldb-log", store_path: "C:/slack/leveldb" }),
+        message(2, { ...slack, source_format: "chromium-cache", store_path: "C:/slack/cache" }),
+      ),
+    ).toEqual([["C1", ["m1", "m2"]]]);
+  });
+
   it("highlights every query term case-insensitively", () => {
     expect(highlightTerms('회의 "PDF",x')).toEqual(["회의", "PDF", "x"]);
     expect(highlightParts("회의록.pdf 회의", ["회의", "pdf"])).toEqual([
