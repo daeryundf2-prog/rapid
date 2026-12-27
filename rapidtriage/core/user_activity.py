@@ -92,6 +92,10 @@ ARTIFACT_ACTION_MAP: dict[str, dict[str, tuple[ArtifactActionRule, ...]]] = {
         # shortcut does not record when the document was opened, so that time stays empty.
         "recent-shortcut": (
             ArtifactActionRule(
+                FOLDER_OPEN, (), ("target_path", "entry_hint"), app_literal="Windows Explorer",
+                other_times=(("target_modified_at", "대상 폴더 수정 시각"),), when=("target_is_directory", (True,)),
+            ),
+            ArtifactActionRule(
                 DOCUMENT_OPEN, (), ("target_path", "entry_hint"), app_literal="Windows Explorer", other_times=_TARGET_MODIFIED
             ),
         ),

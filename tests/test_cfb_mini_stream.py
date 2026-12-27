@@ -84,6 +84,16 @@ class MiniStreamTests(unittest.TestCase):
         self.assertEqual((stream["data"], stream["size"], stream["sha256_scope"]), (data, 200, "full-stream"))
 
 
+    def test_bytes_behind_the_mini_stream_belong_to_no_stream(self) -> None:
+        """[MS-CFB] 2.6.2: the size of the root entry is the size of the mini stream, not of its last sector."""
+        inside, behind = b"i" * MINI_SECTOR, b"b" * MINI_SECTOR
+        blob = bytearray(compound_file([("1", inside, [0]), ("2", behind, [1])]))
+        struct.pack_into("<Q", blob, 512 * 2 + 120, MINI_SECTOR)
+        first, second = parse_ole_compound_streams(bytes(blob))
+        self.assertEqual((first["data"], first["sha256_scope"]), (inside, "full-stream"))
+        self.assertEqual((second["data"], second["sha256"], second["sha256_scope"]), (b"", "", "readable-prefix-only"))
+
+
 class MiniChainTests(unittest.TestCase):
     STREAM = b"".join(bytes([value]) * MINI_SECTOR for value in b"ABCD")
 
