@@ -72,6 +72,24 @@ class RereadRowTests(unittest.TestCase):
             self.assertEqual(follow([listed], [{"stores": [store]}]), {}, store)
         self.assertEqual(follow([old, {**old, "size": 7}], [{**old, "x": 1}, {**old, "size": 7, "x": 1}]), {})
 
+    def test_equal_records_without_a_name_are_followed_when_only_the_parser_version_is_new(self) -> None:
+        """An SRUM table candidate names no record; its manifest hash changes with every parser version."""
+        def table(family: str, version: str, **more: object) -> dict[str, object]:
+            manifest = {"manifest_sha256": f"{family}-{version}", "parser_version": version}
+            return {
+                "table_family": family, "source_offsets": [64, 128], "parser_version": version,
+                "srum_report_citation_manifest": manifest, "srum_report_citation_manifest_hash": manifest["manifest_sha256"], **more,
+            }
+
+        old = [table(family, "v1") for family in ("network-usage", "energy-usage", "push")]
+        new = [table(family, "v2") for family in ("push", "network-usage", "energy-usage")]
+        self.assertEqual(follow(old, new), {0: 1, 1: 2, 2: 0})
+        self.assertEqual(follow(old, new, same_evidence=False), {})
+        # Another place in the file, a new field or a copy more is no equal record.
+        self.assertEqual(follow(old[:2], [table("network-usage", "v2", source_offsets=[64]), table("energy-usage", "v2", rows=3)]), {})
+        self.assertEqual(follow(old[:2], [new[1], new[1], new[2]]), {1: 2})
+        self.assertEqual(follow([old[0], old[0]], [new[1], new[1]]), {0: 0, 1: 1})
+
     def test_a_field_the_program_does_not_derive_tells_two_records_apart(self) -> None:
         times = {"timestamp": "2024-01-01T00:00:00+00:00", "display_name": "First user"}
         for field, one, other in (

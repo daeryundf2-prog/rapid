@@ -233,7 +233,8 @@ def follow_rows(
                 break
     if table == "artifact" and same_evidence and len(found) < len(digests):
         rest = {row_id for row_id in digests if row_id not in found}
-        found.update(_follow_reread_rows(connection, rest, previous, current, artifact_types))
+        found.update(_follow_equal_records(connection, rest, previous, current, artifact_types))
+        found.update(_follow_reread_rows(connection, rest - found.keys(), previous, current, artifact_types))
     return found
 
 
@@ -282,6 +283,42 @@ def _record(row: sqlite3.Row, groups: Collection[_Group] | None = None) -> _Reco
         return None
     kept = _without_engine_provenance({"details": _artifact_details(data)})
     return _Record(group, str(row["title"]), dict(_leaves(kept["details"])))  # type: ignore[index]
+
+
+def _stated(value: object) -> object:
+    """``value`` without what the program derives, inside lists too."""
+    if isinstance(value, Mapping):
+        return {str(key): _stated(item) for key, item in value.items() if not _is_derived(str(key), item, value)}
+    return [_stated(item) for item in value] if isinstance(value, list) else value
+
+
+def _follow_equal_records(
+    connection: sqlite3.Connection, targets: Collection[int], previous: int, current: int, artifact_types: set[str]
+) -> dict[int, int]:
+    """Rows whose every evidence value is the same in both imports; only what the program derives differs.
+
+    A new parser version alone changes the hashes over the program's own manifests in a row. As for wholly equal rows,
+    both imports have to hold the record equally often, and copies keep their order."""
+    groups = {
+        record.group for row in _rows(connection, "artifact", previous, artifact_types)
+        if int(row["id"]) in targets and (record := _record(row)) is not None
+    }
+
+    def holders(source_id: int) -> dict[str, list[int]]:
+        found: dict[str, list[int]] = {}
+        for row in _rows(connection, "artifact", source_id, artifact_types):
+            if (record := _record(row, groups)) is not None:
+                found.setdefault(stable_payload_sha256([*record.group, record.title, _stated(record.values)]), []).append(int(row["id"]))
+        return found
+
+    after = holders(current)
+    return {
+        row_id: new[place]
+        for digest, old in holders(previous).items()
+        if len(new := after.get(digest, [])) == len(old)
+        for place, row_id in enumerate(old)
+        if row_id in targets
+    }
 
 
 def _agree(old: Mapping[str, object], new: Mapping[str, object]) -> bool:

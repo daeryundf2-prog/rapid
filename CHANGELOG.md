@@ -1208,6 +1208,8 @@
   answers no query until it is built again, instead of finding nothing in `data.<field>:`.
 - A verdict on a file as a whole (Prefetch file, shortcut, Jump List, hive, event log) stays with its row when a later
   version records more of the file. When a value itself reads differently, the run says how many verdicts to look at again.
+- A verdict stays with its row when only the version of a parser changed. It was lost for rows without a name of their own,
+  such as SRUM and Windows Search candidates, and for nearly every row of cloud exports.
 - The number check of a report (`report-numbers`) no longer passes what it did not compare. It reads the
   sizes of the hash list, the number of folder items and values with a space before the unit; a size
   without its citation, or of an item without a recorded size, is `incomplete`. Large whole numbers are

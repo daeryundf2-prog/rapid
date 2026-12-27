@@ -28,7 +28,7 @@ from ._shared import JSON_READ_ERRORS, PLIST_READ_ERRORS
 from .kakaotalk_windows import companion_files, inspect_sqlite_database
 from .windows.common import build_forensic_review, open_sqlite_snapshot
 
-PARSER_VERSION = "kakaotalk-macos-db-inventory-v2"
+PARSER_VERSION = "kakaotalk-macos-db-inventory-v3"
 KAKAO_MAC_MAX_FILES = 900
 KAKAO_MAC_MAX_SCANNED_FILES = 12_000
 KAKAO_MAC_MAX_DIRS = 1_500
@@ -1120,7 +1120,6 @@ def build_kakaotalk_macos_summary(
         ),
         "commercial_grade_ready": False,
         "privacy_legal_warning": "KakaoTalk Mac data can include private communications; only analyze within authorized scope.",
-        "generated_at": dt.datetime.now(dt.timezone.utc).isoformat(),
     }
     return ArtifactRecord(
         provider=KakaoTalkMacOsProvider.name,

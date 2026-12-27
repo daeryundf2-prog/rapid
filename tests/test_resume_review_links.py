@@ -259,6 +259,15 @@ class ResumeReviewLinkTests(unittest.TestCase):
         self.assertEqual([item["target_id"] for item in marks["not_linked"]], [other[1]])
         self.assertEqual([self.row_of(hive), self.row_of(other)], [self.visits[0], None])
 
+    def test_the_time_a_summary_was_written_does_not_hold_back_its_mark(self) -> None:
+        summary = {"artifact_type": "kakaotalk-macos-summary", "path": "C:/kakao", "details": {"account_count": 2}}
+        self.visits = [{**summary, "details": {"account_count": 2, "generated_at": "2026-01-01T00:00:00+00:00"}}]
+        self.persist()
+        target = self.mark("artifacts", "/artifacts/0", "browser")
+        self.visits = [summary]
+        self.assertEqual(self.persist()["review_marks"], {"linked": 1, "not_linked": []})
+        self.assertEqual(self.row_of(target), summary)
+
     def test_a_second_file_row_of_the_same_path_is_not_guessed(self) -> None:
         hive = {"artifact_type": "registry-hive", "path": "C:/NTUSER.DAT", "details": {"key_count": 5}}
         self.visits = [hive]
