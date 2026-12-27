@@ -587,6 +587,7 @@
 
 ### Changed
 
+- A run over many files needs less memory: with 100,000 files, one process and the native engines the peak was 0.76 GB instead of 1.07 GB.
 - The viewer opens every row on its content. 헥스 and 메타 are the last two tabs, a decoded record has its
   own 기록 tab, and the summary, the source path and the verdict's author moved below the content. A file
   with no view says what it is and why it is not shown instead of listing bytes. A PDF opens fitted to

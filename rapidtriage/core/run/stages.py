@@ -21,7 +21,7 @@ from ..docs import (
 )
 from ..evidence_state import EvidenceState, stable_state
 from ..extract import build_disabled_extract_payload, run_extract
-from ..files import run_files_scan
+from ..files import release_evidence_listings, run_files_scan
 from ..indicators import build_indicator_summary
 from ..input_root import InputRoot, derive_child_input_root
 from ..json_stream import RowSpool, StoredArray
@@ -126,6 +126,7 @@ def _run_triage_stages(
     # plan finished without cancels/skips (they are built from all providers).
     reuse = StageReuse(proof.resume and not stage_reuse_blocked, bindings)
     manifest_payload = _run_manifest_stage(input_root, options, state, artifacts, reuse)
+    release_evidence_listings()
     docs_payload = _run_docs_stage(scan_input_root, options, state, manifest_payload, reuse)
     with RowSpool(paths.inventory_spool) as inventory_spool:
         files_payload = _run_files_stage(scan_input_root, options, state, reuse, inventory_spool)
