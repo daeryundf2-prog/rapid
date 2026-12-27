@@ -1233,6 +1233,8 @@
   the unit file alone, which does not hold that command.
 - A system account (`daemon`, `mail`, …) whose shell field is empty, which is `/bin/sh`, is listed with
   `interactive-shell` like one with a written login shell; it was left out of the account list.
+- A sudo log line is read in the order sudo writes its fields: a working folder named `x ; COMMAND=…` no longer
+  replaces the command and empties the run-as user.
 - What is not known is no longer shown as known. Event records of a log with a damaged file signature are
   `활성 여부 미상` in the timeline and the report, not recovered or inactive records. The viewer shows a file
   with a very long path with the times of the evidence, not with the time its copy was recovered. A deleted

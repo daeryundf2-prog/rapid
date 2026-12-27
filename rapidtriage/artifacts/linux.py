@@ -75,6 +75,11 @@ MONTHS = ("Jan", "Feb", "Mar", "Apr", "May", "Jun", "Jul", "Aug", "Sep", "Oct", 
 SSHD_RESULT = re.compile(
     r"(?P<result>Accepted|Failed) \S+ for (?P<invalid>invalid user )?(?P<user>.*) from (?P<src_ip>\S+) port (?P<src_port>\d+)"
 )
+# WHY: format of sudo's log line (sudoers(5), "LOG FORMAT"; sudo logging.c new_logline): fields in this order.
+SUDO_FIELDS = re.compile(
+    r"(?:(?P<reason>.*?) ; )?TTY=(?P<tty>[^ ;]*) ; PWD=(?P<pwd>.*?) ; USER=(?P<user>[^ ;]*)"
+    r"(?: ; GROUP=[^ ;]*)?(?: ; TSID=[^ ;]*)?(?: ; ENV=.*?)? ; COMMAND=(?P<command>.*)"
+)
 NEW_USER = re.compile(r"new user: name=(?P<user>[^,]+)")
 CRON_COMMAND = re.compile(r"\((?P<user>[^)]*)\) CMD \((?P<command>.*)\)\s*$")
 SUSPICIOUS_COMMAND_TOKENS = (
@@ -843,20 +848,29 @@ def auth_event(program: str, message: str) -> dict[str, object]:
 
 
 def sudo_event(message: str) -> dict[str, object]:
-    """sudoers(5), LOG FORMAT: ``user : [reason ;] TTY=… ; PWD=… ; USER=… ; COMMAND=…``; a reason means it was refused."""
+    """sudoers(5), LOG FORMAT: ``user : [reason ;] TTY=… ; PWD=… ; USER=… ; COMMAND=…``; a reason means it was refused.
+
+    The working folder and the command are named by the user and can hold " ; COMMAND=": the fields are taken in the
+    order sudo writes them, and a user name (USER=) holds no space."""
     user, separator, entry = message.strip().partition(" : ")
-    match = re.search(r"(?:^| ; )COMMAND=(?P<command>.*)$", entry)
-    if not separator or match is None:
+    if not separator:
         return {}
-    fields = dict(part.split("=", 1) for part in entry[: match.start()].split(" ; ") if re.match(r"[A-Z]+=", part))
-    refused = "" if re.match(r"[A-Z]+=", entry) else entry.split(" ; ", 1)[0]
+    if ordered := SUDO_FIELDS.fullmatch(entry):
+        fields = {"TTY": ordered["tty"], "PWD": ordered["pwd"], "USER": ordered["user"]}
+        command, refused = ordered["command"], ordered["reason"] or ""
+    else:
+        match = re.search(r"(?:^| ; )COMMAND=(?P<command>.*)$", entry)
+        if match is None:
+            return {}
+        fields = dict(part.split("=", 1) for part in entry[: match.start()].split(" ; ") if re.match(r"[A-Z]+=", part))
+        command, refused = match["command"], "" if re.match(r"[A-Z]+=", entry) else entry.split(" ; ", 1)[0]
     return {
         "event_type": "sudo-denied" if refused else "sudo-command",
         "user": user,
         "run_as": fields.get("USER", ""),
         "cwd": fields.get("PWD", ""),
         "tty": fields.get("TTY", ""),
-        "command": match["command"],
+        "command": command,
         "denied_reason": refused,
     }
 

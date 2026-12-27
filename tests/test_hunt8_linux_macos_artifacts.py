@@ -15,7 +15,7 @@ from unittest import mock
 from rapidtriage.artifacts import linux
 
 from rapidtriage.artifacts.journald import JournaldProvider
-from rapidtriage.artifacts.linux import LinuxSystemArtifactsProvider
+from rapidtriage.artifacts.linux import LinuxSystemArtifactsProvider, parse_auth_log_line
 from rapidtriage.artifacts.macos import MacOsSystemArtifactsProvider
 from rapidtriage.artifacts.unified_log import UnifiedLogProvider
 from tests.test_journald import make_journal
@@ -291,6 +291,25 @@ class EmptyShellAccountTests(_Evidence):
         users = {row["user"]: row for row in self.rows("linux-user-profile")}
         self.assertEqual(sorted(users), ["daemon", "root"])
         self.assertIn("interactive-shell", users["daemon"]["risk_flags"])
+
+
+class SudoFieldOrderTests(unittest.TestCase):
+    """H8-12: a working folder named "x ; COMMAND=…" changes neither the command nor the run-as user of a sudo line."""
+
+    def test_folder_name_with_command_key(self) -> None:
+        row = parse_auth_log_line(
+            "2024-05-01T10:00:00+00:00 web sudo: alice : TTY=pts/0 ; PWD=/tmp/x ; COMMAND=/usr/bin/true ; USER=root ; "
+            "COMMAND=/bin/rm -rf /var/log"
+        )
+        self.assertEqual((row["run_as"], row["cwd"], row["command"]), ("root", "/tmp/x ; COMMAND=/usr/bin/true", "/bin/rm -rf /var/log"))
+
+    def test_refused_line_with_group_and_semicolons_in_the_command(self) -> None:
+        row = parse_auth_log_line(
+            "May  1 10:00:00 web sudo: bob : command not allowed ; TTY=pts/1 ; PWD=/home/bob ; USER=root ; GROUP=adm ; "
+            "COMMAND=/bin/sh -c id ; USER=x"
+        )
+        self.assertEqual((row["event_type"], row["denied_reason"], row["run_as"], row["command"]),
+                         ("sudo-denied", "command not allowed", "root", "/bin/sh -c id ; USER=x"))
 
 
 if __name__ == "__main__":
