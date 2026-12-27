@@ -15,10 +15,13 @@ from .base import (
     Rule,
     RuleResult,
     base_name,
+    count_not_compared,
     evidence,
+    evidence_file_time,
     extension,
     hamming64,
     hex_hash,
+    is_wall_clock,
     parse_local_time,
     parse_time,
     register,
@@ -61,8 +64,19 @@ def capture_utc(row: RowView, default_offset_hours: float) -> tuple[dt.datetime 
     return utc, known
 
 
-def file_time(row: RowView) -> dt.datetime | None:
-    return row.time("source_file_mtime", "fs_modified_at", "modified_at")
+def file_time(row: RowView, ctx: FlagContext) -> dt.datetime | None:
+    """When the file of the picture was last modified: by the export that holds it, or by the file listing of the evidence."""
+    if row.type != "media-image":
+        return row.time("fs_modified_at", "modified_at")
+    return evidence_file_time(row, ctx)
+
+
+def seconds_after_capture(row: RowView, captured: dt.datetime, modified: dt.datetime) -> float:
+    """Seconds from the capture to ``modified``; a file time without a zone is read off the same clock as the capture."""
+    local = capture_local(row)
+    if is_wall_clock(modified) and local is not None:
+        captured = local.replace(tzinfo=modified.tzinfo)
+    return (modified - captured).total_seconds()
 
 
 def image_format(row: RowView) -> str:
@@ -84,10 +98,13 @@ class ExifVsFsTime(Rule):
 
     def apply(self, row: RowView, ctx: FlagContext) -> RuleResult | None:
         captured, known = capture_utc(row, float(self.param("tz_offset_hours", 9)))
-        modified = file_time(row)
-        if captured is None or modified is None:
+        if captured is None:
             return None
-        gap = abs((modified - captured).total_seconds()) / 3600
+        modified = file_time(row, ctx)
+        if modified is None:
+            count_not_compared(ctx, self.rule_id)
+            return None
+        gap = abs(seconds_after_capture(row, captured, modified)) / 3600
         if gap <= float(self.param("max_gap_hours", 24)):
             return None
         return RuleResult(evidence(datetime_original=row.text("exif_datetime_original"), offset_known=known, fs_modified=modified, gap_hours=round(gap, 1)))
@@ -105,8 +122,10 @@ class ExifFutureOrPreDevice(Rule):
             return None
         if captured.year < int(self.param("min_year", 1995)):
             return RuleResult(evidence(datetime_original=row.text("exif_datetime_original"), camera=row.text("exif_model")), note="기기 시대보다 이른 촬영 시각")
-        modified = file_time(row)
-        if modified is not None and captured > modified + dt.timedelta(hours=float(self.param("future_slack_hours", 24))):
+        modified = file_time(row, ctx)
+        if modified is None:
+            count_not_compared(ctx, self.rule_id)
+        elif seconds_after_capture(row, captured, modified) < -3600 * float(self.param("future_slack_hours", 24)):
             return RuleResult(evidence(datetime_original=row.text("exif_datetime_original"), fs_modified=modified), note="촬영 시각이 파일 수정 시각보다 늦음")
         return None
 

@@ -39,6 +39,7 @@ from ..json_stream import (
     read_member,
 )
 from . import RULE_CLASSES
+from .archives import ZIP_FAMILY_EXTENSIONS
 from .base import (
     GRADE_RANK,
     GRADES,
@@ -64,11 +65,14 @@ CANCEL_CHECK_EVERY = 2_000
 # Files rows folded into the shared file-listing context (paths/folders/names). Beyond it the
 # listing is treated as unknown (``file_missing`` -> None) instead of growing without bound.
 FILES_CONTEXT_MAX_ROWS = 1_000_000
-# File-system mtimes kept for documents.modified_vs_fs (the document parser has no fs time):
-# only document-like files, inside the same row cap.
-DOCUMENT_MTIME_EXTENSIONS = frozenset(
-    {"doc", "docx", "docm", "dot", "dotx", "xls", "xlsx", "xlsm", "ppt", "pptx", "pptm", "hwp", "hwpx", "pdf", "odt", "ods", "odp", "rtf"}
-)
+# Modification times the evidence keeps, for the rules that compare them (``base.evidence_file_time``): only the kinds of
+# files those rules read, inside the same row cap.
+COMPARED_MTIME_EXTENSIONS = ZIP_FAMILY_EXTENSIONS | {
+    "doc", "docx", "docm", "dot", "dotx", "xls", "xlsx", "xlsm", "ppt", "pptx", "pptm", "hwp", "hwpx", "pdf", "odt", "ods", "odp", "rtf",
+    "jpg", "jpeg", "jpe", "png", "gif", "bmp", "tif", "tiff", "webp", "heic", "heif", "dng", "cr2", "nef", "arw", "psd", "psb",
+    "zip", "lnk",
+}
+COMPARED_MTIME_NAMES = frozenset({"consolehost_history.txt"})
 # WHY: evidence of a phone extraction has no volume landmark folder, so the Live Photo halves (media.live_photo_orphan) are kept by host path.
 LIVE_PHOTO_SUFFIXES = (".heic", ".heif", ".mov")
 VOLUME_SENTINELS = frozenset({"windows", "users", "program files", "program files (x86)", "programdata", "$recycle.bin", "documents and settings"})
@@ -245,7 +249,6 @@ def _files_context(ctx: FlagContext, files: FilesOutput, *, max_rows: int | None
     """Fold the file listing into ``ctx`` (at most ``max_rows`` rows); returns the ``files_context`` summary block."""
     cap = FILES_CONTEXT_MAX_ROWS if max_rows is None else max_rows
     mtimes: dict[str, object] = {}
-    shortcut_times: dict[str, object] = {}
     live_photo_paths: set[str] = set()
     folded = 0
     unlisted = 0
@@ -273,11 +276,9 @@ def _files_context(ctx: FlagContext, files: FilesOutput, *, max_rows: int | None
                 name = str(row.get("name") or "").casefold() or path.replace("/", "\\").rsplit("\\", 1)[-1].casefold()
                 if name:
                     ctx.file_names.add(name)
-                modified = row.get("fs_modified_at") or row.get("modified_at")
-                if path and modified and name.rsplit(".", 1)[-1] in DOCUMENT_MTIME_EXTENSIONS:
-                    mtimes[path.casefold()] = parse_time(modified, str(row.get("fs_timezone") or "UTC"))
-                elif name.endswith(".lnk") and row.get("fs_modified_at"):
-                    shortcut_times[shortcut_key(path)] = parse_time(row["fs_modified_at"], str(row.get("fs_timezone") or "UTC"))
+                modified = row.get("fs_modified_at")
+                if path and modified and (name.rsplit(".", 1)[-1] in COMPARED_MTIME_EXTENSIONS or name in COMPARED_MTIME_NAMES):
+                    mtimes[shortcut_key(path)] = parse_time(modified, str(row.get("fs_timezone") or "UTC"))
                 if path and name.endswith(LIVE_PHOTO_SUFFIXES):
                     live_photo_paths.add(shortcut_key(path))
             if capped:
@@ -295,7 +296,6 @@ def _files_context(ctx: FlagContext, files: FilesOutput, *, max_rows: int | None
     else:
         ctx.file_paths_known = bool(ctx.file_paths)
     ctx.shared["file_mtimes"] = mtimes
-    ctx.shared["shortcut_times"] = shortcut_times
     # WHY: evidence of a phone-only extraction has no volume landmark, so file_paths_known stays False; a complete
     # listing is enough to tell whether a Live Photo's MOV is missing.
     ctx.shared["live_photo_paths"] = set() if capped or error or unlisted else live_photo_paths

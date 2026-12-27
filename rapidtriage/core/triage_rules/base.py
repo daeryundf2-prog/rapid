@@ -32,6 +32,8 @@ from ..filetime import (
 )
 
 GRADES = ("A", "B", "C")
+NO_FILE_TIME = "without_evidence_file_time"
+ZONE_UNDETERMINED = "zone_undetermined_comparisons"
 GRADE_RANK = {"A": 0, "B": 1, "C": 2}
 EVIDENCE_TEXT_MAX = 300
 EVENT_DATA_KEYS = ("event_data", "data", "user_data", "binxml_event_data_values_by_name", "event_data_values_by_name")
@@ -360,7 +362,21 @@ def shortcut_key(path: str) -> str:
 
 def shortcut_written(row: RowView, ctx: FlagContext) -> dt.datetime | None:
     """When a shortcut file was last written: its own time, else the time the file listing of the image gives."""
-    return row.time("modified_at") or parse_time((ctx.shared.get("shortcut_times") or {}).get(shortcut_key(row.path())))
+    return row.time("modified_at") or evidence_file_time(row, ctx)
+
+
+def evidence_file_time(row: RowView, ctx: FlagContext) -> dt.datetime | None:
+    """When the evidence says the file of ``row`` was last modified; ``None`` when it does not say.
+
+    WHY: a collector's row has the time of the file it read. For a file taken out of an image or a folder of copies that can
+    be the time of the copying, and a comparison with it finds an anomaly of the analysis, not of the evidence."""
+    return (ctx.shared.get("file_mtimes") or {}).get(shortcut_key(row.path().partition("::")[0]))
+
+
+def count_not_compared(ctx: FlagContext, rule_id: str, *, key: str = NO_FILE_TIME, count: int = 1) -> None:
+    """State that ``rule_id`` left a comparison out, for the run summary (``stage.limit_messages``)."""
+    limits = ctx.shared.setdefault("rule_limits", {}).setdefault(rule_id, {})
+    limits[key] = limits.get(key, 0) + count
 
 
 # --- value helpers -------------------------------------------------------------------

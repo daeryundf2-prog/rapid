@@ -31,6 +31,7 @@ from ..analysis_state import STATE_FILE_NAME
 from ..artifact_profiles import payload_record_count
 from ..json_safe import json_default
 from ..provider_progress import stage_tick
+from .base import NO_FILE_TIME
 from .engine import (
     FLAGS_FILE_NAME,
     Progress,
@@ -132,6 +133,7 @@ def limit_messages(summary: Mapping[str, object]) -> list[str]:
     if isinstance(limits, Mapping) and limits:
         for key, unit, text in (
             ("rows_not_fully_compared", "행", "비교 대상이 많아 일부만 비교한 규칙"),
+            (NO_FILE_TIME, "건", "증거에 기록된 파일 수정 시각이 없어 비교하지 못한 규칙(사본의 시각은 쓰지 않음)"),
             ("zone_undetermined_comparisons", "건", "한쪽 시각의 시간대를 알 수 없어 앞뒤를 판정하지 못한 비교"),
         ):
             listed = ", ".join(f"{rule_id} {entry[key]}{unit}" for rule_id, entry in sorted(limits.items()) if entry.get(key))

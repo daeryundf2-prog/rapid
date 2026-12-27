@@ -7,6 +7,7 @@ from collections.abc import Iterator, Mapping
 
 from ..content_signatures import ARCHIVE_CONTENT_KINDS
 from .base import (
+    ZONE_UNDETERMINED,
     FlagContext,
     RowRef,
     RowView,
@@ -15,8 +16,12 @@ from .base import (
     as_bool,
     as_list,
     base_name,
+    count_not_compared,
     evidence,
+    evidence_file_time,
     extension,
+    is_wall_clock,
+    least_gap,
     parse_time,
     register,
     select,
@@ -85,7 +90,7 @@ class EncryptedArchiveExfil(Rule):
     def apply(self, row: RowView, ctx: FlagContext) -> RuleResult | None:
         if row.type == "archive-file-inventory":
             if archive_encrypted(row):
-                self.archives.append((row.ref, base_name(row.path()), parse_time(row.get("source_file_mtime"))))
+                self.archives.append((row.ref, base_name(row.path()), evidence_file_time(row, ctx)))
             return None
         from .lnk import drive_type, lnk_target
 
@@ -101,7 +106,11 @@ class EncryptedArchiveExfil(Rule):
             if name in self.offline_targets:
                 yield ref, RuleResult(evidence(archive=name, reason="이동식/네트워크 바로 가기의 대상 이름과 같음"))
                 continue
-            if modified is not None:
+            if arrivals and modified is None:
+                count_not_compared(ctx, self.rule_id)
+            elif arrivals and is_wall_clock(modified):
+                count_not_compared(ctx, self.rule_id, key=ZONE_UNDETERMINED)
+            elif modified is not None:
                 arrival = next((at for at in arrivals if modified <= at <= modified + window), None)
                 if arrival is not None:
                     yield ref, RuleResult(evidence(archive=name, modified=modified, usb_arrival=arrival, reason="작성 직후 USB 연결"))
@@ -211,13 +220,22 @@ class EntryLaterThanContainer(Rule):
     selector = ARCHIVES
 
     def apply(self, row: RowView, ctx: FlagContext) -> RuleResult | None:
-        container = parse_time(row.get("source_file_mtime"))
-        if container is None:
-            return None
-        slack = dt.timedelta(hours=float(self.param("slack_hours", 24)))
         entries = [item for item in as_list(profile(row).get("sample_entries")) if isinstance(item, Mapping)]
-        for entry in entries:
-            moment = parse_time(entry.get("modified_at") or entry.get("last_modified") or entry.get("date_time"))
-            if moment is not None and moment > container + slack:
+        dated = [
+            (entry, moment)
+            for entry in entries
+            if (moment := parse_time(
+                entry.get("modified_at") or entry.get("last_modified") or entry.get("date_time"), str(entry.get("timezone") or "UTC")
+            )) is not None
+        ]
+        if not dated:
+            return None
+        container = evidence_file_time(row, ctx)
+        if container is None:
+            count_not_compared(ctx, self.rule_id)
+            return None
+        slack = float(self.param("slack_hours", 24)) * 3600
+        for entry, moment in dated:
+            if least_gap(moment, container) > slack:
                 return RuleResult(evidence(archive=base_name(row.path()), entry=entry.get("name"), entry_modified=moment, archive_modified=container))
         return None

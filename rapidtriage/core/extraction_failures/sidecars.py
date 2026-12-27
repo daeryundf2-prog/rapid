@@ -18,6 +18,7 @@ from .stage_files import (
     E01_STAGE_STATUS_NAME,
     EXTRACTION_FAILURES_NAME,
     EXTRACTION_INODE_MAP_NAME,
+    FLS_LISTING_NAME,
     GAP_RECOVERY_SUMMARY_NAME,
     LONG_PATH_MAP_NAME,
     LONG_PATH_SOURCE_ID,
@@ -48,6 +49,12 @@ def extraction_stage_for_root(root: Path) -> Path | None:
 def is_extracted_copy(path: Path) -> bool:
     """Whether ``path`` was written by our image extraction, so times it did not restore are those of the copy."""
     return any(extraction_stage_for_root(parent) is not None for parent in path.parents)
+
+
+def has_unrestored_times(path: Path) -> bool:
+    """Whether ``path`` was written by Sleuth Kit, which leaves every file the time of the extraction."""
+    stages = (extraction_stage_for_root(parent) for parent in path.parents)
+    return any(stage is not None and (stage / FLS_LISTING_NAME).is_file() for stage in stages)
 
 
 def iso_to_epoch(value: object) -> float:

@@ -10,7 +10,7 @@ from rapidtriage.artifacts.windows.os_account.provider import collect_user_profi
 from rapidtriage.artifacts.windows.system.webshell import (
     collect_webshell_and_server_log_artifacts,
 )
-from rapidtriage.core.extraction_failures import E01_STAGE_STATUS_NAME
+from rapidtriage.core.extraction_failures import E01_STAGE_STATUS_NAME, FLS_LISTING_NAME
 
 PAGE = '<?php eval(base64_decode($_REQUEST["c"])); ?>'
 
@@ -38,6 +38,21 @@ class ExtractedCopyTimeTests(unittest.TestCase):
                 )]
                 self.assertEqual(shown, [not stage] * 3)
                 self.assertTrue(times["source_modified_at"])
+
+    def test_a_page_with_the_time_of_the_extraction_is_not_compared_with_the_web_log(self) -> None:
+        with tempfile.TemporaryDirectory() as name:
+            root = Path(name).resolve() / "fs"
+            (root.parent / E01_STAGE_STATUS_NAME).write_text("{}", encoding="utf-8")
+            (root.parent / FLS_LISTING_NAME).write_text("", encoding="utf-8")
+            log = root / "inetpub" / "logs" / "LogFiles" / "W3SVC1" / "u_ex240501.log"
+            log.parent.mkdir(parents=True)
+            log.write_text(
+                "#Fields: date time c-ip cs-method cs-uri-stem sc-status\n2024-05-01 10:00:00 10.0.0.1 POST /up.php 200\n", encoding="utf-8"
+            )
+            _profile, times = self.collect(root)
+            self.assertTrue(times["first_log_seen"])
+            self.assertEqual(times["relation"], "not-compared-modification-time-of-the-copy")
+            self.assertEqual((times["source_modified_at"], times["seconds_from_modified_to_first_log"]), ("", None))
 
 
 if __name__ == "__main__":

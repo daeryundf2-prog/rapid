@@ -14,7 +14,7 @@ from ....core.audit import compute_sha256
 from ....core.collection_scope import image_copy
 from ....core.evidence_json import evidence_json
 from ....core.evidence_volumes import EvidenceVolume, containing_volume, windows_volumes
-from ....core.extraction_failures import is_extracted_copy
+from ....core.extraction_failures import has_unrestored_times, is_extracted_copy
 from ....core.models import ArtifactRecord
 from ....core.safe_xml import UnsafeXmlError, safe_xml_parse
 from ..._shared import (
@@ -118,7 +118,12 @@ def build_webshell_candidate(
         index, path, expected_uri_paths(path, iis_site_correlation["matches"])
     )
     stat_result = path.stat()
-    timeline_correlation = webshell_timeline_correlation(stat_result, web_log_correlation, copied=image_copy.get() or is_extracted_copy(path))
+    timeline_correlation = webshell_timeline_correlation(
+        stat_result,
+        web_log_correlation,
+        copied=image_copy.get() or is_extracted_copy(path),
+        modified_known=not has_unrestored_times(path),
+    )
     risk_score = webshell_risk_score(suspicious_terms, semantic_profile, rule_sidecars=rule_sidecars)
     citation_package = webshell_report_citation_package(
         path=path,
@@ -586,15 +591,17 @@ def correlate_webshell_to_web_logs(
 
 
 def webshell_timeline_correlation(
-    stat_result, web_log_correlation: Mapping[str, object], *, copied: bool
+    stat_result, web_log_correlation: Mapping[str, object], *, copied: bool, modified_known: bool = True
 ) -> dict[str, object]:
-    """Times of the page against its log hits; a ``copied`` page keeps only the restored modification time."""
-    modified_at = isoformat_from_timestamp(stat_result.st_mtime)
+    """Times of the page against its log hits; a ``copied`` page keeps only its modification time, when the copying restored it."""
+    modified_at = isoformat_from_timestamp(stat_result.st_mtime) if modified_known else ""
     first_seen = web_log_correlation.get("first_seen")
     last_seen = web_log_correlation.get("last_seen")
     delta_seconds: float | None = None
     relation = "log-correlation-not-available"
-    if isinstance(first_seen, str) and first_seen:
+    if not modified_known:
+        relation = "not-compared-modification-time-of-the-copy"
+    elif isinstance(first_seen, str) and first_seen:
         try:
             modified_dt = dt.datetime.fromtimestamp(stat_result.st_mtime, tz=dt.timezone.utc)
             first_seen_dt = dt.datetime.fromisoformat(first_seen.replace("Z", "+00:00"))

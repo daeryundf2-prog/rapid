@@ -23,17 +23,28 @@ def camera(name: str = "IMG_0001.JPG", folder: str = PICTURES, **details: object
     return image(name, folder, **{**base, **details})
 
 
-def listed(path: str) -> dict[str, object]:
-    return {"files": "inventory", "row": {"path": path, "name": path.rsplit("\\", 1)[-1]}}
+def listed(path: str, **times: object) -> dict[str, object]:
+    return {"files": "inventory", "row": {"path": path, "name": path.rsplit("\\", 1)[-1], **times}}
+
+
+PHOTO = f"{PICTURES}\\IMG_0001.JPG"
 
 
 CASES = {
     "media.exif_vs_fs_time": {
         # Captured 2024-03-01 10:00 KST (01:00Z) but the file was last modified three months later.
-        "positive": {"rows": [camera(source_file_mtime="2024-06-01T00:00:00Z")], "flagged": [0]},
+        "positive": {"rows": [camera(source_file_mtime="2024-03-01T01:00:00Z"), listed(PHOTO, fs_modified_at="2024-06-01T00:00:00Z")], "flagged": [0]},
         # Saved by the camera a few minutes after capture (offset known): same instant within the tolerance.
         "negative": {
-            "rows": [camera(exif_offset_time_original="+09:00", source_file_mtime="2024-03-01T01:05:00Z")],
+            "rows": [
+                camera(exif_offset_time_original="+09:00", source_file_mtime="2026-01-01T00:00:00Z"),
+                listed(PHOTO, fs_modified_at="2024-03-01T01:05:00Z"),
+                # FAT keeps the clock of the camera without a zone: five minutes later on the same clock.
+                camera("IMG_0002.JPG"),
+                listed(f"{PICTURES}\\IMG_0002.JPG", fs_modified_at="2024-03-01T10:05:00", fs_timezone="local-unknown"),
+                # The time of the copy alone says nothing of the evidence.
+                camera("IMG_0003.JPG", source_file_mtime="2026-01-01T00:00:00Z"),
+            ],
             "flagged": [],
         },
     },
@@ -41,14 +52,15 @@ CASES = {
         "positive": {
             "rows": [
                 # Captured ten days after the file was last written.
-                camera(exif_datetime_original="2024:06:10 12:00:00", source_file_mtime="2024-06-01T00:00:00Z"),
+                camera(exif_datetime_original="2024:06:10 12:00:00", source_file_mtime="2026-01-01T00:00:00Z"),
                 # Capture year before digital-camera era (clock reset / fabricated).
                 camera("IMG_0002.JPG", exif_datetime_original="1980:01:01 00:00:00"),
+                listed(PHOTO, fs_modified_at="2024-06-01T00:00:00Z"),
             ],
             "flagged": [0, 1],
         },
         # Written to the card two hours after capture: normal.
-        "negative": {"rows": [camera(source_file_mtime="2024-03-01T03:00:00Z")], "flagged": []},
+        "negative": {"rows": [camera(source_file_mtime="2024-01-01T00:00:00Z"), listed(PHOTO, fs_modified_at="2024-03-01T03:00:00Z")], "flagged": []},
     },
     "media.gps_present": {
         "positive": {"rows": [camera(gps_latitude=37.5665, gps_longitude=126.9780)], "flagged": [0]},

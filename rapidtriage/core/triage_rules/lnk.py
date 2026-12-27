@@ -11,9 +11,11 @@ from .base import (
     RowView,
     Rule,
     RuleResult,
+    count_not_compared,
     evidence,
     extension,
     fix_mojibake,
+    least_gap,
     parse_time,
     register,
     select,
@@ -209,7 +211,9 @@ class TimestampAnomaly(Rule):
         created = parse_time(row.get("target_created_at"))
         link_written = shortcut_written(row, ctx)
         tolerance = dt.timedelta(minutes=float(self.param("tolerance_minutes", 1)))
-        if created is not None and link_written is not None and created > link_written + tolerance:
+        if created is not None and link_written is None:
+            count_not_compared(ctx, self.rule_id)
+        if created is not None and link_written is not None and least_gap(created, link_written) > tolerance.total_seconds():
             return RuleResult(evidence(target_created_at=created, shortcut_modified_at=link_written, target=lnk_target(row)), note="대상 생성 시각이 바로 가기 기록 시각보다 늦음")
         info = _link_info(row)
         if info.get("local_base_path") or info.get("net_name"):
