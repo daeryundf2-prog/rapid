@@ -414,7 +414,7 @@
   {
    "ecosystem": "cargo",
    "name": "serde_json",
-   "version": "1.0.149",
+   "version": "1.0.157",
    "license": "MIT OR Apache-2.0",
    "files": {
     "LICENSE-APACHE": "95bd3988beee069fa2848f648dab43cc6e0b2add2ad6bcb17360caf749802bcc",
