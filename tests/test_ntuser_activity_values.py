@@ -109,11 +109,13 @@ class NtuserActivityTests(unittest.TestCase):
 
     def test_run_dialog_order_comes_from_the_letter_list(self) -> None:
         """RunMRU: values a, b, ... end in "\\1"; MRUList "ba" means b is the newest."""
-        rows = self.rows({f"{EXPLORER}\\RunMRU": [text("a", "cmd\\1"), text("b", "\\\\srv\\c$\\1"), text("MRUList", "ba")]}, "run-dialog-mru")
-        self.assertEqual(
-            {name: (row["activity_value"], row["mru_position"], row["timestamp"]) for (_key, name), row in rows.items()},
-            {"a": ("cmd", 1, ""), "b": ("\\\\srv\\c$", 0, KEY_TIME_TEXT)},
-        )
+        for label in ("MRUList", "mrulist"):
+            with self.subTest(label=label):
+                rows = self.rows({f"{EXPLORER}\\RunMRU": [text("a", "cmd\\1"), text("b", "\\\\srv\\c$\\1"), text(label, "ba")]}, "run-dialog-mru")
+                self.assertEqual(
+                    {name: (row["activity_value"], row["mru_position"], row["timestamp"]) for (_key, name), row in rows.items()},
+                    {"a": ("cmd", 1, ""), "b": ("\\\\srv\\c$", 0, KEY_TIME_TEXT)},
+                )
 
     def test_typed_url_time_belongs_to_the_url_of_the_same_name(self) -> None:
         """TypedURLsTime\\urlN is the FILETIME of TypedURLs\\urlN; url1 is the newest."""

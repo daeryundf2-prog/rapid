@@ -222,7 +222,7 @@ def run_mru_records(context: NativeHiveRowContext) -> Iterable[ArtifactRecord]:
     positions = mru_positions(hive, key)
     for value in hive.values(key):
         name = str(value.name)
-        if name == "MRUList":
+        if name.casefold() == "mrulist":
             continue
         command = registry_text(hive.value_data(value))
         yield activity_row(
