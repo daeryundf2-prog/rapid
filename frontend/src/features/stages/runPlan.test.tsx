@@ -464,7 +464,7 @@ describe("처리 page with a plan", () => {
     setRun({
       status,
       created_at: "2026-10-01T00:00:00Z",
-      updated_at: "2026-10-01T00:05:00Z",
+      completed_at: "2026-10-01T00:05:00Z",
       request: { root: "C:/ev/case1", mode: "fraud" },
     });
     installFetch({

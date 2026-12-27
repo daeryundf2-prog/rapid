@@ -353,7 +353,7 @@ def _open_native_filter_scan(
     for name, profile in (profiles or {}).items():
         if not isinstance(name, str) or not isinstance(profile, Mapping):
             continue
-        # A wrong index on *any* coded column raises in expand_row, even for path misses.
+        # The scanner hands a row with a code outside its list to ``expand_profile``, which keeps the number.
         codes = profile.get("codes")
         lengths = {k: len(v) for k, v in codes.items() if isinstance(v, list)} if isinstance(codes, Mapping) else {}
         specs[name] = (lengths, False)
