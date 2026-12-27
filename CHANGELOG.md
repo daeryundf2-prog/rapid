@@ -1077,6 +1077,8 @@
   such instead of as possible scans.
 - A run time slot of a Prefetch file that holds no readable time is named in its place in the report and the list,
   and the states of logon sessions and event records are shown in Korean.
+- A case DB whose stored schema version is not a plain number (`v2`, ` 2`) is refused as an unsupported case DB
+  and left unchanged, instead of ending with an unexplained error or being read as another version.
 - What is not known is no longer shown as known. Event records of a log with a damaged file signature are
   `활성 여부 미상` in the timeline and the report, not recovered or inactive records. The viewer shows a file
   with a very long path with the times of the evidence, not with the time its copy was recovered. A deleted
