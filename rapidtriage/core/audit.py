@@ -15,6 +15,7 @@ from collections.abc import Callable, Iterable, Iterator, Mapping, Sequence
 from concurrent.futures import ThreadPoolExecutor
 from contextlib import contextmanager
 from pathlib import Path
+from typing import TextIO
 
 from .approved_inputs import FileIdentity, input_record, open_approved
 from .input_root import InputRoot, resolve_input_root
@@ -233,7 +234,16 @@ def _open_owner_only(name: str, flags: int) -> int:
 
 
 def write_text_atomic(path: Path, text: str, *, owner_only: bool = False) -> None:
-    """Replace ``path`` with ``text`` so a reader sees the old file or the new one, never a partial one.
+    """Replace ``path`` with ``text`` so a reader sees the old file or the new one, never a partial one (see
+    :func:`replaced_atomically`)."""
+    with replaced_atomically(path, owner_only=owner_only) as handle:
+        handle.write(text)
+
+
+@contextmanager
+def replaced_atomically(path: Path, *, owner_only: bool = False, buffering: int = -1) -> Iterator[TextIO]:
+    """A text handle whose content replaces ``path`` when the block ends, so a reader sees the old file or the new one,
+    never a partial one; when the block or the write fails, ``path`` stays as it was.
 
     The text goes to a uniquely named temp file in the same folder (concurrent writers never
     share it), is flushed to disk, then ``os.replace``-d over ``path``; on POSIX the folder
@@ -248,8 +258,8 @@ def write_text_atomic(path: Path, text: str, *, owner_only: bool = False) -> Non
     temporary = path.with_name(f".{path.name}.{uuid.uuid4().hex}.tmp")
     try:
         opener = _open_owner_only if owner_only else None
-        with open(temporary, "x", encoding="utf-8", errors="backslashreplace", opener=opener) as handle:
-            handle.write(text)
+        with open(temporary, "x", encoding="utf-8", errors="backslashreplace", buffering=buffering, opener=opener) as handle:
+            yield handle
             handle.flush()
             os.fsync(handle.fileno())
         _replace_file(temporary, path)
