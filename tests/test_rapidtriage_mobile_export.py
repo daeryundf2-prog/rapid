@@ -1665,6 +1665,12 @@ class RapidTriageMobileExportTests(unittest.TestCase):
                     "trusted-ios-backup-parser-diff",
                 ],
             )
+            for command in ios_validation_plan["validation_commands"]:
+                output = Path(command["expected_output"])
+                self.assertEqual(output.parent, Path("<absolute-work-directory-outside-evidence>"))
+                if "--output" in command["argv"]:
+                    self.assertNotEqual(command["status"], "ready")
+                    self.assertEqual(command["argv"][command["argv"].index("--output") + 1], str(output))
             ios_plan_slots = {slot["id"]: slot for slot in ios_validation_plan["evidence_slots"]}
             self.assertEqual(ios_plan_slots["manifest-db-source-integrity"]["status"], "complete")
             self.assertEqual(ios_plan_slots["manifest-files-table-readonly-open"]["status"], "complete")

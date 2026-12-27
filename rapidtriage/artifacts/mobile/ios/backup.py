@@ -254,7 +254,7 @@ def build_ios_backup_report_grade_validation_plan(
     deep_parser_manifest: Mapping[str, object],
 ) -> dict[str, object]:
     backup_root = manifest_path.parent
-    output_root = backup_root / "ios-backup-rapidtriage-validation"
+    output_root = Path("<absolute-work-directory-outside-evidence>")
     encrypted_state = optional_text(root_profile.get("encrypted_backup_state"))
     encrypted_or_unknown = encrypted_state not in {"", "not-indicated"}
     required_files = as_mapping(root_profile.get("required_files"))
@@ -267,7 +267,7 @@ def build_ios_backup_report_grade_validation_plan(
             ["rapidtriage", "manifest", str(backup_root), "--output", str(output_root / "source-backup-manifest.json")],
             purpose="Hash the authorized iOS backup root and preserve Manifest.db/plist/keychain source inventory.",
             expected_output=str(output_root / "source-backup-manifest.json"),
-            status="ready",
+            status="work-directory-required",
         ),
         _mobile_vendor_export_validation_command(
             "ios-backup-import",
@@ -282,7 +282,7 @@ def build_ios_backup_report_grade_validation_plan(
             ],
             purpose="Regenerate RapidTriage iOS backup Manifest.db, plist, and keychain inventory rows.",
             expected_output=str(output_root / "rapidtriage-ios-backup.json"),
-            status="ready",
+            status="work-directory-required",
         ),
         _mobile_vendor_export_validation_command(
             "encrypted-backup-authority-review",
@@ -452,6 +452,7 @@ def build_ios_backup_report_grade_validation_plan(
         ),
         "commercial_grade_blockers": list(IOS_BACKUP_REPORT_GRADE_BLOCKERS),
         "operator_next_steps": [
+            "Replace the work-directory placeholder in all commands with an absolute directory outside the evidence.",
             "Preserve the original iOS backup folder and hash Manifest.db before import.",
             "Regenerate RapidTriage iOS backup rows from the backup root.",
             "Run trusted iLEAPP/Cellebrite/AXIOM diff for Manifest.db file/domain/path rows.",
