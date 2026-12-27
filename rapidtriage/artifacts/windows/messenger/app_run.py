@@ -141,7 +141,7 @@ class AppRun:
         elif not message_id and not (fields.get("timestamp") or fields.get("local_timestamp")):
             record = extra.get("leveldb_sequence")
             source = f"{extra.get('leveldb_key_preview')}|{record}" if record is not None else str(path)
-            return f"{content}|{source}|{extra.get('carve_value_offset')}"
+            return f"{content}|{source}|{extra.get('carve_value_offset')}|{extra.get('carve_object_index', 0)}"
         known = self.message_ids.setdefault(content, {})
         # WHY: a fragment of a carved record can lack the id; the same text, sender and timestamp name the record.
         if table is None and known and not message_id:

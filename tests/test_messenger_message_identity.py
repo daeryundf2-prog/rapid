@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+import json
 import shutil
 import sqlite3
 import tempfile
@@ -12,6 +13,7 @@ from rapidtriage.artifacts.windows.messenger.app_run import AppRun
 from rapidtriage.artifacts.windows.messenger.apps import APPS, MessengerLimits
 from rapidtriage.artifacts.windows.messenger.classify import classify_object
 from rapidtriage.artifacts.windows.messenger.provider import WindowsMessengerProvider
+from tests.messenger_fixtures import leveldb_log, write_batch
 from tests.r5_l1_fixtures import viber
 
 
@@ -90,6 +92,16 @@ class MessengerMessageIdentityTests(unittest.TestCase):
             for candidate in classify_object(record, max_text_chars=100):
                 run.emit(candidate, self.root / "1.ldb", "leveldb-table", recovery_method="carved", offset=0, extra={"leveldb_key_preview": key, "leveldb_sequence": sequence, "carve_value_offset": offset})
         return [row.details.get("duplicate_count", 0) for row in run.rows]
+
+    def test_untimed_objects_in_one_value_keep_their_positions(self) -> None:
+        store = self.root / "Users/kim/AppData/Roaming/Slack/IndexedDB/test.indexeddb.leveldb"
+        store.mkdir(parents=True)
+        value = [{"user": "U", "text": "안내", "to": recipient} for recipient in ("A", "B", "A")]
+        log = leveldb_log([write_batch(1, [(b"k", json.dumps(value).encode())])])
+        for name in ("000001.log", "000002.log"):
+            (store / name).write_bytes(log)
+        self.assertEqual([(m["recipient"], m.get("duplicate_count")) for m in self.messages()],
+                         [("A", 1), ("B", 1), ("A", 1)])
 
     def test_carved_records(self) -> None:
         message = {"channel": "C1", "user": "U1", "text": "ok"}
