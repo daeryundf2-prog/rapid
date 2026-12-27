@@ -791,6 +791,18 @@ class SlackAndRangeTests(unittest.TestCase):
         [broken] = [row.details for row in rows if row.artifact_type == "eventlog-record-candidate"]
         self.assertEqual(broken["evtx_record_offset"], 4096 + damaged)
 
+    def test_oversized_header_does_not_cover_the_next_live_record(self) -> None:
+        writer = EvtxWriter()
+        when = filetime(BASE_TIME)
+        records = writer.build_chunk([logon_event(i, when, user="kim", logon_id=i) for i in (1, 2, 3)])
+        struct.pack_into("<I", writer.chunks[0], 512 + 4, len(records[0]) + len(records[1]))
+        with tempfile.TemporaryDirectory() as tmp:
+            rows, _ = collect(write_evtx(Path(tmp) / "Security.evtx", writer), structure_rows=True)
+        events = events_of(rows)
+        self.assertEqual([e["record_id"] for e in events], ["1", "2", "3"])
+        self.assertFalse(events[0]["evtx_record_integrity"]["declared_size_valid"])
+        self.assertEqual(events[1]["evtx_record_offset"], 4608 + len(records[0]))
+
     def test_slack_copy_of_live_record_is_not_an_event(self) -> None:
         writer = EvtxWriter()
         when = filetime(BASE_TIME)

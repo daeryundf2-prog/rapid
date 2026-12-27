@@ -305,6 +305,18 @@ def iter_evtx_chunk_record_slots(chunk: bytes, *, active: bool) -> Iterable[Evtx
         size = read_u32(chunk, position + 4)
         if size < EVTX_RECORD_HEADER_SIZE + 4 or position + size > limit:
             break
+        if read_u32(chunk, position + size - 4) != size:
+            # A bad trailer alone does not hide a readable record. Shorten
+            # its span only at a boundary corroborated on both sides.
+            hit = chunk.find(EVTX_RECORD_MAGIC, position + EVTX_RECORD_HEADER_SIZE + 4, position + size)
+            while hit >= 0:
+                following = read_u32(chunk, hit + 4)
+                if (read_u32(chunk, hit - 4) == hit - position
+                        and EVTX_RECORD_HEADER_SIZE + 4 <= following <= walk_end - hit
+                        and read_u32(chunk, hit + following - 4) == following):
+                    size = hit - position
+                    break
+                hit = chunk.find(EVTX_RECORD_MAGIC, hit + 4, position + size)
         yield EvtxRecordSlot(position, size, True, "record-size-plausible", state)
         position += size
         previous_id = read_u64(chunk, position - size + 8)
