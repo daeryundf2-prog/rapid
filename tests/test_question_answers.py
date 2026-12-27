@@ -20,7 +20,10 @@ from rapidtriage.api.app.pagination import docs_page
 from rapidtriage.core.docs import run_docs_search
 from rapidtriage.core.docs.formats import LISTED_DOC_EXTS
 from rapidtriage.core.e01_native.extraction import ExtractSpaceGuard
-from rapidtriage.core.e01_native.media import ntfs_engine_choice
+from rapidtriage.core.e01_native.media import (
+    ntfs_engine_choice,
+    reference_engine_problem,
+)
 from rapidtriage.core.files.categories import CATEGORY_RULES
 from rapidtriage.core.files.deleted_rows import deleted_positions
 from rapidtriage.core.jobs import RunJobStore
@@ -232,8 +235,14 @@ def test_an_image_that_could_not_be_copied_whole_is_never_reported_as_complete(t
     gen.build_disk_image(image, bulk_files=2, bulk_dirs=1)
     # WHY: without Sleuth Kit on the path the built-in reader copies the evidence image and leaves the reserve free.
     with patch.dict(os.environ, {"PATH": str(tmp_path), "RAPIDTRIAGE_NATIVE_MIN_FREE_GB": "0"}):
-        with patch.object(ExtractSpaceGuard, "_probe", lambda _guard: 0), pytest.raises(RunModeError, match="여유 공간"):
-            run_triage_mode(image, mode="fraud", output_dir=tmp_path / "nothing")
+        with patch.object(ExtractSpaceGuard, "_probe", lambda _guard: 0):
+            if reference_engine_problem():
+                with pytest.raises(RunModeError, match="여유 공간"):
+                    run_triage_mode(image, mode="fraud", output_dir=tmp_path / "nothing")
+            else:
+                # WHY: the Rust engine stops at a full drive; dissect.ntfs leaves out each evidence file that does not fit.
+                nothing = run_triage_mode(image, mode="fraud", output_dir=tmp_path / "nothing")
+                assert nothing["plan"]["outcome"] == "partial" and nothing["source"]["extraction_left_out"] > 0
         # WHY: there is room for the registry hives and logs, which are copied first, but not for every evidence file.
         with patch.object(ExtractSpaceGuard, "_probe", lambda _guard: (1 << 30) + (17 << 18)):
             summary = run_triage_mode(image, mode="fraud", output_dir=tmp_path / "out")
