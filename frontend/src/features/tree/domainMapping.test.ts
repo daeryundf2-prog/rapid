@@ -96,7 +96,7 @@ const EVIDENCE: Record<string, string[]> = {
   ],
   // r2 M2: Outlook PST/OST rows (pffexport/readpst) and ICS calendars.
   email: ["email-attachment", "contact", "calendar-event"],
-  "windows-shellbags": ["shellbag-entry", "shellbag-hive-summary"],
+  "windows-shellbags": ["shellbag-entry", "shellbag-hive-summary", "shellbag-key"],
   // r2 M1: artifacts/windows/messenger.py row types.
   "windows-messenger": ["chat-message", "chat-attachment", "chat-contact", "chat-app-inventory"],
   browser: [
@@ -236,6 +236,12 @@ describe("domain mapping table (parser-quality r1)", () => {
       });
     }
   }
+
+  it("opens exported registry keys in ShellBags without labeling them as decoded entries", () => {
+    expect(primaryNodes("windows-shellbags", "shellbag-key")).toMatchObject([
+      { id: "reg-shellbags", typeLabels: { "shellbag-key": "내보낸 키", "shellbag-entry": "ShellBags 항목" } },
+    ]);
+  });
 
   it("string candidates resolve to one dimmed non-evidence node each", () => {
     for (const [kind, types] of Object.entries(NON_EVIDENCE)) {
