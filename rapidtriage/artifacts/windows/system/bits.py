@@ -10,6 +10,7 @@ from pathlib import Path
 
 from ....core.models import ArtifactRecord
 from ....core.sqlite_snapshot import DatabaseCopy
+from ....core.unread_evidence import note_zeroed_start
 from ..._shared import hashed_source_or_refusal, read_prefix, regex_candidates
 from ..._walk import sorted_evidence_files
 from ..common import isoformat_from_timestamp, open_sqlite_snapshot
@@ -162,6 +163,8 @@ def bits_qmgr_sqlite_profile(path: Path, database_copy: DatabaseCopy) -> tuple[d
         "values_are_candidates": True,
     }
     if read_prefix(path, 16) != b"SQLite format 3\x00":
+        # WHY: format: up to Windows 8.1 the queue is a binary file, later the ESE or SQLite database qmgr.db.
+        note_zeroed_start(path)
         return profile, blob
     try:
         with open_sqlite_snapshot(path, database_copy=database_copy) as connection:

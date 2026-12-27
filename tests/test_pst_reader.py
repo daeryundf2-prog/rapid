@@ -386,7 +386,7 @@ class DamageTests(PstCase):
         self.write(b"!BDN" + b"\0" * 600 + b"Subject: remains\n")
         provider = EmailArtifactsProvider()
         rows = list(provider.collect(self.root))
-        self.assertEqual([row.artifact_type for row in rows], ["email-container-inventory", "email-mailbox"])
+        self.assertEqual([row.artifact_type for row in rows], ["email-container-inventory", "collection-error", "email-mailbox"])
         self.assertEqual(rows[0].details["status"], "blocked")
         self.assertIn("PST/OST 서명이 없음", provider.collection_notes[0])
 

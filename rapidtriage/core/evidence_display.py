@@ -10,6 +10,7 @@ from __future__ import annotations
 
 import json
 import os
+import re
 from collections.abc import Mapping
 from dataclasses import dataclass
 from functools import cached_property, lru_cache
@@ -102,6 +103,13 @@ class EvidenceDisplay:
         """``stored`` as a person reads it; a path outside the evidence is returned as it is."""
         found = self.locate(stored)
         return found.text if found else stored
+
+    def show_in(self, text: str) -> str:
+        """``text`` with each stored path in it as :meth:`show` gives it; such a path ends at a dash, a quote or the end."""
+        for root in self.roots:
+            place = r"(?:\\\\|[\\/])".join(map(re.escape, re.split(r"[\\/]", root.rstrip("\\/"))))
+            text = re.sub(rf"{place}(?:[\\/].*?)?(?= — |['\"](?!\w)|\n|$)", lambda found: self.show(found[0].replace("\\\\", "\\")), text, flags=re.IGNORECASE)
+        return text
 
     def name(self, stored: str) -> str:
         """The file name of ``stored`` alone, without the record number of a recovered copy."""

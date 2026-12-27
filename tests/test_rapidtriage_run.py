@@ -7,6 +7,7 @@ import sqlite3
 import tempfile
 import unittest
 import zipfile
+from datetime import datetime, timezone
 from pathlib import Path
 from typing import Any
 
@@ -44,7 +45,11 @@ from rapidtriage.core.run_workflow import (
     stage_for_step_name,
 )
 from rapidtriage.core.silent_failure import build_silent_failure_report
-from tests.windows_artifact_fixtures import build_windows_artifact_fixture
+from tests.test_d12_registry import small_hive
+from tests.windows_artifact_fixtures import (
+    build_evtx_with_checked_chunk,
+    build_windows_artifact_fixture,
+)
 
 
 def write_minimal_docx(path: Path, text: str) -> None:
@@ -122,6 +127,22 @@ def build_run_fixture(root: Path) -> None:
     (recycle_dir / "deleted-wallet-note.txt").write_text("deleted recovery note with recent restore hints", encoding="utf-8")
     (recycle_dir / "deleted-bundle.zip").write_bytes(b"PK\x03\x04" + (b"B" * 131072))
     (recycle_dir / "deleted-photo.jpg").write_bytes(b"\xff\xd8\xff" + (b"\x00" * 4096))
+
+
+def build_undamaged_run_fixture(root: Path) -> None:
+    """The run fixture with whole hives, a whole event log and a whole jump list, so that every step of its run can be complete."""
+    build_run_fixture(root)
+    moment = datetime(2024, 4, 1, 3, 4, 5, tzinfo=timezone.utc)
+    for path in root.rglob("*"):
+        head = path.read_bytes()[:4] if path.is_file() else b""
+        if head == b"regf":
+            path.write_bytes(small_hive())
+        elif head == b"ElfF":
+            path.write_bytes(build_evtx_with_checked_chunk(300, moment, ["Microsoft-Windows-PowerShell", "WIN-FIXTURE"]))
+        elif path.name.endswith(".customDestinations-ms"):
+            path.write_bytes(b"\x02\x00\x00\x00" + path.read_bytes() + b"\xab\xfb\xbf\xba")
+        elif path.suffix == ".jpg":
+            path.write_bytes(path.read_bytes()[:40])
 
 
 class RapidTriageRunTests(unittest.TestCase):
@@ -560,7 +581,7 @@ class RapidTriageRunTests(unittest.TestCase):
             root = Path(tmp_dir) / "case-root"
             output_dir = Path(tmp_dir) / "run-out"
             root.mkdir(parents=True, exist_ok=True)
-            build_run_fixture(root)
+            build_undamaged_run_fixture(root)
 
             self.assertEqual(main(["run", str(root), "--mode", "fraud", "--output-dir", str(output_dir)]), 0)
             self.assertEqual(main(["run", str(root), "--mode", "fraud", "--output-dir", str(output_dir), "--resume"]), 0)

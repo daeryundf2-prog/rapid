@@ -14,11 +14,15 @@ from xml.parsers.expat import ExpatError
 
 from ...core.collection_index import ChangedDuringCollectionError
 from ...core.evidence_json import decimal_number
-from ...core.mail_decoding import MAIL_POLICY
+from ...core.mail_decoding import MAIL_POLICY, headers_end
 from ...core.models import ArtifactRecord
-from ...core.pst.errors import PstError
+from ...core.pst.errors import OtherMsgError, PstError
 from ...core.pst.msg import MSG_SUFFIXES
-from .._coverage import failed_source_record, truncated_source_record
+from .._coverage import (
+    cut_source_rows,
+    failed_source_record,
+    truncated_source_record,
+)
 from .._mbox import MESSAGE_PARSE_ERRORS, MboxReader
 from .._shared import (
     SNAPSHOT_MEMORY_LIMIT,
@@ -44,6 +48,7 @@ from .constants import (
     PROVIDER_NAME,
     SUBJECT_RE,
 )
+from .message_parts import INCOMPLETE_MESSAGE
 from .records import build_mailbox_record, build_message_record
 from .values import bounded_strings, decode_bytes
 
@@ -118,12 +123,31 @@ def message_rows(
     yield record
 
 
+def file_message_rows(path: Path, source_hashes: dict[str, str], raw: bytes, **fields: Any) -> Iterable[ArtifactRecord]:
+    """:func:`message_rows` of a file that holds one message: one that stops early means that the file does."""
+    for record in message_rows(path, source_hashes, 0, raw, **fields):
+        yield record
+        yield from _cut_mail_rows(path, record)
+
+
+def _cut_mail_rows(path: Path, last: ArtifactRecord | None, *, whole_headers: bool = True) -> Iterable[ArtifactRecord]:
+    if last is not None and (last.details.get("message_incomplete") or not whole_headers):
+        yield from cut_source_rows(
+            PROVIDER_NAME,
+            path,
+            f"{path.name}의 마지막 메일이 중간에서 끝납니다. 파일이 잘린 것으로 보이며, 그 뒤에 있던 본문, 첨부, 메일은 결과에 없습니다. "
+            "마지막 메일의 첨부 크기와 해시는 남아 있는 부분의 값입니다.",
+            source_index=last.details.get("source_index"),
+            names_incomplete_mail=bool(last.details.get("message_incomplete")),
+        )
+
+
 def collect_eml(path: Path) -> Iterable[ArtifactRecord]:
     source = hashed_source_or_refusal(PROVIDER_NAME, path)
     if isinstance(source, ArtifactRecord):
         yield source
         return
-    yield from message_rows(path, source.hashes, 0, source.read(), source_format="eml")
+    yield from file_message_rows(path, source.hashes, source.read(), source_format="eml")
 
 
 def collect_emlx(path: Path) -> Iterable[ArtifactRecord]:
@@ -138,14 +162,14 @@ def emlx_message_rows(
     path: Path, source_hashes: dict[str, str], blob: bytes, *, extra_details: Mapping[str, object] | None = None
 ) -> Iterable[ArtifactRecord]:
     data, container = split_emlx(blob)
-    yield from message_rows(
+    cut = {} if container.get("declared_length_within_file", True) else INCOMPLETE_MESSAGE
+    yield from file_message_rows(
         path,
         source_hashes,
-        0,
         data,
         source_format="emlx",
         raw_offset=int(container["message_offset"]),
-        extra_details={"emlx_container": container, **(extra_details or {})},
+        extra_details={"emlx_container": container, **cut, **(extra_details or {})},
     )
 
 
@@ -154,7 +178,7 @@ def collect_maildir_message(path: Path) -> Iterable[ArtifactRecord]:
     if isinstance(source, ArtifactRecord):
         yield source
         return
-    yield from message_rows(path, source.hashes, 0, source.read(), source_format="maildir")
+    yield from file_message_rows(path, source.hashes, source.read(), source_format="maildir")
 
 
 def collect_mbox(path: Path) -> Iterable[ArtifactRecord]:
@@ -178,7 +202,8 @@ def collect_msg(path: Path) -> Iterable[ArtifactRecord]:
         except PstError as exc:
             handle.seek(0)
             record = collect_mail_container(path, source_hashes=source.hashes, blob=handle.read(CONTAINER_SCAN_LIMIT))
-            record.details["native_read_error"] = str(exc)
+            if not isinstance(exc, OtherMsgError):
+                record.details["native_read_error"] = str(exc)
             records = [record]
     yield from records
 
@@ -189,9 +214,11 @@ def mbox_rows(
     """The rows of every message of an mbox stream, then the row of the mailbox itself."""
     extra_details = dict(extra_details or {})
     reader = MboxReader(handle, message_limit=MAX_MBOX_MESSAGES)
+    last: ArtifactRecord | None = None
+    whole_headers = True
     for index, message in enumerate(reader):
         cut = {"message_bytes_truncated": True, "message_size": message.size} if message.truncated else {}
-        yield from message_rows(
+        for record in message_rows(
             path,
             source_hashes,
             index,
@@ -199,7 +226,10 @@ def mbox_rows(
             source_format="mbox",
             raw_offset=message.offset,
             extra_details={**extra_details, **cut},
-        )
+        ):
+            last = None if message.truncated else record
+            whole_headers = headers_end(message.raw)
+            yield record
     yield build_mailbox_record(
         path,
         source_hashes,
@@ -213,7 +243,9 @@ def mbox_rows(
         },
         extra_details={"message_total": reader.total, **extra_details},
     )
-    if reader.total > reader.read:
+    if reader.total == reader.read:
+        yield from _cut_mail_rows(path, last, whole_headers=whole_headers)
+    else:
         yield truncated_source_record(
             PROVIDER_NAME,
             path,

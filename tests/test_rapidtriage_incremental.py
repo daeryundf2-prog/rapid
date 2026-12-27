@@ -82,9 +82,9 @@ class RapidTriageIncrementalIngestTests(unittest.TestCase):
             collections: list[str] = []
             original = run_module.artifact_collection.timed_artifact_collection
 
-            def spy(input_root, *, kind, rule_set):
-                collections.append(str(input_root.root_path))
-                return original(input_root, kind=kind, rule_set=rule_set)
+            def spy(input_root, *, kind, **options):
+                collections.append(kind)
+                return original(input_root, kind=kind, **options)
 
             with mock.patch.object(run_module.artifact_collection, "timed_artifact_collection", side_effect=spy):
                 self.assertEqual(
@@ -102,7 +102,10 @@ class RapidTriageIncrementalIngestTests(unittest.TestCase):
                     0,
                 )
 
-            self.assertEqual(collections, [])
+            # WHY: the event log and a jump list of the fixture evidence are fragments: a file that could not be read whole
+            # is read again, and nothing else is.
+            unread = ["eventlog", "recent-files"]
+            self.assertEqual(sorted(collections), unread)
             summary_payload = json.loads(
                 (output_dir / "rapidtriage-run-summary.json").read_text(encoding="utf-8")
             )
@@ -116,7 +119,8 @@ class RapidTriageIncrementalIngestTests(unittest.TestCase):
                 if item["stage"].startswith("artifacts-")
             }
             self.assertTrue(reused)
-            self.assertTrue(all(item["reused"] for item in reused.values()))
+            self.assertEqual(sorted(stage for stage, item in reused.items() if not item["reused"]), [f"artifacts-{kind}" for kind in unread])
+            self.assertTrue({"files", "docs"} <= set(summary_payload["safety"]["reused_outputs"]))
 
 
 

@@ -74,6 +74,7 @@ from .contract import (
     DiskImageExtractionError,
 )
 from .native_extraction import (
+    damaged_start,
     is_disc_image_path,
     is_readable_disc,
     native_raw_filesystems,
@@ -382,6 +383,8 @@ def extract_raw_image_to_directory(
             "Install Sleuth Kit, run `rapidtriage evidence IMAGE.001 --json` for preflight, "
             "or mount/recover the image read-only with a trusted forensic tool and scan that folder."
         )
+        if damaged := damaged_start(image_paths, partition_start_sector):
+            raise error from damaged
         raise missing_tools_error(error, missing)
 
     split_set_profile = build_split_set_profile(image_paths, selected_path=source_path)
@@ -598,7 +601,7 @@ def extract_raw_image_to_directory(
         if start_sector is None and mmls_result.returncode != 0:
             mmls_detail = _command_failure_detail(mmls_result)
             detail = f"{detail}; mmls failed before whole-image fallback: {mmls_detail}".strip("; ")
-        raise DiskImageExtractionError(f"tsk_recover failed for raw/split image: {detail}")
+        raise DiskImageExtractionError(f"tsk_recover failed for raw/split image: {detail}") from damaged_start(image_paths, start_sector)
     volume_offset = (start_sector or 0) * sector_size
     write_vss_volume_copy(extract_dir, lambda: image_volume(image_paths[0], volume_offset))
     recovered_manifest = build_recovered_root_manifest(extract_dir)

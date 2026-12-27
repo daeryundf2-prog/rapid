@@ -27,6 +27,8 @@ MISSING_KO: dict[str, str] = {
     "parser-error-busy": "잠금 해제 후 재수집",
     "parser-error-io": "입출력 재시도",
     "parser-error-corrupt": "손상 복구·전용 도구",
+    "parser-error-source-cut": "온전한 원본 파일",
+    "parser-error-sqlite-read-in-part": "온전한 원본 파일",
     "parser-error-unknown": "원인 분석",
     "parser-error": "파서 원인 분석",
     "output-unreadable": "산출물 파일 복구 또는 다시 처리",
@@ -34,7 +36,7 @@ MISSING_KO: dict[str, str] = {
 
 # WHY: these reason_id values (run_problems.py schema) all mean a parser read only part of the data.
 PARTIAL_PARSER_REASON_IDS = frozenset(
-    {"row-truncated", "preview-truncated", "cap-truncated", "size-cap", "binary-rejected", "file-count-cap"}
+    {"row-truncated", "records-not-read", "preview-truncated", "cap-truncated", "size-cap", "binary-rejected", "file-count-cap"}
 )
 PARTIAL_PARSER_REASON_ID = "parser-partial"
 PARTIAL_PARSER_LABEL_KO = "일부만 읽은 자료"

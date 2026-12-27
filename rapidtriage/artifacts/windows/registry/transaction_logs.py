@@ -444,6 +444,47 @@ def parse_registry_transaction_log_entries(path: Path) -> dict[str, object]:
     }
 
 
+def hive_with_log_entries(data: bytes, evidence: Mapping[str, object]) -> bytes | None:
+    """A copy of the hive ``data`` with the newer entries of its LOG1/LOG2 applied; ``None`` when there are none.
+
+    Only to tell a hive whose last changes are still in its logs from a damaged one: no record is made from the copy.
+    WHY: format: an HvLE entry has at 16 the size of the hive data, at 20 the number of its pages, at 40 their places and sizes,
+    and then the pages (regf specification)."""
+    since = int(str(evidence.get("hive_sequence_secondary") or 0))
+    entries: list[tuple[int, int, bytes]] = []
+    for log in evidence.get("present_logs") or ():  # type: ignore[attr-defined]
+        if log["header"].get("log_format") != "new-hvle":
+            continue
+        try:
+            blob = Path(log["path"]).read_bytes()
+        except OSError:
+            continue
+        offset = 512
+        while blob[offset : offset + 4] == b"HvLE":
+            size, sequence = read_u32(blob, offset + 4), read_u32(blob, offset + 12)
+            if size < 40 or size % 512:
+                break
+            if sequence >= since > 0:
+                entries.append((sequence, read_u32(blob, offset + 16), blob[offset : offset + size]))
+            offset += size
+    if not entries:
+        return None
+    hive = bytearray(data)
+    for _sequence, data_size, entry in sorted(entries, key=lambda item: item[0]):
+        hive[40:44] = data_size.to_bytes(4, "little")
+        count = read_u32(entry, 20)
+        position = 40 + 8 * count
+        for index in range(min(count, len(entry) // 8)):
+            place, length = read_u32(entry, 40 + 8 * index), read_u32(entry, 44 + 8 * index)
+            if position + length > len(entry) or place + length > data_size:
+                return None
+            end = 4096 + place + length
+            hive.extend(bytes(max(0, end - len(hive))))
+            hive[4096 + place : end] = entry[position : position + length]
+            position += length
+    return bytes(hive)
+
+
 def registry_transaction_disclosure(evidence: Mapping[str, object]) -> dict[str, str]:
     newer = int(evidence.get("newer_log_entry_count") or 0)
     status = str(evidence.get("status") or "unknown")

@@ -242,9 +242,5 @@
   "split-open|rapidtriage/artifacts/windows/system/wer.py|collect_wer_reports|247f22974b3b399e5a22": [
     1,
     "Report fields are parsed before the source is hashed for the inventory and normalized records."
-  ],
-  "split-open|rapidtriage/artifacts/windows/system/wmi.py|collect_wmi_repository|c039e00a7e93b107824d": [
-    1,
-    "Candidate strings and pivots use a bounded prefix while the inventory and pivot records hash the full source separately."
   ]
 }

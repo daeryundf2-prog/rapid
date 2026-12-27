@@ -200,7 +200,7 @@ class ExtractionTests(DamageCase):
         result = self.extract("python", self.write("card.E01", *ewf_segments(volume, damaged_chunk=damaged)))
         report = result.recovered_root_manifest["container_damage"]
         self.assertEqual(report["damaged_sector_ranges"], [{"start_sector": damaged * 64, "sector_count": 64}])
-        self.assertIsNone(report["affected_stream_count"])
+        self.assertEqual([(row["path"], row["damaged_bytes"]) for row in report["affected_streams"]], [("big.bin", 32768)])
         self.assertTrue([text for text in result.warnings if "64 sectors of the E01 container are damaged" in text])
 
     def test_an_intact_image_gives_no_warning(self) -> None:

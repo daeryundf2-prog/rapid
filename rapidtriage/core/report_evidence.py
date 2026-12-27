@@ -115,6 +115,25 @@ def evidence_name(run_summary: Mapping[str, object]) -> str:
     return file_name(source.get("source_path") or run_summary.get("root"))
 
 
+_READ_AS_ZEROS = "(0으로 읽힘)"
+_HASHED_PARTS = (
+    ("damaged_sector_count", "체크섬이 맞지 않는 컨테이너 섹터"),
+    ("acquisition_error_sector_count", "이미지를 만들 때 읽지 못한 섹터"),
+)
+
+
+def hash_damage_note(media: Mapping[str, object]) -> str:
+    """What the container could not give back while its content was hashed, for the hash message; empty when nothing."""
+    notes = [f"{label} {media[key]:,}개{_READ_AS_ZEROS}" for key, label in _HASHED_PARTS if media.get(key)]
+    return f" · {', '.join(notes)}" if notes else ""
+
+
+def damage_in_hash_message(message: object) -> str:
+    """The part of a stored hash message that :func:`hash_damage_note` wrote."""
+    note = str(message or "").rpartition(" · ")[2]
+    return note if note.endswith(_READ_AS_ZEROS) else ""
+
+
 def evidence_facts(
     run_summary: Mapping[str, object], run_audit: Mapping[str, object] | None, intake: Mapping[str, object] | None = None
 ) -> list[tuple[str, str]]:
@@ -209,6 +228,11 @@ def _hash_facts(
         text = "분석할 때 이미지 파일을 읽어 계산한 값입니다. 취득 당시 해시와 비교한 기록은 없습니다."
     else:
         text = "계산한 해시가 없어 취득 당시 이미지와 같은지 확인하지 못했습니다."
+    if unread := damage_in_hash_message(intake.get("hash_message")):
+        text += (
+            f"{LINE_BREAK}{markdown_text(unread)}. 등록할 때 디스크 내용을 끝까지 읽으며 센 수입니다. "
+            "그 자리의 원래 내용은 알 수 없고, 계산한 해시는 그 자리를 0으로 읽은 값입니다."
+        )
     facts.append(("해시 확인", text))
     checked = time_cell(intake.get("hash_checked_at")) if status in ("matched", "mismatched") else ""
     if checked:

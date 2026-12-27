@@ -7,6 +7,7 @@ from pathlib import Path
 
 from .. import collection_index
 from ..textnorm import normalize_search_text
+from ..unread_evidence import note_unread
 
 DEFAULT_FILE_CATEGORIES: tuple[str, ...] = (
     "documents",
@@ -274,7 +275,8 @@ def probe_category_magic(path: Path, extension: str) -> str | None:
         with collection_index.open_content(path) as handle:
             header = handle.read(CATEGORY_MAGIC_HEADER_BYTES)
             return category_magic_from_head(header, extension, handle=handle) if header else None
-    except OSError:
+    except OSError as exc:
+        note_unread(path, exc)
         return None
 
 

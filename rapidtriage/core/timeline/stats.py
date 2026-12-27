@@ -16,6 +16,15 @@ PREVIEW_TRUNCATION_FLAGS = frozenset(
 )
 PREVIEW_TRUNCATION_COUNTS = frozenset({"text_truncated_rows", "preview_truncated_rows"})
 REFERENCE_BASIS_NOW = "now"
+_CUT_SUFFIXES = ("_truncated", "_incomplete", "_limit_reached", "_cap_reached", "_capped", "_limited")
+_CUT_NAMES = frozenset(
+    {"truncated", "capped", "limit_reached", "truncated_by_cap", "truncated_by_row_cap", "truncated_by_row_limit", "truncated_tables", "truncated_entries"}
+)
+# WHY: provenance: both flags of one evidence row name the same cut; the other one is counted.
+_SAME_CUT = {"record_limit_reached": "scan_truncated", "truncated_entries": "sample_entries_truncated"}
+# WHY: schema: how far a source was read, which its own error row says in words.
+_READ_COUNTS = frozenset({"truncated_after_rows", "truncated_rows"})
+_READ_COUNT_TYPES = {"mft-file": "$MFT", "usn-journal-file": "$UsnJrnl"}
 
 
 class TimelineStats:
@@ -42,6 +51,8 @@ class TimelineStats:
         self.row_truncation_flags: dict[str, Counter[str]] = {}
         self.row_truncation_counts: dict[str, Counter[str]] = {}
         self.row_truncation_rows: Counter[str] = Counter()
+        self.partly_read: dict[str, dict[str, dict[str, object]]] = {}
+        """kind -> source -> how many of its records were read, and how many it has when that is known."""
         self.row_preview_flags: dict[str, Counter[str]] = {}
         self.row_preview_counts: dict[str, Counter[str]] = {}
         self.row_preview_rows: Counter[str] = Counter()
@@ -111,6 +122,7 @@ class TimelineStats:
             return  # WHY: this artifact restates the tallies of the eventlog-file rows.
         flagged = False
         previewed = False
+        self._note_partly_read(kind, artifact_type, details)
         unscanned = details.get("unscanned_candidate_count")
         if details.get("scan_capped") is True and isinstance(unscanned, int) and unscanned > 0:
             scanned = int(details.get("scan_file_count") or 0)
@@ -125,7 +137,9 @@ class TimelineStats:
             }
         for key, value in details.items():
             name = str(key)
-            if value is True and (name.endswith("_truncated") or name in ("truncated", "scan_capped", "capped")):
+            if value is True and (name.endswith(_CUT_SUFFIXES) or name in _CUT_NAMES):
+                if details.get(_SAME_CUT.get(name, "")) is True:
+                    continue
                 if name.endswith("may_be_truncated"):
                     continue
                 if name in PREVIEW_TRUNCATION_FLAGS:
@@ -139,6 +153,7 @@ class TimelineStats:
                 and not isinstance(value, bool)
                 and value > 0
                 and (name.endswith(("_truncated_rows", "_truncated_count")) or name.startswith("truncated_"))
+                and name not in _READ_COUNTS
             ):
                 target = self.row_preview_counts if name in PREVIEW_TRUNCATION_COUNTS else self.row_truncation_counts
                 target.setdefault(kind, Counter())[name] += value
@@ -146,6 +161,20 @@ class TimelineStats:
             self.row_truncation_rows[kind] += 1
         elif previewed:
             self.row_preview_rows[kind] += 1
+
+    def _note_partly_read(self, kind: str, artifact_type: str, details: Mapping[str, object]) -> None:
+        """A source that was read up to a limit of this program: its own name, or ``$MFT`` and ``$UsnJrnl`` for all volumes."""
+        name = _READ_COUNT_TYPES.get(artifact_type)
+        if name is not None and details.get("scan_truncated") is True:
+            read, total = details.get("native_record_count"), details.get("record_total")
+        elif artifact_type == "collection-error" and details.get("truncated") is True:
+            name, read, total = str(details.get("source_path") or ""), details.get("rows_read"), details.get("rows_total")
+        else:
+            return
+        source = self.partly_read.setdefault(kind, {}).setdefault(name, {"read": 0, "total": 0})
+        source["read"] = int(source["read"]) + int(read or 0)  # type: ignore[call-overload]
+        known = isinstance(total, int) and source["total"] is not None
+        source["total"] = int(source["total"]) + int(total) if known else None  # type: ignore[call-overload]
 
     def row_truncation_disclosure(self) -> dict[str, object]:
         kinds = sorted(
@@ -158,6 +187,7 @@ class TimelineStats:
         return {
             kind: {
                 **({"scan_coverage": dict(self.scan_coverage[kind])} if kind in self.scan_coverage else {}),
+                **({"partly_read": self.partly_read[kind]} if kind in self.partly_read else {}),
                 "rows_with_truncation": self.row_truncation_rows.get(kind, 0),
                 "flag_counts": dict(self.row_truncation_flags.get(kind, Counter()).most_common()),
                 "count_fields": dict(self.row_truncation_counts.get(kind, Counter()).most_common()),

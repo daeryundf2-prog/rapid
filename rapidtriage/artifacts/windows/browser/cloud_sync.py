@@ -11,6 +11,7 @@ from pathlib import Path
 
 from ....core.models import ArtifactRecord
 from ....core.sqlite_snapshot import DatabaseCopy
+from ....core.unread_evidence import note_unknown_start
 from ..._shared import normalize_key, quote_sqlite_identifier
 from ..._walk import sorted_evidence_files
 from ..common import (
@@ -272,6 +273,7 @@ def sqlite_sync_schema_inventory(
     try:
         with path.open("rb") as handle:
             if handle.read(len(SQLITE_HEADER)) != SQLITE_HEADER:
+                note_unknown_start(path)
                 return inventory
     except OSError:
         inventory["open_status"] = "read-failed"

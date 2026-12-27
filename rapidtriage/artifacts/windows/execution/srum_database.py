@@ -6,7 +6,9 @@ from collections.abc import Iterable
 from pathlib import Path
 
 from ....core.models import ArtifactRecord
-from ..._shared import file_hashes
+from ....core.unread_evidence import note_damaged_start
+from ..._coverage import unread_page_rows
+from ..._shared import file_hashes, mapping_field
 from ..._walk import iter_evidence_paths
 from ..common import build_forensic_review
 from ..ese import build_ese_string_pivots, probe_ese_database
@@ -32,9 +34,7 @@ def collect_srum_dat_inventory(root: Path) -> Iterable[ArtifactRecord]:
     seen: set[Path] = set()
     canonical_path = root / "Windows" / "System32" / "sru" / "SRUDB.dat"
     if canonical_path.is_file():
-        inventory = build_srum_database_inventory_record(canonical_path)
-        yield inventory
-        yield from build_srum_database_pivot_records(canonical_path, inventory.details)
+        yield from _database_rows(canonical_path)
         seen.add(canonical_path.resolve())
     for path in sorted(iter_evidence_paths(root, "SRUDB.dat"), key=lambda item: str(item).lower()):
         if not path.is_file():
@@ -42,10 +42,19 @@ def collect_srum_dat_inventory(root: Path) -> Iterable[ArtifactRecord]:
         resolved = path.resolve()
         if resolved in seen:
             continue
-        inventory = build_srum_database_inventory_record(path)
-        yield inventory
-        yield from build_srum_database_pivot_records(path, inventory.details)
+        yield from _database_rows(path)
         seen.add(resolved)
+
+
+def _database_rows(path: Path) -> Iterable[ArtifactRecord]:
+    inventory = build_srum_database_inventory_record(path)
+    yield inventory
+    if not mapping_field(inventory.details, "ese_header").get("signature_valid"):
+        note_damaged_start(path)
+    yield from build_srum_database_pivot_records(path, inventory.details)
+    catalog = mapping_field(inventory.details, "native_ese_catalog")
+    unreadable, cut, damaged = (int(catalog.get(f"{state}_page_count") or 0) for state in ("unreadable", "cut", "damaged"))
+    yield from unread_page_rows(PROVIDER_NAME, path, unreadable, cut_pages=cut, damaged_pages=damaged)
 
 
 def build_srum_database_inventory_record(path: Path) -> ArtifactRecord:

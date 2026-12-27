@@ -5,6 +5,7 @@ import hashlib
 import json
 import shutil
 import sqlite3
+import struct
 import zipfile
 from pathlib import Path
 
@@ -218,7 +219,8 @@ def build_sample_evidence(root: Path) -> None:
     write_minimal_pdf(docs_dir / "attacker-activity.pdf", sample_text)
 
     (downloads_dir / "payload-installer.exe").write_bytes(b"MZ\x90\x00" + b"rapidtriage sample executable")
-    (downloads_dir / "evidence-bundle.zip").write_bytes(b"PK\x03\x04" + b"rapidtriage sample archive")
+    with zipfile.ZipFile(downloads_dir / "evidence-bundle.zip", "w") as archive:
+        archive.writestr("readme.txt", "RapidTriage sample archive")
     (desktop_dir / "persistence-runner.ps1").write_text(
         "Write-Host 'sample persistence command'\n",
         encoding="utf-8",
@@ -229,14 +231,51 @@ def build_sample_evidence(root: Path) -> None:
         "login https://bank.example.test/account\n",
         encoding="utf-8",
     )
-    (recent_dir / "Invoice Review.lnk").write_bytes(b"L\x00\x00\x00rapidtriage sample shortcut")
-    (automatic_destinations / "5f7b5f1e01b83767.automaticDestinations-ms").write_bytes(b"automatic destinations")
-    (custom_destinations / "9b9cdc69c1c24e2b.customDestinations-ms").write_bytes(b"custom destinations")
+    shortcut = shell_link(r"C:\Users\alice\Documents\invoice-wire-transfer.txt")
+    (recent_dir / "Invoice Review.lnk").write_bytes(shortcut)
+    (automatic_destinations / "5f7b5f1e01b83767.automaticDestinations-ms").write_bytes(automatic_jump_list())
+    (custom_destinations / "9b9cdc69c1c24e2b.customDestinations-ms").write_bytes(custom_jump_list(shortcut))
     (recycle_dir / "deleted-wallet-note.txt").write_text(
         "deleted recovery note with wallet transfer and account clues",
         encoding="utf-8",
     )
     create_chromium_history(chrome_profile / "History")
+
+
+_LINK_CLASS = bytes.fromhex("0114020000000000c000000000000046")
+
+
+def shell_link(target: str) -> bytes:
+    """A shortcut that names its target only by its text ([MS-SHLLINK]: header, NAME_STRING, TerminalBlock)."""
+    unicode_name = 0x0000_0084
+    header = struct.pack("<I16sII24xIII12x", 0x4C, _LINK_CLASS, unicode_name, 0x20, 0, 0, 1)
+    return header + struct.pack("<H", len(target)) + target.encode("utf-16-le") + bytes(4)
+
+
+def custom_jump_list(shortcut: bytes) -> bytes:
+    """One list of tasks (category type 2) with one shortcut, then the end signature."""
+    return struct.pack("<5I", 2, 1, 0, 2, 1) + _LINK_CLASS + shortcut + b"\xab\xfb\xbf\xba"
+
+
+def automatic_jump_list() -> bytes:
+    """A compound file ([MS-CFB]) whose only stream is a ``DestList`` without entries."""
+    free, end = 0xFFFF_FFFF, 0xFFFF_FFFE
+    header = bytes.fromhex("d0cf11e0a1b11ae1") + struct.pack(
+        "<16x5H6x9I", 0x3E, 3, 0xFFFE, 9, 6, 0, 1, 1, 0, 0x1000, 2, 1, end, 0
+    )
+
+    def sector(*values: int) -> bytes:
+        return struct.pack("<128I", *values, *[free] * (128 - len(values)))
+
+    def entry(name: str, kind: int, child: int, start: int, size: int) -> bytes:
+        text = name.encode("utf-16-le") + b"\0\0" if name else b""
+        return struct.pack("<64sHBB3I36xIQ", text, len(text), kind, 1, free, free, child, start, size)
+
+    destinations = struct.pack("<8I", 1, 0, 0, 0, 0, 0, 0, 0)
+    directory = entry("Root Entry", 5, 1, 3, 64) + entry("DestList", 2, free, 0, len(destinations)) + entry("", 0, free, 0, 0) * 2
+    return b"".join(
+        (header, struct.pack("<109I", 0, *[free] * 108), sector(0xFFFF_FFFD, end, end, end), directory, sector(end), destinations.ljust(512, b"\0"))
+    )
 
 
 def create_chromium_history(path: Path) -> None:

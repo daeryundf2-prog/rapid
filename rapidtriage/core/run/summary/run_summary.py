@@ -183,6 +183,7 @@ def build_run_summary(
                 steps=step_rows,
                 image_extraction_notes=(source or {}).get("extraction_notes") or (),
                 image_reading_notes=(source or {}).get("extraction_reading_notes") or (),
+                image_damage_notes=(source or {}).get("damage_notes") or (),
             ),
             # WHY: provenance of reused outputs that another build wrote (empty values: not recorded).
             "reused_from_other_builds": other_builds,

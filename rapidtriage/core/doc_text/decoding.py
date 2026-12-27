@@ -7,6 +7,9 @@ import re
 from dataclasses import dataclass, field
 
 MAX_BINARY_RATIO = 0.20
+CUT_SHORT_NOTE = "잘렸을 수 있어 본문이 일부만 있을 수 있음"
+DAMAGED_START_NOTE = "파일의 앞부분이나 목록이 손상되어 본문을 읽지 못함"
+UNREAD_PART_NOTE = "그 텍스트는 검색되지 않음"
 
 
 @dataclass

@@ -126,6 +126,7 @@ def attachment_record(attachment: Mapping[str, object], message: Mapping[str, ob
             "sha256": attachment.get("sha256", ""),
             "content_type": attachment.get("content_type", ""),
             **({"hash_basis": attachment["hash_basis"]} if attachment.get("hash_basis") else {}),
+            **{key: attachment[key] for key in ("incomplete", "hash_scope", "incomplete_note_ko") if attachment.get(key)},
             "inline": bool(attachment.get("inline")),
             "message_id": message.get("message_id", ""),
             "message_subject": message.get("subject", ""),

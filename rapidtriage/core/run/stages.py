@@ -43,7 +43,7 @@ from .input_preparation import ImageExtraction, image_metadata_output
 from .input_proof import InputProof, prove_run_input
 from .parser_isolation import build_parser_crash_isolation_ledger
 from .persist import DocumentTextSpool, build_run_case_db, skipped_case_db_record
-from .plan import REASON_OPTION_OFF
+from .plan import REASON_OPTION_OFF, REASON_SOURCE_NOT_READ
 from .planned_out import (
     cancelled_stage_names,
     mark_inputs_partial,
@@ -479,6 +479,8 @@ def _run_files_stage(
             ),
         )
     planned = _plan_status(payload)
+    if planned is None and (payload["summary"].get("unopened_folders") or {}).get("count"):  # type: ignore[attr-defined]
+        planned = "partial", REASON_SOURCE_NOT_READ
     if reused:
         state.reused_outputs.add("files")
     state.checkpoint(
@@ -488,7 +490,7 @@ def _run_files_stage(
         planned=planned,
     )
     payload["scan_scope_root"] = str(scan_input_root.root_path)
-    state.finish_cancellable("files", payload, _listed_file_count(payload))
+    state.finish("files", {"status": planned[0], "reason": planned[1], "artifact_count": _listed_file_count(payload)} if planned else None)
     return payload
 
 

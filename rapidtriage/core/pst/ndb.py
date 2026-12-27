@@ -16,6 +16,7 @@ from .encoding import CRYPT_NAMES, CRYPT_NONE, crc32, decode, signature
 from .errors import (
     BLOCK_CRC,
     BLOCK_SIGNATURE,
+    FILE_CUT,
     HEADER_CRC,
     PAGE_CRC,
     PAGE_UNREADABLE,
@@ -131,6 +132,10 @@ class NodeDatabase:
             raise PstFormatError(f"알 수 없는 형식 버전 {self.version}")
         if crc32(head[8:479]) != int.from_bytes(head[4:8], "little"):
             self.problems.note(HEADER_CRC, "파일 머리글")
+        # WHY: [MS-PST] 2.2.2.5: ROOT.ibFileEof is the size the file has, 4 bytes in the ANSI format and 8 in the Unicode one.
+        stated = int.from_bytes(head[168:172] if self.layout is ANSI else head[184:192], "little")
+        if stated > self.size:
+            self.problems.note(FILE_CUT, f"{stated:,}바이트 중 {self.size:,}바이트")
         if self.crypt_method not in CRYPT_NAMES:
             raise PstFormatError(f"지원하지 않는 블록 부호화 0x{self.crypt_method:02X}")
 

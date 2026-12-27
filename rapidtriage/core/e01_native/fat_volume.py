@@ -21,6 +21,7 @@ from collections.abc import Callable, Iterable, Iterator
 from dataclasses import dataclass, replace
 from typing import Any, NamedTuple
 
+from .damaged_files import lost_cause
 from .media import NativeImageError
 
 CHAIN_LOOP = "fat_chain_loops"
@@ -208,23 +209,40 @@ class ClusterTable:
         self.end_mark = end_mark
         self._entries_per_page = _TABLE_PAGE_BYTES * 8 // (32 if bits == 28 else bits)
         self._pages: OrderedDict[int, array[int]] = OrderedDict()
+        self.lost: list[tuple[int, int]] = []
+        """Volume offset and length of each part that no copy could give, and of each one read from another copy."""
+        self.copied: list[tuple[int, int]] = []
 
     def _load(self, page: int) -> array[int]:
         bits = 32 if self._bits == 28 else self._bits
         first = page * self._entries_per_page
         count = min(self._entries_per_page, self._volume.last_cluster + 1 - first)
         error = FatEntryError(UNREADABLE)
+        data: bytes | None = None
+        lost: list[tuple[int, int]] = []
         for copy in self._copies:
+            offset, length = copy + first * bits // 8, (count * bits + 7) // 8
             try:
-                data = self._volume.read(copy + first * bits // 8, (count * bits + 7) // 8)
+                read = self._volume.read(offset, length)
             except FatEntryError as exc:
                 error = exc
                 continue
-            if bits == 12:
-                pairs = int.from_bytes(data, "little")
-                return array("H", (pairs >> 12 * index & 0xFFF for index in range(count)))
-            return array("H" if bits == 16 else "I", data)
-        raise error
+            # WHY: format: an E01 image gives zeros, not an error, for a place that is damaged or was never read.
+            if self._volume.lost(offset, length):
+                lost.append((offset, length))
+                data = data or read
+                continue
+            data = read
+            self.copied += lost
+            lost = []
+            break
+        self.lost += lost
+        if data is None:
+            raise error
+        if bits == 12:
+            pairs = int.from_bytes(data, "little")
+            return array("H", (pairs >> 12 * index & 0xFFF for index in range(count)))
+        return array("H" if bits == 16 else "I", data)
 
     def __getitem__(self, cluster: int) -> int:
         page, index = divmod(cluster, self._entries_per_page)
@@ -265,6 +283,8 @@ class FatFamilyVolume:
         self.cluster_size = 0
         self.last_cluster = 1
         self._heap_offset = 0
+        self.content_ranges: list[tuple[int, int]] = []
+        """Volume offset and length of the file content or folder list read since this was last emptied."""
 
     def _set_heap(self, offset: int, cluster_size: int, clusters: int) -> None:
         present = max(0, self._size - offset) // cluster_size
@@ -283,6 +303,21 @@ class FatFamilyVolume:
         if len(data) != length:
             raise FatEntryError(UNREADABLE)
         return data
+
+    def lost(self, offset: int, length: int) -> bool:
+        """Whether the image does not hold what the disk had in this part, which was just read."""
+        return bool(lost_cause(self._handle, self._base + offset, length))
+
+    def _read_content(self, offset: int, length: int) -> bytes:
+        self._note_range(offset, length)
+        return self.read(offset, length)
+
+    def _note_range(self, offset: int, length: int) -> None:
+        ranges = self.content_ranges
+        if ranges and sum(ranges[-1]) == offset:
+            ranges[-1] = (ranges[-1][0], ranges[-1][1] + length)
+        else:
+            ranges.append((offset, length))
 
     def cluster_offset(self, cluster: int) -> int:
         return self._heap_offset + (cluster - 2) * self.cluster_size
@@ -361,7 +396,7 @@ class FatFamilyVolume:
             end = offset + min(size, count * self.cluster_size)
             size -= end - offset
             while offset < end:
-                data = self.read(offset, min(COPY_BYTES, end - offset))
+                data = self._read_content(offset, min(COPY_BYTES, end - offset))
                 offset += len(data)
                 yield data
 
@@ -375,6 +410,7 @@ class FatFamilyVolume:
                 if left <= 0:
                     raise FatEntryError(INVALID_ENTRY)
                 left -= step
+                self._note_range(position, step)
                 yield position, self._try_read(position, step)
 
     def _try_read(self, offset: int, length: int) -> bytes | FatEntryError:
@@ -610,6 +646,7 @@ class FatVolume(FatFamilyVolume):
             return self._parse(self._directory_chunks(self._claimed(directory, claims)))
         if geometry.bits != 28:
             step = _DIRECTORY_CHUNK_BYTES
+            self._note_range(geometry.root_offset, geometry.root_bytes)
             chunks = (
                 (offset, self._try_read(offset, min(step, geometry.heap_offset - offset)))
                 for offset in range(geometry.root_offset, geometry.root_offset + geometry.root_bytes, step)

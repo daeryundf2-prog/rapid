@@ -69,6 +69,8 @@ class CollectionScope:
     """Held while one thread lists a root (``(kind of listing, root key)``): the others wait for its list."""
     shared: dict[tuple[str, str], object] = field(default_factory=dict)
     """Answers of :func:`run_shared`, by name and root."""
+    unopened_folders: dict[str, str] = field(default_factory=dict)
+    """Folders below the evidence root that a walk could not list, with the reason."""
     index: CollectionIndex | None = None
     active: bool = True
     # WHY: The run receipt collects outcomes from scheduler and provider threads, including non-indexed runs.

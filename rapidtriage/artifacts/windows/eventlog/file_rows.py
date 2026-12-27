@@ -58,6 +58,8 @@ def build_eventlog_file_record(
         or stats.get("missing_declared_byte_count")
         or stats.get("short_active_chunk_count")
     )
+    missing_records = int(stats.get("missing_record_count", 0))
+    damaged_chunks = int(stats.get("damaged_chunk_count", 0))
     decoded_count = stats.get("decoded_record_count")
     fallback_count = stats.get("fallback_record_count")
     fully_decoded = bool(decoded_count and not fallback_count)
@@ -79,7 +81,11 @@ def build_eventlog_file_record(
                 "native_active_chunk_count": int(stats.get("active_chunk_count", 0)),
                 "native_inactive_chunk_count": int(stats.get("inactive_chunk_count", 0)),
                 "native_template_parse_count": int(stats.get("template_parse_count", 0)),
-                "native_records_truncated": declared_range_short,
+                "native_missing_record_count": missing_records,
+                "native_damaged_chunk_count": damaged_chunks,
+                "native_damaged_chunk_record_count": int(stats.get("damaged_chunk_record_count", 0)),
+                "native_undecoded_damaged_record_count": int(stats.get("undecoded_damaged_record_count", 0)),
+                "native_records_truncated": declared_range_short or bool(missing_records or damaged_chunks),
                 "native_record_limit": None,
                 "native_decoder_version": EVTX_NATIVE_DECODER_VERSION,
                 "native_parse_note_ko": (
@@ -93,7 +99,7 @@ def build_eventlog_file_record(
         # (``--eventlog-structure-rows`` restores them).
         extra["structure_rows_emitted"] = False
     if native_record_count and decoded_count:
-        chunk_walk = "partial-chunk-walk" if declared_range_short else "complete-chunk-walk"
+        chunk_walk = "partial-chunk-walk" if declared_range_short or missing_records or damaged_chunks else "complete-chunk-walk"
         parse_status = f"{chunk_walk}-decoded" if fully_decoded else f"{chunk_walk}-partial-decode"
     elif native_record_count:
         parse_status = "partial-record-scan"
@@ -160,6 +166,33 @@ def _declared_range_fields(stats: Mapping[str, int], declared_range_short: bool)
             f"불완전 청크 {short_chunks}개입니다. 누락 구간의 레코드는 집계되지 않았습니다."
         )
     return fields
+
+
+def cut_log_text(path: Path, details: Mapping[str, object]) -> str:
+    """What is missing from an event log that lacks a part its headers state."""
+    missing = [
+        f"{name} {count:,}개" for name, key in (("없는 구역", "native_missing_declared_chunk_count"), ("일부만 남은 구역", "native_short_active_chunk_count"))
+        if isinstance(count := details[key], int) and count
+    ]
+    parts = [f"파일에는 기록 구역 {details['native_declared_chunk_count']:,}개가 있어야 하는데 {', '.join(missing)}가 있습니다."] if missing else []
+    if lost := details["native_missing_record_count"]:
+        parts.append(f"읽은 구역의 머리글에 따르면 기록 {lost:,}개가 더 있어야 하지만 읽지 못했습니다.")
+    if details["native_missing_declared_chunk_count"]:
+        parts.append("없는 구역에 기록이 몇 개 있었는지는 알 수 없습니다.")
+    if chunks := details["native_damaged_chunk_count"]:
+        parts.append(f"검사값이 맞지 않는 구역이 {chunks:,}개 있어 그 안의 기록 {details['native_damaged_chunk_record_count']:,}개는 내용이 손상되었을 수 있습니다.")
+        if undecoded := details["native_undecoded_damaged_record_count"]:
+            parts.append(f"그중 {undecoded:,}개는 내용을 해석하지 못했습니다.")
+    recovered = sum(
+        details[key] for key in ("native_slack_recovered_record_count", "native_inactive_chunk_record_count", "native_unchunked_record_count")
+    )
+    read = f"읽은 기록은 {details['native_live_record_count'] + recovered:,}개입니다."
+    if recovered:
+        read = f"{read[:-1]}(정상 구역 {details['native_live_record_count']:,}개, 그 밖의 자리에서 되찾은 기록 {recovered:,}개)."
+    return (
+        f"{path.name} 이벤트 로그가 잘렸거나 일부가 손상되어 읽지 못한 기록이 있을 수 있습니다. "
+        f"{' '.join(parts) or '파일이 머리글에 적힌 크기보다 짧습니다.'} {read} 이 로그에 어떤 기록이 없다고 판단하지 마세요."
+    )
 
 
 def build_etl_trace_inventory_record(path: Path) -> ArtifactRecord:

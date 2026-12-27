@@ -127,7 +127,10 @@ _WINDOWS_MAX_PATH = 260
 _PARTIAL_NAMES_MAX = 3
 IMAGE_SPACE_SHORT = "디스크 여유 공간 부족으로"
 """In the message of the image extraction task when the output drive could not take every file."""
+IMAGE_DAMAGED = "이미지에 손상되었거나 만들 때 읽지 못한 부분이 있음"
+"""Reason of the image extraction task when the evidence image holds zeros that the disk did not."""
 _LOST_RESULTS = {
+    "image-extract": "이미지의 파일 일부가 분석되지 않았습니다",
     "persist": "검색이 색인 없이 제한된 범위만 찾습니다",
     "timeline": "타임라인에 빠진 사건이 있습니다",
     "indicators": "지표 목록이 없거나 일부만 있습니다",
@@ -238,6 +241,17 @@ def partial_result_failure(tasks: Sequence[Mapping[str, object]]) -> Failure:
             action="공간을 비우거나 다른 드라이브를 출력 폴더로 정해 같은 증거를 새로 처리하세요. "
             "그 전에는 찾는 자료가 증거에 없다고 판단하지 마세요.",
         )
+    damaged_image = "증거 이미지에 손상되었거나 만들 때 읽지 못한 부분이 있어, 그 자리에 있던 내용이 결과에 빠졌을 수 있습니다."
+    image_tasks = [task for task in tasks if task.get("reason") == IMAGE_DAMAGED]
+    if tasks and len(image_tasks) == len(tasks):
+        return Failure(
+            code=PARTIAL_RESULT,
+            cause=damaged_image,
+            action="처리 화면의 ‘처리 문제’에서 해당 섹터 수와 파일을 확인하세요. 온전한 이미지를 다시 구할 수 있으면 그 이미지로 새로 처리하세요. "
+            "그 전에는 찾는 자료가 증거에 없다고 판단하지 마세요.",
+        )
+    # WHY: provenance: such an image was read to its end; what it lacks is damaged in the evidence.
+    tasks = [task for task in tasks if task not in image_tasks]
     names = ", ".join(f"‘{task.get('label') or task.get('id')}’" for task in tasks[:_PARTIAL_NAMES_MAX])
     if len(tasks) > _PARTIAL_NAMES_MAX:
         names += f" 외 {len(tasks) - _PARTIAL_NAMES_MAX}개"
@@ -248,11 +262,14 @@ def partial_result_failure(tasks: Sequence[Mapping[str, object]]) -> Failure:
         if tasks
         else "일부 단계를 끝까지 처리하지 못해 결과가 일부만 있습니다."
     )
+    if image_tasks:
+        cause += f" {damaged_image}"
     if tasks and all(task.get("requested_by") for task in tasks):
         action = "사용자가 멈춘 단계입니다. 그 결과가 필요하면 같은 증거로 처리 작업을 추가하세요."
     else:
         action = (
-            "처리 화면의 ‘처리 문제’에서 이유를 확인하고, 원인을 없앤 뒤 같은 증거로 처리 작업을 추가하세요. "
+            "처리 화면의 ‘처리 문제’에서 파일과 이유를 확인하세요. 권한이나 다른 프로그램 때문에 열지 못한 파일은 그 이유를 없앤 뒤 같은 증거로 처리 작업을 추가하세요. "
+            "손상된 파일은 다시 처리해도 결과가 같으니, 온전한 원본을 구할 수 있을 때 그것으로 처리하세요. "
             "그 전에는 이 단계의 흔적이 없다고 판단하지 마세요."
         )
     return Failure(code=PARTIAL_RESULT, cause=cause, action=action)

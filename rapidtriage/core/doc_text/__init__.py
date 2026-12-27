@@ -29,6 +29,9 @@ left out and disclosed as ``glyph-only`` in the reason/warnings.
 from __future__ import annotations
 
 from .decoding import (
+    CUT_SHORT_NOTE,
+    DAMAGED_START_NOTE,
+    UNREAD_PART_NOTE,
     DocumentText,
     clean_extracted_text,
     decode_text_bytes,
@@ -46,13 +49,16 @@ from .hwp import (
 )
 from .inflate import TextTooLarge
 from .msoffice import extract_doc_text, extract_ppt_text, extract_xls_text
-from .ole import OLE_SIGNATURE, OleError, OleFile, read_document_bytes
+from .ole import OLE_SIGNATURE, OleError, OleFile, ole_damage, read_document_bytes
 from .pdf_document import _aes_cbc_decrypt, _rc4
 from .pdf_text import extract_pdf_document_text
 
 __all__ = [
+    "CUT_SHORT_NOTE",
+    "DAMAGED_START_NOTE",
     "HWPTAG_PARA_TEXT",
     "OLE_SIGNATURE",
+    "UNREAD_PART_NOTE",
     "DocumentText",
     "OleError",
     "OleFile",
@@ -72,6 +78,7 @@ __all__ = [
     "finalize",
     "hwp_para_text",
     "iter_hwp_records",
+    "ole_damage",
     "printable_ratio",
     "read_document_bytes",
 ]

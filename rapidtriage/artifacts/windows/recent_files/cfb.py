@@ -177,6 +177,16 @@ def read_cfb_mini_chain(
     return b"".join(chunks)[:size]
 
 
+def is_empty_compound_file(data: bytes) -> bool:
+    """Whether a whole compound file holds nothing: its directory has the root and no other entry.
+
+    WHY: evidence: Windows makes the jump list of a program so and can leave it so (1,536 bytes, two of 22 on Windows 10)."""
+    if len(data) < 512 or not data.startswith(CFB_SIGNATURE) or read_u16(data, 0x1E) not in (9, 12):
+        return False
+    directory = cfb_sector(data, 1 << read_u16(data, 0x1E), read_u32(data, 0x30))
+    return [entry["type"] for entry in parse_cfb_directory_entries(directory) if entry["type"]] == [5] and not any(directory[128 + 66 :: 128])
+
+
 def parse_cfb_directory_entries(directory_data: bytes) -> list[dict[str, object]]:
     entries: list[dict[str, object]] = []
     for offset in range(0, len(directory_data), 128):

@@ -1085,6 +1085,30 @@
 - The console shows, filters, copies and exports integers above 2^53 (file IDs, USNs, 64-bit SQLite values, message
   IDs) with every digit. The CSV of selected rows says which times are those of the analysed copy, as the screen
   does, and gives exact file sizes. A photo that records its time zone is listed in the display zone.
+- An evidence file that a collector opens and cannot read (locked by another program, no permission, a
+  read error) is named with its reason in 처리 문제 and in the report, and the step ends as partly done.
+  This includes collectors that skip such a file without a word. An evidence file that ends early or is
+  damaged in part (event log, registry hive, Prefetch, SRUM and search index, mail file) is treated the
+  same way, and a limit of the program is stated with the number of records read. Sectors of an E01 that
+  are damaged or were unreadable at the acquisition are stated with the files on them in both reports. A
+  cited file without a hash stays in the submission report with the reason, and the workbook cover counts
+  values that the results hold only in part.
+  A file of a known kind that does not begin as its format does, a cut shortcut or jump list and an event
+  log zone that fails its checksum are named too. A file that cannot be opened counts against the step
+  that needs it, and one picture of that kind no longer ends the collection of pictures. A folder of the
+  evidence that cannot be opened is named and leaves the run partial. Notes show the place in the
+  evidence. The sample case has whole files.
+  Each loss is told once and without internal names. A hive of a running computer whose last changes are
+  only in its log files, an empty jump list, a returned mail with a shortened copy and a PDF with bytes
+  after its end are no damage. A file that is in use or refused is told as such by every collector.
+  Amcache, the Linux journal and logins, pictures and Outlook items join the named kinds. A damaged file
+  table of a FAT card is read from its second copy, and an image whose partition table, boot sector or
+  first $MFT record is lost stops with that reason.
+  A file that another program holds no longer ends the collector for the files behind it, an empty file is no
+  damaged one, and message catalogs named `.msg`, the records of the recycle bin and the update files of Windows
+  are not taken for damaged evidence.
+  A resumed run reads the evidence from the start when a folder of it could not be opened, and reads again only
+  the steps with a file that could not be read when nothing else is missing.
 - Results without a chosen output folder go under the case folder, else under `Documents\RapidTriage` of
   the user, no longer beside the evidence. The dialog names the folder and its free space before the
   start, and warns when the folder of an image file is chosen. The command line follows the same rule;

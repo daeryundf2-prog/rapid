@@ -9,6 +9,7 @@ from contextlib import contextmanager
 LISTED_PROBLEMS = 20
 LISTED_ITEM_NOTES = 10
 
+FILE_CUT = "file-cut"
 HEADER_CRC = "header-crc"
 PAGE_CRC = "page-crc"
 PAGE_UNREADABLE = "page-unreadable"
@@ -25,6 +26,7 @@ NAMED_PROPERTIES = "named-properties-unreadable"
 FILE_STRUCTURE = "file-structure"
 
 PROBLEM_LABELS = {
+    FILE_CUT: "머리글에 적힌 크기보다 짧은 파일",
     HEADER_CRC: "파일 머리글 체크섬 불일치",
     PAGE_CRC: "색인 페이지 체크섬 불일치",
     PAGE_UNREADABLE: "읽지 못한 색인 페이지",
@@ -40,6 +42,8 @@ PROBLEM_LABELS = {
     NAMED_PROPERTIES: "읽지 못한 이름 있는 속성 목록",
     FILE_STRUCTURE: "손상된 파일 구조",
 }
+NOT_DAMAGE = frozenset({ITEM_LISTED_TWICE, ATTACHMENT_LIMIT})
+"""The counted kinds that say nothing about a damaged file."""
 
 
 class PstError(ValueError):
@@ -48,6 +52,11 @@ class PstError(ValueError):
 
 class PstFormatError(PstError):
     """The file is no PST/OST or .msg, or not one of the known format versions."""
+
+
+class OtherMsgError(PstFormatError):
+    """A file named .msg that another program made. WHY: format: Tcl keeps its translations and Windows servers their message
+    tables under that name; evidence with Python or Git holds more than a hundred of them."""
 
 
 class ProblemLog:

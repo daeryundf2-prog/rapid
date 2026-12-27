@@ -7,6 +7,7 @@ import re
 from pathlib import Path
 
 from ....core import collection_index
+from ....core.unread_evidence import note_zeroed_start
 from ..._shared import changed_source_record, read_prefix, sha256_text
 from ..common import isoformat_from_timestamp
 from .app_run import PARSER, AppRun
@@ -58,6 +59,7 @@ def read_encrypted_store(run: AppRun, path: Path) -> None:
     )
     if not header:
         state = "empty"
+    note_zeroed_start(path)
     run.stores.append(
         {
             "path": str(path),

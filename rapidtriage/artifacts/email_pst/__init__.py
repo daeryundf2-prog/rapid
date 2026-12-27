@@ -16,7 +16,7 @@ from .calendar import fallback_utc_offset, parse_ics_events, parse_ics_time
 from .constants import DST_TZ_RULES, MAX_TOOL_TIMEOUT
 from .containers import collect_ics_file, collect_outlook_container
 from .external import external_tools_enabled, tool_timeout
-from .inventory import container_inventory, damage_text
+from .inventory import container_inventory, damage_text, real_damage
 from .native_msg import enclosed_msg, msg_records
 from .pffexport import normalize_pffexport_tree, pffexport_message
 from .readpst import mbox_message, normalize_readpst_tree, split_mbox
@@ -54,6 +54,7 @@ __all__ = [
     "parse_ics_time",
     "parse_tool_time",
     "pffexport_message",
+    "real_damage",
     "safe_folder",
     "split_mbox",
     "tool_timeout",

@@ -9,9 +9,12 @@ from collections import Counter
 from collections.abc import Callable, Iterable, Iterator, Mapping, Sequence
 from functools import partial
 from pathlib import Path
+from types import MappingProxyType
 from typing import Any, NamedTuple
 
 from .. import collection_index
+from ..collection_scope import current_scope
+from ..collector_errors import REASON_LABELS_KO, classify_collector_error
 from ..extraction_failures import (
     CONTENT_LOST_STATUSES,
     CONTENT_REUSED,
@@ -39,11 +42,13 @@ from ..hash_cache import (
 )
 from ..input_root import InputRoot, resolve_input_root
 from ..json_stream import RowSpool, update_rows
+from ..link_safe_walk import is_system_only_folder, note_unopened_folder
 from ..models import FileCandidate
 from ..provider_progress import stage_tick
 from ..read_ahead import read_ahead
 from ..recovery import count_candidate_kinds
 from ..rules import RuleSet, annotate_files_payload
+from ..unread_evidence import watching
 from .candidates import (
     TIME_ORIGIN_ACQUISITION_COPY,
     apply_deleted_file,
@@ -107,6 +112,8 @@ from .text_duplicates import (
 )
 
 EXCLUSION_CATEGORY_NOT_SELECTED = "category-not-selected"
+UNOPENED_FOLDERS_LISTED = 20
+UNREAD_FILES_LISTED = 200
 INVENTORY_NOTE = (
     "선택되지 않은 범주(기타 포함)의 파일도 경로·크기·시각·범주·속성만 inventory에 기록합니다 "
     "(해시·내용 스캔은 선택 범주만). 케이스 DB file_record와 이벤트·아티팩트 연결에 쓰입니다."
@@ -163,22 +170,25 @@ def run_files_scan(
         and not known_good_feed_records
     )
     signature_sink: dict[str, SignatureScan] | None = {} if single_open_scan else None
-    candidates, scanned_files = scan_file_candidates(
-        input_root.root_path,
-        categories=selected_categories,
-        name_contains=normalized_name_filters,
-        path_contains=normalized_path_filters,
-        extensions=normalized_extensions,
-        modified_after=modified_after_dt,
-        modified_before=modified_before_dt,
-        limit=limit,
-        time_origin=time_origin,
-        exclusions=exclusions,
-        inventory=inventory,
-        signature_sink=signature_sink,
-        keep_deleted_files=keep_deleted_files,
-    )
+    with watching(input_root.root_path, opened=False) as watch:
+        candidates, scanned_files = scan_file_candidates(
+            input_root.root_path,
+            categories=selected_categories,
+            name_contains=normalized_name_filters,
+            path_contains=normalized_path_filters,
+            extensions=normalized_extensions,
+            modified_after=modified_after_dt,
+            modified_before=modified_before_dt,
+            limit=limit,
+            time_origin=time_origin,
+            exclusions=exclusions,
+            inventory=inventory,
+            signature_sink=signature_sink,
+            keep_deleted_files=keep_deleted_files,
+        )
+    refused = watch.refused()
 
+    unopened = exclusions.pop("unopened_folders", {})
     known_good_index = load_known_good_hash_feeds(known_good_hash_feeds or [], archived=known_good_feed_records)
     known_good_result = apply_known_good_hash_profile(
         candidates,
@@ -198,15 +208,17 @@ def run_files_scan(
     )
     computed_hashes: dict[str, dict[str, str]] = {}
     computed_stats: dict[str, os.stat_result] = {}
-    signature_result = apply_file_signature_profile(
-        visible_candidates,
-        candidate_payloads,
-        inventory=inventory,
-        hash_targets=duplicate_hash_targets(visible_candidates) if combined_hashes else None,
-        hashes_out=computed_hashes if combined_hashes else None,
-        hash_stats_out=computed_stats if combined_hashes else None,
-        precomputed=signature_sink,
-    )
+    with watching(input_root.root_path, opened=False) as watch:
+        signature_result = apply_file_signature_profile(
+            visible_candidates,
+            candidate_payloads,
+            inventory=inventory,
+            hash_targets=duplicate_hash_targets(visible_candidates) if combined_hashes else None,
+            hashes_out=computed_hashes if combined_hashes else None,
+            hash_stats_out=computed_stats if combined_hashes else None,
+            precomputed=signature_sink,
+        )
+    refused.update(watch.refused())
     signature_profile = signature_result["profile"]
 
     duplicates = _find_duplicates(
@@ -284,6 +296,15 @@ def run_files_scan(
         "fuzzy_text_duplicate_groups": duplicates.text_groups,
         "candidates": candidate_payloads,
     }
+    if refused:
+        payload["summary"]["unread_files"] = {
+            "count": len(refused),
+            "listed": [
+                {"path": path, "reason": REASON_LABELS_KO[classify_collector_error(exc)]} for path, exc in list(refused.items())[:UNREAD_FILES_LISTED]
+            ],
+        }
+    if unopened := unopened_folders(unopened):
+        payload["summary"]["unopened_folders"] = unopened
     if not change_check_complete:
         payload["summary"]["change_check_complete"] = False
     if inventory is not None:
@@ -291,6 +312,23 @@ def run_files_scan(
     if rule_set is not None:
         annotate_files_payload(payload, rule_set)
     return payload
+
+
+def unopened_folders(found: Mapping[str, str] = MappingProxyType({})) -> dict[str, object]:
+    """The folders that this scan, or an earlier walk of the same run, could not list: their number and the first ones."""
+    scope = current_scope()
+    if scope is not None:
+        with scope.lock:
+            found = {**scope.unopened_folders, **found}
+    system = sorted(folder for folder in found if is_system_only_folder(folder))
+    others = sorted(set(found) - set(system))
+    if not found:
+        return {}
+    return {
+        "count": len(others),
+        "listed": [{"path": folder, "reason": found[folder]} for folder in others[:UNOPENED_FOLDERS_LISTED]],
+        "system_only": system,
+    }
 
 
 class _Duplicates(NamedTuple):
@@ -589,6 +627,7 @@ class _CandidateWalk:
         self.limit_reached = False
         self.limit_text_file_count = 0
         self.reason_counts: Counter[str] = Counter()
+        self.unopened_folders: dict[str, str] = {}
         self.not_selected_counts: Counter[str] = Counter()
         # E01 extraction roots carry sidecars (inode map, long-path/zero-byte/ADS
         # recoveries) written by the extraction gap stage; plain folders do not.
@@ -640,8 +679,10 @@ class _CandidateWalk:
                             if not entry.is_file(follow_symlinks=False):
                                 continue
                             entry_stat = entry.stat(follow_symlinks=False)
-                        except (FileNotFoundError, PermissionError, OSError):
+                        except OSError as exc:
                             self.reason_counts["stat-error"] += 1
+                            if not isinstance(exc, FileNotFoundError):
+                                self._note_unopened(current, exc)
                             continue
                         self.scanned_files += 1
                         key = ""
@@ -649,11 +690,18 @@ class _CandidateWalk:
                             key = self.key_prefix + normalize_relative_key(entry.path[len(root_text) :])
                             self.on_disk_keys.add(key)
                         yield _ListedFile(Path(entry.path), entry_stat, key, self.root)
-            except (FileNotFoundError, NotADirectoryError, PermissionError):
+            except OSError as exc:
+                if current == self.root and not isinstance(exc, (FileNotFoundError, NotADirectoryError, PermissionError)):
+                    raise
                 self.reason_counts["directory-unreadable"] += 1
+                self._note_unopened(current, exc)
                 continue
         if self.prefix and self.on_disk_keys is not None:
             yield from self._deleted_files_of_folder(self.on_disk_keys)
+
+    def _note_unopened(self, folder: Path, exc: OSError) -> None:
+        if reason := note_unopened_folder(folder, exc):
+            self.unopened_folders.setdefault(str(folder), reason)
 
     def _deleted_files_of_folder(self, on_disk_keys: set[str]) -> Iterator[_ListedFile]:
         """The deleted files that were in the listed folder; their copies are in a folder beside it."""
@@ -787,6 +835,7 @@ class _CandidateWalk:
             "selected_categories": list(self.categories),
             "limit_reached": self.limit_reached,
             "limit_text_file_count": self.limit_text_file_count,
+            **({"unopened_folders": self.unopened_folders} if self.unopened_folders else {}),
         }
 
     def _visit_file(

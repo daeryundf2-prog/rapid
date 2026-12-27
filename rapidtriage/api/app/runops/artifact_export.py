@@ -70,6 +70,7 @@ def build_run_artifact_export(
         resolve_records_path,
     )
     from ....core.json_stream import JsonStreamError
+    from ....core.report_sections import lacking_evidence
     from ..helpers import default_artifact_export_path, served_run_output_dir
 
     job = get_finished_job(store, run_id)
@@ -138,6 +139,7 @@ def build_run_artifact_export(
         evidence_integrity_state=_integrity_state(job.summary, load_run_audit(output_dir)),
     )
     cover["읽지 못한 산출물"] = "; ".join(unread) or "없음"
+    cover["증거에서 읽지 못한 자료"] = " / ".join(lacking_evidence(job.summary)) or "기록된 것 없음"
     output_path = default_artifact_export_path(store, run_id)
     # WHY: the background artifact-export job (analysis_kinds.py) reads this per-row callback to advance its progress.
     manifest_path = output_path.with_name(ARTIFACT_EXPORT_MANIFEST_NAME)

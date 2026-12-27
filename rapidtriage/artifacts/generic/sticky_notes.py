@@ -7,8 +7,11 @@ import sqlite3
 from collections.abc import Iterable, Mapping, Sequence
 from pathlib import Path
 
+from ...core.doc_text import ole_damage
 from ...core.models import ArtifactRecord
 from ...core.sqlite_snapshot import DatabaseCopy, open_sqlite_snapshot
+from ...core.unread_evidence import note_damaged_start
+from .._coverage import cut_source_rows
 from .._shared import (
     filetime_to_iso,
     hashed_source_or_refusal,
@@ -83,7 +86,10 @@ def collect_sticky_notes_compound(path: Path) -> Iterable[ArtifactRecord]:
             supported=False,
             details={**base, "coverage_status": "compound-file-open-failed", "error": str(exc)[:300]},
         )
+        note_damaged_start(path)
         return
+    if len(data) == size and (damage := ole_damage(path)):
+        yield from cut_source_rows(PROVIDER_NAME, path, f"{path.name} 스티커 메모 파일의 일부가 없습니다({damage}). 없는 메모는 결과에 없습니다.")
     storages = [(name, compound.entries[index]) for name, index in compound.paths.items() if compound.entries[index]["type"] == 1]
     for index, (name, storage) in enumerate(storages):
         raw = compound.read_stream(f"{name}/3")
@@ -239,6 +245,7 @@ def collect_sticky_notes_sqlite(path: Path) -> Iterable[ArtifactRecord]:
                 "commercial_grade_blockers": sticky_notes_blockers(),
             },
         )
+        note_damaged_start(path)
         return
     citation = database_citation(path, database_copy)
     with snapshot_stack:

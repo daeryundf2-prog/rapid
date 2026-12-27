@@ -34,6 +34,19 @@ ioc_hit_count?: number
 artifact_record_contract_valid_count?: number
 artifact_record_contract_invalid_count?: number
 collection_notes?: unknown[]
+/**
+ * WHY: provenance: evidence files that another collector needs and that this one could not read
+ */
+opened_in_passing?: {
+path: string
+reason: string
+}[]
+/**
+ * WHY: provenance: facts of the registry-summary row, which can be behind the rows that this file repeats
+ */
+registry_context?: {
+[k: string]: unknown | undefined
+}
 skipped_row_count?: number
 skip_reasons?: {
 [k: string]: unknown | undefined
@@ -106,7 +119,7 @@ message: string
 /**
  * Why the collection failed, decided from the exception type and the raising layer's code: Win32 winerror, SQLite result code, POSIX errno (core/collector_errors.py)
  */
-reason?: ("locked" | "permission" | "busy" | "io" | "corrupt" | "sqlite-read-in-part" | "unknown")
+reason?: ("locked" | "permission" | "busy" | "io" | "corrupt" | "source-cut" | "sqlite-read-in-part" | "unknown")
 /**
  * One line telling the analyst what to do, e.g. read the locked file from a volume shadow copy
  */

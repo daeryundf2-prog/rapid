@@ -8,7 +8,8 @@ from types import MappingProxyType
 
 from ....core.evidence_volumes import windows_root_notes, windows_volumes
 from ....core.models import ArtifactRecord
-from ..._coverage import isolated_rows
+from ....core.unread_evidence import note_damaged_start
+from ..._coverage import cut_source_rows, isolated_rows
 from ..common import collect_user_homes, isoformat_from_timestamp
 from .appid_index import build_appid_index
 from .constants import (
@@ -123,6 +124,14 @@ class WindowsRecentFilesProvider:
             supported=self.supported(),
             details=details,
         )
+        if effective_type != artifact_type or details.get("jump_list_parse_status") == "damaged-header":
+            note_damaged_start(candidate)
+        elif details.get("lnk_incomplete"):
+            yield from cut_source_rows(self.name, candidate, f"{candidate.name} 바로가기 파일이 잘렸거나 손상되어 대상 경로, 볼륨 정보, 시각이 일부 없을 수 있습니다.")
+        elif details.get("jumplist_incomplete"):
+            yield from cut_source_rows(
+                self.name, candidate, f"{candidate.name} 점프 목록이 잘렸거나 손상되어 항목 {len(entries or []):,}개만 읽었습니다. 나머지 항목은 결과에 없습니다."
+            )
         for index, entry in enumerate(entries or []):
             yield ArtifactRecord(
                 provider=self.name,

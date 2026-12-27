@@ -183,6 +183,7 @@ def decode_srudb_ese_catalog(path: Path, *, max_bytes: int = SRUM_NATIVE_DECODE_
         "file_size": len(blob),
         "pages_read": db.pages_read_count,
         "unreadable_page_count": len({loss["page_number"] for loss in loss_locations}),
+        "cut_page_count": db.cut_page_count,
         "loss_locations": loss_locations,
         "damaged_page_count": len(db.damaged_pages),
         "damaged_page_locations": damaged_locations,

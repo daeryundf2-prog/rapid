@@ -89,7 +89,9 @@ class CollectionFolderLayoutTests(unittest.TestCase):
                 with self.subTest(layout=layout, kind=kind):
                     found = self.summary(root, kind)
                     self.assertEqual(found["artifact_type_counts"], expected[kind]["artifact_type_counts"])
-                    self.assertNotIn("collection_notes", found)
+                    # WHY: provenance: some files of the fixture evidence are fragments and are named, in every layout alike.
+                    self.assertEqual(len(found.get("collection_notes", [])), len(expected[kind].get("collection_notes", [])))
+                    self.assertNotIn(NO_WINDOWS_VOLUME_NOTE, found.get("collection_notes", []))
 
     def test_a_volume_and_a_drive_folder_side_by_side_give_each_file_once(self):
         """Every row keeps the path of its own drive folder."""

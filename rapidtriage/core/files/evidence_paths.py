@@ -23,6 +23,7 @@ from ..link_safe_walk import (
     entry_is_directory_link,
     info_is_link,
     iter_files_no_links,
+    note_unopened_folder,
 )
 from ..native_engines import collection_index_enabled
 from ..read_ahead import read_ahead
@@ -160,7 +161,15 @@ def _walk_evidence_paths(
     # rglob yields file links (and descends junctions on Windows): skip any path
     # that leaves ``root`` through one, so the run never reads the analysis
     # server's own files through a link in the evidence.
-    guard = RootLinkGuard(root, on_lstat=on_lstat)
+    folders = [str(root)]
+
+    def seen(text: str, info: os.stat_result) -> None:
+        if stat_module.S_ISDIR(info.st_mode):
+            folders.append(text)
+        if on_lstat is not None:
+            on_lstat(text, info)
+
+    guard = RootLinkGuard(root, on_lstat=seen)
     for path in root.rglob(pattern):
         try:
             relative = path.relative_to(root)
@@ -168,9 +177,16 @@ def _walk_evidence_paths(
             relative = path
         if _relative_has_tool_output_dir(root, relative.parts):
             continue
-        if not guard.allows(path):
-            continue
-        yield path, relative
+        allowed = guard.allows(path)
+        while folders:
+            # WHY: rglob passes over a folder of the evidence that it cannot open without a word.
+            folder = folders.pop()
+            try:
+                os.scandir(folder).close()
+            except OSError as exc:
+                note_unopened_folder(folder, exc)
+        if allowed:
+            yield path, relative
 
 
 # WHY: the order in which rglob lists a tree changed in Python 3.10-3.13 and evidence rows keep that order;
@@ -213,7 +229,8 @@ def _list_tree(root: Path, guard: RootLinkGuard) -> Iterator[tuple[str, str]]:
         try:
             with os.scandir(folder or ".") as scan:
                 entries = list(scan)
-        except OSError:
+        except OSError as exc:
+            note_unopened_folder(folder, exc)
             return listed, folders
         base = root / relative
         for entry in entries:
@@ -361,6 +378,9 @@ def enable_evidence_path_cache(
             hash_candidate=hash_candidate if categories or path_filters else None,
             signature_candidate=signature_candidate, prefetch_hashes=prefetch_hashes,
         )
+        for folder, (_entries, error) in index.directories.items():
+            if error is not None:
+                note_unopened_folder(folder, collection_index._os_error(error, folder))
         scope.snapshots[_evidence_cache_key(root)] = _EvidencePathSnapshot(str(root), _IndexedSnapshotEntries(index))
         scope.index = index
     except BaseException:

@@ -11,8 +11,11 @@ from collections.abc import Iterator
 from pathlib import Path
 from typing import BinaryIO
 
+from ..core.collector_errors import REASON_CUT
 from ..core.evidence_volumes import unix_volume_roots
 from ..core.models import ArtifactRecord
+from ..core.unread_evidence import note_damaged_start
+from ._coverage import is_deleted_copy
 from ._lz4 import Lz4Error, decode_lz4_block
 from ._walk import iter_evidence_paths
 from ._zstd import zstd_module
@@ -139,7 +142,7 @@ def _row(path: Path, kind: str, offset: int, **details: object) -> ArtifactRecor
         provider=JournaldProvider.name, artifact_type="linux-journald-" + kind,
         path=str(path), supported=kind == "entry",
         details={
-            "parser": "linux-journald", "parser_version": "journald-v1",
+            "parser": "linux-journald", "parser_version": "journald-v2",
             "source_path": str(path), "source_offset": offset, "source_offset_unit": "byte",
             "reportability": "triage", "coverage_status": "partial", **details,
         },
@@ -177,6 +180,7 @@ class _Reader:
         self.n_entries = struct.unpack_from("<Q", header, 152)[0]
         self.array_offset = struct.unpack_from("<Q", header, 176)[0]
         self.skipped_entries = 0
+        self.damage_named = self.truncated
 
     def read(self, offset: int, size: int) -> bytes:
         if offset + size > self.end:
@@ -344,7 +348,14 @@ class _Reader:
     def rows(self, path: Path) -> Iterator[ArtifactRecord]:
         """Entries in the order of the index. A limit leaves out the oldest ones and says how many."""
         if self.truncated:
-            yield _diagnostic(path, JournalError("truncated-arena", self.end))
+            row = _diagnostic(path, JournalError("truncated-arena", self.end))
+            if not is_deleted_copy(path):
+                row.details.update(
+                    parser_error=True,
+                    collection_status="unreadable-partial",
+                    reason_ko=f"{path.name} 저널 파일이 머리글에 적힌 크기보다 짧습니다. 잘린 부분에 있던 기록은 결과에 없습니다.",
+                )
+            yield row
         if self.state == "online":
             yield _diagnostic(path, JournalError("online-state", 16))
         slots: list[tuple[int, int, int]] = []
@@ -367,7 +378,9 @@ class _Reader:
                     limit, skipped = error, skipped + len(slots) + 1
                     break
                 error.details["reference_offset"] = position
-                found.append(_diagnostic(path, error))
+                row = _diagnostic(path, error)
+                found.append(row if self.damage_named else _named_damage(path, row))
+                self.damage_named = True
         yield from reversed(found)
         if limit is None and skipped:
             limit = JournalError("entry-limit", self.array_offset)
@@ -417,6 +430,18 @@ class _Reader:
             raise JournalError("incomplete-entry-index", array or 176, missing_entries=remaining)
 
 
+def _named_damage(path: Path, row: ArtifactRecord) -> ArtifactRecord:
+    """``row``, which also names the journal as one with records that could not be read."""
+    if not is_deleted_copy(path):
+        row.details.update(
+            parser_error=True,
+            collection_status="unreadable-partial",
+            reason_code=REASON_CUT,
+            reason_ko=f"{path.name} 저널 파일의 일부가 손상되어 읽지 못한 기록이 있습니다. 이 저널에 어떤 기록이 없다고 판단하지 마세요.",
+        )
+    return row
+
+
 def _newest_entry_time(path: Path) -> int:
     """``tail_entry_realtime`` of the header; 0 when the file has none to read."""
     try:
@@ -458,14 +483,22 @@ class JournaldProvider:
                 yield _diagnostic(path, JournalError("file-limit", 0))
                 return
             files += 1
+            reader = None
             try:
                 with path.open("rb") as stream:
-                    yield from _Reader(stream, budget).rows(path)
+                    reader = _Reader(stream, budget)
+                    yield from reader.rows(path)
             except JournalError as error:
                 if error.details["reason"] in ("entry-limit", "byte-limit", "data-reference-limit"):
                     error.details["unread_journal_files"] = len(candidates) - files
                     yield _diagnostic(path, error)
                     return
-                yield _diagnostic(path, error)
+                row = _diagnostic(path, error)
+                if error.details["reason"] == "invalid-signature":
+                    if path.stat().st_size:
+                        note_damaged_start(path)
+                elif not error.details["reason"].startswith("unsupported") and not (reader and reader.damage_named):
+                    row = _named_damage(path, row)
+                yield row
             except OSError as error:
                 yield _diagnostic(path, JournalError("read-error", 0, errno=error.errno))

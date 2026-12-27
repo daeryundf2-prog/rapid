@@ -24,7 +24,10 @@ from rapidtriage.core.input_root import resolve_input_root
 from rapidtriage.core.run import RUN_PROFILES, RunModeError, run_triage_mode
 from rapidtriage.core.run.artifact_collection import collect_artifact_stages
 from rapidtriage.core.run.progress import RUN_PROGRESS_FILE_NAME, RunProgress
-from tests.test_rapidtriage_run import build_run_fixture
+from tests.test_rapidtriage_run import (
+    build_run_fixture,
+    build_undamaged_run_fixture,
+)
 
 
 def load_json(path: Path) -> dict[str, object]:
@@ -49,7 +52,7 @@ class RunPipelineTests(unittest.TestCase):
             root = Path(tmp_dir) / "case-root"
             output_dir = Path(tmp_dir) / "run-out"
             root.mkdir(parents=True)
-            build_run_fixture(root)
+            build_undamaged_run_fixture(root)
 
             summary = run_triage_mode(root, mode="hacking", output_dir=output_dir)
 
@@ -220,7 +223,7 @@ class RunPipelineTests(unittest.TestCase):
             output_dir = Path(tmp_dir) / "run-out"
             root.mkdir(parents=True)
             output_dir.mkdir()
-            build_run_fixture(root)
+            build_undamaged_run_fixture(root)
             progress = RunProgress(output_dir)
             progress.start(stage="artifacts")
             kinds = ("windows-registry", "eventlog")

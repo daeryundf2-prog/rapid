@@ -55,7 +55,7 @@ class DiscVolume(FatFamilyVolume):
             left -= length
             while length:
                 piece = min(length, COPY_BYTES)
-                yield bytes(piece) if block is None else self.read(offset, piece)
+                yield bytes(piece) if block is None else self._read_content(offset, piece)
                 offset += piece
                 length -= piece
         if left:

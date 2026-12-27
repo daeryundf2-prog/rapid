@@ -248,6 +248,7 @@ class ChunkDamageLog:
         self._seen = bytearray(media_size // chunk_size // 8 + 1)
         self._container: EwfContainer | None = None
         self._damaged: set[int] = set()
+        self._sectors: tuple[int, list[SectorRange]] = (0, [])
         self.unknown_chunks = 0
 
     @property
@@ -279,9 +280,12 @@ class ChunkDamageLog:
                 self._damaged.add(chunk)
 
     def damaged_sectors(self) -> list[SectorRange]:
-        per_chunk = self._chunk_size // self._sector_size
-        last = self._media_size // self._sector_size
-        return merged_ranges((chunk * per_chunk, min(per_chunk, last - chunk * per_chunk)) for chunk in self._damaged)
+        if self._sectors[0] != len(self._damaged):
+            per_chunk = self._chunk_size // self._sector_size
+            last = self._media_size // self._sector_size
+            ranges = merged_ranges((chunk * per_chunk, min(per_chunk, last - chunk * per_chunk)) for chunk in self._damaged)
+            self._sectors = len(self._damaged), ranges
+        return self._sectors[1]
 
 
 def overlap(ranges: Iterable[SectorRange], start: int, count: int) -> int:

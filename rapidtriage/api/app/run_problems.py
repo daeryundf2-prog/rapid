@@ -15,8 +15,14 @@ from typing import Any
 
 from fastapi import HTTPException
 
-from ...core.collector_errors import PARSER_ERROR_REASONS, REASON_LABELS_KO
-from ...core.evidence_display import EvidenceDisplay
+from ...core.collector_errors import (
+    PARSER_ERROR_REASONS,
+    REASON_LABELS_KO,
+    REASON_LOCKED,
+    REASON_PERMISSION,
+    without_exception,
+)
+from ...core.evidence_display import EVIDENCE_SEPARATOR, EvidenceDisplay
 from ...core.jobs import RunJob, RunJobStore
 from ...core.merged_results import MERGED_RESULT_NOTICE
 from ...core.moved_run import evidence_locator
@@ -51,6 +57,10 @@ _RESTATED = re.compile(r"(?:누락 위험 점검|무응답 실패 점검)|파서
 _UNFINISHED = ("끝까지 처리하지 못했습니다", "처리하지 못했습니다")
 
 
+_REFUSED = frozenset({REASON_LOCKED, REASON_PERMISSION})
+_KOREAN = re.compile("[가-힣]")
+
+
 def _level(value: object) -> str:
     # WHY: the run summary format writes "failed" for a gap found in the evidence results; the list says 오류 for it.
     level = str(value or "")
@@ -60,6 +70,7 @@ def _level(value: object) -> str:
 WARNING_REASONS: tuple[tuple[str, str, re.Pattern[str]], ...] = (
     ("row-truncated", "긴 값의 일부만 저장", re.compile(r"행 단위 절단")),
     ("preview-truncated", "화면용 미리보기만 줄임", re.compile(r"미리보기 절단")),
+    ("records-not-read", "일부만 읽어 빠진 기록이 있음", re.compile(r"일부만 읽음|앞부분의 기록만 읽음")),
     ("cap-truncated", "상한까지만 읽음", re.compile(r"상한/절단 적용|truncat", re.IGNORECASE)),
     ("size-cap", "크기 상한을 넘은 문서", re.compile(r"크기 상한 초과|too-large")),
     ("binary-rejected", "글자가 아닌 내용의 문서", re.compile(r"비인쇄 문자|binary-rejected")),
@@ -180,6 +191,17 @@ def summary_problem_items(summary: Mapping[str, object]) -> list[dict[str, Any]]
     return items
 
 
+def _beside_parser_errors(summary: Mapping[str, object]) -> list[dict[str, Any]]:
+    """:func:`summary_problem_items` without the step notes on single evidence files: ``parser_errors`` holds the same sentences."""
+    unread = {str(step.get("name")) for step in _rows(summary.get("steps")) if step.get("parser_error_count")}
+    named = f"{EvidenceDisplay.for_run(summary).evidence}{EVIDENCE_SEPARATOR}"
+    return [
+        item
+        for item in summary_problem_items(summary)
+        if not (item["reason_id"] == "limit" and item["step"] in unread and item["message"].startswith(named) and " — " in item["message"])
+    ]
+
+
 def _reading_notes(summary: Mapping[str, object], reading: list[str], idle_tools: list[str]) -> Iterator[str]:
     yield from reading
     if idle_tools:
@@ -210,7 +232,7 @@ def problem_level_counts(summary: Mapping[str, object]) -> dict[str, int]:
 
     An output that was lost after the run is therefore only in the problem list."""
     counts = {"error": 0, "warning": 0}
-    for item in summary_problem_items(summary):
+    for item in _beside_parser_errors(summary):
         if item["level"] in counts:
             counts[item["level"]] += item["count"]
     counts["error"] += sum(
@@ -248,10 +270,13 @@ def _parser_error_items(
         for error in errors:
             named = isinstance(error, Mapping)
             shown = {**error, "path": display.show(str(error["path"]))} if named and error.get("path") else error
-            message = error if isinstance(error, str) else parser_error_text(shown) or json.dumps(error, ensure_ascii=False)
+            if named and error.get("reason") in _REFUSED and not _KOREAN.search(str(error.get("message") or "")):
+                # WHY: provenance: such a message is that of the system, which gives a file in use as one without permission.
+                shown = {**shown, "message": f"{REASON_LABELS_KO[error['reason']]}."}
+            message = error if isinstance(error, str) else without_exception(parser_error_text(shown)) or json.dumps(error, ensure_ascii=False)
             reason_id = PARSER_ERROR_REASON_IDS.get(str(error.get("reason")), "parser-error") if named else "parser-error"
             omitted = error.get("truncated_row_errors") if named else None
-            yield _item(reason_id, "error", message_text(message, step=step), step=step, source="parser_error", count=1 + int(omitted or 0))
+            yield _item(reason_id, "error", display.show_in(message_text(message, step=step)), step=step, source="parser_error", count=1 + int(omitted or 0))
 
 
 def collect_problem_items(store: RunJobStore, run_id: str, job: RunJob) -> list[dict[str, Any]]:
@@ -271,12 +296,13 @@ def collect_problem_items(store: RunJobStore, run_id: str, job: RunJob) -> list[
             for name, reason in unread.items()
         ),
         *_parser_error_items(store, run_id, summary, unread),
-        *summary_problem_items(summary),
+        *_beside_parser_errors(summary),
     ]
 
 
 def group_problems(items: list[dict[str, Any]], *, limit: int) -> list[dict[str, Any]]:
     groups: dict[str, dict[str, Any]] = {}
+    steps_of: dict[tuple[str, str], list[str]] = {}
     for item in items:
         reason_id = str(item["reason_id"])
         group = groups.setdefault(
@@ -289,11 +315,21 @@ def group_problems(items: list[dict[str, Any]], *, limit: int) -> list[dict[str,
             group["level"] = item["level"]
         if item["step"] and item["step"] not in group["steps"]:
             group["steps"].append(item["step"])
+        # WHY: provenance: a folder or file that several collectors read is one loss, which each of them reports.
+        steps = steps_of.setdefault((reason_id, item["message"]), [])
+        steps.append(item["step"])
+        if len(steps) > 1:
+            continue
         if len(group["items"]) < limit:
             shown = {key: item[key] for key in ("source", "step", "level", "message")}
             group["items"].append({**shown, "step_label": step_label(item["step"])})
         else:
             group["more"] = True
+    for group in groups.values():
+        for shown in group["items"]:
+            others = len(set(steps_of[group["reason_id"], shown["message"]])) - 1
+            if others:
+                shown["step_label"] += f" 외 {others}개"
     return sorted(
         groups.values(),
         key=lambda g: (LEVEL_RANK.get(str(g["level"]), 3), -int(g["count"]), str(g["reason_id"])),

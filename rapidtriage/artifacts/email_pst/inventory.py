@@ -6,7 +6,7 @@ from collections.abc import Mapping, Sequence
 from pathlib import Path
 
 from ...core.models import ArtifactRecord
-from ...core.pst.errors import PROBLEM_LABELS
+from ...core.pst.errors import NOT_DAMAGE, PROBLEM_LABELS
 from ...core.pst.store import STATE_ORPHAN
 from .constants import EXPORT_ITEM_LIMIT, PROVIDER_NAME
 from .native import NativeMailbox
@@ -87,6 +87,10 @@ def native_facts(mailbox: NativeMailbox) -> dict[str, object]:
         "damage_counts": dict(sorted(store.problems.counts.items())),
         "damage_samples": list(store.problems.samples),
     }
+
+
+def real_damage(damage_counts: Mapping[str, object]) -> dict[str, object]:
+    return {kind: count for kind, count in damage_counts.items() if kind not in NOT_DAMAGE}
 
 
 def damage_text(damage_counts: Mapping[str, object]) -> str:

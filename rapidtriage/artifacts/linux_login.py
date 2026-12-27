@@ -15,6 +15,7 @@ from typing import BinaryIO
 
 from ..core.files import path_is_within
 from ..core.models import ArtifactRecord
+from ._coverage import cut_source_rows
 
 PROVIDER = "linux-system-artifacts"
 SUMMARY = "linux-login-accounting-summary"
@@ -169,7 +170,7 @@ def _parse_file(path: Path, kind: str, accounts: tuple[dict[int, str], str] | No
     width = LASTLOG_SIZE if lastlog else UTMP_SIZE
     alternate = 296 if lastlog else 400
     base = {
-        "parser": "linux-login-accounting", "parser_version": "1", "reportability": "triage",
+        "parser": "linux-login-accounting", "parser_version": "2", "reportability": "triage",
         "log_kind": kind, "source_path": str(path), "layout": f"glibc-le-{width}",
     }
     names = {}
@@ -226,6 +227,21 @@ def _parse_file(path: Path, kind: str, accounts: tuple[dict[int, str], str] | No
         status = "partial"
         if not emitted and not capped:
             base["layout"] = "unknown-layout"
+    if status == "unknown-layout" or status == "partial" and not (emitted or capped or lastlog or truncated):
+        yield from cut_source_rows(
+            PROVIDER, path, f"{path.name} 로그인 기록 파일의 형식을 알아볼 수 없어 기록을 읽지 못했습니다. 지원하지 않는 형식이거나 손상되었을 수 있습니다."
+        )
+    elif damaged and not lastlog and not truncated:
+        yield from cut_source_rows(
+            PROVIDER, path, f"{path.name} 로그인 기록 파일에서 {damaged:,}건은 손상되어 읽지 못했습니다. 읽은 기록은 {emitted:,}개입니다."
+        )
+    if truncated and status == "partial" and emitted:
+        yield from cut_source_rows(
+            PROVIDER,
+            path,
+            f"{path.name} 로그인 기록 파일이 기록 중간에서 끝납니다. 읽은 기록은 {emitted:,}개이며, 잘린 뒷부분의 기록은 결과에 없습니다."
+            + (f" 손상되어 읽지 못한 기록도 {damaged:,}건 있습니다." if damaged and not lastlog else ""),
+        )
     yield ArtifactRecord(PROVIDER, SUMMARY, str(path), True, {
         **base, "coverage_status": status, "file_size": size, "records_examined": examined,
         "rows_emitted": emitted, "damaged_records": damaged, "truncated_records": truncated,
@@ -240,7 +256,7 @@ def _unread_summary(path: Path, kind: str, layout: str, status: str) -> Artifact
     except OSError:
         size = 0
     return ArtifactRecord(PROVIDER, SUMMARY, str(path), True, {
-        "parser": "linux-login-accounting", "parser_version": "1", "reportability": "triage",
+        "parser": "linux-login-accounting", "parser_version": "2", "reportability": "triage",
         "log_kind": kind, "source_path": str(path), "layout": layout,
         "coverage_status": status, "file_size": size, "records_examined": 0,
         "rows_emitted": 0, "damaged_records": 0, "truncated_records": 0, "trailing_bytes": 0,

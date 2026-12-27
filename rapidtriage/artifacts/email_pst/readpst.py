@@ -35,7 +35,7 @@ def mime_attachments(message: EmailMessage, *, raw: bytes | None = None) -> list
 
     ``raw`` are the bytes ``message`` was parsed from; with them an enclosed message is hashed as stored in the source.
     """
-    from ..email.message_parts import attachment_payloads
+    from ..email.message_parts import INCOMPLETE_ATTACHMENT, attachment_payloads
 
     attachments: list[dict[str, object]] = []
     for part, payload, provenance in attachment_payloads(message, raw=raw, limit=MESSAGE_ATTACHMENT_LIMIT):
@@ -51,7 +51,7 @@ def mime_attachments(message: EmailMessage, *, raw: bytes | None = None) -> list
                 "filename": filename,
                 "size": len(payload),
                 "sha256": hashlib.sha256(payload).hexdigest() if payload else "",
-                "hash_basis": provenance["hash_basis"],
+                **{key: provenance[key] for key in ("hash_basis", *INCOMPLETE_ATTACHMENT) if key in provenance},
                 "content_type": content_type,
                 "content_id": content_id,
                 "content_disposition": disposition,
@@ -62,7 +62,7 @@ def mime_attachments(message: EmailMessage, *, raw: bytes | None = None) -> list
 
 
 def mbox_message(message: EmailMessage, *, folder: str, deleted: str, raw: bytes | None = None) -> dict[str, object]:
-    from ..email.message_parts import attachment_limit_fields
+    from ..email.message_parts import attachment_limit_fields, incomplete_fields
 
     body, charset, html = "", "", False
     try:
@@ -100,6 +100,7 @@ def mbox_message(message: EmailMessage, *, folder: str, deleted: str, raw: bytes
         **attachment_counts(attachments),
         "attachments": attachments,
         **attachment_limit_fields(message, attachments, limit=MESSAGE_ATTACHMENT_LIMIT),
+        **incomplete_fields(message, attachments, raw),
         "deleted_state": deleted,
         **body_fields(str(body), html=html),
         **({"body_unknown_charsets": [charset]} if charset else {}),

@@ -9,6 +9,7 @@ from pathlib import Path
 from ....core.audit import compute_sha256
 from ....core.evidence_json import decimal_number
 from ....core.models import ArtifactRecord
+from ....core.unread_evidence import note_zeroed_start
 from ..._walk import iter_evidence_paths
 from ..common import isoformat_from_timestamp
 from .constants import (
@@ -36,6 +37,7 @@ def collect_wer_reports(root: Path) -> Iterable[ArtifactRecord]:
     if users.is_dir():
         candidates.extend(path for path in iter_evidence_paths(users, "Report.wer") if path.is_file() and "WER" in str(path))
     for path in sorted(set(candidates), key=lambda item: str(item).lower()):
+        note_zeroed_start(path)
         fields = parse_key_value_file(path, limit=None)
         stat_result = path.stat()
         source_hashes = {"sha256": compute_sha256(path)}

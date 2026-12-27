@@ -7,8 +7,11 @@ from collections.abc import Iterable, Mapping, Sequence
 from pathlib import Path
 
 from ....core.models import ArtifactRecord
+from ..._coverage import cut_source_rows, truncated_source_record
 from ..._shared import file_hashes
 from ..common import build_forensic_review
+from ..registry.hive import NativeRegistryHive
+from ..registry.hive_rows import IN_LOG, hive_loss
 from .amcache_evidence import (
     amcache_entry_evidence,
     amcache_hive_evidence,
@@ -62,7 +65,19 @@ from .values import (
 
 
 def collect_native_amcache_hives(root: Path) -> Iterable[ArtifactRecord]:
-    return collect_hive_records(root, AMCACHE_HIVE_NAME, build_native_amcache_records)
+    return collect_hive_records(root, AMCACHE_HIVE_NAME, _amcache_rows)
+
+
+def _amcache_rows(path: Path, *, hive: NativeRegistryHive | None = None) -> Iterable[ArtifactRecord]:
+    rows = 0
+    for record in build_native_amcache_records(path, hive=hive):
+        yield record
+        rows += 1
+    state, text = hive_loss(path, hive) if hive is not None else ("", "")
+    if state == IN_LOG:
+        yield truncated_source_record(PROVIDER_NAME, path, text, rows_read=rows)
+    elif state:
+        yield from cut_source_rows(PROVIDER_NAME, path, text)
 
 
 def build_amcache_schema_row_record(

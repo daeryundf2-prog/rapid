@@ -8,6 +8,7 @@ from dataclasses import dataclass, field, replace
 from pathlib import Path
 
 from .. import collection_index
+from ..collector_errors import failed_read_reason
 from ..doc_text import DocumentText
 from ..doc_text import finalize as finalize_document_text
 from ..filetime import filetime_to_iso
@@ -78,7 +79,7 @@ class MailboxScan:
                 collection_index.note_changed(path)
             self.unreadable_count += 1
             if len(self.unreadable) < _UNREADABLE_LISTED:
-                self.unreadable.append({"path": str(path), "reason": f"{exc}"})
+                self.unreadable.append({"path": str(path), "reason": failed_read_reason(path, exc) if isinstance(exc, OSError) else f"{exc}"})
 
     def summary(self) -> dict[str, object]:
         return {

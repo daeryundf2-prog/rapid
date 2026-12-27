@@ -18,7 +18,7 @@ from .classify import Candidate, raw_field_sample
 from .vocabulary import FILE_URL_KEYS
 
 PARSER = "windows-messenger"
-PARSER_VERSION = "windows-messenger-v2"
+PARSER_VERSION = "windows-messenger-v3"
 # URL-like emitted fields: token query values are redacted, the raw URL's sha256 is kept beside them.
 URL_FIELDS = ("url", "leveldb_key_preview")
 
@@ -159,7 +159,7 @@ class AppRun:
         except Exception as exc:
             self.stores.append({"path": str(path), "kind": store_kind, "status": "parse-error"})
             self.parse_error(
-                path,
+                Path(exc.filename) if isinstance(exc, OSError) and isinstance(exc.filename, str) else path,
                 store_kind,
                 exc,
                 reason_ko=f"{self.spec.label_ko} 저장소를 읽지 못해 건너뜀({type(exc).__name__}); 나머지 저장소는 계속 처리",

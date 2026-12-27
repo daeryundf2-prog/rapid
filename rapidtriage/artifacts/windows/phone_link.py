@@ -39,11 +39,12 @@ from pathlib import Path
 
 from ...core.filetime import filetime_to_iso
 from ...core.models import ArtifactRecord
+from ...core.unread_evidence import note_damaged_start
 from .._coverage import isolated_rows
 from .common import collect_user_homes, open_sqlite_snapshot
 
 PARSER = "windows-phone-link"
-PARSER_VERSION = "windows-phone-link-v1"
+PARSER_VERSION = "windows-phone-link-v2"
 SQLITE_HEADER = b"SQLite format 3\x00"
 PACKAGE_DIRS = ("Microsoft.YourPhone_8wekyb3d8bbwe",)
 MAX_DB_BYTES = 512 * 1024 * 1024
@@ -314,6 +315,7 @@ class WindowsPhoneLinkProvider:
         if header != SQLITE_HEADER:
             entry["status"] = "not-sqlite" if header else "empty"
             run.databases.append(entry)
+            note_damaged_start(path)
             return
         if size > MAX_DB_BYTES:
             entry["status"] = "skipped-size-cap"

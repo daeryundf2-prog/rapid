@@ -9,6 +9,7 @@ from pathlib import Path
 from ..collector_errors import REASON_LABELS_KO, reason_next_actions
 from ..docs.extraction import UNREAD_OUTLOOK_FILE
 from ..extract import extract_manifest_disabled
+from ..report_codes import names_unread_records
 from ..report_text import NO_ROWS_NOTICE
 from ..rules import RuleSet, skipped_rules_message
 
@@ -200,13 +201,25 @@ DOCS_WARNING_TEXT_STATUSES: dict[str, str] = {
 }
 
 
-def _row_truncation_message(kind: str, disclosure: Mapping[str, object]) -> str:
+def _add_row_truncation_warnings(row: dict[str, object], kind: str, disclosure: Mapping[str, object]) -> None:
+    """One warning for what was shortened inside rows and one for what was not read at all."""
     flags = disclosure.get("flag_counts") if isinstance(disclosure.get("flag_counts"), Mapping) else {}
     counts = disclosure.get("count_fields") if isinstance(disclosure.get("count_fields"), Mapping) else {}
-    parts = [f"{name} {count}행" for name, count in list(flags.items())[:6]]
-    parts.extend(f"{name}={count}" for name, count in list(counts.items())[:4])
     rows = int(disclosure.get("rows_with_truncation") or 0)
-    return f"{kind}: 행 단위 절단 {rows}행 — 원문 일부만 보존됨 ({', '.join(parts)})"
+    unread_flags = {name: count for name, count in flags.items() if names_unread_records(str(name))}
+    unread_counts = {name: count for name, count in counts.items() if names_unread_records(str(name))}
+    for unread, text, cap in (
+        (False, "행 단위 절단 {}행 — 원문 일부만 보존됨", "row-truncation"),
+        (True, "일부만 읽음 {}행, 나머지는 결과에 없음", "records-not-read"),
+    ):
+        own = unread_flags if unread else {name: count for name, count in flags.items() if name not in unread_flags}
+        tallies = unread_counts if unread else {name: count for name, count in counts.items() if name not in unread_counts}
+        if not own and not tallies and (unread or not rows or unread_flags):
+            continue
+        parts = [f"{name} {count}행" for name, count in list(own.items())[:6]]
+        parts.extend(f"{name}={count}" for name, count in list(tallies.items())[:4])
+        shown = rows if len(own) == len(flags) else sum(own.values())
+        _add_step_warning(row, f"{kind}: {text.format(shown)} ({', '.join(parts)})", cap=f"{cap}:{kind}")
 
 
 SCAN_CAP_FLAGS = frozenset({"scan_capped", "capped"})
@@ -263,11 +276,11 @@ def apply_row_truncation_warnings(
             disclosure = _without_scan_cap_flags(disclosure)
         flags = disclosure.get("flag_counts")
         if isinstance(flags, Mapping) and NTFS_METADATA_SCAN_FLAGS.keys() & flags.keys():
-            _add_step_warning(row, _bounded_ntfs_scan_message(flags), cap=f"ntfs-scan:{kind}")
+            _add_step_warning(row, _bounded_ntfs_scan_message(flags, disclosure.get("partly_read")), cap=f"ntfs-scan:{kind}")
             others = {name: count for name, count in flags.items() if name not in NTFS_METADATA_SCAN_FLAGS}
             disclosure = {**disclosure, "flag_counts": others, "rows_with_truncation": sum(others.values())}
         if int(disclosure.get("rows_with_truncation") or 0) or disclosure.get("count_fields"):
-            _add_step_warning(row, _row_truncation_message(str(kind), disclosure), cap=f"row-truncation:{kind}")
+            _add_row_truncation_warnings(row, str(kind), disclosure)
         elif int(disclosure.get("preview_only_rows") or 0) or disclosure.get("preview_count_fields"):
             # Display previews only (EVTX message preview): disclosed, no warning.
             message = (
@@ -341,8 +354,17 @@ def _add_mailbox_warnings(row: dict[str, object], mailboxes: object) -> None:
 NTFS_METADATA_SCAN_FLAGS = {"mft-file.scan_truncated": "$MFT", "usn-journal-file.scan_truncated": "$UsnJrnl"}
 
 
-def _bounded_ntfs_scan_message(flags: Mapping[str, object]) -> str:
-    names = "·".join(label for flag, label in NTFS_METADATA_SCAN_FLAGS.items() if flags.get(flag))
+def partly_read_text(name: str, counts: object) -> str:
+    """``$MFT(312,064건 중 5,000건)``: how far a source was read."""
+    read, total = (counts.get("read"), counts.get("total")) if isinstance(counts, Mapping) else (None, None)
+    if not isinstance(read, int) or not read:
+        return name
+    return f"{name}({total:,}건 중 {read:,}건)" if isinstance(total, int) and total > read else f"{name}({read:,}건까지, 전체 수는 확인하지 않음)"
+
+
+def _bounded_ntfs_scan_message(flags: Mapping[str, object], partly_read: object) -> str:
+    counts = partly_read if isinstance(partly_read, Mapping) else {}
+    names = "·".join(partly_read_text(label, counts.get(label)) for flag, label in NTFS_METADATA_SCAN_FLAGS.items() if flags.get(flag))
     renames = " $UsnJrnl은 나머지 부분에서 문서, 사진 등의 이름 변경만 더 찾아 넣음." if "$UsnJrnl" in names else ""
     return (
         f"{names}: 앞부분의 기록만 읽음 — 타임라인과 목록에 나머지 기록이 없음.{renames} "

@@ -24,6 +24,10 @@ case_bookmark_count: number
 report_candidate_count?: number
 hashed_item_count: number
 folder_item_count?: number
+/**
+ * WHY: provenance: evidence files in the report without a hash; evidence.unhashed_reason says why
+ */
+unhashed_item_count?: number
 skipped_count: number
 /**
  * Report candidates the submission cannot carry (listed in skipped); the case report and reviewer bundle refuse while it is not 0
@@ -66,6 +70,10 @@ original_path: (string | null)
 limits: string[]
 }
 hash_source: string
+/**
+ * WHY: provenance: why no hash of this evidence file could be calculated
+ */
+unhashed_reason?: ("content-not-recovered" | "cannot-be-opened" | "read-error")
 hashes: {
 md5?: string
 sha1?: string

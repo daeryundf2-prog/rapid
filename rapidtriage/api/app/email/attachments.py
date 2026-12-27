@@ -171,6 +171,7 @@ def build_email_attachment_package(
             "text": (
                 f"Source={source_path.name}; message_index={message_index}; attachment_index={attachment_index}; "
                 f"filename={part.get_filename() or ''}; size={size}; sha256={hashes['sha256']}; citation_id={citation_id}"
+                + (f"; {provenance['incomplete_note_ko']}" if provenance.get("incomplete") else "")
             ),
             "redacts_full_path": True,
         },

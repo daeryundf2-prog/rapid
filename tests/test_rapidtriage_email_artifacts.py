@@ -31,7 +31,7 @@ class RapidTriageEmailArtifactsTests(unittest.TestCase):
             payload = json.loads(output.read_text(encoding="utf-8"))
             self.assertEqual(payload["kind"], "email")
             artifact_types = {artifact["artifact_type"] for artifact in payload["artifacts"]}
-            self.assertEqual(artifact_types, {"email-message", "email-mailbox", "email-container-inventory"})
+            self.assertEqual(artifact_types, {"email-message", "email-mailbox", "email-container-inventory", "collection-error"})
             containers = [artifact for artifact in payload["artifacts"] if artifact["artifact_type"] == "email-container-inventory"]
             self.assertEqual(sorted(Path(item["path"]).name for item in containers), ["archive.pst", "offline.ost"])
             messages = [artifact for artifact in payload["artifacts"] if artifact["artifact_type"] == "email-message"]

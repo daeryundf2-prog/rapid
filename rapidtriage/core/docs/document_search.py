@@ -8,6 +8,7 @@ from collections.abc import Callable, Iterator, Mapping, Sequence
 from pathlib import Path
 
 from .. import collection_index
+from ..collector_errors import failed_read_reason, is_recycle_record
 from ..doc_text import DocumentText
 from ..files import file_time_origin_for_input_kind, is_tool_output_dir
 from ..input_root import InputRoot, resolve_input_root
@@ -117,7 +118,7 @@ def _scan_candidates(
                         if limit and len(candidates) >= limit:
                             return candidates
                 continue
-            if suffix in MAILBOX_SUFFIXES and not change_reason:
+            if suffix in MAILBOX_SUFFIXES and stat.st_size and not change_reason and not is_recycle_record(path):
                 unreadable = mailbox_scan.unreadable_count
                 for candidate in mailbox_scan.candidates(path, archives.mailboxes):
                     candidates.append(candidate)
@@ -194,7 +195,7 @@ def _extract_candidate_text(candidate: DocumentCandidate, archives: ContainerDoc
         reason = ("changed-during-collection" if isinstance(exc, collection_index.ChangedDuringCollectionError)
                   else "text-extraction-failed")
         return (
-            DocumentText("", status="error", reason=f"{type(exc).__name__}: {exc}"),
+            DocumentText("", status="error", reason=failed_read_reason(candidate.path, exc)),
             f"{type(exc).__name__}: {exc}",
             document_extraction_error(candidate, reason, exc, recoverable=True),
         )

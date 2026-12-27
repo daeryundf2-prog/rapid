@@ -13,6 +13,7 @@ that a naive ``rglob`` never terminates. ``iter_files_no_links``:
 * never yields a symlinked file, nor a file whose reparse tag is a *name
   surrogate* (a link); data-carrying reparse files (WOF-compressed, dedup,
   cloud placeholders) are still yielded because they are real file content;
+* notes a folder that cannot be listed with :func:`note_unopened_folder`;
 * counts what it skipped in ``WalkStats`` (``skipped_links``, ``pruned_dirs``,
   ``unreadable_dirs``) so callers can report it;
 * calls ``check_cancel`` every ``every`` walked directory entries, files or
@@ -31,6 +32,9 @@ import stat
 from collections.abc import Callable, Iterator
 from dataclasses import dataclass
 from pathlib import Path
+
+from .collection_scope import current_scope
+from .local_paths import lexically_within
 
 FILE_ATTRIBUTE_REPARSE_POINT = 0x400
 # Reparse tags with this bit set are name surrogates (junctions, symlinks).
@@ -88,6 +92,54 @@ def info_is_link(info: os.stat_result) -> bool:
         return False
     tag = int(getattr(info, "st_reparse_tag", 0) or 0)
     return tag == 0 or bool(tag & REPARSE_TAG_NAME_SURROGATE) or stat.S_ISDIR(info.st_mode)
+
+
+_SYSTEM_ONLY_FOLDERS = ("system volume information", "windows/system32/logfiles/wmi/rtbackup", "windows/csc", "windows/csc/v2.0.6")
+"""WHY: evidence: Windows gives these folders of a volume to its SYSTEM account alone (restore points, event trace backups,
+offline files), so an administrator is refused on every sound volume: 754 folders refused a standard user of one Windows 11
+PC, these among them. https://helgeklein.com/blog/windows-offline-files-problems-and-solutions"""
+
+
+def is_system_only_folder(folder: str | os.PathLike[str]) -> bool:
+    """Whether Windows refuses ``folder``, seen from the root of a mounted volume, to every user."""
+    path = os.path.abspath(folder)
+    folded = path.replace("\\", "/").casefold()
+    return any(folded.endswith(f"/{name}") and os.path.ismount(path[: -len(name)]) for name in _SYSTEM_ONLY_FOLDERS)
+
+
+def unopened_reason(folder: str | os.PathLike[str], exc: OSError) -> str | None:
+    """Why the files below ``folder`` were not seen; ``None`` when nothing was: it is a link, no folder, or gone."""
+    if isinstance(exc, NotADirectoryError):
+        return None
+    try:
+        if lstat_is_link(folder):
+            return None
+    except OSError:
+        pass
+    if isinstance(exc, FileNotFoundError):
+        from .extraction_failures.stage_files import extended_length_path
+
+        return "경로가 너무 길어 열지 못함" if os.path.isdir(extended_length_path(os.fspath(folder))) else None
+    return "열 권한이 없음" if isinstance(exc, PermissionError) else "폴더를 읽는 중 오류가 남"
+
+
+def note_unopened_folder(folder: str | os.PathLike[str], exc: OSError) -> str | None:
+    """Keep ``folder`` for the run whose evidence is being walked; the reason as :func:`unopened_reason` gives it."""
+    reason, scope = unopened_reason(folder, exc), current_scope()
+    if reason and scope is not None:
+        with scope.lock:
+            scope.unopened_folders.setdefault(os.path.abspath(folder), reason)
+    return reason
+
+
+def unopened_below(root: str | os.PathLike[str]) -> int:
+    """How many folders below ``root`` this run could not list, without those that Windows refuses to everyone."""
+    scope, base = current_scope(), os.path.abspath(root)
+    if scope is None:
+        return 0
+    with scope.lock:
+        folders = list(scope.unopened_folders)
+    return sum(1 for folder in folders if lexically_within(folder, base) and not is_system_only_folder(folder))
 
 
 class RootLinkGuard:
@@ -189,7 +241,8 @@ def iter_files_no_links(
         try:
             with list_directory(current) as iterator:
                 entries = sorted(iterator, key=lambda item: item.name)
-        except OSError:
+        except OSError as exc:
+            note_unopened_folder(current, exc)
             stats.unreadable_dirs += 1
             continue
         for entry in entries:

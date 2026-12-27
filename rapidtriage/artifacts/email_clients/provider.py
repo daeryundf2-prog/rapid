@@ -10,8 +10,16 @@ from collections.abc import Callable, Iterable, Iterator
 from dataclasses import dataclass, field
 from pathlib import Path
 
+from ...core.mail_decoding import headers_end
 from ...core.models import ArtifactRecord
-from .._coverage import isolated_rows, unreadable_path_record
+from ...core.unread_evidence import note_damaged_start
+from .._coverage import (
+    cut_source_rows,
+    incomplete_mail_note,
+    isolated_rows,
+    unread_page_rows,
+    unreadable_path_record,
+)
 from ..email_pst import (
     HEADER_POLICY,
     base_details,
@@ -78,6 +86,16 @@ from .readers import (
 )
 
 # --- provider -----------------------------------------------------------------------------------
+
+
+_CAP_TEXT = {
+    "profile-mbox-byte-cap": "메일함 전체 크기",
+    "mbox-read-cap": "메일함 파일 크기",
+    "message-cap": "메일 수",
+    "sqlite-row-cap": "데이터베이스 행 수",
+    "ese-row-count-cap": "데이터베이스 행 수",
+    "ese-size-cap": "데이터베이스 파일 크기",
+}
 
 
 @dataclass
@@ -156,7 +174,8 @@ class EmailClientsProvider:
         yield from run.rows
         yield from run.errors
         if run.capped:
-            self.collection_notes.append(f"{CLIENT_LABELS_KO[run.client]}({run.user}): 상한 도달 — {', '.join(run.capped)}")
+            limits = ", ".join(dict.fromkeys(_CAP_TEXT[reason.partition(":")[0]] for reason in run.capped))
+            self.collection_notes.append(f"{CLIENT_LABELS_KO[run.client]}({run.user})의 자료를 상한까지만 읽어 나머지는 결과에 없습니다({limits}).")
 
     # -- shared ------------------------------------------------------------------------------
 
@@ -234,23 +253,41 @@ class EmailClientsProvider:
         base = base_details(source_path=store, source_sha256=source_sha256, source_format=source_format,
                             recovery_method=recovery_method, parser_version=PARSER_VERSION)
         base.update(self._attribution(run, account=account, store=store, recovery_method=recovery_method))
-        base.update({"source_offset": offset, "source_index": index, "message_truncated": truncated})
+        base.update({"source_offset": offset, "source_index": index, **({"message_bytes_truncated": True} if truncated else {})})
         records = message_records(message, base=base)
         message_id = normalize_message_id(message.get("message_id"))
         if message_id:
             run.message_ids.add(message_id)
         return records
 
+    def _note_cut_end(self, run: _ClientRun, path: Path, records: list[ArtifactRecord], *, whole_headers: bool = True) -> None:
+        """Name ``path`` when the last message in it stops before its end, and how many others do."""
+        messages = [record for record in records if record.artifact_type == "email-message"]
+        last = messages[-1] if messages else None
+        cut = last is not None and (bool(last.details.get("message_incomplete")) or not whole_headers)
+        if others := sum(bool(record.details.get("message_incomplete")) for record in messages) - bool(cut and last.details.get("message_incomplete")):
+            self.collection_notes.append(incomplete_mail_note(path, others))
+        if cut:
+            run.errors.extend(
+                cut_source_rows(
+                    self.name,
+                    path,
+                    f"{CLIENT_LABELS_KO[run.client]}의 {path.name} 파일은 마지막 메일이 중간에서 끝납니다. 파일이 잘린 것으로 보이며, "
+                    "그 뒤에 있던 본문, 첨부, 메일은 결과에 없습니다. 마지막 메일의 첨부 크기와 해시는 남아 있는 부분의 값입니다.",
+                )
+            )
+
     # -- Thunderbird ---------------------------------------------------------------------------
 
     def _thunderbird(self, run: _ClientRun) -> _ClientRun:
         profile = run.root
-        version = ""
+        run.extra["client_version"] = ""
         compat = profile / "compatibility.ini"
         if compat.is_file():
-            match = re.search(r"^LastVersion=([^\r\n_]+)", _read_text(compat, 64 * 1024), re.MULTILINE)
-            version = match.group(1) if match else ""
-        run.extra["client_version"] = version
+            def read_version() -> None:
+                match = re.search(r"^LastVersion=([^\r\n_]+)", _read_text(compat, 64 * 1024), re.MULTILINE)
+                run.extra["client_version"] = match.group(1) if match else ""
+            self._guarded(run, compat, "compatibility-ini", read_version)
         run.extra["credential_store_files"] = _presence(profile, CREDENTIAL_STORE_FILES)
         accounts: list[dict[str, object]] = []
         prefs = profile / "prefs.js"
@@ -323,6 +360,8 @@ class EmailClientsProvider:
             record.details["source_sha256"] = sha256
             record.details["source_sha256_status"] = "full-file" if sha256 else "not-computed-partial-read"
             self._add(run, record)
+        if complete:
+            self._note_cut_end(run, path, produced, whole_headers=not parsed or headers_end(raw))
         run.folders.append({"folder": folder, "account": account, "path": str(path), "bytes": size, "messages": parsed,
                             "msf_present": path.with_name(path.name + ".msf").is_file(), "complete": complete})
 
@@ -563,6 +602,8 @@ class EmailClientsProvider:
                                     recovery_method="eml-parse", offset=0, index=0, truncated=truncated, source_sha256=sha256):
             record.details["source_size"] = size
             self._add(run, record)
+            if not truncated:
+                self._note_cut_end(run, path, [record])
 
     def _oeaccount(self, run: _ClientRun, path: Path, account: str) -> None:
         text = _read_text(path, 1024 * 1024)
@@ -633,6 +674,7 @@ class EmailClientsProvider:
                     "ese_unreadable_page_count": len({number for number, _reason in database.page_failures} - database.damaged_pages),
                     "ese_damaged_page_count": len(database.damaged_pages),
                     "ese_unchecked_page_count": len(database.unchecked_pages),
+                    "ese_cut_page_count": database.cut_page_count,
                 }
             except Exception as exc:  # the ESE decoder is bounded but a crafted file may still fail
                 decode_status = "decode-failed"
@@ -665,6 +707,10 @@ class EmailClientsProvider:
             "timestamp_source": "none-store-row",
         }
         self._add(run, ArtifactRecord(self.name, "email-client-store", str(path), True, details))
+        if not signature_ok:
+            note_damaged_start(path)
+        unreadable, cut, damaged = (int(str(page_states.get(f"ese_{state}_page_count") or 0)) for state in ("unreadable", "cut", "damaged"))
+        run.errors.extend(unread_page_rows(self.name, path, unreadable, cut_pages=cut, damaged_pages=damaged))
         run.sources.append({"path": str(path), "format": "ese-store", "status": decode_status})
 
     # -- profile row ----------------------------------------------------------------------------

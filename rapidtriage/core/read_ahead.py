@@ -16,6 +16,7 @@ from itertools import islice
 from typing import TypeVar
 
 from .provider_progress import adopt_stage, current_stage
+from .unread_evidence import adopt, current_watch
 
 READERS = 8
 BATCH_ROWS = 16
@@ -42,10 +43,12 @@ def read_ahead(
     """
     source = iter(rows)
     stage = current_stage()
+    watch = current_watch()
     pending: deque[Future[list[tuple[Row, Read]]]] = deque()
 
     def read_batch(batch: list[Row]) -> list[tuple[Row, Read]]:
-        return [(row, read(row)) for row in batch]
+        with adopt(watch):
+            return [(row, read(row)) for row in batch]
 
     with ThreadPoolExecutor(READERS, thread_name_prefix="rapidtriage-read-ahead") as pool:
 

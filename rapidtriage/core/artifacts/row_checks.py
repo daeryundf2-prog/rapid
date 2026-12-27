@@ -8,7 +8,12 @@ from collections.abc import Iterator, Mapping
 from pathlib import Path
 
 from .. import collection_index
-from ..collector_errors import NEXT_ACTIONS_KO, classify_row_parser_error
+from ..collector_errors import (
+    NEXT_ACTIONS_KO,
+    REASON_LABELS_KO,
+    UNREAD_REASONS,
+    classify_row_parser_error,
+)
 
 
 def observe_skipped_row(row: object, skip_reasons: Counter[str]) -> None:
@@ -53,7 +58,7 @@ def observe_parser_error_row(row: object, parser_errors: list[dict[str, object]]
         absorbing["truncated_row_errors"] = int(absorbing.get("truncated_row_errors") or 0) + 1
         by_reason = absorbing.setdefault("truncated_row_error_reasons", {})
         by_reason[reason] = int(by_reason.get(reason) or 0) + 1
-    return details.get("collection_status") == UNREADABLE_PARTIAL_STATUS
+    return details.get("collection_status") == UNREADABLE_PARTIAL_STATUS or reason in UNREAD_REASONS
 
 
 def count_parser_errors(parser_errors: list[dict[str, object]]) -> int:
@@ -67,38 +72,75 @@ def skipped_row_summary(skip_reasons: Counter[str]) -> dict[str, object]:
 
 
 MAX_COVERAGE_NOTES = 10
+REGISTRY_CONTEXT_KEYS = (
+    "computer_name",
+    "os_version",
+    "current_control_set",
+    "last_shutdown_at",
+    "timezone",
+    "transaction_log_disclosures",
+    "cap_disclosure",
+)
+
+
+def registry_context_of(row: Mapping[str, object]) -> dict[str, object]:
+    """The facts of the ``registry-summary`` row that the report states."""
+    details = row.get("details")
+    return {key: details[key] for key in REGISTRY_CONTEXT_KEYS if details.get(key)} if isinstance(details, Mapping) else {}
 
 
 class CoverageNotes:
-    """``reason_ko`` of the rows that say a source was not read, or not read whole, for the step's notes."""
+    """``reason_ko`` of the rows that say a source was not read, or not read whole, for the step's notes.
+
+    ``registry_context``: provenance: the summary row comes last, behind the first rows that the output file repeats."""
 
     def __init__(self) -> None:
+        self.registry_context: dict[str, object] = {}
         self._notes: list[str] = []
         self._unlisted = 0
 
     def observe(self, row: object) -> None:
-        if not isinstance(row, dict) or row.get("artifact_type") != "collection-error":
+        if not isinstance(row, dict):
             return
+        if row.get("artifact_type") == "registry-summary":
+            self.registry_context = registry_context_of(row)
         details = row.get("details")
+        if row.get("artifact_type") != "collection-error" and not (
+            isinstance(details, dict)
+            and (details.get("collection_status") == UNREADABLE_PARTIAL_STATUS or details.get("parser_error") is True)
+        ):
+            return
         reason = details.get("reason_ko") if isinstance(details, dict) else None
+        if not reason and isinstance(details, dict) and details.get("parser_error") is True:
+            reason = f"{REASON_LABELS_KO[classify_row_parser_error(details)]}."
         if not reason:
             return
+        self._add(row.get("path"), str(reason))
+
+    def stopped(self, error: Mapping[str, object]) -> None:
+        """Name the file at which a collector gave up; ``error`` is its entry in ``parser_errors``."""
+        if path := error.get("path"):
+            self._add(path, f"{REASON_LABELS_KO[str(error['reason'])]}.")
+
+    def _add(self, path: object, reason: str) -> None:
         if len(self._notes) < MAX_COVERAGE_NOTES:
-            self._notes.append(f"{row.get('path')} — {reason}")
+            self._notes.append(f"{path} — {reason}")
         else:
             self._unlisted += 1
 
     def notes(self) -> list[str]:
         if not self._unlisted:
             return list(self._notes)
-        return [*self._notes, f"읽지 못했거나 일부만 읽은 항목이 {self._unlisted}건 더 있습니다. collection-error 행에서 확인하세요."]
+        return [*self._notes, f"읽지 못했거나 일부만 읽은 항목이 {self._unlisted}건 더 있습니다. 산출물 목록에서 확인하세요."]
 
 
 def collector_disclosure(collector: object, coverage: CoverageNotes) -> dict[str, object]:
     """Provider self-disclosure set during ``collect()`` (parser-quality r1).
 
     ``collection_notes`` (Korean reasons, e.g. why a provider found nothing),
-    ``export_roots`` / ``acquisition_roots`` (recognized export signatures)
+    ``export_roots`` / ``acquisition_roots`` (recognized export signatures),
+    ``opened_in_passing`` (files another collector needs that could not be read),
+    ``registry_context`` (what the report states of the registry)
     and a row-level ``skipped`` status (missing dependency) surface in the
     kind summary so a 0-row provider explains itself.
     """
@@ -107,6 +149,10 @@ def collector_disclosure(collector: object, coverage: CoverageNotes) -> dict[str
         value = getattr(collector, key, None)
         if isinstance(value, (list, tuple)) and value:
             disclosure[key] = [str(item) for item in value]
+    if unread := getattr(collector, "opened_in_passing", None):
+        disclosure["opened_in_passing"] = list(unread)
+    if coverage.registry_context:
+        disclosure["registry_context"] = coverage.registry_context
     if notes := coverage.notes():
         disclosure["collection_notes"] = [*disclosure.get("collection_notes", []), *notes]
     return disclosure

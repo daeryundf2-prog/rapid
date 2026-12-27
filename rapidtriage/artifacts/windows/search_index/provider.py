@@ -7,6 +7,8 @@ from collections.abc import Iterable, Sequence
 from pathlib import Path
 
 from ....core.models import ArtifactRecord
+from ....core.unread_evidence import note_damaged_start
+from ..._coverage import unread_page_rows
 from ..._export_rows import ExportRows
 from ..._shared import SNAPSHOT_MEMORY_LIMIT, hashed_source_or_refusal, mapping_field
 from ..._walk import iter_evidence_paths
@@ -47,8 +49,12 @@ class WindowsSearchIndexProvider:
         """Rows of one index: its decoded items, or string candidates when its table cannot be decoded."""
         records, summary = search_index_rows(path, mapping_field(inventory.details, "source_hashes"))
         inventory.details["index_read"] = summary
-        self.collection_notes.extend(search_index_notes(path, summary))
         from_edb = inventory.artifact_type != "windows-search-db"
+        self.collection_notes.extend(search_index_notes(path, summary))
+        if from_edb and not mapping_field(inventory.details, "ese_header").get("signature_valid") or mapping_field(inventory.details, "sqlite_schema_inventory").get("open_status") == "not-sqlite-header":
+            note_damaged_start(path)
+        unreadable, cut, damaged = (int(str(summary[f"{state}_pages"])) for state in ("unreadable", "cut", "damaged"))
+        records.extend(unread_page_rows(self.name, path, unreadable, cut_pages=cut, damaged_pages=damaged))
         if summary["table_decoded"]:
             if from_edb:
                 state_decoded_rows(inventory.details)

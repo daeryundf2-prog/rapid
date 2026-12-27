@@ -17,8 +17,9 @@ from typing import BinaryIO
 
 from ..collection_scope import current_scope, evidence_scratch
 from ..e01_lazy import lazy_requested
-from ..link_safe_walk import info_is_link
+from ..link_safe_walk import info_is_link, note_unopened_folder
 from ..memory_file import MemoryFile
+from ..unread_evidence import note_opened, note_unread
 from .checked_read import (
     CHANGED_DURING_COLLECTION,
     HEAD_BYTES,
@@ -198,6 +199,7 @@ def head_first_stream(path: Path, open_file: Callable[[], BinaryIO]) -> BinaryIO
     when the index holds no usable head for it."""
     index, record = _content(path)
     if record is None or record.head_error is not None:
+        note_opened(path)
         return None
     validate_content(path)
     head = index.prefix(record, record.length)
@@ -358,15 +360,19 @@ def open_content(path: Path):
             yield stream
         return
     physical, expected = read_expectation(path)
-    if expected is None:
-        with Path(physical).open("rb") as stream:
-            yield stream
-        return
     try:
+        if expected is None:
+            with Path(physical).open("rb") as stream:
+                yield stream
+            return
         with checked_open(physical, expected) as stream:
             yield stream
     except ChangedDuringCollectionError:
         note_changed(path)
+        raise
+    except OSError as exc:
+        if exc.filename in (None, os.fspath(physical)):
+            note_unread(path, exc)
         raise
 
 
@@ -450,10 +456,17 @@ def read_current_head(path: Path, size: int) -> bytes:
         return handle.read(size)
 
 
+def head_unread(path: Path) -> bool:
+    """Whether the start of an evidence file could not be read when the evidence was listed; ``True`` also when it was not listed."""
+    _index, record = _content(path)
+    return record is None or (record.head_error is not None and record.head_error != CHANGED_DURING_COLLECTION)
+
+
 def magic_head(path: Path) -> bytes | None:
     index, record = _content(path)
     validate_content(path)
     if record is None or record.head_error is not None:
+        note_opened(path)
         return None
     return index.prefix(record, record.length)
 
@@ -544,14 +557,18 @@ def scandir(directory: Path):
     return nullcontext(entries)
 
 
+def _note_unopened(exc: OSError) -> None:
+    note_unopened_folder(exc.filename, exc)
+
+
 def document_walk(root: Path):
     index = index_for(root)
     if index is None:
-        yield from os.walk(root)
+        yield from os.walk(root, onerror=_note_unopened)
         return
     if index.directory_key(root) not in index.directories:
         if _can_list_live(index, root):
-            for directory, dirs, names in os.walk(root):
+            for directory, dirs, names in os.walk(root, onerror=_note_unopened):
                 # os.walk can follow Windows junctions even with followlinks=False.
                 yield directory, dirs, names
                 dirs[:] = [name for name in dirs if _can_list_live(index, Path(directory) / name)]

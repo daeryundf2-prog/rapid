@@ -29,7 +29,9 @@ from ..e01_native import (
     native_partition_table,
     ntfs_engine_choice,
 )
+from ..e01_native.extraction import check_start
 from ..e01_native.media import contiguous_raw_parts
+from ..e01_native.partitions import select_native_partition
 from .contract import DiskImageExtractionError
 
 
@@ -56,6 +58,21 @@ def native_raw_filesystems(image_paths: Sequence[Path]) -> list[str]:
         return []
     found = [str(row["filesystem_guess"]) for row in partitions if row.get("filesystem_verified")]
     return [name for name in found if name in WALKED_FILESYSTEMS or ntfs_engine_choice()[0] is not None]
+
+
+def damaged_start(image_paths: Sequence[Path], requested_sector: int | None) -> e01_native.DamagedImageError | None:
+    """Why no file system of the image can be read, when the first sector of the image or of the partition is empty."""
+    try:
+        with contextlib.closing(e01_native.RawMediaHandle(*contiguous_raw_parts(image_paths))) as handle:
+            partitions, sector_size = native_partition_table(handle)
+            identify_partition_filesystems(handle, partitions)
+            start = select_native_partition(partitions, preferred_start_sector=requested_sector)
+            check_start(handle, sector_size, start, (start or 0) * sector_size)
+    except e01_native.DamagedImageError as exc:
+        return exc
+    except (OSError, ValueError):
+        return None
+    return None
 
 
 def is_readable_disc(image_paths: Sequence[Path]) -> bool:
