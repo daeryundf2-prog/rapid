@@ -39,10 +39,10 @@ CASES = {
             "rows": [
                 camera(exif_offset_time_original="+09:00", source_file_mtime="2026-01-01T00:00:00Z"),
                 listed(PHOTO, fs_modified_at="2024-03-01T01:05:00Z"),
-                # FAT keeps the clock of the camera without a zone: five minutes later on the same clock.
+                # WHY: FAT keeps the clock of the camera without a zone: this is five minutes later on the same clock.
                 camera("IMG_0002.JPG"),
                 listed(f"{PICTURES}\\IMG_0002.JPG", fs_modified_at="2024-03-01T10:05:00", fs_timezone="local-unknown"),
-                # The time of the copy alone says nothing of the evidence.
+                # WHY: the time of the copy alone says nothing about when the evidence was saved.
                 camera("IMG_0003.JPG", source_file_mtime="2026-01-01T00:00:00Z"),
             ],
             "flagged": [],

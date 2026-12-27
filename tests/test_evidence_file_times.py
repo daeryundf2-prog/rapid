@@ -29,7 +29,7 @@ KEY = "details.source_file_mtime"
 def test_a_list_shows_and_sorts_by_the_time_of_the_evidence_and_marks_the_rest(tmp_path: Path) -> None:
     evidence, output = tmp_path.resolve() / "evidence", tmp_path / "out"
     evidence.mkdir()
-    # The copies were written in the order a, b, c, d; the evidence says b is newer than a, keeps no zone for c and nothing for d.
+    # WHY: the timestamps of the copies give the order a, b, c, d; the evidence has b newer than a, no zone for c, nothing for d.
     for number, name in enumerate("abcd"):
         with zipfile.ZipFile(evidence / f"{name}.zip", "w") as handle:
             handle.writestr("note.txt", name)

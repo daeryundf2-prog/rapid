@@ -165,7 +165,7 @@ class NonStorageHid(Rule):
         # Amcache InventoryDevicePnp rows carry ``first_install_date`` / ``install_date``.
         moment = row.time("first_install_at", "install_at", "first_install_date", "install_date")
         if moment is None and not row.text("timestamp_source").endswith("_modified_at"):
-            # WHY: that one is the time of the log file, which for an extracted log can be the time of the analysis.
+            # WHY: that timestamp is of the log file; for a log copied out of an image it can be the time of the analysis.
             moment = row.time("timestamp")
         minute = moment.replace(second=0, microsecond=0) if moment is not None else None
         if minute is not None:

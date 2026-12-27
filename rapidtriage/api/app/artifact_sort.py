@@ -471,7 +471,7 @@ def _scan(
     ``record_limit`` stops before record ``record_limit`` (rows past it, e.g.
     a running analysis' unflushed tail, are not indexed).
     """
-    # WHY: the native scan reads the stored value; an order by the file time follows the time the rows show.
+    # WHY: the native scan sorts by the stored bytes of a row, but the file time a row shows comes from the case DB.
     native = native_scanner() if file_times is None else None
     if native is not None:
         from .artifact_sort_native import scan

@@ -65,8 +65,8 @@ CANCEL_CHECK_EVERY = 2_000
 # Files rows folded into the shared file-listing context (paths/folders/names). Beyond it the
 # listing is treated as unknown (``file_missing`` -> None) instead of growing without bound.
 FILES_CONTEXT_MAX_ROWS = 1_000_000
-# Modification times the evidence keeps, for the rules that compare them (``base.evidence_file_time``): only the kinds of
-# files those rules read, inside the same row cap.
+# WHY: only the kinds of files whose time in the evidence a rule compares (``base.evidence_file_time``) are kept, because
+# the listing can hold as many rows as the cap allows.
 COMPARED_MTIME_EXTENSIONS = ZIP_FAMILY_EXTENSIONS | {
     "doc", "docx", "docm", "dot", "dotx", "xls", "xlsx", "xlsm", "ppt", "pptx", "pptm", "hwp", "hwpx", "pdf", "odt", "ods", "odp", "rtf",
     "jpg", "jpeg", "jpe", "png", "gif", "bmp", "tif", "tiff", "webp", "heic", "heif", "dng", "cr2", "nef", "arw", "psd", "psb",

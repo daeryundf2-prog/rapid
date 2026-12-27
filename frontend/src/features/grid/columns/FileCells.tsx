@@ -25,7 +25,6 @@ export function modifiedCell(row: GridRow, text: string): ReactNode {
   return <span className="grid-cell-text">{cellTime(text)}</span>;
 }
 
-/** A time that is only that of the copy, said in the cell itself. */
 export function copyTimeCell(text: string): ReactNode {
   return (
     <span className="grid-cell-text grid-cell-copytime" data-testid="files-copy-time" title={COPY_TIME_TITLE}>

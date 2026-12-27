@@ -93,7 +93,7 @@ CASES = {
                 shortcut(r"E:\brochure.zip", "removable"),
                 usb_device("2024-05-04T09:00:00+00:00"),
                 listed("payroll.zip", "2024-05-01T09:00:00+00:00"),
-                # The copy was written just before the stick arrived, the archive of the evidence not: nothing says when.
+                # WHY: only the copy was written just before the stick arrived; no timestamp of the evidence says when.
                 archive("copied.zip", encrypted=2, mtime="2024-05-04T08:00:00+00:00"),
             ],
             "flagged": [],
@@ -190,7 +190,6 @@ CASES = {
                     sample_entries=[{"name": "a.txt", "last_modified": "2023-03-10T12:00:00", "timezone": "local-unknown"}],
                 ),
                 listed("evidence.zip", "2023-03-10T03:00:00+00:00"),
-                # A copy older than its entries, without a time of the evidence.
                 archive("copy.zip", mtime="2020-01-01T00:00:00+00:00", sample_entries=[{"name": "a.txt", "last_modified": "2023-03-10T12:00:00"}]),
             ],
             "flagged": [],

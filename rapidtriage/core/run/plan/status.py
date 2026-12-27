@@ -202,7 +202,7 @@ def settled_run_plan(summary: Mapping[str, object]) -> dict[str, object] | None:
     return settled
 
 
-# Reasons the listing leaves a folder or file out because it could not be read.
+# WHY: these count what the walk of the evidence could not open; those files are in no list at all.
 UNREAD_REASONS = frozenset({"directory-unreadable", "stat-error"})
 
 

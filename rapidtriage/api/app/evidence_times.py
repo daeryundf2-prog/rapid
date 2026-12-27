@@ -60,7 +60,7 @@ class EvidenceFileTimes:
             known: dict[str, str] = {}
 
             def recorded(path: str) -> str:
-                # WHY: the pictures inside one archive are neighbouring rows of the same file.
+                # WHY: the pictures inside one ZIP are neighbouring rows of the same file, so the last answer is enough.
                 if path not in known:
                     known.clear()
                     found = connection.execute(
@@ -101,5 +101,5 @@ def show_evidence_file_times(response: Mapping[str, object], times: EvidenceFile
                 if isinstance(page, dict) and isinstance(page.get("artifacts"), list):
                     page["artifacts"] = [change(row) if isinstance(row, dict) else row for row in page["artifacts"]]
     except sqlite3.Error as exc:
-        # The rows keep the time of the file that was read, which the console marks as that.
+        # WHY: without the case DB the rows keep the timestamp of the file that was read, which the console marks as that.
         LOGGER.warning("recorded file times not read from %s: %s", times.database, exc)

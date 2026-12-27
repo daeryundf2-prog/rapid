@@ -30,7 +30,6 @@ SILENT_STEP = "silent-failure-detector"
 FINISHED_STATUSES = frozenset({"completed", "reused", "ok"})
 _NOT_RUN = frozenset({"skipped", "cancelled", "queued"})
 _PLAN_NOTE = re.compile(r".+ (?:건너뜀|취소|일부 완료): ")
-# WHY: these count what the walk of the evidence could not open; those files are in no list at all.
 _CAP_MESSAGE = "상한/절단 적용"
 _CHECK_MESSAGE = "누락 위험 점검"
 _ACTORS = {"cli": "명령줄"}
