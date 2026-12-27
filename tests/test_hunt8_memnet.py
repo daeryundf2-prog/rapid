@@ -249,8 +249,8 @@ class TextFeedLineTests(unittest.TestCase):
                 self.assertEqual(matched_on("domain", name), "exact")
         self.assertEqual(matched_on("url", "https://evil.example/a#frag"), "exact")
         self.assertIsNone(matched_on("ip", "0.0.0.0"))
-        self.assertEqual((source["indicator_count"], source["skipped_value_count"]), (5, 3))
-        self.assertEqual(source["skipped_value_samples"], ["not", "a", "host"])
+        self.assertEqual((source["indicator_count"], source["skipped_value_count"]), (5, 1))
+        self.assertEqual(source["skipped_value_samples"], ["not"])
 
 
 class DuplicateFeedValueTests(unittest.TestCase):

@@ -1325,6 +1325,10 @@
   `172.16.0.0/12` and `192.168.0.0/16` that FireHOL level1 lists next to attacker networks, or `0.0.0.0/0`) is
   not loaded and is counted in the feed source's `skipped_range_count` with samples and a note, and a range never
   matches a non-global address. Every private address of the evidence was a high-severity TI hit.
+- A text TI feed line gives one value, its first word (a hosts-file line its names); a `;` or `//` comment is
+  dropped like a `#` comment, and other text after the value is counted in `ignored_text_count` with samples.
+  Every word was loaded, so `paypal.com` of `phish-login.example ; impersonates paypal.com` became a malicious
+  feed domain and a high-severity TI hit.
 - What is not known is no longer shown as known. Event records of a log with a damaged file signature are
   `활성 여부 미상` in the timeline and the report, not recovered or inactive records. The viewer shows a file
   with a very long path with the times of the evidence, not with the time its copy was recovered. A deleted

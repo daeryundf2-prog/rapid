@@ -90,5 +90,33 @@ class TextFeedRangeTests(unittest.TestCase):
         self.assertEqual(lookup_ti_enrichment({"type": "ip", "value": "45.33.32.156"}, feeds)["classification"], "c2")
 
 
+class TextFeedCommentTests(unittest.TestCase):
+    """R-3b: only the first word of a text feed line is a value; the words after it are a comment, counted."""
+
+    def test_words_after_the_value_are_not_loaded(self) -> None:
+        from rapidtriage.core.indicators.ti_feeds import (
+            load_ti_feeds,
+            lookup_ti_enrichment,
+        )
+
+        with tempfile.TemporaryDirectory() as tmp:
+            feed = Path(tmp) / "list.txt"
+            feed.write_text(
+                "; Spamhaus DROP List 2024/03/01\n45.33.32.0/24 ; SBL256894\nphish-login.example ; impersonates paypal.com\n"
+                "c2.example impersonates microsoft.com // seen 2024\n0.0.0.0 sink-a.example sink-b.example\n"
+            )
+            feeds, (source,) = load_ti_feeds([feed])
+        self.assertEqual(
+            sorted(feeds),
+            [("cidr", "45.33.32.0/24"), ("domain", "c2.example"), ("domain", "phish-login.example"),
+             ("domain", "sink-a.example"), ("domain", "sink-b.example")],
+        )
+        for kind, value in (("domain", "paypal.com"), ("url", "https://paypal.com/signin"), ("domain", "microsoft.com")):
+            with self.subTest(value=value):
+                self.assertIsNone(lookup_ti_enrichment({"type": kind, "value": value}, feeds))
+        self.assertEqual((source["skipped_value_count"], source["ignored_text_count"]), (0, 1))
+        self.assertEqual(source["ignored_text_samples"], ["impersonates microsoft.com"])
+
+
 if __name__ == "__main__":
     unittest.main()

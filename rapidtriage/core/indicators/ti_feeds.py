@@ -38,11 +38,13 @@ def load_ti_feeds(paths: Sequence[Path]) -> tuple[dict[tuple[str, str], dict[str
             raise IndicatorSummaryError(f"TI feed not found: {resolved}")
         if resolved.suffix.lower() == ".json":
             rows, metadata = read_ti_json_with_metadata(resolved)
+            ignored_texts = []
         elif resolved.suffix.lower() == ".csv":
             rows = read_ti_csv(resolved)
             metadata = {}
+            ignored_texts = []
         else:
-            rows = read_ti_text(resolved)
+            rows, ignored_texts = read_ti_text(resolved)
             metadata = {}
         feed_source = {
             "path": str(resolved),
@@ -56,6 +58,8 @@ def load_ti_feeds(paths: Sequence[Path]) -> tuple[dict[tuple[str, str], dict[str
             "skipped_value_samples": [],
             "skipped_range_count": 0,
             "skipped_range_samples": [],
+            "ignored_text_count": len(ignored_texts),
+            "ignored_text_samples": [text[:200] for text in ignored_texts[:5]],
             "local_only": True,
             "commercial_gap_ids": [IOC_TI_GAP_ID],
             "validation_status": "analyst-feed-provenance-review-required",
@@ -169,22 +173,32 @@ def read_ti_csv(path: Path) -> list[dict[str, object]]:
         return [dict(row) for row in csv.DictReader(handle)]
 
 
-# WHY: format: a comment starts at "#" at the start of a line or after a space ("c2.example # cobalt strike");
-# a "#" inside a value is a URL fragment.
-TEXT_FEED_COMMENT_RE = re.compile(r"(?:^|\s)#.*$")
+# WHY: format: a comment starts at "#" (most lists), ";" (Spamhaus DROP/EDROP) or "//" at the start of a line or after
+# a space ("c2.example # cobalt strike", "1.10.16.0/20 ; SBL256894"); inside a value "#" is a URL fragment.
+TEXT_FEED_COMMENT_RE = re.compile(r"(?:^|\s)(?:#|;|//).*$")
 # WHY: format: a hosts-file blocklist line is "0.0.0.0 name [name ...]"; the sink address is not the indicator.
 HOSTS_FILE_SINK_ADDRESSES = frozenset({"0.0.0.0", "127.0.0.1", "::", "::1"})
 
 
-def read_ti_text(path: Path) -> list[dict[str, object]]:
-    """One row per value of a text feed: each word of a line without its comment, the names of a hosts-file line."""
+def read_ti_text(path: Path) -> tuple[list[dict[str, object]], list[str]]:
+    """Rows of a text feed (the first word of a line without its comment, the names of a hosts-file line) and the
+    text after that first word of each line, which is read as a comment."""
     rows = []
+    ignored: list[str] = []
     for line in path.read_text(encoding="utf-8-sig", errors="replace").splitlines():
-        words = TEXT_FEED_COMMENT_RE.sub("", line).split()
+        text = TEXT_FEED_COMMENT_RE.sub("", line).strip()
+        words = text.split()
+        if not words:
+            continue
         if len(words) > 1 and words[0] in HOSTS_FILE_SINK_ADDRESSES:
-            words = words[1:]
-        rows.extend({"value": word, "source": path.name} for word in words)
-    return rows
+            rows.extend({"value": word, "source": path.name} for word in words[1:])
+            continue
+        rows.append({"value": words[0], "source": path.name})
+        if len(words) > 1:
+            # WHY: a description after the value ("phish.example impersonates paypal.com") names hosts that are not
+            # the listed indicator; loaded, paypal.com would be a malicious feed value. It is counted, not loaded.
+            ignored.append(text[len(words[0]) :].strip())
+    return rows, ignored
 
 
 def lookup_ti_enrichment(

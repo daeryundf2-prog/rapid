@@ -302,6 +302,15 @@
           "skipped_range_note": {
             "type": "string"
           },
+          "ignored_text_count": {
+            "type": "integer"
+          },
+          "ignored_text_samples": {
+            "type": "array",
+            "items": {
+              "type": "string"
+            }
+          },
           "local_only": {
             "type": "boolean"
           },
