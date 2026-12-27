@@ -1106,6 +1106,9 @@
   and the file list counts the folder as unread (`directory-unreadable`) as a first run does.
 - `rapidtriage bundle` into the folder of a finished bundle keeps that bundle until the new one is complete: a
   rebuild that fails part way (full disk) leaves the earlier bundle as it was, and its folder still verifies.
+- A photo whose GPS time is damaged (an hour of 4294967295) no longer stops the photo collection: its GPS time is
+  left unread (`gps-timestamp-unreadable` in `parse_notes`) and the photos after it are read. A file that a media
+  reader still cannot take is named with its error in the collection notes, and the next file is read.
 - What is not known is no longer shown as known. Event records of a log with a damaged file signature are
   `활성 여부 미상` in the timeline and the report, not recovered or inactive records. The viewer shows a file
   with a very long path with the times of the evidence, not with the time its copy was recovered. A deleted

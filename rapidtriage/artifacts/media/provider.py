@@ -32,6 +32,7 @@ class MediaImageProvider:
             raise ValueError(f"Unknown media hash profile: {media_hash_profile}")
         self.media_hash_profile = media_hash_profile
         self.options_key = f"media-hash-profile={media_hash_profile}"
+        self.collection_notes: list[str] = []
 
     def with_options(self, *, media_hash_profile: str) -> MediaImageProvider:
         return MediaImageProvider(media_hash_profile)
@@ -41,6 +42,7 @@ class MediaImageProvider:
 
     def collect(self, root: Path) -> Iterable[ArtifactRecord]:
         clear_sibling_stems_cache()  # folder listings never outlive one collection run
+        self.collection_notes = []
         paths = [path for path in sorted_evidence_files(root.absolute()) if path.suffix.lower() in MEDIA_EXTENSIONS]
         if self.media_hash_profile != "full":
             paths.sort(key=lambda path: (str(path).lower(), str(path)))
@@ -53,16 +55,23 @@ class MediaImageProvider:
         }
         with _media_hash_queue(self.media_hash_profile) as queue:
             for path in queue.ordered_paths(paths, posters):
-                suffix = path.suffix.lower()
-                if suffix in AV_EXTENSIONS:
-                    kind = "video" if suffix in VIDEO_EXTENSIONS else "audio"
-                    yield build_media_av_record(
-                        path,
-                        media_kind=kind,
-                        # WHY: The listed alias determines digest policy; cache accesses must stay serial.
-                        source_hashes=lambda _, source=path: queue.hashes(source),
-                        preview_hashes=lambda poster: queue.hashes(poster, sidecar=True),
-                        media_hash_profile=self.media_hash_profile,
-                    )
-                else:
-                    yield build_image_record(path, hashes=queue.hashes(path), media_hash_profile=self.media_hash_profile)
+                try:
+                    record = self._record(path, queue)
+                except Exception as exc:  # one file the readers cannot take never drops the files after it
+                    self.collection_notes.append(f"{path}: {type(exc).__name__}: {exc} — 이 파일의 행을 만들지 못했습니다."[:500])
+                    continue
+                yield record
+
+    def _record(self, path: Path, queue) -> ArtifactRecord:
+        suffix = path.suffix.lower()
+        if suffix in AV_EXTENSIONS:
+            kind = "video" if suffix in VIDEO_EXTENSIONS else "audio"
+            return build_media_av_record(
+                path,
+                media_kind=kind,
+                # WHY: The listed alias determines digest policy; cache accesses must stay serial.
+                source_hashes=lambda _, source=path: queue.hashes(source),
+                preview_hashes=lambda poster: queue.hashes(poster, sidecar=True),
+                media_hash_profile=self.media_hash_profile,
+            )
+        return build_image_record(path, hashes=queue.hashes(path), media_hash_profile=self.media_hash_profile)
