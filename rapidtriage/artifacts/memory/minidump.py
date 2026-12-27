@@ -89,7 +89,8 @@ def parse_minidump(path: Path) -> dict[str, object] | None:
 def parse_minidump_bytes(data: bytes | mmap.mmap) -> dict[str, object]:
     """The header, stream directory and known streams of an MDMP of at least 32 bytes.
 
-    A stream that lies past the end of ``data`` is named in ``unreadable_streams``; the rest is kept."""
+    A stream that lies past the end of ``data`` is named in ``unreadable_streams``; the rest is kept. A stream read in
+    part is named there too, with ``available_bytes`` (or ``read_count``/``stated_count`` of a module list)."""
     _signature, version, stream_count, directory_rva, _checksum, time_date_stamp, flags = struct.unpack_from(
         "<4sIIIIIQ", data, 0
     )
@@ -128,10 +129,19 @@ def parse_minidump_bytes(data: bytes | mmap.mmap) -> dict[str, object]:
         if stream_type not in streams:
             continue
         size, rva = streams[stream_type]
+        entry: dict[str, object] = {"type": stream_type, "name": MINIDUMP_STREAM_NAMES[stream_type], "rva": rva, "size": size}
         try:
             result[key] = parse(size, rva)
         except struct.error:
-            unreadable.append({"type": stream_type, "name": MINIDUMP_STREAM_NAMES[stream_type], "rva": rva, "size": size})
+            unreadable.append(entry)
+            continue
+        stated_count = struct.unpack_from("<I", data, rva)[0] if key == "modules" else 0
+        if key == "modules" and stated_count > len(result[key]):
+            # WHY: evidence coverage: a module list cut by the end of the file keeps the modules read; the others
+            # are not absent from the process, so how many were read of how many is stated.
+            unreadable.append({**entry, "read_count": len(result[key]), "stated_count": stated_count})
+        elif rva + size > len(data):
+            unreadable.append({**entry, "available_bytes": max(0, len(data) - rva)})
     if "modules" in result:
         result["module_count"] = len(result["modules"])
         result["module_timestamp_note"] = (
@@ -160,7 +170,8 @@ def parse_minidump_system_info(data: bytes | mmap.mmap, rva: int) -> dict[str, o
 
 def parse_minidump_misc_info(data: bytes | mmap.mmap, size: int, rva: int) -> dict[str, object]:
     if size < 24 or rva + 24 > len(data):
-        return {}
+        # WHY: the process ID and creation time are lost; raised so that the stream is named as unreadable.
+        raise struct.error(f"MiscInfo stream of {size} bytes at {rva} is not in the {len(data)}-byte dump")
     _size, flags, pid, create_time, user_time, kernel_time = struct.unpack_from("<IIIIII", data, rva)
     info: dict[str, object] = {"flags": f"0x{flags:x}"}
     if flags & 0x1:

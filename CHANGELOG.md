@@ -1339,6 +1339,10 @@
   names its zone without an offset (`… KST`) as a clock of unknown zone (`created_at_timezone: local-unknown`,
   `created_at_zone_name`) that the timeline shows as such. Both were dropped without notice; a time cell that
   still cannot be read is named in `time_unparsed`.
+- A minidump whose MiscInfo stream lies past the end of the file, or whose module list or other stream the end
+  of the file cuts, names that stream in `minidump.unreadable_streams` (with `available_bytes`, or
+  `read_count`/`stated_count` of the modules) and is flagged `minidump-stream-unreadable`. The lost process ID and
+  creation time and the missing modules were not mentioned.
 - What is not known is no longer shown as known. Event records of a log with a damaged file signature are
   `활성 여부 미상` in the timeline and the report, not recovered or inactive records. The viewer shows a file
   with a very long path with the times of the evidence, not with the time its copy was recovered. A deleted
