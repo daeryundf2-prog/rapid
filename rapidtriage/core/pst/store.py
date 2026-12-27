@@ -8,6 +8,7 @@ from typing import BinaryIO
 
 from .encoding import CRYPT_NAMES
 from .errors import (
+    FOLDER_PARENT_MISMATCH,
     FOLDER_UNREADABLE,
     ITEM_LISTED_TWICE,
     ProblemLog,
@@ -83,6 +84,7 @@ class PstStore:
         self.associated_item_count = 0
         self.has_password = False
         self._damaged_tables: set[int] = set()
+        self._conflicting_items = _NidSet()
         self.display_name, number = "", 0
         try:
             node = self.ndb.node(STORE_NID)
@@ -126,6 +128,9 @@ class PstStore:
                 )
         for node in self.ndb.nodes():
             if node.nid & 0x1F == NID_MESSAGE and seen_items.add(node.nid):
+                if node.nid in self._conflicting_items:
+                    yield ItemEntry(node.nid, Folder(0, ()), STATE_UNLISTED)
+                    continue
                 state = STATE_UNLISTED if node.parent_nid in self._damaged_tables else STATE_ORPHAN
                 yield ItemEntry(node.nid, parents.get(node.parent_nid) or Folder(node.parent_nid, ()), state)
 
@@ -188,6 +193,15 @@ class PstStore:
             if table is None:
                 return
             for nid, cells in table.rows() if with_rows else ((nid, None) for nid in table.row_ids()):
+                try:
+                    node = self.ndb.node(nid)
+                except PstError as exc:
+                    self._note_table(folder, exc)
+                    node = None
+                if node is not None and node.parent_nid and node.parent_nid != folder.nid:
+                    self.problems.note(FOLDER_PARENT_MISMATCH, f"항목 0x{nid:X}: 목록 0x{folder.nid:X}, 부모 0x{node.parent_nid:X}")
+                    self._conflicting_items.add(nid)
+                    continue
                 if not seen_items.add(nid):
                     self.problems.note(ITEM_LISTED_TWICE, f"항목 0x{nid:X}(폴더 0x{folder.nid:X})")
                     continue

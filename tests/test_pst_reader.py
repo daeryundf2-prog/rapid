@@ -304,6 +304,24 @@ class DamageTests(PstCase):
         entry = ndb._lookup(ndb._bbt, 0x80, ndb.node(nid).data_bid)
         return entry[1], -(-(entry[2] + 16) // 64) * 64
 
+    def test_conflicting_contents_row_does_not_claim_or_delete_the_message(self) -> None:
+        for listed in (True, False):
+            with self.subTest(listed=listed):
+                builder = PstBuilder()
+                trash, inbox = builder.folder("Trash"), builder.folder("Inbox")
+                nid = builder.message(inbox, mail("KEEP", "body"))
+                builder._folders[trash][2].append(nid)
+                if not listed:
+                    builder._folders[inbox][2].remove(nid)
+                rows = self.rows(builder.build())
+                message, = self.of(rows, "email-message")
+                self.assertEqual((message["subject"], message["deleted_state"]), ("KEEP", ""))
+                if listed:
+                    self.assertEqual(message["folder"], "Inbox")
+                else:
+                    self.assertNotIn(message["folder"], ("Trash", "Inbox"))
+                self.assertEqual(rows[-1].details["damage_counts"], {"folder-parent-mismatch": 1})
+
     def test_an_overwritten_block_loses_one_item(self) -> None:
         builder, _inbox, nids = self.mailbox()
         data = bytearray(builder.build())
