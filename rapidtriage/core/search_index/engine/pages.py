@@ -109,8 +109,11 @@ def page_ids(
         keyset = f"({key}, {rid}) {comparator} (?, ?)"
         params.extend([after[0], after[1]])
     if collapse:
+        # IndexWriter assigns ids in time order, followed by clocks of unknown
+        # zone. Show the latest matching instant when it is the sort key.
+        representative = "COALESCE(MAX(CASE WHEN ts IS NOT NULL THEN doc_id END), MIN(doc_id))" if sort == "-ts" else "MIN(doc_id)"
         sql = (
-            f"SELECT group_id AS rid, MIN(doc_id) AS rep, {key} AS k FROM {source} GROUP BY group_id "
+            f"SELECT group_id AS rid, {representative} AS rep, {key} AS k FROM {source} GROUP BY group_id "
             + (f"HAVING {keyset} " if keyset else "")
             + f"ORDER BY k {effective}, rid {effective} LIMIT ?"
         )

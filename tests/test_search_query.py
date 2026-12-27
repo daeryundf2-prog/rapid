@@ -370,6 +370,17 @@ class QueryEngineTests(unittest.TestCase):
         self.assertEqual(expanded["page"]["total"], 2)
         self.assertEqual(self.run_q("tskind:(item-created, item-accessed)")["page"]["total"], 1)
 
+    def test_collapsed_descending_time_shows_the_timestamp_that_ordered_the_group(self) -> None:
+        query = "tskind:(item-created, item-accessed, event)"
+        rows = self.run_q(query, sort="-ts")["rows"]
+        times = [row["ts"] for row in rows]
+        self.assertEqual(times, sorted(times, reverse=True))
+        shellbag = next(row for row in rows if row["kind"] == "windows-shellbags")
+        self.assertEqual((shellbag["ts_kind"], shellbag["ts"]), ("item-accessed", "2025-05-28T10:40:00.000+00:00"))
+        self.assertEqual(shellbag["ts_kinds"], ["item-created", "item-accessed"])
+        (created,) = self.run_q("tskind:item-created", sort="-ts")["rows"]
+        self.assertEqual(created["ts_kind"], "item-created")
+
     def test_histogram_gaps_and_after_hours(self) -> None:
         result = self.run_q("time:2025-05-28", collapse=False, view="timeline", histogram="auto")
         histogram = result["histogram"]
