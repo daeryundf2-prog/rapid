@@ -54,9 +54,10 @@ MAGIC = (
 )
 EXTENSION_FAMILY = {
     "pdf": {"pdf"},
-    "docx": {"zip"},
-    "xlsx": {"zip"},
-    "pptx": {"zip"},
+    # WHY: format of a password-protected OOXML file (MS-OFFCRYPTO): an OLE compound file holding EncryptedPackage.
+    "docx": {"zip", "ole"},
+    "xlsx": {"zip", "ole"},
+    "pptx": {"zip", "ole"},
     "hwpx": {"zip"},
     "zip": {"zip"},
     "doc": {"ole"},
@@ -444,7 +445,8 @@ SENT_FOLDER_NAMES = frozenset(
         "elementos enviados",
     }
 )
-DELETED_STATES = frozenset({"deleted", "deleted-folder", "recovered", "orphan"})
+# WHY: evidence state Thunderbird rows carry for an expunged (X-Mozilla-Status 0x0008) or Gloda-deleted message.
+DELETED_STATES = frozenset({"deleted", "deleted-folder", "recovered", "orphan", "deleted-or-recovered-candidate"})
 _ACCOUNT_IN_NAME = re.compile(r"[A-Za-z0-9._%+-]+@[A-Za-z0-9-]+(?:\.[A-Za-z0-9-]+)*\.[A-Za-z]{2,}")
 _MAILBOX_SUFFIXES = (".pst", ".ost", ".nst", ".mbox", ".msg", ".eml")
 # Times later than "now" + this are clock errors / spam with forged dates, not the mailbox's last activity.
@@ -632,7 +634,10 @@ class DeletedFolderRecent(Rule):
         moment = mailbox_time(row, self.reference_time(ctx))
         if moment is None:
             return None
-        mailbox = row.text("source_path") or row.path()
+        # WHY: evidence layout of mail-client rows: Thunderbird's source_path is the per-folder mbox file, so Trash
+        # would be measured against its own newest message; the mailbox is the client profile plus account.
+        client_root = row.text("client_root")
+        mailbox = f"{client_root}\n{row.text('account')}" if client_root else row.text("source_path") or row.path()
         if mailbox not in self.latest or moment > self.latest[mailbox]:
             self.latest[mailbox] = moment
         folder = row.text("folder", "mailbox_folder")

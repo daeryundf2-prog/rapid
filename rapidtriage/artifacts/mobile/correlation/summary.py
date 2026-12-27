@@ -66,6 +66,7 @@ def build_mobile_correlation_summary(rows: list[Mapping[str, object]]) -> dict[s
         contact_rows=contact_rows,
         call_rows=call_rows,
         message_media_links=message_media_links,
+        links_truncated=links_truncated,
     )
     correlation_citation_manifest = build_mobile_correlation_citation_manifest(
         message_rows=message_rows,

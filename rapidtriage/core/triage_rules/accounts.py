@@ -86,7 +86,11 @@ class TaskSuspicious(Rule):
         command = " ".join(
             part for part in (row.text("command", "executable_name"), row.text("arguments")) if part
         ) or row.text("command_line", "action_preview")
-        reasons = suspicious_command(command) if command else []
+        reasons = suspicious_command(command, PERSISTENCE_MARKERS) if command else []
+        builtin = _builtin_task(row.text("task_uri"), command)
+        if builtin and "http" not in command.lower():
+            # WHY: evidence of stock Windows 10/11 tasks (Autochk\Proxy, StartupAppTask): rundll32 from System32.
+            reasons = [reason for reason in reasons if not reason.startswith("LOLBin")]
         hidden = row.flag("hidden") is True
         minutes = [int(value) for value in _MINUTE_REPETITION.findall(_repetition_text(row.get("trigger_details", "trigger_types")))]
         minute_trigger = any(value <= int(self.param("max_repeat_minutes", 5)) for value in minutes)
@@ -94,7 +98,7 @@ class TaskSuspicious(Rule):
         system = account in {"S-1-5-18", "SYSTEM", "NT AUTHORITY\\SYSTEM"}
         if not reasons and not (hidden and (minute_trigger or system)):
             return None
-        if not reasons and _builtin_task(row.text("task_uri"), command):
+        if not reasons and builtin:
             return None  # Windows' own hidden SYSTEM tasks (system binary or COM handler action)
         conditions = list(reasons)
         if hidden:

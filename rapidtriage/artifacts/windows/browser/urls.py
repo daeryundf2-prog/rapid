@@ -5,7 +5,7 @@ from __future__ import annotations
 import contextlib
 from collections.abc import Mapping, Sequence
 from pathlib import Path
-from urllib.parse import parse_qs, unquote_plus, urlparse
+from urllib.parse import parse_qs, urlparse
 
 from ..._shared import carried_numbers
 from .constants import (
@@ -111,13 +111,17 @@ def detect_ai_service(url: str, title: str = "") -> str:
         if domain == "notion.so" and "ai" not in lowered:
             continue
         return service
-    if "chatgpt" in lowered:
+    # WHY: for a browser address the service name must be in its host or path: a page title or search
+    # query ("Claude Monet - Wikipedia", ?q=copilot) is no evidence of AI use. Free text from export
+    # and storage artifacts has no host and is read whole.
+    named = f"{host} {parsed.path}".lower() if host else url.lower()
+    if "chatgpt" in named:
         return "ChatGPT"
-    if "claude" in lowered:
+    if "claude" in named:
         return "Claude"
-    if "perplexity" in lowered:
+    if "perplexity" in named:
         return "Perplexity"
-    if "copilot" in lowered or "bing chat" in lowered:
+    if "copilot" in named or "bing chat" in named:
         return "Microsoft Copilot"
     return ""
 
@@ -146,7 +150,9 @@ def extract_query_hint(url: str) -> str:
         values = query.get(key)
         if not values:
             continue
-        value = unquote_plus(str(values[0])).strip()
+        # WHY: parse_qs already decoded %xx and "+" of the URL format; a second decode turns a typed
+        # "c++" into "c  " and "%41" into "A", a search the user never made.
+        value = str(values[0]).strip()
         if value:
             return value[:240]
     return ""

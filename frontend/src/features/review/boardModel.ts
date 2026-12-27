@@ -1,5 +1,4 @@
 import { useQuery } from "@tanstack/react-query";
-import type { CaseEvidence } from "../../api/cases";
 import { fetchReviewRows } from "../../api/collections";
 import type { ColumnFilter, GridRow } from "../../contracts/collection";
 import { loadEvidenceView } from "../../state/evidenceView";
@@ -76,25 +75,4 @@ export function reportChecklist(rows: readonly GridRow[]): ReportChecklist {
     }
   }
   return { included, relevantLeftOut, unnamed, unnamedIncluded };
-}
-
-export interface HashCheck {
-  total: number;
-  /** Hash compared with the expected value and equal. */
-  matched: number;
-  /** Compared and different, or the hashing failed. */
-  broken: number;
-  /** Everything else: only computed (nothing to compare with), not computed, interrupted, running. */
-  unverified: number;
-}
-
-/** Evidence hash state of the run's case (`GET /api/cases/{id}` hash_status per evidence). */
-export function hashCheck(evidence: readonly Pick<CaseEvidence, "hash_status">[]): HashCheck {
-  let matched = 0;
-  let broken = 0;
-  for (const item of evidence) {
-    if (item.hash_status === "matched") matched += 1;
-    else if (item.hash_status === "mismatched" || item.hash_status === "failed") broken += 1;
-  }
-  return { total: evidence.length, matched, broken, unverified: evidence.length - matched - broken };
 }

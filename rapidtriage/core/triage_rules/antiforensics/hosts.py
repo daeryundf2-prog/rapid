@@ -26,6 +26,9 @@ SECURITY_VENDOR_TOKENS = (
     "drweb",
     "eset",
     "fsecure",
+    # WHY: evidence of real hosts lines: F-Secure / WithSecure update domains are hyphenated (update.f-secure.com).
+    "f-secure",
+    "withsecure",
     "kaspersky",
     "mcafee",
     "malwarebytes",

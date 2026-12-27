@@ -15,6 +15,8 @@ from .times import _instant_key, _time_basis
 
 STAGE_CHECK_EVENTS = 1_000
 """Events or rows handled between two cancel checks of the timeline stage."""
+ALSO_IN_ROW_FIELDS = ("output", "row_index", "input_file")
+"""Source-record fields that name the artifact row an ``also_in`` entry stands for."""
 
 
 class TimelineBuilder:
@@ -98,13 +100,20 @@ class TimelineBuilder:
             existing_record = existing_details.get("source_record")
             incoming_record = incoming_details.get("source_record")
             if isinstance(incoming_record, Mapping) and incoming_record != existing_record:
+                row_ref = {k: v for k, v in incoming_record.items() if k in ALSO_IN_ROW_FIELDS}
                 also_in = existing_details.setdefault("also_in", [])
+                # WHY: Record format: one row gives two events at the same instant (created == modified); the row
+                # is listed and counted once.
+                if row_ref and isinstance(also_in, list) and any(
+                    isinstance(entry, Mapping) and {k: entry.get(k) for k in row_ref} == row_ref for entry in also_in
+                ):
+                    return
                 if isinstance(also_in, list) and len(also_in) < self.MAX_ALSO_IN:
                     also_in.append(
                         {
                             "artifact_type": incoming_details.get("artifact_type"),
                             "label": incoming_label,
-                            **{k: v for k, v in incoming_record.items() if k in ("output", "row_index", "input_file")},
+                            **row_ref,
                         }
                     )
                 else:

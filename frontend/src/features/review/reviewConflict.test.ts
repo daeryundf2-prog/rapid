@@ -17,7 +17,7 @@ import { buildReviewMap, overlayReview } from "../grid/reviewMap";
 import { installFetch, jsonResponse } from "../grid/testSupport";
 import type { ColumnSpec } from "../grid/types";
 import { reviewerLabel, undoText } from "./author";
-import { hashCheck, NOT_IN_REPORT_FILTER, reportChecklist, reviewerCounts } from "./boardModel";
+import { NOT_IN_REPORT_FILTER, reportChecklist, reviewerCounts } from "./boardModel";
 import {
   currentVersion,
   markWriteSeq,
@@ -421,17 +421,6 @@ describe("board model (F12/F16, P2-1, P3-6)", () => {
     expect(matchesColumnFilter(report, included, filter)).toBe(true);
     expect(matchesColumnFilter(report, left, filter)).toBe(false);
     expect(matchesColumnFilter(report, left, NOT_IN_REPORT_FILTER[0] as typeof filter)).toBe(true);
-  });
-
-  it("hash check separates matched, broken and unverified evidence", () => {
-    expect(
-      hashCheck([
-        { hash_status: "matched" },
-        { hash_status: "computed" },
-        { hash_status: "mismatched" },
-        { hash_status: "" },
-      ]),
-    ).toEqual({ total: 4, matched: 1, broken: 1, unverified: 2 });
   });
 
   it("the board shows the target first and one note line", () => {

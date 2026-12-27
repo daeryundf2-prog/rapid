@@ -16,7 +16,9 @@ def build_compare_review_profile(
     selection_rationale: str = "",
     review_notes: Sequence[str] | None = None,
 ) -> dict[str, object]:
-    normalized_notes = [str(note).strip() for note in (review_notes or []) if str(note).strip()]
+    # WHY: CLI contract: the Nth --review-note belongs to the Nth comparison, so a blank note keeps its position.
+    positional_notes = [str(note).strip() for note in (review_notes or [])]
+    normalized_notes = [note for note in positional_notes if note]
     review_queue = []
     status_counts: dict[str, int] = {}
     text_diff_count = 0
@@ -44,7 +46,7 @@ def build_compare_review_profile(
                 "review_status": "unreviewed",
                 "report_decision": "pending",
                 "selection_rationale": selection_rationale,
-                "review_note": normalized_notes[index] if index < len(normalized_notes) else "",
+                "review_note": positional_notes[index] if index < len(positional_notes) else "",
                 "required_actions": [
                     "verify source hashes for both compared files",
                     "record why this comparison matters before report inclusion",

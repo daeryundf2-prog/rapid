@@ -31,8 +31,16 @@ __all__ = [
 ]
 
 
+def image_recovered_root_manifest(image_result: object) -> Mapping[str, object]:
+    """The extraction manifest of an image result; a virtual disk's sits on its raw extraction."""
+    # WHY: hunt4 evidence — VirtualDiskExtractionResult has no recovered_root_manifest of its own, so reading it off
+    # the wrapper reported a VHD/VHDX/VMDK extraction as whole when files were left out for space or the file limit.
+    source = image_result.raw_result if isinstance(image_result, VirtualDiskExtractionResult) else image_result
+    return getattr(source, "recovered_root_manifest", None) or {}
+
+
 def _extraction_stats(image_result: object) -> Mapping[str, object]:
-    return (getattr(image_result, "recovered_root_manifest", None) or {}).get("native_extraction_stats") or {}
+    return image_recovered_root_manifest(image_result).get("native_extraction_stats") or {}
 
 
 def files_left_out(image_result: object) -> int:
@@ -136,7 +144,11 @@ def build_run_source_record(
             "conversion_tool": image_result.conversion_tool,
             "partition_start_sector": image_result.raw_result.partition_start_sector,
             "recovery_mode": image_result.raw_result.recovery_mode,
+            "extraction_left_out": files_left_out(image_result),
             "extraction_notes": list(image_result.raw_result.recovered_root_manifest.get("extraction_notes_ko") or ()),
+            "extraction_reading_notes": list(
+                image_result.raw_result.recovered_root_manifest.get("extraction_reading_notes_ko") or ()
+            ),
             "source_integrity": image_result.source_integrity,
             "converted_raw_integrity": image_result.converted_raw_integrity,
             "virtual_disk_workflow_manifest": build_virtual_disk_integrated_workflow_manifest(

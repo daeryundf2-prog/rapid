@@ -179,6 +179,11 @@ def build_message_record(
         "to": recipients,
         "cc": copied,
         "bcc": header_value(message, "Bcc"),
+        # WHY: row schema readpst writes; the email.* header rules read these fields, and without them EML/MBOX rows read as clean.
+        "reply_to": header_value(message, "Reply-To"),
+        "return_path": header_value(message, "Return-Path"),
+        "authentication_results": header_value(message, "Authentication-Results"),
+        "received": "\n".join(str(value) for value in message.get_all("Received") or [])[:4000],
         "date": date,
         "sent_at": thread_profile["date_utc"],
         **open_zone_labels({name: thread_profile["date_utc"] for name in ("sent_at", "date")}, ("sent_at", "date")),

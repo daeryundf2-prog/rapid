@@ -14,6 +14,7 @@ the report and bundle stop on it instead of leaving it out.
 
 from __future__ import annotations
 
+import datetime as dt
 import json
 from collections.abc import Mapping
 from pathlib import Path
@@ -108,10 +109,50 @@ def review_mark_bookmarks(
 
 
 def with_review_marks(case_payload: Mapping[str, object], marks: list[dict[str, object]]) -> dict[str, object]:
-    """``case_payload`` plus the case-DB mark bookmarks, with the summary recounted."""
+    """``case_payload`` plus the case-DB mark bookmarks, with the summary recounted.
+
+    A case-JSON bookmark and a mark on the same output row are one decision:
+    the later of the two stays, so the row is cited once and follows the
+    examiner's last verdict (a mark wins a tie)."""
     existing = case_payload.get("bookmarks")
-    bookmarks = [*(existing if isinstance(existing, list) else []), *marks]
+    # WHY: a verdict saved to rapidtriage-case.json while the case DB was unavailable and a later
+    # board mark on the same evidence row would otherwise reach the report twice, or keep a row the
+    # board excluded.
+    mark_by_row = {key: mark for mark in marks if (key := _row_key(mark)) is not None}
+    superseded: set[int] = set()
+    kept: list[object] = []
+    for bookmark in existing if isinstance(existing, list) else []:
+        key = _row_key(bookmark) if isinstance(bookmark, Mapping) else None
+        mark = mark_by_row.get(key) if key is not None else None
+        if mark is None:
+            kept.append(bookmark)
+        elif _decided_at(bookmark) > _decided_at(mark):
+            kept.append(bookmark)
+            superseded.add(id(mark))
+    bookmarks = [*kept, *(mark for mark in marks if id(mark) not in superseded)]
     return {**case_payload, "bookmarks": bookmarks, "summary": build_case_summary(bookmarks)}
+
+
+def _row_key(bookmark: Mapping[str, object]) -> tuple[str, str, str] | None:
+    """The cited output row (output file name, pointer, row digest); ``None`` for a row that cannot be matched."""
+    reference = bookmark.get("reference")
+    if not isinstance(reference, Mapping):
+        return None
+    file, pointer, digest = (str(reference.get(key) or "") for key in ("file", "pointer", "row_sha256"))
+    if not (file and pointer and digest):
+        return None
+    # WHY: the output file name, not its absolute path: a moved run keeps the case-JSON bookmark's
+    # old path, while the row digest still pins the same evidence row.
+    return Path(file).name, pointer, digest
+
+
+def _decided_at(bookmark: Mapping[str, object]) -> dt.datetime:
+    value = str(bookmark.get("updated_at") or "")
+    try:
+        moment = dt.datetime.fromisoformat(value)
+    except ValueError:
+        return dt.datetime.min.replace(tzinfo=dt.timezone.utc)
+    return moment if moment.tzinfo is not None else moment.replace(tzinfo=dt.timezone.utc)
 
 
 def _output_file(outputs: Mapping[str, object], output_name: str, output_root: Path) -> Path:
@@ -149,6 +190,12 @@ def _mark_bookmark(
     bookmark = holder["bookmarks"][0]  # type: ignore[index]
     bookmark["created_at"] = mark["created_at"] or bookmark["created_at"]
     bookmark["updated_at"] = mark["updated_at"] or bookmark["updated_at"]
+    # WHY: the review timestamp is the mark's own UTC time in the case DB; the build time would date
+    # the verdict on report day and change the submission manifest digest on every rebuild.
+    review = bookmark["review"]  # type: ignore[index]
+    review["reviewed_at"] = (str(mark["updated_at"]) or None) if review["status"] != "unreviewed" else None
+    for entry in bookmark["review_history"]:  # type: ignore[union-attr]
+        entry["at"] = bookmark["updated_at"]
     return bookmark
 
 

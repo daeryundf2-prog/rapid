@@ -6,7 +6,7 @@ import json
 from collections.abc import Mapping
 from pathlib import Path
 
-from ....core.case import CaseBookmarkError, load_case_payload
+from ....core.case import build_case_summary
 from ....core.hash_cache import compute_hashes_fresh
 from ....core.jobs import is_relative_to
 from ..helpers import (
@@ -87,38 +87,43 @@ def build_run_validation_output_hashes(summary: Mapping[str, object], *, output_
     }
 
 
-def build_run_validation_review_status(case_path: Path) -> dict[str, object]:
-    if not case_path.is_file():
+def build_run_validation_review_status(
+    case_path: Path, review_payload: Mapping[str, object] | None, *, error: str = ""
+) -> dict[str, object]:
+    """The run's review inventory from ``review_payload`` (case-JSON bookmarks plus case-DB marks);
+    ``None`` with ``error`` when the review could not be loaded."""
+    if review_payload is None:
+        return {
+            "exists": False,
+            "case_path": str(case_path),
+            "error": error,
+            "limitations": ["case review could not be loaded"],
+        }
+    raw = review_payload.get("bookmarks")
+    bookmarks = [item for item in raw if isinstance(item, Mapping)] if isinstance(raw, list) else []
+    if not bookmarks and not case_path.is_file():
         return {
             "exists": False,
             "case_path": str(case_path),
             "bookmark_count": 0,
             "report_item_count": 0,
             "review_status_counts": {},
-            "limitations": ["case review file has not been created for this run"],
+            "limitations": ["no case review bookmark or review mark has been recorded for this run"],
         }
-    try:
-        case_payload = load_case_payload(case_path)
-    except (FileNotFoundError, CaseBookmarkError) as exc:
-        return {
-            "exists": False,
-            "case_path": str(case_path),
-            "error": str(exc),
-            "limitations": ["case review file could not be loaded"],
-        }
-    summary = case_payload.get("summary") if isinstance(case_payload.get("summary"), Mapping) else {}
-    bookmarks = case_payload.get("bookmarks") if isinstance(case_payload.get("bookmarks"), list) else []
+    # WHY: the package counts the same review evidence as the report and the submission manifest; the
+    # stored case-JSON summary omits the case-DB marks of the V2 board, so it is recounted here.
+    summary = build_case_summary(bookmarks)
     return {
         "exists": True,
         "case_path": str(case_path),
-        "case_id": case_payload.get("case_id"),
-        "title": case_payload.get("title"),
-        "bookmark_count": int(summary.get("bookmark_count") or len(bookmarks)),
-        "report_item_count": int(summary.get("report_item_count") or 0),
-        "review_revision_count": int(summary.get("review_revision_count") or 0),
-        "review_status_counts": summary.get("review_status_counts") if isinstance(summary.get("review_status_counts"), Mapping) else {},
-        "source_command_counts": summary.get("source_command_counts") if isinstance(summary.get("source_command_counts"), Mapping) else {},
-        "bookmark_ids": [str(item.get("id") or "") for item in bookmarks if isinstance(item, Mapping)][:100],
+        "case_id": review_payload.get("case_id"),
+        "title": review_payload.get("title"),
+        "bookmark_count": int(summary["bookmark_count"]),
+        "report_item_count": int(summary["report_item_count"]),
+        "review_revision_count": int(summary["review_revision_count"]),
+        "review_status_counts": summary["review_status_counts"],
+        "source_command_counts": summary["source_command_counts"],
+        "bookmark_ids": [str(item.get("bookmark_id") or "") for item in bookmarks][:100],
     }
 
 

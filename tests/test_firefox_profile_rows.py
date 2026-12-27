@@ -11,6 +11,7 @@ import sqlite3
 import tempfile
 import unittest
 from collections import Counter
+from contextlib import closing
 from pathlib import Path
 
 from rapidtriage.artifacts.windows.browser import (
@@ -380,6 +381,24 @@ class FirefoxProfileRowTests(unittest.TestCase):
 class FirefoxProviderEndToEndTests(unittest.TestCase):
     """The rows must also leave the provider, not just the reader: a collector that
     parses but never reaches the output is the failure mode this guards."""
+
+    def test_windows_firefox_profile_without_downloads_puts_each_visit_on_the_timeline_once(self) -> None:
+        with tempfile.TemporaryDirectory() as tmp:
+            root = Path(tmp)
+            profile = root / "Users" / "kim" / "AppData" / "Roaming" / "Mozilla" / "Firefox" / "Profiles" / "abc.default"
+            places = write_firefox_profile(profile)
+            with closing(sqlite3.connect(places)) as connection, connection:
+                connection.execute("DELETE FROM moz_annos")
+            records = list(WindowsBrowserArtifactsProvider().collect(root))
+            payload = {"kind": "artifacts", "artifacts": [record.to_dict() for record in records]}
+            events = extract_artifact_events(payload, root / "artifacts.json")
+        summary = next(r for r in records if r.details.get("browser") == "firefox" and "history_count" in r.details)
+        self.assertEqual((summary.artifact_type, summary.details["download_count"]), ("browser-history-downloads", 0))
+        last_visits = sorted(e["summary"] for e in events if e["timestamp_kind"] == "last-visited")
+        self.assertEqual(
+            last_visits,
+            ["Artifact event: browser-history https://dl.example/report.zip", "Artifact event: browser-history https://news.example/kr"],
+        )
 
     def test_partial_profile_without_places_keeps_independent_databases(self) -> None:
         with tempfile.TemporaryDirectory() as temp:

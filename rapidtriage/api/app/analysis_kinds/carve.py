@@ -187,6 +187,7 @@ def _carve_sources(
     partly_searched: list[dict[str, object]] = []
     partly_searched_count = 0
     cap_reached = False
+    scan_stats: dict[str, object] = {}
 
     for path in _iter_spooled(spool):
         ctx.check_cancel()
@@ -217,6 +218,9 @@ def _carve_sources(
                 check_cancel=ctx.check_cancel,
                 on_entry=tally.write,
                 count_rejected=False,
+                # WHY: hunt4 evidence — with uncounted rejections a kind stops being checked in a source after
+                # MAX_UNCOUNTED_REJECTIONS_PER_KIND; only these stats say so, and coverage was reported complete.
+                stats=scan_stats,
             )
         except OSError as exc:
             skipped.append({"path": str(path), "reason": f"read-error:{exc}"})
@@ -238,6 +242,7 @@ def _carve_sources(
         ctx.set_total(done, message=f"후보 상한 {options.max_candidates}건 도달 · 파일 {done}/{source_count}개 확인")
     elif partly_searched_count:
         ctx.set_message(f"후보 {tally.candidates}건 · 일부만 봄: 파일 {partly_searched_count:,}개(결과 요약에 본 범위)")
+    rejection_capped = dict(scan_stats.get("rejection_capped_kinds") or {})
     ctx.summary.update(
         {
             "source_root": str(root),
@@ -254,7 +259,11 @@ def _carve_sources(
             "candidate_cap_reached": cap_reached or tally.candidates >= options.max_candidates,
             "kind_counts": dict(tally.kind_counts),
             "status_counts": dict(tally.status_counts),
-            "search_coverage": "partial" if partly_searched_count or cap_reached or skipped else "complete",
+            "search_coverage": (
+                "partial" if partly_searched_count or cap_reached or skipped or rejection_capped else "complete"
+            ),
+            # Signature kind -> sources where it stopped being checked after too many structural rejections.
+            "rejection_capped_kinds": rejection_capped,
             "partly_searched_count": partly_searched_count,
             "partly_searched": partly_searched,
             "skipped_count": len(skipped),
