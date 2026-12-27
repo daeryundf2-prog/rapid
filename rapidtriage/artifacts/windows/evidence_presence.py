@@ -18,7 +18,7 @@ from ...core.collection_index.listing import _data_reparse_directory
 from ...core.deleted_storage import deleted_record_of, holds_only_deleted_files
 from ...core.e01.contract import E01_STAGE_CHECKPOINT_NAME
 from ...core.e01_native.output_names import _safe_component
-from ...core.extraction_failures.existing_listing import folder_exists
+from ...core.extraction_failures.existing_listing import folder_exists, renamed_outputs
 from ...core.extraction_failures.stage_files import RAW_IMAGE_STAGE_STATUS_NAME
 from ...core.link_safe_walk import info_is_link
 
@@ -42,12 +42,22 @@ DELETED_FILES_KO = "이 폴더는 볼륨에 없고, 폴더에 있던 지워진 �
 DELETED_FOLDER_KO = "이 폴더에는 지워진 파일을 복구한 사본만 있어 폴더가 지금 있는지 알 수 없습니다."
 LINK_KO = "상위 폴더가 다른 위치를 가리키는 링크"
 UNREADABLE_KO = "상위 폴더의 목록을 읽지 못함"
+SAME_NAME_KO = "대소문자만 다른 이름이 둘 이상이라 어느 것인지 알 수 없음"
+RENAMED_KO = "추출할 때 바꾼 이름의 기록이 없어 알 수 없음"
 
 
 class Presence(NamedTuple):
     state: bool | None
     note_ko: str = ""
     is_folder: bool = False
+
+
+class _Folder(NamedTuple):
+    """The entries read of a folder: by name, and by casefolded name (``None`` for a name several entries share)."""
+
+    exact: dict[str, os.DirEntry]
+    folded: dict[str, os.DirEntry | None]
+    complete: bool
 
 
 class EvidenceTree:
@@ -60,10 +70,12 @@ class EvidenceTree:
         self.caveat_ko = ""
         self._lists_empty_folders = False
         self._profile_required = False
+        self._extracted = False
         if root is None:
             self.unknown_ko = NO_VOLUME_KO
             return
         extraction = _extraction_manifest(root)
+        self._extracted = extraction is not None
         if root.name.casefold().startswith("windows.old"):
             self.unknown_ko = OLD_WINDOWS_KO
         elif (system_volume or extraction is None) and not all(self._find(parts, folder=False).state for parts in SYSTEM_FILES):
@@ -111,11 +123,22 @@ class EvidenceTree:
         assert self.root is not None
         directory = str(self.root)
         for depth, part in enumerate(parts, start=1):
-            entries = self._entries(directory)
-            if entries is None:
+            listed = self._entries(directory)
+            if listed is None:
                 return Presence(None, UNREADABLE_KO)
-            entry = entries.get(part.casefold()) or entries.get(_safe_component(part).casefold())
+            # WHY: a case-sensitive copy can hold ``A`` and ``a``; Windows itself finds a name in any case.
+            entry = listed.exact.get(part) or listed.folded.get(part.casefold())
             if entry is None:
+                if part.casefold() in listed.folded:
+                    return Presence(None, SAME_NAME_KO)
+                if not listed.complete:
+                    return Presence(None, UNREADABLE_KO)
+                if self._extracted and any(_safe_component(name) != name for name in parts):
+                    outputs = renamed_outputs(self.root)
+                    if outputs is None:
+                        return Presence(None, RENAMED_KO)
+                    if written := outputs.get("/".join(parts).casefold()):
+                        return self._find(tuple(written.split("/")), folder=folder)
                 if folder and not self._lists_empty_folders:
                     return Presence(None, NO_EMPTY_FOLDERS_KO)
                 if depth <= PROFILE_DEPTH and depth < len(parts) and self._profile_required:
@@ -142,13 +165,23 @@ class EvidenceTree:
         return Presence(True, is_folder=True)
 
 
-def _folder_entries(directory: str) -> dict[str, os.DirEntry] | None:
-    """Entries by casefolded name, as Windows looks names up; ``None`` when the folder cannot be listed."""
+def _folder_entries(directory: str) -> _Folder | None:
+    """What could be read of the folder; ``None`` when that is nothing."""
+    exact: dict[str, os.DirEntry] = {}
+    complete = True
     try:
         with scandir(Path(directory)) as entries:
-            return {entry.name.casefold(): entry for entry in entries}
+            for entry in entries:
+                exact[entry.name] = entry
     except OSError:
-        return None
+        if not exact:
+            return None
+        complete = False
+    folded: dict[str, os.DirEntry | None] = {}
+    for name, entry in exact.items():
+        key = name.casefold()
+        folded[key] = None if key in folded else entry
+    return _Folder(exact, folded, complete)
 
 
 def _extraction_manifest(root: Path) -> Mapping[str, object] | None:
