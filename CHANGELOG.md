@@ -1106,6 +1106,9 @@
   and the file list counts the folder as unread (`directory-unreadable`) as a first run does.
 - `rapidtriage bundle` into the folder of a finished bundle keeps that bundle until the new one is complete: a
   rebuild that fails part way (full disk) leaves the earlier bundle as it was, and its folder still verifies.
+- Telegram Desktop exports: a pinned-message notice (and every other service message that names a message) keeps
+  its own number as `message_id`; the message it pinned is `reply_to_message_id`. Before, the notice took the
+  number of the pinned message, so one conversation had two messages with that number.
 - A mobile export (Cellebrite, Oxygen and other CSV or JSON reports) saved in cp949 or UTF-16 keeps its message text:
   the encoding is found as for the other exports (UTF-16 by its mark, UTF-8, then cp949) and named in
   `source_encoding` of the source row. A file that fits none of them is read with U+FFFD and says so in

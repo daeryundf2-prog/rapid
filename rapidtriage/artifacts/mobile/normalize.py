@@ -103,7 +103,11 @@ def normalize_message(row: Mapping[str, object], path: Path, times: ExportTimes 
         service = detect_chat_service({"service": declared_service}, Path("")) or declared_service
     else:
         service = detect_chat_service(row, path) or optional_text(first_value(row, ("platform", "app", "appname", "application", "source")))
-    message_id = optional_text(first_value(row, MESSAGE_ID_KEYS))
+    # WHY: Telegram Desktop export format (export_output_json.cpp, pushReplyToMsgId("message_id")): a service message
+    # (pin_message, game_score, payment_sent, …) names the message it acts on in "message_id"; its own number is "id".
+    service_message = row.get("type") == "service" and row.get("action") and row.get("id") not in (None, "")
+    service_target = optional_text(row.get("messageid")) if service_message else ""
+    message_id = optional_text(row["id"]) if service_target else optional_text(first_value(row, MESSAGE_ID_KEYS))
     edited = first_value(row, EDIT_KEYS)
     app_version = optional_text(first_value(row, ("appversion", "version", "clientversion", "kakaotalkversion")))
     media_reference = optional_text(first_value(row, MEDIA_REFERENCE_KEYS))
@@ -153,7 +157,7 @@ def normalize_message(row: Mapping[str, object], path: Path, times: ExportTimes 
         "media_reference": media_reference,
         "media_reference_sha256": sha256_text(media_reference) if media_reference else "",
         "reaction": reaction,
-        "reply_to_message_id": optional_text(first_value(row, ("replyto", "replytomessageid", "quotedmessageid", "parentmessageid"))),
+        "reply_to_message_id": optional_text(first_value(row, ("replyto", "replytomessageid", "quotedmessageid", "parentmessageid"))) or service_target,
         # WHY: an export may write a yes/no flag in this column; 1 is no timestamp one second after the epoch.
         **times.named("edited_at", "" if optional_text(edited).strip() in ("0", "1") else edited),
         "deleted_state": deleted_state,

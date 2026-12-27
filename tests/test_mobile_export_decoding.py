@@ -283,6 +283,17 @@ class ExportLoadingTests(_Temp):
                 rows = [r.details for r in collect_mobile_export(self.write("result.json", json.dumps(chat))) if r.artifact_type == "mobile-message"]
                 self.assertEqual([(r["conversation_id"], r["conversation_title"], r["message_text"]) for r in rows], [(*expected, "hi")])
 
+    def test_telegram_pin_keeps_its_own_number(self) -> None:
+        """Telegram Desktop (export_output_json.cpp): a service message writes the message it acts on as ``message_id``
+        (pushReplyToMsgId); its own number is ``id``."""
+        chat = {"name": "Bob", "type": "personal_chat", "id": 1, "messages": [
+            {"id": 6, "type": "message", "date": "2024-01-01T10:01:00", "from": "Bob", "text": "the plan"},
+            {"id": 7, "type": "service", "date": "2024-01-01T10:02:00", "actor": "Bob", "action": "pin_message", "message_id": 6, "text": ""},
+            {"id": 8, "type": "service", "date": "2024-01-01T10:03:00", "actor": "Bob", "action": "create_group", "text": ""},
+        ]}
+        rows = [r.details for r in collect_mobile_export(self.write("result.json", json.dumps(chat))) if r.artifact_type == "mobile-message"]
+        self.assertEqual([(r["message_id"], r["reply_to_message_id"]) for r in rows], [("6", ""), ("7", "6"), ("8", "")])
+
     def test_csv_quoting_bom_and_blank_rows(self) -> None:
         """RFC 4180: quoted fields may hold commas, quotes and line breaks. Excel writes a UTF-8 BOM first."""
         path = self.write("sms.csv", "\ufeffsender,text\r\na,\"one, \"\"two\"\"\r\nthree\"\r\n ,\r\nb,last\r\n")
