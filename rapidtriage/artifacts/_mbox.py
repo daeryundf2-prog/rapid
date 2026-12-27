@@ -15,6 +15,13 @@ MBOX_MESSAGE_MAX_BYTES = 64 * 1024 * 1024
 MESSAGE_PARSE_ERRORS = (ValueError, LookupError, TypeError, AttributeError, AssertionError, RecursionError)
 
 
+def mbox_separator(line: bytes) -> bool:
+    return (
+        line.startswith(b"From ") and line.endswith(b"\n")
+        and (7 if line.endswith(b"\r\n") else 6) < len(line) <= _LINE_READ_BYTES
+    )
+
+
 @dataclass
 class MboxMessage:
     raw: bytes
@@ -46,7 +53,7 @@ class MboxReader:
         blank = True
         line_start = True
         for line in iter(lambda: self._handle.readline(_LINE_READ_BYTES), b""):
-            if line_start and line.startswith(b"From ") and len(line) > 6 and line.endswith(b"\n"):
+            if line_start and mbox_separator(line):
                 if not blank:
                     message = self._finish(kept, start, size - 1)
                     if message is not None:

@@ -20,6 +20,7 @@ from urllib.parse import quote
 from fastapi import HTTPException
 from fastapi.responses import StreamingResponse
 
+from ....artifacts._mbox import mbox_separator
 from ....core.archive_entry import ArchiveEntry, SourceFile, open_source
 from ....core.case_db.database import CaseDatabase
 from ....core.jobs import RunJob
@@ -133,7 +134,7 @@ def _mbox_message(handle: BinaryIO, wanted: int) -> bytes | None:
     """The bytes of message ``wanted``, numbered as the mail view numbers them (a separator starts with ``From ``)."""
     current, seen, kept = 0, False, bytearray()
     for line in handle:
-        if line.startswith(b"From "):
+        if mbox_separator(line):
             if current == wanted:
                 break
             seen = False

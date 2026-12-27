@@ -4,6 +4,7 @@ from __future__ import annotations
 
 import email
 import hashlib
+import io
 import re
 from collections.abc import Mapping
 from datetime import datetime, timezone
@@ -11,6 +12,7 @@ from pathlib import Path
 from typing import NamedTuple
 from urllib.parse import urlparse
 
+from ....artifacts._mbox import MboxReader
 from ....artifacts.email import (
     attachment_payloads,
     email_date_to_utc,
@@ -56,17 +58,11 @@ def read_bounded_email_bytes(source_path: Path, *, max_bytes: int | None = None)
 
 def parse_mbox_messages_with_diagnostics(source_path: Path) -> tuple[list[EmailSource], dict[str, object]]:
     raw, diagnostics = read_bounded_email_bytes(source_path)
-    separators = list(re.finditer(rb"(?m)^From .*$", raw))
-    starts = [0] + [match.end() for match in separators]
-    ends = [match.start() for match in separators] + [len(raw)]
     messages: list[EmailSource] = []
     message_size_truncated_count = 0
-    for start, end in zip(starts, ends):
-        chunk = raw[start:end]
-        if not chunk.strip():
-            continue
-        parse_chunk = chunk.lstrip(b"\r\n")
-        chunk_offset = start + len(chunk) - len(parse_chunk)
+    for record in MboxReader(io.BytesIO(raw), message_limit=EMAIL_PREVIEW_MESSAGE_LIMIT):
+        parse_chunk = record.raw
+        chunk_offset = record.offset
         if len(parse_chunk) > EMAIL_PREVIEW_MESSAGE_MAX_BYTES:
             parse_chunk = parse_chunk[:EMAIL_PREVIEW_MESSAGE_MAX_BYTES]
             message_size_truncated_count += 1
