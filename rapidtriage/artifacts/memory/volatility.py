@@ -321,6 +321,9 @@ def is_local_address(value: str) -> bool:
         address = ipaddress.ip_address(host)
     except ValueError:
         return False
+    # WHY: a dual-stack socket writes an IPv4 peer as ::ffff:a.b.c.d; it is local when the IPv4 address is.
+    if isinstance(address, ipaddress.IPv6Address) and address.ipv4_mapped is not None:
+        address = address.ipv4_mapped
     # WHY: an IPv6 link-local peer (fe80::/10) is on the same segment, as the private IPv4 ranges are.
     return (
         address.is_unspecified

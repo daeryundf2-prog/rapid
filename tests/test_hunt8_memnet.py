@@ -368,5 +368,19 @@ class MailZoneMinutesTests(unittest.TestCase):
                 self.assertEqual(email_date_to_utc(value), expected)
 
 
+class LocalIpv6PeerTests(unittest.TestCase):
+    """HM-17: unique-local IPv6 and IPv4-mapped private peers are local."""
+
+    def test_unique_local_and_mapped_private_peers(self) -> None:
+        from rapidtriage.artifacts.memory.volatility import is_local_address
+
+        for value in ("[fd12:3456:789a::5]:445", "[::ffff:192.168.1.10]:445", "[::ffff:127.0.0.1]:8080", "::ffff:10.0.0.5", "fc00::1"):
+            with self.subTest(value=value):
+                self.assertTrue(is_local_address(value))
+        for value in ("[::ffff:203.0.113.10]:443", "[2001:db8::5]:445", "fe00::1"):
+            with self.subTest(value=value):
+                self.assertFalse(is_local_address(value))
+
+
 if __name__ == "__main__":
     unittest.main()
