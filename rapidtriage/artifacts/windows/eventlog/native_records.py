@@ -171,7 +171,8 @@ def collect_native_evtx_events(
                 counters["invalid_file_signature"] = 1
                 file_header["validation_status"] = "invalid-file-signature"
                 declared_chunks = 0
-                live_ids = set()
+                # WHY: without the header every readable chunk may be active; a slack copy of its records is still no second event.
+                live_ids = native_evtx_live_record_ids(blob, len(blob) // EVTX_CHUNK_SIZE + 1)
             context = NativeEvtxFileContext(
                 path=path,
                 blob=blob,
@@ -254,8 +255,8 @@ def _native_chunk_rows(
         if native_decoder is not None
         else EvtxChunkDecoder(chunk)
     )
-    for slot in iter_evtx_chunk_record_slots(chunk, active=bool(active)):
-        if active is None:
+    for slot in iter_evtx_chunk_record_slots(chunk, active=active is not False):
+        if active is None and slot.state == EVTX_RECORD_STATE_LIVE:
             slot = slot._replace(state=EVTX_RECORD_STATE_UNKNOWN)
         record = _native_slot_row(
             context, slot, chunk=chunk, chunk_offset=chunk_offset, chunk_header=chunk_header, decoder=decoder
@@ -659,7 +660,7 @@ def build_native_evtx_event_record(
             "timestamp_status": timestamp_status,
             "timestamp_source": fields.timestamp_source,
             "record_header_filetime": header_filetime,
-            "evtx_chunk_active": None if record_state == EVTX_RECORD_STATE_UNKNOWN else record_state in {EVTX_RECORD_STATE_LIVE, EVTX_RECORD_STATE_SLACK},
+            "evtx_chunk_active": None if not context.file_header["signature_valid"] else record_state in {EVTX_RECORD_STATE_LIVE, EVTX_RECORD_STATE_SLACK},
             "evtx_validation_required": validation_required,
             "evtx_validation_reasons": validation_reasons,
             "evtx_validation_guidance": (

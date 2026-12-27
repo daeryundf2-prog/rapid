@@ -829,6 +829,19 @@ class SlackAndRangeTests(unittest.TestCase):
         self.assertEqual(duplicate["record_id"], "101")
         recovered = next(item for item in events if item["evtx_record_state"] == "slack-recovered")
         self.assertEqual(recovered["user_name"], "deleted-user")
+
+        # A damaged file signature hides which chunks are active, not which records of a chunk are slack.
+        with tempfile.TemporaryDirectory() as tmp:
+            path = write_evtx(Path(tmp) / "Security.evtx", writer)
+            data = bytearray(path.read_bytes())
+            data[0] ^= 1
+            path.write_bytes(data)
+            events = events_of(collect(path, structure_rows=True)[0])
+        self.assertEqual(
+            [(item["record_id"], item["evtx_record_state"], item["evtx_chunk_active"]) for item in events],
+            [("100", "chunk-activity-unknown", None), ("101", "chunk-activity-unknown", None),
+             ("102", "chunk-activity-unknown", None), ("5", "slack-recovered", None)],
+        )
         self.assertEqual(recovered["evtx_recovery_status"], "slack-or-deleted-record-candidate")
         self.assertTrue(recovered["validation_required"])
 
