@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 import contextlib
+import errno
 import hashlib
 import io
 import json
@@ -98,6 +99,28 @@ class BundleVerifyTests(_Sandbox):
         self.assertIn("[없음] rapidtriage-case-report.pdf", text)
         self.assertNotIn("\x1b", text)
         self.assertIn("결과: 실패", text)
+
+    def test_a_rebuild_that_fails_part_way_leaves_the_earlier_bundle(self) -> None:
+        def snapshot() -> dict[str, bytes]:
+            return {path.relative_to(self.root).as_posix(): path.read_bytes() for path in (self.root / "work").rglob("*") if path.is_file()}
+
+        before = snapshot()
+        options = {
+            "case_json": self.root / "case.json", "output_dir": self.folder, "allowed_roots": [self.root / "evidence"],
+            "case_payload": {"case_id": "synthetic", "bookmarks": [
+                {"bookmark_id": "b2", "summary": "다른 메모", "review": {"include_in_report": True},
+                 "snapshot": {"path": str(self.root / "evidence" / "메모.txt")}}
+            ]},
+        }
+        full_disk = OSError(errno.ENOSPC, "No space left on device")
+        with mock.patch("rapidtriage.core.bundle.builder.write_case_report_exports", side_effect=full_disk):
+            with self.assertRaises(OSError):
+                build_submission_bundle(**options)
+        self.assertEqual(snapshot(), before)
+        self.assertEqual(verify_deliverable(self.folder)["verdict"], "passed")
+        build_submission_bundle(**options)
+        self.assertEqual(verify_deliverable(self.folder)["verdict"], "passed")
+        self.assertEqual(sorted(snapshot()), sorted(before))
 
     def test_an_added_plain_file_is_extra(self) -> None:
         result = verify_deliverable(self.rewritten(lambda members: members.update({"added.txt": b"x"})))

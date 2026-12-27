@@ -3,9 +3,12 @@
 from __future__ import annotations
 
 import datetime as dt
+import os
+import uuid
 import zipfile
-from collections.abc import Mapping, Sequence
-from functools import partial
+from collections.abc import Callable, Iterator, Mapping, Sequence
+from contextlib import contextmanager
+from functools import partial, wraps
 from pathlib import Path
 
 from ..audit import keep_previous_version
@@ -93,6 +96,44 @@ def archive_sha256_path(archive: Path) -> Path:
     return archive.with_name(f"{archive.name}.sha256")
 
 
+@contextmanager
+def _previous_bundle_kept(paths: Sequence[Path]) -> Iterator[None]:
+    """The bundle files among ``paths`` stay set aside until the block ends; when it fails they are put back and the
+    files it wrote are removed, so a folder never holds members of two bundles."""
+    token = uuid.uuid4().hex[:12]
+    aside = {path: path.with_name(f".{path.name}.{token}.previous") for path in paths if path.is_file()}
+    for path, kept in aside.items():
+        os.replace(path, kept)
+    try:
+        yield
+    except BaseException:
+        for path in paths:
+            path.unlink(missing_ok=True)
+            if path in aside:
+                os.replace(aside[path], path)
+        raise
+    for kept in aside.values():
+        kept.unlink(missing_ok=True)
+
+
+def _previous_bundle_kept_until_complete(build: Callable[..., dict[str, object]]) -> Callable[..., dict[str, object]]:
+    """Without ``history_dir`` a bundle built again into a finished bundle's folder replaces it only when complete.
+
+    WHY: a rebuild that failed part way (full disk) left new and old members side by side and the folder failed verify."""
+
+    @wraps(build)
+    def keeping(**options: object) -> dict[str, object]:
+        if options.get("history_dir") is not None:
+            return build(**options)
+        output_dir = Path(str(options["output_dir"])).expanduser().resolve()
+        zip_path = output_dir.with_name(f"{output_dir.name}.zip")
+        members = [output_dir / name for name, _label in BUNDLE_MEMBERS]
+        with _previous_bundle_kept([*members, zip_path, archive_sha256_path(zip_path)]):
+            return build(**options)
+
+    return keeping
+
+
 def recorded_archive_sha256(archive: Path) -> str | None:
     """The SHA-256 recorded when ``archive`` was built (``None`` for a bundle without the ``.sha256`` file)."""
     try:
@@ -102,6 +143,7 @@ def recorded_archive_sha256(archive: Path) -> str | None:
     return digest if len(digest) == 64 else None
 
 
+@_previous_bundle_kept_until_complete
 def build_submission_bundle(
     *,
     case_json: Path,
