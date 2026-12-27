@@ -4,6 +4,7 @@ from __future__ import annotations
 
 import bisect
 import datetime as dt
+import json
 import random
 import re
 import sqlite3
@@ -151,6 +152,29 @@ class TimeBoundTests(unittest.TestCase):
             text = ms_to_iso(millis).replace("+00:00", "Z")
             for end in (False, True):
                 self.assertEqual(resolve_time(text, 0, end=end, tz=dt.timedelta(0), ref_ms=None), millis, text)
+
+
+class FileQueryBoundaryTests(unittest.TestCase):
+    def index_files(self, *rows: dict[str, object]) -> None:
+        temp = tempfile.TemporaryDirectory()
+        self.addCleanup(temp.cleanup)
+        fixture = build_fixture_run(Path(temp.name))
+        summary = fixture["summary"]
+        Path(summary["outputs"]["files"]).write_text(json.dumps({"command": "files", "candidates": rows}), encoding="utf-8")
+        build_search_index(fixture["run_dir"], summary, run_id="bounds")
+        self.index = fixture["run_dir"] / INDEX_FILE_NAME
+        self.meta = index_meta(self.index)
+
+    def files(self, condition: str) -> list[str]:
+        result = run_query(self.index, self.meta, QueryRequest(q=f"in:files {condition}"), budget=Budget(15))
+        return [row["title"] for row in result["rows"]]
+
+    def test_size_filter_distinguishes_adjacent_byte_counts_above_2_to_53(self) -> None:
+        self.index_files({"path": "small.bin", "size": 2**53}, {"path": "large.bin", "size": 2**53 + 1})
+        self.assertEqual(self.files(f"size:{2**53 + 1}"), ["large.bin"])
+        self.assertEqual(self.files(f"size:[ .. {2**43}.001KB]"), ["small.bin", "large.bin"])
+        with self.assertRaises(QueryError):
+            self.files(f"size:>{2**62 + 1}")
 
 
 class WordFunctionTests(unittest.TestCase):
