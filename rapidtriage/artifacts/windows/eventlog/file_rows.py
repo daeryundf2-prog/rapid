@@ -37,6 +37,8 @@ from .values import (
     unique_texts,
 )
 
+MAX_CHUNK_COUNT = 0xFFFF  # The file header counts its chunks in 16 bits.
+
 
 def unread_part_ko(stats: Mapping[str, int]) -> str:
     """Why an event log could not be read to its end; empty when it was, or when the read itself failed and has its own row."""
@@ -47,6 +49,8 @@ def unread_part_ko(stats: Mapping[str, int]) -> str:
     if stats.get("invalid_file_signature"):
         return "이벤트 로그 파일의 머리글이 깨져 빠진 기록이 있는지 확인하지 못했습니다. 정해진 자리의 기록만 읽었습니다."
     declared = int(stats.get("declared_chunk_count", 0))
+    if declared > MAX_CHUNK_COUNT:
+        return "이벤트 로그 파일의 머리글이 깨져 기록 구역(청크)이 몇 개 있어야 하는지 알 수 없습니다. 빠진 기록이 있을 수 있습니다."
     unread = int(stats.get("missing_declared_chunk_count", 0)) + int(stats.get("short_active_chunk_count", 0))
     if not unread and not stats.get("missing_declared_byte_count"):
         return ""

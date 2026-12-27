@@ -110,6 +110,7 @@ def test_a_zeroed_event_log_is_damaged_not_shortened(tmp_path: Path) -> None:
 
     assert "이벤트 로그를 끝까지 읽지 못했습니다" in report
     assert "긴 값의 일부만 저장" not in report
+    assert "전부 완료" not in report
     assert "이상 없음" not in report
 
 

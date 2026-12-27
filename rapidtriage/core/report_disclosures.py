@@ -181,6 +181,7 @@ def _add_step(
             continue
         said, unknown = message_sentences(message, name)
         found.add_codes(unknown, name)
+        said = [text.removeprefix(f"{step_label(name)} ") for text in said]
         sentences.extend(text for text in said if text and text.rstrip(".") != NO_ROWS_NOTICE and text not in sentences)
     codes = [str(code) for code in step.get("cap_disclosures") or mapping(recorded.get("caps")).get(name) or []]  # type: ignore[union-attr]
     said, unknown = limit_sentences([code for code in codes if not (sentences and ":" in code) and not (counted_documents and code.startswith("docs:"))])

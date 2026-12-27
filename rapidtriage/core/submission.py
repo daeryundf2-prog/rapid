@@ -405,6 +405,26 @@ def document_row_beside(reference: Mapping[str, object], path: str, cache: dict[
     return cache[key].get(path)  # type: ignore[attr-defined]
 
 
+# WHY: only these collectors keep a damaged file as a row of its own type instead of a read error.
+_COLLECTORS_BY_SUFFIX = {
+    **dict.fromkeys((".jpg", ".jpeg", ".png", ".gif", ".bmp", ".tif", ".tiff", ".webp", ".heic", ".heif"), "media-image"),
+    ".lnk": "recent-files",
+}
+
+
+def collector_row_beside(reference: Mapping[str, object], path: str, cache: dict[str, object]) -> Mapping[str, object] | None:
+    """The row the picture or shortcut collector made of the file ``path``; only it says whether the content could be read."""
+    kind = _COLLECTORS_BY_SUFFIX.get(Path(path).suffix.lower())
+    if kind is None:
+        return None
+    output = _output_of_run(reference, f"artifacts/rapidtriage-artifacts-{kind}.json")
+    key = f"{output}#by-path"
+    if key not in cache:
+        payload = load_reference_document(output, cache) or {}
+        cache[key] = {row.get("path"): row for row in payload.get("artifacts") or () if isinstance(row, Mapping)}  # type: ignore[attr-defined]
+    return cache[key].get(path)  # type: ignore[attr-defined]
+
+
 def recorded_file_times(reference: Mapping[str, object], source_path: Path, cache: dict[str, object]) -> dict[str, object]:
     """What the submitted file's own mtime is, the original mtime the run recorded for it, and whether it was deleted
     or not copied in full.

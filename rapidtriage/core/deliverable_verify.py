@@ -44,6 +44,7 @@ READINESS_NAME = "rapidtriage-submission-readiness.json"
 EXPORTS_NAME = CASE_REPORT_EXPORTS["manifest"]
 CASE_DB_NAMES = frozenset({CASE_DB_FILE_NAME, f"{CASE_DB_FILE_NAME}-wal", f"{CASE_DB_FILE_NAME}-shm"})
 _INDEX_FILES = re.compile(rf"{re.escape(INDEX_FILE_NAME)}(?:-wal|-shm)?")
+_HISTORY_FILES = re.compile(r"search/history\.sqlite(?:-wal|-shm|-journal)?")
 _ANALYSIS_FILE = re.compile(r"analyses/[A-Za-z0-9_-]{1,64}/.+")
 MAX_RECORD_BYTES = 512 * 1024**2
 MAX_ZIP_RECORD_BYTES = 128 * 1024**2
@@ -331,6 +332,8 @@ def _later_work_item(item: VerifyItem) -> VerifyItem:
     which says nothing of damage."""
     if item.status == "extra" and _INDEX_FILES.fullmatch(item.name):
         return VerifyItem(item.name, "unverified", "처리가 끝난 뒤 콘솔이 검색하려고 만드는 색인이라 감사 기록에 해시가 없습니다. 증거에서 다시 만들 수 있습니다")
+    if item.status == "extra" and _HISTORY_FILES.fullmatch(item.name):
+        return VerifyItem(item.name, "unverified", "콘솔에서 검색한 기록이라 검색할 때마다 바뀌고 감사 기록에 해시가 없습니다")
     if item.status == "extra" and _ANALYSIS_FILE.fullmatch(item.name):
         return VerifyItem(item.name, "unverified", "처리가 끝난 뒤 콘솔에서 실행한 분석의 결과라 감사 기록에 해시가 없습니다")
     if item.name not in CASE_DB_NAMES or item.status not in ("changed", "extra"):

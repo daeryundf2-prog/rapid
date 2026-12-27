@@ -317,7 +317,7 @@ export const KIND_COLUMNS: Record<string, KindColumnDef[]> = {
     { header: "사용자", keys: ["user", "username_hint"], width: 130 },
     { header: "상대 ID 후보", keys: ["remote_id_candidates"], width: 150, list: true },
     { header: "위험", keys: ["risk_flags"], width: 200, list: true },
-    { header: "파일 수정", keys: ["source_file_mtime"], width: 180, time: true, presets: [] },
+    { header: "파일 수정(사본 기준)", keys: ["source_file_mtime"], width: 180, time: true, presets: [] },
   ],
   // 휴대폰과 연결 (windows/phone_link.py): 메시지·통화·연락처·사진·기기 행이 섞인다.
   // 항목 열이 본문/상대/파일 이름이므로 여기서는 방향·대화방·읽음·기기.

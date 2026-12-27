@@ -27,7 +27,12 @@ from .report_text import (
     message_text,
 )
 from .report_times import instant, time_cell, time_lines
-from .submission import cited_row, document_row_beside, recorded_incomplete_copy
+from .submission import (
+    cited_row,
+    collector_row_beside,
+    document_row_beside,
+    recorded_incomplete_copy,
+)
 from .triage_rules.catalog import load_catalog
 from .zip_members import ARCHIVED_SOURCE_SEPARATOR
 
@@ -59,6 +64,7 @@ _HOST_FILE_TIME = ("host_timestamps.mtime", "대상 파일의 수정 시각")
 _FILE_TIMES = (("fs_created_at", "만든 시각"), ("fs_accessed_at", "마지막 접근 시각"), ("fs_changed_at", "파일 정보 변경 시각"))
 _INDICATOR_KINDS = {"url": "URL", "domain": "도메인", "ip": "IP 주소", "ipv4": "IP 주소", "ipv6": "IP 주소", "email": "이메일 주소"}
 _MODIFIED_BASIS = {"filesystem": "증거의 파일시스템에 기록된 값", "listing": "증거 이미지의 파일 목록에 기록된 값"}
+_FILE_TIME = "파일 수정 시각"
 _COPY_TIME = "분석한 사본의 수정 시각"
 _COPY_TIME_NOTE = "복사할 때 바뀌었을 수 있어 증거에 기록된 시각으로 볼 수 없음"
 # WHY: a collector fills these from a stat of the file it read, which for a file taken out of an image is the copy.
@@ -183,7 +189,9 @@ def _item(entry: Mapping[str, object], display: EvidenceDisplay, cache: dict[str
             item.time = recorded_time
             item.time_label, item.time_zone = "기록 시각", source_row_zone(row) or snapshot.get("time_zone")
     if command in ("files", "docs") or not item_path:
-        item.unread = _unread_note(row, document_row_beside(reference, subject, cache) if command == "files" else row, unread.get(subject))
+        document = document_row_beside(reference, subject, cache) if command == "files" else row
+        record = collector_row_beside(reference, subject, cache) if command == "files" else row
+        item.unread = _unread_note(record or {}, document, unread.get(subject))
     _add_record_state(item, str(snapshot.get("record_state") or entry.get("record_state") or ""))
     if pictures and Path(stored).suffix.lower() in PICTURE_SUFFIXES and not item_path:
         item.picture = report_picture(Path(stored), PICTURE_SIZE)
@@ -200,6 +208,10 @@ def _unread_note(row: Mapping[str, object], document: Mapping[str, object] | Non
         text = "휴지통 기록($I)의 일부가 깨져 원래 경로를 읽지 못했습니다."
     elif details.get("decoded") is False and details.get("decode_reason"):
         text = f"그림을 화면에 펼치지 못했습니다. {details['decode_reason']}"
+    elif str(row.get("artifact_type") or "").endswith("shortcut-invalid-content"):
+        text = "바로 가기의 머리글이 깨졌거나 바로 가기가 아니어서 가리키는 대상을 읽지 못했습니다."
+    elif status == "no-text" and mapping(document).get("kind") == "pdf":
+        text = "본문에서 글자를 찾지 못했습니다. 스캔한 문서이거나 손상된 파일일 수 있습니다."
     elif status not in ("ok", "no-text"):
         text = f"본문을 읽지 못했습니다(사유: {REASON_TEXT.get(status, status)})."
     else:
@@ -356,6 +368,7 @@ def _fill_record(
             if value == row.get("timestamp"):
                 value = source_row_time(row)  # WHY: the timeline orders a recorded day at its midnight, which is no time of the evidence.
             if time_lines(value) and _is_file_stat(fields, name, value, evidence):
+                shown = _FILE_TIME if name == "source_file_mtime" else shown
                 file_time = file_time or (value, shown)
                 continue
             if not item.time and time_lines(value) and not isinstance(value, list):

@@ -1,5 +1,5 @@
 {
- "version": "a4d2c2e6ab1192cc",
+ "version": "e38e4d4d40bbcbbd",
  "families": [
   {
    "id": "sam-account",
@@ -1116,7 +1116,7 @@
    "core_columns": [
     {
      "key": "source_file_mtime",
-     "label": "파일 수정",
+     "label": "파일 수정(사본 기준)",
      "format": "time",
      "ts_kind": "modified",
      "width": 170
@@ -8999,7 +8999,7 @@
     },
     {
      "key": "source_file_mtime",
-     "label": "파일 수정",
+     "label": "파일 수정(사본 기준)",
      "format": "time",
      "ts_kind": "modified",
      "width": 170
@@ -9552,7 +9552,7 @@
     },
     {
      "key": "source_file_mtime",
-     "label": "캐시 파일 수정",
+     "label": "캐시 파일 수정(사본 기준)",
      "format": "time",
      "ts_kind": "modified"
     }

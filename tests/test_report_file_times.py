@@ -120,3 +120,30 @@ def test_the_row_of_a_collector_finds_the_time_the_listing_of_the_image_gives(tm
     found = recorded_file_times(reference, copy, {})
     assert (found["original_modified_at"], found["original_modified_at_timezone"]) == (ORIGINAL, "local-unknown")
     assert found["modified_at_subject"] == "acquisition-copy"
+
+
+def test_a_damaged_picture_shortcut_or_pdf_cited_as_a_file_says_so(tmp_path: Path) -> None:
+    (tmp_path / "artifacts").mkdir()
+    for kind, row in (
+        ("media-image", {"artifact_type": "media-image-unreadable", "path": "/e/a.jpg", "details": {"decoded": False, "decode_reason": "손상됨"}}),
+        ("recent-files", {"artifact_type": "recent-shortcut-invalid-content", "path": "/e/a.lnk", "details": {}}),
+    ):
+        output = tmp_path / "artifacts" / f"rapidtriage-artifacts-{kind}.json"
+        output.write_text(json.dumps({"command": "artifacts", "kind": kind, "artifacts": [row]}), encoding="utf-8")
+    documents = {"command": "docs", "candidates": [{"path": "/e/a.pdf", "kind": "pdf", "text_status": "no-text"}]}
+    (tmp_path / "rapidtriage-docs.json").write_text(json.dumps(documents), encoding="utf-8")
+    listing = tmp_path / "rapidtriage-files.json"
+    notes = {}
+    for name in ("a.jpg", "a.lnk", "a.pdf", "b.jpg"):
+        listing.write_text(json.dumps({"command": "files", "candidates": [{"path": f"/e/{name}", "name": name, "size": 1}]}), encoding="utf-8")
+        item = {
+            "bookmark_id": "B-1", "summary": name, "review": {"include_in_report": True}, "snapshot": {},
+            "reference": {"command": "files", "file": str(listing), "pointer": "/candidates/0"},
+            "evidence": {"name": name, "path": f"/e/{name}", "size": 1, "hashes": {}},
+        }
+        report = build_case_report_markdown(run_summary={}, case_payload={}, submission_manifest={"items": [item]})
+        notes[name] = _facts(report).get("읽지 못한 부분", "")
+    assert "손상됨" in notes["a.jpg"]
+    assert "가리키는 대상을 읽지 못했습니다" in notes["a.lnk"]
+    assert "글자를 찾지 못했습니다" in notes["a.pdf"]
+    assert notes["b.jpg"] == ""

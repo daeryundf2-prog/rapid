@@ -20,7 +20,7 @@ families:
     ts_kind: captured
     width: 170
   - key: source_file_mtime
-    label: 파일 수정
+    label: 파일 수정(사본 기준)
     format: time
     ts_kind: modified
     width: 170
@@ -367,7 +367,7 @@ families:
   - key: cache_size_class
     label: 캐시 크기 등급
   - key: source_file_mtime
-    label: 캐시 파일 수정
+    label: 캐시 파일 수정(사본 기준)
     format: time
     ts_kind: modified
   aux_columns:

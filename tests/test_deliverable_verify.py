@@ -276,12 +276,14 @@ class RunFolderVerifyTests(_Sandbox):
 
     def test_what_the_console_makes_after_the_run_is_unverified_not_a_failure(self) -> None:
         (self.run / "rapidtriage-search.db").write_bytes(b"index")
+        (self.run / "search").mkdir()
+        (self.run / "search" / "history.sqlite").write_bytes(b"searches")
         (self.run / "analyses" / "a1").mkdir(parents=True)
         (self.run / "analyses" / "a1" / "state.json").write_text("{}", encoding="utf-8")
         result = verify_deliverable(self.run)
         self.assertEqual(
             (result["verdict"], statuses(result)),
-            ("incomplete", {"rapidtriage-search.db": "unverified", "analyses/a1/state.json": "unverified"}),
+            ("incomplete", {"rapidtriage-search.db": "unverified", "search/history.sqlite": "unverified", "analyses/a1/state.json": "unverified"}),
         )
         (self.run / "analyses" / "added.txt").write_text("x", encoding="utf-8")
         result = verify_deliverable(self.run)

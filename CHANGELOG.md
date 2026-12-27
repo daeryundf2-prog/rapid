@@ -1072,9 +1072,11 @@
   Recycle Bin record that is refused or damaged, and a folder that cannot be opened, are named in the
   report, in 처리 문제 and in 분석 못 한 데이터. An event log with zeroed blocks is said to be read in
   part, not to have shortened values. Items in the case report say which part could not be read.
+  A run with such a file is not called `전부 완료`.
 - The case report dates a picture, an archive, a Recycle Bin record without a deletion time and other
   records that only have the time of their file by the time in the evidence. When only the time of the
   analysed copy is known, the report says so and does not sort by it.
+  The lists of the console name that time `파일 수정(사본 기준)`.
 - File times of FAT and exFAT volumes are shown in the viewer as recorded, without a time zone, as the
   list and the report show them. They were moved by nine hours in Korea.
 - The search of the console reads documents to their end. It stopped after 65,536 characters, so a word

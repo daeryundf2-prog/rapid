@@ -135,7 +135,8 @@ def run_outcome(summary: Mapping[str, object]) -> str:
         return ""
     text = PLAN_OUTCOME_TEXT.get(outcome, outcome)
     skipped = mapping(mapping(mapping(summary.get("disclosures")).get("files")).get("exclusion_reason_counts"))
-    if outcome == "complete" and any(skipped.get(reason) for reason in UNREAD_REASONS):
+    refused = any(step.get("parser_error_count") for step in rows(summary.get("steps")))
+    if outcome == "complete" and (refused or any(skipped.get(reason) for reason in UNREAD_REASONS)):
         return "모든 단계를 실행했지만 읽지 못한 폴더나 파일이 있어 결과가 일부만 있습니다."
     return text if outcome in ("complete", "cancelled") else f"{text}. {partial_result_failure(unfinished_tasks(plan or {}))['cause']}"
 
