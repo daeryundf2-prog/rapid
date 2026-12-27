@@ -1068,6 +1068,21 @@
 
 ### Fixed
 
+- A record is no longer shown with facts of another one. Registry values are read from the selected key;
+  a folder name shared by two profiles gives no SID; NTFS times join only the volume of their `$MFT`; a
+  mailbox item keeps its own folder, size and time; a jump list time belongs to the first link of its
+  stream; a recycled file whose owner is not known stays a candidate of every matching `$I`; a link in a
+  template profile or in a copied Office `Recent` folder is not an opened document.
+- What cannot be tied to one record is kept and named instead of guessed: Viber rows without a usable
+  event id (`연결되지 않은 행`), mails that only the folder list still names, event records of a log with a
+  damaged file signature, and mail recipients without a name or address.
+- One damaged row no longer stops a run: an impossible UTC offset, an indexed drive root and an odd name in
+  the deleted-file folder. A resume after an interruption rebuilds the file rows, and a cut result is
+  collected again before new evidence is merged into it.
+- An extraction keeps every selected file when two names become one, or when a file has the name of the
+  manifest. The viewer opens a file whose name ends with a space or looks like a ZIP address, and the
+  report says that a document of a ZIP has the hash of its archive.
+
 - Results without a chosen output folder go under the case folder, else under `Documents\RapidTriage` of
   the user, no longer beside the evidence. The dialog names the folder and its free space before the
   start, and warns when the folder of an image file is chosen. The command line follows the same rule;

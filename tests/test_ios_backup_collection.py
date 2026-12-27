@@ -14,7 +14,7 @@ class BackupCollectionTests(unittest.TestCase):
     def backup(self, name: str) -> Path:
         tmp = tempfile.TemporaryDirectory()
         self.addCleanup(tmp.cleanup)
-        root = Path(tmp.name) / name
+        root = Path(tmp.name).resolve() / name
         root.mkdir()
         with sqlite3.connect(root / "Manifest.db") as db:
             db.execute("CREATE TABLE Files(fileID TEXT, domain TEXT, relativePath TEXT, flags INTEGER)")

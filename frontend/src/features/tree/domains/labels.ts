@@ -43,9 +43,9 @@ export const DESKTOP_MESSENGER_TYPE_LABELS: Readonly<Record<string, string>> = {
  */
 export const DESKTOP_MESSENGER_EVIDENCE_TYPES = [
   "chat-message",
+  "chat-unlinked-row",
   "chat-contact",
   "chat-attachment",
-  "chat-unlinked-row",
 ];
 
 /** KakaoTalk (Windows) row types (kakaotalk_windows.py / kakaotalk_messages.py) → Korean. */

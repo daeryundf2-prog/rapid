@@ -307,7 +307,7 @@ describe("domain mapping table (parser-quality r1)", () => {
       ["첨부 파일", ["chat-attachment"]],
       ["앱 목록", ["chat-app-inventory"]],
       ["처리 오류", ["chat-parse-error"]],
-      ["앱별 보기", ["chat-message", "chat-contact", "chat-attachment", "chat-unlinked-row"]],
+      ["앱별 보기", ["chat-message", "chat-unlinked-row", "chat-contact", "chat-attachment"]],
     ]);
     expect(group?.target.types).toEqual(
       (group?.children ?? [])
