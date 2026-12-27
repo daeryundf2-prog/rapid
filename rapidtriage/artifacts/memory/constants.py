@@ -83,16 +83,8 @@ PRIVATE_BROWSING_TERMS = (
     "off the record",
     "guest profile",
 )
+# Query fields of a prompt in the URL of an AI service; search engines are read by browser.urls.search_query.
 SEARCH_QUERY_PARAM_NAMES = {"q", "query", "search", "search_query", "text", "prompt", "p"}
-SEARCH_ENGINE_DOMAINS = (
-    "google.",
-    "bing.com",
-    "duckduckgo.com",
-    "naver.com",
-    "daum.net",
-    "yahoo.com",
-    "baidu.com",
-)
 BITLOCKER_RECOVERY_KEY_RE = re.compile(rb"\b(?:\d{6}-){7}\d{6}\b")
 BITLOCKER_RECOVERY_KEY_TEXT_RE = re.compile(r"\b(?:\d{6}-){7}\d{6}\b")
 URL_RE = re.compile(rb"https?://[A-Za-z0-9._~:/?#\[\]@!$&'()*+,;=%-]{4,240}")

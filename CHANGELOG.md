@@ -1302,6 +1302,9 @@
 - Volatility 3 `windows.netstat` output gives `memory-network` rows like `netscan` instead of being skipped
   without notice; Linux and macOS `pslist` rows take the process name from `COMM` and the offset from
   `OFFSET (V)`, and Volatility 2 `psscan`/`netscan` rows the offset from `Offset(P)`.
+- A URL recovered from memory or a pagefile is a search query only on a search engine's result page (the
+  engines and fields that browser history reads) or as a prompt to an AI service. `?p=4512` of a blog post was a
+  search term that raised the dump's risk, and any host containing `google.` was a search engine.
 - What is not known is no longer shown as known. Event records of a log with a damaged file signature are
   `활성 여부 미상` in the timeline and the report, not recovered or inactive records. The viewer shows a file
   with a very long path with the times of the evidence, not with the time its copy was recovered. A deleted

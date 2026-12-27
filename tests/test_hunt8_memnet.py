@@ -296,5 +296,26 @@ class VolatilityPluginAndColumnTests(unittest.TestCase):
         self.assertEqual(vol2["offset"], "0x3e4e5ee0")
 
 
+class MemorySearchQueryTests(unittest.TestCase):
+    """HM-13: only a search engine's result page (or an AI prompt) is a search query in memory."""
+
+    def test_query_fields_of_other_sites_are_no_search(self) -> None:
+        from rapidtriage.artifacts.memory.dump_record import build_memory_dump_flags
+        from rapidtriage.artifacts.memory.web_urls import classify_memory_url
+
+        blog = classify_memory_url("https://blog.example.com/?p=4512")
+        self.assertEqual((blog["categories"], blog["query_terms"]), (["web-url"], []))
+        self.assertEqual(classify_memory_url("https://notgoogle.example/landing")["categories"], ["web-url"])
+        pivots = [{"type": "url", "value": "https://blog.example.com/?p=4512", "evidence_strength": "triage", "classification": blog}]
+        self.assertNotIn("search-query-url-candidate", build_memory_dump_flags(pivots=pivots, file_size=1, scan_ranges=[(0, 1)]))
+
+        google = classify_memory_url("https://www.google.co.kr/search?q=secret+plan")
+        self.assertEqual(google["categories"], ["search-engine", "search-query", "web-url"])
+        self.assertEqual([(term["parameter"], term["value_preview"]) for term in google["query_terms"]], [("q", "secret plan")])
+        yahoo = classify_memory_url("https://search.yahoo.com/search?p=lock")
+        self.assertEqual([term["value_preview"] for term in yahoo["query_terms"]], ["lock"])
+        self.assertIn("search-query", classify_memory_url("https://chatgpt.com/?q=forensics")["categories"])
+
+
 if __name__ == "__main__":
     unittest.main()

@@ -178,13 +178,25 @@ def _search_query_field(parts) -> str:
 
 def search_term(url: str) -> str:
     """What was searched for at a search engine, by the address of its result page; empty for any other address."""
+    return search_query(url)[1]
+
+
+def search_query(url: str) -> tuple[str, str]:
+    """``(query field, search words)`` of the result page of a search engine; two empty texts for any other address."""
     parts = safe_parse_url(url)
     key = _search_query_field(parts)
     if not key:
-        return ""
+        return "", ""
     # WHY: format: a page that changes its search in place keeps the first one in the query and puts the last behind "#".
     terms = (" ".join(_query_fields(text).get(key, [""])[-1].split()) for text in (parts.fragment, parts.query))
-    return next(filter(None, terms), "")[:240]
+    term = next(filter(None, terms), "")[:240]
+    return (key, term) if term else ("", "")
+
+
+def is_search_engine_host(host: str) -> bool:
+    """True for a host of a web search engine whose result pages :func:`search_query` reads."""
+    host = normalize_host(host)
+    return any(hosts.fullmatch(host) for hosts, _folders, _field in SEARCH_PAGES)
 
 
 def ai_usage_confidence(service: str, url: str, title: str, query_hint: str) -> float:
