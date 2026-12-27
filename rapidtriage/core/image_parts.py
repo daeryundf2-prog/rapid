@@ -97,9 +97,13 @@ def _cut_evenly(sizes: Sequence[int]) -> bool:
 
 
 def _last_part_place(found: Sequence[Path]) -> str:
-    from .e01_native.part_places import last_part_place
+    from .e01_native.part_places import UNKNOWN, last_part_place
 
-    return last_part_place(found)
+    try:
+        return last_part_place(found)
+    except OSError:
+        # WHY: more parts than a program may open at once: the sizes alone decide, as for an image that records nothing.
+        return UNKNOWN
 
 
 def raw_image_parts(found: Sequence[Path]) -> ImageParts:
@@ -116,18 +120,19 @@ def raw_image_parts(found: Sequence[Path]) -> ImageParts:
     counts = Counter(sizes[:-1])
     usual = max(counts, key=lambda size: (counts[size], size)) if counts else sizes[0]
     odd = [index for index, size in enumerate(sizes) if (size > usual if index == len(sizes) - 1 else size != usual)]
-    wrong = [] if _cut_evenly(sizes) else odd
+    wrong = [] if _cut_evenly(sizes) and all(sizes) else odd or [index for index, size in enumerate(sizes) if not size]
     width = len(found[0].suffix) - 1
     reasons = []
     absent, count = _missing(numbers, first)
-    if not count and len(found) > 1 and (wrong or len(found) == 2 and sizes[0] != sizes[1]):
-        compared = counts[usual] > 1
+    if not count and len(found) > 1 and all(sizes):
         place = _last_part_place(found)
-        if place == "in-place":
+        # WHY: evidence: parts of one size are whole unless a record shows that one lies too early; then the end is all that can be missing.
+        if place == "in-place" or place != "moved" and not wrong and (len(found) > 2 or sizes[0] == sizes[1]):
             return ImageParts(found, found)
-        if place == "short" and not compared:
+        compared = counts[usual] > 1 and wrong
+        if place in ("moved", "short") and not compared:
             return ImageParts(found, found[:1], _SHORT_SOMEWHERE)
-        if place != "short" and not (compared and any(sizes[index] < usual for index in wrong)):
+        if place == "unknown" and not (compared and any(sizes[index] < usual for index in wrong)):
             return ImageParts(found, found, doubt=_UNPROVEN)
     if count:
         names = (f"{found[0].stem}.{number:0{width}d}" for number in absent)

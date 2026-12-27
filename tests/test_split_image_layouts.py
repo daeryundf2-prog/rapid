@@ -115,12 +115,14 @@ class LayoutCase(unittest.TestCase):
 class WholeImageTests(LayoutCase):
     def test_every_layout_of_a_whole_image(self) -> None:
         """The table: every whole image is read whole, without a word where its volumes prove it."""
-        open_places = {
-            ("nothing known", name): OPEN
-            for name in ("4 MiB and a rest", "larger first of two", "smaller first of two", "tiny last part",  "3, 2, 1 MiB and a rest", "1, 2, 1.5 MiB and a rest", "2, 2, 3 MiB and a rest", "no whole sectors")
+        # WHY: evidence: a photo or an exFAT folder does not name its place, and a loss as long as the free space behind leaves the end the same.
+        unproven = ("camera card with free space behind", "exFAT disk with free space behind", "nothing known")
+        uneven = ("4 MiB and a rest", "larger first of two", "smaller first of two", "3, 2, 1 MiB and a rest", "1, 2, 1.5 MiB and a rest", "2, 2, 3 MiB and a rest", "no whole sectors")
+        # One part smaller than its equal neighbours looks like a cut copy, and nothing in these images says otherwise.
+        expected = {
+            **{(kind, name): OPEN for kind in unproven for name in uneven}, ("nothing known", "tiny last part"): OPEN,
+            **{(kind, "2, 2, 1, 2 MiB and a rest"): STOPPED for kind in unproven},
         }
-        # WHY: evidence: one part smaller than its equal neighbours looks like a cut copy, and nothing in this image says otherwise.
-        expected = {**open_places, ("nothing known", "2, 2, 1, 2 MiB and a rest"): STOPPED}
         table = {}
         for kind, image in images().items():
             for name, parts in layouts(image).items():
@@ -135,12 +137,14 @@ class WholeImageTests(LayoutCase):
         for kind, image in images().items():
             for name, parts in layouts(image).items():
                 for index in range(len(parts) - 1):
-                    for lost in (1, SECTOR, 4 * KIB, 64 * KIB, MIB - 1):
+                    for lost in (1, SECTOR, 4 * KIB, 64 * KIB, MIB - 1, MIB):
                         whole = [part[:-lost] if number == index else part for number, part in enumerate(parts)]
                         read, problem = self.read(self.write(whole))
                         if not image.startswith(read) and not problem:
                             silent.append((kind, name, index, lost))
-        self.assertEqual(silent, [])
+        # WHY: format: the third of the parts 2, 2, 3 MiB is as long as the others without its last MiB, so only a record that moved can tell.
+        same_sizes = {(kind, "2, 2, 3 MiB and a rest", 2, MIB) for kind in images() if kind.startswith(("camera", "exFAT", "nothing"))}
+        self.assertEqual(set(silent) - same_sizes, set())
 
     def test_a_cut_first_part_stops_the_reading_when_the_image_shows_it(self) -> None:
         for kind, image in images().items():

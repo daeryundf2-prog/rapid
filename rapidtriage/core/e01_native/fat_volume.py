@@ -456,15 +456,6 @@ class FatFamilyVolume:
         """Files that only an older state of the volume shows; FAT and exFAT keep none."""
         return iter(())
 
-    def starts_folder(self, cluster: int) -> bool | None:
-        """Whether the folder recorded at ``cluster`` starts there; ``None`` for an empty exFAT folder, which has no content."""
-        head = self.read(self.cluster_offset(cluster), min(self.cluster_size, _DIRECTORY_HEAD_BYTES))
-        return None if not any(head[:ENTRY_BYTES]) and self.filesystem == "exFAT" else self._foreign_directory(head, cluster) is False
-
-    def folder_start(self, cluster: int) -> Callable[[bytes], bool] | None:
-        """How to know the first sector of the folder at ``cluster``; ``None`` where a folder does not name itself."""
-        return None
-
     def orphan_directories(self, known: ClusterMap, tick: Callable[[], None]) -> Iterator[tuple[int, bool]]:
         """``(cluster, foreign)`` of the free clusters, none of them in ``known``, that begin a directory no
         entry on the volume names. A quick format or a reused parent folder leaves them; all of the free space
@@ -689,8 +680,9 @@ class FatVolume(FatFamilyVolume):
         low, high = int.from_bytes(head[26:28], "little"), int.from_bytes(head[20:22], "little")
         return (high << 16 | low if self._geometry.bits == 28 else low) != cluster
 
-    def folder_start(self, cluster: int) -> Callable[[bytes], bool]:
-        return lambda sector: self._foreign_directory(sector, cluster) is False
+    def starts_folder(self, cluster: int, sector: bytes) -> bool:
+        """Whether ``sector`` is the first one of the folder at ``cluster``."""
+        return self._foreign_directory(sector, cluster) is False
 
     def orphan_entries(self, cluster: int) -> tuple[Iterator[FatNode | FatEntryError], bool]:
         return self.deleted_entries(FatNode("", True, 0, cluster, self.cluster_offset(cluster), ATTR_DIRECTORY))
