@@ -86,6 +86,8 @@ function decodedText(value: RegistryValue): ReactNode {
       return String(value.decoded ?? "") + (value.decoded_truncated ? " …" : "");
     case "binary":
       return <span className="explorer-muted">이진 데이터</span>;
+    case "partial":
+      return <span className="explorer-muted">일부만 읽음 ({n(value.data_bytes_read ?? 0)} B)</span>;
     case "empty":
       return <span className="explorer-muted">(비어 있음)</span>;
     case "too-large":

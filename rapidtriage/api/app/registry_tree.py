@@ -541,7 +541,10 @@ def _value_entry(hive: NativeRegistryHive, value: object) -> dict[str, object]:
         return entry
     raw = hive.value_bytes(value)  # type: ignore[arg-type]
     entry["data_hex"] = raw[:VALUE_HEX_PREVIEW_BYTES].hex(" ")
-    entry["data_truncated"] = len(raw) > VALUE_HEX_PREVIEW_BYTES
+    entry["data_truncated"] = len(raw) > VALUE_HEX_PREVIEW_BYTES or len(raw) < size
+    if len(raw) < size:
+        entry.update(decoded=None, decoded_kind="partial" if raw else "unavailable", data_bytes_read=len(raw))
+        return entry
     if not raw:
         entry.update(decoded=None, decoded_kind="empty")
         return entry
