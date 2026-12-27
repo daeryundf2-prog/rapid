@@ -14,6 +14,7 @@ from ..case_db.run_attribution import RUN_IMPORTED_ACTION
 from ..case_db.run_locator import RunLocatorIndex, location_source
 from ..run.persist import legacy_run_case_ids, run_case_id
 from ..run_summary_file import imported_run_id
+from ..sqlite_files import sqlite_file_uri
 from .matching import _find_row
 from .rows import RUN_SUMMARY_FILE_NAME, _Rows
 
@@ -105,8 +106,7 @@ def _memory_case_ids(
 
 def _open_read_only(database_path: Path) -> sqlite3.Connection:
     """The original case DB for reading, also from a folder the replay cannot write."""
-    uri = database_path.resolve().as_uri()
-    connection = sqlite3.connect(f"{uri}?mode=ro", uri=True)
+    connection = sqlite3.connect(sqlite_file_uri(database_path), uri=True)
     try:
         connection.execute("SELECT 1 FROM sqlite_master LIMIT 1").fetchall()
         return connection
@@ -118,7 +118,7 @@ def _open_read_only(database_path: Path) -> sqlite3.Connection:
         wal = database_path.with_name(database_path.name + "-wal")
         if wal.exists() and wal.stat().st_size:
             raise
-        return sqlite3.connect(f"{uri}?mode=ro&immutable=1", uri=True)
+        return sqlite3.connect(sqlite_file_uri(database_path, "mode=ro&immutable=1"), uri=True)
     except BaseException:
         # WHY: a file that is not a SQLite DB raises DatabaseError here; an open handle would keep the
         # original evidence folder's case DB locked on Windows after it is reported unreadable.

@@ -431,12 +431,13 @@ def streaming_parser_stage_row(step: Mapping[str, object]) -> dict[str, object]:
     name = str(step.get("name") or "")
     status = str(step.get("status") or "")
     output = str(step.get("output") or "")
-    summary = step.get("summary") if isinstance(step.get("summary"), Mapping) else {}
     output_path = Path(output) if output else Path()
     output_is_json = output_path.suffix.lower() in {".json", ".jsonl", ".ndjson"} if output else False
-    selected_count = int(summary.get("selected_count") or 0)
-    extracted_count = int(summary.get("extracted_count") or 0)
-    skipped_count = int(summary.get("skipped_count") or 0)
+    # WHY: extract step rows keep their counts at the top level (run/steps.py build_extract_step); no step row has a
+    # "summary" key, so reading one left every count 0 in the boundary manifest evidence.
+    selected_count = int(step.get("selected_count") or 0)
+    extracted_count = int(step.get("extracted_count") or 0)
+    skipped_count = int(step.get("skipped_count") or 0)
     parser_errors = int(step.get("parser_error_count") or 0)
     reads_source_content = any(token in name for token in ("extract", "docs", "files", "artifacts", "timeline", "indicators"))
     bounded_output = bool(output_is_json or status in {"skipped", "reused"})

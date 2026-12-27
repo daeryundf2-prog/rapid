@@ -118,6 +118,18 @@ class TriageInputs:
     # Without ``files_payload`` the files output is streamed member by member (never loaded whole).
     artifact_payload_objects: Mapping[str, Mapping[str, object]] = field(default_factory=dict)
     files_payload: Mapping[str, object] | None = None
+    # WHY: rules that drop forged future dates (email.deleted_folder_recent) need the acquisition time the case DB
+    # records as evidence of when the image was taken; without it they fall back to the analysis time.
+    acquisition_time: str | None = None
+
+
+def latest_acquisition_time(acquisitions: Iterable[Mapping[str, object]]) -> str | None:
+    """The latest acquisition completion (else start) time of ``acquisitions`` as ISO text; None when none parses."""
+    moments = [
+        parse_time(item.get("acquisition_completed_at") or item.get("acquisition_started_at")) for item in acquisitions
+    ]
+    known = [moment for moment in moments if moment is not None]
+    return max(known).isoformat() if known else None
 
 
 @dataclass
@@ -491,6 +503,8 @@ def run_triage_flags(
     catalog = catalog or load_catalog()
     rules = build_rules(catalog, params)
     ctx = FlagContext(incident_start=parse_time(incident_start), incident_end=parse_time(incident_end))
+    if inputs.acquisition_time:
+        ctx.shared["acquisition_time"] = inputs.acquisition_time
     files = FilesOutput(inputs.files_payload, inputs.files_path)
     files_block = _files_context(ctx, files) if files.available else None
     if files.load_error is not None:

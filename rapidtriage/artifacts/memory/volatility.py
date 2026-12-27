@@ -190,7 +190,12 @@ def build_risk_flags(
 
 
 def is_local_address(value: str) -> bool:
-    host = value.split(":", 1)[0].strip("[]")
+    host = value.strip()
+    if host.startswith("["):
+        host = host[1:].split("]", 1)[0]
+    elif host.count(":") == 1:
+        # WHY: in netscan evidence one colon is an IPv4 address or host name with a port; IPv6 has at least two.
+        host = host.split(":", 1)[0]
     if host in {"localhost", "*"}:
         return True
     try:

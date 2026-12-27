@@ -151,14 +151,23 @@ def read_json(path: Path) -> Any:
     if not path.is_file():
         return None
     try:
-        return json.loads(path.read_text(encoding="utf-8-sig"))
+        return json.loads(read_text(path))
+    except json.JSONDecodeError:
+        # WHY: a truncated or damaged smoke JSON file must fail its own check, not abort the script before the
+        # smoke summary artifact is written for the other checks.
+        return None
+
+
+def read_text(path: Path) -> str:
+    try:
+        return path.read_text(encoding="utf-8-sig")
     except UnicodeDecodeError:
         try:
-            return json.loads(path.read_text(encoding="utf-16"))
+            return path.read_text(encoding="utf-16")
         except UnicodeDecodeError:
             # 마지막 수단. encoding 을 빼면 플랫폼 기본(윈도우 cp949)으로 읽어, 한글이
             # 든 스모크 결과가 조용히 깨진 채 요약에 들어간다. 못 읽는 바이트는 버린다.
-            return json.loads(path.read_text(encoding="utf-8", errors="replace"))
+            return path.read_text(encoding="utf-8", errors="replace")
 
 
 def render_markdown(summary: dict[str, Any]) -> str:

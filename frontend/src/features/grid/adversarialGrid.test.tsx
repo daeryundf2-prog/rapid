@@ -54,7 +54,7 @@ beforeEach(() => {
   resetArtifactCountsCache();
   window.localStorage.clear();
   useAppStore.setState({ route: { ...EMPTY_ROUTE }, runs: [] });
-  useAnalysisStore.setState({ runId: null, analyses: [], available: true, dialog: null });
+  useAnalysisStore.setState({ runId: null, analyses: [], dialog: null });
   useFilterStore.getState().clearFilters();
   restoreLayout = mockLayout();
 });

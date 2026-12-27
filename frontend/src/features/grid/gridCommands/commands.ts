@@ -5,7 +5,7 @@ import type { Command, CommandContext } from "../../../contracts/command";
 import type { MarkAction, ViewerMode } from "../../../contracts/viewer";
 import { shownPath } from "../../../state/evidenceView";
 import { useAppStore } from "../../../state/store";
-import { copyText } from "../../../utils/clipboard";
+import { writeClipboard } from "../../../utils/clipboard";
 import { caseRoute, otherCaseIds } from "../../analysis/crossCase";
 import { citationDisabledReason, resolveCaseLink } from "../../case/caseLink";
 import { buildReviewToolGridCommands } from "../../review/gridTools";
@@ -172,7 +172,7 @@ export function buildGridCommands(hostRef: { current: GridCommandHost }): Comman
       run: async () => {
         const row = focused();
         if (!row?.sourcePath) return;
-        await copyText(shownPath(row.sourcePath));
+        await writeClipboard(shownPath(row.sourcePath));
         host().toast("경로를 복사했습니다.", "info");
       },
     },
@@ -187,7 +187,7 @@ export function buildGridCommands(hostRef: { current: GridCommandHost }): Comman
         const row = focused();
         if (!row) return;
         await resolveCaseLink(ctx.runId);
-        await copyText(citationText(row, ctx.runId));
+        await writeClipboard(citationText(row, ctx.runId));
         host().toast("인용을 복사했습니다.", "info");
       },
     },

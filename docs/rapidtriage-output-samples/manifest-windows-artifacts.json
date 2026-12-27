@@ -6860,6 +6860,8 @@
                 "raw_candidate": "SruDbTable=NetworkUsage Application=powershell.exe UserSid=S-1-5-21-1000 Timestamp=2024-04-01T05:06:07Z BytesSent=512 BytesReceived=2048 InterfaceLuid=12 NetworkProfile=CorpWiFi Url=https://download.example/tools/installer.exe"
               }
             ],
+            "native_srum_row_candidates_emitted": 2,
+            "native_srum_row_candidates_truncated": false,
             "native_ese_catalog": {
               "decode_status": "no-tables",
               "page_size": 0,
@@ -16266,6 +16268,53 @@
             "os_version": {},
             "hives": [],
             "transaction_log_disclosures": [],
+            "reg_export_depth": [
+              {
+                "source_path": "<ROOT>/Users/alice/NTUSER-shellbags.reg",
+                "parser": "windows-registry-depth",
+                "parser_version": "registry-depth-v2",
+                "row_counts": {},
+                "capped_types": [],
+                "row_cap_per_type": 50000,
+                "key_budget_exhausted_decoders": [],
+                "key_budget_per_decoder": 200000,
+                "oversized_export_value_count": 0,
+                "oversized_export_values": [],
+                "export_value_char_cap": 16777216,
+                "decoder_errors": [],
+                "decoder_error_count": 0
+              },
+              {
+                "source_path": "<ROOT>/Windows/System32/config/rdp.reg",
+                "parser": "windows-registry-depth",
+                "parser_version": "registry-depth-v2",
+                "row_counts": {},
+                "capped_types": [],
+                "row_cap_per_type": 50000,
+                "key_budget_exhausted_decoders": [],
+                "key_budget_per_decoder": 200000,
+                "oversized_export_value_count": 0,
+                "oversized_export_values": [],
+                "export_value_char_cap": 16777216,
+                "decoder_errors": [],
+                "decoder_error_count": 0
+              },
+              {
+                "source_path": "<ROOT>/Windows/System32/config/software.reg",
+                "parser": "windows-registry-depth",
+                "parser_version": "registry-depth-v2",
+                "row_counts": {},
+                "capped_types": [],
+                "row_cap_per_type": 50000,
+                "key_budget_exhausted_decoders": [],
+                "key_budget_per_decoder": 200000,
+                "oversized_export_value_count": 0,
+                "oversized_export_values": [],
+                "export_value_char_cap": 16777216,
+                "decoder_errors": [],
+                "decoder_error_count": 0
+              }
+            ],
             "summary_list_limit": 100,
             "summary_list_totals": {
               "hive_string_hits": 0,
@@ -16991,7 +17040,7 @@
               "sha256": "c2bfcaaa710b7e106d947789d62355b2b8159ad68e24a10fb6f1f43a5e65a91b"
             },
             "size": 16384,
-            "modified_at": 1709618830.0,
+            "modified_at": "2024-03-05T06:07:10+00:00",
             "ese_header": {
               "header_readable": true,
               "signature_valid": true,

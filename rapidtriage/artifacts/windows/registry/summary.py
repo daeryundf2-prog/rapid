@@ -62,6 +62,7 @@ def build_registry_summary(
     records: Sequence[ArtifactRecord],
     *,
     key_tree_counts: Mapping[str, int] | None = None,
+    export_depth: Sequence[Mapping[str, object]] = (),
 ) -> ArtifactRecord | None:
     """Summary of ``records``; key-tree rows are not passed, only counted per hive in ``key_tree_counts``."""
     if not records and not key_tree_counts:
@@ -179,6 +180,7 @@ def build_registry_summary(
         "os_version": native_facts["os_version"],
         "hives": native_facts["hives"],
         "transaction_log_disclosures": native_facts["transaction_log_disclosures"],
+        "reg_export_depth": [dict(item) for item in export_depth],
         "summary_list_limit": SUMMARY_LIST_LIMIT,
         "summary_list_totals": {
             "hive_string_hits": len(hive_string_hits),

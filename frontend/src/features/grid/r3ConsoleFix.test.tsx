@@ -13,6 +13,7 @@ import { FALLBACK_CATALOG } from "../flags/fallbackCatalog";
 import { analysisCollection, analysisColumnsForKind, analysisFamily } from "./columns/analysis";
 import { makeRef, makeRow } from "./columns/common";
 import { catalogColumn, cellTsKind, familyColumnId, readKey } from "./columns/families";
+import { COLLECTIONS } from "./columns/index";
 import type { ColumnSpec } from "./types";
 
 const SOURCE = (value: string): ColumnFilter[] => [{ col: "f:source", op: ":", value }];
@@ -98,6 +99,16 @@ describe("#1 analysis grids take their catalogue family", () => {
     const type = columns.find((c) => c.id === "type") as ColumnSpec;
     expect(type.format?.(mismatch)).toBe("NTFS 타임스탬프 불일치");
     expect(column(columns, "in_use").format?.(mismatch)).toBe("아니요(삭제된 레코드)");
+  });
+
+  it("the AXIOM-wrapped analysis collection keeps the family context (f:source)", () => {
+    const columns = COLLECTIONS.analysis.columnsFor?.(
+      { id: "analysis", kind: "ntfs-meta", analysisId: "a1" },
+      [],
+      { columnFilters: SOURCE("timestamp-mismatch") },
+    ) as ColumnSpec[];
+    expect(columns.map((c) => c.header)).toContain("$FN 접근");
+    expect(columns.map((c) => c.header)).not.toContain("USN 사유");
   });
 
   it("$LogFile: LSN · 시각 추정 · 작업 · 대상 MFT · 파일 이름 후보", () => {

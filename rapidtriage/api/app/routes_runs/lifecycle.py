@@ -18,6 +18,7 @@ from ....core.jobs import (
     RunOutputDirBusy,
 )
 from ....core.run.plan import plan_counts_brief
+from ....core.timeline.timezones import evidence_display_zone
 from ..analysis_kinds import cross_case_eligibility
 from ..case_access import refuse_folder_of_another_case, request_case_access
 from ..case_workspace import CaseWorkspace, checked_run_summary_path
@@ -162,6 +163,10 @@ def register_lifecycle_routes(router: APIRouter, store: RunJobStore, run_waits: 
             row["search_index_available"] = search_index_available(job)
             if job.summary is not None:
                 row["problem_counts"] = problem_counts(job)
+                # WHY: the console defaults its display zone to the evidence system's; the summary holds it as a Windows name and offset.
+                zone = evidence_display_zone(job.summary)
+                if zone is not None:
+                    row["evidence_timezone"] = zone
             if job.status in PROGRESS_RUN_STATUSES:
                 # Compact live progress for the run card (full payload on
                 # GET /api/runs/{run_id}); finished runs skip the file read.

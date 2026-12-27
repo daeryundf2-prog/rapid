@@ -128,9 +128,10 @@ export function flagSourceLabel(tree: RunTree | undefined, source: string): stri
 }
 
 /**
- * A joined flag set that could not read every source (`flags_join` / `source`: `coverage:
- * "partial"`, `incomplete_sources`, `reason`, `skipped_flags`): the notice the grid, the tree's
- * 특이사항 section and the review panel show. Undefined when the set is complete.
+ * WHY: one notice for a joined flag set that could not read every source (`flags_join` /
+ * `source`: `coverage: "partial"`, `incomplete_sources`, `reason`), shown by the grid, the tree's
+ * 특이사항 section and the review panel; undefined when the set is complete. The `/tree` source
+ * schema has no `skipped_flags`: it reads the flag summary without building the row index.
  */
 export function flagsPartialNotice(tree: RunTree | undefined): string | undefined {
   if (!tree || !treeFlagsSection(tree)) return undefined;
@@ -138,16 +139,12 @@ export function flagsPartialNotice(tree: RunTree | undefined): string | undefine
     | Record<string, unknown>
     | undefined;
   const source = raw && isObject(raw.source) ? raw.source : undefined;
-  if (!source) return undefined;
-  const skipped =
-    typeof source.skipped_flags === "number" && source.skipped_flags > 0 ? source.skipped_flags : 0;
-  const skippedText = skipped ? ` · 손상된 지표 ${skipped.toLocaleString("ko-KR")}개 제외` : "";
-  if (source.coverage !== "partial") return skipped ? `특이사항${skippedText}` : undefined;
+  if (!source || source.coverage !== "partial") return undefined;
   const sources = (Array.isArray(source.incomplete_sources) ? source.incomplete_sources : [])
     .filter((s): s is string => typeof s === "string" && s !== "")
     .map((s) => flagSourceLabel(tree, s));
   const reason = typeof source.reason === "string" && source.reason ? `: ${source.reason}` : "";
-  return `특이사항 분석이 일부 소스를 읽지 못했습니다 (${sources.join(", ") || "소스 미상"})${reason}${skippedText}`;
+  return `특이사항 분석이 일부 소스를 읽지 못했습니다 (${sources.join(", ") || "소스 미상"})${reason}`;
 }
 
 /** Why the run's flags are unusable, per `flags_join` / `source.status` (U-F4 review #8). */

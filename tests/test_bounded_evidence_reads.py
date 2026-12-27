@@ -63,7 +63,9 @@ def whole_file_rows(path: Path, stats: dict[str, object]) -> list[tuple[int | No
     elements = payload if isinstance(payload, list) else []
     if isinstance(payload, dict):
         elements = payload.get("events") or payload.get("Events") or payload.get("records") or payload.get("Rows")
-        if not isinstance(elements, (list, dict)):
+        if isinstance(elements, dict):
+            elements = [elements]
+        elif not isinstance(elements, list):
             elements = [payload]
     for element, row in enumerate(elements):
         if isinstance(row, dict):
@@ -119,6 +121,13 @@ class EventExportStreamTests(unittest.TestCase):
             b"\xef\xbb\xbf" + row + b"\n", b"", b"\n", row + "\u2028".encode() + row,
         ):
             self.assert_same("events.jsonl", data)
+
+    def test_a_single_event_object_under_events_is_one_row(self) -> None:
+        path = self.folder / "one.json"
+        path.write_text('{"events": {"EventID": 4624, "Channel": "Security"}}', encoding="utf-8")
+        stats: dict[str, object] = {}
+        self.assertEqual(list(exports.iter_json_rows(path, stats)), [(None, {"EventID": 4624, "Channel": "Security"})])
+        self.assertEqual(stats, {})
 
     def test_undecodable_files_give_the_whole_file_error(self) -> None:
         rng = random.Random(11)

@@ -69,7 +69,7 @@ beforeEach(() => {
       { run_id: "run-2", status: "running", request: { root: "C:/ev/case2" }, progress: { error_count: 2 } },
     ] as unknown as RunWithProgress[],
   });
-  useAnalysisStore.setState({ runId: null, analyses: [], available: true, dialog: null });
+  useAnalysisStore.setState({ runId: null, analyses: [], dialog: null });
   window.location.hash = "";
 });
 afterEach(() => {

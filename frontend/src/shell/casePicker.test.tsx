@@ -1,10 +1,11 @@
 import { act, cleanup, fireEvent, render, screen, within } from "@testing-library/react";
 import { afterEach, beforeEach, describe, expect, it } from "vitest";
 import type { RunListItem } from "../api/runs";
+import { statusLabel } from "../components/Badge";
 import { isMacPlatform, keyLabel } from "../shortcuts";
 import { resetAppStore, useAppStore } from "../state/store";
 import { CasePickerCombobox } from "./CasePickerCombobox";
-import { casePickerOptions, caseStatusLabel, moveActiveIndex, shortDateTime } from "./casePicker";
+import { casePickerOptions, moveActiveIndex, shortDateTime } from "./casePicker";
 
 const runs: RunListItem[] = [
   {
@@ -41,7 +42,7 @@ describe("case picker model (review #5)", () => {
   });
 
   it("names a run that left something out in Korean", () => {
-    expect(caseStatusLabel("partial")).toBe("일부 완료");
+    expect(statusLabel("partial")).toBe("일부 완료");
   });
 
   it("narrows by every search term against name, mode and run id", () => {
@@ -122,6 +123,19 @@ describe("case combobox (review #5)", () => {
     const current = screen.getByRole("option", { current: true });
     expect(current.getAttribute("aria-selected")).toBe("true");
     expect(current.querySelector(".status-dot.ok")?.getAttribute("aria-label")).toBe("완료");
+  });
+
+  it("names a partly finished run 일부 완료, not the raw token", () => {
+    act(() =>
+      useAppStore
+        .getState()
+        .setRuns([{ ...runs[0], status: "completed", plan_outcome: "partial" }] as never),
+    );
+    render(<CasePickerCombobox />);
+    open();
+    const dot = screen.getByRole("listbox").querySelector(".status-dot");
+    expect(dot?.getAttribute("aria-label")).toBe("일부 완료");
+    expect(dot?.getAttribute("title")).toBe("일부 완료");
   });
 
   it("keeps the keyboard row on the same case when a poll reorders the list", () => {

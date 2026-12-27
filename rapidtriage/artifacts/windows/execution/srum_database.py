@@ -27,6 +27,10 @@ from .srum_evidence import (
 from .srum_schema_rows import srum_schema_row_coverage
 from .validation import execution_report_grade_assessment, execution_validation_matrix
 
+# WHY: each emitted SRUM row candidate becomes its own pivot artifact row (srum_candidates.py); the inventory
+# keeps the first ones and states how many evidence candidates it left out.
+SRUM_ROW_CANDIDATE_EMIT_LIMIT = 20
+
 
 def collect_srum_dat_inventory(root: Path) -> Iterable[ArtifactRecord]:
     seen: set[Path] = set()
@@ -147,7 +151,9 @@ def build_srum_database_inventory_record(path: Path) -> ArtifactRecord:
             "native_srum_table_candidates": table_candidates,
             "native_srum_table_candidate_count": len(table_candidates),
             "native_srum_row_candidate_count": len(row_candidates),
-            "native_srum_row_candidates": row_candidates[:20],
+            "native_srum_row_candidates": row_candidates[:SRUM_ROW_CANDIDATE_EMIT_LIMIT],
+            "native_srum_row_candidates_emitted": min(len(row_candidates), SRUM_ROW_CANDIDATE_EMIT_LIMIT),
+            "native_srum_row_candidates_truncated": len(row_candidates) > SRUM_ROW_CANDIDATE_EMIT_LIMIT,
             "native_ese_catalog": native_srudb["native_ese_catalog"],
             **srum_schema_row_coverage(native_srudb["native_ese_catalog"]),
             "srum_database_evidence": srum_database_evidence(

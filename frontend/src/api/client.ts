@@ -21,7 +21,7 @@ export const SESSION_ID: string =
     ? crypto.randomUUID()
     : `s-${Date.now().toString(16)}-${Math.random().toString(16).slice(2, 10)}`;
 
-function baseHeaders(token: string): Record<string, string> {
+export function baseHeaders(token: string): Record<string, string> {
   return { "X-RapidTriage-Session": SESSION_ID, ...(token ? { "X-RapidTriage-Token": token } : {}) };
 }
 

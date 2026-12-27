@@ -104,8 +104,10 @@ def build_validation_warning_checklist_manifest(warnings: Sequence[str]) -> dict
     ]
     manifest_core["warning_action_matrix"] = action_matrix
     manifest_core["warning_action_matrix_hash"] = stable_payload_sha256(action_matrix)
+    # WHY: warnings carry row metadata text (reportability, coverage_status) that imported JSON can give a lone
+    # surrogate; strict UTF-8 raised there, and backslashreplace leaves the digest of valid text unchanged.
     manifest_hash = hashlib.sha256(
-        json.dumps(manifest_core, ensure_ascii=False, sort_keys=True).encode("utf-8")
+        json.dumps(manifest_core, ensure_ascii=False, sort_keys=True).encode("utf-8", "backslashreplace")
     ).hexdigest()
     return {**manifest_core, "manifest_hash": manifest_hash}
 

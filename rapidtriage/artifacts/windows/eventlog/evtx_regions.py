@@ -120,7 +120,10 @@ def native_evtx_chunk_header(chunk_blob: bytes, chunk_offset: int) -> dict[str, 
         "events_checksum": read_u32(chunk_blob, 52) if signature_valid else 0,
         "header_checksum": read_u32(chunk_blob, 124) if signature_valid else 0,
         "flags": read_u32(chunk_blob, 120) if signature_valid else 0,
-        "computed_header_crc32": evtx_crc32(chunk_blob[:120]) if len(chunk_blob) >= 120 else 0,
+        # WHY: the EVTX chunk header CRC32 covers bytes 0-120 and 128-512, skipping the checksum field at offset 124 (libevtx format specification).
+        "computed_header_crc32": evtx_crc32(chunk_blob[:120] + chunk_blob[128:EVTX_CHUNK_HEADER_SIZE])
+        if len(chunk_blob) >= EVTX_CHUNK_HEADER_SIZE
+        else 0,
         "computed_records_crc32": evtx_crc32(chunk_blob[EVTX_CHUNK_HEADER_SIZE:free_space_offset])
         if free_space_offset > EVTX_CHUNK_HEADER_SIZE and free_space_offset <= len(chunk_blob)
         else 0,

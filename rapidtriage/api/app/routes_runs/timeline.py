@@ -12,11 +12,12 @@ from ....core import telemetry
 from ....core.jobs import RunJobStore
 from ....core.timeline import event_types
 from ..artifact_sort import SORT_ORDERS
+from ..constants import DEFAULT_PAGE_LIMIT, MAX_PAGE_LIMIT
 from ..evidence_sort import timeline_order
 from ..helpers import get_named_output, get_output_path
 from ..json_rows import LazyRows, StaleIndexError, file_revision, large_output_index
 from ..list_view import parse_view, project_page
-from ..pagination import DEFAULT_PAGE_LIMIT, MAX_PAGE_LIMIT, paginate_payload
+from ..pagination import paginate_payload
 from ..query_filters import strict_query_filters, with_applied_filters
 from ..row_conditions import (
     MATCH_CACHE,

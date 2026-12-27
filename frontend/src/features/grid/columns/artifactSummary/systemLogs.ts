@@ -90,7 +90,7 @@ export function systemLogSummary(type: string, details: Details, name: string): 
     const page = num(details.page_index);
     const first = firstInList(details, ["path_candidates", "url_candidates", "content_candidates"]);
     const where = page !== null ? `페이지 ${page}` : "";
-    return { title: clip(first ?? where ?? name), detail: first ? where : "" };
+    return { title: clip(first ?? (where || name)), detail: first ? where : "" };
   }
   // KakaoTalk memory residue: one dump, many carved rows.
   if (type.startsWith("kakaotalk-memory-message")) {

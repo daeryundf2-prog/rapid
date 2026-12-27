@@ -59,6 +59,22 @@ def detect_evidence_timezone(artifact_type: str, details: Mapping[str, object]) 
     return None
 
 
+def evidence_display_zone(summary: Mapping[str, object] | None) -> str | None:
+    """IANA zone the console shows a run's times in: the evidence system's Windows zone name from the
+    summary's ``disclosures.timezone.evidence_timezone`` mapped to IANA; ``None`` when the name is unknown."""
+    disclosures = summary.get("disclosures") if isinstance(summary, Mapping) else None
+    disclosure = disclosures.get("timezone") if isinstance(disclosures, Mapping) else None
+    zone = disclosure.get("evidence_timezone") if isinstance(disclosure, Mapping) else None
+    if not isinstance(zone, Mapping):
+        return None
+    from ...artifacts.email_pst.constants import WINDOWS_TZ_NAMES
+
+    # WHY: the registry utc_offset is -ActiveTimeBias, the offset at acquisition including daylight saving; a
+    # fixed Etc/GMT zone built from it would shift wall clocks of the other season by an hour, so only a known
+    # Windows zone name maps to a display zone.
+    return WINDOWS_TZ_NAMES.get(str(zone.get("name") or "").strip())
+
+
 def build_timezone_disclosure(evidence_timezone: Mapping[str, object] | None, basis: TimeBasisCounts) -> dict[str, object]:
     """Time-basis disclosure of the counted events: instants with a known offset are
     stored as UTC, offset-free local wall clocks as their original text."""

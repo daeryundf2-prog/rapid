@@ -63,9 +63,7 @@ def parse_lnk_metadata(path: Path, artifact_type: str = "recent-shortcut") -> di
         metadata["lnk_target_context_citation_profile_hash"] = citation_profile["profile_sha256"]
     metadata["core_accuracy_gates"] = lnk_core_accuracy_gates(metadata)
     if metadata.get("lnk_parse_status") == "parsed":
-        metadata["commercial_uplift_evidence"] = lnk_commercial_uplift_evidence(
-            {**metadata, "artifact_type": "recent-shortcut"}
-        )
+        metadata["commercial_uplift_evidence"] = lnk_commercial_uplift_evidence(metadata)
         metadata["lnk_analyst_review_profile"] = lnk_analyst_review_profile(metadata)
         metadata["lnk_metadata_depth_manifest"] = lnk_metadata_depth_manifest(metadata)
         metadata["lnk_metadata_depth_manifest_hash"] = metadata["lnk_metadata_depth_manifest"]["manifest_sha256"]
