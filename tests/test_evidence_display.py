@@ -89,6 +89,18 @@ def test_a_windows_volume_read_on_linux_has_windows_paths(tmp_path: Path) -> Non
     assert display.show("/srv/run/_disk_image/filesystem/Users/a.txt") == r"kim.dd › \Users\a.txt"
 
 
+def test_only_extraction_roots_treat_the_sweep_folder_as_deleted(tmp_path: Path) -> None:
+    summary, root = image_run(tmp_path)
+    image = EvidenceDisplay.for_run(summary)
+    plain = EvidenceDisplay.for_run({"root": str(root)})
+    for name in ("a.doc", "B.doc", "3.txt", "other/1-x", "photos/a.jpg"):
+        assert not plain.locate(str(root / name)).recovered
+    path = str(root / "_deleted_mft/99-x.txt")
+    assert image.locate(path).recovered
+    assert not plain.locate(path).recovered
+    assert plain.name(path) == "99-x.txt"
+
+
 def test_folder_evidence_and_paths_outside_it() -> None:
     display = EvidenceDisplay.for_run({"root": r"D:\수집\PC01", "output_dir": r"E:\out"})
     assert display.show(r"d:\수집\pc01\Users\a.txt") == r"PC01 › \Users\a.txt"

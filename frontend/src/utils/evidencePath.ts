@@ -77,7 +77,7 @@ export function locateInEvidence(
   const container = cut < 0 ? stored : stored.slice(0, cut);
   let inside = insideEvidence(container, view, location);
   if (inside === null) return null;
-  const recovered = inside.startsWith(DELETED_DIR);
+  const recovered = view.extracted && inside.startsWith(DELETED_DIR);
   if (recovered) {
     const leaf = inside.slice(DELETED_DIR.length);
     const colon = leaf.indexOf(":");

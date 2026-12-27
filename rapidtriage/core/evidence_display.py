@@ -90,7 +90,7 @@ class EvidenceDisplay:
         inside = self._inside(container)
         if inside is None:
             return None
-        recovered = inside.startswith(_DELETED_PREFIX)
+        recovered = bool(self.stage) and inside.startswith(_DELETED_PREFIX)
         if recovered:
             leaf, colon, stream = inside.removeprefix(_DELETED_PREFIX).partition(":")
             inside = self._before_deletion(leaf) + colon + stream

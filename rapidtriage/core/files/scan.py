@@ -847,7 +847,7 @@ class _CandidateWalk:
             apply_fat_entry(candidate, json.loads(fat_line))
         elif deleted_line is not None:
             apply_deleted_file(candidate, self._deleted_row(deleted_line), self.deleted_listing.source, written=True)
-        elif key.startswith(f"{DELETED_SWEEP_DIR}/") and is_extraction_root(self.tree_root):
+        elif key.startswith(f"{DELETED_SWEEP_DIR}/") and (self.extraction_stage or self.deleted_listing.source or self.existing_listing or self.fat_rows):
             mark_unlisted_deleted_file(candidate)
         elif (existing := self.existing_listing.find(self.prefix + candidate.relative_path)) is not None:
             apply_existing_file(candidate, existing)
