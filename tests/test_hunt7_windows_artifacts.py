@@ -55,5 +55,35 @@ class EventRuleCountTests(unittest.TestCase):
         self.assertEqual(by_rule.get("eventlog.bits_non_microsoft_transfer"), 1)
 
 
+class BamKeyPathTests(unittest.TestCase):
+    """W02: a BAM row cites the UserSettings key it was read from, with or without ``State``."""
+
+    def test_both_layouts_cite_their_own_key(self) -> None:
+        from rapidtriage.artifacts.windows.execution.bam_dam import build_native_bam_dam_records
+        from tests.test_parser_quality_registry import REG_DWORD, HiveWriter, Key, dword
+
+        sid = "S-1-5-21-111-222-333-1001"
+        root = Key("ROOT")
+        for relative, program in (("Services\\bam\\UserSettings", "a.exe"), ("Services\\bam\\State\\UserSettings", "b.exe")):
+            sid_key = root.path(f"ControlSet001\\{relative}\\{sid}")
+            sid_key.value(f"\\Device\\HarddiskVolume3\\Tools\\{program}", 3, (133_485_408_000_000_000).to_bytes(8, "little") + bytes(16))
+            sid_key.value("Version", REG_DWORD, dword(1))
+        with tempfile.TemporaryDirectory() as tmp:
+            hive = Path(tmp) / "SYSTEM"
+            hive.write_bytes(HiveWriter().build(root))
+            keys = {
+                record.details["executable_path"].rsplit("\\", 1)[-1]: record.details["source_key"]
+                for record in build_native_bam_dam_records(hive)
+                if record.artifact_type == "bam-schema-entry"
+            }
+        self.assertEqual(
+            keys,
+            {
+                "a.exe": f"SYSTEM\\ControlSet001\\Services\\bam\\UserSettings\\{sid}",
+                "b.exe": f"SYSTEM\\ControlSet001\\Services\\bam\\State\\UserSettings\\{sid}",
+            },
+        )
+
+
 if __name__ == "__main__":
     unittest.main()

@@ -1141,6 +1141,8 @@
   reader still cannot take is named with its error in the collection notes, and the next file is read.
 - An event-log record with a built-in detection row beside it (System 104, BITS, 7045, 4104 and the
   others) is counted and flagged once by the triage rules, not twice.
+- A BAM/DAM row read from the Windows 10 1709–1803 key `Services\bam\UserSettings` cites that key, not the
+  `State\UserSettings` key of later versions that is not in the hive.
 - What is not known is no longer shown as known. Event records of a log with a damaged file signature are
   `활성 여부 미상` in the timeline and the report, not recovered or inactive records. The viewer shows a file
   with a very long path with the times of the evidence, not with the time its copy was recovered. A deleted
