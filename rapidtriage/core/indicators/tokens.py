@@ -65,6 +65,8 @@ NON_INDICATOR_URL_HOSTS = frozenset(
 
 
 LOOPBACK_URL_HOSTS = frozenset({"localhost", "localhost.localdomain", "ip6-localhost"})
+# WHY: "%d0%bf" (percent-encoded UTF-8) and "%u0441" (IIS %u encoding) are encoded characters, not printf conversions.
+PRINTF_URL_CONVERSION_RE = re.compile(r"%(?![0-9A-Fa-f]{2}|u[0-9A-Fa-f]{4})[sdux]")
 
 
 def url_indicator_status(url: str) -> str:
@@ -84,7 +86,7 @@ def url_indicator_status(url: str) -> str:
             return "loopback-host"
     except ValueError:
         pass
-    if "%" in host or "{" in url[:16] or re.search(r"%[sdux]", url):
+    if "%" in host or "{" in url[:16] or PRINTF_URL_CONVERSION_RE.search(url):
         return "format-template"
     if host in NON_INDICATOR_URL_HOSTS:
         return "xml-namespace"

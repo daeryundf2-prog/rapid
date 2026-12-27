@@ -179,5 +179,19 @@ class RuleDateOfMappedTimeTests(unittest.TestCase):
         self.assertEqual(sorted(payload["artifacts"][0]["matched_rules"]), ["dated", "undated"])
 
 
+class PercentEncodedUrlTests(unittest.TestCase):
+    """HM-07: lower-case percent-encoding after "%" is no printf conversion."""
+
+    def test_encoded_urls_are_kept_and_templates_dropped(self) -> None:
+        from rapidtriage.core.indicators.tokens import url_indicator_status
+
+        for url in ("https://evil.example/%d0%bf%d1%80.exe", "https://evil.example/%u0441md.aspx", "https://evil.example/a%5cb"):
+            with self.subTest(url=url):
+                self.assertEqual(url_indicator_status(url), "accept")
+        for url in ("http://evil.example/jk?c=%u", "https://evil.example/%s/x", "https://evil.example/id=%d&x=1"):
+            with self.subTest(url=url):
+                self.assertEqual(url_indicator_status(url), "format-template")
+
+
 if __name__ == "__main__":
     unittest.main()
