@@ -28,6 +28,7 @@ from .partitions import (
 IN_PLACE, SHORT, DOUBTFUL, UNKNOWN = "in-place", "short", "doubtful", "unknown"
 _SECTOR = 512
 _SEARCHED_BYTES = 64 << 20
+_SEARCHED_MARKS = 4
 _BLOCK = 1 << 20
 _MAX_FOLDERS = 512
 _UNLIKE_MAX = 3
@@ -61,7 +62,7 @@ def last_part_place(parts: Sequence[Path]) -> str:
                 if mark.there:
                     return IN_PLACE
                 absent.append(mark)
-        if any(_is_before(handle, mark, first_joint) for mark in absent):
+        if any(_is_before(handle, mark, first_joint) for mark in absent[:_SEARCHED_MARKS]):
             return SHORT
         stated, _source = stated_media_end(handle)
         if stated > media:

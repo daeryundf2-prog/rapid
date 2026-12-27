@@ -1163,7 +1163,8 @@
   an earlier version they still do (`file_times_recorded` of a run).
 - A split RAW image or E01 with a missing or damaged part is read only up to that part, and the part is named in the report and in
   처리 문제. The Sleuth Kit fallback, and libewf for E01, put the later parts in the wrong place. Where the sizes of RAW parts
-  leave open whether one was cut, the volumes in the image decide; the run says so when they cannot.
+  leave open whether one was cut, the volumes in the image decide; the run says so when they cannot. A smaller part between equal ones is
+  then not read any more, nor what follows it: a whole image cut like that has to be joined to one file first.
 - `--resume` reads the rows with such times again. A verdict on a row that is not found again is listed for the examiner.
 - `$LogFile` without a `$MFT` is read by the NTFS meta analysis, and the check for unread evidence names it and 20 more file names
   that a collector knows but had not read.

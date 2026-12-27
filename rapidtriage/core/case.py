@@ -245,7 +245,10 @@ def load_source_payload(path: Path) -> dict[str, object]:
     except SchemaValidationError as exc:
         raise CaseBookmarkError(schema_failure_message(command, resolved, str(exc))) from exc
     if payload.get("records_path"):
-        payload["records_path"] = str(resolve_records_path(payload, resolved))
+        try:
+            payload["records_path"] = str(resolve_records_path(payload, resolved))
+        except PermissionError as exc:
+            raise CaseBookmarkError(str(exc)) from exc
     return payload
 
 

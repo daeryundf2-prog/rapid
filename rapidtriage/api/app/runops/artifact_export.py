@@ -103,8 +103,9 @@ def build_run_artifact_export(
         row_count = 0
         try:
             head = read_artifact_output_head(path)
-            records = resolve_records_path(head, path)
-            if records is not None and not records.resolve().is_relative_to(output_dir):
+            try:
+                resolve_records_path(head, path)
+            except PermissionError:
                 unread.append(f"{kind}: 처리 작업 결과 폴더 밖의 행 파일이라 읽지 않음")
                 continue
             for row_count, row in enumerate(iter_artifact_output_rows(path), start=1):

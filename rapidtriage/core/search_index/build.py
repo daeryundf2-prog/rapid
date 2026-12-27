@@ -226,9 +226,11 @@ def _allowed_outputs(
         if admitted and name.startswith("artifacts_"):
             try:
                 records = resolve_records_path(read_artifact_output_head(path), path)
+                admitted = records is None or source_allowed(str(records))
+            except PermissionError:
+                admitted = False
             except (JsonStreamError, OSError, ValueError):
-                records = None
-            admitted = records is None or source_allowed(str(records))
+                pass
         if admitted:
             allowed[name] = path
         else:
@@ -272,9 +274,7 @@ def build_search_index(
     if mode != "full":
         raise ValueError(f"unknown search index build mode: {mode}")
     skipped: Counter[str] = Counter()
-    outputs = run_outputs(summary)
-    if source_allowed is not None:
-        outputs = _allowed_outputs(outputs, source_allowed, skipped)
+    outputs = _allowed_outputs(run_outputs(summary), source_allowed or (lambda _path: True), skipped)
     run_dir = output_dir.expanduser().resolve()
     for name, path in outputs.items():
         # WHY: an imported copy of a run still names the original's outputs; indexing them would attribute another evidence run's rows to this one.
