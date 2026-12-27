@@ -13,7 +13,7 @@ from ..audit import describe_file, write_audit_record
 from ..docs import write_result
 from ..evidence_text import PLAIN_ERRORS
 from ..files import MOBILE_INNER_DIR_NAME, MOBILE_INNER_INDEX_NAME
-from ..incremental import EVIDENCE_DELTA_MANIFEST_NAME, build_evidence_delta_manifest
+from ..incremental import EVIDENCE_DELTA_MANIFEST_NAME, build_evidence_delta_manifest, remove_delta_scope
 from ..input_root import InputRoot
 from ..mediascan_engine import execution_outcome as mediascan_execution_outcome
 from ..mediascan_engine import receipt_builds
@@ -207,6 +207,9 @@ def run_report_stage(
         errors=PLAIN_ERRORS,
     )
     write_result(summary_payload, paths.summary)
+    if state.delta_scope is not None:
+        # WHY: the copy of the changed evidence is deleted when the run ends; hashed by the audit, it made the untouched folder fail verify.
+        remove_delta_scope(state.delta_scope)
     _write_run_audit(
         input_root, scan_input_root, image_result,
         options=options, state=state, proof=proof, results=results, outputs=outputs,
