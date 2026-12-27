@@ -13,7 +13,7 @@ from .base import (
     as_list,
     as_number,
     base_name,
-    count_not_compared,
+    count_without_file_time,
     evidence,
     evidence_file_time,
     least_gap,
@@ -104,7 +104,7 @@ class ModifiedVsFs(Rule):
             return None
         fs_time = evidence_file_time(row, ctx)
         if fs_time is None:
-            count_not_compared(ctx, self.rule_id)
+            count_without_file_time(ctx, self.rule_id, row.path())
             return None
         gap = abs(least_gap(fs_time, internal)) / 3600
         if gap <= float(self.param("max_gap_hours", 24)):

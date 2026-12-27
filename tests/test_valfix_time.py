@@ -484,7 +484,7 @@ class RecordedDayRuleTests(unittest.TestCase):
 
         hits, said = flagged("2024-01-15T10:00:00Z", "2024-01-15T12:00:00", "2024-01-15T09:00:00Z")
         self.assertEqual((hits, len(said)), (1, 1))
-        self.assertIn("messenger.time_regression 2건", said[0])
+        self.assertIn("메시지 순서·시각 역전 2건", said[0])
         # WHY: no UTC offset moves a timestamp by more than 14 hours, so a distance of two days is decided.
         self.assertEqual(flagged("2024-01-15T10:00:00Z", "2024-01-13T10:00:00"), (1, []))
         self.assertEqual(flagged("2024-01-15T10:00:00Z", "2024-01-17T10:00:00"), (0, []))

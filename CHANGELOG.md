@@ -1076,8 +1076,9 @@
   database shows the times of its own file listing.
 - The 특이사항 rules that compare a file time (archives, pictures, documents, shortcuts, USB) use the time the
   evidence keeps, not that of the copy, which could flag the moment of the analysis. Without such a time
-  the rule does not compare, and the run says how many rows that was. A web page taken out by Sleuth Kit is
-  likewise not compared with the web log.
+  the rule does not compare, and the run says how many rows that was, by the Korean name of the rule. It says
+  so separately when the file listing was cut at its limit, not read to the end or lacks the file. A web page
+  taken out by Sleuth Kit is likewise not compared with the web log.
 - A run that finished its stages but could not read a folder or file (a damaged event log, say) is shown as
   일부 with the reason in the console and on the command line, not as 완료.
 - What a run could not read is no longer reported as finished or absent. An event log, `.evt` file or

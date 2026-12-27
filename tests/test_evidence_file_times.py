@@ -20,16 +20,21 @@ from rapidtriage.api.app.runops.artifact_export import (
     EVIDENCE_TIME_TEXT,
     build_run_artifact_export,
 )
+from rapidtriage.artifacts.generic.constants import ARCHIVE_SUFFIXES
+from rapidtriage.artifacts.media.constants import IMAGE_EXTENSIONS, PSD_EXTENSIONS
 from rapidtriage.core.case_db import CaseDatabase
 from rapidtriage.core.case_db.helpers import normalize_path_for_db
 from rapidtriage.core.case_db.run_locator import canonical_run_case
 from rapidtriage.core.jobs import RunJobStore
 from rapidtriage.core.run import run_triage_mode
+from rapidtriage.core.triage_rules import engine
 from rapidtriage.core.triage_rules.stage import limit_messages
 from tests.test_audit_rule_conclusions import run_rows
 from tests.test_console_api_review import TOKEN
 from tests.triage_cases.archives import archive
+from tests.triage_cases.lnk import shortcut
 from tests.triage_cases.media import camera
+from tests.triage_cases.usb import INCIDENT, KEYBOARD_GUID, pnp
 
 COPIED = "2026-12-01T00:00:00+00:00"
 KEY = "details.source_file_mtime"
@@ -206,3 +211,105 @@ def test_the_workbook_holds_the_file_times_of_the_list_and_says_where_they_come_
                 found[Path(str(values["이 PC의 위치"])).name] = (values["source_file_mtime"], values["source_file_mtime_origin"])
     assert found["listed.zip"] == (RECORDED, EVIDENCE_TIME_TEXT)
     assert found["bare.zip"][1] == COPY_TIME_TEXT
+
+
+def _listed(path: str, modified: str | None, **more: object) -> dict[str, object]:
+    return {
+        "path": path, "name": path.replace("\\", "/").rsplit("/", 1)[-1], "fs_modified_at": modified, "time_origin": "acquisition-copy",
+        "modified_at_origin": "listing" if modified else "acquisition-copy", **more,
+    }
+
+
+def _photo(path: str) -> dict[str, object]:
+    row = camera("x.jpg")["row"]
+    row["path"] = path
+    row["details"].update(source_path=path, source_file_mtime=COPIED)
+    return row
+
+
+OLD_ENTRY = {"name": "a.txt", "last_modified": "2030-03-10T12:00:00"}
+PHOTO_RULE, ARCHIVE_RULE = "media.exif_vs_fs_time", "archives.entry_time_later_than_container"
+
+
+def test_every_type_a_collector_reads_is_compared() -> None:
+    pictures = [_photo(f"/e/a{suffix}") for suffix in sorted(IMAGE_EXTENSIONS | PSD_EXTENSIONS)]
+    archives = [archive(f"a{suffix}", sample_entries=[OLD_ENTRY])["row"] for suffix in sorted(ARCHIVE_SUFFIXES)]
+    files = [_listed(str(row["path"]), "2020-01-01T00:00:00Z") for row in pictures + archives]
+    flags, summary = run_rows({"media-image": pictures, "generic-documents": archives}, files={"candidates": files})
+    assert len(flags[PHOTO_RULE]) == len(pictures)
+    assert len(flags[ARCHIVE_RULE]) == len(archives)
+    assert not summary["rule_limits"]
+
+
+def test_a_listing_that_does_not_say_is_not_blamed_on_the_evidence(monkeypatch: pytest.MonkeyPatch) -> None:
+    rows = {"media-image": [_photo("/e/z.jpg")]}
+    first, wanted = _listed("/e/q.jpg", "2020-01-01T00:00:00Z"), _listed("/e/z.jpg", "2020-01-01T00:00:00Z")
+
+    def said(files: dict[str, object]) -> str:
+        flags, summary = run_rows(rows, files=files)
+        assert PHOTO_RULE not in flags
+        [message] = limit_messages(summary)
+        assert PHOTO_RULE not in message and "촬영 시각 ≠ 파일 시각 1건" in message
+        return message
+
+    assert said({"candidates": [first, _listed("/e/z.jpg", None)]}).startswith("증거에 기록된 파일 수정 시각이 없어")
+    assert said({"candidates": [first], "summary": {"raw_candidate_count": 3, "candidate_count": 1}}).startswith("파일 목록에 없는 파일이라")
+    assert said({"candidates": [{"path": "/e/z.jpg", "name": "z.jpg", "modified_at": COPIED}]}).startswith("이전 버전의 파일 목록이")
+    monkeypatch.setattr(engine, "FILES_CONTEXT_MAX_ROWS", 1)
+    assert said({"candidates": [first, wanted]}).startswith("파일 목록을 행 수 상한까지만 읽어")
+
+
+def test_names_that_differ_only_in_case_keep_their_own_times() -> None:
+    same_day = "2024-03-01T01:00:00Z"
+    rows = [_photo("/e/A.jpg"), _photo("/e/a.jpg"), _photo("/e/B.JPG"), _photo("/E/lone.jpg")]
+    files = [
+        _listed("/e/A.jpg", same_day), _listed("/e/a.jpg", "2020-01-01T00:00:00Z"), _listed("/e/B.JPG", None),
+        _listed("/e/b.jpg", "2020-01-01T00:00:00Z"), _listed("/e/LONE.jpg", "2020-01-01T00:00:00Z"),
+    ]
+    flags, summary = run_rows({"media-image": rows}, files={"candidates": files})
+    assert [flag["index"] for flag in flags[PHOTO_RULE]] == [1, 3]
+    assert summary["rule_limits"][PHOTO_RULE] == {"without_evidence_file_time": 1}
+
+
+def test_a_shortcut_on_a_medium_without_a_zone_is_compared_with_every_zone_in_mind() -> None:
+    """09:00 on a clock nine hours behind UTC is 18:00 UTC, after the target was made; two days earlier is before it anywhere."""
+    path = r"C:\Users\user1\Desktop\a.lnk"
+
+    def judged(files: list[dict[str, object]]) -> tuple[bool, dict[str, object]]:
+        row = shortcut(r"C:\Users\user1\Documents\a.docx")["row"]
+        row["path"] = path
+        row["details"].pop("modified_at", None)
+        row["details"].update(source_path=path, target_created_at="2024-05-01T12:00:00Z")
+        flags, summary = run_rows({"recent-files": [row]}, files={"candidates": files})
+        return "lnk.timestamp_anomaly" in flags, summary["rule_limits"].get("lnk.timestamp_anomaly", {})
+
+    assert judged([_listed(path, "2024-05-01T09:00:00", fs_timezone="local-unknown")]) == (False, {})
+    assert judged([_listed(path, "2024-04-29T09:00:00", fs_timezone="local-unknown")]) == (True, {})
+    assert judged([_listed(path, None)]) == (False, {"without_evidence_file_time": 1})
+
+
+def test_the_time_of_a_log_file_is_no_time_of_a_keyboard() -> None:
+    row = pnp("HID Keyboard Device", "Keyboard", KEYBOARD_GUID, "2024-05-01T10:00:00Z")["row"]
+    for key in ("first_install_date", "install_date", "first_install_at", "install_at"):
+        row["details"].pop(key, None)
+    window = dict(zip(("incident_start", "incident_end"), INCIDENT, strict=True))
+
+    def judged(source: str) -> tuple[bool, dict[str, object]]:
+        row["details"].update(timestamp="2024-05-01T10:00:00Z", timestamp_source=source)
+        flags, summary = run_rows({"windows-execution": [row]}, **window)
+        return "usb.non_storage_hid" in flags, summary["rule_limits"].get("usb.non_storage_hid", {})
+
+    assert judged("section_start") == (True, {})
+    assert judged("setupapi_log_modified_at") == (False, {"without_evidence_file_time": 1})
+
+
+def test_a_powershell_history_flag_cites_the_file_time_of_the_evidence() -> None:
+    path = r"C:\Users\kim\AppData\Roaming\Microsoft\Windows\PowerShell\PSReadLine\ConsoleHost_history.txt"
+    row = {
+        "artifact_type": "powershell-history-command", "path": path,
+        "details": {"source_path": path, "timestamp": COPIED, "command_line": "iex (x)", "risk_flags": ["suspicious-command:invoke-expression"]},
+    }
+    flags, _summary = run_rows({"windows-execution": [row]}, files={"candidates": [_listed(path, "2024-05-01T00:00:00Z")]})
+    [flag] = flags["antiforensics.powershell_hid_or_fetched_what_it_ran"]
+    assert flag["evidence"]["history_file_modified"] == "2024-05-01T00:00:00+00:00"
+    assert COPIED not in str(flag["evidence"])

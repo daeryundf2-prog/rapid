@@ -17,6 +17,7 @@ from .base import (
     as_list,
     base_name,
     count_not_compared,
+    count_without_file_time,
     evidence,
     evidence_file_time,
     extension,
@@ -90,7 +91,7 @@ class EncryptedArchiveExfil(Rule):
     def apply(self, row: RowView, ctx: FlagContext) -> RuleResult | None:
         if row.type == "archive-file-inventory":
             if archive_encrypted(row):
-                self.archives.append((row.ref, base_name(row.path()), evidence_file_time(row, ctx)))
+                self.archives.append((row.ref, row.path(), evidence_file_time(row, ctx)))
             return None
         from .lnk import drive_type, lnk_target
 
@@ -102,12 +103,13 @@ class EncryptedArchiveExfil(Rule):
     def finalize(self, ctx: FlagContext) -> Iterator[tuple[RowRef, RuleResult]]:
         window = dt.timedelta(hours=float(self.param("window_hours", 24)))
         arrivals = sorted(ctx.shared.get("usb_arrivals", []))
-        for ref, name, modified in self.archives:
+        for ref, path, modified in self.archives:
+            name = base_name(path)
             if name in self.offline_targets:
                 yield ref, RuleResult(evidence(archive=name, reason="이동식/네트워크 바로 가기의 대상 이름과 같음"))
                 continue
             if arrivals and modified is None:
-                count_not_compared(ctx, self.rule_id)
+                count_without_file_time(ctx, self.rule_id, path)
             elif arrivals and is_wall_clock(modified):
                 count_not_compared(ctx, self.rule_id, key=ZONE_UNDETERMINED)
             elif modified is not None:
@@ -232,7 +234,7 @@ class EntryLaterThanContainer(Rule):
             return None
         container = evidence_file_time(row, ctx)
         if container is None:
-            count_not_compared(ctx, self.rule_id)
+            count_without_file_time(ctx, self.rule_id, row.path())
             return None
         slack = float(self.param("slack_hours", 24)) * 3600
         for entry, moment in dated:

@@ -22,6 +22,7 @@ from typing import Any, ClassVar
 
 from ..command_terms import ENCODED_COMMAND
 from ..evidence_zone import field_time_zone
+from ..file_times import TimesByPath
 from ..filetime import (
     LOCAL_TIMEZONE_LABELS,
     UNDECLARED_WALL_CLOCK_TIMEZONE,
@@ -33,6 +34,10 @@ from ..filetime import (
 
 GRADES = ("A", "B", "C")
 NO_FILE_TIME = "without_evidence_file_time"
+LISTING_CUT = "file_listing_cut_at_the_limit"
+LISTING_UNREAD = "file_listing_not_read"
+LISTING_PARTIAL = "file_not_in_the_listing"
+LISTING_WITHOUT_ORIGINS = "file_listing_without_time_origins"
 ZONE_UNDETERMINED = "zone_undetermined_comparisons"
 GRADE_RANK = {"A": 0, "B": 1, "C": 2}
 EVIDENCE_TEXT_MAX = 300
@@ -370,7 +375,18 @@ def evidence_file_time(row: RowView, ctx: FlagContext) -> dt.datetime | None:
 
     WHY: a collector's row has the time of the file it read. For a file taken out of an image or a folder of copies that can
     be the time of the copying, and a comparison with it finds an anomaly of the analysis, not of the evidence."""
-    return (ctx.shared.get("file_mtimes") or {}).get(shortcut_key(row.path().partition("::")[0]))
+    return file_mtimes(ctx).get(row.path().partition("::")[0])
+
+
+def file_mtimes(ctx: FlagContext) -> TimesByPath[dt.datetime]:
+    """The times the file listing gives (``engine._files_context``); empty for a pass without one."""
+    return ctx.shared.get("file_mtimes") or TimesByPath()
+
+
+def count_without_file_time(ctx: FlagContext, rule_id: str, path: str) -> None:
+    """State that ``rule_id`` had no time of the evidence for the file ``path``: the evidence has none, or the listing did not say."""
+    listed = path.partition("::")[0] in file_mtimes(ctx)
+    count_not_compared(ctx, rule_id, key=NO_FILE_TIME if listed else str(ctx.shared.get("file_listing_gap") or NO_FILE_TIME))
 
 
 def count_not_compared(ctx: FlagContext, rule_id: str, *, key: str = NO_FILE_TIME, count: int = 1) -> None:

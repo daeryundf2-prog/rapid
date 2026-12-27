@@ -15,7 +15,7 @@ from .base import (
     Rule,
     RuleResult,
     base_name,
-    count_not_compared,
+    count_without_file_time,
     evidence,
     evidence_file_time,
     extension,
@@ -102,7 +102,7 @@ class ExifVsFsTime(Rule):
             return None
         modified = file_time(row, ctx)
         if modified is None:
-            count_not_compared(ctx, self.rule_id)
+            count_without_file_time(ctx, self.rule_id, row.path())
             return None
         gap = abs(seconds_after_capture(row, captured, modified)) / 3600
         if gap <= float(self.param("max_gap_hours", 24)):
@@ -124,7 +124,7 @@ class ExifFutureOrPreDevice(Rule):
             return RuleResult(evidence(datetime_original=row.text("exif_datetime_original"), camera=row.text("exif_model")), note="기기 시대보다 이른 촬영 시각")
         modified = file_time(row, ctx)
         if modified is None:
-            count_not_compared(ctx, self.rule_id)
+            count_without_file_time(ctx, self.rule_id, row.path())
         elif seconds_after_capture(row, captured, modified) < -3600 * float(self.param("future_slack_hours", 24)):
             return RuleResult(evidence(datetime_original=row.text("exif_datetime_original"), fs_modified=modified), note="촬영 시각이 파일 수정 시각보다 늦음")
         return None

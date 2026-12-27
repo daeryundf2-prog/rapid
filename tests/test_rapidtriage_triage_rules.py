@@ -369,7 +369,10 @@ class EngineTests(unittest.TestCase):
             {"path": r"C:\Users\u\copy.docx", "name": "copy.docx", "modified_at": "2026-01-01T00:00:00Z", "modified_at_origin": "acquisition-copy"},
         ]}
         triage_engine._files_context(ctx, triage_engine.FilesOutput(payload, None))
-        self.assertEqual(list(ctx.shared["file_mtimes"]), [r"c:\users\u\a.docx"])
+        mtimes = ctx.shared["file_mtimes"]
+        self.assertEqual(mtimes.get(r"C:\Users\u\a.docx").isoformat(), "2024-01-01T00:00:00+00:00")
+        self.assertIsNone(mtimes.get(r"C:\Users\u\copy.docx"))
+        self.assertNotIn(r"C:\Users\u\b.bin", mtimes)
 
 
 class CatalogLabelTests(unittest.TestCase):

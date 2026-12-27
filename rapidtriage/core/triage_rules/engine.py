@@ -28,9 +28,11 @@ from collections import Counter, defaultdict
 from collections.abc import Callable, Iterable, Mapping, Sequence
 from contextlib import suppress
 from dataclasses import dataclass, field
+from functools import lru_cache
 from pathlib import Path
 from typing import Any
 
+from ..file_times import TimesByPath
 from ..json_safe import json_default
 from ..json_stream import (
     ARRAY_TYPES,
@@ -39,10 +41,13 @@ from ..json_stream import (
     read_member,
 )
 from . import RULE_CLASSES
-from .archives import ZIP_FAMILY_EXTENSIONS
 from .base import (
     GRADE_RANK,
     GRADES,
+    LISTING_CUT,
+    LISTING_PARTIAL,
+    LISTING_UNREAD,
+    LISTING_WITHOUT_ORIGINS,
     FlagContext,
     RowRef,
     RowView,
@@ -65,14 +70,6 @@ CANCEL_CHECK_EVERY = 2_000
 # Files rows folded into the shared file-listing context (paths/folders/names). Beyond it the
 # listing is treated as unknown (``file_missing`` -> None) instead of growing without bound.
 FILES_CONTEXT_MAX_ROWS = 1_000_000
-# WHY: only the kinds of files whose time in the evidence a rule compares (``base.evidence_file_time``) are kept, because
-# the listing can hold as many rows as the cap allows.
-COMPARED_MTIME_EXTENSIONS = ZIP_FAMILY_EXTENSIONS | {
-    "doc", "docx", "docm", "dot", "dotx", "xls", "xlsx", "xlsm", "ppt", "pptx", "pptm", "hwp", "hwpx", "pdf", "odt", "ods", "odp", "rtf",
-    "jpg", "jpeg", "jpe", "png", "gif", "bmp", "tif", "tiff", "webp", "heic", "heif", "dng", "cr2", "nef", "arw", "psd", "psb",
-    "zip", "lnk",
-}
-COMPARED_MTIME_NAMES = frozenset({"consolehost_history.txt"})
 # WHY: evidence of a phone extraction has no volume landmark folder, so the Live Photo halves (media.live_photo_orphan) are kept by host path.
 LIVE_PHOTO_SUFFIXES = (".heic", ".heif", ".mov")
 VOLUME_SENTINELS = frozenset({"windows", "users", "program files", "program files (x86)", "programdata", "$recycle.bin", "documents and settings"})
@@ -174,6 +171,22 @@ def build_rules(catalog: Catalog, overrides: Mapping[str, Mapping[str, Any]] | N
     return rules
 
 
+@lru_cache(maxsize=1)
+def compared_file_names() -> tuple[str, ...]:
+    """Endings of the lower-case names whose times are kept (``base.evidence_file_time``): the files the collectors read into
+    the rows the comparing rules take."""
+    # WHY: the mail collectors import this package (``email.folder_is_deleted`` names the evidence's deleted-mail folders), so
+    # importing the collectors when this module loads would run in a circle.
+    from ...artifacts.generic.constants import (
+        ARCHIVE_SUFFIXES,
+        DOCUMENT_METADATA_SUFFIXES,
+    )
+    from ...artifacts.media.constants import IMAGE_EXTENSIONS, PSD_EXTENSIONS
+    from ...artifacts.windows.execution.constants import POWERSHELL_HISTORY
+
+    return (*sorted(ARCHIVE_SUFFIXES | DOCUMENT_METADATA_SUFFIXES | IMAGE_EXTENSIONS | PSD_EXTENSIONS), ".lnk", POWERSHELL_HISTORY[-1].lower())
+
+
 FILES_COLLECTIONS = ("candidates", "inventory")
 
 
@@ -248,7 +261,9 @@ class FilesOutput:
 def _files_context(ctx: FlagContext, files: FilesOutput, *, max_rows: int | None = None) -> dict[str, object]:
     """Fold the file listing into ``ctx`` (at most ``max_rows`` rows); returns the ``files_context`` summary block."""
     cap = FILES_CONTEXT_MAX_ROWS if max_rows is None else max_rows
-    mtimes: dict[str, object] = {}
+    mtimes: TimesByPath[dt.datetime] = TimesByPath()
+    compared = compared_file_names()
+    without_origins = False
     live_photo_paths: set[str] = set()
     folded = 0
     unlisted = 0
@@ -276,9 +291,11 @@ def _files_context(ctx: FlagContext, files: FilesOutput, *, max_rows: int | None
                 name = str(row.get("name") or "").casefold() or path.replace("/", "\\").rsplit("\\", 1)[-1].casefold()
                 if name:
                     ctx.file_names.add(name)
-                modified = row.get("fs_modified_at")
-                if path and modified and (name.rsplit(".", 1)[-1] in COMPARED_MTIME_EXTENSIONS or name in COMPARED_MTIME_NAMES):
-                    mtimes[shortcut_key(path)] = parse_time(modified, str(row.get("fs_timezone") or "UTC"))
+                if path and name.endswith(compared):
+                    if "fs_modified_at" in row or "modified_at_origin" in row or "time_origin" in row:
+                        mtimes.add(path, parse_time(row.get("fs_modified_at"), str(row.get("fs_timezone") or "UTC")))
+                    else:
+                        without_origins = True
                 if path and name.endswith(LIVE_PHOTO_SUFFIXES):
                     live_photo_paths.add(shortcut_key(path))
             if capped:
@@ -296,6 +313,9 @@ def _files_context(ctx: FlagContext, files: FilesOutput, *, max_rows: int | None
     else:
         ctx.file_paths_known = bool(ctx.file_paths)
     ctx.shared["file_mtimes"] = mtimes
+    ctx.shared["file_listing_gap"] = (
+        LISTING_CUT if capped else LISTING_UNREAD if error else LISTING_WITHOUT_ORIGINS if without_origins else LISTING_PARTIAL if unlisted else ""
+    )
     # WHY: evidence of a phone-only extraction has no volume landmark, so file_paths_known stays False; a complete
     # listing is enough to tell whether a Live Photo's MOV is missing.
     ctx.shared["live_photo_paths"] = set() if capped or error or unlisted else live_photo_paths
