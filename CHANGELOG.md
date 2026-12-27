@@ -1160,6 +1160,8 @@
   the encoding is found as for the other exports (UTF-16 by its mark, UTF-8, then cp949) and named in
   `source_encoding` of the source row. A file that fits none of them is read with U+FFFD and says so in
   `source_read_errors`; before, both were read as UTF-8 without a word, and UTF-16 split one message into several.
+  UTF-8 text with a damaged byte is not taken for cp949 (an accented letter is a cp949 character too): it stays
+  UTF-8 with U+FFFD for the damaged byte and says so, in mobile exports and in SRUM and Windows Search exports.
 - A photo whose GPS time is damaged (an hour of 4294967295) no longer stops the photo collection: its GPS time is
   left unread (`gps-timestamp-unreadable` in `parse_notes`) and the photos after it are read. A file that a media
   reader still cannot take is named with its error in the collection notes, and the next file is read; a file

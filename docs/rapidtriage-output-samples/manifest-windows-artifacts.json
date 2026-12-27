@@ -6667,7 +6667,7 @@
           "supported": false,
           "details": {
             "parser": "windows-srum-ese-inventory",
-            "parser_version": "windows-execution-v18",
+            "parser_version": "windows-execution-v19",
             "coverage_status": "ese-header-string-scan",
             "reportability": "inventory-only",
             "source_path": "<ROOT>/Windows/System32/sru/SRUDB.dat",
@@ -7090,7 +7090,7 @@
             },
             "srum_report_citation_manifest": {
               "manifest_version": "srum-report-citation-manifest-v1",
-              "parser_version": "windows-execution-v18",
+              "parser_version": "windows-execution-v19",
               "artifact_type": "srum-database-file",
               "source": {
                 "path": "<ROOT>/Windows/System32/sru/SRUDB.dat",
@@ -7825,7 +7825,7 @@
           "supported": true,
           "details": {
             "parser": "windows-srum-ese-string-pivot",
-            "parser_version": "windows-execution-v18",
+            "parser_version": "windows-execution-v19",
             "coverage_status": "native-ese-string-pivot",
             "reportability": "triage",
             "source_path": "<ROOT>/Windows/System32/sru/SRUDB.dat",
@@ -8016,7 +8016,7 @@
             },
             "srum_report_citation_manifest": {
               "manifest_version": "srum-report-citation-manifest-v1",
-              "parser_version": "windows-execution-v18",
+              "parser_version": "windows-execution-v19",
               "artifact_type": "srum-database-pivot",
               "source": {
                 "path": "<ROOT>/Windows/System32/sru/SRUDB.dat",
@@ -8565,7 +8565,7 @@
           "supported": true,
           "details": {
             "parser": "windows-srum-ese-string-pivot",
-            "parser_version": "windows-execution-v18",
+            "parser_version": "windows-execution-v19",
             "coverage_status": "native-ese-string-pivot",
             "reportability": "triage",
             "source_path": "<ROOT>/Windows/System32/sru/SRUDB.dat",
@@ -8756,7 +8756,7 @@
             },
             "srum_report_citation_manifest": {
               "manifest_version": "srum-report-citation-manifest-v1",
-              "parser_version": "windows-execution-v18",
+              "parser_version": "windows-execution-v19",
               "artifact_type": "srum-database-pivot",
               "source": {
                 "path": "<ROOT>/Windows/System32/sru/SRUDB.dat",
@@ -9305,7 +9305,7 @@
           "supported": true,
           "details": {
             "parser": "windows-srum-ese-string-pivot",
-            "parser_version": "windows-execution-v18",
+            "parser_version": "windows-execution-v19",
             "coverage_status": "native-ese-string-pivot",
             "reportability": "triage",
             "source_path": "<ROOT>/Windows/System32/sru/SRUDB.dat",
@@ -9496,7 +9496,7 @@
             },
             "srum_report_citation_manifest": {
               "manifest_version": "srum-report-citation-manifest-v1",
-              "parser_version": "windows-execution-v18",
+              "parser_version": "windows-execution-v19",
               "artifact_type": "srum-database-pivot",
               "source": {
                 "path": "<ROOT>/Windows/System32/sru/SRUDB.dat",
@@ -10042,7 +10042,7 @@
           "supported": true,
           "details": {
             "parser": "windows-srum-ese-string-pivot",
-            "parser_version": "windows-execution-v18",
+            "parser_version": "windows-execution-v19",
             "coverage_status": "native-ese-string-pivot",
             "reportability": "triage",
             "source_path": "<ROOT>/Windows/System32/sru/SRUDB.dat",
@@ -10233,7 +10233,7 @@
             },
             "srum_report_citation_manifest": {
               "manifest_version": "srum-report-citation-manifest-v1",
-              "parser_version": "windows-execution-v18",
+              "parser_version": "windows-execution-v19",
               "artifact_type": "srum-database-pivot",
               "source": {
                 "path": "<ROOT>/Windows/System32/sru/SRUDB.dat",
@@ -10779,7 +10779,7 @@
           "supported": true,
           "details": {
             "parser": "windows-srum-ese-row-candidate",
-            "parser_version": "windows-execution-v18",
+            "parser_version": "windows-execution-v19",
             "coverage_status": "native-ese-string-row-candidate",
             "reportability": "review",
             "source_path": "<ROOT>/Windows/System32/sru/SRUDB.dat",
@@ -11037,7 +11037,7 @@
             },
             "srum_report_citation_manifest": {
               "manifest_version": "srum-report-citation-manifest-v1",
-              "parser_version": "windows-execution-v18",
+              "parser_version": "windows-execution-v19",
               "artifact_type": "srum-row-candidate",
               "source": {
                 "path": "<ROOT>/Windows/System32/sru/SRUDB.dat",
@@ -11650,7 +11650,7 @@
           "supported": true,
           "details": {
             "parser": "windows-srum-ese-row-candidate",
-            "parser_version": "windows-execution-v18",
+            "parser_version": "windows-execution-v19",
             "coverage_status": "native-ese-string-row-candidate",
             "reportability": "review",
             "source_path": "<ROOT>/Windows/System32/sru/SRUDB.dat",
@@ -11906,7 +11906,7 @@
             },
             "srum_report_citation_manifest": {
               "manifest_version": "srum-report-citation-manifest-v1",
-              "parser_version": "windows-execution-v18",
+              "parser_version": "windows-execution-v19",
               "artifact_type": "srum-row-candidate",
               "source": {
                 "path": "<ROOT>/Windows/System32/sru/SRUDB.dat",
@@ -12532,7 +12532,7 @@
           "supported": true,
           "details": {
             "parser": "windows-srum-ese-table-candidate",
-            "parser_version": "windows-execution-v18",
+            "parser_version": "windows-execution-v19",
             "coverage_status": "native-ese-table-string-candidate",
             "reportability": "triage",
             "source_path": "<ROOT>/Windows/System32/sru/SRUDB.dat",
@@ -12721,7 +12721,7 @@
             },
             "srum_report_citation_manifest": {
               "manifest_version": "srum-report-citation-manifest-v1",
-              "parser_version": "windows-execution-v18",
+              "parser_version": "windows-execution-v19",
               "artifact_type": "srum-table-candidate",
               "source": {
                 "path": "<ROOT>/Windows/System32/sru/SRUDB.dat",
@@ -13244,7 +13244,7 @@
           "supported": true,
           "details": {
             "parser": "windows-srum-ese-table-candidate",
-            "parser_version": "windows-execution-v18",
+            "parser_version": "windows-execution-v19",
             "coverage_status": "native-ese-table-string-candidate",
             "reportability": "triage",
             "source_path": "<ROOT>/Windows/System32/sru/SRUDB.dat",
@@ -13424,7 +13424,7 @@
             },
             "srum_report_citation_manifest": {
               "manifest_version": "srum-report-citation-manifest-v1",
-              "parser_version": "windows-execution-v18",
+              "parser_version": "windows-execution-v19",
               "artifact_type": "srum-table-candidate",
               "source": {
                 "path": "<ROOT>/Windows/System32/sru/SRUDB.dat",
@@ -13946,7 +13946,7 @@
           "supported": true,
           "details": {
             "parser": "windows-srum-ese-table-candidate",
-            "parser_version": "windows-execution-v18",
+            "parser_version": "windows-execution-v19",
             "coverage_status": "native-ese-table-string-candidate",
             "reportability": "triage",
             "source_path": "<ROOT>/Windows/System32/sru/SRUDB.dat",
@@ -14128,7 +14128,7 @@
             },
             "srum_report_citation_manifest": {
               "manifest_version": "srum-report-citation-manifest-v1",
-              "parser_version": "windows-execution-v18",
+              "parser_version": "windows-execution-v19",
               "artifact_type": "srum-table-candidate",
               "source": {
                 "path": "<ROOT>/Windows/System32/sru/SRUDB.dat",
@@ -14650,7 +14650,7 @@
           "supported": true,
           "details": {
             "parser": "windows-execution-summary",
-            "parser_version": "windows-execution-v18",
+            "parser_version": "windows-execution-v19",
             "coverage_status": "mapped",
             "reportability": "triage",
             "source_path": "<ROOT>",
@@ -17069,7 +17069,7 @@
           "supported": false,
           "details": {
             "parser": "windows-search-edb-inventory",
-            "parser_version": "windows-search-index-import-v8",
+            "parser_version": "windows-search-index-import-v9",
             "coverage_status": "ese-header-string-scan",
             "reportability": "inventory-only",
             "source_path": "<ROOT>/ProgramData/Microsoft/Search/Data/Applications/Windows/Windows.edb",
@@ -17308,7 +17308,7 @@
             },
             "windows_edb_report_citation_manifest": {
               "manifest_version": "windows-edb-report-citation-manifest-v1",
-              "parser_version": "windows-search-index-import-v8",
+              "parser_version": "windows-search-index-import-v9",
               "qc_prep_item_number": 26,
               "qc_prep_item_goal": "Deepen Windows.edb ESE table, property, content, and deleted-state decoding.",
               "artifact_type": "windows-search-edb-file",
@@ -18064,7 +18064,7 @@
           "supported": true,
           "details": {
             "parser": "windows-search-edb-page-map",
-            "parser_version": "windows-search-index-import-v8",
+            "parser_version": "windows-search-index-import-v9",
             "coverage_status": "native-ese-page-map-candidate",
             "reportability": "triage",
             "source_path": "<ROOT>/ProgramData/Microsoft/Search/Data/Applications/Windows/Windows.edb",
@@ -18127,7 +18127,7 @@
             },
             "windows_edb_report_citation_manifest": {
               "manifest_version": "windows-edb-report-citation-manifest-v1",
-              "parser_version": "windows-search-index-import-v8",
+              "parser_version": "windows-search-index-import-v9",
               "qc_prep_item_number": 26,
               "qc_prep_item_goal": "Deepen Windows.edb ESE table, property, content, and deleted-state decoding.",
               "artifact_type": "windows-search-edb-page-candidate",
@@ -18874,7 +18874,7 @@
           "supported": true,
           "details": {
             "parser": "windows-search-edb-string-pivot",
-            "parser_version": "windows-search-index-import-v8",
+            "parser_version": "windows-search-index-import-v9",
             "coverage_status": "native-ese-string-pivot",
             "reportability": "triage",
             "source_path": "<ROOT>/ProgramData/Microsoft/Search/Data/Applications/Windows/Windows.edb",
@@ -18893,7 +18893,7 @@
             "content_snippet": "rapid forensic case notes",
             "windows_edb_report_citation_manifest": {
               "manifest_version": "windows-edb-report-citation-manifest-v1",
-              "parser_version": "windows-search-index-import-v8",
+              "parser_version": "windows-search-index-import-v9",
               "qc_prep_item_number": 26,
               "qc_prep_item_goal": "Deepen Windows.edb ESE table, property, content, and deleted-state decoding.",
               "artifact_type": "windows-search-edb-pivot",
@@ -19469,7 +19469,7 @@
           "supported": true,
           "details": {
             "parser": "windows-search-edb-string-pivot",
-            "parser_version": "windows-search-index-import-v8",
+            "parser_version": "windows-search-index-import-v9",
             "coverage_status": "native-ese-string-pivot",
             "reportability": "triage",
             "source_path": "<ROOT>/ProgramData/Microsoft/Search/Data/Applications/Windows/Windows.edb",
@@ -19488,7 +19488,7 @@
             "content_snippet": "C:\\Users\\alice\\Documents\\Case Notes.docx",
             "windows_edb_report_citation_manifest": {
               "manifest_version": "windows-edb-report-citation-manifest-v1",
-              "parser_version": "windows-search-index-import-v8",
+              "parser_version": "windows-search-index-import-v9",
               "qc_prep_item_number": 26,
               "qc_prep_item_goal": "Deepen Windows.edb ESE table, property, content, and deleted-state decoding.",
               "artifact_type": "windows-search-edb-pivot",
@@ -20058,7 +20058,7 @@
           "supported": true,
           "details": {
             "parser": "windows-search-edb-string-pivot",
-            "parser_version": "windows-search-index-import-v8",
+            "parser_version": "windows-search-index-import-v9",
             "coverage_status": "native-ese-string-pivot",
             "reportability": "triage",
             "source_path": "<ROOT>/ProgramData/Microsoft/Search/Data/Applications/Windows/Windows.edb",
@@ -20077,7 +20077,7 @@
             "content_snippet": "https://example.com/search-hit",
             "windows_edb_report_citation_manifest": {
               "manifest_version": "windows-edb-report-citation-manifest-v1",
-              "parser_version": "windows-search-index-import-v8",
+              "parser_version": "windows-search-index-import-v9",
               "qc_prep_item_number": 26,
               "qc_prep_item_goal": "Deepen Windows.edb ESE table, property, content, and deleted-state decoding.",
               "artifact_type": "windows-search-edb-pivot",
@@ -20649,7 +20649,7 @@
           "supported": true,
           "details": {
             "parser": "windows-search-edb-string-pivot",
-            "parser_version": "windows-search-index-import-v8",
+            "parser_version": "windows-search-index-import-v9",
             "coverage_status": "native-ese-string-pivot",
             "reportability": "triage",
             "source_path": "<ROOT>/ProgramData/Microsoft/Search/Data/Applications/Windows/Windows.edb",
@@ -20668,7 +20668,7 @@
             "content_snippet": "https://example.com/search-hit",
             "windows_edb_report_citation_manifest": {
               "manifest_version": "windows-edb-report-citation-manifest-v1",
-              "parser_version": "windows-search-index-import-v8",
+              "parser_version": "windows-search-index-import-v9",
               "qc_prep_item_number": 26,
               "qc_prep_item_goal": "Deepen Windows.edb ESE table, property, content, and deleted-state decoding.",
               "artifact_type": "windows-search-edb-pivot",
@@ -21240,7 +21240,7 @@
           "supported": true,
           "details": {
             "parser": "windows-search-edb-row-candidate",
-            "parser_version": "windows-search-index-import-v8",
+            "parser_version": "windows-search-index-import-v9",
             "coverage_status": "native-ese-single-string-candidate",
             "reportability": "triage",
             "source_path": "<ROOT>/ProgramData/Microsoft/Search/Data/Applications/Windows/Windows.edb",
@@ -21313,7 +21313,7 @@
             },
             "windows_edb_report_citation_manifest": {
               "manifest_version": "windows-edb-report-citation-manifest-v1",
-              "parser_version": "windows-search-index-import-v8",
+              "parser_version": "windows-search-index-import-v9",
               "qc_prep_item_number": 26,
               "qc_prep_item_goal": "Deepen Windows.edb ESE table, property, content, and deleted-state decoding.",
               "artifact_type": "windows-search-edb-row-candidate",
@@ -22089,7 +22089,7 @@
           "supported": true,
           "details": {
             "parser": "windows-search-edb-row-candidate",
-            "parser_version": "windows-search-index-import-v8",
+            "parser_version": "windows-search-index-import-v9",
             "coverage_status": "native-ese-single-string-candidate",
             "reportability": "triage",
             "source_path": "<ROOT>/ProgramData/Microsoft/Search/Data/Applications/Windows/Windows.edb",
@@ -22162,7 +22162,7 @@
             },
             "windows_edb_report_citation_manifest": {
               "manifest_version": "windows-edb-report-citation-manifest-v1",
-              "parser_version": "windows-search-index-import-v8",
+              "parser_version": "windows-search-index-import-v9",
               "qc_prep_item_number": 26,
               "qc_prep_item_goal": "Deepen Windows.edb ESE table, property, content, and deleted-state decoding.",
               "artifact_type": "windows-search-edb-row-candidate",
@@ -22931,7 +22931,7 @@
           "supported": true,
           "details": {
             "parser": "windows-search-edb-row-candidate",
-            "parser_version": "windows-search-index-import-v8",
+            "parser_version": "windows-search-index-import-v9",
             "coverage_status": "native-ese-single-string-candidate",
             "reportability": "triage",
             "source_path": "<ROOT>/ProgramData/Microsoft/Search/Data/Applications/Windows/Windows.edb",
@@ -23004,7 +23004,7 @@
             },
             "windows_edb_report_citation_manifest": {
               "manifest_version": "windows-edb-report-citation-manifest-v1",
-              "parser_version": "windows-search-index-import-v8",
+              "parser_version": "windows-search-index-import-v9",
               "qc_prep_item_number": 26,
               "qc_prep_item_goal": "Deepen Windows.edb ESE table, property, content, and deleted-state decoding.",
               "artifact_type": "windows-search-edb-row-candidate",
@@ -23777,7 +23777,7 @@
           "supported": true,
           "details": {
             "parser": "windows-search-edb-table-candidate",
-            "parser_version": "windows-search-index-import-v8",
+            "parser_version": "windows-search-index-import-v9",
             "coverage_status": "native-ese-table-string-candidate",
             "reportability": "triage",
             "source_path": "<ROOT>/ProgramData/Microsoft/Search/Data/Applications/Windows/Windows.edb",
@@ -23835,7 +23835,7 @@
             },
             "windows_edb_report_citation_manifest": {
               "manifest_version": "windows-edb-report-citation-manifest-v1",
-              "parser_version": "windows-search-index-import-v8",
+              "parser_version": "windows-search-index-import-v9",
               "qc_prep_item_number": 26,
               "qc_prep_item_goal": "Deepen Windows.edb ESE table, property, content, and deleted-state decoding.",
               "artifact_type": "windows-search-edb-table-candidate",
@@ -24491,7 +24491,7 @@
           "supported": true,
           "details": {
             "parser": "windows-search-edb-table-candidate",
-            "parser_version": "windows-search-index-import-v8",
+            "parser_version": "windows-search-index-import-v9",
             "coverage_status": "native-ese-table-string-candidate",
             "reportability": "triage",
             "source_path": "<ROOT>/ProgramData/Microsoft/Search/Data/Applications/Windows/Windows.edb",
@@ -24549,7 +24549,7 @@
             },
             "windows_edb_report_citation_manifest": {
               "manifest_version": "windows-edb-report-citation-manifest-v1",
-              "parser_version": "windows-search-index-import-v8",
+              "parser_version": "windows-search-index-import-v9",
               "qc_prep_item_number": 26,
               "qc_prep_item_goal": "Deepen Windows.edb ESE table, property, content, and deleted-state decoding.",
               "artifact_type": "windows-search-edb-table-candidate",
@@ -25205,7 +25205,7 @@
           "supported": true,
           "details": {
             "parser": "windows-search-edb-table-candidate",
-            "parser_version": "windows-search-index-import-v8",
+            "parser_version": "windows-search-index-import-v9",
             "coverage_status": "native-ese-table-string-candidate",
             "reportability": "triage",
             "source_path": "<ROOT>/ProgramData/Microsoft/Search/Data/Applications/Windows/Windows.edb",
@@ -25264,7 +25264,7 @@
             },
             "windows_edb_report_citation_manifest": {
               "manifest_version": "windows-edb-report-citation-manifest-v1",
-              "parser_version": "windows-search-index-import-v8",
+              "parser_version": "windows-search-index-import-v9",
               "qc_prep_item_number": 26,
               "qc_prep_item_goal": "Deepen Windows.edb ESE table, property, content, and deleted-state decoding.",
               "artifact_type": "windows-search-edb-table-candidate",
@@ -25921,7 +25921,7 @@
           "supported": true,
           "details": {
             "parser": "windows-search-edb-table-candidate",
-            "parser_version": "windows-search-index-import-v8",
+            "parser_version": "windows-search-index-import-v9",
             "coverage_status": "native-ese-table-string-candidate",
             "reportability": "triage",
             "source_path": "<ROOT>/ProgramData/Microsoft/Search/Data/Applications/Windows/Windows.edb",
@@ -25978,7 +25978,7 @@
             },
             "windows_edb_report_citation_manifest": {
               "manifest_version": "windows-edb-report-citation-manifest-v1",
-              "parser_version": "windows-search-index-import-v8",
+              "parser_version": "windows-search-index-import-v9",
               "qc_prep_item_number": 26,
               "qc_prep_item_goal": "Deepen Windows.edb ESE table, property, content, and deleted-state decoding.",
               "artifact_type": "windows-search-edb-table-candidate",
@@ -26633,7 +26633,7 @@
           "supported": true,
           "details": {
             "parser": "windows-search-edb-table-candidate",
-            "parser_version": "windows-search-index-import-v8",
+            "parser_version": "windows-search-index-import-v9",
             "coverage_status": "native-ese-table-string-candidate",
             "reportability": "triage",
             "source_path": "<ROOT>/ProgramData/Microsoft/Search/Data/Applications/Windows/Windows.edb",
@@ -26692,7 +26692,7 @@
             },
             "windows_edb_report_citation_manifest": {
               "manifest_version": "windows-edb-report-citation-manifest-v1",
-              "parser_version": "windows-search-index-import-v8",
+              "parser_version": "windows-search-index-import-v9",
               "qc_prep_item_number": 26,
               "qc_prep_item_goal": "Deepen Windows.edb ESE table, property, content, and deleted-state decoding.",
               "artifact_type": "windows-search-edb-table-candidate",
@@ -27349,7 +27349,7 @@
           "supported": true,
           "details": {
             "parser": "windows-search-index-import",
-            "parser_version": "windows-search-index-import-v8",
+            "parser_version": "windows-search-index-import-v9",
             "coverage_status": "mapped",
             "reportability": "triage",
             "source_path": "<ROOT>/analysis/windows-search-index.csv",
@@ -27374,7 +27374,7 @@
             "store": "",
             "windows_edb_report_citation_manifest": {
               "manifest_version": "windows-edb-report-citation-manifest-v1",
-              "parser_version": "windows-search-index-import-v8",
+              "parser_version": "windows-search-index-import-v9",
               "qc_prep_item_number": 26,
               "qc_prep_item_goal": "Deepen Windows.edb ESE table, property, content, and deleted-state decoding.",
               "artifact_type": "windows-search-index-entry",
@@ -27831,7 +27831,7 @@
           "supported": true,
           "details": {
             "parser": "windows-search-index-summary",
-            "parser_version": "windows-search-index-import-v8",
+            "parser_version": "windows-search-index-import-v9",
             "coverage_status": "summarized",
             "reportability": "triage",
             "source_path": "<ROOT>",

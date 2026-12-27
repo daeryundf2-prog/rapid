@@ -301,19 +301,25 @@ class ExportLoadingTests(_Temp):
 
     def test_export_saved_in_cp949_or_utf16_keeps_its_text(self) -> None:
         """Excel writes "CSV" in the ANSI code page (cp949 in Korea) and "Unicode text" in UTF-16 with a byte order mark;
-        undecodable bytes are U+FFFD only when no encoding fits, and the source row says so."""
-        body = "Timestamp,Sender,Recipient,Message\r\n2024-01-01 10:00:00+09:00,+821011112222,+821033334444,세시에 보자\r\n"
-        for encoding, data, read_errors in (
-            ("cp949", body.encode("cp949"), 0),
-            ("utf-16", body.encode("utf-16"), 0),
-            ("", body.encode("utf-8").replace("세".encode(), b"\xff\xfe\x80"), 1),
+        undecodable bytes are U+FFFD only when the file does not decode in full, and the source row says so."""
+        head = "Timestamp,Sender,Recipient,Message\r\n"
+        line = "2024-01-01 10:00:00+09:00,+821011112222,+821033334444,{}\r\n"
+        body = head + line.format("세시에 보자")
+        latin = head + line.format("Café à demain") + line.format("Très bien")
+        damaged_cp949 = body.encode("cp949").replace("세".encode("cp949"), b"\xff")
+        for label, data, encoding, messages, read_errors in (
+            ("cp949", body.encode("cp949"), "cp949", ["세시에 보자"], 0),
+            ("utf-16", body.encode("utf-16"), "utf-16", ["세시에 보자"], 0),
+            ("damaged utf-8", body.encode().replace("세".encode(), b"\xff\xfe\x80"), "utf-8", ["\ufffd\ufffd\ufffd시에 보자"], 1),
+            # UTF-8 C3 A9 is a cp949 character too: one damaged byte must not turn every message into cp949.
+            ("damaged latin utf-8", latin.encode().replace("é".encode(), b"\xc3A", 1), "utf-8", ["Caf\ufffdA à demain", "Très bien"], 1),
+            ("none fits", damaged_cp949, "", [damaged_cp949.decode("utf-8", "replace").split(",")[-1].rstrip()], 1),
         ):
-            with self.subTest(encoding=encoding or "none fits"):
+            with self.subTest(label):
                 path = self.write("sms/messages.csv", data)
                 rows = list(collect_mobile_export(path))
-                messages = [r.details["message_text"] for r in rows if r.artifact_type == "mobile-message"]
                 (source,) = (r.details for r in rows if r.artifact_type == "mobile-export-source")
-                self.assertEqual(messages, ["세시에 보자" if not read_errors else "\ufffd\ufffd\ufffd시에 보자"])
+                self.assertEqual([r.details["message_text"] for r in rows if r.artifact_type == "mobile-message"], messages)
                 self.assertEqual((source["source_encoding"], len(source.get("source_read_errors", []))), (encoding, read_errors))
                 self.assertEqual(source["coverage_status"], "partial" if read_errors else "vendor-export-import")
 

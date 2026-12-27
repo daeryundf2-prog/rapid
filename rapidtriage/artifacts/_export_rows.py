@@ -5,6 +5,7 @@ from __future__ import annotations
 import codecs
 import csv
 import io
+import re
 from collections.abc import Iterator, Mapping
 from pathlib import Path
 from typing import BinaryIO
@@ -20,6 +21,8 @@ _BYTE_ORDER_MARKS = (
     (codecs.BOM_UTF16_LE, "utf-16"),
     (codecs.BOM_UTF16_BE, "utf-16"),
 )
+_UNDECODED_BYTE = re.compile("[\udc80-\udcff]")
+_NOT_ASCII = re.compile("[^\x00-\x7f]")
 
 
 def _decodes(stream: BinaryIO, encoding: str) -> bool:
@@ -34,22 +37,48 @@ def _decodes(stream: BinaryIO, encoding: str) -> bool:
     return True
 
 
-def export_text_encoding(stream: BinaryIO) -> str:
-    """Encoding under which the whole of ``stream`` decodes, or ``""``.
+def _mostly_utf8(stream: BinaryIO) -> bool:
+    """More characters of ``stream`` are UTF-8 multibyte sequences than bytes fail to decode as UTF-8.
+
+    WHY: a UTF-8 Latin letter (``C3 A9``) is a cp949 character too, so UTF-8 text with one damaged byte decoded as cp949
+    and every other message changed; cp949 Hangul is mostly no UTF-8 at all (its lead bytes B0-C8 are UTF-8 trail bytes).
+    """
+    decoder = codecs.getincrementaldecoder("utf-8")("surrogateescape")
+    stream.seek(0)
+    multibyte = undecoded = 0
+    while True:
+        block = stream.read(_READ_SIZE)
+        text = decoder.decode(block, final=not block)
+        undecoded_here = sum(1 for _ in _UNDECODED_BYTE.finditer(text))
+        undecoded += undecoded_here
+        multibyte += sum(1 for _ in _NOT_ASCII.finditer(text)) - undecoded_here
+        if not block:
+            return multibyte > undecoded
+
+
+def export_text_reading(stream: BinaryIO) -> tuple[str, str]:
+    """``(encoding, damage)`` to read ``stream`` in; ``damage`` is empty when the whole of it decodes in ``encoding``.
 
     PowerShell 5.1 (``>``, ``Export-Csv -Encoding Unicode``) and regedit write UTF-16, Excel "CSV" the ANSI code page.
     cp949 is the ANSI code page RapidTriage assumes everywhere; a file that is not valid cp949 is not guessed at.
+    With ``damage`` the file is mostly UTF-8 but does not decode in full: it is read in ``encoding`` with U+FFFD for the
+    bytes that do not decode, and ``damage`` says so. ``encoding`` ``""``: none fits.
     """
     stream.seek(0)
     head = stream.read(4)
-    candidates = [encoding for mark, encoding in _BYTE_ORDER_MARKS if head.startswith(mark)]
-    if not candidates:
-        # WHY: format detection: UTF-16 text without a mark is valid UTF-8 with NUL characters; exports start with ASCII.
-        if len(head) >= 2 and 0 in head[:2]:
-            candidates = ["utf-16-le" if head[1] == 0 else "utf-16-be"]
-        else:
-            candidates = ["utf-8", "cp949"]
-    return next((encoding for encoding in candidates if _decodes(stream, encoding)), "")
+    marked = next((encoding for mark, encoding in _BYTE_ORDER_MARKS if head.startswith(mark)), "")
+    # WHY: format detection: UTF-16 text without a mark is valid UTF-8 with NUL characters; exports start with ASCII.
+    if not marked and len(head) >= 2 and 0 in head[:2]:
+        marked = "utf-16-le" if head[1] == 0 else "utf-16-be"
+    if marked:
+        return (marked, "") if _decodes(stream, marked) else ("", "")
+    if _decodes(stream, "utf-8"):
+        return "utf-8", ""
+    if _mostly_utf8(stream):
+        return "utf-8", "UTF-8 text with bytes that do not decode: they are shown as U+FFFD (most of it is UTF-8, so it is not read as cp949)"
+    if _decodes(stream, "cp949"):
+        return "cp949", ""
+    return "", ""
 
 
 class ExportRows:
@@ -58,8 +87,9 @@ class ExportRows:
     def __init__(self, stream: BinaryIO, suffix: str) -> None:
         self._stream = stream
         self._suffix = suffix.lower()
-        self.encoding = export_text_encoding(stream)
-        self.error = "" if self.encoding else "text encoding is neither UTF-8, UTF-16 nor cp949"
+        self.encoding, damage = export_text_reading(stream)
+        self._errors = "replace" if damage else "strict"
+        self.error = damage if self.encoding else "text encoding is neither UTF-8, UTF-16 nor cp949"
         self.unreadable_row_count = 0
         self.first_unreadable_line = 0
 
@@ -68,7 +98,9 @@ class ExportRows:
             return
         self._stream.seek(0)
         # WHY: file format: csv needs line breaks untouched; in JSON Lines only "\n" ends a line (jsonlines.org).
-        text = io.TextIOWrapper(self._stream, encoding=self.encoding, newline="" if self._suffix == ".csv" else "\n")
+        text = io.TextIOWrapper(
+            self._stream, encoding=self.encoding, errors=self._errors, newline="" if self._suffix == ".csv" else "\n"
+        )
         try:
             if self._suffix == ".csv":
                 yield from csv.DictReader(text, restkey=CSV_EXTRA_FIELDS_KEY)

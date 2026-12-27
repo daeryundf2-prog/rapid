@@ -11,7 +11,7 @@ from pathlib import Path
 from typing import BinaryIO
 
 from ....core import collection_index
-from ..._export_rows import export_text_encoding
+from ..._export_rows import export_text_reading
 from ..loaders import export_text, load_rows
 
 
@@ -74,10 +74,10 @@ class _ExportSnapshot:
         self.target = Path(path).resolve()
         with _open_export(path, self.target) as (stream, self.version):
             self.read_errors: list[str] = []
-            self.encoding = export_text_encoding(stream)
+            self.encoding, damage = export_text_reading(stream)
             stream.seek(0)
             reader = _HashingReader(stream)
-            with export_text(io.BufferedReader(reader), path, self.encoding, self.read_errors) as text:
+            with export_text(io.BufferedReader(reader), path, self.encoding, damage, self.read_errors) as text:
                 self.rows = load_rows(path, stream=text, errors=self.read_errors)
                 # WHY: rows of an export that breaks half-way must still cite the digest of the whole evidence file.
                 for _chunk in iter(lambda: text.buffer.read(1024 * 1024), b""):

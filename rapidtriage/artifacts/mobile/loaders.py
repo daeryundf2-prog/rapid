@@ -9,7 +9,7 @@ from pathlib import Path
 from typing import BinaryIO, TextIO
 
 from ...core.evidence_json import evidence_json
-from .._export_rows import export_text_encoding
+from .._export_rows import export_text_reading
 from .._json_prefix import CUT_MARK, json_until_break
 from .._shared import CSV_EXTRA_FIELDS_KEY, JSON_READ_ERRORS
 from .detect import (
@@ -28,17 +28,20 @@ TELEGRAM_CHAT_TYPES = (
 )
 
 
-def export_text(binary: BinaryIO, path: Path, encoding: str, errors: list[str]) -> io.TextIOWrapper:
-    """Text of an export read in ``encoding`` (see :func:`export_text_encoding`).
+def export_text(binary: BinaryIO, path: Path, encoding: str, damage: str, errors: list[str]) -> io.TextIOWrapper:
+    """Text of an export read in ``encoding`` (see :func:`export_text_reading`); with ``damage`` the bytes that do not
+    decode are U+FFFD and ``damage`` goes to ``errors``.
 
     ``""`` (neither UTF-16, UTF-8 nor cp949) reads UTF-8 with U+FFFD for the bytes that do not decode, and says so in ``errors``.
     """
     if not encoding:
         errors.append("text encoding is neither UTF-8, UTF-16 nor cp949: bytes that do not decode as UTF-8 are shown as U+FFFD")
+    elif damage:
+        errors.append(damage)
     return io.TextIOWrapper(
         binary,
         encoding=encoding or "utf-8-sig",
-        errors="strict" if encoding else "replace",
+        errors="strict" if encoding and not damage else "replace",
         newline="" if path.suffix.lower() == ".csv" else None,
     )
 
@@ -53,9 +56,9 @@ def load_rows(path: Path, *, stream: TextIO | None = None, errors: list[str] | N
             source = nullcontext(stream)
         else:
             binary = path.open("rb")
-            encoding = export_text_encoding(binary)
+            encoding, damage = export_text_reading(binary)
             binary.seek(0)
-            source = export_text(binary, path, encoding, errors)
+            source = export_text(binary, path, encoding, damage, errors)
         with source as handle:
             if suffix == ".csv":
                 for row in csv.DictReader(handle, restkey=CSV_EXTRA_FIELDS_KEY):
