@@ -6188,7 +6188,7 @@
       "route": "/v2/#/case/{runId}/explore/files",
       "shortcut": null,
       "api": [],
-      "context": "features/grid/columns/FileCells.tsx#modifiedCell"
+      "context": "features/grid/columns/FileCells.tsx#copyTimeCell"
     },
     "files-deleted-name": {
       "label": "files-deleted-name",
