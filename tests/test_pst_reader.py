@@ -341,6 +341,19 @@ class DamageTests(PstCase):
                          [("AAA", 111), ("BBB", 222)])
         self.assertEqual(result["summary"]["mailboxes"]["damaged"][0]["counts"]["value-unreadable"], 1)
 
+    def test_recovered_child_created_before_parent_keeps_folder_path(self) -> None:
+        builder, inbox, nids = self.mailbox()
+        child, trash = builder.folder("Child"), builder.folder("Trash")
+        name, root, items = builder._folders[child]
+        builder._children[root].remove(child)
+        builder._children[root].remove(trash)
+        builder._children[trash].append(child)
+        builder._folders[child] = (name, trash, items)
+        builder.message(child, mail("Recovered"))
+        rows = self.of(self.rows(builder.build()), "email-message")
+        self.assertEqual([r["folder"] for r in rows if r["node_id"] in {f"0x{n:X}" for n in nids}], [f"{TOP}/{INBOX}"] * len(nids))
+        self.assertEqual([(r["folder"], r["deleted_state"]) for r in rows if r["subject"] == "Recovered"], [("Trash/Child", "deleted-folder")])
+
     def test_a_folder_in_the_contents_table_does_not_make_a_message(self) -> None:
         builder, inbox, nids = self.mailbox()
         misplaced = builder.folder("subfolder", inbox)

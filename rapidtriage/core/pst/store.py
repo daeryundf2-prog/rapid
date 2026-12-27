@@ -119,13 +119,19 @@ class PstStore:
         parents: dict[int, Folder] = {}
         yield from self._folder_entries(ROOT_FOLDER_NID, (), seen_folders, seen_items, parents, with_rows)
         # WHY: the format also keeps every folder in the node index with its parent's id, which survives a damaged table.
-        for node in self.ndb.nodes():
-            if node.nid & 0x1F == NID_FOLDER and node.nid not in seen_folders:
-                parent = parents.get(node.parent_nid)
-                self.unlinked_folder_count += 1
-                yield from self._folder_entries(
-                    node.nid, parent.path if parent else (), seen_folders, seen_items, parents, with_rows
-                )
+        unlinked = {node.nid: node.parent_nid for node in self.ndb.nodes() if node.nid & 0x1F == NID_FOLDER and node.nid not in seen_folders}
+        for nid in unlinked:
+            if nid in seen_folders:
+                continue
+            chain: dict[int, int] = {}
+            while nid in unlinked and nid not in seen_folders and nid not in chain:
+                chain[nid] = unlinked[nid]
+                nid = unlinked[nid]
+            for folder_id in reversed(chain):
+                if folder_id not in seen_folders:
+                    parent = parents.get(chain[folder_id])
+                    self.unlinked_folder_count += 1
+                    yield from self._folder_entries(folder_id, parent.path if parent else (), seen_folders, seen_items, parents, with_rows)
         for node in self.ndb.nodes():
             if node.nid & 0x1F == NID_MESSAGE and seen_items.add(node.nid):
                 if node.nid in self._conflicting_items:
