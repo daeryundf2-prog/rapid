@@ -60,7 +60,7 @@ import os
 import struct
 import threading
 import unicodedata
-from collections import Counter, OrderedDict
+from collections import OrderedDict
 from collections.abc import Callable, Mapping, Sequence
 from dataclasses import dataclass
 from pathlib import Path
@@ -306,23 +306,29 @@ def _relative_parts(raw_path: object, root: Path) -> tuple[str, ...] | None:
         return None
 
 
-def detect_volume_prefix(roots: Sequence[Path], candidates: Sequence[object], top_level: frozenset[str]) -> tuple[str | None, str]:
+def detect_volume_prefix(
+    roots: Sequence[Path], candidates: Sequence[object], top_level: frozenset[str], *, mft_root: Path | None = None
+) -> tuple[str | None, str]:
     """``(prefix, method)``: the directory the volume's root maps to, or ``(None, reason)``."""
     if not top_level:
         return None, "no-sentinel-in-index"
     sample = [row for row in candidates[:PREFIX_SAMPLE_ROWS] if isinstance(row, Mapping)]
-    for root in roots:
-        if any((parts := _relative_parts(row.get("path"), root)) and parts[0].casefold() in top_level for row in sample):
-            return str(root), "scan-root"
-    for depth in range(1, MAX_PREFIX_DEPTH + 1):
-        counts: Counter[str] = Counter()
+    if mft_root is not None and any(mft_root.is_relative_to(root) for root in roots):
+        if any((parts := _relative_parts(row.get("path"), mft_root)) and parts[0].casefold() in top_level for row in sample):
+            return str(mft_root), "source-mft"
+        return None, "no-sentinel-at-mft-root"
+    for depth in range(MAX_PREFIX_DEPTH + 1):
+        prefix: Path | None = None
         for root in roots:
             for row in sample:
                 parts = _relative_parts(row.get("path"), root)
                 if parts and len(parts) > depth and parts[depth].casefold() in top_level:
-                    counts[str(root.joinpath(*parts[:depth]))] += 1
-        if counts:
-            return counts.most_common(1)[0][0], f"sentinel-depth-{depth}"
+                    candidate = root.joinpath(*parts[:depth])
+                    if prefix is not None and prefix != candidate:
+                        return None, "ambiguous-volume-prefix"
+                    prefix = candidate
+        if prefix is not None:
+            return str(prefix), f"sentinel-depth-{depth}" if depth else "scan-root"
     return None, "no-sentinel-match"
 
 
@@ -336,13 +342,13 @@ def _files_stamp(scope: RunScope) -> tuple[object, ...]:
     return (str(raw), stat.st_size if stat else -1, stat.st_mtime_ns if stat else -1)
 
 
-def _volume_prefix(scope: RunScope, index: NtfsIndex, candidates: Sequence[object]) -> tuple[str | None, str]:
+def _volume_prefix(scope: RunScope, index: NtfsIndex, candidates: Sequence[object], mft_root: Path | None) -> tuple[str | None, str]:
     key = (scope.run_id, index.key, _files_stamp(scope))
     with _PREFIX_LOCK:
         cached = _PREFIX_CACHE.get(key)
         if cached is not None:
             return cached
-    result = detect_volume_prefix(_scan_roots(scope), candidates, index.top_level)
+    result = detect_volume_prefix(_scan_roots(scope), candidates, index.top_level, mft_root=mft_root)
     with _PREFIX_LOCK:
         _PREFIX_CACHE[key] = result
         while len(_PREFIX_CACHE) > INDEX_CACHE_MAX_RUNS * 2:
@@ -443,7 +449,8 @@ def _join_context(
                 )
             elif rows_path.is_file():
                 index = NTFS_INDEX_CACHE.get(scope.run_id, analysis_id, rows_path)
-                prefix, method = _volume_prefix(scope, index, prefix_rows)
+                mft = Path(source_image) if source_image and summary.get("source") == "mft" else None
+                prefix, method = _volume_prefix(scope, index, prefix_rows, mft.parent if mft and mft.name.casefold() == "$mft" else None)
                 join["volume_prefix"] = prefix
                 join["prefix_method"] = method
                 if prefix is None:
