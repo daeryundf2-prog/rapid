@@ -83,12 +83,17 @@ def find_later_renames(path: Path, start: int) -> LaterRenames:
 def _record_phase(blob: bytes, base: int) -> int:
     """The journal offset modulo 8 at which records start.
 
-    It is 0 in a whole journal. A copy cut at another place holds its records at a shifted phase, which the first
-    record shows."""
-    first = _USN_NONZERO_BYTE.search(blob)
-    if first is None or first.start() + 60 > len(blob):
+    It is 0 in a whole journal. A copy cut at another place holds its records at a shifted phase. ``blob`` can start
+    within a record whose bytes look like a header, so only a record that another one follows shows the phase."""
+    found = _USN_NONZERO_BYTE.search(blob)
+    if found is None:
         return 0
-    return (base + first.start()) % 8 if _is_header(*struct.unpack_from("<IH", blob, first.start())) else 0
+    for first in range(found.start(), min(found.start() + 2 * _MAX_RECORD_BYTES, len(blob) - 6)):
+        length, major = struct.unpack_from("<IH", blob, first)
+        if _is_header(length, major) and first + length + 6 <= len(blob):
+            if _is_header(*struct.unpack_from("<IH", blob, first + length)):
+                return (base + first) % 8
+    return 0
 
 
 def _is_header(length: int, major: int) -> bool:

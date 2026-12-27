@@ -343,6 +343,17 @@ class LaterRenameTests(unittest.TestCase):
         body = b"\1" * 3 + pair + bytes(800) + pair
         self.assertEqual([r["record_offset"] for r in self.find(body, 3).listed], [3, 75, 1019, 1091])
 
+    def test_a_start_within_a_record_that_looks_like_a_header_keeps_the_renames(self) -> None:
+        first = bytearray(usn_v2("ab", 0x100, 7, 5, 1, JOURNAL_TIME))
+        struct.pack_into("<I", first, 52, 0x80)
+        body = bytes(first) + rename("a.docx", "b.docx", 42, 10)
+        for shift in (0, 3):
+            for start in (0, 52, 53):
+                with self.subTest(shift=shift, start=start):
+                    found = self.find(b"\1" * shift + body, shift + start)
+                    self.assertEqual([(r["file_name"], r["record_offset"]) for r in found.listed],
+                                     [("a.docx", 64 + shift), ("b.docx", 136 + shift)])
+
     def test_a_record_cut_by_the_read_size_is_read_whole(self) -> None:
         body = b"".join(rename(f"문서{index}.docx", f"그림{index}.png", index + 1, index * 1000) for index in range(1200))
         with patch.object(usn_renames, "NATIVE_SCAN_LIMIT", 70_000):
