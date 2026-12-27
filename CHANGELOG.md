@@ -1179,7 +1179,7 @@
   not be read.
 - A pre-Vista `.evt` record with an invalid UTF-16 character in one of its strings no longer ends the reading
   of the log: the character is shown as `�`, the record keeps the stored bytes of that string, and the
-  records after it are read.
+  records after it are read. The default event-log collection keeps that mark and those bytes on the event row too.
 - A Windows 2003–7 ShimCache whose header counts more entries than its table holds is decoded: its entries
   keep their times and cache order, and `cache_decode_status` is `fewer-entries-than-header`.
 - A scheduled task, service or 4698 command written as `%APPDATA%`, `%LOCALAPPDATA%`, `%TEMP%`, `%PUBLIC%`,

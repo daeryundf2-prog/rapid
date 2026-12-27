@@ -5,7 +5,7 @@ from __future__ import annotations
 import re
 
 EVENT_LOG_ROOT = ("Windows", "System32", "winevt", "Logs")
-PARSER_VERSION = "eventlog-normalized-v24"
+PARSER_VERSION = "eventlog-normalized-v25"
 PROVIDER_NAME = "windows-eventlog"
 EVENT_EXPORT_SUFFIXES = {".xml", ".json", ".jsonl", ".ndjson", ".csv"}
 ETL_SUFFIXES = {".etl"}
@@ -164,6 +164,9 @@ EVENTLOG_TRIAGE_IDENTITY_KEYS = (
     "event_data_duplicate_names",
     "evtx_lone_surrogate_references",
     "export_lone_surrogate_escapes",
+    # WHY: a replaced .evt string must say so and keep its stored bytes also in the default (triage) collection.
+    "evt_string_status",
+    "evt_invalid_utf16_strings_hex",
 )
 # Pivot fields kept only when non-empty (consumers read them with .get()).
 EVENTLOG_TRIAGE_PIVOT_KEYS = (

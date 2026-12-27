@@ -197,6 +197,20 @@ class LegacyEvtStringTests(unittest.TestCase):
         self.assertEqual(bad["evt_invalid_utf16_strings_hex"], {"Insertion1": "bad \ud800 name".encode("utf-16-le", "surrogatepass").hex()})
         self.assertNotIn("evt_string_status", events["1002"])
 
+    def test_default_triage_collection_keeps_the_marker_and_the_stored_bytes(self) -> None:
+        from rapidtriage.artifacts.windows.eventlog.provider import (
+            WindowsEventLogProvider,
+        )
+
+        with tempfile.TemporaryDirectory() as tmp:
+            logs = Path(tmp) / "Windows" / "System32" / "config"
+            logs.mkdir(parents=True)
+            (logs / "AppEvent.Evt").write_bytes(legacy_evt((1000, "first"), (1001, "bad \ud800 name"), (1002, "third")))
+            rows = list(WindowsEventLogProvider(record_detail="triage").collect(Path(tmp)))
+        [bad] = [row.details for row in rows if row.artifact_type == "eventlog-event" and row.details.get("event_id") == "1001"]
+        self.assertEqual(bad["evt_string_status"], "invalid-utf16-replaced")
+        self.assertEqual(bad["evt_invalid_utf16_strings_hex"], {"Insertion1": "bad \ud800 name".encode("utf-16-le", "surrogatepass").hex()})
+
 
 class ShimCacheHeaderCountTests(unittest.TestCase):
     """W05: a Windows 7 cache whose header counts one entry more than its table still decodes the table."""

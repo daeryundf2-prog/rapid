@@ -15190,7 +15190,7 @@
           "supported": true,
           "details": {
             "parser": "windows-eventlog-builtin-rulepack",
-            "parser_version": "eventlog-normalized-v24",
+            "parser_version": "eventlog-normalized-v25",
             "rulepack_version": "eventlog-builtin-rules-v2",
             "coverage_status": "detected-by-rule",
             "reportability": "triage",
@@ -15310,7 +15310,7 @@
           "supported": true,
           "details": {
             "parser": "windows-eventlog-xml",
-            "parser_version": "eventlog-normalized-v24",
+            "parser_version": "eventlog-normalized-v25",
             "coverage_status": "mapped",
             "reportability": "reportable",
             "parser_confidence": 0.9,
@@ -15562,7 +15562,7 @@
           "supported": false,
           "details": {
             "parser": "windows-eventlog-export-inventory",
-            "parser_version": "eventlog-normalized-v24",
+            "parser_version": "eventlog-normalized-v25",
             "coverage_status": "detected",
             "reportability": "inventory-only",
             "source_path": "<ROOT>/Windows/System32/winevt/Logs/Security.xml",
@@ -15596,7 +15596,7 @@
           "supported": true,
           "details": {
             "parser": "windows-eventlog-logon-session-builder",
-            "parser_version": "eventlog-normalized-v24",
+            "parser_version": "eventlog-normalized-v25",
             "coverage_status": "logon-events-correlated-by-logon-id-or-pivots",
             "reportability": "triage",
             "source_path": "<ROOT>",
@@ -15688,7 +15688,7 @@
           "supported": true,
           "details": {
             "parser": "windows-eventlog-summary",
-            "parser_version": "eventlog-normalized-v24",
+            "parser_version": "eventlog-normalized-v25",
             "coverage_status": "summarized",
             "reportability": "triage",
             "source_path": "<ROOT>",
