@@ -1138,7 +1138,8 @@
   `source_read_errors`; before, both were read as UTF-8 without a word, and UTF-16 split one message into several.
 - A photo whose GPS time is damaged (an hour of 4294967295) no longer stops the photo collection: its GPS time is
   left unread (`gps-timestamp-unreadable` in `parse_notes`) and the photos after it are read. A file that a media
-  reader still cannot take is named with its error in the collection notes, and the next file is read.
+  reader still cannot take is named with its error in the collection notes, and the next file is read; a file
+  that cannot be read, or that changed while it was read, gets its `collection-error` row as in other collectors.
 - An event-log record with a built-in detection row beside it (System 104, BITS, 7045, 4104 and the
   others) is counted and flagged once by the triage rules, not twice.
 - A BAM/DAM row read from the Windows 10 1709–1803 key `Services\bam\UserSettings` cites that key, not the

@@ -5,7 +5,9 @@ from __future__ import annotations
 from collections.abc import Iterable
 from pathlib import Path
 
+from ...core.collection_index.checked_read import ChangedDuringCollectionError
 from ...core.models import ArtifactRecord
+from .._shared import changed_source_record, unreadable_source_record
 from .._walk import sorted_evidence_files
 from .av_sidecars import media_preview_candidates
 from .constants import (
@@ -57,6 +59,10 @@ class MediaImageProvider:
             for path in queue.ordered_paths(paths, posters):
                 try:
                     record = self._record(path, queue)
+                except ChangedDuringCollectionError:
+                    record = changed_source_record(self.name, path)
+                except OSError as exc:
+                    record = unreadable_source_record(self.name, path, exc)
                 except Exception as exc:  # one file the readers cannot take never drops the files after it
                     self.collection_notes.append(f"{path}: {type(exc).__name__}: {exc} — 이 파일의 행을 만들지 못했습니다."[:500])
                     continue
