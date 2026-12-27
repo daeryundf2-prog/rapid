@@ -232,6 +232,25 @@ def undeclared_row(artifact_type: str, timestamp: str, **extra: object) -> dict[
 class ZoneUndeterminedOrderTests(unittest.TestCase):
     """Grader r0 F5: a wall clock of undetermined zone is never ordered, bounded or labelled as UTC."""
 
+    def test_invalid_offset_preserves_wall_clock_and_neighboring_instants(self) -> None:
+        rows = [
+            undeclared_row("before", STAMP + "Z"),
+            undeclared_row("bad-hour", STAMP, timestamp_timezone="+24:00"),
+            undeclared_row("bad-minute", STAMP, timestamp_timezone="-01:60"),
+            undeclared_row("after", STAMP, timestamp_timezone="+09:00"),
+        ]
+        with tempfile.TemporaryDirectory() as directory:
+            events = registry_timeline(Path(directory), rows)["events"]
+        by_path = {event["path"]: event for event in events}
+        self.assertEqual(set(by_path), {row["path"] for row in rows})
+        for row in rows[1:3]:
+            event = by_path[row["path"]]
+            self.assertEqual((event["timestamp"], event["timezone"]), (STAMP, "local-unknown"))
+            self.assertEqual(event["details"]["source_timezone"], row["details"]["timestamp_timezone"])
+            self.assertIsNone(event_utc_ticks(event))
+        self.assertEqual(by_path[rows[0]["path"]]["timestamp"], STAMP + "+00:00")
+        self.assertEqual(by_path[rows[3]["path"]]["timestamp"], "2024-11-02T16:30:00+00:00")
+
     def test_wall_clocks_are_not_interleaved_with_instants_as_if_utc(self) -> None:
         early = builder_event("2025-03-01T05:00:00+00:00", "UTC", "early")
         late = builder_event("2025-03-01T12:00:00+00:00", "UTC", "late")
