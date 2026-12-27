@@ -498,6 +498,7 @@ Email artifact rows:
 - `email-artifacts`
   - `email-message`
   - `email-mailbox`
+  - `outlook-contents-table-entry` (a PST/OST item that cannot be read but that the contents table of its folder still lists: `subject`, `delivery_time`, `folder`, `node_id`, `read_error`; it has no body or attachments)
   - `email-attachment` (PST/OST/MSG; `attach_method`, `attachment_node_id` in a mailbox or `attachment_storage` in a MSG file, `enclosed_in` for a file inside an embedded message, `ole_streams` for an OLE object)
   - `contact` (PST/OST/MSG contacts and distribution lists, vCard)
   - `calendar-event` (PST/OST/MSG appointments and their changed occurrences, `.ics`)

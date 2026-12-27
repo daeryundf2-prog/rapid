@@ -402,6 +402,7 @@ describe("domain mapping table (parser-quality r1)", () => {
       ["메일 첨부", "email", ["email-attachment"]],
       ["메일(클라우드 내보내기)", "cloud-export", ["cloud-mail"]],
       ["일정(Outlook·ICS)", "email", ["calendar-event"]],
+      ["폴더 목록에만 남은 메일(PST/OST)", "email", ["outlook-contents-table-entry"]],
       ["메일 컨테이너(PST/OST)", "email", ["email-container-inventory"]],
       ["메일함 문자열(PST/OST)", "email", ["email-mailbox"]],
     ]);
