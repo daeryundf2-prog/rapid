@@ -17,6 +17,7 @@ from .._coverage import failed_source_record
 from .._shared import JSON_READ_ERRORS, SNAPSHOT_MEMORY_LIMIT, hashed_source_or_refusal
 from .constants import (
     LOCAL_NETWORKS,
+    NETWORK_PLUGINS,
     PARSER_VERSION,
     PLUGIN_HINTS,
     PROVIDER_NAME,
@@ -170,7 +171,7 @@ def artifact_type_for_plugin(plugin: str) -> str:
         return "memory-process"
     if plugin == "cmdline":
         return "memory-cmdline"
-    if plugin == "netscan":
+    if plugin in NETWORK_PLUGINS:
         return "memory-network"
     if plugin == "malfind":
         return "memory-malfind"
@@ -178,7 +179,9 @@ def artifact_type_for_plugin(plugin: str) -> str:
 
 
 def normalize_row(row: Mapping[str, object], *, plugin: str) -> dict[str, object]:
-    process_name = first_text(row, "ImageFileName", "Image", "Process", "Name", "Owner", "process_name")
+    # WHY: format: Volatility 3 linux.pslist and mac.pslist name the process in COMM and the offset in "OFFSET (V)";
+    # Volatility 2 psscan and netscan write the physical offset as Offset(P).
+    process_name = first_text(row, "ImageFileName", "Image", "Process", "Name", "COMM", "Owner", "process_name")
     pid = first_text(row, "PID", "Pid", "ProcessId", "process_id")
     ppid = first_text(row, "PPID", "Ppid", "ParentProcessId", "parent_pid")
     command_line = first_text(row, "CommandLine", "Cmd", "Args", "command_line")
@@ -189,7 +192,7 @@ def normalize_row(row: Mapping[str, object], *, plugin: str) -> dict[str, object
         first_text(row, "ForeignAddr", "ForeignAddress", "Remote", "remote_address"), first_text(row, "ForeignPort")
     )
     state = first_text(row, "State", "Proto", "Protocol", "state")
-    offset = first_text(row, "Offset", "Offset(V)", "offset")
+    offset = first_text(row, "Offset", "Offset(V)", "Offset(P)", "OFFSET (V)", "offset")
     # WHY: format: Volatility 3 pslist/psscan/pstree write CreateTime/ExitTime and netscan Created; Volatility 2
     # pslist writes Start/Exit, psscan "Time created"/"Time exited" and netscan Created.
     created_at = volatility_time(first_text(row, "CreateTime", "Created", "Start", "Time created", "created_at"))
@@ -297,7 +300,7 @@ def build_risk_flags(
         flags.append("suspicious-command-line")
     if plugin == "malfind":
         flags.append("malfind-row")
-    if plugin == "netscan" and foreign_address and not is_local_address(foreign_address):
+    if plugin in NETWORK_PLUGINS and foreign_address and not is_local_address(foreign_address):
         flags.append("external-network-connection")
     protection = first_text(row, "Protection", "Protect", "protection").lower()
     if "execute" in protection and "write" in protection:

@@ -1299,6 +1299,9 @@
 - Volatility JSON and JSON Lines saved by PowerShell are read: UTF-8 with a byte order mark (`Out-File -Encoding
   utf8`) and UTF-16 (`vol … -r json > pslist.json` in Windows PowerShell 5.1) gave no rows, and a JSON Lines
   file with a mark lost its first row.
+- Volatility 3 `windows.netstat` output gives `memory-network` rows like `netscan` instead of being skipped
+  without notice; Linux and macOS `pslist` rows take the process name from `COMM` and the offset from
+  `OFFSET (V)`, and Volatility 2 `psscan`/`netscan` rows the offset from `Offset(P)`.
 - What is not known is no longer shown as known. Event records of a log with a damaged file signature are
   `활성 여부 미상` in the timeline and the report, not recovered or inactive records. The viewer shows a file
   with a very long path with the times of the evidence, not with the time its copy was recovered. A deleted

@@ -279,5 +279,22 @@ class VolatilityEncodingTests(unittest.TestCase):
                 self.assertEqual([(record.artifact_type, record.details["pid"]) for record in records], [("memory-process", "4100"), ("memory-process", "4200")])
 
 
+class VolatilityPluginAndColumnTests(unittest.TestCase):
+    """HM-12: windows.netstat rows, the COMM process name and the Volatility 2 Offset(P) are read."""
+
+    def test_netstat_export_gives_network_rows(self) -> None:
+        row = {"Offset": 1, "Proto": "TCPv4", "LocalAddr": "10.0.0.5", "LocalPort": 50000, "ForeignAddr": "203.0.113.10", "ForeignPort": 443, "State": "ESTABLISHED", "PID": 4100, "Owner": "powershell.exe"}
+        (record,) = volatility_records("windows.netstat.json", [row])
+        self.assertEqual((record.artifact_type, record.details["source_plugin"]), ("memory-network", "netstat"))
+        self.assertEqual(record.details["foreign_address"], "203.0.113.10:443")
+        self.assertIn("external-network-connection", record.details["risk_flags"])
+
+    def test_linux_process_name_and_volatility2_physical_offset(self) -> None:
+        linux = normalize_row({"OFFSET (V)": "0xffff8880", "PID": 1337, "TID": 1337, "PPID": 1, "COMM": "kworker_evil"}, plugin="pslist")
+        self.assertEqual((linux["process_name"], linux["process_key"], linux["offset"]), ("kworker_evil", "1337:kworker_evil", "0xffff8880"))
+        vol2 = normalize_row({"Offset(P)": "0x3e4e5ee0", "Name": "cmd.exe", "PID": 1880, "PPID": 1640}, plugin="psscan")
+        self.assertEqual(vol2["offset"], "0x3e4e5ee0")
+
+
 if __name__ == "__main__":
     unittest.main()

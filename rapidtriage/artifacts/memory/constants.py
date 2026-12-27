@@ -32,10 +32,13 @@ PLUGIN_HINTS = (
     "psscan",
     "cmdline",
     "netscan",
+    "netstat",
     "malfind",
     "dlllist",
     "handles",
 )
+# WHY: format: Volatility 3 windows.netstat (walks the TCP/IP lists) writes the columns of windows.netscan (pool scan).
+NETWORK_PLUGINS = frozenset({"netscan", "netstat"})
 SUSPICIOUS_PROCESS_NAMES = {
     "cmd.exe",
     "powershell.exe",
