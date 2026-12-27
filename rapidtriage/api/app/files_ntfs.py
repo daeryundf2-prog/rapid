@@ -88,8 +88,8 @@ TIME_FIELDS = (
 SENTINELS = frozenset({"windows", "users", "$mft"})
 MAX_PREFIX_DEPTH = 3
 AMBIGUOUS_VOLUME = "ambiguous-volume-prefix"
-# WHY: Windows makes these at the root of every NTFS volume, so they do not tell one volume from another.
-_EVERY_VOLUME_NAMES = frozenset({"$recycle.bin", "system volume information"})
+# WHY: every NTFS volume has an $MFT at its root, so it does not tell one volume from another.
+_EVERY_VOLUME_NAMES = frozenset({"$mft"})
 PREFIX_SAMPLE_ROWS = 200_000
 INDEX_CACHE_MAX_RUNS = 4
 INDEX_MAX_BYTES = 512 * 1024 * 1024
@@ -162,6 +162,8 @@ class NtfsIndex:
     entries: dict[int, bytes]
     top_level: frozenset[str]
     ambiguous: int = 0
+    invalid_entry_numbers: int = 0
+    first_invalid_entry_line: int | None = None
 
     def lookup(self, path_key: str) -> dict[str, object] | None:
         packed = self.entries.get(_hash_key(path_key))
@@ -198,6 +200,8 @@ def build_ntfs_index(key: tuple[str, str, int, int], rows_path: Path) -> NtfsInd
     """Compact index of fully reconstructed MFT paths (ambiguous keys never join)."""
     entries: dict[int, bytes] = {}
     top_level: set[str] = set()
+    invalid_numbers = 0
+    first_invalid_line = None
     with rows_path.open("rb") as handle:
         for line_number, line in enumerate(handle, start=1):
             stripped = line.strip()
@@ -210,19 +214,32 @@ def build_ntfs_index(key: tuple[str, str, int, int], rows_path: Path) -> NtfsInd
             if details.get("path_status") != FULL_PATH_STATUS:
                 continue  # partial paths could collide with unrelated files
             path_key = ntfs_path_key(details["path"])
+            if "/" not in path_key and path_key in SENTINELS:
+                top_level.add(path_key)
             hashed = _hash_key(path_key)
+            number = details.get("entry_number")
+            if isinstance(number, str):
+                try:
+                    number = int(number, 10)
+                except ValueError:
+                    number = None
+            if type(number) is not int or not 0 <= number < 2**63:
+                # A namesake must not become a unique match when this record cannot be identified.
+                entries[hashed] = _AMBIGUOUS_IN_USE
+                invalid_numbers += 1
+                first_invalid_line = first_invalid_line or line_number
+                continue
             in_use = bool(details.get("in_use"))
             packed = _PACK.pack(
-                int(details.get("entry_number") or 0),
+                number,
                 *(_time_to_us(details.get(name)) for name in TIME_FIELDS),
                 _attribute_flags(details),
                 in_use,
             )
             entries[hashed] = _merge_entry(entries.get(hashed), packed, in_use)
-            if "/" not in path_key and path_key in SENTINELS:
-                top_level.add(path_key)
     ambiguous = sum(1 for value in entries.values() if len(value) != _PACK.size)
-    return NtfsIndex(key=key, entries=entries, top_level=frozenset(top_level), ambiguous=ambiguous)
+    return NtfsIndex(key=key, entries=entries, top_level=frozenset(top_level), ambiguous=ambiguous,
+                     invalid_entry_numbers=invalid_numbers, first_invalid_entry_line=first_invalid_line)
 
 
 class NtfsIndexCache:
@@ -456,6 +473,8 @@ def _join_context(
                 )
             elif rows_path.is_file():
                 index = NTFS_INDEX_CACHE.get(scope.run_id, analysis_id, rows_path)
+                if index.invalid_entry_numbers:
+                    join.update(invalid_entry_numbers=index.invalid_entry_numbers, first_invalid_entry_line=index.first_invalid_entry_line)
                 mft = Path(source_image) if source_image and summary.get("source") == "mft" else None
                 prefix, method = _volume_prefix(scope, index, prefix_rows, mft.parent if mft and mft.name.casefold() == "$mft" else None)
                 join["volume_prefix"] = prefix
