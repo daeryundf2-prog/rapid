@@ -80,7 +80,7 @@ class RapidTriageExtractContractTests(unittest.TestCase):
             patch.object(extract_zip, "_read_manifest", return_value=(b"{}", dict.fromkeys(names, (1, "0" * 64)))),
             patch.object(extract_zip, "_write_verified_member", lambda _zip, _folder, name, _size, _sha, member: written.update({name: member})),
         ):
-            extract_zip.verified_extract_zip(Path(tmp) / "x", max_bytes=10**6)
+            extract_zip.verified_extract_zip(Path(tmp).resolve() / "x", max_bytes=10**6)
         self.assertEqual(len(set(written.values())), 4)
         self.assertEqual([written[name] for name in names[2:]], names[2:])
 
