@@ -87,7 +87,7 @@ export function Viewer({ drawer = false }: { drawer?: boolean } = {}) {
   const { metadata, hashBusy, hashError, ensureSha256 } = useSourceHash({
     runId,
     path,
-    fileKey,
+    fileKey: fetchKey,
     preview,
     loaded: loadedMeta,
   });
@@ -122,7 +122,7 @@ export function Viewer({ drawer = false }: { drawer?: boolean } = {}) {
   useEffect(() => {
     if (!metaShown) return;
     if (metaSize !== null && metaSize <= AUTO_HASH_MAX_BYTES) ensureSha256().catch(() => undefined);
-  }, [fileKey, metaSize, metaShown]);
+  }, [fetchKey, metaSize, metaShown]);
   const history = useViewerHistory(target, row);
 
   const commands = useViewerCommands({
