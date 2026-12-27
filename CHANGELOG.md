@@ -1296,6 +1296,9 @@
 - A value listed by two TI feeds (or twice in one) keeps its first listing and names the others in
   `ti_enrichment.other_feed_rows`; `feed_conflict` says when their severity or classification differ. Before,
   the last feed silently replaced the first, `malicious-c2` by `benign-cdn` included.
+- Volatility JSON and JSON Lines saved by PowerShell are read: UTF-8 with a byte order mark (`Out-File -Encoding
+  utf8`) and UTF-16 (`vol … -r json > pslist.json` in Windows PowerShell 5.1) gave no rows, and a JSON Lines
+  file with a mark lost its first row.
 - What is not known is no longer shown as known. Event records of a log with a damaged file signature are
   `활성 여부 미상` in the timeline and the report, not recovered or inactive records. The viewer shows a file
   with a very long path with the times of the evidence, not with the time its copy was recovered. A deleted

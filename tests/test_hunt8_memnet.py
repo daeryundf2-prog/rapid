@@ -258,5 +258,26 @@ class DuplicateFeedValueTests(unittest.TestCase):
         self.assertEqual((same["feed_conflict"], [row["feed_name"] for row in same["other_feed_rows"]]), (False, ["b.csv"]))
 
 
+class VolatilityEncodingTests(unittest.TestCase):
+    """HM-11: Volatility JSON written by PowerShell (UTF-8 with a mark, UTF-16) is read."""
+
+    def test_bom_and_utf16_exports_give_rows(self) -> None:
+        rows = [{"PID": 4100, "PPID": 3200, "ImageFileName": "powershell.exe"}, {"PID": 4200, "PPID": 4100, "ImageFileName": "cmd.exe"}]
+        whole = json.dumps(rows)
+        lines = "\r\n".join(json.dumps(row) for row in rows) + "\r\n"
+        for name, data in (
+            ("bom.windows.pslist.json", b"\xef\xbb\xbf" + whole.encode()),
+            ("utf16.windows.pslist.json", whole.encode("utf-16")),
+            ("utf16le.windows.pslist.json", whole.encode("utf-16-le")),
+            ("bom.windows.pslist.jsonl", b"\xef\xbb\xbf" + lines.encode()),
+            ("utf16.windows.pslist.jsonl", lines.encode("utf-16")),
+        ):
+            with self.subTest(name=name), tempfile.TemporaryDirectory() as tmp:
+                path = Path(tmp) / name
+                path.write_bytes(data)
+                records = list(collect_volatility_output(path, plugin="pslist"))
+                self.assertEqual([(record.artifact_type, record.details["pid"]) for record in records], [("memory-process", "4100"), ("memory-process", "4200")])
+
+
 if __name__ == "__main__":
     unittest.main()

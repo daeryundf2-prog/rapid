@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+import codecs
 import datetime as dt
 import io
 import ipaddress
@@ -75,15 +76,29 @@ def infer_plugin(path: Path) -> str:
     return ""
 
 
+def volatility_text_encoding(handle: BinaryIO) -> str:
+    """The encoding of a Volatility export: UTF-16 with or without a byte order mark, else UTF-8 with or without one."""
+    head = handle.read(4)
+    handle.seek(0)
+    # WHY: format: Windows PowerShell 5.1 writes UTF-16LE with a mark for "vol ... -r json > out.json" and UTF-8 with a
+    # mark for Out-File -Encoding utf8. JSON starts with ASCII, so a NUL in the first two bytes is UTF-16 without a mark.
+    if head.startswith((codecs.BOM_UTF16_LE, codecs.BOM_UTF16_BE)):
+        return "utf-16"
+    if len(head) >= 2 and 0 in head[:2]:
+        return "utf-16-le" if head[1] == 0 else "utf-16-be"
+    return "utf-8-sig"
+
+
 def load_rows(path: Path, handle: BinaryIO, problems: list[str] | None = None) -> list[Mapping[str, object]]:
-    """Rows of a Volatility JSON or JSON Lines export read from ``handle``; none unless it is all UTF-8.
+    """Rows of a Volatility JSON or JSON Lines export read from ``handle``; none unless it all decodes.
 
     What could not be read is added to ``problems``."""
     problems = [] if problems is None else problems
+    encoding = volatility_text_encoding(handle)
     if path.suffix.lower() in {".jsonl", ".ndjson"}:
         rows = []
         try:
-            for number, line in enumerate(io.TextIOWrapper(handle, encoding="utf-8"), 1):
+            for number, line in enumerate(io.TextIOWrapper(handle, encoding=encoding), 1):
                 if not line.strip():
                     continue
                 try:
@@ -94,11 +109,11 @@ def load_rows(path: Path, handle: BinaryIO, problems: list[str] | None = None) -
                 if isinstance(value, Mapping):
                     rows.extend(flatten_tree_rows([value]))
         except UnicodeDecodeError as exc:
-            problems.append(f"UTF-8이 아님, {exc.reason}")
+            problems.append(f"{encoding}로 읽을 수 없음, {exc.reason}")
             return []
         return rows
     try:
-        payload = evidence_json(io.TextIOWrapper(handle, encoding="utf-8", newline="").read())
+        payload = evidence_json(io.TextIOWrapper(handle, encoding=encoding, newline="").read())
     except JSON_READ_ERRORS as exc:
         problems.append(f"파일 전체, {type(exc).__name__}")
         return []
