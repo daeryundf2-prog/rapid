@@ -200,7 +200,7 @@ def summarize_email_message(source: EmailSource, index: int, *, source_path: Pat
         "message_id": str(message.get("message-id") or ""),
         "in_reply_to": str(message.get("in-reply-to") or ""),
         "references": str(message.get("references") or ""),
-        "attachments": attachments[:20],
+        "attachments": attachments,
         "attachment_count": len(attachments),
         "body_preview": body[:EMAIL_BODY_PREVIEW_CHARS],
         "body_truncated": len(body) > EMAIL_BODY_PREVIEW_CHARS,

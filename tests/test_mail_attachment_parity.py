@@ -62,6 +62,20 @@ def listed(details: dict[str, object]) -> list[tuple[str, int, str]]:
 
 
 class MailAttachmentParityTests(unittest.TestCase):
+    def test_numbered_preview_includes_every_decoded_attachment(self) -> None:
+        from rapidtriage.api.app.email.preview import build_email_preview
+
+        with tempfile.TemporaryDirectory() as tmp:
+            path = Path(tmp) / "mail.mbox"
+            for count in (0, 1, 2, 5, 20, 21):
+                names = [f"a{i}.pdf" for i in range(1, count + 1)]
+                parts = [(PDF % b"attachment").replace(b"c.pdf", name.encode()) for name in names]
+                path.write_bytes(b"From a\n" + HEAD + multipart(b"mixed", b"M", TEXT, *parts))
+                message = build_email_preview(path, ".mbox")["email"]["messages"][0]
+                with self.subTest(count=count):
+                    self.assertEqual(message["attachment_count"], count)
+                    self.assertEqual([(a["index"], a["filename"]) for a in message["attachments"]], list(enumerate(names, 1)))
+
     def test_every_reader_lists_the_same_files(self) -> None:
         for name, (body, files, inline) in SHAPES.items():
             with self.subTest(name), tempfile.TemporaryDirectory() as folder:
