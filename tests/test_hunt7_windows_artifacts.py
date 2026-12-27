@@ -328,6 +328,22 @@ class MplogPathTests(unittest.TestCase):
             self.assertEqual(mplog_path_from_body(body), expected, body)
 
 
+class TaskEveryActionTests(unittest.TestCase):
+    """W10: an action appended after a benign one is judged like a task's only action."""
+
+    def test_appended_action_is_flagged(self) -> None:
+        risk, flagged = suspicious_tasks(
+            {
+                "EvilOnly": task_xml("EvilOnly", "C:\\Users\\Public\\evil.exe"),
+                "Appended": task_xml("Appended", "C:\\Program Files\\Vendor\\update.exe", "C:\\Users\\Public\\evil.exe"),
+                "Benign": task_xml("Benign", "C:\\Program Files\\Vendor\\update.exe", "C:\\Program Files\\Vendor\\report.exe"),
+            }
+        )
+        self.assertEqual(flagged, {"\\EvilOnly", "\\Appended"})
+        self.assertIn("task-user-writable-path", risk["\\Appended"])
+        self.assertEqual(risk["\\Benign"], [])
+
+
 class XpChromiumProfileTests(unittest.TestCase):
     """W09: a Chrome profile under the Windows XP folder Local Settings\\Application Data is collected."""
 

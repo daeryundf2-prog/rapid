@@ -116,11 +116,17 @@ def collect_task_scheduler(root: Path) -> Iterable[ArtifactRecord]:
         sole = principal_details[0] if len(principal_details) == 1 else {}
         principal = next((item for item in principal_details if item["id"] == context), sole)
         temporal_profile = task_temporal_profile(xml_root, stat_result.st_mtime, trigger_details)
-        risk_flags = task_scheduler_risk_flags(command, arguments, working_directory, uri)
+        # WHY: every action runs; an Exec appended after a benign one is judged as the first is.
+        risk_flags = unique_preserve_order([
+            flag
+            for action in ([item for item in action_details if item["command"]] or [primary_action])
+            for flag in task_scheduler_risk_flags(
+                str(action.get("command") or ""), str(action.get("arguments") or ""), str(action.get("working_directory") or ""), uri
+            )
+        ])
         validation_checks = task_scheduler_validation_checks(
             command=command,
             arguments=arguments,
-            working_directory=working_directory,
             uri=uri,
             risk_flags=risk_flags,
             trigger_details=trigger_details,
@@ -345,7 +351,6 @@ def task_scheduler_validation_checks(
     *,
     command: str,
     arguments: str,
-    working_directory: str,
     uri: str,
     risk_flags: list[str],
     trigger_details: list[dict[str, object]],
@@ -353,7 +358,9 @@ def task_scheduler_validation_checks(
     principal_details: list[dict[str, str]],
     temporal_profile: Mapping[str, object] | None = None,
 ) -> dict[str, object]:
-    haystack = " ".join((command, arguments, working_directory)).lower()
+    haystack = " ".join(
+        str(action.get(key) or "") for action in action_details for key in ("command", "arguments", "working_directory")
+    ).lower()
     temporal_profile = temporal_profile or {}
     return {
         "xml_parsed": True,

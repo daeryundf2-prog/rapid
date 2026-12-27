@@ -80,20 +80,26 @@ class AdminAdded(Rule):
 
 @register("accounts.task_suspicious")
 class TaskSuspicious(Rule):
-    """Scheduled task running a user-writable/LOLBin/encoded command, or a hidden task with a minute-level trigger or SYSTEM."""
+    """Scheduled task with an action running a user-writable/LOLBin/encoded command, or a hidden task with a
+    minute-level trigger or SYSTEM. Every action is judged, not only the first."""
 
     selector = TASK
 
     def apply(self, row: RowView, ctx: FlagContext) -> RuleResult | None:
-        command = " ".join(
-            part for part in (row.text("command", "executable_name"), row.text("arguments")) if part
-        ) or row.text("command_line", "action_preview")
-        reasons = suspicious_command(command, PERSISTENCE_MARKERS) if command else []
-        builtin = _builtin_task(row.text("task_uri"), command)
-        if builtin and "http" not in command.lower() and _system_arguments(command):
-            # WHY: evidence of stock Windows 10/11 tasks (Autochk\Proxy, StartupAppTask): System32 rundll32 loading a
-            # DLL by bare name; a DLL in ProgramData, a user folder or a UNC share keeps the LOLBin reason.
-            reasons = [reason for reason in reasons if not reason.startswith("LOLBin")]
+        uri = row.text("task_uri")
+        commands = _task_commands(row)
+        command = commands[0] if commands else ""
+        reasons: list[str] = []
+        for candidate in commands:
+            found = suspicious_command(candidate, PERSISTENCE_MARKERS)
+            if _builtin_task(uri, candidate) and "http" not in candidate.lower() and _system_arguments(candidate):
+                # WHY: evidence of stock Windows 10/11 tasks (Autochk\Proxy, StartupAppTask): System32 rundll32 loading a
+                # DLL by bare name; a DLL in ProgramData, a user folder or a UNC share keeps the LOLBin reason.
+                found = [reason for reason in found if not reason.startswith("LOLBin")]
+            if found:
+                command, reasons = candidate, found
+                break
+        builtin = all(_builtin_task(uri, candidate) for candidate in commands or [""])
         hidden = row.flag("hidden") is True
         minutes = [int(value) for value in _MINUTE_REPETITION.findall(_repetition_text(row.get("trigger_details", "trigger_types")))]
         minute_trigger = any(value <= int(self.param("max_repeat_minutes", 5)) for value in minutes)
@@ -111,6 +117,23 @@ class TaskSuspicious(Rule):
         if system:
             conditions.append("SYSTEM 실행")
         return RuleResult(evidence(task=row.text("task_uri"), command=command, conditions=conditions))
+
+
+def _task_commands(row: RowView) -> list[str]:
+    """Command line of every action of a task (an action appended to a benign task is judged too); the summary
+    fields when the row lists no actions."""
+    commands = [
+        " ".join(part for part in (str(action.get("command") or ""), str(action.get("arguments") or "")) if part)
+        for action in as_list(row.get("actions"))
+        if isinstance(action, Mapping)
+    ]
+    commands = [command for command in commands if command]
+    if commands:
+        return commands
+    command = " ".join(
+        part for part in (row.text("command", "executable_name"), row.text("arguments")) if part
+    ) or row.text("command_line", "action_preview")
+    return [command] if command else []
 
 
 def _repetition_text(value: object) -> str:
