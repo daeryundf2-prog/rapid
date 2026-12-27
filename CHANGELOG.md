@@ -1106,6 +1106,9 @@
   and the file list counts the folder as unread (`directory-unreadable`) as a first run does.
 - `rapidtriage bundle` into the folder of a finished bundle keeps that bundle until the new one is complete: a
   rebuild that fails part way (full disk) leaves the earlier bundle as it was, and its folder still verifies.
+- A photo whose GPS position has no N/S or E/W reference is no longer put in the northern and eastern half of the
+  world: it has no latitude, longitude or map marker (`gps-hemisphere-unknown`), and the stored degrees stay in
+  `coordinate_degrees_without_hemisphere`.
 - Telegram Desktop exports: a pinned-message notice (and every other service message that names a message) keeps
   its own number as `message_id`; the message it pinned is `reply_to_message_id`. Before, the notice took the
   number of the pinned message, so one conversation had two messages with that number.
