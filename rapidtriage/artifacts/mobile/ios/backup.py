@@ -114,10 +114,12 @@ def build_ios_backup_root_profile(
         "product_version": optional_text(info_metadata.get("product_version")),
         "last_backup_date": normalize_timestamp(info_metadata.get("last_backup_date", "")),
         "snapshot_state": optional_text(status_metadata.get("snapshot_state")),
-        "is_full_backup": bool(status_metadata.get("is_full_backup")),
+        "is_full_backup": None if root_files["Status.plist"].get("read_error") else bool(status_metadata.get("is_full_backup")),
         "encrypted_backup_state": "encrypted-or-unknown" if encrypted_hint else "not-indicated",
         "encrypted_backup_unlock": "authority-required-if-encrypted",
-        "validation_status": "inventory-ready" if not missing_required and validation.get("opened_readonly") else "review-required",
+        "validation_status": "inventory-ready"
+        if all(file.get("sha256") for file in root_files.values()) and validation.get("opened_readonly")
+        else "review-required",
         "reporting_status": "backup-root-inventory-not-content-decode",
     }
 
@@ -196,7 +198,7 @@ def build_ios_backup_deep_parser_manifest(
             "product_version": optional_text(root_profile.get("product_version")),
             "last_backup_date": optional_text(root_profile.get("last_backup_date")),
             "snapshot_state": optional_text(root_profile.get("snapshot_state")),
-            "is_full_backup": bool(root_profile.get("is_full_backup")),
+            "is_full_backup": root_profile.get("is_full_backup"),
             "encrypted_backup_state": optional_text(root_profile.get("encrypted_backup_state")),
         },
         "domain_and_category_summary": {
@@ -349,7 +351,9 @@ def build_ios_backup_report_grade_validation_plan(
         {
             "id": "backup-root-required-files",
             "label": "Manifest.db, Info.plist, and Status.plist presence and hashes",
-            "status": "complete" if root_profile.get("required_files_present") else "missing-required-files",
+            "status": "missing-required-files" if not root_profile.get("required_files_present")
+            else "review-required" if any(as_mapping(file).get("read_error") for file in required_files.values())
+            else "complete",
             "required_before_report": True,
             "required_files": dict(required_files),
             "missing_required_files": list(root_profile.get("missing_required_files") or []),
@@ -359,12 +363,13 @@ def build_ios_backup_report_grade_validation_plan(
             "label": "Info/Status plist device and backup status metadata",
             "status": "complete"
             if validation.get("info_plist_present") and validation.get("status_plist_present")
+            and not any(as_mapping(required_files.get(name)).get("read_error") for name in ("Info.plist", "Status.plist"))
             else "review-required",
             "required_before_report": True,
             "device_name": optional_text(root_profile.get("device_name")),
             "product_version": optional_text(root_profile.get("product_version")),
             "snapshot_state": optional_text(root_profile.get("snapshot_state")),
-            "is_full_backup": bool(root_profile.get("is_full_backup")),
+            "is_full_backup": root_profile.get("is_full_backup"),
         },
         {
             "id": "keychain-linkage-inventory",
@@ -469,9 +474,12 @@ def ios_backup_root_file_profile(path: Path) -> dict[str, object]:
         "name": path.name,
         "present": path.is_file(),
     }
-    if path.is_file():
-        stat = path.stat()
-        profile.update({"size": stat.st_size, "sha256": compute_file_sha256(path)})
+    if profile["present"]:
+        try:
+            profile["size"] = path.stat().st_size
+            profile["sha256"] = compute_file_sha256(path)
+        except OSError as error:
+            profile["read_error"] = str(error)
     return profile
 
 
@@ -623,7 +631,7 @@ def build_ios_backup_parser_manifest(
             "device_name": optional_text(root_profile.get("device_name")),
             "product_version": optional_text(root_profile.get("product_version")),
             "snapshot_state": optional_text(root_profile.get("snapshot_state")),
-            "is_full_backup": bool(root_profile.get("is_full_backup")),
+            "is_full_backup": root_profile.get("is_full_backup"),
             "root_file_present": bool(root_file_profile.get("present")),
         },
         "keychain_inventory": {

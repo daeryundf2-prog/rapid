@@ -5,6 +5,7 @@ import sqlite3
 import tempfile
 import unittest
 from pathlib import Path
+from unittest.mock import patch
 
 from rapidtriage.artifacts.mobile.collector.provider import MobileExportProvider
 
@@ -31,6 +32,30 @@ class BackupCollectionTests(unittest.TestCase):
     def test_manifest_role_precedes_parent_name_hint(self):
         rows = self.check_manifest(self.backup('keychain-review'))
         self.assertFalse(any(r.artifact_type == 'ios-keychain-inventory' for r in rows))
+
+    def test_unreadable_companion_does_not_fail_the_manifest(self):
+        root = self.backup("Backup")
+        read = Path.open
+
+        def open_except_info(path, *args, **kwargs):
+            if path == root / "Info.plist":
+                raise PermissionError(13, "Permission denied", str(path))
+            return read(path, *args, **kwargs)
+
+        with patch.object(Path, "open", open_except_info):
+            rows = self.check_manifest(root)
+        self.assertEqual([Path(r.path).name for r in rows if r.artifact_type == "collection-error"], ["Info.plist"])
+        source = next(r.details for r in rows if r.artifact_type == "ios-backup-source")
+        profile = source["ios_backup_root_profile"]
+        info = profile["required_files"]["Info.plist"]
+        self.assertTrue(info["present"])
+        self.assertTrue(info["read_error"])
+        self.assertNotIn("sha256", info)
+        self.assertEqual(profile["snapshot_state"], "finished")
+        self.assertEqual(profile["validation_status"], "review-required")
+        ready = source["ios_backup_report_grade_validation_plan"]["ready_slot_ids"]
+        self.assertNotIn("backup-root-required-files", ready)
+        self.assertNotIn("plist-device-status-metadata", ready)
 
     def test_recognized_backup_layouts(self):
         for name, companion in [('Backup', 'both'), ('device', 'Info.plist'), ('MobileSync', 'Status.plist'),
