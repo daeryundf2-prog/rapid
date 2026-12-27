@@ -172,7 +172,7 @@ class SidecarTests(unittest.TestCase):
 
 class ArchiveLimitTests(unittest.TestCase):
     def collect(self, root: Path) -> list:
-        return list(unified_log.UnifiedLogProvider().collect(root))
+        return [row for row in unified_log.UnifiedLogProvider().collect(root) if row.artifact_type != "collection-error"]
 
     def test_file_that_shrinks_and_file_limit_are_reported(self) -> None:
         """Bytes missing between fstat and read mean the evidence changed: no event may come from the rest."""
@@ -203,7 +203,7 @@ class JournalDamageTests(unittest.TestCase):
             path = Path(temp) / "var/log/journal/machine/a.journal"
             path.parent.mkdir(parents=True)
             path.write_bytes(data)
-            return [r.details for r in journald.JournaldProvider().collect(Path(temp))]
+            return [r.details for r in journald.JournaldProvider().collect(Path(temp)) if r.artifact_type != "collection-error"]
 
     def test_repeated_field_keeps_every_value_in_order(self) -> None:
         """An entry may carry one field several times, e.g. several CODE_FILE or _AUDIT fields."""

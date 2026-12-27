@@ -76,7 +76,8 @@ class PlatformActivityIntegrationTests(unittest.TestCase):
 
             schema = Draft202012Validator(load_schema("artifacts.schema.json"))
             paths = []
-            for kind, count in (("macos-knowledgec", 1), ("linux-journald", 2)):
+            # WHY: the cut journal gives its diagnostic and the row that names the evidence file as read in part.
+            for kind, count in (("macos-knowledgec", 1), ("linux-journald", 3)):
                 inline = output / f"{kind}.json"
                 self.assertEqual(main(["artifacts", str(evidence), "--kind", kind, "--output", str(inline)]), 0)
                 payload = json.loads(inline.read_text(encoding="utf-8"))

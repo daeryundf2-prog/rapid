@@ -243,8 +243,10 @@ def test_an_image_that_could_not_be_copied_whole_is_never_reported_as_complete(t
                 # WHY: the Rust engine stops at a full drive; dissect.ntfs leaves out each evidence file that does not fit.
                 nothing = run_triage_mode(image, mode="fraud", output_dir=tmp_path / "nothing")
                 assert nothing["plan"]["outcome"] == "partial" and nothing["source"]["extraction_left_out"] > 0
-        # WHY: there is room for the registry hives and logs, which are copied first, but not for every evidence file.
-        with patch.object(ExtractSpaceGuard, "_probe", lambda _guard: (1 << 30) + (17 << 18)):
+        # WHY: there is room for the registry hives and logs, which are copied first, but not for every evidence file. The
+        # Rust engine keeps another GiB free; the reader asks again before a file that would not fit, so what is left has to shrink.
+        room = (17 << 18) + ((1 << 30) if reference_engine_problem() else 0)
+        with patch.object(ExtractSpaceGuard, "_probe", lambda guard: getattr(guard, "free", room)):
             summary = run_triage_mode(image, mode="fraud", output_dir=tmp_path / "out")
     assert summary["plan"]["outcome"] == "partial"
     limits = "\n".join(finding.text for finding in collect_disclosures(summary).affecting)
