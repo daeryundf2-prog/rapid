@@ -312,5 +312,17 @@ class SudoFieldOrderTests(unittest.TestCase):
                          ("sudo-denied", "command not allowed", "root", "/bin/sh -c id ; USER=x"))
 
 
+class SystemdNumericRootTests(_Evidence):
+    """H8-13: User=0 runs a service as root."""
+
+    def test_user_zero(self) -> None:
+        write(self.root / "etc/systemd/system/a.service", "[Service]\nUser=0\nExecStart=/opt/a\n")
+        write(self.root / "etc/systemd/system/b.service", "[Service]\nUser=root\nExecStart=/opt/b\n")
+        rows = {row["unit_name"]: row for row in self.rows("linux-systemd-service")}
+        self.assertEqual(rows["a.service"]["risk_flags"], rows["b.service"]["risk_flags"])
+        self.assertIn("runs-as-root", rows["a.service"]["risk_flags"])
+        self.assertEqual(rows["a.service"]["risk_score"], rows["b.service"]["risk_score"])
+
+
 if __name__ == "__main__":
     unittest.main()

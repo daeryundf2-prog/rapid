@@ -1159,7 +1159,8 @@ USER_WRITABLE_EXEC_DIRS = ("/tmp/", "/dev/shm/", "/var/tmp/", "/home/")
 def systemd_risk_flags(details: dict[str, object], unit_path: Path, *, drop_ins: Iterable[Path] = ()) -> list[str]:
     flags: list[str] = []
     command = " ".join(line for name in EXEC_KEYS.values() for line in details.get(name) or [])
-    if str(details.get("user") or "") in {"", "root"}:
+    # WHY: format rule (systemd.exec(5), User=): a numeric UID is accepted; UID 0 is root.
+    if str(details.get("user") or "").strip() in {"", "root", "0"}:
         flags.append("runs-as-root")
     if any(("etc", "systemd") in zip(path.parts, path.parts[1:]) for path in (unit_path, *drop_ins)):
         flags.append("local-systemd-unit")
