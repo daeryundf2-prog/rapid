@@ -644,6 +644,18 @@ def merge_delta_files_payload(
         if isinstance(delta_payload, Mapping)
         else 0
     )
+    if isinstance(previous.get("inventory"), list):
+        inventory = [
+            row for row in previous["inventory"] if file_candidate_relative_path(row, source_root) in delta.unchanged
+        ]
+        if delta_payload is not None:
+            inventory.extend(rewrite_scoped_paths(row, scope_root=scope_root, source_root=source_root)
+                             for row in delta_payload.get("inventory") or ())
+        merged["inventory"] = inventory
+        summary["inventory_count"] = len(inventory)
+        summary["inventory_category_counts"] = dict(Counter(
+            category for row in inventory for category in row.get("categories") or ["other"]
+        ))
     summary["candidate_count"] = len(kept)
     summary["raw_candidate_count"] = reused_count + recollected_count
     summary["category_counts"] = dict(category_counts)

@@ -528,7 +528,7 @@ def _merge_files_delta(
         required_keys=("summary", "candidates"),
         reuse_binding={**binding, "input_fingerprint": str(proof.delta["previous_fingerprint"])},
     )
-    if previous is None:
+    if previous is None or (options.profile.inventory_all_files and not isinstance(previous.get("inventory"), list)):
         return None, False
     rescanned = (
         state.run_cancellable(
@@ -536,6 +536,7 @@ def _merge_files_delta(
             lambda: run_files_scan(
                 derive_child_input_root(input_root, context.scope_root),
                 duplicate_report_root=context.source_root,
+                inventory_all_files=options.profile.inventory_all_files,
                 categories=options.profile.file_scan_categories,
                 path_contains=options.profile.file_scan_path_contains or None,
                 keep_deleted_files=options.profile.file_scan_keeps_deleted,

@@ -192,6 +192,36 @@ class RapidTriageIncrementalIngestTests(unittest.TestCase):
             rows = json.loads((out / "rapidtriage-files.json").read_text())["candidates"]
             self.assertEqual({row["name"]: row["size"] for row in rows}, {"a.txt": 2, "b.txt": 1})
 
+    def test_delta_keeps_current_inventory_and_removes_deleted_entries(self) -> None:
+        with tempfile.TemporaryDirectory() as tmp:
+            evidence, output = Path(tmp) / "E", Path(tmp) / "O"
+            evidence.mkdir()
+            controls = {f"{i}.txt": i for i in range(1, 6)}
+            for name, size in controls.items():
+                (evidence / name).write_bytes(b"x" * size)
+            tool = evidence / "tool.exe"
+            tool.write_bytes(b"MZ")
+            args = ["run", str(evidence), "--mode", "fraud", "--output-dir", str(output)]
+
+            def scan(*extra):
+                self.assertEqual(main([*args, *extra]), 0)
+                payload = json.loads((output / "rapidtriage-files.json").read_text(encoding="utf-8"))
+                self.assertEqual({r["name"]: r["size"] for r in payload["candidates"]}, controls)
+                return [r["path"] for r in payload["inventory"]], payload["summary"]["inventory_count"]
+
+            self.assertEqual(scan(), ([str(tool)], 1))
+            controls["1.txt"] = 9
+            (evidence / "1.txt").write_bytes(b"x" * 9)
+            self.assertEqual(scan("--resume"), ([str(tool)], 1))
+            tool.rename(evidence / "new.txt")
+            controls["new.txt"] = 2
+            self.assertEqual(scan("--resume"), ([], 0))
+            (evidence / "new.txt").rename(tool)
+            del controls["new.txt"]
+            self.assertEqual(scan("--resume"), ([str(tool)], 1))
+            tool.unlink()
+            self.assertEqual(scan("--resume"), ([], 0))
+
     def test_run_resume_unchanged_reuses_all_stages_without_delta(self) -> None:
         with tempfile.TemporaryDirectory() as tmp_dir:
             root = Path(tmp_dir) / "case-root"
