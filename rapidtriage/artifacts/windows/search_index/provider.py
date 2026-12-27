@@ -43,9 +43,9 @@ class WindowsSearchIndexProvider:
     def supported(self) -> bool:
         return True
 
-    def _index_rows(self, path: Path, inventory: ArtifactRecord) -> list[ArtifactRecord]:
+    def _index_rows(self, path: Path, inventory: ArtifactRecord, root: Path) -> list[ArtifactRecord]:
         """Rows of one index: its decoded items, or string candidates when its table cannot be decoded."""
-        records, summary = search_index_rows(path, mapping_field(inventory.details, "source_hashes"))
+        records, summary = search_index_rows(path, mapping_field(inventory.details, "source_hashes"), root)
         inventory.details["index_read"] = summary
         self.collection_notes.extend(search_index_notes(path, summary))
         from_edb = inventory.artifact_type != "windows-search-db"
@@ -66,14 +66,14 @@ class WindowsSearchIndexProvider:
         if edb_path.is_file():
             inventory = build_edb_inventory_record(edb_path)
             records.append(inventory)
-            records.extend(self._index_rows(edb_path, inventory))
+            records.extend(self._index_rows(edb_path, inventory, root))
             seen.add(edb_path.resolve())
 
         db_path = root.joinpath(*SEARCH_DB_PATH)
         if db_path.is_file():
             inventory = build_windows_db_inventory_record(db_path, root=root)
             records.append(inventory)
-            records.extend(self._index_rows(db_path, inventory))
+            records.extend(self._index_rows(db_path, inventory, root))
             seen.add(db_path.resolve())
 
         for path in sorted(iter_search_index_candidates(root), key=lambda item: str(item).lower()):
@@ -86,13 +86,13 @@ class WindowsSearchIndexProvider:
             if path.name.lower() == "windows.edb":
                 inventory = build_edb_inventory_record(path)
                 records.append(inventory)
-                records.extend(self._index_rows(path, inventory))
+                records.extend(self._index_rows(path, inventory, root))
                 seen.add(resolved)
                 continue
             if path.name.lower() == "windows.db":
                 inventory = build_windows_db_inventory_record(path, root=root)
                 records.append(inventory)
-                records.extend(self._index_rows(path, inventory))
+                records.extend(self._index_rows(path, inventory, root))
                 seen.add(resolved)
                 continue
             if path.suffix.lower() not in SUPPORTED_EXPORT_SUFFIXES or not any(hint in lowered for hint in EXPORT_HINTS):

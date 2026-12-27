@@ -86,11 +86,12 @@ def _index_volume(index_path: Path) -> Path | None:
     return index_path.parents[len(SEARCH_EDB_PATH) - 1] if at_home else None
 
 
-def search_index_rows(path: Path, inventory_hashes: Mapping[str, object]) -> tuple[list[ArtifactRecord], dict[str, object]]:
+def search_index_rows(path: Path, inventory_hashes: Mapping[str, object], root: Path) -> tuple[list[ArtifactRecord], dict[str, object]]:
     """``(rows, what was read)`` of one ``Windows.edb`` or ``Windows.db``."""
     status = IndexReadStatus()
     reader = read_db_items if path.suffix.lower() == ".db" else read_edb_items
-    tree = EvidenceTree(_index_volume(path), system_volume=True)
+    volume = _index_volume(path)
+    tree = EvidenceTree(volume if volume is not None and volume.is_relative_to(root) else None, system_volume=True)
     selection = _Selection(tree)
     mails: list[IndexItem] = []
     records: list[ArtifactRecord] = []

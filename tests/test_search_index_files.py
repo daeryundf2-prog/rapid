@@ -76,6 +76,25 @@ def extracted(**stats: int) -> Callable[[Path], None]:
 
 
 class SearchIndexFileTests(unittest.TestCase):
+    def test_index_in_selected_subtree_cannot_establish_presence_on_its_parent_volume(self) -> None:
+        with tempfile.TemporaryDirectory() as tmp:
+            volume = Path(tmp) / "fs"
+            path = volume / INDEX
+            path.parent.mkdir(parents=True)
+            path.write_bytes(index_image("SystemIndex_0A", "", "big", ITEMS))
+            for name in HELD:
+                (volume / name).parent.mkdir(parents=True, exist_ok=True)
+                (volume / name).touch()
+            provider = WindowsSearchIndexProvider()
+            complete = presence(list(provider.collect(volume)))
+            self.assertGreaterEqual(len(complete), 5)
+            self.assertEqual(presence(list(provider.collect(volume.parent))), complete)
+            for existing in (True, False):
+                if not existing:
+                    (volume / HELD[-1]).unlink()
+                partial = presence(list(provider.collect(volume / "ProgramData")))
+                self.assertEqual(partial, dict.fromkeys(complete))
+
     def test_a_volume_copy_names_the_files_that_are_gone(self) -> None:
         rows, summary, notes = collect(ITEMS, held=HELD)
 
