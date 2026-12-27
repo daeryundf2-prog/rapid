@@ -17,13 +17,13 @@ from ..textnorm import normalize_search_text
 from .filters import (
     apply_known_good_search_suppression,
     filter_matches,
-    is_known_good_search_match,
     normalize_extensions,
 )
 from .hit_manifests import (
     build_advanced_search_query_hit_manifest,
     enrich_unified_search_matches,
 )
+from .known_good_files import KnownGoodFiles
 from .matching import (
     SEARCH_FEATURE_GAP_ID,
     normalize_keywords,
@@ -141,9 +141,11 @@ def run_unified_search(
         extensions=normalized_extensions,
         path_fragment=normalized_path_fragment,
     )
+    known_good_files = KnownGoodFiles(outputs)
     matches, known_good_search_profile = apply_known_good_search_suppression(
         matches,
         hide_known_good=hide_known_good,
+        known_good_files=known_good_files,
     )
 
     limit_cut = bool(limit) and len(matches) > limit
@@ -225,6 +227,10 @@ def run_unified_search(
         warnings.append(f"읽지 못한 결과 파일이 있어 그 안에 검색어가 있는지 확인하지 못했습니다: {', '.join(budget.unread_outputs)}")
     if limit_cut:
         warnings.append(f"결과가 {limit:,}건을 넘어 처음 {limit:,}건만 보여 줍니다. 조건을 좁히거나 한도를 늘리세요")
+    if hide_known_good and known_good_files.unnamed_count:
+        warnings.append(
+            f"처리할 때 숨긴 정상 파일 가운데 {known_good_files.unnamed_count:,}개는 경로가 결과에 남아 있지 않아, 그 파일의 문서가 검색 결과에 보일 수 있습니다"
+        )
     payload["warnings"] = warnings
     payload["elapsed_ms"] = budget.elapsed_ms()
     return payload
@@ -420,13 +426,12 @@ def scan_unified_matches(
     document_errors: list[dict[str, object]] = []
     ocr_errors: list[dict[str, str]] = []
     visible = 0
+    hidden = KnownGoodFiles(outputs).__contains__ if hide_known_good else None
     for position, source in enumerate(planned):
         if limit and visible >= limit:
             budget.skip_source(source, "limit")
             continue
-        remaining = MatchLimit(
-            limit - visible if limit else 0, accepts=accepts, hidden=is_known_good_search_match if hide_known_good else None
-        )
+        remaining = MatchLimit(limit - visible if limit else 0, accepts=accepts, hidden=hidden)
         scan = budget.start_source(source, sources_left=len(planned) - position)
         if source == "documents":
             found, document_errors = search_docs(

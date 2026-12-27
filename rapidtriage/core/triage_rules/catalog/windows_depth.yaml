@@ -127,7 +127,7 @@ families:
     label: 프로필 파일
     format: path
   - key: modified_at
-    label: 프로필 파일 수정(접속 시각 아님)
+    label: 프로필 파일 수정(사본 기준, 접속 시각 아님)
     aliases:
     - timestamp
     format: time
@@ -494,7 +494,7 @@ families:
     label: 작업 번호(파일 이름)
     format: mono
   - key: modified_at
-    label: 스풀 파일 수정(인쇄 시각 추정)
+    label: 스풀 파일 수정(사본 기준, 인쇄 시각 추정)
     aliases:
     - timestamp
     format: time

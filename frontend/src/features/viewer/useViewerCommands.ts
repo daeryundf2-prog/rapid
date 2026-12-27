@@ -15,7 +15,6 @@ export function useViewerCommands(controller: ViewerController) {
         copyCitation: () => latest.current.copyCitation(),
         copyRecordJson: () => latest.current.copyRecordJson(),
         recordJsonReason: () => latest.current.recordJsonReason(),
-        mark: (action) => latest.current.mark(action),
         back: () => latest.current.back(),
         forward: () => latest.current.forward(),
         canBack: () => latest.current.canBack(),

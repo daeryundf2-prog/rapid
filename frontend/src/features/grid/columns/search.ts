@@ -19,7 +19,7 @@ import {
   str,
   strOrNull,
 } from "./common";
-import { fileCategoryLabel } from "./files";
+import { fileCategoryLabel, withCopyTime } from "./files";
 import { isMailMessage, mailItemLabel, mailItemTitle, mailTimeZone, UNTITLED_MAIL } from "./mail";
 import { matchContextCell } from "./SearchCells";
 import {
@@ -295,7 +295,7 @@ export const searchCollection: CollectionDef = {
           : fieldStr(r, "preview");
       },
     }),
-    col.timestamp(170, ["analysis"]),
+    withCopyTime(col.timestamp(170, ["analysis"])),
     col.path(420, ["analysis", "source"]),
     col.sha256(),
   ],

@@ -17,7 +17,7 @@ const ActionDialog = lazyFeature(() => import("./ActionDialog").then((m) => m.Ac
 
 export const ANALYZE_COMMAND = "actions.analyze";
 export const RELATED_COMMAND = "actions.related";
-const NO_ROW_REASON = "그리드에서 행을 선택하거나 뷰어에 행을 여세요";
+const NO_ROW_REASON = "목록에서 행을 고르세요";
 
 interface ActionDialogState {
   target: ActionDialogTarget | null;

@@ -214,6 +214,8 @@ test("Alt+Left: a verdict's refresh does not put the list's row back in the view
   await expect(scopeText(page)).toContainText("행");
   await cell(page, 3).click();
   await page.keyboard.press("Alt+ArrowLeft");
+  await expect(rows(page).nth(1)).toHaveAttribute("tabindex", "0");
+  await expect(scopeText(page)).not.toContainText(CHOOSE);
   const listed = page.waitForResponse((response) => /\/files\?/.test(response.url()));
   expect(await judge(page)).toEqual([locatorOf(first)]);
   await listed;
@@ -266,6 +268,123 @@ test("the picture chosen again after Alt+Left is the one judged", async ({ page 
   expect(await judge(page, "i")).toEqual([]);
   await tile.click();
   expect(await judge(page, "i")).toEqual([picture]);
+});
+
+test("after Alt+Left the highlighted row is the one shown and judged", async ({ page }) => {
+  await openFiles(page);
+  await cell(page, 3).click();
+  const first = await keyOf(page, 3);
+  await cell(page, 6).click();
+  await page.keyboard.press("Alt+ArrowLeft");
+  await expect(rows(page).nth(3)).toHaveAttribute("tabindex", "0");
+  await expect(rows(page).nth(6)).toHaveAttribute("tabindex", "-1");
+  await expect(scopeText(page)).not.toContainText(CHOOSE);
+  expect(await judge(page)).toEqual([locatorOf(first)]);
+});
+
+test("back from a screen without a list shows the evidence again, and the keys go on from its row", async ({
+  page,
+}) => {
+  await openFiles(page);
+  await cell(page, 4).click();
+  const title = page.getByRole("region", { name: "원본 뷰어" }).getByRole("heading", { level: 2 }).first();
+  const shown = (await title.getAttribute("title")) ?? "";
+  expect(shown).not.toBe("");
+  const next = await keyOf(page, 5);
+  await page.evaluate((hash) => {
+    window.location.hash = hash;
+  }, `#/case/${runId}/explore/derived/people`);
+  await expect(rows(page)).toHaveCount(0);
+  await page.goBack();
+  await expect(rows(page).nth(4)).toHaveAttribute("tabindex", "0");
+  await expect(title).toHaveAttribute("title", shown);
+  await expect(rows(page).nth(4)).toBeFocused();
+  await page.keyboard.press("ArrowDown");
+  await expect(rows(page).nth(5)).toHaveAttribute("tabindex", "0");
+  expect(await judge(page)).toEqual([locatorOf(next)]);
+
+  // WHY: the same between two evidence lists, where the table stays and only its rows change; a range starts at the row too.
+  await cell(page, 4).click();
+  await page.evaluate((hash) => {
+    window.location.hash = hash;
+  }, `#/case/${runId}/explore/docs`);
+  await expect(rows(page).first()).toHaveAttribute("data-row-key", /^docs:/);
+  await page.goBack();
+  await expect(rows(page).nth(4)).toBeFocused();
+  const pair = (await Promise.all([4, 5].map((i) => keyOf(page, i)))).map(locatorOf);
+  await page.keyboard.press("Shift+ArrowDown");
+  await expect(scopeText(page)).toHaveText("판정 대상 선택 2건");
+  expect((await judge(page, "i")).sort()).toEqual(pair.sort());
+});
+
+test("after a reload Shift+click picks from the highlighted row", async ({ page }) => {
+  await openFiles(page);
+  for (const [list, key] of [
+    ["files", /^files:/],
+    ["timeline", /^timeline:/],
+  ] as const) {
+    await page.evaluate((hash) => {
+      window.location.hash = hash;
+    }, `#/case/${runId}/explore/${list}`);
+    await expect(rows(page).first()).toHaveAttribute("data-row-key", key);
+    await expect(rows(page).nth(5)).toBeVisible();
+    await cell(page, 2).click();
+    await expect(page).toHaveURL(/row=/);
+    await page.reload();
+    await expect(rows(page).nth(2)).toHaveAttribute("tabindex", "0");
+    await expect(scopeText(page)).not.toContainText(CHOOSE);
+    // WHY: a page that was just loaded starts at 본문으로 건너뛰기, not in the evidence list.
+    expect(await page.evaluate(() => document.activeElement === document.body)).toBe(true);
+    await cell(page, 4).click({ modifiers: ["Shift"] });
+    await expect(scopeText(page), list).toHaveText("판정 대상 선택 3건");
+  }
+});
+
+test("a screen without a list judges nothing of the list before", async ({ page }) => {
+  await openFiles(page);
+  await cell(page, 3).click();
+  const sent: Request[] = [];
+  page.on("request", (request) => void (isVerdict(request) && sent.push(request)));
+  const url = page.url();
+  await page.evaluate(() => {
+    const { hash } = window.location;
+    window.location.hash = `${hash}${hash.includes("?") ? "&" : "?"}view=histogram`;
+  });
+  await expect(rows(page)).toHaveCount(0);
+  expect(page.url()).not.toBe(url);
+  for (const key of ["r", "x", "i", "b", "Shift+R"]) {
+    await page.keyboard.press(key);
+    await expect(page.getByText("이 화면에는 판정할 행이 없습니다").first()).toBeAttached();
+  }
+  await expect(
+    page.getByRole("region", { name: "원본 뷰어" }).locator('[data-status-button="relevant"]'),
+  ).toHaveAttribute("aria-disabled", "true");
+  expect(sent).toEqual([]);
+});
+
+test("the text of a pressed verdict button stays readable under the pointer", async ({ page }) => {
+  await openFiles(page);
+  for (const [status, key] of [
+    ["relevant", "r"],
+    ["excluded", "x"],
+    ["needs-review", "i"],
+  ] as const) {
+    await judge(page, key);
+    const button = page
+      .getByRole("region", { name: "원본 뷰어" })
+      .locator(`[data-status-button="${status}"]`);
+    await expect(button).toHaveAttribute("aria-pressed", "true");
+    const colours = () =>
+      button.evaluate((el) => {
+        for (const animation of el.getAnimations()) animation.finish();
+        const { color, backgroundColor } = getComputedStyle(el);
+        return { color, backgroundColor };
+      });
+    await page.mouse.move(2, 2);
+    const resting = await colours();
+    await button.hover();
+    expect(await colours()).toEqual(resting);
+  }
 });
 
 test("Z twice takes back two verdicts on one row", async ({ page }) => {
@@ -415,9 +534,7 @@ test("a list opened from another one never judges the row of the list before", a
   expect(await judge(page)).toEqual([locatorOf((await first.getAttribute("data-row-key")) ?? "")]);
 });
 
-test("a Shift range after J starts at the cursor's row, and Z never passes over a tag key", async ({
-  page,
-}) => {
+test("a Shift range after J starts at the cursor's row, and Z takes back a tag key too", async ({ page }) => {
   await openFiles(page);
   await cell(page, 2).click();
   await page.keyboard.press("j");
@@ -428,13 +545,19 @@ test("a Shift range after J starts at the cursor's row, and Z never passes over 
   expect((await judge(page)).sort()).toEqual(range.sort());
 
   await cell(page, 7).click();
+  const tagged = locatorOf(await keyOf(page, 7));
   await page.keyboard.press("1");
   await expect(page.getByText(/^태그 .*1건 처리했습니다/).first()).toBeAttached();
-  const sent: Request[] = [];
-  page.on("request", (request) => void (isVerdict(request) && sent.push(request)));
+  // WHY: the tag is the last change of an evidence row, so Z takes it back first and the two verdicts after it.
+  const undone: Array<[string, number]> = [];
+  page.on("response", (response) => {
+    if (!isVerdict(response.request())) return;
+    for (const locator of locatorsOf(response.request())) undone.push([locator, response.status()]);
+  });
   await page.keyboard.press("z");
-  await expect(page.getByText("태그 키로 바꾼 태그는 Z로 되돌릴 수 없습니다").first()).toBeAttached();
-  expect(sent).toHaveLength(0);
+  await expect.poll(() => undone).toEqual([[tagged, 200]]);
+  await page.keyboard.press("z");
+  await expect.poll(() => undone.slice(1).sort()).toEqual(range.map((locator) => [locator, 200]));
 });
 
 test("the first row of a list just opened can be judged", async ({ page }) => {

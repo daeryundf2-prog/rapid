@@ -16,8 +16,11 @@ import {
   renderWithClient,
   resetGridStore,
 } from "../features/grid/testSupport";
+import { listRow } from "../features/review/listedRow.testSupport";
+import { resetRowSources } from "../features/review/rowSource";
 import { resetTagKeyFlights } from "../features/review/tagKeys";
 import { resetCaseTagStore } from "../features/review/tagStore";
+import { targetAsGridRow } from "../features/viewer/reviewTarget";
 import { dispatchShortcut } from "../shortcuts";
 import { resetAppStore, useAppStore } from "../state/store";
 import { registerCommands, resetCommandRegistry } from "./registry";
@@ -36,6 +39,7 @@ beforeEach(() => {
 });
 afterEach(() => {
   cleanup();
+  resetRowSources();
   vi.unstubAllGlobals();
 });
 
@@ -90,25 +94,22 @@ it("R/I/X/B after a zero-result filter write nothing; one selected row shown aga
 });
 
 it("a digit pressed on row A while tag bindings load tags A, not the row the cursor moved to", async () => {
-  const select = (n: number) =>
-    useAppStore.getState().setViewerTarget(
-      {
-        runId: "run-1",
-        ref: { collection: "files", locator: `/candidates/${n}` },
-        sourcePath: `C:/sample/${n}.txt`,
-      },
-      { syncUrl: false },
-    );
+  const at = (n: number) =>
+    targetAsGridRow({
+      runId: "run-1",
+      ref: { collection: "files", locator: `/candidates/${n}` },
+      sourcePath: `C:/sample/${n}.txt`,
+    });
   const { promise: waiting, resolve: release } = deferred<Response>();
   const calls = installFetch({
     "/review-counts": () => waiting,
     "/case-db/ensure": () => jsonResponse({ database: "case.db", case_id: "test" }),
     "/review-batch": () => jsonResponse({ ok: true }),
   });
-  select(0);
+  const list = listRow(at(0), "run-1");
   expect(dispatchShortcut(key("1", "Digit1"))).toBe(true);
   await waitFor(() => expect(calls.some((c) => c.url.includes("review-counts"))).toBe(true));
-  select(1);
+  list.show(at(1));
   release(jsonResponse({ exists: false }));
   await waitFor(() => expect(calls.some((c) => c.url.endsWith("/review-batch"))).toBe(true));
   const write = calls.find((c) => c.url.endsWith("/review-batch"))?.body as {

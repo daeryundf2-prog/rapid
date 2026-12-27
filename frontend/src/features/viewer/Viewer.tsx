@@ -144,7 +144,6 @@ export function Viewer({ drawer = false }: { drawer?: boolean } = {}) {
     byId(VIEWER_COMMAND_IDS.cite),
     byId(VIEWER_COMMAND_IDS.recordJson),
   ];
-  const markCommands = commands.filter((command) => command.id.startsWith("viewer.mark."));
   const runCommand = (command: Command) => {
     const reason = command.disabledReason?.(ctx);
     if (reason) {
@@ -279,7 +278,6 @@ export function Viewer({ drawer = false }: { drawer?: boolean } = {}) {
         </div>
         <ViewerToolbar
           sourceCommands={sourceCommands}
-          markCommands={markCommands}
           ctx={ctx}
           onRun={runCommand}
           rowsForSource={{

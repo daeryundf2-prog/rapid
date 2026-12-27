@@ -13,6 +13,8 @@ interface JudgeCursor {
   /** WHY: counts the examiner's own row choices: only those release judged rows, never a refresh after a verdict. */
   choices: number;
   listState: string;
+  /** WHY: a screen without a list has no evidence row to judge, so the hint is read again when a list comes or goes. */
+  lists: number;
   mainScope: { label: string; reason?: string } | null;
 }
 
@@ -21,6 +23,7 @@ export const useJudgeCursor = create<JudgeCursor>(() => ({
   lostOn: null,
   choices: 0,
   listState: "",
+  lists: 0,
   mainScope: null,
 }));
 
@@ -59,6 +62,10 @@ export function publishUnchosen(publish: () => void): void {
   const letGo = useJudgeCursor.getState().letGoOn === viewerRowKey();
   publish();
   if (letGo) letCursorGo();
+}
+
+export function noteListChange(): void {
+  useJudgeCursor.setState(({ lists }) => ({ lists: lists + 1 }));
 }
 
 export function noteListState(listState: string): void {

@@ -1068,6 +1068,23 @@
 
 ### Fixed
 
+- A verdict goes only to the row that the list on screen highlights and the viewer shows. A screen without a list
+  (통합 보기, 레지스트리 탐색기, 사용자 행위, 설치 프로그램, 히스토그램) judges nothing and says so; the map and the chat
+  judge the photo or message opened there and mark it. After 뒤로, 앞으로 and Alt+← the list goes to the row that the
+  viewer shows, also far down a long list, and the keys go on from there. The viewer and its separate window show a
+  verdict as soon as it is given, their buttons do what the keys do, `Z` takes back tags as well, also from the
+  separate window, no longer stops at a change that cannot be undone, and undoes a
+  verdict given while the list was still loading. The text of a pressed verdict button stays
+  readable under the pointer. A command typed by its whole name in the palette says why it cannot run.
+- The comparison of cases counts a record once when its evidence was processed again, also when a newer version
+  wrote the record differently, and a masked value once per record. The media and time sections of the case report
+  leave such repeated rows out too. Hiding known-good files in the search (a hash list or the list given at
+  processing) also hides the document, mail, media, OCR and metadata rows of the same file, in results and counts; a
+  hash list hides the whole file when any of its rows holds the hash. A search index built before this release has to
+  be built again for that.
+- The console shows, filters, copies and exports integers above 2^53 (file IDs, USNs, 64-bit SQLite values, message
+  IDs) with every digit. The CSV of selected rows says which times are those of the analysed copy, as the screen
+  does, and gives exact file sizes. A photo that records its time zone is listed in the display zone.
 - Results without a chosen output folder go under the case folder, else under `Documents\RapidTriage` of
   the user, no longer beside the evidence. The dialog names the folder and its free space before the
   start, and warns when the folder of an image file is chosen. The command line follows the same rule;

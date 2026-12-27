@@ -5,7 +5,7 @@ type Fields = Readonly<Record<string, unknown>>;
 
 function text(value: unknown): string | null {
   if (typeof value === "string" && value.trim()) return value;
-  if (typeof value === "number" && Number.isSafeInteger(value)) return String(value);
+  if (typeof value === "bigint" || Number.isSafeInteger(value)) return String(value);
   return null;
 }
 

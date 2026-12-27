@@ -35,7 +35,7 @@ import { auxColumnIds } from "./columns/families";
 import { colsToKeys, effectiveFieldCols } from "./columns/fieldColumns";
 import { ntfsJoinOf } from "./columns/files";
 import { MAIL_DEFAULT_SORT, mailsOnly } from "./columns/mail";
-import { type CursorRow, useLostCursor } from "./cursorRow";
+import { type CursorRow, noteRowPlace, useAddressRow, useFocusAfterTravel, useLostCursor } from "./cursorRow";
 import { GridEmpty, GridEmptyFilters } from "./GridEmpty";
 import { GridHeader } from "./GridHeader";
 import { GridNotices } from "./GridNotices";
@@ -234,19 +234,27 @@ export function DataGrid(props: DataGridProps = {}) {
   const [pinnedColumns, setPinnedColumns] = useState<ReadonlySet<string>>(() => new Set());
   const [focusIdx, setFocusIdx] = useState(0);
   const cursorRef = useRef<CursorRow | null>(null);
+  const addressPending = useRef<string | null>(null);
   const listRef = useRef<{ rowAt: (index: number) => GridRow | undefined; listing: string }>({
     rowAt: () => undefined,
     listing: "",
   });
   const chooseRow = useCallback((index: number) => {
     const { rowAt, listing } = listRef.current;
-    const key = rowAt(index)?.rowKey ?? null;
+    const row = rowAt(index);
+    const key = row?.rowKey ?? null;
+    if (row) noteRowPlace(listing, row, index);
     cursorRef.current = { key, index, listing, auto: false };
     // WHY: until this row loads the viewer shows another one; a verdict must wait for it.
     cursorChosen(key !== null);
+    addressPending.current = null;
     setFocusIdx(index);
   }, []);
+  const anchorRef = useRef<number | null>(null);
+  const userNavigated = useRef(false);
   const restoreCursor = useCallback((index: number, key: string) => {
+    // WHY: Shift+J after 뒤로 picks evidence rows from the row that is highlighted now; a range already begun keeps its start.
+    if (!userNavigated.current) anchorRef.current = index;
     cursorRef.current = { key, index, listing: listRef.current.listing, auto: false };
     setFocusIdx(index);
   }, []);
@@ -276,9 +284,7 @@ export function DataGrid(props: DataGridProps = {}) {
   const hintPrefix = useId();
   const filterRef = useRef<HTMLInputElement>(null);
   const listFilters = useFilterStore((s) => s.filters);
-  const anchorRef = useRef<number | null>(null);
   const wantDomFocus = useRef(false);
-  const userNavigated = useRef(false);
   const restoredRow = useRef(false);
   const { pendingRange, cancelRange } = usePendingRange();
 
@@ -449,6 +455,27 @@ export function DataGrid(props: DataGridProps = {}) {
   const { setFocused } = selection;
   const { publish, publishFocusedRow } = viewer;
   const { setRow } = route;
+  // WHY: runs before the list publishes its cursor row, or it would put the evidence row before the address back.
+  useAddressRow({
+    rowRef: route.rowRef,
+    listed: (named) =>
+      ref.id === "search" ||
+      (named.collection === ref.id && (!rowKindOfGrid || named.kind === rowKindOfGrid)),
+    list: { displayCount, getDisplayRow },
+    listing,
+    ensureRange: cq.ensureRange,
+    near: clampedFocus,
+    cursorRef,
+    addressPending,
+    restoredRow,
+    restoreCursor: (index, key) => {
+      // WHY: a screen reader names the evidence row the cursor went to, when the list has the keyboard.
+      if (scrollRef.current?.contains(document.activeElement)) wantDomFocus.current = true;
+      restoreCursor(index, key);
+      anchorRef.current = index;
+    },
+    scrollTo: virtualizer.scrollToIndex,
+  });
   const publishNow = useFocusedRowPublishing({
     cq,
     runId,
@@ -457,6 +484,8 @@ export function DataGrid(props: DataGridProps = {}) {
     displayCount,
     compactMode,
     userNavigated,
+    cursorRef,
+    addressPending,
     setFocused,
     publishFocusedRow,
     setRow,
@@ -478,6 +507,7 @@ export function DataGrid(props: DataGridProps = {}) {
     virtualizer,
   });
   useLostCursor(lost, listing, focusedRow, cursorRef);
+  useFocusAfterTravel(scrollRef, wantDomFocus, cursorRef, ref.id, clampedFocus, focusedRow);
 
   // Move DOM focus onto the focused row after keyboard navigation (rows are virtualized).
   const itemSignature = `${firstVisible}-${lastVisible}-${clampedFocus}-${focusedRow ? 1 : 0}`;
@@ -522,6 +552,7 @@ export function DataGrid(props: DataGridProps = {}) {
     displayCount,
     pageRows,
     clampedFocus,
+    cursorLost: lost,
     selectedKeys,
     anchorRef,
     userNavigated,
@@ -636,8 +667,8 @@ export function DataGrid(props: DataGridProps = {}) {
   const resting = useJudgeCursor(cursorResting);
   const shownSelected = [...selectedKeys].filter((key) => host.isShown?.(key)).length;
   useEffect(
-    () => noteListState(`${lost}|${shownSelected}|${selectedKeys.size}`),
-    [lost, shownSelected, selectedKeys],
+    () => noteListState(`${lost}|${focusedRow?.rowKey ?? ""}|${shownSelected}|${selectedKeys.size}`),
+    [lost, focusedRow, shownSelected, selectedKeys],
   );
 
   const context: CommandContext = {

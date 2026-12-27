@@ -16,7 +16,7 @@ import { viewerTargetKey } from "../../../app/viewerBridge";
 import { runCommand } from "../../../commands/registry";
 import { noScopeReason, reviewScope } from "../../../commands/verdict";
 import { type Command, KEY_MAP } from "../../../contracts/command";
-import { encodeRowRef } from "../../../contracts/rowRef";
+import { encodeRowRef, sameEvidenceRow } from "../../../contracts/rowRef";
 import { NO_VIEWER_REASON, parseHash, stageHasViewer, stageOf } from "../../../router";
 import { useAppStore } from "../../../state/store";
 import { currentTimezone } from "../../grid/columns/common";
@@ -102,8 +102,14 @@ function stateKey(message: PopoutState): string {
   return JSON.stringify([
     viewerTargetKey(message.target),
     message.row ? encodeRowRef(message.row.ref) : "",
-    message.row?.fields.reviewStatus ?? "",
-    message.row?.fields.tags ?? "",
+    // WHY: evidence: the viewer window shows the verdict of this row, so any change of it has to be sent.
+    message.row?.reviewStatus ?? "",
+    message.row?.tags ?? "",
+    message.row?.fields.includeInReport ?? "",
+    message.row?.fields.note ?? "",
+    // WHY: the stored verdict follows the key press: it says who gave the verdict, when, and how often it changed.
+    message.row?.fields.reviewMark ?? "",
+    message.row?.fields.markVersion ?? "",
     message.mode ?? "",
     message.tz,
     message.theme,
@@ -183,7 +189,7 @@ function onMessage(data: unknown): void {
       const sameRow =
         current !== null &&
         target !== null &&
-        encodeRowRef(current.ref) === encodeRowRef(target.ref) &&
+        sameEvidenceRow(current.ref, target.ref) &&
         current.runId === target.runId;
       app.setViewerTarget(target, { row: sameRow ? app.viewerRow : message.row });
       return;

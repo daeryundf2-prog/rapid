@@ -9,6 +9,10 @@ export const COPY_TIME_TITLE = "취득 사본의 시각: 원본 시각 아님";
 /** Short marker after an acquisition-copy time (F27: said in words, not by italics alone). */
 export const COPY_TIME_MARK = "사본";
 
+export function isCopyTime(row: { fields: Record<string, unknown> }): boolean {
+  return row.fields.modifiedOrigin === "acquisition-copy";
+}
+
 /**
  * 수정 cell: the chosen time (the header names its zone, `cellTime`); an acquisition-copy time
  * carries a muted "사본" word after it, COPY_TIME_TITLE as its tooltip and screen-reader text.
@@ -21,7 +25,7 @@ export function modifiedCell(row: GridRow, text: string): ReactNode {
       </span>
     );
   }
-  if (row.fields.modifiedOrigin === "acquisition-copy") {
+  if (isCopyTime(row)) {
     return (
       <span
         className="grid-cell-text grid-cell-copytime"

@@ -97,3 +97,9 @@
     border-bottom: 1px solid var(--line-subtle);
   }
 }
+
+/* WHY: the evidence row that the viewer shows and a verdict goes to. */
+.map-table-wrap tr[aria-current="true"] {
+  background: var(--bg-selected);
+  box-shadow: inset 3px 0 0 var(--accent);
+}

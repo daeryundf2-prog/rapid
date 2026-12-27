@@ -4,6 +4,7 @@
  * the text ("원격 대화형(RDP) (10)") so nothing the record says is replaced.
  */
 
+import { evidenceNumberOf, isEvidenceNumber } from "../../utils/exactNumber";
 import { flatValue } from "../../utils/flatValue";
 
 /** EVTX `Level` (winmeta.xml): 0 LogAlways · 1 Critical · 2 Error · 3 Warning · 4 Informational · 5 Verbose. */
@@ -72,12 +73,12 @@ export function severityLabel(value: unknown): string {
 }
 
 export function bytesLabel(value: unknown): string {
-  const n = typeof value === "number" ? value : Number(flatValue(value));
-  if (!Number.isFinite(n)) return flatValue(value);
+  const n = evidenceNumberOf(flatValue(value));
+  if (n === null) return flatValue(value);
   const exact = `${n.toLocaleString("ko-KR")}바이트`;
   if (n < 1024) return exact;
   const units = ["KB", "MB", "GB", "TB"];
-  let size = n / 1024;
+  let size = Number(n) / 1024;
   let unit = 0;
   while (size >= 1024 && unit < units.length - 1) {
     size /= 1024;
@@ -88,12 +89,13 @@ export function bytesLabel(value: unknown): string {
 
 export function hexLabel(value: unknown): string {
   const text = flatValue(value).trim();
-  const n = /^0x[0-9a-f]+$/i.test(text) ? Number.parseInt(text, 16) : Number(text);
-  if (!text || !Number.isFinite(n) || n < 0) return text;
-  return `0x${Math.floor(n).toString(16).toUpperCase()} (${Math.floor(n).toLocaleString("ko-KR")})`;
+  const n = evidenceNumberOf(text);
+  if (n === null || n < 0) return text;
+  const whole = typeof n === "bigint" ? n : Math.floor(n);
+  return `0x${whole.toString(16).toUpperCase()} (${whole.toLocaleString("ko-KR")})`;
 }
 
 export function numberLabel(value: unknown): string {
-  if (typeof value === "number" && Number.isFinite(value)) return value.toLocaleString("ko-KR");
+  if (isEvidenceNumber(value)) return value.toLocaleString("ko-KR");
   return flatValue(value);
 }

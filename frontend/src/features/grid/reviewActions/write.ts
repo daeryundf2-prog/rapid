@@ -49,6 +49,8 @@ export interface ApplyResult {
    * row order.
    */
   versions?: Array<number | undefined>;
+  /** WHY: rows (by position) that already had the value: the server stored no new verdict for them. */
+  unchanged?: number[];
 }
 
 /**
@@ -131,6 +133,9 @@ export function rememberWrite(
   return written;
 }
 
+/** WHY: `null` where the server kept the version: the row already had the value, so an undo would take back an older verdict. */
+type StoredVersion = number | null | undefined;
+
 async function postChecked(
   runId: string,
   handle: CaseDbHandle,
@@ -138,7 +143,7 @@ async function postChecked(
   rows: GridRow[],
   mark: ReviewMarkBody,
   label: string,
-): Promise<Array<number | undefined>> {
+): Promise<StoredVersion[]> {
   const seen = replacementsOf(runId);
   let answer: ReviewBatchAnswer;
   try {
@@ -164,7 +169,7 @@ async function postChecked(
         ? `${mark.target_type}:${mark.target_id}` === address.target
         : mark.locatorKey === address.locator,
     );
-    return hit?.version;
+    return hit && hit.version === hit.previous_version ? null : hit?.version;
   });
 }
 
@@ -206,7 +211,11 @@ function openConflictPrompt(
         if (conflict && "expected_version" in target && typeof target.expected_version === "number")
           noteSeenVersion(runId, markAddress(target), target.expected_version, conflict.current.version);
       }
-      if (picked === "mine") {
+      /*
+       * WHY: An undo that names only a version cannot be turned into a new verdict: the one to put back is not known here.
+       */
+      const unknown = Object.keys(mark).every((field) => field === "reviewer");
+      if (picked === "mine" && !unknown) {
         /*
          * WHY: P3-D1 permits undo only against the current verdict. Overwriting another examiner’s
          * decision is a new write against the version shown in the conflict prompt.
@@ -234,9 +243,13 @@ function openConflictPrompt(
             ? `다른 판정 ${conflicts.length}건은 그대로 두고 나머지 ${others.length}건에 적용했습니다(${label}).`
             : "다른 판정을 그대로 두었습니다.",
         );
+        if (picked === "mine")
+          announce("되돌릴 판정을 알 수 없어 바꾸지 않았습니다. 행을 확인하고 직접 고치세요.", {
+            politeness: "assertive",
+          });
       }
       notifyReviewApplied(runId);
-      settle(picked);
+      settle(unknown ? "keep" : picked);
     },
     abandon: () => {
       if (!followed) settle("keep");
@@ -276,7 +289,7 @@ async function writeBody(
   // WHY: A verdict entered during case import still belongs in that run’s database once it becomes available.
   const handle = await ensureRunCaseDb(runId);
   let store: ReviewStore;
-  let versions: Array<number | undefined> | undefined;
+  let versions: StoredVersion[] = [];
   if (handle) {
     /*
      * WHY: F14/P1-1 protects newer verdicts from silent overwrites. The version pin advances only for
@@ -319,6 +332,11 @@ async function writeBody(
   return {
     applied: rows.length,
     store,
-    ...(versions?.some((version) => version !== undefined) ? { versions } : {}),
+    ...(versions.some((version) => version !== undefined)
+      ? { versions: versions.map((version) => version ?? undefined) }
+      : {}),
+    ...(versions.includes(null)
+      ? { unchanged: versions.flatMap((v, index) => (v === null ? [index] : [])) }
+      : {}),
   };
 }

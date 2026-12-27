@@ -6,6 +6,7 @@ from collections.abc import Mapping, Sequence
 from pathlib import Path
 
 from ..textnorm import normalize_search_text
+from .known_good_files import KNOWN_GOOD_STATUS, KnownGoodFiles
 
 
 def normalize_extensions(values: Sequence[str]) -> set[str]:
@@ -46,6 +47,7 @@ def apply_known_good_search_suppression(
     matches: Sequence[Mapping[str, object]],
     *,
     hide_known_good: bool,
+    known_good_files: KnownGoodFiles,
 ) -> tuple[list[dict[str, object]], dict[str, object]]:
     known_good_matches: list[Mapping[str, object]] = []
     visible: list[dict[str, object]] = []
@@ -53,13 +55,14 @@ def apply_known_good_search_suppression(
     known_good_sources: set[str] = set()
     for match in matches:
         item = dict(match)
-        if not is_known_good_search_match(item):
+        found = known_good_files.known_match(item)
+        if found is None:
             visible.append(item)
             continue
         known_good_matches.append(item)
         known_good_sources.add(str(item.get("source") or "unknown"))
         if hide_known_good:
-            suppressed_previews.append(search_suppressed_known_good_preview(item))
+            suppressed_previews.append(search_suppressed_known_good_preview(item, found))
         else:
             item["known_good_search_status"] = "known-good-reviewable"
             visible.append(item)
@@ -84,26 +87,14 @@ def apply_known_good_search_suppression(
     return visible, profile
 
 
-def is_known_good_search_match(match: Mapping[str, object]) -> bool:
-    metadata = match.get("metadata")
-    if not isinstance(metadata, Mapping):
-        return False
-    status = str(metadata.get("known_good_status") or "").lower()
-    if status in {"known-good-feed-match", "known-good", "known_good"}:
-        return True
-    known_good_match = metadata.get("known_good_match")
-    return isinstance(known_good_match, Mapping) and bool(known_good_match)
-
-
-def search_suppressed_known_good_preview(match: Mapping[str, object]) -> dict[str, object]:
+def search_suppressed_known_good_preview(match: Mapping[str, object], known_good_match: Mapping[str, object]) -> dict[str, object]:
     metadata = match.get("metadata") if isinstance(match.get("metadata"), Mapping) else {}
-    known_good_match = metadata.get("known_good_match") if isinstance(metadata.get("known_good_match"), Mapping) else {}
     return {
         "source": str(match.get("source") or ""),
         "kind": str(match.get("kind") or ""),
         "title": str(match.get("title") or ""),
         "path": str(match.get("path") or ""),
         "pointer": str(match.get("pointer") or ""),
-        "known_good_status": str(metadata.get("known_good_status") or ""),
+        "known_good_status": str(metadata.get("known_good_status") or KNOWN_GOOD_STATUS),
         "known_good_match": dict(known_good_match),
     }

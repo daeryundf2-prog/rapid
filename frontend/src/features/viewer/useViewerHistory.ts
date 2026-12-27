@@ -19,7 +19,11 @@ export function useViewerHistory(target: ViewerTarget | null, row: GridRow | nul
     const { history, rows } = viewerSession();
     history.drop((entry) => {
       const seen = rows.get(targetKey(entry));
-      return !seen || seen.revision !== revisionOf(entry);
+      if (!seen) return true;
+      // WHY: a record opened before the list of cases came has no known evidence revision yet; that is no replaced result.
+      const now = revisionOf(entry);
+      seen.revision ??= now;
+      return now !== null && seen.revision !== now;
     });
     bumpHistory();
   }, [revision]);

@@ -4,7 +4,7 @@
 
 import { isArchiveEntryPath } from "../../api/viewer";
 import type { GridRow } from "../../contracts/collection";
-import type { MarkAction, ViewerTarget } from "../../contracts/viewer";
+import type { ViewerTarget } from "../../contracts/viewer";
 import { citedPath } from "../../state/evidenceView";
 import { evidenceTime, exactEvidenceTime } from "../../utils/time";
 import { timestampKindLabel } from "../../utils/timeKinds";
@@ -13,26 +13,8 @@ import { derivedOriginOf } from "../derived/store";
 import { DERIVED_TABLE_LABELS } from "../derived/tables";
 import { flagCitation, rowFlags } from "../flags/flags";
 import { rowTimeZone } from "../grid/columns/common";
-import { type ApplyResult, applyReviewAction } from "../grid/reviewActions";
 import { fieldTimeZone, layoutFields, recordIdentifier, recordLayout } from "./fieldSheets";
 import { formatOffset } from "./hex";
-import { markDisabledReason, targetAsGridRow } from "./reviewTarget";
-
-export const MARK_LABELS: Record<MarkAction, string> = {
-  relevant: "관련 있음",
-  "needs-review": "재검토",
-  excluded: "제외",
-  "include-in-report": "보고서 포함",
-  bookmark: "북마크",
-};
-
-export const MARK_ORDER: MarkAction[] = [
-  "relevant",
-  "needs-review",
-  "excluded",
-  "include-in-report",
-  "bookmark",
-];
 
 export function locatorText(target: ViewerTarget): string {
   const { ref } = target;
@@ -127,23 +109,4 @@ export function buildCitation(
     );
   }
   return parts.join("; ");
-}
-
-// ---------------------------------------------------------------------------
-// Review marks
-// ---------------------------------------------------------------------------
-
-/**
- * Apply a mark through the shared review implementation (case-db review-batch or case.json
- * bookmark). `row`: the grid row the viewer shows for `target`; its mark version is what the
- * examiner saw, so a decision someone else made since is a conflict, not an overwrite (P1-1).
- */
-export async function applyMark(
-  target: ViewerTarget,
-  action: MarkAction,
-  row?: GridRow | null,
-): Promise<ApplyResult> {
-  const reason = markDisabledReason(target, action);
-  if (reason) throw new Error(reason);
-  return applyReviewAction(target.runId, [row ?? targetAsGridRow(target)], action, { surface: "viewer" });
 }

@@ -6,6 +6,9 @@
  */
 
 import type { GridRow } from "../../contracts/collection";
+import { sameEvidenceRow } from "../../contracts/rowRef";
+import { useAppStore } from "../../state/store";
+import { cursorResting, noteListChange } from "./judgeCursor";
 
 /**
  * Where to move the list's focused row (verdict advance, J / K from the viewer, Z back to the
@@ -28,9 +31,11 @@ export interface RowFocusRequest {
 export type RowFocusResult = "moved" | "end" | "unloaded";
 
 export interface RowSource {
+  /** WHY: `false` where ticks do not show: evidence rows ticked in another list are no choice on this screen. */
+  ticks?: false;
   getSelectedRows: () => GridRow[];
-  /** The list's focused (cursor) row: the verdict scope when the viewer has no target yet. */
-  getFocusedRow?: () => GridRow | undefined;
+  /** WHY: the evidence row this list highlights now is the only one a verdict can go to; `undefined` when it highlights none. */
+  getFocusedRow: () => GridRow | undefined;
   /** Optimistic row patch on the list's own cache; returns the rollback. */
   patchRows?: (keys: string[], patch: (row: GridRow) => GridRow) => () => void;
   refetch?: () => void;
@@ -48,14 +53,30 @@ const sources: RowSource[] = [];
 
 export function registerRowSource(source: RowSource): () => void {
   sources.push(source);
+  noteListChange();
   return () => {
     const at = sources.lastIndexOf(source);
     if (at >= 0) sources.splice(at, 1);
+    noteListChange();
   };
 }
 
 export function currentRowSource(): RowSource | null {
   return sources[sources.length - 1] ?? null;
+}
+
+/**
+ * WHY: a verdict on an evidence row the examiner did not choose is the worst review defect. A screen without a list of
+ * its own registers nothing and so has no row to judge, whatever the viewer still shows of the list before. Where the
+ * list and the viewer show different rows, neither is taken.
+ */
+export function chosenRow(): GridRow | null {
+  const row = currentRowSource()?.getFocusedRow();
+  if (!row || cursorResting()) return null;
+  const { viewerTarget, route } = useAppStore.getState();
+  const same =
+    !viewerTarget || (viewerTarget.runId === route.runId && sameEvidenceRow(viewerTarget.ref, row.ref));
+  return same ? row : null;
 }
 
 /** Tests. */

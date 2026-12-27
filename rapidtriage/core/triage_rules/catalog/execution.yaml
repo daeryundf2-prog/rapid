@@ -561,7 +561,7 @@ families:
   - key: container_format
     label: 컨테이너
   - key: modified_at
-    label: 파일 수정 시각
+    label: 파일 수정(사본 기준)
     aliases:
     - timestamp
     format: time

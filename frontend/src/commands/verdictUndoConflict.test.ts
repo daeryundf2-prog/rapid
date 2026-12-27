@@ -12,6 +12,7 @@ import { reviewCommands } from "./review";
 import {
   CONFLICT_WRITE_UNDO_REASON,
   NOTHING_TO_UNDO_REASON,
+  undoLastVerdict,
   useVerdictPrefs,
   useVerdictUndo,
 } from "./verdict";
@@ -82,7 +83,8 @@ function server(refuse: Record<number, unknown> = {}) {
 const fileRow: GridRow = makeRow(
   makeRef("files", "/candidates/1"),
   { title: "web-activity.log", sourcePath: "C:/x/web-activity.log" },
-  { pointer: "/candidates/1" },
+  // WHY: a list with its stored verdicts loaded: no one has judged this evidence row.
+  { pointer: "/candidates/1", markVersion: 0 },
 );
 
 async function answerPrompt(choice: "mine" | "keep") {
@@ -189,5 +191,105 @@ describe("back-to-back verdicts on one row", () => {
     expect(await first).toEqual({ ok: true });
     expect(await second).toEqual({ ok: true });
     expect(bodies.map((body) => body.targets[0]?.expected_version)).toEqual([4, 5]);
+  });
+});
+
+describe("Z after a digit key on the same row", () => {
+  const TAG = { id: 7, name: "DLP", kind: "user", color: "tag-1", shortcut: 1, description: "", count: 0 };
+
+  /** WHY: like the server's verdict store: each write is the next version, an undo has to name the one in force. */
+  function store(refuseUndo = false, unchangedAfter = 0) {
+    const undone: Array<number | undefined> = [];
+    let version = 0;
+    installFetch({
+      "/case-db/ensure": () => jsonResponse({ database: "/d.db", case_id: "c" }),
+      "/review-counts": () =>
+        jsonResponse({ run_id: RUN, case_id: "c", database: "/d.db", exists: true, by_status: {} }),
+      "/case-db/tags": () => jsonResponse({ exists: true, tags: [TAG] }),
+      "/case-db/review-batch": (_url, init) => {
+        const target = (JSON.parse(String(init?.body)) as Batch).targets[0];
+        if (target?.undo_of_version !== undefined) {
+          undone.push(target.undo_of_version);
+          if (refuseUndo) return jsonResponse({ detail: "아무것도 바꾸지 않았습니다." }, 422);
+        }
+        const previous = version;
+        if (version !== unchangedAfter || unchangedAfter === 0 || target?.undo_of_version !== undefined)
+          version += 1;
+        const place = {
+          target_type: "file_record",
+          target_id: "1",
+          collection: "files",
+          kind: "",
+          locator: "/candidates/1",
+        };
+        return jsonResponse({
+          updated_count: 1,
+          targets: [place],
+          marks: [{ ...place, previous_version: previous, version }],
+        });
+      },
+    });
+    return undone;
+  }
+
+  it("takes back the tag, then the verdict before it", async () => {
+    const undone = store();
+    expect(await runCommand("review.mark.relevant")).toEqual({ ok: true });
+    expect(await runCommand("review.priority.1")).toEqual({ ok: true });
+    expect(await runCommand("review.undo")).toEqual({ ok: true });
+    expect(await runCommand("review.undo")).toEqual({ ok: true });
+    expect(undone).toEqual([2, 1]);
+    expect(await runCommand("review.undo")).toEqual({ ok: false, reason: NOTHING_TO_UNDO_REASON });
+  });
+
+  it("a tag that the row already had is not undone: Z would take back the verdict before it", async () => {
+    const undone = store(false, 1);
+    expect(await runCommand("review.mark.relevant")).toEqual({ ok: true });
+    await runCommand("review.priority.1");
+    await runCommand("review.undo");
+    expect(undone).toEqual([]);
+    await runCommand("review.undo");
+    expect(undone).toEqual([1]);
+  });
+
+  it("a verdict given before the stored verdicts came is undone by its version alone", async () => {
+    const sent: Array<Record<string, unknown>> = [];
+    store();
+    resetRowSources();
+    const { markVersion: _loaded, ...fields } = fileRow.fields;
+    registerRowSource({ getSelectedRows: () => [], getFocusedRow: () => ({ ...fileRow, fields }) });
+    const answer = globalThis.fetch;
+    vi.stubGlobal("fetch", (url: string, init?: RequestInit) => {
+      if (url.includes("/review-batch")) sent.push(JSON.parse(String(init?.body)));
+      return answer(url, init);
+    });
+    await runCommand("review.mark.relevant");
+    await runCommand("review.undo");
+    // WHY: the list did not know which verdict it replaced; naming one could be a wrong one, and the server refuses it.
+    expect(sent[1]?.targets).toMatchObject([{ undo_of_version: 1 }]);
+    expect(sent[1]).not.toHaveProperty("status");
+  });
+
+  it("such a verdict that another examiner changed stays as it is, whatever is chosen, and the console says so", async () => {
+    server({ 2: leeConflict(1, 2) });
+    resetRowSources();
+    const { markVersion: _loaded, ...fields } = fileRow.fields;
+    registerRowSource({ getSelectedRows: () => [], getFocusedRow: () => ({ ...fileRow, fields }) });
+    await runCommand("review.mark.relevant");
+    const undo = undoLastVerdict(null);
+    await answerPrompt("mine");
+    // WHY: a write without a verdict changed nothing, and the console said it had put one back.
+    expect(bodies).toHaveLength(2);
+    expect(await undo).toContain("0건");
+  });
+
+  it("an undo the server refuses does not stay in the way of the verdict before", async () => {
+    const undone = store(true);
+    await runCommand("review.mark.relevant");
+    await runCommand("review.mark.excluded");
+    await runCommand("review.undo");
+    await runCommand("review.undo");
+    expect(undone).toEqual([2, 1]);
+    expect(useVerdictUndo.getState().entries).toEqual([]);
   });
 });

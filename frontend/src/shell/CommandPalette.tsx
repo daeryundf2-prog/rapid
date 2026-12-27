@@ -92,10 +92,9 @@ function PaletteDialog() {
   }, [commands, ctx, query, openCollection, timezone]);
 
   const flat = groups.flatMap((g) => g.items);
-  const firstRunnable = Math.max(
-    0,
-    flat.findIndex((item) => !item.disabledReason),
-  );
+  // WHY: a verdict command typed by its whole name must say why it cannot run, not leave the evidence row for a search.
+  const named = flat.findIndex((item) => item.label === query.trim());
+  const firstRunnable = Math.max(0, named >= 0 ? named : flat.findIndex((item) => !item.disabledReason));
   const activeIndex = flat.length === 0 ? -1 : active < 0 ? firstRunnable : Math.min(active, flat.length - 1);
   const activeItem = activeIndex >= 0 ? flat[activeIndex] : undefined;
   const optionId = (key: string) => `${baseId}-opt-${key.replace(/[^\w-]/g, "_")}`;

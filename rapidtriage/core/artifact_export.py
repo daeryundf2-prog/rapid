@@ -379,6 +379,9 @@ FIELD_LABELS: Mapping[str, str] = {
     "hash_sha256": "SHA-256",
     "type": "유형",
     "source": "출처",
+    "source_file_mtime": "파일 수정(사본 기준)",
+    # WHY: provenance: most collectors write the time of the file they read, a copy, some the one a record of the evidence holds.
+    "modified_at": "수정(사본의 시각일 수 있음)",
     DETAILS_KEY: "그 밖의 세부 항목",
 }
 

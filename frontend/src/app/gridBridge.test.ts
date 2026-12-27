@@ -13,8 +13,8 @@ const s = () => useAppStore.getState();
 const row = (locator: string) =>
   makeRow({ collection: "files", locator }, { title: locator, sourcePath: `C:/e${locator}` });
 
-function publish(r: GridRow) {
-  useGridLocalStore.getState().publishFocusedRow(r, { ref: r.ref, runId: "r1", sourcePath: r.sourcePath });
+function publish(r: GridRow, runId = "r1") {
+  useGridLocalStore.getState().publishFocusedRow(r, { ref: r.ref, runId, sourcePath: r.sourcePath });
 }
 
 let off: () => void;
@@ -93,6 +93,15 @@ describe("gridBridge automatic first row", () => {
     } finally {
       main.remove();
     }
+  });
+
+  it("keeps a record of another run in the viewer although the list's row has the same reference", () => {
+    s().navigate({ runId: "r2", collection: "files" });
+    const listed = row("/candidates/0");
+    publish(listed, "r2");
+    s().setViewerTarget({ runId: "r1", ref: listed.ref, sourcePath: "C:/first/candidates/0" });
+    publish({ ...listed, title: "Updated row" }, "r2");
+    expect(s().viewerTarget).toMatchObject({ runId: "r1", sourcePath: "C:/first/candidates/0" });
   });
 });
 

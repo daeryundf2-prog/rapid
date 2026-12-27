@@ -1,6 +1,7 @@
 import type { ReactNode } from "react";
 import type { RawPage, RawRow } from "../../api/collections";
 import type { CollectionId, CollectionRef, ColumnFilter, GridRow } from "../../contracts/collection";
+import type { EvidenceNumber } from "../../utils/exactNumber";
 
 export type GridPreset = "analysis" | "compact" | "source" | "axiom";
 
@@ -28,7 +29,7 @@ export const DENSITY_LABELS: Record<Density, string> = {
   comfortable: "여유 있게",
 };
 
-export type CellValue = string | number | boolean | null | undefined;
+export type CellValue = string | EvidenceNumber | boolean | null | undefined;
 
 export interface ColumnSpec {
   id: string;

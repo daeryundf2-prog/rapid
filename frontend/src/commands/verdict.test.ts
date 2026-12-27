@@ -1,5 +1,6 @@
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import type { GridRow } from "../contracts/collection";
+import { useGridLocalStore } from "../features/grid/adapter";
 import { makeRow } from "../features/grid/columns/common";
 import { type CursorRow, cursorPosition } from "../features/grid/cursorRow";
 import { rowFocusTarget } from "../features/grid/gridCommands";
@@ -113,14 +114,14 @@ afterEach(() => {
 const batches = () => posts.filter((p) => p.url === "/api/case-db/review-batch");
 
 describe("reviewScope (F17: one function names and executes the scope)", () => {
-  it("any selected row → the selected rows only, wherever the viewer is; none → the viewer row", () => {
+  it("any selected row → the selected rows only, wherever the viewer is; none → the highlighted row", () => {
     useAppStore
       .getState()
       .setViewerTarget(
         { ref: rows[0]?.ref as GridRow["ref"], runId: "r1", sourcePath: rows[0]?.sourcePath ?? null },
         { row: rows[0], syncUrl: false },
       );
-    expect(reviewScope()).toMatchObject({ kind: "row", label: "01:02:48 행", restorable: true });
+    expect(reviewScope()).toMatchObject({ kind: "row", label: "01:02:48 행" });
     selected = [rows[1]?.rowKey as string];
     useAppStore.getState().setSelectedRows(selected);
     expect(reviewScope()).toMatchObject({ kind: "selection", label: "선택 1건 · 02:02:48 행" });
@@ -353,6 +354,23 @@ describe("an answer that comes after the examiner has gone on", () => {
     expect([selected, moves.length]).toEqual([[], before]);
     expect(rows[0]?.reviewStatus ?? "unreviewed").toBe("unreviewed");
   });
+});
+
+it("Z puts the ticks back when the list only wrote its empty selection anew meanwhile", async () => {
+  selected = [rows[0]?.rowKey ?? "", rows[1]?.rowKey ?? ""];
+  const ticked = [...selected];
+  useAppStore.getState().setSelectedRows(selected);
+  await runCommand("review.mark.relevant");
+  useAppStore.getState().setSelectedRows([]);
+  useGridLocalStore.setState({ selectedKeys: new Set() });
+  const undo = runCommand("review.undo");
+  useGridLocalStore.setState({ selectedKeys: new Set() });
+  await undo;
+  expect(selected).toEqual(ticked);
+});
+
+it("names a photo by its time of day, not by the date that EXIF writes with colons", () => {
+  expect(rowScopeLabel(row(1, { timestamp: "2026:04:02 15:00:06" }))).toBe("15:00:06 행");
 });
 
 describe("rowFocusTarget", () => {

@@ -1,4 +1,5 @@
 import { shownValue } from "../../../../state/evidenceView";
+import { isEvidenceNumber } from "../../../../utils/exactNumber";
 import { clipValue } from "../../../../utils/flatValue";
 import { exactEvidenceTime, formatGridTime } from "../../../../utils/time";
 import { riskFlagsText } from "../../../filters/riskFlagLabels";
@@ -97,12 +98,12 @@ export function kindColumn(def: KindColumnDef): ColumnSpec {
       if (first === "risk_flags" && Array.isArray(v)) {
         return riskFlagsText(v.map((item) => String(item)));
       }
-      return typeof v === "number" ? v : shownValue(v);
+      return isEvidenceNumber(v) ? v : shownValue(v);
     },
     format: (row) => {
       const v = read(row);
       if (def.display) return def.display(v, detailsOf(row));
-      if (def.bytes && typeof v === "number") return formatBytes(v);
+      if (def.bytes && isEvidenceNumber(v)) return formatBytes(v);
       // Time columns — and any ISO date-time value — read in the display zone (viewer redesign §2).
       if (
         (def.time && (typeof v === "string" || typeof v === "number")) ||
@@ -118,7 +119,7 @@ export function kindColumn(def: KindColumnDef): ColumnSpec {
       : {
           exportFormat: (row) => {
             const v = read(row);
-            if (def.bytes && typeof v === "number") return exactBytes(v);
+            if (def.bytes && isEvidenceNumber(v)) return exactBytes(v);
             if (
               (def.time && (typeof v === "string" || typeof v === "number")) ||
               (typeof v === "string" && ISO_DATETIME.test(v))

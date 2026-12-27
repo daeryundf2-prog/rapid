@@ -27,7 +27,7 @@ families:
   - key: tamper_entries
     label: 변조 방지
   - key: modified_at
-    label: 로그 파일 수정
+    label: 로그 파일 수정(사본 기준)
     format: time
     ts_kind: modified
   aux_columns: []
@@ -40,7 +40,7 @@ families:
   - hosts-file
   core_columns:
   - key: modified_at
-    label: 파일 수정
+    label: 파일 수정(사본 기준)
     format: time
     ts_kind: modified
   - key: host_name
@@ -163,7 +163,7 @@ families:
   - key: scan_truncated
     label: 스캔 잘림
   - key: modified_at
-    label: 저장소 파일 수정
+    label: 저장소 파일 수정(사본 기준)
     format: time
     ts_kind: modified
   rules:
@@ -197,7 +197,7 @@ families:
   - key: request_file_correlation
     label: 요청-파일 상관
   - key: modified_at
-    label: 로그 파일 수정
+    label: 로그 파일 수정(사본 기준)
     format: time
     ts_kind: modified
   aux_columns: []
