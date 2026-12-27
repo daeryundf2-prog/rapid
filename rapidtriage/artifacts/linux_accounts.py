@@ -64,6 +64,11 @@ def shadow_accounts(lines: Iterable[str], *, source: Mapping[str, object] | None
         if len(parts) < 9 or line.startswith("#"):
             continue
         name, password, changed, minimum, maximum, warning, inactive, expires = parts[:8]
+        if name in accounts:
+            # WHY: format rule (glibc nss_files getspnam, used by pam_unix): the first line of a name is the one that
+            # logs on; a later line only hides it from a reader that keeps the last.
+            accounts[name].setdefault("shadow_duplicate_lines", []).append(index + 1)
+            continue
         status, method = password_state(password)
         accounts[name] = {
             "password_status": status,

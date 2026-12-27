@@ -235,6 +235,8 @@ def linux_user_record(
     }
     if details.get("password_status") == "empty":
         details["risk_flags"].append("login-without-password")
+    if details.get("shadow_duplicate_lines"):
+        details["risk_flags"].append("duplicate-shadow-entry")
     if source_hashes:
         details["source_hashes"] = source_hashes
     if source_index is not None:

@@ -91,5 +91,17 @@ class SystemdAbsoluteLinkTests(_Evidence):
         self.assertTrue(Path(missing[0]["source_path"]).is_relative_to(evidence))
 
 
+class ShadowDuplicateTests(_Evidence):
+    """H8-03: the first shadow line of an account is the one that logs on; a later line is named, not shown."""
+
+    def test_first_line_wins_and_the_duplicate_is_named(self) -> None:
+        write(self.root / "etc/passwd", "root:x:0:0:root:/root:/bin/bash\n")
+        write(self.root / "etc/shadow", "root::19000:0:99999:7:::\nroot:!:19000:0:99999:7:::\n")
+        [row] = self.rows("linux-user-profile")
+        self.assertEqual((row["password_status"], row["shadow_source_line"], row["shadow_duplicate_lines"]), ("empty", 1, [2]))
+        self.assertIn("login-without-password", row["risk_flags"])
+        self.assertIn("duplicate-shadow-entry", row["risk_flags"])
+
+
 if __name__ == "__main__":
     unittest.main()
