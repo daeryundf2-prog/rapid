@@ -69,6 +69,7 @@ AT_OUTPUT_SPOOLS = (("var", "spool", "cron", "atspool"), ("var", "spool", "at", 
 AT_JOB_NAME = re.compile(r"(?P<queue>[a-zA-Z=])(?P<number>[0-9a-f]{5})(?P<minutes>[0-9a-f]{8})")
 AT_OWNER = re.compile(r"# atrun uid=(?P<uid>\d+) gid=(?P<gid>\d+)")
 AT_PREAMBLE = re.compile(r"#.*|umask [0-7]+|[A-Za-z_]\w*=.*; export [A-Za-z_]\w*")
+AT_HEREDOC = re.compile(r"\$\{SHELL:-/bin/sh\} << '(?P<delimiter>[^']+)'")
 # WHY: format of a syslog line: BSD time (RFC 3164: no year, no zone) or RFC 3339 time, host, program, message.
 SYSLOG_LINE = re.compile(
     r"^(?P<stamp>[A-Z][a-z]{2} [ \d]\d \d\d:\d\d:\d\d|\d{4}-\d\d-\d\dT\d\d:\d\d:\d\d\S*)"
@@ -1043,9 +1044,16 @@ def collect_at_job(path: Path, users: Mapping[str, str]) -> Iterable[ArtifactRec
         if re.fullmatch(r"cd .* \|\| \{", line.strip()):
             start = next((after + 1 for after in range(index + 1, len(lines)) if lines[after].strip() == "}"), 0)
             break
+    # WHY: format of the script at 3.1.14 and later writes (at.c): the user's commands are a here-document of
+    # "${SHELL:-/bin/sh} << '<delimiter>'" that ends at the delimiter line; those two lines are at's, not the user's.
+    wrapper: set[int | None] = set()
+    opening = next((index for index in range(start, len(lines)) if lines[index].strip()), None) if start else None
+    if opening is not None and (heredoc := AT_HEREDOC.fullmatch(lines[opening].strip())):
+        closing = next((after for after in range(opening + 1, len(lines)) if lines[after] == heredoc["delimiter"]), None)
+        wrapper = {opening, closing}
     for index in range(start, len(lines)):
         command = lines[index].strip()
-        if not command or (start == 0 and AT_PREAMBLE.fullmatch(command)) or command.startswith("#"):
+        if not command or index in wrapper or (start == 0 and AT_PREAMBLE.fullmatch(command)) or command.startswith("#"):
             continue
         flags = ["scheduled-command", *command_risk_flags(command)]
         yield source_record(
