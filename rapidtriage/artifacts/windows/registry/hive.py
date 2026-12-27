@@ -613,6 +613,11 @@ def iter_registry_free_cell_candidates(hive: NativeRegistryHive) -> tuple[list[d
             size = abs(raw_size)
             if size < 8 or cursor + size > hbin_end:
                 stats["cell-walk-break"] += 1
+                if any(data[cursor:hbin_end]):  # type: ignore[index]  # zeros hold no cell to miss
+                    if not stats["cell-walk-unread-hbins"]:
+                        stats["cell-walk-first-unread-offset"] = cursor
+                    stats["cell-walk-unread-hbins"] += 1
+                    stats["cell-walk-unread-bytes"] += hbin_end - cursor
                 break
             signature = bytes(data[cursor + 4 : cursor + 6])  # type: ignore[index]
             if signature == b"nk":
