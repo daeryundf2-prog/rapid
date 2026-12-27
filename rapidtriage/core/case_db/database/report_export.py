@@ -58,6 +58,7 @@ from ..reporting import (
 from ..review import (
     review_mark_to_dict,
 )
+from ..review_conflict import ACTIVE_MARK_SQL
 from ..time_analysis import build_clock_skew_analysis, build_timezone_validation
 from ..trusted_diffs import build_forensic_integrity_matrix
 
@@ -77,19 +78,22 @@ def load_report_sources(
     ).fetchone()
     if case is None:
         raise CaseDatabaseError(f"case not found: {case_id}")
+    # WHY: a cleared mark (toggled back to its defaults) is no reviewed item; the review board, the tallies and
+    # the run submission (review_submission) leave it out, so the case-DB export of the same evidence does too.
     review_rows = connection.execute(
-        """
+        f"""
         SELECT *
         FROM review_mark
         WHERE case_id = ?
           AND (? OR include_in_report = 1)
+          AND {ACTIVE_MARK_SQL}
         ORDER BY include_in_report DESC, updated_at DESC, id DESC
         LIMIT ?
         """,
         (case_id, 1 if include_all else 0, item_limit),
     ).fetchall()
     selected_count = connection.execute(
-        "SELECT COUNT(*) FROM review_mark WHERE case_id = ? AND (? OR include_in_report = 1)",
+        f"SELECT COUNT(*) FROM review_mark WHERE case_id = ? AND (? OR include_in_report = 1) AND {ACTIVE_MARK_SQL}",
         (case_id, 1 if include_all else 0),
     ).fetchone()[0]
     items = [

@@ -25,6 +25,7 @@ function crossKindServer(calls: string[], records: Record<string, Rec[]> = RECOR
   return (url: URL) => {
     calls.push(url.search);
     const types = url.searchParams.getAll("artifact_type");
+    const path = url.searchParams.get("path_contains");
     const limit = Number(url.searchParams.get("limit") ?? 250);
     const after = url.searchParams.get("after");
     let pos = 0;
@@ -55,7 +56,7 @@ function crossKindServer(calls: string[], records: Record<string, Rec[]> = RECOR
         }
         scanned += 1;
         const row = rows[i] as Rec;
-        if (types.includes(row.artifact_type)) {
+        if ((!types.length || types.includes(row.artifact_type)) && (!path || row.path.includes(path))) {
           if (order.length >= limit) {
             hasMore = true;
             exhausted = false;
@@ -305,5 +306,36 @@ describe("artifact_type across kinds: cursor paging (after=next_after)", () => {
     expect(cat.kinds?.sort()).toEqual([...KINDS].sort());
     expect(new URLSearchParams(calls[0]).getAll("kind").sort()).toEqual([...KINDS].sort());
     expect(cat.rows).toHaveLength(4);
+  });
+
+  it("a path filter alone (all kinds or a category) pages every match, never just the first window", async () => {
+    const calls: string[] = [];
+    installFetch({
+      "/artifacts": (url) =>
+        url.searchParams.get("limit") === "1" && !url.searchParams.has("path_contains")
+          ? jsonResponse({
+              artifacts: Object.fromEntries(KINDS.map((k) => [k, { artifacts: [], total: 5 }])),
+            })
+          : crossKindServer(calls)(url),
+    });
+    const restrict = (available: readonly string[]) => available.filter((k) => KINDS.includes(k));
+    const byPath = (offset: number, r?: typeof restrict) =>
+      fetchArtifactsPage("r1", undefined, offset, 5, undefined, "C:/", r);
+    for (const r of [undefined, restrict]) {
+      const first = await byPath(0, r);
+      expect(keys(first.rows)).toHaveLength(5);
+      expect(first).toMatchObject({ total: null, hasMore: true });
+      const rest = [await byPath(5, r), await byPath(10, r)];
+      expect(keys(rest[0]?.rows ?? [])).toEqual([
+        "windows-system:5",
+        "windows-system:6",
+        "browser:0",
+        "browser:1",
+        "browser:2",
+      ]);
+      expect(keys(rest[1]?.rows ?? [])).toEqual(["browser:3", "browser:4"]);
+      expect(rest[1]).toMatchObject({ total: 12, hasMore: false });
+    }
+    expect(calls.every((q) => new URLSearchParams(q).get("path_contains") === "C:/")).toBe(true);
   });
 });

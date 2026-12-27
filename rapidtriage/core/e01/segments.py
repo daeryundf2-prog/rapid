@@ -179,7 +179,11 @@ def build_e01_intake_profile(
             "preflight_sha256": integrity.get("sha256"),
             "max_preflight_hash_bytes": max_hash_bytes,
             "source_size_bytes": source_size,
-            "full_hash_feasible_in_preflight": bool(exists and source_size <= max_hash_bytes),
+            # WHY: describe_source_integrity hashes the selected segment file only, so a split EWF set's full
+            # evidence hash cannot come from preflight however small that one file is.
+            "full_hash_feasible_in_preflight": bool(
+                exists and source_size <= max_hash_bytes and int(segment_profile.get("segment_count") or 0) <= 1
+            ),
             "full_image_hash_required_before_report": True,
             "acquisition_hash_warning": (
                 "Full source hash was computed in preflight."
@@ -274,7 +278,17 @@ def describe_source_integrity(path: Path, *, max_hash_bytes: int = DIRECT_IMAGE_
         payload["stored_acquisition_hashes"] = stored
     if stat_result.st_size <= max_hash_bytes:
         payload["sha256"] = compute_sha256(resolved)
-        payload["hash_status"] = "computed"
+        segment_count = len(discover_e01_segments(resolved)) if is_e01_path(resolved) else 1
+        # WHY: this digest covers the bytes of one file; "computed" reads downstream (intake profile, validation
+        # plan) as the full source hash, which a split EWF set only has once every segment file is hashed.
+        if segment_count > 1:
+            payload["hash_status"] = "computed-selected-segment-only"
+            payload["hash_note"] = (
+                f"Only the selected EWF segment file was hashed; the set has {segment_count} segment files. "
+                "Hash the full set (e01-hash) or attach the acquisition hash before report-grade use."
+            )
+        else:
+            payload["hash_status"] = "computed"
     else:
         payload["sha256"] = None
         payload["hash_status"] = "deferred-large-source"

@@ -100,7 +100,10 @@ def build_e01_report_grade_validation_plan(
         {
             "id": "full-source-hash",
             "label": "Full E01/Ex01 source hash evidence",
-            "status": "available-from-preflight" if integrity.get("hash_status") == "computed" else "pending-e01-hash-run",
+            # WHY: a caller-supplied "computed" digest of a split EWF set covers one segment file, not the evidence.
+            "status": "available-from-preflight"
+            if integrity.get("hash_status") == "computed" and int(segment_profile.get("segment_count") or 0) <= 1
+            else "pending-e01-hash-run",
             "required_before_report": True,
             "accepted_artifacts": ["e01-streaming-hash.json", "acquisition hash log", "ewfverify transcript"],
         },

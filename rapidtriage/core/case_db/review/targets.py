@@ -208,11 +208,16 @@ def review_target_exists(connection: sqlite3.Connection, case_id: str, target_ty
     """Whether the case holds the review target: its own row, never a same-id row of another case.
 
     ``target_type`` must be one of ``REVIEW_TARGET_TYPES``. An ``analysis_row`` is not imported
-    into the case DB, so only its ``<analysis_id>/<record_index>`` form can be checked here.
+    into the case DB, so only its ``<analysis_id>/<record_index>`` form can be checked here. A row
+    target's id must be the row id's own decimal text (``"7"``, never ``"007"`` or ``" 7"``).
     """
     if target_type == ANALYSIS_ROW_TARGET:
         analysis_id, _, index = target_id.partition("/")
         return index.isdigit() and ANALYSIS_ID_RE.fullmatch(analysis_id) is not None
+    # WHY: SQLite compares the INTEGER id column with numeric affinity, so "007" finds row 7 while the mark is
+    # stored under the text "007": a second, invisible mark on the same evidence row (row identity).
+    if not (target_id.isascii() and target_id.isdigit()) or str(int(target_id)) != target_id:
+        return False
     return (
         connection.execute(
             f"SELECT 1 FROM {REVIEW_TARGET_TABLES[target_type]} WHERE id = ? AND case_id = ? LIMIT 1",

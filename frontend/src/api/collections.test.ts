@@ -37,17 +37,23 @@ describe("fetchArtifactsPage row locators (record_index)", () => {
       "/artifacts": () =>
         jsonResponse({
           artifacts: {
-            browser: { artifacts: [{ record_index: 41 }], pagination: { filtered: true } },
-            eventlog: { artifacts: [{ record_index: 7 }, {}], pagination: { filtered: true } },
+            browser: { artifacts: [{ record_index: 41 }] },
+            eventlog: { artifacts: [{ record_index: 7 }] },
+          },
+          cross_kind: {
+            order: [
+              ["browser", 41],
+              ["eventlog", 7],
+            ],
+            matched: 2,
+            has_more: false,
+            next_after: null,
           },
         }),
     });
     const page = await fetchArtifactsPage("r1", undefined, 0, 10, undefined, "x");
-    expect(page.rows.map((r) => `${r._kind}:${r._index}`)).toEqual([
-      "browser:41",
-      "eventlog:7",
-      "eventlog:1",
-    ]);
+    expect(page.rows.map((r) => `${r._kind}:${r._index}`)).toEqual(["browser:41", "eventlog:7"]);
+    expect(page.total).toBe(2);
   });
 
   it("a building sort page has no rows and carries the sort state", async () => {

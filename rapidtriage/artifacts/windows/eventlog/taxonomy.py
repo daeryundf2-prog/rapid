@@ -6,6 +6,7 @@ import json
 import re
 from collections.abc import Mapping, Sequence
 
+from ....core.command_terms import term_in
 from ....core.eventlog_channels import SCM_PROVIDERS
 from .constants import EVTX_NATIVE_PARSER
 from .provider_identity import (
@@ -422,7 +423,7 @@ SUSPICIOUS_TERMS = (
 def suspicious_terms(data: Mapping[str, object], command_line: str = "") -> list[str]:
     fields = json.dumps(decoded_event_fields(data), ensure_ascii=False, sort_keys=True, default=str)
     haystack = f"{command_line}\n{fields}".lower()
-    return [term for term in SUSPICIOUS_TERMS if term in haystack]
+    return [term for term in SUSPICIOUS_TERMS if term_in(term, haystack)]
 
 
 def event_risk_score(category: str, terms: list[str], has_rule: bool) -> int:

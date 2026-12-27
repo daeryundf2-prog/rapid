@@ -24,7 +24,7 @@ export interface OpenCollectionOptions extends NavigateOptions {
 export interface RouteSlice {
   /** Always equal to `parseHash(location.hash)` once the router is attached. */
   route: Route;
-  /** Replace the whole route (writes the hash). */
+  /** WHY: replaces the whole route but keeps the current `tz` unless `route` names one, so evidence timestamps keep a shared link's zone. */
   navigate: (route: Route, options?: NavigateOptions) => void;
   /** Merge into the current route (writes the hash). Keys set to `undefined` are cleared. */
   patchRoute: (patch: Partial<Route>, options?: NavigateOptions) => void;
@@ -83,15 +83,18 @@ function seedTarget(route: Route): AppState["viewerTarget"] {
 export const createRouteSlice: StateCreator<AppState, [], [], RouteSlice> = (set, get) => ({
   route: currentHashRoute(),
   navigate: (route, options) => {
-    writeHash(route, options?.replace ?? false);
-    applyRoute(get, set, route);
+    const tz = get().route.tz;
+    const next = tz && route.tz === undefined ? { ...route, tz } : route;
+    writeHash(next, options?.replace ?? false);
+    applyRoute(get, set, next);
   },
   patchRoute: (patch, options) => {
     const merged: Route = { ...get().route, ...patch };
     for (const key of Object.keys(patch) as Array<keyof Route>) {
       if (patch[key] === undefined) delete merged[key];
     }
-    get().navigate(merged, options);
+    writeHash(merged, options?.replace ?? false);
+    applyRoute(get, set, merged);
   },
   openCollection: (collection, options = {}) => {
     const current = get().route;

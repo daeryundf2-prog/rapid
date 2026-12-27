@@ -115,8 +115,8 @@ export async function fetchArtifactsPage(
       ...(sortState ? { sort: sortState } : {}),
     };
   }
-  // Types, channels or 특이사항 over every kind: one cross-kind listing (cursor paging).
-  if (types || channels || hasFlagFilter(flags) || q) {
+  // WHY: routes_runs/artifacts.py pages filtered artifacts over 0 / 2+ kinds as one cross-kind listing.
+  if (filter || types || channels || hasFlagFilter(flags) || q) {
     return fetchCrossKindPage(
       runId,
       undefined,
@@ -131,45 +131,9 @@ export async function fetchArtifactsPage(
       q,
     );
   }
-  if (filter) {
-    // All kinds + path filter: per-kind matches from the first window only.
-    const page = await firstFilteredWindow(runId, undefined, filter, offset, limit, signal);
-    return { ...page, elapsedMs: Math.round(now() - started) };
-  }
   const counts = await artifactKindCounts(runId, signal);
   const page = await pageAcrossKinds(runId, counts, offset, limit, signal);
   return { ...page, offset, backend: "file", truncated: false, elapsedMs: Math.round(now() - started) };
-}
-
-async function firstFilteredWindow(
-  runId: string,
-  kinds: string[] | undefined,
-  filter: string,
-  offset: number,
-  limit: number,
-  signal?: AbortSignal,
-): Promise<Omit<RawPage, "elapsedMs">> {
-  const window = await artifactWindow(
-    runId,
-    { kind: kinds, offset: 0, limit, path_contains: filter },
-    signal,
-  );
-  const rows: RawRow[] = [];
-  for (const k of kinds ?? Object.keys(window).sort()) {
-    for (const [i, row] of asRows(window[k]?.artifacts).entries()) rows.push(withLocator(row, k, i));
-  }
-  const flags = pageFlags(Object.values(window));
-  return {
-    rows,
-    total: offset === 0 ? rows.length : null,
-    offset,
-    backend: "file",
-    hasMore: false,
-    truncated: flags.truncated || flags.hasMore,
-    scanned: flags.scanned,
-    unreadableRows: flags.unreadableRows,
-    timeUndecidedRows: flags.timeUndecidedRows,
-  };
 }
 
 /** Concatenate kinds in `counts` order and fetch the [offset, offset+limit) window (one `kind=` request per kind touched). */
@@ -222,7 +186,7 @@ async function fetchArtifactKindsPage(
   if (kinds.length === 0) {
     return { rows: [], total: 0, offset, backend: "file", truncated: false, elapsedMs: 0, kinds };
   }
-  if (types || channels || hasFlagFilter(flags) || textQuery) {
+  if (filter || types || channels || hasFlagFilter(flags) || textQuery) {
     return fetchCrossKindPage(
       runId,
       kinds,
@@ -237,11 +201,6 @@ async function fetchArtifactKindsPage(
       textQuery,
       sort,
     );
-  }
-  if (filter) {
-    // Path filter: one request with every category kind (repeatable kind=), first window only.
-    const page = await firstFilteredWindow(runId, kinds, filter, offset, limit, signal);
-    return { ...page, elapsedMs: Math.round(now() - started), kinds };
   }
   const page = await pageAcrossKinds(runId, counts, offset, limit, signal);
   return {
