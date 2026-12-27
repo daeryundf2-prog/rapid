@@ -15,6 +15,7 @@ import re
 import sqlite3
 from collections import Counter
 from collections.abc import Callable, Collection, Hashable, Iterable, Iterator, Mapping
+from collections.abc import Set as AbstractSet
 from functools import lru_cache
 from typing import NamedTuple
 
@@ -77,18 +78,22 @@ def _artifact_details(data: Mapping[str, object]) -> dict[str, object]:
 
 
 def _artifact_keys(row: sqlite3.Row) -> list[object]:
+    """Each key as a function: the later ones cost more and are seldom asked for."""
     data = json.loads(artifact_row_data_json(row))
     details = _artifact_details(data)
     if row["parser_name"] == _INDICATOR_PARSER:
         raw = details.get("raw") if isinstance(details.get("raw"), Mapping) else {}
-        return [["indicator", row["artifact_type"], raw.get("type"), raw.get("value"), raw.get("rule_id")]]
+        return [lambda: ["indicator", row["artifact_type"], raw.get("type"), raw.get("value"), raw.get("rule_id")]]
     from ..review_carryover.comparison import _without_engine_provenance
 
     locator = data.pop("source_locator", None)
     named = [(locator or {}).get("output_name"), row["artifact_type"], data.get("path"), row["title"]]
-    whole_row = data.get("indexed_row_sha256") or stable_payload_sha256(data)
     # WHY: imports of older versions stored only the varying evidence values of a row, not those its type shares.
-    return [[*named, whole_row], [*named, _without_engine_provenance({"details": details})], [*named, data.get("details")]]
+    return [
+        lambda: [*named, data.get("indexed_row_sha256") or stable_payload_sha256(data)],
+        lambda: [*named, _without_engine_provenance({"details": details})],
+        lambda: [*named, data.get("details")],
+    ]
 
 
 def _file_keys(row: sqlite3.Row) -> list[object]:
@@ -116,9 +121,13 @@ def _event_keys(row: sqlite3.Row) -> list[object]:
 _KEYS: dict[str, Callable[[sqlite3.Row], list[object]]] = {
     "file_record": _file_keys, "indexed_document": _document_keys, "artifact": _artifact_keys, "event": _event_keys,
 }
+_KEY_LEVELS = {"file_record": 2, "indexed_document": 2, "artifact": 3, "event": 2}
 
 
-def _rows(connection: sqlite3.Connection, table: str, source_id: int, artifact_types: set[str]) -> Iterator[sqlite3.Row]:
+def _rows(
+    connection: sqlite3.Connection, table: str, source_id: int, artifact_types: set[str], titles: Collection[str] | None = None
+) -> Iterator[sqlite3.Row]:
+    """The rows of an import; of artifacts those of ``artifact_types``, and of ``titles`` besides the indicators."""
     where, params = "r.evidence_source_id = ?", [source_id]
     columns = "r.*"
     join = ""
@@ -126,6 +135,9 @@ def _rows(connection: sqlite3.Connection, table: str, source_id: int, artifact_t
         columns = f"r.id, r.evidence_source_id, r.artifact_type, r.parser_name, r.title, {artifact_data_select_sql(connection, 'r')}"
         where += f" AND r.artifact_type IN ({', '.join('?' for _ in artifact_types)})"
         params.extend(sorted(artifact_types))  # type: ignore[arg-type]
+        if titles is not None:
+            where += " AND (r.parser_name = ? OR r.title IN (SELECT value FROM json_each(?)))"
+            params.extend([_INDICATOR_PARSER, json.dumps(sorted(titles))])  # type: ignore[list-item]
     elif table in ("indexed_document", "event"):
         columns = "r.*, COALESCE(f.path, '') AS file_path, COALESCE(f.normalized_path, '') AS file_key"
         join = " LEFT JOIN file_record f ON f.id = r.file_record_id"
@@ -190,34 +202,44 @@ def follow_rows(
     folders = {source: _folder_texts(connection, source) for source in (previous, current)}
     moved = folders[previous] != folders[current]
 
-    def digests_of(row: sqlite3.Row) -> list[str]:
+    def digest_of(row: sqlite3.Row, level: int) -> str | None:
+        keys = keys_of(row)
+        if level >= len(keys):
+            return None
+        key = keys[level]
         # WHY: provenance: the files taken out of an image lie in the output folder, whose path changes when the folder is moved.
         texts = folders[row["evidence_source_id"]] if moved else ()
-        return [stable_payload_sha256([level, _without_folder(key, texts)]) for level, key in enumerate(keys_of(row))]
+        return stable_payload_sha256([level, _without_folder(key() if callable(key) else key, texts)])
 
-    digests = {
-        int(row["id"]): digests_of(row) for row in _rows(connection, table, previous, artifact_types) if int(row["id"]) in targets
-    }
-    wanted = {digest for row_digests in digests.values() for digest in row_digests}
+    marked = [row for row in _rows(connection, table, previous, artifact_types) if int(row["id"]) in targets]
+    # WHY: provenance: a title or a path can name the folder of the run, so after a move the rows are not chosen by them.
+    chosen = table == "artifact" and not moved
+    titles = {row["title"] for row in marked} if chosen else None
+    paths = _written_paths(json.loads(artifact_row_data_json(row)).get("path") for row in marked) if chosen else None
 
-    def holders(source_id: int) -> dict[str, list[int]]:
-        found: dict[str, list[int]] = {}
-        for row in _rows(connection, table, source_id, artifact_types):
-            for digest in digests_of(row):
-                if digest in wanted:
-                    found.setdefault(digest, []).append(int(row["id"]))
-        return found
+    def holders(source_id: int, level: int, wanted: Collection[str | None]) -> dict[str, list[int]]:
+        held: dict[str, list[int]] = {}
+        for row in _rows(connection, table, source_id, artifact_types, titles):
+            if paths is not None and row["parser_name"] != _INDICATOR_PARSER and not _names_a_path(artifact_row_data_json(row), paths):
+                continue
+            digest = digest_of(row, level)
+            if digest is not None and digest in wanted:
+                held.setdefault(digest, []).append(int(row["id"]))
+        return held
 
-    before, after = holders(previous), holders(current)
     found: dict[int, int] = {}
-    for row_id, row_digests in digests.items():
-        for digest in row_digests:
+    for level in range(_KEY_LEVELS[table]):
+        digests = {int(row["id"]): digest for row in marked if int(row["id"]) not in found and (digest := digest_of(row, level)) is not None}
+        if not digests:
+            continue
+        wanted = set(digests.values())
+        before, after = holders(previous, level, wanted), holders(current, level, wanted)
+        for row_id, digest in digests.items():
             old, new = before[digest], after.get(digest, [])
             if new and len(old) == len(new):
                 found[row_id] = new[old.index(row_id)]
-                break
-    if table == "artifact" and len(found) < len(digests):
-        rest = {row_id for row_id in digests if row_id not in found}
+    if table == "artifact" and len(found) < len(marked):
+        rest = {int(row["id"]) for row in marked} - found.keys()
         found.update(_follow_reread_rows(connection, rest, previous, current, artifact_types))
     return found
 
@@ -271,11 +293,30 @@ def _is_empty(value: object) -> bool:
     return value is None or value == "" or value == []
 
 
-def _record(row: sqlite3.Row, groups: Collection[_Group] | None = None) -> _Record | None:
+_PATH_MEMBER = re.compile(r'"path":\s*("(?:[^"\\]|\\.)*")')
+
+
+def _written_paths(paths: Iterable[object]) -> set[str] | None:
+    """``paths`` as the JSON text of a row writes them; ``None`` when a row has no text there."""
+    known = set(paths)
+    if not all(isinstance(path, str) and path != "None" for path in known):
+        return None
+    return {json.dumps(path, ensure_ascii=ascii_only) for path in known for ascii_only in (True, False)}
+
+
+def _names_a_path(text: str, paths: AbstractSet[str]) -> bool:
+    # WHY: reading the JSON of every row takes most of the time, and few rows are of a file that is asked for.
+    return not paths.isdisjoint(_PATH_MEMBER.findall(text))
+
+
+def _record(row: sqlite3.Row, groups: Collection[_Group] | None = None, paths: AbstractSet[str] | None = None) -> _Record | None:
     """The record of an artifact row; ``None`` for a row outside ``groups``, whose values are not read."""
     from ..review_carryover.comparison import _without_engine_provenance
 
-    data = json.loads(artifact_row_data_json(row))
+    text = artifact_row_data_json(row)
+    if paths is not None and not _names_a_path(text, paths):
+        return None
+    data = json.loads(text)
     output = (data.get("source_locator") or {}).get("output_name")
     group = (str(output), str(row["artifact_type"]), str(data.get("path")))
     if row["parser_name"] == _INDICATOR_PARSER or (groups is not None and group not in groups):
@@ -338,8 +379,9 @@ def _candidates(
         by_value.setdefault(record.group, {}).setdefault(field, {}).setdefault(value, []).append(row_id)
     found: dict[int, dict[int, _Record]] = {row_id: {} for row_id in wanted}
     rows: Counter[_Group] = Counter()
+    paths = _written_paths(path for _output, _type, path in by_value)
     for row in _rows(connection, "artifact", source_id, artifact_types):
-        record = _record(row, by_value)
+        record = _record(row, by_value, paths)
         if record is None:
             continue
         rows[record.group] += 1
