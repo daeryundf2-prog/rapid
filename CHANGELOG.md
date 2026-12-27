@@ -1068,6 +1068,15 @@
 
 ### Fixed
 
+- Every report format, also the hash list and the summary, says beside an item that its file could not be copied in
+  full from the evidence, with the listed size. This holds for records and archive members in such a file too.
+- `report-numbers` no longer fails an unedited report because a download, a synced file or a mail attachment has
+  another size than the file its record is in. The count of bookmarks has one name, `북마크한 항목 수`; reports with
+  the earlier name are still read.
+- Documents of 0 bytes are listed also when a run reads one folder of an image (seizure mode), and are counted as
+  such instead of as possible scans.
+- A run time slot of a Prefetch file that holds no readable time is named in its place in the report and the list,
+  and the states of logon sessions and event records are shown in Korean.
 - What is not known is no longer shown as known. Event records of a log with a damaged file signature are
   `활성 여부 미상` in the timeline and the report, not recovered or inactive records. The viewer shows a file
   with a very long path with the times of the evidence, not with the time its copy was recovered. A deleted
