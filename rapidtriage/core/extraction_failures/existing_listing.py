@@ -107,6 +107,25 @@ def folder_times(root: Path, folder: Path) -> tuple[str | None, str | None]:
     return (_folders_of(root) or {}).get(normalize_relative_key(folder.relative_to(root).as_posix()), (None, None))
 
 
+def renamed_outputs(root: Path) -> dict[str, str] | None:
+    """Casefolded volume path of each file and folder the extraction ``root`` wrote under another name, with that
+    path below ``root``; ``None`` when no log was written."""
+    path = existing_log_path(root.parent)
+    if not is_extraction_root(root) or not path.is_file():
+        return None
+    written = path.stat()
+    return _renamed_outputs(path, (written.st_mtime_ns, written.st_ino))
+
+
+@lru_cache(maxsize=1)
+def _renamed_outputs(path: Path, _version: tuple[int, int]) -> dict[str, str] | None:
+    with path.open("rb") as log:
+        if json.loads(log.readline() or b"{}").get("log") != EXISTING_FILE_LOG_VERSION:
+            return None
+        rows = (json.loads(line) for line in log)
+        return {str(row["source_path"]).casefold(): row["output_path"] for row in rows if row.get("source_path", row["output_path"]) != row["output_path"]}
+
+
 def _folders_of(root: Path) -> dict[str, tuple[str | None, str | None]] | None:
     path = existing_log_path(root.parent)
     if not is_extraction_root(root) or not path.is_file():

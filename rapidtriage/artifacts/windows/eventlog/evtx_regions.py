@@ -45,13 +45,18 @@ def iter_evtx_record_candidates(
         if offset < 0:
             return
         declared_size = read_u32(blob, offset + 4)
-        available_size = len(blob) - offset
+        # WHY: Record format: a record lies inside one 64 KiB chunk; the bytes behind that slot are another chunk's.
+        slot_end = offset + EVTX_CHUNK_SIZE - (offset - EVTX_FILE_HEADER_SIZE) % EVTX_CHUNK_SIZE
+        limit = min(scan_end, slot_end) if offset >= EVTX_FILE_HEADER_SIZE else scan_end
+        available_size = limit - offset
         if declared_size < EVTX_RECORD_HEADER_SIZE:
             reason, preview_size = "declared-size-too-small", 4096
         elif declared_size > MAX_NATIVE_EVTX_RECORD_SIZE:
             reason, preview_size = "declared-size-too-large", 4096
         elif offset + declared_size > len(blob):
             reason, preview_size = "record-extends-past-eof", min(declared_size, 4096)
+        elif offset + declared_size > limit:
+            reason, preview_size = "record-extends-past-chunk", min(declared_size, 4096)
         else:
             yield NativeEvtxRecordCandidate(
                 offset, declared_size, blob[offset : offset + declared_size], True, "record-size-plausible", available_size
@@ -59,7 +64,7 @@ def iter_evtx_record_candidates(
             offset += declared_size
             continue
         yield NativeEvtxRecordCandidate(
-            offset, declared_size, blob[offset : offset + preview_size], False, reason, available_size
+            offset, declared_size, blob[offset : min(limit, offset + preview_size)], False, reason, available_size
         )
         offset += len(EVTX_RECORD_MAGIC)
 
@@ -91,7 +96,8 @@ def native_evtx_file_header(blob: bytes | mmap.mmap) -> dict[str, object]:
         "minor_version": read_u16(blob, 36),
         "major_version": read_u16(blob, 38),
         "header_block_size": read_u16(blob, 40),
-        "chunk_count": read_u16(blob, 42),
+        # WHY: Record format (libevtx, "File header"): the chunk count has 4 bytes.
+        "chunk_count": read_u32(blob, 42),
         "header_flags": read_u32(blob, 120),
         "header_checksum": checksum,
         "header_checksum_present": checksum != 0,
@@ -137,7 +143,8 @@ def native_evtx_chunk_integrity(chunk_blob: bytes, header: Mapping[str, object])
     free_space_offset = int(header.get("free_space_offset") or 0)
     first_record_id = int(header.get("first_event_record_identifier") or 0)
     last_record_id = int(header.get("last_event_record_identifier") or 0)
-    header_size_plausible = header_size in {0, EVTX_CHUNK_HEADER_SIZE}
+    # WHY: Record format (libevtx, "Chunk header"): the field holds 128, the header without its string and template tables.
+    header_size_plausible = header_size in {0, 128, EVTX_CHUNK_HEADER_SIZE}
     offsets_plausible = (
         free_space_offset == 0
         or EVTX_CHUNK_HEADER_SIZE <= free_space_offset <= len(chunk_blob) <= EVTX_CHUNK_SIZE

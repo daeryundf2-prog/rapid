@@ -1545,7 +1545,7 @@ class RapidTriageMobileExportTests(unittest.TestCase):
             self.assertIn("Manifest.db domain/fileID mapping", ios_gate["satisfied_checks"])
             self.assertIn("iOS backup scope/file profile", ios_gate["satisfied_checks"])
             self.assertIn("encrypted backup authority gate", ios_gate["satisfied_checks"])
-            self.assertIn("app database schema detection", ios_gate["satisfied_checks"])
+            self.assertNotIn("app database schema detection", ios_gate["satisfied_checks"])
             self.assertIn("deleted-record limitation warning", ios_gate["satisfied_checks"])
             self.assertIn("iOS backup parser manifest", ios_gate["satisfied_checks"])
             self.assertIn("iOS backup source locator", ios_gate["satisfied_checks"])

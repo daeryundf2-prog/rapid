@@ -76,8 +76,12 @@ def parse_mft_attributes(record_blob: bytes, first_attribute_offset: int, used_s
             attribute_list_entries.extend(list(parsed["attribute_list"].get("entries") or []))
         elif parsed["attribute_type"] == 0x30 and isinstance(parsed.get("file_name"), Mapping):
             file_name_entries.append(dict(parsed["file_name"]))
+            if parsed["file_name"]["name_length"] and not parsed["file_name"]["file_name"]:
+                warnings.append(f"file-name-overruns-value:{offset}")
         elif parsed["attribute_type"] == 0x80 and isinstance(parsed.get("data"), Mapping):
             data_attributes.append(dict(parsed["data"]))
+        if parsed.get("resident_metadata", {}).get("value_outside_content"):
+            warnings.append(f"resident-value-outside-content:{offset}")
         offset += align8(length)
         seen += 1
     if seen >= 256:
@@ -153,11 +157,15 @@ def parse_mft_attribute(attribute_blob: bytes, record_relative_offset: int) -> d
 
     value_length = int_from(attribute_blob, 16, 4)
     value_offset = int_from(attribute_blob, 20, 2)
-    value = attribute_blob[value_offset : value_offset + value_length] if value_offset + value_length <= len(attribute_blob) else b""
+    # WHY: Record format: the value lies behind the 24-byte header of a resident attribute and behind its name.
+    content_start = max(24, name_offset + name_length * 2) if name_length else 24
+    outside = value_length > 0 and not content_start <= value_offset <= len(attribute_blob) - value_length
+    value = b"" if outside else attribute_blob[value_offset : value_offset + value_length]
     parsed["resident_metadata"] = {
         "value_length": value_length,
         "value_offset": value_offset,
         "indexed_flag": int_from(attribute_blob, 22, 1),
+        **({"value_outside_content": True} if outside else {}),
     }
     if attribute_type == 0x10:
         parsed["standard_information"] = parse_standard_information(value)

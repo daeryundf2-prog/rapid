@@ -1,12 +1,14 @@
 from __future__ import annotations
 
 import json
+import os
 import tempfile
 import unittest
 from pathlib import Path
 from unittest.mock import patch
 
 from rapidtriage.cli import main
+from rapidtriage.core import extract_zip
 from rapidtriage.core.extract import ExtractError, run_extract
 
 
@@ -68,6 +70,19 @@ class RapidTriageExtractContractTests(unittest.TestCase):
                 with self.assertRaisesRegex(OSError, "output failed"):
                     run_extract(root / "files.json", out, payload=payload, overwrite=True)
             self.assertEqual(sorted(p.name for p in out.iterdir()), ["a.bin", "b.bin", "c.bin"])
+
+    def test_zip_member_names_of_two_undecodable_names_differ(self) -> None:
+        # Two Linux names with undecodable bytes that read the same as plain text, and a file really called that.
+        names = [os.fsdecode(b"\x80%udc81.txt"), os.fsdecode(b"%udc80\x81.txt"), "%udc80%udc81.txt", "%udc80%udc81.txt_"]
+        written: dict[str, str] = {}
+        with (
+            tempfile.TemporaryDirectory() as tmp,
+            patch.object(extract_zip, "_read_manifest", return_value=(b"{}", dict.fromkeys(names, (1, "0" * 64)))),
+            patch.object(extract_zip, "_write_verified_member", lambda _zip, _folder, name, _size, _sha, member: written.update({name: member})),
+        ):
+            extract_zip.verified_extract_zip(Path(tmp).resolve() / "x", max_bytes=10**6)
+        self.assertEqual(len(set(written.values())), 4)
+        self.assertEqual([written[name] for name in names[2:]], names[2:])
 
     def test_extract_rejects_absolute_source_outside_declared_root(self) -> None:
         with tempfile.TemporaryDirectory() as tmp_dir:

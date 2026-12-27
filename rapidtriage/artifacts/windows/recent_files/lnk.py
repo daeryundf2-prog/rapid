@@ -35,7 +35,6 @@ from .values import (
     decode_lnk_ansi_exact,
     extract_windows_paths,
     filetime_100ns_fields,
-    first_non_empty,
     format_guid_le,
     read_c_string,
     read_u16,
@@ -72,16 +71,22 @@ def parse_lnk_metadata(path: Path, artifact_type: str = "recent-shortcut") -> di
 
 def resolve_lnk_target_path(
     link_info: Mapping[str, object],
-    string_data: Mapping[str, str],
+    relative_path: str,
     id_list_path: str,
     environment_target: str,
     link_flag_names: Sequence[str],
-    embedded_paths: Sequence[str],
 ) -> tuple[str, str]:
-    """The link's target path and the structure it was read from (``""`` when none names one)."""
+    """The link's target path and the structure it was read from (``""`` when none names one).
+
+    A path found only by scanning the bytes (``embedded_paths``) can be the icon, the working folder or an argument."""
+    link_info_path = str(link_info.get("full_path") or "")
+    link_info_source = f"link-info:{link_info.get('full_path_source', '')}"
     # WHY: format: an ID list that starts at a drive is the absolute path; RELATIVE_PATH only means something from the link's
-    # own folder and stays in ``relative_path``.
-    target_path = first_non_empty(link_info.get("full_path"), id_list_path, string_data.get("relative_path"))
+    # own folder and stays in ``relative_path``. The suffix of a LinkInfo whose base path is lost is only a part of the path.
+    candidates = [(link_info_path, link_info_source), (id_list_path, "link-target-id-list"), (relative_path, "string-data:relative-path")]
+    if link_info.get("full_path_source") == "common-path-suffix-only":
+        candidates[:2] = reversed(candidates[:2])
+    target_path, source = next(((path, source) for path, source in candidates if path), ("", ""))
     # WHY: The MS-SHLLINK specification (§§2.1.1, 2.5.4) identifies the stored target.
     # A path scan can pick the working directory, and expanding variables would use the analyst's host.
     if (
@@ -91,15 +96,7 @@ def resolve_lnk_target_path(
         and (not target_path or "PreferEnvironmentPath" in link_flag_names)
     ):
         return environment_target, "extra-data:environment-variable"
-    if link_info.get("full_path"):
-        return target_path, f"link-info:{link_info.get('full_path_source', '')}"
-    if id_list_path:
-        return target_path, "link-target-id-list"
-    if string_data.get("relative_path"):
-        return target_path, "string-data:relative-path"
-    if embedded_paths:
-        return embedded_paths[0], "embedded-path-string-scan"
-    return target_path, ""
+    return target_path, source
 
 
 def parse_lnk_metadata_from_bytes(data: bytes) -> dict[str, object]:
@@ -125,12 +122,16 @@ def parse_lnk_metadata_from_bytes(data: bytes) -> dict[str, object]:
         for block in extra_data_blocks
         if isinstance(block.get("property_store_data"), dict)
     ]
-    id_list_path = lnk_id_list_path(data, link_flags)
+    id_list_path, id_list_complete = lnk_id_list_path(data, link_flags)
     environment_target = next(
         (str(block["environment_target"]) for block in extra_data_blocks if block.get("environment_target")), ""
     )
     target_path, target_path_source = resolve_lnk_target_path(
-        link_info, string_data, id_list_path, environment_target, link_flag_names, embedded_paths
+        link_info,
+        "" if "relative_path" in truncated_strings else string_data.get("relative_path", ""),
+        id_list_path if id_list_complete else "",
+        environment_target,
+        link_flag_names,
     )
     paths = sorted({item for item in [target_path, *embedded_paths] if item})
     created_filetime = read_u64(data, 0x1C)
@@ -167,6 +168,7 @@ def parse_lnk_metadata_from_bytes(data: bytes) -> dict[str, object]:
         "link_flag_names": link_flag_names,
         "file_attributes": file_attributes,
         "file_attribute_names": flag_names(file_attributes, LNK_FILE_ATTRIBUTE_NAMES),
+        "target_is_directory": bool(file_attributes & 0x10),
         "target_created_at": created_at,
         "target_accessed_at": accessed_at,
         "target_modified_at": modified_at,
@@ -179,6 +181,7 @@ def parse_lnk_metadata_from_bytes(data: bytes) -> dict[str, object]:
         "hot_key": read_u16(data, 0x40),
         "target_path": target_path,
         "target_path_source": target_path_source,
+        **({} if id_list_complete else {"id_list_partial_path": id_list_path}),
         "volume_serial_number": link_info.get("volume_serial_number", ""),
         "drive_type": link_info.get("drive_type", ""),
         "drive_type_name": link_info.get("drive_type_name", ""),
@@ -253,19 +256,20 @@ def parse_lnk_metadata_from_bytes(data: bytes) -> dict[str, object]:
     }
 
 
-def lnk_id_list_path(data: bytes, link_flags: int) -> str:
-    """Absolute target path rebuilt from the LinkTargetIDList (drive volume item + file entries).
+def lnk_id_list_path(data: bytes, link_flags: int) -> tuple[str, bool]:
+    """``(absolute target path, whether the list was read to its end)`` from the LinkTargetIDList
+    (drive volume item + file entries).
 
-    Used when LinkInfo is absent. Returns ``""`` unless the list starts at a drive letter and
+    Used when LinkInfo is absent. The path is ``""`` unless the list starts at a drive letter and
     every following item is a file-system entry with a decodable name.
     """
     if not (link_flags & 0x00000001) or len(data) < LNK_HEADER_SIZE + 2:
-        return ""
+        return "", True
     from ..shellbags import decode_shell_item_entry
 
     end = LNK_HEADER_SIZE + 2 + read_u16(data, LNK_HEADER_SIZE)
     if end > len(data):
-        return ""
+        return "", True
     offset = LNK_HEADER_SIZE + 2
     parts: list[str] = []
     while offset + 2 <= end and len(parts) < MAX_LNK_SHELL_ITEMS:
@@ -273,7 +277,7 @@ def lnk_id_list_path(data: bytes, link_flags: int) -> str:
         if size == 0:
             break
         if size < 3 or offset + size > end:
-            return ""
+            return "", True
         entry = decode_shell_item_entry(data[offset : offset + size])
         kind = str(entry.get("item_kind") or "")
         name = str(entry.get("name") or "")
@@ -282,15 +286,16 @@ def lnk_id_list_path(data: bytes, link_flags: int) -> str:
             if kind == "root":
                 continue  # "My Computer" root before the drive
             if kind != "volume" or not re.fullmatch(r"[A-Za-z]:\\", name):
-                return ""
+                return "", True
             parts.append(name)
             continue
         if kind not in {"file", "directory"} or not name or name.startswith("<") or re.search(r"[\x00-\x1f]", name):
-            return ""
+            return "", True
         parts.append(name)
     if len(parts) < 2:
-        return ""
-    return parts[0] + "\\".join(parts[1:])
+        return "", True
+    more = offset + 2 <= end and read_u16(data, offset) != 0
+    return parts[0] + "\\".join(parts[1:]), not more
 
 
 def parse_lnk_shell_item_metadata(data: bytes, link_flags: int) -> dict[str, object]:
@@ -324,8 +329,9 @@ def parse_lnk_shell_item_metadata(data: bytes, link_flags: int) -> dict[str, obj
             }
         )
         item_offset += item_size
+    more = item_offset + 2 <= end and read_u16(data, item_offset) != 0
     return {
-        "parse_status": "parsed",
+        "parse_status": "item-limit-reached" if more else "parsed",
         "declared_size": id_list_size,
         "item_count": len(items),
         "items": items,

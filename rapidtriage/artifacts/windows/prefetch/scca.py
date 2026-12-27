@@ -47,8 +47,10 @@ def prefetch_header_hints(path: Path, budget: MamRunBudget = MAM_RUN_BUDGET) -> 
 
 def prefetch_run_hints(decoded: Mapping[str, object]) -> dict[str, object]:
     """Run count, run times and the numbered ``run_time_<n>`` fields of the file row."""
+    # One element per slot of the file, ``""`` for a slot without a readable time: only slot 1 is the last run.
     run_times = list(decoded["run_times"])
     run_times_100ns = list(decoded["run_times_100ns"])
+    filetimes = list(decoded["run_filetimes"])
     hints: dict[str, object] = {
         "run_count": decoded["run_count"],
         "run_count_offset": decoded["run_count_offset"],
@@ -57,11 +59,17 @@ def prefetch_run_hints(decoded: Mapping[str, object]) -> dict[str, object]:
         "file_information_layout": decoded["file_information_layout"],
         "last_run_times": run_times,
         "last_run_times_100ns": run_times_100ns,
-        "last_run_filetimes": list(decoded["run_filetimes"]),
+        "last_run_filetimes": filetimes,
         "last_run_at": run_times[0] if run_times else "",
         "last_run_at_100ns": run_times_100ns[0] if run_times_100ns else "",
     }
+    if not all(run_times):
+        hints["last_run_time_slot_status"] = [
+            "decoded" if text else "unreadable" if raw else "empty" for text, raw in zip(run_times, filetimes)
+        ]
     for index, value in enumerate(run_times[:8], start=1):
+        if not value:
+            continue
         hints[f"run_time_{index}"] = value
         hints[f"run_time_{index}_100ns"] = run_times_100ns[index - 1]
     return hints
@@ -74,6 +82,7 @@ def prefetch_referenced_files(file_metrics: Sequence[Mapping[str, object]]) -> l
     return [
         {
             "path": item["path"],
+            "load_order_index": item["index"],
             **({"mft_entry": item["mft_entry"], "mft_sequence": item["mft_sequence"]} if "mft_entry" in item else {}),
             "flags": item["flags"],
             "trace_chain_count": item["trace_chain_count"],
@@ -102,7 +111,7 @@ def prefetch_blob_hints(blob: bytes, budget: MamRunBudget = MAM_RUN_BUDGET) -> d
         "prefetch_version_metadata": version_metadata,
         "declared_file_size": 0,
         "header_executable_name": "",
-        "run_count": 0,
+        "run_count": None,
         "last_run_at": "",
         "last_run_times": [],
         "last_run_times_100ns": [],
@@ -145,6 +154,7 @@ def prefetch_blob_hints(blob: bytes, budget: MamRunBudget = MAM_RUN_BUDGET) -> d
             "available_bytes": len(parse_blob),
             "required_structure": required_basis,
             "space": "decompressed-scca" if decompressed else "file",
+            **prefetch_partial_fields(parse_blob, prefetch_version),
         }
         return hints
     hints["declared_file_size"] = read_u32(parse_blob, 0x0C)
@@ -187,6 +197,7 @@ def prefetch_blob_hints(blob: bytes, budget: MamRunBudget = MAM_RUN_BUDGET) -> d
     hints["referenced_paths_all"] = referenced_paths
     if decoded["referenced_path_source"] == "file-metrics-filename-strings":
         hints["referenced_source_offsets_all"] = [int(item["source_offset"]) for item in decoded["file_metrics"]]
+        hints["referenced_metric_indexes_all"] = [int(item["index"]) for item in decoded["file_metrics"]]
     hints["referenced_paths"] = list(referenced_paths)
     cap_list_field(hints, "referenced_paths", MAX_REFERENCED_PATHS)
     hints["referenced_path_count"] = len(referenced_paths)
@@ -207,8 +218,8 @@ def prefetch_blob_hints(blob: bytes, budget: MamRunBudget = MAM_RUN_BUDGET) -> d
         prefetch_version=prefetch_version,
         blob_size=len(parse_blob),
         declared_file_size=int(hints["declared_file_size"]),
-        run_count=int(hints["run_count"]),
-        run_times=list(hints["last_run_times"]),
+        run_count=int(hints["run_count"] or 0),
+        run_times=[value for value in hints["last_run_times"] if value],
         referenced_paths=referenced_paths,
         volume_candidates=volume_candidates,
         compression_probe=compression_probe,
@@ -219,7 +230,13 @@ def prefetch_blob_hints(blob: bytes, budget: MamRunBudget = MAM_RUN_BUDGET) -> d
     checks["full_file_metrics_decoded"] = bool(
         decoded["file_metrics_count"] and decoded["file_metrics_decoded_count"] == decoded["file_metrics_count"]
     )
-    checks["full_volume_table_decoded"] = decoded["volume_information_status"] == "decoded"
+    checks["last_run_times_parseable"] = "unreadable" not in hints.get("last_run_time_slot_status", ())
+    checks["full_volume_table_decoded"] = decoded["volume_information_status"] == "decoded" and all(
+        volume["directory_table_status"] in ("decoded", "not-declared")
+        and not volume["directory_strings_truncated"]
+        and "file_reference_status" not in volume
+        for volume in decoded["volumes"]
+    )
     checks["trace_chains_counted"] = decoded["trace_chain_status"] == "counted"
     hints["prefetch_validation_checks"] = checks
     hints["parser_confidence"] = "medium" if version_metadata["supported_common_layout"] else "low"
@@ -243,17 +260,44 @@ def prefetch_required_structure(blob: bytes, version: int) -> tuple[int, str]:
     return end, f"file-header+v{version}-file-information-{end - PREFETCH_HEADER_SIZE}-bytes"
 
 
+def prefetch_partial_fields(blob: bytes, version: int) -> dict[str, object]:
+    """Header and run fields of a cut stream: those whose bytes are all there, with offset, and the names of the others."""
+    spans = [("header_executable_name", 0x10, 60), ("header_prefetch_hash", 0x4C, 4)]
+    if layout := PREFETCH_VERSION_LAYOUTS.get(version):
+        # WHY: Record format: Windows 10 moved the run count; only the file metrics offset tells where it is.
+        count_offset = PREFETCH_V30_RUN_COUNT_BY_METRICS_OFFSET.get(read_u32(blob, 0x54)) if version in (30, 31) else layout["run_count_offset"]
+        spans.append(("run_count", int(count_offset or len(blob)), 4))
+        spans += [(f"run_time_{slot + 1}", int(layout["last_run_time_offset"]) + slot * 8, 8) for slot in range(int(layout["last_run_time_slots"]))]
+    observed: list[dict[str, object]] = []
+    missing: list[str] = []
+    for name, offset, size in spans:
+        if offset + size > len(blob):
+            missing.append(name)
+        elif name == "header_executable_name":
+            observed.append({"field": name, "offset": offset, "value": _header_name(blob)})
+        elif name == "header_prefetch_hash":
+            observed.append({"field": name, "offset": offset, "value": f"{read_u32(blob, offset):08X}"})
+        elif name == "run_count":
+            observed.append({"field": name, "offset": offset, "value": read_u32(blob, offset)})
+        elif filetime := read_u64(blob, offset):
+            observed.append({"field": name, "offset": offset, "value": filetime_to_iso(filetime), "filetime": filetime})
+    return {"observed_fields": observed, "missing_fields": missing}
+
+
+def _header_name(blob: bytes) -> str:
+    return blob[0x10:0x4C].decode("utf-16le", errors="replace").split("\x00", 1)[0].strip()
+
+
 def decode_run_times(filetimes: Sequence[int]) -> tuple[list[str], list[str]]:
-    """ISO texts of the run FILETIMEs that decode, at both precisions."""
+    """ISO text of each run FILETIME at both precisions, ``""`` for one that is no time."""
     # Microsecond ISO text plus the 7-digit sibling of the same slot: two runs 600 ns apart
     # keep distinct times through the timeline (D19-8).
     run_times: list[str] = []
     run_times_100ns: list[str] = []
     for value in filetimes:
         text = filetime_to_iso(value)
-        if text:
-            run_times.append(text)
-            run_times_100ns.append(filetime_to_iso_7(value) or "")
+        run_times.append(text)
+        run_times_100ns.append((filetime_to_iso_7(value) or "") if text else "")
     return run_times, run_times_100ns
 
 
@@ -389,13 +433,12 @@ def decode_scca_structure(blob: bytes, version: int) -> dict[str, object]:
     filename_offset = read_u32(blob, 0x64)
     filename_size = read_u32(blob, 0x68)
 
-    raw_name = blob[0x10:0x4C].decode("utf-16le", errors="replace")
-    header_name = raw_name.split("\x00", 1)[0].strip()
+    header_name = _header_name(blob)
     result: dict[str, object] = {
         "header_executable_name": header_name,
         "header_executable_name_may_be_truncated": len(header_name) >= PREFETCH_HEADER_NAME_CHARS,
         "header_prefetch_hash": f"{read_u32(blob, 0x4C):08X}" if len(blob) >= 0x50 else "",
-        "run_count": 0,
+        "run_count": None,
         "run_count_offset": None,
         "run_count_layout_rule": "unsupported-version",
         "run_count_cross_check": {},
@@ -421,10 +464,12 @@ def decode_scca_structure(blob: bytes, version: int) -> dict[str, object]:
     run_slots = int(layout["last_run_time_slots"])
     run_time_offset = int(layout["last_run_time_offset"])
     filetimes = [read_u64(blob, run_time_offset + index * 8) for index in range(run_slots)]
-    nonzero_filetimes = [value for value in filetimes if value]
-    result["run_filetimes"] = nonzero_filetimes
-    result["run_times"], result["run_times_100ns"] = decode_run_times(nonzero_filetimes)
-    result.update(decode_run_count(blob, version, layout, metrics_offset, len(nonzero_filetimes)))
+    used_filetimes = [value for value in filetimes if value]
+    while filetimes and not filetimes[-1]:
+        filetimes.pop()
+    result["run_filetimes"] = filetimes
+    result["run_times"], result["run_times_100ns"] = decode_run_times(filetimes)
+    result.update(decode_run_count(blob, version, layout, metrics_offset, len(used_filetimes)))
 
     # Filename strings, in file-metrics (load) order. Each metrics entry names
     # its string by (offset, character count) inside the filename section.
@@ -485,26 +530,34 @@ def decode_prefetch_volume(
     if device_chars and device_start + device_chars * 2 <= section_end:
         device_path = blob[device_start : device_start + device_chars * 2].decode("utf-16le", errors="replace")
     directories: list[str] = []
+    partial: dict[str, object] = {}
     cursor = section_offset + directory_offset
     table_start = cursor
     table_status = "decoded" if directory_offset and directory_count else "not-declared"
     if claimed is not None and directory_offset and any(start <= cursor < end for start, end in claimed):
         table_status = "overlapping-table-rejected"
     elif directory_offset:
+        table_unread_offset = None
         for _ in range(min(directory_count, MAX_PREFETCH_DIRECTORY_STRINGS)):
-            if cursor + 2 > section_end:
+            length = read_u16(blob, cursor) if cursor + 2 <= section_end else 0
+            if cursor + 2 + length * 2 > section_end:
+                table_unread_offset = cursor
                 break
-            length = read_u16(blob, cursor)
             cursor += 2
-            if cursor + length * 2 > section_end:
-                break
             directories.append(blob[cursor : cursor + length * 2].decode("utf-16le", errors="replace"))
             cursor += (length + 1) * 2
         if claimed is not None and cursor > table_start:
             claimed.append((table_start, cursor))
-    file_reference_count = 0
+        if table_unread_offset is not None:
+            table_status = "partial"
+            partial["directory_table_unread_offset"] = table_unread_offset
+    file_reference_count: int | None = 0
     if file_reference_offset and file_reference_size >= 8:
-        file_reference_count = read_u32(blob, section_offset + file_reference_offset + 4)
+        if section_offset + file_reference_offset + file_reference_size <= section_end:
+            file_reference_count = read_u32(blob, section_offset + file_reference_offset + 4)
+        else:
+            file_reference_count = None
+            partial["file_reference_status"] = "declared-out-of-bounds"
     return {
         "volume_index": index,
         "volume_device_path": device_path,
@@ -517,6 +570,7 @@ def decode_prefetch_volume(
         "directory_strings_truncated": directory_count > MAX_PREFETCH_DIRECTORY_STRINGS and table_status == "decoded",
         "directory_table_status": table_status,
         "file_reference_count": file_reference_count,
+        **partial,
         "source": "volume_information_section",
         "source_offset": base,
     }
@@ -528,8 +582,9 @@ def prefetch_volume_candidates_from_table(
     candidates = []
     for volume in volumes:
         device_path = str(volume.get("volume_device_path") or "")
-        upper = device_path.upper()
-        samples = [path for path in referenced_paths if upper and path.upper().startswith(upper)]
+        # The separator keeps ``HarddiskVolume10`` out of the files of ``HarddiskVolume1``.
+        prefix = device_path.upper().rstrip("\\") + "\\"
+        samples = [path for path in referenced_paths if len(prefix) > 1 and (path.upper() + "\\").startswith(prefix)]
         candidates.append(
             {
                 "volume_device_path": device_path,

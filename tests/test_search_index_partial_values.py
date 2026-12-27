@@ -69,3 +69,41 @@ class PartialValueTests(unittest.TestCase):
             with self.subTest(value=value):
                 self.assertEqual([r["path"] for r in query(f"data.ExitCode:{value}")], [f"/ev/{i}.evtx"])
         self.assertCountEqual([r["path"] for r in query("data.ExitCode:0")], ["/ev/5.evtx", "/ev/6.evtx"])
+
+    def test_deleted_file_row_keeps_its_own_path_and_the_original_one(self):
+        root = self.run_dir()
+        row = {"artifact_type": "recycle-bin-entry", "path": "/ev/bin/$I123.txt", "details": {"original_path": "C:\\Docs\\memo.txt"}}
+        (hit,) = self.query_rows(root, {"artifacts_fs": write_kind(root, "fs", [row])})("type:recycle-bin-entry")
+        self.assertEqual((hit["path"], hit["fields"]), ("/ev/bin/$I123.txt", {"original_path": "C:\\Docs\\memo.txt"}))
+
+    def test_text_that_looks_like_a_field_is_not_eventdata(self):
+        root = self.run_dir()
+        data = {"LogonType": "3", "ScriptBlockText": "first line\nLogonType=10\n\x1eLogonType=11", "IpAddress": "10.1.2.3"}
+        row = {"artifact_type": "eventlog-event", "path": "/ev/s.evtx",
+               "details": {"event_id": 4624, "event_message": "example\nLogonType=10\n\x1eLogonType=12", "event_data": data}}
+        query = self.query_rows(root, {"artifacts_eventlog": write_kind(root, "eventlog", [row])})
+        for value, count in ((3, 1), (10, 0), (11, 0), (12, 0)):
+            with self.subTest(value=value):
+                self.assertEqual(len(query(f"data.LogonType:{value}")), count)
+        self.assertEqual(len(query("data.IpAddress:10.1.*")), 1)
+        (hit,) = query('"LogonType=3"')
+        shown = hit["snippet"]["text"]
+        self.assertNotIn("\x1e", shown)
+        self.assertEqual([shown[a:b] for a, b in hit["snippet"]["marks"]], ["LogonType=3"])
+        self.assertIn("example LogonType=10", shown)
+
+    def test_ios_file_id_is_an_identifier_and_no_hash(self):
+        root = self.run_dir()
+        file_id, amcache = "05f34e483519f39f73b5f287343efdef1c312850", "a94a8fe5ccb19ba61c4c0873d391e987982fbbd3"
+        listed = {"artifact_type": "ios-backup-file", "path": "/ev/Manifest.db",
+                  "details": {"file_id": file_id, "relative_path": "Documents/note.txt", "source_hashes": {"sha256": "ab" * 32}}}
+        program = {"artifact_type": "amcache-entry", "path": "/ev/Amcache.hve", "details": {"file_id": f"0000{amcache}"}}
+        query = self.query_rows(root, {
+            "artifacts_mobile-export": write_kind(root, "mobile-export", [listed]),
+            "artifacts_windows-execution": write_kind(root, "windows-execution", [program]),
+        })
+        self.assertEqual(query(f"sha1:{file_id}"), [])
+        self.assertEqual(query(f"sha256:{'ab' * 32}"), [])
+        (hit,) = query(f'"{file_id}"')
+        self.assertEqual(hit["hashes"], {"md5": None, "sha1": None, "sha256": None})
+        self.assertEqual([row["path"] for row in query(f"sha1:{amcache}")], ["/ev/Amcache.hve"])

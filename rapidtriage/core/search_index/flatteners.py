@@ -20,6 +20,7 @@ from .row_values import (
     TEXT_MAX_CHARS,
     TITLE_KEYS,
     BuildContext,
+    DataPair,
     Doc,
     _collect_hashes,
     _compact_fields,
@@ -86,7 +87,9 @@ def _base_doc(ctx: BuildContext, kind: str, record_index: int, row: Mapping[str,
         doc.deleted = 1
     if "signature-mismatch" in lowered:
         doc.sig_mismatch = 1
-    include_source = kind in FILE_SUBJECT_KINDS or lowered.endswith(FILE_SUBJECT_TYPE_SUFFIXES)
+    include_source = kind in FILE_SUBJECT_KINDS or (
+        lowered.endswith(FILE_SUBJECT_TYPE_SUFFIXES) and artifact_type not in CONTAINER_TYPES
+    )
     _collect_hashes(details, doc, include_source=include_source)
     if not include_source and (kind in CONTAINER_KINDS or artifact_type in CONTAINER_TYPES):
         doc.text_path = False
@@ -125,7 +128,7 @@ def flatten_eventlog(ctx: BuildContext, kind: str, record_index: int, row: Mappi
             seen.add(shown)  # the same value under details (script_block_text, command_line) is not repeated
             kept = capped_value(shown, str(name), budget - len(str(name)) - 2, doc.cuts)
             if kept:
-                parts.append(f"{name}={kept}")
+                parts.append(DataPair(f"{name}={kept}"))
                 budget -= len(name) + len(kept) + 2
     walk_values(text, parts, seen, budget, skip=frozenset({"event_data", "event_message", "provider_name", "channel"}), list_cap=doc.list_cap, cuts=doc.cuts)
     doc.body = parts
@@ -256,7 +259,9 @@ def flatten_messenger(ctx: BuildContext, kind: str, record_index: int, row: Mapp
     doc, details = _base_doc(ctx, kind, record_index, row)
     body = _first_text(details, ("message", "message_text", "body", "text", "content", "candidate_value", "subject"))
     partner = _first_text(details, ("sender", "from", "to", "partner", "chat_name", "room_name"))
-    parts = [part for part in (body, partner) if part]
+    # The name of the stored file in an iOS backup folder: found as an identifier, not as a hash of its content.
+    stored = _first_text(details, ("file_id",)) if doc.artifact_type == "ios-backup-file" else ""
+    parts = [part for part in (body, partner, stored) if part]
     walk_values(text, parts, set(parts), doc.text_cap, list_cap=doc.list_cap, cuts=doc.cuts)
     doc.body = parts
     doc.fields = _compact_fields(text, preferred=("sender", "from", "to", "subject", "filename", "message_subject", "chat_name"))

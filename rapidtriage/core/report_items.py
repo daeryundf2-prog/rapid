@@ -26,7 +26,7 @@ from .report_text import (
     label,
 )
 from .report_times import instant, time_cell, time_lines
-from .submission import cited_row
+from .submission import cited_row, recorded_incomplete_copy
 from .triage_rules.catalog import load_catalog
 from .zip_members import ARCHIVED_SOURCE_SEPARATOR
 
@@ -229,6 +229,10 @@ def _fill_file(item: ReportItem, row: Mapping[str, object], evidence: Mapping[st
         item.state = markdown_text(f"삭제된 파일이며 복구한 사본을 분석했습니다. {limits}".strip())
     elif row.get("is_deleted") is False:
         item.state = "삭제되지 않은 파일"
+    incomplete = mapping(evidence.get("incomplete_copy") or recorded_incomplete_copy(row).get("incomplete_copy"))
+    if incomplete:
+        original_size = size_text(incomplete.get("original_size")) or "기록 없음"
+        item.details.append(("원본 목록 크기", f"{original_size}. 내용을 끝까지 꺼내지 못해 사본의 크기와 해시는 원본의 값이 아닙니다."))
     _fill_file_time(item, row, evidence)
     zone = row.get("fs_timezone") or evidence.get("original_modified_at_timezone")
     item.details += [(name, time_cell(row[key], zone)) for key, name in _FILE_TIMES if row.get(key)]

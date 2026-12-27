@@ -1073,6 +1073,21 @@
   with a very long path with the times of the evidence, not with the time its copy was recovered. A deleted
   file whose location may be in a damaged line of the recovery log says so, and a mailbox item that two
   folders claim names both folders instead of a damaged folder table.
+- A value that was not read is no longer shown as another value. Windows Prefetch: a damaged first run slot does not
+  make the second run the last one, the hash comes from the header and not from the file name, a file of unknown version
+  is no execution, and load order, reference counts and volume tables say when they are incomplete. Shortcuts and Jump
+  Lists: an icon, an argument, a cut relative path or a path list cut at the reading limit is not the target, a folder is
+  not an opened document, and scanned candidates are not counted as decoded entries. ShellBags: a cut name ends in `…` in
+  every path below it, files and keys without a number are not opened folders, and one exported key is one row. Recycle Bin:
+  a folder that cannot be listed gives `unlisted` instead of a missing `$R` file, and an unread size is empty, not 0.
+- Times: a date without a clock time and a time that cannot be read are counted apart instead of being placed at midnight
+  or left out, an end date covers the whole day in every filter, and `--resume` collects a file whose time changed again.
+- NTFS, registry and event log: damaged names and unread parts of a hive or `$UsnJrnl` are named with their place, a list
+  that was not decoded to its end is not called complete, and a chunk written as the format says gives no warning.
+- Browser hosts with an IPv6 address, mail and cloud hosts, Viber counterparts, repeated chat texts, iOS backup lists
+  without a `Files` table, search hits inside one archive and Windows Search items of a renamed file are told apart.
+- A submitted copy that changed while it was read is left out with its reason, and a copy that lost data says so.
+- Stored results of the corrected readers and search indexes are made again on the next `--resume` or search.
 - A record is no longer shown with facts of another one. Registry values are read from the selected key;
   a folder name shared by two profiles gives no SID; NTFS times join only the volume of their `$MFT`; a
   mailbox item keeps its own folder, size and time; a jump list time belongs to the first link of its

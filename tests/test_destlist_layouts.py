@@ -6,6 +6,7 @@ Layout: EricZimmerman/JumpList ``DestList.cs`` and ``DestListEntry.cs``; libyal 
 
 from __future__ import annotations
 
+import hashlib
 import struct
 import unittest
 from datetime import datetime, timezone
@@ -105,6 +106,38 @@ class DestListLayoutTests(unittest.TestCase):
         [candidate] = parse([entry(16)], version=0, streams=("10", "16"))["destlist_entry_candidates"]
         self.assertEqual((candidate["entry_id_candidate"], candidate["pin_status_candidate"]), (16, 16))
         self.assertEqual({item["stream_name_candidate"] for item in candidate["matched_lnk_stream_candidates"]}, {"10"})
+
+    def test_scanned_candidates_are_not_decoded_entries(self) -> None:
+        metadata = parse([entry(1)], version=0)
+        self.assertEqual(
+            tuple(metadata[f"destlist_{key}"] for key in ("entry_candidate_count", "parsed_entry_count", "unparsed_entry_count", "entry_coverage")),
+            (1, 0, 1, "candidates-only"),
+        )
+
+    def test_zero_padding_is_no_entry(self) -> None:
+        metadata = parse([entry(1), bytes(134)], declared=1)
+        self.assertEqual((metadata["destlist_parsed_entry_count"], metadata["destlist_entry_coverage"]), (1, "complete"))
+        self.assertEqual(parse([bytes(134)], declared=0)["destlist_parsed_entry_count"], 0)
+        behind = parse([entry(1), entry(2)], declared=1)
+        self.assertEqual(behind["destlist_parsed_entry_count"], 2, "a wrong count in the header hides no entry")
+
+    def test_stream_name_is_found_in_any_case_and_kept_as_stored(self) -> None:
+        link = build_minimal_lnk(r"C:\d\10.txt", datetime(2023, 6, 1, tzinfo=timezone.utc))
+        data = build_minimal_ole_jumplist_streams([("DestList", struct.pack("<II", 3, 1).ljust(32, b"\0") + entry(10)), ("A", link)])
+        streams = parse_ole_compound_streams(data)
+        entries = parse_destlist_metadata(streams)["destlist_entries_all"]
+        (row,) = jumplist_entry_payloads("jumplist-automatic", entries, extract_jumplist_destinations(data, streams))
+        self.assertEqual((row["target_path"], row["lnk_stream_name"], row["lnk_stream_present"]), (r"C:\d\10.txt", "A", True))
+
+    def test_link_found_without_its_stream_has_no_stream_hash(self) -> None:
+        link = build_minimal_lnk(r"C:\d\1.txt", datetime(2023, 6, 1, tzinfo=timezone.utc))
+        data = bytearray(build_minimal_ole_jumplist_streams([("1", link)]))
+        struct.pack_into("<I", data, 0x30, 0xFFFFFFFE)
+        streams = parse_ole_compound_streams(bytes(data))
+        (row,) = jumplist_entry_payloads("jumplist-automatic", [], extract_jumplist_destinations(bytes(data), streams))
+        self.assertEqual((row["target_path"], row["lnk_stream_sha256"]), (r"C:\d\1.txt", ""))
+        found = bytes(data)[row["lnk_offset"] : row["lnk_offset"] + row["lnk_size"]]
+        self.assertEqual(row["lnk_sha256"], hashlib.sha256(found).hexdigest())
 
 
 if __name__ == "__main__":

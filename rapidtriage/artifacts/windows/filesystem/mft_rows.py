@@ -262,14 +262,13 @@ def build_native_mft_record(
     path_candidates = list(record.get("path_candidates") or [])
     standard_information = mapping_field(record, "standard_information")
     file_name_entries = list(record.get("file_name_entries") or [])
-    primary_file_name = mft_preferred_file_name_entry(record)
+    bounded_parent_path = dict((bounded_path_cache or {}).get(int(record.get("record_number_candidate") or 0)) or {})
+    primary_file_name = bounded_parent_path.pop("file_name_entry", None) or mft_preferred_file_name_entry(record)
     timestamps = mapping_field(standard_information, "timestamps")
     timestamp = str(timestamps.get("modified_at") or timestamps.get("created_at") or "")
     timestamp_source = "$STANDARD_INFORMATION" if timestamp else "not_available_native_mft_attributes"
     attribute_source = standard_information or primary_file_name
     parent_reference = primary_file_name.get("parent_reference_raw")
-    record_number_int = int(record.get("record_number_candidate") or 0)
-    bounded_parent_path = dict((bounded_path_cache or {}).get(record_number_int) or {})
     file_path = str(primary_file_name.get("file_name") or "")
     if bounded_parent_path.get("complete_within_bounded_scan") or not file_path:
         file_path = str(bounded_parent_path.get("path") or file_path)
@@ -309,7 +308,7 @@ def build_native_mft_record(
         "flags": record.get("flags", 0),
         "in_use": bool(record.get("in_use")),
         "directory": bool(record.get("directory")),
-        "file_size": mft_data_size(record),
+        "file_size": mft_data_size(record) if mft_data_size(record) is not None else record.get("extension_data_size"),
         "file_attributes": attribute_source.get("file_attributes", 0),
         "file_attribute_names": list(attribute_source.get("file_attribute_names") or []),
         "used_size": record.get("used_size", 0),
@@ -353,9 +352,11 @@ def build_native_mft_record(
             },
         ),
         "parser_confidence": record.get("parser_confidence", 0.0),
-        "mft_record_evidence": mft_record_evidence(record, file_path),
+        "mft_record_evidence": mft_record_evidence(record, file_path, primary_file_name),
         "mft_bounded_parent_path": bounded_parent_path,
-        "mft_path_reconstruction_profile": mft_path_reconstruction_profile(record, file_path, bounded_parent_path),
+        "mft_path_reconstruction_profile": mft_path_reconstruction_profile(
+            record, file_path, bounded_parent_path, primary_file_name
+        ),
         "mft_attribute_list_profile": mft_attribute_list_profile(record),
         "mft_data_run_summary": mft_data_run_summary(record),
         "evidence_strength": "ntfs-mft-native-attribute-metadata",
@@ -397,7 +398,11 @@ def build_native_mft_record(
     )
 
 
-def mft_record_evidence(record: Mapping[str, object], file_path: str) -> dict[str, object]:
+def mft_record_evidence(
+    record: Mapping[str, object], file_path: str, primary_file_name: Mapping[str, object] | None = None
+) -> dict[str, object]:
+    """``primary_file_name``: the ``$FILE_NAME`` ``file_path`` was built from, when it is not the best one of ``record``."""
+    primary_file_name = primary_file_name or mft_preferred_file_name_entry(record)
     attributes = list(record.get("attributes") or [])
     standard_information = mapping_field(record, "standard_information")
     file_name_entries = list(record.get("file_name_entries") or [])
@@ -440,7 +445,7 @@ def mft_record_evidence(record: Mapping[str, object], file_path: str) -> dict[st
         "path_evidence": {
             "primary_path": file_path,
             "file_name_entry_count": len(file_name_entries),
-            "parent_reference_decoded": dict(mapping_field(mft_preferred_file_name_entry(record), "parent_reference")),
+            "parent_reference_decoded": dict(mapping_field(primary_file_name, "parent_reference")),
         },
         "state_evidence": {
             "in_use": bool(record.get("in_use")),

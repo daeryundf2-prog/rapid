@@ -346,8 +346,8 @@ def register_timeline_routes(router: APIRouter, store: RunJobStore) -> None:
     ) -> dict[str, object]:
         """Time buckets over timeline row conditions, grouped by source or event family.
 
-        ``instants=1`` also reports excluded wall clocks as ``zone_undetermined_events``
-        for the console's quick ranges and family overview.
+        ``instants=1`` also reports excluded wall clocks as ``zone_undetermined_events`` and
+        days recorded without a time as ``date_only_events`` for the console's quick ranges and family overview.
         """
         parse_view(view)  # The histogram is already compact for view=list callers.
         reject_geo(geo)

@@ -120,7 +120,6 @@ export const PATH_NOT_CONTENT_PREFIXES = ["media-player-"];
 export const PATH_IS_CONTENT_TYPES: ReadonlySet<string> = new Set([
   "file",
   "file-signature-mismatch",
-  "ios-backup-file",
   "cloud-sync-file",
   "kakaotalk-shared-picture",
   "email-attachment",
@@ -170,7 +169,9 @@ export function rowContentTypes(row: GridRow): Set<ContentTypeId> {
   const details = detailsOf(row);
   const type = String(details.artifact_type ?? row.artifactType ?? "").toLowerCase();
   let target = "";
-  for (const key of TARGET_PATH_KEYS) {
+  // An iOS backup row points at Manifest.db; the listed file is its `relative_path`.
+  const targetKeys = type === "ios-backup-file" ? ["relative_path"] : TARGET_PATH_KEYS;
+  for (const key of targetKeys) {
     target = pathExtension(details[key]);
     if (target) break;
   }

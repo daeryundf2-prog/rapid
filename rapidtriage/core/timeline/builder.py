@@ -29,8 +29,8 @@ class TimelineBuilder:
     the row is listed in ``details.also_in``. An ``eventlog-detection`` for
     the same record/time as its ``eventlog-event`` is merged into that event
     (``details.detections``) instead of becoming a second event. An offset-free
-    local wall clock never merges with a UTC instant: equal digits do not show
-    that the two times coincide.
+    local wall clock never merges with a UTC instant, nor a recorded day with a
+    clock at its midnight: equal digits do not show that the two times coincide.
     """
 
     MAX_ALSO_IN = 5
@@ -63,11 +63,14 @@ class TimelineBuilder:
         if not record_key:
             self.spool.append(event)
             return
-        key = _event_key(str(record_key), _time_basis(event.get("timezone")), _instant_key(event.get("timestamp")))
+        details = event.get("details")
+        basis = _time_basis(event.get("timezone"))
+        if isinstance(details, Mapping) and details.get("time_precision") == "date":
+            basis += " date"
+        key = _event_key(str(record_key), basis, _instant_key(event.get("timestamp")))
         existing = self.spool.find(key)
         if existing is None:
             self.spool.append(event, key)
-            details = event.get("details")
             if scope == "key" and key_row is not None and isinstance(details, dict):
                 details["key_rows"] = [key_row]
                 details["key_row_count"] = 1

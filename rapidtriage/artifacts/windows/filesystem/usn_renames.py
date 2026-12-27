@@ -32,6 +32,7 @@ _RENAME_OLD, _RENAME_NEW, _CLOSE = 0x1000, 0x2000, 0x80000000
 _LAYOUTS = {2: USN_V2_LAYOUT, 3: USN_V3_LAYOUT}
 _MAX_RECORD_BYTES = 65_536
 _OPEN_RENAMES = 10_000
+_NOTED_OFFSETS = 5
 
 
 @dataclass
@@ -41,6 +42,8 @@ class LaterRenames:
     found: int = 0
     of_user_files: int = 0
     listed: list[dict[str, object]] = field(default_factory=list)
+    unread_offsets: list[int] = field(default_factory=list)
+    """Journal offsets of the records of listed renames whose name could not be read."""
     error: str = ""
 
     def note(self) -> str:
@@ -51,10 +54,18 @@ class LaterRenames:
             return ""
         text = (
             f"$UsnJrnl의 나머지 부분에 이름 변경이 {self.found:,}건 있고, 이 가운데 문서, 사진, 영상, 압축 파일, "
-            f"메일, 데이터베이스 이름이 들어간 {self.of_user_files:,}건을 찾아 목록에 넣었습니다."
+            f"메일, 데이터베이스 이름이 들어간 {self.of_user_files:,}건을 "
         )
+        text += "찾았습니다." if self.unread_offsets else "찾아 목록에 넣었습니다."
         if self.of_user_files > RENAME_LIMIT:
             text += f" 최근 {RENAME_LIMIT:,}건까지만 넣었습니다."
+        if self.unread_offsets:
+            offsets = ", ".join(f"{offset:,}" for offset in self.unread_offsets[:_NOTED_OFFSETS])
+            more = " 등" if len(self.unread_offsets) > _NOTED_OFFSETS else ""
+            text += (
+                f" 이전 이름이나 새 이름 기록 {len(self.unread_offsets):,}개는 읽지 못해 목록에 없습니다"
+                f"(저널 오프셋 {offsets}{more})."
+            )
         return text + " 그 밖의 변경 기록은 목록에 없습니다."
 
 
@@ -76,7 +87,13 @@ def find_later_renames(path: Path, start: int) -> LaterRenames:
             _walk(blob, base, opened, kept, result, reserve=0, phase=phase or 0)
     except OSError as exc:
         result.error = str(exc)
-    result.listed = [parsed for pair in kept for record in pair if (parsed := _parsed(*record))]
+    for pair in kept:
+        for record in pair:
+            parsed = _parsed(*record)
+            if parsed:
+                result.listed.append(parsed)
+            else:
+                result.unread_offsets.append(record[0])
     return result
 
 

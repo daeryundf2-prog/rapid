@@ -33,7 +33,7 @@ CHROMIUM_SINGLE_PROFILE_ROOTS: tuple[tuple[str, Sequence[str], Sequence[str]], .
 )
 PROVIDER_NAME = "windows-browser-artifacts"
 FIREFOX_PROFILE_ROOT = ("AppData", "Roaming", "Mozilla", "Firefox", "Profiles")
-PARSER_VERSION = "windows-browser-v11"
+PARSER_VERSION = "windows-browser-v12"
 FUNCTIONAL_SOURCE_BATCH_ID = "commercial-uplift-046-050"
 QC_PREP_BROWSER_CACHE_ITEM = 33
 QC_PREP_BROWSER_SESSION_ITEM = 34
@@ -172,7 +172,6 @@ SEARCH_PAGES = (
     (re.compile(r"(?:m\.)?search\.daum\.net"), {"search", "nate"}, "q"),
     (re.compile(r"(?:[a-z.]+\.)?search\.yahoo\.(?:com|co\.jp)"), {"search", "yhs"}, "p"),
 )
-SEARCH_HOST_HINTS = ("google.", "bing.com", "duckduckgo.com", "naver.com", "daum.net", "yahoo.")
 EMAIL_HOST_HINTS = ("mail.google.com", "outlook.live.com", "outlook.office.com", "mail.naver.com", "mail.daum.net")
 SOCIAL_HOST_HINTS = ("facebook.com", "instagram.com", "x.com", "twitter.com", "threads.net", "linkedin.com")
 CLOUD_HOST_HINTS = ("drive.google.com", "onedrive.live.com", "dropbox.com", "icloud.com", "box.com")

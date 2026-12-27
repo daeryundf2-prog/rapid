@@ -90,6 +90,7 @@ class WindowsPrefetchProvider:
             return
         all_referenced_paths = list(header.pop("referenced_paths_all", None) or header.get("referenced_paths") or [])
         reference_offsets = list(header.pop("referenced_source_offsets_all", None) or [])
+        metric_indexes = list(header.pop("referenced_metric_indexes_all", None) or [])
         emitted_paths = all_referenced_paths[:MAX_PREFETCH_REFERENCE_ROWS]
         yield build_prefetch_file_record(
             path,
@@ -107,4 +108,5 @@ class WindowsPrefetchProvider:
                 header,
                 source_hashes,
                 source_offset=reference_offsets[index] if index < len(reference_offsets) else None,
+                load_order_index=metric_indexes[index] if index < len(metric_indexes) else None,
             )

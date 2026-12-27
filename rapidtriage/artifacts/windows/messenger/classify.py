@@ -243,6 +243,18 @@ def _direction(lower: Mapping[str, object], owner: str = "") -> str:
     return "unknown"
 
 
+def sent_text_key(record: Mapping[object, object]) -> str:
+    """The key of ``record`` that holds what its sender wrote; empty when it is not a sent message.
+
+    A storage envelope whose ``content`` is JSON names no sender, or no conversation and time."""
+    lower = _lower_map(record)
+    key, value = _first(lower, TEXT_KEYS)
+    if not isinstance(value, str) or not _scalar_text(_first(lower, SENDER_KEYS)[1]):
+        return ""
+    _time_key, iso, _raw, local_time = _first_time(lower)
+    return key if iso or local_time or _scalar_text(_first(lower, CONVERSATION_KEYS)[1]) else ""
+
+
 def classify_object(record: Mapping[object, object], *, max_text_chars: int, owner: str = "", known_message: bool = False, _depth: int = 0) -> list[Candidate]:
     """Message / attachment / contact candidates of one object (JSON dict, V8 run group or SQLite row).
 

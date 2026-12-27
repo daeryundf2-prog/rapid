@@ -64,7 +64,7 @@ class ArtifactActionRule:
 
     ``time_fields`` hold the time of the action itself. A time of something else (the opened file's own
     modified time, a key's last write) goes to ``other_times`` with the label that says what it is.
-    ``when`` = (field, accepted values): other rows of the type are no such action.
+    ``when`` = (field, accepted values): other rows of the type are no such action; ``unless`` names the values that are none.
     ``needs_any``: a row with none of these fields filled records no action.
     """
 
@@ -76,9 +76,12 @@ class ArtifactActionRule:
     other_times: tuple[tuple[str, str], ...] = ()
     when: tuple[str, tuple[object, ...]] | None = None
     needs_any: tuple[str, ...] = ()
+    unless: tuple[str, tuple[object, ...]] | None = None
 
     def accepts(self, details: Mapping[str, object]) -> bool:
         if self.when is not None and details.get(self.when[0]) not in self.when[1]:
+            return False
+        if self.unless is not None and details.get(self.unless[0]) in self.unless[1]:
             return False
         return not self.needs_any or any(details.get(name) for name in self.needs_any)
 
@@ -91,6 +94,10 @@ ARTIFACT_ACTION_MAP: dict[str, dict[str, tuple[ArtifactActionRule, ...]]] = {
         # WHY: evidence semantics: the header times of a shortcut are the target file's own times; the
         # shortcut does not record when the document was opened, so that time stays empty.
         "recent-shortcut": (
+            ArtifactActionRule(
+                FOLDER_OPEN, (), ("target_path", "entry_hint"), app_literal="Windows Explorer",
+                other_times=(("target_modified_at", "대상 폴더 수정 시각"),), when=("target_is_directory", (True,)),
+            ),
             ArtifactActionRule(
                 DOCUMENT_OPEN, (), ("target_path", "entry_hint"), app_literal="Windows Explorer", other_times=_TARGET_MODIFIED
             ),
@@ -116,6 +123,8 @@ ARTIFACT_ACTION_MAP: dict[str, dict[str, tuple[ArtifactActionRule, ...]]] = {
                 app_literal="Windows Explorer",
                 other_times=(("key_last_written_at", "셸백 키 기록 시각"),),
                 needs_any=("shell_path",),
+                # WHY: evidence semantics: the item of a file (a ZIP opened as a folder has one too) does not say that a folder was opened.
+                unless=("item_kind", ("file",)),
             ),
         ),
     },
@@ -189,7 +198,10 @@ ARTIFACT_ACTION_MAP: dict[str, dict[str, tuple[ArtifactActionRule, ...]]] = {
     },
     "windows-prefetch": {
         "prefetch-file": (
-            ArtifactActionRule(PROGRAM_EXECUTION, ("last_run_at",), ("executable_path", "executable_hint"), ("executable_hint",)),
+            ArtifactActionRule(PROGRAM_EXECUTION, ("last_run_at",), ("executable_path", "executable_hint"), ("executable_hint",),
+                # WHY: evidence semantics: the name of a file whose layout is not known does not show that the program ran.
+                needs_any=("last_run_at", "last_run_times", "run_count", "header_executable_name"),
+            ),
         ),
     },
     "browser": {

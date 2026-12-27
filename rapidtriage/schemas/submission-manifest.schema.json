@@ -109,6 +109,15 @@
                   "limits": { "type": "array", "items": { "type": "string" } }
                 }
               },
+              "incomplete_copy": {
+                "type": "object",
+                "additionalProperties": false,
+                "required": ["original_size", "reason"],
+                "properties": {
+                  "original_size": { "type": ["integer", "null"] },
+                  "reason": { "type": "string" }
+                }
+              },
               "hash_source": { "type": "string" },
               "hashes": {
                 "type": "object",

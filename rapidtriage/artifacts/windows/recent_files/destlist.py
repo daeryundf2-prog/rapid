@@ -66,6 +66,8 @@ def parse_destlist_entries_strict(
     entries: list[dict[str, object]] = []
     offset = DESTLIST_HEADER_SIZE
     while offset + fixed_size <= len(data):
+        if not any(data[offset : offset + fixed_size]) and not any(data[offset:]):
+            break  # zero padding behind the last entry
         path_chars = read_u16(data, offset + fixed_size - 2)
         path_end = offset + fixed_size + path_chars * 2
         property_store_size = read_u32(data, path_end) if trailer else 0
@@ -80,7 +82,7 @@ def parse_destlist_entries_strict(
         if "\x00" in path:
             path = ""
         entry_number = read_u32(data, offset + 0x58)
-        stream_name = f"{entry_number:x}"
+        stream_name = _stored_stream_name(f"{entry_number:x}", lnk_stream_names)
         hostname, hostname_encoding = decode_destlist_hostname(data[offset + 0x48 : offset + 0x58])
         raw_file_droid = data[offset + 0x18 : offset + 0x28]
         file_droid_node, file_droid_node_kind = uuid_v1_node(raw_file_droid)
@@ -155,6 +157,14 @@ def parse_destlist_entries_strict(
     return entries
 
 
+def _stored_stream_name(name: str, stored: set[str]) -> str:
+    """``name`` as the container spells it: compound file names are looked up without regard to case (MS-CFB 2.6.4)."""
+    if name in stored:
+        return name
+    spelled = [item for item in stored if item.lower() == name]
+    return spelled[0] if len(spelled) == 1 else name
+
+
 def parse_destlist_metadata(ole_streams: Sequence[dict[str, object]]) -> dict[str, object]:
     destlist_streams = [
         stream
@@ -224,12 +234,16 @@ def parse_destlist_metadata(ole_streams: Sequence[dict[str, object]]) -> dict[st
     # parse cap or a short chain) or with fewer entries than its header
     # declares is reported as partial, never as a complete entry list.
     declared_total = sum(declared_counts)
-    unparsed_entry_count = max(declared_total - len(entry_candidates), 0)
+    decoded_count = sum("layout_status" in entry for entry in entry_candidates)
+    unparsed_entry_count = max(declared_total - decoded_count, 0)
     unparsed_stream_bytes = sum(
         max(int(summary["source_stream_size"]) - int(summary["source_stream_parsed_bytes"]), 0)
         for summary in stream_summaries
     )
-    if unparsed_entry_count or unparsed_stream_bytes or any(e.get("path_status") == "invalid-text" for e in entry_candidates):
+    if entry_candidates and not decoded_count:
+        # The heuristic scan names places that look like entries; none of them is a decoded one.
+        entry_coverage = "candidates-only"
+    elif unparsed_entry_count or unparsed_stream_bytes or any(e.get("path_status") == "invalid-text" for e in entry_candidates):
         entry_coverage = "partial"
     elif declared_total:
         entry_coverage = "complete"
@@ -237,7 +251,7 @@ def parse_destlist_metadata(ole_streams: Sequence[dict[str, object]]) -> dict[st
         entry_coverage = "declared-count-unknown"
     return {
         "destlist_declared_entry_count": declared_total,
-        "destlist_parsed_entry_count": len(entry_candidates),
+        "destlist_parsed_entry_count": decoded_count,
         "destlist_unparsed_entry_count": unparsed_entry_count,
         "destlist_unparsed_stream_bytes": unparsed_stream_bytes,
         "destlist_entry_coverage": entry_coverage,

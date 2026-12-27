@@ -131,12 +131,13 @@ def run_files_scan(
     known_good_max_hash_bytes: int = DEFAULT_KNOWN_GOOD_MAX_HASH_BYTES,
     inventory_all_files: bool = False,
     keep_deleted_files: bool = False,
-    duplicate_report_root: Path | None = None,
+    report_root: Path | None = None,
     inventory_spool: RowSpool | None = None,
 ) -> dict[str, object]:
     """Scan files; ``inventory_all_files`` also records every non-candidate
     file in ``inventory`` (lightweight rows for the case DB file_record);
     ``keep_deleted_files`` lets deleted files through ``path_contains``.
+    ``report_root``: the evidence folder ``root`` is a copy of; paths are judged and reported there.
     With an ``inventory_spool`` those rows stay in it instead of a list
     (``payload["inventory"]`` is the spool)."""
     input_root = resolve_input_root(root, kind=input_kind)
@@ -178,6 +179,7 @@ def run_files_scan(
         inventory=inventory,
         signature_sink=signature_sink,
         keep_deleted_files=keep_deleted_files,
+        report_root=report_root,
     )
 
     known_good_index = load_known_good_hash_feeds(known_good_hash_feeds or [], archived=known_good_feed_records)
@@ -214,7 +216,7 @@ def run_files_scan(
         visible_candidates,
         candidate_payloads,
         exclusions,
-        report_root=duplicate_report_root,
+        report_root=report_root,
         hashes=computed_hashes if combined_hashes else None,
         hash_stats=computed_stats if combined_hashes else None,
     )
@@ -502,6 +504,7 @@ def scan_file_candidates(
     inventory: list[dict[str, object]] | RowSpool | None = None,
     signature_sink: dict[str, SignatureScan] | None = None,
     keep_deleted_files: bool = False,
+    report_root: Path | None = None,
 ) -> tuple[list[FileCandidate], int]:
     """Walk ``root`` and return profile-matched candidates plus the scanned count.
 
@@ -529,6 +532,7 @@ def scan_file_candidates(
         inventory=inventory,
         signature_sink=signature_sink,
         keep_deleted_files=keep_deleted_files,
+        report_root=report_root,
     )
     try:
         walk.scan_tree()
@@ -571,6 +575,7 @@ class _CandidateWalk:
         inventory: list[dict[str, object]] | RowSpool | None,
         signature_sink: dict[str, SignatureScan] | None,
         keep_deleted_files: bool,
+        report_root: Path | None,
     ) -> None:
         self.root = root
         self.categories = categories
@@ -585,6 +590,7 @@ class _CandidateWalk:
         self.inventory = inventory
         self.signature_sink = signature_sink
         self.keep_deleted_files = keep_deleted_files
+        self.report_root = report_root
         self.signature_outcomes: dict[str, SignatureScan] = {}
         self.candidates: list[FileCandidate] = []
         self.scanned_files = 0
@@ -877,7 +883,10 @@ class _CandidateWalk:
 
     def _filter_reason(self, candidate: FileCandidate) -> str | None:
         kept = self.keep_deleted_files and candidate.is_deleted is True
-        if not kept and normalized_path_mismatch(candidate.path, self.path_contains):
+        path = candidate.path
+        if self.report_root is not None and candidate.relative_path:
+            path = str(self.report_root / candidate.relative_path)
+        if not kept and normalized_path_mismatch(path, self.path_contains):
             return "path-filter"
         if normalized_name_mismatch(candidate.name, self.name_contains):
             return "name-filter"

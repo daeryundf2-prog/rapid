@@ -14,8 +14,20 @@ from rapidtriage.artifacts.windows.search_index import (
     index_rows,
 )
 from rapidtriage.core.e01.contract import E01_STAGE_CHECKPOINT_NAME
+from rapidtriage.core.extraction_failures.existing_listing import (
+    EXISTING_FILE_LOG_VERSION,
+    existing_log_path,
+)
 from rapidtriage.core.timeline.detail_events import iter_artifact_detail_events
-from tests.test_search_index_mail import SENT, index_image, mail, packed, runs
+from tests.test_search_index_mail import (
+    LONG,
+    SENT,
+    TAGGED,
+    index_image,
+    mail,
+    packed,
+    runs,
+)
 
 SID = "{S-1-5-21-1-2-3-1001}"
 INDEX = Path("ProgramData/Microsoft/Search/Data/Applications/Windows/Windows.edb")
@@ -126,6 +138,38 @@ class SearchIndexFileTests(unittest.TestCase):
             "C:\\": True,
             "C:\\Users\\kim\\Desktop\\temp\\unit price.xlsx": False,
         })
+
+    def test_folder_attribute_decides_before_the_presence(self) -> None:
+        with mock.patch.dict(TAGGED, System_FileAttributes=(300, LONG)):
+            rows, _summary, _notes = collect([indexed("file:C:/Users/kim/Desktop/Empty", System_FileAttributes=0x10)], held=HELD)
+        (row,) = [row for row in rows if "present_in_evidence" in row.details]
+        self.assertEqual((row.artifact_type, row.details["is_folder"], row.details["present_in_evidence"]), (FILE, True, None))
+
+    def test_sid_comes_from_the_store_and_not_from_a_file_name(self) -> None:
+        rows, _summary, _notes = collect([indexed(f"file:C:/Users/Public/문서-{SID}.txt"), indexed(f"csc://{SID}/server/share/b.pdf")], held=HELD)
+        self.assertEqual([row.details["user_sid"] for row in rows if "item_path" in row.details], ["", SID.strip("{}")])
+
+    def test_shortened_name_counts_only_when_the_extraction_wrote_it_for_the_file(self) -> None:
+        cut = "a" * 180
+        url, held = f"file:C:/Users/kim/Desktop/{cut}b", (*HELD, f"Users/kim/Desktop/{cut}")
+        path = f"C:\\Users\\kim\\Desktop\\{cut}b"
+
+        def log(source: str) -> Callable[[Path], None]:
+            def write(volume: Path) -> None:
+                extracted(files=9)(volume)
+                listing = existing_log_path(volume.parent)
+                listing.parent.mkdir(parents=True, exist_ok=True)
+                row = {"output_path": f"Users/kim/Desktop/{cut}", "source_path": source, "record": 40}
+                listing.write_text(json.dumps({"log": EXISTING_FILE_LOG_VERSION}) + "\n" + json.dumps(row) + "\n", encoding="utf-8")
+
+            return write
+
+        for prepare, expected in (
+            (None, False), (extracted(files=9), None), (log(f"Users/kim/Desktop/{cut}b"), True), (log(f"Users/kim/Desktop/{cut}c"), False),
+        ):
+            with self.subTest(expected=expected):
+                rows, _summary, _notes = collect([indexed(url)], held=held, prepare=prepare)
+                self.assertEqual(presence(rows), {path: expected})
 
     def test_only_missing_files_reach_the_timeline(self) -> None:
         rows, _summary, _notes = collect(ITEMS[:2], held=HELD)

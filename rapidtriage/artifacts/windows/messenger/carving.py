@@ -6,7 +6,7 @@ import math
 import re
 import struct
 from collections import deque
-from collections.abc import Iterator
+from collections.abc import Callable, Iterator
 
 from ....core.evidence_json import evidence_json, evidence_json_value
 from .vocabulary import V8_KEY_SPELLINGS
@@ -254,8 +254,12 @@ def json_fragments(text: str, *, max_attempts: int, max_window: int) -> list[tup
     return found
 
 
-def walk_dicts(value: object, *, max_nodes: int = 20_000) -> Iterator[dict[str, object]]:
-    """Every mapping inside a JSON value (breadth-first, bounded); JSON-in-string values are expanded once."""
+def walk_dicts(
+    value: object, *, max_nodes: int = 20_000, content_key: Callable[[dict[str, object]], str] = lambda _record: ""
+) -> Iterator[dict[str, object]]:
+    """Every mapping inside a JSON value (breadth-first, bounded); JSON-in-string values are expanded once.
+
+    ``content_key`` names, in lower case, the field of a mapping whose text is content and is not opened."""
     queue: deque[tuple[object, int]] = deque([(value, 0)])
     seen = 0
     while queue and seen < max_nodes:
@@ -264,10 +268,15 @@ def walk_dicts(value: object, *, max_nodes: int = 20_000) -> Iterator[dict[str, 
         if isinstance(item, dict):
             yield item
             if depth < 12:
-                for child in item.values():
+                content = None
+                for key, child in item.items():
                     if isinstance(child, (dict, list)):
                         queue.append((child, depth + 1))
                     elif isinstance(child, str) and len(child) <= 1_048_576 and child[:1] in ("[", "{"):
+                        if content is None:
+                            content = content_key(item)
+                        if content and str(key).lower() == content:
+                            continue
                         parsed = _maybe_json(child)
                         if parsed is not None:
                             queue.append((parsed, depth + 1))

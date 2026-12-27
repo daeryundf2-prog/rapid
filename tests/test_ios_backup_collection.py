@@ -1,12 +1,15 @@
 """Collection of synthetic iOS backup manifests and their companion files."""
 
+import contextlib
 import plistlib
+import shutil
 import sqlite3
 import tempfile
 import unittest
 from pathlib import Path
 from unittest.mock import patch
 
+from rapidtriage.api.app.row_conditions import row_content_types
 from rapidtriage.artifacts.mobile.collector.provider import MobileExportProvider
 
 
@@ -85,6 +88,61 @@ class BackupCollectionTests(unittest.TestCase):
         ready = source["ios_backup_report_grade_validation_plan"]["ready_slot_ids"]
         self.assertNotIn("backup-root-required-files", ready)
         self.assertNotIn("plist-device-status-metadata", ready)
+
+    def source(self, root: Path) -> dict:
+        return next(r.details for r in MobileExportProvider().collect(root) if r.artifact_type == "ios-backup-source")
+
+    def test_row_of_the_wal_names_the_wal(self):
+        root = self.backup("B")
+        live = root.parent / "live.db"
+        with contextlib.closing(sqlite3.connect(live)) as db:
+            db.execute("PRAGMA journal_mode=WAL")
+            db.execute("PRAGMA wal_autocheckpoint=0")
+            db.execute("CREATE TABLE Files(fileID TEXT, domain TEXT, relativePath TEXT, flags INTEGER)")
+            db.execute("INSERT INTO Files VALUES ('abc', 'HomeDomain', 'Documents/note.txt', 1)")
+            db.commit()
+            shutil.copy(live, root / "Manifest.db")
+            shutil.copy(f"{live}-wal", root / "Manifest.db-wal")
+        row = next(r.details for r in self.check_manifest(root) if r.artifact_type == "ios-backup-file")
+        self.assertIn("Manifest.db-wal", str(row["source_snapshot"]))
+        self.assertEqual(row["ios_backup_parser_manifest"]["source_snapshot"], row["source_snapshot"])
+        plain = next(r.details for r in self.check_manifest(self.backup("C")) if r.artifact_type == "ios-backup-file")
+        self.assertNotIn("source_snapshot", plain)
+
+    def test_backup_without_a_files_table_has_no_file_mapping(self):
+        root = self.backup("B")
+        checks = lambda: self.source(root)["core_accuracy_gates"][0]["satisfied_checks"]
+        with contextlib.closing(sqlite3.connect(root / "Manifest.db")) as db:
+            db.execute("DELETE FROM Files")
+            db.commit()
+            self.assertIn("Manifest.db domain/fileID mapping", checks())
+            self.assertEqual(self.source(root)["ios_backup_root_profile"]["validation_status"], "inventory-ready")
+            db.execute("ALTER TABLE Files RENAME TO Other")
+            db.commit()
+        self.assertNotIn("Manifest.db domain/fileID mapping", checks())
+        self.assertEqual(self.source(root)["ios_backup_root_profile"]["validation_status"], "review-required")
+
+    def test_status_plist_that_is_not_readable_is_not_complete(self):
+        root = self.backup("B")
+        self.assertIsNone(self.source(root)["ios_backup_root_profile"]["is_full_backup"])
+        (root / "Status.plist").write_bytes(b"<plist><dict>")
+        source = self.source(root)
+        profile = source["ios_backup_root_profile"]
+        self.assertIsNone(profile["is_full_backup"])
+        self.assertTrue(profile["required_files"]["Status.plist"]["metadata_error"])
+        self.assertEqual((profile["device_name"], profile["validation_status"]), ("Fixture", "review-required"))
+        ready = source["ios_backup_report_grade_validation_plan"]["ready_slot_ids"]
+        self.assertNotIn("plist-device-status-metadata", ready)
+        self.assertIn("backup-root-required-files", ready)
+
+    def test_content_type_is_the_one_of_the_listed_file(self):
+        root = self.backup("B")
+        with contextlib.closing(sqlite3.connect(root / "Manifest.db")) as db:
+            db.execute("UPDATE Files SET relativePath = 'Media/DCIM/100APPLE/a.jpg'")
+            db.execute("INSERT INTO Files VALUES ('abd', 'HomeDomain', 'Library', 2)")
+            db.commit()
+        rows = [r.to_dict() for r in MobileExportProvider().collect(root) if r.artifact_type == "ios-backup-file"]
+        self.assertEqual([row_content_types(row, "artifacts") for row in rows], [{"image"}, set()])
 
     def test_recognized_backup_layouts(self):
         for name, companion in [('Backup', 'both'), ('device', 'Info.plist'), ('MobileSync', 'Status.plist'),

@@ -3,7 +3,7 @@
 from __future__ import annotations
 
 import hashlib
-from collections.abc import Iterable, Sequence
+from collections.abc import Iterable, Mapping, Sequence
 
 from .constants import MAX_DESTLIST_STREAM_BYTES, MAX_OLE_STREAM_BYTES
 from .values import decode_text, read_u16, read_u32, read_u64, sha256_bytes
@@ -55,17 +55,15 @@ def parse_ole_compound_streams(data: bytes) -> list[dict[str, object]]:
     has_mini_stream = read_u32(data, 0x40) != 0 or any(
         start not in (CFB_FREESECT, CFB_ENDOFCHAIN) for start in (mini_fat_start, int(root["start_sector"]))
     )
-    mini_stream = read_cfb_chain(data, fat, int(root["start_sector"]), sector_size, len(data))
+    # WHY: Record format: the size of the root entry ends the mini stream; what follows in its last sector belongs to no stream.
+    mini_stream = read_cfb_chain(data, fat, int(root["start_sector"]), sector_size, _stream_size(root, sector_size))
 
     streams: list[dict[str, object]] = []
     for entry_index, path_parts in walk_cfb_directory(entries, int(root.get("child_id", CFB_ENDOFCHAIN)), ()):
         entry = entries[entry_index]
         if entry["type"] != 2:
             continue
-        size = int(entry["size"])
-        if sector_size == 512:
-            # WHY: Format rule of MS-CFB 2.6.1: older version 3 writers left the high 32 bits of the size uninitialized.
-            size &= 0xFFFFFFFF
+        size = _stream_size(entry, sector_size)
         # WHY: Format rule of MS-CFB 2.6.3: below the cutoff the start sector counts mini sectors; the regular sector
         # of that number belongs to another stream.
         in_mini_stream = has_mini_stream and size < mini_cutoff_size
@@ -99,6 +97,12 @@ def parse_ole_compound_streams(data: bytes) -> list[dict[str, object]]:
             }
         )
     return streams
+
+
+def _stream_size(entry: Mapping[str, object], sector_size: int) -> int:
+    size = int(entry["size"])  # type: ignore[call-overload]
+    # WHY: Format rule of MS-CFB 2.6.1: older version 3 writers left the high 32 bits of the size uninitialized.
+    return size & 0xFFFFFFFF if sector_size == 512 else size
 
 
 def hash_cfb_chain(data: bytes, fat: Sequence[int], start_sector: int, sector_size: int, size: int) -> tuple[str, int]:

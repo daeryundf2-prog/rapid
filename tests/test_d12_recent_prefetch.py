@@ -125,6 +125,8 @@ class TruncatedPrefetchTests(unittest.TestCase):
                 "available_bytes": 8,
                 "required_structure": "file-header+v23-file-information-156-bytes",
                 "space": "file",
+                "observed_fields": [],
+                "missing_fields": ["header_executable_name", "header_prefetch_hash", "run_count", "run_time_1"],
             },
         )
         for absent in ("evidence_strength", "executable_hint", "executable_hint_source", "prefetch_decode_coverage", "run_count"):
@@ -181,7 +183,17 @@ class TruncatedPrefetchTests(unittest.TestCase):
         root, _ = self.collect_dir({"SAMPLE.EXE-1A2B3C4D.pf": full[: 0xF0 - 1]})
         rows = list(WindowsPrefetchProvider().collect(root))
         self.assertEqual([row.artifact_type for row in rows], ["prefetch-invalid-content"])
-        self.assertEqual(rows[0].details["prefetch_incomplete_input"]["available_bytes"], 0xEF)
+        incomplete = rows[0].details["prefetch_incomplete_input"]
+        self.assertEqual(incomplete["available_bytes"], 0xEF)
+        # The values that are there are shown with their offsets, not called missing.
+        self.assertEqual(
+            [(field["field"], field["offset"], field["value"]) for field in incomplete["observed_fields"]],
+            [("header_executable_name", 0x10, "SAMPLE.EXE"), ("header_prefetch_hash", 0x4C, "1A2B3C4D"),
+             ("run_count", 0x98, 1), ("run_time_1", 0x80, MOMENT.isoformat())],
+        )
+        self.assertEqual(incomplete["missing_fields"], [])
+        self.assertIn("실행 횟수 1(0x98)", rows[0].details["note"])
+        self.assertNotIn("바이트가 없는 값", rows[0].details["note"])
         for version, end in ((30, 0x130), (31, 0x128)):
             blob = build_pf(version=version, executable="SAMPLE.EXE", paths=[TARGET], run_times=[MOMENT], run_count=1, volumes=[])
             with self.subTest(version=version):

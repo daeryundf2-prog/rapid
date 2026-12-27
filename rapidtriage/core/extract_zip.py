@@ -117,10 +117,13 @@ def verified_extract_zip(folder: Path, *, max_bytes: int) -> Path:
         temporary = Path(handle.name)
     try:
         with zipfile.ZipFile(temporary, "w", zipfile.ZIP_DEFLATED) as bundle:
+            taken = {name for name in members if plain_text(name) == name}
             for name, (size, digest) in sorted(members.items()):
                 member_name = plain_text(name)
-                while member_name != name and member_name in members:
-                    member_name += "_"
+                if member_name != name:
+                    while member_name in taken:
+                        member_name += "_"
+                    taken.add(member_name)
                 _write_verified_member(bundle, folder, name, size, digest, member_name)
             bundle.writestr(DEFAULT_EXTRACT_MANIFEST_NAME, raw)
         archive = folder.parent / f"{prefix}{_archive_digest(temporary, maximum)}.zip"

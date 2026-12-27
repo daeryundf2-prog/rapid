@@ -46,13 +46,16 @@ def build_mft_bounded_path_cache(records: Sequence[Mapping[str, object]]) -> dic
             "parent_record_number": parent_reference.get("record_number", ""),
             "parent_sequence_number": parent_reference.get("sequence_number", ""),
             "namespace": str(file_name_entry.get("namespace") or ""),
-            "directory": bool(record.get("directory")),
+            "directory": record.get("directory"),
             "in_use": bool(record.get("in_use")),
+            "file_name_entry": file_name_entry,
         }
 
     cache: dict[int, dict[str, object]] = {}
     for record_number in sorted(nodes):
         cache[record_number] = resolve_mft_bounded_path(record_number, nodes)
+        # The $FILE_NAME the path was built from: a file with hard links has one parent per name.
+        cache[record_number]["file_name_entry"] = nodes[record_number]["file_name_entry"]
     return cache
 
 
@@ -101,6 +104,8 @@ def mft_preferred_file_name_entry(record: Mapping[str, object]) -> dict[str, obj
     entries = mapping_items(record, "file_name_entries")
     if not entries:
         return {}
+    # A name that could not be decoded names no file; it is taken only for its parent when there is no other.
+    entries = [entry for entry in entries if entry.get("file_name")] or entries
     namespace_rank = {"WIN32": 0, "WIN32_AND_DOS": 1, "POSIX": 2, "DOS": 3}
     return dict(
         sorted(
@@ -137,6 +142,10 @@ def resolve_mft_bounded_path(record_number: int, nodes: Mapping[int, Mapping[str
         if parent_number < 0:
             status = "partial-parent-reference-missing"
             break
+        if not node.get("name"):
+            status = "partial-file-name-unreadable"
+            warnings.append(f"file-name-unreadable:{current}")
+            break
         if parent_number == current:
             break
         parent_node = nodes.get(parent_number)
@@ -151,6 +160,11 @@ def resolve_mft_bounded_path(record_number: int, nodes: Mapping[int, Mapping[str
         ):
             status = "partial-parent-sequence-mismatch"
             warnings.append(f"parent-sequence-mismatch:{parent_number}")
+            break
+        # A caller whose nodes do not tell folders from files leaves the flag out.
+        if parent_node.get("directory") is False:
+            status = "partial-parent-not-a-directory"
+            warnings.append(f"parent-is-a-file:{parent_number}")
             break
         current = parent_number
     else:
@@ -195,9 +209,11 @@ def mft_path_reconstruction_profile(
     record: Mapping[str, object],
     file_path: str,
     bounded_parent_path: Mapping[str, object] | None = None,
+    primary: Mapping[str, object] | None = None,
 ) -> dict[str, object]:
+    """``primary``: the ``$FILE_NAME`` the path was built from, when it is not the best one of ``record`` itself."""
     file_name_entries = mapping_items(record, "file_name_entries")
-    primary = mft_preferred_file_name_entry(record)
+    primary = primary or mft_preferred_file_name_entry(record)
     parent_reference = mapping_field(primary, "parent_reference")
     path_candidates = [str(item) for item in record.get("path_candidates") or [] if item]
     best_name = str(primary.get("file_name") or file_path or "")

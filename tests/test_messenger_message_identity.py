@@ -13,7 +13,7 @@ from rapidtriage.artifacts.windows.messenger.app_run import AppRun
 from rapidtriage.artifacts.windows.messenger.apps import APPS, MessengerLimits
 from rapidtriage.artifacts.windows.messenger.classify import classify_object
 from rapidtriage.artifacts.windows.messenger.provider import WindowsMessengerProvider
-from tests.messenger_fixtures import leveldb_log, write_batch
+from tests.messenger_fixtures import leveldb_log, v8_serialize, write_batch
 from tests.r5_l1_fixtures import viber
 
 
@@ -73,6 +73,33 @@ class MessengerMessageIdentityTests(unittest.TestCase):
             self.assertEqual((row["source_table"], row["sender"], row["conversation_id"], row["timestamp"]), ("Messages", "", "", ""))
         events = [r.details for r in rows if r.artifact_type == "chat-unlinked-row"]
         self.assertEqual([(e["source_table"], e["source_row"]) for e in events], [("Events", i) for i in range(4, 8)])
+
+    def test_viber_event_without_a_direction_names_no_sender(self) -> None:
+        path = viber(self.root / "Users/kim")
+        db = sqlite3.connect(path)
+        with db:
+            db.execute("UPDATE Events SET Direction = NULL WHERE EventID = 100")
+        db.close()
+        row, = [row for row in self.messages() if row["message_text"] == "hello from viber"]
+        self.assertEqual((row["direction"], row["sender"], row["recipient"]), ("unknown", "", ""))
+        self.assertEqual(row["viber_counterpart"], "Bob Example")
+
+    def slack(self, value: bytes) -> None:
+        store = self.root / "Users/kim/AppData/Roaming/Slack/IndexedDB/https_app.slack.com_0.indexeddb.leveldb"
+        store.mkdir(parents=True, exist_ok=True)
+        (store / "000001.log").write_bytes(leveldb_log([write_batch(1, [(b"k", value)])]))
+
+    def test_json_that_a_user_wrote_is_no_message_of_another_user(self) -> None:
+        inner = {"user": "U2", "channel": "C2", "text": "cancel"}
+        sent = {"user": "U1", "channel": "C1", "text": json.dumps(inner)}
+        for name, value in {"json": json.dumps(sent).encode(), "v8": v8_serialize(sent)}.items():
+            with self.subTest(name):
+                self.slack(value)
+                self.assertEqual([(row["sender"], row["message_text"]) for row in self.messages()], [("U1", sent["text"])])
+        for name, envelope in {"payload": {"payload": sent["text"]}, "content": {"content": sent["text"], "ts": "1705282200"}}.items():
+            with self.subTest(name):
+                self.slack(json.dumps(envelope).encode())
+                self.assertIn("U2", [row["sender"] for row in self.messages()])
 
     def test_message_table_at_and_after_the_schema_limit(self) -> None:
         path = self.store("id INTEGER PRIMARY KEY, author TEXT, body_xml TEXT", [(1, "peer", "last table")])
