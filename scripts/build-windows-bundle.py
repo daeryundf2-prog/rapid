@@ -409,6 +409,7 @@ def assemble(root: Path, project_wheel: Path, downloads: Path, edition: str) -> 
     write_text(root / "README.txt", (BUNDLE_FILES / "README.txt").read_text(encoding="utf-8"))
     guide = (BUNDLE_FILES / "first-steps-ko.txt").read_text(encoding="utf-8")
     write_text(root / GUIDE_NAME, guide.replace("{edition}", edition).replace("{zip}", bundle_name(root.name.partition("-")[2])))
+    write_text(root / "LICENSE.txt", (REPO_ROOT / "LICENSE").read_text(encoding="utf-8"))
     (root / "docs").mkdir()
     for name in DOCS:
         shutil.copy2(REPO_ROOT / "docs" / name, root / "docs" / name)

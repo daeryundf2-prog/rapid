@@ -14,5 +14,6 @@ resolver = "2"
 
 [workspace.package]
 edition = "2021"
-license = "Proprietary"
+license-file = "../../LICENSE"
+authors = ["yohak2"]
 repository = "https://github.com/daeryundf2-prog/rapid"

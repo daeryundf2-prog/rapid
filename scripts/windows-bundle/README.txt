@@ -37,5 +37,6 @@ Python, 인터넷, 관리자 권한 없이 실행합니다. 64비트 Windows 10 
 구성
   app\                      프로그램(Python, 라이브러리, Rust 엔진)
   docs\                     설명서
+  LICENSE.txt               Rapid의 저작권과 사용 조건
   THIRD-PARTY-NOTICES.txt   제3자 소프트웨어 라이선스 고지
   SHA256SUMS                모든 파일의 SHA-256 값

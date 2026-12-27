@@ -4,6 +4,8 @@
 
 ### Added
 
+- `LICENSE` states that Rapid is not open source and that its copyright belongs to yohak2; the wheel and
+  the Windows bundle carry it.
 - The third-party notice also lists the Rust crates and C++ libraries compiled into Python packages, the PDF character maps
   and SQLite, and says where the source of an LGPL library is. A package whose inner code has an unknown
   or disallowed licence stops the release. `docs/rapidtriage-third-party-licenses-ko.md` lists what others made.
