@@ -96,6 +96,11 @@ def failed_source_record(provider: str, path: Path, reason_ko: str, **details: o
     )
 
 
+def absent_source_record(provider: str, path: Path, reason_ko: str, **details: object) -> ArtifactRecord:
+    """A file that the evidence names but does not hold; nothing was refused or damaged."""
+    return _coverage_record(provider, path, reason_ko, details)
+
+
 def truncated_source_record(
     provider: str, path: Path, reason_ko: str, *, rows_read: int, rows_total: int | None = None, **details: object
 ) -> ArtifactRecord:

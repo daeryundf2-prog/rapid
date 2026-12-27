@@ -17,6 +17,7 @@ from ..core.evidence_json import evidence_json
 from ..core.evidence_volumes import unix_volume_roots
 from ..core.models import ArtifactRecord
 from ._coverage import (
+    absent_source_record,
     collect_homes,
     failed_source_record,
     isolated_rows,
@@ -36,7 +37,7 @@ from .linux_packages import apt_transactions, rpm_events
 from .linux_units import Unit, home_units, in_root, system_units, timer_details
 from .windows.system_extras.ssh import KEY_LINE_FIELD, b64_blob, parse_public_key_line
 
-PARSER_VERSION = "linux-system-v4"
+PARSER_VERSION = "linux-system-v5"
 SKIP_USERS = {"daemon", "nobody", "sync", "shutdown", "halt", "mail", "news", "uucp", "operator", "games"}
 MAX_TEXT_BYTES = 16 * 1024 * 1024
 MAX_LOG_LINES = 100_000
@@ -1125,10 +1126,10 @@ def unit_records(
     outer = outer or {}
     for unit in sorted(units, key=lambda unit: (not unit.name.endswith(".service"), unit.name.lower(), str(unit.path).lower())):
         for link, target in unit.missing:
-            yield failed_source_record(
+            yield absent_source_record(
                 LinuxSystemArtifactsProvider.name,
                 link,
-                f"systemd 유닛 링크 {link.name}이(가) 가리키는 {target}이(가) 증거 안에 없어 읽지 않았습니다. "
+                f"링크 대상이 증거에 없음: systemd 유닛 링크 {link.name}이(가) 가리키는 {target}을(를) 읽지 않았습니다. "
                 "분석 컴퓨터의 같은 경로는 증거가 아니므로 쓰지 않았습니다. 원본 시스템에서 링크 대상을 확인하세요.",
                 reason="link-target-missing",
                 unit_name=unit.name,

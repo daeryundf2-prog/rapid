@@ -1368,6 +1368,8 @@
 - A systemd journal or a macOS Unified Log file that is refused, cut or damaged is named in the report and in 처리 문제 with
   the reason, and the run is `일부`, not `전부 완료` / `이상 없음`. One read up to a limit of the program is named with the
   number of records read.
+- A systemd unit link whose target is not in the evidence (`/run/…`, `/snap/…`) is noted as `링크 대상이 증거에 없음`; it no
+  longer counts as a damaged file and no longer makes the run `일부`.
 - What is not known is no longer shown as known. Event records of a log with a damaged file signature are
   `활성 여부 미상` in the timeline and the report, not recovered or inactive records. The viewer shows a file
   with a very long path with the times of the evidence, not with the time its copy was recovered. A deleted

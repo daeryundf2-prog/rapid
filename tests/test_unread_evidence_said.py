@@ -196,6 +196,19 @@ def test_a_refused_journal_and_trace_are_named_with_the_reason(tmp_path: Path) -
     _partial(tmp_path / "out", report, "system.journal", "sample.tracev3", "권한 부족")
 
 
+def test_a_unit_link_that_leads_out_of_the_evidence_is_no_damage(tmp_path: Path) -> None:
+    root = tmp_path / "evidence"
+    _put(root, "etc/passwd", b"root:x:0:0:root:/root:/bin/bash\n")
+    units = root / "etc/systemd/system"
+    units.mkdir(parents=True)
+    os.symlink("/run/systemd/generator/gone.service", units / "gone.service")
+    summary, report = _run(root, tmp_path / "out")
+
+    assert "링크 대상이 증거에 없음" in report and "gone.service" in report
+    assert "파일 손상·형식 불일치" not in report
+    assert not [step["name"] for step in summary["steps"] if step.get("parser_error_count")]
+
+
 MAIL = b"From: Kim <kim@corp.example>\nTo: lee@corp.example\nSubject: plan\nDate: Fri, 01 Mar 2024 08:30:00 +0900\n\nsee http://45.33.32.9/a\n"
 
 
