@@ -1117,6 +1117,7 @@
   copied, instead of ending the run without a summary or report. A full disk still stops the extraction.
 - `case-backup` refuses a SQLite file that is no case DB (for example an evidence database with its `-wal`)
   before it is opened for writing; before, the backup went ahead and the `-wal` was written into the evidence file.
+  A case DB in WAL mode on read-only media (a write-protected disk or share) is still backed up.
 - The folder of a `--resume` that collected an added or changed file again passes `rapidtriage verify`. Its audit
   listed the temporary copy of that file, which the run deletes at its end, so verify called it missing.
 - A file that became unreadable since the last run stays in the file list of a `--resume`, as in a first run:

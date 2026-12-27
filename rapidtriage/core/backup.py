@@ -13,11 +13,7 @@ from pathlib import Path, PureWindowsPath
 
 from .case_db import SCHEMA_VERSION, CaseDatabase, CaseDatabaseError
 from .case_db.audit_trail import record_audit_heads
-from .case_db.schema import (
-    CaseDatabaseVersionError,
-    assert_supported_existing_schema_version,
-    get_schema_version,
-)
+from .case_db.schema import get_schema_version
 from .evidence_text import json_sha256
 from .forensic_accuracy import build_accuracy_gate
 from .hash_cache import compute_hashes_fresh
@@ -216,13 +212,12 @@ def _refuse_other_database(source: Path) -> None:
     """Refuse a file that is no case DB before anything opens it for writing.
 
     WHY: an evidence database can be named here; a writable connection checkpoints its ``-wal`` into it when it closes.
-    A DB of a newer Rapid is still copied as it is (its audit heads are not written)."""
+    A DB of a newer Rapid is still copied as it is (its audit heads are not written). One read-only connection
+    (:func:`open_read_only`): a WAL case DB without sidecars in a read-only folder cannot get its ``-shm`` and is read
+    as immutable, where a plain ``mode=ro`` connection failed and refused it as no case DB."""
     try:
-        assert_supported_existing_schema_version(source)
         with contextlib.closing(open_read_only(source)) as connection:
             version = get_schema_version(connection)
-    except CaseDatabaseVersionError:
-        return
     except (sqlite3.DatabaseError, CaseDatabaseError) as exc:
         reason = str(exc)
     else:
