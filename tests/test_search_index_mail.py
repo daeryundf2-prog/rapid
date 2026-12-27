@@ -9,7 +9,10 @@ from datetime import datetime, timezone
 from pathlib import Path
 
 from rapidtriage.artifacts.windows.search_index import WindowsSearchIndexProvider
+from rapidtriage.artifacts.windows.search_index.mail_items import mail_index_rows
 from rapidtriage.artifacts.windows.search_index.property_store import (
+    IndexItem,
+    IndexReadStatus,
     PackedTextError,
     decode_packed_text,
 )
@@ -231,6 +234,25 @@ class SearchIndexMailTests(unittest.TestCase):
         self.assertEqual((details["submit_time"], details["delivery_time"]), ("2024-05-02T01:30:05.250000+00:00", "2024-05-02T01:30:09+00:00"))
         self.assertEqual((details["body_excerpt"], details["index_item_id"]), ("첨부를 확인해 주세요", 7))
         self.assertEqual((summary["status"], summary["indexed_items"]), ("read", 2))
+
+    def test_attachment_parent_must_be_unique_in_its_own_table(self) -> None:
+        url = f"{STORE}/Inbox/A"
+        def item(table, number, address, **fields):
+            return IndexItem(number, {"System_ItemUrl": address, **fields}, IndexReadStatus(), False,
+                             {"table": table, "work_id": number})
+
+        old = item("one", 1, url, System_Subject="old")
+        new = item("two", 1, url, System_Subject="new")
+        attachment = item("two", 2, url + "/at=1:plan.txt", System_Size=37)
+        def attached(items):
+            rows, _ = mail_index_rows(items, {"source_path": "Windows.db"})
+            return next(row.details for row in rows if row.artifact_type == "email-attachment")
+
+        linked = attached([old, new, attachment])
+        self.assertEqual((linked["message_subject"], linked["size"]), ("new", 37))
+        unresolved = attached([old, new, attachment, item("two", 3, url, System_Subject="other")])
+        self.assertEqual((unresolved["message_subject"], unresolved["source_locator"]), ("", attachment.locator))
+        self.assertEqual(unresolved["parent_candidates"], [new.locator, {"table": "two", "work_id": 3}])
 
     def test_the_inventory_claims_decoded_rows_only_when_the_items_were_read(self) -> None:
         item = mail("A1", "받은 편지함", System_Subject="견적서", System_Message_DateSent=SENT)

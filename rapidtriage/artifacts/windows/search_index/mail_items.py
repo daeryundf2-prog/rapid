@@ -67,18 +67,19 @@ def _message_class(item: IndexItem) -> str:
 
 def mail_index_rows(messages: Iterable[IndexItem], base: Mapping[str, object]) -> tuple[list[ArtifactRecord], dict[str, int]]:
     """``(mail rows, counts)`` of the items :func:`is_mail_item` accepted."""
-    mails: list[IndexItem] = []
-    attachments: dict[str, list[IndexItem]] = {}
-    other_items: set[str] = set()
+    mails: list[tuple[tuple[str, str], IndexItem]] = []
+    attachments: dict[tuple[str, str], list[IndexItem]] = {}
+    other_items: set[tuple[str, str]] = set()
     for item in messages:
         url = item.text("System_ItemUrl")
+        table = str(item.locator["table"])
         outlook = is_outlook_url(url)
         if outlook and _ATTACHMENT_URL.search(url):
-            attachments.setdefault(_ATTACHMENT_URL.sub("", url), []).append(item)
+            attachments.setdefault((table, _ATTACHMENT_URL.sub("", url)), []).append(item)
         elif outlook and item_kind(_message_class(item)) not in ("message", "meeting"):
-            other_items.add(url)
+            other_items.add((table, url))
         else:
-            mails.append(item)
+            mails.append(((table, url), item))
     records = list(_rows(mails, attachments, other_items, base))
     mail_rows = sum(record.artifact_type == "email-message" for record in records)
     return records, {
@@ -89,11 +90,16 @@ def mail_index_rows(messages: Iterable[IndexItem], base: Mapping[str, object]) -
 
 
 def _rows(
-    messages: Iterable[IndexItem], attachments: dict[str, list[IndexItem]], other_items: set[str], base: Mapping[str, object]
+    messages: list[tuple[tuple[str, str], IndexItem]], attachments: dict[tuple[str, str], list[IndexItem]],
+    other_items: set[tuple[str, str]], base: Mapping[str, object]
 ) -> Iterator[ArtifactRecord]:
-    for item in messages:
-        url = item.text("System_ItemUrl")
-        indexed = attachments.pop(url, [])
+    parents: dict[tuple[str, str], list[Mapping[str, object]]] = {}
+    for key, item in messages:
+        if key in attachments:
+            parents.setdefault(key, []).append(item.locator)
+    for key, item in messages:
+        url = key[1]
+        indexed = attachments.pop(key) if key in attachments and len(parents[key]) == 1 else []
         message = {**_message_fields(item), **_mail_item_fields(item, url)}
         own = [_attachment_fields(found) for found in indexed]
         stored = {entry["filename"] for entry in own}
@@ -106,8 +112,11 @@ def _rows(
             yield _attachment_row(record, indexed[index] if index < len(indexed) else item, own_item=index < len(indexed))
     for parent, indexed in attachments.items():
         for found in indexed:
-            record = attachment_record(_attachment_fields(found), _message_fields(found), base=base)
-            record.details["parent_message_missing"] = parent not in other_items
+            candidates = parents.get(parent)
+            record = attachment_record(_attachment_fields(found), {} if candidates else _message_fields(found), base=base)
+            record.details["parent_message_missing"] = not candidates and parent not in other_items
+            if candidates:
+                record.details["parent_candidates"] = candidates
             yield _attachment_row(record, found, own_item=True)
 
 
