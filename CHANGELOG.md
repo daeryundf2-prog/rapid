@@ -1106,6 +1106,9 @@
   and the file list counts the folder as unread (`directory-unreadable`) as a first run does.
 - `rapidtriage bundle` into the folder of a finished bundle keeps that bundle until the new one is complete: a
   rebuild that fails part way (full disk) leaves the earlier bundle as it was, and its folder still verifies.
+- The WAL frame preview of the SQLite viewer says which frames SQLite applies (`committed`, column `SQLite 적용`): frames
+  after the last commit frame belong to a write that never finished and are not applied even when their checksum holds.
+  Before, they read as valid frames only. A preview that stops before the end of the WAL leaves them `미확인`.
 - Rule `mobile.call_to_unsaved_number` (v3) takes the sender of an incoming message and the recipient of an outgoing
   one as the other side, so texts from saved contacts no longer make the phone's own number an unsaved one. A message
   with both numbers and no direction has no other side; the `counterpart` of `mobile.deleted_calls_sms` follows the same rule.

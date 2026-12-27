@@ -321,6 +321,9 @@ export interface SqliteWalPreview {
       salt_matches_header?: boolean;
       /** WHY: SQLite file format 4.2: a frame counts only when its running checksum and all before it hold. */
       checksum_valid?: boolean;
+      /** WHY: file format 4.4: only valid frames up to the last valid commit frame are applied; null when the
+       *  preview stops before a later commit frame could come. */
+      committed?: boolean | null;
     }>;
   };
   recovery_scope?: { deleted_record_candidate_count?: number; schema_mapped_record_count?: number };

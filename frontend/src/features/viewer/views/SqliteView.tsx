@@ -102,6 +102,14 @@ function WalBanner({
               체크섬이 맞지 않는 프레임부터는 SQLite가 적용하지 않습니다(손상되었거나 이전 WAL의 남은 내용).
             </p>
           ) : null}
+          {(wal.data.wal.frames || []).some(
+            (frame) => frame.checksum_valid === true && frame.committed === false,
+          ) ? (
+            <p className="viewer-note">
+              마지막 커밋 프레임 뒤의 프레임은 끝나지 않은 쓰기라서 체크섬이 맞아도 SQLite가 적용하지
+              않습니다.
+            </p>
+          ) : null}
           <table className="data-table viewer-table">
             <thead>
               <tr>
@@ -110,6 +118,7 @@ function WalBanner({
                 <th scope="col">커밋</th>
                 <th scope="col">솔트 일치</th>
                 <th scope="col">체크섬 일치</th>
+                <th scope="col">SQLite 적용</th>
               </tr>
             </thead>
             <tbody>
@@ -122,6 +131,7 @@ function WalBanner({
                   <td>
                     {frame.checksum_valid === undefined ? "미확인" : frame.checksum_valid ? "예" : "아니오"}
                   </td>
+                  <td>{frame.committed == null ? "미확인" : frame.committed ? "예" : "아니오"}</td>
                 </tr>
               ))}
             </tbody>
