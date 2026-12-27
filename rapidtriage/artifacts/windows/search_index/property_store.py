@@ -160,7 +160,12 @@ class IndexItem:
 
     def damage_fields(self) -> dict[str, object]:
         """What the row of an item says when a page of it was read with a wrong checksum."""
-        return {"page_checksum": PAGE_CHECKSUM_MISMATCH, "page_checksum_note_ko": DAMAGED_PAGE_KO} if self.page_damaged else {}
+        fields = {"page_checksum": PAGE_CHECKSUM_MISMATCH, "page_checksum_note_ko": DAMAGED_PAGE_KO} if self.page_damaged else {}
+        missing = {
+            key: [n for n, part in enumerate(value, 1) if part is None]
+            for key, value in self.values.items() if isinstance(value, list) and None in value
+        }
+        return {**fields, "missing_property_positions": missing} if missing else fields
 
 
 Selector = Callable[[IndexItem], bool]
@@ -254,7 +259,7 @@ def _detail_values(database: EseDatabase, table: EseTable, node: EseNode, status
             value, markers = record.value(column)
             if markers:
                 status.unreadable_values[property_name(column.name)] += 1
-            elif value is not None:
+            if value is not None and (not markers or isinstance(value, list) and None in value):
                 values[property_name(column.name)] = value
     except RECORD_DECODE_ERRORS:
         status.unreadable_items += 1
