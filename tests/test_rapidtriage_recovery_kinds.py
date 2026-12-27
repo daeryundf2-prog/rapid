@@ -208,6 +208,23 @@ class CarvingRecoveryTests(unittest.TestCase):
 
 
 class FilesystemRecoveryTests(unittest.TestCase):
+    def test_reused_index_bytes_do_not_describe_the_deleted_entry(self) -> None:
+        with tempfile.TemporaryDirectory() as tmp:
+            root = Path(tmp) / "fs"
+            swept = root / "_deleted_mft"
+            swept.mkdir(parents=True)
+            names = ["10-$IAAAAAA.txt", "11-$IBBBBBB.txt"]
+            for name in names:
+                (swept / name).write_bytes(index_file(r"C:\Docs\readable.docx"))
+            write_deleted_log(Path(tmp), "mft", [logged(names[0], content="reused"), logged(names[1])])
+            rows = {Path(r.path).name: r.details for r in collect_recycle_bin_artifacts(root)}
+        reused, resident = (rows[name] for name in names)
+        self.assertEqual((resident["metadata_status"], resident["original_path"]), ("parsed", r"C:\Docs\readable.docx"))
+        self.assertEqual((reused["original_path"], reused["deleted_at"], reused["deleted_at_filetime"]), ("", "", 0))
+        self.assertEqual((reused["index_mft_record"], reused["recovery"]["confidence"]), (10, "unknown"))
+        self.assertEqual(reused["source_hashes"], resident["source_hashes"])
+        self.assertEqual(reused["observed_index_copy"]["original_path"], resident["original_path"])
+
     def _write_recycle_bin(self, root: Path, *, with_payload: bool) -> Path:
         recycle_dir = root / "$Recycle.Bin" / "S-1-5-21-test"
         recycle_dir.mkdir(parents=True)

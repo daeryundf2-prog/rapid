@@ -177,6 +177,15 @@ def collect_recycle_bin_artifacts(root: Path, notes: list[str] | None = None) ->
         if not index.in_bin:
             index = index._replace(sid=volume.deleted.sid_of(metadata_path))
         parsed = parse_recycle_bin_i_file(metadata_path)
+        observed_copy = None
+        if index.deleted and deleted_content(metadata_path) == CONTENT_REUSED:
+            # These bytes are readable, but belong to the new occupant rather than this $I record.
+            observed_copy = parsed
+            parsed = {
+                "metadata_status": "unreadable", "metadata_issue": "index-storage-reused",
+                "format_version": None, "deleted_file_size": None, "original_path": "",
+                "deleted_at": "", "deleted_at_100ns": "", "deleted_at_filetime": 0,
+            }
         metadata_status = str(parsed["metadata_status"])
         metadata_complete = metadata_status == "parsed"
         # A recycled folder's $R is a directory: it is the payload (its tree),
@@ -196,7 +205,7 @@ def collect_recycle_bin_artifacts(root: Path, notes: list[str] | None = None) ->
         )
         unreadable += body_status == "unreadable"
         presence = None
-        if index.deleted:
+        if index.deleted and observed_copy is None:
             presence = volume.tree.recorded_path(str(parsed["original_path"]))
         stat_result = metadata_path.stat()
         yield ArtifactRecord(
@@ -217,6 +226,7 @@ def collect_recycle_bin_artifacts(root: Path, notes: list[str] | None = None) ->
                 "recycle_id": index.name[2:],
                 "sid_hint": index.sid,
                 "index_file_state": "deleted" if index.deleted else "live",
+                **({"index_mft_record": index.record, "observed_index_copy": observed_copy} if observed_copy is not None else {}),
                 **({} if presence is None else {"original_path_in_evidence": presence.state, "presence_note_ko": presence.note_ko}),
                 **({"original_path_kind": "folder" if presence.is_folder else "file"} if presence is not None and presence.state else {}),
                 "original_path": parsed["original_path"],
