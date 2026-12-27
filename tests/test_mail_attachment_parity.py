@@ -62,6 +62,26 @@ def listed(details: dict[str, object]) -> list[tuple[str, int, str]]:
 
 
 class MailAttachmentParityTests(unittest.TestCase):
+    def test_link_in_named_text_part_does_not_belong_to_sender_body(self) -> None:
+        from rapidtriage.api.app.email.preview import build_email_preview
+
+        url = b"https://drive.google.com/file/d/demo"
+        text = b"Content-Type: text/plain\r\n\r\n" + url + b"\r\n"
+        named = text.replace(b"text/plain", b'text/plain; name="notes.txt"')
+        with tempfile.TemporaryDirectory() as tmp:
+            path = Path(tmp) / "mail.eml"
+            for body, in_body in (
+                (text, True), (named, True), (text.replace(b"text/plain", b"text/html"), True),
+                (multipart(b"mixed", b"M", text, PNG), True), (TEXT, False),
+                (multipart(b"mixed", b"M", TEXT, named), False),
+            ):
+                path.write_bytes(HEAD + body)
+                preview = build_email_preview(path, ".eml")["email"]["messages"][0]
+                with self.subTest(body=body):
+                    self.assertEqual(bool(preview["share_links"]), in_body)
+                    if body.endswith(b"--M--\r\n") and not in_body:
+                        self.assertEqual(preview["attachments"][0]["filename"], "notes.txt")
+
     def test_numbered_preview_includes_every_decoded_attachment(self) -> None:
         from rapidtriage.api.app.email.preview import build_email_preview
 

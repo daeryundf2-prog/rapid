@@ -45,7 +45,7 @@ def message_body_parts(message: EmailMessage) -> Iterable[EmailMessage]:
     """text/plain and text/html parts forming ``message``'s own body: no attachment part and nothing inside
     an enclosed message (that text belongs to the enclosure's attachment entry)."""
     for part in own_message_parts(message):
-        if part.get_content_disposition() == "attachment":
+        if part.get_content_disposition() == "attachment" or (part is not message and part.get_filename()):
             continue
         if part is not message and part.get_content_maintype() == "message":
             continue
