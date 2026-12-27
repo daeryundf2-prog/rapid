@@ -89,6 +89,10 @@ BITLOCKER_RECOVERY_KEY_RE = re.compile(rb"\b(?:\d{6}-){7}\d{6}\b")
 BITLOCKER_RECOVERY_KEY_TEXT_RE = re.compile(r"\b(?:\d{6}-){7}\d{6}\b")
 URL_RE = re.compile(rb"https?://[A-Za-z0-9._~:/?#\[\]@!$&'()*+,;=%-]{4,240}")
 URL_TEXT_RE = re.compile(r"https?://[A-Za-z0-9._~:/?#\[\]@!$&'()*+,;=%-]{4,240}")
+# The rest of a URL that URL_RE cut at its bound, read up to this many more characters to measure it.
+URL_TAIL_LIMIT = 65536
+URL_TEXT_TAIL_RE = re.compile(rf"[A-Za-z0-9._~:/?#\[\]@!$&'()*+,;=%-]{{0,{URL_TAIL_LIMIT}}}")
+URL_TAIL_RE = re.compile(URL_TEXT_TAIL_RE.pattern.encode("ascii"))
 # WHY: an address in pagefile/hiberfil/swapfile residue is evidence of mail client or webmail activity.
 EMAIL_RE = re.compile(rb"[A-Za-z0-9._%+-]{1,64}@[A-Za-z0-9.-]{1,255}\.[A-Za-z]{2,24}")
 EMAIL_TEXT_RE = re.compile(r"[A-Za-z0-9._%+-]{1,64}@[A-Za-z0-9.-]{1,255}\.[A-Za-z]{2,24}")

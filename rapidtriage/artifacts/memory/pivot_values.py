@@ -50,6 +50,7 @@ def add_memory_pivot(
     sensitive: bool,
     context_preview: str = "",
     classification: Mapping[str, object] | None = None,
+    extent: Mapping[str, object] | None = None,
 ) -> None:
     limit = MEMORY_DUMP_PIVOT_LIMIT + (MEMORY_DUMP_KEY_PIVOT_RESERVE if pivot_type == "bitlocker-recovery-key" else 0)
     if len(pivots) >= limit:
@@ -80,6 +81,8 @@ def add_memory_pivot(
         pivot["context_preview"] = context_preview
     if classification:
         pivot["classification"] = dict(classification)
+    if extent:
+        pivot.update(extent)
     pivots.append(pivot)
 
 

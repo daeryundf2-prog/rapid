@@ -27,7 +27,10 @@ from .constants import (
     PROCESS_NAME_TEXT_RE,
     SUSPICIOUS_PROCESS_NAMES,
     URL_RE,
+    URL_TAIL_LIMIT,
+    URL_TAIL_RE,
     URL_TEXT_RE,
+    URL_TEXT_TAIL_RE,
 )
 from .pivot_values import (
     add_environment_pivot,
@@ -131,6 +134,20 @@ def scan_memory_dump(
         if read_errors is not None:
             read_errors.append(exc.strerror or type(exc).__name__)
     return pivots
+
+
+def url_extent(start: int, end: int, run_end: int, available: int) -> dict[str, object]:
+    """Marks of a URL match ``start:end`` whose characters go on to ``run_end``; none when the match is the whole URL.
+
+    WHY: evidence: a URL value is bounded, so one that goes on is marked cut, with the length that was seen;
+    ``source_length_is_minimum`` says that the URL may go on past the bytes read or the measuring bound."""
+    if run_end == end:
+        return {}
+    return {
+        "value_truncated": True,
+        "source_length": run_end - start,
+        "source_length_is_minimum": run_end >= available or run_end - end >= URL_TAIL_LIMIT,
+    }
 
 
 def collect_bitlocker_key_pivots(
@@ -319,6 +336,7 @@ def collect_memory_pivots(
             sensitive=False,
             context_preview=context,
             classification=classify_memory_url(value, context),
+            extent=url_extent(match.start(), match.end(), URL_TAIL_RE.match(data, match.end()).end(), len(data)),
         )
     for match in IP_RE.finditer(data):
         if not first <= match.start() < last:
@@ -400,6 +418,7 @@ def collect_utf16_memory_pivots(
             sensitive=False,
             context_preview=context,
             classification=classify_memory_url(match.group(0).rstrip(".,);]"), context),
+            extent=url_extent(match.start(), match.end(), URL_TEXT_TAIL_RE.match(text, match.end()).end(), len(text)),
         )
     for match in IP_TEXT_RE.finditer(text):
         if not first <= match.start() < last:

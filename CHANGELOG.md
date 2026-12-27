@@ -1305,6 +1305,9 @@
 - A URL recovered from memory or a pagefile is a search query only on a search engine's result page (the
   engines and fields that browser history reads) or as a prompt to an AI service. `?p=4512` of a blog post was a
   search term that raised the dump's risk, and any host containing `google.` was a search engine.
+- A URL recovered from memory that is longer than the 248 characters kept as its value is marked
+  `value_truncated` with its `source_length` (`source_length_is_minimum` when it runs past the bytes read),
+  instead of standing as a shorter URL with nothing to say that it was cut.
 - What is not known is no longer shown as known. Event records of a log with a damaged file signature are
   `활성 여부 미상` in the timeline and the report, not recovered or inactive records. The viewer shows a file
   with a very long path with the times of the evidence, not with the time its copy was recovered. A deleted

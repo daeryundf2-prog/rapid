@@ -317,5 +317,24 @@ class MemorySearchQueryTests(unittest.TestCase):
         self.assertIn("search-query", classify_memory_url("https://chatgpt.com/?q=forensics")["categories"])
 
 
+class LongMemoryUrlTests(unittest.TestCase):
+    """HM-14: a URL longer than the pivot bound is marked cut, with the length seen."""
+
+    def test_cut_url_says_so_in_both_encodings(self) -> None:
+        from rapidtriage.artifacts.memory.dump_scan import collect_memory_pivots
+
+        url = "https://cdn.example.com/track?" + "a" * 260 + "&id=VICTIM42"
+        short = "https://cdn.example.com/short?id=1"
+        for name, encode in (("ansi", lambda text: text.encode()), ("utf-16", lambda text: text.encode("utf-16-le"))):
+            with self.subTest(encoding=name):
+                pivots: list = []
+                collect_memory_pivots(b"\0" * 16 + encode(url) + b"\0" * 16 + encode(short) + b"\0" * 16, 0, pivots, set())
+                by_start = {pivot["value"][:30]: pivot for pivot in pivots if pivot["type"] == "url"}
+                cut, whole = by_start[url[:30]], by_start[short[:30]]
+                self.assertTrue(url.startswith(cut["value"]) and len(cut["value"]) < len(url))
+                self.assertEqual((cut["value_truncated"], cut["source_length"], cut["source_length_is_minimum"]), (True, len(url), False))
+                self.assertNotIn("value_truncated", whole)
+
+
 if __name__ == "__main__":
     unittest.main()
