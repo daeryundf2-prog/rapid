@@ -110,14 +110,13 @@ class _DeletedFiles:
         file = self._recycled.get(normalize_relative_key(f"{DELETED_SWEEP_DIR}/{path.name}"))
         return file.bin_entry()[0] if file else ""
 
-    def payload_for(self, index: _Index) -> _Payload:
+    def payload_for(self, index: _Index, index_owners: Counter[str]) -> _Payload:
         """The recovered ``$R`` file, or the recovered files of the ``$R`` folder, that belongs to ``index`` and to no other ``$I``.
 
         WHY: two users, or two deletions of one user, can have used one name; the SID in the evidence tells the users apart."""
         name = f"$R{index.name[2:]}".casefold()
         bodies = [(self.sid_of(path), path) for path in self._siblings.get(name, [])]
         members = list(self._members.get(name, {}).values())
-        rivals = [(self.sid_of(path), path) for path in self._siblings.get(index.name.casefold(), []) if path.name.partition("-")[0] != str(index.record)]
         exact = bool(index.sid) and any(sid == index.sid for sid, _path in (*bodies, *members))
 
         def belonging(files: list[tuple[str, _File]]) -> tuple[_File, ...]:
@@ -128,7 +127,8 @@ class _DeletedFiles:
         mine, inside = belonging(bodies), belonging(members)
         if not mine and not inside:
             return _Payload()
-        if len(mine) > 1 or mine and inside or belonging(rivals) or not index.sid and len(owners) > 1:
+        competing = index_owners.total() > 1 if not exact else index_owners[index.sid] > 1 or bool(index_owners[""])
+        if len(mine) > 1 or mine and inside or competing or not index.sid and len(owners) > 1:
             return _Payload(candidates=(*mine, *(self._volume / file.output_path for file in inside)))
         return _Payload(mine[0], _payload_kind(mine[0])) if mine else _Payload(members=inside)
 
@@ -173,6 +173,8 @@ def collect_recycle_bin_artifacts(root: Path, notes: list[str] | None = None) ->
     sibling_indexes: dict[Path, dict[str, list[Path]]] = {}
     volumes: dict[Path, _Volume] = {}
     unreadable = 0
+    indexes: list[_Index] = []
+    owners: dict[tuple[Path, str], Counter[str]] = {}
     for index in _index_files(root):
         metadata_path = index.path
         if not metadata_path.is_file():
@@ -182,6 +184,12 @@ def collect_recycle_bin_artifacts(root: Path, notes: list[str] | None = None) ->
         volume = volumes[index.volume]
         if not index.in_bin:
             index = index._replace(sid=volume.deleted.sid_of(metadata_path))
+        indexes.append(index)
+        owners.setdefault((index.volume, index.name.casefold()), Counter())[index.sid] += 1
+
+    for index in indexes:
+        metadata_path = index.path
+        volume = volumes[index.volume]
         parsed = parse_recycle_bin_i_file(metadata_path)
         observed_copy = None
         if index.deleted and deleted_content(metadata_path) == CONTENT_REUSED:
@@ -203,7 +211,7 @@ def collect_recycle_bin_artifacts(root: Path, notes: list[str] | None = None) ->
             payload = recycle_bin_payload_for(index.name, sibling_indexes[metadata_path.parent])
         # WHY: Sleuth Kit writes the deleted files of a folder of the evidence to their old place, which makes the folder again.
         if payload.path is None or payload.kind == "directory" and holds_only_deleted_files(payload.path):
-            payload = volume.deleted.payload_for(index)
+            payload = volume.deleted.payload_for(index, owners[index.volume, index.name.casefold()])
         paired_payload, payload_kind = payload.path, payload.kind
         copy_failure = volume.incomplete_copy(paired_payload) if paired_payload else None
         body_status = (

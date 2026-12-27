@@ -636,6 +636,36 @@ class FilesystemRecoveryTests(unittest.TestCase):
                 self.assertIn("could not copy its $R file of 12 bytes in full", " ".join(row["recovery"]["limitations"]))
                 self.assertNotIn("비어", RECYCLE_BODY_LABELS["incomplete-copy"])
 
+    def test_live_indexes_compete_for_an_ownerless_swept_body(self) -> None:
+        for owners, bodies, expected in (
+            ((USER,), ("",), ("present",)),
+            ((OTHER_USER,), ("",), ("present",)),
+            ((USER,), (USER,), ("present",)),
+            ((USER, OTHER_USER), (USER,), ("present", "missing")),
+            ((USER, OTHER_USER), (USER, OTHER_USER), ("present", "present")),
+            ((USER, OTHER_USER), ("",), ("ambiguous", "ambiguous")),
+        ):
+            with self.subTest(owners=owners, bodies=bodies), tempfile.TemporaryDirectory() as tmp:
+                root = Path(tmp) / "fs"
+                swept = root / "_deleted_mft"
+                swept.mkdir(parents=True)
+                for owner in owners:
+                    folder = root / "$Recycle.Bin" / owner
+                    folder.mkdir(parents=True)
+                    (folder / "$IAAAAAA.txt").write_bytes(index_file("C:\\a.txt", 4))
+                log = []
+                for i, owner in enumerate(bodies):
+                    name = f"{12+i}-$RAAAAAA.txt"
+                    (swept / name).write_bytes(b"body")
+                    log.append(logged(name, folder=f"$Recycle.Bin/{owner}" if owner else "(부모 없음)"))
+                write_deleted_log(Path(tmp), "mft", log)
+                rows = [r.details for r in collect_recycle_bin_artifacts(root)]
+                self.assertEqual(tuple(r["recycle_body_status"] for r in rows), expected)
+                if expected[0] == "ambiguous":
+                    for row in rows:
+                        self.assertFalse(row["paired_payload_hashes"])
+                        self.assertEqual(row["paired_payload_candidates"], [str(swept / "12-$RAAAAAA.txt")])
+
     def test_recovered_files_of_one_name_are_not_paired_by_chance(self) -> None:
         index = (1).to_bytes(8, "little") + (12).to_bytes(8, "little") + (130_717_015_020_000_000).to_bytes(8, "little") + "C:\\a.jpg".encode("utf-16le").ljust(520, b"\x00")
         for names in (("1-$IKXD1U3.jpg", "2-$IKXD1U3.jpg", "3-$RKXD1U3.jpg"), ("1-$IKXD1U3.jpg", "3-$RKXD1U3.jpg", "4-$RKXD1U3.jpg")):
