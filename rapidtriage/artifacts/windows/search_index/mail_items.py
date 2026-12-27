@@ -93,13 +93,15 @@ def _rows(
     messages: list[tuple[tuple[str, str], IndexItem]], attachments: dict[tuple[str, str], list[IndexItem]],
     other_items: set[tuple[str, str]], base: Mapping[str, object]
 ) -> Iterator[ArtifactRecord]:
-    parents: dict[tuple[str, str], list[Mapping[str, object]]] = {}
+    parents: dict[tuple[str, str], list[IndexItem]] = {}
     for key, item in messages:
         if key in attachments:
-            parents.setdefault(key, []).append(item.locator)
+            parents.setdefault(key, []).append(item)
+    # WHY: Record format: an updated item leaves its deleted older version in the table; the one kept is the parent.
+    parents = {key: [item for item in found if not item.record_deleted] or found for key, found in parents.items()}
     for key, item in messages:
         url = key[1]
-        indexed = attachments.pop(key) if key in attachments and len(parents[key]) == 1 else []
+        indexed = attachments.pop(key) if key in attachments and len(parents[key]) == 1 and parents[key][0] is item else []
         message = {**_message_fields(item), **_mail_item_fields(item, url)}
         own = [_attachment_fields(found) for found in indexed]
         stored = {entry["filename"] for entry in own}
@@ -116,7 +118,7 @@ def _rows(
             record = attachment_record(_attachment_fields(found), {} if candidates else _message_fields(found), base=base)
             record.details["parent_message_missing"] = not candidates and parent not in other_items
             if candidates:
-                record.details["parent_candidates"] = candidates
+                record.details["parent_candidates"] = [candidate.locator for candidate in candidates]
             yield _attachment_row(record, found, own_item=True)
 
 

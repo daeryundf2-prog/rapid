@@ -237,9 +237,9 @@ class SearchIndexMailTests(unittest.TestCase):
 
     def test_attachment_parent_must_be_unique_in_its_own_table(self) -> None:
         url = f"{STORE}/Inbox/A"
-        def item(table, number, address, **fields):
+        def item(table, number, address, deleted=False, **fields):
             return IndexItem(number, {"System_ItemUrl": address, **fields}, IndexReadStatus(), False,
-                             {"table": table, "work_id": number})
+                             {"table": table, "work_id": number}, record_deleted=deleted)
 
         old = item("one", 1, url, System_Subject="old")
         new = item("two", 1, url, System_Subject="new")
@@ -250,6 +250,8 @@ class SearchIndexMailTests(unittest.TestCase):
 
         linked = attached([old, new, attachment])
         self.assertEqual((linked["message_subject"], linked["size"]), ("new", 37))
+        updated = attached([item("two", 1, url, deleted=True, System_Subject="before the update"), new, attachment])
+        self.assertEqual(updated["message_subject"], "new")
         unresolved = attached([old, new, attachment, item("two", 3, url, System_Subject="other")])
         self.assertEqual((unresolved["message_subject"], unresolved["source_locator"]), ("", attachment.locator))
         self.assertEqual(unresolved["parent_candidates"], [new.locator, {"table": "two", "work_id": 3}])
