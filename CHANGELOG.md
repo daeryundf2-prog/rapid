@@ -1308,6 +1308,9 @@
 - A URL recovered from memory that is longer than the 248 characters kept as its value is marked
   `value_truncated` with its `source_length` (`source_length_is_minimum` when it runs past the bytes read),
   instead of standing as a shorter URL with nothing to say that it was cut.
+- An Apache or nginx access-log field with an escaped quote (`\"`) is read to its real end: a User-Agent such as
+  `Mozilla/5.0 \"x\" () { :; }; /bin/bash -c powershell whoami` was cut at the first `\"`, and the request lost
+  its `powershell`, `whoami` and `shell` flags in the suspicious-request and webshell counts.
 - What is not known is no longer shown as known. Event records of a log with a damaged file signature are
   `활성 여부 미상` in the timeline and the report, not recovered or inactive records. The viewer shows a file
   with a very long path with the times of the evidence, not with the time its copy was recovered. A deleted

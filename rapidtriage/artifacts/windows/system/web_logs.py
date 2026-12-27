@@ -133,8 +133,12 @@ def parse_web_log_line(line: str, fields: Sequence[str]) -> tuple[dict[str, str]
 # WHY: format: the fields up to the time stand between single blanks, so a match starts where a token does; the part from
 # the "]" on is judged once per "]". One expression for the whole line read long evidence lines again and again.
 APACHE_HEAD_RE = re.compile(r"(?<!\S)(?P<remote>\S+) \S+ (?P<user>\S+) \[")
+# WHY: format: Apache writes a quote inside a quoted field as \" and a backslash as \\ (mod_log_config), so a field
+# ends at the first quote that no backslash escapes; the field keeps the text as logged.
+_QUOTED_FIELD = r'[^"\\]*(?:\\.[^"\\]*)*'
 APACHE_TAIL_RE = re.compile(
-    r'\] "(?P<method>\S+) (?P<uri>\S+) (?P<protocol>[^"]+)" (?P<status>\d{3}) (?P<size>\S+)(?: "(?P<referer>[^"]*)" "(?P<user_agent>[^"]*)")?'
+    rf'\] "(?P<method>\S+) (?P<uri>\S+) (?P<protocol>(?!"){_QUOTED_FIELD})" (?P<status>\d{{3}}) (?P<size>\S+)'
+    rf'(?: "(?P<referer>{_QUOTED_FIELD})" "(?P<user_agent>{_QUOTED_FIELD})")?'
 )
 
 

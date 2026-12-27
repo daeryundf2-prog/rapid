@@ -336,5 +336,20 @@ class LongMemoryUrlTests(unittest.TestCase):
                 self.assertNotIn("value_truncated", whole)
 
 
+class ApacheEscapedQuoteTests(unittest.TestCase):
+    """HM-15: an escaped quote inside a quoted Apache field does not end it."""
+
+    def test_user_agent_with_escaped_quotes_is_whole(self) -> None:
+        from rapidtriage.artifacts.windows.system.web_logs import normalized_request_uri, parse_apache_combined_line, web_request_risk_flags
+
+        user_agent = 'Mozilla/5.0 \\"x\\" () { :; }; /bin/bash -c powershell whoami \\\\'
+        line = f'203.0.113.9 - - [01/Mar/2024:10:00:00 +0900] "GET /index.php HTTP/1.1" 200 512 "https://ref.example/\\"q" "{user_agent}"'
+        row = parse_apache_combined_line(line)
+        self.assertEqual((row["referer"], row["user_agent"], row["status"]), ('https://ref.example/\\"q', user_agent, "200"))
+        self.assertEqual(sorted(web_request_risk_flags(row, normalized_request_uri(row))), ["powershell", "shell", "whoami"])
+        plain = parse_apache_combined_line('10.0.0.1 - bob [01/Mar/2024:10:00:00 +0900] "POST /a HTTP/1.1" 404 - "-" "curl/8.0"')
+        self.assertEqual((plain["user"], plain["protocol"], plain["size"], plain["user_agent"]), ("bob", "HTTP/1.1", "-", "curl/8.0"))
+
+
 if __name__ == "__main__":
     unittest.main()
