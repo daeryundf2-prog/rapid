@@ -57,6 +57,7 @@ class Folder:
     nid: int
     path: tuple[str, ...]
     container_class: str = ""
+    hierarchy_name: bool = False
 
 
 @dataclass
@@ -143,19 +144,18 @@ class PstStore:
     def _folder_entries(
         self, root: int, path: tuple[str, ...], seen_folders: _NidSet, seen_items: _NidSet, parents: dict[int, Folder], with_rows: bool
     ) -> Iterator[ItemEntry]:
-        stack = [(root, path)]
+        stack: list[tuple[int, tuple[str, ...], TableRow | None]] = [(root, path, None)]
         while stack:
-            nid, parent_path = stack.pop()
+            nid, parent_path, listed = stack.pop()
             if not seen_folders.add(nid):
                 self.problems.note(FOLDER_UNREADABLE, f"폴더 0x{nid:X}이 두 번 나옴")
                 continue
-            folder = self._folder(nid, parent_path)
+            folder = self._folder(nid, parent_path, listed)
             parents[nid] = folder
             yield from self._contents(folder, seen_items, with_rows)
-            children = [child for child in self._table_ids(folder, NID_HIERARCHY) if child & 0x1F == NID_FOLDER]
-            stack.extend((child, folder.path) for child in reversed(children))
+            stack.extend((child, folder.path, row) for child, row in reversed(self._children(folder)) if child & 0x1F == NID_FOLDER)
 
-    def _folder(self, nid: int, parent_path: tuple[str, ...]) -> Folder:
+    def _folder(self, nid: int, parent_path: tuple[str, ...], listed: TableRow | None) -> Folder:
         self.folder_count += 1
         name = container_class = ""
         try:
@@ -168,7 +168,8 @@ class PstStore:
             self.problems.note(FOLDER_UNREADABLE, f"폴더 0x{nid:X}: {exc}")
         if nid == ROOT_FOLDER_NID:
             return Folder(nid, (), container_class)
-        return Folder(nid, (*parent_path, name or f"0x{nid:X}"), container_class)
+        fallback = listed.text(PR_DISPLAY_NAME) if not name and listed is not None and listed.integer(0x67F2) & 0xFFFFFFFF == nid else ""
+        return Folder(nid, (*parent_path, name or fallback or f"0x{nid:X}"), container_class, bool(fallback))
 
     def _table(self, folder: Folder, table_type: int) -> TableContext | None:
         node = self.ndb.node(folder.nid & ~0x1F | table_type)
@@ -176,13 +177,13 @@ class PstStore:
             return None
         return TableContext(self.ndb, node, f"폴더 0x{folder.nid:X}", self.code_page)
 
-    def _table_ids(self, folder: Folder, table_type: int) -> list[int]:
-        """Row ids of a folder's table; the ones before a damaged part are kept."""
-        found: list[int] = []
+    def _children(self, folder: Folder) -> list[tuple[int, TableRow | None]]:
+        """Hierarchy rows read before any damaged part, including ids whose cells could not be read."""
+        found: list[tuple[int, TableRow | None]] = []
         try:
-            table = self._table(folder, table_type)
+            table = self._table(folder, NID_HIERARCHY)
             if table is not None:
-                found.extend(table.row_ids())
+                found.extend(table.rows())
         except PstError as exc:
             self._note_table(folder, exc)
         return found

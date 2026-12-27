@@ -259,6 +259,8 @@ class NativeMailbox(ItemRows):
         }
         if notes:
             citation["read_problems"] = list(notes)
+        if entry.folder.hierarchy_name:
+            citation["folder_name_source"] = "parent-hierarchy-table"
         if entry.state == STATE_UNLISTED:
             citation["folder_table_damaged"] = True
         for record in records:

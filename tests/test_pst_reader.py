@@ -341,6 +341,19 @@ class DamageTests(PstCase):
                          [("AAA", 111), ("BBB", 222)])
         self.assertEqual(result["summary"]["mailboxes"]["damaged"][0]["counts"]["value-unreadable"], 1)
 
+    def test_unreadable_folder_uses_its_verified_hierarchy_name(self) -> None:
+        builder, _, _ = self.mailbox()
+        trash = builder.folder("Trash")
+        builder.message(trash, mail("Discarded"))
+        data = bytearray(builder.build())
+        start, size = self.block_of(bytes(data), trash)
+        data[start:start + size] = bytes(size)
+        rows = self.of(self.rows(bytes(data)), "email-message")
+        self.assertEqual(sum(r["folder"] == f"{TOP}/{INBOX}" for r in rows), 40)
+        [discarded] = [r for r in rows if r["subject"] == "Discarded"]
+        self.assertEqual((discarded["folder"], discarded["deleted_state"]), ("Trash", "deleted-folder"))
+        self.assertEqual(discarded["folder_name_source"], "parent-hierarchy-table")
+
     def test_recovered_child_created_before_parent_keeps_folder_path(self) -> None:
         builder, inbox, nids = self.mailbox()
         child, trash = builder.folder("Child"), builder.folder("Trash")
