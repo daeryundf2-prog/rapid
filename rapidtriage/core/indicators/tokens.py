@@ -131,7 +131,9 @@ def is_version_like_ipv4(text: str, start: int, end: int) -> bool:
     if (len(before) == 2 and before[1] == "." and before[0].isdigit()) or (after[:1] == "." and after[1:2].isdigit()):
         return True  # part of a longer dotted sequence (10.0.19041.1)
     previous = text[start - 1] if start > 0 else ""
-    if previous and (previous.isalnum() or previous in "-_@+~"):
+    # WHY: "@" before an address is the target host of ssh/scp and of URLs with credentials (root@203.0.113.50);
+    # a version after "@" (pkg@1.2.3.4) is still caught by the octet shape checks of ipv4_indicator_status.
+    if previous and (previous.isalnum() or previous in "-_+~"):
         return True  # app-1.0.0.30, v1.2.3.4
     following = text[end] if end < len(text) else ""
     if following and (following.isalnum() or following in "-_"):

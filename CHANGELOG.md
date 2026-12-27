@@ -1279,6 +1279,8 @@
 - A memory dump that cannot be opened gives an unreadable-source row (`collection-error`) instead of a dump
   row that says no indicators were found. A read error during the scan is kept in `read_errors` and flagged
   `memory-dump-read-error`, and the recommendation says that the unread part was not searched.
+- A public IPv4 address after `@` is an indicator: the target of `ssh root@203.0.113.50`, `scp … admin@…:/tmp/`
+  and of a URL with credentials was dropped as a version string (`ip:version-like`).
 - What is not known is no longer shown as known. Event records of a log with a damaged file signature are
   `활성 여부 미상` in the timeline and the report, not recovered or inactive records. The viewer shows a file
   with a very long path with the times of the evidence, not with the time its copy was recovered. A deleted
