@@ -9,7 +9,7 @@ from pathlib import Path
 from ...artifacts.media import MEDIA_HASH_ALGORITHMS_BY_PROFILE
 from .. import collection_index
 from ..artifacts import media_hash_audit_files
-from ..audit import describe_file, write_audit_record
+from ..audit import describe_file, write_audit_record, write_text_atomic
 from ..docs import write_result
 from ..evidence_text import PLAIN_ERRORS
 from ..files import MOBILE_INNER_DIR_NAME, MOBILE_INNER_INDEX_NAME
@@ -198,7 +198,9 @@ def run_report_stage(
     # WHY: function-local, because the report reads the plan of this package to word what the artifact steps left out.
     from ..run_report import build_run_report
 
-    paths.report.write_text(
+    # WHY: a --resume writes the report again over the finished one; a write cut by a full disk keeps the earlier report.
+    write_text_atomic(
+        paths.report,
         build_run_report(
             summary_payload,
             docs_payload=results.docs,
@@ -207,7 +209,6 @@ def run_report_stage(
             timeline_payload=results.timeline,
             indicators_payload=results.indicators,
         ),
-        encoding="utf-8",
         errors=PLAIN_ERRORS,
     )
     write_result(summary_payload, paths.summary)

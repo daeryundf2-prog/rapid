@@ -233,15 +233,22 @@ def _open_owner_only(name: str, flags: int) -> int:
     return os.open(name, flags, OWNER_ONLY)
 
 
-def write_text_atomic(path: Path, text: str, *, owner_only: bool = False) -> None:
+def write_text_atomic(path: Path, text: str, *, owner_only: bool = False, errors: str = "backslashreplace") -> None:
     """Replace ``path`` with ``text`` so a reader sees the old file or the new one, never a partial one (see
     :func:`replaced_atomically`)."""
-    with replaced_atomically(path, owner_only=owner_only) as handle:
+    with replaced_atomically(path, owner_only=owner_only, errors=errors) as handle:
         handle.write(text)
 
 
 @contextmanager
-def replaced_atomically(path: Path, *, owner_only: bool = False, buffering: int = -1) -> Iterator[TextIO]:
+def replaced_atomically(
+    path: Path,
+    *,
+    owner_only: bool = False,
+    buffering: int = -1,
+    errors: str = "backslashreplace",
+    newline: str | None = None,
+) -> Iterator[TextIO]:
     """A text handle whose content replaces ``path`` when the block ends, so a reader sees the old file or the new one,
     never a partial one; when the block or the write fails, ``path`` stays as it was.
 
@@ -251,14 +258,17 @@ def replaced_atomically(path: Path, *, owner_only: bool = False, buffering: int 
     reader holds ``path`` open. The temp file is removed when anything fails, and temp files
     of this ``path`` older than :data:`STALE_TEMP_SECONDS` (a killed writer's) are removed first.
     A lone surrogate, which UTF-8 cannot hold, is written as ``\\udXXX``: in JSON text that is
-    the escape that reads back as the same character. ``owner_only``: no other account can read the
+    the escape that reads back as the same character; plain text passes its own ``errors`` handler.
+    ``newline`` is that of :func:`open`. ``owner_only``: no other account can read the
     file (POSIX mode 0600; Windows keeps the folder's access list).
     """
     _remove_stale_temps(path)
     temporary = path.with_name(f".{path.name}.{uuid.uuid4().hex}.tmp")
     try:
         opener = _open_owner_only if owner_only else None
-        with open(temporary, "x", encoding="utf-8", errors="backslashreplace", buffering=buffering, opener=opener) as handle:
+        with open(
+            temporary, "x", encoding="utf-8", errors=errors, newline=newline, buffering=buffering, opener=opener
+        ) as handle:
             yield handle
             handle.flush()
             os.fsync(handle.fileno())

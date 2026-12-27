@@ -7,6 +7,7 @@ from collections import Counter
 from collections.abc import Iterable, Iterator, Mapping
 from pathlib import Path
 
+from ..audit import replaced_atomically
 from ..evidence_json import decimal_number
 from ..evidence_text import JSON_ERRORS, PLAIN_ERRORS
 from ..filetime import LOCAL_TIMEZONE_LABELS
@@ -23,7 +24,8 @@ def build_timeline_report(payload: Mapping[str, object]) -> str:
 
 
 def write_timeline_report(payload: Mapping[str, object], output: Path) -> None:
-    with output.open("w", encoding="utf-8", errors=PLAIN_ERRORS) as handle:
+    # WHY: a --resume writes the report again over the finished one; a write cut by a full disk keeps the earlier report.
+    with replaced_atomically(output, errors=PLAIN_ERRORS) as handle:
         for line in _report_lines(payload):
             handle.write(line)
             handle.write("\n")
@@ -236,14 +238,15 @@ def write_timeline_result(payload: Mapping[str, object], output: Path) -> None:
     """Write ``timeline.json``: head keys indented, one compact event per line.
 
     Same JSON document as ``json.dump`` (readers and the streaming importer
-    are unchanged) without the indentation overhead of 300k+ events.
+    are unchanged) without the indentation overhead of 300k+ events. A failed
+    write (full disk, killed process) leaves the earlier ``output`` of a re-run as it was.
     """
     output.parent.mkdir(parents=True, exist_ok=True)
     head = {key: value for key, value in payload.items() if key != "events"}
     events: Iterable[object] = payload.get("events") or ()
     encoded = events.encoded() if isinstance(events, EventSpool) else map(encode_event, events)
     head_text = json.dumps(head, ensure_ascii=False, indent=2, default=str)
-    with output.open("w", encoding="utf-8", errors=JSON_ERRORS, newline="\n", buffering=4 * 1024 * 1024) as handle:
+    with replaced_atomically(output, errors=JSON_ERRORS, newline="\n", buffering=4 * 1024 * 1024) as handle:
         handle.write(head_text[:-1].rstrip())
         handle.write(',\n  "events": [')
         for index, text in enumerate(encoded):

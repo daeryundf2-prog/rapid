@@ -1108,9 +1108,10 @@
 - After a `--resume` that took in changed evidence, the file list passes its own output schema again: its rows can
   be bookmarked in the console and with `case`, and a bookmark whose file moved to another row follows it instead
   of keeping the position that now holds another file.
-- A result file of a run, scan or report (`rapidtriage-files.json` and the others) is written beside and put in
-  place when it is complete: a run again or a `--resume` into a finished folder that fails on a full disk or is
-  stopped leaves the earlier complete file, not a cut one, and a first run leaves no empty file.
+- A result file of a run, scan or report (`rapidtriage-files.json` and the others, also `rapidtriage-timeline.json`,
+  the timeline report and `rapidtriage-run-report.md`) is written beside and put in place when it is complete: a run
+  again or a `--resume` into a finished folder that fails on a full disk or is stopped leaves the earlier complete
+  file, not a cut one, and a first run leaves no empty file.
 - With `--extract`, a copy whose path in the output folder would be longer than the system allows is left out
   with the reason `destination-path-too-long` and its path length in the extract list, and the other files are
   copied, instead of ending the run without a summary or report. A full disk still stops the extraction.
