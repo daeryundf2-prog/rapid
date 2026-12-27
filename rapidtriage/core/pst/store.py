@@ -121,7 +121,7 @@ class PstStore:
         yield from self._folder_entries(ROOT_FOLDER_NID, (), seen_folders, seen_items, parents, with_rows)
         # WHY: the format also keeps every folder in the node index with its parent's id, which survives a damaged table.
         unlinked = {node.nid: node.parent_nid for node in self.ndb.nodes() if node.nid & 0x1F == NID_FOLDER and node.nid not in seen_folders}
-        for nid in unlinked:
+        for nid in list(unlinked):
             if nid in seen_folders:
                 continue
             chain: dict[int, int] = {}

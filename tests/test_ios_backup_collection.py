@@ -46,7 +46,9 @@ class BackupCollectionTests(unittest.TestCase):
                          {"manifest.db", "info.plist", "status.plist"})
 
     def test_case_colliding_companion_names_are_not_a_device_identification(self):
-        from rapidtriage.artifacts.mobile.ios.backup import build_ios_backup_root_profile
+        from rapidtriage.artifacts.mobile.ios.backup import (
+            build_ios_backup_root_profile,
+        )
 
         root = self.backup("B")
         other = root / "info.plist"
