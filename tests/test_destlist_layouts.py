@@ -77,6 +77,18 @@ class DestListLayoutTests(unittest.TestCase):
                     ],
                 )
 
+    def test_bad_path_text_does_not_hide_fields_or_the_next_entry(self) -> None:
+        for bad_char in (b"\0\0", b"\x00\xd8"):
+            with self.subTest(bad_char=bad_char):
+                middle = bytearray(entry(2, property_store=b"abc"))
+                middle[0x82:0x84] = bad_char
+                metadata = parse([entry(1), bytes(middle), entry(3)])
+                rows = jumplist_entry_payloads("jumplist-automatic", metadata["destlist_entries_all"], [])
+                self.assertEqual([r["destlist_path"] for r in rows], [r"C:\d\1.txt", "", r"C:\d\3.txt"])
+                self.assertEqual(rows[1]["destlist_path_raw_hex"], middle[0x82:0x82 + len(r"C:\d\2.txt") * 2].hex())
+                self.assertEqual([r["timestamp"] for r in rows], [f"2024-01-0{n}T00:00:00+00:00" for n in (1, 2, 3)])
+                self.assertEqual((metadata["destlist_entry_coverage"], metadata["destlist_unparsed_entry_count"]), ("partial", 0))
+
     def test_a_damaged_entry_does_not_hide_the_entries_before_it(self) -> None:
         """DestList.cs keeps the entries it has read and stops at the one whose path runs past the stream."""
         damaged = bytearray(entry(3))

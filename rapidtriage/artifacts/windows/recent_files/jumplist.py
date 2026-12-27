@@ -219,6 +219,8 @@ JUMPLIST_ENTRY_DESTLIST_FIELDS = (
     ("layout_status", "destlist_layout_status"),
     ("entry_offset", "destlist_entry_offset"),
     ("path", "destlist_path"),
+    ("path_status", "destlist_path_status"),
+    ("path_raw_hex", "destlist_path_raw_hex"),
     ("hostname", "destlist_hostname"),
     ("hostname_encoding", "destlist_hostname_encoding"),
     ("hostname_raw_hex", "destlist_hostname_raw_hex"),

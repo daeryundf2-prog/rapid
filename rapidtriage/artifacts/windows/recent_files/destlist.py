@@ -73,9 +73,12 @@ def parse_destlist_entries_strict(
         if path_chars > DESTLIST_MAX_PATH_CHARS or entry_end > len(data):
             return entries or None
         raw_path = data[offset + fixed_size : path_end]
-        path = raw_path.decode("utf-16le", errors="replace")
+        try:
+            path = raw_path.decode("utf-16le")
+        except UnicodeDecodeError:
+            path = ""
         if "\x00" in path:
-            return entries or None
+            path = ""
         entry_number = read_u32(data, offset + 0x58)
         stream_name = f"{entry_number:x}"
         hostname, hostname_encoding = decode_destlist_hostname(data[offset + 0x48 : offset + 0x58])
@@ -137,6 +140,9 @@ def parse_destlist_entries_strict(
             "parser_confidence": 0.9 if linked else 0.8,
             "entry_sha256": sha256_bytes(entry_bytes),
         }
+        if raw_path and not path:
+            entry["path_status"] = "invalid-text"
+            entry["path_raw_hex"] = raw_path.hex()
         if version >= 2:
             entry["access_count"] = read_u32(data, offset + 0x74)
             entry["unknown_u32_0x70"] = read_u32(data, offset + 0x70)
@@ -223,7 +229,7 @@ def parse_destlist_metadata(ole_streams: Sequence[dict[str, object]]) -> dict[st
         max(int(summary["source_stream_size"]) - int(summary["source_stream_parsed_bytes"]), 0)
         for summary in stream_summaries
     )
-    if unparsed_entry_count or unparsed_stream_bytes:
+    if unparsed_entry_count or unparsed_stream_bytes or any(e.get("path_status") == "invalid-text" for e in entry_candidates):
         entry_coverage = "partial"
     elif declared_total:
         entry_coverage = "complete"
