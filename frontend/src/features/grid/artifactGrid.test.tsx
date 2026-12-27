@@ -9,6 +9,7 @@ import { fieldColumnsStorageKey } from "./columns/fieldColumns";
 import { DataGrid } from "./DataGrid";
 import { SORT_COLUMN_REASON, SORT_KIND_REASON } from "./headerSort";
 import {
+  crossKindOf,
   installFetch,
   jsonResponse,
   mockLayout,
@@ -230,7 +231,10 @@ describe("focus follows the RowRef under a server sort (locate=)", () => {
       route: { ...s.route, collection: { id: "artifacts" }, rowRef: ref },
     }));
     useFilterStore.getState().patchFilters({ path: "D:/evidence" });
-    installFetch({ "/artifacts": () => jsonResponse({ artifacts: mixedKinds(4) }) });
+    // WHY: the server pages a path filter over several kinds as one listing (routes_runs/artifacts.py).
+    installFetch({
+      "/artifacts": () => jsonResponse({ artifacts: mixedKinds(4), cross_kind: crossKindOf(mixedKinds(4)) }),
+    });
     renderWithClient(<DataGrid />);
     try {
       const selected = await screen.findByRole("row", { name: /quartz\.wav/ });
