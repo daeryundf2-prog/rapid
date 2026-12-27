@@ -233,9 +233,58 @@ class ConsoleApiScaleTests(unittest.TestCase):
         with mock.patch.object(json_rows, "OUTPUT_JSON_CACHE_MAX_BYTES", 0), mock.patch.object(self.store, "read_output", tracked):
             for (endpoint, query), page in expected.items():
                 self.assertEqual(self.call(endpoint, query), page, (endpoint, query))
-            # Filtered pages still parse the whole output.
-            self.assertEqual(len(self.call("files", "limit=5&category=documents")["candidates"]), 3)
+            # A row condition still parses the whole output.
+            self.assertEqual(len(self.call("files", "limit=5&partial=1")["candidates"]), 0)
         self.assertEqual(reads, ["files"])
+
+    def test_large_files_category_pages_come_from_the_row_index(self) -> None:
+        cycle = [["images"], ["documents"], [], ["images", "documents"], ["images", "images"]]
+        files = {
+            **FILES,
+            "candidates": [{"path": rf"C:\Users\a\f{i}", "name": f"f{i}", "categories": cycle[i % 5]} for i in range(40)],
+            "inventory": [
+                {"path": rf"C:\Windows\x{i}", "name": f"x{i}", **({"categories": ["images"]} if i % 3 == 0 else {})} for i in range(30)
+            ],
+        }
+        self.paths["files"].write_text(json.dumps(files, indent=2, ensure_ascii=False), encoding="utf-8")
+        queries = [
+            "category=images&limit=5",
+            "category=images&offset=5&limit=5&view=list",
+            "category=images&category=documents&offset=3&limit=4",
+            "category=images&offset=30&limit=10",
+            "category=missing&limit=5",
+            "scope=inventory&category=other&limit=4",
+            "scope=inventory&category=other&offset=16&limit=4&view=list",
+            "scope=inventory&category=images&category=other&offset=7&limit=5",
+        ]
+        expected = {query: self.call("files", query) for query in queries}  # the full parse
+        self.assertEqual([row["record_index"] for row in expected[queries[1]]["candidates"]], [9, 10, 13, 14, 15])
+        self.assertEqual(expected["scope=inventory&category=other&limit=4"]["pagination"]["matched"], 20)
+        reads: list[str] = []
+        original = self.store.read_output
+
+        def tracked(run_id: str, name: str) -> dict[str, object]:
+            reads.append(name)
+            return original(run_id, name)
+
+        with mock.patch.object(json_rows, "OUTPUT_JSON_CACHE_MAX_BYTES", 0), mock.patch.object(self.store, "read_output", tracked):
+            for query, page in expected.items():
+                self.assertEqual(self.call("files", query), page, query)
+            # The category positions are kept with the row index: later pages never rescan the rows.
+            with mock.patch.object(artifact_filter, "LazyRows", side_effect=AssertionError("rescanned")):
+                for query, page in expected.items():
+                    self.assertEqual(self.call("files", query), page, query)
+            index = large_output_index(self.paths["files"])
+        self.assertEqual(reads, [])
+        # A scan cap below the row count truncates the same way as the full parse.
+        placeholders = index.payload_with_placeholders(artifact_filter.FILES_COLLECTIONS)
+        for collection, categories in (("candidates", {"images"}), ("inventory", {"other"})):
+            self.assertEqual(
+                artifact_filter.filter_indexed_files_by_category(
+                    placeholders, categories, index=index, offset=2, limit=3, collection=collection, scan_cap=12
+                ),
+                artifact_filter.filter_files_by_category(files, categories, offset=2, limit=3, collection=collection, scan_cap=12),
+            )
 
     def test_index_matches_a_full_parse(self) -> None:
         path = self.paths["files"]
