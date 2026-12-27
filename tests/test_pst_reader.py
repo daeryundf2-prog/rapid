@@ -493,6 +493,19 @@ class IntegrationTests(PstCase):
         )
         return builder.build()
 
+    def test_document_size_and_time_of_messages_missing_from_the_folder_listing(self) -> None:
+        builder = PstBuilder()
+        folder = builder.folder("Inbox")
+        cases = [(str(i), i, True) for i in range(1, 6)] + [("unlisted", 1234, False), ("zero", 0, False), ("unknown", None, False)]
+        for subject, size, listed in cases:
+            builder.message(folder, mail(subject, "needle", props={} if size is None else {(0x0E08, INT32): size}), listed=listed)
+        self.write(builder.build())
+        rows = {r["title"]: r for r in run_docs_search(self.root, ["needle"])["candidates"] if "::" in r["path"]}
+        for subject, size, _ in cases:
+            with self.subTest(subject=subject):
+                self.assertEqual(rows[subject]["size"], size)
+                self.assertTrue(rows[subject]["modified_at"].startswith("2026-01-05"))
+
     def test_text_of_items_and_attachments_is_searchable(self) -> None:
         self.write(self.build())
         payload = run_docs_search(self.root, ["비밀유지", "가을하늘", "010-9999", "겨울바다"])

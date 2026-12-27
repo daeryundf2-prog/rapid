@@ -50,7 +50,7 @@ class ArtifactRecord:
 class DocumentCandidate:
     path: str
     kind: str
-    size: int
+    size: int | None
     modified_at: str
     # Parser-quality r1: extraction outcome per candidate (docs collection
     # lists every candidate; ``matched`` filters the keyword hits).
@@ -140,7 +140,7 @@ class DocumentMatch:
     kind: str
     matched_keywords: list[str]
     preview: str
-    size: int
+    size: int | None
     # Set when every keyword occurrence sits in a known noise token
     # (``desktop.ini`` ``[.ShellClassInfo]``/``shell32.dll`` for "shell"):
     # a legitimate substring hit the report groups apart.

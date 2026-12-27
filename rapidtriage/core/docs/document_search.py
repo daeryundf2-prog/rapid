@@ -33,7 +33,7 @@ from .formats import (
     SUPPORTED_DOC_EXTS,
     TextExtractionTooLarge,
 )
-from .mailbox_members import MailboxScan
+from .mailbox_members import MAILBOX_ITEM_TIME_ORIGIN, MailboxScan
 from .manifest import build_manifest, build_manifest_summary
 
 DocsProgress = Callable[[int, str], None]
@@ -247,7 +247,7 @@ def run_docs_search(
         every other document, which the loop reads itself."""
         if stage_cancelled():
             return None
-        if candidate.size > READ_AHEAD_MAX_BYTES or split_member_path(candidate.path) or split_item_path(candidate.path):
+        if candidate.size is None or candidate.size > READ_AHEAD_MAX_BYTES or split_member_path(candidate.path) or split_item_path(candidate.path):
             return None
         return _extract_candidate_text(candidate, archives)
 
@@ -276,6 +276,10 @@ def run_docs_search(
         candidate.text_reason = result.reason
         candidate.attachments = result.attachments
         candidate.title, candidate.item_kind = result.title, result.item_kind
+        if candidate.size is None:
+            candidate.size = result.item_size
+        if not candidate.modified_at and result.item_modified_at:
+            candidate.modified_at, candidate.modified_at_origin = result.item_modified_at, MAILBOX_ITEM_TIME_ORIGIN
         status_counts[result.status] += 1
         if result.method:
             method_counts[result.method] += 1
