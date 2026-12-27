@@ -240,5 +240,23 @@ class TextFeedLineTests(unittest.TestCase):
         self.assertEqual(source["skipped_value_samples"], ["not", "a", "host"])
 
 
+class DuplicateFeedValueTests(unittest.TestCase):
+    """HM-10: a value in two feeds keeps both listings and says that they disagree."""
+
+    def test_second_feed_does_not_replace_the_first(self) -> None:
+        from rapidtriage.core.indicators.ti_feeds import load_ti_feeds, lookup_ti_enrichment
+
+        with tempfile.TemporaryDirectory() as tmp:
+            root = Path(tmp)
+            (root / "a.csv").write_text("type,value,classification\ndomain,dup.example,malicious-c2\ndomain,same.example,c2\n")
+            (root / "b.csv").write_text("type,value,classification\ndomain,dup.example,benign-cdn\ndomain,same.example,c2\n")
+            feeds, _sources = load_ti_feeds([root / "a.csv", root / "b.csv"])
+        hit = lookup_ti_enrichment({"type": "domain", "value": "dup.example"}, feeds)
+        self.assertEqual((hit["classification"], hit["feed_name"], hit["feed_conflict"]), ("malicious-c2", "a.csv", True))
+        self.assertEqual([(row["classification"], row["feed_name"]) for row in hit["other_feed_rows"]], [("benign-cdn", "b.csv")])
+        same = lookup_ti_enrichment({"type": "domain", "value": "same.example"}, feeds)
+        self.assertEqual((same["feed_conflict"], [row["feed_name"] for row in same["other_feed_rows"]]), (False, ["b.csv"]))
+
+
 if __name__ == "__main__":
     unittest.main()

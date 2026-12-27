@@ -79,7 +79,7 @@ def load_ti_feeds(paths: Sequence[Path]) -> tuple[dict[tuple[str, str], dict[str
                 feed_name=str(feed_source["name"]),
             )
             feed_rows.append(feed_row)
-            feeds[(indicator_type, value)] = {
+            entry = {
                 "type": indicator_type,
                 "value": value,
                 "severity": str(row.get("severity") or row.get("risk") or "").strip(),
@@ -93,11 +93,28 @@ def load_ti_feeds(paths: Sequence[Path]) -> tuple[dict[tuple[str, str], dict[str
                 "validation_status": "analyst-feed-provenance-review-required",
                 "feed_row_hash": feed_row["feed_row_hash"],
             }
+            add_feed_entry(feeds, (indicator_type, value), entry)
         feed_manifest = build_ti_feed_manifest(feed_source=feed_source, feed_rows=feed_rows)
         feed_source["ti_feed_manifest"] = feed_manifest
         feed_source["ti_feed_manifest_hash"] = feed_manifest["manifest_hash"]
         sources.append(feed_source)
     return feeds, sources
+
+
+def add_feed_entry(feeds: dict[tuple[str, str], dict[str, object]], key: tuple[str, str], entry: dict[str, object]) -> None:
+    """Add ``entry`` under ``key``; a value listed again (in a later feed or row) is kept in ``other_feed_rows``.
+
+    WHY: evidence provenance: two feeds may judge one value differently (malicious-c2 and benign-cdn); a match keeps
+    the first listing and names every other one, and ``feed_conflict`` says when their judgements differ."""
+    first = feeds.get(key)
+    if first is None:
+        feeds[key] = entry
+        return
+    others = first.setdefault("other_feed_rows", [])
+    others.append({name: entry[name] for name in ("severity", "classification", "source", "feed_name", "feed_version", "feed_path", "note", "feed_row_hash")})
+    first["feed_conflict"] = any(
+        (row["severity"], row["classification"]) != (first["severity"], first["classification"]) for row in others
+    )
 
 
 def read_ti_json_with_metadata(path: Path) -> tuple[list[dict[str, object]], dict[str, object]]:
