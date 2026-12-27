@@ -17,6 +17,7 @@ REQUIRED_ZIP_ENTRIES = (
     "app/site-packages/rapidtriage/__init__.py",
     "docs/rapidtriage-windows-quickstart.md",
     "THIRD-PARTY-NOTICES.txt",
+    "처음 쓰는 분께.txt",
     "SHA256SUMS",
 )
 

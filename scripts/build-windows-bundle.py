@@ -42,7 +42,11 @@ from packaging.utils import canonicalize_name, parse_wheel_filename
 REPO_ROOT = Path(__file__).resolve().parent.parent
 sys.path.insert(0, str(REPO_ROOT))
 
-from rapidtriage.core.native_engines import ENGINES, crate_source_digest
+from rapidtriage.core.native_engines import (
+    ENGINES,
+    checkout_commit,
+    crate_source_digest,
+)
 from scripts.project_requirements import (
     project_requirements,
     project_version,
@@ -76,6 +80,7 @@ LAUNCHERS = ("start-rapidtriage.bat", "check-rapidtriage.bat", "rapidtriage.bat"
 LOCK_FILE = BUNDLE_FILES / f"requirements-{PYTHON_TAG}-{PLATFORM_TAG}.txt"
 NOTICES_SCRIPT = REPO_ROOT / "scripts" / "third-party-notices.py"
 NOTICES_NAME = "THIRD-PARTY-NOTICES.txt"
+GUIDE_NAME = "처음 쓰는 분께.txt"
 SUMS_NAME = "SHA256SUMS"
 DOCS = (
     "rapidtriage-windows-quickstart.md",
@@ -98,8 +103,8 @@ import openpyxl, pyarrow.parquet, pyewf, uvicorn, yaml
 import Crypto.Cipher.AES
 from PIL import Image
 import rapidtriage.api.app
-from rapidtriage.core.native_engines import engine_statuses
-print(json.dumps(engine_statuses()))
+from rapidtriage.core.native_engines import ENGINES, engine_statuses
+print(json.dumps(engine_statuses(diagnostics=True)[:len(ENGINES)]))
 """
 
 
@@ -322,14 +327,39 @@ def run_bundle(command: list[str], home: Path) -> str:
     return result.stdout
 
 
-def engine_problems(statuses: list[dict[str, object]]) -> list[str]:
-    """Engines of the bundle that do not load or were built from other Rust sources than this checkout's."""
+def engine_problems(statuses: list[dict[str, object]], commit: str) -> list[str]:
+    """Engines of the bundle that do not load, come from other Rust sources than this checkout's or name another commit."""
     problems = [f"{status['engine']}: {status['fallback_reason']}" for status in statuses if not status["loaded"]]
     return problems + [
         f"{status['engine']}: built from other Rust sources; use the wheel of the CI run of this commit"
         for status in statuses
         if status["loaded"] and status["source_digest"] != crate_source_digest(str(status["crate"]))
+    ] + [
+        f"{status['engine']}: names commit {status['build_commit']}, this checkout is {commit}; delete rapidtriage/native "
+        "and engines/rust/target, then build the engines and the wheel again"
+        for status in statuses
+        if status["loaded"] and status["build_commit"] != commit
     ]
+
+
+def files_naming_this_computer(root: Path) -> list[str]:
+    """Files that hold the path of this checkout, and Rust engines that hold the home folder of whoever builds them.
+
+    Only the engines are searched for the home folder: the sources and the manual have invented ones as examples."""
+
+    def spellings(folder: Path) -> list[bytes]:
+        text = str(folder).lower()
+        return [spelling.encode() for spelling in (text, text.replace("\\", "/"), text.replace("\\", "\\\\"))]
+
+    engines = root / "app" / "site-packages" / "rapidtriage" / "native"
+    checkout, home = spellings(REPO_ROOT), spellings(Path.home())
+    found = []
+    for path in sorted(root.rglob("*")):
+        if path.is_file():
+            content = path.read_bytes().lower()
+            if any(text in content for text in (*checkout, *(home if path.is_relative_to(engines) else ()))):
+                found.append(path.relative_to(root).as_posix())
+    return found
 
 
 def smoke_test(root: Path, version: str) -> None:
@@ -341,7 +371,8 @@ def smoke_test(root: Path, version: str) -> None:
         printed = run_bundle([shell, "/d", "/c", str(root / "rapidtriage.bat"), "--version"], home).strip()
         if printed != f"rapidtriage {version}":
             raise BundleError(f"the bundle prints {printed!r} for --version, expected rapidtriage {version}")
-        problems = engine_problems(json.loads(run_bundle([python, "-B", "-c", SMOKE], home).splitlines()[-1]))
+        statuses = json.loads(run_bundle([python, "-B", "-c", SMOKE], home).splitlines()[-1])
+        problems = engine_problems(statuses, checkout_commit(REPO_ROOT) or "")
     if problems:
         raise BundleError("the wheel's Rust engines cannot be released:\n  " + "\n  ".join(problems))
 
@@ -351,7 +382,7 @@ def write_text(path: Path, text: str) -> None:
     path.write_text(text, encoding="utf-8-sig", newline="\r\n")
 
 
-def assemble(root: Path, project_wheel: Path, downloads: Path) -> None:
+def assemble(root: Path, project_wheel: Path, downloads: Path, edition: str) -> None:
     """Everything of the bundle except SHA256SUMS."""
     app = root / "app"
     python_dir, site_packages = app / "python", app / "site-packages"
@@ -371,6 +402,8 @@ def assemble(root: Path, project_wheel: Path, downloads: Path) -> None:
     for name in LAUNCHERS:
         (root / name).write_bytes((BUNDLE_FILES / name).read_bytes().replace(b"\r\n", b"\n").replace(b"\n", b"\r\n"))
     write_text(root / "README.txt", (BUNDLE_FILES / "README.txt").read_text(encoding="utf-8"))
+    guide = (BUNDLE_FILES / "first-steps-ko.txt").read_text(encoding="utf-8")
+    write_text(root / GUIDE_NAME, guide.replace("{edition}", edition).replace("{zip}", bundle_name(root.name.partition("-")[2])))
     (root / "docs").mkdir()
     for name in DOCS:
         shutil.copy2(REPO_ROOT / "docs" / name, root / "docs" / name)
@@ -425,7 +458,11 @@ def write_zip(root: Path, target: Path, moment: tuple[int, int, int, int, int, i
     os.replace(partial, target)
 
 
-def build(wheel: Path, work_dir: Path, output_dir: Path) -> Path:
+def bundle_name(version: str) -> str:
+    return f"rapidtriage-{version}-windows-x64.zip"
+
+
+def build(wheel: Path, work_dir: Path, output_dir: Path, *, trial: bool = False) -> Path:
     if sys.platform != "win32":
         raise BundleError("the bundle is compiled and started with its own Windows Python: build it on Windows.")
     if not NOTICES_SCRIPT.is_file():
@@ -447,7 +484,17 @@ def build(wheel: Path, work_dir: Path, output_dir: Path) -> Path:
     root = work_dir / f"RapidTriage-{version}"
     if root.exists():
         shutil.rmtree(root)
-    assemble(root, wheel, downloads)
+    with zipfile.ZipFile(wheel) as archive:
+        moment = max(member.date_time for member in archive.infolist())
+    committed = subprocess.run(
+        ["git", "log", "-1", "--format=%cs"], cwd=REPO_ROOT, capture_output=True, encoding="utf-8", check=True
+    ).stdout.strip()
+    assemble(root, wheel, downloads, f"{'시험판' if trial else version}, {committed}")
+    if named := files_naming_this_computer(root):
+        raise BundleError(
+            f"these files name a folder of this computer: {', '.join(named[:10])}. "
+            "Build the engines with scripts/build-native-accel.py and the wheel again."
+        )
     before = tree_hashes(root)
     (root / SUMS_NAME).write_text("".join(f"{digest}  {name}\n" for name, digest in before.items()), encoding="utf-8", newline="\n")
     smoke_test(root, version)
@@ -457,9 +504,7 @@ def build(wheel: Path, work_dir: Path, output_dir: Path) -> Path:
         changed = sorted(name for name in before.keys() | after.keys() if before.get(name) != after.get(name))
         raise BundleError(f"running the bundle changed its own folder: {', '.join(changed[:10])}")
     output_dir.mkdir(parents=True, exist_ok=True)
-    target = output_dir / f"rapidtriage-{version}-windows-x64.zip"
-    with zipfile.ZipFile(wheel) as archive:
-        moment = max(member.date_time for member in archive.infolist())
+    target = output_dir / bundle_name(version)
     write_zip(root, target, moment)
     return target
 
@@ -469,6 +514,7 @@ def main(argv: list[str] | None = None) -> int:
     action = parser.add_mutually_exclusive_group(required=True)
     action.add_argument("--wheel", type=Path, help=f"rapidtriage wheel with the Rust engines ({PYTHON_TAG}-{PLATFORM_TAG})")
     action.add_argument("--update-lock", action="store_true", help=f"Resolve again and rewrite {LOCK_FILE.name}")
+    parser.add_argument("--trial", action="store_true", help=f"Say in {GUIDE_NAME} that this is a trial version")
     parser.add_argument("--work-dir", type=Path, default=REPO_ROOT / "build" / "windows-bundle", help="Downloads and the unzipped bundle")
     parser.add_argument("--output-dir", type=Path, default=REPO_ROOT / "release", help="Where the ZIP goes")
     args = parser.parse_args(argv)
@@ -477,7 +523,7 @@ def main(argv: list[str] | None = None) -> int:
         if args.update_lock:
             update_lock()
             return 0
-        target = build(args.wheel.resolve(), args.work_dir.resolve(), args.output_dir.resolve())
+        target = build(args.wheel.resolve(), args.work_dir.resolve(), args.output_dir.resolve(), trial=args.trial)
     except BundleError as exc:
         print(f"ERROR: {exc}", file=sys.stderr)
         return 1

@@ -132,6 +132,17 @@ class BuildNativeAccelTests(unittest.TestCase):
                 self.assertTrue(script.build_crate(crate)["ok"])
                 self.assertEqual(target.read_bytes(), b"new")
 
+    def test_an_engine_is_built_without_the_folders_of_the_computer(self) -> None:
+        script = load_script("scripts/build-native-accel.py", "build_native_accel_flags")
+        given = {"RUSTFLAGS": "-C dlltool=x", "CARGO_HOME": "/home/some one/.cargo", "RUSTUP_HOME": "/opt/rustup"}
+        with unittest.mock.patch.dict(os.environ, given), unittest.mock.patch.object(script.subprocess, "run") as run:
+            script.cargo_build("rapid-ntfs", "", "")
+        flags = run.call_args.kwargs["env"]["CARGO_ENCODED_RUSTFLAGS"].split("\x1f")
+        self.assertEqual(flags[:2], ["-C", "dlltool=x"])
+        remapped = {name: Path(folder) for folder, name in (flag.split("=", 1)[1].rsplit("=", 1) for flag in flags[2:])}
+        self.assertEqual(remapped, {"cargo": Path("/home/some one/.cargo"), "rustup": Path("/opt/rustup"), "rapid": REPO_ROOT})
+        self.assertEqual(script.rust_flags({"CARGO_ENCODED_RUSTFLAGS": "-A\x1fb c"}).split("\x1f")[:2], ["-A", "b c"])
+
     def test_staging_preserves_an_identical_build_and_restamps_changed_output(self) -> None:
         script = load_script("scripts/build-native-accel.py", "build_native_accel_provenance")
         crate = "rapid-ntfs"

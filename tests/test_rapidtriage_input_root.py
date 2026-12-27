@@ -1,5 +1,7 @@
 from __future__ import annotations
 
+import contextlib
+import io
 import json
 import tempfile
 import unittest
@@ -91,6 +93,19 @@ class RapidTriageInputRootTests(unittest.TestCase):
             self.assertEqual(exit_code, 0)
             payload = json.loads(output_path.read_text(encoding="utf-8"))
             self.assertEqual(Path(payload["root"]), root_path.resolve())
+
+    def test_a_file_that_no_reader_opens_is_refused_before_anything_is_written(self) -> None:
+        with tempfile.TemporaryDirectory() as temp:
+            for name in ("evidence.zip", "evidence.tar", "evidence.tar.gz", "evidence.7z", "memo.txt"):
+                source, output = Path(temp) / name, Path(temp) / "out"
+                source.write_bytes(b"synthetic")
+                errors = io.StringIO()
+                with self.subTest(name), contextlib.redirect_stderr(errors):
+                    with self.assertRaises(SystemExit) as stopped:
+                        main(["run", str(source), "--mode", "fraud", "--output-dir", str(output)])
+                    self.assertEqual(stopped.exception.code, 2)
+                    self.assertIn(name, errors.getvalue())
+                    self.assertFalse(output.exists())
 
 
 if __name__ == "__main__":

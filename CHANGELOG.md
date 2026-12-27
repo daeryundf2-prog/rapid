@@ -1120,6 +1120,9 @@
   back two verdicts of one row, and tagging a row from its menu leaves the ticks of other rows. A late
   answer to `Z` leaves the cursor and the ticks the examiner has set since as they are.
 - `rapidtriage --version` prints the version.
+- A second start of the Windows bundle opens the running console in the browser again. The bundle holds a one-page
+  guide for the first use (`처음 쓰는 분께.txt`), and is not built when a file names a folder of the computer it is
+  built on or an engine names another commit.
 - The free space asked for before a run follows the results measured on public disk images: four times the
   size of an E01 or 1.5 times the disk inside it, whichever is less, and 20 GB. The dialog always shows it. A run that ran out of space says so with the
   number of files left in the image, and `이어서 실행` continues a stopped one once there is space.
@@ -1140,6 +1143,10 @@
   replace them. A script that processes the same evidence twice into one folder needs `--overwrite`.
 - A verdict is refused when any byte of the output files changed since the screen was opened. Of files above 1 MiB only parts
   were compared, so two rows that changed places could go unnoticed and the verdict could be stored on the other one.
+- `rapidtriage run` stops with a message when it is given a ZIP, TAR, 7z or another file that it cannot open as evidence. It
+  used to end with 0 files.
+- When a run stops in the output folder of a finished one, the automatic report no longer calls the folder complete, and the
+  case report and 처리 문제 say why the run stopped and which steps did not end.
 - The Recycle Bin folder is read on Linux and macOS also when it is spelled `$RECYCLE.BIN`.
 - A compressed Prefetch file left undecoded by the run's 256 MiB limit is no longer called damaged; it is marked
   `run-budget-exhausted`, its state not checked. AnyDesk and TeamViewer run times no longer disappear when the Prefetch
