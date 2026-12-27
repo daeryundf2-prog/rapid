@@ -158,7 +158,7 @@ def planned_out_step(name: str, *, status: str, reason: str | None, requested_by
             "requested_by": dict(requested_by or {}) or None,
         },
         warning_level="warning",
-        warning_messages=[f"{TASK_LABELS.get(name, name)} {label}: {reason or '사유 없음'}{who}"],
+        warning_messages=[f"{TASK_LABELS.get(name, name)} {label}: {reason or '사유 기록 없음'}{who}"],
     )
 
 
@@ -284,12 +284,12 @@ def apply_plan_to_steps(step_rows: list[dict[str, object]], plan: Mapping[str, o
         requested_by = task.get("requested_by") if isinstance(task.get("requested_by"), Mapping) else None
         who = f" ({requested_by.get('actor')}, {requested_by.get('at') or ''})" if requested_by else ""
         label = PLAN_STATUS_LABELS.get(status, status)
-        rows = int(task.get("artifact_count") or 0)
-        detail = f" · 남은 행 {rows:,}" if status == "partial" else ""
+        reason = task.get("reason") or ("읽지 못한 부분이 있습니다" if status == "partial" else "사유 기록 없음")
+        detail = ". 읽어 낸 기록은 저장했습니다" if status == "partial" and task.get("artifact_count") else ""
         row["status"] = status
         row["plan_reason"] = str(task.get("reason") or "")
         row["requested_by"] = dict(requested_by) if requested_by else None
         row["warning_level"] = "warning"
         messages = [str(item) for item in row.get("warning_messages") or [] if str(item)]
-        messages.insert(0, f"{TASK_LABELS.get(str(task_id), str(task_id))} {label}: {task.get('reason') or '사유 없음'}{who}{detail}")
+        messages.insert(0, f"{TASK_LABELS.get(str(task_id), str(task_id))} {label}: {reason}{who}{detail}")
         row["warning_messages"] = messages

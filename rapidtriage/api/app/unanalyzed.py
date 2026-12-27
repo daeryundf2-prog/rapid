@@ -15,8 +15,9 @@ from pathlib import Path
 from typing import Any
 
 from ...core.app_data_coverage import scan_unclaimed_app_data
+from ...core.evidence_display import EvidenceDisplay
 from ...core.moved_run import evidence_locator
-from ...core.report_disclosures import stopped_tasks
+from ...core.report_disclosures import UNREAD_REASONS, stopped_tasks
 from ...core.report_text import step_label
 from ...core.task_labels import TASK_LABELS
 
@@ -63,6 +64,17 @@ def _image_files_left_out(summary: Mapping[str, object] | None) -> int:
     source = summary.get("source") if isinstance(summary, Mapping) else None
     count = source.get("extraction_left_out") if isinstance(source, Mapping) else None
     return count if isinstance(count, int) else 0
+
+
+def _unread_paths(summary: Mapping[str, object] | None) -> tuple[int, list[str]]:
+    """How many folders and files of the evidence the walk could not open, and which (a bounded list)."""
+    disclosures = summary.get("disclosures") if isinstance(summary, Mapping) else None
+    files = disclosures.get("files") if isinstance(disclosures, Mapping) else None
+    counts = files.get("exclusion_reason_counts") if isinstance(files, Mapping) else None
+    if not isinstance(files, Mapping) or not isinstance(counts, Mapping):
+        return 0, []
+    display = EvidenceDisplay.for_run(summary)
+    return sum(int(counts.get(reason) or 0) for reason in UNREAD_REASONS), [display.show(str(path)) for path in files.get("unread_paths") or ()]
 
 
 def _unclaimed_app_data_counts(summary: Mapping[str, object] | None) -> dict[str, int]:
@@ -142,6 +154,17 @@ def build_unanalyzed_summary(
                 "label_ko": "증거 이미지에서 꺼내지 못한 파일",
                 "count": left_out,
                 "missing_ko": "출력 드라이브의 공간 확보나 파일 수 상한 조정 뒤 다시 처리",
+            }
+        )
+    unread, unread_paths = _unread_paths(run_summary)
+    if unread:
+        items.append(
+            {
+                "reason_id": "path-unreadable",
+                "label_ko": "읽지 못한 폴더·파일",
+                "count": unread,
+                "missing_ko": "읽기 권한이나 원본 매체 확인 뒤 다시 처리",
+                "detail_ko": unread_paths[:APP_DATA_DETAIL_LIMIT],
             }
         )
     encrypted = _documents_encrypted_count(run_summary)

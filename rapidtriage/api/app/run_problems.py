@@ -157,7 +157,8 @@ def summary_problem_items(summary: Mapping[str, object]) -> list[dict[str, Any]]
     for check in failure_checks(summary):
         level = _level(check.get("level"))
         kind = str(check.get("id") or "").removeprefix(PARSER_CHECK)
-        if level not in ("error", "warning") or f"artifacts-{kind}" in unread and str(check.get("id")).startswith(PARSER_CHECK):
+        # WHY: the files step says the same with its counts.
+        if level not in ("error", "warning") or check.get("id") == "files-readable" or f"artifacts-{kind}" in unread and str(check.get("id")).startswith(PARSER_CHECK):
             continue
         detail = detail_text(check.get("detail"))
         items.append(_item("silent-failure", level, message_text(check.get("message")) + (f" ({detail})" if detail else ""), source="silent_failure"))

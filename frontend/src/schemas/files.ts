@@ -56,6 +56,10 @@ source_file_mtime_range?: {
 [k: string]: unknown | undefined
 }
 excluded_file_count?: number
+/**
+ * Folders and files the walk could not open (at most 200); exclusion_reason_counts has their number.
+ */
+unread_paths?: string[]
 exclusion_reason_counts?: {
 [k: string]: unknown | undefined
 }

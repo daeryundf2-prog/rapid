@@ -13,6 +13,7 @@ from pathlib import Path
 from typing import NamedTuple
 
 from ....core.models import ArtifactRecord
+from ..._coverage import unreadable_path_record
 from ..._shared import (
     counter_items,
     file_hashes,
@@ -58,6 +59,7 @@ from .constants import (
     NATIVE_EVTX_PARSE_SCOPE,
     NATIVE_EVTX_READER_STRATEGY,
     PARSER_VERSION,
+    PROVIDER_NAME,
 )
 from .evtx_profiles import (
     native_evtx_binxml_grammar_coverage_profile,
@@ -201,8 +203,9 @@ def collect_native_evtx_events(
             counters["first_missing_declared_chunk_index"] = next(
                 (index for index in range(min(declared_chunks, len(walked_active_chunks) + 1)) if index not in walked_active_chunks), -1
             )
-    except OSError:
-        return
+    except OSError as exc:
+        counters["unreadable"] = 1
+        yield unreadable_path_record(PROVIDER_NAME, path, exc, subject_ko="이벤트 로그를")
 
 
 def _native_gap_rows(context: NativeEvtxFileContext, start: int, end: int) -> Iterable[ArtifactRecord]:

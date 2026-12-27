@@ -7,7 +7,7 @@ from collections.abc import Iterable, Mapping, Sequence
 
 from .evidence_display import EvidenceDisplay
 from .failures import partial_result_failure
-from .report_disclosures import RunDisclosures, collect_disclosures
+from .report_disclosures import UNREAD_REASONS, RunDisclosures, collect_disclosures
 from .report_document import meta_line
 from .report_evidence import evidence_facts, evidence_name, size_text
 from .report_markdown import (
@@ -134,6 +134,9 @@ def run_outcome(summary: Mapping[str, object]) -> str:
     if not outcome:
         return ""
     text = PLAN_OUTCOME_TEXT.get(outcome, outcome)
+    skipped = mapping(mapping(mapping(summary.get("disclosures")).get("files")).get("exclusion_reason_counts"))
+    if outcome == "complete" and any(skipped.get(reason) for reason in UNREAD_REASONS):
+        return "모든 단계를 실행했지만 읽지 못한 폴더나 파일이 있어 결과가 일부만 있습니다."
     return text if outcome in ("complete", "cancelled") else f"{text}. {partial_result_failure(unfinished_tasks(plan or {}))['cause']}"
 
 
@@ -160,7 +163,7 @@ def _summary(summary: Mapping[str, object], disclosures: RunDisclosures, timelin
     )
     if disclosures.checks_to_review:
         lines += ["### 확인할 점", "", *bullets(disclosures.checks_to_review)]
-    activity = ActivityCounts()
+    activity = ActivityCounts(mapping(timeline.get("summary")))
     for event in timeline.get("events") or ():  # type: ignore[union-attr]
         if isinstance(event, Mapping):
             activity.add(event)

@@ -38,6 +38,24 @@ from .values import (
 )
 
 
+def unread_part_ko(stats: Mapping[str, int]) -> str:
+    """Why an event log could not be read to its end; empty when it was, or when the read itself failed and has its own row."""
+    if stats.get("unreadable"):
+        return ""
+    if not stats.get("data_end_offset") and "declared_chunk_count" not in stats and not stats.get("chunk_count"):
+        return "이벤트 로그 파일에 읽을 수 있는 내용이 없습니다. 머리글이 깨졌거나 빈 파일입니다."
+    if stats.get("invalid_file_signature"):
+        return "이벤트 로그 파일의 머리글이 깨져 빠진 기록이 있는지 확인하지 못했습니다. 정해진 자리의 기록만 읽었습니다."
+    declared = int(stats.get("declared_chunk_count", 0))
+    unread = int(stats.get("missing_declared_chunk_count", 0)) + int(stats.get("short_active_chunk_count", 0))
+    if not unread and not stats.get("missing_declared_byte_count"):
+        return ""
+    return (
+        f"이벤트 로그를 끝까지 읽지 못했습니다. 파일에 있어야 할 기록 구역(청크) {declared:,}개 중 {unread:,}개가 없거나 깨져서 "
+        "그 구역의 기록이 목록과 타임라인에 없습니다."
+    )
+
+
 def build_eventlog_file_record(
     path: Path,
     *,

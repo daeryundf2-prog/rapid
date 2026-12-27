@@ -12,9 +12,11 @@ from pathlib import Path
 from typing import TextIO
 
 from ....core import collection_index
+from ....core.collector_errors import REASON_CORRUPT
 from ....core.json_safe import json_default
 from ....core.models import ArtifactRecord
 from ....core.native_engines import AUTO, warn_fallback_notice
+from ..._coverage import DAMAGED, failed_source_record, unreadable_path_record
 from ..._shared import read_prefix
 from ..._walk import iter_evidence_paths, sorted_evidence_files
 from ..evtx_engine import (
@@ -42,7 +44,11 @@ from .exports import (
     collect_xml_events,
     strong_eventlog_location,
 )
-from .file_rows import build_etl_trace_inventory_record, build_eventlog_file_record
+from .file_rows import (
+    build_etl_trace_inventory_record,
+    build_eventlog_file_record,
+    unread_part_ko,
+)
 from .logon_sessions import (
     build_logon_session_records,
     is_logon_session_event,
@@ -200,6 +206,11 @@ class WindowsEventLogProvider:
                     continue
                 seen.add(resolved)
                 suffix = path.suffix.lower()
+                try:
+                    path.open("rb").close()
+                except OSError as exc:
+                    yield emit(unreadable_path_record(PROVIDER_NAME, path, exc, subject_ko="이벤트 로그를"))
+                    continue
                 if suffix in EVENT_EXPORT_SUFFIXES:
                     # Exported XML/JSON/JSONL/CSV: events, then one eventlog-file row with the
                     # file hash (events link to it by source_path) and how completely it was read.
@@ -249,6 +260,8 @@ class WindowsEventLogProvider:
                             engine_fields=engine.file_row_fields(native_stats),
                         )
                     )
+                    if damage := unread_part_ko(native_stats):
+                        yield emit(failed_source_record(PROVIDER_NAME, path, damage, reason=REASON_CORRUPT, collection_status=DAMAGED))
                 elif suffix == ".evt" and read_prefix(path, 8) == b"\x30\x00\x00\x00LfLe":
                     for record in collect_legacy_evt(path):
                         yield emit(record)

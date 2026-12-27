@@ -217,6 +217,13 @@
         "excluded_file_count": {
           "type": "integer"
         },
+        "unread_paths": {
+          "type": "array",
+          "description": "Folders and files the walk could not open (at most 200); exclusion_reason_counts has their number.",
+          "items": {
+            "type": "string"
+          }
+        },
         "exclusion_reason_counts": {
           "type": "object"
         },

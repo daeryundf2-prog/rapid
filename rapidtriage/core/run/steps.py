@@ -628,11 +628,27 @@ def docs_warning_messages(payload: Mapping[str, object]) -> list[str]:
     return []
 
 
+def unread_files_message(payload: Mapping[str, object]) -> str:
+    """What the walk of the evidence could not open; empty when it opened everything."""
+    summary = payload.get("summary")
+    counts = summary.get("exclusion_reason_counts") if isinstance(summary, Mapping) else None
+    if not isinstance(counts, Mapping):
+        return ""
+    folders, files = int(counts.get("directory-unreadable") or 0), int(counts.get("stat-error") or 0)
+    unread = [text for count, text in ((folders, f"폴더 {folders:,}개"), (files, f"파일 정보 {files:,}개")) if count]
+    if not unread:
+        return ""
+    return (
+        f"{'와 '.join(unread)}를 읽지 못했습니다. 그 안의 파일은 목록·검색·타임라인에 없으며, "
+        "기록이 없다고 나온 항목도 거기에 있었을 수 있습니다."
+    )
+
+
 def files_warning_level(payload: Mapping[str, object]) -> str:
     summary = payload.get("summary", {})
     scanned_count = int(summary.get("scanned_file_count", 0)) if isinstance(summary, Mapping) else 0
     candidate_count = int(summary.get("candidate_count", 0)) if isinstance(summary, Mapping) else 0
-    if scanned_count == 0:
+    if scanned_count == 0 or unread_files_message(payload):
         return "warning"
     if candidate_count == 0:
         return "notice"
@@ -643,11 +659,12 @@ def files_warning_messages(payload: Mapping[str, object]) -> list[str]:
     summary = payload.get("summary", {})
     scanned_count = int(summary.get("scanned_file_count", 0)) if isinstance(summary, Mapping) else 0
     candidate_count = int(summary.get("candidate_count", 0)) if isinstance(summary, Mapping) else 0
+    unread = [message] if (message := unread_files_message(payload)) else []
     if scanned_count == 0:
-        return ["스캔한 파일이 없습니다. 증거 경로나 마운트 위치를 확인하세요."]
+        return ["스캔한 파일이 없습니다. 증거 경로나 마운트 위치를 확인하세요.", *unread]
     if candidate_count == 0:
-        return ["스캔한 파일 중 이 분석 모드에 맞는 후보가 없습니다."]
-    return []
+        return ["스캔한 파일 중 이 분석 모드에 맞는 후보가 없습니다.", *unread]
+    return unread
 
 
 def count_skip_reasons(payload: Mapping[str, object]) -> dict[str, int]:

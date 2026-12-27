@@ -11,6 +11,7 @@ from pathlib import Path
 from typing import NamedTuple, TypeVar
 
 from ....core import collection_index
+from ....core.collector_errors import REASON_CORRUPT
 from ....core.content_signatures import SWEPT_RECYCLE_INDEX_NAME
 from ....core.deleted_storage import (
     RecycledFile,
@@ -30,6 +31,7 @@ from ....core.extraction_failures import (
 from ....core.filetime import filetime_to_iso_7
 from ....core.models import ArtifactRecord
 from ....core.recovery import CANDIDATE_KIND_DELETED_ENTRY, build_recovery_record
+from ..._coverage import DAMAGED, failed_source_record, unreadable_path_record
 from ..._walk import iter_evidence_paths
 from ..evidence_presence import EvidenceTree, Presence
 from .constants import PARSER_VERSION, PROVIDER_NAME
@@ -217,6 +219,9 @@ def collect_recycle_bin_artifacts(root: Path, notes: list[str] | None = None) ->
             }
         metadata_status = str(parsed["metadata_status"])
         metadata_complete = metadata_status == "parsed"
+        if metadata_status == "unreadable" and not index.deleted:
+            # WHY: without its $I the entry has no deletion time, so no event of the timeline shows that it exists.
+            yield _unread_index_record(metadata_path)
         # A recycled folder's $R is a directory: it is the payload (its tree),
         # not a missing file, and it has no file hash of its own.
         payload = _Payload()
@@ -316,6 +321,20 @@ def collect_recycle_bin_artifacts(root: Path, notes: list[str] | None = None) ->
         notes.append(f"휴지통의 $R 파일 {unreadable:,}개는 읽지 못해 본문이 남아 있는지 확인하지 못했습니다.")
     if unlisted and notes is not None:
         notes.append(f"휴지통 항목 {unlisted:,}개는 폴더의 목록을 끝까지 읽지 못해 대응 $R 파일이 있는지 확인하지 못했습니다.")
+
+
+def _unread_index_record(path: Path) -> ArtifactRecord:
+    try:
+        path.open("rb").close()
+    except OSError as exc:
+        return unreadable_path_record(PROVIDER_NAME, path, exc, subject_ko="휴지통 기록($I)을")
+    return failed_source_record(
+        PROVIDER_NAME,
+        path,
+        "휴지통 기록($I)이 깨져 원래 경로와 지운 시각을 읽지 못했습니다.",
+        reason=REASON_CORRUPT,
+        collection_status=DAMAGED,
+    )
 
 
 PRESENCE_LIMITATIONS = {

@@ -1068,6 +1068,24 @@
 
 ### Fixed
 
+- What a run could not read is no longer reported as finished or absent. An event log, `.evt` file or
+  Recycle Bin record that is refused or damaged, and a folder that cannot be opened, are named in the
+  report, in 처리 문제 and in 분석 못 한 데이터. An event log with zeroed blocks is said to be read in
+  part, not to have shortened values. Items in the case report say which part could not be read.
+- The case report dates a picture, an archive, a Recycle Bin record without a deletion time and other
+  records that only have the time of their file by the time in the evidence. When only the time of the
+  analysed copy is known, the report says so and does not sort by it.
+- File times of FAT and exFAT volumes are shown in the viewer as recorded, without a time zone, as the
+  list and the report show them. They were moved by nine hours in Korea.
+- The search of the console reads documents to their end. It stopped after 65,536 characters, so a word
+  late in a chat export or a log gave no result. The search index of an earlier run has to be rebuilt.
+- KakaoTalk exports that are read as documents only are named instead of `해당 기록을 찾지 못했습니다`;
+  bytes without a mail header are no longer listed as a mail; addresses in the program's own format
+  notes are no longer listed as addresses of the evidence; one unreadable picture no longer closes the
+  gallery.
+- `rapidtriage verify` calls the search index and analyses made by the console unverified, not a failure.
+  A case report writes the marks it was made from to `rapidtriage-review-records.json`, so
+  `report-numbers` can check its counts, and calls their number `표시한 항목 수`.
 - Every report format, also the hash list and the summary, says beside an item that its file could not be copied in
   full from the evidence, with the listed size. This holds for records and archive members in such a file too.
 - `report-numbers` no longer fails an unedited report because a download, a synced file or a mail attachment has

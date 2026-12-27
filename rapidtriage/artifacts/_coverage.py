@@ -84,6 +84,10 @@ def _topmost_denied_folder(path: Path) -> Path:
     return denied
 
 
+#: ``collection_status`` of a source whose bytes are damaged: it was read as far as it can be, and reading it again gives the same.
+DAMAGED = "damaged"
+
+
 def failed_source_record(provider: str, path: Path, reason_ko: str, **details: object) -> ArtifactRecord:
     """A source (or archive member) that was reached but could not be read as its format."""
     return _coverage_record(

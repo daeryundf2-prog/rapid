@@ -36,7 +36,7 @@ def _report_lines(payload: Mapping[str, object]) -> Iterator[str]:
     timezone = as_mapping(summary.get("timezone"))
     evidence_tz = timezone.get("evidence_timezone")
     basis = TimeBasisCounts()
-    activity = ActivityCounts()
+    activity = ActivityCounts(summary)
     undetermined_count = 0
     for event in events:
         if isinstance(event, Mapping):
@@ -170,7 +170,9 @@ class ActivityCounts:
     """Lawyer-facing activity counts that must not be misread: active logons apart from
     recovered (slack/inactive) logon candidates, Recycle Bin entries with/without a body."""
 
-    def __init__(self) -> None:
+    def __init__(self, timeline_summary: Mapping[str, object] | None = None) -> None:
+        unread = (timeline_summary or {}).get("recycle_indexes_without_time")
+        self.unread_indexes = unread if isinstance(unread, int) else 0
         self.active: Counter[str] = Counter()
         self.recovered: Counter[str] = Counter()
         self.unknown: Counter[str] = Counter()
@@ -214,6 +216,10 @@ class ActivityCounts:
                 f" 대응 본문 없음 {recycle['missing']}건"
                 + "".join(f", {shown} {recycle[status]}건" for status, shown in _OTHER_RECYCLE_BODIES.items() if recycle[status])
                 + (f", 확인 불가 {unknown}건" if unknown else "")
+            )
+        if self.unread_indexes:
+            lines.append(
+                f"- 휴지통 기록($I) {self.unread_indexes}건은 지운 시각을 읽지 못해 위 휴지통 항목 수와 타임라인에 없습니다."
             )
         if len(lines) == 2:
             lines.append("- 해당 없음")

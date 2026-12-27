@@ -18,7 +18,7 @@ from ...core.mail_decoding import MAIL_POLICY
 from ...core.models import ArtifactRecord
 from ...core.pst.errors import PstError
 from ...core.pst.msg import MSG_SUFFIXES
-from .._coverage import failed_source_record, truncated_source_record
+from .._coverage import DAMAGED, failed_source_record, truncated_source_record
 from .._mbox import MESSAGE_PARSE_ERRORS, MboxReader
 from .._shared import (
     SNAPSHOT_MEMORY_LIMIT,
@@ -103,6 +103,17 @@ def message_rows(
     """The row of one message, or the row that says why it could not be parsed: the next message still follows."""
     try:
         message = email.message_from_bytes(raw, policy=MAIL_POLICY)
+        if not message.keys() and fields.get("source_format") != "mbox":
+            # WHY: the parser takes any bytes as the body of a mail without headers; damaged bytes are no mail of the evidence.
+            yield failed_source_record(
+                PROVIDER_NAME,
+                path,
+                f"{path.name}에 메일 머리글(보낸 사람·제목·날짜 등)이 하나도 없어 메일로 읽지 못했습니다. 파일이 손상됐을 수 있습니다.",
+                collection_status=DAMAGED,
+                source_index=source_index,
+                source_hashes=source_hashes,
+            )
+            return
         record = build_message_record(path, source_hashes, source_index, message, raw=raw, **fields)
     except MESSAGE_PARSE_ERRORS as exc:
         record = failed_source_record(

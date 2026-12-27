@@ -2,8 +2,11 @@
 
 from __future__ import annotations
 
+import re
 from collections import Counter
 from collections.abc import Mapping, Sequence
+
+from ...textnorm import normalize_nfc
 
 REGISTRY_CONTEXT_KEYS = (
     "computer_name",
@@ -52,6 +55,29 @@ def not_indexed_document_status_counts(docs_payload: Mapping[str, object]) -> di
             status = "no-text" if status == "ok" else status
             counts["zero-byte" if status == "no-text" and item.get("size") == 0 else status] += 1
     return dict(sorted(counts.items()))
+
+
+_CHAT_EXPORT_NAME = re.compile(r"KakaoTalk(?:_|Chats).*\.(?:txt|csv)", re.IGNORECASE)
+UNREAD_SOURCE_LIMIT = 500
+
+
+def chat_export_count(docs_payload: Mapping[str, object]) -> int:
+    """Documents named as KakaoTalk names the chats its user exports."""
+    candidates = docs_payload.get("candidates")
+    if not isinstance(candidates, list):
+        return 0
+    paths = (str(item.get("path") or "") for item in candidates if isinstance(item, Mapping))
+    return sum(_CHAT_EXPORT_NAME.fullmatch(normalize_nfc(re.split(r"[\\/]|::", path)[-1])) is not None for path in paths)
+
+
+def unread_sources(artifact_payloads: Mapping[str, Mapping[str, object]]) -> dict[str, str]:
+    """``{file: why}`` of the evidence files a collector could not read or read only in part."""
+    found: dict[str, str] = {}
+    for payload in artifact_payloads.values():
+        for error in payload.get("parser_errors") or ():  # type: ignore[attr-defined]
+            if isinstance(error, Mapping) and error.get("path") and len(found) < UNREAD_SOURCE_LIMIT:
+                found.setdefault(str(error["path"]), str(error.get("message") or ""))
+    return found
 
 
 def build_run_disclosures(
@@ -121,6 +147,7 @@ def build_run_disclosures(
             # Why the documents without text were not indexed, by text_status (D26 #6).
             "not_indexed_status_counts": not_indexed_document_status_counts(docs_payload),
             # Text-extraction byte caps (core/docs.py build_docs_size_cap_disclosure).
+            "chat_export_count": chat_export_count(docs_payload),
             "attachments": dict(docs_summary.get("attachments") or {}),
             "archives": dict(docs_summary.get("archives") or {}),
             "mailboxes": dict(docs_summary.get("mailboxes") or {}),
@@ -139,9 +166,11 @@ def build_run_disclosures(
         "files": {
             "excluded_file_count": files_summary.get("excluded_file_count"),
             "exclusion_reason_counts": files_summary.get("exclusion_reason_counts", {}),
+            "unread_paths": files_summary.get("unread_paths") or [],
             "excluded_category_counts": files_summary.get("excluded_category_counts", {}),
         },
         "collection_notes": collection_notes,
+        "unread_sources": unread_sources(artifact_payloads),
         "input_row_truncation": summarize_input_row_truncation(steps),
     }
 

@@ -30,6 +30,8 @@ SILENT_STEP = "silent-failure-detector"
 FINISHED_STATUSES = frozenset({"completed", "reused", "ok"})
 _NOT_RUN = frozenset({"skipped", "cancelled", "queued"})
 _PLAN_NOTE = re.compile(r".+ (?:건너뜀|취소|일부 완료): ")
+# WHY: these count what the walk of the evidence could not open; those files are in no list at all.
+UNREAD_REASONS = frozenset({"directory-unreadable", "stat-error"})
 _CAP_MESSAGE = "상한/절단 적용"
 _CHECK_MESSAGE = "누락 위험 점검"
 _ACTORS = {"cli": "명령줄"}
@@ -64,6 +66,7 @@ class RunDisclosures:
     codes: list[Finding] = field(default_factory=list)
     checks_to_review: list[str] = field(default_factory=list)
     skipped_paths: list[str] = field(default_factory=list)
+    unread_paths: list[str] = field(default_factory=list)
     partly_searched: list[tuple[str, int, int]] = field(default_factory=list)
     skipped_links: list[str] = field(default_factory=list)
     recorded: bool = True
@@ -98,9 +101,10 @@ def collect_disclosures(run_summary: Mapping[str, object]) -> RunDisclosures:
     _add_documents(found, mapping(recorded.get("documents")))
     _add_timeline(found, mapping(recorded.get("timeline_excluded")))
     _add_indicators(found, mapping(recorded.get("indicators")))
-    _add_reading_notes(found, recorded)
+    display = EvidenceDisplay.for_run(run_summary)
+    _add_reading_notes(found, recorded, display)
     _add_tools(found, run_summary, recorded)
-    _add_carving(found, mapping(run_summary.get("carving")), EvidenceDisplay.for_run(run_summary))
+    _add_carving(found, mapping(run_summary.get("carving")), display)
     return found
 
 
@@ -348,6 +352,13 @@ def _add_documents(found: RunDisclosures, documents: Mapping[str, object]) -> No
         held = mapping(documents.get(name))
         if held.get(count_key):
             found.reading.append(text.format(held[count_key], held.get(items_key) or 0))
+    chats = documents.get("chat_export_count")
+    if isinstance(chats, int) and chats:
+        found.absent = [kind for kind in found.absent if not kind.startswith("kakaotalk")]
+        found.add(
+            f"카카오톡에서 내보낸 대화로 보이는 파일 {chats:,}개(이름이 KakaoTalk으로 시작)는 대화로 해석하지 않았습니다. 문서로만 넣었으니 문서에서 확인하세요.",
+            "docs",
+        )
     attachments = mapping(documents.get("attachments"))
     unread, unknown = reasons_text(mapping(attachments.get("not_indexed_status_counts")))
     found.add_codes(unknown, "docs")
@@ -409,7 +420,7 @@ def _add_indicators(found: RunDisclosures, indicators: Mapping[str, object]) -> 
         found.reading.append(f"증거에서 뽑은 URL·도메인·IP·해시{count}은 탐지 규칙과 일치한 것이 아니라 확인할 후보입니다.")
 
 
-def _add_reading_notes(found: RunDisclosures, recorded: Mapping[str, object]) -> None:
+def _add_reading_notes(found: RunDisclosures, recorded: Mapping[str, object], display: EvidenceDisplay) -> None:
     for name, builds in mapping(recorded.get("reused_from_other_builds")).items():
         shown = ", ".join(
             f"{str(build['package_source_sha256'])[:12]} (Python {build.get('python_version')})" if build.get("package_source_sha256") else "기록 없음"
@@ -433,9 +444,11 @@ def _add_reading_notes(found: RunDisclosures, recorded: Mapping[str, object]) ->
     if isinstance(wall_clock, int) and wall_clock:
         found.reading.append(f"시간대를 알 수 없는 현지 시각 {wall_clock:,}건은 바꾸지 않고 기록된 그대로 저장했습니다.")
     files = mapping(recorded.get("files"))
+    found.unread_paths = [display.show(str(path)) for path in files.get("unread_paths") or ()]  # type: ignore[attr-defined]
     if files.get("excluded_file_count"):
         kinds = counts_text(mapping(files.get("excluded_category_counts")), CATEGORY_LABELS)
-        reasons, unknown = reasons_text(mapping(files.get("exclusion_reason_counts")))
+        excluded = {reason: count for reason, count in mapping(files.get("exclusion_reason_counts")).items() if reason not in UNREAD_REASONS}
+        reasons, unknown = reasons_text(excluded)
         found.add_codes(unknown, "files")
         found.reading.append(
             f"파일 {files['excluded_file_count']:,}개는 후보 목록에 넣지 않았습니다(사유: {reasons or '기록 없음'}, 종류: {kinds}). 전체 파일 목록에는 있습니다."

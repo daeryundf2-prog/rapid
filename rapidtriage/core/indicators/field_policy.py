@@ -100,6 +100,7 @@ PROVENANCE_LEAF_KEYS: frozenset[str] = frozenset(
         "records_file",
         "output",
         "output_path",
+        "format_reference",
         "artifacts_output",
         "run_summary",
         "root",

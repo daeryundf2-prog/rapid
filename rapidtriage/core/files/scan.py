@@ -107,6 +107,7 @@ from .text_duplicates import (
 )
 
 EXCLUSION_CATEGORY_NOT_SELECTED = "category-not-selected"
+MAX_UNREAD_PATHS = 200
 INVENTORY_NOTE = (
     "선택되지 않은 범주(기타 포함)의 파일도 경로·크기·시각·범주·속성만 inventory에 기록합니다 "
     "(해시·내용 스캔은 선택 범주만). 케이스 DB file_record와 이벤트·아티팩트 연결에 쓰입니다."
@@ -392,6 +393,7 @@ def _files_summary(
         },
         "excluded_file_count": int(exclusions.get("total") or 0),
         "exclusion_reason_counts": dict(exclusions.get("reasons") or {}),
+        **({"unread_paths": exclusions["unread_paths"]} if exclusions.get("unread_paths") else {}),
         "excluded_category_counts": dict(exclusions.get("category_not_selected") or {}),
         "limit_reached": bool(exclusions.get("limit_reached")),
         "attribute_counts": dict(Counter(name for candidate in visible_candidates for name in candidate.attributes)),
@@ -598,6 +600,7 @@ class _CandidateWalk:
         self.limit_text_file_count = 0
         self.reason_counts: Counter[str] = Counter()
         self.not_selected_counts: Counter[str] = Counter()
+        self.unread_paths: list[str] = []
         # E01 extraction roots carry sidecars (inode map, long-path/zero-byte/ADS
         # recoveries) written by the extraction gap stage; plain folders do not.
         # WHY: a run profile can list one folder of the extracted evidence tree; the logs name files from its root.
@@ -654,6 +657,7 @@ class _CandidateWalk:
                             entry_stat = entry.stat(follow_symlinks=False)
                         except (FileNotFoundError, PermissionError, OSError):
                             self.reason_counts["stat-error"] += 1
+                            self._add_unread(entry.path)
                             continue
                         self.scanned_files += 1
                         key = ""
@@ -664,6 +668,7 @@ class _CandidateWalk:
             except OSError:
                 # WHY: a folder past the path limit (ENAMETOOLONG) or on a failing medium is one unread folder, not the end of the run.
                 self.reason_counts["directory-unreadable"] += 1
+                self._add_unread(current)
                 continue
         if self.prefix and self.on_disk_keys is not None:
             yield from self._deleted_files_of_folder(self.on_disk_keys)
@@ -790,6 +795,10 @@ class _CandidateWalk:
             return
         self._add_candidate(candidate)
 
+    def _add_unread(self, path: str | Path) -> None:
+        if len(self.unread_paths) < MAX_UNREAD_PATHS:
+            self.unread_paths.append(str(path))
+
     def exclusions(self) -> dict[str, object]:
         """The disclosure of every scanned file that did not become a candidate."""
         reason_counts = self.reason_counts
@@ -800,6 +809,7 @@ class _CandidateWalk:
             "selected_categories": list(self.categories),
             "limit_reached": self.limit_reached,
             "limit_text_file_count": self.limit_text_file_count,
+            **({"unread_paths": self.unread_paths} if self.unread_paths else {}),
         }
 
     def _visit_file(

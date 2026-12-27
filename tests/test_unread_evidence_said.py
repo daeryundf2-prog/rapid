@@ -1,0 +1,128 @@
+"""What a run could not read is said to be unread; it is not reported as finished, absent or healthy."""
+
+from __future__ import annotations
+
+import datetime as dt
+import json
+import os
+import struct
+from pathlib import Path
+
+import pytest
+from fastapi.testclient import TestClient
+
+from rapidtriage.api.app import create_app
+from rapidtriage.core.jobs import RunJobStore
+from rapidtriage.core.run import run_triage_mode
+from tests.windows_artifact_fixtures import build_evtx_with_checked_chunk
+
+WHEN = dt.datetime(2026, 12, 4, 1, tzinfo=dt.timezone.utc)
+LOGS = "Windows/System32/winevt/Logs"
+BIN = "$Recycle.Bin/S-1-5-21-1-2-3-1001"
+LOCKABLE = os.name == "posix" and os.geteuid() != 0
+
+
+def _put(root: Path, name: str, content: bytes) -> Path:
+    path = root / name
+    path.parent.mkdir(parents=True, exist_ok=True)
+    path.write_bytes(content)
+    return path
+
+
+def _index(original: str) -> bytes:
+    name = f"{original}\0".encode("utf-16le")
+    ticks = int((WHEN - dt.datetime(1601, 1, 1, tzinfo=dt.timezone.utc)).total_seconds()) * 10**7
+    return struct.pack("<QQQI", 2, 3, ticks, len(name) // 2) + name
+
+
+def _problems(output: Path) -> dict:
+    store = RunJobStore()
+    run_id = store.import_completed_run(output).run_id
+    client = TestClient(create_app(store, auth_token="t"), headers={"X-RapidTriage-Token": "t"})
+    return client.get(f"/api/runs/{run_id}/problems").json()
+
+
+def _run(root: Path, output: Path) -> tuple[dict, str]:
+    summary = run_triage_mode(root, mode="seizure", output_dir=output)
+    return summary, (output / "rapidtriage-run-report.md").read_text(encoding="utf-8")
+
+
+@pytest.mark.skipif(not LOCKABLE, reason="needs a file system permission this user cannot pass")
+def test_a_refused_event_log_folder_and_recycle_index_are_named(tmp_path: Path) -> None:
+    root = tmp_path / "evidence"
+    log = build_evtx_with_checked_chunk(11, WHEN, ["ok"])
+    _put(root, f"{LOGS}/Application.evtx", log)
+    _put(root, "Users/kim/Documents/a.txt", b"hello")
+    _put(root, f"{BIN}/$IAAAAA1.txt", _index("C:\\a.txt"))
+    _put(root, f"{BIN}/$RAAAAA1.txt", b"abc")
+    _put(root, f"{BIN}/$IAAAAA2.txt", _index("C:\\b.txt")[:20])
+    locked = [
+        _put(root, f"{LOGS}/Security.evtx", log),
+        _put(root, f"{LOGS}/old.evt", b"\x30\x00\x00\x00LfLe"),
+        _put(root, f"{BIN}/$IAAAAA3.txt", _index("C:\\c.txt")),
+        _put(root, "Users/kim/Documents/프로젝트/b.txt", b"hello").parent,
+    ]
+    for path in locked:
+        path.chmod(0)
+    try:
+        summary, report = _run(root, tmp_path / "out")
+        problems = _problems(tmp_path / "out")
+    finally:
+        for path in locked:
+            path.chmod(0o700)
+
+    for name in ("Security.evtx", "old.evt", "$IAAAAA2.txt", "$IAAAAA3.txt", "프로젝트"):
+        assert name in report
+    assert "전부 완료" not in report and "이상 없음" not in report
+    assert "폴더 1개를 읽지 못했습니다" in report
+    assert "휴지통 기록($I) 2건은 지운 시각을 읽지 못해" in report
+    assert "사유 없음" not in report and "남은 행" not in report
+    unread = next(group for group in problems["unanalyzed"]["groups"] if group["reason_id"] == "path-unreadable")
+    assert unread["count"] == 1 and unread["detail_ko"][0].endswith("프로젝트")
+    refused = {item["message"] for group in problems["groups"] if group["reason_id"].startswith("parser-error") for item in group["items"]}
+    assert any("Security.evtx" in message for message in refused)
+    assert sum(any(mark in item["message"] for mark in ("폴더 1개를", "읽지 못한 폴더나")) for group in problems["groups"] for item in group["items"]) == 1
+    # The address of the format description a collector cites is no address of the evidence.
+    indicators = json.loads(Path(summary["outputs"]["indicators"]).read_text(encoding="utf-8"))
+    assert not [row["value"] for row in indicators["indicators"] if "github" in row["value"]]
+
+
+@pytest.mark.skipif(not LOCKABLE, reason="needs a file system permission this user cannot pass")
+def test_a_run_whose_only_loss_is_a_folder_is_not_called_complete(tmp_path: Path) -> None:
+    root = tmp_path / "evidence"
+    _put(root, "Users/kim/Documents/a.txt", b"hello")
+    locked = _put(root, "Users/kim/Documents/프로젝트/b.txt", b"hello").parent
+    locked.chmod(0)
+    try:
+        _summary, report = _run(root, tmp_path / "out")
+    finally:
+        locked.chmod(0o700)
+    assert "전부 완료" not in report and "이상 없음" not in report
+    assert "읽지 못한 폴더나 파일이 있어 결과가 일부만 있습니다" in report
+
+
+def test_a_zeroed_event_log_is_damaged_not_shortened(tmp_path: Path) -> None:
+    root = tmp_path / "evidence"
+    log = build_evtx_with_checked_chunk(11, WHEN, ["ok"])
+    _put(root, f"{LOGS}/Application.evtx", log)
+    _put(root, f"{LOGS}/Security.evtx", log[:4096] + bytes(len(log) - 4096))
+    _summary, report = _run(root, tmp_path / "out")
+
+    assert "이벤트 로그를 끝까지 읽지 못했습니다" in report
+    assert "긴 값의 일부만 저장" not in report
+    assert "이상 없음" not in report
+
+
+def test_a_chat_export_is_not_said_to_be_absent_and_bytes_are_no_mail(tmp_path: Path) -> None:
+    root = tmp_path / "evidence"
+    _put(root, "Users/kim/Documents/KakaoTalk_20261201_1010_11_222_group.txt", "[김민수] [오전 9:00] 안녕\n".encode())
+    _put(root, "Users/kim/Documents/broken.eml", b"\x00\xff\x00\x01" * 200)
+    _put(root, "Users/kim/Documents/ok.eml", b"From: a@b.example\r\nSubject: x\r\n\r\nbody\r\n")
+    summary, report = _run(root, tmp_path / "out")
+
+    absent = report.split("### 해당 자료가 없어 넘어간 것", 1)[1].split("###", 1)[0]
+    assert "카카오톡" not in absent
+    assert "카카오톡에서 내보낸 대화로 보이는 파일 1개" in report
+    mails = json.loads(Path(summary["outputs"]["artifacts_email"]).read_text(encoding="utf-8"))["artifacts"]
+    assert [Path(row["path"]).name for row in mails if row["artifact_type"] == "email-message"] == ["ok.eml"]
+    assert "broken.eml" in report

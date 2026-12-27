@@ -373,8 +373,9 @@ class FilesystemRecoveryTests(unittest.TestCase):
                 recycled.mkdir(parents=True)
                 (recycled / "$IKXD1U3.jpg").write_bytes(b"cut")
                 (recycled / "$RKXD1U3.jpg").write_bytes(body)
-                [row] = [record.details for record in collect_recycle_bin_artifacts(Path(tmp_dir))]
+                [refusal, row] = [record.details for record in collect_recycle_bin_artifacts(Path(tmp_dir))]
                 self.assertEqual((row["metadata_status"], row["recycle_body_status"]), ("unreadable", status))
+                self.assertTrue(refusal["parser_error"])
 
     def bin_rows(self, files: dict[str, bytes]) -> list[dict[str, object]]:
         with tempfile.TemporaryDirectory() as tmp_dir:
@@ -382,7 +383,7 @@ class FilesystemRecoveryTests(unittest.TestCase):
                 path = Path(tmp_dir, "$Recycle.Bin", USER, name)
                 path.parent.mkdir(parents=True, exist_ok=True)
                 path.write_bytes(content)
-            return [record.details for record in collect_recycle_bin_artifacts(Path(tmp_dir))]
+            return [record.details for record in collect_recycle_bin_artifacts(Path(tmp_dir)) if record.artifact_type == "recycle-bin-entry"]
 
     def test_index_inside_a_recycled_folder_is_a_file_of_that_folder(self) -> None:
         files = {"$IFOLDER": index_file("C:\\archive", 0), "$RFOLDER/$IABCDEF.txt": index_file("C:\\old.docx")}

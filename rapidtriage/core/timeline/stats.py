@@ -57,6 +57,7 @@ class TimelineStats:
         self.unmapped_types: Counter[str] = Counter()
         self.excluded_types: Counter[str] = Counter()
         self.copy_time_candidates = 0
+        self.recycle_indexes_without_time = 0
         self.legacy_file_time_events = 0
         self.evidence_timezone: dict[str, object] | None = None
 
@@ -74,6 +75,7 @@ class TimelineStats:
             "unmapped_artifact_type_counts": dict(self.unmapped_types.most_common()),
             "excluded_artifact_type_counts": dict(self.excluded_types.most_common()),
             "acquisition_copy_time_candidates_not_emitted": self.copy_time_candidates,
+            **({"recycle_indexes_without_time": self.recycle_indexes_without_time} if self.recycle_indexes_without_time else {}),
             "legacy_file_time_events": self.legacy_file_time_events,
             "label_variants_merged": sum(self.label_merges.values()),
             "label_variants_merged_by_type": dict(self.label_merges.most_common()),
@@ -109,6 +111,8 @@ class TimelineStats:
         """
         if artifact_type == "eventlog-summary":
             return  # WHY: this artifact restates the tallies of the eventlog-file rows.
+        if artifact_type == "recycle-bin-entry" and not details.get("deleted_at"):
+            self.recycle_indexes_without_time += 1
         flagged = False
         previewed = False
         unscanned = details.get("unscanned_candidate_count")
@@ -125,6 +129,8 @@ class TimelineStats:
             }
         for key, value in details.items():
             name = str(key)
+            if name == "native_records_truncated":
+                continue  # WHY: a damaged event log lost whole records; no value was cut, and its error row says so.
             if value is True and (name.endswith("_truncated") or name in ("truncated", "scan_capped", "capped")):
                 if name.endswith("may_be_truncated"):
                     continue
