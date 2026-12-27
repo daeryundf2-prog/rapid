@@ -1199,6 +1199,9 @@
 - The 34 rules whose results the Windows fixes above change (an event judged once, damaged task files, every task
   action, the user-folder variables) cite a raised version (`<rule id>@<version>`), so flags made before and after
   these fixes can be told apart.
+- A folder of the evidence that cannot be listed no longer ends the macOS Unified Log collection: the folders after
+  it, the other `.logarchive` folders and the `timesync` files of the same store are read, and the folder is a
+  `read-error` row with `unread_directory`.
 - What is not known is no longer shown as known. Event records of a log with a damaged file signature are
   `활성 여부 미상` in the timeline and the report, not recovered or inactive records. The viewer shows a file
   with a very long path with the times of the evidence, not with the time its copy was recovered. A deleted
