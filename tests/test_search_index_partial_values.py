@@ -43,6 +43,22 @@ class PartialValueTests(unittest.TestCase):
         self.assertEqual(fields["size_raw"], str(2**63))
         self.assertEqual(fields["size_status"], "outside-integer-range")
 
+    def test_date_query_follows_each_explicit_timeline_source(self):
+        root = self.run_dir()
+        rows = [{"artifact_type": "browser-visit", "path": f"/ev/{i}", "details": {"title": "sample"}}
+                for i in range(7)]
+        events = [{"timestamp": f"2024-05-{20+i}T12:00:00Z", "timezone": "UTC", "timestamp_kind": "last-visited",
+                   "details": {"source_record": {"output": "artifacts_browser", "row_index": i}}} for i in range(5)]
+        events[0]["details"].update(also_in=[{"output": "artifacts_browser", "row_index": 5, "label": "visited"}],
+                                    also_in_count=2, also_in_truncated=True)
+        timeline = root / "timeline.json"
+        timeline.write_text(json.dumps({"command": "timeline", "events": events}), encoding="utf-8")
+        query = self.query_rows(root, {"artifacts_browser": write_kind(root, "browser", rows), "timeline": timeline})
+        for i in range(5):
+            with self.subTest(day=20+i):
+                self.assertEqual([r["path"] for r in query(f"sample time:2024-05-{20+i} tskind:last-visited")], [f"/ev/{i}"])
+        self.assertEqual([r["path"] for r in query("sample time:2024-05-20 tskind:visited")], ["/ev/5"])
+
     def test_zero_is_a_recorded_eventdata_value(self):
         root = self.run_dir()
         values = [1, 2, "3", "4", "five", 0, "0", None, ""]

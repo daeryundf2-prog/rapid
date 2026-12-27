@@ -135,6 +135,14 @@ def load_timeline_times(
     times: dict[tuple[str, int], list[DocTime]] = {}
     if timeline_path is None or not timeline_path.is_file():
         return times
+
+    def add(output: str, index: int, time: DocTime) -> None:
+        bucket = times.setdefault((output, index), [])
+        if len(bucket) < MAX_TIMES_PER_ROW:
+            bucket.append(time)
+        elif skipped is not None:
+            skipped["times-capped"] += 1
+
     for position, event in enumerate(iter_array_items(timeline_path, "events")):
         if position % (CANCEL_EVERY_ROWS * 20) == 0:
             check_cancel()
@@ -142,7 +150,8 @@ def load_timeline_times(
             continue
         details = event.get("details") if isinstance(event.get("details"), dict) else {}
         source = details.get("source_record") if isinstance(details.get("source_record"), dict) else None
-        if source is None or not isinstance(source.get("row_index"), int):
+        also_in = details.get("also_in")
+        if source is None and not also_in:
             continue
         labels = event.get("labels")
         time = doc_time(
@@ -154,11 +163,13 @@ def load_timeline_times(
         )
         if time is None:
             continue
-        bucket = times.setdefault((str(source.get("output") or ""), int(source["row_index"])), [])
-        if len(bucket) < MAX_TIMES_PER_ROW:
-            bucket.append(time)
-        elif skipped is not None:
-            skipped["times-capped"] += 1
+        if source is not None and isinstance(source.get("row_index"), int):
+            add(str(source.get("output") or ""), source["row_index"], time)
+        if isinstance(also_in, list):
+            for other in also_in:
+                if (isinstance(other, dict) and other.get("output") and type(other.get("row_index")) is int
+                        and isinstance(other.get("label"), str) and other["label"]):
+                    add(str(other["output"]), other["row_index"], time._replace(label=other["label"], labels=()))
     return times
 
 
