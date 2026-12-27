@@ -65,6 +65,10 @@ deleted_file?: {
 original_path: (string | null)
 limits: string[]
 }
+incomplete_copy?: {
+original_size: (number | null)
+reason: string
+}
 hash_source: string
 hashes: {
 md5?: string
