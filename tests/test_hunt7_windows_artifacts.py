@@ -59,7 +59,9 @@ class BamKeyPathTests(unittest.TestCase):
     """W02: a BAM row cites the UserSettings key it was read from, with or without ``State``."""
 
     def test_both_layouts_cite_their_own_key(self) -> None:
-        from rapidtriage.artifacts.windows.execution.bam_dam import build_native_bam_dam_records
+        from rapidtriage.artifacts.windows.execution.bam_dam import (
+            build_native_bam_dam_records,
+        )
         from tests.test_parser_quality_registry import REG_DWORD, HiveWriter, Key, dword
 
         sid = "S-1-5-21-111-222-333-1001"
@@ -203,7 +205,9 @@ class ShimCacheHeaderCountTests(unittest.TestCase):
     def rows(count: int) -> list[dict[str, object]]:
         import struct
 
-        from rapidtriage.artifacts.windows.execution.shimcache import build_native_shimcache_records
+        from rapidtriage.artifacts.windows.execution.shimcache import (
+            build_native_shimcache_records,
+        )
         from tests.test_parser_quality_registry import HiveWriter, Key
 
         paths = ["\\??\\C:\\Tools\\a.exe", "\\??\\C:\\Tools\\b.exe"]
@@ -348,7 +352,13 @@ class SrumZeroDateTests(unittest.TestCase):
     """W11: a SRUM row whose TimeStamp holds OLE date 0.0 has no record time."""
 
     def test_ole_date_zero_is_not_a_time(self) -> None:
-        from tests.test_srum_usage_rows import ID_MAP_COLUMNS, NETWORK_USAGE, USAGE_COLUMNS, collect, usage_row
+        from tests.test_srum_usage_rows import (
+            ID_MAP_COLUMNS,
+            NETWORK_USAGE,
+            USAGE_COLUMNS,
+            collect,
+            usage_row,
+        )
 
         _inventory, rows = collect(
             [("SruDbIdMapTable", ID_MAP_COLUMNS, []), (NETWORK_USAGE, USAGE_COLUMNS, [usage_row(1, 0.0, 5, 6), usage_row(2, 45000.25, 5, 6)])]
@@ -365,7 +375,9 @@ class XpChromiumProfileTests(unittest.TestCase):
     def test_xp_chrome_history_is_read(self) -> None:
         import sqlite3
 
-        from rapidtriage.artifacts.windows.browser.provider import WindowsBrowserArtifactsProvider
+        from rapidtriage.artifacts.windows.browser.provider import (
+            WindowsBrowserArtifactsProvider,
+        )
 
         with tempfile.TemporaryDirectory() as tmp:
             root = Path(tmp)

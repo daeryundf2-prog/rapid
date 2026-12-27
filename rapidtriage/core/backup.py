@@ -13,7 +13,11 @@ from pathlib import Path, PureWindowsPath
 
 from .case_db import SCHEMA_VERSION, CaseDatabase, CaseDatabaseError
 from .case_db.audit_trail import record_audit_heads
-from .case_db.schema import CaseDatabaseVersionError, assert_supported_existing_schema_version, get_schema_version
+from .case_db.schema import (
+    CaseDatabaseVersionError,
+    assert_supported_existing_schema_version,
+    get_schema_version,
+)
 from .evidence_text import json_sha256
 from .forensic_accuracy import build_accuracy_gate
 from .hash_cache import compute_hashes_fresh
