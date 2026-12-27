@@ -1,5 +1,5 @@
 {
- "version": "4fd95fa3c42e629f",
+ "version": "1d07dd0fa8c6cc98",
  "families": [
   {
    "id": "sam-account",
@@ -5353,7 +5353,14 @@
     },
     {
      "key": "evtx_record_state",
-     "label": "레코드 상태"
+     "label": "레코드 상태",
+     "value_labels": {
+      "live": "활성",
+      "slack-recovered": "슬랙 영역에서 복구",
+      "inactive-chunk": "비활성 청크",
+      "chunk-activity-unknown": "활성 여부 미상",
+      "outside-chunk": "청크 밖에서 복구"
+     }
     },
     {
      "key": "evtx_record_id_position",
@@ -5741,7 +5748,14 @@
     },
     {
      "key": "evtx_record_state",
-     "label": "레코드 상태"
+     "label": "레코드 상태",
+     "value_labels": {
+      "live": "활성",
+      "slack-recovered": "슬랙 영역에서 복구",
+      "inactive-chunk": "비활성 청크",
+      "chunk-activity-unknown": "활성 여부 미상",
+      "outside-chunk": "청크 밖에서 복구"
+     }
     },
     {
      "key": "evtx_record_id_position",
@@ -5822,7 +5836,14 @@
     },
     {
      "key": "session_status",
-     "label": "세션 상태"
+     "label": "세션 상태",
+     "value_labels": {
+      "closed": "로그온과 로그오프 확인",
+      "open-or-not-observed": "로그오프 기록 없음(진행 중이거나 기록이 빠짐)",
+      "logoff-without-observed-logon": "로그온 기록 없이 로그오프만 있음",
+      "recovery-candidates-only": "복구한 후보 기록만 있음",
+      "activity-unknown-records-only": "활성 여부를 확인하지 못한 기록만 있음"
+     }
     }
    ],
    "aux_columns": [
@@ -5875,7 +5896,14 @@
     },
     {
      "key": "evtx_record_state",
-     "label": "레코드 상태"
+     "label": "레코드 상태",
+     "value_labels": {
+      "live": "활성",
+      "slack-recovered": "슬랙 영역에서 복구",
+      "inactive-chunk": "비활성 청크",
+      "chunk-activity-unknown": "활성 여부 미상",
+      "outside-chunk": "청크 밖에서 복구"
+     }
     },
     {
      "key": "evtx_record_id_position",
@@ -17113,7 +17141,9 @@
     },
     {
      "key": "last_run_times",
-     "label": "프리페치 실행 시각 전체"
+     "label": "프리페치 실행 시각 전체",
+     "format": "time",
+     "ts_kind": "run"
     },
     {
      "key": "target_path",

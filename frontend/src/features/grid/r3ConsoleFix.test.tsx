@@ -180,6 +180,14 @@ describe("#3 Prefetch volumes and run times", () => {
     expect(list.format?.(row({ last_run_times: times }))).toBe(
       times.map((t) => formatGridTime(t, "Asia/Seoul")).join(", "),
     );
+    // A slot without a readable time is named: the next time is not the last run.
+    const damaged = {
+      last_run_times: ["", times[0], ""],
+      last_run_time_slot_status: ["unreadable", "decoded", "empty"],
+    };
+    expect(list.format?.(row(damaged))).toBe(
+      `(읽지 못한 실행 시각), ${formatGridTime(times[0] as string, "Asia/Seoul")}, (빈 칸)`,
+    );
     const fam = family("prefetch-file");
     const runCols = fam.aux_columns.filter((c) => c.key.startsWith("run_time_"));
     expect(runCols.map((c) => c.label)).toEqual([1, 2, 3, 4, 5, 6, 7, 8].map((n) => `실행 ${n}회차`));
