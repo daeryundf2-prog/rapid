@@ -262,12 +262,18 @@ class SearchDaylightTests(unittest.TestCase):
                     "time_zone_key_name": zone, "utc_offset": "-04:00", "utc_offset_minutes": -240, "bias_minutes": 300,
                     "daylight_start": {"month": 3}, "dynamic_daylight_time_disabled": 0}},
                 {"artifact_type": "windows-usb-device", "path": "SYSTEM", "details": {"product": "DSTSTICK"}},
+                {"artifact_type": "windows-usb-device", "path": "SYSTEM", "details": {"product": "CLOCKCHANGE"}},
             ]
             summary["outputs"]["artifacts_windows-registry"] = str(write_kind(run_dir, "windows-registry", rows))
             source = {"source_record": {"output": "artifacts_windows-registry", "row_index": 1}}
             stamps = ("2025-01-15T02:30:00", "2025-07-15T02:30:00")
             timeline = {"command": "timeline", "summary": {}, "events": [
                 {"timestamp": f"{stamp}+00:00", "timezone": "UTC", "timestamp_kind": f"run-{index}", "details": source} for index, stamp in enumerate(stamps)]}
+            for stamp in ("2025-03-09T07:30:00", "2025-11-02T05:30:00", "2025-11-02T06:30:00"):
+                timeline["events"].append({
+                    "timestamp": f"{stamp}+00:00", "timezone": "UTC", "timestamp_kind": "arrival",
+                    "details": {"source_record": {"output": "artifacts_windows-registry", "row_index": 2}},
+                })
             Path(summary["outputs"]["timeline"]).write_text(json.dumps(timeline), encoding="utf-8")
             build_search_index(run_dir, summary, run_id=zone)
             cls.indexes[zone] = (run_dir / INDEX_FILE_NAME, index_meta(run_dir / INDEX_FILE_NAME))
@@ -290,6 +296,19 @@ class SearchDaylightTests(unittest.TestCase):
     def test_a_date_is_a_day_of_the_evidence_clock(self) -> None:
         self.assertEqual(len(self.query("DSTSTICK time:[2025-01-14T21:30 .. 2025-01-14T21:30]")["rows"]), 1)
         self.assertEqual(len(self.query("DSTSTICK time:[2025-01-14T22:30 .. 2025-01-14T22:30]")["rows"]), 0)
+
+    def test_clock_changes_do_not_silently_choose_another_time(self) -> None:
+        def clocks(value: str) -> list[str]:
+            return [row["ts_local"] for row in self.query(f"CLOCKCHANGE time:{value}")["rows"]]
+
+        for local in ("2025-03-09T02:30", "2025-11-02T01:30"):
+            with self.subTest(local=local), self.assertRaisesRegex(QueryError, "오프셋"):
+                clocks(local)
+        # A whole local day still spans both occurrences of the repeated hour.
+        self.assertEqual(clocks("2025-03-09T03:30"), ["2025-03-09T03:30:00.000-04:00"])
+        self.assertEqual(len(clocks("2025-11-02")), 2)
+        for offset in ("-04:00", "-05:00"):
+            self.assertEqual(clocks(f"2025-11-02T01:30{offset}"), [f"2025-11-02T01:30:00.000{offset}"])
 
     def test_day_buckets_start_at_midnight_in_both_seasons(self) -> None:
         histogram = self.query("DSTSTICK", histogram="1d")["histogram"]

@@ -120,6 +120,10 @@ def resolve_time(text: str, position: int, *, end: bool, tz: Zone, ref_ms: int |
         start_ms = epoch_ms(moment)
     except (ValueError, OverflowError) as exc:
         raise QueryError(f"없거나 다룰 수 없는 날짜·시각입니다: {value}", position) from exc
+    # ZoneInfo accepts skipped and repeated wall times. Neither identifies
+    # one instant, while a date alone still denotes the whole local day.
+    if parts["h"] and moment.utcoffset() != moment.replace(fold=1).utcoffset():
+        raise QueryError(f"시간대 전환으로 없거나 두 번 나타나는 시각입니다. UTC 오프셋을 함께 입력하세요 ({value})", position)
     if not end or parts["f"]:
         return start_ms
     try:
