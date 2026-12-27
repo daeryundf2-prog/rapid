@@ -1,7 +1,8 @@
-"""macOS shell histories with their saved sessions, and the installation history.
+"""macOS shell histories with their saved sessions, the installation history and the crontabs.
 
 Sources: ``/etc/bashrc_Apple_Terminal`` and ``/etc/zshrc_Apple_Terminal`` (SHELL_SESSION_DIR, one ``<session id>.history``
-per Terminal window); plaso ``install_history.py`` (InstallHistory.plist)."""
+per Terminal window); plaso ``install_history.py`` (InstallHistory.plist); crontab(1) of macOS (``/usr/lib/cron/tabs``,
+a link to ``/private/var/at/tabs``) and crontab(5)."""
 
 from __future__ import annotations
 
@@ -14,12 +15,25 @@ from xml.parsers.expat import ExpatError
 from ..core.models import ArtifactRecord
 from ._coverage import failed_source_record
 from ._shared import hashed_source_or_refusal
-from .linux import SHELL_HISTORY_NAMES, shell_history_rows
+from .linux import (
+    SHELL_HISTORY_NAMES,
+    command_risk_flags,
+    command_risk_score,
+    hashed_text_lines,
+    line_locator,
+    parse_cron_line,
+    shell_history_rows,
+)
+from .linux_units import in_root
 
-PARSER_VERSION = "macos-history-v1"
+PARSER_VERSION = "macos-history-v2"
 SESSION_FOLDERS = ((".bash_sessions", False), (".zsh_sessions", True))
 INSTALL_HISTORY = ("Library", "Receipts", "InstallHistory.plist")
 ROOT_HOMES = (("private", "var", "root"), ("var", "root"))
+# WHY: format rule (crontab(1) of macOS): the users' tables are in /usr/lib/cron/tabs, a link to /private/var/at/tabs;
+# /etc/crontab (/private/etc/crontab) names the user to run as.
+CRON_TABS = (("private", "var", "at", "tabs"), ("usr", "lib", "cron", "tabs"), ("var", "at", "tabs"))
+SYSTEM_CRONTABS = (("private", "etc", "crontab"), ("etc", "crontab"))
 
 
 def _record(provider: str, artifact_type: str, path: Path, hashes: dict[str, str], fields: dict[str, object], *, coverage: str = "parsed") -> ArtifactRecord:
@@ -103,3 +117,36 @@ def collect_install_history(root: Path, provider: str) -> Iterator[ArtifactRecor
             },
             coverage="parsed" if fields else "partial",
         )
+
+
+def collect_crontabs(root: Path, provider: str) -> Iterator[ArtifactRecord]:
+    """One ``macos-cron-entry`` row per job of the users' crontabs and of ``/etc/crontab``."""
+    seen: set[Path] = set()
+    tables: list[tuple[Path, bool]] = []
+    for parts in CRON_TABS:
+        folder = in_root(root, root.joinpath(*parts))
+        if folder is not None and folder.is_dir() and folder not in seen:
+            seen.add(folder)
+            tables += [(path, False) for path in sorted(folder.iterdir(), key=lambda item: item.name) if not path.name.startswith(".")]
+    for parts in SYSTEM_CRONTABS:
+        path = in_root(root, root.joinpath(*parts))
+        if path is not None and path not in seen:
+            seen.add(path)
+            tables.append((path, True))
+    for path, has_user_field in tables:
+        if path.is_symlink() or not path.is_file():
+            continue
+        hashes, lines = yield from hashed_text_lines(path, provider=provider)
+        for index, line in enumerate(lines):
+            parsed = parse_cron_line(line, has_user_field=has_user_field)
+            if not parsed:
+                continue
+            flags = ["scheduled-command", *command_risk_flags(str(parsed["command"]))]
+            fields = {
+                **line_locator(index),
+                "owner": path.name,
+                **parsed,
+                "risk_flags": sorted(set(flags)),
+                "risk_score": command_risk_score(flags),
+            }
+            yield _record(provider, "macos-cron-entry", path, hashes, fields)

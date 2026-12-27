@@ -13,8 +13,9 @@ from ..base import (
     select,
 )
 
-#: 리눅스에서 "알아서 도는 것" 들. 예약 작업과 서비스는 영속화의 두 기둥이다.
-LINUX_AUTORUN_TYPES = frozenset({"linux-cron-entry", "linux-systemd-service"})
+#: 리눅스·macOS 에서 "알아서 도는 것" 들. 예약 작업과 서비스는 영속화의 두 기둥이다.
+#: macOS 의 cron 은 리눅스 수집기와 같은 함수로 판정한다(``macos_history.py`` ``collect_crontabs``).
+UNIX_AUTORUN_TYPES = frozenset({"linux-cron-entry", "linux-systemd-service", "macos-cron-entry"})
 
 
 def _joined(row: RowView, *keys: str) -> str:
@@ -41,7 +42,7 @@ class LinuxAutorunRunsSomethingChangeable(Rule):
     대부분이 그 둘이다. 다만 위 둘 중 하나와 겹치면 증거에 함께 적는다.
     """
 
-    selector = select(types=LINUX_AUTORUN_TYPES)
+    selector = select(types=UNIX_AUTORUN_TYPES)
 
     def apply(self, row: RowView, ctx: FlagContext) -> RuleResult | None:
         flags = {str(flag) for flag in as_list(row.get("risk_flags"))}

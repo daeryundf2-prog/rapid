@@ -29,6 +29,7 @@ from ._shared import (
 from ._walk import iter_evidence_paths, sorted_evidence_files
 from .fsevents import decode_fsevents
 from .macos_history import (
+    collect_crontabs,
     collect_install_history,
     collect_shell_histories,
     root_home,
@@ -161,6 +162,7 @@ class MacOsSystemArtifactsProvider:
             ("launch-agents", lambda: collect_system_launch_agents(volume)),
             ("shell-history", lambda: (row for home in root_home(volume) for row in collect_shell_histories(home, self.name))),
             ("install-history", lambda: collect_install_history(volume, self.name)),
+            ("cron", lambda: collect_crontabs(volume, self.name)),
             ("login-items", lambda: collect_background_items(volume, self.name)),
         ):
             yield from isolated_system_rows(volume, collector, collect)

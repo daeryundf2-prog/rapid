@@ -1,5 +1,5 @@
 {
- "version": "b142427f98e3dbee",
+ "version": "bf7c1db2d98a336d",
  "families": [
   {
    "id": "sam-account",
@@ -8897,6 +8897,61 @@
    ],
    "rules": [
     "antiforensics.shell_history_fetched_and_ran_something"
+   ]
+  },
+  {
+   "id": "macos-cron",
+   "label": "macOS 예약 작업 (cron)",
+   "types": [
+    "macos-cron-entry"
+   ],
+   "core_columns": [
+    {
+     "key": "command",
+     "label": "실행 명령어",
+     "format": "mono",
+     "width": 420
+    },
+    {
+     "key": "schedule",
+     "label": "실행 주기",
+     "format": "mono"
+    },
+    {
+     "key": "user",
+     "semantic": "account",
+     "label": "실행 계정"
+    },
+    {
+     "key": "owner",
+     "label": "cron 파일",
+     "format": "mono"
+    },
+    {
+     "key": "source_path",
+     "semantic": "path",
+     "label": "원본 경로",
+     "format": "path"
+    }
+   ],
+   "aux_columns": [
+    {
+     "key": "source_offset",
+     "label": "파일 줄 번호",
+     "format": "number"
+    },
+    {
+     "key": "risk_flags",
+     "label": "위험 표시"
+    },
+    {
+     "key": "risk_score",
+     "label": "위험 점수",
+     "format": "number"
+    }
+   ],
+   "rules": [
+    "antiforensics.linux_autorun_runs_something_changeable"
    ]
   },
   {
@@ -19218,7 +19273,7 @@
     "https://attack.mitre.org/techniques/T1053/003/",
     "https://attack.mitre.org/techniques/T1543/002/"
    ],
-   "version": 2,
+   "version": 3,
    "status": "verified",
    "params": {}
   },

@@ -1245,6 +1245,9 @@
 - A FSEvents log whose gzip stream is damaged before its first page is `damaged-compression` with no records, and
   one that unpacks to no FSEvents pages is `unrecognized-content`; neither offers text found in its compressed
   bytes as paths or strings.
+- The crontabs of macOS are read: the users' tables (`/usr/lib/cron/tabs`, a link to `/private/var/at/tabs`) and
+  `/etc/crontab` give `macos-cron-entry` rows (`macOS 예약 작업(cron)` in the tree) with the risk flags of Linux cron
+  rows, and the rule `antiforensics.linux_autorun_runs_something_changeable` (version 3) judges them too.
 - What is not known is no longer shown as known. Event records of a log with a damaged file signature are
   `활성 여부 미상` in the timeline and the report, not recovered or inactive records. The viewer shows a file
   with a very long path with the times of the evidence, not with the time its copy was recovered. A deleted

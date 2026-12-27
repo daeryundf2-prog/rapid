@@ -19,7 +19,7 @@ export function systemLogSummary(type: string, details: Details, name: string): 
       detail: [str(details.process_hint), str(details.exe), str(details.uid)].filter(Boolean).join(" · "),
     };
   }
-  if (type === "linux-cron-entry") {
+  if (type === "linux-cron-entry" || type === "macos-cron-entry") {
     // `owner` is the crontab file name (/etc/cron.d/backup → "backup"); `user` is the run-as field
     // of /etc/crontab and /etc/cron.d/*. Only spool crontabs (no user field) are named after the user.
     return {
