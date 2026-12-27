@@ -118,5 +118,35 @@ class TextFeedCommentTests(unittest.TestCase):
         self.assertEqual(source["ignored_text_samples"], ["impersonates microsoft.com"])
 
 
+class FeedConflictAcrossKeysTests(unittest.TestCase):
+    """R-4: an exact listing and an enclosing range (or a URL and its host) in other feeds are both named."""
+
+    def test_exact_value_and_range_disagree(self) -> None:
+        from rapidtriage.core.indicators.ti_feeds import (
+            load_ti_feeds,
+            lookup_ti_enrichment,
+        )
+
+        with tempfile.TemporaryDirectory() as tmp:
+            root = Path(tmp)
+            (root / "a.csv").write_text("value,classification,severity\n45.33.32.0/24,malicious-c2,high\n45.33.0.0/16,malicious-c2,high\n")
+            (root / "b.csv").write_text("value,classification,severity\n45.33.32.156,benign-cdn,low\nhttps://evil.example/a,phish,high\n")
+            (root / "c.txt").write_text("evil.example\n")
+            feeds, _sources = load_ti_feeds([root / "a.csv", root / "b.csv", root / "c.txt"])
+        hit = lookup_ti_enrichment({"type": "ip", "value": "45.33.32.156"}, feeds)
+        self.assertEqual((hit["classification"], hit["feed_name"], hit["matched_on"], hit["feed_conflict"]), ("benign-cdn", "b.csv", "exact", True))
+        self.assertEqual(
+            [(row["value"], row["classification"], row["feed_name"], row["matched_on"]) for row in hit["other_feed_rows"]],
+            [("45.33.32.0/24", "malicious-c2", "a.csv", "cidr-range"), ("45.33.0.0/16", "malicious-c2", "a.csv", "cidr-range")],
+        )
+        ranged = lookup_ti_enrichment({"type": "ip", "value": "45.33.33.1"}, feeds)
+        self.assertEqual((ranged["value"], ranged.get("other_feed_rows"), ranged.get("feed_conflict")), ("45.33.0.0/16", None, None))
+        nested = lookup_ti_enrichment({"type": "ip", "value": "45.33.32.1"}, feeds)
+        self.assertEqual((nested["value"], nested["feed_conflict"], [row["value"] for row in nested["other_feed_rows"]]), ("45.33.32.0/24", False, ["45.33.0.0/16"]))
+        url = lookup_ti_enrichment({"type": "url", "value": "https://evil.example/a"}, feeds)
+        self.assertEqual((url["classification"], url["feed_conflict"]), ("phish", True))
+        self.assertEqual([(row["value"], row["feed_name"], row["matched_on"]) for row in url["other_feed_rows"]], [("evil.example", "c.txt", "url-host-domain")])
+
+
 if __name__ == "__main__":
     unittest.main()

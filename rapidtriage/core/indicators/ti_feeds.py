@@ -117,6 +117,9 @@ def load_ti_feeds(paths: Sequence[Path]) -> tuple[dict[tuple[str, str], dict[str
     return feeds, sources
 
 
+FEED_ROW_FIELDS = ("severity", "classification", "source", "feed_name", "feed_version", "feed_path", "note", "feed_row_hash")
+
+
 def add_feed_entry(feeds: dict[tuple[str, str], dict[str, object]], key: tuple[str, str], entry: dict[str, object]) -> None:
     """Add ``entry`` under ``key``; a value listed again (in a later feed or row) is kept in ``other_feed_rows``.
 
@@ -127,7 +130,7 @@ def add_feed_entry(feeds: dict[tuple[str, str], dict[str, object]], key: tuple[s
         feeds[key] = entry
         return
     others = first.setdefault("other_feed_rows", [])
-    others.append({name: entry[name] for name in ("severity", "classification", "source", "feed_name", "feed_version", "feed_path", "note", "feed_row_hash")})
+    others.append({name: entry[name] for name in FEED_ROW_FIELDS})
     first["feed_conflict"] = any(
         (row["severity"], row["classification"]) != (first["severity"], first["classification"]) for row in others
     )
@@ -217,11 +220,22 @@ def lookup_ti_enrichment(
     if indicator_type == "ip" and classify_indicator("ip", value) == "global":
         # WHY: like rules, a range never matches a private, reserved or other non-global address.
         keys.extend(("cidr", network, "cidr-range") for network in enclosing_networks(value))
-    for feed_type, feed_value, matched_on in keys:
-        key = (feed_type, feed_value)
-        if key in enrichment:
-            return {**dict(enrichment[key]), "matched_on": matched_on}
-    return None
+    hits = [(enrichment[(feed_type, feed_value)], matched_on) for feed_type, feed_value, matched_on in keys if (feed_type, feed_value) in enrichment]
+    if not hits:
+        return None
+    first, matched_on = hits[0]
+    result = {**dict(first), "matched_on": matched_on}
+    if len(hits) > 1:
+        # WHY: evidence provenance: feed A may list 45.33.32.0/24 as malicious-c2 and feed B 45.33.32.156 as benign-cdn;
+        # the closest listing (exact, then the narrowest range) leads and every other one is named with what it
+        # matched on, so a disagreement between them is not hidden by the order of the keys.
+        others = list(result.get("other_feed_rows") or [])
+        for entry, other_matched_on in hits[1:]:
+            for row in (entry, *(entry.get("other_feed_rows") or ())):
+                others.append({**{name: row[name] for name in FEED_ROW_FIELDS}, "value": entry["value"], "matched_on": other_matched_on})
+        result["other_feed_rows"] = others
+        result["feed_conflict"] = any((row["severity"], row["classification"]) != (first["severity"], first["classification"]) for row in others)
+    return result
 
 
 # WHY: IANA special-purpose address registries (RFC 6890) and multicast/reserved space: no global host lives here.

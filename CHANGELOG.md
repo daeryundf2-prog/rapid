@@ -1329,6 +1329,10 @@
   dropped like a `#` comment, and other text after the value is counted in `ignored_text_count` with samples.
   Every word was loaded, so `paypal.com` of `phish-login.example ; impersonates paypal.com` became a malicious
   feed domain and a high-severity TI hit.
+- A TI match names every feed listing that matches the indicator, not only the closest: an address listed exactly
+  by one feed (`benign-cdn`) and inside a range of another (`malicious-c2`), or a URL and its host, give the
+  other listings in `ti_enrichment.other_feed_rows` with their `value` and `matched_on`, and `feed_conflict` says
+  when they disagree. The range's judgement was dropped without notice.
 - What is not known is no longer shown as known. Event records of a log with a damaged file signature are
   `활성 여부 미상` in the timeline and the report, not recovered or inactive records. The viewer shows a file
   with a very long path with the times of the evidence, not with the time its copy was recovered. A deleted
