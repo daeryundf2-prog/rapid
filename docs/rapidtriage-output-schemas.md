@@ -890,7 +890,8 @@ What a collector could not read, or read only in part, is stated in the output. 
 - SQLite sources read only in part: a `collection-error` row with `reason` `sqlite-read-in-part`. `reason_ko` names each damaged table and the rows read, or the computed columns a collector asked for and that were left empty.
 - Carving report: `search_coverage` (`complete`/`partial`), `partly_searched[]` (`path`, `size`, `searched_bytes` from the start of the file, `reason` `scan-size-cap` or `candidate-cap-reached`, `reason_ko`), `skipped_links[]`, `summary.partly_searched_count`, `summary.skipped_link_count`. The run summary's `carving` carries the first two and `skipped_links[]`; the `carve` analysis has `search_coverage`, `partly_searched_count` and the first 200 `partly_searched` rows in its summary.
 - URL carving in unallocated space: `image_unallocated_status` `partial` with `image_damaged_sector_count` when damaged image sectors read as zeros.
-- SQLite WAL: `checksum_valid` per frame and for the header; status `invalid-page-size`; anomaly `payload-continues-on-overflow-pages`; trusted-diff reason `rowid-mismatch`.
+- SQLite WAL: `checksum_valid` per frame and for the header; status `invalid-page-size`; anomaly `payload-continues-on-overflow-pages`; trusted-diff reason `rowid-mismatch`. `committed` per frame (`true` up to the last valid commit frame, `false` after it or after a failed checksum, `null` when the preview stops before the end of the WAL) and `last_commit_frame_index`.
+- `sqlite-deleted-record`: `recovery_limits` (`max_rows`, `freelist_pages_not_examined`, `cells_not_read`) when the reading limits left freed pages or cells unread; the collection notes say it too.
 
 ### NTFS rows
 
@@ -957,8 +958,10 @@ What a collector could not read, or read only in part, is stated in the output. 
 - `cloud-collect` pagination `status`: `stopped-truncated-page`, `stopped-unreadable-page`; a response shorter than announced is an `io-error`.
 - `cloud-collect` rows: `redirected_responses[]` (`page`, `requested_url_sha256`, `final_url` redacted, `final_url_sha256`, `cross_origin`), summary `redirected_response_count` and `cross_origin_redirect_count`. `error` can be `refused-hop` or `invalid-url` (the next page's address was not requested; `reason` says why, pagination `status` `stopped-refused-hop`) and `redirected-to-html` (a sign-in page instead of API data, `stopped-redirected-to-html`). The pages received before stay recorded with their hashes. A request body is sent only to the server the manifest names.
 - Mobile rows: `duration_raw` with `duration_status` `unit-unrecorded` (`duration_seconds` is then empty), `server_timestamp`, `disappearing_timer`; `direction` is empty when the source does not state it.
+- `mobile-export-source`: `source_encoding` (`utf-8`, `utf-8-sig`, `utf-16`, `utf-16-le`, `utf-16-be`, `cp949`, or empty when none fits and the text was read with U+FFFD, see `source_read_errors`). `mobile-message` of a Telegram service message: `message_id` is its own `id`, `reply_to_message_id` the message it acts on. `mobile-account`: `phone_number`; the owner of a Telegram Desktop export (`personal_information`) is a `mobile-account` row.
+- `android-backup-member`: `sqlite_schema_inventory.companion_members_not_counted[]` and `count_scope_note` name the `-wal` / `-journal` members of the same backup that the row counts do not include.
 - iOS backups: `encrypted_backup_state` also follows `Manifest.plist`; `plist_parseable`. Android: `android_user_number` and `layout` of `data/user/<n>` and `data/user_de/<n>`; APK `unreadable_entries[]`, `manifest_format`.
-- Media: `xmp_create_date`, `xmp_modify_date`, `xmp_creator_tool`, `iptc_date_created`, `iptc_digital_creation_date`; an altitude below sea level is negative.
+- Media: `xmp_create_date`, `xmp_modify_date`, `xmp_creator_tool`, `iptc_date_created`, `iptc_digital_creation_date`; an altitude below sea level is negative. `exif_gps_profile.status` `gps-hemisphere-unknown` (no N/S or E/W reference: no latitude, longitude or map marker; the stored degrees in `coordinate_degrees_without_hemisphere`); `parse_notes` `gps-timestamp-unreadable`.
 
 ### Document and archive rows
 

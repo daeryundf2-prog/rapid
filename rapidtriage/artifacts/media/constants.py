@@ -8,7 +8,7 @@ import re
 from ...core.hash_cache import HASH_ALGORITHMS
 
 PROVIDER_NAME = "media-image-artifacts"
-PARSER_VERSION = "media-image-v6"  # v6: derived color_signature (rgb-mean-2x2)
+PARSER_VERSION = "media-image-v7"  # v6: derived color_signature (rgb-mean-2x2); v7: damaged GPS time, GPS without hemisphere
 # WHY: media checkpoints must refresh WebP evidence decoded without Pillow.
 DERIVED_SEMANTICS_VERSION = "media-derived-v4"
 IMAGE_EXTENSIONS = {
