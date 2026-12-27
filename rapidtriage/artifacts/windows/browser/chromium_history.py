@@ -137,6 +137,7 @@ def extract_chromium_history_and_downloads(
             transition_column = "latest_visit.transition" if has_visits else "NULL"
             duration_column = "latest_visit.visit_duration" if has_visits else "NULL"
             typed_count_column = "urls.typed_count" if "typed_count" in url_columns else "NULL"
+            last_visit_column = "urls.last_visit_time" if "last_visit_time" in url_columns else "NULL"
             history_rows = []
             for row in connection.execute(
                 f"""
@@ -146,13 +147,13 @@ def extract_chromium_history_and_downloads(
                     urls.title AS title,
                     urls.visit_count AS visit_count,
                     {typed_count_column} AS typed_count,
-                    urls.last_visit_time AS last_visit_time,
+                    {last_visit_column} AS last_visit_time,
                     {transition_column} AS transition,
                     {duration_column} AS visit_duration
                 FROM urls
                 {visit_join}
                 WHERE urls.url IS NOT NULL AND urls.url != ''
-                ORDER BY urls.last_visit_time DESC, urls.url ASC
+                ORDER BY last_visit_time DESC, urls.url ASC
                 """
             ):
                 numbers, unread = read_numbers(
@@ -166,7 +167,7 @@ def extract_chromium_history_and_downloads(
                     "visit_count": numbers["visit_count"],
                     "typed_count": numbers["typed_count"],
                     "last_visited_at": isoformat_from_webkit_micros(row["last_visit_time"]),
-                    "last_visit_time_source": "urls.last_visit_time",
+                    "last_visit_time_source": "urls.last_visit_time" if "last_visit_time" in url_columns else "",
                     # 0 is Chromium's LINK core; only NULL is unknown.
                     "transition": "" if row["transition"] is None else str(row["transition"]),
                     "transition_core": chromium_transition_profile(row["transition"])["transition_core"],
@@ -274,8 +275,11 @@ def chromium_history_row_reader(context: BrowserRowContext):
         else:
             return []
         records.extend(chromium_visit_rows(context, connection, source, urls))
-        records.extend(chromium_search_rows(context, connection, source, urls))
         unreadable: list[Exception] = []
+        try:
+            records.extend(chromium_search_rows(context, connection, source, urls))
+        except sqlite3.DatabaseError as exc:
+            unreadable.append(exc)
         for download in readable_downloads(lambda: extract_chromium_downloads(connection), unreadable):
             records.append(
                 browser_row_record(
@@ -395,7 +399,7 @@ def chromium_search_rows(
     term_select = select_columns(connection, "keyword_search_terms", ("keyword_id", "url_id", "term", "normalized_term"))
     last_visit = {
         row_number(row["id"]): browser_int(row["last_visit_time"])
-        for row in connection.execute("SELECT id, last_visit_time FROM urls")
+        for row in connection.execute(f"SELECT {select_columns(connection, 'urls', ('id', 'last_visit_time'))} FROM urls")
     } if urls else {}
     records: list[ArtifactRecord] = []
     for index, row in enumerate(connection.execute(f"SELECT rowid AS source_rowid, {term_select} FROM keyword_search_terms ORDER BY rowid")):

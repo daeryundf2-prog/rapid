@@ -438,6 +438,27 @@ class FirefoxProviderEndToEndTests(unittest.TestCase):
 
 
 class MissingVisitDictionaryTests(unittest.TestCase):
+    def test_search_terms_without_url_clock_do_not_erase_visits(self) -> None:
+        with tempfile.TemporaryDirectory() as tmp:
+            root = Path(tmp)
+            path = root / "Users/kim/AppData/Local/Google/Chrome/User Data/Default/History"
+            sqlite_file(path, """
+                CREATE TABLE urls(id INTEGER PRIMARY KEY, url TEXT, title TEXT, visit_count INTEGER);
+                CREATE TABLE visits(id INTEGER PRIMARY KEY, url INTEGER, visit_time INTEGER, transition INTEGER);
+                CREATE TABLE keyword_search_terms(keyword_id INTEGER, url_id INTEGER, term TEXT);
+            """, {"urls": [(7, "https://a.example/", "original title", 1)], "visits": [(41, 7, 13348540800000000, 1)],
+                  "keyword_search_terms": [(2, 7, "term")]})
+            rows = list(WindowsBrowserArtifactsProvider().collect(root))
+            def one(kind):
+                record, = [r.details for r in rows if r.artifact_type == kind]
+                return record
+            self.assertEqual(one("browser-visit")["source_row_id"], 41)
+            self.assertEqual(one("browser-history")["title"], "original title")
+            search = one("browser-search")
+            self.assertEqual((search["term"], search["url"]), ("term", "https://a.example/"))
+            self.assertFalse(search["timestamp"])
+            self.assertEqual(one("browser-history-downloads")["history"][0]["title"], "original title")
+
     def test_visits_survive_a_missing_url_table_in_either_browser(self) -> None:
         for path, table, columns, dictionary in (
             ("Local/Google/Chrome/User Data/Default/History", "visits", "url, visit_time, transition", "urls"),
