@@ -12,6 +12,11 @@ import pytest
 from fastapi.testclient import TestClient
 
 from rapidtriage.api.app import create_app
+from rapidtriage.api.app.email.messages import (
+    read_email_messages_with_diagnostics,
+)
+from rapidtriage.artifacts.email.sources import collect_eml
+from rapidtriage.core.docs.mail_text import iter_mail_messages
 from rapidtriage.core.jobs import RunJobStore
 from rapidtriage.core.run import run_triage_mode
 from tests.windows_artifact_fixtures import build_evtx_with_checked_chunk
@@ -131,3 +136,25 @@ def test_a_chat_export_is_not_said_to_be_absent_and_bytes_are_no_mail(tmp_path: 
     mails = json.loads(Path(summary["outputs"]["artifacts_email"]).read_text(encoding="utf-8"))["artifacts"]
     assert [Path(row["path"]).name for row in mails if row["artifact_type"] == "email-message"] == ["ok.eml"]
     assert "broken.eml" in report
+
+
+MAIL = b"From: Kim <kim@corp.example>\nTo: lee@corp.example\nSubject: plan\nDate: Fri, 01 Mar 2024 08:30:00 +0900\n\nsee http://45.33.32.9/a\n"
+
+
+@pytest.mark.parametrize(
+    "before", [b"\xef\xbb\xbf", b"\n", b" \r\n\r\n", b">From kim@corp.example Fri Mar  1 00:00:00 2024\n", b"\xef\xbb\xbf\nFrom kim@corp.example Fri Mar  1 00:00:00 2024\n"]
+)
+def test_a_mail_is_read_past_what_a_program_put_before_its_headers(tmp_path: Path, before: bytes) -> None:
+    path = _put(tmp_path, "a.eml", before + MAIL)
+    (row,) = collect_eml(path)
+    assert (row.artifact_type, row.details["subject"], row.details["date"]) == ("email-message", "plan", "Fri, 01 Mar 2024 08:30:00 +0900")
+    assert "http://45.33.32.9/a" in row.details["body_preview"] and "Subject:" not in row.details["body_preview"]
+    (text,) = iter_mail_messages(path, "eml")
+    (source,), _diagnostics = read_email_messages_with_diagnostics(path, ".eml")
+    assert text["subject"] == source.message["subject"] == "plan"
+    assert (before + MAIL)[source.raw_offset :] == source.raw == MAIL[MAIL.index(b"From:") :] or source.raw.startswith(b"From ")
+
+
+@pytest.mark.parametrize(("content", "kind"), [(b"only words, no header\n", "email-message"), ("제목만 있는 글\n".encode("cp949"), "email-message"), (b"\x00\xff\x00\x01" * 200, "collection-error"), (b"\n\n", "collection-error")])
+def test_only_bytes_that_are_no_text_are_called_damaged(tmp_path: Path, content: bytes, kind: str) -> None:
+    assert [row.artifact_type for row in collect_eml(_put(tmp_path, "a.eml", content))] == [kind]

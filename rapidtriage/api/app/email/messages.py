@@ -21,7 +21,7 @@ from ....artifacts.email import (
 )
 from ....artifacts.email.message_parts import attachment_parts
 from ....core.docs import redact_document_text
-from ....core.mail_decoding import MAIL_POLICY, parse_mail_date, part_text
+from ....core.mail_decoding import MAIL_POLICY, parse_mail, parse_mail_date, part_text
 from ..constants import (
     EMAIL_ATTACHMENT_EXPORT_MAX_BYTES,
     EMAIL_BODY_PREVIEW_CHARS,
@@ -117,7 +117,8 @@ def read_email_messages_with_diagnostics(source_path: Path, suffix: str) -> tupl
             }
         )
         truncated = bool(diagnostics.get("source_truncated")) or message_truncated
-        return [EmailSource(email.message_from_bytes(parse_raw, policy=MAIL_POLICY), parse_raw, 0, truncated)], diagnostics
+        message, start = parse_mail(parse_raw)
+        return [EmailSource(message, parse_raw[start:], start, truncated)], diagnostics
     return parse_mbox_messages_with_diagnostics(source_path)
 
 

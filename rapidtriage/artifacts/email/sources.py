@@ -2,7 +2,6 @@
 
 from __future__ import annotations
 
-import email
 import hashlib
 import plistlib
 import re
@@ -14,7 +13,7 @@ from xml.parsers.expat import ExpatError
 
 from ...core.collection_index import ChangedDuringCollectionError
 from ...core.evidence_json import decimal_number
-from ...core.mail_decoding import MAIL_POLICY
+from ...core.mail_decoding import is_text, parse_mail
 from ...core.models import ArtifactRecord
 from ...core.pst.errors import PstError
 from ...core.pst.msg import MSG_SUFFIXES
@@ -102,18 +101,20 @@ def message_rows(
 ) -> Iterable[ArtifactRecord]:
     """The row of one message, or the row that says why it could not be parsed: the next message still follows."""
     try:
-        message = email.message_from_bytes(raw, policy=MAIL_POLICY)
-        if not message.keys() and fields.get("source_format") != "mbox":
+        message, start = parse_mail(raw)
+        if not message.keys() and fields.get("source_format") != "mbox" and not is_text(raw):
             # WHY: the parser takes any bytes as the body of a mail without headers; damaged bytes are no mail of the evidence.
             yield failed_source_record(
                 PROVIDER_NAME,
                 path,
-                f"{path.name}에 메일 머리글(보낸 사람·제목·날짜 등)이 하나도 없어 메일로 읽지 못했습니다. 파일이 손상됐을 수 있습니다.",
+                f"{path.name}에 메일 머리글(보낸 사람·제목·날짜 등)이 하나도 없고 글자도 아니어서 메일로 읽지 못했습니다. 파일이 손상됐을 수 있습니다.",
                 collection_status=DAMAGED,
                 source_index=source_index,
                 source_hashes=source_hashes,
             )
             return
+        if start:
+            raw, fields["raw_offset"] = raw[start:], fields.get("raw_offset", 0) + start
         record = build_message_record(path, source_hashes, source_index, message, raw=raw, **fields)
     except MESSAGE_PARSE_ERRORS as exc:
         record = failed_source_record(

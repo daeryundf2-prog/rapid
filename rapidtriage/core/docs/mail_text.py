@@ -11,7 +11,7 @@ from pathlib import Path
 
 from .. import collection_index
 from ..doc_text import decode_text_bytes, read_document_bytes
-from ..mail_decoding import MAIL_POLICY, part_content, unknown_charset
+from ..mail_decoding import MAIL_POLICY, parse_mail, part_content, unknown_charset
 from ..pst.mailbox import MAIL_KINDS
 from ..text_runs import ascii_runs, utf16le_runs
 from ..textnorm import locate_normalized
@@ -67,7 +67,7 @@ def iter_mail_messages(path: Path, kind: str) -> Iterator[EmailMessage]:
     """The message of an ``eml`` or every message of an ``mbox`` file."""
     data = read_document_bytes(path)
     if kind == "eml":
-        yield email.message_from_bytes(data, policy=MAIL_POLICY)
+        yield parse_mail(data)[0]
         return
     for chunk in re.split(rb"\n(?=From [^\n]+\n)", data):
         if chunk.startswith(b"From "):

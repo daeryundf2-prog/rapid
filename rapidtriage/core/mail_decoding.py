@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 import datetime as dt
+import email
 import re
 from collections.abc import Iterable, Iterator
 from email import errors, policy
@@ -102,6 +103,30 @@ def _unlabelled_header_text(value: str) -> str:
 
 
 MAIL_POLICY = MailPolicy(header_factory=MAIL_HEADER_FACTORY)
+
+
+# WHY: file format: programs that save a mail put a UTF-8 mark, empty lines or a quoted mbox line (">From ") before its
+# first header; the parser takes any of them for the end of the headers and the whole mail for its body.
+_BEFORE_HEADERS = re.compile(rb"(?:\xef\xbb\xbf)?(?:[ \t]*\r?\n|>+From [^\n]*\n)*")
+# WHY: the bytes of a text file in any 8-bit encoding hold none of these; those of a damaged or binary file do.
+_BINARY_BYTES = re.compile(rb"[\x00-\x08\x0e-\x1a\x1c-\x1f]")
+_UTF16_MARKS = (b"\xff\xfe", b"\xfe\xff")
+
+
+def parse_mail(raw: bytes) -> tuple[EmailMessage, int]:
+    """The mail in ``raw`` and the offset it starts at: past a mark, empty lines or a ``>From `` line before its headers."""
+    message = email.message_from_bytes(raw, policy=MAIL_POLICY)
+    start = 0 if message.keys() else _BEFORE_HEADERS.match(raw).end()  # type: ignore[union-attr]
+    if start:
+        inner = email.message_from_bytes(raw[start:], policy=MAIL_POLICY)
+        if inner.keys():
+            return inner, start
+    return message, 0
+
+
+def is_text(raw: bytes) -> bool:
+    """Whether ``raw`` holds text: something other than spaces, and no byte that only binary data has."""
+    return raw.startswith(_UTF16_MARKS) or (bool(raw.strip()) and _BINARY_BYTES.search(raw) is None)
 
 
 def part_content(part: EmailMessage) -> object:
