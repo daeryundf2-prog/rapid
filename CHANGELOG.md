@@ -1087,6 +1087,18 @@
 - A database read beside a journal that was not applied is listed as such, not as a damaged file.
 - The file view of an event log, shortcut, jump list, prefetch file or registry hive has a button to the
   records read out of it.
+- `--resume` and 이어서 실행 read the evidence from the start when a file was added, changed, renamed or deleted, and say so.
+  Since 2026-09-12 they collected only the changed files of evidence with up to 5,000 files and merged the rows. Files outside
+  the chosen kinds, and records that need several files, were lost or wrong in such results. The console, the problem list and
+  the report name them, and a resume reads their evidence again.
+- With `--carve`, a `--resume` on changed evidence carves from the start instead of ending with an error. The report and the
+  problem list say so, and name the files that the carving before could not read and that are gone now. A damaged checkpoint,
+  other options and extracts of an earlier carving still stop the run, and so do files that cannot be read when no other file changed.
+- `rapidtriage run` refuses an output folder that holds the results of an earlier run, finished or not, as the console does.
+  It used to replace them without a word. Add `--resume` to go on, `--output-dir` for another folder, or `--overwrite` to
+  replace them. A script that processes the same evidence twice into one folder needs `--overwrite`.
+- A verdict is refused when any byte of the output files changed since the screen was opened. Of files above 1 MiB only parts
+  were compared, so two rows that changed places could go unnoticed and the verdict could be stored on the other one.
 - The Recycle Bin folder is read on Linux and macOS also when it is spelled `$RECYCLE.BIN`.
 - A compressed Prefetch file left undecoded by the run's 256 MiB limit is no longer called damaged; it is marked
   `run-budget-exhausted`, its state not checked. AnyDesk and TeamViewer run times no longer disappear when the Prefetch
@@ -1113,7 +1125,7 @@
 - Download end times of Chrome 16 to 25 are no longer shown as dates in 1601.
 - A Thunderbird message cut by the read limit is marked as cut (`message_truncated`).
 - A run folder that was processed again and stopped before its case DB step is imported again when it is opened. The import
-  records what the output files held (size and SHA-256 of the file, or of parts of a large one), not only their paths.
+  records what the output files held (size and SHA-256 of the whole file), not only their paths.
   Verdicts follow the records whose name, times and values are unchanged; `import_result.review_marks` counts the others.
   An import of an earlier version counts as current only when the run's own
   records, or a comparison of every row with the files, prove it.

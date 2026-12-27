@@ -254,7 +254,7 @@ class RunStageTests(_Sandbox):
             resume=False,
             rule_set=None,
         )
-        payload, path, _reused, _delta = results["mobile-export"]
+        payload, path, _reused = results["mobile-export"]
         records = Path(str(payload.get("records_path") or ""))
         text = records.read_text(encoding="utf-8") if records.is_file() else path.read_text(encoding="utf-8")
         self.assertEqual(text.count("adb-backup-extracted"), 2)

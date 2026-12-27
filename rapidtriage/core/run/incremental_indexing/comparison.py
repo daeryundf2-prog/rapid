@@ -9,7 +9,6 @@ import re
 from collections.abc import Mapping
 from pathlib import Path
 
-from ...incremental import fingerprint_file_index
 from ..constants import INCREMENTAL_INDEXING_GAP_ID, INCREMENTAL_TRUSTED_DIFF_BLOCKER_68
 from .stage_json import reusable_json_max_bytes
 
@@ -249,4 +248,9 @@ def build_incremental_reuse_plan(
 
 
 def incremental_file_record_index(fingerprint_payload: Mapping[str, object]) -> dict[str, Mapping[str, object]]:
-    return fingerprint_file_index(fingerprint_payload)
+    records = fingerprint_payload.get("files")
+    return {
+        str(record["relative_path"]): record
+        for record in (records if isinstance(records, list) else [])
+        if isinstance(record, Mapping) and record.get("relative_path")
+    }

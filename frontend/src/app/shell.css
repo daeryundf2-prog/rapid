@@ -103,6 +103,15 @@ kbd {
   background: var(--bg);
 }
 
+.merged-result-notice {
+  flex: none;
+  margin: 0;
+  padding: var(--space-2) var(--space-3);
+  color: var(--text);
+  background: var(--bg-raised);
+  border-inline-start: 4px solid var(--danger);
+}
+
 .pane-frame[hidden] {
   display: none;
 }

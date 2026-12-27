@@ -19,7 +19,12 @@ from pathlib import Path
 from typing import NamedTuple
 
 from ..run_summary_file import recorded_outputs
-from .output_contents import import_proved_by_run, output_contents, same_contents
+from .output_contents import (
+    import_proved_by_run,
+    marks_whole_files,
+    output_contents,
+    same_contents,
+)
 
 RUN_IMPORTED_ACTION = "run.imported"
 RUN_OUTPUTS_MOVED_ACTION = "run.outputs-moved"
@@ -205,8 +210,11 @@ def recorded_run_outputs(connection: sqlite3.Connection) -> dict[int, dict[str, 
 
 
 def recorded_output_contents(connection: sqlite3.Connection) -> dict[int, dict[str, str]]:
-    """``{evidence source id: content marks}`` (:func:`~.output_contents.output_contents`) of every import that recorded them."""
-    return _recorded_of_imports(connection, "output_contents")
+    """``{evidence source id: content marks}`` (:func:`~.output_contents.output_contents`) of every import that recorded them.
+
+    WHY: provenance: a mark over parts of a large file fits a file with other rows too. Such an import counts as one
+    without marks, whose rows the audit of its run proves."""
+    return {source_id: marks for source_id, marks in _recorded_of_imports(connection, "output_contents").items() if marks_whole_files(marks)}
 
 
 class PresentImport(NamedTuple):

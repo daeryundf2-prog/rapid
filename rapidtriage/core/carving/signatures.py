@@ -27,6 +27,14 @@ class CarvingError(RuntimeError):
     """Raised when bounded carving cannot be completed safely."""
 
 
+class CarvingSourceChanged(CarvingError):
+    """The evidence is not the one the checkpoint describes; nothing is wrong with the checkpoint or the output folder."""
+
+    def __init__(self, message: str, differences: dict[str, object] | None = None) -> None:
+        super().__init__(message)
+        self.differences = differences or {}
+
+
 # Validators receive the first HEADER_PROBE_BYTES bytes at the candidate
 # offset and return a rejection reason, or None when the structure is
 # consistent enough to keep the candidate. Rejected candidates are still

@@ -142,14 +142,13 @@ def run_stage_reuse_bindings(
 
 
 def output_decoder_history(payload: Mapping[str, object]) -> list[object]:
-    """Collection-level observations for the output, including any contributing delta inputs."""
+    """Collection-level observations for the output."""
     # WHY: older outputs have no per-provider record. Never infer their provenance from today's
     # engine selection.
     current = payload.get("decoder_history")
     if not isinstance(current, list):
         current = [{"executed": "unknown"}]
-    inherited = payload.get("reused_decoder_history")
-    return [*(inherited if isinstance(inherited, list) else []), *current]
+    return current
 
 
 def load_reusable_artifact_payload(
@@ -160,16 +159,13 @@ def load_reusable_artifact_payload(
     """Reusable per-kind payload, or ``None`` when its JSONL rows are missing.
 
     With ``reuse_binding`` the payload must come from the same evidence and
-    options; its input fingerprint may differ (evidence-delta merge), so a
-    whole-output reuse also checks ``stage_reuse_binding_matches``. Another
-    build may have collected the rows: the run summary names it.
+    options. Another build may have collected the rows: the run summary names it.
     """
     payload = load_reusable_json(
         artifact_path,
         expected_command="artifacts",
         required_keys=("summary", "artifacts"),
         reuse_binding=reuse_binding,
-        same_input=False,
         same_producer=False,
     )
     if payload is None:

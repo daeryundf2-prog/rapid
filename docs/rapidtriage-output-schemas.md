@@ -824,6 +824,8 @@ What a collector could not read, or read only in part, is stated in the output. 
 ### Run, resume and case outputs
 
 - Run summary `tool_version`: version of the program that made the run.
+- `disclosures.resume_restarted`: why a `--resume` read the evidence from the start (`증거가 바뀌어 처음부터 읽습니다.` and similar). `rapidtriage-run-evidence-delta.json`, `incremental_delta`, `incremental_reuse`, `safety.evidence_delta` and `safety.delta_applied_outputs` appear only in results of versions up to 2026-12-26, which merged rows collected from the changed files; such outputs are not reused.
+- `carving.restarted` (`reason`, `changed_count`, `gone_count`, `examples`, `missing_candidate_count`, `missing_candidates`, `unread_and_replaced`): a `--resume` carved from the start because files do not match the record of the carving before; a new copy of an equal file does not match either. `missing_candidates` (`path@offset`, up to 20) are earlier candidates without a row of the same SHA-256 now. `unread_and_replaced` names what that carving, or one before it, could not read and what is gone or replaced since.
 - `disclosures.reused_from_other_builds`: outputs a `--resume` kept from another build (collected provider rows, extracted copies, carved entries). `stage_reuse` binds the build (`package_source_sha256`, `python_version`); manifest, docs, files, timeline and indicators of another build are built again.
 - Run audit: `inventory_truncated`, `inventory_unreadable_count` (folders and files the input inventory could not read),
   `inventory_inside_link_count` (links to other places of the input: not followed, and left out of `file_count` and `total_size`).

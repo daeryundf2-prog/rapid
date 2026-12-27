@@ -345,9 +345,7 @@ class ProducingBuildTests(unittest.TestCase):
                 self.assertIn("만든 빌드 " + (producer["package_source_sha256"][:12] or "기록 없음"), report)
                 self.assertEqual(self.run_case(resume=True)["disclosures"]["reused_from_other_builds"], {"artifacts-eventlog": [producer]})
 
-    def test_changed_evidence_is_not_merged_into_the_rows_of_another_build(self) -> None:
-        # WHY: the file list is merged only when the scan covers the whole evidence tree, so without a Users folder.
-        shutil.rmtree(self.root / "Users")
+    def test_changed_evidence_is_collected_again(self) -> None:
         for other_build in (False, True):
             with self.subTest(other_build=other_build):
                 (self.root / "note.txt").write_text("first note", encoding="utf-8")
@@ -355,8 +353,7 @@ class ProducingBuildTests(unittest.TestCase):
                     self.run_case()
                 (self.root / "note.txt").write_text("second note, revised", encoding="utf-8")
                 resumed = self.run_case(resume=True)
-                merged = [] if other_build else ["artifacts-eventlog", "files"]
-                self.assertEqual(resumed["safety"]["delta_applied_outputs"], merged)
+                self.assertEqual(resumed["safety"]["reused_outputs"], [])
                 self.assertEqual(resumed["disclosures"]["reused_from_other_builds"], {})
                 self.assertEqual(len(eventlog_events(self.out)), 1)
 

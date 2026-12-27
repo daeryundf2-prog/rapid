@@ -14,7 +14,7 @@ from pathlib import Path
 from typing import TypedDict
 
 from ..link_safe_walk import RootLinkGuard
-from .signatures import CarvingError
+from .signatures import CarvingSourceChanged
 
 # Source files are scanned in bounded windows so multi-GB inputs do not
 # load into memory. The overlap carries incomplete headers across chunk
@@ -27,12 +27,12 @@ SCAN_CHUNK_BYTES = 8 * 1024 * 1024
 def _open_source(path: Path, stamp: _SourceStamp | None):
     with path.open("rb") as handle:
         if stamp is not None and _source_stamp(os.fstat(handle.fileno()), path) != stamp:
-            raise CarvingError(f"input source changed before scan: {path}")
+            raise CarvingSourceChanged(f"input source changed before scan: {path}")
         yield handle
         if stamp is not None and (
             _source_stamp(os.fstat(handle.fileno()), path) != stamp or _source_stamp(path.stat(), path) != stamp
         ):
-            raise CarvingError(f"input source changed during scan: {path}")
+            raise CarvingSourceChanged(f"input source changed during scan: {path}")
 
 
 def _hash_window(handle, remaining: int, *, copy_to=None) -> str:

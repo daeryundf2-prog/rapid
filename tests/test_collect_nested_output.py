@@ -93,7 +93,6 @@ class NestedOutputTests(unittest.TestCase):
         sizes = {row["path"]: row["size"] for row in inventory["candidates"]}
         for path in (unchanged, changed, added):
             self.assertEqual(sizes.get(str(path)), path.stat().st_size, path.name)
-        self.assertEqual(inventory["incremental_delta"]["recollected_candidate_count"], 2)
 
     def test_listings_for_a_subroot_created_after_build(self):
         files.enable_evidence_path_cache(self.root)

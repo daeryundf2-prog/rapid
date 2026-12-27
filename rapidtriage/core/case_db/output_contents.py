@@ -8,10 +8,13 @@ from __future__ import annotations
 
 import hashlib
 import json
+import os
 import threading
+import time
 from collections.abc import Mapping
 from datetime import datetime
 from pathlib import Path
+from typing import BinaryIO
 
 from ..audit import compute_sha256
 from ..report_run_record import RUN_AUDIT_NAME
@@ -20,12 +23,17 @@ from ..run_summary_file import RUN_SUMMARY_NAME, read_run_summary_bytes
 ROW_OUTPUTS = ("files", "docs", "indicators", "timeline")
 """With every ``artifacts_*`` output, the outputs an import reads rows from."""
 WHOLE_BYTES = 1 << 20
-_EDGE_BYTES = 1 << 18
-_SAMPLES = 16
+"""Outputs with a larger file carry :data:`_WHOLE` in their mark: earlier versions marked those from parts of the file."""
+_WHOLE = "whole"
+_FileState = tuple[str, int, int, int, int, int]
+_DIGESTS: dict[str, tuple[_FileState, str]] = {}
+_DIGESTS_MAX = 4096
+_DIGESTING = threading.Lock()
+# WHY: evidence: FAT keeps file times to 2 seconds, so a file written again within them can look unchanged.
+_SETTLED_NS = 3_000_000_000
 _PROVED: dict[tuple[str, str, str, str], bool] = {}
 _PROVED_MAX = 256
 _PROVING = threading.Lock()
-_SAMPLE_BYTES = 1 << 14
 
 
 def row_files(outputs: Mapping[str, object]) -> dict[str, tuple[Path, ...]]:
@@ -40,7 +48,7 @@ def row_files(outputs: Mapping[str, object]) -> dict[str, tuple[Path, ...]]:
 
 
 def output_contents(outputs: Mapping[str, object]) -> dict[str, str]:
-    """``{output name: mark of its content}``: the sizes and a SHA-256 over the files, or over parts of a large one."""
+    """``{output name: mark of its content}``: the sizes and a SHA-256 over all bytes of the files."""
     return {name: _content(paths) for name, paths in row_files(outputs).items()}
 
 
@@ -55,27 +63,49 @@ def outputs_id(contents: Mapping[str, str]) -> str:
     return hashlib.sha256(json.dumps(dict(contents), sort_keys=True).encode()).hexdigest()[:32]
 
 
+def marks_whole_files(contents: Mapping[str, str]) -> bool:
+    """Whether every mark covers all bytes. Earlier versions read only parts of a file above :data:`WHOLE_BYTES`."""
+    return all(mark.split("-")[1] == _WHOLE or all(size == "missing" or int(size) <= WHOLE_BYTES for size in mark.split("-")[0].split("+")) for mark in contents.values())
+
+
 def _content(paths: tuple[Path, ...]) -> str:
     digest = hashlib.sha256()
     sizes = []
+    large = False
     for path in paths:
         try:
             with path.open("rb") as handle:
-                size = handle.seek(0, 2)
-                sizes.append(str(size))
-                handle.seek(0)
+                size = os.fstat(handle.fileno()).st_size
                 if size <= WHOLE_BYTES:
                     digest.update(handle.read())
-                    continue
-                digest.update(handle.read(_EDGE_BYTES))
-                for number in range(1, _SAMPLES + 1):
-                    handle.seek(size * number // (_SAMPLES + 1))
-                    digest.update(handle.read(_SAMPLE_BYTES))
-                handle.seek(size - _EDGE_BYTES)
-                digest.update(handle.read(_EDGE_BYTES))
+                else:
+                    digest.update(_whole_sha256(path, handle).encode())
+                    large = True
+                sizes.append(str(size))
         except OSError:
             sizes.append("missing")
-    return f"{'+'.join(sizes)}-{digest.hexdigest()[:32]}"
+    return f"{'+'.join(sizes)}-{f'{_WHOLE}-' if large else ''}{digest.hexdigest()[:32]}"
+
+
+def _whole_sha256(path: Path, handle: BinaryIO) -> str:
+    """The SHA-256 of an open file, read once per state of the file: a verdict asks for it with every key press."""
+    with _DIGESTING:
+        state = _file_state(path, handle)
+        known = _DIGESTS.pop(state[0], None)
+        if known is None or known[0] != state:
+            known = (state, hashlib.file_digest(handle, "sha256").hexdigest())
+            if _file_state(path, handle) != state or time.time_ns() - max(state[2:4]) < _SETTLED_NS:
+                return known[1]
+        _DIGESTS[state[0]] = known
+        while len(_DIGESTS) > _DIGESTS_MAX:
+            _DIGESTS.pop(next(iter(_DIGESTS)))
+        return known[1]
+
+
+def _file_state(path: Path, handle: BinaryIO) -> _FileState:
+    found = os.fstat(handle.fileno())
+    # WHY: provenance: the change time tells a rewrite with an old file time apart. Python 3.11 on Windows gives the creation time in its place.
+    return str(path), found.st_size, found.st_mtime_ns, found.st_ctime_ns, found.st_ino, found.st_dev
 
 
 def import_proved_by_run(

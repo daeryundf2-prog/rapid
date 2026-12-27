@@ -23,7 +23,7 @@ from ..provider_progress import (
     stage_cancelled,
 )
 from ..textnorm import normalize_nfc
-from .duplicate_groups import DEDUPLICATE_CONTENT_GAP_ID, _duplicate_report_path
+from .duplicate_groups import DEDUPLICATE_CONTENT_GAP_ID
 
 FUZZY_TEXT_MAX_BYTES = 256 * 1024
 FUZZY_TEXT_EXTENSIONS = {
@@ -64,7 +64,6 @@ def build_fuzzy_text_duplicate_groups(
     ratio_char_budget: int = FUZZY_TEXT_RATIO_CHAR_BUDGET,
     ratio_pair_work_limit: int = FUZZY_TEXT_RATIO_PAIR_WORK_LIMIT,
     ratio_work_budget: int = FUZZY_TEXT_RATIO_WORK_BUDGET,
-    report_root: Path | None = None,
     stats: dict[str, object] | None = None,
     text_status: dict[str, str] | None = None,
 ) -> list[dict[str, object]]:
@@ -124,7 +123,7 @@ def build_fuzzy_text_duplicate_groups(
     groups: list[dict[str, object]] = []
     for component in _linked_components(len(text_items), comparison.pairs):
         members = sorted((text_items[index] for index in component), key=lambda item: item["candidate"].path.lower())
-        paths = [_duplicate_report_path(item["candidate"], report_root) for item in members[:20]]
+        paths = [item["candidate"].path for item in members[:20]]
         group_core = {
             "paths": paths,
             "normalized_sha256_values": [item["normalized_sha256"] for item in members],

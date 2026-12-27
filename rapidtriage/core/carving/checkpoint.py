@@ -6,13 +6,22 @@ import datetime as dt
 import hashlib
 import json
 import os
+import stat
 import unicodedata
 from collections.abc import Sequence
+from dataclasses import dataclass, field
 from pathlib import Path
+from typing import Any
 
 from .publication import _atomic_output, _sync_directory, _verify_extract
 from .scan import SCAN_OVERLAP_BYTES
-from .signatures import SIGNATURE_KINDS, STATUS_REJECTED, CarvingError, CarvingSignature
+from .signatures import (
+    SIGNATURE_KINDS,
+    STATUS_REJECTED,
+    CarvingError,
+    CarvingSignature,
+    CarvingSourceChanged,
+)
 from .sources import (
     SCAN_CHUNK_BYTES,
     SourceInventory,
@@ -26,6 +35,7 @@ from .sources import (
 CARVE_CHECKPOINT_SCHEMA = "carve-checkpoint-v3"
 CARVE_CHECKPOINT_NAME = "rapidtriage-carve.checkpoint.json"
 CARVE_RESUME_AUDIT = "rapidtriage-carve.resume-audit.jsonl"
+_UNREAD_REASONS = ("read-error:", "stat-error:", "scan-io-error:")
 
 
 def _config_fingerprint(
@@ -53,10 +63,10 @@ def _config_fingerprint(
     return hashlib.sha256(material.encode("utf-8", "backslashreplace")).hexdigest()
 
 
-def _audit_resume_refusal(output_dir: Path, root: Path, error: CarvingError) -> None:
+def _audit_resume_refusal(output_dir: Path, root: Path, error: CarvingError, *, event_name: str = "resume-refused") -> None:
     event = {
         "generated_at": dt.datetime.now(dt.timezone.utc).isoformat(),
-        "event": "resume-refused",
+        "event": event_name,
         "root": str(root),
         "reason": str(error),
     }
@@ -64,11 +74,134 @@ def _audit_resume_refusal(output_dir: Path, root: Path, error: CarvingError) -> 
         audit.write(json.dumps(event) + "\n")
 
 
+def _is_no_directory(path: Path) -> bool:
+    """Whether the folder was removed or replaced; False when that cannot be seen."""
+    try:
+        return not stat.S_ISDIR(path.lstat().st_mode)
+    except (FileNotFoundError, NotADirectoryError):
+        return True
+    except OSError:
+        return False
+
+
+@dataclass
+class _Differences:
+    """Where the evidence is not the one of a checkpoint; ``unverified`` says why the rest cannot be told."""
+
+    changed: list[Path] = field(default_factory=list)
+    gone: list[Path] = field(default_factory=list)
+    unverified: str = ""
+
+    def leave_open(self, reason: str) -> None:
+        self.unverified = self.unverified or reason
+
+    def raise_changed(self, state: dict[str, Any], root: Path) -> None:
+        """Raise when a difference is proven, whatever else could not be verified.
+
+        WHY: evidence: the files that the earlier carving could not read and that are not the same any more are named; their
+        content was never searched."""
+        if self.changed or self.gone:
+            first = (self.changed or self.gone)[0]
+            unread = {*state.get("directory_errors", {}), *(row["path"] for row in state["skipped"] if row["reason"].startswith(_UNREAD_REASONS))}
+            unread |= {str(root / key) for key in state["source_stamps"].keys() - set(state["completed_sources"])}
+            replaced = unread & {str(path) for path in (*self.changed, *self.gone)}
+            before = state.get("restarted") or {}
+            # WHY: evidence: a run that was stopped had searched these files, so they and their folders are not unread any more.
+            searched = {root / key for key in state["completed_sources"]}
+            known = {str(path) for file in searched for path in (file, *file.parents)}
+            found = {(row["source_path"], row["offset"], row["sha256"]) for row in state["entries"] if row.get("sha256")}
+            found |= {tuple(row) for row in before.get("earlier_candidates") or []}
+            raise CarvingSourceChanged(
+                f"cannot resume: input source changed: {first}",
+                {
+                    "changed_count": len(self.changed),
+                    "gone_count": len(self.gone),
+                    "examples": [str(path) for path in (*self.changed, *self.gone)[:3]],
+                    "earlier_candidates": sorted(found),
+                    "unread_and_replaced": sorted(replaced.union(before.get("unread_and_replaced") or [])),
+                    "unread_before": sorted((unread - replaced).union(set(before.get("unread_before") or []) - known)),
+                },
+            )
+
+
+def _compare_sources(state: dict[str, Any], inventory: SourceInventory, root: Path) -> tuple[_Differences, set[str]]:
+    """The differences between the listing of a checkpoint and the present one, and the unread entries that are no files.
+
+    WHY: evidence: only a file that is listed and read as another one, or missing from a folder that was listed, has changed.
+    What cannot be listed or read now is left open."""
+    found = _Differences()
+    recorded, current = state["source_stamps"], inventory.stamps
+    unlisted = {Path(name) for name in inventory.directory_errors}
+    pending_dirs = _pending_directories(state, inventory, found)
+
+    def below(key: str, folders: set[Path]) -> bool:
+        return not folders.isdisjoint((root / key).parents)
+
+    reclassified = set()
+    previous_ids = state.get("pending_entry_ids", {})
+    for key, stamp in recorded.items():
+        path = root / key
+        if key not in current and key not in inventory.non_sources and key not in inventory.outside_links:
+            if below(key, unlisted):
+                found.leave_open(f"cannot verify input source in an unlisted folder: {path}")
+            else:
+                found.gone.append(path)
+        elif stamp is None:
+            here = inventory.pending_entry_ids[key] if key in inventory.pending_entry_ids else _entry_identity(path)
+            if not here or not previous_ids.get(key):
+                found.leave_open(f"cannot verify pending input source: {path}")
+            elif here != previous_ids[key]:
+                found.changed.append(path)
+            elif key not in current:
+                reclassified.add(key)
+        elif key in current and current[key] is None:
+            found.leave_open(f"cannot verify input source: {path}")
+        elif current.get(key) != stamp:
+            found.changed.append(path)
+    # WHY: Only a previously unenumerated subtree can reveal new source records on resume.
+    links = state.get("outside_links", {})
+    for key in sorted((current.keys() | inventory.outside_links.keys()) - recorded.keys()):
+        if links.get(key) != inventory.outside_links.get(key) or key not in links:
+            if key in links and key in current and current[key] is None:
+                found.leave_open(f"cannot verify a link: {root / key}")
+            elif not below(key, pending_dirs):
+                found.changed.append(root / key)
+    for key in sorted(links.keys() - current.keys() - inventory.outside_links.keys()):
+        if below(key, unlisted):
+            found.leave_open(f"cannot verify a link in an unlisted folder: {root / key}")
+        else:
+            found.gone.append(root / key)
+    return found, reclassified
+
+
+def _pending_directories(state: dict[str, Any], inventory: SourceInventory, found: _Differences) -> set[Path]:
+    """The folders that could not be listed before, whose content may be new now; replaced ones go to ``found``."""
+    pending_dirs = set()
+    for name, error in state.get("directory_errors", {}).items():
+        path = Path(name)
+        recorded_identity = error.get("identity") if isinstance(error, dict) else None
+        identity = _directory_identity(path)
+        if recorded_identity and not identity and _is_no_directory(path):
+            found.gone.append(path)
+        elif not recorded_identity or not identity:
+            found.leave_open(f"cannot verify input directory: {path}")
+        elif identity != recorded_identity:
+            found.changed.append(path)
+        elif path not in inventory.visited_directories:
+            found.leave_open(f"cannot verify input directory: {path}")
+        elif error.get("allow_discovery") is True:
+            pending_dirs.add(path)
+    for name, current_error in inventory.directory_errors.items():
+        path = Path(name)
+        current_error["allow_discovery"] = path in pending_dirs or not pending_dirs.isdisjoint(path.parents)
+    return pending_dirs
+
+
 def _load_checkpoint(
     checkpoint_path: Path, fingerprint: str, root: Path, inventory: SourceInventory,
     *, max_scan_bytes: int, extensions: set[str], max_candidates: int, extract: bool,
 ) -> dict[str, object]:
-    source_stamps, pending_entry_ids = inventory.stamps, inventory.pending_entry_ids
+    source_stamps = inventory.stamps
     try:
         state = json.loads(checkpoint_path.read_text(encoding="utf-8"))
     except (OSError, UnicodeError, json.JSONDecodeError) as exc:
@@ -99,8 +232,6 @@ def _load_checkpoint(
     recorded = state.get("source_stamps")
     if not isinstance(recorded, dict):
         raise CarvingError("cannot resume: missing checkpoint source identities")
-    if state.get("outside_links", {}) != inventory.outside_links:
-        raise CarvingError("cannot resume: input source changed: links that lead out of the input root differ")
     hashes = state.get("scanned_sha256")
     if not isinstance(hashes, dict) or not hashes.keys() <= recorded.keys():
         raise CarvingError("cannot resume: missing checkpoint source hashes")
@@ -108,34 +239,8 @@ def _load_checkpoint(
     pending = state.get("directory_errors", {})
     if not isinstance(pending, dict) or (pending and state.get("complete")):
         raise CarvingError("cannot resume: invalid checkpoint directory errors")
-    pending_dirs = set()
-    for name, error in pending.items():
-        path = Path(name)
-        recorded_identity = error.get("identity") if isinstance(error, dict) else None
-        if path not in inventory.visited_directories or not recorded_identity or recorded_identity != _directory_identity(path):
-            raise CarvingError(f"cannot resume: cannot verify input directory: {path}")
-        if error.get("allow_discovery") is True:
-            pending_dirs.add(path)
-    for name, current_error in inventory.directory_errors.items():
-        path = Path(name)
-        current_error["allow_discovery"] = path in pending_dirs or not pending_dirs.isdisjoint(path.parents)
-    # WHY: Only a previously unenumerated subtree can reveal new source records on resume.
-    for key in source_stamps.keys() - recorded.keys():
-        if pending_dirs.isdisjoint((root / key).parents):
-            raise CarvingError(f"cannot resume: input source changed: {root / key}")
-    previous_ids = state.get("pending_entry_ids", {})
-    if not isinstance(previous_ids, dict):
+    if not isinstance(state.get("pending_entry_ids", {}), dict) or not isinstance(state.get("outside_links", {}), dict):
         raise CarvingError("cannot resume: invalid pending source identities")
-    reclassified = set()
-    for key in recorded:
-        if recorded[key] is None and key in missing and (key in source_stamps or key in inventory.non_sources):
-            current_id = pending_entry_ids[key] if key in pending_entry_ids else _entry_identity(root / key)
-            if not current_id or previous_ids.get(key) != current_id:
-                raise CarvingError(f"cannot resume: cannot verify pending input source: {root / key}")
-            if key in inventory.non_sources:
-                reclassified.add(key)
-        elif key not in source_stamps or recorded[key] != source_stamps[key]:
-            raise CarvingError(f"cannot resume: input source changed: {root / key}")
     _validate_progress(state, root, extensions, recorded, max_scan_bytes, max_candidates, extract)
     if _replay_progress(checkpoint_path.with_suffix(".jsonl"), state, root):
         _validate_progress(state, root, extensions, recorded, max_scan_bytes, max_candidates, extract)
@@ -150,29 +255,38 @@ def _load_checkpoint(
         }
         if any(str(root / key) not in unreadable or str(root / key) in published for key in missing):
             raise CarvingError("cannot resume: missing checkpoint source hashes")
+    found, reclassified = _compare_sources(state, inventory, root)
+    found.raise_changed(state, root)
     if reclassified:
         excluded_paths = {str(root / key) for key in reclassified}
         state["skipped"] = [row for row in state["skipped"] if row["path"] not in excluded_paths]
         state["completed_sources"] = [key for key in state["completed_sources"] if key not in reclassified]
     completed = set(state["completed_sources"])
     for key, expected in hashes.items():
-        stamp = source_stamps[key]
+        stamp = source_stamps.get(key)
         path = root / key
         if stamp is None:
-            raise CarvingError(f"cannot resume: missing input source identity: {path}")
+            found.leave_open(f"missing input source identity: {path}")
+            continue
         try:
             with _open_source(path, stamp) as handle:
                 actual = _hash_window(handle, min(stamp["size"], max_scan_bytes))
+        except FileNotFoundError:
+            found.gone.append(path)
         except OSError as exc:
-            if key in completed or isinstance(exc, FileNotFoundError):
-                raise CarvingError(f"cannot resume: cannot verify input source {path}: {exc}") from exc
-            # WHY: A pending source keeps its checkpoint digest so a later retry can detect changed bytes.
-            inventory.errors[key] = f"read-error:{exc}"
-            continue
-        except CarvingError as exc:
-            raise CarvingError(f"cannot resume: cannot verify input source {path}: {exc}") from exc
-        if actual != expected:
-            raise CarvingError(f"cannot resume: input source changed: {path}")
+            if key in completed:
+                found.leave_open(f"cannot verify input source {path}: {exc}")
+            else:
+                # WHY: A pending source keeps its checkpoint digest so a later retry can detect changed bytes.
+                inventory.errors[key] = f"read-error:{exc}"
+        except CarvingSourceChanged:
+            found.changed.append(path)
+        else:
+            if actual != expected:
+                found.changed.append(path)
+    found.raise_changed(state, root)
+    if found.unverified:
+        raise CarvingError(f"cannot resume: {found.unverified}")
     for entry in state.get("entries", []):
         if entry.get("extracted_path"):
             # WHY: Moving the output directory changes an extract's absolute path but preserves its filename and digest.
@@ -225,11 +339,11 @@ def _validate_progress(
             raise error
         failed.add(paths[row["path"]])
     scanned = {key for key in completed - failed if stamps.get(key) and stamps[key]["size"] > 0}
-    for field, expected in (
+    for counter, expected in (
         ("scanned_files", len(scanned)),
         ("scanned_bytes", sum(min(stamps[key]["size"], max_scan_bytes) for key in scanned)),
     ):
-        if type(state.get(field)) is not int or state[field] != expected:
+        if type(state.get(counter)) is not int or state[counter] != expected:
             raise error
     for row in entries:
         if (not isinstance(row, dict) or not isinstance(row.get("source_path"), str)
@@ -329,6 +443,7 @@ def _write_checkpoint(
     complete: bool = False,
     generation: str,
     producers: Sequence[dict[str, str]],
+    restarted: dict[str, object] | None = None,
 ) -> None:
     state = {
         "schema": CARVE_CHECKPOINT_SCHEMA,
@@ -348,6 +463,7 @@ def _write_checkpoint(
         "skipped": list(skipped),
         "scanned_files": scanned_files,
         "scanned_bytes": scanned_bytes,
+        **({"restarted": restarted} if restarted else {}),
     }
     with _atomic_output(checkpoint_path) as tmp:
         tmp.write_text(json.dumps(state, ensure_ascii=False), encoding="utf-8", errors="backslashreplace")

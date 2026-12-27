@@ -104,14 +104,12 @@ class TextdupRunReceiptTests(unittest.TestCase):
         self.assertIn("빌드 확인 불가", differences[0])
         self.assertEqual(replay_engine_differences([{**legacy, "execution_source": "files-profile"}], [current]), [])
 
-    def test_resume_attributes_the_delta_comparison_to_the_current_run(self):
+    def test_resume_on_changed_files_attributes_the_comparison_to_the_current_run(self):
         self.write_texts(3)
         self.scan("python")
         for index in (0, 1):
             (self.root / f"{index}.txt").write_text(f"altered synthetic delta text {index}", encoding="utf-8")
         profile, entry, reused = self.scan("auto", resume=True)
-        files = json.loads((self.out / "rapidtriage-files.json").read_text(encoding="utf-8"))
-        self.assertEqual(files["incremental_delta"]["scope_file_count"], 2)
         self.assertNotIn("files", reused)
         self.module.near_duplicate_pairs.assert_called_once()
         self.assertEqual(entry["execution_source"], "files-profile")
