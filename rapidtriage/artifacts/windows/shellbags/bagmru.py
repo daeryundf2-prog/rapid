@@ -115,6 +115,7 @@ def collect_native_shellbag_hive(path: Path, *, context: object = None) -> Itera
                 "shellbag_entry_count": entry_count,
                 "item_kind_counts": dict(sorted(kind_counts.items())),
                 "bagmru_slot_reconciliation": {
+                    **({"other_key_count": reconciliation["other-key"]} if reconciliation["other-key"] else {}),
                     **({"conflicting_child_reference_count": reconciliation["conflicting-reference"]}
                        if reconciliation["conflicting-reference"] else {}),
                     "numbered_value_count": reconciliation["numbered-value"],
@@ -189,7 +190,10 @@ def iter_bagmru_entries(
         child_keys = []
         conflicts: dict[str, list[int]] = {}
         for child in hive.subkeys(node):  # type: ignore[attr-defined]
-            if child.parent_offset == offset:
+            if not str(child.name).isdecimal():
+                # WHY: format: Windows numbers the slots of a node; another key records no folder.
+                reconciliation["other-key"] += 1
+            elif child.parent_offset == offset:
                 child_keys.append(child)
             else:
                 conflicts.setdefault(str(child.name), []).append(HIVE_BIN_BASE_OFFSET + child.offset)
@@ -224,6 +228,8 @@ def iter_bagmru_entries(
             items = split_shell_item_list(raw)
             decoded = decode_shell_item_entry(items[0]) if items else {}
             item_name = str(decoded.get("name") or "") or f"<슬롯 {slot_name}>"
+            if decoded.get("name_truncated"):
+                item_name += "…"
             shell_path = join_shell_path([parent_shell_path, item_name]) if child is not None or item_value is not None else ""
             slot_number = int(slot_name) if slot_name.isdecimal() else None
             child_relative = f"{node_relative}\\{slot_name}"
@@ -301,7 +307,7 @@ def _shellbag_entry_record(
         "",
     )
     decoded_ok = bagmru_root or (
-        bool(decoded) and str(decoded.get("decode_method") or "") not in {"unresolved", "unsupported-type", "truncated"}
+        bool(decoded) and not decoded.get("item_truncated") and str(decoded.get("decode_method") or "") not in {"unresolved", "unsupported-type", "truncated"}
     )
     details: dict[str, object] = {
         "parser": "windows-shellbags-native-hive",
@@ -323,6 +329,11 @@ def _shellbag_entry_record(
         "key_path": full_key_path,
         "shellbag_section": "bagmru",
         "shell_path": shell_path,
+        **(
+            {"shell_path_truncated": True, "shell_path_note": "이름이 끝까지 남아 있지 않은 폴더가 경로에 있습니다(… 표시)."}
+            if any(item.get("name_truncated") for item in [*parent_items, decoded])
+            else {}
+        ),
         "slot_name": slot_name,
         "node_slot": node_slot,
         "mru_position": mru_position,
