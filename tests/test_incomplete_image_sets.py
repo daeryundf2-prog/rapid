@@ -150,7 +150,10 @@ class RawSetTests(SetCase):
                     (self.base / f"cut{len(sizes)}.{number:03d}").write_bytes(whole[start : start + part])
                     start += part
                 source = self.base / f"cut{len(sizes)}.001"
-                self.assertEqual(self.read(source), (whole[:start], ""))
+                read, problem = self.read(source)
+                self.assertEqual(read, whole[:start])
+                # WHY: format: a first of two parts that lost one byte has the same sizes, and this image records no place.
+                self.assertEqual("확정할 수 없어" in problem, name == "two halves")
         (self.base / "two.001").write_bytes(whole[: 10 * SECTOR])
         (self.base / "two.002").write_bytes(whole[PART : 2 * PART])
         self.assertIn("확정할 수 없어", raw_image_parts([self.base / "two.001", self.base / "two.002"]).problem)

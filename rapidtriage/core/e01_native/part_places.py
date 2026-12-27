@@ -8,6 +8,7 @@ an NTFS volume, and the folders and the known file types of a FAT or exFAT volum
 from __future__ import annotations
 
 import contextlib
+import itertools
 import struct
 from collections import deque
 from collections.abc import Callable, Iterator, Mapping, Sequence
@@ -25,13 +26,13 @@ from .partitions import (
     volume_bytes,
 )
 
-IN_PLACE, SHORT, DOUBTFUL, UNKNOWN = "in-place", "short", "doubtful", "unknown"
+IN_PLACE, SHORT, UNKNOWN = "in-place", "short", "unknown"
 _SECTOR = 512
 _SEARCHED_BYTES = 64 << 20
 _SEARCHED_MARKS = 4
 _BLOCK = 1 << 20
 _MAX_FOLDERS = 512
-_UNLIKE_MAX = 3
+_MAX_LIKELY = 400
 _FILE_STARTS = {
     "jpg": b"\xff\xd8\xff", "jpeg": b"\xff\xd8\xff", "png": b"\x89PNG\r\n", "gif": b"GIF8", "pdf": b"%PDF-", "zip": b"PK\x03\x04",
     "docx": b"PK\x03\x04", "xlsx": b"PK\x03\x04", "pptx": b"PK\x03\x04", "doc": b"\xd0\xcf\x11\xe0", "xls": b"\xd0\xcf\x11\xe0", "hwp": b"\xd0\xcf\x11\xe0",
@@ -41,7 +42,9 @@ _FIRST_SINGLE_RECORD = 4
 
 
 class _Mark(NamedTuple):
-    """Something the volume records at ``position`` of the image: whether it is there, and how to know its first sector."""
+    """Something the volume records at ``position`` of the image, and whether it is there.
+
+    ``is_it`` knows the first sector of a thing that names itself or its place; without it another thing of the same kind looks the same."""
 
     position: int
     there: bool
@@ -49,27 +52,38 @@ class _Mark(NamedTuple):
 
 
 def last_part_place(parts: Sequence[Path]) -> str:
-    """Of all ``parts`` read as one image: ``in-place``; ``short`` when bytes are missing before the end; ``doubtful`` when
-    what should be in the last part is not found; else ``unknown``."""
+    """Of all ``parts`` read as one image: ``in-place``, ``short`` when bytes are missing before the end, else ``unknown``."""
     with contextlib.closing(RawMediaHandle(*parts)) as handle:
         media = handle.get_media_size()
         first_joint, last_joint = parts[0].stat().st_size, media - parts[-1].stat().st_size
-        absent = []
+        absent: list[_Mark] = []
+        hits = misses = 0
         rows, _sector_size = native_partition_table(handle)
         identify_partition_filesystems(handle, rows)
-        for row in rows:
-            for mark in _marks(handle, row, last_joint):
+        for mark in itertools.chain.from_iterable(_marks(handle, row, last_joint) for row in rows):
+            if mark.is_it is not None:
                 if mark.there:
                     return IN_PLACE
                 absent.append(mark)
+            elif hits + misses < _MAX_LIKELY:
+                hits, misses = hits + mark.there, misses + (not mark.there)
         if any(_is_before(handle, mark, first_joint) for mark in absent[:_SEARCHED_MARKS]):
             return SHORT
         stated, _source = stated_media_end(handle)
-        if stated > media:
-            return SHORT
-        if stated == media:
+        if 0 < stated <= first_joint:
+            # WHY: evidence: every partition lies in the first part, so no file is behind a joint.
             return IN_PLACE
-        return DOUBTFUL if absent else UNKNOWN
+        if stated > media:
+            # WHY: evidence: the end can be missing although the last part is where it belongs.
+            return IN_PLACE if _agree(hits, misses) else SHORT
+        # WHY: evidence: behind the partitions of a disk there is often free space, as long as what a cut part lost; behind a volume there is none.
+        whole_volume = bool(rows and rows[0].get("whole_media")) and stated == media
+        return IN_PLACE if whole_volume or _agree(hits, misses) else UNKNOWN
+
+
+def _agree(hits: int, misses: int) -> bool:
+    # WHY: evidence: in a moved part a file can start by chance where another is recorded, and in a whole one a few files are named wrongly.
+    return hits > 1 and hits >= 4 * misses
 
 
 def _marks(handle: Any, row: Mapping[str, Any], start: int) -> Iterator[_Mark]:
@@ -104,10 +118,9 @@ def _ntfs_marks(handle: Any, base: int, size: int) -> Iterator[_Mark]:
 def _folder_marks(volume: FatFamilyVolume, base: int, start: int) -> Iterator[_Mark]:
     claims = ClusterMap(volume.last_cluster)
     waiting: deque[FatNode | None] = deque([None])
-    unlike = 0
     for _ in range(_MAX_FOLDERS):
         if not waiting:
-            break
+            return
         with contextlib.suppress(FatEntryError):
             for node in volume.entries(waiting.popleft(), claims):
                 if isinstance(node, FatEntryError) or node.deleted or not 2 <= node.first_cluster <= volume.last_cluster:
@@ -116,15 +129,8 @@ def _folder_marks(volume: FatFamilyVolume, base: int, start: int) -> Iterator[_M
                 there = volume.starts_folder(node.first_cluster) if node.is_dir else _starts_as_named(volume, node)
                 if node.is_dir and (there or position < start):
                     waiting.append(node)
-                if position < start:
-                    continue
-                if there or node.is_dir and there is False:
-                    yield _Mark(position, bool(there), volume.folder_start(node.first_cluster) if node.is_dir else None)
-                elif node.is_dir or there is False:
-                    # WHY: evidence can hold an empty folder, or a file with another content than its name says; several, and nothing right, are odd.
-                    unlike += 1
-                    if unlike == _UNLIKE_MAX:
-                        yield _Mark(position, there=False)
+                if there is not None:
+                    yield _Mark(position, there, volume.folder_start(node.first_cluster) if node.is_dir else None)
 
 
 def _starts_as_named(volume: FatFamilyVolume, node: FatNode) -> bool | None:

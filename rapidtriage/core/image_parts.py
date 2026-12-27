@@ -117,7 +117,7 @@ def raw_image_parts(found: Sequence[Path]) -> ImageParts:
     width = len(found[0].suffix) - 1
     reasons = []
     absent, count = _missing(numbers, first)
-    if not count and len(found) > 1 and (wrong or len(found) == 2 and sizes[0] > sizes[1]):
+    if not count and len(found) > 1 and (wrong or len(found) == 2 and sizes[0] != sizes[1]):
         compared = counts[usual] > 1
         place = _last_part_place(found)
         if place == "in-place":
@@ -125,7 +125,7 @@ def raw_image_parts(found: Sequence[Path]) -> ImageParts:
         if place == "short" and not compared:
             return ImageParts(found, found[:1], _SHORT_SOMEWHERE)
         if place != "short" and not (compared and any(sizes[index] < usual for index in wrong)):
-            return ImageParts(found, found, doubt=_UNPROVEN if wrong or place == "doubtful" else "")
+            return ImageParts(found, found, doubt=_UNPROVEN)
     if count:
         names = (f"{found[0].stem}.{number:0{width}d}" for number in absent)
         reasons.append(f"이미지 조각이 없습니다: {_listed(names, count)}.")

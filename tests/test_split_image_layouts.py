@@ -74,12 +74,18 @@ def images() -> dict[str, bytes]:
         for number in range(12):
             folder = volume.mkdir(volume.root, f"dir{number}")
             volume.add(folder, f"file{number}.pdf", b"%PDF-" + noise.randbytes(size))
+    # WHY: evidence: photos start at many places of a camera card, so in a moved part one can start where another is recorded.
+    card, noise = FatBuilder(16, 5000, per_cluster=4), random.Random(8)
+    photos = card.mkdir(card.root, "DCIM", clusters=20)
+    for number in range(150):
+        card.add(photos, f"IMG{number}.JPG", b"\xff\xd8\xff" + noise.randbytes(noise.randrange(1_000, 120_000)))
     free = bytes(MIB)
     return {
         "NTFS disk": ntfs,
         "NTFS disk with free space behind": ntfs + free,
         "FAT16 volume": fat.image(),
         "FAT16 disk with free space behind": mbr([(6, fat.image())]) + free,
+        "camera card with free space behind": mbr([(6, card.image())]) + free,
         "exFAT disk with free space behind": mbr([(7, exfat.image())]) + free,
         "nothing known": random.Random(1).randbytes(9 * MIB),
     }
@@ -111,7 +117,7 @@ class WholeImageTests(LayoutCase):
         """The table: every whole image is read whole, without a word where its volumes prove it."""
         open_places = {
             ("nothing known", name): OPEN
-            for name in ("4 MiB and a rest", "smaller first of two", "3, 2, 1 MiB and a rest", "1, 2, 1.5 MiB and a rest", "2, 2, 3 MiB and a rest", "no whole sectors")
+            for name in ("4 MiB and a rest", "larger first of two", "smaller first of two", "tiny last part",  "3, 2, 1 MiB and a rest", "1, 2, 1.5 MiB and a rest", "2, 2, 3 MiB and a rest", "no whole sectors")
         }
         # WHY: evidence: one part smaller than its equal neighbours looks like a cut copy, and nothing in this image says otherwise.
         expected = {**open_places, ("nothing known", "2, 2, 1, 2 MiB and a rest"): STOPPED}
@@ -129,18 +135,16 @@ class WholeImageTests(LayoutCase):
         for kind, image in images().items():
             for name, parts in layouts(image).items():
                 for index in range(len(parts) - 1):
-                    for lost in (SECTOR, 4 * KIB, 64 * KIB):
+                    for lost in (1, SECTOR, 4 * KIB, 64 * KIB, MIB - 1):
                         whole = [part[:-lost] if number == index else part for number, part in enumerate(parts)]
                         read, problem = self.read(self.write(whole))
                         if not image.startswith(read) and not problem:
                             silent.append((kind, name, index, lost))
-        # WHY: format: an image that records nothing gives nothing to compare two parts with.
-        self.assertEqual([case for case in silent if case[0] != "nothing known"], [])
-        self.assertEqual({len(layouts(images()[kind])[name]) for kind, name, *_rest in silent}, {2})
+        self.assertEqual(silent, [])
 
     def test_a_cut_first_part_stops_the_reading_when_the_image_shows_it(self) -> None:
         for kind, image in images().items():
-            if kind == "nothing known" or kind.startswith("exFAT"):
+            if kind == "nothing known" or kind.startswith(("exFAT", "camera")):
                 continue
             for name in ("4 MiB and a rest", "larger first of two", "3, 2, 1 MiB and a rest"):
                 with self.subTest(kind, layout=name):
