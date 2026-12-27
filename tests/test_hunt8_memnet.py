@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 import json
+import os
 import tempfile
 import unittest
 from pathlib import Path
@@ -100,6 +101,43 @@ class MinidumpStreamPastEndTests(unittest.TestCase):
         self.assertNotIn("exception", details["minidump"])
         self.assertIn("minidump-stream-unreadable", details["risk_flags"])
         self.assertIn("2023-11-14T22:13:20+00:00", [time for time, _kind in timeline_times(record)])
+
+
+class UnreadableMemoryDumpTests(unittest.TestCase):
+    """HM-04: a dump that cannot be read is not reported as scanned with nothing found."""
+
+    @unittest.skipIf(not hasattr(os, "geteuid") or os.geteuid() == 0, "root reads a mode-000 file")
+    def test_unopenable_dump_is_an_unreadable_source_row(self) -> None:
+        from rapidtriage.artifacts.memory.dump_record import collect_memory_dump_indicators
+
+        with tempfile.TemporaryDirectory() as tmp:
+            path = Path(tmp) / "memdump.raw"
+            path.write_bytes(b"\0" * 4096 + b"mimikatz http://203.0.113.7/x\0")
+            path.chmod(0)
+            try:
+                record = collect_memory_dump_indicators(path)
+            finally:
+                path.chmod(0o644)
+        self.assertEqual(record.artifact_type, "collection-error")
+        self.assertEqual((record.details["reason"], record.details["collection_status"]), ("unreadable", "unreadable-partial"))
+        self.assertNotIn("triage_recommendation", record.details)
+
+    def test_read_error_during_the_scan_is_stated(self) -> None:
+        import errno
+        from unittest.mock import patch
+
+        from rapidtriage.artifacts.memory import dump_scan
+        from rapidtriage.artifacts.memory.dump_record import collect_memory_dump_indicators
+
+        with tempfile.TemporaryDirectory() as tmp:
+            path = Path(tmp) / "memdump.raw"
+            path.write_bytes(b"\0" * 4096)
+            with patch.object(dump_scan, "collect_memory_pivots", side_effect=OSError(errno.EIO, "Input/output error")):
+                details = collect_memory_dump_indicators(path).details
+        self.assertEqual(details["read_errors"], ["Input/output error"])
+        self.assertIn("memory-dump-read-error", details["risk_flags"])
+        self.assertTrue(details["scan_truncated"])
+        self.assertFalse(details["triage_recommendation"].startswith("No high-value"))
 
 
 if __name__ == "__main__":

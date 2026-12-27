@@ -8,6 +8,7 @@ from pathlib import Path
 
 from ...core.models import ArtifactRecord
 from ...core.submission import compute_hashes
+from .._shared import unreadable_source_record
 from .constants import (
     CRASH_DUMP_FILE_NAMES,
     DISK_MEMORY_FILE_NAMES,
@@ -33,18 +34,25 @@ MEMORY_DUMP_NAME_TOKEN_RE = re.compile(
 
 
 def collect_memory_dump_indicators(path: Path) -> ArtifactRecord:
+    # WHY: evidence coverage: a dump that cannot be opened was not scanned; a row of its own kind would say that
+    # nothing was found in it.
     try:
         file_size = path.stat().st_size
-    except OSError:
-        file_size = 0
+        with path.open("rb"):
+            pass
+    except OSError as exc:
+        return unreadable_source_record(PROVIDER_NAME, path, exc)
     source_hashes = safe_memory_source_hashes(path, file_size=file_size)
     scan_ranges = build_scan_ranges(file_size)
     coverage: dict[str, list[tuple[int, int]]] = {}
-    pivots = scan_memory_dump(path, scan_ranges, coverage)
+    read_errors: list[str] = []
+    pivots = scan_memory_dump(path, scan_ranges, coverage, read_errors)
     indicator_ranges = coverage.get("indicators", [])
     memory_file_kind = classify_memory_file(path)
     web_recovery_profile = build_memory_web_recovery_profile(pivots, memory_file_kind=memory_file_kind)
     flags = build_memory_dump_flags(pivots=pivots, file_size=file_size, scan_ranges=indicator_ranges)
+    if read_errors:
+        flags.append("memory-dump-read-error")
     minidump = parse_minidump(path)
     if minidump and minidump.get("status") == "parsed":
         flags.append("minidump-header-parsed")
@@ -72,6 +80,7 @@ def collect_memory_dump_indicators(path: Path) -> ArtifactRecord:
                 {"start": start, "end": end} for start, end in coverage.get("bitlocker_keys", [])
             ],
             "scan_truncated": scanned_bytes(indicator_ranges) < file_size,
+            "read_errors": read_errors,
             "indicator_pivots": pivots,
             "pivot_limit": MEMORY_DUMP_PIVOT_LIMIT,
             "pivots_truncated": len(pivots) >= MEMORY_DUMP_PIVOT_LIMIT,
@@ -225,4 +234,6 @@ def memory_dump_recommendation(flags: list[str]) -> str:
         return "Review memory/pagefile URL classifications as browser/AI/search residues, then correlate with browser history, WebCacheV01, DNS, and process context before reporting."
     if "suspicious-memory-string" in flags or "network-indicator" in flags:
         return "Review memory string pivots with Volatility process/network output before reporting."
+    if "memory-dump-read-error" in flags:
+        return "The dump could not be read to its end, so no finding here covers the unread bytes; copy the dump again and rescan before concluding that it holds nothing."
     return "No high-value bounded memory indicators were found; run Volatility/Volatility3 for full process, handle, network, and malfind analysis."

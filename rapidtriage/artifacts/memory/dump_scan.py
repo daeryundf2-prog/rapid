@@ -79,6 +79,7 @@ def scan_memory_dump(
     path: Path,
     scan_ranges: list[tuple[int, int]],
     coverage: dict[str, list[tuple[int, int]]] | None = None,
+    read_errors: list[str] | None = None,
 ) -> list[dict[str, object]]:
     """Pivots whose first byte lies in one of ``scan_ranges``.
 
@@ -87,7 +88,7 @@ def scan_memory_dump(
 
     Once the pivot limit is reached only BitLocker recovery keys are searched for, in their reserved slots.
     ``coverage``, when given, receives the ranges actually searched: ``"indicators"`` for every pivot type and
-    ``"bitlocker_keys"`` for the keys.
+    ``"bitlocker_keys"`` for the keys. A read error ends the scan; its text is added to ``read_errors``.
     """
     coverage = {} if coverage is None else coverage
     indicator_ranges = coverage.setdefault("indicators", [])
@@ -126,8 +127,9 @@ def scan_memory_dump(
                     indicator_ranges.append((range_start, indicators_end))
                 if keys_end > range_start:
                     key_ranges.append((range_start, keys_end))
-    except OSError:
-        return pivots
+    except OSError as exc:
+        if read_errors is not None:
+            read_errors.append(exc.strerror or type(exc).__name__)
     return pivots
 
 

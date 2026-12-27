@@ -1276,6 +1276,9 @@
 - A minidump with a stream that points past the end of the file (a cut copy) keeps its header time, process
   ID and the other streams; the lost stream is named in `minidump.unreadable_streams` and the row is flagged
   `minidump-stream-unreadable`, instead of the whole parse being dropped as `minidump-header-truncated`.
+- A memory dump that cannot be opened gives an unreadable-source row (`collection-error`) instead of a dump
+  row that says no indicators were found. A read error during the scan is kept in `read_errors` and flagged
+  `memory-dump-read-error`, and the recommendation says that the unread part was not searched.
 - What is not known is no longer shown as known. Event records of a log with a damaged file signature are
   `활성 여부 미상` in the timeline and the report, not recovered or inactive records. The viewer shows a file
   with a very long path with the times of the evidence, not with the time its copy was recovered. A deleted
