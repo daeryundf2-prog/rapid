@@ -296,6 +296,9 @@ class TableContext:
             row_id = int.from_bytes(key, "little")
             try:
                 row = TableRow(self, row_id, self._row_data(int.from_bytes(value, "little")))
+                stored_id = row.find(0x67F2)  # PidTagLtpRowId, independently stored in the matrix
+                if stored_id is not None and stored_id[0] == INT32 and int.from_bytes(stored_id[1], "little") != row_id:
+                    raise PstError("행 색인과 데이터의 행 ID가 다름")
             except PstError as exc:
                 self.ndb.problems.note(VALUE_UNREADABLE, f"{self.where} 행 0x{row_id:X}: {exc}")
                 row = None

@@ -322,6 +322,25 @@ class DamageTests(PstCase):
                     self.assertNotIn(message["folder"], ("Trash", "Inbox"))
                 self.assertEqual(rows[-1].details["damage_counts"], {"folder-parent-mismatch": 1})
 
+    def test_contents_index_pointing_at_another_row_cannot_supply_item_properties(self) -> None:
+        builder = PstBuilder()
+        inbox = builder.folder("Inbox")
+        first, second = [builder.message(inbox, mail(title, "needle", props={(0x0E08, INT32): size}))
+                         for title, size in (("AAA", 111), ("BBB", 222))]
+        build_index = builder._btree
+
+        def swap(items, header, key_size, value_size, records):
+            if records == [struct.pack("<II", first, 0), struct.pack("<II", second, 1)]:
+                records = [struct.pack("<II", first, 1), records[1]]
+            return build_index(items, header, key_size, value_size, records)
+
+        with mock.patch.object(builder, "_btree", swap):
+            self.write(builder.build())
+        result = run_docs_search(self.root, ["needle"])
+        self.assertEqual([(c["title"], c["size"]) for c in result["candidates"] if "::" in c["path"]],
+                         [("AAA", 111), ("BBB", 222)])
+        self.assertEqual(result["summary"]["mailboxes"]["damaged"][0]["counts"]["value-unreadable"], 1)
+
     def test_an_overwritten_block_loses_one_item(self) -> None:
         builder, _inbox, nids = self.mailbox()
         data = bytearray(builder.build())
