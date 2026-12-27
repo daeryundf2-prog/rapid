@@ -1273,6 +1273,9 @@
 - Volatility process start and exit times (`CreateTime`/`ExitTime`, Volatility 2 `Start`/`Exit` and
   `Time created`/`Time exited`) and socket creation times (`Created`) are read into `created_at` and
   `exited_at` in UTC and appear in the timeline, instead of staying only in the original row (`raw`).
+- A minidump with a stream that points past the end of the file (a cut copy) keeps its header time, process
+  ID and the other streams; the lost stream is named in `minidump.unreadable_streams` and the row is flagged
+  `minidump-stream-unreadable`, instead of the whole parse being dropped as `minidump-header-truncated`.
 - What is not known is no longer shown as known. Event records of a log with a damaged file signature are
   `활성 여부 미상` in the timeline and the report, not recovered or inactive records. The viewer shows a file
   with a very long path with the times of the evidence, not with the time its copy was recovered. A deleted
