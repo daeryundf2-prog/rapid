@@ -1152,7 +1152,7 @@
 - When a run stops in the output folder of a finished one, the automatic report no longer calls the folder complete, and the
   case report and 처리 문제 say why the run stopped and which steps did not end. The lists of the console show the finished run
   as 다시 처리하다 멈춤 until a run in that folder ends (`plan_outcome` is `rerun-stopped`, or `rerun-running` meanwhile).
-  A run whose output folder cannot be read is shown as 상태 확인 못함 (`state-unknown`), with what to check.
+  A run whose output folder cannot be read or no longer holds its results is shown as 상태 확인 못함 (`state-unknown`), with what to check.
 - Created and accessed times of files copied to a USB stick or CD are on the timeline. They were left out as impossible, because the
   newest modification time was taken for the time of the acquisition. Only times before 1980 and more than a day after the start
   of the run are left out now.

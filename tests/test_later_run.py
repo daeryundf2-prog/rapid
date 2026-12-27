@@ -6,6 +6,7 @@ import contextlib
 import io
 import json
 import re
+import shutil
 import subprocess
 import sys
 import tempfile
@@ -138,6 +139,13 @@ class LaterRunTests(unittest.TestCase):
         away = self.output.rename(self.output.with_name("away"))
         self.assertEqual(listed.plan_outcome, STATE_UNKNOWN)
         self.assertEqual((listed.stated_failure or {})["cause"], UNKNOWN_STATE_NOTICE)
+        for name in ("rapidtriage-case.db", "rapidtriage-case-report.md"):
+            self.output.mkdir(exist_ok=True)
+            (self.output / name).touch()
+            self.assertEqual(listed.plan_outcome, STATE_UNKNOWN)
+        markdown = build_case_report_markdown(run_summary=listed.summary or {}, case_payload={}, submission_manifest={})
+        self.assertIn(UNKNOWN_STATE_NOTICE, markdown)
+        shutil.rmtree(self.output)
         away.rename(self.output)
         (self.output / "rapidtriage-run-progress.json").unlink()
         self.assertEqual((listed.plan_outcome, listed.stated_failure), ("complete", None))

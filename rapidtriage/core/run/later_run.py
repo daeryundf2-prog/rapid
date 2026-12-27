@@ -12,6 +12,7 @@ from functools import lru_cache
 from pathlib import Path
 
 from ..failures import INTERRUPTED, Failure, known_failure
+from ..run_summary_file import RUN_SUMMARY_NAME
 from .plan.clock import parse_utc
 from .plan.status import recorded_plan_outcome
 from .progress import (
@@ -59,7 +60,7 @@ def later_unfinished_run(
 ) -> dict[str, object] | None:
     """The progress of a run in ``output_dir`` that is not the one of ``summary`` and did not end complete.
 
-    ``{"status": STATE_UNKNOWN}`` when the folder or its progress file cannot be read; ``wait`` reads again before it says so,
+    ``{"status": STATE_UNKNOWN}`` when the results or the progress file cannot be read; ``wait`` reads again before it says so,
     for a report, which stays as it was written."""
     for seconds in (*(_READ_AGAIN_SECONDS if wait else ()), 0):
         try:
@@ -74,7 +75,11 @@ def _later_unfinished_run(summary: Mapping[str, object], output_dir: Path) -> di
     try:
         info = file.stat()
     except FileNotFoundError:
-        output_dir.stat()
+        outputs = summary.get("outputs")
+        files = outputs.get("files") if isinstance(outputs, Mapping) else None
+        # WHY: provenance: a report can make the folder anew after it was moved away; without results in it nothing is known.
+        if not any((output_dir / name).is_file() for name in (RUN_SUMMARY_NAME, Path(str(files or "")).name) if name):
+            raise
         return None
     ended = _how_it_ended(str(file), info.st_mtime_ns, info.st_size)
     if ended is not None and (ended[1] in {None, "complete"} or not _is_later(ended[0], summary)):
