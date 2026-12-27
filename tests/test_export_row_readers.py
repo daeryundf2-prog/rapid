@@ -275,6 +275,13 @@ class SearchExportTests(TemporaryRoot):
         self.assertEqual(rows.encoding, "utf-8")
         self.assertIn("U+FFFD", rows.error)
 
+    def test_utf16_with_a_cut_last_byte_keeps_its_rows(self) -> None:
+        data = '{"Path": "C:\\\\a.txt"}\r\n{"Path": "C:\\\\b.txt"}\r\n'.encode("utf-16")[:-1]
+        rows = ExportRows(io.BytesIO(data), ".jsonl")
+        self.assertEqual([row["Path"] for row in rows], ["C:\\a.txt", "C:\\b.txt"])
+        self.assertEqual((rows.encoding, rows.unreadable_row_count), ("utf-16", 0))
+        self.assertEqual(rows.error, "UTF-16 text ends in a single byte (0x0a), which is left out")
+
     def test_undecodable_documents_give_no_rows_and_an_error(self) -> None:
         for data, reported in ((b'[{"Path": "C:\\\\a.txt"}, {"Path"', True), (b'{"Path": "\xff"}', True), (b'"text"', False), (b"7", False)):
             with self.subTest(data=data):

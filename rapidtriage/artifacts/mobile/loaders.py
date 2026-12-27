@@ -9,7 +9,7 @@ from pathlib import Path
 from typing import BinaryIO, TextIO
 
 from ...core.evidence_json import evidence_json
-from .._export_rows import export_text_reading
+from .._export_rows import DAMAGED_TEXT_ERRORS, export_text_reading
 from .._json_prefix import CUT_MARK, json_until_break
 from .._shared import CSV_EXTRA_FIELDS_KEY, JSON_READ_ERRORS
 from .detect import (
@@ -30,7 +30,7 @@ TELEGRAM_CHAT_TYPES = (
 
 def export_text(binary: BinaryIO, path: Path, encoding: str, damage: str, errors: list[str]) -> io.TextIOWrapper:
     """Text of an export read in ``encoding`` (see :func:`export_text_reading`); with ``damage`` the bytes that do not
-    decode are U+FFFD and ``damage`` goes to ``errors``.
+    decode are U+FFFD (a cut last UTF-16 byte is left out) and ``damage`` goes to ``errors``.
 
     ``""`` (neither UTF-16, UTF-8 nor cp949) reads UTF-8 with U+FFFD for the bytes that do not decode, and says so in ``errors``.
     """
@@ -41,7 +41,7 @@ def export_text(binary: BinaryIO, path: Path, encoding: str, damage: str, errors
     return io.TextIOWrapper(
         binary,
         encoding=encoding or "utf-8-sig",
-        errors="strict" if encoding and not damage else "replace",
+        errors=("replace" if not encoding else DAMAGED_TEXT_ERRORS if damage else "strict"),
         newline="" if path.suffix.lower() == ".csv" else None,
     )
 

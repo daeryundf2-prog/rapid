@@ -23,13 +23,29 @@ _BYTE_ORDER_MARKS = (
 )
 _UNDECODED_BYTE = re.compile("[\udc80-\udcff]")
 _NOT_ASCII = re.compile("[^\x00-\x7f]")
+DAMAGED_TEXT_ERRORS = "rapidtriage.damaged-export-text"
 
 
-def _decodes(stream: BinaryIO, encoding: str) -> bool:
+def _damaged_text_errors(error: UnicodeError) -> tuple[str, int]:
+    if not isinstance(error, UnicodeDecodeError):
+        raise error
+    # WHY: the single byte after the last whole UTF-16 code unit of a file copied one byte short is no character; as
+    # U+FFFD it made one more CSV row. It is left out and named in the read errors (export_text_reading).
+    return ("" if error.reason == "truncated data" else "\ufffd"), error.end
+
+
+codecs.register_error(DAMAGED_TEXT_ERRORS, _damaged_text_errors)
+
+
+def _decodes(stream: BinaryIO, encoding: str, size: int | None = None) -> bool:
+    """The whole of ``stream``, or its first ``size`` bytes, decodes in ``encoding``."""
     decoder = codecs.getincrementaldecoder(encoding)("strict")
     stream.seek(0)
+    left = size
     try:
-        while block := stream.read(_READ_SIZE):
+        while block := stream.read(_READ_SIZE if left is None else min(_READ_SIZE, left)):
+            if left is not None:
+                left -= len(block)
             decoder.decode(block)
         decoder.decode(b"", final=True)
     except UnicodeError:
@@ -61,8 +77,9 @@ def export_text_reading(stream: BinaryIO) -> tuple[str, str]:
 
     PowerShell 5.1 (``>``, ``Export-Csv -Encoding Unicode``) and regedit write UTF-16, Excel "CSV" the ANSI code page.
     cp949 is the ANSI code page RapidTriage assumes everywhere; a file that is not valid cp949 is not guessed at.
-    With ``damage`` the file is mostly UTF-8 but does not decode in full: it is read in ``encoding`` with U+FFFD for the
-    bytes that do not decode, and ``damage`` says so. ``encoding`` ``""``: none fits.
+    With ``damage`` the file is UTF-16 or UTF-8 by its mark, or mostly UTF-8, but does not decode in full: it is read in
+    ``encoding`` with :data:`DAMAGED_TEXT_ERRORS` (U+FFFD for the bytes that do not decode, a single byte after the last
+    whole UTF-16 unit left out), and ``damage`` says so. ``encoding`` ``""``: none fits.
     """
     stream.seek(0)
     head = stream.read(4)
@@ -71,7 +88,19 @@ def export_text_reading(stream: BinaryIO) -> tuple[str, str]:
     if not marked and len(head) >= 2 and 0 in head[:2]:
         marked = "utf-16-le" if head[1] == 0 else "utf-16-be"
     if marked:
-        return (marked, "") if _decodes(stream, marked) else ("", "")
+        if _decodes(stream, marked):
+            return marked, ""
+        if marked == "utf-8-sig":
+            return marked, "UTF-8 text (byte order mark) with bytes that do not decode: they are shown as U+FFFD"
+        # WHY: a UTF-16 file copied one byte short still is UTF-16; read as UTF-8 it split each record into several rows.
+        size = stream.seek(0, io.SEEK_END)
+        flaws = []
+        if size % 2:
+            stream.seek(size - 1)
+            flaws.append(f"ends in a single byte (0x{stream.read(1).hex()}), which is left out")
+        if not size % 2 or not _decodes(stream, marked, size - 1):
+            flaws.append("holds bytes that are no UTF-16 character, shown as U+FFFD")
+        return marked, "UTF-16 text " + " and ".join(flaws)
     if _decodes(stream, "utf-8"):
         return "utf-8", ""
     if _mostly_utf8(stream):
@@ -88,7 +117,7 @@ class ExportRows:
         self._stream = stream
         self._suffix = suffix.lower()
         self.encoding, damage = export_text_reading(stream)
-        self._errors = "replace" if damage else "strict"
+        self._errors = DAMAGED_TEXT_ERRORS if damage else "strict"
         self.error = damage if self.encoding else "text encoding is neither UTF-8, UTF-16 nor cp949"
         self.unreadable_row_count = 0
         self.first_unreadable_line = 0

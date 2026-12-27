@@ -314,6 +314,8 @@ class ExportLoadingTests(_Temp):
             # UTF-8 C3 A9 is a cp949 character too: one damaged byte must not turn every message into cp949.
             ("damaged latin utf-8", latin.encode().replace("é".encode(), b"\xc3A", 1), "utf-8", ["Caf\ufffdA à demain", "Très bien"], 1),
             ("none fits", damaged_cp949, "", [damaged_cp949.decode("utf-8", "replace").split(",")[-1].rstrip()], 1),
+            # A UTF-16 file copied one byte short: still UTF-16, read as UTF-8 it split each message into several rows.
+            ("utf-16 one byte short", latin.encode("utf-16")[:-1], "utf-16", ["Café à demain", "Très bien"], 1),
         ):
             with self.subTest(label):
                 path = self.write("sms/messages.csv", data)
