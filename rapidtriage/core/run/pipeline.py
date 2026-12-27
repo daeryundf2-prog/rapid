@@ -26,6 +26,7 @@ from ..files import (
     unregister_tool_output_dir,
 )
 from ..input_root import InputRoot
+from ..later_run import mark_earlier_report
 from ..merged_results import start_reading_again
 from ..native_engines import collection_index_enabled
 from ..provider_progress import stage_control
@@ -184,7 +185,8 @@ def run_triage_mode(
     output_dir = output_dir.expanduser().resolve()
     source_path = Path(root.source_path if isinstance(root, InputRoot) else root).expanduser().resolve()
     warn_wsl_drive_paths(source_path, output_dir, mode=normalized_mode, read_only=read_only, dry_run=dry_run)
-    refuse_unreadable_file(Path(root.root_path) if isinstance(root, InputRoot) else source_path)
+    if not carve:
+        refuse_unreadable_file(Path(root.root_path) if isinstance(root, InputRoot) else source_path)
     output_check = check_run_output(
         source_path, output_dir, allow_in_evidence=allow_output_in_evidence, read_only=read_only, measure_space=False
     )
@@ -261,6 +263,7 @@ def run_triage_mode(
             )
 
         try:
+            mark_earlier_report(RunPaths(output_dir).report)
             record_memory_cap("prepare")
             feed_identities: dict[Path, FileIdentity] = {}
             feed_skipped_links: list[str] = []

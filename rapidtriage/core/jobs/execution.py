@@ -5,6 +5,7 @@ from __future__ import annotations
 from collections.abc import Mapping
 from pathlib import Path
 
+from ..later_run import OWN_PLAN_START, later_unfinished_run
 from ..rules import load_rule_set
 from ..run import run_triage_mode
 from ..run.plan import parse_utc
@@ -56,14 +57,12 @@ def unfinished_later_plan(summary: Mapping[str, object], output_dir: Path) -> di
     """The plan of a later run in ``output_dir`` that stopped before it could write a new summary, else ``None``.
 
     That run already rewrote part of the outputs, so the earlier summary's outcome no longer describes the folder."""
-    progress = load_run_progress_view(output_dir)
-    plan = progress.get("plan") if progress is not None else None
+    progress = later_unfinished_run(summary, output_dir)
+    plan = progress.get("plan") if progress is not None and progress["status"] != "running" else None
     finished = summary.get("plan")
-    if not isinstance(plan, Mapping) or progress["status"] not in {"interrupted", "failed"}:
+    if not isinstance(plan, Mapping):
         return None
-    if isinstance(finished, Mapping) and finished.get("started_at") == plan.get("started_at"):
-        return None
-    return dict(plan)
+    return {**plan, OWN_PLAN_START: finished.get("started_at") if isinstance(finished, Mapping) else None}
 
 
 def poke_run_control(output_dir: Path) -> None:

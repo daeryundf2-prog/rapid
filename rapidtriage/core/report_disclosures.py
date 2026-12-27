@@ -16,6 +16,7 @@ from .artifacts.row_checks import MAX_COVERAGE_NOTES
 from .collector_errors import REASON_CUT, read_failure_text, without_exception
 from .doc_text import CUT_SHORT_NOTE, UNREAD_PART_NOTE
 from .evidence_display import EVIDENCE_SEPARATOR, EvidenceDisplay
+from .later_run import later_run_notice, later_unfinished_run
 from .merged_results import MERGED_RESULT_NOTICE, is_merged_result
 from .report_codes import (
     NOT_CHOSEN,
@@ -34,6 +35,7 @@ from .run.plan import (
     REASON_SOURCE_NOT_READ,
     iter_tasks,
     settled_run_plan,
+    unfinished_tasks,
 )
 from .run.steps import NTFS_METADATA_SCAN_FLAGS, SCAN_CAP_FLAGS, partly_read_text
 from .run.summary.disclosures import cut_row_counts
@@ -134,6 +136,12 @@ def collect_disclosures(run_summary: Mapping[str, object]) -> RunDisclosures:
     found = RunDisclosures(recorded="disclosures" in run_summary)
     recorded = mapping(run_summary.get("disclosures"))
     planned = _plan_tasks(run_summary)
+    files = mapping(run_summary.get("outputs")).get("files")
+    later = later_unfinished_run(run_summary, Path(str(files)).parent) if files else None
+    if later is not None:
+        found.add(later_run_notice(later), missing=True)
+        left = [str(task.get("id")) for task in unfinished_tasks({**mapping(later.get("plan")), "outcome": "interrupted"})]
+        found.add(f"끝나지 않은 단계가 {len(left):,}개입니다: {_task_names(left)}.", missing=True)
     if _holds_merged_results(run_summary):
         found.add(MERGED_RESULT_NOTICE)
     if recorded.get("resume_restarted"):
@@ -145,7 +153,8 @@ def collect_disclosures(run_summary: Mapping[str, object]) -> RunDisclosures:
         if step.get("name") != SILENT_STEP:
             _add_step(found, notes, step, recorded, planned, display)
     found.reading += grouped_lines(notes)
-    _add_unfinished_tasks(found, run_summary, planned)
+    if later is None:
+        _add_unfinished_tasks(found, run_summary, planned)
     named = {step.get("name") for step in rows(run_summary.get("steps"))}
     for name, codes in mapping(recorded.get("caps")).items():
         if name not in named and isinstance(codes, list):
