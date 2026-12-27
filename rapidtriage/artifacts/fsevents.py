@@ -10,8 +10,9 @@ from collections import Counter
 from ._shared import unpacked_prefix
 
 PAGE_HEADER = struct.Struct("<4s4xI")
-# WHY: record format after the path: event identifier and flags; version 2 (macOS 10.13) adds the node identifier.
-RECORD_TAILS = {b"1SLD": struct.Struct("<QI"), b"2SLD": struct.Struct("<QIQ")}
+# WHY: record format after the path: event identifier and flags; version 2 (macOS 10.13) adds the node identifier and
+# version 3 (macOS 14) a 4-byte value whose meaning is not published (mac_apt plugins/fsevents.py reads "<QIqi").
+RECORD_TAILS = {b"1SLD": struct.Struct("<QI"), b"2SLD": struct.Struct("<QIQ"), b"3SLD": struct.Struct("<QIQi")}
 MAX_RECORD_SAMPLES = 200
 FLAG_NAMES = {
     0x00000001: "Created",
@@ -101,6 +102,7 @@ def decode_fsevents(data: bytes, *, limit: int) -> tuple[dict[str, object], list
                         "flags": f"0x{flags:08x}",
                         "flag_names": names,
                         "node_id": node[0] if node else None,
+                        **({"v3_unknown_value": node[1]} if len(node) > 1 else {}),
                         "unpacked_offset": position,
                     }
                 )

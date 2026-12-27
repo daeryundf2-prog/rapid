@@ -224,5 +224,28 @@ class LaunchdPlistTests(_Evidence):
         self.assertEqual(errors, ["openstep.plist"])
 
 
+def fsevents_page(signature: bytes, records: list[tuple[str, int, int]]) -> bytes:
+    body = b""
+    for path, event_id, flags in records:
+        extra = {b"2SLD": struct.pack("<Q", 77), b"3SLD": struct.pack("<Qi", 77, 501)}[signature]
+        body += path.encode() + b"\0" + struct.pack("<QI", event_id, flags) + extra
+    return signature + struct.pack("<II", 0, 12 + len(body)) + body
+
+
+class FsEventsVersionThreeTests(_Evidence):
+    """H8-08: FSEvents pages of macOS 14 and later (3SLD) are read like those of version 2."""
+
+    def test_3sld_records(self) -> None:
+        write(self.root / "System/Library/.keep", "")
+        records = [("Users/alice/Desktop/plan.docx", 1000, 0x00800001), ("Users/alice/.Trash/plan.docx", 1001, 0x00800008)]
+        write(self.root / ".fseventsd/0000000000002000", gzip.compress(fsevents_page(b"3SLD", records)))
+        [row] = [row.details for row in MacOsSystemArtifactsProvider().collect(self.root) if row.artifact_type == "macos-fsevents-file"]
+        self.assertEqual((row["fsevents_status"], row["fsevents_version"], row["fsevents_record_count"]), ("parsed", "3", 2))
+        first = row["fsevents_records"][0]
+        self.assertEqual((first["path"], first["event_id"], first["node_id"], first["v3_unknown_value"]),
+                         ("Users/alice/Desktop/plan.docx", 1000, 77, 501))
+        self.assertEqual(row["fsevents_records"][1]["flag_names"], ["Renamed", "IsFile"])
+
+
 if __name__ == "__main__":
     unittest.main()

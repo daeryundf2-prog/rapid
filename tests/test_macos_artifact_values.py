@@ -58,7 +58,7 @@ class FseventsTests(TemporaryRoot):
         cases = {
             "truncated-page": gzip.compress(whole[:-3]),
             "damaged-compression": gzip.compress(whole)[:-8],
-            "unsupported-page": gzip.compress(whole + b"3SLD" + bytes(12)),
+            "unsupported-page": gzip.compress(whole + b"4SLD" + bytes(12)),
         }
         for status, data in cases.items():
             fields, _paths = decode_fsevents(data, limit=1 << 20)
