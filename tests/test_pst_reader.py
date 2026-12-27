@@ -353,6 +353,11 @@ class DamageTests(PstCase):
         self.assertEqual(state["damage_counts"], {"item-unreadable": 1})
         self.assertIn(f"{TOP}/{INBOX}/0x{nids[7]:X}", state["damage_samples"][0]["where"])
         self.assertIn("읽지 못한 항목 1", state["reason"])
+        self.assertEqual({r["subject"] for r in self.of(rows, "email-message")}, {f"메일 {n}" for n in range(40) if n != 7})
+        [listed] = self.of(rows, "outlook-contents-table-entry")
+        self.assertEqual((listed["subject"], listed["node_id"], listed["folder"]), ("메일 7", f"0x{nids[7]:X}", f"{TOP}/{INBOX}"))
+        self.assertNotIn("body_preview", listed)
+        self.assertNotIn("attachments", listed)
 
     def test_a_changed_byte_is_reported_and_the_item_kept(self) -> None:
         builder, _inbox, nids = self.mailbox()
