@@ -180,6 +180,8 @@ def _message_fields(item: IndexItem) -> dict[str, object]:
         **({"from_addresses": addresses} if addresses and (sender_names or sender_addresses) else {}),
         "subject": item.text("System_Subject") or item.text("System_Title") or item.text("System_ItemName"),
         "date": sent or received,
+        "sent_at": sent,
+        "received_at": received,
         "submit_time": sent,
         "delivery_time": received,
         "folder": folder,

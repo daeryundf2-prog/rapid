@@ -128,6 +128,18 @@ class PackedTextTests(unittest.TestCase):
 
 
 class SearchIndexMailTests(unittest.TestCase):
+    def test_received_only_index_time_is_not_a_send_event(self) -> None:
+        from rapidtriage.core.timeline.detail_events import iter_artifact_detail_events
+
+        items = [mail(str(n), "Inbox", System_Message_DateSent=SENT) for n in range(5)]
+        items.append(mail("received", "Inbox", System_Message_DateReceived=RECEIVED))
+        rows, _, _ = collect("Windows.edb", index_image("SystemIndex_0A", "", "big", items))
+        for row, kind in zip(rows, ["sent"] * 5 + ["received"], strict=True):
+            events = list(iter_artifact_detail_events("email-message", row.details))
+            self.assertEqual([(e["timestamp_kind"], e["timestamp"]) for e in events], [(kind, row.details["date"])])
+            if kind == "received":
+                self.assertFalse(row.details["sent_at"])
+
     def test_from_and_sending_delegate_keep_their_own_addresses(self) -> None:
         for props, expected in (
             ({"FromName": "A"}, "A"),
