@@ -43,7 +43,12 @@ def _export_rows(
     path: Path, head: Mapping[str, object], records: Path | None, on_invalid: Callable[[int], None] | None = None
 ) -> Iterator[dict[str, object]]:
     from ....core.artifact_profiles import (
-        PROFILE_REF_KEY, MissingRecordsError, expand_profile, iter_artifact_output_rows, payload_record_count, payload_row_kernels,
+        PROFILE_REF_KEY,
+        MissingRecordsError,
+        expand_profile,
+        iter_artifact_output_rows,
+        payload_record_count,
+        payload_row_kernels,
     )
     from ..jsonl_records import iter_jsonl_records, payload_profiles
 

@@ -133,8 +133,8 @@ class SearchIndexMailTests(unittest.TestCase):
             with self.subTest(names=names, stored=stored):
                 url = f"{STORE}/Inbox/A"
                 props = {"System_ItemUrl": url, "System_Message_AttachmentNames": "\0".join(["t.txt"] * names).encode("utf-16-le")}
-                items = [IndexItem(1, props, IndexReadStatus(), False, {})] + [
-                    IndexItem(i + 2, {"System_ItemUrl": f"{url}/at={i}:t.txt", "System_FileName": "t.txt", "System_Size": 41}, IndexReadStatus(), False, {})
+                items = [IndexItem(1, props, IndexReadStatus(), False, {"table": "PropertyStore"})] + [
+                    IndexItem(i + 2, {"System_ItemUrl": f"{url}/at={i}:t.txt", "System_FileName": "t.txt", "System_Size": 41}, IndexReadStatus(), False, {"table": "PropertyStore"})
                     for i in range(stored)
                 ]
                 records, counts = mail_index_rows(items, {"source_path": "Windows.db"})
@@ -144,7 +144,7 @@ class SearchIndexMailTests(unittest.TestCase):
     def test_kind_identifies_a_contact_without_a_mapi_class(self) -> None:
         cases = [("email", ""), ("communication", ""), ("", ""), ("email", "IPM.Note"), ("calendar", "IPM.Schedule.Meeting.Request"), ("contact", "")]
         items = [IndexItem(n, {"System_ItemUrl": f"{STORE}/{n}", "System_Subject": str(n),
-                              "System_Kind": kind, "System_Message_MessageClass": cls}, IndexReadStatus(), False, {})
+                              "System_Kind": kind, "System_Message_MessageClass": cls}, IndexReadStatus(), False, {"table": "PropertyStore"})
                  for n, (kind, cls) in enumerate(cases)]
         rows, counts = mail_index_rows(items, {"source_path": "Windows.db"})
         self.assertEqual([r.details["subject"] for r in rows if r.artifact_type == "email-message"], [str(n) for n in range(5)])
