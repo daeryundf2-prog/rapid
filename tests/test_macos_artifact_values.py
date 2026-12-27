@@ -44,6 +44,13 @@ class FseventsTests(TemporaryRoot):
         )
         self.assertIn("/Users/kim/비밀.txt", row["path_candidates"])
 
+    def test_truncated_page_ending_exactly_after_a_record(self) -> None:
+        first = ("kept", 12, 1)
+        data = page(1, first, ("missing", 13, 2))[:len(page(1, first))]
+        fields, paths = decode_fsevents(gzip.compress(data), limit=1 << 20)
+        self.assertEqual(fields["fsevents_status"], "truncated-page")
+        self.assertEqual((fields["fsevents_record_count"], paths), (1, ["/kept"]))
+
     def test_damaged_and_long_logs(self) -> None:
         whole = page(2, *((f"p{number}", number, 1, 1) for number in range(MAX_RECORD_SAMPLES + 5)))
         fields, _paths = decode_fsevents(gzip.compress(whole), limit=1 << 20)

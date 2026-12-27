@@ -76,6 +76,9 @@ def decode_fsevents(data: bytes, *, limit: int) -> tuple[dict[str, object], list
             status = "unsupported-page" if tail is None and signature[1:] == b"SLD" else "damaged-page"
             break
         versions.add(signature[:1].decode("ascii"))
+        if page + size > len(blob) and status == "parsed":
+            # A short page can end exactly between records.
+            status = "truncated-page"
         position, page_end = page + PAGE_HEADER.size, min(page + size, len(blob))
         while position < page_end:
             end = blob.find(b"\0", position, page_end)
