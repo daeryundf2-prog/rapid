@@ -63,6 +63,11 @@ const STATE_READINGS: Record<string, { title: string; detail: string; tone: Bann
     title: "비활성 청크의 레코드",
     detail: "파일 헤더가 가리키는 범위 밖의 청크에서 읽었습니다. 잔존 데이터일 수 있습니다.",
   },
+  "chunk-activity-unknown": {
+    tone: "warning",
+    title: "활성 여부를 알 수 없는 청크의 레코드",
+    detail: "파일 헤더 서명이 손상되어 이 청크가 쓰이던 것인지 확인할 수 없습니다. 원본 위치를 헥스로 확인하세요.",
+  },
   "outside-chunk": {
     tone: "warning",
     title: "청크 밖에서 찾은 레코드",

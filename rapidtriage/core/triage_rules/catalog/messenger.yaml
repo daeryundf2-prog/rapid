@@ -452,6 +452,7 @@ families:
   label: 메신저 처리 오류
   types:
   - chat-parse-error
+  - chat-unlinked-row
   core_columns:
   - key: service
     label: 앱

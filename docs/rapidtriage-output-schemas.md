@@ -634,6 +634,7 @@ The `manifest-windows-artifacts.json` sample also fixes the current artifact row
   - `chat-attachment`
   - `chat-contact`
   - `chat-app-inventory`
+  - `chat-unlinked-row` (a Viber `Events` or `Messages` row whose event id names no single row of the other table: `source_table`, `source_row`, `raw_fields`, `reason_ko`)
   - `chat-parse-error`
 - `kakaotalk-windows-correlation` (R2 M2 rows)
   - `kakaotalk-message`

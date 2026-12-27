@@ -28,6 +28,8 @@ from .file_stores import read_encrypted_store
 from .files import SQLITE_HEADER, _snapshot_size
 from .vocabulary import CONTACT_STRONG_KEYS
 
+VIBER_UNLINKED_KO = "이벤트 번호가 없거나 한 행으로 정해지지 않아 Events 행과 Messages 행을 연결하지 않았습니다. 원래 값은 raw_fields에 있습니다."
+
 
 def read_sqlite_store(run: AppRun, path: Path) -> None:
     header = read_prefix(path, 16)
@@ -192,7 +194,7 @@ def _viber_store(run: AppRun, path: Path, connection: sqlite3.Connection, lowere
         if not key or (key in messages and (event_counts[key] != 1 or message_counts[key] != 1)):
             run.emit(Candidate("chat-unlinked-row", {}), path, "sqlite", recovery_method="sqlite-table", offset=None,
                      extra={"source_table": lowered["events"], "source_row": index, "sqlite_snapshot": snapshot,
-                            "event_link_status": "unresolved"}, raw=event)
+                            "event_link_status": "unresolved", "reason_ko": VIBER_UNLINKED_KO}, raw=event)
             continue
         message = messages.get(key)
         if message is None:
@@ -237,7 +239,7 @@ def _viber_store(run: AppRun, path: Path, connection: sqlite3.Connection, lowere
         for candidate in candidates or [Candidate("chat-unlinked-row", {})]:
             run.emit(candidate, path, "sqlite", recovery_method="sqlite-table", offset=None,
                      extra={"source_table": lowered["messages"], "source_row": index, "sqlite_snapshot": snapshot,
-                            "event_link_status": "unresolved"}, raw=message)
+                            "event_link_status": "unresolved", "reason_ko": VIBER_UNLINKED_KO}, raw=message)
     return True
 
 
