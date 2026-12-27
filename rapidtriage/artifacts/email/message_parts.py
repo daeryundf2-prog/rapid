@@ -43,14 +43,16 @@ def own_message_parts(message: EmailMessage, *, _root: bool = True) -> Iterable[
 
 def message_body_parts(message: EmailMessage) -> Iterable[EmailMessage]:
     """text/plain and text/html parts forming ``message``'s own body: no attachment part and nothing inside
-    an enclosed message (that text belongs to the enclosure's attachment entry)."""
-    for part in own_message_parts(message):
-        if part.get_content_disposition() == "attachment" or (part is not message and part.get_filename()):
-            continue
-        if part is not message and part.get_content_maintype() == "message":
-            continue
-        if part.get_content_type() in {"text/plain", "text/html"}:
-            yield part
+    an enclosed message (that text belongs to the enclosure's attachment entry). A text part with a file name is
+    an attached file, unless the message has no other text: some programs name the body itself."""
+    parts = [
+        part
+        for part in own_message_parts(message)
+        if part.get_content_disposition() != "attachment"
+        and (part is message or part.get_content_maintype() != "message")
+        and part.get_content_type() in {"text/plain", "text/html"}
+    ]
+    return [part for part in parts if part is message or not part.get_filename()] or parts
 
 
 def message_body_summary(message: EmailMessage) -> tuple[str, str, bool]:

@@ -73,7 +73,7 @@ class MailAttachmentParityTests(unittest.TestCase):
             for body, in_body in (
                 (text, True), (named, True), (text.replace(b"text/plain", b"text/html"), True),
                 (multipart(b"mixed", b"M", text, PNG), True), (TEXT, False),
-                (multipart(b"mixed", b"M", TEXT, named), False),
+                (multipart(b"mixed", b"M", TEXT, named), False), (multipart(b"mixed", b"M", named, PNG), True),
             ):
                 path.write_bytes(HEAD + body)
                 preview = build_email_preview(path, ".eml")["email"]["messages"][0]

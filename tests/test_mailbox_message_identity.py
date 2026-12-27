@@ -19,3 +19,11 @@ class MailboxIdentityTests(unittest.TestCase):
                     self.assertEqual([m.message['Subject'] for m in messages], ['A', 'B'])
                     self.assertEqual(messages[1].raw_offset, raw.index(b'Subject: B'))
                     self.assertEqual(_mbox_message(io.BytesIO(raw), 2), b'Subject: B\n\nsecond\n')
+
+    def test_a_blank_line_before_the_headers_does_not_lose_them(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            path = Path(tmp) / 'test.mbox'
+            raw = b'From a\n\nSubject: A\n\nfirst\n'
+            path.write_bytes(raw)
+            [message], _ = parse_mbox_messages_with_diagnostics(path)
+        self.assertEqual((message.message['Subject'], message.raw_offset), ('A', raw.index(b'Subject')))

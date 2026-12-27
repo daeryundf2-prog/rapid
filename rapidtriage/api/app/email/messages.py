@@ -61,8 +61,8 @@ def parse_mbox_messages_with_diagnostics(source_path: Path) -> tuple[list[EmailS
     messages: list[EmailSource] = []
     message_size_truncated_count = 0
     for record in MboxReader(io.BytesIO(raw), message_limit=EMAIL_PREVIEW_MESSAGE_LIMIT):
-        parse_chunk = record.raw
-        chunk_offset = record.offset
+        parse_chunk = record.raw.lstrip(b"\r\n")
+        chunk_offset = record.offset + len(record.raw) - len(parse_chunk)
         if len(parse_chunk) > EMAIL_PREVIEW_MESSAGE_MAX_BYTES:
             parse_chunk = parse_chunk[:EMAIL_PREVIEW_MESSAGE_MAX_BYTES]
             message_size_truncated_count += 1
