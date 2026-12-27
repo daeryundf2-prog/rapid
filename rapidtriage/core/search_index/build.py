@@ -270,7 +270,8 @@ def build_search_index(
     target = Path(index_path) if index_path is not None else output_dir / INDEX_FILE_NAME
     if mode == "incremental":
         meta = (index_meta(target) or {}) if target.is_file() else {}
-        if meta.get("index_version") != INDEX_VERSION or _requires_office_text_rebuild(meta, summary):
+        if (meta.get("index_version") != INDEX_VERSION or meta.get("flatten_version") != FLATTEN_VERSION
+                or _requires_office_text_rebuild(meta, summary)):
             mode = "full"  # WHY: existing document evidence can't be refreshed by analysis-only updates.
         else:
             return _build_incremental(

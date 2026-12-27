@@ -119,7 +119,7 @@ def flatten_eventlog(ctx: BuildContext, kind: str, record_index: int, row: Mappi
     for name, value in event_data.items():
         if isinstance(value, (str, int)) and not isinstance(value, bool):
             shown = str(value).strip()
-            if not shown or shown.lower() in EMPTY_VALUES or shown.startswith("%%") or f"{name}={shown}" in seen:
+            if (shown != "0" and shown.lower() in EMPTY_VALUES) or shown.startswith("%%") or f"{name}={shown}" in seen:
                 continue
             seen.add(f"{name}={shown}")
             seen.add(shown)  # the same value under details (script_block_text, command_line) is not repeated
