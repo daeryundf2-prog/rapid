@@ -140,7 +140,7 @@ def _row(path: Path, kind: str, offset: int, **details: object) -> ArtifactRecor
         provider=JournaldProvider.name, artifact_type="linux-journald-" + kind,
         path=str(path), supported=kind == "entry",
         details={
-            "parser": "linux-journald", "parser_version": "journald-v2",
+            "parser": "linux-journald", "parser_version": "journald-v3",
             "source_path": str(path), "source_offset": offset, "source_offset_unit": "byte",
             "reportability": "triage", "coverage_status": "partial", **details,
         },
@@ -466,6 +466,18 @@ class _Reader:
                 if not offset:
                     yield _diagnostic(path, JournalError("invalid-entry-order", position, target_offset=offset))
                     continue
+                if slots and offset < slots[-1][2]:
+                    # WHY: evidence completeness: a slot going backwards must point at an entry before it may join the
+                    # order run; a run of such slots at non-entries would otherwise outvote the intact entries before.
+                    try:
+                        self.object(offset, 3, 64)
+                    except JournalError as error:
+                        if error.details["reason"] == "byte-limit":
+                            raise
+                        self.budget.entries_left -= 1
+                        error.details["reference_offset"] = position
+                        yield _diagnostic(path, error)
+                        continue
                 slots.append((array, position, offset))
             remaining -= count
             array = next_array

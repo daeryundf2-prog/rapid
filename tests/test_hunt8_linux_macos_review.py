@@ -3,9 +3,21 @@ evidence names on a case-insensitive disk, macOS crontabs and at-job here-docume
 
 from __future__ import annotations
 
+import struct
+import tempfile
 import unittest
+from pathlib import Path
 
+from rapidtriage.artifacts.journald import JournaldProvider
 from rapidtriage.artifacts.linux import auth_log_risk_flags, parse_auth_log_line
+from tests.test_journald import make_journal
+
+
+class _Evidence(unittest.TestCase):
+    def setUp(self) -> None:
+        holder = tempfile.TemporaryDirectory()
+        self.addCleanup(holder.cleanup)
+        self.root = Path(holder.name)
 
 
 class SudoReadingsTests(unittest.TestCase):
@@ -40,6 +52,25 @@ class SudoReadingsTests(unittest.TestCase):
                 f"May  1 10:00:00 web sudo: bob : {reason} ; TTY=pts/1 ; PWD=/home/bob ; USER=root ; COMMAND=/usr/bin/id"
             )
             self.assertEqual((row["event_type"], row["denied_reason"], row["run_as"]), ("sudo-denied", reason, "root"))
+
+
+class JournalBackwardSlotTests(_Evidence):
+    """R-02: slots going backwards to non-entries are left out themselves; they do not outvote intact entries."""
+
+    def test_run_of_backward_slots_inside_an_entry(self) -> None:
+        path = self.root / "var/log/journal/m/system.journal"
+        path.parent.mkdir(parents=True)
+        data, offsets = make_journal([[f"MESSAGE=entry {i}".encode()] for i in range(1, 11)])
+        first = offsets["entries"][0]
+        for step, slot in enumerate(range(4, 9), 1):
+            struct.pack_into("<Q", data, offsets["arrays"][slot] + 24, first + 8 * step)
+        path.write_bytes(bytes(data))
+        rows = list(JournaldProvider().collect(self.root))
+        shown = [row.details["fields"]["MESSAGE"] for row in rows if row.artifact_type == "linux-journald-entry"]
+        self.assertEqual(shown, [f"entry {i}" for i in (1, 2, 3, 4, 10)])
+        issues = [row.details for row in rows if row.artifact_type == "linux-journald-diagnostic"]
+        self.assertEqual(sorted(row["reference_offset"] for row in issues),
+                         [offsets["arrays"][slot] + 24 for slot in range(4, 9)])
 
 
 if __name__ == "__main__":
