@@ -1150,6 +1150,8 @@
 - Deleted rows read back from the free pages of a browser `History` database say when the reading limits (20 rows,
   20 cells per page, 10 free-list trunks) stopped the recovery: every `sqlite-deleted-record` row carries
   `recovery_limits` with the free pages not examined and the cells not read, and the collection notes say it too.
+  Free pages that a damaged free-page list keeps out of reach (a wrong count in the header, a loop) are not called a
+  reading limit: they are `freelist_damage` with their count and the damage found, and the note says so.
 - A photo whose GPS position has no N/S or E/W reference is no longer put in the northern and eastern half of the
   world: it has no latitude, longitude or map marker (`gps-hemisphere-unknown`), and the stored degrees stay in
   `coordinate_degrees_without_hemisphere`.

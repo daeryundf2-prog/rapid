@@ -90,6 +90,36 @@ class SqliteFreelistDeletedRecordTests(unittest.TestCase):
         self.assertTrue(small_rows)
         self.assertEqual(whole, {})
 
+    def test_a_damaged_freelist_count_is_damage_not_a_reading_limit(self) -> None:
+        with tempfile.TemporaryDirectory() as tmp:
+            db_path = Path(tmp) / "History"
+            connection = sqlite3.connect(str(db_path))
+            connection.execute("PRAGMA secure_delete = OFF")
+            connection.execute("CREATE TABLE urls (id INTEGER PRIMARY KEY, url TEXT)")
+            connection.executemany("INSERT INTO urls (url) VALUES (?)", [("x" * 1500,) for _ in range(6)])
+            connection.commit()
+            connection.execute("DELETE FROM urls WHERE id > 1")
+            connection.commit()
+            connection.close()
+            data = bytearray(db_path.read_bytes())
+            # SQLite file format, header offset 36: the total number of freelist pages, here 50 more than the chain holds.
+            data[36:40] = (int.from_bytes(data[36:40], "big") + 50).to_bytes(4, "big")
+            db_path.write_bytes(bytes(data))
+            limits: dict[str, int] = {}
+            damage: dict[str, object] = {}
+            candidates = sqlite_freelist_deleted_table_rows(db_path, limits=limits, damage=damage)
+            notes: list[str] = []
+            rows = list(collect_sqlite_deleted_record_rows(provider="windows-browser", source_path=db_path, notes=notes))
+
+        self.assertTrue(candidates)
+        self.assertEqual(limits, {})
+        self.assertEqual(damage, {"freelist_pages_unreachable": 50, "freelist_anomalies": ["freelist-page-count-exceeds-chain"]})
+        self.assertEqual(rows[0].details["freelist_damage"], damage)
+        self.assertNotIn("recovery_limits", rows[0].details)
+        self.assertEqual(len(notes), 1)
+        self.assertNotIn("읽기 상한에서 멈췄습니다", notes[0])
+        self.assertIn("50쪽에 닿지 못했습니다", notes[0])
+
     def test_db_without_deleted_rows_yields_nothing(self) -> None:
         with tempfile.TemporaryDirectory() as tmp:
             db_path = Path(tmp) / "History"

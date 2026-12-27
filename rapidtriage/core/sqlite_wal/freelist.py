@@ -115,7 +115,11 @@ def _walk_trunk_pages(
 
 
 def sqlite_freelist_deleted_table_rows(
-    database_path: Path, *, max_rows: int = SQLITE_DELETED_RECORD_ROW_CAP, limits: dict[str, int] | None = None
+    database_path: Path,
+    *,
+    max_rows: int = SQLITE_DELETED_RECORD_ROW_CAP,
+    limits: dict[str, int] | None = None,
+    damage: dict[str, object] | None = None,
 ) -> list[dict[str, object]]:
     """Recover readable table-leaf cells still sitting in this database's freelist pages.
 
@@ -128,6 +132,10 @@ def sqlite_freelist_deleted_table_rows(
     stopped the scan, ``freelist_pages_not_examined`` (freed pages beyond the trunk and leaf limits
     or after the row limit) and ``cells_not_read`` (cells of examined pages past the per-page limit
     or after the row limit). It stays empty when nothing was left out.
+    ``damage`` (optional) receives what a damaged freelist kept from being read, not a limit:
+    ``freelist_pages_unreachable`` (freed pages the header counts that the trunk chain does not reach) and
+    ``freelist_anomalies`` (loop, page out of range, a leaf count larger than its page, a header count larger
+    than the chain). It stays empty when the freelist is whole.
     """
     header_profile = sqlite_database_header_profile(database_path)
     freelist_profile = sqlite_freelist_profile(database_path, header_profile)
@@ -149,10 +157,24 @@ def sqlite_freelist_deleted_table_rows(
             rows = _deleted_rows_of_pages(handle, leaf_pages, header_profile, rootpage_map, max_rows=max_rows, cut=cut)
     except OSError:
         return []
+    anomalies = [str(item) for item in freelist_profile.get("anomalies", []) if item != "freelist-trunk-preview-limit-reached"]
+    # Freed pages the chain names beyond the leaf limit (a trunk itself is a freed page that was read).
+    leaf_cut = 0
+    for trunk in trunk_pages:
+        if isinstance(trunk, dict) and "freelist-leaf-count-exceeds-page" not in trunk.get("anomalies", []):
+            leaf_cut += int(trunk.get("leaf_pointer_count") or 0) - len(trunk.get("leaf_pages_preview", []) or [])
+    remaining = int(freelist_profile.get("total_freelist_pages") or 0) - len(trunk_pages) - len(leaf_pages) - leaf_cut
+    # WHY: only the trunk limit stops the chain early on purpose; else the pages the header counts beyond the chain are
+    # lost to damage (a wrong header count, a loop, a page out of range), which is no reading limit.
+    stopped_by_limit = "freelist-trunk-preview-limit-reached" in freelist_profile.get("anomalies", [])
+    unreachable = 0 if stopped_by_limit else max(0, remaining)
+    if unreachable and not anomalies:
+        anomalies.append("freelist-page-count-exceeds-chain")
+    if damage is not None and (unreachable or anomalies):
+        damage["freelist_pages_unreachable"] = unreachable
+        damage["freelist_anomalies"] = anomalies
     if limits is not None:
-        # Freed pages the trunk and leaf limits kept from the list (a trunk itself is a freed page that was read).
-        unlisted = int(freelist_profile.get("total_freelist_pages") or 0) - len(trunk_pages) - len(leaf_pages)
-        not_examined = cut.get("pages_after_row_limit", 0) + max(0, unlisted)
+        not_examined = cut.get("pages_after_row_limit", 0) + leaf_cut + (max(0, remaining) if stopped_by_limit else 0)
         if cut.get("row_limit_reached"):
             limits["max_rows"] = max_rows
         if not_examined:

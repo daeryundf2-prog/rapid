@@ -891,7 +891,7 @@ What a collector could not read, or read only in part, is stated in the output. 
 - Carving report: `search_coverage` (`complete`/`partial`), `partly_searched[]` (`path`, `size`, `searched_bytes` from the start of the file, `reason` `scan-size-cap` or `candidate-cap-reached`, `reason_ko`), `skipped_links[]`, `summary.partly_searched_count`, `summary.skipped_link_count`. The run summary's `carving` carries the first two and `skipped_links[]`; the `carve` analysis has `search_coverage`, `partly_searched_count` and the first 200 `partly_searched` rows in its summary.
 - URL carving in unallocated space: `image_unallocated_status` `partial` with `image_damaged_sector_count` when damaged image sectors read as zeros.
 - SQLite WAL: `checksum_valid` per frame and for the header; status `invalid-page-size`; anomaly `payload-continues-on-overflow-pages`; trusted-diff reason `rowid-mismatch`. `committed` per frame (`true` up to the last valid commit frame, `false` after it or after a failed checksum, `null` when the preview stops before the end of the WAL) and `last_commit_frame_index`.
-- `sqlite-deleted-record`: `recovery_limits` (`max_rows`, `freelist_pages_not_examined`, `cells_not_read`) when the reading limits left freed pages or cells unread; the collection notes say it too.
+- `sqlite-deleted-record`: `recovery_limits` (`max_rows`, `freelist_pages_not_examined`, `cells_not_read`) when the reading limits left freed pages or cells unread; `freelist_damage` (`freelist_pages_unreachable`, `freelist_anomalies`) when a damaged freelist (a wrong page count in the header, a loop, a page out of range) kept freed pages from being reached. The collection notes say both, each in its own words.
 
 ### NTFS rows
 
