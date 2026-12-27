@@ -288,6 +288,12 @@ class MobileExportScopeTests(unittest.TestCase):
         other = self.row("b", "mobile-contact", 0, phone_number="010-9999-8888")
         self.assertEqual(self.flagged(rule, [contact, other, *calls("a", "010-1111-2222"), *calls("b", "010-1111-2222")]), {"b"})
 
+    def test_a_deleted_column_is_read_as_a_flag(self) -> None:
+        """Vendor exports write the Deleted column as Yes/true/1 or as words; "Not deleted" and "Intact" are no deletion."""
+        values = ["Yes", "true", "1", "Deleted", "freelist", "Not deleted", "Intact", "No", "0", "Undeleted"]
+        rows = [self.row(value, "mobile-message", i, deleted_state=value, timestamp="2024-01-01T00:00:00Z") for i, value in enumerate(values)]
+        self.assertEqual(self.flagged("mobile.deleted_calls_sms", rows), {"Yes", "true", "1", "Deleted", "freelist"})
+
     def test_bursts_and_gaps_are_those_of_one_phone(self) -> None:
         calls = [
             self.row("ab"[i % 2], "mobile-call", i, phone_number="010-1111-2222", timestamp=f"2024-01-01T00:{i:02d}:00Z")

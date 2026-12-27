@@ -1106,6 +1106,9 @@
   and the file list counts the folder as unread (`directory-unreadable`) as a first run does.
 - `rapidtriage bundle` into the folder of a finished bundle keeps that bundle until the new one is complete: a
   rebuild that fails part way (full disk) leaves the earlier bundle as it was, and its folder still verifies.
+- Rule `mobile.deleted_calls_sms` (v2) reads a Deleted column of an export as the flag it is: `Yes`, `true` and `1`
+  are deleted messages and calls, `Not deleted`, `No`, `0`, `Undeleted` and `Intact` are not. Before, it missed the first
+  and flagged `Not deleted`.
 - adb backups (`.ab`): the row counts of a database member include its `-wal` (and `-journal`) from the same
   backup when the database is unpacked for the app readers, so a WhatsApp `msgstore.db` with its messages in the WAL
   no longer reads 0 rows. A count made without a companion that is in the backup names it in
