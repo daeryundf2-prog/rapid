@@ -64,7 +64,7 @@ class AppRun:
                 details = self.rows[index].details
                 details["duplicate_count"] = int(details.get("duplicate_count") or 0) + 1
                 return True
-        data_rows = sum(self.counts.get(kind, 0) for kind in ("chat-message", "chat-attachment", "chat-contact"))
+        data_rows = sum(self.counts.get(kind, 0) for kind in ("chat-message", "chat-attachment", "chat-contact", "chat-unlinked-row"))
         if record.artifact_type != "chat-parse-error" and data_rows >= self.limits.max_rows_per_app:
             self.cap("row-cap")
             return False
@@ -115,7 +115,7 @@ class AppRun:
         redact_url_fields(details, URL_FIELDS)
         if source_format in ("leveldb-log", "leveldb-table", "leveldb-raw", "chromium-cache"):
             details["store_path"] = str(path.parent)
-        fingerprint = _fingerprint(self.spec.app_id, self.user, candidate, extra)
+        fingerprint = None if candidate.artifact_type == "chat-unlinked-row" else _fingerprint(self.spec.app_id, self.user, candidate, extra)
         if candidate.artifact_type == "chat-message":
             fingerprint = self._message_fingerprint(fingerprint, candidate, path, extra or {})
         record = ArtifactRecord(provider=PARSER, artifact_type=candidate.artifact_type, path=str(path), supported=True, details=details)

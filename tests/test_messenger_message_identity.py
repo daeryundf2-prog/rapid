@@ -12,6 +12,7 @@ from rapidtriage.artifacts.windows.messenger.app_run import AppRun
 from rapidtriage.artifacts.windows.messenger.apps import APPS, MessengerLimits
 from rapidtriage.artifacts.windows.messenger.classify import classify_object
 from rapidtriage.artifacts.windows.messenger.provider import WindowsMessengerProvider
+from tests.r5_l1_fixtures import viber
 
 
 class MessengerMessageIdentityTests(unittest.TestCase):
@@ -53,6 +54,23 @@ class MessengerMessageIdentityTests(unittest.TestCase):
                 db.execute("INSERT INTO Accounts VALUES (?, ?)", (account, account))
             db.close()
         self.assertCountEqual([(r["recipient"], r["account_owner"]) for r in self.messages()], [("A", "A"), ("B", "B")])
+
+    def test_viber_missing_and_repeated_ids_leave_the_two_tables_unlinked(self) -> None:
+        path = viber(self.root / "Users/kim")
+        db = sqlite3.connect(path)
+        with db:
+            for key, body in ((None, "A"), (None, "B"), (200, "C"), (200, "D")):
+                db.execute("INSERT INTO Messages VALUES (?, 1, ?, NULL)", (key, body))
+                db.execute("INSERT INTO Events VALUES (?, 1705282200000, 0, 1, 1, 20)", (key,))
+        db.close()
+        rows = list(WindowsMessengerProvider().collect(self.root))
+        messages = {r.details["message_text"]: r.details for r in rows if r.artifact_type == "chat-message"}
+        self.assertEqual(messages["hello from viber"]["sender"], "Bob Example")
+        for body in "ABCD":
+            row = messages[body]
+            self.assertEqual((row["source_table"], row["sender"], row["conversation_id"], row["timestamp"]), ("Messages", "", "", ""))
+        events = [r.details for r in rows if r.artifact_type == "chat-unlinked-row"]
+        self.assertEqual([(e["source_table"], e["source_row"]) for e in events], [("Events", i) for i in range(4, 8)])
 
     def test_rows_without_an_id_are_counted_by_row(self) -> None:
         self.store("chat_id TEXT, author TEXT, timestamp INTEGER, body TEXT", [("r1", "lee", 1705282200, "네")] * 3)
