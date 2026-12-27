@@ -103,7 +103,7 @@ def expand_profile(
         for key, values in codes.items():
             index = details.get(key)
             if isinstance(index, int) and not isinstance(index, bool) and isinstance(values, list):
-                details[key] = values[index]
+                details[key] = values[index] if 0 <= index < len(values) else {"raw_code": index, "decode_error": "out-of-range"}
         expanded["details"] = details
     contexts = profile.get("contexts")
     if context_ref and isinstance(contexts, Mapping):

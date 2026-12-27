@@ -40,6 +40,14 @@ class LabelCodeTests(unittest.TestCase):
         self.assertEqual([row["details"]["state"] for row in stored[:4]], [0, 1, 2, 0])
         self.assertEqual(len(codes["reason"]), 64)
 
+    def test_unknown_codes_keep_the_number_instead_of_borrowing_a_label(self) -> None:
+        profiles = {"t": {"codes": {"service": ["ServiceA", "ServiceB"]}}}
+        for code in (-1, 2):
+            with self.subTest(code=code):
+                stored = [{"profile_ref": "t", "details": {"service": value}} for value in (0, code, 1)]
+                services = [expand_profile(row, profiles)["details"]["service"] for row in stored]
+                self.assertEqual(services, ["ServiceA", {"raw_code": code, "decode_error": "out-of-range"}, "ServiceB"])
+
     def test_limits(self) -> None:
         _, few_rows = self.assert_lossless(rows(63, state=lambda n: STATES[n % 3]))
         self.assertEqual(few_rows, {})
