@@ -93,7 +93,8 @@ class UdfTests(DiscCase):
         self.assertEqual(len({row["output_path"] for row in rows}), 3)
         files = self.files()
         self.assertEqual(set(files), {row["output_path"] for row in rows})
-        root = self.out / "fs"
+        # The scan resolves symlinks (macOS /var -> /private/var).
+        root = (self.out / "fs").resolve()
         candidates = run_files_scan(root, inventory_all_files=True)["candidates"]
         scanned = {Path(item["path"]).relative_to(root).as_posix(): item for item in candidates}
         for row, expected in zip(rows, (b"final", b"later", b"first"), strict=True):
