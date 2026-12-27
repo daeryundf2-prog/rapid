@@ -14,6 +14,8 @@
     "truncated_records": { "type": "integer", "minimum": 0 },
     "trailing_bytes": { "type": "integer", "minimum": 0 },
     "capped": { "type": "boolean" },
+    "kept_rows": { "enum": ["newest"], "description": "wtmp/btmp over its record or row limit: the newest records were kept." },
+    "earliest_read_at": { "type": "string", "description": "With kept_rows: the time of the oldest record kept." },
     "account_lookup": { "enum": ["complete", "truncated", "unavailable"], "description": "Lastlog only: passwd lookup completeness, independent of coverage_status and capped." }
   }
 }

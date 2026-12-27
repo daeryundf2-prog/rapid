@@ -686,6 +686,7 @@ The `manifest-windows-artifacts.json` sample also fixes the current artifact row
   - `macos-login-item`
   - `macos-shell-history`
   - `macos-install-history`
+  - `macos-cron-entry`
   - `macos-unified-log-file`
   - `macos-spotlight-store`
   - `macos-fsevents-file`
@@ -939,17 +940,20 @@ What a collector could not read, or read only in part, is stated in the output. 
 ### Linux and macOS rows
 
 - All text rows: `source_offset` is the line number (`source_offset_unit: "line"`).
-- `linux-auth-log-event`: `years_before_last_line` (a syslog time names no year; this counts the year changes after the line), `repeat_count`, `invalid_user`; sudo: `run_as`, `cwd`, `tty`, `denied_reason`, event type `sudo-denied`.
+- `linux-auth-log-event`: `years_before_last_line` (a syslog time names no year; this counts the year changes after the line; `-1` for a line of the year after the last line's, when a late Dec 31 line ends the log), `repeat_count`, `invalid_user`; sudo: `run_as`, `cwd`, `tty`, `denied_reason`, event type `sudo-denied`.
+- Logs (`auth.log`, `secure`, `audit.log`, `dpkg.log`, apt and yum logs) keep their last 100,000 lines and 16 MiB; the `read-limit-reached` row gives `kept_rows: "newest"`, `first_line_read`, `first_line_read_time` (as the log wrote it) and `rows_total`. `linux-login-accounting-summary` of `wtmp`/`btmp` over its limit: `kept_rows: "newest"`, `earliest_read_at`.
 - `linux-auditd-event`: `command_line`, `acct`, `addr`, `success`. `linux-shell-history`: `timestamp_line`.
 - SSH keys: `fingerprint_sha256` as `ssh-keygen` prints it, `key_sha256` of the key data; known hosts add `marker`.
-- `linux-user-profile` from `shadow`: `password_status`, `password_hash_method`, `password_last_changed_on`, `password_change_required`, `password_min_days`, `password_max_days`, `password_warning_days`, `password_inactive_days`, `account_expires_on`, `shadow_source_path`, `shadow_source_line`. The hash itself is not shown.
+- `linux-user-profile` from `shadow`: `password_status`, `password_hash_method`, `password_last_changed_on`, `password_change_required`, `password_min_days`, `password_max_days`, `password_warning_days`, `password_inactive_days`, `account_expires_on`, `shadow_source_path`, `shadow_source_line` (the first line of the account, the one a login uses), `shadow_duplicate_lines[]` with the flag `duplicate-shadow-entry`. The hash itself is not shown.
+- Shell histories, SSH files and user units are read in `/home/*`, `/root` and every home `/etc/passwd` names; `user` is the account.
 - `linux-package-event`: `previous_version`, `command_line`, `requested_by`, `transaction_end`, `transaction_error`, `installed_automatically`.
-- `linux-systemd-service` / `linux-systemd-timer`: `unit_scope`, `unit_owner`, `unit_file_found`, `drop_in_files[]`, `overridden_by`, `exec_start_post`.
-- `macos-fsevents-file`: `fsevents_status`, `fsevents_version`, `fsevents_record_count`, `fsevents_first_event_id`, `fsevents_last_event_id`, `fsevents_flag_counts`, `fsevents_records[]` (the first `fsevents_records_listed`). The format holds no time.
-- `macos-launch-agent`: `start_conditions`, `disabled`, `run_as_user`.
+- `linux-systemd-service` / `linux-systemd-timer`: `unit_scope`, `unit_owner`, `unit_file_found`, `drop_in_files[]`, `drop_in_sha256[]` (same order), `overridden_by`, `exec_start_post`; a service adds `exec_start_files[]` (the files its `ExecStart` came from). A unit reached through a link: `unit_link_path`, `unit_link_target`; links are followed inside the evidence, and one whose target is not there is a `collection-error` row with `reason: link-target-missing`, `link_target`.
+- `linux-cron-entry` of an at(1) job (parser `linux-at-job`): `scheduler: "at"`, `scheduled_at`, `at_queue`, `at_job_number`, `uid`, `gid`; `schedule` is `at <time>`. `macos-cron-entry` has the fields of `linux-cron-entry`.
+- `macos-fsevents-file`: `fsevents_status` (also `damaged-compression` and `unrecognized-content`, then with no records or strings), `fsevents_version` (1 to 3), `fsevents_record_count`, `fsevents_first_event_id`, `fsevents_last_event_id`, `fsevents_flag_counts`, `fsevents_records[]` (the first `fsevents_records_listed`; version 3 adds `v3_unknown_value`). The format holds no time.
+- `macos-launch-agent`: `start_conditions`, `disabled`, `run_as_user`. A plist that cannot be parsed is `coverage_status: unreadable` with `run_at_load` and `disabled` `null`, next to a `collection-error` row with `reason: plist-unreadable`.
 - `macos-login-item`: `item_name`, `item_kinds`, `item_states`, `enabled`, `allowed`, `program`, `team_identifier`, `developer_name`; from bookmarks and aliases `target_status` (`parsed`, `undecodable`), `volume_name`. `macos-install-history`: `name`, `version`, `installed_at`, `process_name`, `package_identifiers`. `macos-shell-history`: `session_id`.
-- `macos-unified-log-event`: `log_level`, `library`, `uninterpreted_annotations`, `unpacked_offset`; `message_status` can be `rendered-truncated` or `missing-argument`. At the row limit a diagnostic row gives `row_limit`, `unread_trace_files`, `earliest_event_read`, `latest_event_read`.
-- journald: the newest 10,000 entries; the limit row gives `skipped_older_entries`, `earliest_event_read`, `unread_journal_files`. KnowledgeC: the newest 20,000 rows; `skipped_older_rows`, `earliest_event_read`.
+- `macos-unified-log-event`: `log_level`, `library`, `uninterpreted_annotations`, `unpacked_offset`; `message_status` can be `rendered-truncated` or `missing-argument`. At the row limit a diagnostic row gives `row_limit`, `unread_trace_files`, `earliest_event_read`, `latest_event_read`. A folder that cannot be listed is a `read-error` diagnostic with `unread_directory: true`; the folders after it are read.
+- journald: the newest 10,000 entries; the limit row gives `skipped_older_entries`, `earliest_event_read`, `unread_journal_files`. Entry-array slots that break the order of entry offsets are left out as `invalid-entry-order` rows, the fewest that leave the rest in order. KnowledgeC: the newest 20,000 rows; `skipped_older_rows`, `earliest_event_read`.
 
 ### Browser, mail, cloud and mobile rows
 
