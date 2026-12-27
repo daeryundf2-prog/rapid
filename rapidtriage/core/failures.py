@@ -130,7 +130,7 @@ IMAGE_SPACE_SHORT = "디스크 여유 공간 부족으로"
 IMAGE_DAMAGED = "이미지에 손상되었거나 만들 때 읽지 못한 부분이 있음"
 """Reason of the image extraction task when the evidence image holds zeros that the disk did not."""
 _LOST_RESULTS = {
-    "image-extract": "이미지의 파일 일부가 분석되지 않았습니다",
+    "image-extract": "이미지의 파일 일부가 분석되지 않았거나 내용이 틀릴 수 있습니다",
     "persist": "검색이 색인 없이 제한된 범위만 찾습니다",
     "timeline": "타임라인에 빠진 사건이 있습니다",
     "indicators": "지표 목록이 없거나 일부만 있습니다",

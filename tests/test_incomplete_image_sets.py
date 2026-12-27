@@ -19,7 +19,6 @@ from rapidtriage.api.app.run_problems import summary_problem_items
 from rapidtriage.core.approved_inputs import approve_path
 from rapidtriage.core.archive_image import extract_archive_image_to_directory
 from rapidtriage.core.disk_image import (
-    DiskImageExtractionError,
     extract_raw_image_to_directory,
 )
 from rapidtriage.core.e01 import E01ExtractionError, extract_e01_to_directory
@@ -123,9 +122,6 @@ class RawSetTests(SetCase):
             ("whole set", {}, 450, ""),
             ("middle part missing", {"without": [2]}, 100, "disk.002"),
             ("later part missing", {"without": [3]}, 200, "disk.003"),
-            ("middle part cut", {"sizes": {3: 40 * SECTOR}}, 200, "disk.003(20,480바이트)"),
-            ("parts of several wrong sizes", {"sizes": {2: 99 * SECTOR, 3: 101 * SECTOR}}, 100, "disk.002(50,688바이트), disk.003(51,712바이트)"),
-            ("cut part before a missing one", {"without": [4], "sizes": {2: 0}}, 100, "disk.002"),
         ]
         for name, change, sectors, named in cases:
             with self.subTest(name):
@@ -162,11 +158,12 @@ class RawSetTests(SetCase):
         self.write(stamped(450), without=[1])
         with self.assertRaisesRegex(NativeImageError, r"disk\.001"):
             self.read(self.base / "disk.002")
-        self.write(stamped(450), sizes={1: 10 * SECTOR})
-        with self.assertRaisesRegex(NativeImageError, r"disk\.001\(5,120바이트\)"):
-            self.read(self.base / "disk.001")
-        with self.assertRaisesRegex(DiskImageExtractionError, r"disk\.001"):
-            extract_raw_image_to_directory(self.base / "disk.001", self.base / "stage", tool_resolver=no_tools)
+
+    def test_a_cut_part_before_a_missing_one_is_said(self) -> None:
+        read, problem = self.read(self.write(stamped(450), without=[4], sizes={2: 10 * SECTOR}))
+        self.assertEqual(len(read), 210 * SECTOR)
+        self.assertIn("disk.004", problem)
+        self.assertIn("내용이 틀릴 수 있습니다", problem)
 
     def test_a_set_can_start_at_0_and_grow_past_999(self) -> None:
         for first in (0, 1):
@@ -195,34 +192,13 @@ class RawExtractionTests(SetCase):
         return image
 
     def test_sleuth_kit_gets_only_the_parts_before_the_gap(self) -> None:
-        image = self.volume()
-        cases = (("missing", {"without": [3]}), ("cut", {"sizes": {3: 7 * SECTOR}}))
-        for name, change in cases:
-            with self.subTest(name):
-                for old in self.base.glob("disk.*"):
-                    old.unlink()
-                tools = SleuthKit()
-                source = self.write(image, size=self.part, **change)  # type: ignore[arg-type]
-                result = extract_raw_image_to_directory(source, self.base / name, runner=tools, tool_resolver=tools.resolve)
-                self.assertInPlace((result.extract_dir / "media.bin").read_bytes(), image, 2 * self.part // SECTOR)
-                self.assertIn("disk.003", result.recovered_root_manifest["extraction_notes_ko"][0])
-                self.assertIn("disk.003", result.split_part_warnings[0])
-                self.assertFalse(result.split_set_profile["contiguous"])
-
-    def test_sleuth_kit_is_not_used_where_it_would_find_the_wrong_part_itself(self) -> None:
-        tools = SleuthKit()
-        source = self.write(self.volume(), size=self.part, sizes={2: 7 * SECTOR})
+        image, tools = self.volume(), SleuthKit()
+        source = self.write(image, size=self.part, without=[3])
         result = extract_raw_image_to_directory(source, self.base / "stage", runner=tools, tool_resolver=tools.resolve)
-        self.assertFalse(tools.recovered())
-        self.assertEqual([path.name for path in result.extract_dir.iterdir()], ["kept.bin"])
-        self.assertIn("disk.002", result.recovered_root_manifest["extraction_notes_ko"][0])
-
-        self.write(stamped(450), sizes={2: 7 * SECTOR})
-        for old in (self.base / "disk.006", *self.base.glob("disk.00[7-9]"), *self.base.glob("disk.0[1-9]*")):
-            old.unlink(missing_ok=True)
-        with self.assertRaisesRegex(DiskImageExtractionError, r"disk\.002.*Sleuth Kit"):
-            extract_raw_image_to_directory(source, self.base / "other", runner=tools, tool_resolver=tools.resolve)
-        self.assertFalse(tools.recovered())
+        self.assertInPlace((result.extract_dir / "media.bin").read_bytes(), image, 2 * self.part // SECTOR)
+        self.assertIn("disk.003", result.recovered_root_manifest["extraction_notes_ko"][0])
+        self.assertIn("disk.003", result.split_part_warnings[0])
+        self.assertFalse(result.split_set_profile["contiguous"])
 
     def test_a_result_of_a_version_that_joined_the_parts_is_not_reused(self) -> None:
         tools = SleuthKit()
@@ -250,7 +226,8 @@ class RawExtractionTests(SetCase):
         source = self.write(self.volume(), size=self.part, without=[3])
         found = identify_evidence(source).to_dict()
         self.assertTrue(any("disk.003" in warning for warning in found["warnings"]))
-        self.write(self.volume(), size=self.part, sizes={1: 3 * SECTOR})
+        source.unlink()
+        source = source.with_name("disk.002")
         found = identify_evidence(source).to_dict()
         self.assertFalse(found["can_extract"])
         self.assertIn("disk.001", found["message"])

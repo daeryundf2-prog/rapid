@@ -507,7 +507,7 @@ def extract_raw_image_to_directory(
             raise DiskImageExtractionError(str(exc)) from exc
         return resume()
 
-    if missing or image_parts.joined_by_name or is_readable_disc(readable):
+    if missing or is_readable_disc(readable):
         attempted = BUILT_IN_READER if earlier == BUILT_IN_READER or not holds_extracted_files(stage, extract_dir) else TOOL_UNKNOWN
         before = stage_listing(stage, extract_dir, checkpoint_name=RAW_IMAGE_STAGE_STATUS_NAME)
         start(

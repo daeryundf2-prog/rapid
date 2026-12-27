@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+import contextlib
 import random
 import tempfile
 import unittest
@@ -24,7 +25,7 @@ from tests.fat_volume_gen import ExfatBuilder, FatBuilder, mbr
 from tests.test_incomplete_image_sets import SleuthKit, no_tools
 
 SECTOR, KIB, MIB = 512, 1 << 10, 1 << 20
-IN_PLACE, OPEN, STOPPED = "read", "read, place open", "stopped at a part"
+IN_PLACE, OPEN = "read", "read, place open"
 
 LAYOUTS: dict[str, list[int]] = {
     "equal": [2 * MIB] * 20,
@@ -80,6 +81,9 @@ def images() -> dict[str, bytes]:
     photos = card.mkdir(card.root, "DCIM", clusters=20)
     for number in range(150):
         card.add(photos, f"IMG{number}.JPG", b"\xff\xd8\xff" + noise.randbytes(noise.randrange(1_000, 120_000)))
+    small = FatBuilder(16, 5000)
+    for number in range(8):
+        small.add(small.mkdir(small.root, f"dir{number}"), f"file{number}.bin", random.Random(number).randbytes(200_000))
     free = bytes(MIB)
     return {
         "NTFS disk": ntfs,
@@ -87,6 +91,7 @@ def images() -> dict[str, bytes]:
         "FAT16 volume": fat.image(),
         "FAT16 disk with free space behind": mbr([(6, fat.image())]) + free,
         "camera card with free space behind": mbr([(6, card.image())]) + free,
+        "FAT16 and NTFS disk": mbr([(6, small.image()), (7, ntfs[start:])]),
         "exFAT disk with free space behind": mbr([(7, exfat.image())]) + free,
         "nothing known": random.Random(1).randbytes(9 * MIB),
     }
@@ -118,19 +123,14 @@ class WholeImageTests(LayoutCase):
         """The table: every whole image is read whole, without a word where its volumes prove it."""
         # WHY: evidence: a photo or an exFAT folder does not name its place, and a loss as long as the free space behind leaves the end the same.
         unproven = ("camera card with free space behind", "exFAT disk with free space behind", "nothing known")
-        uneven = ("4 MiB and a rest", "larger first of two", "smaller first of two", "3, 2, 1 MiB and a rest", "1, 2, 1.5 MiB and a rest", "2, 2, 3 MiB and a rest", "no whole sectors")
-        # WHY: evidence: one part smaller than its equal neighbours looks like a cut copy, and nothing in these images says otherwise.
-        expected = {
-            **{(kind, name): OPEN for kind in unproven for name in uneven}, ("nothing known", "tiny last part"): OPEN,
-            **{(kind, "2, 2, 1, 2 MiB and a rest"): STOPPED for kind in unproven},
-        }
+        uneven = ("4 MiB and a rest", "larger first of two", "smaller first of two", "3, 2, 1 MiB and a rest", "1, 2, 1.5 MiB and a rest", "2, 2, 3 MiB and a rest", "2, 2, 1, 2 MiB and a rest", "no whole sectors")
+        expected = {**{(kind, name): OPEN for kind in unproven for name in uneven}, ("nothing known", "tiny last part"): OPEN}
         table = {}
         for kind, image in images().items():
             for name, parts in layouts(image).items():
                 read, problem = self.read(self.write(parts))
-                table[kind, name] = (IN_PLACE if not problem else OPEN) if read == image else STOPPED
-                self.assertTrue(image.startswith(read), (kind, name))
-                self.assertEqual(bool(problem), table[kind, name] != IN_PLACE, (kind, name))
+                table[kind, name] = OPEN if problem else IN_PLACE
+                self.assertEqual(read, image, (kind, name))
         self.assertEqual({case: found for case, found in table.items() if found != IN_PLACE}, expected)
 
     def test_a_cut_part_gives_no_bytes_from_another_place_without_a_word(self) -> None:
@@ -147,7 +147,7 @@ class WholeImageTests(LayoutCase):
         same_sizes = {(kind, "2, 2, 3 MiB and a rest", 2, MIB) for kind in images() if kind.startswith(("camera", "exFAT", "nothing"))}
         self.assertEqual(set(silent) - same_sizes, set())
 
-    def test_a_cut_first_part_stops_the_reading_when_the_image_shows_it(self) -> None:
+    def test_a_cut_first_part_is_said_when_the_image_shows_it(self) -> None:
         for kind, image in images().items():
             if kind == "nothing known" or kind.startswith(("exFAT", "camera")):
                 continue
@@ -155,8 +155,42 @@ class WholeImageTests(LayoutCase):
                 with self.subTest(kind, layout=name):
                     first, *rest = layouts(image)[name]
                     read, problem = self.read(self.write([first[: -64 * KIB], *rest]))
-                    self.assertEqual(read, first[: -64 * KIB])
-                    self.assertIn("확정할 수 없습니다", problem)
+                    self.assertEqual(read, first[: -64 * KIB] + b"".join(rest))
+                    self.assertIn("내용이 틀릴 수 있", problem)
+
+    def test_the_first_boot_sector_is_not_taken_for_the_second_one(self) -> None:
+        """A volume that lies behind the first joint starts with the sector that is looked for at its end."""
+        disk = images()["FAT16 and NTFS disk"]
+        for name, image, lost in (("never there", disk[:-SECTOR] + bytes(SECTOR), 0), ("cut off", disk, SECTOR)):
+            with self.subTest(name):
+                parts = cut(image, [len(image) * 45 // 100 // SECTOR * SECTOR, len(image) * 53 // 100 // SECTOR * SECTOR])
+                read, problem = self.read(self.write([*parts[:-1], parts[-1][: len(parts[-1]) - lost]]))
+                self.assertEqual(read, image[: len(image) - lost])
+                self.assertNotIn("제자리보다 앞에서", problem)
+
+    def test_no_check_takes_a_part_out(self) -> None:
+        """Whatever the parts are and whatever the check finds or fails with, every part of an unbroken row of numbers is read."""
+        chance = random.Random(11)
+        contents = [images()[kind] for kind in ("nothing known", "FAT16 and NTFS disk", "FAT16 disk with free space behind")]
+        failures = (OSError("x"), ValueError("x"), RuntimeError("x"), MemoryError(), RecursionError(), ZeroDivisionError())
+        for number in range(400):
+            image = chance.choice(contents)
+            joints = sorted(chance.choices(range(0, len(image) + 1, chance.choice((1, SECTOR, 64 * KIB, MIB))), k=chance.randrange(1, 9)))
+            sizes = [end - start for start, end in zip([0, *joints], [*joints, len(image)], strict=True)]
+            first = chance.choice((0, 1))
+            for old in self.base.glob("disk.*"):
+                old.unlink()
+            start, found = 0, []
+            for index, size in enumerate(sizes):
+                found.append(self.base / f"disk.{first + index:03d}")
+                found[-1].write_bytes(image[start : start + size][: size - chance.choice((0, 0, min(size, SECTOR), min(size, MIB)))])
+                start += size
+            with self.subTest(number=number, sizes=[path.stat().st_size for path in found]):
+                self.assertEqual(raw_image_parts(found).readable, tuple(found))
+                with mock.patch("rapidtriage.core.e01_native.part_places.last_part_place", side_effect=chance.choice(failures)), self.assertLogs("rapidtriage", "WARNING") if all(path.stat().st_size for path in found) else contextlib.nullcontext():
+                    parts = raw_image_parts(found)
+                self.assertEqual(parts.readable, tuple(found))
+                self.assertIn("확인하지 못했습니다" if all(path.stat().st_size for path in found) else "내용이 없는 이미지 조각", parts.short + parts.doubt)
 
     def test_a_last_part_that_is_cut_does_not_hide_the_others(self) -> None:
         image = images()["FAT16 volume"]

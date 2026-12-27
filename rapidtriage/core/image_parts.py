@@ -8,29 +8,30 @@ from here, so none of them joins what is left as if the files were adjacent.
 from __future__ import annotations
 
 import itertools
+import logging
 import re
 import struct
 import zlib
-from collections import Counter
 from collections.abc import Iterable, Iterator, Sequence
 from dataclasses import dataclass
 from pathlib import Path
 
+LOGGER = logging.getLogger(__name__)
 _LETTERS = "ABCDEFGHIJKLMNOPQRSTUVWXYZ"
 _NAMES_SHOWN = 5
 WHOLE_SET_NEEDED = "온전한 조각을 모두 같은 폴더에 두고 다시 처리하세요."
+_COMPARE = "조각을 취득 기록의 크기나 해시와 비교하세요."
 _MOVED = (
-    "뒤 조각의 내용이 이미지에 기록된 위치보다 앞에 있습니다. 앞쪽 조각이 잘렸으며, 어느 조각인지는 확정할 수 없습니다. "
-    "조각마다 크기나 해시를 취득 기록과 비교하세요."
+    "이미지에 기록된 것이 제자리보다 앞에서 나와, 마지막이 아닌 조각이 잘렸을 수 있습니다. 모든 조각을 이어 읽었습니다. "
+    f"이 이미지의 파일은 내용이 틀릴 수 있으니 보고서에 쓰기 전에 원본과 비교하세요. {_COMPARE}"
 )
 _SHORT = (
-    "이미지 조각을 모두 이어도 이미지에 기록된 크기보다 짧습니다. 어느 조각이 짧은지 확정할 수 없어 모든 조각을 이어 읽었습니다. "
-    "마지막이 아닌 조각이 잘렸다면 그 뒤에 있던 파일은 내용이 틀릴 수 있습니다. 조각마다 크기나 해시를 취득 기록과 비교하세요."
+    "이미지 조각을 모두 이어도 이미지에 기록된 크기보다 짧습니다. 잘린 조각이 있는지, 기록된 크기가 실제보다 큰지 확정할 수 없어 모든 조각을 이어 읽었습니다. "
+    f"마지막이 아닌 조각이 잘렸다면 그 뒤에 있던 파일은 내용이 틀릴 수 있습니다. {_COMPARE}"
 )
-_UNPROVEN = (
-    "이미지 조각의 크기만으로는 잘린 조각이 있는지 확정할 수 없어 모든 조각을 이어 읽었습니다. "
-    "잘린 조각이 있다면 그 뒤에 있던 파일은 내용이 틀릴 수 있습니다. 조각의 크기나 해시를 취득 기록과 비교하세요."
-)
+_CUT_COULD_BE = f"모든 조각을 이어 읽었습니다. 잘린 조각이 있다면 그 뒤에 있던 파일은 내용이 틀릴 수 있습니다. {_COMPARE}"
+_UNPROVEN = f"이미지 조각의 크기만으로는 잘린 조각이 있는지 확정할 수 없어 {_CUT_COULD_BE}"
+_UNCHECKED = f"이미지 조각이 온전한지 확인하지 못했습니다. {_CUT_COULD_BE}"
 _EWF1_SIGNATURE, _EWF2_SIGNATURE = b"EVF\x09\x0d\x0a\xff\x00", b"EVF2\r\n\x81\x00"
 _EWF1_FILE_HEADER, _EWF1_DESCRIPTOR, _EWF2_DESCRIPTOR = 13, 76, 64
 _EWF2_KINDS = {0x0D: "next", 0x0F: "done"}
@@ -43,8 +44,8 @@ class ImageParts:
     """``found``: every file of the image, in order. ``readable``: those before the first gap.
 
     ``fault`` names (Korean) the files that are missing or not whole; empty for a set without a gap.
-    ``short`` says that all of them are read although the image states more bytes than they have, ``doubt`` that
-    nothing in the image proves the place of the later ones."""
+    ``short`` says that all of them are read although the image states more bytes than they have or records something at
+    another place, ``doubt`` that nothing in the image proves the place of the later ones."""
 
     found: tuple[Path, ...]
     readable: tuple[Path, ...]
@@ -63,11 +64,6 @@ class ImageParts:
             unplaced = "뒤 조각은 원래 위치를 알 수 없어 읽지 않았습니다. " if len(self.readable) < len(self.found) else ""
             effect = f"읽을 수 있는 조각은 {self.readable[-1].name}까지입니다. {unplaced}그 뒤에 있던 파일과 기록은 결과에 없거나 일부만 있습니다."
         return f"{self.fault} {effect} {WHOLE_SET_NEEDED}"
-
-    @property
-    def joined_by_name(self) -> bool:
-        """Whether Sleuth Kit would go on past ``readable``: given one name, it looks for the next numbers itself."""
-        return len(self.readable) == 1 and len(self.found) > 1 and _number(self.found[1]) == _number(self.found[0]) + 1
 
 
 def _number(path: Path) -> int:
@@ -102,55 +98,49 @@ def _cut_evenly(sizes: Sequence[int]) -> bool:
     return sizes in ([*[size] * len(before), size + rest], [*[size + 1] * rest, *[size] * (len(sizes) - rest)])
 
 
-def _last_part_place(found: Sequence[Path]) -> str:
-    from .e01_native.part_places import UNKNOWN, last_part_place
-
-    try:
-        return last_part_place(found)
-    except OSError:
-        # WHY: evidence can have more parts than a program may open at once: the sizes alone decide, as for an image that records nothing.
-        return UNKNOWN
-
-
 def raw_image_parts(found: Sequence[Path]) -> ImageParts:
-    """The files of a RAW image. Its parts have no header: the name gives their order, the common size their place.
+    """The files of a RAW image. Its parts have no header: only the numbers in their names tell that one is missing.
 
-    Where the sizes say too little, the volumes in the image do (:func:`.e01_native.part_places.last_part_place`)."""
+    WHY: evidence: only behind a missing number are parts not read. A whole image can be cut into any sizes, so nothing else that is
+    found out about them takes a file out of the results; it is said beside them."""
     found = tuple(found)
     if not found or not all(map(is_numbered, found)):
         return ImageParts(found, found)
     numbers = [_number(path) for path in found]
     # WHY: acquisition tools number the first part 0 or 1; behind any other number the start of the evidence is missing.
     first = min(numbers[0], 1)
-    sizes = [path.stat().st_size for path in found]
-    counts = Counter(sizes[:-1])
-    usual = max(counts, key=lambda size: (counts[size], size)) if counts else sizes[0]
-    odd = [index for index, size in enumerate(sizes) if (size > usual if index == len(sizes) - 1 else size != usual)]
-    wrong = [] if _cut_evenly(sizes) and all(sizes) else odd or [index for index, size in enumerate(sizes) if not size]
-    width = len(found[0].suffix) - 1
-    reasons = []
     absent, count = _missing(numbers, first)
-    if not count and len(found) > 1 and all(sizes):
-        place = _last_part_place(found)
-        # WHY: evidence: parts of one size are whole unless a record shows that one lies too early; then the end is all that can be missing.
-        if place == "in-place" or place != "moved" and not wrong and (len(found) > 2 or sizes[0] == sizes[1]):
-            return ImageParts(found, found)
-        compared = counts[usual] > 1 and wrong
-        if place == "moved" and not compared:
-            return ImageParts(found, found[:1], _MOVED)
-        if place != "moved" and not (compared and any(sizes[index] < usual for index in wrong)):
-            return ImageParts(found, found, short=_SHORT) if place == "short" else ImageParts(found, found, doubt=_UNPROVEN)
-    if count:
-        names = (f"{found[0].stem}.{number:0{width}d}" for number in absent)
-        reasons.append(f"이미지 조각이 없습니다: {_listed(names, count)}.")
-    if wrong:
-        names = (f"{found[index].name}({sizes[index]:,}바이트)" for index in wrong)
-        reasons.append(
-            f"이미지 조각의 크기가 다른 조각({usual:,}바이트)과 맞지 않습니다: {_listed(names, len(wrong))}. "
-            "처음부터 이 크기로 나눈 이미지가 확실하면 조각을 순서대로 이어 붙인 파일 하나로 처리하세요."
-        )
-    in_place = itertools.takewhile(lambda index: numbers[index] == first + index and index not in wrong, range(len(found)))
-    return ImageParts(found, tuple(found[index] for index in in_place), " ".join(reasons))
+    if not count:
+        return ImageParts(found, found, **_note_on_whole_numbers(found)) if len(found) > 1 else ImageParts(found, found)
+    width = len(found[0].suffix) - 1
+    fault = f"이미지 조각이 없습니다: {_listed((f'{found[0].stem}.{number:0{width}d}' for number in absent), count)}."
+    before = [path for index, path in enumerate(found) if numbers[index] == first + index]
+    if len({path.stat().st_size for path in before}) > 1:
+        fault += " 그 앞 조각들의 크기도 서로 달라, 잘린 조각이 있다면 그 뒤에 있던 파일은 내용이 틀릴 수 있습니다."
+    return ImageParts(found, tuple(before), fault)
+
+
+def _note_on_whole_numbers(found: Sequence[Path]) -> dict[str, str]:
+    """What is to be said about parts of which none is missing: ``short``, ``doubt`` or nothing."""
+    from .e01_native.part_places import IN_PLACE, MOVED, SHORT, last_part_place
+
+    try:
+        sizes = [path.stat().st_size for path in found]
+        if empty := [path.name for path, size in zip(found, sizes, strict=True) if not size]:
+            return {"short": f"내용이 없는 이미지 조각이 있습니다: {_listed(iter(empty), len(empty))}. {_CUT_COULD_BE}"}
+        place = last_part_place(found)
+    except Exception:
+        # WHY: evidence: the check only adds a note, so no failure of it may keep the image from being read.
+        LOGGER.warning("the parts of %s could not be checked", found[0], exc_info=True)
+        return {"doubt": _UNCHECKED}
+    if place == IN_PLACE:
+        return {}
+    if place == MOVED:
+        return {"short": _MOVED}
+    # WHY: evidence: parts of one size, or of the sizes a program gives them, can lack nothing but the end.
+    if _cut_evenly(sizes) and (len(sizes) > 2 or sizes[0] == sizes[1]):
+        return {}
+    return {"short": _SHORT} if place == SHORT else {"doubt": _UNPROVEN}
 
 
 def swm_problem(selected: Path) -> str:
