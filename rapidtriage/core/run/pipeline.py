@@ -42,6 +42,7 @@ from .plan import (
     build_run_plan,
     find_task,
     iter_tasks,
+    lacks_evidence_only,
     recorded_plan_outcome,
     utc_now,
 )
@@ -193,7 +194,13 @@ def run_triage_mode(
         # one by one.
         previous_progress = read_run_progress(output_dir) if resume else None
         previous_plan = previous_progress.get("plan") if isinstance(previous_progress, Mapping) else None
-        stage_reuse_blocked = isinstance(previous_plan, Mapping) and recorded_plan_outcome(previous_plan) != "complete"
+        # WHY: a damaged evidence file leaves its own step partial, not the lists of files and documents; what was built
+        # from that step carries ``inputs_partial``.
+        stage_reuse_blocked = (
+            isinstance(previous_plan, Mapping)
+            and recorded_plan_outcome(previous_plan) != "complete"
+            and not lacks_evidence_only(previous_plan)
+        )
         if isinstance(previous_plan, Mapping):
             # The new progress file replaces the old one: keep the earlier run's
             # cancel/skip requests and how it ended as evidence in this plan.

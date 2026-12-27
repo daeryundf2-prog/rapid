@@ -10,6 +10,7 @@ from .catalog import (
     REASON_INTERRUPTED,
     REASON_OPTION_OFF,
     REASON_PRE_RUN,
+    REASON_SOURCE_NOT_READ,
     TASK_STATUSES,
     TERMINAL_TASK_STATUSES,
     UNFINISHED_TASK_STATUSES,
@@ -165,6 +166,13 @@ def recorded_plan_outcome(plan: Mapping[str, object]) -> str | None:
     outcome = plan.get("outcome")
     # WHY: runs recorded before failed tasks counted say "complete" in the same run-plan-v1 format, evidence missing or not.
     return plan_outcome(plan) if outcome == "complete" else str(outcome) if outcome else None
+
+
+def lacks_evidence_only(plan: Mapping[str, object]) -> bool:
+    """Whether all that a finished run is missing is evidence it could not read: every task ran to its end."""
+    return recorded_plan_outcome(plan) == "partial" and all(
+        task.get("reason") == REASON_SOURCE_NOT_READ for task in unfinished_tasks(plan)
+    )
 
 
 def settled_run_plan(summary: Mapping[str, object]) -> dict[str, object] | None:

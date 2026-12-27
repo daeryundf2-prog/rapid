@@ -6,6 +6,7 @@ import sqlite3
 from collections.abc import Mapping
 from pathlib import Path
 
+from ....core.unread_evidence import note_unknown_start, note_zeroed_start
 from ..._shared import read_prefix
 from ...mobile.helpers import (
     chat_table_is_message_candidate,
@@ -31,6 +32,7 @@ from .vocabulary import CONTACT_STRONG_KEYS
 def read_sqlite_store(run: AppRun, path: Path) -> None:
     header = read_prefix(path, 16)
     if header != SQLITE_HEADER:
+        (note_unknown_start if run.spec.encryption_state.startswith("plaintext") else note_zeroed_start)(path)
         read_encrypted_store(run, path)
         return
     provenance: dict[str, object] = {}

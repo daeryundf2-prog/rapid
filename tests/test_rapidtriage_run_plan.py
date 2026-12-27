@@ -47,7 +47,10 @@ from rapidtriage.core.run.progress import (
     load_run_progress_view,
     read_run_progress,
 )
-from tests.test_rapidtriage_run import build_run_fixture
+from tests.test_rapidtriage_run import (
+    build_run_fixture,
+    build_undamaged_run_fixture,
+)
 
 try:
     from fastapi.testclient import TestClient
@@ -313,7 +316,7 @@ class RunControlPipelineTests(unittest.TestCase):
         self._tmp = tempfile.TemporaryDirectory()
         self.root = Path(self._tmp.name) / "case-root"
         self.root.mkdir()
-        build_run_fixture(self.root)
+        build_undamaged_run_fixture(self.root)
         self.output_dir = Path(self._tmp.name) / "run-out"
 
     def tearDown(self) -> None:

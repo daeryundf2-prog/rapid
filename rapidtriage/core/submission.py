@@ -7,6 +7,11 @@ from collections.abc import Callable, Iterator, Mapping, Sequence
 from pathlib import Path
 
 from .artifact_profiles import iter_payload_records, resolve_records_path
+from .collector_errors import (
+    REASON_LOCKED,
+    REASON_PERMISSION,
+    classify_collector_error,
+)
 from .filetime import unix_ns_to_iso
 from .hash_cache import compute_hashes_cached, hash_stream
 from .local_paths import lexically_within, names_remote_or_device
@@ -109,7 +114,9 @@ def build_submission_manifest(
             skipped.append(build_skip(bookmark, path=source_path, reason="outside-allowed-roots"))
             continue
         folder = source_path.is_dir()
-        if not folder and not source_path.is_file():
+        lost = not folder and not source_path.is_file()
+        lost_row = _row_of_lost_file(reference_payload, raw_path, source_path, source_cache) if lost and not withheld else None
+        if lost and lost_row is None:
             skipped.append(build_skip(bookmark, path=source_path, reason="missing-or-not-file"))
             continue
 
@@ -130,7 +137,13 @@ def build_submission_manifest(
                     "path": str(source_path),
                     **({"item_path": item_path} if item_path else {}),
                     "name": source_path.name,
-                    **(_FOLDER_FACTS if folder else _file_facts(source_path, reference_payload, source_cache)),
+                    **(
+                        _FOLDER_FACTS
+                        if folder
+                        else _lost_file_facts(lost_row, reference_payload, source_path, source_cache)
+                        if lost_row is not None
+                        else _file_facts(source_path, reference_payload, source_cache)
+                    ),
                 },
             }
         )
@@ -163,15 +176,21 @@ def build_submission_manifest(
             "report_candidate_count": len(items) + len(skipped),
             "hashed_item_count": sum(bool(item["evidence"]["hashes"]) for item in items),
             "folder_item_count": sum("entry_type" in item["evidence"] for item in items),
+            "unhashed_item_count": sum("unhashed_reason" in item["evidence"] for item in items),
             "skipped_count": len(skipped),
             "missing_count": len(skipped),
-            "total_size": sum(int(item["evidence"].get("size", 0)) for item in items),
+            "total_size": sum(int(item["evidence"].get("size") or 0) for item in items),
         },
         "items": items,
         "skipped": skipped,
     }
 
 
+UNHASHED_NOT_RECOVERED = "content-not-recovered"
+UNHASHED_LOCKED = "cannot-be-opened"
+UNHASHED_READ_ERROR = "read-error"
+"""``evidence.unhashed_reason``: why an item that the report carries has no hash."""
+_REFUSED = frozenset({REASON_LOCKED, REASON_PERMISSION})
 # WHY: an app or browser profile is a folder of the evidence: it has no content to hash, and its times on this disk
 # are those of the extraction. The record keeps the time the evidence gives.
 _FOLDER_FACTS = {"entry_type": "folder", "hashes": {}, "hash_source": "none-for-a-folder"}
@@ -180,9 +199,15 @@ _FOLDER_FACTS = {"entry_type": "folder", "hashes": {}, "hash_source": "none-for-
 def _file_facts(source_path: Path, reference: Mapping[str, object], cache: dict[str, object]) -> dict[str, object]:
     # WHY: the evidence path is already resolved and checked. Read the timestamp
     # and fresh digests from the same open file without resolving the path again.
-    with source_path.open("rb") as handle:
-        stat_result = os.fstat(handle.fileno())
-        hashes = hash_stream(handle)
+    unhashed: dict[str, object] = {}
+    try:
+        with source_path.open("rb") as handle:
+            stat_result = os.fstat(handle.fileno())
+            hashes = hash_stream(handle)
+    except OSError as exc:
+        # WHY: evidence completeness: one file that does not open keeps its record in the report; what a file is comes from its own row.
+        stat_result, hashes = source_path.stat(), {}
+        unhashed = {"unhashed_reason": UNHASHED_LOCKED if classify_collector_error(exc) in _REFUSED else UNHASHED_READ_ERROR}
     return {
         "size": stat_result.st_size,
         # Integer nanoseconds, not the float: 100 ns apart stays apart.
@@ -190,7 +215,41 @@ def _file_facts(source_path: Path, reference: Mapping[str, object], cache: dict[
         "modified_at_source": "fresh-stat-st_mtime_ns",
         **recorded_file_times(reference, source_path, cache),
         "hashes": hashes,
-        "hash_source": "fresh-file-read",
+        "hash_source": "none-unreadable" if unhashed else "fresh-file-read",
+        **unhashed,
+    }
+
+
+def _row_of_lost_file(
+    reference: Mapping[str, object], raw_path: str, source_path: Path, cache: dict[str, object]
+) -> Mapping[str, object] | None:
+    """The cited row of a deleted file of which the run found the name, size and times but no content.
+
+    ``None`` for every other file that is not there: evidence that was moved or replaced still stops the report."""
+    verification = reference.get("row_verification")
+    status = verification.get("status") if isinstance(verification, Mapping) else None
+    row = cited_row(reference, cache) if status in {"verified", "pointer-corrected", "no-row-digest"} else None
+    path = row.get("path") if row is not None else None
+    if row is None or not isinstance(path, str) or path not in (raw_path, reference.get("recorded_path"), str(source_path)):
+        return None
+    if "is_deleted" not in row:
+        row = _file_row_beside(reference, path, cache) or row
+    recovery = row.get("recovery")
+    if row.get("is_deleted") is not True or not isinstance(recovery, Mapping) or recovery.get("recovered_size") != 0:
+        return None
+    return row
+
+
+def _lost_file_facts(
+    row: Mapping[str, object], reference: Mapping[str, object], source_path: Path, cache: dict[str, object]
+) -> dict[str, object]:
+    size = row["recovery"].get("original_size")  # type: ignore[attr-defined]
+    return {
+        **({"size": size} if isinstance(size, int) else {}),
+        **recorded_file_times(reference, source_path, cache),
+        "hashes": {},
+        "hash_source": "none-content-not-recovered",
+        "unhashed_reason": UNHASHED_NOT_RECOVERED,
     }
 
 

@@ -114,6 +114,7 @@ def build_mft_inventory_record(
             "scan_bytes": len(blob),
             "scan_truncated": scan_truncated or record_limit_reached,
             "native_record_count": len(mft_records),
+            "record_total": stat_result.st_size // (mft_volume_record_size(blob) or 1024),
             "unreadable_record_count": unreadable_mft_slots(blob, mft_volume_record_size(blob) or 1024),
             "record_limit": MFT_RECORD_SCAN_LIMIT,
             "record_limit_reached": record_limit_reached,

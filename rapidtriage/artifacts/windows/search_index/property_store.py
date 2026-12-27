@@ -97,6 +97,8 @@ class IndexReadStatus:
     unreadable_items: int = 0
     unreadable_values: Counter[str] = field(default_factory=Counter)
     unreadable_pages: int = 0
+    cut_pages: int = 0
+    """At least so many pages of the database are past the end of the file."""
     damaged_pages: int = 0
     """Pages that were read although their checksum does not hold."""
     unchecked_pages: int = 0
@@ -184,6 +186,7 @@ def read_edb_items(path: Path, properties: frozenset[str], select: Selector, sta
             database = EseDatabase(blob)
             if database.limitations:
                 status.limitations.append(UNREPLAYED_LOG_KO)
+            status.cut_pages = database.cut_page_count
             stores = [table for table in database.tables if _ESE_STORE.match(table.name)]
             for table in stores:
                 yield from _edb_table_items(database, table, properties, select, status)

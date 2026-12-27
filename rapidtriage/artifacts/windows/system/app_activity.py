@@ -12,6 +12,7 @@ from ....core.extraction_failures import is_extracted_copy
 from ....core.extraction_failures.existing_listing import folder_times
 from ....core.filetime import UNDECLARED_WALL_CLOCK_TIMEZONE
 from ....core.models import ArtifactRecord
+from ....core.unread_evidence import note_damaged_start
 from ..._shared import mapping_field
 from ..._walk import iter_evidence_paths
 from ..common import isoformat_from_timestamp
@@ -87,6 +88,8 @@ def build_activity_style_records(
 def build_activity_style_record(path: Path, artifact_type: str, source_format: str, root: Path) -> ArtifactRecord:
     stat_result = path.stat()
     schema_inventory = sqlite_schema_inventory(path)
+    if schema_inventory.get("open_status") == "not-sqlite-header":
+        note_damaged_start(path)
     profile_attribution = windows_user_profile_attribution(path, root=root)
     package_index = uwp_package_index(root)
     apply_profile_attribution_to_schema_inventory(schema_inventory, profile_attribution)

@@ -66,6 +66,8 @@ def fingerprint_reuse_blockers(
         summary = payload.get("summary") if isinstance(payload.get("summary"), Mapping) else {}
         if summary.get("truncated") and not copy_listed:
             blockers.append(f"{label} fingerprint scan was truncated")
+        if unopened := summary.get("unopened_folder_count"):
+            blockers.append(f"{label} fingerprint has {unopened} folder(s) that could not be opened")
         records = payload.get("files") if isinstance(payload.get("files"), list) else []
         unverified = sum(
             1

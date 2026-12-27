@@ -19,7 +19,11 @@ from unittest import mock
 
 import rapidtriage.core.run.memory as memory_module
 from rapidtriage.api.app.pagination import paginate_artifact_output
-from rapidtriage.artifacts import clear_collect_cache, get_artifact_collector
+from rapidtriage.artifacts import (
+    clear_collect_cache,
+    collect_rows,
+    get_artifact_collector,
+)
 from rapidtriage.artifacts.windows.eventlog import WindowsEventLogProvider
 from rapidtriage.core.artifact_profiles import (
     PROFILE_REF_KEY,
@@ -219,7 +223,7 @@ class ProviderRoundTripTests(unittest.TestCase):
                 baseline = attach_artifact_record_contracts(
                     {
                         "provider": {"name": collector.name},
-                        "artifacts": [item.to_dict() for item in collector.collect(input_root.root_path)],
+                        "artifacts": [item.to_dict() for item in collect_rows(collector, input_root.root_path)],
                     },
                     kind=kind,
                     root=input_root.root_path,

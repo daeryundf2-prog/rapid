@@ -21,6 +21,7 @@ from ..json_stream import RowSpool, update_rows
 from ..models import FileCandidate
 from ..provider_progress import StageCancelled, stage_tick
 from ..read_ahead import read_ahead
+from ..unread_evidence import note_unread
 from .categories import (
     _KNOWN_CATEGORY_EXTENSIONS,
     CATEGORY_MAGIC_HEADER_BYTES,
@@ -178,6 +179,7 @@ def scan_file_head(path: Path, name: str, extension: str) -> tuple[str | None, S
         # produced, with the profile counters base kept. An open that failed outright needs no
         # probe re-read: base's probe would have failed the same way and returned its silent
         # ``None``, so one failed attempt stays base's count instead of two (review P2-2).
+        note_unread(path, exc)
         magic_id = probe_category_magic(path, extension) if opened and magic_window else None
         if signature_bytes == 0:
             return magic_id, signature_scan_from_head(name, extension, b"")
@@ -247,6 +249,7 @@ def apply_file_signature_profile(
             else:
                 header = collection_index.read_current_head(Path(path_text), head_bytes)
         except OSError as exc:
+            note_unread(path_text, exc)
             return signature_scan_from_head(name, extension, b"", read_error=exc.__class__.__name__)
         except StageCancelled:
             return None

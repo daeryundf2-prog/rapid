@@ -38,6 +38,7 @@ from ...core.evidence import discover_raw_parts_for_guidance, identify_evidence
 from ...core.jobs import RunJob, RunJobStore, RunRequest
 from ...core.local_paths import configured_root_entries, path_within
 from ...core.private_files import ensure_owner_only, restrict_to_owner
+from ...core.report_evidence import hash_damage_note
 from ...core.run.profiles import RUN_PROFILES
 from ...core.run_summary_file import RUN_SUMMARY_NAME
 from ...core.sqlite_files import SIDECAR_SUFFIXES, sidecar
@@ -303,19 +304,6 @@ def build_processing_snapshot(
     return snapshot
 
 
-def _ewf_damage_note(media: Mapping[str, object]) -> str:
-    """What the container could not give back, for the hash outcome message; empty when nothing."""
-    notes = [
-        f"{label} {media[key]:,}개(0으로 읽힘)"
-        for key, label in (
-            ("damaged_sector_count", "체크섬이 맞지 않는 컨테이너 섹터"),
-            ("acquisition_error_sector_count", "이미지를 만들 때 읽지 못한 섹터"),
-        )
-        if media.get(key)
-    ]
-    return f" · {', '.join(notes)}" if notes else ""
-
-
 class CaseWorkspace:
     """Lazily opened workspace case DB plus the evidence-hash worker threads."""
 
@@ -452,7 +440,7 @@ class CaseWorkspace:
             else:
                 algorithm = ""
                 status, message = "computed", "기대 해시가 없어 계산값만 기록했습니다 (파일·컨테이너 바이트 기준)"
-            message += _ewf_damage_note(media)
+            message += hash_damage_note(media)
             # The compared algorithm is stored with the outcome: the seal names it (audit 2026-11-29 #9).
             self.intake.set_evidence_hash(
                 citation_id,

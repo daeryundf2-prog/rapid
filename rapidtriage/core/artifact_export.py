@@ -263,6 +263,36 @@ def _changed_cells_note(changed: Counter[str], what: str) -> str:
     return f"{total}개 셀 ({per_sheet}): {what} 원래 값은 처리 결과 파일에 그대로 있습니다."
 
 
+_SHORTENED_MARK = "…[처리할 때 앞부분만 저장함]"
+_CUT_FLAG = "_truncated"
+
+
+def _shortened_fields(row: Mapping[str, object]) -> set[str] | None:
+    """The text fields of ``row`` that the collector stored in part, by its ``<name>_truncated`` flags; ``None`` without such a flag."""
+    details = row.get(DETAILS_KEY)
+    flags = [
+        key
+        for fields in (row, details)
+        if isinstance(fields, Mapping)
+        for key, value in fields.items()
+        if value is True and str(key).endswith(_CUT_FLAG) and not str(key).endswith("_may_be_truncated")
+    ]
+    names = [str(key).removesuffix(_CUT_FLAG) for key in flags]
+    return {*names, *(f"{name}_preview" for name in names)} if flags else None
+
+
+def _shortened_note(cut: Counter[str], shortened: Counter[str]) -> str:
+    """The cover's word on long texts: those this workbook cut, and those the results already hold only in part."""
+    note = _changed_cells_note(cut, f"엑셀 셀 한도({EXCEL_CELL_TEXT_MAX:,}자)를 넘어 앞부분만 넣은 값입니다.")
+    if not shortened:
+        return note
+    per_sheet = ", ".join(f"{title} {count}" for title, count in shortened.items())
+    return (
+        f"{note if cut else '엑셀에 넣으면서 자른 값은 없습니다.'} 처리할 때 값이나 목록의 일부만 저장한 행이 {sum(shortened.values())}개 있습니다"
+        f"({per_sheet}). 이 행의 전체 내용은 처리 결과에도 없으므로 증거 원본에서 확인해야 합니다."
+    )
+
+
 def build_artifact_export_workbook(
     output_path: Path,
     *,
@@ -283,12 +313,14 @@ def build_artifact_export_workbook(
     the format's cell limit is cut with a mark; the cover's last rows
     (:data:`CONTROL_CHARS_COVER_KEY`, :data:`CUT_TEXT_COVER_KEY`) and the returned
     ``control_char_cells`` / ``cut_text_cells`` counts (total and per sheet) say how many cells
-    were changed that way.
+    were changed that way. ``shortened_rows`` are the rows whose collector already stored a value or
+    a list in part (``<name>_truncated``); such a text ends with a mark.
     """
     workbook = Workbook(write_only=True)
     used_titles: set[str] = set()
     altered: Counter[str] = Counter()
     cut: Counter[str] = Counter()
+    shortened: Counter[str] = Counter()
     cover_sheet = workbook.create_sheet(unique_sheet_title(COVER_SHEET_NAME, used_titles))
     for row in _cover_rows(cover_sheet, cover, altered, cut):
         cover_sheet.append(row)
@@ -310,6 +342,10 @@ def build_artifact_export_workbook(
             sheet.append([xlsx_cell_value(sheet, header, altered, cut) for header in headers])
             written = 0
             for row in row_iter:
+                partial_fields = _shortened_fields(row)
+                if partial_fields is not None:
+                    shortened[sheet.title] += 1
+                    row = {**row, **{name: f"{text}{_SHORTENED_MARK}" for name in partial_fields if isinstance(text := row.get(name), str) and text}}
                 cells = [None if (value := row.get(field)) is None else xlsx_cell_value(sheet, value, altered, cut) for field in fields]
                 if row.get(INVALID_UNICODE_FIELD) and INVALID_UNICODE_FIELD not in fields:
                     cells.append(INVALID_UNICODE_FIELD)
@@ -328,6 +364,7 @@ def build_artifact_export_workbook(
                     "rows": written,
                     "control_char_cells": altered[sheet.title],
                     "cut_text_cells": cut[sheet.title],
+                    "shortened_rows": shortened[sheet.title],
                 }
             )
             remaining -= written
@@ -345,7 +382,7 @@ def build_artifact_export_workbook(
         [CONTROL_CHARS_COVER_KEY, _changed_cells_note(altered, "엑셀이 저장할 수 없는 제어 문자(NUL 등)를 지운 값입니다.")]
     )
     cover_sheet.append(
-        [CUT_TEXT_COVER_KEY, _changed_cells_note(cut, f"엑셀 셀 한도({EXCEL_CELL_TEXT_MAX:,}자)를 넘어 앞부분만 넣은 값입니다.")]
+        [CUT_TEXT_COVER_KEY, _shortened_note(cut, shortened)]
     )
     partial = output_path.with_name(f".{output_path.name}.{uuid.uuid4().hex}.part")
     try:
@@ -360,6 +397,7 @@ def build_artifact_export_workbook(
         "total_rows": total_rows,
         "control_char_cells": sum(altered.values()),
         "cut_text_cells": sum(cut.values()),
+        "shortened_rows": sum(shortened.values()),
     }
 
 

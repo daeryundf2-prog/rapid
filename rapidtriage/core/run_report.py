@@ -24,6 +24,7 @@ from .report_sections import (
     fact_table,
     location_section,
     output_path,
+    partly_read_sentence,
     settings_facts,
     side_notes,
     step_table,
@@ -127,14 +128,20 @@ def build_run_report(
     return "\n".join(lines).rstrip("\n") + "\n"
 
 
-def run_outcome(summary: Mapping[str, object]) -> str:
-    """Whether every stage ran to its end; otherwise which one did not and what the results lack."""
+def run_outcome(summary: Mapping[str, object], disclosures: RunDisclosures) -> str:
+    """Whether every stage ran to its end and what the results lack all the same; otherwise which one did not."""
     plan = settled_run_plan(summary)
     outcome = str(plan.get("outcome") or "") if plan else ""
     if not outcome:
         return ""
     text = PLAN_OUTCOME_TEXT.get(outcome, outcome)
-    return text if outcome in ("complete", "cancelled") else f"{text}. {partial_result_failure(unfinished_tasks(plan or {}))['cause']}"
+    if outcome != "complete":
+        return text if outcome == "cancelled" else f"{text}. {partial_result_failure(unfinished_tasks(plan or {}))['cause']}"
+    if disclosures.partly_read:
+        return f"모든 단계를 실행했으나 읽지 않은 기록이 있습니다. {partly_read_sentence(disclosures.partly_read)}"
+    if disclosures.lack_evidence:
+        return "모든 단계를 실행했으나 읽지 못한 자료가 있습니다. 해당 자료는 자동 분석 보고서 제2장에 있습니다."
+    return f"{text}. 결과에 영향을 주는 한계는 제2장에 있습니다." if disclosures.affecting else text
 
 
 def _summary(summary: Mapping[str, object], disclosures: RunDisclosures, timeline: Mapping[str, object]) -> list[str]:
@@ -145,8 +152,8 @@ def _summary(summary: Mapping[str, object], disclosures: RunDisclosures, timelin
         [
             *evidence_facts(summary, None),
             ("분석 시각", time_cell(summary.get("generated_at"))),
-            ("처리 결과", markdown_text(run_outcome(summary))),
-            ("누락 위험 점검", check_result(summary)),
+            ("처리 결과", markdown_text(run_outcome(summary, disclosures))),
+            ("누락 위험 점검", check_result(summary, disclosures)),
         ]
     )
     lines += fact_table(

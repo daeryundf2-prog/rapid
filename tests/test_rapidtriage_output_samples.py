@@ -753,7 +753,7 @@ class RapidTriageOutputSamplesTests(unittest.TestCase):
             # non-LNK content (parser-quality r1) instead of a decoded shortcut.
             self.assertEqual(
                 {artifact["artifact_type"] for artifact in recent["artifacts"]},
-                {"recent-shortcut-invalid-content", "jumplist-automatic", "jumplist-custom"},
+                {"recent-shortcut-invalid-content", "jumplist-automatic", "jumplist-custom", "collection-error"},
             )
 
 

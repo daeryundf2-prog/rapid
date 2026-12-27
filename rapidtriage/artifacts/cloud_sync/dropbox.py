@@ -11,6 +11,7 @@ from typing import TYPE_CHECKING
 
 from ...core.evidence_json import evidence_json
 from ...core.models import ArtifactRecord
+from ...core.unread_evidence import note_unknown_start
 from .._shared import JSON_READ_ERRORS
 from .clients import (
     ClientInstance,
@@ -97,6 +98,7 @@ def dropbox_rows(collector: CloudSyncCollector, instance: ClientInstance) -> Ite
                 instance.encrypted.append(str(path))
             elif role == "sqlite":
                 if not is_sqlite(path):
+                    note_unknown_start(path)
                     instance.encrypted.append(str(path))
                     continue
                 yield from dropbox_sqlite(collector, instance, path)

@@ -9,16 +9,21 @@ summary turns it into a step warning). ``reason_ko`` says why and what to do nex
 from __future__ import annotations
 
 import os
-from collections.abc import Callable, Iterable, Iterator
+from collections.abc import Callable, Iterable, Iterator, Mapping
 from pathlib import Path
 
 from ..core.collection_index import ChangedDuringCollectionError
 from ..core.collector_errors import (
+    REASON_CUT,
     REASON_LABELS_KO,
     REASON_LOCKED,
     REASON_PERMISSION,
-    classify_collector_error,
+    UNREAD_REASONS,
+    classify_row_parser_error,
+    has_only_a_log,
 )
+from ..core.deleted_storage import deleted_record_of
+from ..core.extraction_failures.stage_files import DELETED_SWEEP_DIR
 from ..core.link_safe_walk import info_is_link
 from ..core.models import ArtifactRecord
 from ..core.provider_progress import StageCancelled
@@ -31,7 +36,6 @@ from ._shared import (
 COLLECTION_ERROR_TYPE = "collection-error"
 _NEXT_STEP_KO = {
     REASON_PERMISSION: "관리자 권한으로 다시 수집하거나 디스크 이미지로 분석하세요.",
-    REASON_LOCKED: "볼륨 섀도 복사본이나 디스크 이미지로 다시 수집하세요.",
 }
 _NO_SCRATCH_NEXT_STEP_KO = "임시 폴더의 여유 공간을 확보한 뒤 다시 분석하세요."
 _DEFAULT_NEXT_STEP_KO = "원본 매체와 파일 상태를 확인한 뒤 다시 수집하세요."
@@ -52,7 +56,7 @@ def unreadable_path_record(
         record = changed_source_record(provider, failed)
     else:
         record = unreadable_source_record(provider, failed, exc)
-    reason = classify_collector_error(exc)
+    reason = classify_row_parser_error(record.details)
     next_step = (
         _NO_SCRATCH_NEXT_STEP_KO
         if isinstance(exc, SnapshotScratchError)
@@ -67,6 +71,8 @@ def unreadable_path_record(
             f"{REASON_LABELS_KO[reason]}. {next_step}",
         }
     )
+    if reason == REASON_LOCKED:
+        record.details["reason_ko"] = f"다른 프로그램이나 Windows가 {record.path.rpartition(os.sep)[2]} 파일을 쓰고 있어 읽지 못했습니다."
     record.details["error"] = record.details["reason_ko"]
     return record
 
@@ -84,12 +90,97 @@ def _topmost_denied_folder(path: Path) -> Path:
     return denied
 
 
+def says_error(row: object) -> bool:
+    details = getattr(row, "details", None)
+    return isinstance(details, Mapping) and details.get("parser_error") is True
+
+
+def says_unread(row: ArtifactRecord) -> bool:
+    """Whether an error row reports that the system refused its source."""
+    return row_reason(row) in UNREAD_REASONS
+
+
+def row_reason(row: ArtifactRecord) -> str:
+    return classify_row_parser_error(row.details)
+
+
+def says_incomplete(row: ArtifactRecord) -> bool:
+    """Whether an error row reports that its source could not be read, or not in full."""
+    return row.details.get("collection_status") == "unreadable-partial" or classify_row_parser_error(row.details) in UNREAD_REASONS
+
+
+def named_in_passing(row: ArtifactRecord) -> dict[str, str]:
+    """The file of an error row that this collector does not need, for the summary; the collector counts no error."""
+    return {"path": row.path, "reason": REASON_LABELS_KO[classify_row_parser_error(row.details)]}
+
+
 def failed_source_record(provider: str, path: Path, reason_ko: str, **details: object) -> ArtifactRecord:
     """A source (or archive member) that was reached but could not be read as its format."""
     return _coverage_record(
         provider, path, reason_ko, {"parser_error": True, "collection_status": "unreadable-partial", **details}
     )
 
+
+def is_deleted_copy(path: Path) -> bool:
+    """Whether ``path`` holds what was recovered of a deleted file."""
+    return DELETED_SWEEP_DIR in path.parts or deleted_record_of(path) is not None
+
+
+def cut_source_rows(provider: str, path: Path, reason_ko: str, **details: object) -> Iterator[ArtifactRecord]:
+    """The row that names a file which ends early or is damaged in part, so that the step does not count as complete.
+
+    WHY: provenance: the copy of a deleted file can end early because other files use its place by now. That is no damage of
+    the evidence; its own rows say what it lacks."""
+    if not is_deleted_copy(path):
+        yield failed_source_record(provider, path, reason_ko, reason=REASON_CUT, error_type=REASON_CUT, **details)
+
+
+def damaged_start_text(path: Path) -> str:
+    return (
+        f"{path.name} 파일의 앞부분이 손상되었거나 다른 내용으로 바뀌어 이 파일의 기록을 읽지 못했거나 일부만 읽었습니다. "
+        "이 파일에 기록이 없다고 판단하지 마세요."
+    )
+
+
+def damaged_start_rows(provider: str, path: Path, *, damaged: bool = True) -> Iterator[ArtifactRecord]:
+    """The row of a file that does not begin as its format does; none for an empty file, which holds nothing.
+
+    Without ``damaged`` the file can also be an encrypted one."""
+    if has_only_a_log(path):
+        yield from cut_source_rows(
+            provider, path, f"{path.name}은(는) 빈 파일이고 기록은 옆의 {path.name}-wal 파일에만 있어 읽지 못했습니다. 이 파일에 기록이 없다고 판단하지 마세요."
+        )
+    elif path.stat().st_size:
+        unknown = f"{path.name} 파일의 형식을 알아볼 수 없어 기록을 읽지 못했습니다. 암호화되었거나 앞부분이 손상되었을 수 있습니다."
+        yield from cut_source_rows(provider, path, damaged_start_text(path) if damaged else unknown)
+
+
+def incomplete_mail_note(path: Path, count: int) -> str:
+    """Names a mailbox that holds messages without an end before its last one."""
+    return f"{path} — 이 메일함의 메일 {count:,}통은 중간에서 끝나 뒷부분의 본문과 첨부가 없을 수 있습니다. 잘린 첨부의 크기와 해시는 남아 있는 부분의 값입니다."
+
+
+def unread_page_rows(
+    provider: str, path: Path, pages: int, *, cut_pages: int = 0, damaged_pages: int = 0
+) -> Iterator[ArtifactRecord]:
+    """The row of a database that was not read whole; none for a sound one.
+
+    ``pages``: pages that the reader met and could not read; ``cut_pages``: at least so many are past the end of the file;
+    ``damaged_pages``: pages that were read although their checksum does not hold."""
+    said = []
+    if pages or cut_pages:
+        count = f"적어도 {max(pages, cut_pages):,}개" if cut_pages else f"{pages:,}개"
+        said.append(f"페이지 {count}를 읽지 못했습니다. 그 페이지의 기록은 결과에 없습니다.")
+    if damaged_pages:
+        said.append(f"페이지 {damaged_pages:,}개는 검사값이 맞지 않아 그 페이지의 기록이 빠졌거나 값이 틀릴 수 있습니다.")
+    if said:
+        yield from cut_source_rows(
+            provider,
+            path,
+            f"{path.name} 데이터베이스가 잘렸거나 손상되었습니다. {' '.join(said)}",
+            unread_page_count=max(pages, cut_pages),
+            damaged_page_count=damaged_pages,
+        )
 
 def truncated_source_record(
     provider: str, path: Path, reason_ko: str, *, rows_read: int, rows_total: int | None = None, **details: object

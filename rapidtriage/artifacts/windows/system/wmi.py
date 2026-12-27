@@ -6,10 +6,12 @@ import re
 from collections.abc import Iterable, Mapping, Sequence
 from pathlib import Path
 
-from ....core.audit import compute_sha256
+from ....core.hash_cache import read_hashed_prefix
 from ....core.models import ArtifactRecord
+from ....core.unread_evidence import note_zeroed_start
 from ....core.wmi import WMI_COMMAND
-from ..._shared import read_prefix, regex_candidates
+from ..._coverage import isolated_rows
+from ..._shared import regex_candidates
 from ..._walk import sorted_evidence_files
 from ..common import isoformat_from_timestamp
 from ..execution import (
@@ -96,62 +98,67 @@ def collect_wmi_repository(root: Path) -> Iterable[ArtifactRecord]:
     for path in sorted_evidence_files(repository):
         if path.name.upper() not in WMI_REPOSITORY_NAMES and path.suffix.upper() not in WMI_REPOSITORY_SUFFIXES:
             continue
-        stat_result = path.stat()
-        source_hashes = {"sha256": compute_sha256(path)}
-        modified_at = isoformat_from_timestamp(stat_result.st_mtime)
-        blob = read_prefix(path, WMI_SCAN_LIMIT)
-        occurrences = wmi_repository_string_occurrences(blob)
-        scan_truncated = len(blob) < stat_result.st_size
-        # 클래스 이름이 평문으로 남는 것은 레코드 본문(OBJECTS.DATA)뿐이다.
-        # INDEX.BTR 은 해시된 키, MAPPING*.MAP 은 페이지 번호만 담는다.
-        candidates = (
-            wmi_persistence_candidates(occurrences) if path.suffix.upper() == ".DATA" else []
-        )
-        pivots = wmi_repository_pivots(path, blob, occurrences, candidates, source_hashes=source_hashes)
-        shown = candidates[:WMI_PERSISTENCE_CANDIDATE_LIMIT]
+        yield from isolated_rows(PROVIDER_NAME, path, lambda path=path: _repository_file_rows(repository, path), subject_ko="이 파일을")
+
+
+def _repository_file_rows(repository: Path, path: Path) -> Iterable[ArtifactRecord]:
+    note_zeroed_start(path)
+    stat_result = path.stat()
+    modified_at = isoformat_from_timestamp(stat_result.st_mtime)
+    blob, sha256 = read_hashed_prefix(path, WMI_SCAN_LIMIT)
+    source_hashes = {"sha256": sha256}
+    occurrences = wmi_repository_string_occurrences(blob)
+    scan_truncated = len(blob) < stat_result.st_size
+    # 클래스 이름이 평문으로 남는 것은 레코드 본문(OBJECTS.DATA)뿐이다.
+    # INDEX.BTR 은 해시된 키, MAPPING*.MAP 은 페이지 번호만 담는다.
+    candidates = (
+        wmi_persistence_candidates(occurrences) if path.suffix.upper() == ".DATA" else []
+    )
+    pivots = wmi_repository_pivots(path, blob, occurrences, candidates, source_hashes=source_hashes)
+    shown = candidates[:WMI_PERSISTENCE_CANDIDATE_LIMIT]
+    yield ArtifactRecord(
+        provider=PROVIDER_NAME,
+        artifact_type="wmi-repository-file",
+        path=str(path.resolve()),
+        supported=True,
+        details=with_system_deep_parser_manifest("wmi", {
+            **source_details(path, "wmi-repository"),
+            "entry_name": path.name,
+            "relative_repository_path": str(path.relative_to(repository)),
+            "size": stat_result.st_size,
+            "modified_at": modified_at,
+            "timestamp": modified_at,
+            "timestamp_source": "wmi_repository_modified_at",
+            "source_hashes": source_hashes,
+            **pivots,
+            "scan_truncated": scan_truncated,
+            "unscanned_bytes": max(0, stat_result.st_size - len(blob)),
+            "persistence_candidate_total": len(candidates),
+            "persistence_candidate_shown": len(shown),
+            "persistence_candidate_limit": WMI_PERSISTENCE_CANDIDATE_LIMIT,
+            "persistence_candidate_truncated": len(candidates) > WMI_PERSISTENCE_CANDIDATE_LIMIT,
+            "persistence_marker_kinds": unique_preserve_order([str(row["marker_kind"]) for row in candidates]),
+            "note": "WMI repository file inventoried with bounded string pivots for persistence review; validate findings with a dedicated WMI repository parser.",
+        }),
+    )
+    for index, candidate in enumerate(shown):
         yield ArtifactRecord(
             provider=PROVIDER_NAME,
-            artifact_type="wmi-repository-file",
+            artifact_type="wmi-persistence-candidate",
             path=str(path.resolve()),
             supported=True,
-            details=with_system_deep_parser_manifest("wmi", {
-                **source_details(path, "wmi-repository"),
-                "entry_name": path.name,
-                "relative_repository_path": str(path.relative_to(repository)),
-                "size": stat_result.st_size,
-                "modified_at": modified_at,
-                "timestamp": modified_at,
-                "timestamp_source": "wmi_repository_modified_at",
-                "source_hashes": source_hashes,
-                **pivots,
-                "scan_truncated": scan_truncated,
-                "unscanned_bytes": max(0, stat_result.st_size - len(blob)),
-                "persistence_candidate_total": len(candidates),
-                "persistence_candidate_shown": len(shown),
-                "persistence_candidate_limit": WMI_PERSISTENCE_CANDIDATE_LIMIT,
-                "persistence_candidate_truncated": len(candidates) > WMI_PERSISTENCE_CANDIDATE_LIMIT,
-                "persistence_marker_kinds": unique_preserve_order([str(row["marker_kind"]) for row in candidates]),
-                "note": "WMI repository file inventoried with bounded string pivots for persistence review; validate findings with a dedicated WMI repository parser.",
-            }),
+            details=wmi_persistence_candidate_details(
+                path,
+                repository,
+                candidate,
+                index=index,
+                source_hashes=source_hashes,
+                modified_at=modified_at,
+                scan_bytes=len(blob),
+                scan_truncated=scan_truncated,
+                total=len(candidates),
+            ),
         )
-        for index, candidate in enumerate(shown):
-            yield ArtifactRecord(
-                provider=PROVIDER_NAME,
-                artifact_type="wmi-persistence-candidate",
-                path=str(path.resolve()),
-                supported=True,
-                details=wmi_persistence_candidate_details(
-                    path,
-                    repository,
-                    candidate,
-                    index=index,
-                    source_hashes=source_hashes,
-                    modified_at=modified_at,
-                    scan_bytes=len(blob),
-                    scan_truncated=scan_truncated,
-                    total=len(candidates),
-                ),
-            )
 
 
 def wmi_persistence_candidate_details(

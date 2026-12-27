@@ -18,6 +18,7 @@ from ..archive_entry import (
     open_zip_archive,
     refusal_reason,
 )
+from ..collector_errors import failed_read_reason, is_empty_file, is_recycle_record
 from ..memory_file import MemoryFile
 from ..models import DocumentCandidate
 from ..pst.mailbox import MailboxItems
@@ -119,9 +120,11 @@ class ArchiveScan:
         try:
             infos = archives.archive(path).infolist()
         except (OSError, ValueError, NotImplementedError, collection_index.ChangedDuringCollectionError) as exc:
+            if is_empty_file(path) or is_recycle_record(path):
+                return
             self.unreadable_count += 1
             if len(self.unreadable) < _UNREADABLE_LISTED:
-                self.unreadable.append({"path": str(path), "reason": f"{exc}"})
+                self.unreadable.append({"path": str(path), "reason": failed_read_reason(path, exc) if isinstance(exc, OSError) else f"{exc}"})
             return
         for info in infos:
             if info.is_dir():

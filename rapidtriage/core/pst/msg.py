@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+import io
 import re
 import struct
 import uuid
@@ -10,12 +11,13 @@ from contextlib import contextmanager
 from functools import cached_property
 from typing import BinaryIO
 
-from ..doc_text.ole import STORAGE, STREAM, OleError, OleFile, OleStream
+from ..doc_text.ole import OLE_SIGNATURE, STORAGE, STREAM, OleError, OleFile, OleStream
 from .errors import (
     ATTACHMENT_UNREADABLE,
     FILE_STRUCTURE,
     NAMED_PROPERTIES,
     TABLE_UNREADABLE,
+    OtherMsgError,
     ProblemLog,
     PstError,
     PstFormatError,
@@ -55,6 +57,7 @@ LISTED_OLE_STREAMS = 50
 # WHY: property ids of this format have 16 bits and an entry has 16 bytes, so a longer list repeats ids.
 MAX_PROPERTY_LIST_BYTES = 2 * 1024 * 1024
 _PROPERTIES, _NAMES = "__properties_version1.0", "__nameid_version1.0"
+_NAME_BYTES = tuple(name.encode("utf-16-le") for name in ("__substg1.0_", "__properties_version1.0"))
 _VALUE = re.compile(r"__substg1\.0_([0-9a-f]{4})([0-9a-f]{4})")
 _RECIPIENT = re.compile(r"__recip_version1\.0_#([0-9a-f]{8})")
 _ATTACHMENT = re.compile(r"__attach_version1\.0_#([0-9a-f]{8})")
@@ -308,6 +311,22 @@ class MsgItem(StoredItem):
         return MsgAttachment(self, name, self._part(storage, f"{self.where} 첨부 0x{number:X}"))
 
 
+def _holds_item_names(source: bytes | BinaryIO) -> bool:
+    """Whether a file that does not open as a compound file begins as one or has the names of Outlook properties anywhere.
+
+    WHY: format: every item keeps them in UTF-16 in its directory, which stays when the first bytes of the file are lost."""
+    stream = io.BytesIO(source) if isinstance(source, bytes) else source
+    stream.seek(0)
+    kept = b""
+    if stream.read(len(OLE_SIGNATURE)) == OLE_SIGNATURE:
+        return True
+    while block := stream.read(1 << 20):
+        if any(name in kept + block for name in _NAME_BYTES):
+            return True
+        kept = block[-64:]
+    return False
+
+
 class MsgFile:
     """An opened .msg or .oft file: its one ``item`` and what of the file is damaged (``problems``)."""
 
@@ -316,6 +335,8 @@ class MsgFile:
         try:
             ole = OleFile(source)
         except OleError as exc:
+            if not _holds_item_names(source):
+                raise OtherMsgError("Outlook 항목 파일(.msg)이 아님: 다른 프로그램이 같은 확장자로 만든 파일") from exc
             raise PstFormatError("Outlook 항목 파일(.msg)이 아님: OLE 복합 문서가 아니거나 머리글이 손상됨") from exc
         root = ole.members()
         if _PROPERTIES not in root and not any(map(_VALUE.fullmatch, root)):

@@ -497,7 +497,7 @@ class DocumentTextTests(unittest.TestCase):
         with tempfile.TemporaryDirectory() as tmp:
             root = Path(tmp)
             (root / "a.hwp").write_bytes(build_hwp(HANGUL))
-            (root / "empty.pdf").write_bytes(b"%PDF-1.4\n1 0 obj << /Type /Page /Contents 2 0 R >> endobj\n2 0 obj << /Length 0 >>\nstream\n\nendstream\nendobj\n")
+            (root / "empty.pdf").write_bytes(b"%PDF-1.4\n1 0 obj << /Type /Page /Contents 2 0 R >> endobj\n2 0 obj << /Length 0 >>\nstream\n\nendstream\nendobj\ntrailer << /Root 1 0 R >>\n%%EOF\n")
             payload = run_docs_search(root, ["계약서"], manifest={"providers": []})
         candidates = {Path(item["path"]).name: item for item in payload["candidates"]}
         self.assertTrue(candidates["a.hwp"]["matched"])

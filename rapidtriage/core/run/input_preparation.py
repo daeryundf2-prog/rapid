@@ -32,6 +32,7 @@ from ..e01 import (
     is_e01_path,
 )
 from ..e01_extract_engine import e01_extract_finished_props
+from ..e01_native import DamagedImageError
 from ..failures import (
     DISK_FULL,
     IMAGE_SPACE_SHORT,
@@ -118,6 +119,19 @@ def image_extract_reporter(progress: RunProgress, *, interval: float = 1.0) -> _
     return _ImageExtractReporter(progress, interval=interval)
 
 
+def _damaged_image_error(exc: BaseException) -> RunModeError | None:
+    """Why the files of an image cannot be listed when its own first places are damaged: no tool is missing then."""
+    cause: BaseException | None = exc
+    while cause is not None:
+        if isinstance(cause, DamagedImageError):
+            return RunModeError(
+                f"{cause} 이 이미지는 처리하지 못했습니다. 증거에 파일이 없다는 뜻이 아닙니다. "
+                "이미지의 해시를 확인하고, 온전한 이미지를 다시 구할 수 있으면 그것으로 처리하세요."
+            )
+        cause = cause.__cause__
+    return None
+
+
 def prepare_run_input_root(
     root: InputRoot | Path,
     *,
@@ -170,6 +184,8 @@ def prepare_run_input_root(
             failure = explain_failure(exc)
             if failure["code"] == DISK_FULL:
                 raise RunModeError(failure_text(failure)) from exc
+            if damaged := _damaged_image_error(exc):
+                raise damaged from exc
             guidance = e01_failure_guidance(str(exc))
             next_actions = "; ".join(str(item) for item in guidance.get("next_actions") or [])
             raise RunModeError(
@@ -196,7 +212,7 @@ def prepare_run_input_root(
                 on_progress=on_extract_progress,
             )
         except DiskImageExtractionError as exc:
-            raise RunModeError(str(exc)) from exc
+            raise _damaged_image_error(exc) or RunModeError(str(exc)) from exc
         return InputRoot(source_path=str(root_path), root_path=result.extract_dir, kind="disk-image-derived"), result
     if is_archive_image_path(root_path):
         try:
@@ -208,6 +224,6 @@ def prepare_run_input_root(
         try:
             result = extract_virtual_disk_to_directory(root_path, output_dir / "_virtual_disk")
         except VirtualDiskExtractionError as exc:
-            raise RunModeError(str(exc)) from exc
+            raise _damaged_image_error(exc) or RunModeError(str(exc)) from exc
         return InputRoot(source_path=str(root_path), root_path=result.extract_dir, kind="disk-image-derived"), result
     return resolve_input_root(root_path, kind=input_kind), None

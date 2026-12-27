@@ -3,6 +3,7 @@ from __future__ import annotations
 import gc
 import hashlib
 import json
+import os
 import shutil
 import sqlite3
 import stat
@@ -25,6 +26,7 @@ from .sqlite_salvage import (
     lost_row_pages,
     readable_copy,
 )
+from .unread_evidence import note_unknown_start, note_unread
 
 
 class SqliteSnapshotError(sqlite3.OperationalError):
@@ -215,10 +217,10 @@ def _without_damage(
     try:
         notes = readable_copy(working, options, readable)
         copy = _open_copy(readable, "mode=ro&immutable=1", recursive_views=recursive_views)
-    except (sqlite3.Error, OSError) as exc:
+    except (sqlite3.Error, OSError):
         sink(
             source,
-            f"SQLite DB가 손상됐는데 읽히는 행만 따로 모으지 못했습니다({type(exc).__name__}: {exc}). 손상된 곳에서 읽기가 멈춰 "
+            "SQLite DB가 손상됐는데 읽히는 행만 따로 모으지 못했습니다. 손상된 곳에서 읽기가 멈춰 "
             "그 뒤의 기록이 빠졌을 수 있습니다. 원본을 다시 확보할 수 있는지 확인하세요.",
         )
         return connection
@@ -325,6 +327,10 @@ def open_sqlite_snapshot(
                         digest = compute_sha256(destination)
                     if digest != before[kind]["sha256"]:
                         raise SqliteSourceChangedError(f"SQLite working copy hash mismatch: {paths[kind]}")
+            with working.open("rb") as copied:
+                # WHY: format: every SQLite database begins with this text; an encrypted or damaged one does not.
+                if copied.read(16) not in (b"SQLite format 3\0", b""):
+                    note_unknown_start(path)
             after = {kind: _fingerprint(source) for kind, source in paths.items()}
             outcome: JournalOutcome | None = None
             if journal["hot"]:
@@ -382,6 +388,8 @@ def open_sqlite_snapshot(
     except collection_index.ChangedDuringCollectionError as exc:
         raise SqliteSourceChangedError(f"SQLite source changed during collection: {path}") from exc
     except OSError as exc:
+        if exc.filename in (None, *map(os.fspath, paths.values())):
+            note_unread(exc.filename or path, exc)
         raise SqliteSnapshotError(f"SQLite snapshot filesystem failure: {exc}") from exc
 
 

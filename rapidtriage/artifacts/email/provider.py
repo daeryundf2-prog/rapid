@@ -3,12 +3,14 @@
 from __future__ import annotations
 
 import os
+from collections import Counter
 from collections.abc import Callable, Iterable
 from functools import lru_cache
 from pathlib import Path
 
+from ...core.collector_errors import is_empty_file, is_recycle_record
 from ...core.models import ArtifactRecord
-from .._coverage import isolated_rows
+from .._coverage import cut_source_rows, incomplete_mail_note, isolated_rows
 from .._shared import hashed_source_or_refusal
 from .._walk import iter_evidence_paths
 from ..cloud.constants import (
@@ -30,7 +32,7 @@ from ..email_clients import (
     client_mail_path_filter,
     is_extensionless_mbox,
 )
-from ..email_pst import collect_ics_file, damage_text
+from ..email_pst import collect_ics_file, damage_text, real_damage
 from .archives import collect_zip_mail
 from .constants import CONTAINER_SCAN_LIMIT, EMAIL_SUFFIXES, PROVIDER_NAME
 from .sources import (
@@ -67,7 +69,10 @@ class EmailArtifactsProvider:
         damaged: list[str] = []
         undecoded_msg: list[str] = []
         damaged_msg: list[str] = []
+        incomplete: Counter[str] = Counter()
         for path in sorted(iter_evidence_paths(root, "*"), key=lambda item: str(item).lower()):
+            if is_recycle_record(path):
+                continue
             if path.suffix.lower() == ".eml" and client_owner(path) in (WINDOWS_MAIL, WINDOWS_LIVE_MAIL):
                 if consumed is None:
                     consumed = client_consumed_eml_paths(root)
@@ -76,17 +81,38 @@ class EmailArtifactsProvider:
             for record in isolated_rows(
                 self.name, path, lambda path=path: self._file_rows(root, path, client_owner, in_cloud_export), subject_ko="메일 파일을"
             ):
+                lost = ""
+                if record.details.get("message_incomplete") and record.artifact_type == "email-message":
+                    incomplete[record.path] += 1
+                elif record.artifact_type == "collection-error" and record.details.get("names_incomplete_mail"):
+                    # WHY: provenance: the row that names a cut mailbox stands for its last message.
+                    incomplete[record.path] -= 1
                 if record.artifact_type == "email-container-inventory":
                     if record.details["status"] != "normalized":
+                        if is_empty_file(path):
+                            yield record
+                            continue
                         undecoded.append(f"{path.name}: {record.details['reason']}")
+                        # WHY: provenance: a mailbox inside a ZIP is only listed, so that it was not opened is no sign of damage.
+                        if path.stat().st_size and not record.details.get("archive_entry_name"):
+                            lost = "메일함으로 열리지 않아 메일이 결과에 없습니다"
                     elif record.details.get("damage_counts"):
                         damaged.append(f"{path.name}: {damage_text(record.details['damage_counts'])}")
+                        lost = damage_text(real_damage(record.details["damage_counts"]))
+                        lost = lost and f"잘렸거나 손상되어 메일이나 첨부가 결과에 없거나 일부만 있습니다({lost})"
                 elif record.details.get("native_read_error"):
                     undecoded_msg.append(f"{path.name}: {record.details['native_read_error']}")
                 elif record.details.get("recovery_method") == "native-msg-reader" and record.details.get("damage_counts"):
                     damaged_msg.append(f"{Path(record.path).name}: {damage_text(record.details['damage_counts'])}")
+                    lost = damage_text(real_damage(record.details["damage_counts"]))
+                    lost = lost and f"잘렸거나 손상되어 메일이나 첨부가 결과에 없거나 일부만 있습니다({lost})"
                 yield record
-        self.collection_notes = _container_notes(undecoded, damaged, undecoded_msg, damaged_msg)
+                if lost:
+                    yield from cut_source_rows(self.name, path, f"{Path(record.path).name} 파일이 {lost}.")
+        self.collection_notes = [
+            *_container_notes(undecoded, damaged, undecoded_msg, damaged_msg),
+            *(incomplete_mail_note(Path(path), count) for path, count in incomplete.items() if count > 0),
+        ]
 
     def _file_rows(
         self, root: Path, path: Path, client_owner: Callable[[Path], str], in_cloud_export: Callable[[Path], bool]

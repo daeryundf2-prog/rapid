@@ -285,7 +285,7 @@ def apply_plan_to_steps(step_rows: list[dict[str, object]], plan: Mapping[str, o
         who = f" ({requested_by.get('actor')}, {requested_by.get('at') or ''})" if requested_by else ""
         label = PLAN_STATUS_LABELS.get(status, status)
         rows = int(task.get("artifact_count") or 0)
-        detail = f" · 남은 행 {rows:,}" if status == "partial" else ""
+        detail = f" · 읽은 기록 {rows:,}건" if status == "partial" else ""
         row["status"] = status
         row["plan_reason"] = str(task.get("reason") or "")
         row["requested_by"] = dict(requested_by) if requested_by else None

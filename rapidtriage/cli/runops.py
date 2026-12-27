@@ -25,6 +25,7 @@ from ..core.audit import audit_path_for, write_audit_record
 from ..core.collection_index import scratch_outside
 from ..core.docs import write_result
 from ..core.doctor import format_doctor_text, run_doctor
+from ..core.evidence_display import EvidenceDisplay
 from ..core.failures import (
     UNKNOWN,
     explain_failure,
@@ -36,6 +37,7 @@ from ..core.input_root import resolve_input_root
 from ..core.jobs import default_run_output_dir
 from ..core.jobs.output_dirs import earlier_results_dir
 from ..core.keyword_packs import keyword_pack_library_assessment, list_keyword_packs
+from ..core.report_disclosures import collect_disclosures, unopened_folder_lines
 from ..core.report_text import TEXT_STATUS_LABELS, counts_text, step_label
 from ..core.review_carryover import CARRYOVER_FILE_NAME, carry_review_decisions
 from ..core.rules import RuleConfigError, load_rule_set
@@ -58,7 +60,7 @@ from ..core.run.plan import (
     unfinished_tasks,
 )
 from ..core.run.progress import active_run_progress, load_run_progress_view
-from ..core.run_report import PLAN_OUTCOME_TEXT, document_index_counts
+from ..core.run_report import PLAN_OUTCOME_TEXT, document_index_counts, run_outcome
 from ..core.worker import RustWorkerClient, WorkerError
 from .helpers import (
     eventlog_collector_options,
@@ -659,6 +661,10 @@ def _report_run_result(payload: Mapping[str, object], replay_of: Mapping[str, ob
         print(f"처리 결과: {PLAN_OUTCOME_TEXT.get(outcome, outcome)} (처리 계획: {payload['outputs'].get('plan')})")
     if outcome not in {"complete", "cancelled"}:
         print(failure_text(partial_result_failure(unfinished_tasks(plan))))
+    if outcome == "complete" and (disclosures := collect_disclosures(payload)).lack_evidence:
+        print(f"처리 결과: {run_outcome(payload, disclosures)}")
+    for line in unopened_folder_lines(payload.get("disclosures") or {}, EvidenceDisplay.for_run(payload)):
+        print(line)
     stuck = [item for item in plan.get("stuck_providers") or [] if isinstance(item, Mapping)]
     if stuck:
         print(

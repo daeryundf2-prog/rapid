@@ -5,7 +5,7 @@ from __future__ import annotations
 import re
 
 PROVIDER_NAME = "generic-documents"
-PARSER_VERSION = "generic-documents-v6"
+PARSER_VERSION = "generic-documents-v7"
 STICKY_NOTE_ROW_LIMIT = 5000
 STICKY_NOTE_RECOVERY_SCAN_BYTES = 8 * 1024 * 1024
 STICKY_NOTE_RECOVERY_LIMIT = 40

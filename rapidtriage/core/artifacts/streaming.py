@@ -302,6 +302,7 @@ def stream_artifact_collection(
             raw_path.write_text("", encoding="utf-8", errors="backslashreplace")
         elif unwritten is not None:
             tally.take_back(unwritten)
+        tally.coverage.stopped(parser_errors[-1])
     except BaseException:
         # Not an isolated provider failure (e.g. interpreter shutdown): stop
         # the provider thread and leave no temporary file behind.

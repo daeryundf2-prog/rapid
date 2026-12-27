@@ -5,9 +5,9 @@ behind, and until now a ``parser_errors`` entry carried only the exception name
 and its message, so the 분석관 could not tell them apart:
 
 ``locked``
-    Windows itself holds the file (registry hives, ``Windows.edb``, EVTX files
-    in use). Re-running changes nothing — the file has to be read from a volume
-    shadow copy.
+    Another program or Windows itself holds the file (registry hives,
+    ``Windows.edb``, EVTX files in use). It can be read once that program is
+    closed, or from a volume shadow copy.
 ``permission``
     The ACL keeps the process out (another user's profile, ``Prefetch``).
     Re-running elevated works.
@@ -19,6 +19,9 @@ and its message, so the 분석관 could not tell them apart:
     closed pipe).
 ``corrupt``
     The bytes are not what the parser expects; a retry yields the same error.
+``source-cut``
+    The file ends early or a part of it is damaged: what was in that part is in
+    no result. A retry yields the same.
 ``unknown``
     Anything else — a bug in the collector, usually.
 
@@ -36,12 +39,18 @@ import builtins
 import errno
 import gzip
 import lzma
+import os
+import re
 import sqlite3
 import struct
+import sys
 import tarfile
 import zipfile
 import zlib
 from collections.abc import Iterable, Mapping
+
+if sys.platform == "win32":
+    import _winapi
 
 REASON_LOCKED = "locked"
 REASON_PERMISSION = "permission"
@@ -49,24 +58,29 @@ REASON_BUSY = "busy"
 REASON_IO = "io"
 REASON_CORRUPT = "corrupt"
 REASON_PARTLY_READ = "sqlite-read-in-part"
+REASON_CUT = "source-cut"
 REASON_UNKNOWN = "unknown"
 
 #: Every reason code, in triage order (what the analyst can act on first).
-PARSER_ERROR_REASONS = (REASON_LOCKED, REASON_PERMISSION, REASON_BUSY, REASON_IO, REASON_CORRUPT, REASON_PARTLY_READ, REASON_UNKNOWN)
+PARSER_ERROR_REASONS = (REASON_LOCKED, REASON_PERMISSION, REASON_BUSY, REASON_IO, REASON_CORRUPT, REASON_CUT, REASON_PARTLY_READ, REASON_UNKNOWN)
+
+UNREAD_REASONS = frozenset({REASON_LOCKED, REASON_PERMISSION, REASON_IO})
+"""The file itself could not be read, whatever its content is."""
 
 REASON_LABELS_KO = {
-    REASON_LOCKED: "윈도우가 잠근 파일 (섀도 복사본 필요)",
+    REASON_LOCKED: "다른 프로그램이나 Windows가 쓰고 있어 열지 못한 파일",
     REASON_PERMISSION: "권한 부족 (권한 상승 후 재수집)",
     REASON_BUSY: "다른 연결이 데이터베이스를 잠금 (잠금이 풀린 뒤 재수집)",
     REASON_IO: "입출력 오류",
     REASON_CORRUPT: "파일 손상·형식 불일치",
+    REASON_CUT: "잘렸거나 일부가 손상되어 기록이 빠진 파일",
     REASON_PARTLY_READ: "기록은 읽었지만 손상되었거나 저장이 끝나지 않은 흔적이 있는 DB",
     REASON_UNKNOWN: "원인 미상",
 }
 
 #: The one next action a locked artifact needs; the analyst reads it in the run
 #: summary instead of re-running the same collection and getting the same error.
-LOCKED_NEXT_ACTION_KO = "윈도우가 사용 중인 파일입니다. 볼륨 섀도 복사본(VSS)에서 읽어야 합니다."
+LOCKED_NEXT_ACTION_KO = "다른 프로그램이나 Windows가 쓰고 있는 파일입니다. 그 프로그램을 닫고 다시 처리하거나 볼륨 섀도 복사본(VSS)에서 읽어야 합니다."
 
 NEXT_ACTIONS_KO = {REASON_LOCKED: LOCKED_NEXT_ACTION_KO}
 
@@ -74,6 +88,7 @@ NEXT_ACTIONS_KO = {REASON_LOCKED: LOCKED_NEXT_ACTION_KO}
 # ERROR_USER_MAPPED_FILE: the file exists and is readable in principle, another
 # handle holds it.
 _LOCKED_WINERRORS = frozenset({32, 33, 170, 1224})
+_SHARE_ALL = 7
 # ERROR_ACCESS_DENIED / ERROR_PRIVILEGE_NOT_HELD / ERROR_LOGON_FAILURE.
 _PERMISSION_WINERRORS = frozenset({5, 1314, 1326})
 # ERROR_FILE_CORRUPT / ERROR_DISK_CORRUPT / ERROR_INVALID_EA_HANDLE(registry).
@@ -137,8 +152,27 @@ def _reason_from_codes(*, winerror: int | None, sqlite_code: int | None, number:
     return None
 
 
+def held_by_another_program(path: str | os.PathLike[str], exc: BaseException) -> bool:
+    """Whether ``exc`` says that Windows refused ``path`` because another program has it open, or has a part of it locked.
+
+    WHY: format: ``open`` maps a sharing violation (Win32 32) and a denied access (Win32 5) to the same errno 13."""
+    if sys.platform != "win32" or not isinstance(exc, PermissionError):
+        return False
+    if exc.winerror is not None:
+        return exc.winerror in _LOCKED_WINERRORS
+    try:
+        handle = _winapi.CreateFile(os.fspath(path), _winapi.GENERIC_READ, _SHARE_ALL, 0, _winapi.OPEN_EXISTING, 0, 0)
+    except OSError as refused:
+        return refused.winerror in _LOCKED_WINERRORS
+    _winapi.CloseHandle(handle)
+    # WHY: format: Windows decides on the permission when a file is opened, so a read that is refused later meets a lock.
+    return exc.filename is None
+
+
 def classify_collector_error(exc: BaseException) -> str:
     """Reason code for an exception that ended (part of) a collection."""
+    if isinstance(getattr(exc, "filename", None), str) and held_by_another_program(exc.filename, exc):  # type: ignore[attr-defined]
+        return REASON_LOCKED
     coded = _reason_from_codes(
         winerror=_int_code(getattr(exc, "winerror", None)),
         sqlite_code=_int_code(getattr(exc, "sqlite_errorcode", None)) if isinstance(exc, sqlite3.Error) else None,
@@ -189,6 +223,76 @@ def classify_row_parser_error(details: Mapping[str, object]) -> str:
     if isinstance(error_type, type) and issubclass(error_type, OSError):
         return classify_collector_error(error_type())
     return REASON_CORRUPT
+
+
+def is_empty_file(path: str | os.PathLike[str]) -> bool:
+    """Whether the evidence file holds no byte, so that nothing of it can be lost."""
+    try:
+        return not os.path.getsize(path) and not has_only_a_log(path)
+    except OSError:
+        return False
+
+
+_RECYCLED = re.compile(r"(?:\d+-)?\$i[0-9a-z]{6}(?:\.|$)", re.IGNORECASE)
+
+
+def is_recycle_record(path: str | os.PathLike[str]) -> bool:
+    """WHY: format: the record that Windows keeps of a file in the recycle bin has the extension of that file and is binary: it
+    begins with the version 1 or 2 in eight bytes. A file of the examined user can have such a name too,
+    also in a recycled folder."""
+    if _RECYCLED.match(os.path.basename(path)) is None:
+        return False
+    if os.path.dirname(path).lower().replace("\\", "/").split("/")[-2:-1] == ["$recycle.bin"]:
+        return True
+    try:
+        with open(path, "rb") as stream:
+            return stream.read(8) in (b"\1" + bytes(7), b"\2" + bytes(7))
+    except OSError:
+        return False
+
+
+def has_only_a_log(path: str | os.PathLike[str]) -> bool:
+    """WHY: format: SQLite writes new records to the ``-wal`` file first; beside an empty database they are all there is."""
+    try:
+        return not os.path.getsize(path) and os.path.getsize(f"{os.fspath(path)}-wal") > 0
+    except OSError:
+        return False
+
+
+def failed_read_reason(path: str | os.PathLike[str], exc: BaseException) -> str:
+    """What is recorded for a file that could not be read; :func:`read_failure_text` words it for the examiner."""
+    return "다른 프로그램이나 Windows가 쓰고 있어 열지 못함" if held_by_another_program(path, exc) else f"{type(exc).__name__}: {exc}"
+
+
+_SYSTEM_ERROR = re.compile(r"\[(Errno|WinError) (\d+)\]")
+
+
+def read_failure_text(recorded: str) -> str:
+    """Korean words for a failed read that was recorded as ``ExceptionName: message`` or as the system's own
+    ``[Errno 13] ...``; a Korean reason stays as it is."""
+    name, separator, message = recorded.partition(": ")
+    failure = getattr(builtins, name, None)
+    if system := _SYSTEM_ERROR.match(recorded):
+        failure = type(OSError(int(system[2]), "")) if system[1] == "Errno" else OSError
+        locked = system[1] == "WinError" and int(system[2]) in _LOCKED_WINERRORS
+        if locked or system[1] == "WinError" and int(system[2]) in _PERMISSION_WINERRORS:
+            failure = PermissionError
+    if isinstance(failure, type) and issubclass(failure, PermissionError):
+        return "열 권한이 없거나 다른 프로그램이 쓰는 중"
+    if isinstance(failure, type) and issubclass(failure, OSError):
+        return "읽는 중 입출력 오류"
+    text = message if separator and name.isidentifier() and name.isascii() else recorded
+    if any("가" <= char <= "힣" for char in text):
+        return text
+    return "손상되었거나 형식이 맞지 않음"
+
+
+_EXCEPTION = re.compile(r" ?\([A-Z]\w*(?:Error|Exception|File)(?:: .*?)?\)(?=[.,; ]|$)|[,:] [A-Z]\w*(?:Error|Exception)\b(?=[.,;)]|$)")
+
+
+def without_exception(text: str) -> str:
+    """``text`` without the exception that a collector put in brackets; the stored record keeps it."""
+    return _EXCEPTION.sub("", text)
 
 
 def _in_triage_order(counts: Mapping[str, int]) -> dict[str, int]:
@@ -251,6 +355,8 @@ def collector_error_entry(exc: BaseException, *, kind: str, collector_name: str)
         "message": str(exc),
         "reason": reason,
     }
+    if isinstance(filename := getattr(exc, "filename", None), str) and filename:
+        entry["path"] = filename
     action = NEXT_ACTIONS_KO.get(reason)
     if action:
         entry["next_action"] = action

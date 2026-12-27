@@ -13,6 +13,7 @@ from . import collection_index
 from .forensic_accuracy import build_accuracy_gate
 from .provider_progress import raise_if_stage_cancelled
 from .stream_digest import update_digests
+from .unread_evidence import note_unread
 from .validation_state import move_unrecorded_slots
 
 HASH_ALGORITHMS = ("md5", "sha1", "sha256")
@@ -88,6 +89,16 @@ def read_hashed_bytes(path: Path, *, max_bytes: int | None = None) -> tuple[byte
     return data, hashlib.sha256(data).hexdigest()
 
 
+def read_hashed_prefix(path: Path, max_bytes: int) -> tuple[bytes, str]:
+    """The first ``max_bytes`` of the evidence file and the SHA-256 of the whole file, from one read."""
+    digest = hashlib.sha256()
+    with collection_index.open_content(path) as stream:
+        data = stream.read(max_bytes)
+        digest.update(data)
+        update_digests(stream, digest, before_update=raise_if_stage_cancelled)
+    return data, digest.hexdigest()
+
+
 def compute_hashes_fresh(path: Path, *, algorithms: tuple[str, ...] = HASH_ALGORITHMS) -> dict[str, str]:
     """Hash file bytes directly, bypassing the metadata-keyed cache.
 
@@ -97,8 +108,12 @@ def compute_hashes_fresh(path: Path, *, algorithms: tuple[str, ...] = HASH_ALGOR
     using :func:`compute_hashes_cached`.
     """
     resolved = path.expanduser().resolve()
-    with resolved.open("rb") as handle:
-        return hash_stream(handle, algorithms)
+    try:
+        with resolved.open("rb") as handle:
+            return hash_stream(handle, algorithms)
+    except OSError as exc:
+        note_unread(resolved, exc)
+        raise
 
 
 def hash_stream(handle, algorithms: tuple[str, ...] = HASH_ALGORITHMS) -> dict[str, str]:

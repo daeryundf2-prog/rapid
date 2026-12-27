@@ -10,6 +10,7 @@ from pathlib import Path
 from ....core.audit import compute_sha256
 from ....core.filetime import UNDECLARED_WALL_CLOCK_TIMEZONE
 from ....core.models import ArtifactRecord
+from ....core.unread_evidence import note_zeroed_start
 from ..._shared import mapping_field
 from ..._walk import sorted_evidence_files
 from ..common import isoformat_from_timestamp
@@ -29,6 +30,7 @@ def collect_setupapi_usb_artifacts(root: Path) -> Iterable[ArtifactRecord]:
     for path in sorted_evidence_files(root):
         if path.name.lower() != "setupapi.dev.log":
             continue
+        note_zeroed_start(path)
         stat_result = path.stat()
         scanned = [0]
         entries = parse_setupapi_usb_entries(path, scanned)

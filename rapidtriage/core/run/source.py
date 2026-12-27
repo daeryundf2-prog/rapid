@@ -16,13 +16,14 @@ from ..e01 import (
     build_e01_operator_runbook,
     build_image_stage_control_contract,
 )
+from ..e01.damage_warnings import container_damage_notes, unchecked_damage_notes
 from ..input_root import InputRoot
 from ..virtual_disk import (
     VirtualDiskExtractionResult,
     build_virtual_disk_integrated_workflow_manifest,
 )
 from ..vsc import build_vsc_image_workflow_handoff
-from .plan import REASON_FILE_LIMIT, REASON_NO_SPACE
+from .plan import REASON_DAMAGED_IMAGE, REASON_FILE_LIMIT, REASON_NO_SPACE
 
 __all__ = [
     "build_completed_e01_workflow_status",
@@ -42,11 +43,18 @@ def files_left_out(image_result: object) -> int:
 
 
 def extraction_left_out(image_result: object) -> str | None:
-    """Why files of the image are missing from its extracted copy, ``None`` when the copy is whole."""
+    """Why files of the image, or parts of them, are missing from its extracted copy, ``None`` when the copy is whole."""
     stats = _extraction_stats(image_result)
     if stats.get("disk_space_skips"):
         return REASON_NO_SPACE
-    return REASON_FILE_LIMIT if stats.get("truncated") else None
+    if stats.get("truncated"):
+        return REASON_FILE_LIMIT
+    damage = _container_damage(image_result)
+    return REASON_DAMAGED_IMAGE if damage.get("damaged_sector_count") or damage.get("acquisition_error_sector_count") else None
+
+
+def _container_damage(image_result: object) -> Mapping[str, object]:
+    return (getattr(image_result, "recovered_root_manifest", None) or {}).get("container_damage") or {}
 
 
 def build_run_source_record(
@@ -168,7 +176,11 @@ def build_run_source_record(
         "command_history_count": len(image_result.command_history),
         "source_integrity": image_result.source_integrity,
         "extraction_left_out": files_left_out(image_result),
-        "extraction_notes": list((image_result.recovered_root_manifest or {}).get("extraction_notes_ko") or ()),
+        "damage_notes": container_damage_notes(_container_damage(image_result)),
+        "extraction_notes": [
+            *unchecked_damage_notes(_container_damage(image_result)),
+            *((image_result.recovered_root_manifest or {}).get("extraction_notes_ko") or ()),
+        ],
         "extraction_reading_notes": list((image_result.recovered_root_manifest or {}).get("extraction_reading_notes_ko") or ()),
         "recovered_root_manifest": image_result.recovered_root_manifest,
         "resume_status": image_result.resume_status,

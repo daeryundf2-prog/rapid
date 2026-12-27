@@ -9,6 +9,7 @@ from itertools import chain
 from pathlib import Path
 
 from ....core.models import ArtifactRecord
+from ..._coverage import cut_source_rows
 from ..._shared import (
     hashed_source_or_refusal,
     stable_json_sha256_lossy,
@@ -36,10 +37,14 @@ from .hive import (
     parse_registry_hive_header,
 )
 from .hive_rows import (
+    IN_LOG,
     NativeHiveRowContext,
     build_native_key_tree_record,
     build_registry_hive_record,
     build_registry_hive_strings_record,
+    damaged_hive_text,
+    hive_state,
+    incomplete_hive_text,
     registry_hive_completeness,
     registry_hive_coverage,
 )
@@ -130,6 +135,8 @@ def collect_registry_hive(
         metadata = parse_registry_hive_header(source.read())
         metadata["transaction_log_evidence"] = registry_transaction_log_evidence(path, hive_metadata=metadata)
         yield build_registry_hive_record(path, stat_result.st_size, metadata, source.hashes)
+        if stat_result.st_size:
+            yield from cut_source_rows(PROVIDER_NAME, path, damaged_hive_text(path))
         return
     try:
         source_hashes = {"sha256": hashlib.sha256(hive._data).hexdigest()}
@@ -244,7 +251,15 @@ def collect_registry_hive(
         record.details["native_header"] = {
             key: value for key, value in metadata.items() if key not in {"native_walk"}
         }
+        state = hive_state(hive, completeness, transaction_log_evidence)
+        if state == IN_LOG:
+            record.details["transaction_log_disclosure"] = incomplete_hive_text(path, completeness, state)
+            record.details["transaction_log_disclosure_status"] = state
+        elif state:
+            record.details["hive_incomplete"] = True
         yield record
+        if state and state != IN_LOG:
+            yield from cut_source_rows(PROVIDER_NAME, path, incomplete_hive_text(path, completeness, state))
     finally:
         hive.close()
 
@@ -277,8 +292,7 @@ def _hive_strings_record(
     if not strings:
         return None
     record = build_registry_hive_strings_record(path, strings, metadata, source_hashes)
-    record.details["scan_truncated"] = file_size > MAX_HIVE_STRING_SCAN_BYTES
-    record.details["string_limit_reached"] = len(strings) >= MAX_HIVE_STRINGS
+    record.details["string_limit_reached"] = file_size > MAX_HIVE_STRING_SCAN_BYTES or len(strings) >= MAX_HIVE_STRINGS
     record.details["string_limit"] = MAX_HIVE_STRINGS
     record.details["cap_disclosure"] = (
         f"문자열 스캔은 앞 {MAX_HIVE_STRING_SCAN_BYTES // (1024 * 1024)}MB·최대 {MAX_HIVE_STRINGS}개로 제한된 "

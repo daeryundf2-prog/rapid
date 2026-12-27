@@ -4,6 +4,7 @@ from __future__ import annotations
 
 import ctypes
 import datetime as dt
+import errno
 import hashlib
 import os
 import time
@@ -12,6 +13,7 @@ from functools import cache
 from itertools import chain
 from pathlib import Path
 
+from ....core.collector_errors import REASON_IO
 from ....core.content_signatures import WINDOWS_PE_KIND
 from ....core.extraction_failures import (
     ADS_SOURCE_ID,
@@ -20,6 +22,7 @@ from ....core.extraction_failures import (
     iter_recovered_ads_rows,
 )
 from ....core.models import ArtifactRecord
+from ....core.unread_evidence import note_unread
 from ..._shared import mapping_field
 from ..._walk import iter_evidence_paths, sorted_evidence_files
 from .constants import PARSER_VERSION, PROVIDER_NAME
@@ -372,8 +375,13 @@ def collect_native_ads_stream_artifacts(root: Path) -> Iterable[ArtifactRecord]:
             streams = named_streams(host_path)
         except FileNotFoundError:
             continue
-        except OSError:
-            unreadable.append(str(host_path))
+        except OSError as exc:
+            if exc.errno in (errno.EACCES, errno.EPERM):
+                # WHY: provenance: the refusal is about the file itself, which is named as one that could not be read.
+                if not host_path.is_dir():
+                    note_unread(host_path, exc)
+            else:
+                unreadable.append(str(host_path))
             continue
         for stream_name, length in streams:
             stream_key = (str(host_path.resolve()), stream_name)
@@ -400,6 +408,10 @@ def _incomplete_scan_record(root: Path, reason: str, examined: int, unreadable: 
             "examined_path_count": examined,
             "unreadable_path_count": len(unreadable),
             "unreadable_path_samples": unreadable[:25],
+            "reason_code": REASON_IO,
+            "reason_ko": f"파일 {len(unreadable):,}개의 대체 데이터 스트림 목록을 읽지 못했습니다. 그 파일에 숨은 스트림이 없다고 판단하지 마세요."
+            if unreadable
+            else f"대체 데이터 스트림 찾기를 시간 상한에서 멈춰 파일 {examined:,}개까지만 확인했습니다.",
         },
     )
 

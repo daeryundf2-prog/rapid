@@ -13,7 +13,7 @@ from pathlib import Path
 from ... import collection_index
 from ...disk_image import discover_split_image_parts, is_raw_image_path
 from ...e01 import discover_e01_segments, is_e01_path
-from ...link_safe_walk import info_is_link
+from ...link_safe_walk import info_is_link, unopened_below
 from ...local_paths import one_spelling
 from ...provider_progress import (
     StageCancelled,
@@ -97,7 +97,7 @@ def build_run_input_fingerprint(
     digest together with ``evidence_identity``. A later ``--resume`` reuses
     outputs only when this fingerprint proves the same evidence bytes
     (``fingerprint_reuse_blockers``): files above the hash cap, unreadable
-    files and a truncated scan leave the source identity unproven. A cancelled
+    files, folders that cannot be opened and a truncated scan leave the source identity unproven. A cancelled
     stage ends as such a truncated scan of the files hashed so far.
 
     The input of an image run is this tool's own copy of the image. Its bytes follow from the image
@@ -215,6 +215,7 @@ def build_run_input_fingerprint(
             "truncated": truncated,
             "listed_only_file_count": listed_only,
             "image_copy_listing_complete": listing_complete,
+            "unopened_folder_count": unopened_below(root),
             "content_hash_max_bytes": effective_max_content_hash_bytes,
             "content_hashed_file_count": hash_counts["hashed"],
             "content_hash_skipped_file_count": hash_counts["skipped"],

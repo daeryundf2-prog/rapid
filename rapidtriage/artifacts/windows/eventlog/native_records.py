@@ -13,6 +13,7 @@ from pathlib import Path
 from typing import NamedTuple
 
 from ....core.models import ArtifactRecord
+from ....core.unread_evidence import note_damaged_start
 from ..._shared import (
     counter_items,
     file_hashes,
@@ -73,6 +74,7 @@ from .evtx_regions import (
     EvtxRecordSlot,
     NativeEvtxRecordCandidate,
     blob_startswith,
+    evtx_chunk_record_count,
     iter_evtx_chunk_record_slots,
     iter_evtx_record_candidates,
     iter_native_evtx_regions,
@@ -159,6 +161,7 @@ def collect_native_evtx_events(
     try:
         with open_evtx_binary_view(path) as blob:
             if not blob_startswith(blob, EVTX_FILE_SIGNATURE):
+                note_damaged_start(path)
                 return
             source_hashes = file_hashes(path)
             file_header = native_evtx_file_header(blob)
@@ -251,12 +254,22 @@ def _native_chunk_rows(
         if native_decoder is not None
         else EvtxChunkDecoder(chunk)
     )
+    live_records = 0
+    undecoded_before = context.counters.get("decode_error_count", 0)
     for slot in iter_evtx_chunk_record_slots(chunk, active=active):
+        live_records += slot.state == EVTX_RECORD_STATE_LIVE
         record = _native_slot_row(
             context, slot, chunk=chunk, chunk_offset=chunk_offset, chunk_header=chunk_header, decoder=decoder
         )
         if record is not None:
             yield record
+    if active:
+        context.bump("missing_record_count", max(0, evtx_chunk_record_count(chunk_header) - live_records))
+        # WHY: format: the header of a chunk holds the CRC32 of its records; a cut chunk is counted as such above.
+        if len(chunk) == EVTX_CHUNK_SIZE and chunk_header["events_checksum"] not in (0, chunk_header["computed_records_crc32"]):
+            context.bump("damaged_chunk_count")
+            context.bump("damaged_chunk_record_count", live_records)
+            context.bump("undecoded_damaged_record_count", context.counters.get("decode_error_count", 0) - undecoded_before)
     context.bump("template_parse_count", decoder.template_parse_count)
     if isinstance(decoder, NativeEvtxChunkDecoder) and decoder.used_python:
         count_python_fallback(context.counters, decoder, chunk_index=chunk_index, chunk_offset=chunk_offset)

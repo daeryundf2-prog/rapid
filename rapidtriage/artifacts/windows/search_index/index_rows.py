@@ -27,7 +27,7 @@ from .file_items import (
 from .mail_items import MAIL_PROPERTIES, RECOVERY_METHOD, is_mail_item, mail_index_rows
 from .property_store import IndexItem, IndexReadStatus, read_db_items, read_edb_items
 
-ROWS_PARSER_VERSION = "windows-search-index-rows-v3"
+ROWS_PARSER_VERSION = "windows-search-index-rows-v4"
 # WHY: the evidence itself lists a file it still holds, so those rows may not crowd out the missing files.
 PRESENT_FILE_LIMIT = 50_000
 _MAIL, _FILE, _PRESENT_FILE, _PAGE, _NOTE = "mail", "file", "present_file", "page", "note"
@@ -125,7 +125,7 @@ def _summary(
     status.limitations.extend(
         f"{_KIND_KO[kind]} 항목 {count:,}개는 상한에 걸려 행으로 만들지 않음" for kind, count in selection.left_out.items()
     )
-    unsound = status.unreadable_pages or status.damaged_pages or status.suspect_pages
+    unsound = status.unreadable_pages or status.cut_pages or status.damaged_pages or status.suspect_pages
     lost = unsound or status.unreadable_items or status.unreadable_values or status.limitations
     return {
         "status": "error" if status.error else "partial" if lost else "read",
@@ -143,6 +143,7 @@ def _summary(
         "items_over_limit": dict(selection.left_out),
         "unreadable_items": status.unreadable_items,
         "unreadable_pages": status.unreadable_pages,
+        "cut_pages": status.cut_pages,
         "damaged_pages": status.damaged_pages,
         "unchecked_pages": status.unchecked_pages,
         "unreadable_values": dict(status.unreadable_values),
@@ -176,7 +177,7 @@ def search_index_notes(path: Path, summary: Mapping[str, object]) -> list[str]:
         notes.append(f"{path.name}: 행으로 만들지 않은 색인 항목: {listed}")
     lost = [
         (summary["unreadable_items"], "항목"),
-        (summary["unreadable_pages"], "페이지"),
+        (max(summary["unreadable_pages"], summary["cut_pages"]), "페이지"),
         (sum(summary["unreadable_values"].values()), "값"),
     ]
     if any(count for count, _noun in lost):

@@ -8,6 +8,7 @@ from collections import Counter
 from collections.abc import Iterable, Iterator, Mapping, Sequence
 from pathlib import Path
 
+from ....core.unread_evidence import note_damaged_start
 from ..._shared import decode_utf16le_string, read_u16, read_u32, read_u64
 from ..registry_depth import RegistryValueMap
 from ..registry_engine import load_registry_extension, registry_engine_status
@@ -180,6 +181,8 @@ class NativeRegistryHive:
             head = handle.read(4096)
             if len(head) < 512 or not head.startswith(REGISTRY_HIVE_SIGNATURE):
                 handle.close()
+                if head:
+                    note_damaged_start(path)
                 return None
             handle.seek(0)
             try:

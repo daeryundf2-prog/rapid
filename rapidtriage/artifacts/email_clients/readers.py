@@ -9,6 +9,7 @@ import sqlite3
 from collections.abc import Iterable, Iterator, Mapping
 from pathlib import Path
 
+from ...core.unread_evidence import note_damaged_start
 from .constants import (
     MAX_SQLITE_BYTES,
     MAX_SQLITE_ROWS,
@@ -118,9 +119,12 @@ def _sqlite_ok(path: Path) -> bool:
         if path.stat().st_size > MAX_SQLITE_BYTES:
             return False
         with path.open("rb") as handle:
-            return handle.read(16) == SQLITE_HEADER
+            if handle.read(16) == SQLITE_HEADER:
+                return True
     except OSError:
         return False
+    note_damaged_start(path)
+    return False
 
 
 def _tables(connection: sqlite3.Connection) -> dict[str, str]:

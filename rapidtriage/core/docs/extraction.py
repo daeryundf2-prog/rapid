@@ -19,19 +19,22 @@ from ..archive_entry import (
     open_zip_archive,
     refusal_reason,
 )
+from ..collector_errors import is_empty_file
 from ..doc_text import (
+    DAMAGED_START_NOTE,
     OLE_SIGNATURE,
     DocumentText,
     decode_text_bytes,
     extract_pdf_document_text,
     extract_ppt_text,
     extract_xls_text,
+    ole_damage,
     read_document_bytes,
 )
 from ..doc_text import finalize as finalize_document_text
-from ..mail_decoding import iter_attachment_parts
+from ..mail_decoding import iter_attachment_parts, part_bytes
 from ..memory_file import MemoryFile
-from ..pst.errors import PROBLEM_LABELS, PstError
+from ..pst.errors import PROBLEM_LABELS, OtherMsgError, PstError
 from ..pst.mailbox import split_item_path
 from ..pst.msg import MsgFile
 from ..zip_members import ARCHIVED_SOURCE_SEPARATOR
@@ -140,12 +143,14 @@ def _extract_document_text(path: Path, kind: str, *, max_input_bytes: int, depth
         return DocumentText("", status="unsupported", reason=f"{kind} 형식의 본문은 읽지 않습니다")
     if kind in OUTLOOK_FILE_KINDS:
         return _extract_msg_text(path, max_input_bytes=max_input_bytes, depth=depth)
+    if is_empty_file(path):
+        return DocumentText("", method="empty-file", reason="빈 파일")
     if max_input_bytes > 0 and path.stat().st_size > max_input_bytes:
         raise TextExtractionTooLarge(f"{kind} file exceeds text extraction size limit")
     if kind in MAIL_KINDS:
         return _extract_mail_text(path, kind, max_input_bytes=max_input_bytes, depth=depth)
     if kind in NATIVE_BINARY_EXTRACTORS:
-        return NATIVE_BINARY_EXTRACTORS[kind](path)
+        return _with_damage(path, NATIVE_BINARY_EXTRACTORS[kind](path))
     if kind == "pdf":
         return extract_pdf_document_text(path)
     if kind in OFFICE_OPEN_XML_EXTS or kind in HANCOM_OOXML_KINDS or kind in OPEN_DOCUMENT_EXTS:
@@ -154,8 +159,10 @@ def _extract_document_text(path: Path, kind: str, *, max_input_bytes: int, depth
         if head == OLE_SIGNATURE:
             if kind in HANCOM_OOXML_KINDS:
                 legacy = extract_xls_text if kind == "cell" else extract_ppt_text
-                return legacy(path)
+                return _with_damage(path, legacy(path))
             return finalize_document_text("", method="ooxml", encrypted=True, empty_reason="암호화된 Office 문서(OLE EncryptionInfo 컨테이너)")
+        if head and not any(head):
+            return DocumentText("", status="error", method="ooxml", reason=DAMAGED_START_NOTE)
         if not head.startswith(b"PK"):
             return DocumentText("", status="unsupported", method="ooxml", reason="ZIP/OLE 헤더 없음")
         effective = HANCOM_OOXML_KINDS.get(kind, kind)
@@ -163,6 +170,14 @@ def _extract_document_text(path: Path, kind: str, *, max_input_bytes: int, depth
         return finalize_document_text(text, method=f"{effective}-xml")
     text = extract_text(path, kind, max_input_bytes=max_input_bytes)
     return finalize_document_text(text, method=f"{kind}-text")
+
+
+def _with_damage(path: Path, result: DocumentText) -> DocumentText:
+    """``result`` of a compound file with what its damage may have cost; an encrypted one says that no text was read."""
+    damage = "" if result.encrypted else ole_damage(path)
+    if not damage:
+        return result
+    return replace(result, reason=damage) if result.status == "ok" else replace(result, status="error", reason=damage)
 
 
 def _extract_msg_text(path: Path, *, max_input_bytes: int, depth: int = 0) -> DocumentText:
@@ -177,6 +192,8 @@ def _extract_msg_text(path: Path, *, max_input_bytes: int, depth: int = 0) -> Do
             opened = MsgFile(stream)
             max_depth = max(0, MAX_ATTACHED_MAIL_DEPTH - depth)
             result = extract_item_text(opened.item, read_file, max_bytes=limit, max_depth=max_depth)
+    except OtherMsgError as exc:
+        return finalize_document_text(_extract_bounded_container_text(path), method="other-msg-strings", empty_reason=str(exc))
     except PstError as exc:
         text = _extract_bounded_container_text(path)
         reason = f"{exc}. 파일에서 찾은 문자열만 색인함"
@@ -221,7 +238,7 @@ def _extract_attachment(
     kind = suffix.lstrip(".")
     if part.is_multipart():
         return DocumentText(""), "eml", 0, []
-    data = part.get_payload(decode=True) or b""
+    data, _ended_early = part_bytes(part)
     if content_type in {"text/plain", "text/html"}:
         return DocumentText(""), kind or "txt", len(data), []
     return _extract_file_bytes(mail, name, suffix, data, max_input_bytes=max_input_bytes, depth=depth)

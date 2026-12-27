@@ -8,24 +8,34 @@ from __future__ import annotations
 
 import re
 from collections.abc import Iterable, Mapping
-from dataclasses import dataclass, field
+from dataclasses import dataclass, field, replace
 from pathlib import Path
 
 from .ai_agent_kinds import AI_AGENT_LABELS
-from .evidence_display import EvidenceDisplay
+from .artifacts.row_checks import MAX_COVERAGE_NOTES
+from .collector_errors import REASON_CUT, read_failure_text, without_exception
+from .doc_text import CUT_SHORT_NOTE, UNREAD_PART_NOTE
+from .evidence_display import EVIDENCE_SEPARATOR, EvidenceDisplay
 from .merged_results import MERGED_RESULT_NOTICE, is_merged_result
 from .report_codes import (
     NOT_CHOSEN,
     limit_sentences,
     message_sentences,
     reasons_text,
-    row_cut_sentence,
+    row_cut_sentences,
+    states_unread_evidence,
 )
+from .report_evidence import file_name
 from .report_run_record import mapping, rows
 from .report_text import CATEGORY_LABELS, NO_ROWS_NOTICE, counts_text, step_label
 from .report_times import time_lines
-from .run.plan import iter_tasks, settled_run_plan
-from .run.steps import NTFS_METADATA_SCAN_FLAGS, SCAN_CAP_FLAGS
+from .run.plan import (
+    REASON_DAMAGED_IMAGE,
+    REASON_SOURCE_NOT_READ,
+    iter_tasks,
+    settled_run_plan,
+)
+from .run.steps import NTFS_METADATA_SCAN_FLAGS, SCAN_CAP_FLAGS, partly_read_text
 from .run.summary.disclosures import cut_row_counts
 
 SILENT_STEP = "silent-failure-detector"
@@ -34,7 +44,17 @@ _NOT_RUN = frozenset({"skipped", "cancelled", "queued"})
 _PLAN_NOTE = re.compile(r".+ (?:건너뜀|취소|일부 완료): ")
 _CAP_MESSAGE = "상한/절단 적용"
 _CHECK_MESSAGE = "누락 위험 점검"
+_ROW_CUT_MESSAGE = re.compile("행 단위 절단|일부만 읽음 ")
 _ACTORS = {"cli": "명령줄"}
+# WHY: provenance: the collector also writes a row that names each cut evidence file, except for the copies of deleted ones.
+_NAMED_WHEN_CUT = frozenset({"hive_incomplete", "jumplist_incomplete", "lnk_incomplete", "message_incomplete", "native_records_truncated", "prefetch_incomplete", "truncated_records"})
+_NAMED_FILES = 5
+NAMED = " \u2014 "
+"""Between the evidence file and what the step says about it."""
+COUNTED_ERRORS = re.compile(r"파서 오류 \d+건")
+_NOT_READ_NOTE = re.compile(f"일부 완료: {REASON_SOURCE_NOT_READ}")
+_COUNTED_DOCUMENTS = re.compile(r"문서 .*건: |ZIP [\d,]+개를 열지 못해|Outlook 메일함|MSG 파일 |메일 첨부 [\d,]+개의 본문을 색인하지")
+_CUT_MAIL = re.compile(r"메일 [\d,]+통은 (?:끝이 없는 첨부|중간에서 끝)")
 _NO_KEYWORD = "문서에서 설정한 키워드가 나오지 않았습니다."
 _TOOL_NAMES = {"tesseract": "글자 인식(Tesseract)", "yara": "YARA", "sleuthkit": "Sleuth Kit"}
 _TOOL_NOTES = {
@@ -50,10 +70,24 @@ class Finding:
 
     text: str
     step: str = ""
+    missing: bool = False
+    """The evidence itself is damaged, cut or unread there; such a limit comes before all others."""
+    also: tuple[str, ...] = ()
+    """The other steps that say the same."""
 
     @property
     def line(self) -> str:
-        return f"{step_label(self.step)}: {self.text}" if self.step else self.text
+        return f"{', '.join(step_label(step) for step in self.steps)}: {self.text}" if self.step else self.text
+
+    @property
+    def steps(self) -> tuple[str, ...]:
+        return (self.step, *self.also)
+
+    @property
+    def place(self) -> str:
+        """The evidence file that the limit is about, ``""`` when it names none that way."""
+        before, dash, _after = self.text.partition(NAMED)
+        return before if dash and EVIDENCE_SEPARATOR in before else ""
 
 
 @dataclass(slots=True)
@@ -65,15 +99,29 @@ class RunDisclosures:
     idle_tools: list[str] = field(default_factory=list)
     codes: list[Finding] = field(default_factory=list)
     checks_to_review: list[str] = field(default_factory=list)
+    unread_files: list[tuple[str, str]] = field(default_factory=list)
+    """Place and reason of the first documents that could not be read."""
+    unread_file_count: int = 0
     skipped_paths: list[str] = field(default_factory=list)
     partly_searched: list[tuple[str, int, int]] = field(default_factory=list)
     skipped_links: list[str] = field(default_factory=list)
+    partly_read: list[str] = field(default_factory=list)
+    """The sources of which this program read a part up to its own limit, with the counts."""
     recorded: bool = True
 
-    def add(self, text: str, step: str = "") -> None:
-        finding = Finding(text, step)
-        if text and finding not in self.affecting:
-            self.affecting.append(finding)
+    @property
+    def lack_evidence(self) -> bool:
+        """Whether a part of the evidence was not read, although the run may have reached its end."""
+        return bool(self.partly_read) or any(finding.missing for finding in self.affecting)
+
+    def add(self, text: str, step: str = "", *, missing: bool = False) -> None:
+        finding = Finding(text, step, missing)
+        same = next((index for index, other in enumerate(self.affecting) if other.text == text and (finding.place or step in other.steps)), None)
+        if same is None:
+            if text:
+                self.affecting.append(finding)
+        elif step not in self.affecting[same].steps:
+            self.affecting[same] = replace(self.affecting[same], also=(*self.affecting[same].also, step))
 
     def add_codes(self, codes: Iterable[str], step: str = "") -> None:
         for code in codes:
@@ -90,11 +138,12 @@ def collect_disclosures(run_summary: Mapping[str, object]) -> RunDisclosures:
         found.add(MERGED_RESULT_NOTICE)
     if recorded.get("resume_restarted"):
         found.reading.append(str(recorded["resume_restarted"]))
+    display = EvidenceDisplay.for_run(run_summary)
     _add_checks(found, run_summary)
     notes: list[Finding] = []
     for step in rows(run_summary.get("steps")):
         if step.get("name") != SILENT_STEP:
-            _add_step(found, notes, step, recorded, planned)
+            _add_step(found, notes, step, recorded, planned, display)
     found.reading += grouped_lines(notes)
     _add_unfinished_tasks(found, run_summary, planned)
     named = {step.get("name") for step in rows(run_summary.get("steps"))}
@@ -102,11 +151,16 @@ def collect_disclosures(run_summary: Mapping[str, object]) -> RunDisclosures:
         if name not in named and isinstance(codes, list):
             _add_limits(found, codes, str(name))
     _add_documents(found, mapping(recorded.get("documents")))
+    documents = mapping(mapping(recorded.get("documents")).get("unread_files"))
+    _add_unread_files(found, documents, display, step="docs", listed_in=" 전체 목록은 처리 결과 폴더의 rapidtriage-docs.json에 있습니다.")
+    _add_unread_files(found, mapping(recorded.get("unread_in_passing")), display)
+    for text in unopened_folder_lines(recorded, display):
+        found.add(text, "files", missing=True)
     _add_timeline(found, mapping(recorded.get("timeline_excluded")))
     _add_indicators(found, mapping(recorded.get("indicators")))
     _add_reading_notes(found, recorded)
     _add_tools(found, run_summary, recorded)
-    _add_carving(found, mapping(run_summary.get("carving")), EvidenceDisplay.for_run(run_summary))
+    _add_carving(found, mapping(run_summary.get("carving")), display)
     return found
 
 
@@ -169,6 +223,7 @@ def _add_step(
     step: Mapping[str, object],
     recorded: Mapping[str, object],
     planned: Mapping[str, Mapping[str, object]],
+    display: EvidenceDisplay,
 ) -> None:
     """``notes`` takes what the step says about reading its result."""
     name = str(step.get("name") or "")
@@ -177,7 +232,7 @@ def _add_step(
     # WHY: the summary counts every document by reason and every shortened evidence row by field, so the
     # step messages about them would say the same thing twice with fewer numbers.
     counted_rows = mapping(mapping(mapping(recorded.get("input_row_truncation")).get("by_step")).get(name))
-    counted_documents = name == "docs" and bool(mapping(recorded.get("documents")).get("text_status_counts"))
+    counted_documents = name == "docs" and bool(mapping(recorded.get("documents")))
     sentences: list[str] = []
     for message in messages:
         if message.startswith(_CAP_MESSAGE) and step.get("cap_disclosures"):
@@ -186,22 +241,26 @@ def _add_step(
             continue
         if _PLAN_NOTE.match(message) and planned.get(kind, {}).get("requested_by"):
             continue
-        if counted_rows and "행 단위 절단" in message or counted_documents and message.startswith("문서 ") and "건: " in message:
+        if counted_rows and _ROW_CUT_MESSAGE.search(message) or counted_documents and _COUNTED_DOCUMENTS.match(message):
             continue
         said, unknown = message_sentences(message, name)
         found.add_codes(unknown, name)
+        said = [without_exception(display.show_in(text)) if kind != name else display.show_in(text) for text in said]
         sentences.extend(text for text in said if text and text.rstrip(".") != NO_ROWS_NOTICE and text not in sentences)
     codes = [str(code) for code in step.get("cap_disclosures") or mapping(recorded.get("caps")).get(name) or []]  # type: ignore[union-attr]
+    if counted_rows:
+        codes = [code for code in codes if not code.startswith(("row-truncation:", "records-not-read:"))]
     said, unknown = limit_sentences([code for code in codes if not (sentences and ":" in code) and not (counted_documents and code.startswith("docs:"))])
     found.add_codes(unknown, name)
     limits = [text for text in said if text not in sentences]
     if counted_rows:
-        limits += _row_cut_lines(found, counted_rows, name)
+        limits += _row_cut_lines(found, counted_rows, step)
     if name.endswith("-extract") and step.get("skip_reasons"):
         reasons, unknown = reasons_text(mapping(step["skip_reasons"]))
         found.add_codes(unknown, name)
         sentences.append(f"추출하지 않은 항목의 사유: {reasons}.")
     status = str(step.get("status") or "")
+    sentences, limits = _said_once(step, sentences, limits, f"{display.evidence}{EVIDENCE_SEPARATOR}")
     if status in _NOT_RUN:
         reason = str(step.get("disabled_reason") or planned.get(kind, {}).get("reason") or step.get("plan_reason") or "")
         if not sentences and reason:
@@ -220,43 +279,81 @@ def _add_step(
         task = planned.get(kind, {})
         said, unknown = message_sentences(str(task.get("message") or task.get("reason") or ""), name)
         found.add_codes(unknown, name)
-        sentences = [" ".join(text for text in ("끝까지 처리하지 못했습니다.", *said, kept) if text)]
+        # WHY: provenance: such an image was read to its end; the evidence lacks what the notes about the image name.
+        ending = "이미지에서 읽을 수 있는 파일은 꺼냈으나, 이미지에 없거나 손상된 부분이 있습니다." if task.get("reason") == REASON_DAMAGED_IMAGE else "끝까지 처리하지 못했습니다."
+        sentences = [" ".join(text for text in (ending, *said, kept) if text)]
     for text in sentences:
-        if text == _NO_KEYWORD or (status in FINISHED_STATUSES and level in ("none", "notice")):
+        cut_mail = _names_cut_mail(text)
+        if not cut_mail and (text == _NO_KEYWORD or (status in FINISHED_STATUSES and level in ("none", "notice"))):
             notes.append(Finding(text, name))
         else:
-            found.add(text, name)
+            found.add(text, name, missing=cut_mail or bool(step.get("parser_error_count")))
     for text in limits:
-        found.add(text, name)
+        found.add(text, name, missing=states_unread_evidence(text))
+
+
+def _names_cut_mail(text: str) -> bool:
+    return NAMED in text and "메일" in text and "중간에서 끝" in text
+
+
+def _said_once(
+    step: Mapping[str, object], sentences: list[str], limits: list[str], evidence: str
+) -> tuple[list[str], list[str]]:
+    """Without the counts of what the step also names: the line with the file and the reason tells the loss."""
+    named = [text for text in sentences if text.startswith(evidence) and NAMED in text]
+    if any(map(_names_cut_mail, named)):
+        limits = [text for text in limits if not _CUT_MAIL.match(text)]
+    errors = step.get("parser_error_count")
+    if not isinstance(errors, int) or not errors:
+        return sentences, limits
+    counted = [text for text in sentences if COUNTED_ERRORS.match(text)]
+    if named or counted:
+        sentences = [text for text in sentences if not _NOT_READ_NOTE.search(text)]
+    if len(named) >= errors or len(named) >= MAX_COVERAGE_NOTES:
+        sentences = [text for text in sentences if text not in counted]
+    return sentences, limits
 
 
 def _add_limits(found: RunDisclosures, codes: Iterable[object], step: str) -> None:
     said, unknown = limit_sentences([str(code) for code in codes])
     found.add_codes(unknown, step)
     for text in said:
-        found.add(text, step)
+        found.add(text, step, missing=states_unread_evidence(text))
 
 
-def _row_cut_lines(found: RunDisclosures, disclosure: Mapping[str, object], step: str) -> list[str]:
-    lines = []
+def _row_cut_lines(found: RunDisclosures, disclosure: Mapping[str, object], recorded_step: Mapping[str, object]) -> list[str]:
+    step = str(recorded_step.get("name") or "")
+    lines: list[str] = []
+    for source, counts in mapping(disclosure.get("partly_read")).items():
+        found.partly_read.append(partly_read_text(file_name(source), counts))
     total, previews = cut_row_counts(disclosure)
     recorded = mapping(disclosure.get("flag_counts"))
-    flags = {name: count for name, count in recorded.items() if not _is_scan_cap(name)}
+    flags = {name: count for name, count in recorded.items() if not _is_scan_cap(name, disclosure)}
     fields = {name: count for name, count in mapping(disclosure.get("count_fields")).items() if name != "payload_truncated_rows"}
     if len(flags) < len(recorded):
         # WHY: a scan that stopped early cut the list of evidence rows, not a value inside one; the step's own message says so.
         total = 0
+    if "collection-error.truncated" in flags:
+        # WHY: provenance: the note of that evidence row already names the file and how far it was read.
+        flags.pop("collection-error.truncated")
+        total = 0
+    named = mapping(recorded_step.get("parser_error_reasons")).get(REASON_CUT)
+    if isinstance(named, int):
+        damaged = {name: count for name, count in flags.items() if name.rsplit(".", 1)[-1] in _NAMED_WHEN_CUT}
+        if damaged and sum(damaged.values()) <= named:
+            flags = {name: count for name, count in flags.items() if name not in damaged}
+            total = 0
     if flags or fields or total:
-        text, unknown = row_cut_sentence({**flags, **{name.replace("_truncated_rows", "_truncated"): count for name, count in fields.items()}}, total)
+        texts, unknown = row_cut_sentences({**flags, **{name.replace("_truncated_rows", "_truncated"): count for name, count in fields.items()}}, total)
         found.add_codes(unknown, step)
-        lines.append(text)
+        lines += texts
     if previews:
-        found.reading.append(Finding(f"기록 {previews:,}건은 화면용 미리보기만 줄였고 원래 값은 그대로 보존했습니다.", step).line)
+        found.reading.append(Finding(f"기록 {previews:,}건은 화면용 미리보기만 줄였습니다. 전체 값은 원본 파일에 있습니다.", step).line)
     return lines
 
 
-def _is_scan_cap(flag: str) -> bool:
-    return flag in NTFS_METADATA_SCAN_FLAGS or flag.rsplit(".", 1)[-1] in SCAN_CAP_FLAGS
+def _is_scan_cap(flag: str, disclosure: Mapping[str, object]) -> bool:
+    return flag in NTFS_METADATA_SCAN_FLAGS or bool(disclosure.get("scan_coverage")) and flag.rsplit(".", 1)[-1] in SCAN_CAP_FLAGS
 
 
 def _add_unfinished_tasks(
@@ -382,8 +479,9 @@ def _add_documents(found: RunDisclosures, documents: Mapping[str, object]) -> No
     archives = mapping(documents.get("archives"))
     unread, unknown = reasons_text(mapping(archives.get("unread_member_kind_counts")))
     found.add_codes(unknown, "docs")
-    if archives.get("unreadable_count"):
-        found.add(f"압축 파일 {archives['unreadable_count']:,}개를 열지 못해 안의 문서를 확인하지 못했습니다.", "docs")
+    named = bool(mapping(documents.get("unread_files")).get("listed"))
+    if archives.get("unreadable_count") and not named:
+        found.add(f"압축 파일 {archives['unreadable_count']:,}개를 열지 못해 안의 문서를 확인하지 못했습니다.", "docs", missing=True)
     if unread:
         found.reading.append(f"압축 파일 안에서 문서로 읽지 않은 항목: {unread}.")
     mailboxes = mapping(documents.get("mailboxes"))
@@ -395,8 +493,49 @@ def _add_documents(found: RunDisclosures, documents: Mapping[str, object]) -> No
     ):
         value = mailboxes.get(key)
         count = len(value) if isinstance(value, list) else value
-        if isinstance(count, int) and count:
-            found.add(text.format(count), "docs")
+        if isinstance(count, int) and count and not (named and key == "unreadable_count"):
+            found.add(text.format(count), "docs", missing=True)
+
+
+def _add_unread_files(found: RunDisclosures, unread: Mapping[str, object], display: EvidenceDisplay, *, step: str = "", listed_in: str = "") -> None:
+    listed, count = rows(unread.get("listed")), unread.get("count")
+    if not listed or not isinstance(count, int):
+        return
+    files = [(display.show(str(row.get("path") or "")), read_failure_text(str(row.get("reason") or ""))) for row in listed]
+    found.unread_files += files
+    found.unread_file_count += count
+    # WHY: provenance: the collector of the mail in a ZIP or mailbox names the same file with the same loss.
+    told = {finding.place for finding in found.affecting}
+    count -= sum(place in told for place, _reason in files)
+    files = [row for row in files if row[0] not in told]
+    if not files:
+        return
+    named = ", ".join(f"{place} ({reason})" for place, reason in files[:_NAMED_FILES])
+    more = f" 외 {count - _NAMED_FILES:,}개" if count > _NAMED_FILES else ""
+    partly = any(note in reason for _place, reason in files for note in (CUT_SHORT_NOTE, UNREAD_PART_NOTE))
+    found.add(f"{'읽지 못했거나 일부만 읽은' if partly else '읽지 못한'} 파일 {count:,}개: {named}{more}.{listed_in}", step, missing=True)
+
+
+def unopened_folder_lines(recorded: Mapping[str, object], display: EvidenceDisplay) -> list[str]:
+    """The folders of the evidence that could not be listed: those that a user can be let into, and those Windows keeps."""
+    unopened = mapping(recorded.get("unopened_folders"))
+    lines: list[str] = []
+    listed, count = rows(unopened.get("listed")), unopened.get("count")
+    if listed and isinstance(count, int):
+        named = ", ".join(f"{display.show(str(row.get('path') or ''))} ({row.get('reason')})" for row in listed[:_NAMED_FILES])
+        more = f" 외 {count - _NAMED_FILES:,}개" if count > _NAMED_FILES else ""
+        lines.append(
+            f"폴더 {count:,}개를 열지 못했습니다: {named}{more}. 그 안의 파일은 파일 목록, 문서 검색, 흔적 수집 어디에도 없으므로 "
+            "기록이 없다고 판단하지 마세요. 관리자 권한으로 다시 처리하거나 디스크 이미지로 분석하면 볼 수 있습니다."
+        )
+    kept = unopened.get("system_only")
+    if isinstance(kept, list) and kept:
+        named = ", ".join(display.show(str(path)) for path in kept)
+        lines.append(
+            f"보통 Windows만 여는 폴더라 보지 못했습니다: {named}. "
+            "복원 지점이나 오프라인 파일의 사본, 그 밖의 자료가 들어 있을 수 있습니다. 확인하려면 디스크 이미지로 분석하세요."
+        )
+    return lines
 
 
 def _add_timeline(found: RunDisclosures, excluded: Mapping[str, object]) -> None:
@@ -442,6 +581,8 @@ def _add_reading_notes(found: RunDisclosures, recorded: Mapping[str, object]) ->
             for build in rows(builds)
         )
         found.add(f"다른 버전의 프로그램이 만든 결과를 다시 썼습니다. 만든 빌드 {shown}", str(name))
+    for note in recorded.get("image_damage_notes") or ():  # type: ignore[union-attr]
+        found.add(str(note), "image-extract", missing=True)
     for note in recorded.get("image_extraction_notes") or ():  # type: ignore[union-attr]
         found.add(re.sub(r"\s*목록은 \S+에 있습니다\.", "", str(note)), "image-extract")
     found.reading.extend(str(note) for note in recorded.get("image_reading_notes") or ())  # type: ignore[union-attr]
@@ -453,7 +594,7 @@ def _add_reading_notes(found: RunDisclosures, recorded: Mapping[str, object]) ->
     if registry.get("cap_disclosure"):
         found.reading.append("레지스트리 요약 목록은 종류마다 최대 100개까지만 미리 보여 줍니다. 자동 실행 항목과 USB 장치는 모두 담았습니다.")
     for row in rows(registry.get("transaction_log_disclosures")):
-        found.add(f"{row.get('hive_mount') or '레지스트리'}: {row.get('message_ko') or '적용하지 않은 변경 기록이 있습니다.'}", "artifacts-windows-registry")
+        found.add(f"{row.get('hive_mount') or '레지스트리'}: {row.get('message_ko') or '적용하지 않은 변경 기록이 있습니다.'}", "artifacts-windows-registry", missing=bool(row.get("keys_not_read")))
     zone = mapping(recorded.get("timezone"))
     wall_clock = zone.get("local_wall_clock_event_count")
     if isinstance(wall_clock, int) and wall_clock:

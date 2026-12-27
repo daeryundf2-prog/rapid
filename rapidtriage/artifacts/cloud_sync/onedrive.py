@@ -9,6 +9,7 @@ from pathlib import Path
 from typing import TYPE_CHECKING
 
 from ...core.models import ArtifactRecord
+from ...core.unread_evidence import note_damaged_start
 from .._shared import quote_sqlite_identifier
 from .clients import (
     ClientInstance,
@@ -83,6 +84,8 @@ def onedrive_rows(collector: CloudSyncCollector, instance: ClientInstance) -> It
         if not is_sqlite(path):
             if path.suffix.lower() == ".dat":
                 instance.unparsed.append(f"{path.name}: 구형 OneDrive 바이너리 .dat — 해석하지 않음(인벤토리만)")
+            else:
+                note_damaged_start(path)
             continue
         try:
             yield from onedrive_sync_db(collector, instance, path)

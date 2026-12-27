@@ -66,7 +66,10 @@ from rapidtriage.core.keyword_packs import (
 )
 from rapidtriage.core.submission import REPORT_MAX_ITEMS
 from tests.schema_validation import validate
-from tests.test_rapidtriage_run import build_run_fixture
+from tests.test_rapidtriage_run import (
+    build_run_fixture,
+    build_undamaged_run_fixture,
+)
 
 REPO_ROOT = Path(__file__).resolve().parent.parent
 TEST_API_TOKEN = "rapidtriage-test-token"
@@ -3431,7 +3434,7 @@ class RapidTriageApiTests(unittest.TestCase):
             root = tmp_path / "case-root"
             output_dir = tmp_path / "run-out"
             root.mkdir(parents=True, exist_ok=True)
-            build_run_fixture(root)
+            build_undamaged_run_fixture(root)
 
             client = api_test_client(RunJobStore(state_path=tmp_path / "state" / "runs.json"))
             run_response = client.post(

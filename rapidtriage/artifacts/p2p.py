@@ -33,10 +33,11 @@ from pathlib import Path
 from urllib.parse import urlsplit
 
 from ..core.models import ArtifactRecord
+from ._coverage import is_deleted_copy
 from ._walk import iter_evidence_paths
 
 PARSER = "p2p-artifacts"
-PARSER_VERSION = "p2p-artifacts-v1"
+PARSER_VERSION = "p2p-artifacts-v2"
 MAX_BENCODE_BYTES = 64 * 1024 * 1024
 MAX_TORRENT_BYTES = 16 * 1024 * 1024
 MAX_BENCODE_DEPTH = 64
@@ -361,6 +362,8 @@ def _error(
     (pre-R6 runs keep that text); it is now ``known-met-truncated`` + ``truncated_after_rows=N``, so
     ``reason.startswith("known-met-truncated")`` still holds for older consumers."""
     extra: dict[str, object] = {} if truncated_after_rows is None else {"truncated_after_rows": truncated_after_rows}
+    if truncated_after_rows is not None and not is_deleted_copy(path):
+        extra["collection_status"] = "unreadable-partial"
     return _record(
         "p2p-parse-error",
         path,

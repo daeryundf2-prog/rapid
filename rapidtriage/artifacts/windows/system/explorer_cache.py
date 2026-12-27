@@ -9,6 +9,8 @@ from pathlib import Path
 
 from ....core.audit import compute_sha256
 from ....core.models import ArtifactRecord
+from ....core.unread_evidence import note_damaged_start
+from ..._coverage import cut_source_rows
 from ..._shared import mapping_field, read_prefix
 from ..._walk import sorted_evidence_files
 from ..common import isoformat_from_timestamp
@@ -31,6 +33,9 @@ def collect_explorer_cache_artifacts(root: Path) -> Iterable[ArtifactRecord]:
         source_sha256 = compute_sha256(path)
         signature_profile = explorer_cache_signature_profile(path)
         cache_profile = parse_thumbcache_file(path)
+        # WHY: format: thumbcache_idx.db is the index of the cache files and has a signature of its own.
+        if cache_profile.get("header_status") == "signature-mismatch" and not name.endswith("_idx.db"):
+            note_damaged_start(path)
         entry_summary = explorer_cache_entry_summary(cache_profile)
         decoded_entries = int(entry_summary["decoded_image_count"])
         yield ArtifactRecord(
@@ -73,6 +78,12 @@ def collect_explorer_cache_artifacts(root: Path) -> Iterable[ArtifactRecord]:
                 ),
             },
         )
+        if (available := int(cache_profile.get("first_available_entry_offset") or 0)) > stat_result.st_size:
+            yield from cut_source_rows(
+                PROVIDER_NAME,
+                path,
+                f"{path.name} 미리보기 캐시가 잘렸습니다. 항목이 {available:,}바이트까지 있어야 하는데 {stat_result.st_size:,}바이트만 있어 뒤의 항목은 결과에 없습니다.",
+            )
         yield from build_explorer_cache_entry_records(
             path,
             parent_artifact_type=artifact_type,

@@ -3096,7 +3096,7 @@ class RapidTriageWindowsArtifactsCollectorTests(unittest.TestCase):
 
             recent_provider = providers["windows-recent-files"]
             recent_types = {artifact["artifact_type"] for artifact in recent_provider["artifacts"]}
-            self.assertEqual(recent_types, {"recent-shortcut", "jumplist-automatic", "jumplist-custom"})
+            self.assertEqual(recent_types, {"recent-shortcut", "jumplist-automatic", "jumplist-custom", "collection-error"})
             shortcut = next(artifact for artifact in recent_provider["artifacts"] if artifact["artifact_type"] == "recent-shortcut")
             self.assertEqual(shortcut["details"]["entry_name"], "Case Notes.lnk")
             self.assertEqual(shortcut["details"]["user"], "alice")

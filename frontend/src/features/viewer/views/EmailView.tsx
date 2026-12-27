@@ -201,6 +201,9 @@ export function EmailView({ runId, preview, terms, onCopy, selection }: EmailVie
             {highlight(message.body_preview || "(본문 없음)", pattern)}
           </pre>
           {message.body_truncated ? <p className="viewer-note">본문 앞부분만 표시했습니다.</p> : null}
+          {message.message_incomplete_note_ko ? (
+            <p className="viewer-note">{message.message_incomplete_note_ko}</p>
+          ) : null}
           {/* 드라이브 링크가 언제 나갔는지: the links the body carries, next to that message's date. */}
           {(message.share_links || []).length ? (
             <section aria-label="공유 링크" className="email-share-links">
@@ -254,6 +257,7 @@ export function EmailView({ runId, preview, terms, onCopy, selection }: EmailVie
                           ? ` · sha256 ${attachment.sha256.slice(0, 16)}…`
                           : ""}
                       </small>
+                      {attachment.incomplete_note_ko ? <small>{attachment.incomplete_note_ko}</small> : null}
                       <button
                         type="button"
                         className="button"

@@ -30,6 +30,7 @@ from ....core.extraction_failures import (
 from ....core.filetime import filetime_to_iso_7
 from ....core.models import ArtifactRecord
 from ....core.recovery import CANDIDATE_KIND_DELETED_ENTRY, build_recovery_record
+from ..._coverage import cut_source_rows
 from ..._walk import iter_evidence_paths
 from ..evidence_presence import EvidenceTree, Presence
 from .constants import PARSER_VERSION, PROVIDER_NAME
@@ -197,6 +198,10 @@ def collect_recycle_bin_artifacts(root: Path, notes: list[str] | None = None) ->
         if index.deleted:
             presence = volume.tree.recorded_path(str(parsed["original_path"]))
         stat_result = metadata_path.stat()
+        if not metadata_complete and stat_result.st_size:
+            yield from cut_source_rows(
+                PROVIDER_NAME, metadata_path, f"휴지통 정보 파일 {metadata_path.name}이 잘렸거나 손상되어 삭제한 항목의 원래 위치나 삭제 시각을 읽지 못했습니다."
+            )
         yield ArtifactRecord(
             provider=PROVIDER_NAME,
             artifact_type="recycle-bin-entry",

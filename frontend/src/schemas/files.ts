@@ -63,6 +63,21 @@ excluded_category_counts?: {
 [k: string]: unknown | undefined
 }
 limit_reached?: boolean
+unread_files?: {
+count: number
+listed: {
+path: string
+reason: string
+}[]
+}
+unopened_folders?: {
+count: number
+listed: {
+path: string
+reason: string
+}[]
+system_only: string[]
+}
 attribute_counts?: {
 [k: string]: unknown | undefined
 }

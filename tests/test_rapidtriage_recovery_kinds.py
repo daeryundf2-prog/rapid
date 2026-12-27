@@ -338,8 +338,9 @@ class FilesystemRecoveryTests(unittest.TestCase):
                 recycled.mkdir(parents=True)
                 (recycled / "$IKXD1U3.jpg").write_bytes(b"cut")
                 (recycled / "$RKXD1U3.jpg").write_bytes(body)
-                [row] = [record.details for record in collect_recycle_bin_artifacts(Path(tmp_dir))]
+                named, row = [record.details for record in collect_recycle_bin_artifacts(Path(tmp_dir))]
                 self.assertEqual((row["metadata_status"], row["recycle_body_status"]), ("unreadable", status))
+                self.assertEqual((named["parser_error"], named["reason"]), (True, "source-cut"))
 
     def test_an_item_put_back_from_the_bin_is_not_called_deleted(self) -> None:
         """Restoring deletes the $I file as emptying does; then the original path exists."""

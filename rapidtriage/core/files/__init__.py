@@ -69,7 +69,7 @@ from .output_dirs import (
     unregister_run_output_dir,
     unregister_tool_output_dir,
 )
-from .scan import run_files_scan, scan_file_candidates
+from .scan import run_files_scan, scan_file_candidates, unopened_folders
 from .scan_filters import (
     FileScanError,
     normalize_categories,
@@ -158,6 +158,7 @@ __all__ = [
     "run_files_scan",
     "scan_file_candidates",
     "sorted_evidence_files",
+    "unopened_folders",
     "unregister_run_output_dir",
     "unregister_tool_output_dir",
 ]

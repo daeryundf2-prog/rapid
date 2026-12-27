@@ -5,7 +5,7 @@ from __future__ import annotations
 import re
 
 PARSER = "cloud-sync-clients"
-PARSER_VERSION = "cloud-sync-clients-v2"
+PARSER_VERSION = "cloud-sync-clients-v3"
 
 CLIENT_LABELS: dict[str, str] = {
     "onedrive": "OneDrive",

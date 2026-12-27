@@ -104,6 +104,27 @@
         "collection_notes": {
           "type": "array"
         },
+        "opened_in_passing": {
+          "type": "array",
+          "description": "WHY: provenance: evidence files that another collector needs and that this one could not read",
+          "items": {
+            "type": "object",
+            "additionalProperties": false,
+            "required": ["path", "reason"],
+            "properties": {
+              "path": {
+                "type": "string"
+              },
+              "reason": {
+                "type": "string"
+              }
+            }
+          }
+        },
+        "registry_context": {
+          "type": "object",
+          "description": "WHY: provenance: facts of the registry-summary row, which can be behind the rows that this file repeats"
+        },
         "skipped_row_count": {
           "type": "integer"
         },
@@ -433,6 +454,7 @@
               "busy",
               "io",
               "corrupt",
+              "source-cut",
               "sqlite-read-in-part",
               "unknown"
             ]

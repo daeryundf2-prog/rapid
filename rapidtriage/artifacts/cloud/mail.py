@@ -6,7 +6,7 @@ import email
 import re
 from collections.abc import Mapping
 
-from ...core.mail_decoding import MAIL_POLICY, part_text
+from ...core.mail_decoding import MAIL_POLICY, missing_end, part_text
 from .._shared import mapping_field, optional_text, sha256_text
 from .._written_time import DayMonthOrder
 from ..email.message_parts import (
@@ -39,6 +39,7 @@ def mbox_message_row(raw: bytes) -> dict[str, object]:
         "body": extract_email_text_body(message),
         **unknown_body_charsets(message),
         "attachmentCount": count_email_attachments(message),
+        "endMissing": missing_end(message, raw)[0],
     }
 
 

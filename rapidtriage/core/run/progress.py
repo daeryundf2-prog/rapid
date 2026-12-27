@@ -41,6 +41,7 @@ from .plan import (
     REASON_INTERRUPTED,
     REASON_OPTION_OFF,
     REASON_RUNNING_CANCEL,
+    REASON_SOURCE_NOT_READ,
     STAGE_TASKS,
     TERMINAL_TASK_STATUSES,
     control_requester,
@@ -605,6 +606,9 @@ class RunProgress:
                 message=message,
                 parser_error_count=parser_error_count,
             )
+            task = find_task(self._plan, str(kind)) if self._plan is not None else None
+            if status == "partial" and task is not None and not task.get("reason"):
+                task["reason"] = REASON_SOURCE_NOT_READ
             self._refresh_counts_locked()
             self._write_locked()
             self._parser_error_total += int(parser_error_count)

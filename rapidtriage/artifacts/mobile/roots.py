@@ -35,6 +35,7 @@ from dataclasses import dataclass
 from pathlib import Path, PurePosixPath
 
 from ...core.evidence_json import evidence_json
+from ...core.unread_evidence import note_unknown_start
 from .._shared import JSON_READ_ERRORS
 
 NO_MOBILE_ACQUISITION_NOTICE = "모바일 추출물 없음"
@@ -107,9 +108,12 @@ def _sqlite_or_unreadable(path: Path) -> bool:
     """An unreadable ``Manifest.db`` keeps its backup root, so that collecting it reports the failure."""
     try:
         with path.open("rb") as handle:
-            return handle.read(len(_SQLITE_MAGIC)) == _SQLITE_MAGIC
+            if handle.read(len(_SQLITE_MAGIC)) == _SQLITE_MAGIC:
+                return True
     except OSError:
         return True
+    note_unknown_start(path)
+    return False
 
 
 def _vendor_from_text(text: str) -> str:

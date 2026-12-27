@@ -23,7 +23,7 @@ from ..e01_lazy import (
 )
 from ..extraction_failures.deleted_listing import deleted_log_path
 from ..extraction_failures.existing_listing import existing_log_path
-from .damaged_files import container_damage_report
+from .damaged_files import DamagedContent, container_damage_report, lost_cause
 from .fat_extraction import (
     DISC_FILESYSTEMS,
     WALKED_FILESYSTEMS,
@@ -38,6 +38,7 @@ from .limits import (
 )
 from .media import (
     NTFS,
+    DamagedImageError,
     EwfSectorReader,
     NativeImageError,
     RawMediaHandle,
@@ -259,11 +260,42 @@ def _unsupported_filesystem(selected: Mapping[str, Any], boot: bytes, partitions
     )
 
 
-def _damage_fields(handle: Any, volume: NtfsMetadataStreams | None, byte_offset: int) -> dict[str, object]:
+def _starts_with_zeros(handle: Any, offset: int) -> bool:
+    """Whether a file system is there whose first sector is empty by its format: ext2 to ext4 and Btrfs."""
+    for at, magic in ((1080, b"\x53\xef"), (65_600, b"_BHRfS_M")):
+        handle.seek(offset + at)
+        if handle.read(len(magic)) == magic:
+            return True
+    return False
+
+
+def check_start(handle: Any, sector_size: int, start_sector: int | None, offset: int = 0) -> None:
+    """Raise when the image does not hold the bytes that say what is on it; ``offset``: of the partition at ``start_sector``."""
+    length = sector_size
+    place_ko = (
+        f"파티션의 부트 섹터(시작 섹터 {start_sector})" if start_sector else "이미지의 첫 섹터(파티션 표나 부트 섹터)"
+    )
+    handle.seek(offset)
+    data = handle.read(length)
+    if any(data):
+        return
+    cause = lost_cause(handle, offset, length)
+    if not cause and _starts_with_zeros(handle, offset):
+        return
+    why = {
+        "chunk-checksum": "이미지의 그 자리가 손상되어 읽지 못했습니다",
+        "acquisition-error": "이미지를 만들 때 원본에서 그 자리를 읽지 못했습니다",
+    }.get(cause, "그 자리가 0으로만 채워져 있습니다. 지워졌거나 손상되었을 수 있습니다")
+    raise DamagedImageError(f"{place_ko}를 확인할 수 없습니다. {why}.")
+
+
+def _damage_fields(
+    handle: Any, volume: NtfsMetadataStreams | None, byte_offset: int, byte_size: int, content: DamagedContent | None = None
+) -> dict[str, object]:
     """``container_damage`` of an EWF image, read after every copy so that it covers each chunk read; nothing for a raw one."""
     if not hasattr(handle, "damage"):
         return {}
-    report = container_damage_report(handle, volume, byte_offset=byte_offset, sector_size=ewf_sector_size(handle))
+    report = container_damage_report(handle, volume, byte_offset=byte_offset, sector_size=ewf_sector_size(handle), content=content, byte_size=byte_size)
     return {"container_damage": report}
 
 
@@ -290,6 +322,7 @@ def extract_e01_native(
         start_sector = select_native_partition(partitions, preferred_start_sector=partition_start_sector)
         selected = None if start_sector is None else partition_at(partitions, start_sector)
         if start_sector is None or selected is None:
+            check_start(handle, sector_size, None)
             raise ValueError("no supported filesystem partition found in the native partition table")
         byte_offset = int(selected.get("byte_offset") or start_sector * sector_size)
         partition_size = int(selected.get("size_bytes") or 0)
@@ -304,6 +337,9 @@ def extract_e01_native(
         filesystem = selected.get("filesystem_guess")
         if filesystem in WALKED_FILESYSTEMS:
             stats = _new_extract_stats(0, guard)
+            damaged = (
+                DamagedContent(handle, byte_offset=byte_offset, sector_size=ewf_sector_size(handle)) if hasattr(handle, "damage") else None
+            )
             extracted = extract_fat_partition(
                 open_fat_volume(handle, byte_offset, partition_size, str(filesystem)),
                 extract_dir,
@@ -312,10 +348,11 @@ def extract_e01_native(
                 include_deleted=include_deleted,
                 on_progress=on_progress,
                 system_dir=system_dir,
+                damaged=damaged,
             )
             return {
                 **image_facts,
-                **_damage_fields(handle, None, byte_offset),
+                **_damage_fields(handle, None, byte_offset, partition_size, damaged),
                 "stats": stats,
                 "materialization": {"mode": "full", "reason": "only NTFS is served from the image"},
                 "reader_tool": DISC_READER_TOOL if filesystem in DISC_FILESYSTEMS else FAT_READER_TOOL,
@@ -323,9 +360,13 @@ def extract_e01_native(
             }
         reader = EwfSectorReader(handle, base=byte_offset, size=partition_size)
         if filesystem != "ntfs":
+            check_start(handle, sector_size, start_sector, byte_offset)
             raise _unsupported_filesystem(selected, reader.read(512), partitions)
         require_ntfs_engine()
-        volume = NtfsMetadataStreams(reader)
+        try:
+            volume = NtfsMetadataStreams(reader)
+        except NativeImageError as exc:
+            raise DamagedImageError(f"시작 섹터 {start_sector}의 NTFS 파티션에서 {exc}. 그 자리가 손상되었습니다.") from exc
         stats = _new_extract_stats(volume.mft_record_count, guard)
         extract_engine = e01_extract_engine_status()
         collisions: list[dict[str, object]] = []
@@ -389,7 +430,7 @@ def extract_e01_native(
         if system_dir is not None:
             write_vss_volume_copy(extract_dir, lambda: contextlib.nullcontext(reader))
         named_streams = recover_named_streams(volume, extract_dir.parent)
-        damage_fields = _damage_fields(handle, volume, byte_offset)
+        damage_fields = _damage_fields(handle, volume, byte_offset, partition_size)
         if lazy:
             # WHY: the on-demand tree lists and reads the evidence with the Rust engine, whatever was requested.
             extract_engine = {**extract_engine, "active": "rust"}

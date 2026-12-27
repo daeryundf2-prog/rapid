@@ -290,6 +290,10 @@ class NativeImageError(RuntimeError):
     """A native image read that cannot go on; ``str(exc)`` is the Korean reason shown to the examiner."""
 
 
+class DamagedImageError(NativeImageError):
+    """The place of the image that names the files is damaged or was never read."""
+
+
 EWF_SIGNATURE = b"EVF\x09\x0d\x0a\xff\x00"
 EWF2_SIGNATURE = b"EVF2\r\n\x81\x00"
 GPT_SIGNATURE = b"EFI PART"
