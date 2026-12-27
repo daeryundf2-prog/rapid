@@ -28,7 +28,7 @@ from .linux_packages import apt_transactions, rpm_events
 from .linux_units import Unit, home_units, system_units, timer_details
 from .windows.system_extras.ssh import b64_blob, parse_public_key_line
 
-PARSER_VERSION = "linux-system-v2"
+PARSER_VERSION = "linux-system-v3"
 SKIP_USERS = {"daemon", "nobody", "sync", "shutdown", "halt", "mail", "news", "uucp", "operator", "games"}
 MAX_TEXT_BYTES = 16 * 1024 * 1024
 MAX_LOG_LINES = 100_000
@@ -102,7 +102,7 @@ class LinuxSystemArtifactsProvider:
         yield from isolated_rows(
             self.name, root / "etc" / "passwd", lambda: collect_linux_users(root), subject_ko="계정 목록(passwd)을"
         )
-        yield from collect_linux_homes(root, collect_home_artifacts)
+        yield from collect_linux_homes(root, lambda home: collect_home_artifacts(root, home))
         for collector in (
             collect_auth_logs,
             collect_auditd_logs,
@@ -275,14 +275,14 @@ def collect_linux_homes(root: Path, collect_home: Callable[[Path], Iterable[Arti
     yield from collect_homes(provider, root, lambda: (root / "root",), collect_home)
 
 
-def collect_home_artifacts(user_root: Path) -> Iterable[ArtifactRecord]:
+def collect_home_artifacts(root: Path, user_root: Path) -> Iterable[ArtifactRecord]:
     provider = LinuxSystemArtifactsProvider.name
     yield from isolated_rows(provider, user_root, lambda: collect_shell_history(user_root), subject_ko="셸 명령 기록을")
     yield from isolated_rows(provider, user_root / ".ssh", lambda: collect_ssh_artifacts(user_root), subject_ko="SSH 파일을")
     yield from isolated_rows(
         provider,
         user_root,
-        lambda: unit_records("user", user_root.name, home_units(user_root)),
+        lambda: unit_records("user", user_root.name, home_units(root, user_root)),
         subject_ko="사용자 systemd 설정을",
     )
 
@@ -895,6 +895,19 @@ def collect_systemd_units(root: Path) -> Iterable[ArtifactRecord]:
 def unit_records(scope: str, user: str, units: list[Unit]) -> Iterable[ArtifactRecord]:
     services: dict[str, dict[str, object]] = {}
     for unit in sorted(units, key=lambda unit: (not unit.name.endswith(".service"), unit.name.lower(), str(unit.path).lower())):
+        for link, target in unit.missing:
+            yield failed_source_record(
+                LinuxSystemArtifactsProvider.name,
+                link,
+                f"systemd 유닛 링크 {link.name}이(가) 가리키는 {target}이(가) 증거 안에 없어 읽지 않았습니다. "
+                "분석 컴퓨터의 같은 경로는 증거가 아니므로 쓰지 않았습니다. 원본 시스템에서 링크 대상을 확인하세요.",
+                reason="link-target-missing",
+                unit_name=unit.name,
+                unit_scope=scope,
+                link_target=target,
+            )
+        if unit.file is None and not unit.drop_ins:
+            continue
         lines: list[str] = []
         hashes: dict[str, str] = {}
         for path in (unit.file, *unit.drop_ins):
@@ -910,6 +923,7 @@ def unit_records(scope: str, user: str, units: list[Unit]) -> Iterable[ArtifactR
             "drop_in_files": [str(path.resolve()) for path in unit.drop_ins],
             "unit_file_found": unit.file is not None,
             "overridden_by": str(unit.overridden_by.resolve()) if unit.overridden_by else "",
+            **({"unit_link_path": str(unit.link.absolute()), "unit_link_target": unit.link_target} if unit.link else {}),
         }
         if unit.name.endswith(".timer"):
             details = timer_details(unit.name, unit_lines(lines))

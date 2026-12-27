@@ -1202,6 +1202,10 @@
 - A folder of the evidence that cannot be listed no longer ends the macOS Unified Log collection: the folders after
   it, the other `.logarchive` folders and the `timesync` files of the same store are read, and the folder is a
   `read-error` row with `unread_directory`.
+- A systemd unit file or drop-in that is an absolute link (`systemctl link`, `Alias=`) is followed inside the
+  evidence, not on the analysis machine: the unit's row cites the evidence file and names the link in
+  `unit_link_path` and `unit_link_target`. A link whose target is not in the evidence is a `link-target-missing`
+  row instead of the analysis machine's file of the same path.
 - What is not known is no longer shown as known. Event records of a log with a damaged file signature are
   `활성 여부 미상` in the timeline and the report, not recovered or inactive records. The viewer shows a file
   with a very long path with the times of the evidence, not with the time its copy was recovered. A deleted

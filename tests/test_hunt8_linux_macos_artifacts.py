@@ -8,6 +8,7 @@ import tempfile
 import unittest
 from pathlib import Path
 
+from rapidtriage.artifacts.linux import LinuxSystemArtifactsProvider
 from rapidtriage.artifacts.unified_log import UnifiedLogProvider
 from tests.unified_log_fixture import write_fixture
 
@@ -23,6 +24,13 @@ class _Evidence(unittest.TestCase):
         holder = tempfile.TemporaryDirectory()
         self.addCleanup(holder.cleanup)
         self.root = Path(holder.name)
+
+    def rows(self, artifact_type: str, root: Path | None = None) -> list[dict]:
+        return [
+            {**row.details, "path": row.path}
+            for row in LinuxSystemArtifactsProvider().collect(root or self.root)
+            if row.artifact_type == artifact_type
+        ]
 
     def lock(self, folder: Path) -> None:
         write(folder / "x", "x")
@@ -58,6 +66,29 @@ class UnifiedLogUnreadableFolderTests(_Evidence):
         events, diagnostics = self.collect()
         self.assertEqual(events, 4)
         self.assertEqual(diagnostics, [("read-error", "a-unreadable", True)])
+
+
+class SystemdAbsoluteLinkTests(_Evidence):
+    """H8-02: an absolute unit link names a file of the evidence, never one of the analysis machine."""
+
+    def test_links_resolve_inside_the_evidence(self) -> None:
+        evidence, host = self.root / "evidence", self.root / "analysis-host"
+        write(evidence / "opt/app/app.service", "[Service]\nExecStart=/opt/app/.cache/implant\n")
+        units = evidence / "etc/systemd/system"
+        units.mkdir(parents=True)
+        os.symlink("/opt/app/app.service", units / "app.service")
+        outside = write(host / "lib/systemd/system/resolved.service", "[Service]\nExecStart=/HOST/ONLY/binary\n")
+        os.symlink(str(outside), units / "dbus-org.resolve1.service")
+        write(evidence / "etc/passwd", "root:x:0:0:root:/root:/bin/bash\n")
+        services = {row["unit_name"]: row for row in self.rows("linux-systemd-service", evidence)}
+        app = services.pop("app.service")
+        self.assertEqual(app["exec_start"], ["/opt/app/.cache/implant"])
+        self.assertEqual(Path(app["source_path"]), (evidence / "opt/app/app.service").resolve())
+        self.assertEqual((app["unit_link_target"], Path(app["unit_link_path"]).name), ("/opt/app/app.service", "app.service"))
+        self.assertEqual(services, {})
+        missing = [row for row in self.rows("collection-error", evidence) if row.get("reason") == "link-target-missing"]
+        self.assertEqual([(row["unit_name"], row["link_target"]) for row in missing], [("dbus-org.resolve1.service", str(outside))])
+        self.assertTrue(Path(missing[0]["source_path"]).is_relative_to(evidence))
 
 
 if __name__ == "__main__":
