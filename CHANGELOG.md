@@ -1088,7 +1088,10 @@
   without a `Files` table, search hits inside one archive and Windows Search items of a renamed file are told apart.
 - A submitted copy that changed while it was read is left out with its reason, and a copy that lost data says so.
 - The document list of an image copied with Sleuth Kit also holds its documents of 0 bytes.
-- Stored results of the corrected readers and search indexes are made again on the next `--resume` or search.
+- Stored results of the corrected readers are made again on the next `--resume`. A search index of an earlier version
+  answers no query until it is built again, instead of finding nothing in `data.<field>:`.
+- A verdict on a file as a whole (Prefetch file, shortcut, Jump List, hive, event log) stays with its row when a later
+  version records more of the file. When a value itself reads differently, the run says how many verdicts to look at again.
 - The number check of a report (`report-numbers`) no longer passes what it did not compare. It reads the
   sizes of the hash list, the number of folder items and values with a space before the unit; a size
   without its citation, or of an item without a recorded size, is `incomplete`. Large whole numbers are

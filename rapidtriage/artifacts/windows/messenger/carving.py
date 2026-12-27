@@ -161,6 +161,13 @@ def _v8_gap_marks(blob: bytes, start: int, end: int) -> list[int] | None:
 
 
 def v8_key_objects(blob: bytes, *, max_pairs: int = 20_000) -> list[tuple[int, dict[str, object]]]:
+    """``(position, object)`` of :func:`v8_key_groups`."""
+    return [(position, group) for position, group, _spans in v8_key_groups(blob, max_pairs=max_pairs)]
+
+
+def v8_key_groups(
+    blob: bytes, *, max_pairs: int = 20_000
+) -> list[tuple[int, dict[str, object], dict[str, tuple[int, int]]]]:
     """Objects rebuilt from V8 ``"key" value`` runs: known keys found by needle, grouped by object framing.
 
     The bytes between two runs are scanned for V8 object begin (``o``) and end
@@ -170,9 +177,9 @@ def v8_key_objects(blob: bytes, *, max_pairs: int = 20_000) -> list[tuple[int, d
     or (after an unparsable gap) any repeated key also starts a new object, so
     the sender of one message never leaks into its neighbour. ``max_pairs``
     bounds needle hits tried (decoded or not). Positions are offsets of the
-    first key in ``blob``.
+    first key in ``blob``. The third item holds, per key of the object, where its value lies in ``blob``.
     """
-    hits: list[tuple[int, int, str, object]] = []
+    hits: list[tuple[int, int, str, object, int]] = []
     attempts = 0
     for key, needle in _V8_NEEDLES:
         start = 0
@@ -183,18 +190,19 @@ def v8_key_objects(blob: bytes, *, max_pairs: int = 20_000) -> list[tuple[int, d
             attempts += 1
             value, value_end = decode_v8_value(blob, position + len(needle))
             if value is not _MISSING:
-                hits.append((position, value_end, key, value))
+                hits.append((position, value_end, key, value, position + len(needle)))
             start = position + 1
     hits.sort(key=lambda item: item[0])
-    groups: list[tuple[int, dict[str, object]]] = []
+    groups: list[tuple[int, dict[str, object], dict[str, tuple[int, int]]]] = []
     current: dict[str, object] = {}
+    spans: dict[str, tuple[int, int]] = {}
     spelling: dict[str, str] = {}  # lowercase key -> key stored in ``current``
     level_keys: set[str] = set()  # lowercase keys of the group's own object
     group_start = -1
     previous_end = 0
     depth = group_depth = 0
     tracked = True
-    for position, value_end, key, value in hits:
+    for position, value_end, key, value, value_start in hits:
         if position < previous_end:
             continue  # needle inside the previous value
         lower = key.lower()
@@ -209,8 +217,8 @@ def v8_key_objects(blob: bytes, *, max_pairs: int = 20_000) -> list[tuple[int, d
                     closed = True
         own_level = not tracked or depth <= group_depth
         if current and (closed or position - previous_end > 4096 or (own_level and lower in level_keys)):
-            groups.append((group_start, current))
-            current, spelling, level_keys = {}, {}, set()
+            groups.append((group_start, current, spans))
+            current, spans, spelling, level_keys = {}, {}, {}, set()
         if not current:
             group_start = position
             group_depth = depth
@@ -221,14 +229,16 @@ def v8_key_objects(blob: bytes, *, max_pairs: int = 20_000) -> list[tuple[int, d
             if stored is not None:
                 current.pop(stored, None)  # a nested value of the same key loses to the object's own
             current[key] = value
+            spans[key] = (value_start, value_end)
             spelling[lower] = key
             level_keys.add(lower)
         elif lower not in spelling:
             current[key] = value
+            spans[key] = (value_start, value_end)
             spelling[lower] = key
         previous_end = value_end
     if current:
-        groups.append((group_start, current))
+        groups.append((group_start, current, spans))
     return groups
 
 

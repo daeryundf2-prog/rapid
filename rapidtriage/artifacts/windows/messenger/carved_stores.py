@@ -3,7 +3,6 @@
 from __future__ import annotations
 
 import marshal
-import re
 import tempfile
 import zlib
 from collections.abc import Mapping
@@ -18,7 +17,7 @@ from ..leveldb import (
     iter_table_records,
 )
 from .app_run import AppRun
-from .carving import json_fragments, localstorage_text, v8_key_objects, walk_dicts
+from .carving import json_fragments, localstorage_text, v8_key_groups, walk_dicts
 from .classify import classify_object, sent_text_key
 from .files import GZIP_MAGIC, _inflate_gzip
 
@@ -114,20 +113,21 @@ def _carve_blob(run: AppRun, path: Path, source_format: str, blob: bytes, *, off
                 extra: Mapping[str, object], local_storage: bool = False, deleted: bool = False) -> None:
     limits = run.limits
     objects: list[tuple[int, Mapping[object, object], str, int]] = []
-    sent_texts: list[str] = []
-    for position, group in v8_key_objects(blob):
+    sent_spans: list[tuple[int, int]] = []
+    for position, group, spans in v8_key_groups(blob):
         objects.append((position, group, "v8-key-run", 0))
         key = sent_text_key(group)
-        sent_texts.extend(text for name, text in group.items() if key and name.lower() == key and "{" in text)
+        sent_spans.extend(span for name, span in spans.items() if key and name.lower() == key)
     if local_storage:
         text = localstorage_text(blob)
     elif source_format == "chromium-cache" or blob[:1] != b"\xff":
         # HTTP bodies and plain values are UTF-8; V8 (``0xFF`` envelope) one-byte strings are Latin-1.
         text = blob.decode("utf-8", errors="replace")
+        # WHY: the spans count bytes, the fragments characters; a message is hidden only where its own bytes are.
+        sent_spans = [(at := len(blob[:start].decode("utf-8", errors="replace")), at + len(blob[start:end].decode("utf-8", errors="replace"))) for start, end in sent_spans]
     else:
         text = blob.decode("latin-1")
     if "\"" in text:
-        sent_spans = [(match.start(), match.end()) for sent in sent_texts for match in re.finditer(re.escape(sent), text)]
         for position, value in json_fragments(text, max_attempts=limits.max_json_attempts, max_window=limits.max_json_window):
             if any(start <= position < end for start, end in sent_spans):
                 continue  # JSON that a user wrote in a message

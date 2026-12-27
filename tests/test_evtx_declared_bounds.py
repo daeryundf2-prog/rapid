@@ -65,6 +65,28 @@ class DeclaredBoundsTests(unittest.TestCase):
         rows = collect(file_bytes([bytes(gap), chunk(78)]))
         self.assertEqual([event["record_id"] for event in rows["eventlog-event"]], ["77", "78"])
 
+    def test_shifted_log_loses_no_intact_record(self) -> None:
+        """Bytes put into a log move its chunks off the 64 KiB slots; a record that crosses one is still whole."""
+        writers = [Chunk() for _ in range(3)]
+        number = 1
+        for writer in writers:
+            while add_event(writer, Event(number, CREATED, data=[("K", wstr("v" * 200))])):
+                number += 1
+        good = file_bytes([writer.finish() for writer in writers])
+        for added, follows in ((512, bytes(4)), (4096, b"**\0\0")):
+            shifted = bytearray(good[:4096] + bytes(added) + good[4096:])
+            with self.subTest(added=added):
+                self.assertEqual([int(row["record_id"]) for row in collect(bytes(shifted))["eventlog-event"]], list(range(1, number)))
+            # The size at the end of a record is damaged: what is behind it still shows where it ends.
+            crossing = shifted.rfind(b"**\0\0", 0, 4096 + CHUNK_SIZE)
+            size = struct.unpack_from("<I", shifted, crossing + 4)[0]
+            self.assertGreater(crossing + size, 4096 + CHUNK_SIZE)
+            shifted[crossing + size - 4] ^= 0xFF
+            with self.subTest(added=added, trailer="damaged"):
+                self.assertEqual(bytes(shifted[crossing + size : crossing + size + 4]), follows)
+                found = [int(row["record_id"]) for row in collect(bytes(shifted))["eventlog-event"]]
+                self.assertEqual(found, list(range(1, number)))
+
     def test_documented_chunk_header_size_is_no_warning(self) -> None:
         (row,) = collect(file_bytes([chunk(1)]))["eventlog-chunk"]
         self.assertTrue(row["evtx_chunk_integrity"]["structure_plausible"])

@@ -80,6 +80,23 @@ class MftRowTests(unittest.TestCase):
         self.assertIsNone(mft_rows(base, synth.MftSpec(41, base_reference=synth.reference(40, 7), **extension))[40]["file_size"])
 
 
+    def test_a_record_of_uncertain_number_keeps_its_own_name(self) -> None:
+        for lost_parent in (True, False):
+            specs = [synth.MftSpec(5, sequence=5, directory=True, names=[(".", 3, synth.reference(5, 5))])]
+            specs += [
+                synth.MftSpec(n, names=[(f"file{n}.txt", 1, synth.reference(9999, 1) if n == 30 and lost_parent else synth.reference(5, 5))])
+                for n in range(24, 40)
+            ]
+            blob = bytearray(synth.build_mft(specs))
+            struct.pack_into("<I", blob, 30 * 1024 + 0x1C, 4096)  # the allocated length of record 30; its second sector is lost
+            with self.subTest(lost_parent=lost_parent), tempfile.TemporaryDirectory() as tmp:
+                Path(tmp, "$MFT").write_bytes(bytes(blob[: 30 * 1024 + 512] + blob[31 * 1024 :]))
+                rows = [row.details for row in filesystem.WindowsFilesystemProvider().collect(Path(tmp)) if row.artifact_type == "mft-record"]
+            [row] = [row for row in rows if row["record_number_header"] == 31]
+            self.assertFalse(row["record_number_trusted"])
+            self.assertEqual((row["file_path"], row["parent_reference_decoded"]["record_number"]), ("file31.txt", 5))
+
+
 class LaterRenameTests(unittest.TestCase):
     def test_note_names_the_record_whose_new_name_is_unreadable(self) -> None:
         old = synth.usn_v2("a.docx", RENAME_OLD, 42, 5, 10, 133485408000000007)

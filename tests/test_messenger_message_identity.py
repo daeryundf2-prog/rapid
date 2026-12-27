@@ -13,7 +13,12 @@ from rapidtriage.artifacts.windows.messenger.app_run import AppRun
 from rapidtriage.artifacts.windows.messenger.apps import APPS, MessengerLimits
 from rapidtriage.artifacts.windows.messenger.classify import classify_object
 from rapidtriage.artifacts.windows.messenger.provider import WindowsMessengerProvider
-from tests.messenger_fixtures import leveldb_log, v8_serialize, write_batch
+from tests.messenger_fixtures import (
+    leveldb_log,
+    leveldb_table,
+    v8_serialize,
+    write_batch,
+)
 from tests.r5_l1_fixtures import viber
 
 
@@ -100,6 +105,19 @@ class MessengerMessageIdentityTests(unittest.TestCase):
             with self.subTest(name):
                 self.slack(json.dumps(envelope).encode())
                 self.assertIn("U2", [row["sender"] for row in self.messages()])
+
+    def test_a_brace_as_a_message_hides_no_other_message_of_the_blob(self) -> None:
+        """A table without its footer is carved as one blob; only the bytes of a sent message are its text."""
+        others = [json.dumps({"user": "U2", "channel": "C1", "ts": f"170528230{n}.000100", "text": f"비밀 {n}"}, ensure_ascii=False).encode() for n in range(3)]
+        for text in ("ok", "{", '{"', '{"user": "U9", "channel": "C1", "ts": "1705282200.000200", "text": "no message"}'):
+            sent = v8_serialize({"user": "U1", "channel": "C1", "ts": "1705282200.000100", "text": text})
+            table = leveldb_table([(b"a", 1, others[0]), (b"b", 2, sent), (b"c", 3, others[1]), (b"d", 4, others[2])], compress=False)
+            with self.subTest(text=text), tempfile.TemporaryDirectory() as tmp:
+                store = Path(tmp).resolve() / "Users/kim/AppData/Roaming/Slack/IndexedDB/https_app.slack.com_0.indexeddb.leveldb"
+                store.mkdir(parents=True)
+                (store / "000005.ldb").write_bytes(table[:-20])
+                rows = [row.details for row in WindowsMessengerProvider().collect(Path(tmp)) if row.artifact_type == "chat-message"]
+                self.assertEqual({(row["sender"], row["message_text"]) for row in rows}, {("U1", text), *(("U2", f"비밀 {n}") for n in range(3))})
 
     def test_message_table_at_and_after_the_schema_limit(self) -> None:
         path = self.store("id INTEGER PRIMARY KEY, author TEXT, body_xml TEXT", [(1, "peer", "last table")])

@@ -262,7 +262,11 @@ def build_native_mft_record(
     path_candidates = list(record.get("path_candidates") or [])
     standard_information = mapping_field(record, "standard_information")
     file_name_entries = list(record.get("file_name_entries") or [])
-    bounded_parent_path = dict((bounded_path_cache or {}).get(int(record.get("record_number_candidate") or 0)) or {})
+    # WHY: evidence: a number that damaged geometry only suggests can be another file's; its path is not this record's.
+    known_number = record.get("record_number_trusted") is not False
+    bounded_parent_path = (
+        dict((bounded_path_cache or {}).get(int(record.get("record_number_candidate") or 0)) or {}) if known_number else {}
+    )
     primary_file_name = bounded_parent_path.pop("file_name_entry", None) or mft_preferred_file_name_entry(record)
     timestamps = mapping_field(standard_information, "timestamps")
     timestamp = str(timestamps.get("modified_at") or timestamps.get("created_at") or "")

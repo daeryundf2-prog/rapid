@@ -55,11 +55,11 @@ def iter_evtx_record_candidates(
             reason, preview_size = "declared-size-too-large", 4096
         elif offset + declared_size > len(blob):
             reason, preview_size = "record-extends-past-eof", min(declared_size, 4096)
-        elif offset + declared_size > limit:
+        elif offset + declared_size > limit and not _ends_as_a_record(blob, offset, declared_size):
             reason, preview_size = "record-extends-past-chunk", min(declared_size, 4096)
         else:
             yield NativeEvtxRecordCandidate(
-                offset, declared_size, blob[offset : offset + declared_size], True, "record-size-plausible", available_size
+                offset, declared_size, blob[offset : offset + declared_size], True, "record-size-plausible", max(available_size, declared_size)
             )
             offset += declared_size
             continue
@@ -67,6 +67,18 @@ def iter_evtx_record_candidates(
             offset, declared_size, blob[offset : min(limit, offset + preview_size)], False, reason, available_size
         )
         offset += len(EVTX_RECORD_MAGIC)
+
+
+def _ends_as_a_record(blob: bytes | mmap.mmap, offset: int, size: int) -> bool:
+    """Whether the evidence itself says that a record ends there: its size is repeated, or another record, a chunk or the
+    empty end of its chunk follows."""
+    # WHY: a log that lost or gained bytes has its chunks beside the 64 KiB slots, so an intact record can cross one.
+    end = offset + size
+    if read_u32(blob, end - 4) == size or blob[end : end + 4] == EVTX_RECORD_MAGIC or blob_startswith(blob, EVTX_CHUNK_SIGNATURE, end):
+        return True
+    behind = blob[end : end + EVTX_RECORD_HEADER_SIZE]
+    inside = (find_bytes(blob, magic, offset + EVTX_RECORD_HEADER_SIZE, end) for magic in (EVTX_RECORD_MAGIC, EVTX_CHUNK_SIGNATURE))
+    return bool(behind) and not any(behind) and all(at < 0 for at in inside)
 
 
 @contextmanager
