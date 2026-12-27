@@ -661,7 +661,8 @@ class _CandidateWalk:
                             key = self.key_prefix + normalize_relative_key(entry.path[len(root_text) :])
                             self.on_disk_keys.add(key)
                         yield _ListedFile(Path(entry.path), entry_stat, key, self.root)
-            except (FileNotFoundError, NotADirectoryError, PermissionError):
+            except OSError:
+                # WHY: a folder past the path limit (ENAMETOOLONG) or on a failing medium is one unread folder, not the end of the run.
                 self.reason_counts["directory-unreadable"] += 1
                 continue
         if self.prefix and self.on_disk_keys is not None:

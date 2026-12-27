@@ -1079,6 +1079,10 @@
   and the states of logon sessions and event records are shown in Korean.
 - A case DB whose stored schema version is not a plain number (`v2`, ` 2`) is refused as an unsupported case DB
   and left unchanged, instead of ending with an unexplained error or being read as another version.
+- An evidence folder whose path is longer than the system allows is counted as an unread folder
+  (`directory-unreadable`) and the other files are processed, instead of ending the run without any result.
+  The message for a path that is too long no longer names Windows on other systems and says that the
+  evidence folder may be the long one.
 - What is not known is no longer shown as known. Event records of a log with a damaged file signature are
   `활성 여부 미상` in the timeline and the report, not recovered or inactive records. The viewer shows a file
   with a very long path with the times of the evidence, not with the time its copy was recovered. A deleted
