@@ -878,6 +878,42 @@
       "api": [],
       "context": "features/viewer/views/DocumentView.tsx#DocumentView"
     },
+    "EarlierDecisions.button.붙이지 않고 목록에서 빼기": {
+      "label": "붙이지 않고 목록에서 빼기",
+      "kind": "action",
+      "selector": {
+        "role": "button",
+        "name": "붙이지 않고 목록에서 빼기"
+      },
+      "route": "/v2/#/case/{runId}/explore/artifacts",
+      "shortcut": null,
+      "api": [],
+      "context": "features/stages/EarlierDecisions.tsx#EarlierDecisions"
+    },
+    "EarlierDecisions.button.확인했음, 지금 행에 붙이기": {
+      "label": "확인했음, 지금 행에 붙이기",
+      "kind": "action",
+      "selector": {
+        "role": "button",
+        "name": "확인했음, 지금 행에 붙이기"
+      },
+      "route": "/v2/#/case/{runId}/explore/artifacts",
+      "shortcut": null,
+      "api": [],
+      "context": "features/stages/EarlierDecisions.tsx#EarlierDecisions"
+    },
+    "EarlierDecisions.link.지금 행 열기": {
+      "label": "지금 행 열기",
+      "kind": "action",
+      "selector": {
+        "role": "link",
+        "name": "지금 행 열기"
+      },
+      "route": "/v2/#/case/{runId}/explore/artifacts",
+      "shortcut": null,
+      "api": [],
+      "context": "features/stages/EarlierDecisions.tsx#EarlierDecisions"
+    },
     "EmailView.button.링크·발신 복사": {
       "label": "링크·발신 복사",
       "kind": "action",
@@ -5760,6 +5796,39 @@
       "shortcut": null,
       "api": [],
       "context": "features/viewer/views/DocumentView.tsx#DocumentView"
+    },
+    "earlier-decisions": {
+      "label": "earlier-decisions",
+      "kind": "panel",
+      "selector": {
+        "testId": "earlier-decisions"
+      },
+      "route": "/v2/#/case/{runId}/explore/artifacts",
+      "shortcut": null,
+      "api": [],
+      "context": "features/stages/EarlierDecisions.tsx#EarlierDecisions"
+    },
+    "earlier-decisions.button.set-shown": {
+      "label": "setShown",
+      "kind": "action",
+      "selector": {
+        "testId": "earlier-decisions.button.set-shown"
+      },
+      "route": "/v2/#/case/{runId}/explore/artifacts",
+      "shortcut": null,
+      "api": [],
+      "context": "features/stages/EarlierDecisions.tsx#EarlierDecisions"
+    },
+    "earlier-decisions.table.earlier-decisions-title": {
+      "label": "earlier-decisions-title",
+      "kind": "panel",
+      "selector": {
+        "testId": "earlier-decisions.table.earlier-decisions-title"
+      },
+      "route": "/v2/#/case/{runId}/explore/artifacts",
+      "shortcut": null,
+      "api": [],
+      "context": "features/stages/EarlierDecisions.tsx#EarlierDecisions"
     },
     "email-selection": {
       "label": "email-selection",
