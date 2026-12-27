@@ -589,9 +589,18 @@ class Compiler:
         clauses: list[str] = []
         params: list[object] = []
         for item in _items(value):
-            for pattern in self._path_patterns(_scalar(item, "path")):
+            patterns = self._path_patterns(_scalar(item, "path"))
+            for pattern in patterns:
+                if not pattern:
+                    if len(patterns) == 1:
+                        continue
+                    # A bare drive (path:C:) means everything on that volume,
+                    # like under:C:; evidence paths start at the volume root.
+                    pattern = "/"
                 if "*" not in pattern and "?" not in pattern:
-                    pattern = f"*{pattern}*"
+                    # The drive-free alternative of C:/logs must start at the
+                    # volume root. A leading wildcard also admits D:/logs.
+                    pattern = f"{pattern}*" if len(patterns) > 1 else f"*{pattern}*"
                 clauses.append("d.path_fold GLOB ? OR d.path2_fold GLOB ?")
                 params.extend([glob_escape(pattern)] * 2)
         return " OR ".join(clauses), params
