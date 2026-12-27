@@ -176,11 +176,11 @@ def collect_indicators_from_text(
         batch.add(text, source)
         return
     if spans is None:
-        urls = [text[match.start() : url_end(text, match.end())] for match in URL_RE.finditer(text)]
+        urls = [text[match.start() : url_end(text, match.start(), match.end())] for match in URL_RE.finditer(text)]
         ip_spans = map(re.Match.span, IP_RE.finditer(text))
         hash_spans = map(re.Match.span, HASH_RE.finditer(text))
     else:
-        urls = [text[start : url_end(text, end)] for family, start, end in spans if family == 0]
+        urls = [text[start : url_end(text, start, end)] for family, start, end in spans if family == 0]
         ip_spans = ((start, end) for family, start, end in spans if family == 1)
         hash_spans = ((start, end) for family, start, end in spans if family == 2)
     for raw_url in urls:

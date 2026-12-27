@@ -1333,6 +1333,8 @@
   by one feed (`benign-cdn`) and inside a range of another (`malicious-c2`), or a URL and its host, give the
   other listings in `ti_enrichment.other_feed_rows` with their `value` and `matched_on`, and `feed_conflict` says
   when they disagree. The range's judgement was dropped without notice.
+- A chat link with parentheses in its path (`<https://en.wikipedia.org/wiki/Foo_(bar)|Foo>`) gives the URL without
+  its label; the label after `|` was joined to the URL indicator, with or without the native worker.
 - What is not known is no longer shown as known. Event records of a log with a damaged file signature are
   `활성 여부 미상` in the timeline and the report, not recovered or inactive records. The viewer shows a file
   with a very long path with the times of the evidence, not with the time its copy was recovered. A deleted

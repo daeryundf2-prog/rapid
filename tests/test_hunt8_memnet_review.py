@@ -148,5 +148,28 @@ class FeedConflictAcrossKeysTests(unittest.TestCase):
         self.assertEqual([(row["value"], row["feed_name"], row["matched_on"]) for row in url["other_feed_rows"]], [("evil.example", "c.txt", "url-host-domain")])
 
 
+class ChatLinkLabelTests(unittest.TestCase):
+    """R-2: the label of a chat link "<url|label>" is not part of a URL with parentheses, on either span path."""
+
+    def test_label_after_parentheses_is_cut(self) -> None:
+        from collections import Counter
+
+        from rapidtriage.core.indicators.extraction import (
+            collect_indicators_from_text,
+        )
+
+        text = "<https://en.wikipedia.org/wiki/Foo_(bar)|Foo> and https://example.org/a_(b)|c"
+        start = text.index("https")
+        # The worker (scan.rs) ends a labelled URL at "(", as URL_RE does.
+        rust_spans = [(0, start, text.index("(")), (0, text.index("https://example"), text.index("(b)"))]
+        for spans in (None, rust_spans):
+            with self.subTest(spans=spans):
+                accumulator: dict = {}
+                collect_indicators_from_text(text, accumulator, source={}, max_sources_per_indicator=5, rejections=Counter(), spans=spans)
+                urls = sorted(value for kind, value in accumulator if kind == "url")
+                # Without "<" before it, "|" stays part of the URL as before.
+                self.assertEqual(urls, ["https://en.wikipedia.org/wiki/foo_(bar)", "https://example.org/a_(b)|c"])
+
+
 if __name__ == "__main__":
     unittest.main()
