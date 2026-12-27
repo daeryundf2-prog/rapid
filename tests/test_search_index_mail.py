@@ -272,6 +272,25 @@ class SearchIndexMailTests(unittest.TestCase):
         self.assertEqual((unresolved["message_subject"], unresolved["source_locator"]), ("", attachment.locator))
         self.assertEqual(unresolved["parent_candidates"], [new.locator, {"table": "two", "work_id": 3}])
 
+    def test_invalid_property_name_keeps_other_indexed_messages(self) -> None:
+        with tempfile.TemporaryDirectory() as tmp, sqlite3.connect(Path(tmp) / "Windows.db") as db:
+            db.executescript("""
+                CREATE TABLE SystemIndex_1_PropertyStore_Metadata(Id INTEGER, Name TEXT);
+                CREATE TABLE SystemIndex_1_PropertyStore(WorkId INTEGER, ColumnId INTEGER, Value TEXT);
+                INSERT INTO SystemIndex_1_PropertyStore_Metadata VALUES(1,'System.Kind'),(2,'System.Subject');
+            """)
+            names = [f"message {n}" for n in range(5)]
+            for i, subject in enumerate(names):
+                db.executemany("INSERT INTO SystemIndex_1_PropertyStore VALUES(?,?,?)", [(i, 1, "email"), (i, 2, subject)])
+            for damaged in (False, True):
+                if damaged:
+                    db.execute("INSERT INTO SystemIndex_1_PropertyStore_Metadata VALUES(3,NULL)")
+                db.commit()
+                rows, summary, _ = collect("Windows.db", (Path(tmp) / "Windows.db").read_bytes())
+                self.assertEqual([r.details["subject"] for r in rows], names)
+                if damaged:
+                    self.assertIn("3", str(summary["unreadable_values"]))
+
     def test_the_inventory_claims_decoded_rows_only_when_the_items_were_read(self) -> None:
         item = mail("A1", "받은 편지함", System_Subject="견적서", System_Message_DateSent=SENT)
         for table, decoded in (("SystemIndex_PropertyStore", True), ("SystemIndex_Gthr", False)):

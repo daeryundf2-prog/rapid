@@ -298,11 +298,13 @@ def _db_table_items(
     connection: sqlite3.Connection, table: str, properties: frozenset[str], select: Selector, status: IndexReadStatus
 ) -> Iterator[IndexItem]:
     status.table = table
-    names = {
-        column_id: property_name(name)
-        for column_id, name in connection.execute(f"SELECT Id, Name FROM {quote_sqlite_identifier(table + '_Metadata')}")
-        if property_name(name) in properties | SELECTOR_PROPERTIES
-    }
+    names = {}
+    wanted = properties | SELECTOR_PROPERTIES
+    for column_id, name in connection.execute(f"SELECT Id, Name FROM {quote_sqlite_identifier(table + '_Metadata')}"):
+        if not isinstance(name, str):
+            status.unreadable_values[f"{table}: column {column_id} name"] += 1
+        elif (key := property_name(name)) in wanted:
+            names[column_id] = key
     rows = connection.execute(
         f"SELECT WorkId, ColumnId, Value FROM {quote_sqlite_identifier(table)} "
         f"WHERE ColumnId IN ({', '.join('?' * len(names))}) ORDER BY WorkId",
