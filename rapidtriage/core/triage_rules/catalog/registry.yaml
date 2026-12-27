@@ -1024,7 +1024,7 @@ rules:
   - https://www.sans.org/blog/digital-forensics-application-execution/
   - https://forensics.wiki/usb_history_viewing/
   - https://andreafortuna.org/2019/05/15/windows-forensics-program-execution-artifacts/
-  version: 2
+  version: 3
   status: verified
   params:
     exclude_markers:
@@ -1041,7 +1041,7 @@ rules:
   rationale_ko: 서비스 ImagePath가 사용자 쓰기 경로·cmd /c·PowerShell·LOLBin(시작 유형 함께 표시).
   false_positive_ko: 서드파티 서비스.
   sources: *id001
-  version: 1
+  version: 2
   status: verified
   params: {}
 - id: registry.persistence_lastwrite_window
@@ -1071,7 +1071,7 @@ rules:
   rationale_ko: UserAssist 실행 경로가 Temp/사용자 쓰기 경로·UNC·이동식 드라이브.
   false_positive_ko: 포터블 앱. 바탕 화면·공용 폴더 표시와 바로 가기(.lnk) 실행은 제외.
   sources: *id001
-  version: 3
+  version: 4
   status: verified
   params:
     ignore_extensions:

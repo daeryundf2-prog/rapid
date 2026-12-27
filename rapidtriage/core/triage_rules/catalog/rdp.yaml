@@ -311,7 +311,7 @@ rules:
   - https://www.magnetforensics.com/blog/rdp-artifacts-in-incident-response/
   - https://andreafortuna.org/2019/03/27/remote-desktop-connections-forensics/
   - https://www.cybertriage.com/?p=26680
-  version: 1
+  version: 2
   status: verified
   params: {}
 - id: rdp.pairing_mismatch
@@ -342,7 +342,7 @@ rules:
   rationale_ko: '원격 데스크톱 클라이언트 1024와 가까운 시각의 4648: 이 PC가 다른 호스트로 접속한 횡이동 출발지.'
   false_positive_ko: 관리자의 정상 원격 접속.
   sources: *id001
-  version: 2
+  version: 3
   status: verified
   params:
     window_minutes: 5
@@ -353,7 +353,7 @@ rules:
   rationale_ko: 'fDenyTSConnections 값을 0으로 설정(Sysmon 13 또는 레지스트리 값): 공격자의 RDP 활성화.'
   false_positive_ko: 정상 원격 지원 구성.
   sources: *id001
-  version: 1
+  version: 2
   status: provisional
   params: {}
 - id: rdp.multi_host

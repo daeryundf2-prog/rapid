@@ -616,7 +616,7 @@ rules:
   - https://docs.logpoint.com/agentx/references/windows-event-ids-reference
   - https://detection.fyi/sigmahq/sigma/windows/builtin/system/microsoft_windows_eventlog/win_system_eventlog_cleared/
   - https://www.manageengine.com/products/active-directory-audit/kb/system-events/event-id-7045.html
-  version: 1
+  version: 2
   status: verified
   params: {}
 - id: eventlog.failed_logon_burst
@@ -651,7 +651,7 @@ rules:
   rationale_ko: 'Security 1102 또는 System 104(Eventlog 제공자): 이벤트 로그가 지워짐. 안티포렌식의 대표 흔적.'
   false_positive_ko: 에이전트 롤아웃·골든 이미지 준비 과정의 정상 삭제(Sigma 규칙 참고).
   sources: *id001
-  version: 1
+  version: 2
   status: verified
   params: {}
 - id: eventlog.record_id_gap
@@ -661,7 +661,7 @@ rules:
   rationale_ko: '같은 .evtx 파일의 할당(live) 레코드 EventRecordID가 크게 건너뜀: 레코드 삭제·청크 손실 가능성.'
   false_positive_ko: 파서가 일부 레코드를 해석하지 못한 경우, 손상 청크.
   sources: *id001
-  version: 2
+  version: 3
   status: provisional
   params:
     min_gap: 10
@@ -672,7 +672,7 @@ rules:
   rationale_ko: '서비스 설치 이벤트의 ImagePath가 Temp/AppData/UNC/cmd/PowerShell: 지속성 확보·PsExec류 횡이동.'
   false_positive_ko: 정상 설치 프로그램·드라이버(주체가 SYSTEM인 경우가 흔함). Defender 플랫폼·정의 업데이트 서비스(ProgramData\Microsoft\Windows Defender)는 제외.
   sources: *id001
-  version: 2
+  version: 3
   status: verified
   params:
     allowed_path_prefixes:
@@ -684,7 +684,7 @@ rules:
   rationale_ko: '4688/Sysmon 1 명령줄 또는 4104 스크립트 블록에 -enc/-EncodedCommand/IEX/FromBase64String/[char] 난독화: 은닉 실행.'
   false_positive_ko: 관리 스크립트, 배포 도구.
   sources: *id001
-  version: 2
+  version: 3
   status: verified
   params:
     min_char_casts: 10
@@ -695,7 +695,7 @@ rules:
   rationale_ko: '작업 생성·변경 이벤트의 실행 명령이 사용자 쓰기 경로·LOLBin·인코딩 PowerShell: 지속성.'
   false_positive_ko: 정상 업데이터(사용자 AppData에 설치되는 앱).
   sources: *id001
-  version: 1
+  version: 2
   status: verified
   params: {}
 - id: eventlog.account_manipulation
@@ -716,7 +716,7 @@ rules:
   rationale_ko: '4648의 TargetServerName이 로컬이 아니고 프로세스가 일반 시스템 프로세스가 아님: 횡이동 시도.'
   false_positive_ko: RunAs, 예약 작업, 네트워크 드라이브 연결.
   sources: *id001
-  version: 1
+  version: 2
   status: verified
   params:
     allowed_processes:
@@ -746,7 +746,7 @@ rules:
   rationale_ko: 'Sysmon 8(CreateRemoteThread) 또는 10(lsass 접근)의 원본 이미지가 Windows/Program Files 밖: 인젝션·자격 증명 덤프.'
   false_positive_ko: AV/EDR, 개발 도구.
   sources: *id001
-  version: 1
+  version: 2
   status: verified
   params:
     allowed_sources:
@@ -779,7 +779,7 @@ rules:
   false_positive_ko: 정책상 배포 도구가 빌드/리포지토리 폴더를 제외하는 정상 운영 설정.
   sources:
   - https://learn.microsoft.com/en-us/defender-endpoint/troubleshoot-microsoft-defender-antivirus
-  version: 2
+  version: 3
   status: provisional
   params: {}
 - id: eventlog.system_time_changed
@@ -802,7 +802,7 @@ rules:
   false_positive_ko: 내부 배포 서버, 허용 목록에 없는 정상 업데이트 CDN.
   sources:
   - https://attack.mitre.org/techniques/T1197/
-  version: 1
+  version: 2
   status: provisional
   params: {}
 - id: eventlog.suspicious_powershell
@@ -814,7 +814,7 @@ rules:
   sources:
   - https://learn.microsoft.com/en-us/powershell/module/microsoft.powershell.core/about/about_logging_windows
   - https://attack.mitre.org/techniques/T1059/001/
-  version: 2
+  version: 3
   status: provisional
   params: {}
 - id: eventlog.account_deleted
@@ -826,6 +826,6 @@ rules:
   sources:
   - https://learn.microsoft.com/en-us/previous-versions/windows/it-pro/windows-10/security/threat-protection/auditing/event-4726
   - https://attack.mitre.org/techniques/T1531/
-  version: 1
+  version: 2
   status: provisional
   params: {}

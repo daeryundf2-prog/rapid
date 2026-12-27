@@ -1,5 +1,5 @@
 {
- "version": "e38e4d4d40bbcbbd",
+ "version": "b142427f98e3dbee",
  "families": [
   {
    "id": "sam-account",
@@ -18512,7 +18512,7 @@
     "https://www.cybertriage.com/blog/windows-registry-forensics-cheat-sheet-2026/",
     "https://www.sans.org/blog/digital-forensics-application-execution/"
    ],
-   "version": 1,
+   "version": 2,
    "status": "verified",
    "params": {
     "max_repeat_minutes": 5
@@ -18531,7 +18531,7 @@
     "https://www.cybertriage.com/blog/windows-registry-forensics-cheat-sheet-2026/",
     "https://www.sans.org/blog/digital-forensics-application-execution/"
    ],
-   "version": 1,
+   "version": 2,
    "status": "provisional",
    "params": {}
   },
@@ -18548,7 +18548,7 @@
     "https://www.cybertriage.com/blog/windows-registry-forensics-cheat-sheet-2026/",
     "https://www.sans.org/blog/digital-forensics-application-execution/"
    ],
-   "version": 1,
+   "version": 2,
    "status": "verified",
    "params": {}
   },
@@ -18565,7 +18565,7 @@
     "https://www.cybertriage.com/blog/windows-registry-forensics-cheat-sheet-2026/",
     "https://www.sans.org/blog/digital-forensics-application-execution/"
    ],
-   "version": 1,
+   "version": 2,
    "status": "provisional",
    "params": {}
   },
@@ -18582,7 +18582,7 @@
     "https://www.cybertriage.com/blog/windows-registry-forensics-cheat-sheet-2026/",
     "https://www.sans.org/blog/digital-forensics-application-execution/"
    ],
-   "version": 1,
+   "version": 2,
    "status": "provisional",
    "params": {}
   },
@@ -19128,7 +19128,7 @@
     "https://attack.mitre.org/techniques/T1546/003/",
     "https://learn.microsoft.com/en-us/windows/win32/wmisdk/receiving-a-wmi-event"
    ],
-   "version": 2,
+   "version": 3,
    "status": "provisional",
    "params": {}
   },
@@ -19579,7 +19579,7 @@
     "https://research.chalmers.se/publication/521711",
     "https://docs.velociraptor.app/exchange/artifacts/pages/detection.application.cursedchrome/"
    ],
-   "version": 2,
+   "version": 3,
    "status": "verified",
    "params": {}
   },
@@ -20564,7 +20564,7 @@
     "https://detection.fyi/sigmahq/sigma/windows/builtin/system/microsoft_windows_eventlog/win_system_eventlog_cleared/",
     "https://www.manageengine.com/products/active-directory-audit/kb/system-events/event-id-7045.html"
    ],
-   "version": 1,
+   "version": 2,
    "status": "verified",
    "params": {}
   },
@@ -20622,7 +20622,7 @@
     "https://detection.fyi/sigmahq/sigma/windows/builtin/system/microsoft_windows_eventlog/win_system_eventlog_cleared/",
     "https://www.manageengine.com/products/active-directory-audit/kb/system-events/event-id-7045.html"
    ],
-   "version": 1,
+   "version": 2,
    "status": "verified",
    "params": {}
   },
@@ -20639,7 +20639,7 @@
     "https://detection.fyi/sigmahq/sigma/windows/builtin/system/microsoft_windows_eventlog/win_system_eventlog_cleared/",
     "https://www.manageengine.com/products/active-directory-audit/kb/system-events/event-id-7045.html"
    ],
-   "version": 2,
+   "version": 3,
    "status": "provisional",
    "params": {
     "min_gap": 10
@@ -20658,7 +20658,7 @@
     "https://detection.fyi/sigmahq/sigma/windows/builtin/system/microsoft_windows_eventlog/win_system_eventlog_cleared/",
     "https://www.manageengine.com/products/active-directory-audit/kb/system-events/event-id-7045.html"
    ],
-   "version": 2,
+   "version": 3,
    "status": "verified",
    "params": {
     "allowed_path_prefixes": [
@@ -20679,7 +20679,7 @@
     "https://detection.fyi/sigmahq/sigma/windows/builtin/system/microsoft_windows_eventlog/win_system_eventlog_cleared/",
     "https://www.manageengine.com/products/active-directory-audit/kb/system-events/event-id-7045.html"
    ],
-   "version": 2,
+   "version": 3,
    "status": "verified",
    "params": {
     "min_char_casts": 10
@@ -20698,7 +20698,7 @@
     "https://detection.fyi/sigmahq/sigma/windows/builtin/system/microsoft_windows_eventlog/win_system_eventlog_cleared/",
     "https://www.manageengine.com/products/active-directory-audit/kb/system-events/event-id-7045.html"
    ],
-   "version": 1,
+   "version": 2,
    "status": "verified",
    "params": {}
   },
@@ -20734,7 +20734,7 @@
     "https://detection.fyi/sigmahq/sigma/windows/builtin/system/microsoft_windows_eventlog/win_system_eventlog_cleared/",
     "https://www.manageengine.com/products/active-directory-audit/kb/system-events/event-id-7045.html"
    ],
-   "version": 1,
+   "version": 2,
    "status": "verified",
    "params": {
     "allowed_processes": [
@@ -20781,7 +20781,7 @@
     "https://detection.fyi/sigmahq/sigma/windows/builtin/system/microsoft_windows_eventlog/win_system_eventlog_cleared/",
     "https://www.manageengine.com/products/active-directory-audit/kb/system-events/event-id-7045.html"
    ],
-   "version": 1,
+   "version": 2,
    "status": "verified",
    "params": {
     "allowed_sources": [
@@ -20828,7 +20828,7 @@
    "sources": [
     "https://learn.microsoft.com/en-us/defender-endpoint/troubleshoot-microsoft-defender-antivirus"
    ],
-   "version": 2,
+   "version": 3,
    "status": "provisional",
    "params": {}
   },
@@ -20857,7 +20857,7 @@
    "sources": [
     "https://attack.mitre.org/techniques/T1197/"
    ],
-   "version": 1,
+   "version": 2,
    "status": "provisional",
    "params": {}
   },
@@ -20872,7 +20872,7 @@
     "https://learn.microsoft.com/en-us/powershell/module/microsoft.powershell.core/about/about_logging_windows",
     "https://attack.mitre.org/techniques/T1059/001/"
    ],
-   "version": 2,
+   "version": 3,
    "status": "provisional",
    "params": {}
   },
@@ -20887,7 +20887,7 @@
     "https://learn.microsoft.com/en-us/previous-versions/windows/it-pro/windows-10/security/threat-protection/auditing/event-4726",
     "https://attack.mitre.org/techniques/T1531/"
    ],
-   "version": 1,
+   "version": 2,
    "status": "provisional",
    "params": {}
   },
@@ -20904,7 +20904,7 @@
     "https://www.magnetforensics.com/blog/srum-forensic-analysis-of-windows-system-resource-utilization-monitor/",
     "https://docs.velociraptor.app/exchange/artifacts/pages/evidenceofexecution/"
    ],
-   "version": 3,
+   "version": 4,
    "status": "verified",
    "params": {
     "exclude_markers": [
@@ -20928,7 +20928,7 @@
     "https://www.magnetforensics.com/blog/srum-forensic-analysis-of-windows-system-resource-utilization-monitor/",
     "https://docs.velociraptor.app/exchange/artifacts/pages/evidenceofexecution/"
    ],
-   "version": 2,
+   "version": 3,
    "status": "provisional",
    "params": {
     "exclude_markers": [
@@ -20989,7 +20989,7 @@
     "https://www.magnetforensics.com/blog/srum-forensic-analysis-of-windows-system-resource-utilization-monitor/",
     "https://docs.velociraptor.app/exchange/artifacts/pages/evidenceofexecution/"
    ],
-   "version": 2,
+   "version": 3,
    "status": "verified",
    "params": {}
   },
@@ -21006,7 +21006,7 @@
     "https://www.magnetforensics.com/blog/srum-forensic-analysis-of-windows-system-resource-utilization-monitor/",
     "https://docs.velociraptor.app/exchange/artifacts/pages/evidenceofexecution/"
    ],
-   "version": 3,
+   "version": 4,
    "status": "provisional",
    "params": {}
   },
@@ -21050,7 +21050,7 @@
     "https://www.magnetforensics.com/blog/srum-forensic-analysis-of-windows-system-resource-utilization-monitor/",
     "https://docs.velociraptor.app/exchange/artifacts/pages/evidenceofexecution/"
    ],
-   "version": 2,
+   "version": 3,
    "status": "verified",
    "params": {
     "min_sources": 3
@@ -21067,7 +21067,7 @@
     "https://attack.mitre.org/techniques/T1547/001/",
     "https://www.cybertriage.com/blog/windows-registry-forensics-cheat-sheet-2026/"
    ],
-   "version": 1,
+   "version": 2,
    "status": "provisional",
    "params": {
     "exclude_markers": [
@@ -21128,7 +21128,7 @@
     "https://www.it-connect.tech/windows-forensics-jump-lists/",
     "https://learn.microsoft.com/en-us/openspecs/windows_protocols/ms-shllink/"
    ],
-   "version": 2,
+   "version": 3,
    "status": "verified",
    "params": {}
   },
@@ -21145,7 +21145,7 @@
     "https://www.it-connect.tech/windows-forensics-jump-lists/",
     "https://learn.microsoft.com/en-us/openspecs/windows_protocols/ms-shllink/"
    ],
-   "version": 2,
+   "version": 3,
    "status": "verified",
    "params": {}
   },
@@ -22031,7 +22031,7 @@
     "https://www.csirt.gov.sk/wp-content/uploads/2021/08/LNK_File_Forensics.pdf",
     "https://learn.microsoft.com/en-us/windows/win32/sysinfo/file-times"
    ],
-   "version": 1,
+   "version": 2,
    "status": "provisional",
    "params": {
     "min_year": 1980,
@@ -22123,7 +22123,7 @@
     "https://andreafortuna.org/2019/03/27/remote-desktop-connections-forensics/",
     "https://www.cybertriage.com/?p=26680"
    ],
-   "version": 1,
+   "version": 2,
    "status": "verified",
    "params": {}
   },
@@ -22176,7 +22176,7 @@
     "https://andreafortuna.org/2019/03/27/remote-desktop-connections-forensics/",
     "https://www.cybertriage.com/?p=26680"
    ],
-   "version": 2,
+   "version": 3,
    "status": "verified",
    "params": {
     "window_minutes": 5
@@ -22195,7 +22195,7 @@
     "https://andreafortuna.org/2019/03/27/remote-desktop-connections-forensics/",
     "https://www.cybertriage.com/?p=26680"
    ],
-   "version": 1,
+   "version": 2,
    "status": "provisional",
    "params": {}
   },
@@ -22232,7 +22232,7 @@
     "https://forensics.wiki/usb_history_viewing/",
     "https://andreafortuna.org/2019/05/15/windows-forensics-program-execution-artifacts/"
    ],
-   "version": 2,
+   "version": 3,
    "status": "verified",
    "params": {
     "exclude_markers": [
@@ -22259,7 +22259,7 @@
     "https://forensics.wiki/usb_history_viewing/",
     "https://andreafortuna.org/2019/05/15/windows-forensics-program-execution-artifacts/"
    ],
-   "version": 1,
+   "version": 2,
    "status": "verified",
    "params": {}
   },
@@ -22310,7 +22310,7 @@
     "https://forensics.wiki/usb_history_viewing/",
     "https://andreafortuna.org/2019/05/15/windows-forensics-program-execution-artifacts/"
    ],
-   "version": 3,
+   "version": 4,
    "status": "verified",
    "params": {
     "ignore_extensions": [

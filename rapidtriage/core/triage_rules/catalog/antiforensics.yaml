@@ -619,7 +619,7 @@ rules:
   sources:
   - https://attack.mitre.org/techniques/T1546/003/
   - https://learn.microsoft.com/en-us/windows/win32/wmisdk/receiving-a-wmi-event
-  version: 2
+  version: 3
   status: provisional
   params: {}
 - id: antiforensics.webshell_takes_a_request_and_runs_it

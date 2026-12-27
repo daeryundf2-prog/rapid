@@ -1196,6 +1196,9 @@
   the task's risk flags and `accounts.task_suspicious`, which names that action's command.
 - A SRUM row whose `TimeStamp` holds OLE date 0 (the "no date" value) or a date before 1900 has no record
   time (`not-decoded`) instead of 1899-12-30; the stored value stays in `row_fields`.
+- The 34 rules whose results the Windows fixes above change (an event judged once, damaged task files, every task
+  action, the user-folder variables) cite a raised version (`<rule id>@<version>`), so flags made before and after
+  these fixes can be told apart.
 - What is not known is no longer shown as known. Event records of a log with a damaged file signature are
   `활성 여부 미상` in the timeline and the report, not recovered or inactive records. The viewer shows a file
   with a very long path with the times of the evidence, not with the time its copy was recovered. A deleted
