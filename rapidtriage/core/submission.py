@@ -117,6 +117,10 @@ def build_submission_manifest(
             skipped.append(build_skip(bookmark, path=source_path, reason=withheld))
             continue
 
+        facts = _FOLDER_FACTS if folder else _file_facts(source_path, reference_payload, source_cache)
+        if facts is None:
+            skipped.append(build_skip(bookmark, path=source_path, reason="source-unreadable"))
+            continue
         items.append(
             {
                 "bookmark_id": str(bookmark.get("bookmark_id") or ""),
@@ -130,7 +134,7 @@ def build_submission_manifest(
                     "path": str(source_path),
                     **({"item_path": item_path} if item_path else {}),
                     "name": source_path.name,
-                    **(_FOLDER_FACTS if folder else _file_facts(source_path, reference_payload, source_cache)),
+                    **facts,
                 },
             }
         )
@@ -177,12 +181,15 @@ def build_submission_manifest(
 _FOLDER_FACTS = {"entry_type": "folder", "hashes": {}, "hash_source": "none-for-a-folder"}
 
 
-def _file_facts(source_path: Path, reference: Mapping[str, object], cache: dict[str, object]) -> dict[str, object]:
+def _file_facts(source_path: Path, reference: Mapping[str, object], cache: dict[str, object]) -> dict[str, object] | None:
     # WHY: the evidence path is already resolved and checked. Read the timestamp
     # and fresh digests from the same open file without resolving the path again.
-    with source_path.open("rb") as handle:
-        stat_result = os.fstat(handle.fileno())
-        hashes = hash_stream(handle)
+    try:
+        with source_path.open("rb") as handle:
+            stat_result = os.fstat(handle.fileno())
+            hashes = hash_stream(handle)
+    except OSError:
+        return None
     return {
         "size": stat_result.st_size,
         # Integer nanoseconds, not the float: 100 ns apart stays apart.
@@ -441,6 +448,7 @@ SKIP_REASON_LABELS = {
     "no-source-path": "원본 파일 경로가 없음",
     "outside-allowed-roots": "허용된 증거 루트 밖",
     "missing-or-not-file": "원본이 파일이 아니거나 없음",
+    "source-unreadable": "원본 파일을 읽을 수 없어 해시를 확인하지 못함",
     "review-mark-row-not-found": "검토 표시의 행을 이 처리 작업 산출물에서 찾을 수 없음",
     "review-mark-not-citable": "분석 결과 행은 제출 항목으로 인용할 수 없음",
     "review-mark-source-unreadable": "검토 표시가 가리키는 산출물을 읽을 수 없음",

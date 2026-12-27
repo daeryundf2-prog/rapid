@@ -8,6 +8,7 @@ import json
 import tempfile
 import unittest
 from pathlib import Path
+from unittest.mock import patch
 
 from rapidtriage.core.case_report import build_case_report_markdown
 from rapidtriage.core.run_summary_file import recorded_path_here
@@ -76,6 +77,26 @@ class HeldItemTests(unittest.TestCase):
                 self.assertIn(shown, report)
                 self.assertEqual("복사할 때 바뀌었을 수 있어" in report, kind is None)
                 self.assertNotIn(f"{dt.datetime.now(dt.timezone.utc):%Y-%m-%d}T", report)
+
+    def test_unreadable_bookmark_does_not_hide_fresh_hashes_of_its_neighbors(self) -> None:
+        paths = [self.root / name for name in ("a.txt", "b.txt", "c.txt")]
+        for path in paths:
+            path.write_bytes(path.name.encode())
+        bookmarks = [{"bookmark_id": p.name, "snapshot": {"path": str(p)}} for p in paths]
+        original_open = Path.open
+
+        def open_file(path, *args, **kwargs):
+            if path == paths[1]:
+                raise PermissionError("denied")
+            return original_open(path, *args, **kwargs)
+
+        with patch.object(Path, "open", open_file):
+            manifest = build_submission_manifest({"bookmarks": bookmarks}, allowed_roots=[self.root], include_all=True)
+        self.assertEqual([(i["bookmark_id"], i["evidence"]["hashes"]["sha256"]) for i in manifest["items"]],
+                         [(p.name, hashlib.sha256(p.read_bytes()).hexdigest()) for p in (paths[0], paths[2])])
+        (skipped,) = manifest["skipped"]
+        self.assertEqual((skipped["path"], skipped["reason"]), (str(paths[1]), "source-unreadable"))
+        self.assertIn("해시", missing_submission_message(manifest))
 
     def test_a_missing_mailbox_is_skipped_with_its_reason(self) -> None:
         path = f"{self.root / 'gone.pst'}::받은 편지함/1"
