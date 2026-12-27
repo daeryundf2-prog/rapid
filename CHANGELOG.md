@@ -1094,6 +1094,8 @@
 - With `--extract`, a copy whose path in the output folder would be longer than the system allows is left out
   with the reason `destination-path-too-long` and its path length in the extract list, and the other files are
   copied, instead of ending the run without a summary or report. A full disk still stops the extraction.
+- `case-backup` refuses a SQLite file that is no case DB (for example an evidence database with its `-wal`)
+  before it is opened for writing; before, the backup went ahead and the `-wal` was written into the evidence file.
 - What is not known is no longer shown as known. Event records of a log with a damaged file signature are
   `활성 여부 미상` in the timeline and the report, not recovered or inactive records. The viewer shows a file
   with a very long path with the times of the evidence, not with the time its copy was recovered. A deleted
