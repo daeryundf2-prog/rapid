@@ -12,6 +12,9 @@ from datetime import datetime, timezone
 
 from rapidtriage.artifacts.windows.recent_files import parse_destlist_metadata
 from tests.test_parser_quality_prefetch_lnk import destlist_v3_entry
+from tests.windows_artifact_fixtures import build_minimal_lnk, build_minimal_ole_jumplist_streams
+from rapidtriage.artifacts.windows.recent_files.jumplist import extract_jumplist_destinations, jumplist_entry_payloads
+from rapidtriage.artifacts.windows.recent_files.cfb import parse_ole_compound_streams
 
 
 def entry(number: int, *, property_store: bytes = b"") -> bytes:
@@ -36,6 +39,19 @@ def parse(entries: list[bytes], *, version: int = 6, declared: int | None = None
 
 
 class DestListLayoutTests(unittest.TestCase):
+    def test_only_the_shortcut_at_the_stream_start_gets_the_destlist_time(self) -> None:
+        first, second = (build_minimal_lnk(path, datetime(2023, 6, 1, tzinfo=timezone.utc))
+                         for path in (r"C:\d\1.txt", r"C:\old\B.txt"))
+        data = build_minimal_ole_jumplist_streams([
+            ("DestList", struct.pack("<II", 3, 1).ljust(32, b"\0") + entry(1)), ("1", first + second),
+        ])
+        streams = parse_ole_compound_streams(data)
+        entries = parse_destlist_metadata(streams)["destlist_entries_all"]
+        rows = jumplist_entry_payloads("jumplist-automatic", entries, extract_jumplist_destinations(data, streams))
+        self.assertEqual([(r["target_path"], r["lnk_offset"], r["timestamp"]) for r in rows], [
+            (r"C:\d\1.txt", 0, "2024-01-01T00:00:00+00:00"), (r"C:\old\B.txt", len(first), ""),
+        ])
+
     def test_entries_after_a_property_store_are_read(self) -> None:
         store = struct.pack("<I4s16sI", 28, b"1SPS", bytes(range(16)), 0) + bytes(4)
         for version in (2, 3, 4, 5, 6):

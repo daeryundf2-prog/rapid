@@ -272,7 +272,11 @@ def jumplist_entry_payloads(
     """One payload per DestList entry (joined to its LNK stream by entry
     number = hex stream name), plus LNK streams without a DestList entry and
     custom-destination LNKs. No cap: every entry becomes a ``jumplist-entry`` row."""
-    by_stream = {str(item.get("stream_name") or ""): item for item in destinations if item.get("stream_name")}
+    by_stream: dict[str, Mapping[str, object] | None] = {}
+    for destination in destinations:
+        name = str(destination.get("stream_name") or "")
+        if name and destination.get("lnk_offset") == 0:
+            by_stream[name] = destination if name not in by_stream else None
     used_streams: set[str] = set()
     payloads: list[dict[str, object]] = []
     for entry in destlist_entries:
@@ -294,7 +298,7 @@ def jumplist_entry_payloads(
         payloads.append(payload)
     for destination in destinations:
         stream_name = str(destination.get("stream_name") or "")
-        if stream_name in used_streams:
+        if stream_name in used_streams and destination is by_stream[stream_name]:
             continue
         payload = {"destlist_entry_present": False}
         payload.update({target: destination.get(source) for source, target in JUMPLIST_ENTRY_LNK_FIELDS})
