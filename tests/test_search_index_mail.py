@@ -128,6 +128,15 @@ class PackedTextTests(unittest.TestCase):
 
 
 class SearchIndexMailTests(unittest.TestCase):
+    def test_kind_identifies_a_contact_without_a_mapi_class(self) -> None:
+        cases = [("email", ""), ("communication", ""), ("", ""), ("email", "IPM.Note"), ("calendar", "IPM.Schedule.Meeting.Request"), ("contact", "")]
+        items = [IndexItem(n, {"System_ItemUrl": f"{STORE}/{n}", "System_Subject": str(n),
+                              "System_Kind": kind, "System_Message_MessageClass": cls}, IndexReadStatus(), False, {})
+                 for n, (kind, cls) in enumerate(cases)]
+        rows, counts = mail_index_rows(items, {"source_path": "Windows.db"})
+        self.assertEqual([r.details["subject"] for r in rows if r.artifact_type == "email-message"], [str(n) for n in range(5)])
+        self.assertEqual(counts["other_outlook_items"], 1)
+
     def test_only_a_matched_parent_supplies_attachment_message_fields(self) -> None:
         items = [mail(str(n), "Inbox", System_Subject=str(n), System_Message_DateSent=SENT) for n in range(5)]
         items.extend(mail(f"{n}/at=1:{n}.txt", "Inbox", System_Subject="own subject", System_Message_DateReceived=RECEIVED) for n in range(6))

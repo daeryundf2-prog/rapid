@@ -65,6 +65,14 @@ def _message_class(item: IndexItem) -> str:
     return name[5:] if name.upper().startswith("MAPI/") else name
 
 
+def _non_mail_outlook_item(item: IndexItem) -> bool:
+    message_class = _message_class(item)
+    if message_class:
+        return item_kind(message_class) not in ("message", "meeting")
+    kinds = item.texts("System_Kind")
+    return "email" not in kinds and not {"contact", "calendar", "task", "note"}.isdisjoint(kinds)
+
+
 def mail_index_rows(messages: Iterable[IndexItem], base: Mapping[str, object]) -> tuple[list[ArtifactRecord], dict[str, int]]:
     """``(mail rows, counts)`` of the items :func:`is_mail_item` accepted."""
     mails: list[tuple[tuple[str, str], IndexItem]] = []
@@ -76,7 +84,7 @@ def mail_index_rows(messages: Iterable[IndexItem], base: Mapping[str, object]) -
         outlook = is_outlook_url(url)
         if outlook and _ATTACHMENT_URL.search(url):
             attachments.setdefault((table, _ATTACHMENT_URL.sub("", url)), []).append(item)
-        elif outlook and item_kind(_message_class(item)) not in ("message", "meeting"):
+        elif outlook and _non_mail_outlook_item(item):
             other_items.add((table, url))
         else:
             mails.append(((table, url), item))
