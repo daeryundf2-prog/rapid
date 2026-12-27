@@ -31,7 +31,11 @@ from ..review_conflict import (
     mark_version,
     review_conflicts,
 )
-from ..review_schema import normalize_tag_name, sync_review_mark_tag_ids, tag_names_for_ids
+from ..review_schema import (
+    normalize_tag_name,
+    sync_review_mark_tag_ids,
+    tag_names_for_ids,
+)
 from ..review_undo import UNDO_OF_VERSION_KEY, check_undo_versions, undo_detail
 from ..review_verdict import CarriedReviewOrigin, verdict_changed
 from .review_history import insert_review_history

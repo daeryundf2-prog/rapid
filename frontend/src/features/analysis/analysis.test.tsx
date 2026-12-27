@@ -489,7 +489,9 @@ describe("AnalysisPane: history selection loads that job's rows", () => {
     setRoute(`#/case/${RUN}/explore/analysis/ntfs-meta`);
     installFetch({ "/analyses": () => jsonResponse({ detail: "처리 작업을 찾을 수 없습니다" }, 404) });
     renderWithClient(<AnalysisPane />);
-    expect(await screen.findByText("분석 목록을 불러오지 못했습니다: 처리 작업을 찾을 수 없습니다")).toBeTruthy();
+    expect(
+      await screen.findByText("분석 목록을 불러오지 못했습니다: 처리 작업을 찾을 수 없습니다"),
+    ).toBeTruthy();
     expect(screen.queryByText(/지원하지 않습니다/)).toBeNull();
   });
 });

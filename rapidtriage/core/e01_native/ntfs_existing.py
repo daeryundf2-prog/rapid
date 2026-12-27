@@ -48,7 +48,12 @@ from .ntfs_volume_facts import (
     _Attribute,
     _restorable_times,
 )
-from .output_names import _OUTPUT_NAME_ATTEMPTS, OUTPUT_NAME_COLLISION_REPORT_LIMIT, _safe_component, _tagged_name
+from .output_names import (
+    _OUTPUT_NAME_ATTEMPTS,
+    OUTPUT_NAME_COLLISION_REPORT_LIMIT,
+    _safe_component,
+    _tagged_name,
+)
 
 USN_STREAM_NAME = "$J"
 USN_OUTPUT_PATH = f"$Extend/{USN_JOURNAL_NAME}/{USN_STREAM_NAME}"

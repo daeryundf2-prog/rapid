@@ -933,6 +933,6 @@ def _naive_local_datetime(epoch: float) -> dt.datetime:
     # --modified-after/--modified-before bounds are the analyst's local wall
     # clock (parse_modified_bound); this comparison value is never written out.
     try:
-        return dt.datetime.fromtimestamp(epoch)
+        return dt.datetime.fromtimestamp(epoch)  # noqa: DTZ006
     except (OverflowError, OSError, ValueError):
-        return dt.datetime.fromtimestamp(0)
+        return dt.datetime.fromtimestamp(0)  # noqa: DTZ006

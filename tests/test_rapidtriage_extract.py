@@ -66,16 +66,16 @@ class RapidTriageExtractTests(unittest.TestCase):
                 manifest = out / name
                 paths = [source / name, source / f"{manifest.stem}.audit.json"]
                 for path in paths:
-                    path.write_text(path.name)
+                    path.write_text(path.name, encoding="utf-8")
                 index = base / "files.json"
-                index.write_text(json.dumps({"command": "files", "root": str(source), "candidates": [{"path": str(p)} for p in paths]}))
+                index.write_text(json.dumps({"command": "files", "root": str(source), "candidates": [{"path": str(p)} for p in paths]}), encoding="utf-8")
                 args = ["--manifest", str(manifest)] if custom else []
                 self.assertEqual(main(["extract", str(index), str(out), *args]), 0)
                 rows = json.loads(manifest.read_bytes())["entries"]
                 self.assertEqual(len(rows), 2)
                 for row in rows:
                     copy = Path(row["extracted_path"])
-                    self.assertEqual(copy.read_text(), Path(row["original_path"]).name)
+                    self.assertEqual(copy.read_text(encoding="utf-8"), Path(row["original_path"]).name)
                     self.assertEqual(sha256_file(copy), row["sha256"])
 
     @unittest.skipIf(os.name == "nt", "colon is a valid source filename character on POSIX")
@@ -85,15 +85,15 @@ class RapidTriageExtractTests(unittest.TestCase):
                 base = Path(tmp)
                 paths = [base / "a:b.txt", base / "a_b.txt"]
                 for p in paths:
-                    p.write_text(p.name)
+                    p.write_text(p.name, encoding="utf-8")
                 index, out = base / "files.json", base / "out"
-                index.write_text(json.dumps({"command": "files", "candidates": [{"path": str(p)} for p in paths]}))
+                index.write_text(json.dumps({"command": "files", "candidates": [{"path": str(p)} for p in paths]}), encoding="utf-8")
                 self.assertEqual(main(["extract", str(index), str(out), *(["--overwrite"] if overwrite else [])]), 0)
                 rows = json.loads((out / "rapidtriage-extract-manifest.json").read_bytes())["entries"]
                 self.assertEqual(len(rows), 2)
                 for row in rows:
                     dest = Path(row["extracted_path"])
-                    self.assertEqual(dest.read_text(), Path(row["original_path"]).name)
+                    self.assertEqual(dest.read_text(encoding="utf-8"), Path(row["original_path"]).name)
                     self.assertEqual(sha256_file(dest), row["sha256"])
 
     def test_extract_command_copies_selected_files_candidates(self) -> None:

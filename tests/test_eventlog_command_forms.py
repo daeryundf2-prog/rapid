@@ -6,8 +6,13 @@ import tempfile
 from pathlib import Path
 
 from rapidtriage.artifacts.windows.eventlog import WindowsEventLogProvider
-from rapidtriage.artifacts.windows.eventlog.detections import BUILTIN_EVENT_RULES, builtin_rule_matches
-from rapidtriage.artifacts.windows.eventlog.message_catalog import apply_manifest_insertions
+from rapidtriage.artifacts.windows.eventlog.detections import (
+    BUILTIN_EVENT_RULES,
+    builtin_rule_matches,
+)
+from rapidtriage.artifacts.windows.eventlog.message_catalog import (
+    apply_manifest_insertions,
+)
 from rapidtriage.artifacts.windows.eventlog.messages import render_message_template
 from rapidtriage.artifacts.windows.eventlog.taxonomy import suspicious_terms
 from rapidtriage.artifacts.windows.execution.validation import execution_risk_flags

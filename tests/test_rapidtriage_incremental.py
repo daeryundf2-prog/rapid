@@ -155,7 +155,7 @@ class RapidTriageIncrementalIngestTests(unittest.TestCase):
             payload = json.loads(path.read_bytes())
             records = path.parent / payload["records_file"]
             records.write_bytes(b"")
-            (root / "added.txt").write_text("new")
+            (root / "added.txt").write_text("new", encoding="utf-8")
             run_module.run_triage_mode(root, mode="fraud", output_dir=out, case_db=False, resume=True)
             result = json.loads(path.read_bytes())
             rows = iter_payload_records(result, payload_path=path, expand=True)
@@ -182,15 +182,15 @@ class RapidTriageIncrementalIngestTests(unittest.TestCase):
             root, out = Path(tmp) / "evidence", Path(tmp) / "output"
             root.mkdir()
             args = ["run", str(root), "--mode", "fraud", "--output-dir", str(out)]
-            (root / "a.txt").write_text("1")
+            (root / "a.txt").write_text("1", encoding="utf-8")
             self.assertEqual(main(args), 0)
-            (root / "a.txt").write_text("22")
+            (root / "a.txt").write_text("22", encoding="utf-8")
             with mock.patch.object(run_module.stages, "run_files_scan", side_effect=KeyboardInterrupt):
                 with self.assertRaises(KeyboardInterrupt):
                     main([*args, "--resume"])
-            (root / "b.txt").write_text("b")
+            (root / "b.txt").write_text("b", encoding="utf-8")
             self.assertEqual(main([*args, "--resume"]), 0)
-            rows = json.loads((out / "rapidtriage-files.json").read_text())["candidates"]
+            rows = json.loads((out / "rapidtriage-files.json").read_text(encoding="utf-8"))["candidates"]
             self.assertEqual({row["name"]: row["size"] for row in rows}, {"a.txt": 2, "b.txt": 1})
 
     @unittest.skipUnless(os.name == "posix", "a backslash can be part of a POSIX filename")

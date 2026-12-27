@@ -446,20 +446,17 @@ describe("condition panel sections", () => {
 
   it("prefills the incident time from the 특이사항 analysis and applies ± n hours", () => {
     useAppStore.getState().patchRoute({ runId: "run-1", collection: "artifacts" });
-    useAnalysisStore.getState().setSnapshot(
-      "run-1",
-      [
-        {
-          analysis_id: "a",
-          kind: "triage-flags",
-          status: "completed",
-          options: { incident_start: "2025-05-30T03:00:00Z" },
-          created_at: "2026-01-01T00:00:00Z",
-          progress: {} as never,
-          row_count: 0,
-        },
-      ],
-    );
+    useAnalysisStore.getState().setSnapshot("run-1", [
+      {
+        analysis_id: "a",
+        kind: "triage-flags",
+        status: "completed",
+        options: { incident_start: "2025-05-30T03:00:00Z" },
+        created_at: "2026-01-01T00:00:00Z",
+        progress: {} as never,
+        row_count: 0,
+      },
+    ]);
     render(<IncidentRange />);
     fireEvent.change(screen.getByRole("combobox", { name: "앞뒤 시간" }), { target: { value: "1" } });
     fireEvent.click(screen.getByRole("button", { name: /사건 시각 ±1시간 적용/ }));

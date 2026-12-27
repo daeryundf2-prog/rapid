@@ -127,9 +127,7 @@ describe("case combobox (review #5)", () => {
 
   it("names a partly finished run 일부 완료, not the raw token", () => {
     act(() =>
-      useAppStore
-        .getState()
-        .setRuns([{ ...runs[0], status: "completed", plan_outcome: "partial" }] as never),
+      useAppStore.getState().setRuns([{ ...runs[0], status: "completed", plan_outcome: "partial" }] as never),
     );
     render(<CasePickerCombobox />);
     open();

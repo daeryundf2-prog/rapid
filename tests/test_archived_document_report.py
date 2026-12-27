@@ -23,7 +23,7 @@ class DocumentReportTests(unittest.TestCase):
                     if not member:
                         path.write_bytes(b'm')
                     output = root / 'docs.json'
-                    output.write_text(json.dumps({'command': 'docs', 'candidates': [{'path': str(path), 'size': 1}]}))
+                    output.write_text(json.dumps({'command': 'docs', 'candidates': [{'path': str(path), 'size': 1}]}), encoding="utf-8")
                     bookmark = {'bookmark_id': 'B', 'snapshot': {'path': str(path)}, 'review': {'status': 'relevant', 'include_in_report': True},
                                 'reference': {'command': 'docs', 'file': str(output), 'pointer': '/candidates/0'}}
                     manifest = build_submission_manifest({'bookmarks': [bookmark]}, allowed_roots=[root])

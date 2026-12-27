@@ -6,7 +6,10 @@ import tempfile
 import unittest
 from pathlib import Path
 
-from rapidtriage.core.e01.segments import build_e01_intake_profile, describe_source_integrity
+from rapidtriage.core.e01.segments import (
+    build_e01_intake_profile,
+    describe_source_integrity,
+)
 from rapidtriage.core.e01.validation_plan import build_e01_report_grade_validation_plan
 
 

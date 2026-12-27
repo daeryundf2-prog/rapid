@@ -117,11 +117,11 @@ class InstalledProgramsRowsCacheTests(unittest.TestCase):
         store = mock.Mock()
         paths = {"artifacts_windows-prefetch": pf}
         store.output_path.side_effect = lambda _, name: paths[name]
-        store.read_output.side_effect = lambda _, name: json.loads(paths[name].read_text())
+        store.read_output.side_effect = lambda _, name: json.loads(paths[name].read_text(encoding="utf-8"))
         for name in ("lab.exe", "second.exe"):
             details = {"executable_hint": name, "run_count": 4}
             pf.write_text(json.dumps({"artifacts": [{"artifact_type": kind, "details": details}
-                                                     for kind in ("prefetch-file", "prefetch-reference")]}))
+                                                     for kind in ("prefetch-file", "prefetch-reference")]}), encoding="utf-8")
             rows, unread = routes._installed_program_rows(store, "prefetch-only")
             self.assertEqual(unread, {})
             self.assertEqual([(r.name, r.status, r.run_count, r.linked_trace_count) for r in rows],

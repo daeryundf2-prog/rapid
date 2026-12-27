@@ -234,7 +234,11 @@ def triage_inputs(scope: RunScope, *, include_analyses: bool, own_id: str | None
     from ....core.case_db.run_locator import canonical_run_case
     from ....core.source_handling import acquisition_records
     from ....core.triage_rules import load_catalog
-    from ....core.triage_rules.engine import TriageInputs, build_rules, latest_acquisition_time
+    from ....core.triage_rules.engine import (
+        TriageInputs,
+        build_rules,
+        latest_acquisition_time,
+    )
     from ....core.triage_rules.stage import TRIAGE_ANALYSIS_KIND
 
     artifacts, files_path = _run_row_outputs(scope)

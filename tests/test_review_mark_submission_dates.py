@@ -14,7 +14,10 @@ from unittest import mock
 from fastapi.testclient import TestClient
 
 from rapidtriage.api.app import create_app
-from rapidtriage.api.app.runops import build_run_validation_package, load_run_review_payload
+from rapidtriage.api.app.runops import (
+    build_run_validation_package,
+    load_run_review_payload,
+)
 from rapidtriage.core.jobs import RunJobStore
 from tests import no_browser  # noqa: F401
 

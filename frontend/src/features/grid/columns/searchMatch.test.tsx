@@ -185,11 +185,10 @@ describe("search collection columns", () => {
       })),
     ];
     const rows = hits.map((hit, i) => searchCollection.mapRow(hit, i, ctx));
+    const again = hits.map((hit, i) => searchCollection.mapRow(hit, 20 - i, ctx));
     expect(new Set(rows.map((row) => row.rowKey)).size).toBe(4);
-    for (const [i, row] of rows.entries()) {
-      expect(row.ref).toEqual(rows[0].ref);
-      expect(searchCollection.mapRow(hits[i], 20 - i, ctx).rowKey).toBe(row.rowKey);
-    }
+    for (const row of rows) expect(row.ref).toEqual(rows[0]?.ref);
+    expect(again.map((row) => row.rowKey)).toEqual(rows.map((row) => row.rowKey));
   });
 
   it("marks the hit of an index snippet, counted in code points", () => {

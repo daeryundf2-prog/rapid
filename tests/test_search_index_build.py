@@ -226,11 +226,11 @@ class SearchIndexMutationTests(unittest.TestCase):
         docs = Path(self.summary["outputs"]["docs"])
         paths = [self.fixture["evidence"] / folder / "note.txt" for folder in ("a", "b")]
         candidates = [None, *[{"path": str(p), "kind": "txt", "text_status": "ok"} for p in paths]]
-        docs.write_text(json.dumps({"command": "docs", "candidates": candidates}))
+        docs.write_text(json.dumps({"command": "docs", "candidates": candidates}), encoding="utf-8")
         texts = ["ALPHAONLY text", "BRAVOONLY text"]
         for p, text in zip(paths, texts):
             p.parent.mkdir()
-            p.write_text(text)
+            p.write_text(text, encoding="utf-8")
         CaseDatabase(self.run_dir / "rapidtriage-case.db").import_run_output(self.summary, case_id="notes", hash_files=False)
         for p in paths:
             p.unlink()  # Only a correctly bound stored body can answer.
@@ -244,7 +244,7 @@ class SearchIndexMutationTests(unittest.TestCase):
             db.execute("UPDATE indexed_document SET candidate_locator = NULL")
             db.commit()
         for rows, expected in ((candidates, [("/candidates/1",)]), ([candidates[2], candidates[1]], [])):
-            docs.write_text(json.dumps({"command": "docs", "candidates": rows}))
+            docs.write_text(json.dumps({"command": "docs", "candidates": rows}), encoding="utf-8")
             build_search_index(self.run_dir, self.summary)
             with closing(sqlite3.connect(self.index)) as db:
                 self.assertEqual(db.execute("SELECT locator FROM search_doc WHERE text LIKE '%ALPHAONLY text%'").fetchall(), expected)
