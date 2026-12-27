@@ -1103,6 +1103,11 @@
   `--resume` and a new index.
 - A timeline event of Amcache cites the row that has its time. A run made before needs `--resume`.
 - `case-search`, `case-db-report`, `case-export-uco` and `cross-case-correlate` refuse the case database as their output.
+- A run that fails for a missing or cut part of an image, an encrypted partition (BitLocker, LUKS) or a file system that Rapid
+  does not read says which of them it is, in the console too. An image of a BitLocker volume is no longer called cut, and the
+  report no longer calls an encrypted partition NTFS.
+- The summary on the first page says 일부 완료 for a run that left steps undone. The 처리 문제 of an open page are read again when a
+  later run in the folder starts or stops. The separate viewer window keeps what it knows of its run when another one is imported.
 - A verdict goes only to the row that the list on screen highlights and the viewer shows. A screen without a list
   (통합 보기, 레지스트리 탐색기, 사용자 행위, 설치 프로그램, 히스토그램) judges nothing and says so; the map and the chat
   judge the photo or message opened there and mark it. After 뒤로, 앞으로 and Alt+← the list goes to the row that the

@@ -20,7 +20,12 @@ from ..e01_native import (
 )
 from ..e01_native.media import with_parts_problem
 from ..extraction_failures import StreamRunner
-from ..failures import DISK_FULL, explain_failure, missing_tools_error
+from ..failures import (
+    DISK_FULL,
+    explain_failure,
+    incomplete_image_error,
+    missing_tools_error,
+)
 from ..image_parts import WHOLE_SET_NEEDED, ewf_image_parts
 from .checkpoint import (
     BUILT_IN_READER,
@@ -230,7 +235,8 @@ def extract_e01_to_directory(
     if fault := context.image_parts.fault:
         # WHY: Sleuth Kit and ewfmount give zeros for the missing part of the evidence, or the bytes behind it, without an error.
         reason = str(native_failure) if native_failure else f"{fault} {WHOLE_SET_NEEDED}"
-        raise E01ExtractionError(f"{reason} 조각이 빠졌거나 온전하지 않은 E01 이미지는 내장 판독기로만 읽습니다.")
+        error = E01ExtractionError(f"{reason} 조각이 빠졌거나 온전하지 않은 E01 이미지는 내장 판독기로만 읽습니다.")
+        raise incomplete_image_error(error, fault) from native_failure
     context = replace(context, earlier_output=earlier)
     partition_probe = volume_probe = None
     if missing:

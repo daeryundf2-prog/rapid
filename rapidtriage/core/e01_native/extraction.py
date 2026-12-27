@@ -23,6 +23,7 @@ from ..e01_lazy import (
 )
 from ..extraction_failures.deleted_listing import deleted_log_path
 from ..extraction_failures.existing_listing import existing_log_path
+from ..failures import ENCRYPTED_VOLUME, UNSUPPORTED_FILESYSTEM, image_error
 from .damaged_files import DamagedContent, container_damage_report, lost_cause
 from .fat_extraction import (
     DISC_FILESYSTEMS,
@@ -62,6 +63,8 @@ from .ntfs_walk import (
 )
 from .output_names import _OutputNames
 from .partitions import (
+    encrypted_volume,
+    encryption_note,
     identify_partition_filesystems,
     native_partition_table,
     partition_at,
@@ -249,15 +252,15 @@ def _unsupported_filesystem(selected: Mapping[str, Any], boot: bytes, partitions
     readable = [
         f"{row['start_sector']}({row['filesystem_guess']})" for row in partitions if row.get("filesystem_verified")
     ]
-    return NativeImageError(
+    others = f" 이 이미지에서 읽을 수 있는 다른 파티션의 시작 섹터: {', '.join(readable)}." if readable else ""
+    if encrypted := encrypted_volume(boot):
+        return image_error(NativeImageError(f"{encryption_note(selected.get('start_sector'), encrypted)}{others}"), ENCRYPTED_VOLUME)
+    text = (
         f"unsupported filesystem: 시작 섹터 {selected.get('start_sector')}의 파티션({selected.get('description') or '형식 표시 없음'}, "
         f"서명 {signature!r})은 내장 판독기가 읽는 형식(NTFS, FAT12/16/32, exFAT, UDF, ISO 9660)이 아닙니다. "
-        + (
-            f"이 이미지에서 읽을 수 있는 파티션의 시작 섹터: {', '.join(readable)}. 시작 섹터를 지정해 다시 실행하십시오."
-            if readable
-            else "신뢰할 수 있는 도구로 마운트하거나 내보낸 폴더를 분석하십시오."
-        )
+        f"신뢰할 수 있는 도구로 마운트하거나 내보낸 폴더를 처리하세요.{others}"
     )
+    return image_error(NativeImageError(text), UNSUPPORTED_FILESYSTEM)
 
 
 def _starts_with_zeros(handle: Any, offset: int) -> bool:

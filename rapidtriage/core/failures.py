@@ -41,6 +41,9 @@ OUT_OF_MEMORY = "out_of_memory"
 DATABASE_DAMAGED = "database_damaged"
 DEVICE_ERROR = "device_error"
 MISSING_TOOL = "missing_tool"
+INCOMPLETE_IMAGE = "incomplete_image"
+ENCRYPTED_VOLUME = "encrypted_volume"
+UNSUPPORTED_FILESYSTEM = "unsupported_filesystem"
 UNKNOWN = "unknown"
 INTERRUPTED = "interrupted"
 NOT_RECORDED = "not_recorded"
@@ -92,6 +95,21 @@ _TEXT: dict[str, tuple[str, str]] = {
     DEVICE_ERROR: (
         "저장 장치에서 읽거나 쓰는 중 오류가 났습니다.",
         "케이블과 연결 상태를 확인하세요. 같은 오류가 되풀이되면 매체가 손상되었을 수 있으니 먼저 이미지를 뜬 뒤 분석하세요.",
+    ),
+    INCOMPLETE_IMAGE: (
+        "증거 이미지의 조각이 빠졌거나 잘려 있어 이미지 안의 파일을 읽지 못했습니다.",
+        "이미지의 조각(E01, E02 … 또는 001, 002 …)이 모두 같은 폴더에 있는지, 조각마다 크기나 해시가 취득 기록과 같은지 확인하세요. "
+        "온전한 조각을 모두 둔 뒤 새로 처리하세요. 어느 조각인지는 ‘오류 코드’에 있습니다.",
+    ),
+    ENCRYPTED_VOLUME: (
+        "증거 이미지의 파티션이 암호화되어 있어 파일을 읽지 못했습니다.",
+        "복구 키나 암호로 잠금을 푼 상태에서 다른 도구로 읽기 전용으로 마운트하거나 파일을 내보낸 뒤, 그 폴더를 처리하세요. "
+        "잠금을 푼 도구와 키를 얻은 경위를 기록해 두세요. 어느 파티션인지는 ‘오류 코드’에 있습니다.",
+    ),
+    UNSUPPORTED_FILESYSTEM: (
+        "증거 이미지의 파티션이 이 프로그램이 읽지 못하는 형식입니다. 읽을 수 있는 형식은 NTFS, FAT, exFAT, UDF, ISO 9660입니다.",
+        "다른 포렌식 도구로 읽기 전용으로 마운트하거나 파일을 내보낸 뒤, 그 폴더를 처리하세요. "
+        "이미지에 읽을 수 있는 다른 파티션이 있으면 ‘오류 코드’에 시작 섹터가 있습니다.",
     ),
     INTERRUPTED: (
         "처리하는 동안 RapidTriage가 꺼지거나 다시 시작되어 중단되었습니다.",
@@ -151,6 +169,17 @@ def missing_tools_error(exc: ErrorT, tools: Iterable[str]) -> ErrorT:
     """``exc`` marked as raised because the external programs ``tools`` are not installed."""
     exc.missing_tools = tuple(tools)
     return exc
+
+
+def image_error(exc: ErrorT, code: str) -> ErrorT:
+    """``exc`` marked as raised because of what the evidence image is: a code of this module, ``""`` for no such reason."""
+    exc.image_condition = code
+    return exc
+
+
+def incomplete_image_error(exc: ErrorT, problem: str) -> ErrorT:
+    """``exc`` for an evidence image of which ``problem`` says that a part is missing or cut."""
+    return image_error(exc, INCOMPLETE_IMAGE if problem else "")
 
 
 def _raised_by_subprocess(exc: BaseException) -> bool:
@@ -307,6 +336,8 @@ def explain_failure(exc: BaseException) -> Failure:
                 "디스크 이미지라면 다른 도구로 읽기 전용 마운트하거나 추출한 폴더를 입력으로 지정할 수도 있습니다.",
             )
         return known_failure(code)
+    if condition := next((code for error, _implicit in _chain(exc) if (code := getattr(error, "image_condition", ""))), ""):
+        return known_failure(condition)
     log_path = configured_log_file() or log_file_path()
     return Failure(
         code=UNKNOWN,

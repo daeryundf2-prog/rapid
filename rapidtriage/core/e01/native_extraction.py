@@ -32,6 +32,7 @@ from ..e01_native import (
 )
 from ..e01_native.media import failure_cause, with_parts_problem
 from ..e01_native.partitions import select_native_partition
+from ..failures import incomplete_image_error
 from .checkpoint import (
     NATIVE_PARTITION_TOOL,
     build_e01_resume_status,
@@ -104,8 +105,8 @@ def _extract_e01_native_fallback(
     except Exception as exc:
         set_checkpoint_stage(checkpoint_payload, "native-filesystem-recovery", {"status": "failed", "error": str(exc)})
         write_e01_stage_checkpoint(checkpoint_path, checkpoint_payload)
-        reason = with_parts_problem(exc, parts.problem or parts.doubt)
-        raise E01ExtractionError(f"native E01 extraction failed: {reason}") from failure_cause(exc, parts.problem)
+        error = E01ExtractionError(f"native E01 extraction failed: {with_parts_problem(exc, parts.problem or parts.doubt)}")
+        raise incomplete_image_error(error, parts.problem) from failure_cause(exc, parts.problem)
 
     partition_table = _enrich_native_partitions(list(result.get("partition_table") or []))
     selected_start_sector = int(result.get("selected_start_sector") or 0)
