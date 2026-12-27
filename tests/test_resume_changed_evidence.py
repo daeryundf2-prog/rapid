@@ -17,9 +17,11 @@ from pathlib import Path
 from unittest import mock
 
 from rapidtriage.api.app.run_problems import summary_problem_items
+from rapidtriage.core.deliverable_verify import verify_deliverable
 from rapidtriage.core.hash_cache import reset_hash_cache
 from rapidtriage.core.merged_results import (
     MERGE_MANIFEST_NAME,
+    MERGE_SCOPE_NAME,
     MERGED_RESULT_KEY,
     MERGED_RESULT_NOTICE,
 )
@@ -193,17 +195,60 @@ class ResumeChangedEvidenceTests(unittest.TestCase):
         self.assertNotIn(MERGED_RESULT_NOTICE, [finding.text for finding in collect_disclosures(healed).affecting])
         self.assert_as_full_run()
 
+    def named(self, summary: dict[str, object]) -> bool:
+        return MERGED_RESULT_NOTICE in [finding.text for finding in collect_disclosures(summary).affecting]
+
     def test_merged_results_are_named_until_every_output_was_written_again(self) -> None:
+        self.evidence.mkdir()
+        put(self.evidence / "a.txt", "a")
+        for stage in ("stages._run_artifacts_stage", "stages._run_files_stage", "stages._run_persist_stage", "report_stage.write_run_checkpoints", "report_stage.write_result"):
+            for options in ({"resume": True}, {"overwrite": True}):
+                with self.subTest(killed_at=stage, **options):
+                    summary = self.run_mode()
+                    self.merge_as_an_earlier_version()
+                    with mock.patch(f"rapidtriage.core.run.{stage}", side_effect=KeyboardInterrupt("synthetic: killed")), self.assertRaises(KeyboardInterrupt):
+                        self.run_mode(**options)
+                    self.assertTrue(self.named(summary))
+                    whole = self.run_mode(resume=True)
+                    self.assertFalse(self.named(whole))
+                    self.assertEqual(verify_deliverable(self.output)["verdict"], "passed")
+                    self.assert_as_full_run()
+                    shutil.rmtree(self.output)
+
+    def test_a_merge_that_was_stopped_before_its_end_is_named(self) -> None:
+        """An earlier version writes the scope file when it starts to merge, the manifest when its run ends."""
         self.evidence.mkdir()
         put(self.evidence / "a.txt", "a")
         summary = self.run_mode()
         self.merge_as_an_earlier_version()
-        with mock.patch.object(run_stages, "_run_files_stage", side_effect=KeyboardInterrupt("synthetic: killed")), self.assertRaises(KeyboardInterrupt):
-            self.run_mode(resume=True)
-        self.assertIn(MERGED_RESULT_NOTICE, [finding.text for finding in collect_disclosures(summary).affecting])
-        self.run_mode(resume=True)
-        self.assertFalse((self.output / MERGE_MANIFEST_NAME).exists())
+        (self.output / MERGE_MANIFEST_NAME).rename(self.output / MERGE_SCOPE_NAME)
+        self.assertTrue(self.named(summary))
+        self.assertFalse(self.named(self.run_mode(resume=True)))
         self.assert_as_full_run()
+
+    def test_what_a_merge_left_in_the_evidence_is_not_read_as_evidence(self) -> None:
+        self.evidence.mkdir()
+        put(self.evidence / "a.txt", "a")
+        self.output, self.options = self.evidence / "case-out", {"allow_output_in_evidence": True}
+        self.run_mode()
+        self.merge_as_an_earlier_version()
+        put(self.output / "incremental-delta-scope" / "copied.txt", "a")
+        kept = self.output / "incremental-delta-scope"
+
+        def refuse(path: Path, **options: object) -> None:
+            if path == kept:
+                raise PermissionError(13, "synthetic: read-only", str(path))
+            remove(path, **options)  # type: ignore[arg-type]
+
+        remove = shutil.rmtree
+        for options, removal in (({"resume": True}, remove), ({"overwrite": True}, remove), ({"resume": True}, refuse)):
+            with self.subTest(**options, removal=removal.__name__), mock.patch.object(shutil, "rmtree", removal):
+                self.run_mode(**options)
+                files = json.loads((self.output / "rapidtriage-files.json").read_text(encoding="utf-8"))
+                names = {Path(row["path"]).name for row in [*files["candidates"], *files["inventory"]]}
+                self.assertFalse(names & {"copied.txt", MERGE_MANIFEST_NAME}, names)
+                self.merge_as_an_earlier_version()
+                put(self.output / "incremental-delta-scope" / "copied.txt", "a")
 
     def test_a_leftover_that_cannot_be_deleted_does_not_stop_the_run_or_change_the_evidence(self) -> None:
         self.evidence.mkdir()

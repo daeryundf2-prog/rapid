@@ -1091,6 +1091,9 @@
   Since 2026-09-12 they collected only the changed files of evidence with up to 5,000 files and merged the rows. Files outside
   the chosen kinds, and records that need several files, were lost or wrong in such results. The console, the problem list and
   the report name them, and a resume reads their evidence again.
+- With `--carve`, a `--resume` on changed evidence carves from the start instead of ending with an error. The report and the
+  problem list say so, and name the files that the carving before could not read and that are gone now. A damaged checkpoint,
+  other options and extracts of an earlier carving still stop the run, and so do files that cannot be read when no other file changed.
 - `rapidtriage run` refuses an output folder that holds the results of an earlier run, finished or not, as the console does.
   It used to replace them without a word. Add `--resume` to go on, `--output-dir` for another folder, or `--overwrite` to
   replace them. A script that processes the same evidence twice into one folder needs `--overwrite`.

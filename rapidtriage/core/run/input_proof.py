@@ -10,7 +10,7 @@ from pathlib import Path
 from ..docs import write_result
 from ..hash_cache import invalidate_hash_cache_paths
 from ..input_root import InputRoot
-from ..merged_results import is_merged_result
+from ..merged_results import start_reading_again
 from .incremental_indexing import (
     build_incremental_reuse_plan,
     build_run_evidence_identity,
@@ -65,6 +65,7 @@ def prove_run_input(
         input_kind=input_root.kind,
         scan_root=scan_root,
     )
+    merged = start_reading_again(state.paths.output_dir)
     current = state.run_cancellable(
         "fingerprint",
         lambda: build_run_input_fingerprint(
@@ -92,7 +93,6 @@ def prove_run_input(
         if previous is not None else ["previous fingerprint is missing or unreadable"]
     )
     changed = previous is None or not incremental_fingerprints_equivalent(previous, current)
-    merged = is_merged_result(state.paths.output_dir)
     resume, resume_disabled_reason = _resume_decision(
         options, changed=changed, identity_blockers=identity_blockers, stage_reuse_blocked=stage_reuse_blocked, merged=merged
     )

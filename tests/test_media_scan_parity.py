@@ -199,7 +199,7 @@ class MediaScanParityTests(unittest.TestCase):
         engines = audit["provenance"]["options"]["tool_build"]["native_engines"]
         return next(entry for entry in engines if entry["engine"] == "mediascan")
 
-    def test_resume_keeps_fallback_and_counts_only_surviving_image_builds(self):
+    def test_an_unchanged_resume_keeps_the_fallback_and_a_changed_one_names_the_build_that_read_every_image(self):
         source = self.root / "source"
         source.mkdir()
         original = source / "first.jpg"
@@ -217,14 +217,14 @@ class MediaScanParityTests(unittest.TestCase):
         self.assertIsNone(reused["executed_this_run"])
 
         (source / "second.jpg").write_bytes(b"\xff\xd8\xff\xd9gimp")
-        mixed = self.run_image_stage("rust")
-        self.assertEqual((mixed["executed"], mixed["executed_this_run"]), ("mixed", "rust"))
-        self.assertEqual(mixed["executed_fallback_reason"], "read-error: OSError")
-        self.assertCountEqual([(b["engine"], b["row_count"]) for b in mixed["row_builds"]], [("python", 1), ("rust", 1)])
-        rust_build = next(b for b in mixed["row_builds"] if b["engine"] == "rust")
+        reread = self.run_image_stage("rust")
+        # WHY: provenance: the first image was read again, so no row rests on the scanner that failed.
+        self.assertEqual((reread["executed"], reread["executed_this_run"], reread["executed_fallback_reason"]), ("rust", "rust", ""))
+        [rust_build] = reread["row_builds"]
+        self.assertEqual((rust_build["engine"], rust_build["row_count"]), ("rust", 2))
         self.assertEqual(rust_build["sha256"], hashlib.sha256(Path(self.module.__file__).read_bytes()).hexdigest())
 
-        original.unlink()
+        # WHY: provenance: unchanged evidence keeps its rows, so the receipt names their build, not the engine chosen now.
         surviving = self.run_image_stage("python")
         self.assertEqual((surviving["selected"], surviving["executed"], surviving["executed_fallback_reason"]),
                          ("python", "rust", ""))
@@ -234,6 +234,10 @@ class MediaScanParityTests(unittest.TestCase):
         current = {"engine": "mediascan", "selected": "rust", "sha256": rust_build["sha256"]}
         self.assertEqual(replay_engine_differences([resumed], [current]), [])
         self.assertIn("SHA-256", replay_engine_differences([resumed], [dict(current, sha256="a" * 64)])[0])
+
+        original.unlink()
+        fewer = self.run_image_stage("python")
+        self.assertEqual((fewer["executed"], [(b["engine"], b["row_count"]) for b in fewer["row_builds"]]), ("python", [("python", 1)]))
 
         (source / "second.jpg").unlink()
         (source / "audio.wav").write_bytes(b"RIFF" + bytes(40))

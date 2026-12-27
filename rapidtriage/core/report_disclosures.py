@@ -112,7 +112,9 @@ def collect_disclosures(run_summary: Mapping[str, object]) -> RunDisclosures:
 
 def _holds_merged_results(run_summary: Mapping[str, object]) -> bool:
     files = mapping(run_summary.get("outputs")).get("files")
-    return bool(mapping(run_summary.get("safety")).get("delta_applied_outputs")) or bool(files) and is_merged_result(Path(str(files)).parent)
+    return bool(mapping(run_summary.get("safety")).get("delta_applied_outputs")) or bool(files) and is_merged_result(
+        Path(str(files)).parent, run_summary.get("generated_at")
+    )
 
 
 def absent_sentence(kinds: list[str]) -> str:
@@ -313,9 +315,22 @@ def failure_checks(run_summary: Mapping[str, object]) -> list[Mapping[str, objec
 
 def _add_carving(found: RunDisclosures, carving: Mapping[str, object], display: EvidenceDisplay) -> None:
     skipped, partly, links = rows(carving.get("skipped")), rows(carving.get("partly_searched")), carving.get("skipped_links") or []
+    if restarted := mapping(carving.get("restarted")):
+        examples = ", ".join(display.show(str(path)) for path in restarted.get("examples") or [])  # type: ignore[attr-defined]
+        found.reading.append(
+            "앞 카빙의 기록과 맞지 않는 파일이 있어 카빙을 처음부터 다시 했습니다. "
+            f"새로 생기거나 달라진 것 {restarted.get('changed_count', 0):,}개, 없어진 것 {restarted.get('gone_count', 0):,}개(예: {examples}). "
+            "내용이 같아도 파일을 다시 복사했으면 맞지 않는 것으로 봅니다."
+        )
+        if missing := restarted.get("missing_candidate_count"):
+            places = ", ".join(display.show(str(place)) for place in (restarted.get("missing_candidates") or [])[:3])  # type: ignore[index]
+            found.add(f"앞 카빙이 찾은 후보 {missing:,}건은 같은 내용이 이 결과에 없습니다(파일@위치, 예: {places}).", "carve")
+        if unread := [display.show(str(name)) for name in restarted.get("unread_and_replaced") or []]:  # type: ignore[attr-defined]
+            named = ", ".join(unread[:10]) + (f" 외 {len(unread) - 10:,}개" if len(unread) > 10 else "")
+            found.add(f"앞 카빙에서 내용을 확인하지 못한 {len(unread):,}개가 그 뒤 없어지거나 다른 것으로 바뀌어, 원래 내용에서는 찾지 못했습니다: {named}.", "carve")
     not_reached = sum(row.get("reason") == "candidate-cap-reached" for row in skipped)
-    if unread := len(skipped) - not_reached:
-        found.add(f"읽지 못한 파일 {unread:,}개는 카빙에서 건너뛰었습니다.", "carve")
+    if skipped_count := len(skipped) - not_reached:
+        found.add(f"읽지 못한 파일 {skipped_count:,}개는 카빙에서 건너뛰었습니다.", "carve")
     if not_reached:
         found.add(f"후보 수가 상한에 닿아 남은 파일 {not_reached:,}개에서는 찾지 않았습니다.", "carve")
     if skipped:

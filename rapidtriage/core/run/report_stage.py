@@ -16,7 +16,7 @@ from ..files import MOBILE_INNER_DIR_NAME, MOBILE_INNER_INDEX_NAME
 from ..input_root import InputRoot
 from ..mediascan_engine import execution_outcome as mediascan_execution_outcome
 from ..mediascan_engine import receipt_builds
-from ..merged_results import remove_merge_leftovers
+from ..merged_results import end_reading_again
 from .checkpoints import write_run_checkpoints
 from .columnar_sidecar import (
     COLUMNAR_ARTIFACTS_SIDECAR_NAME,
@@ -82,8 +82,6 @@ def run_report_stage(
     """Write the summary, report and audit of the finished stages and return the summary payload."""
     paths = state.paths
     state.progress.begin_stage("report")
-    # WHY: provenance: a run stopped before all outputs are written anew leaves merged ones, which the manifest helps to find.
-    remove_merge_leftovers(paths.output_dir)
     write_run_checkpoints(
         paths.checkpoints,
         output_dir=paths.output_dir,
@@ -170,6 +168,7 @@ def run_report_stage(
             "search_coverage": results.carve["search_coverage"],
             "partly_searched": results.carve["partly_searched"],
             "skipped_links": results.carve["skipped_links"],
+            **({"restarted": restarted} if (restarted := results.carve["resume"].get("restarted")) else {}),
             "summary": results.carve.get("summary", {}),
             "limitation": (
                 "Signature carving over the scan root is a bounded triage aid; "
@@ -198,6 +197,7 @@ def run_report_stage(
         errors=PLAIN_ERRORS,
     )
     write_result(summary_payload, paths.summary)
+    end_reading_again(paths.output_dir)
     _write_run_audit(
         input_root, scan_input_root, image_result,
         options=options, state=state, proof=proof, results=results, outputs=outputs,

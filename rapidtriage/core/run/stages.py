@@ -505,14 +505,8 @@ def _run_carve_stage(
     # keeps its own checkpoint so --resume continues mid-scan rather
     # than re-running completed sources.
     try:
-        try:
-            payload = run_bounded_carving(scan_input_root, paths.carve.parent, resume=options.resume)
-        except CarvingError:
-            if not options.resume:
-                raise
-            # WHY: provenance: carving refuses sources that differ from its checkpoint, a file replaced by an equal copy too,
-            # and records the refusal. Every later resume would end here, so carving starts over.
-            payload = run_bounded_carving(scan_input_root, paths.carve.parent)
+        # WHY: provenance: a resumed run reads changed evidence from the start, so its carving starts over too and says so.
+        payload = run_bounded_carving(scan_input_root, paths.carve.parent, resume=options.resume, restart_changed=True)
     except CarvingError as exc:
         raise RunModeError(f"carve stage failed: {exc}") from exc
     partial = payload["status"] == "partial"

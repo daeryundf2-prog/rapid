@@ -15,7 +15,7 @@ from pathlib import Path
 _WHEN = r"(generated|started|completed|finished|created|updated|imported|recorded|collected|built|ended|queued|scan_started|linked|observed|at)(_at|_time)?"
 _HOW_LONG = r"(.*_)?(duration|elapsed)(_.*)?|.*_ms|.*_seconds"
 _THIS_PC = r"(.*_)?(rss|memory|pid|peak|worker)(_.*)?|hash_cache.*|cache_.*|size_bytes_on_disk"
-_HOW_IT_RAN = r"resume.*|reused.*|stage_reuse|incremental_.*|reindex_recommendation|reuse_.*|safety|processing|core_accuracy_gates|report_grade_.*|same_rows_of_earlier_imports|run_id|message|document_text_source|search_index_upgraded"
+_HOW_IT_RAN = r"resume.*|restarted|reused.*|stage_reuse|incremental_.*|reindex_recommendation|reuse_.*|safety|processing|core_accuracy_gates|report_grade_.*|same_rows_of_earlier_imports|run_id|message|document_text_source|search_index_upgraded"
 _MAY_DIFFER = re.compile(rf"(?:{_WHEN}|{_HOW_LONG}|{_THIS_PC}|{_HOW_IT_RAN})$")
 # WHY: provenance: a run in a used folder keeps the extracted copies of the run before beside its own,
 # and says what an earlier carving could not continue.

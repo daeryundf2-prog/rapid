@@ -7,6 +7,7 @@ import json
 import os
 import shutil
 import sqlite3
+import sys
 import tempfile
 import time
 import unittest
@@ -484,6 +485,15 @@ class LargeOutputMarkTests(unittest.TestCase):
     def test_an_output_written_a_moment_ago_is_read_every_time(self) -> None:
         self.mark_of(self.names)
         os.utime(self.output, None)
+        with mock.patch.object(hashlib, "file_digest", wraps=hashlib.file_digest) as read:
+            for _ in range(2):
+                output_contents({"files": str(self.output)})
+        self.assertEqual(read.call_count, 2)
+
+    @unittest.skipIf(os.name == "nt" and sys.version_info < (3, 12), "Python 3.11 on Windows gives the creation time")
+    def test_an_output_with_an_old_file_time_is_read_until_its_change_time_is_old_too(self) -> None:
+        self.mark_of(self.names)
+        os.utime(self.output, (1_700_000_000, 1_700_000_000))
         with mock.patch.object(hashlib, "file_digest", wraps=hashlib.file_digest) as read:
             for _ in range(2):
                 output_contents({"files": str(self.output)})

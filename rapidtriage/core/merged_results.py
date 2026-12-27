@@ -10,29 +10,86 @@ from __future__ import annotations
 import json
 import logging
 import shutil
+import uuid
 from collections.abc import Mapping
 from pathlib import Path
+
+from .run_summary_file import RUN_SUMMARY_NAME, read_run_summary_bytes
 
 LOGGER = logging.getLogger(__name__)
 
 MERGED_RESULT_KEY = "incremental_delta"
 """Marks a stage output that was merged."""
 MERGE_MANIFEST_NAME = "rapidtriage-run-evidence-delta.json"
-_MERGE_LEFTOVERS = (MERGE_MANIFEST_NAME, "rapidtriage-incremental-delta-scope.json", "incremental-delta-scope")
+MERGE_SCOPE_NAME = "rapidtriage-incremental-delta-scope.json"
+"""Written when a merge starts; the manifest only when its run ends."""
+_WORK_FOLDER, _STARTED = "rapidtriage-run-replaces-merged", "started.txt"
+"""There while a run replaces merged results: until its summary is written, some outputs can still be the merged ones.
+No evidence walk reads a folder of this prefix (``files.output_dirs``) when the output lies in the evidence."""
+_MERGE_LEFTOVERS = (MERGE_MANIFEST_NAME, MERGE_SCOPE_NAME, "incremental-delta-scope")
 MERGED_RESULT_NOTICE = (
     "증거가 바뀐 뒤 이전 버전으로 이어서 처리한 결과입니다. 파일과 기록이 빠졌거나 틀릴 수 있습니다. "
     "새 출력 폴더에 처음부터 다시 처리하세요."
 )
 
 
-def is_merged_result(output_dir: Path) -> bool:
-    """Whether the results of a run folder were merged; a later resume on unchanged evidence kept such results."""
-    # WHY: provenance: a full run of an earlier version left the manifest of the merge before it beside whole outputs,
+def is_merged_result(output_dir: Path, summary_time: object = None) -> bool:
+    """Whether results of a run folder were merged; a later resume on unchanged evidence kept such results.
+
+    ``summary_time``: ``generated_at`` of the summary they are shown with."""
+    if _being_replaced(output_dir, summary_time):
+        return True
+    # WHY: provenance: a full run of an earlier version left the files of the merge before it beside whole outputs,
     # so an output must carry the mark too. The small provider outputs are read before the file list.
-    return (output_dir / MERGE_MANIFEST_NAME).is_file() and any(
+    return any((output_dir / name).is_file() for name in (MERGE_MANIFEST_NAME, MERGE_SCOPE_NAME)) and any(
         _is_marked(path)
         for path in (*sorted((output_dir / "artifacts").glob("*.json")), output_dir / "rapidtriage-files.json")
     )
+
+
+def start_reading_again(output_dir: Path) -> bool:
+    """Prepare a folder for new outputs; whether it holds merged ones, which stay marked until a newer summary is written.
+
+    WHY: evidence: what the merge left lies in the evidence when the output folder does, so it goes before anything is read."""
+    merged = is_merged_result(output_dir)
+    if merged:
+        started = output_dir / _WORK_FOLDER / _STARTED
+        started.parent.mkdir(exist_ok=True)
+        if not started.exists():
+            started.write_text(json.dumps({"replaces": _summary_time(output_dir)}), encoding="utf-8")
+    for name in _MERGE_LEFTOVERS:
+        _remove_leftover(output_dir / name, output_dir / _WORK_FOLDER)
+    return merged
+
+
+def end_reading_again(output_dir: Path) -> None:
+    """The summary and the report of the new outputs are written."""
+    folder = output_dir / _WORK_FOLDER
+    try:
+        (folder / _STARTED).unlink(missing_ok=True)
+        if folder.is_dir():
+            shutil.rmtree(folder)
+    except OSError as exc:
+        LOGGER.warning("the work folder %s stays: %s", folder, exc)
+
+
+def _summary_time(output_dir: Path) -> object:
+    try:
+        return json.loads(read_run_summary_bytes(output_dir / RUN_SUMMARY_NAME)).get("generated_at")
+    except (OSError, ValueError, AttributeError):
+        return None
+
+
+def _being_replaced(output_dir: Path, summary_time: object) -> bool:
+    """Whether a run began to replace the merged results and has not written its summary: ``summary_time`` is still theirs."""
+    started = output_dir / _WORK_FOLDER / _STARTED
+    if not started.is_file():
+        return False
+    try:
+        replaced = json.loads(started.read_text(encoding="utf-8"))["replaces"]
+    except (OSError, ValueError, KeyError, TypeError):
+        return True
+    return summary_time is None or summary_time == replaced
 
 
 def _is_marked(path: Path) -> bool:
@@ -43,16 +100,18 @@ def _is_marked(path: Path) -> bool:
     return isinstance(payload, Mapping) and MERGED_RESULT_KEY in payload
 
 
-def remove_merge_leftovers(output_dir: Path) -> None:
-    """Delete what the merge wrote beside its results, once every output was written anew or was not merged."""
-    for name in _MERGE_LEFTOVERS:
-        path = output_dir / name
+def _remove_leftover(path: Path, work_folder: Path) -> None:
+    try:
+        if path.is_dir():
+            shutil.rmtree(path)
+        else:
+            path.unlink(missing_ok=True)
+    except OSError as exc:
+        # WHY: evidence: the merge linked its files to the evidence, so making a read-only one deletable would change the
+        # evidence file. It is put where no evidence walk looks.
+        LOGGER.warning("leftover %s of an earlier merge cannot be deleted: %s", path, exc)
         try:
-            if path.is_dir():
-                shutil.rmtree(path)
-            else:
-                path.unlink(missing_ok=True)
-        except OSError as exc:
-            # WHY: evidence: the merge linked its files to the evidence, so making a read-only one deletable would change the
-            # evidence file. No result is read from what stays.
-            LOGGER.warning("leftover %s of an earlier merge stays: %s", path, exc)
+            work_folder.mkdir(exist_ok=True)
+            path.rename(work_folder / f"{path.name}-{uuid.uuid4().hex[:8]}")
+        except OSError as held:
+            LOGGER.warning("leftover %s of an earlier merge cannot be put away: %s", path, held)
