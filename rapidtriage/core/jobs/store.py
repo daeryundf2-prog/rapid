@@ -47,7 +47,6 @@ from .execution import (
     persist_step_message,
     poke_run_control,
     progress_belongs_to_job,
-    unfinished_later_plan,
 )
 from .jsonl_log import append_jsonl, read_jsonl
 from .output_cache import (
@@ -414,10 +413,6 @@ class RunJobStore:
         # files are confined to the folder the summary file was read from (already checked against the roots).
         output_dir_replaced = confine_imported_output_dir(summary, summary_path.parent)
         leave_out_outside_outputs(summary, follow_links=True)
-
-        unfinished_plan = unfinished_later_plan(summary, summary_path.parent)
-        if unfinished_plan is not None:
-            summary["plan"] = unfinished_plan
 
         run_id = imported_run_id(str(summary_path.resolve()))
         request = _imported_run_request(summary)

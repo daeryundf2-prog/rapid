@@ -15,12 +15,18 @@ from unittest import mock
 
 from rapidtriage.core.jobs import RunJobStore
 from rapidtriage.core.jobs.execution import poke_run_control
-from rapidtriage.core.later_run import CHECK_LABEL, EARLIER_RESULT_NOTICE, OUTCOME_LABEL
 from rapidtriage.core.report_disclosures import collect_disclosures
 from rapidtriage.core.report_sections import key_limits
 from rapidtriage.core.run import pipeline as run_pipeline
 from rapidtriage.core.run import run_triage_mode
 from rapidtriage.core.run import stages as run_stages
+from rapidtriage.core.run.later_run import (
+    CHECK_LABEL,
+    EARLIER_RESULT_NOTICE,
+    OUTCOME_LABEL,
+    RERUN_RUNNING,
+    RERUN_STOPPED,
+)
 from rapidtriage.core.run.plan import append_control_request
 from rapidtriage.core.run_report import PLAN_OUTCOME_TEXT
 
@@ -78,23 +84,34 @@ class LaterRunTests(unittest.TestCase):
 
     def test_a_second_run_that_stops_takes_the_verdict_out_of_every_report(self) -> None:
         first = self.run_mode()
+        listed = RunJobStore().import_completed_run(self.output)
+        places = f"| {OUTCOME_LABEL} | `{self.output}"
         self.assertIn(PLAN_OUTCOME_TEXT["complete"], self.report())
         self.assertEqual(len(self.verdicts()), 2)
         self.assertNotIn(EARLIER_RESULT_NOTICE, " ".join([*self.verdicts(), self.first_limit(first)]))
 
         for options in ({"overwrite": True}, {"resume": True}):
             with self.subTest(options):
-                with mock.patch.object(run_stages, "_run_docs_stage", side_effect=MemoryError()), self.assertRaises(MemoryError):
+                seen: list[str | None] = []
+
+                def stopping(*_args: object, _seen: list[str | None] = seen, **_options: object) -> None:
+                    _seen.append(listed.plan_outcome)
+                    raise MemoryError
+
+                with mock.patch.object(run_stages, "_run_docs_stage", stopping), self.assertRaises(MemoryError):
                     self.run_mode(**options)
+                self.assertEqual([*seen, listed.plan_outcome], [RERUN_RUNNING, RERUN_STOPPED])
+                self.assertIn(places, self.report())
                 self.assertEqual(self.report().count(f"> **{EARLIER_RESULT_NOTICE}"), 1)
                 self.assertEqual(self.verdicts(), [EARLIER_RESULT_NOTICE] * 2)
                 self.assertNotIn(PLAN_OUTCOME_TEXT["complete"], self.report())
                 imported = RunJobStore().import_completed_run(self.output)
-                self.assertEqual(imported.plan_outcome, "failed")
+                self.assertEqual(imported.plan_outcome, RERUN_STOPPED)
                 for summary in (first, imported.summary):
                     self.assertTrue(self.first_limit(summary or {}).startswith(EARLIER_RESULT_NOTICE))
 
         healed = self.run_mode(resume=True)
+        self.assertEqual(listed.plan_outcome, "complete")
         self.assertNotIn(EARLIER_RESULT_NOTICE, self.report())
         self.assertNotIn(EARLIER_RESULT_NOTICE, self.first_limit(healed))
 
@@ -106,7 +123,7 @@ class LaterRunTests(unittest.TestCase):
         with mock.patch.object(run_stages, "_run_docs_stage", side_effect=MemoryError()), self.assertRaises(MemoryError):
             self.run_mode(overwrite=True)
         imported = RunJobStore().import_completed_run(self.output)
-        self.assertEqual(imported.plan_outcome, "failed")
+        self.assertEqual(imported.plan_outcome, RERUN_STOPPED)
         self.assertTrue(self.first_limit(imported.summary or {}).startswith(EARLIER_RESULT_NOTICE))
 
     def test_a_cancelled_second_run_writes_its_own_summary_and_report(self) -> None:

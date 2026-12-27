@@ -107,6 +107,16 @@ class RapidTriageInputRootTests(unittest.TestCase):
                     self.assertIn(name, errors.getvalue())
                     self.assertFalse(output.exists())
 
+    def test_a_later_part_of_an_image_names_the_first(self) -> None:
+        with tempfile.TemporaryDirectory() as temp:
+            for first, later in (("disk.E01", "disk.E02"), ("split.dd.001", "split.dd.002")):
+                for name in (first, later):
+                    (Path(temp) / name).write_bytes(b"synthetic")
+                with self.subTest(later), contextlib.redirect_stderr(io.StringIO()) as errors:
+                    with self.assertRaises(SystemExit):
+                        main(["run", str(Path(temp) / later), "--mode", "fraud", "--output-dir", str(Path(temp) / "out")])
+                    self.assertIn(first, errors.getvalue())
+
 
 if __name__ == "__main__":
     unittest.main()

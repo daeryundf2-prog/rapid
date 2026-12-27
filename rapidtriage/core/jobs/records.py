@@ -16,6 +16,7 @@ from ..failures import (
     partial_result_failure,
 )
 from ..files import DEFAULT_KNOWN_GOOD_MAX_HASH_BYTES
+from ..run.later_run import later_run_failure, later_run_outcome, later_unfinished_run
 from ..run.plan import settled_run_plan, unfinished_tasks
 from ..run_summary_file import confine_imported_output_dir, leave_out_outside_outputs
 from .cancel_retry_evidence import cancellation_retry_assessment
@@ -192,7 +193,21 @@ class RunJob:
             self.transition_log = [build_job_transition_record(self, event_type="job-created", status=self.status)]
 
     @property
+    def file_times_recorded(self) -> bool:
+        """Whether the rows give a file the time the evidence records; those of an earlier version give that of the copy."""
+        source = (self.summary or {}).get("source")
+        return bool(isinstance(source, Mapping) and source.get("file_times"))
+
+    @property
+    def later_run(self) -> dict[str, object] | None:
+        """The progress of a run that began again in the folder of this finished one and has not ended."""
+        folder = self.output_dir() if self.status == "completed" and self.summary else None
+        return later_unfinished_run(self.summary or {}, folder) if folder is not None else None
+
+    @property
     def plan_outcome(self) -> str | None:
+        if (later := self.later_run) is not None:
+            return later_run_outcome(later)
         plan = settled_run_plan(self.summary) if self.summary else None
         return normalize_run_status(plan["outcome"]) if plan and plan["outcome"] else None
 
@@ -205,6 +220,8 @@ class RunJob:
             return known_failure(NOT_RECORDED)
         if self.status == "interrupted":
             return known_failure(INTERRUPTED)
+        if (later := self.later_run) is not None:
+            return later_run_failure(later)
         if self.status == "completed" and self.plan_outcome not in {None, "complete", "cancelled"}:
             return partial_result_failure(unfinished_tasks(settled_run_plan(self.summary) or {}))
         return None
@@ -214,6 +231,7 @@ class RunJob:
             "run_id": self.run_id,
             "status": self.status,
             "plan_outcome": self.plan_outcome,
+            "file_times_recorded": self.file_times_recorded,
             "origin": self.origin,
             "owner": self.owner,
             "created_at": self.created_at,

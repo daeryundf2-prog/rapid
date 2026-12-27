@@ -22,17 +22,9 @@ import {
   str,
   strOrNull,
 } from "./common";
-import {
-  COPY_TIME_MARK,
-  COPY_TIME_TITLE,
-  DELETION_UNKNOWN_TITLE,
-  deletionCell,
-  fileNameCell,
-  isCopyTime,
-  modifiedCell,
-  signatureCell,
-} from "./FileCells";
+import { DELETION_UNKNOWN_TITLE, deletionCell, fileNameCell, modifiedCell, signatureCell } from "./FileCells";
 import { flagsColumn } from "./families";
+import { COPY_TIME_MARK, COPY_TIME_TITLE, copyTimeNote, isCopyTime } from "./fileTimes";
 
 /** Shown on the NTFS columns while no NTFS-meta analysis has been joined (plan U-P1-3). */
 export const NTFS_EMPTY_HINT = "NTFS 메타 분석을 실행하면 채워집니다";
@@ -194,9 +186,7 @@ export function modifiedTooltip(row: GridRow): string {
  * "사본 시각 포함" when some are, null when none (or no rows yet).
  */
 export function copyTimeHeaderNote(rows: readonly { fields: Record<string, unknown> }[]): string | null {
-  const copies = rows.filter(isCopyTime).length;
-  if (copies === 0) return null;
-  return copies === rows.length ? "모두 사본 시각" : "사본 시각 포함";
+  return copyTimeNote(rows.filter(isCopyTime).length, rows.length);
 }
 
 /** WHY: provenance: a copied file's time is not one the evidence records; cell, heading and CSV must all say so. */

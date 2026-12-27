@@ -4,7 +4,7 @@ import type { RunListItem } from "../api/runs";
 import { isMacPlatform, keyLabel } from "../shortcuts";
 import { resetAppStore, useAppStore } from "../state/store";
 import { CasePickerCombobox } from "./CasePickerCombobox";
-import { casePickerOptions, caseStatusLabel, moveActiveIndex, shortDateTime } from "./casePicker";
+import { casePickerOptions, moveActiveIndex, shortDateTime } from "./casePicker";
 
 const runs: RunListItem[] = [
   {
@@ -40,8 +40,12 @@ describe("case picker model (review #5)", () => {
     expect(casePickerOptions(runs, "Asia/Seoul")[0]?.date).toBe("2026-10-12 18:00");
   });
 
-  it("names a run that left something out in Korean", () => {
-    expect(caseStatusLabel("partial")).toBe("일부 완료");
+  it("does not show a finished run as complete after a later run in its folder stopped", () => {
+    const [stopped] = casePickerOptions(
+      [{ run_id: "r", status: "completed", plan_outcome: "rerun-stopped" }],
+      "utc",
+    );
+    expect([stopped?.status, stopped?.tone]).toEqual(["rerun-stopped", "warn"]);
   });
 
   it("narrows by every search term against name, mode and run id", () => {

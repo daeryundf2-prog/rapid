@@ -16,7 +16,6 @@ from .artifacts.row_checks import MAX_COVERAGE_NOTES
 from .collector_errors import REASON_CUT, read_failure_text, without_exception
 from .doc_text import CUT_SHORT_NOTE, UNREAD_PART_NOTE
 from .evidence_display import EVIDENCE_SEPARATOR, EvidenceDisplay
-from .later_run import later_run_notice, later_unfinished_run
 from .merged_results import MERGED_RESULT_NOTICE, is_merged_result
 from .report_codes import (
     NOT_CHOSEN,
@@ -30,6 +29,7 @@ from .report_evidence import file_name
 from .report_run_record import mapping, rows
 from .report_text import CATEGORY_LABELS, NO_ROWS_NOTICE, counts_text, step_label
 from .report_times import time_lines
+from .run.later_run import later_run_failure, later_unfinished_run
 from .run.plan import (
     REASON_DAMAGED_IMAGE,
     REASON_SOURCE_NOT_READ,
@@ -139,7 +139,8 @@ def collect_disclosures(run_summary: Mapping[str, object]) -> RunDisclosures:
     files = mapping(run_summary.get("outputs")).get("files")
     later = later_unfinished_run(run_summary, Path(str(files)).parent) if files else None
     if later is not None:
-        found.add(later_run_notice(later), missing=True)
+        failure = later_run_failure(later)
+        found.add(f"{failure['cause']} {failure['action']}", missing=True)
         left = [str(task.get("id")) for task in unfinished_tasks({**mapping(later.get("plan")), "outcome": "interrupted"})]
         found.add(f"끝나지 않은 단계가 {len(left):,}개입니다: {_task_names(left)}.", missing=True)
     if _holds_merged_results(run_summary):

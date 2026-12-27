@@ -8,6 +8,8 @@ describe("status badge labels (R4 V1)", () => {
   it("reads run / group / task states in Korean, canceled as 취소됨", () => {
     expect(statusLabel("partial")).toBe("일부 완료");
     expect(statusLabel("interrupted")).toBe("중단됨");
+    expect(statusLabel("rerun-stopped")).toBe("다시 처리하다 멈춤");
+    expect(statusTone("rerun-stopped")).toBe("warn");
     expect(statusLabel("skipped")).toBe("건너뜀");
     expect(statusLabel("cancelled")).toBe("취소됨");
     expect(statusLabel("canceled")).toBe("취소됨");

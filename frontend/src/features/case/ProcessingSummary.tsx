@@ -46,7 +46,7 @@ function Label({ name }: { name: keyof typeof SUMMARY_LABELS }) {
 }
 
 // WHY: a first-time examiner cannot read rule hits as anything but a verdict, so the landing shows only processing counts; rule, search-term and indicator hits stay on the case's 접수 screen.
-export function ProcessingSummary({ runId, name }: { runId: string; name: string }) {
+export function ProcessingSummary({ runId, name, later }: { runId: string; name: string; later?: string }) {
   const { navigate } = useRoute();
   const { timezone } = useTimezone();
   const summary = useQuery({
@@ -75,6 +75,7 @@ export function ProcessingSummary({ runId, name }: { runId: string; name: string
         <span>
           {name}
           {finished ? ` · 처리 완료 ${finished}` : ""}
+          {later ? ` · ${later}` : ""}
         </span>
       </div>
       <ol className="ps-flow" aria-label="파일을 어디까지 처리했는지">

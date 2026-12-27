@@ -1,4 +1,4 @@
-import { shownRunStatus } from "../../api/runs";
+import { isRerun, shownRunStatus } from "../../api/runs";
 import { runDisplayName } from "../../app/collections";
 import { RunFailureNote } from "../../components/RunFailure";
 import { WaitPanel } from "../../components/WaitPanel";
@@ -97,7 +97,7 @@ export function CaseDashboard({ runId }: { runId: string }) {
         ) : null}
       </div>
 
-      {shownRunStatus(run) === "partial" ? <RunFailureNote run={run} /> : null}
+      {shownRunStatus(run) === "partial" || isRerun(run) ? <RunFailureNote run={run} /> : null}
       <OtherVerdictsNote cases={review.data?.other_cases} />
 
       <TodoList

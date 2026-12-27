@@ -127,9 +127,15 @@ def image_extract_reporter(progress: RunProgress, *, interval: float = 1.0) -> _
 _FILE_READERS = (is_e01_path, is_raw_image_path, is_disc_image_path, is_archive_image_path, is_virtual_disk_path)
 
 
+_FIRST_PARTS = (".E01", ".Ex01", ".001")
+
+
 def refuse_unreadable_file(path: Path) -> None:
     """Refuse a single file that no reader opens: its run would end with 0 files, which reads as evidence without data."""
     if path.is_file() and not any(reads(path) for reads in _FILE_READERS):
+        first = next((beside for end in _FIRST_PARTS if (beside := path.with_suffix(end)).is_file()), None)
+        if first is not None:
+            raise RunModeError(f"바로 처리할 수 없는 파일입니다: {path}. 나뉜 이미지의 뒷부분이면 첫 파일 {first.name}을 지정하세요.")
         raise RunModeError(
             f"바로 처리할 수 없는 형식의 파일입니다: {path}. "
             "디스크 이미지인데 확장자가 다르면 사본의 확장자를 .dd나 .E01로 바꾸고, 압축 파일이면 새 폴더에 풀고, "

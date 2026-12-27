@@ -26,7 +26,6 @@ from ..files import (
     unregister_tool_output_dir,
 )
 from ..input_root import InputRoot
-from ..later_run import mark_earlier_report
 from ..merged_results import start_reading_again
 from ..native_engines import collection_index_enabled
 from ..provider_progress import stage_control
@@ -41,6 +40,7 @@ from .input_preparation import (
     refuse_unreadable_file,
     set_unproven_copy_aside,
 )
+from .later_run import mark_earlier_report
 from .memory import enforce_memory_cap, memory_cap_source, resolve_memory_cap_bytes
 from .output_check import BLOCK, check_run_output
 from .output_claim import OutputFolderBusy, claimed_output_dir

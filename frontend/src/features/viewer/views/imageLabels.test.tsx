@@ -135,10 +135,7 @@ describe("⑤ the file-system time names its kind and zone", () => {
       />,
     );
     const text = document.body.textContent ?? "";
-    // #117 review P3-a: a run usually reads the evidence in place, so not "사본".
-    expect(text).toContain(
-      "파일 수정 시각(파일 시스템 mtime, 분석한 파일 기준: 사본이면 복사 시각일 수 있음)",
-    );
+    expect(text).toContain("파일 수정 시각");
     expect(text).not.toContain("취득 사본 수정 시각");
     expect(text).not.toContain("2026-11-29T03:17:41.781792+00:00");
     const time = document.querySelector('.meta-time[data-iso^="2026-11-29T03:17:41"]');

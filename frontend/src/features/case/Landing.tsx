@@ -2,11 +2,11 @@ import { useQuery, useQueryClient } from "@tanstack/react-query";
 import { useId, useState } from "react";
 import { type CaseDetail, listCases } from "../../api/cases";
 import { setAuthToken } from "../../api/client";
-import { shownRunStatus } from "../../api/runs";
+import { isRerun, shownRunStatus } from "../../api/runs";
 import { RUNS_QUERY_KEY, type RunWithProgress } from "../../api/runsProgress";
 import { RUN_MODE_LABEL, runDisplayName } from "../../app/collections";
 import { CommandButton } from "../../commands/CommandButton";
-import { StatusBadge } from "../../components/Badge";
+import { StatusBadge, statusLabel } from "../../components/Badge";
 import { MiddlePath } from "../../components/MiddlePath";
 import { RunIssues } from "../../components/RunFailure";
 import { Icon } from "../../icons";
@@ -133,7 +133,11 @@ function RecentCases() {
         최근 케이스
       </h2>
       {recent[0]?.run.status === "completed" ? (
-        <ProcessingSummary runId={recent[0].run.run_id} name={recent[0].row.name} />
+        <ProcessingSummary
+          runId={recent[0].run.run_id}
+          name={recent[0].row.name}
+          later={isRerun(recent[0].run) ? statusLabel(shownRunStatus(recent[0].run)) : undefined}
+        />
       ) : null}
       {recent.length === 0 ? (
         runsStatus === "error" ? (

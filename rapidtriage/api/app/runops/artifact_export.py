@@ -123,7 +123,7 @@ def build_run_artifact_export(
         if not row_count:
             continue
         type_id = str(head.get("kind") or kind)
-        header_pairs = with_evidence_paths(infer_header_pairs(dict.fromkeys(fields), detail_rows), extracted=bool(display.stage))
+        header_pairs = with_evidence_paths(infer_header_pairs(dict.fromkeys(fields), detail_rows, recorded_times=job.file_times_recorded), extracted=bool(display.stage))
         rows = rows_with_evidence_paths(rows_with_detail_columns(iter_artifact_output_rows(path), header_pairs), display)
         type_sources.append(ArtifactTypeSource(type_id, rows, row_count, header_pairs))
         total_rows += row_count

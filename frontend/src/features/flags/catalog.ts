@@ -23,6 +23,8 @@ export interface CatalogColumn {
   label: string;
   format?: string;
   ts_kind?: string;
+  /** WHY: provenance: the time of the file itself; the row says whether the evidence records it or it is that of a copy. */
+  fileTime?: true;
   width?: number;
   /** Other keys of the same fact, tried in order ("event_data.X" reads EVTX EventData). */
   aliases?: string[];
@@ -114,11 +116,16 @@ export function isGrade(value: unknown): value is Grade {
   return value === "A" || value === "B" || value === "C";
 }
 
+/** WHY: schema: the catalogue marks the time of a file in its label, "파일 수정(사본 기준)"; whose time it is differs by row. */
+const FILE_TIME_LABEL = /\(사본 기준(?:, |\))/;
+
 function column(raw: unknown): CatalogColumn | null {
   if (!isRecord(raw) || typeof raw.key !== "string" || !raw.key) return null;
+  const label = koreanLabel(typeof raw.label === "string" && raw.label ? raw.label : raw.key);
   return {
     key: raw.key,
-    label: koreanLabel(typeof raw.label === "string" && raw.label ? raw.label : raw.key),
+    label: label.replace(FILE_TIME_LABEL, (mark) => (mark.endsWith(")") ? "" : "(")),
+    ...(FILE_TIME_LABEL.test(label) ? { fileTime: true as const } : {}),
     ...(typeof raw.format === "string" ? { format: raw.format } : {}),
     ...(typeof raw.ts_kind === "string" && raw.ts_kind ? { ts_kind: raw.ts_kind } : {}),
     ...(typeof raw.width === "number" && raw.width > 0 ? { width: raw.width } : {}),

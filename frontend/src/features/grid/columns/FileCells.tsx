@@ -2,16 +2,7 @@ import type { ReactNode } from "react";
 import { ToneChip } from "../../../components/ToneChip";
 import type { GridRow } from "../../../contracts/collection";
 import { cellTime } from "./common";
-
-/** Title of a modified cell whose time is the acquisition copy's host mtime (parser-quality r1). */
-export const COPY_TIME_TITLE = "취득 사본의 시각: 원본 시각 아님";
-
-/** Short marker after an acquisition-copy time (F27: said in words, not by italics alone). */
-export const COPY_TIME_MARK = "사본";
-
-export function isCopyTime(row: { fields: Record<string, unknown> }): boolean {
-  return row.fields.modifiedOrigin === "acquisition-copy";
-}
+import { COPY_TIME_MARK, COPY_TIME_TITLE, isCopyTime } from "./fileTimes";
 
 /**
  * 수정 cell: the chosen time (the header names its zone, `cellTime`); an acquisition-copy time

@@ -55,7 +55,8 @@ it("reads the whole image as the scope", async () => {
       },
     },
   });
-  renderWithQuery(<ProcessingSummary runId="r3" name="Synthetic" />);
+  renderWithQuery(<ProcessingSummary runId="r3" name="Synthetic" later="다시 처리하다 멈춤" />);
+  expect(screen.getByTestId("processing-summary").textContent).toContain("다시 처리하다 멈춤");
   await waitFor(() => expect(screen.getByTestId("summary-processed").textContent).toContain("이미지 전체"));
 });
 
