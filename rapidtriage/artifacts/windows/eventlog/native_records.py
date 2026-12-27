@@ -43,13 +43,13 @@ from .constants import (
     EVENTLOG_RECORD_DETAIL_TRIAGE,
     EVTX_CHUNK_SIZE,
     EVTX_FILE_HEADER_SIZE,
-    EVTX_FILE_SIGNATURE,
     EVTX_NATIVE_PARSER,
     EVTX_RECORD_HEADER_SIZE,
     EVTX_RECORD_STATE_INACTIVE,
     EVTX_RECORD_STATE_LIVE,
     EVTX_RECORD_STATE_SLACK,
     EVTX_RECORD_STATE_UNCHUNKED,
+    EVTX_RECORD_STATE_UNKNOWN,
     EVTX_SEQUENCED_RECORD_STATES,
     LONE_SURROGATE_CAUTION_LABEL,
     MAX_NATIVE_EVTX_STRINGS,
@@ -72,7 +72,6 @@ from .evtx_profiles import (
 from .evtx_regions import (
     EvtxRecordSlot,
     NativeEvtxRecordCandidate,
-    blob_startswith,
     iter_evtx_chunk_record_slots,
     iter_evtx_record_candidates,
     iter_native_evtx_regions,
@@ -158,19 +157,21 @@ def collect_native_evtx_events(
     counters = stats if stats is not None else {}
     try:
         with open_evtx_binary_view(path) as blob:
-            if not blob_startswith(blob, EVTX_FILE_SIGNATURE):
-                return
             source_hashes = file_hashes(path)
             file_header = native_evtx_file_header(blob)
-            declared_chunks = read_u16(blob, 42)
-            # Header-declared active range vs bytes actually present: a file cut
-            # short (copy/acquisition loss) must not report a complete walk.
-            declared_end = EVTX_FILE_HEADER_SIZE + declared_chunks * EVTX_CHUNK_SIZE
-            counters["declared_chunk_count"] = declared_chunks
-            counters["declared_end_offset"] = declared_end
-            counters["data_end_offset"] = len(blob)
-            counters["missing_declared_byte_count"] = max(0, declared_end - len(blob))
-            live_ids = native_evtx_live_record_ids(blob, declared_chunks)
+            if file_header["signature_valid"]:
+                declared_chunks = read_u16(blob, 42)
+                declared_end = EVTX_FILE_HEADER_SIZE + declared_chunks * EVTX_CHUNK_SIZE
+                counters["declared_chunk_count"] = declared_chunks
+                counters["declared_end_offset"] = declared_end
+                counters["data_end_offset"] = len(blob)
+                counters["missing_declared_byte_count"] = max(0, declared_end - len(blob))
+                live_ids = native_evtx_live_record_ids(blob, declared_chunks)
+            else:
+                counters["invalid_file_signature"] = 1
+                file_header["validation_status"] = "invalid-file-signature"
+                declared_chunks = 0
+                live_ids = set()
             context = NativeEvtxFileContext(
                 path=path,
                 blob=blob,
@@ -189,7 +190,8 @@ def collect_native_evtx_events(
             walked_active_chunks: set[int] = set()
             for kind, first, second in iter_native_evtx_regions(blob):
                 if kind == "gap":
-                    yield from _native_gap_rows(context, first, second)
+                    if file_header["signature_valid"]:
+                        yield from _native_gap_rows(context, first, second)
                     continue
                 if first < declared_chunks:
                     walked_active_chunks.add(first)
@@ -228,9 +230,10 @@ def _native_chunk_rows(
 ) -> Iterable[ArtifactRecord]:
     """The chunk structure row, then one row per record slot."""
     chunk = bytes(context.blob[chunk_offset : chunk_offset + EVTX_CHUNK_SIZE])
-    active = chunk_index < context.declared_chunks
+    active = chunk_index < context.declared_chunks if context.file_header["signature_valid"] else None
     context.bump("chunk_count")
-    context.bump("active_chunk_count" if active else "inactive_chunk_count")
+    if active is not None:
+        context.bump("active_chunk_count" if active else "inactive_chunk_count")
     if active and len(chunk) < EVTX_CHUNK_SIZE:
         context.bump("short_active_chunk_count")
     chunk_header = native_evtx_chunk_header(chunk, chunk_offset)
@@ -242,7 +245,7 @@ def _native_chunk_rows(
             chunk_header,
             chunk_index=chunk_index,
             chunk_size=len(chunk),
-            declared_chunk_count=context.declared_chunks,
+            declared_chunk_count=context.declared_chunks if active is not None else None,
             integrity=native_evtx_chunk_integrity(chunk, chunk_header),
             active=active,
         )
@@ -251,7 +254,9 @@ def _native_chunk_rows(
         if native_decoder is not None
         else EvtxChunkDecoder(chunk)
     )
-    for slot in iter_evtx_chunk_record_slots(chunk, active=active):
+    for slot in iter_evtx_chunk_record_slots(chunk, active=bool(active)):
+        if active is None:
+            slot = slot._replace(state=EVTX_RECORD_STATE_UNKNOWN)
         record = _native_slot_row(
             context, slot, chunk=chunk, chunk_offset=chunk_offset, chunk_header=chunk_header, decoder=decoder
         )
@@ -286,7 +291,7 @@ def _native_slot_row(
         )
     record_blob = chunk[slot.relative_offset : slot.relative_offset + slot.declared_size]
     record_id = read_u64(record_blob, 8)
-    if slot.state != EVTX_RECORD_STATE_LIVE:
+    if slot.state not in {EVTX_RECORD_STATE_LIVE, EVTX_RECORD_STATE_UNKNOWN}:
         if record_id in context.live_ids or record_id in context.recovered_ids:
             context.bump("slack_duplicate_count")
             if not context.structure_rows:
@@ -318,7 +323,7 @@ def _native_slot_row(
         chunk_header=chunk_header,
         chunk=chunk,
     )
-    if slot.state != EVTX_RECORD_STATE_LIVE:
+    if slot.state not in {EVTX_RECORD_STATE_LIVE, EVTX_RECORD_STATE_UNKNOWN}:
         position = evtx_record_id_position(record_id, context.first_live_id, context.last_live_id)
         record.details["evtx_record_id_position"] = position
         if position == EVTX_RECORD_ID_STALE_BELOW_FIRST:
@@ -584,6 +589,10 @@ def build_native_evtx_event_record(
     )
     integrity = native_evtx_record_integrity(record_blob, offset)
     recovery_context = native_evtx_recovery_context(candidate, integrity, chunk_context, binxml_status)
+    if record_state == EVTX_RECORD_STATE_UNKNOWN:
+        recovery_context["allocation_status"] = EVTX_RECORD_STATE_UNKNOWN
+        recovery_context["validation_required"] = True
+        recovery_context["caution_labels"].append("invalid-file-signature")
     if record_state == EVTX_RECORD_STATE_INACTIVE and recovery_context["status"] == "recoverable-record":
         recovery_context["status"] = "slack-or-deleted-record-candidate"
         recovery_context["validation_required"] = True
@@ -650,7 +659,7 @@ def build_native_evtx_event_record(
             "timestamp_status": timestamp_status,
             "timestamp_source": fields.timestamp_source,
             "record_header_filetime": header_filetime,
-            "evtx_chunk_active": record_state in {EVTX_RECORD_STATE_LIVE, EVTX_RECORD_STATE_SLACK},
+            "evtx_chunk_active": None if record_state == EVTX_RECORD_STATE_UNKNOWN else record_state in {EVTX_RECORD_STATE_LIVE, EVTX_RECORD_STATE_SLACK},
             "evtx_validation_required": validation_required,
             "evtx_validation_reasons": validation_reasons,
             "evtx_validation_guidance": (

@@ -348,6 +348,7 @@ EVTX_RECORD_STATE_LIVE = "live"
 EVTX_RECORD_STATE_SLACK = "slack-recovered"
 EVTX_RECORD_STATE_INACTIVE = "inactive-chunk"
 EVTX_RECORD_STATE_UNCHUNKED = "outside-chunk"
+EVTX_RECORD_STATE_UNKNOWN = "chunk-activity-unknown"
 # Record states that form the file's record-id sequence (slack and inactive
 # chunk recoveries do not).
 EVTX_SEQUENCED_RECORD_STATES = frozenset({EVTX_RECORD_STATE_LIVE, EVTX_RECORD_STATE_UNCHUNKED})

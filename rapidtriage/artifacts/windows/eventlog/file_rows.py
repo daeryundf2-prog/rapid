@@ -88,11 +88,16 @@ def build_eventlog_file_record(
                 ),
             }
         )
+    if stats.get("invalid_file_signature"):
+        extra["native_records_truncated"] = True
+        extra["native_parse_note_ko"] = "파일 헤더 서명이 올바르지 않습니다. 정해진 위치의 청크만 확인했으며 활성 여부는 알 수 없습니다."
     if not structure_rows:
         # Chunk/record-candidate rows were counted but not emitted
         # (``--eventlog-structure-rows`` restores them).
         extra["structure_rows_emitted"] = False
-    if native_record_count and decoded_count:
+    if stats.get("invalid_file_signature"):
+        parse_status = "invalid-file-signature"
+    elif native_record_count and decoded_count:
         chunk_walk = "partial-chunk-walk" if declared_range_short else "complete-chunk-walk"
         parse_status = f"{chunk_walk}-decoded" if fully_decoded else f"{chunk_walk}-partial-decode"
     elif native_record_count:

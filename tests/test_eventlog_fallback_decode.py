@@ -45,6 +45,24 @@ def event_details(blob: bytes) -> list[dict[str, object]]:
         return [row.details for row in collect_native_evtx_events(path, structure_rows=False)]
 
 
+class DamagedFileHeaderTests(unittest.TestCase):
+    def test_aligned_chunks_survive_without_claiming_the_records_are_live(self) -> None:
+        chunks = []
+        for number in (1, 2):
+            chunk = Chunk()
+            self.assertTrue(add_event(chunk, Event(number, WHEN)))
+            chunks.append(chunk.finish())
+        blob = bytearray(file_bytes(chunks))
+        blob[0] ^= 1
+        rows = event_details(bytes(blob))
+        self.assertEqual([r["record_id"] for r in rows], ["1", "2"])
+        for row in rows:
+            self.assertIsNone(row["evtx_chunk_active"])
+            self.assertEqual(row["evtx_record_state"], "chunk-activity-unknown")
+            self.assertTrue(row["evtx_validation_required"])
+        self.assertEqual(event_details(b"not an event log" + bytes(blob)), [])
+
+
 class TemplateCacheScopeTests(unittest.TestCase):
     def test_template_at_the_same_offset_of_another_chunk_is_not_reused(self) -> None:
         first, second, third = (
