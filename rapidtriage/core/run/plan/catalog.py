@@ -31,6 +31,7 @@ REASON_NO_SPACE = "출력 드라이브의 공간이 부족해 일부만 꺼냄"
 REASON_FILE_LIMIT = "파일 수 상한까지만 꺼냄"
 REASON_DAMAGED_IMAGE = IMAGE_DAMAGED
 REASON_SOURCE_NOT_READ = "읽지 못한 자료가 있음"
+REASON_IMAGE_PARTS = "이미지 조각이 빠졌거나 온전하지 않아 일부만 읽음"
 REASON_OPTION_OFF = "옵션 꺼짐"
 REASON_CASE_DB_OFF = "케이스 DB 꺼짐"
 REASON_FINISH = "마치기 요청"

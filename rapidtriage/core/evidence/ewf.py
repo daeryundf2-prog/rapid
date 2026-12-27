@@ -42,10 +42,12 @@ class EwfAdapter:
         supported = source.suffix.lower() in self.supported_suffixes
         direct_ewf_read = supported and source.is_file() and missing == ["ewfmount"] and _sleuthkit_reads_ewf(source)
         native_decode = supported and source.is_file() and not direct_ewf_read and bool(missing) and native_e01_available()
-        ready = supported and (not missing or direct_ewf_read or native_decode)
+        segment_set_profile = build_e01_segment_set_profile(source) if source.is_file() and supported else None
+        whole = segment_set_profile is None or bool(segment_set_profile["contiguous"])
+        # WHY: only the built-in reader is used for an incomplete set; the external tools say nothing about its missing evidence.
+        ready = supported and ((not missing or direct_ewf_read or native_decode) if whole else native_e01_available())
         report_grade = image_report_grade_assessment("#22", E01_REPORT_GRADE_BLOCKERS)
         source_integrity = describe_source_integrity(source) if source.is_file() else None
-        segment_set_profile = build_e01_segment_set_profile(source) if source.is_file() and supported else None
         e01_intake_profile = build_e01_intake_profile(
             source,
             source_integrity=source_integrity,
@@ -93,7 +95,7 @@ class EwfAdapter:
             "encrypted_volume_unlock_workflow": False,
         }
         message, warnings = _readiness_message(direct_ewf_read=direct_ewf_read, native_decode=native_decode, ready=ready)
-        warnings += acquisition_error_warnings(segment_set_profile or {})
+        warnings += [*(segment_set_profile or {}).get("warnings", ()), *acquisition_error_warnings(segment_set_profile or {})]
         return EvidenceAdapterResult(
             adapter=self.name,
             source_path=str(source),

@@ -2,10 +2,10 @@
 
 from __future__ import annotations
 
-import datetime as dt
 from collections.abc import Iterable, Mapping, Sequence
 from pathlib import Path
 
+from ....core.files.recorded_times import file_modified
 from ....core.models import ArtifactRecord
 from ..._shared import file_hashes, read_prefix, regex_candidates
 from .binxml_decoder import EVTX_DECODED_BINXML_STATUS, EVTX_NATIVE_DECODER_VERSION
@@ -223,8 +223,7 @@ def build_etl_trace_inventory_record(path: Path) -> ArtifactRecord:
             "source_format": "etl",
             "source_hashes": file_hashes(path),
             "size": stat_result.st_size,
-            "modified_at": dt.datetime.fromtimestamp(stat_result.st_mtime, dt.timezone.utc).isoformat(),
-            "timestamp": dt.datetime.fromtimestamp(stat_result.st_mtime, dt.timezone.utc).isoformat(),
+            **file_modified(path, stat_result).fields("modified_at", "timestamp"),
             "timestamp_source": "etl_file_modified_at",
             "channel_hint": channel_hint_from_path(path),
             "scan_bytes": len(blob),

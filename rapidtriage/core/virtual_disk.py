@@ -926,6 +926,7 @@ def extract_virtual_disk_to_directory(
             stream_runner=default_stream_runner if runner is default_runner else None,
             signed_paths=signed_paths,
             source_state=source_state,
+            media_note=references.short_note(),
         )
     except DiskImageExtractionError as exc:
         raise VirtualDiskExtractionError(str(exc)) from exc

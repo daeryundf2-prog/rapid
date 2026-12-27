@@ -12,6 +12,7 @@ from rapidtriage.core.ntfs_metadata import (
     find_usn_journal_attribute,
     missing_ntfs_metadata_tools,
 )
+from tests.ewf_writer import ewf_segments, ex01_file
 
 MMLS_OUTPUT = """GUID Partition Table (EFI)
 Offset Sector: 0
@@ -30,7 +31,7 @@ r/r 138837-128-686:	$UsnJrnl:$J
 
 MOJIBAKE_MMLS_OUTPUT = MMLS_OUTPUT.replace("Basic data partition", "???s")
 
-EWF_MAGIC = b"EVF\x09\x0d\x0a\xff\x00"
+E01_FILE = ewf_segments(bytes(1024))[0]
 
 
 def _fake_runner(command):
@@ -178,7 +179,7 @@ class NTFSMetadataExtractTests(unittest.TestCase):
 
         with tempfile.TemporaryDirectory() as tmp:
             image = Path(tmp) / "case.E01"
-            image.write_bytes(EWF_MAGIC + b"container-bytes")
+            image.write_bytes(E01_FILE)
             payload = extract_ntfs_metadata(
                 image,
                 Path(tmp) / "meta",
@@ -222,7 +223,7 @@ Units are in 512-byte sectors
 
         with tempfile.TemporaryDirectory() as tmp:
             image = Path(tmp) / "case.E01"
-            image.write_bytes(EWF_MAGIC + b"container-bytes")
+            image.write_bytes(E01_FILE)
             with mock.patch(
                 "rapidtriage.core.ntfs_metadata.select_mmls_filesystem", return_value=None
             ):
@@ -354,7 +355,7 @@ class SyntheticDiskTests(unittest.TestCase):
     def test_ex01_image_is_not_read_as_a_raw_disk(self) -> None:
         """libewf, "Expert Witness Compression Format version 2": the file header begins with "EVF2" 0d 0a 81 00."""
         disk = SyntheticDisk(self.folder, {2048: (90_000, "Basic data partition", ""), 100_000: (50_000, "Basic data partition", "C")})
-        disk.image.write_bytes(b"EVF2\r\n\x81\x00" + bytes(1024))
+        disk.image.write_bytes(ex01_file(bytes(1024)))
         partition = disk.extract()["partition"]
         self.assertEqual((partition["start_sector"], partition["selection_method"], partition["filesystem_verified"]), (100_000, "fsstat-probe", True))
 

@@ -64,11 +64,13 @@ def run_extraction_gap_stage(
     checkpoint_payload: dict[str, object],
     checkpoint_path: Path,
     command_history: list[dict[str, object]],
+    parts_problem: str = "",
 ) -> list[str]:
     """P14/P15/P17: persist tsk_recover stderr, then recover coverage gaps.
 
     Never fails the extraction: errors become a ``failed`` stage row plus a warning. What stays
-    unread is also a note of the recovered-root manifest, which the run report prints.
+    unread is also a note of the recovered-root manifest, which the run report prints; so is ``parts_problem``,
+    the files of the image that are missing or not whole.
     """
     warnings: list[str] = []
     gap_row: dict[str, object]
@@ -112,8 +114,12 @@ def run_extraction_gap_stage(
                     f"{recovered} files beyond Windows MAX_PATH were recovered with icat into "
                     f"{stage / 'long'}; the files index shows their original paths."
                 )
-    notes = gap_notes(gap_row)
-    manifest = {**mapping_or_empty(checkpoint_payload, "recovered_root_manifest"), "extraction_notes_ko": notes}
+    notes = [*([parts_problem] if parts_problem else []), *gap_notes(gap_row)]
+    manifest = {
+        **mapping_or_empty(checkpoint_payload, "recovered_root_manifest"),
+        "image_parts_problem": parts_problem,
+        "extraction_notes_ko": notes,
+    }
     if mapping_or_empty(gap_row, "deleted_files").get("separated_path_count"):
         # WHY: a resume compares the evidence tree with this manifest's digests, and separating the versions rewrote files.
         manifest.update(build_recovered_root_manifest(extract_dir))

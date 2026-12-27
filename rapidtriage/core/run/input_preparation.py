@@ -36,6 +36,7 @@ from ..e01.checkpoint import SLEUTH_KIT, load_e01_stage_checkpoint, recorded_too
 from ..e01.contract import E01_STAGE_CHECKPOINT_NAME
 from ..e01_extract_engine import e01_extract_finished_props
 from ..e01_native import DamagedImageError
+from ..e01_native.media import later_part_refusal
 from ..extraction_failures.stage_files import RAW_IMAGE_STAGE_STATUS_NAME
 from ..failures import (
     DISK_FULL,
@@ -263,4 +264,6 @@ def prepare_run_input_root(
         except VirtualDiskExtractionError as exc:
             raise _damaged_image_error(exc) or RunModeError(str(exc)) from exc
         return InputRoot(source_path=str(root_path), root_path=result.extract_dir, kind="disk-image-derived"), result
+    if root_path.is_file() and (refusal := later_part_refusal(root_path)):
+        raise RunModeError(refusal)
     return resolve_input_root(root_path, kind=input_kind), None

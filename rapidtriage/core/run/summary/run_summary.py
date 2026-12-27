@@ -127,6 +127,7 @@ def build_run_summary(
         artifact_payloads=artifact_payloads,
         timeline_payload=timeline_payload,
         safety=safety,
+        image_incomplete=bool((source or {}).get("image_parts_missing")),
     )
     apply_silent_failure_verdicts(step_rows, silent_failure)
     step_rows.append(build_silent_failure_step(silent_failure))

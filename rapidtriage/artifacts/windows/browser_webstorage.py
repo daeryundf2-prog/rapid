@@ -63,6 +63,7 @@ import re
 from collections.abc import Iterator
 from pathlib import Path
 
+from ...core.files.recorded_times import FileTime, file_modified
 from ...core.link_safe_walk import RootLinkGuard
 from .leveldb import (
     MAX_TABLE_DECOMPRESSED,
@@ -165,7 +166,7 @@ class WebStorageResult:
         self.error_count = 0
         self.error_samples: list[dict[str, object]] = []
         self.notes: list[str] = []
-        self.file_mtimes: dict[str, float] = {}
+        self.file_mtimes: dict[str, FileTime] = {}
         self.files_read = 0
         self.files_truncated = False
 
@@ -455,7 +456,7 @@ def _read_file(path: Path, result: WebStorageResult, guard: RootLinkGuard) -> by
     try:
         info = path.stat()
         size = info.st_size
-        result.file_mtimes[str(path)] = info.st_mtime
+        result.file_mtimes[str(path)] = file_modified(path, info)
     except OSError as exc:
         result.error(source_path=path, reason="file-stat-failed", detail=str(exc))
         return None

@@ -25,12 +25,12 @@ from .constants import (
 )
 from .values import (
     database_citation,
+    file_facts,
     first_matching_column,
     first_regex_match,
     normalize_sqlite_time,
     optional_text,
     redact_note_preview,
-    safe_stat,
     sqlite_count_rows,
     sqlite_rows_query,
     sqlite_table_columns,
@@ -44,7 +44,6 @@ def collect_desktop_ai_app_inventory(root: Path) -> Iterable[ArtifactRecord]:
         product = infer_desktop_ai_product(path)
         if not product:
             continue
-        stat_result = safe_stat(path)
         database_copy = DatabaseCopy()
         sqlite_profile = desktop_ai_sqlite_profile(path, database_copy)
         message_tables = sqlite_profile.get("message_table_candidates", []) if isinstance(sqlite_profile, Mapping) else []
@@ -60,8 +59,7 @@ def collect_desktop_ai_app_inventory(root: Path) -> Iterable[ArtifactRecord]:
                 **database_citation(path, database_copy),
                 "product_hint": product,
                 "artifact_role": desktop_ai_app_role(path),
-                "source_size": stat_result.get("size", 0),
-                "source_file_mtime": stat_result.get("modified_at", ""),
+                **file_facts(path),
                 "database_profile": sqlite_profile,
                 "message_table_candidates": message_tables,
                 "coverage_status": "desktop-ai-app-file-inventory",

@@ -71,6 +71,7 @@ def build_run_artifact_export(
     )
     from ....core.json_stream import JsonStreamError
     from ....core.report_sections import lacking_evidence
+    from ....core.run_summary_file import OUTPUTS_LEFT_OUT
     from ..helpers import default_artifact_export_path, served_run_output_dir
 
     job = get_finished_job(store, run_id)
@@ -82,7 +83,7 @@ def build_run_artifact_export(
     type_sources: list[ArtifactTypeSource] = []
     unread: list[str] = []
     total_rows = 0
-    for output_name in outputs:
+    for output_name in (*(job.summary.get(OUTPUTS_LEFT_OUT) or ()), *outputs):  # type: ignore[misc]
         if not str(output_name).startswith("artifacts_"):
             continue
         kind = str(output_name).removeprefix("artifacts_")

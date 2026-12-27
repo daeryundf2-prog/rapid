@@ -13,6 +13,7 @@ from typing import Protocol
 from ...artifacts import PARTIAL_ROWS_ATTR, all_providers, collect_cached
 from .. import collection_index
 from ..artifacts import UNREADABLE_PARTIAL_STATUS, checked_artifact_row
+from ..collection_scope import evidence_of
 from ..collection_scope import scopes as collection_scopes
 from ..collector_errors import collector_error_entry
 from ..input_root import InputRoot, resolve_input_root
@@ -186,7 +187,8 @@ def build_manifest(
         try:
             if progress_key == "media-image" and media_hash_profile is not None:
                 provider = provider.with_options(media_hash_profile=media_hash_profile)
-            row["artifacts"] = checked(collect_cached(provider, root_path))
+            with evidence_of(input_root.kind):
+                row["artifacts"] = checked(collect_cached(provider, root_path))
         except Exception as exc:
             row["artifacts"] = checked(getattr(exc, PARTIAL_ROWS_ATTR, ()))
             row["collection_status"] = UNREADABLE_PARTIAL_STATUS if row["artifacts"] else "failed-isolated"

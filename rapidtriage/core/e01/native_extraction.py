@@ -30,7 +30,9 @@ from ..e01_native import (
     ntfs_engine_choice,
     ntfs_engine_label,
 )
+from ..e01_native.media import with_parts_problem
 from ..e01_native.partitions import select_native_partition
+from ..image_parts import ewf_image_parts
 from .checkpoint import (
     NATIVE_PARTITION_TOOL,
     build_e01_resume_status,
@@ -53,6 +55,11 @@ from .recovered_root import (
 )
 from .result import E01ExtractionResult
 from .segments import describe_source_integrity, discover_e01_segments
+
+LOGFILE_UNREAD_NOTE = (
+    "NTFS 볼륨의 변경 로그($LogFile)는 이 처리에서 읽지 않았습니다. 최근의 파일 생성·삭제·이름 변경 흔적이 필요하면 "
+    "콘솔의 'NTFS 메타 분석'을 실행하세요."
+)
 
 
 def native_start_sector(open_image: Callable[[], Any], requested: int | None) -> int | None:
@@ -82,8 +89,11 @@ def _extract_e01_native_fallback(
     checkpoint_payload = _native_checkpoint_payload(context, engine_note, ntfs_engine_label(ntfs_engine_choice()[0]))
     write_e01_stage_checkpoint(checkpoint_path, checkpoint_payload)
 
+    parts = ewf_image_parts(discover_e01_segments(source_path))
     try:
-        segments = discover_e01_segments(source_path)
+        if not parts.readable:
+            raise e01_native.NativeImageError(parts.problem)
+        segments = list(parts.readable)
         result = e01_native.extract_e01_native(
             source_path,
             segments,
@@ -95,7 +105,7 @@ def _extract_e01_native_fallback(
     except Exception as exc:
         set_checkpoint_stage(checkpoint_payload, "native-filesystem-recovery", {"status": "failed", "error": str(exc)})
         write_e01_stage_checkpoint(checkpoint_path, checkpoint_payload)
-        raise E01ExtractionError(f"native E01 extraction failed: {exc}") from exc
+        raise E01ExtractionError(f"native E01 extraction failed: {with_parts_problem(exc, parts.problem)}") from exc
 
     partition_table = _enrich_native_partitions(list(result.get("partition_table") or []))
     selected_start_sector = int(result.get("selected_start_sector") or 0)
@@ -151,7 +161,7 @@ def _extract_e01_native_fallback(
             extract_dir.parent, segments=segments, partition_offset=partition_offset, partition_size=partition_size
         )
     recovered_manifest = {
-        **native_recovered_manifest(extract_dir, result, marked),
+        **native_recovered_manifest(extract_dir, result, marked, parts_problem=parts.problem),
         "engine": engine_label,
         # WHY: e01_catalog records the catalog JSONL pass's stats (files/bytes/errors/seconds) when
         # written, else {"written": False, "reason": ...}, for the recovered-root manifest's provenance.
@@ -199,20 +209,23 @@ def _extract_e01_native_fallback(
 
 
 def native_recovered_manifest(
-    extract_dir: Path, result: Mapping[str, object], partitions: Sequence[Mapping[str, object]]
+    extract_dir: Path, result: Mapping[str, object], partitions: Sequence[Mapping[str, object]], *, parts_problem: str = ""
 ) -> dict[str, object]:
-    """Recovered-root manifest of an ``extract_e01_native`` result, with what it left out; the caller adds ``engine``."""
+    """Recovered-root manifest of an ``extract_e01_native`` result, with what it left out; the caller adds ``engine``.
+
+    ``parts_problem``: the files of the image that are missing or not whole, in Korean."""
     stats = dict(result.get("stats") or {})
     # Present only when the Rust engine ran or a requested/attempted one fell back (e01_native).
     extract_engine = dict(result.get("extract_engine") or {})
     fat_extraction = result.get("fat_extraction")
-    notes = [note] if (note := unextracted_partitions_note(partitions)) else []
+    notes = [note for note in (parts_problem, unextracted_partitions_note(partitions)) if note]
     reading: list[str] = []
     if isinstance(fat_extraction, Mapping):
         notes.extend(fat_extraction_notes(fat_extraction, stats))
     else:
         missing, reading = native_coverage_notes(stats)
         notes.extend(missing)
+        reading.append(LOGFILE_UNREAD_NOTE)
     deleted_files = dict(result.get("deleted_files") or {})
     existing_files, usn_journal = dict(result.get("existing_files") or {}), dict(result.get("usn_journal") or {})
     notes.extend([*deleted_file_notes(deleted_files), *existing_file_notes(existing_files, usn_journal)])
@@ -232,6 +245,7 @@ def native_recovered_manifest(
         **({"deleted_files": deleted_files} if deleted_files else {}),
         **({"existing_files": existing_files} if existing_files else {}),
         **({"usn_journal": usn_journal} if usn_journal else {}),
+        "image_parts_problem": parts_problem,
         "extraction_notes_ko": notes,
         "extraction_reading_notes_ko": reading,
     }

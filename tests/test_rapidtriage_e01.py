@@ -848,7 +848,7 @@ Units are in 512-byte sectors
             (root / "case.E03").write_bytes(b"EVF")  # E02 missing
             profile = build_e01_segment_set_profile(root / "case.E01")
             self.assertFalse(profile["contiguous"])
-            self.assertTrue(any("[2]" in warning for warning in profile["warnings"]))
+            self.assertTrue(any("case.E02" in warning for warning in profile["warnings"]))
 
     def test_extract_e01_native_fallback_surfaces_truncation_warning(self) -> None:
         from rapidtriage.core.e01_native import native_e01_available
@@ -1102,7 +1102,7 @@ Units are in 512-byte sectors
             self.assertEqual(profile["segment_count"], 2)
             self.assertEqual(profile["segment_numbers"], [1, 3])
             self.assertFalse(profile["contiguous"])
-            self.assertIn("missing segment", profile["warnings"][0])
+            self.assertIn("case.E02", profile["warnings"][0])
 
     def test_e01_failure_guidance_classifies_operator_next_steps(self) -> None:
         missing = e01_failure_guidance("E01 direct input requires external tools: ewfmount")
@@ -1683,7 +1683,7 @@ Units are in 512-byte sectors
             metadata = result.to_dict()
             self.assertEqual([Path(path).name for path in metadata["image_paths"]], ["case.001", "case.003"])
             self.assertTrue(metadata["split_part_warnings"])
-            self.assertIn("missing segment", metadata["split_part_warnings"][0])
+            self.assertIn("case.002", metadata["split_part_warnings"][0])
             self.assertEqual(metadata["split_set_profile"]["missing_segment_numbers"], [2])
             self.assertFalse(metadata["split_set_profile"]["contiguous"])
 

@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+import contextlib
 import datetime as dt
 import json
 from array import array
@@ -498,32 +499,25 @@ def ntfs_cluster_size(
     """Volume cluster size from the NTFS boot sector: the partition start of a raw image, the
     ``boot_files`` (an extracted ``$Boot`` already checked), or -- with ``sibling_boot`` -- a
     ``$Boot`` next to the $MFT/$LogFile; ``None`` when none is readable (EWF images)."""
+    from ....core.e01_native import NativeImageError, open_image_media
     from ....core.e01_native.media import is_ewf_file
     from ....core.ntfs_logfile import boot_sector_cluster_size
 
-    candidates: list[tuple[Path, int]] = []
-    if image is not None and isinstance(partition, Mapping) and partition.get("start_sector") is not None:
-        try:
-            if not is_ewf_file(image):
-                offset = partition.get("byte_offset")
-                # byte_offset (when known) keeps 4Kn partitions right; start_sector counts 512-byte sectors.
-                byte_offset = int(offset) if offset is not None else int(partition["start_sector"]) * 512  # type: ignore[call-overload]
-                candidates.append((image, byte_offset))
-        except (TypeError, ValueError):
-            pass
-    candidates.extend((path, 0) for path in boot_files)
+    if image is not None and isinstance(partition, Mapping) and partition.get("start_sector") is not None and not is_ewf_file(image):
+        offset = partition.get("byte_offset")
+        # byte_offset (when known) keeps 4Kn partitions right; start_sector counts 512-byte sectors.
+        byte_offset = int(offset) if offset is not None else int(partition["start_sector"]) * 512  # type: ignore[call-overload]
+        with contextlib.suppress(OSError, NativeImageError), open_image_media(image) as (media, _kind):
+            media.seek(byte_offset)
+            if size := boot_sector_cluster_size(media.read(512)):
+                return size
+    candidates = list(boot_files)
     if sibling_boot:
-        for folder in {path.parent for path in siblings}:
-            candidates.extend((folder / name, 0) for name in BOOT_SIBLING_NAMES)
-    for path, offset in candidates:
-        try:
-            with path.open("rb") as handle:
-                handle.seek(offset)
-                size = boot_sector_cluster_size(handle.read(512))
-        except OSError:
-            continue
-        if size:
-            return size
+        candidates.extend(path.parent / name for path in siblings for name in BOOT_SIBLING_NAMES)
+    for path in candidates:
+        with contextlib.suppress(OSError), path.open("rb") as handle:
+            if size := boot_sector_cluster_size(handle.read(512)):
+                return size
     return None
 
 

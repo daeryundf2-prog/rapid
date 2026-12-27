@@ -8,12 +8,12 @@ from collections.abc import Iterable, Mapping, Sequence
 from pathlib import Path
 
 from ....core.audit import compute_sha256
+from ....core.files.recorded_times import file_modified
 from ....core.models import ArtifactRecord
 from ....core.unread_evidence import note_damaged_start
 from ..._coverage import cut_source_rows
 from ..._shared import mapping_field, read_prefix
 from ..._walk import sorted_evidence_files
-from ..common import isoformat_from_timestamp
 from ..thumbcache import DAMAGED_ENTRY_STATUSES as THUMBCACHE_DAMAGED_STATUSES
 from ..thumbcache import PARSER_VERSION as THUMBCACHE_PARSER_VERSION
 from ..thumbcache import parse_thumbcache_file
@@ -52,8 +52,7 @@ def collect_explorer_cache_artifacts(root: Path) -> Iterable[ArtifactRecord]:
                 "cache_name": path.name,
                 "cache_size_class": entry_summary["size_class"],
                 "size": stat_result.st_size,
-                "modified_at": isoformat_from_timestamp(stat_result.st_mtime),
-                "timestamp": isoformat_from_timestamp(stat_result.st_mtime),
+                **file_modified(path, stat_result).fields("modified_at", "timestamp"),
                 "coverage_status": (
                     "cache-entries-decoded" if decoded_entries else
                     "cache-entries-undecoded" if entry_summary["entry_count"] else "cache-file-inventory"
@@ -345,7 +344,7 @@ def build_thumbcache_entry_records(
             "decode_reason": str(entry.get("decode_reason") or ""),
             "decoded": decoded,
             # Cache entries carry no timestamp of their own; the cache file time is the only one.
-            "source_file_mtime": isoformat_from_timestamp(stat_result.st_mtime),
+            **file_modified(path, stat_result).fields("source_file_mtime"),
             "timestamp": None,
             "timestamp_absent_reason": "thumbcache-entry-has-no-embedded-timestamp",
             "source_file_path_known": False,

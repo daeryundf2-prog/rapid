@@ -2,13 +2,13 @@
 
 from __future__ import annotations
 
-import datetime as dt
 import os
 import re
 import sqlite3
 from collections.abc import Iterable, Iterator, Mapping
 from pathlib import Path
 
+from ...core.files.recorded_times import file_modified
 from ...core.unread_evidence import note_damaged_start
 from .constants import (
     MAX_SQLITE_BYTES,
@@ -97,7 +97,7 @@ def _presence(root: Path, names: Iterable[str]) -> list[dict[str, object]]:
             {
                 "name": name,
                 "bytes": stat_result.st_size,
-                "modified": dt.datetime.fromtimestamp(stat_result.st_mtime, dt.timezone.utc).isoformat(),
+                **file_modified(root / name, stat_result).fields("modified"),
                 "content_read": False,
             }
         )

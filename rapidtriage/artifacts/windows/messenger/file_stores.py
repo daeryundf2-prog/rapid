@@ -7,9 +7,9 @@ import re
 from pathlib import Path
 
 from ....core import collection_index
+from ....core.files.recorded_times import file_modified
 from ....core.unread_evidence import note_zeroed_start
 from ..._shared import changed_source_record, read_prefix, sha256_text
-from ..common import isoformat_from_timestamp
 from .app_run import PARSER, AppRun
 from .classify import Candidate, clean_message_text
 from .files import SQLITE_HEADER, _signature, _walk_files
@@ -118,7 +118,7 @@ def read_file_store(run: AppRun, directory: Path, *, saved_by_user: bool = False
                 "conversation_id": "",
                 "timestamp": "",
                 "timestamp_source": "none-file-store-mtime-is-not-transfer-time",
-                "source_file_mtime": isoformat_from_timestamp(stat_result.st_mtime),
+                **file_modified(path, stat_result).fields("source_file_mtime"),
             },
         )
         run.emit(candidate, path, "file", recovery_method="app-file-store", offset=None)

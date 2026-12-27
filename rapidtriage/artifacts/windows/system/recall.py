@@ -6,10 +6,10 @@ from collections.abc import Iterable, Mapping, Sequence
 from pathlib import Path
 
 from ....core.audit import compute_sha256
+from ....core.files.recorded_times import file_modified
 from ....core.models import ArtifactRecord
 from ..._shared import read_prefix
 from ..._walk import sorted_evidence_files
-from ..common import isoformat_from_timestamp
 from .constants import PROVIDER_NAME
 from .profile_attribution import ProfileAttributions
 from .sqlite_inventory import sqlite_schema_inventory
@@ -64,8 +64,7 @@ def build_windows_recall_database_record(path: Path, profile_attribution: Mappin
         "source_hashes": {"sha256": compute_sha256(path)},
         "profile_attribution": profile_attribution,
         "size": stat_result.st_size,
-        "modified_at": isoformat_from_timestamp(stat_result.st_mtime),
-        "timestamp": isoformat_from_timestamp(stat_result.st_mtime),
+        **file_modified(path, stat_result).fields("modified_at", "timestamp"),
         "timestamp_source": "recall_database_modified_at",
         "sqlite_schema_inventory": schema_inventory,
         "recall_evidence_profile": {
@@ -124,8 +123,7 @@ def build_windows_recall_snapshot_record(path: Path, profile_attribution: Mappin
         "source_hashes": {"sha256": compute_sha256(path)},
         "profile_attribution": profile_attribution,
         "size": stat_result.st_size,
-        "modified_at": isoformat_from_timestamp(stat_result.st_mtime),
-        "timestamp": isoformat_from_timestamp(stat_result.st_mtime),
+        **file_modified(path, stat_result).fields("modified_at", "timestamp"),
         "timestamp_source": "recall_snapshot_modified_at",
         "scan_bytes": len(blob),
         "image_signature": recall_snapshot_signature(blob, path),

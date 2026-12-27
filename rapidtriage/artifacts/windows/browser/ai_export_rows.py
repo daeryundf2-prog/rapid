@@ -11,6 +11,7 @@ from pathlib import Path
 from typing import Any
 
 from ....core.evidence_json import evidence_json
+from ....core.files.recorded_times import FileTime
 from ..._json_prefix import CUT_MARK, json_until_break
 from ..._shared import JSON_READ_ERRORS, normalize_key, stable_json_sha256
 from ..common import isoformat_from_timestamp
@@ -62,7 +63,7 @@ def extract_ai_export_rows(
     source_text: str,
     source_sha256: str,
     source_size: int,
-    source_modified_at: str | None,
+    source_modified: FileTime,
     service_hint: str,
 ) -> list[dict[str, object]]:
     context = {
@@ -82,7 +83,7 @@ def extract_ai_export_rows(
         "source_text": source_text,
         "source_sha256": source_sha256,
         "source_size": source_size,
-        "source_modified_at": source_modified_at,
+        "source_modified": source_modified,
     }
     rows: list[dict[str, object]] = []
     walk_ai_export_payload(payload, source_fields=source_fields, context=context, rows=rows, depth=0, json_pointer="")
@@ -286,7 +287,7 @@ def build_ai_export_row(
     source_text: str,
     source_sha256: str,
     source_size: int,
-    source_modified_at: str | None,
+    source_modified: FileTime,
     context: Mapping[str, object],
     role: str,
     direction: str,
@@ -322,7 +323,7 @@ def build_ai_export_row(
         "source_storage_kind": "service-export-json",
         "source_relative_path": source_relative_path,
         "source_size": source_size,
-        "source_modified_at": source_modified_at,
+        **source_modified.fields("source_modified_at"),
         "source_offset": offset,
         "source_json_pointer": source_json_pointer,
         "source_locator_type": "json-pointer+text-offset" if source_json_pointer and offset is not None else "json-pointer" if source_json_pointer else "text-offset",

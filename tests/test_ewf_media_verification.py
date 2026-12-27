@@ -78,7 +78,7 @@ class SegmentSetProfileTests(SegmentSetCase):
         (self.root / "disk.E04").unlink()
         cut = build_e01_segment_set_profile(self.root / "disk.E01")
         self.assertEqual((cut["contiguous"], cut["validation_status"], cut["segment_count"]), (False, "review-required", 3))
-        self.assertIn("missing segment", " ".join(cut["warnings"]))
+        self.assertIn("disk.E04", " ".join(cut["warnings"]))
 
 
 if __name__ == "__main__":

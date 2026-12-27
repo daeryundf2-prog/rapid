@@ -382,15 +382,18 @@ _FAT_CONTENT_LOST_LIMITATION = (
 )
 
 
+def fat_listing_times(row: Mapping[str, object]) -> dict[str, object]:
+    """Times and zone of a row of the FAT/exFAT entry log, as ``apply_listing_times`` takes them."""
+    times = fat_entry_times(row)
+    return {**times, "timezone": UNDECLARED_WALL_CLOCK_TIMEZONE if has_wall_clock(times) else ""}
+
+
 def apply_fat_entry(candidate: FileCandidate, row: Mapping[str, object]) -> None:
     """Fill times, attributes and deletion state from the FAT/exFAT reader's entry log."""
     deleted = row["status"] != STATUS_ALLOCATED
-    times = fat_entry_times(row)
     bits = int(str(row["attributes"]))
     attributes = [name for bit, name in WINDOWS_FILE_ATTRIBUTE_NAMES if bits & bit]
-    apply_listing_times(candidate, {**times, "deleted": deleted, "attributes": attributes})
-    if has_wall_clock(times):
-        candidate.fs_timezone = UNDECLARED_WALL_CLOCK_TIMEZONE
+    apply_listing_times(candidate, {**fat_listing_times(row), "deleted": deleted, "attributes": attributes})
     if not deleted:
         return
     lost, recorded = row["status"] in CONTENT_LOST_STATUSES, row["status"] == STATUS_EARLIER_STATE
@@ -420,7 +423,7 @@ def apply_fat_entry(candidate: FileCandidate, row: Mapping[str, object]) -> None
     )
 
 
-def _logged_times(row: Mapping[str, object]) -> dict[str, object]:
+def logged_times(row: Mapping[str, object]) -> dict[str, object]:
     """Times and attribute names of a row of the file logs, as ``apply_listing_times`` takes them."""
     bits = int(str(row.get("attributes") or 0))
     times = {f"{name}_at": row.get(name) for name in ("created", "modified", "accessed", "changed")}
@@ -429,7 +432,7 @@ def _logged_times(row: Mapping[str, object]) -> dict[str, object]:
 
 def apply_existing_file(candidate: FileCandidate, row: Mapping[str, object]) -> None:
     """Fill the times, attributes and MFT record of a file that exists on the volume from its log."""
-    apply_listing_times(candidate, {**_logged_times(row), "deleted": False})
+    apply_listing_times(candidate, {**logged_times(row), "deleted": False})
     candidate.recovery["mft_ref"] = row["record"]
 
 
@@ -469,7 +472,7 @@ def apply_deleted_file(candidate: FileCandidate, row: Mapping[str, object], sour
     """Fill times, original path and what is left of the content from the log of deleted files.
 
     ``written``: the candidate is an extracted copy, not only a name from the log."""
-    apply_listing_times(candidate, {**_logged_times(row), "deleted": True})
+    apply_listing_times(candidate, {**logged_times(row), "deleted": True})
     content, path_state = str(row["content"]), str(row["path_state"])
     notes = _DELETED_CONTENT_NOTES if source == SOURCE_MFT else {**_DELETED_CONTENT_NOTES, **_FLS_CONTENT_NOTES}
     valid = row.get("valid_size")

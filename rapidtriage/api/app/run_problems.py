@@ -44,11 +44,17 @@ from ...core.report_text import (
     parser_error_text,
     step_label,
 )
+from ...core.run_summary_file import OUTPUTS_LEFT_OUT
 from .earlier_decisions import earlier_decision_count
 from .helpers import allowed_source_roots, get_job, get_output_path
 from .tree import read_output_key
 from .unanalyzed import build_unanalyzed_summary
-from .unread_outputs import unread_output_message, unread_output_step, unread_outputs
+from .unread_outputs import (
+    has_rows,
+    unread_output_message,
+    unread_output_step,
+    unread_outputs,
+)
 
 PROBLEM_PREVIEW_LIMIT = 20
 PROBLEM_MAX_LIMIT = 5000
@@ -170,6 +176,9 @@ def summary_problem_items(summary: Mapping[str, object]) -> list[dict[str, Any]]
     found = collect_disclosures(summary)
     unread = {str(step.get("name")) for step in _rows(summary.get("steps")) if step.get("parser_error_count")}
     items = [*_failed_step_items(summary, unread), *_unsaid_warnings(summary)]
+    if left_out := [name for name in summary.get(OUTPUTS_LEFT_OUT) or () if not has_rows(str(name))]:  # type: ignore[attr-defined]
+        names = ", ".join(map(str, left_out))
+        items.append(_item("output-unreadable", "error", f"실행 요약이 결과 폴더 밖의 파일을 가리켜 열지 않은 결과: {names}", source="output"))
     for check in failure_checks(summary):
         level = _level(check.get("level"))
         kind = str(check.get("id") or "").removeprefix(PARSER_CHECK)

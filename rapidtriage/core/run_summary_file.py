@@ -8,6 +8,7 @@ whatever the size reported before the open.
 
 from __future__ import annotations
 
+import logging
 import os
 import re
 import stat
@@ -17,8 +18,11 @@ from pathlib import Path
 
 from .zip_members import ARCHIVED_SOURCE_SEPARATOR
 
+LOGGER = logging.getLogger(__name__)
+
 RUN_SUMMARY_NAME = "rapidtriage-run-summary.json"
 RUN_SUMMARY_MAX_BYTES = 64 * 1024 * 1024
+OUTPUTS_LEFT_OUT = "outputs_outside_folder"
 _STREAM = re.compile(r"(?<=[^:]{2}):[^:/\\]+$")
 
 
@@ -113,15 +117,44 @@ def confine_imported_output_dir(summary: dict[str, object], import_dir: Path, *,
     return True
 
 
+def leave_out_outside_outputs(summary: dict[str, object], *, follow_links: bool) -> None:
+    """Keep only the outputs that lie in the ``output_dir`` of an imported summary; the others are named in
+    :data:`OUTPUTS_LEFT_OUT`. ``follow_links`` reads the folder: also a link in it that leads out is left out,
+    and an output whose rows (``.jsonl`` beside it) are such a link.
+
+    WHY: security: an output is read by many routes and by the case DB import; the direct download refused such a file."""
+    outputs, folder = summary.get("outputs"), str(summary.get("output_dir") or "")
+    if not isinstance(outputs, Mapping) or not folder:
+        return
+    real = Path(folder).expanduser().resolve() if follow_links else None
+
+    def inside(path: str) -> bool:
+        if real is None:
+            return _inside(path, folder) is not None
+        found = Path(path).expanduser()
+        try:
+            return all(file.resolve().is_relative_to(real) for file in (found, found.with_suffix(".jsonl")))
+        except (OSError, RuntimeError, ValueError):
+            return False
+
+    kept = {name: path for name, path in outputs.items() if not path or inside(str(path))}
+    if len(kept) < len(outputs):
+        left_out = sorted(str(name) for name in outputs.keys() - kept.keys())
+        LOGGER.warning("run folder %s: outputs outside the folder are not opened: %s", folder, ", ".join(left_out))
+        summary["outputs"], summary[OUTPUTS_LEFT_OUT] = kept, left_out
+
+
 def localize_run_outputs(summary: dict[str, object], run_dir: Path) -> None:
     """Point the outputs of a run folder that was copied or moved at the files in ``run_dir`` (resolved).
 
     The import rule (:func:`confine_imported_output_dir`) applied to a run read by its folder. An output that
     then lies outside ``run_dir`` raises :class:`RunSummaryFileError`; the original run's files are never read
-    in its place. The evidence paths (``root``, ``source``) stay as recorded.
+    in its place. Where no folder was moved such an output is left out (:func:`leave_out_outside_outputs`).
+    The evidence paths (``root``, ``source``) stay as recorded.
     """
     declared = summary.get("output_dir")
-    if not isinstance(declared, str) or not declared or not confine_imported_output_dir(summary, run_dir):
+    if not confine_imported_output_dir(summary, run_dir) or not declared:
+        leave_out_outside_outputs(summary, follow_links=True)
         return
     outputs = summary.get("outputs")
     for name, path in outputs.items() if isinstance(outputs, Mapping) else ():

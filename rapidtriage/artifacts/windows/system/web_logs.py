@@ -11,9 +11,9 @@ from urllib.parse import unquote_plus
 
 from ....core.audit import compute_sha256
 from ....core.evidence_json import evidence_json
+from ....core.files.recorded_times import file_modified
 from ....core.models import ArtifactRecord
 from ..._shared import JSON_READ_ERRORS
-from ..common import isoformat_from_timestamp
 from .constants import PROVIDER_NAME
 from .values import decode_text_auto, source_details
 
@@ -545,8 +545,7 @@ def build_web_server_log_record(
             "correlated_source_count": request_file_correlation.get("matched_source_count", 0),
             "suspicious_line_count": suspicious_line_count,
             "suspicious_line_samples": suspicious_lines,
-            "modified_at": isoformat_from_timestamp(stat_result.st_mtime),
-            "timestamp": isoformat_from_timestamp(stat_result.st_mtime),
+            **file_modified(path, stat_result).fields("modified_at", "timestamp"),
             "coverage_status": "server-log-triage",
             "reportability": "triage",
             "parser_confidence": "medium",

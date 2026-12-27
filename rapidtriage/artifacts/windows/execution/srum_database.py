@@ -5,6 +5,7 @@ from __future__ import annotations
 from collections.abc import Iterable
 from pathlib import Path
 
+from ....core.files.recorded_times import file_modified
 from ....core.models import ArtifactRecord
 from ....core.unread_evidence import note_damaged_start
 from ..._coverage import unread_page_rows
@@ -150,7 +151,7 @@ def build_srum_database_inventory_record(path: Path) -> ArtifactRecord:
             "source_format": "ese-srum",
             "source_hashes": source_hashes,
             "size": stat_result.st_size,
-            "modified_at": stat_result.st_mtime,
+            **file_modified(path, stat_result).fields("modified_at"),
             "ese_header": ese_header,
             "native_srudb_validation": native_validation,
             "native_srum_table_candidates": table_candidates,

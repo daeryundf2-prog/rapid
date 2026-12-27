@@ -17,7 +17,7 @@ from ..failures import (
 )
 from ..files import DEFAULT_KNOWN_GOOD_MAX_HASH_BYTES
 from ..run.plan import settled_run_plan, unfinished_tasks
-from ..run_summary_file import confine_imported_output_dir
+from ..run_summary_file import confine_imported_output_dir, leave_out_outside_outputs
 from .cancel_retry_evidence import cancellation_retry_assessment
 from .output_dirs import (
     declared_import_dir,
@@ -318,5 +318,7 @@ class RunJob:
             summary_path = imported_summary_path(job)
             if summary_path is not None:
                 confine_imported_output_dir(job.summary, summary_path.parent, declared_dir=declared_import_dir(job))
+                # WHY: provenance: checked by path alone; a run on a disconnected drive would hold up the start of the server.
+                leave_out_outside_outputs(job.summary, follow_links=False)
                 job.request = replace(job.request, output_dir=str(job.summary["output_dir"]))
         return job

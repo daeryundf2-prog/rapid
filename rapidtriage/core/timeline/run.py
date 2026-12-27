@@ -39,13 +39,12 @@ def run_timeline(
     rule_set: RuleSet | None = None,
     input_payloads: Mapping[str, Mapping[str, object]] | None = None,
     reference_time: dt.datetime | None = None,
-    reference_basis: str = "run-start",
     spool: EventSpool | None = None,
 ) -> dict[str, object]:
     """Build the timeline payload.
 
-    ``reference_time`` (run start or acquisition time, when known) bounds the
-    plausible range at reference + 1 day instead of the wall clock.
+    ``reference_time`` (the start of the run) bounds the plausible range at
+    reference + 1 day instead of the time the timeline is made.
 
     With a ``spool`` the events stay in it (``payload["events"]`` is the spool,
     open until the caller closes it) instead of a list.
@@ -61,7 +60,7 @@ def run_timeline(
     if root is None and not normalized_files and not normalized_docs and not normalized_artifacts:
         raise TimelineError("timeline requires a ROOT or at least one --files, --docs, or --artifacts input")
 
-    stats = TimelineStats(now=reference_time, reference_basis=reference_basis)
+    stats = TimelineStats(now=reference_time, reference_basis="run-start")
     store = EventSpool() if spool is None else spool
     builder = TimelineBuilder(stats, store)
     file_times: dict[str, str] = {}

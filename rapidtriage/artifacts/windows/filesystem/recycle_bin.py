@@ -2,7 +2,6 @@
 
 from __future__ import annotations
 
-import datetime as dt
 import stat
 from collections import Counter
 from collections.abc import Iterable, Iterator, Mapping
@@ -27,6 +26,7 @@ from ....core.extraction_failures import (
     load_incomplete_copy_index,
     normalize_relative_key,
 )
+from ....core.files.recorded_times import file_modified
 from ....core.filetime import filetime_to_iso_7
 from ....core.models import ArtifactRecord
 from ....core.recovery import CANDIDATE_KIND_DELETED_ENTRY, build_recovery_record
@@ -216,7 +216,7 @@ def collect_recycle_bin_artifacts(root: Path, notes: list[str] | None = None) ->
                 "source_format": "recycle-bin-i-file",
                 "source_hashes": file_hashes(metadata_path),
                 "source_size": stat_result.st_size,
-                "modified_at": dt.datetime.fromtimestamp(stat_result.st_mtime, dt.timezone.utc).isoformat(),
+                **file_modified(metadata_path, stat_result).fields("modified_at"),
                 "recycle_id": index.name[2:],
                 "sid_hint": index.sid,
                 "index_file_state": "deleted" if index.deleted else "live",

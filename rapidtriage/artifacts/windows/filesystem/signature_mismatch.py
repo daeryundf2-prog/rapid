@@ -2,7 +2,6 @@
 
 from __future__ import annotations
 
-import datetime as dt
 from collections.abc import Iterable, Mapping
 from pathlib import Path
 
@@ -13,6 +12,7 @@ from ....core.content_signatures import (
     is_swept_recycle_index,
 )
 from ....core.deleted_storage import storage_reuse
+from ....core.files.recorded_times import file_modified
 from ....core.models import ArtifactRecord
 from ....core.provider_progress import (
     PROVIDER_SCAN_REPORT_EVERY,
@@ -193,7 +193,7 @@ def _signature_mismatch_record(
             "source_format": "filesystem-file",
             "source_hashes": source_hashes,
             "source_size": stat_result.st_size,
-            "source_file_mtime": dt.datetime.fromtimestamp(stat_result.st_mtime, dt.timezone.utc).isoformat(),
+            **file_modified(path, stat_result).fields("source_file_mtime"),
             "actual_extension": path.suffix.lower(),
             "detected_signature_kind": detected_kind,
             "detected_content_basis": content["basis"],

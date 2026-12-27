@@ -78,8 +78,8 @@ COPY_HOST_TIME_KEYS: Mapping[str, frozenset[str]] = {
     "webshell_timeline_correlation": frozenset({"source_accessed_at", "source_metadata_changed_at"}),
 }
 """Per block of a row's ``details``: the members that hold the access or creation time of the file that was read."""
-COPY_HOST_DETAIL_KEYS = frozenset({"profile_modified_at"})
-"""Members of ``details`` itself: the time of a user profile folder, which no extraction sets."""
+COPY_HOST_DETAIL_KEYS = frozenset({"profile_modified_at", "profile_modified_at_origin", "profile_modified_at_status"})
+"""Members of ``details`` itself: the time of a user profile folder, which no extraction sets, and what is said of it."""
 COPY_HOST_FILE_KEYS = frozenset({"st_dev", "st_ino", "st_ctime_ns"})
 BROWSER_ROW_BLOCKS = ("history", "downloads")
 """Lists in a browser summary's ``details`` whose rows name the database files they were read from (``sqlite_snapshot``)."""

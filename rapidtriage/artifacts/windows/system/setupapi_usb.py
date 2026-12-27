@@ -8,12 +8,12 @@ from collections.abc import Iterable, Mapping, Sequence
 from pathlib import Path
 
 from ....core.audit import compute_sha256
+from ....core.files.recorded_times import file_modified
 from ....core.filetime import UNDECLARED_WALL_CLOCK_TIMEZONE
 from ....core.models import ArtifactRecord
 from ....core.unread_evidence import note_zeroed_start
 from ..._shared import mapping_field
 from ..._walk import sorted_evidence_files
-from ..common import isoformat_from_timestamp
 from .constants import PROVIDER_NAME
 from .values import source_details
 
@@ -55,9 +55,13 @@ def collect_setupapi_usb_artifacts(root: Path) -> Iterable[ArtifactRecord]:
                 **source_details(path, "setupapi-dev-log"),
                 "source_hashes": {"sha256": compute_sha256(path)},
                 "size": stat_result.st_size,
-                "modified_at": isoformat_from_timestamp(stat_result.st_mtime),
-                "timestamp": entries[0].get("timestamp_hint") or isoformat_from_timestamp(stat_result.st_mtime),
-                "timestamp_timezone": UNDECLARED_WALL_CLOCK_TIMEZONE if entries[0].get("timestamp_hint") else "UTC",
+                **file_modified(path, stat_result).fields("modified_at"),
+                "timestamp_timezone": "UTC",
+                **(
+                    {"timestamp": entries[0]["timestamp_hint"], "timestamp_timezone": UNDECLARED_WALL_CLOCK_TIMEZONE}
+                    if entries[0].get("timestamp_hint")
+                    else file_modified(path, stat_result).fields("timestamp")
+                ),
                 "timestamp_source": "setupapi_context_timestamp" if entries[0].get("timestamp_hint") else "setupapi_log_modified_at",
                 "coverage_status": "setupapi-usb-full-log-scan",
                 # The window is the whole log, read line by line; a short

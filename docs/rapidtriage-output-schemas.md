@@ -787,7 +787,8 @@ Current Linux parser rows include user inventory, shell history commands, SSH au
   - The rows' restated `timestamp` (label `last_written`) is not a separate event. Link, install and driver dates stay row fields.
   - `amcache-schema-row` (InventoryApplicationFile, one key per file) keeps per-row key times.
   - `time_policy.inventory_key_times` describes the rule.
-  - `valid_range.max_basis` is `acquisition + 1 day` (complete input fingerprint), `acquisition-listing + 1 day` (newest `source_file_mtime` of an uncapped acquisition-copy files listing, candidates + inventory) or `run-start + 1 day`.
+  - `valid_range.max_basis` is `run-start + 1 day`; `min` is 1980. Up to 2026-12-26 it could be the newest modification time of the evidence.
+  - A row's `source_file_mtime` is the time the file list gives the file. The run summary's `source.file_times` names this version; without it these are times of the extracted copy. `source.image_parts_missing` is `true` when parts of the image are missing or damaged. Beside a file time: `<field>_timezone` `local-unknown` (the medium records no zone), `<field>_origin` `acquisition-copy` (the time is that of the copied evidence folder, no event) and `<field>_status` (why it is empty).
 - **indicators.json.**
   - URL indicators keep the original case in `value` and add `value_fold` (lower-case). Dedupe, TI lookup and rule URL matching use the folded form.
   - `url_indicator_status` adds `malformed-netloc` (unparseable port, e.g. HTTP.sys `http://127.0.0.1:4567:127.0.0.1/...`) and `loopback-host` (`localhost`, `127.0.0.0/8`, `::1`). Both are counted in `rejected_token_counts`.

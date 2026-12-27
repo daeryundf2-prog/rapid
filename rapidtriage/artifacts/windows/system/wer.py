@@ -8,6 +8,7 @@ from pathlib import Path
 
 from ....core.audit import compute_sha256
 from ....core.evidence_json import decimal_number
+from ....core.files.recorded_times import file_modified
 from ....core.models import ArtifactRecord
 from ....core.unread_evidence import note_zeroed_start
 from ..._walk import iter_evidence_paths
@@ -56,7 +57,7 @@ def collect_wer_reports(root: Path) -> Iterable[ArtifactRecord]:
                 **normalized,
                 "fields": fields,
                 # Host mtime of the acquired copy: provenance only, never an event.
-                "source_file_mtime": isoformat_from_timestamp(stat_result.st_mtime),
+                **file_modified(path, stat_result).fields("source_file_mtime"),
                 "source_hashes": source_hashes,
                 "raw_preview": preview_text(path),
             }),

@@ -29,7 +29,12 @@ from .e01 import (
     select_mmls_filesystem,
 )
 from .e01.workflow_records import sector_offset_arguments
-from .e01_native.media import is_ewf_file
+from .e01_native.media import (
+    NativeImageError,
+    image_parts,
+    is_ewf_file,
+    open_image_media,
+)
 from .stream_digest import update_digests
 
 NTFS_METADATA_REQUIRED_TOOLS = ("mmls", "fls", "icat")
@@ -49,6 +54,11 @@ USN_JOURNAL_DATA_STREAM = "$J"
 # icat streams can be tens of GB; bound the wall-clock budget generously
 # but fail rather than hang forever on a wedged tool.
 ICAT_TIMEOUT_SECONDS = 6 * 60 * 60
+
+LOGFILE_ONLY_NOTE = (
+    "$MFT 없이 $LogFile만 해석했습니다. 대상 파일은 MFT 엔트리 번호 후보로만 표시합니다. "
+    "파일 이름과 상위 폴더는 로그에 남은 후보만 있고 전체 경로는 알 수 없습니다."
+)
 
 StreamRunner = Callable[[Sequence[str], Path], "subprocess.CompletedProcess[bytes]"]
 
@@ -176,22 +186,23 @@ def find_usn_journal_attribute(fls_output: str) -> dict[str, object] | None:
 
 
 def partition_has_ntfs_oem_id(image: Path, byte_offset: int) -> bool:
-    """Check the NTFS OEM ID ('NTFS    ') at partition boot-sector offset +3.
-
-    Only meaningful for raw/dd images — on EWF containers the byte at that
-    file offset is container data, not the partition boot sector.
-    """
+    """Check the NTFS OEM ID ('NTFS    ') at partition boot-sector offset +3 of a raw image, split or not."""
     try:
-        with image.open("rb") as handle:
+        with open_image_media(image) as (handle, _kind):
             handle.seek(byte_offset + 3)
             return handle.read(8) == b"NTFS    "
-    except OSError:
+    except (OSError, NativeImageError):
         return False
+
+
+def _image_names(source: Path) -> list[str]:
+    """What a Sleuth Kit tool gets for a whole image: every part of a split raw one, the first file of an E01."""
+    return [str(source)] if is_ewf_file(source) else [str(path) for path in image_parts(source).readable]
 
 
 def _tsk_location(source: Path, sector: int, sector_size: int) -> list[str]:
     """Image arguments of a Sleuth Kit file system tool for the partition at ``sector``."""
-    return [*sector_offset_arguments(sector, sector_size), str(source)]
+    return [*sector_offset_arguments(sector, sector_size), *_image_names(source)]
 
 
 def probe_partition_filesystem(
@@ -345,11 +356,19 @@ def extract_ntfs_metadata(
     missing = missing_ntfs_metadata_tools(tool_resolver)
     if missing:
         raise NTFSMetadataError(f"missing Sleuth Kit tools: {', '.join(missing)}")
+    if image_parts(source).problem:
+        # WHY: Sleuth Kit looks for the files of a split image itself and names no evidence that is missing.
+        try:
+            return extract_ntfs_metadata_native(
+                source, output_dir, partition_start_sector=partition_start_sector, sparse_journal=sparse_journal
+            )
+        except NativeImageError as exc:
+            raise NTFSMetadataError(str(exc)) from exc
 
     out_dir = Path(output_dir).expanduser().resolve()
     out_dir.mkdir(parents=True, exist_ok=True)
 
-    mmls_result = runner(["mmls", str(source)])
+    mmls_result = runner(["mmls", *_image_names(source)])
     partitions = parse_mmls_partitions(mmls_result.stdout or "") if mmls_result.returncode == 0 else []
     sector_size = mmls_sector_size_bytes(mmls_result.stdout or "") or 512
     if partitions:
@@ -424,6 +443,28 @@ def extract_ntfs_metadata(
     return manifest
 
 
+def raw_logfile_manifest(logfile: Path) -> dict[str, object]:
+    """The manifest of an extracted ``$LogFile`` without its volume: nothing is copied and the other streams are absent."""
+    return {
+        "command": "ntfs-meta",
+        "image": str(logfile),
+        "generated_at": dt.datetime.now(dt.timezone.utc).isoformat(),
+        "partition": None,
+        "outputs": {
+            "logfile": {
+                "path": str(logfile),
+                "size_bytes": logfile.stat().st_size,
+                "sha256": hash_file_sha256(logfile),
+                "extraction_mode": "raw-logfile-input",
+            }
+        },
+        "skipped": [{"target": target, "reason": "$LogFile만 입력했습니다"} for target in ("mft", "usn_journal", "boot")],
+        "extraction_status": "not-needed-raw-logfile",
+        "limitations": [LOGFILE_ONLY_NOTE],
+        "manifest_path": None,
+    }
+
+
 def _extract_boot(
     stream_runner: StreamRunner, location: list[str], out_dir: Path
 ) -> tuple[dict[str, object] | None, str]:
@@ -469,12 +510,11 @@ def extract_ntfs_metadata_native(
     from .e01.partitions import _enrich_native_partitions
     from .e01_native import (
         EwfSectorReader,
-        NativeImageError,
         dump_boot_sector,
         native_partition_table,
     )
     from .e01_native.damaged_files import container_damage_report
-    from .e01_native.media import ewf_sector_size, open_image_media
+    from .e01_native.media import ewf_sector_size
     from .e01_native.ntfs_streams import LOGFILE_RECORD, NtfsMetadataStreams, NtfsStream
     from .ntfs_unalloc import NtfsUnallocError
 
@@ -493,6 +533,7 @@ def extract_ntfs_metadata_native(
         return number, volume.open_stream(number, USN_JOURNAL_DATA_STREAM)
 
     with open_image_media(source) as (handle, _kind):
+        parts_problem = handle.parts_problem
         rows = _enrich_native_partitions(native_partition_table(handle)[0])
         partition["not_examined_start_sectors"] = [
             row["start_sector"]
@@ -543,9 +584,11 @@ def extract_ntfs_metadata_native(
         "limitations": [
             "The copies are content streams of the metadata files, not a forensic acquisition; acquisition integrity remains the source image hash chain.",
             "$Boot holds the first sector of the partition only.",
+            *([parts_problem] if parts_problem else []),
             *container_damage_warnings(damage),
         ],
         **({"container_damage": damage} if damage else {}),
+        **({"image_parts_problem": parts_problem} if parts_problem else {}),
     }
     manifest_path = out_dir / "rapidtriage-ntfs-meta.json"
     manifest_path.write_text(json.dumps(manifest, ensure_ascii=False, indent=2), encoding="utf-8", errors="backslashreplace")

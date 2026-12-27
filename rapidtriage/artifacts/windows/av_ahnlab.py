@@ -39,6 +39,7 @@ import re
 from collections.abc import Iterable, Iterator
 from pathlib import Path
 
+from ...core.files.recorded_times import file_modified
 from ...core.link_safe_walk import entry_is_directory_link
 from ...core.models import ArtifactRecord
 from ...core.sqlite_snapshot import DatabaseCopy, open_sqlite_snapshot
@@ -55,7 +56,6 @@ from .system_extras import (
     av_account,
     base_details,
     decode_text,
-    file_mtime,
     iter_lines,
     make_record,
     read_prefix,
@@ -484,7 +484,7 @@ def _candidate_records(
             "file_name": path.name,
             "relative_path": _relative(path, Path(str(context["product_folder"]))),
             "file_size": size,
-            "source_file_mtime": file_mtime(path),
+            **file_modified(path).fields("source_file_mtime"),
             "sniffed_format": sniffed,
             "sniffed_format_label": FORMAT_LABELS[sniffed],
             "parse_outcome": outcome,

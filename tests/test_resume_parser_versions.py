@@ -101,6 +101,17 @@ class ParserVersionReuseTests(unittest.TestCase):
                     {*(f"artifacts-{kind}" for kind in collectors), "manifest", "timeline", "indicators"},
                 )
 
+    def test_corrected_times_are_collected_again(self) -> None:
+        kinds = ["generic-documents", "media-image", "windows-filesystem", "browser", "macos-system", "email", "windows-system", "eventlog"]
+        current = bindings(kinds)
+        with mock.patch("rapidtriage.core.files.recorded_times.FILE_TIME_PARSER_VERSION", "older"):
+            self.assertEqual([kind for kind in kinds if bindings(kinds)[f"artifacts-{kind}"] == current[f"artifacts-{kind}"]], [])
+        with mock.patch("rapidtriage.core.run.stage_reuse.FILE_TIME_PARSER_VERSION", "older"):
+            older = bindings(kinds)
+        self.assertEqual({stage for stage in current if current[stage] == older[stage]}, {f"artifacts-{kind}" for kind in kinds})
+        with mock.patch("rapidtriage.artifacts.windows.browser.values.CHROMIUM_TIME_PARSER_VERSION", "older"):
+            self.assertNotEqual(bindings(kinds)["artifacts-browser"], current["artifacts-browser"])
+
     def test_rows_carry_only_versions_of_the_key(self) -> None:
         with tempfile.TemporaryDirectory() as tmp:
             root = Path(tmp)

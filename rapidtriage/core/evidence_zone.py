@@ -13,12 +13,14 @@ from collections.abc import Mapping
 from .filetime import LOCAL_TIMEZONE_LABELS, UNDECLARED_WALL_CLOCK_TIMEZONE
 
 __all__ = ["field_time_zone"]
+_FILE_ROW_TIMES = ("modified_at", "created_at", "accessed_at", "changed_at")
 
 
 def field_time_zone(artifact_type: str, details: Mapping[str, object], key: str) -> str | None:
     """Zone label of the offset-free time ``details[key]``; ``None`` when nothing states one.
 
-    ``<key>_timezone`` names the zone of its own field, ``timestamp_timezone`` also that of a
+    ``<key>_timezone`` names the zone of its own field, ``fs_timezone`` that of the times of a file row,
+    ``timestamp_timezone`` also that of a
     field repeating the ``timestamp`` text. Another field takes its declaration, else an
     undetermined label of the row. A ``timestamp`` without a label takes the zone of the
     declared field it repeats.
@@ -29,7 +31,7 @@ def field_time_zone(artifact_type: str, details: Mapping[str, object], key: str)
     named = details.get(f"{key}_timezone")
     if isinstance(named, str) and named.strip():
         return named.strip()
-    if key.startswith("fs_"):
+    if key.startswith("fs_") or key in _FILE_ROW_TIMES and "fs_timezone" in details:
         zone = details.get("fs_timezone")
         return str(zone) if zone else None
     label = details.get("timestamp_timezone")

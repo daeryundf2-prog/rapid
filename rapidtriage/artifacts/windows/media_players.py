@@ -32,13 +32,13 @@ collect continues).
 
 from __future__ import annotations
 
-import datetime as dt
 import re
 from collections.abc import Iterable, Iterator, Mapping
 from dataclasses import dataclass, field
 from pathlib import Path, PureWindowsPath
 from urllib.parse import unquote, urlsplit
 
+from ...core.files.recorded_times import FileTime, file_modified
 from ...core.models import ArtifactRecord
 from .._coverage import unreadable_path_record
 from ..url_redaction import redact_url_fields
@@ -212,13 +212,6 @@ def _path_fields(path: str, *, url: str) -> dict[str, object]:
     }
 
 
-def iso_mtime(path: Path) -> str:
-    try:
-        return dt.datetime.fromtimestamp(path.stat().st_mtime, dt.timezone.utc).isoformat()
-    except (OSError, OverflowError, ValueError):
-        return ""
-
-
 def _mru_order(name: str) -> int | None:
     digits = re.search(r"(\d+)$", name)
     if digits is None:
@@ -363,7 +356,7 @@ class WindowsMediaPlayersProvider:
         *,
         recovery_method: str,
         locator: str,
-        list_last_written: str,
+        list_last_written: FileTime,
         list_last_written_source: str,
         extra: Mapping[str, object] | None = None,
     ) -> None:
@@ -379,7 +372,7 @@ class WindowsMediaPlayersProvider:
             **self._base(run, path, source_format, recovery_method=recovery_method),
             **location,
             "source_locator": locator,
-            "list_last_written": list_last_written,
+            **list_last_written.fields("list_last_written"),
             "list_last_written_source": list_last_written_source,
             "timestamp": "",
             "timestamp_source": "none — list_last_written은 목록 전체의 기록 시각(최신 항목 상한)이며 항목별 재생 시각이 아님",
@@ -398,7 +391,7 @@ class WindowsMediaPlayersProvider:
     def _vlc_ini(self, run: _PlayerRun, path: Path) -> None:
         text = _read_text(path, MAX_INI_BYTES)
         entries = parse_ini(text)
-        modified = iso_mtime(path)
+        modified = file_modified(path)
         recents = [entry for entry in entries if entry[0].lower() == "recentsmru"]
         items: list[str] = []
         times: list[str] = []
@@ -442,7 +435,7 @@ class WindowsMediaPlayersProvider:
 
     def _generic_ini(self, run: _PlayerRun, path: Path, source_format: str) -> None:
         text = _read_text(path, MAX_INI_BYTES)
-        modified = iso_mtime(path)
+        modified = file_modified(path)
         taken = 0
         for section, key, value, number in parse_ini(text):
             if not (RECENT_NAME_RE.search(section) or RECENT_NAME_RE.search(key)):
@@ -467,7 +460,7 @@ class WindowsMediaPlayersProvider:
 
     def _dpl(self, run: _PlayerRun, path: Path) -> None:
         text = _read_text(path, MAX_PLAYLIST_BYTES)
-        modified = iso_mtime(path)
+        modified = file_modified(path)
         current = ""
         taken = 0
         for number, raw in enumerate(text.splitlines(), start=1):
@@ -583,7 +576,7 @@ class WindowsMediaPlayersProvider:
             location,
             recovery_method="registry-value",
             locator=f"HKCU\\{rel}\\{name or '(기본값)'}",
-            list_last_written=str(getattr(view, "last_written", "") or ""),
+            list_last_written=FileTime(str(getattr(view, "last_written", "") or "")),
             list_last_written_source="registry-key-last-written",
             extra={
                 "mru_order": mru_order,

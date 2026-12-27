@@ -8,6 +8,9 @@ from pathlib import Path
 
 from .files import iter_evidence_files
 
+# WHY: evidence copies are named "$LogFile", or "%24LogFile" by Velociraptor; a plain "LogFile" can be any program's log.
+LOGFILE_NAMES = ("*$logfile", "*%24logfile", "$logfile.bin", "logfile.bin")
+
 # WHY: evidence size: a Windows 10 disk has 154,495 files and no event log, browser store or shortcut among its first 20,000.
 MAX_TARGET_SCAN_FILES = 2_000_000
 
@@ -33,13 +36,25 @@ ARTIFACT_TARGET_RULES: tuple[ArtifactTargetRule, ...] = (
     ),
     ArtifactTargetRule(
         "windows-filesystem",
-        ("$mft", "$usnjrnl", "$j", "*.mft", "*$extend/$usnjrnl*"),
+        ("$mft", "$usnjrnl", "$j", "*.mft", "*$extend/$usnjrnl*", "$boot", "$boot.bin"),
         "NTFS 파일시스템 기록이 있는데 읽은 기록이 없습니다.",
+    ),
+    # WHY: no collector reads this evidence file, so its count stays 0 and a run always names the analysis that does.
+    ArtifactTargetRule(
+        "ntfs-logfile",
+        LOGFILE_NAMES,
+        "NTFS 변경 로그($LogFile)가 있지만 이 처리에서는 읽지 않았습니다. 최근의 파일 생성·삭제·이름 변경 흔적이 남아 있을 수 있으니 "
+        "콘솔의 'NTFS 메타 분석'에서 이 파일을 지정하거나 `rapidtriage ntfs-meta`로 읽으세요.",
+    ),
+    ArtifactTargetRule(
+        "ntfs-mft-copy",
+        ("mft.bin", "$mft.bin", "?_$mft", "*%24mft"),
+        "추출한 $MFT 파일이 있지만 이름이 $MFT가 아니어서 이 처리에서는 읽지 않았습니다. 콘솔의 'NTFS 메타 분석'에서 이 파일을 지정하세요.",
     ),
     ArtifactTargetRule(
         "windows-execution",
-        ("amcache.hve", "ntuser.dat", "usrclass.dat", "system", "software", "sam", "*.reg", "srudb.dat"),
-        "실행 흔적이 남는 레지스트리 파일이나 SRUM DB가 있는데 읽은 기록이 없습니다.",
+        ("amcache.hve", "ntuser.dat", "usrclass.dat", "system", "software", "sam", "*.reg", "srudb.dat", "pcaapplaunchdic.txt", "pcageneraldb?.txt"),
+        "실행 흔적이 남는 레지스트리 파일, SRUM DB, 앱 실행 기록(PCA)이 있는데 읽은 기록이 없습니다.",
     ),
     ArtifactTargetRule(
         "windows-os-account",
@@ -53,7 +68,7 @@ ARTIFACT_TARGET_RULES: tuple[ArtifactTargetRule, ...] = (
     ),
     ArtifactTargetRule(
         "browser",
-        ("history", "places.sqlite", "cookies", "web data", "login data"),
+        ("history", "places.sqlite", "cookies", "web data", "login data", "*firefox/profiles/*/logins.json", "*/sessionstore-backups/*"),
         "브라우저 저장소가 있는데 읽은 기록이 없습니다.",
         folders=("session storage", "local storage"),
     ),
@@ -61,6 +76,27 @@ ARTIFACT_TARGET_RULES: tuple[ArtifactTargetRule, ...] = (
         "recent-files",
         ("*.lnk", "*.automaticdestinations-ms", "*.customdestinations-ms"),
         "최근 파일 흔적이 있는데 읽은 기록이 없습니다.",
+    ),
+    ArtifactTargetRule(
+        "windows-system",
+        ("setupapi.dev.log", "*filezilla/recentservers.xml", "*filezilla/sitemanager.xml"),
+        "장치 설치 기록(setupapi.dev.log)이나 FileZilla 접속 정보가 있는데 읽은 기록이 없습니다.",
+    ),
+    ArtifactTargetRule(
+        "linux-system",
+        ("*var/log/auth.log*", "*var/log/secure*", "*var/log/audit/audit.log*", "*var/lib/dpkg/status", "*etc/shadow"),
+        "Linux 로그인·감사 로그, 계정이나 패키지 기록이 있는데 읽은 기록이 없습니다.",
+    ),
+    ArtifactTargetRule(
+        "macos-system",
+        (),
+        "macOS 파일 변경 기록(.fseventsd)이 있는데 읽은 기록이 없습니다.",
+        folders=(".fseventsd",),
+    ),
+    ArtifactTargetRule(
+        "mobile-export",
+        ("*mobilesync/backup/*/manifest.db",),
+        "iPhone 백업이 있는데 읽은 기록이 없습니다.",
     ),
 )
 
@@ -80,9 +116,14 @@ def build_silent_failure_report(
     artifact_payloads: Mapping[str, Mapping[str, object]],
     timeline_payload: Mapping[str, object],
     safety: Mapping[str, object],
+    image_incomplete: bool = False,
 ) -> dict[str, object]:
     target_inventory = inventory_target_files(root)
     checks: list[dict[str, object]] = []
+    if image_incomplete:
+        checks.append(
+            make_check("image-parts", "warning", "", "이미지 조각이 빠졌거나 온전하지 않아 증거 이미지 전체를 확인하지 못했습니다.")
+        )
     checks.extend(build_core_stage_checks(docs_payload, files_payload, timeline_payload))
     checks.extend(build_artifact_gap_checks(target_inventory, artifact_payloads))
     checks.extend(build_parser_error_checks(artifact_payloads))

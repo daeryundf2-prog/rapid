@@ -35,13 +35,13 @@ from .constants import (
 )
 from .values import (
     database_citation,
+    file_facts,
     first_matching_column,
     first_regex_match,
     normalize_sqlite_time,
     optional_text,
     redact_note_preview,
     safe_source_hashes,
-    safe_stat,
     sqlite_rows_query,
     sqlite_table_columns,
 )
@@ -60,7 +60,6 @@ def collect_local_llm_inventory(root: Path) -> Iterable[ArtifactRecord]:
             product = "Local LLM model file"
         if suffix not in LOCAL_LLM_MODEL_SUFFIXES and suffix not in LOCAL_LLM_CONFIG_SUFFIXES:
             continue
-        stat_result = safe_stat(path)
         source_hashes = safe_source_hashes(path)
         yield ArtifactRecord(
             provider=PROVIDER_NAME,
@@ -76,8 +75,7 @@ def collect_local_llm_inventory(root: Path) -> Iterable[ArtifactRecord]:
                 "artifact_role": local_llm_role(path),
                 "model_name_hint": local_llm_model_name_hint(path),
                 "model_format_magic": model_magic,
-                "source_size": stat_result.get("size", 0),
-                "source_file_mtime": stat_result.get("modified_at", ""),
+                **file_facts(path),
                 "coverage_status": "local-llm-file-inventory",
                 "validation_required": True,
                 "commercial_grade_ready": False,

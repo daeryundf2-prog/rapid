@@ -376,6 +376,43 @@ def native_partition_table(handle: Any) -> tuple[list[dict[str, object]], int]:
     return parts, sector_size
 
 
+def cut_media_note(handle: Any) -> str:
+    """Korean note when the partition table or the boot sector of a raw image names sectors behind its end, else ``""``.
+
+    A raw image states no size of its own, so nothing else tells that its last part is missing."""
+    rows, sector_size = native_partition_table(handle)
+    media = int(handle.get_media_size())
+    if rows and rows[0].get("whole_media"):
+        handle.seek(0)
+        stated, source = _volume_bytes(handle.read(512)), "부트 섹터"
+    else:
+        reader = EwfSectorReader(handle)
+        reader.seek(0)
+        gpt = read_gpt(reader, reader.read(sector_size), sector_size)
+        ends = [int(row["byte_offset"]) + int(row["size_bytes"]) for row in rows]  # type: ignore[call-overload]
+        if gpt is not None and gpt.source == "gpt-primary":
+            ends.append((gpt.alternate_lba + 1) * sector_size)
+        stated, source = max(ends, default=0), "파티션 표"
+    if stated <= media:
+        return ""
+    return (
+        f"{source}에는 {stated:,}바이트까지 있다고 적혀 있는데 이미지는 {media:,}바이트에서 끝납니다. "
+        "마지막 조각이 빠졌거나 이미지가 중간에 잘렸을 수 있습니다. 그 뒤에 있던 파일과 기록은 결과에 없거나 일부만 있습니다."
+    )
+
+
+def _volume_bytes(boot: bytes) -> int:
+    """Size of the volume that an NTFS, exFAT or FAT boot sector states; 0 for another sector."""
+    if len(boot) < 512 or not _volume_filesystem(boot):
+        return 0
+    if boot[3:11] == b"EXFAT   ":
+        return struct.unpack_from("<Q", boot, 72)[0] << boot[108] if boot[108] <= 12 else 0
+    sector_size = struct.unpack_from("<H", boot, 11)[0]
+    if boot[3:11] == NTFS_OEM_ID:
+        return struct.unpack_from("<Q", boot, 40)[0] * sector_size
+    return (struct.unpack_from("<H", boot, 19)[0] or struct.unpack_from("<I", boot, 32)[0]) * sector_size
+
+
 def _is_supported_partition(row: Mapping[str, Any]) -> bool:
     if row.get("filesystem_verified") and row.get("filesystem_guess") in WALKED_FILESYSTEMS:
         return True

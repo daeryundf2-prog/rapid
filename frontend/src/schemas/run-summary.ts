@@ -26,6 +26,8 @@ tool_version?: string
 root: string
 source?: {
 type: string
+file_times?: string
+image_parts_missing?: boolean
 source_path: string
 analysis_root: string
 stage_dir?: string

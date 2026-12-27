@@ -7,16 +7,16 @@ from collections.abc import Iterable, Mapping
 from pathlib import Path
 
 from ....core.evidence_json import evidence_json_value
+from ....core.files.recorded_times import file_modified, newest
 from ....core.models import ArtifactRecord
 from ..._shared import read_prefix
 from ..._walk import iter_evidence_paths
-from ..common import collect_user_homes, isoformat_from_timestamp
+from ..common import collect_user_homes
 from .values import (
     APPDATA_LOCAL,
     APPDATA_ROAMING,
     MAX_JSON_BYTES,
     base_details,
-    file_mtime,
     file_size,
     folder_entries,
     make_record,
@@ -90,18 +90,11 @@ def _dir_summary(path: Path) -> dict[str, object]:
     for item in iter_evidence_paths(path, "*"):
         if item.is_file():
             files.append(item)
-    times = []
-    for item in files:
-        try:
-            times.append(item.stat().st_mtime)
-        except OSError:
-            continue
-    newest = max(times, default=None)
     return {
         "file_count": len(files),
         "total_size": sum(file_size(item) or 0 for item in files),
         "file_names": sorted(item.name for item in files)[:30],
-        "source_file_mtime": isoformat_from_timestamp(newest) or "" if newest else "",
+        **newest(map(file_modified, files)).fields("source_file_mtime"),
     }
 
 
@@ -128,7 +121,7 @@ def wallet_dat_record(path: Path, provider: str, root: Path, *, product: tuple[s
             "encrypted": True if b"mkey" in scan else False if scan and (file_size(path) or 0) <= len(scan) else None,
             "file_count": 1,
             "total_size": file_size(path),
-            "source_file_mtime": file_mtime(path),
+            **file_modified(path).fields("source_file_mtime"),
             "raw_preview": f"{product[1]} {path.name} {db_format} {file_size(path) or 0} bytes",
         }
     )
@@ -170,7 +163,7 @@ def electrum_wallet_record(path: Path, provider: str, root: Path, product: tuple
             "public_addresses": addresses[:MAX_PUBLIC_ADDRESSES],
             "file_count": 1,
             "total_size": size,
-            "source_file_mtime": file_mtime(path),
+            **file_modified(path).fields("source_file_mtime"),
             "raw_preview": f"{product[1]} {path.name} {info.get('wallet_format')} 공개 주소 {len(addresses)}개",
         }
     )
@@ -207,7 +200,7 @@ def _user_wallets(home: Path, root: Path, provider: str, handled: set[str]) -> I
         if entry == "file":
             if target.is_file():
                 details = _wallet_details(target, root, product=product, product_label=label, wallet_kind="desktop")
-                details.update({"file_count": 1, "total_size": file_size(target), "source_file_mtime": file_mtime(target), "raw_preview": f"{label} {target.name}"})
+                details.update({"file_count": 1, "total_size": file_size(target), **file_modified(target).fields("source_file_mtime"), "raw_preview": f"{label} {target.name}"})
                 yield make_record(provider, "crypto-wallet-presence", target, details)
             continue
         if not target.is_dir():

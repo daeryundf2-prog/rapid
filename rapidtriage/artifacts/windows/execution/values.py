@@ -2,13 +2,11 @@
 
 from __future__ import annotations
 
-import datetime as dt
 import hashlib
 import json
 import math
 import re
 from collections.abc import Iterable, Mapping
-from pathlib import Path
 
 from ..._shared import parse_hex_bytes
 from ..registry.values import filetime_to_iso_ticks
@@ -174,11 +172,3 @@ def parse_timestamp_value(value: str) -> str:
             filetime = int.from_bytes(raw[:8], "little", signed=False)
             return filetime_to_iso_ticks(filetime)
     return ""
-
-
-def path_modified_at(path: Path) -> str:
-    try:
-        modified = path.stat().st_mtime
-    except OSError:
-        return ""
-    return dt.datetime.fromtimestamp(modified, tz=dt.timezone.utc).isoformat()

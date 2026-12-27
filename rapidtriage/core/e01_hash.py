@@ -18,6 +18,7 @@ from .e01 import (
 from .e01_native.media import EwfMediaHandle
 from .evidence_text import PLAIN_ERRORS
 from .ewf_chunks import acquisition_error_rows, damaged_chunk_rows
+from .image_parts import ewf_image_parts
 
 try:
     import pyewf  # type: ignore[import-not-found]
@@ -56,11 +57,12 @@ def compute_ewf_media_hash(
     """
     if pyewf is None:
         return _media_hash_unavailable("pyewf is not installed; cannot decode the EWF media stream")
+    if problem := ewf_image_parts(segment_paths).problem:
+        return _media_hash_unavailable(f"매체 해시를 계산하지 못했습니다. {problem}")
     try:
-        filenames = pyewf.glob(str(segment_paths[0]))
         handle = pyewf.handle()
-        handle.open(filenames)
-        handle = EwfMediaHandle(handle, [Path(name) for name in filenames])
+        handle.open([str(path) for path in segment_paths])
+        handle = EwfMediaHandle(handle, segment_paths)
     except Exception as exc:
         return _media_hash_unavailable(f"EWF 이미지를 열 수 없어 매체 해시를 계산하지 못했습니다: {exc}")
     try:

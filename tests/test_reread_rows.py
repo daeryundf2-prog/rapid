@@ -19,6 +19,7 @@ def follow(old: Rows, new: Rows, *, kind: str = "shimcache-entry") -> dict[int, 
     connection = sqlite3.connect(":memory:")
     connection.row_factory = sqlite3.Row
     connection.execute("CREATE TABLE artifact (id INTEGER PRIMARY KEY, evidence_source_id, artifact_type, parser_name, title, data_json)")
+    connection.execute("CREATE TABLE file_record (evidence_source_id, normalized_path, modified_at)")
     for source, base, rows in ((1, 0, old), (2, 1000, new)):
         for place, details in enumerate(rows):
             data = {"path": "C:/Windows/SYSTEM", "details": details, "source_locator": {"output_name": "artifacts_x", "row_index": place}}

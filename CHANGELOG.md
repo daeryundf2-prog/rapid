@@ -1147,6 +1147,20 @@
   used to end with 0 files.
 - When a run stops in the output folder of a finished one, the automatic report no longer calls the folder complete, and the
   case report and 처리 문제 say why the run stopped and which steps did not end.
+- Created and accessed times of files copied to a USB stick or CD are on the timeline. They were left out as impossible, because the
+  newest modification time was taken for the time of the acquisition. Only times before 1980 and more than a day after the start
+  of the run are left out now.
+- Every row gives a file the modification time that the file list gives it. ZIP, picture, signature and about 90 other kinds of
+  rows took the time of the extracted copy, for FAT with the time zone of the examining PC. A time without a zone is marked
+  `local-unknown`, and the time of a copied evidence folder is marked as that of the copy.
+- A split RAW image or E01 with a missing or damaged part is read only up to that part, and the part is named in the report and in
+  처리 문제. The Sleuth Kit fallback, and libewf for E01, put the later parts in the wrong place. A RAW part whose size does not fit
+  the others counts as damaged; an image that was cut into unequal parts has to be joined to one file first.
+- `--resume` reads the rows with such times again. A verdict stays with a row that is the only one of its kind for its file.
+- `$LogFile` without a `$MFT` is read by the NTFS meta analysis, and the check for unread evidence names it and 20 more file names
+  that a collector knows but had not read.
+- Saved logins of Chrome up to version 40 and icons stored by old versions no longer have a time in 1601.
+- The path check of run outputs applies to every way an imported run is read.
 - The Recycle Bin folder is read on Linux and macOS also when it is spelled `$RECYCLE.BIN`.
 - A compressed Prefetch file left undecoded by the run's 256 MiB limit is no longer called damaged; it is marked
   `run-budget-exhausted`, its state not checked. AnyDesk and TeamViewer run times no longer disappear when the Prefetch

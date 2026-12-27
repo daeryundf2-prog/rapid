@@ -15,6 +15,7 @@ from ..docs import write_result
 from ..evidence_state import EvidenceState, evidence_content
 from ..evidence_text import PLAIN_ERRORS
 from ..files import MOBILE_INNER_DIR_NAME, MOBILE_INNER_INDEX_NAME
+from ..files.recorded_times import FILE_TIME_PARSER_VERSION
 from ..input_root import InputRoot
 from ..mediascan_engine import execution_outcome as mediascan_execution_outcome
 from ..mediascan_engine import receipt_builds
@@ -140,7 +141,7 @@ def run_report_stage(
             "sqlite_fts_optimization": sqlite_fts_optimization,
         },
         rule_set=options.rule_set,
-        source=build_run_source_record(input_root, image_result=image_result, outputs=outputs),
+        source={**build_run_source_record(input_root, image_result=image_result, outputs=outputs), "file_times": FILE_TIME_PARSER_VERSION},
         extra_steps=results.extra_steps,
         plan=final_plan,
         case_db_record=results.case_db_record,

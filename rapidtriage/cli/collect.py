@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 import argparse
+import json
 from collections import Counter
 from pathlib import Path
 
@@ -12,12 +13,20 @@ from ..core.cloud_api import CloudApiCollectionError, run_cloud_api_collection
 from ..core.collect_plan import CollectPlanError, build_collect_plan, run_collect_export
 from ..core.docs import write_result
 from ..core.e01_native import NativeImageError
+from ..core.evidence_text import PLAIN_ERRORS
 from ..core.input_root import resolve_input_root
+from ..core.ntfs_logfile import (
+        LogFileScan,
+        boot_sector_cluster_size,
+        is_logfile,
+        iter_logfile_rows,
+)
 from ..core.ntfs_metadata import (
         NTFSMetadataError,
         extract_ntfs_metadata,
         extract_ntfs_metadata_native,
         missing_ntfs_metadata_tools,
+        raw_logfile_manifest,
 )
 from ..core.vsc import (
         VscCompareError,
@@ -387,18 +396,23 @@ def handle_carve(args: argparse.Namespace, parser: argparse.ArgumentParser, rule
 def handle_ntfs_meta(args: argparse.Namespace, parser: argparse.ArgumentParser, rule_set) -> int:
         output_dir = resolved_path(args.output_dir)
         try:
-            extract = extract_ntfs_metadata_native if missing_ntfs_metadata_tools() else extract_ntfs_metadata
-            payload = extract(
-                Path(args.image),
-                output_dir,
-                partition_start_sector=args.partition_offset,
-                sparse_journal=not args.full_journal,
-            )
+            image = resolved_path(args.image)
+            if image.is_file() and is_logfile(image):
+                output_dir.mkdir(parents=True, exist_ok=True)
+                payload = {**raw_logfile_manifest(image), "manifest_path": str(output_dir / "rapidtriage-ntfs-meta.json")}
+            else:
+                extract = extract_ntfs_metadata_native if missing_ntfs_metadata_tools() else extract_ntfs_metadata
+                payload = extract(
+                    image,
+                    output_dir,
+                    partition_start_sector=args.partition_offset,
+                    sparse_journal=not args.full_journal,
+                )
         except (NTFSMetadataError, NativeImageError, OSError) as exc:
             parser.error(str(exc))
 
         if args.parse:
-            payload["parse"] = _run_ntfs_metadata_parse(payload)
+            payload["parse"] = _run_ntfs_metadata_parse(payload, output_dir)
 
         manifest_path = Path(str(payload["manifest_path"]))
         write_result(payload, manifest_path)
@@ -431,8 +445,22 @@ def handle_ntfs_meta(args: argparse.Namespace, parser: argparse.ArgumentParser, 
         return 0
 
 
-def _run_ntfs_metadata_parse(payload: dict) -> dict[str, object]:
-        """Run the native MFT/USN parsers over freshly extracted metadata."""
+def _parse_ntfs_logfile(path: Path, boot: Path | None, output_dir: Path) -> dict[str, object]:
+    """Write the ``$LogFile`` records of ``path`` as JSON Lines; the counters of the parse."""
+    scan = LogFileScan()
+    cluster_size = None
+    if boot is not None:
+        with boot.open("rb") as handle:
+            cluster_size = boot_sector_cluster_size(handle.read(512))
+    rows_path = output_dir / "LogFile-transactions.jsonl"
+    with rows_path.open("w", encoding="utf-8", errors=PLAIN_ERRORS) as output:
+        for row in iter_logfile_rows(path, cluster_size=cluster_size, scan=scan):
+            output.write(json.dumps(row, ensure_ascii=False) + "\n")
+    return {"rows_path": str(rows_path), **scan.summary()}
+
+
+def _run_ntfs_metadata_parse(payload: dict, output_dir: Path) -> dict[str, object]:
+        """Run the native MFT/USN/$LogFile parsers over freshly extracted metadata."""
         from ..artifacts.windows.filesystem import (
             build_mft_inventory_record,
             parse_usn_record_scan,
@@ -481,6 +509,11 @@ def _run_ntfs_metadata_parse(payload: dict) -> dict[str, object]:
                     "the logical $J stream."
                 ),
             }
+        logfile_entry = outputs.get("logfile") if isinstance(outputs.get("logfile"), dict) else None
+        if logfile_entry and logfile_entry.get("path"):
+            boot = outputs.get("boot")
+            boot_path = Path(str(boot["path"])) if isinstance(boot, dict) and boot.get("path") else None
+            parse["logfile"] = _parse_ntfs_logfile(Path(str(logfile_entry["path"])), boot_path, output_dir)
         return parse
 
 

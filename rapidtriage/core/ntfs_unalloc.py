@@ -310,6 +310,8 @@ class UnallocatedImage:
     bitmap_method: str
     cluster_size: int
     total_clusters: int
+    parts_problem: str = ""
+    """The files of the image that are missing or not whole, in Korean."""
     notes: list[str] = field(default_factory=list)
 
     @property
@@ -425,14 +427,13 @@ def open_unallocated_image(
         locate_ntfs_partition,
         open_image_media,
     )
-    from .e01_native.media import ewf_sector_size
+    from .e01_native.media import ewf_sector_size, with_parts_problem
 
+    parts_problem = ""
     try:
         with open_image_media(image) as (handle, media_kind):
-            try:
-                partition = locate_ntfs_partition(handle, partition_start_sector)
-            except NativeImageError as exc:
-                raise NtfsUnallocError(str(exc)) from exc
+            parts_problem = handle.parts_problem
+            partition = locate_ntfs_partition(handle, partition_start_sector)
             reader = EwfSectorReader(handle)
             reader.seek(int(partition["byte_offset"]))  # type: ignore[call-overload]
             vbr = parse_ntfs_vbr(reader.read(512))
@@ -444,7 +445,8 @@ def open_unallocated_image(
                 raise NtfsUnallocError("NTFS 부트 섹터의 총 섹터 수가 0입니다")
             bitmap: bytes | None = None
             method = "native-mft-record-6"
-            if tool_resolver("icat") is not None:
+            # WHY: icat looks for the files of a split image itself, and past a gap it reads evidence from the wrong place.
+            if tool_resolver("icat") is not None and not parts_problem:
                 sector_size = ewf_sector_size(handle)
                 offset = sector_offset_arguments(int(partition["byte_offset"]) // sector_size, sector_size)  # type: ignore[call-overload]
                 bitmap = _read_bitmap_icat(Path(image), offset, work_dir, stream_runner)
@@ -464,9 +466,10 @@ def open_unallocated_image(
                 bitmap_method=method,
                 cluster_size=cluster_size,
                 total_clusters=total_clusters,
+                parts_problem=parts_problem,
             )
-    except NativeImageError as exc:
-        raise NtfsUnallocError(str(exc)) from exc
+    except (NativeImageError, NtfsUnallocError) as exc:
+        raise NtfsUnallocError(with_parts_problem(exc, parts_problem)) from exc
     except OSError as exc:
         raise NtfsUnallocError(f"이미지를 읽을 수 없습니다: {exc}") from exc
     except (ValueError, OverflowError) as exc:

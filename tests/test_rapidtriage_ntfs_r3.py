@@ -380,6 +380,7 @@ class LogFileReviewTests(unittest.TestCase):
             os.utime(image, (4_000_000_000, 4_000_000_000))
             self.assertEqual(mismatch_reference_time(image)[1], "analysis-start")
             self.assertEqual(mismatch_reference_time(Path(tmp) / "missing")[1], "analysis-start")
+            self.assertEqual(mismatch_reference_time(None)[1], "analysis-start")
 
     def test_si_before_fn_threshold_comes_from_the_catalogue(self) -> None:
         """C10: one source of truth for the 60 s threshold (rule param)."""

@@ -8,8 +8,8 @@ import re
 from collections.abc import Iterable, Mapping, Sequence
 from pathlib import Path
 
+from ....core.files.recorded_times import file_modified
 from ..._walk import iter_evidence_paths
-from ..common import isoformat_from_timestamp
 from .constants import (
     AI_SERVICE_DOMAIN_PATTERNS,
     AI_STORAGE_DIRS,
@@ -62,7 +62,7 @@ def extract_ai_conversation_candidates(profile_dir: Path) -> list[dict[str, obje
                     "source_storage_kind": classify_storage_kind(area),
                     "source_relative_path": relative_profile_path(profile_dir, source),
                     "source_size": int(stat.st_size) if stat else None,
-                    "source_modified_at": isoformat_from_timestamp(stat.st_mtime) if stat else None,
+                    **file_modified(source, stat).fields("source_modified_at"),
                     "source_offset": fragment.get("source_offset"),
                     "service_detection_source": "content-or-path",
                     "source_path": str(source.resolve()),

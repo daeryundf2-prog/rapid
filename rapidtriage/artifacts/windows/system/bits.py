@@ -8,12 +8,13 @@ import sqlite3
 from collections.abc import Iterable, Mapping, Sequence
 from pathlib import Path
 
+from ....core.files.recorded_times import file_modified
 from ....core.models import ArtifactRecord
 from ....core.sqlite_snapshot import DatabaseCopy
 from ....core.unread_evidence import note_zeroed_start
 from ..._shared import hashed_source_or_refusal, read_prefix, regex_candidates
 from ..._walk import sorted_evidence_files
-from ..common import isoformat_from_timestamp, open_sqlite_snapshot
+from ..common import open_sqlite_snapshot
 from .constants import PROVIDER_NAME
 from .sqlite_inventory import (
     safe_sqlite_identifier,
@@ -71,8 +72,7 @@ def collect_bits_qmgr_artifacts(root: Path) -> Iterable[ArtifactRecord]:
                 **source_details(path, "bits-qmgr-file"),
                 **citation,
                 "size": stat_result.st_size,
-                "modified_at": isoformat_from_timestamp(stat_result.st_mtime),
-                "timestamp": isoformat_from_timestamp(stat_result.st_mtime),
+                **file_modified(path, stat_result).fields("modified_at", "timestamp"),
                 "timestamp_source": "qmgr_file_modified_at",
                 "scan_bytes": len(blob),
                 "scan_truncated": stat_result.st_size > len(blob),
@@ -113,7 +113,7 @@ def collect_bits_qmgr_artifacts(root: Path) -> Iterable[ArtifactRecord]:
                 details={
                     **source_details(path, "bits-qmgr-sqlite-row"),
                     **citation,
-                    "timestamp": isoformat_from_timestamp(stat_result.st_mtime),
+                    **file_modified(path, stat_result).fields("timestamp"),
                     "timestamp_source": "qmgr_file_modified_at",
                     "bits_qmgr_sqlite_row": candidate,
                     "table": candidate["table"],

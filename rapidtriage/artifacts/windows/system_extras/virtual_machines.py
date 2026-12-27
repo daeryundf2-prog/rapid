@@ -7,13 +7,13 @@ import xml.etree.ElementTree as ET
 from collections.abc import Iterable
 from pathlib import Path
 
+from ....core.files.recorded_times import file_modified
 from ....core.models import ArtifactRecord
 from ..._shared import local_name, read_prefix
 from .values import (
     MAX_CONFIG_BYTES,
     _is_guid,
     base_details,
-    file_mtime,
     file_size,
     iter_lines,
     make_record,
@@ -48,7 +48,7 @@ def vm_details(path: Path, root: Path, *, product: str, product_label: str, sour
             "config_source": source_kind,
             "config_source_label": source_label,
             "file_size": file_size(path),
-            "source_file_mtime": file_mtime(path),
+            **file_modified(path).fields("source_file_mtime"),
             "label": f"가상 머신 구성({product_label})",
         }
     )

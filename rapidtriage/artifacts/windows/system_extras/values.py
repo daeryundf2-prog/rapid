@@ -12,7 +12,7 @@ from pathlib import Path
 from ....core.models import ArtifactRecord
 from ....core.stream_digest import update_digests
 from ..._shared import read_prefix
-from ..common import evidence_profile_folder, isoformat_from_timestamp
+from ..common import evidence_profile_folder
 
 PARSER = "windows-system-extras"
 PARSER_VERSION = "system-extras-v1"
@@ -36,13 +36,6 @@ def file_size(path: Path) -> int | None:
         return path.stat().st_size
     except OSError:
         return None
-
-
-def file_mtime(path: Path) -> str:
-    try:
-        return isoformat_from_timestamp(path.stat().st_mtime) or ""
-    except OSError:
-        return ""
 
 
 def sha256_of(path: Path) -> dict[str, str]:

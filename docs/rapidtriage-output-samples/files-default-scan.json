@@ -1330,6 +1330,7 @@
       },
       "mismatch_direction": "extension-expected-signature-missing",
       "modified_at": "2024-02-03T04:05:08+00:00",
+      "modified_at_origin": "acquisition-copy",
       "name": "records.sqlite",
       "path": "<ROOT>/records.sqlite",
       "risk_flags": [

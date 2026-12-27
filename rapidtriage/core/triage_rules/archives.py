@@ -17,6 +17,7 @@ from .base import (
     base_name,
     evidence,
     extension,
+    is_wall_clock,
     parse_time,
     register,
     select,
@@ -85,7 +86,7 @@ class EncryptedArchiveExfil(Rule):
     def apply(self, row: RowView, ctx: FlagContext) -> RuleResult | None:
         if row.type == "archive-file-inventory":
             if archive_encrypted(row):
-                self.archives.append((row.ref, base_name(row.path()), parse_time(row.get("source_file_mtime"))))
+                self.archives.append((row.ref, base_name(row.path()), row.time("source_file_mtime")))
             return None
         from .lnk import drive_type, lnk_target
 
@@ -101,7 +102,8 @@ class EncryptedArchiveExfil(Rule):
             if name in self.offline_targets:
                 yield ref, RuleResult(evidence(archive=name, reason="이동식/네트워크 바로 가기의 대상 이름과 같음"))
                 continue
-            if modified is not None:
+            # WHY: evidence: without the zone of the file time it is not known whether the USB timestamp followed it.
+            if modified is not None and not is_wall_clock(modified):
                 arrival = next((at for at in arrivals if modified <= at <= modified + window), None)
                 if arrival is not None:
                     yield ref, RuleResult(evidence(archive=name, modified=modified, usb_arrival=arrival, reason="작성 직후 USB 연결"))
@@ -211,7 +213,7 @@ class EntryLaterThanContainer(Rule):
     selector = ARCHIVES
 
     def apply(self, row: RowView, ctx: FlagContext) -> RuleResult | None:
-        container = parse_time(row.get("source_file_mtime"))
+        container = row.time("source_file_mtime")
         if container is None:
             return None
         slack = dt.timedelta(hours=float(self.param("slack_hours", 24)))

@@ -26,6 +26,7 @@ REWRITTEN = {
     ("engine-source", "_extract_e01_native_fallback", "7e37e970a78371f3c58c"): "86cba17dd8dc84afe5cb",
     ("engine-source", "_extract_e01_native_fallback", "9a038e044c10b47d60a0"): "86cba17dd8dc84afe5cb",
     ("engine-source", "_extract_e01_native_fallback", "e24a41a4b08a42d955d4"): "86cba17dd8dc84afe5cb",
+    ("engine-source", "_extract_e01_native_fallback", "1af7760217438c5ed1ba"): "86cba17dd8dc84afe5cb",
 }
 
 

@@ -179,12 +179,13 @@ class ChannelApiTests(unittest.TestCase):
         evidence = base / "evidence"
         evidence.mkdir()
         rows = [record(index, *item).to_dict() for index, item in enumerate(ROWS)]
-        records = base / "eventlog.jsonl"
+        (base / "run").mkdir()
+        records = base / "run" / "eventlog.jsonl"
         records.write_text("\n".join(json.dumps(row, ensure_ascii=False) for row in rows) + "\n", encoding="utf-8")
         counter = ChannelCounter()
         for row in rows:
             counter.observe(row)
-        system_rows = base / "system.jsonl"
+        system_rows = base / "run" / "system.jsonl"
         system_rows.write_text(
             json.dumps({"artifact_type": "service", "path": "C:\\svc", "details": {"channel": "Security"}}) + "\n"
             + json.dumps({"artifact_type": "service", "path": "C:\\svc2", "details": {}}) + "\n",

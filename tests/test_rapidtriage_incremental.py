@@ -9,6 +9,7 @@ from unittest import mock
 import rapidtriage.core.run as run_module
 from rapidtriage.cli import main
 from rapidtriage.core.artifact_profiles import iter_payload_records
+from rapidtriage.core.files.recorded_times import FILE_TIME_PARSER_VERSION
 from rapidtriage.core.run.parser_versions import parser_versions
 from tests.test_d14_artefacts import build_wal_only_history
 from tests.windows_artifact_fixtures import build_windows_artifact_fixture
@@ -24,7 +25,7 @@ class RapidTriageIncrementalIngestTests(unittest.TestCase):
             **evidence, mode="fraud", input_kind="windows", artifact_kinds=[kind],
             max_file_count=1, rule_set=None, collector_options=None, known_good={}, extract={},
         )
-        common = {"mode": "fraud", "input_kind": "windows", "rule_set": None}
+        common = {"mode": "fraud", "input_kind": "windows", "rule_set": None, "file_times": FILE_TIME_PARSER_VERSION}
         # WHY: Holding evidence and user options fixed isolates cache invalidation to the DOCX search revision.
         docs = {**common, "max_file_count": 1, "memory_residue": False}
         files = {**docs, "known_good": {}, "fuzzy_comparison_version": 2}

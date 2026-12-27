@@ -31,7 +31,11 @@ from collections.abc import Callable, Iterable, Iterator, Mapping
 from concurrent.futures import ThreadPoolExecutor
 from pathlib import Path
 
-from ..artifact_profiles import iter_artifact_output_row_views
+from ..artifact_profiles import (
+    iter_artifact_output_row_views,
+    read_artifact_output_head,
+    resolve_records_path,
+)
 from ..textnorm import normalize_nfc
 from .base import now_iso
 from .constants import ARTIFACT_FTS_COMPRESSED_INSERT_TRIGGER_SQL
@@ -151,6 +155,11 @@ def iter_artifact_views(
             on_unread(name)
             continue
         try:
+            rows = resolve_records_path(read_artifact_output_head(path), path)
+            # WHY: security: an imported output is evidence data, no permission; the rows it names can lie in the folder of another case.
+            if rows is not None and not rows.resolve().is_relative_to(path.resolve().parent):
+                on_unread(name)
+                continue
             for row_index, row, varying_row in iter_artifact_output_row_views(path):
                 yield name, int(row_index), row, varying_row
         except (OSError, ValueError):

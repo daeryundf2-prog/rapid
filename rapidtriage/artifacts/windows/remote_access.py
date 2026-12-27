@@ -7,6 +7,7 @@ from pathlib import Path
 from ...core import collection_index
 from ...core.audit import compute_sha256
 from ...core.evidence_volumes import windows_root_notes
+from ...core.files.recorded_times import file_modified
 from ...core.models import ArtifactRecord
 from .._coverage import isolated_rows, without_repeated_refusals
 from .._shared import hashed_source_or_refusal, regex_candidates
@@ -14,7 +15,6 @@ from .._walk import iter_evidence_paths, sorted_evidence_files
 from .common import (
     collect_user_homes,
     evidence_profile_folder,
-    isoformat_from_timestamp,
 )
 from .prefetch import MamRunBudget, prefetch_header_hints, run_budget_fields
 from .recent_files import parse_lnk_metadata_from_bytes
@@ -97,7 +97,7 @@ def _user_rdp_config_files(user_root: Path) -> Iterable[ArtifactRecord]:
                 "screen_mode": fields.get("screen mode id", ""),
                 "gateway_hostname": fields.get("gatewayhostname", ""),
                 "fields": fields,
-                "source_file_mtime": isoformat_from_timestamp(stat_result.st_mtime),
+                **file_modified(path, stat_result).fields("source_file_mtime"),
                 "timestamp": "",
                 "timestamp_source": "none-rdp-file-modified-at-is-acquisition-copy-time",
             },
@@ -128,7 +128,7 @@ def _user_rdp_cache_files(user_root: Path) -> Iterable[ArtifactRecord]:
                 "cache_parse_status": "image-signature-pivots",
                 "thumbnail_candidate_count": len(thumbnail_candidates),
                 "thumbnail_candidates": thumbnail_candidates,
-                "source_file_mtime": isoformat_from_timestamp(stat_result.st_mtime),
+                **file_modified(path, stat_result).fields("source_file_mtime"),
                 "timestamp": "",
                 "timestamp_source": "none-rdp-cache-modified-at-is-acquisition-copy-time",
                 "note": "RDP cache file inventoried with bounded image signature pivots for remote-access thumbnail review; validate important screenshots with a dedicated RDP cache decoder.",
@@ -191,7 +191,7 @@ def collect_third_party_remote_control_artifacts(root: Path) -> Iterable[Artifac
             **source_details(path, "third-party-remote-control"),
             "product": product,
             "size": stat_result.st_size,
-            "source_file_mtime": isoformat_from_timestamp(stat_result.st_mtime),
+            **file_modified(path, stat_result).fields("source_file_mtime"),
             "profile_template": profile_template,
             "reportability": "triage",
             "validation_required": True,

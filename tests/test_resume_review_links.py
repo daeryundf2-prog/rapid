@@ -218,6 +218,22 @@ class ResumeReviewLinkTests(unittest.TestCase):
         self.assertEqual(self.persist()["review_marks"], {"linked": 1, "not_linked": []})
         self.assertEqual(self.row_of(target), self.visits[1])
 
+    def test_a_mark_follows_the_row_of_a_file_whose_time_was_that_of_the_copy(self) -> None:
+        own, copied = "2014-12-16T12:10:26", "2014-12-16T03:10:26+00:00"
+
+        def archive(name: str, time: str, **values: object) -> dict[str, object]:
+            return {"artifact_type": "archive-file-inventory", "path": f"C:/{name}.txt", "details": {"size": 5, "source_file_mtime": time, **values}}
+
+        for row in self.files:
+            row["modified_at"] = own
+        self.visits = [archive("a", copied), archive("b", copied, entries=2), archive("c", copied), archive("d", copied)]
+        self.persist()
+        targets = [self.mark("artifacts", f"/artifacts/{index}", "browser") for index in range(4)]
+        # WHY: evidence: b differs in another value too; c: the new time is not that of the file; d: two rows now
+        self.visits = [archive("a", own), archive("b", own, entries=3), archive("c", "2020-01-01T00:00:00"), archive("d", own), archive("d", own)]
+        self.assertEqual(self.persist()["review_marks"]["linked"], 1)  # type: ignore[index]
+        self.assertEqual([self.row_of(target) for target in targets], [self.visits[0], None, None, None])
+
     def test_a_mark_never_moves_to_the_row_that_took_the_place_of_its_own(self) -> None:
         self.persist()
         gone, moved = self.mark("artifacts", "/artifacts/0", "browser"), self.mark("artifacts", "/artifacts/1", "browser")

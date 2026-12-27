@@ -5,13 +5,13 @@ from __future__ import annotations
 from collections.abc import Iterable
 from pathlib import Path
 
+from ....core.files.recorded_times import file_modified
 from ....core.models import ArtifactRecord
 from ..._shared import read_prefix
 from ..common import collect_user_homes
 from .values import (
     APPDATA_ROAMING,
     base_details,
-    file_mtime,
     file_size,
     folder_entries,
     make_record,
@@ -80,7 +80,7 @@ def _user_wallpapers(home: Path, provider: str) -> Iterable[ArtifactRecord]:
                 "wallpaper_path": str(path.resolve()),
                 "original_path": "",
                 "file_size": file_size(path),
-                "source_file_mtime": file_mtime(path),
+                **file_modified(path).fields("source_file_mtime"),
                 **info,
                 "label": "바탕 화면 배경 이미지",
                 "evidence_note": "현재 바탕 화면 배경의 변환 사본입니다. 원본 경로는 레지스트리 TranscodedImageCache 행에서 확인하십시오.",

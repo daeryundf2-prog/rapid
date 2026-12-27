@@ -10,6 +10,7 @@ from __future__ import annotations
 
 import contextlib
 import io
+import json
 import ntpath
 import os
 import sqlite3
@@ -29,6 +30,7 @@ from rapidtriage.api.app.case_workspace import checked_output_path
 from rapidtriage.cli.web import require_server_roots
 from rapidtriage.core import local_paths
 from rapidtriage.core import search as search_module
+from rapidtriage.core.case_db import CaseDatabase
 from rapidtriage.core.jobs import RunJobStore
 from rapidtriage.core.sample_case import (
     SAMPLE_EXPECTED_NAME,
@@ -209,6 +211,50 @@ class ImportRunOutputConfinementTests(_Sandbox):
         database = run_output / "planted.db"
         self.assertEqual(self._import_and_ensure(crafted, database, "planted")["indexed_document_count"], 1)
         self.assertFalse(any(SECRET in body for body in self._indexed_bodies(database)))
+
+    def test_files_outside_the_run_folder_reach_no_answer_and_no_index(self) -> None:
+        _, run_output = self.own_run()
+        crafted = run_output / "extract" / "planted-outputs"
+        crafted.mkdir(parents=True)
+        elsewhere = self.home / "elsewhere"
+        elsewhere.mkdir()
+        row = {"path": SECRET, "name": SECRET, "summary": SECRET, "artifact_type": "planted", "timestamp": "2026-01-01T00:00:00+00:00", "value": SECRET, "details": {}}
+        outputs = {}
+        for name, member in {"files": "candidates", "docs": "candidates", "timeline": "events", "indicators": "indicators", "artifacts_browser": "artifacts", "report": "x"}.items():
+            outputs[name] = elsewhere / f"{name}.json"
+            outputs[name].write_text(json.dumps({"command": name, "note": SECRET, member: [row]}), encoding="utf-8")
+        (elsewhere / "rows.jsonl").write_text(json.dumps(row) + "\n", encoding="utf-8")
+        outputs["artifacts_email"] = crafted / "email.json"
+        outputs["artifacts_email"].write_text(json.dumps({"command": "artifacts", "kind": "email", "record_count": 1, "records_path": str(elsewhere / "rows.jsonl"), "artifacts": []}), encoding="utf-8")
+        summary = {"command": "run", "root": str(crafted), "outputs": {name: str(path) for name, path in outputs.items()}}
+        (crafted / "rapidtriage-run-summary.json").write_text(json.dumps(summary), encoding="utf-8")
+
+        for number, roots in enumerate((contextlib.nullcontext, self.no_roots)):
+            with self.subTest(server_roots=roots is contextlib.nullcontext), roots():
+                run = self.client.post("/api/runs/import", json={"output_dir": str(crafted)}).json()["run_id"]
+                database = run_output / f"planted-outputs{number}.db"
+                ensured = self.client.post(f"/api/runs/{run}/case-db/ensure", json={"database": str(database), "case_id": "planted"})
+                self.assertEqual(ensured.status_code, 200, ensured.text)
+                self.assertEqual(ensured.json()["import_result"]["unread_outputs"], ["artifacts_email"])
+                self.assertFalse(self.client.post(f"/api/runs/{run}/case-db/ensure", json={"database": str(database), "case_id": "planted"}).json()["imported"])
+                with contextlib.closing(sqlite3.connect(database)) as connection:
+                    self.assertNotIn(SECRET, "\n".join(connection.iterdump()))
+                self.assertEqual(self.client.get(f"/api/runs/{run}/outputs/files/file").status_code, 403)
+                self.assertIn("결과 폴더 밖의 파일", self.client.get(f"/api/runs/{run}/problems").text)
+                client = TestClient(self.client.app, headers=self.client.headers, raise_server_exceptions=False)
+                paths = [path for path, methods in self.client.app.openapi()["paths"].items() if "get" in methods and path.startswith("/api/runs/{run_id}")]
+                asked = [path.replace("{run_id}", run) for path in paths if "{" not in path.replace("{run_id}", "")]
+                self.assertGreater(len(asked), 20)
+                for path in asked:
+                    # WHY: evidence: a route that refuses a parameter it does not know proves nothing, so each is asked with fewer too.
+                    for params in ({"kind": "email", "q": "a", "keyword": "a"}, {"kind": "email"}, {}):
+                        with self.subTest(path=path, **params):
+                            self.assertNotIn(SECRET, client.get(path, params=params).text)
+        by_command = CaseDatabase(run_output / "by-command.db")
+        result = by_command.import_run_output(crafted, case_id="planted", new_case_name="planted")
+        self.assertEqual(result["unread_outputs"], ["artifacts_email"])
+        with contextlib.closing(sqlite3.connect(by_command.path)) as connection:
+            self.assertNotIn(SECRET, "\n".join(connection.iterdump()))
 
     def test_load_run_summary_reads_only_bounded_regular_files(self) -> None:
         folder = self.output_root / "summaries"
