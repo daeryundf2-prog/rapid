@@ -193,5 +193,26 @@ class PercentEncodedUrlTests(unittest.TestCase):
                 self.assertEqual(url_indicator_status(url), "format-template")
 
 
+class UrlWithParenthesesTests(unittest.TestCase):
+    """HM-08: a pair of parentheses in a URL path is part of the URL; a URL in parentheses ends before them."""
+
+    def test_parenthesised_paths_stay_whole(self) -> None:
+        found, _rejected = evidence_indicators(
+            "wget https://evil.example/invoice(1).exe\n(see https://evil.example/plain) and https://wiki.example/Foo_(bar)."
+        )
+        urls = {value for kind, value in found if kind == "url"}
+        self.assertEqual(urls, {"https://evil.example/invoice(1).exe", "https://evil.example/plain", "https://wiki.example/Foo_(bar)"})
+
+    def test_worker_spans_are_extended_the_same_way(self) -> None:
+        from collections import Counter
+
+        from rapidtriage.core.indicators.extraction import collect_indicators_from_text
+
+        text = "wget https://evil.example/invoice(1).exe"
+        accumulator: dict = {}
+        collect_indicators_from_text(text, accumulator, source={}, max_sources_per_indicator=5, rejections=Counter(), spans=[(0, 5, 33)])
+        self.assertIn(("url", "https://evil.example/invoice(1).exe"), {(item["type"], item["value"]) for item in accumulator.values()})
+
+
 if __name__ == "__main__":
     unittest.main()

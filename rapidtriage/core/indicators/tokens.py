@@ -14,6 +14,9 @@ URL_RE = re.compile(
     r"|(?<!<http://)(?<!<https://)[^\s\]\[\)\(\}\{\"'<>]+)",
     re.IGNORECASE,
 )
+# WHY: URL_RE stops at "(" and ")" so that a URL in parentheses ends before them; a pair inside the path
+# (invoice(1).exe, Foo_(bar)) is part of the URL and continues it.
+URL_PAREN_TAIL_RE = re.compile(r"\([^\s\]\[\)\(\}\{\"'<>]*\)[^\s\]\[\)\(\}\{\"'<>]*")
 IP_RE = re.compile(r"\b(?:\d{1,3}\.){3}\d{1,3}\b")
 HASH_RE = re.compile(r"\b(?:[a-fA-F0-9]{32}|[a-fA-F0-9]{40}|[a-fA-F0-9]{64})\b")
 
@@ -246,10 +249,20 @@ def indicator_risk_flags(indicator_type: str, value: str) -> list[str]:
     return flags
 
 
+def url_end(text: str, end: int) -> int:
+    """End of the URL that a URL_RE match ending at ``end`` starts, past each balanced pair of parentheses."""
+    while match := URL_PAREN_TAIL_RE.match(text, end):
+        end = match.end()
+    return end
+
+
 def normalize_url(value: str) -> str:
-    """Trim trailing punctuation; the original case is kept (paths and
+    """Trim trailing punctuation and an unpaired closing parenthesis; the original case is kept (paths and
     queries are case-sensitive). :func:`indicator_compare_key` folds."""
-    return value.strip().rstrip(".,);]")
+    text = value.strip()
+    while text and (text[-1] in ".,;]" or (text[-1] == ")" and text.count(")") > text.count("("))):
+        text = text[:-1]
+    return text
 
 
 def indicator_compare_key(indicator_type: str, value: str) -> str:

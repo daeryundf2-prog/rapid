@@ -1286,6 +1286,8 @@
   process by its start. Before, these rows never matched a dated rule.
 - A URL with lower-case percent-encoding that begins with `d`, `s`, `u` or `x` (`%d0%bf` of Cyrillic and other
   UTF-8 text) or with the IIS `%uXXXX` encoding is an indicator, not a printf template (`url:format-template`).
+- A URL with a pair of parentheses in its path (`https://evil.example/invoice(1).exe`) is listed whole instead
+  of cut before `(` into a URL that is not in the evidence. A URL written inside parentheses still ends before `)`.
 - What is not known is no longer shown as known. Event records of a log with a damaged file signature are
   `활성 여부 미상` in the timeline and the report, not recovered or inactive records. The viewer shows a file
   with a very long path with the times of the evidence, not with the time its copy was recovered. A deleted
