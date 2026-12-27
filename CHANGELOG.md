@@ -1212,6 +1212,11 @@
 - The Linux collector reads the shell history, SSH keys and user systemd units of every home that `/etc/passwd`
   names (`www-data` in `/var/www`, a database account in `/var/lib/…`), not only of `/home/*` and `/root`; their
   rows carry the account name. A home that is an absolute link is followed inside the evidence.
+- A Linux log beyond the read limit (`auth.log`, `secure`, `audit.log`, `dpkg.log`, apt and yum logs, plain or
+  compressed) keeps its last 100,000 lines and 16 MiB, not its first: a login that ends a run of failed logins is
+  no longer the line that is cut. The row of the limit names the first line read (`first_line_read`,
+  `first_line_read_time`, `kept_rows: newest`) and every row keeps its line number in the file. `wtmp` and `btmp`
+  keep their newest 10,000 records the same way (`kept_rows`, `earliest_read_at` in the summary).
 - What is not known is no longer shown as known. Event records of a log with a damaged file signature are
   `활성 여부 미상` in the timeline and the report, not recovered or inactive records. The viewer shows a file
   with a very long path with the times of the evidence, not with the time its copy was recovered. A deleted

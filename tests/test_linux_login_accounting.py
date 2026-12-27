@@ -171,8 +171,10 @@ class LinuxLoginAccountingTests(unittest.TestCase):
         self.assertTrue(rows[-1].details["capped"])
         with patch("rapidtriage.artifacts.linux_login.MAX_RECORDS_READ", 3):
             rows = self.rows()
-        self.assertEqual(rows[-1].details["rows_emitted"], 2)
+        # wtmp grows at its end: the record cap leaves out the oldest (damaged) record.
+        self.assertEqual(rows[-1].details["rows_emitted"], 3)
         self.assertEqual(rows[-1].details["records_examined"], 3)
+        self.assertEqual(rows[-1].details["damaged_records"], 0)
         self.assertTrue(rows[-1].details["capped"])
 
     def test_run_only_and_outside_root_link(self):

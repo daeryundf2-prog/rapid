@@ -116,14 +116,14 @@ class AuthLogTests(LinuxTests):
         with mock.patch.object(linux, "MAX_LOG_LINES", 3):
             records = list(LinuxSystemArtifactsProvider().collect(self.root))
         users = [record.details["user"] for record in records if record.artifact_type == "linux-auth-log-event"]
-        self.assertEqual(users[:4], ["u0", "u1", "u2", "old"])
+        self.assertEqual(users[:4], ["u1", "u2", "u3", "old"])
         self.assertNotIn("no", users)
         errors = {Path(record.path).name: record.details for record in records if record.artifact_type == "collection-error"}
         self.assertEqual(
             {name: details["reason"] for name, details in errors.items()},
             {"auth.log": "read-limit-reached", "auth.log.3.gz": "damaged-compression", "auth.log.4.zst": "unsupported-compression"},
         )
-        self.assertEqual(errors["auth.log"]["rows_read"], 3)
+        self.assertEqual((errors["auth.log"]["rows_read"], errors["auth.log"]["first_line_read"]), (3, 2))
 
 
 class AuditTests(unittest.TestCase):

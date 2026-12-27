@@ -8,7 +8,9 @@ import io
 import lzma
 import re
 import shlex
+import zlib
 from collections.abc import Callable, Generator, Iterable, Mapping
+from dataclasses import dataclass
 from pathlib import Path
 
 from ..core.evidence_json import evidence_json
@@ -20,7 +22,7 @@ from ._coverage import (
     isolated_rows,
     truncated_source_record,
 )
-from ._shared import JSON_READ_ERRORS, hashed_source_or_refusal, unpacked_prefix
+from ._shared import JSON_READ_ERRORS, SNAPSHOT_MEMORY_LIMIT, TailBuffer, hashed_source_or_refusal, unpacked_prefix
 from ._walk import sorted_evidence_files
 from .linux_accounts import shadow_accounts
 from .linux_login import collect_login_accounting
@@ -32,6 +34,11 @@ PARSER_VERSION = "linux-system-v3"
 SKIP_USERS = {"daemon", "nobody", "sync", "shutdown", "halt", "mail", "news", "uucp", "operator", "games"}
 MAX_TEXT_BYTES = 16 * 1024 * 1024
 MAX_LOG_LINES = 100_000
+# WHY: a compressed rotated log is unpacked to its end to keep its newest lines; this bounds a damaged or hostile file.
+MAX_UNPACKED_LOG_BYTES = 64 * MAX_TEXT_BYTES
+COMPRESSED_SUFFIXES = (".gz", ".bz2", ".xz", ".zst", ".lz4", ".Z")
+AUDIT_TIME = re.compile(r"audit\((\d{9,11})\.\d+:")
+ISO_LINE_TIME = re.compile(r"\d{4}-\d\d-\d\d[T ]+\d\d:\d\d:\d\d\S*")
 LOG_DIRECTORY = ("var", "log")
 AUTH_LOG_NAMES = ("auth.log", "secure")
 AUDIT_LOG_DIRECTORY = ("var", "log", "audit")
@@ -476,9 +483,9 @@ def ssh_key_risk_flags(parsed: dict[str, object]) -> list[str]:
 
 def collect_auth_logs(root: Path) -> Iterable[ArtifactRecord]:
     for path in rotated_logs(root.joinpath(*LOG_DIRECTORY), AUTH_LOG_NAMES):
-        source_hashes, lines = yield from hashed_text_lines(path, max_lines=MAX_LOG_LINES)
-        years_left = years_before_last_line(lines)
-        for index, line in enumerate(lines):
+        log = yield from hashed_log_lines(path)
+        years_left = years_before_last_line(log.lines)
+        for index, line in enumerate(log.lines):
             parsed = parse_auth_log_line(line)
             if not parsed:
                 continue
@@ -488,9 +495,9 @@ def collect_auth_logs(root: Path) -> Iterable[ArtifactRecord]:
             yield source_record(
                 "linux-auth-log",
                 path,
-                source_hashes,
+                log.hashes,
                 {
-                    **line_locator(index),
+                    **line_locator(log.first_index + index),
                     **parsed,
                     "risk_flags": flags,
                     "risk_score": auth_log_risk_score(flags),
@@ -501,8 +508,8 @@ def collect_auth_logs(root: Path) -> Iterable[ArtifactRecord]:
 
 def collect_auditd_logs(root: Path) -> Iterable[ArtifactRecord]:
     for path in rotated_logs(root.joinpath(*AUDIT_LOG_DIRECTORY), ("audit.log",)):
-        source_hashes, lines = yield from hashed_text_lines(path, max_lines=MAX_LOG_LINES)
-        for index, line in enumerate(lines):
+        log = yield from hashed_log_lines(path)
+        for index, line in enumerate(log.lines):
             parsed = parse_auditd_line(line)
             if not parsed:
                 continue
@@ -510,9 +517,9 @@ def collect_auditd_logs(root: Path) -> Iterable[ArtifactRecord]:
             yield source_record(
                 "linux-auditd-log",
                 path,
-                source_hashes,
+                log.hashes,
                 {
-                    **line_locator(index),
+                    **line_locator(log.first_index + index),
                     **parsed,
                     "risk_flags": flags,
                     "risk_score": auditd_risk_score(flags),
@@ -618,14 +625,15 @@ def collect_package_artifacts(root: Path) -> Iterable[ArtifactRecord]:
                 artifact_type="linux-package",
             )
     for path in rotated_logs(root.joinpath(*LOG_DIRECTORY), ("dpkg.log",)):
-        source_hashes, lines = yield from hashed_text_lines(path, max_lines=MAX_LOG_LINES)
-        for row in parse_dpkg_log(lines):
+        log = yield from hashed_log_lines(path)
+        for row in parse_dpkg_log(log.lines):
             yield source_record(
                 "linux-dpkg-log",
                 path,
-                source_hashes,
+                log.hashes,
                 {
                     **row,
+                    **line_locator(log.first_index + int(row["source_index"])),
                 },
                 artifact_type="linux-package-event",
             )
@@ -637,12 +645,14 @@ def collect_package_transactions(root: Path) -> Iterable[ArtifactRecord]:
         (root.joinpath(*LOG_DIRECTORY), ("dnf.rpm.log", "yum.log"), "linux-rpm-log", rpm_events),
     ):
         for path in rotated_logs(directory, names):
-            source_hashes, lines = yield from hashed_text_lines(path)
-            years_left = years_before_last_line(lines)
-            for index, row in read(lines):
+            log = yield from hashed_log_lines(path)
+            years_left = years_before_last_line(log.lines)
+            for index, row in read(log.lines):
                 if not row["timestamp"]:
                     row["years_before_last_line"] = years_left[index]
-                yield source_record(parser, path, source_hashes, {**line_locator(index), **row}, artifact_type="linux-package-event")
+                yield source_record(
+                    parser, path, log.hashes, {**line_locator(log.first_index + index), **row}, artifact_type="linux-package-event"
+                )
 
 
 def parse_dpkg_status(lines: list[str]) -> list[dict[str, object]]:
@@ -1093,7 +1103,7 @@ def hashed_text_lines(
         yield source
         return {}, []
     data, cut = source.read(), source.size > MAX_TEXT_BYTES
-    if path.suffix in {".gz", ".bz2", ".xz", ".zst", ".lz4", ".Z"}:
+    if path.suffix in COMPRESSED_SUFFIXES:
         opener = DECOMPRESSORS.get(path.suffix)
         if opener is None:
             yield failed_source_record(
@@ -1133,6 +1143,97 @@ def hashed_text_lines(
             source_hashes=source.hashes,
         )
     return source.hashes, lines[: len(lines) - omitted]
+
+
+@dataclass
+class LogText:
+    """Lines of a log and the index in the file of the first of them (more than 0 when a limit left out older lines)."""
+
+    hashes: dict[str, str]
+    lines: list[str]
+    first_index: int = 0
+
+
+def hashed_log_lines(path: Path, *, provider: str = "linux-system-artifacts") -> Generator[ArtifactRecord, None, LogText]:
+    """The newest lines of a log that is written from its start to its end, and the sha256 of the whole file.
+
+    Like :func:`hashed_text_lines`, but a limit (``MAX_LOG_LINES`` lines, ``MAX_TEXT_BYTES`` bytes) keeps the end of the
+    file: the last lines of a log (a login that ends a run of failures) are the ones an examiner needs. The row of the
+    limit names the first line read and its time as the log wrote it."""
+    opener = DECOMPRESSORS.get(path.suffix)
+    if path.suffix in COMPRESSED_SUFFIXES and opener is None:
+        hashes, lines = yield from hashed_text_lines(path, provider=provider)
+        return LogText(hashes, lines)
+    source = hashed_source_or_refusal(
+        provider,
+        path,
+        algorithms=("sha256",),
+        retain=None if opener else MAX_TEXT_BYTES,
+        memory_limit=SNAPSHOT_MEMORY_LIMIT if opener else None,
+        tail=opener is None,
+    )
+    if isinstance(source, ArtifactRecord):
+        yield source
+        return LogText({}, [])
+    with source:
+        if opener is None:
+            data, dropped, cut = source.read(), source.dropped_newlines, source.size > MAX_TEXT_BYTES
+        else:
+            tail, error = TailBuffer(MAX_TEXT_BYTES), ""
+            with source.open() as raw, opener(raw) as stream:
+                try:
+                    # WHY: read1() hands over what is unpacked before it raises, so a damaged end costs no line before it.
+                    while chunk := stream.read1(65536):
+                        tail.add(chunk)
+                        if tail.size > MAX_UNPACKED_LOG_BYTES:
+                            error = f"unpacked size over {MAX_UNPACKED_LOG_BYTES:,} bytes"
+                            break
+                except (OSError, EOFError, zlib.error, lzma.LZMAError) as exc:
+                    error = f"{type(exc).__name__}: {exc}"
+            data, dropped, cut = tail.value(), tail.dropped_newlines, tail.size > MAX_TEXT_BYTES
+            if error:
+                yield failed_source_record(
+                    provider,
+                    path,
+                    f"{path.name}의 압축을 끝까지 풀지 못해 그 앞부분만 읽었습니다({error}). 원본 매체에서 파일을 다시 확인하세요.",
+                    reason="damaged-compression",
+                    source_hashes=source.hashes,
+                )
+    lines = re.split(r"\r?\n", data.decode("utf-8", errors="replace"))
+    if cut and len(lines) > 1:
+        # WHY: the byte limit starts the kept text inside a line; its rest is counted with the lines left out.
+        lines.pop(0)
+        dropped += 1
+    if not lines[-1]:
+        lines.pop()
+    omitted = max(0, len(lines) - MAX_LOG_LINES)
+    log = LogText(source.hashes, lines[omitted:], dropped + omitted)
+    if log.first_index:
+        first_time = next((stamp for line in log.lines[:1000] if (stamp := line_time(line))), "")
+        yield truncated_source_record(
+            provider,
+            path,
+            f"{path.name}의 마지막 {len(log.lines):,}줄({log.first_index + 1:,}번째 줄{f', {first_time}' if first_time else ''}부터)만 "
+            f"읽었습니다. 그 앞의 {log.first_index:,}줄은 원본 파일에서 직접 확인하세요.",
+            rows_read=len(log.lines),
+            rows_total=log.first_index + len(log.lines),
+            reason="read-limit-reached",
+            kept_rows="newest",
+            first_line_read=log.first_index + 1,
+            first_line_read_time=first_time,
+            read_byte_limit=MAX_TEXT_BYTES,
+            source_hashes=source.hashes,
+        )
+    return log
+
+
+def line_time(line: str) -> str:
+    """The time a log line starts with (syslog, dpkg, apt, auditd), as the log wrote it."""
+    if header := SYSLOG_LINE.match(line):
+        return header["stamp"]
+    if audit := AUDIT_TIME.search(line):
+        return isoformat_from_unix(audit[1])
+    return iso[0] if (iso := ISO_LINE_TIME.search(line)) else ""
 
 
 def isoformat_from_unix(value: str) -> str:

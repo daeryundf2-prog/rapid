@@ -9,6 +9,7 @@ import ipaddress
 import os
 import re
 import struct
+from collections import deque
 from collections.abc import Iterator
 from pathlib import Path
 from typing import BinaryIO
@@ -169,13 +170,14 @@ def _parse_file(path: Path, kind: str, accounts: tuple[dict[int, str], str] | No
     width = LASTLOG_SIZE if lastlog else UTMP_SIZE
     alternate = 296 if lastlog else 400
     base = {
-        "parser": "linux-login-accounting", "parser_version": "1", "reportability": "triage",
+        "parser": "linux-login-accounting", "parser_version": "2", "reportability": "triage",
         "log_kind": kind, "source_path": str(path), "layout": f"glibc-le-{width}",
     }
     names = {}
     if accounts is not None:
         names, base["account_lookup"] = accounts
-    examined = emitted = damaged = truncated = tail = 0
+    examined = damaged = truncated = tail = 0
+    kept: deque[ArtifactRecord] = deque(maxlen=None if lastlog else MAX_LOGIN_ROWS)
     size = 0
     capped = False
     status = "parsed"
@@ -194,10 +196,17 @@ def _parse_file(path: Path, kind: str, accounts: tuple[dict[int, str], str] | No
                 slots = 0
                 tail = size % alternate
             truncated = int(bool(tail))
+            # WHY: evidence completeness: wtmp and btmp grow at their end, so a limit keeps their newest records (a
+            # login after a run of failures); lastlog is indexed by UID and is read from its start.
+            first = 0 if lastlog else max(0, slots - MAX_RECORDS_READ)
+            capped = first > 0
             for indices in _slot_ranges(handle, slots, width, lastlog):
+                indices = range(max(indices.start, first), indices.stop)
+                if not indices:
+                    continue
                 handle.seek(indices.start * width)
                 for index in indices:
-                    if examined >= MAX_RECORDS_READ or emitted >= MAX_LOGIN_ROWS:
+                    if examined >= MAX_RECORDS_READ or (lastlog and len(kept) >= MAX_LOGIN_ROWS):
                         capped = True
                         break
                     data = handle.read(width)
@@ -211,17 +220,22 @@ def _parse_file(path: Path, kind: str, accounts: tuple[dict[int, str], str] | No
                     if fields is None:
                         damaged += 1
                         continue
-                    emitted += 1
-                    yield ArtifactRecord(PROVIDER, f"linux-{kind}", str(path), True, {
+                    if len(kept) == MAX_LOGIN_ROWS:
+                        capped = True
+                    kept.append(ArtifactRecord(PROVIDER, f"linux-{kind}", str(path), True, {
                         **base, **fields, "coverage_status": "parsed", "timestamp_timezone": "UTC",
                         "source_index": index, "source_offset": index * width, "source_length": width,
                         "length": width, "record_sha256": hashlib.sha256(data).hexdigest(),
-                    })
-                if capped:
+                    }))
+                if capped and lastlog:
                     break
     except OSError as exc:
         status = "read-error"
         base["read_errno"] = exc.errno
+    emitted = len(kept)
+    yield from kept
+    if capped and not lastlog:
+        base.update(kept_rows="newest", earliest_read_at=kept[0].details["timestamp"] if kept else "")
     if status == "parsed" and (damaged or truncated or capped):
         status = "partial"
         if not emitted and not capped:
@@ -240,7 +254,7 @@ def _unread_summary(path: Path, kind: str, layout: str, status: str) -> Artifact
     except OSError:
         size = 0
     return ArtifactRecord(PROVIDER, SUMMARY, str(path), True, {
-        "parser": "linux-login-accounting", "parser_version": "1", "reportability": "triage",
+        "parser": "linux-login-accounting", "parser_version": "2", "reportability": "triage",
         "log_kind": kind, "source_path": str(path), "layout": layout,
         "coverage_status": status, "file_size": size, "records_examined": 0,
         "rows_emitted": 0, "damaged_records": 0, "truncated_records": 0, "trailing_bytes": 0,
