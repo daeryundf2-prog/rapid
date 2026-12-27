@@ -114,7 +114,8 @@ class EvidenceDisplay:
         A copy whose file name is ``<record>-<original name>`` is listed by its name alone, any other one
         as ``[copy, original name]``."""
         folders: dict[str, list[object]] = {}
-        for copy, original in self._recovered.values():
+        recovered, issues = self._recovered
+        for copy, original in recovered.values():
             folder, slash, name = original.rpartition("/")
             folders.setdefault(folder + slash, []).append(copy if copy.partition("-")[2] == name else [copy, name])
         return {
@@ -123,6 +124,7 @@ class EvidenceDisplay:
             "extracted": bool(self.stage),
             "windows": self.windows,
             "recovered": folders,
+            **({"recovery_log_issues": issues} if issues else {}),
         }
 
     @cached_property
@@ -144,11 +146,11 @@ class EvidenceDisplay:
         return text.lstrip("/") if container.startswith("\\") and not container.startswith("\\\\") else None
 
     @cached_property
-    def _recovered(self) -> Mapping[str, tuple[str, str]]:
-        return _recovered_files(self.stage, *_log_times(self.stage)) if self.stage else {}
+    def _recovered(self) -> tuple[Mapping[str, tuple[str, str]], dict[str, list[int]]]:
+        return _recovered_files(self.stage, *_log_times(self.stage)) if self.stage else ({}, {})
 
     def _before_deletion(self, leaf: str) -> str:
-        known = self._recovered.get(normalize_relative_key(leaf))
+        known = self._recovered[0].get(normalize_relative_key(leaf))
         if known:
             return known[1]
         number, dash, name = leaf.partition("-")
@@ -168,17 +170,24 @@ def _log_times(stage: str) -> tuple[int, ...]:
 
 
 @lru_cache(maxsize=4)
-def _recovered_files(stage: str, *_revision: int) -> Mapping[str, tuple[str, str]]:
+def _recovered_files(stage: str, *_revision: int) -> tuple[Mapping[str, tuple[str, str]], dict[str, list[int]]]:
     """``(copy name, original path)`` of each extracted deleted file, by the key of its copy name."""
     found: dict[str, tuple[str, str]] = {}
+    issues: dict[str, list[int]] = {}
     for log in _logs(stage):
         if not log.is_file():
             continue
-        with log.open(encoding="utf-8") as lines:
-            for line in lines:
-                row = json.loads(line)
+        with log.open("rb") as lines:
+            for number, line in enumerate(lines, 1):
+                try:
+                    row = json.loads(line)
+                except (UnicodeDecodeError, ValueError):
+                    row = None
+                if not isinstance(row, dict):
+                    issues.setdefault(log.name, []).append(number)
+                    continue
                 copy = str(row.get("output_path") or row.get("listed_path") or "")
                 if copy.startswith(_DELETED_PREFIX) and row.get("source_path"):
                     leaf = copy.removeprefix(_DELETED_PREFIX)
                     found[normalize_relative_key(leaf)] = (leaf, str(row["source_path"]).strip("/"))
-    return found
+    return found, issues

@@ -15,6 +15,7 @@ from rapidtriage.core.artifact_export import (
 from rapidtriage.core.evidence_display import EvidenceDisplay
 from rapidtriage.core.extraction_failures.deleted_listing import (
     SOURCE_MFT,
+    deleted_log_path,
     write_deleted_log,
 )
 from rapidtriage.core.extraction_failures.existing_listing import (
@@ -108,6 +109,21 @@ def test_a_moved_run_shows_the_recorded_and_the_present_path_alike(tmp_path: Pat
     display = EvidenceDisplay.for_run(moved)
     assert display.show(recorded + r"\_disk_image\filesystem\_deleted_mft\31-a_b.txt") == r"kim.dd › \Users\kim\a?b.txt"
     assert display.show(f"{root.as_posix()}/_deleted_mft/31-a_b.txt") == "kim.dd › /Users/kim/a?b.txt"
+
+
+@pytest.mark.parametrize("damaged", [False, True])
+def test_readable_recovery_paths_on_both_sides_of_a_damaged_line(tmp_path: Path, damaged: bool) -> None:
+    summary, root = image_run(tmp_path)
+    log = deleted_log_path(root.parent)
+    lines = [json.dumps({"output_path": f"_deleted_mft/{n}-x", "source_path": f"folder/{n}/x"}).encode() for n in range(6)]
+    if damaged:
+        lines.insert(2, b"{")
+    log.write_bytes(b"\n".join(lines))
+    view = EvidenceDisplay.for_run(summary).console_view()
+    assert view["roots"] == [str(root)]
+    assert view["recovered"] == {f"folder/{n}/": [f"{n}-x"] for n in range(6)}
+    if damaged:
+        assert view["recovery_log_issues"] == {log.name: [3]}
 
 
 def test_the_console_view_names_every_recovered_copy_once(tmp_path: Path) -> None:
