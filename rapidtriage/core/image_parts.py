@@ -102,7 +102,7 @@ def _last_part_place(found: Sequence[Path]) -> str:
     try:
         return last_part_place(found)
     except OSError:
-        # WHY: more parts than a program may open at once: the sizes alone decide, as for an image that records nothing.
+        # WHY: evidence can have more parts than a program may open at once: the sizes alone decide, as for an image that records nothing.
         return UNKNOWN
 
 

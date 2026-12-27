@@ -118,7 +118,7 @@ class WholeImageTests(LayoutCase):
         # WHY: evidence: a photo or an exFAT folder does not name its place, and a loss as long as the free space behind leaves the end the same.
         unproven = ("camera card with free space behind", "exFAT disk with free space behind", "nothing known")
         uneven = ("4 MiB and a rest", "larger first of two", "smaller first of two", "3, 2, 1 MiB and a rest", "1, 2, 1.5 MiB and a rest", "2, 2, 3 MiB and a rest", "no whole sectors")
-        # One part smaller than its equal neighbours looks like a cut copy, and nothing in these images says otherwise.
+        # WHY: evidence: one part smaller than its equal neighbours looks like a cut copy, and nothing in these images says otherwise.
         expected = {
             **{(kind, name): OPEN for kind in unproven for name in uneven}, ("nothing known", "tiny last part"): OPEN,
             **{(kind, "2, 2, 1, 2 MiB and a rest"): STOPPED for kind in unproven},
