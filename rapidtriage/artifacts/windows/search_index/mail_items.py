@@ -115,8 +115,14 @@ def _rows(
     for parent, indexed in attachments.items():
         for found in indexed:
             candidates = parents.get(parent)
-            record = attachment_record(_attachment_fields(found), {} if candidates else _message_fields(found), base=base)
-            record.details["parent_message_missing"] = not candidates and parent not in other_items
+            fields = _message_fields(found)
+            record = attachment_record(_attachment_fields(found), {}, base=base)
+            record.details.update(
+                folder=fields["folder"], deleted_state=fields["deleted_state"],
+                parent_message_missing=not candidates and parent not in other_items,
+                attachment_subject=fields["subject"], attachment_submit_time=fields["submit_time"],
+                attachment_delivery_time=fields["delivery_time"], attachment_from=fields["from"], attachment_to=fields["to"],
+            )
             if candidates:
                 record.details["parent_candidates"] = [candidate.locator for candidate in candidates]
             yield _attachment_row(record, found, own_item=True)

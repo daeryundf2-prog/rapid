@@ -128,6 +128,16 @@ class PackedTextTests(unittest.TestCase):
 
 
 class SearchIndexMailTests(unittest.TestCase):
+    def test_only_a_matched_parent_supplies_attachment_message_fields(self) -> None:
+        items = [mail(str(n), "Inbox", System_Subject=str(n), System_Message_DateSent=SENT) for n in range(5)]
+        items.extend(mail(f"{n}/at=1:{n}.txt", "Inbox", System_Subject="own subject", System_Message_DateReceived=RECEIVED) for n in range(6))
+        rows, _, _ = collect("Windows.edb", index_image("SystemIndex_0A", "", "big", items))
+        attached = [r.details for r in rows if r.artifact_type == "email-attachment"]
+        self.assertEqual([(a["message_subject"], a["message_date"]) for a in attached[:5]], [(str(n), SENT.isoformat()) for n in range(5)])
+        orphan = attached[5]
+        self.assertEqual((orphan["message_subject"], orphan["message_date"]), ("", ""))
+        self.assertEqual((orphan["attachment_subject"], orphan["attachment_delivery_time"]), ("own subject", RECEIVED.isoformat()))
+
     def test_received_only_index_time_is_not_a_send_event(self) -> None:
         from rapidtriage.core.timeline.detail_events import iter_artifact_detail_events
 
