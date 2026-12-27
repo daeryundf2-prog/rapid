@@ -16,6 +16,7 @@ from ..common import (
 )
 from .row_records import (
     BrowserRowContext,
+    browser_parse_error_record,
     browser_row_record,
     readable_downloads,
     unreadable_part_records,
@@ -265,10 +266,13 @@ def extract_chromium_downloads(connection: sqlite3.Connection) -> list[dict[str,
 
 def chromium_history_row_reader(context: BrowserRowContext):
     def reader(connection: sqlite3.Connection, source: Path) -> list[ArtifactRecord]:
-        if not sqlite_table_exists(connection, "urls"):
-            return []
         urls: dict[int, tuple[str, str, str]] = {}
-        records = chromium_url_rows(context, connection, source, urls)
+        if sqlite_table_exists(connection, "urls"):
+            records = chromium_url_rows(context, connection, source, urls)
+        elif sqlite_table_exists(connection, "visits"):
+            records = [browser_parse_error_record(context, source, reason="urls 표가 없어 방문 URL을 확인할 수 없습니다.")]
+        else:
+            return []
         records.extend(chromium_visit_rows(context, connection, source, urls))
         records.extend(chromium_search_rows(context, connection, source, urls))
         unreadable: list[Exception] = []
@@ -392,7 +396,7 @@ def chromium_search_rows(
     last_visit = {
         row_number(row["id"]): browser_int(row["last_visit_time"])
         for row in connection.execute("SELECT id, last_visit_time FROM urls")
-    }
+    } if urls else {}
     records: list[ArtifactRecord] = []
     for index, row in enumerate(connection.execute(f"SELECT rowid AS source_rowid, {term_select} FROM keyword_search_terms ORDER BY rowid")):
         url_id = browser_int(row["url_id"])

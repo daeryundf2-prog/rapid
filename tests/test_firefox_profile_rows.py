@@ -437,6 +437,23 @@ class FirefoxProviderEndToEndTests(unittest.TestCase):
         )
 
 
+class MissingVisitDictionaryTests(unittest.TestCase):
+    def test_visits_survive_a_missing_url_table_in_either_browser(self) -> None:
+        for path, table, columns, dictionary in (
+            ("Local/Google/Chrome/User Data/Default/History", "visits", "url, visit_time, transition", "urls"),
+            ("Roaming/Mozilla/Firefox/Profiles/a.default/places.sqlite", "moz_historyvisits", "place_id, visit_date, visit_type", "moz_places"),
+        ):
+            with self.subTest(table=table), tempfile.TemporaryDirectory() as tmp:
+                root = Path(tmp)
+                sqlite_file(root / "Users/kim/AppData" / path, f"CREATE TABLE {table}(id INTEGER PRIMARY KEY, {columns});",
+                            {table: [(41, 7, 13348540800000000 if table == "visits" else 1700000000000000, 1)]})
+                rows = list(WindowsBrowserArtifactsProvider().collect(root))
+                visit, = [r.details for r in rows if r.artifact_type == "browser-visit"]
+                self.assertEqual((visit["source_row_id"], visit["url_id"], visit["url"]), (41, 7, ""))
+                self.assertTrue(visit["timestamp"])
+                self.assertTrue(any(dictionary in r.details["reason"] for r in rows if r.artifact_type == "browser-parse-error"))
+
+
 class FirefoxChromiumKeyParityTests(unittest.TestCase):
     """The Firefox rows must use the Chromium detail keys, otherwise the existing
     browser family columns and sheets render empty cells for Firefox."""
