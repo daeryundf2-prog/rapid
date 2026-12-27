@@ -817,7 +817,9 @@ class ProfileSidTests(unittest.TestCase):
 
 class ProfileHiveTests(CollectorTestCase):
     def test_distinguishes_profile_paths_with_the_same_basename(self) -> None:
-        from rapidtriage.artifacts.windows.registry.mounts import RegistryCollectionContext
+        from rapidtriage.artifacts.windows.registry.mounts import (
+            RegistryCollectionContext,
+        )
 
         software = Key("ROOT")
         profiles = software.path(r"Microsoft\Windows NT\CurrentVersion\ProfileList")

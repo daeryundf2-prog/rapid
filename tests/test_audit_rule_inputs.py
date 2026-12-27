@@ -164,9 +164,14 @@ class MessageFieldTests(unittest.TestCase):
 
 class ShortcutTimeTests(unittest.TestCase):
     def test_zero_target_times_use_the_header_for_local_and_network_links(self) -> None:
-        from rapidtriage.artifacts.windows.recent_files import parse_lnk_metadata_from_bytes
+        from rapidtriage.artifacts.windows.recent_files import (
+            parse_lnk_metadata_from_bytes,
+        )
         from tests.test_d19_formats import lnk_header
-        from tests.test_parser_quality_prefetch_lnk import link_info_local, link_info_network
+        from tests.test_parser_quality_prefetch_lnk import (
+            link_info_local,
+            link_info_network,
+        )
 
         local = link_info_local(1, "L", "C:\\Lab\\", "notes.txt")
         network = link_info_network(r"\\lab\share", "notes.txt")

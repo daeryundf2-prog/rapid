@@ -21,7 +21,10 @@ from ..artifact_profiles import (
     read_artifact_output_head,
     resolve_records_path,
 )
-from ..case_db.run_attribution import attributed_evidence_source_id, searchable_source_id
+from ..case_db.run_attribution import (
+    attributed_evidence_source_id,
+    searchable_source_id,
+)
 from ..docs import (
     MAX_EXTRACT_TEXT_BYTES,
     OFFICE_SEARCH_TEXT_KINDS,

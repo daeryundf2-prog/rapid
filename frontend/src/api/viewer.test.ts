@@ -29,7 +29,12 @@ it("distinguishes the selected loose file from a member at the same path", () =>
   const path = "/case/set.zip::note.txt";
   try {
     for (const sourceKind of ["file", "member"] as const) {
-      setViewerTarget({ runId: "r", ref: { collection: "files", locator: "/candidates/1" }, sourcePath: path, sourceKind });
+      setViewerTarget({
+        runId: "r",
+        ref: { collection: "files", locator: "/candidates/1" },
+        sourcePath: path,
+        sourceKind,
+      });
       const query = new URL(sourceFileUrl("r", path), "http://localhost").searchParams;
       expect(query.get("path")).toBe(path);
       expect(query.get("source_kind")).toBe(sourceKind);

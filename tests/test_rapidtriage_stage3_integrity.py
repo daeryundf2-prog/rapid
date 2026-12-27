@@ -479,6 +479,7 @@ class Stage3DisplayedHashTests(unittest.TestCase):
     @unittest.skipIf(os.name == "nt", "POSIX ctime is not creation time")
     def test_birth_time_is_unknown_when_the_host_only_has_status_change_time(self) -> None:
         from types import SimpleNamespace
+
         from rapidtriage.api.app.runops import source_preview
 
         path = Path("a.txt")

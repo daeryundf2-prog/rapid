@@ -454,7 +454,9 @@ export function fetchHexRange(
   length: number,
   signal?: AbortSignal,
 ): Promise<HexRange> {
-  return api<HexRange>(`${runBase(runId)}/source-hex-range?${query(runId, { path, offset, length })}`, { signal });
+  return api<HexRange>(`${runBase(runId)}/source-hex-range?${query(runId, { path, offset, length })}`, {
+    signal,
+  });
 }
 
 /** GET /source-text (runops.build_source_text): the start of a file as text, secrets masked. */
@@ -509,7 +511,12 @@ export function searchSourceFile(
   keyword: string,
   options: { limit: number; resumeToken?: string; signal?: AbortSignal },
 ): Promise<SourceSearchPage> {
-  const params = query(runId, { path, keyword, limit: options.limit, file_resume_token: options.resumeToken });
+  const params = query(runId, {
+    path,
+    keyword,
+    limit: options.limit,
+    file_resume_token: options.resumeToken,
+  });
   return api<SourceSearchPage>(`${runBase(runId)}/source-search?${params}`, { signal: options.signal });
 }
 
@@ -605,9 +612,12 @@ export function fetchImageGallery(
   limit: number,
   signal?: AbortSignal,
 ): Promise<ImageGalleryPage> {
-  return api<ImageGalleryPage>(`${runBase(runId)}/source-image-gallery?${query(runId, { path, offset, limit })}`, {
-    signal,
-  });
+  return api<ImageGalleryPage>(
+    `${runBase(runId)}/source-image-gallery?${query(runId, { path, offset, limit })}`,
+    {
+      signal,
+    },
+  );
 }
 
 export function fetchOcrQueue(runId: string, path: string, maxItems = 50): Promise<OcrQueue> {
@@ -619,7 +629,9 @@ export function fetchOcrTranslation(
   path: string,
   signal?: AbortSignal,
 ): Promise<OcrTranslation> {
-  return api<OcrTranslation>(`${runBase(runId)}/source-ocr-translation?${query(runId, { path })}`, { signal });
+  return api<OcrTranslation>(`${runBase(runId)}/source-ocr-translation?${query(runId, { path })}`, {
+    signal,
+  });
 }
 
 export function fetchEmailAttachment(

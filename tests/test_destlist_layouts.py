@@ -11,10 +11,16 @@ import unittest
 from datetime import datetime, timezone
 
 from rapidtriage.artifacts.windows.recent_files import parse_destlist_metadata
-from tests.test_parser_quality_prefetch_lnk import destlist_v3_entry
-from tests.windows_artifact_fixtures import build_minimal_lnk, build_minimal_ole_jumplist_streams
-from rapidtriage.artifacts.windows.recent_files.jumplist import extract_jumplist_destinations, jumplist_entry_payloads
 from rapidtriage.artifacts.windows.recent_files.cfb import parse_ole_compound_streams
+from rapidtriage.artifacts.windows.recent_files.jumplist import (
+    extract_jumplist_destinations,
+    jumplist_entry_payloads,
+)
+from tests.test_parser_quality_prefetch_lnk import destlist_v3_entry
+from tests.windows_artifact_fixtures import (
+    build_minimal_lnk,
+    build_minimal_ole_jumplist_streams,
+)
 
 
 def entry(number: int, *, property_store: bytes = b"") -> bytes:

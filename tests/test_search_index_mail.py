@@ -22,8 +22,8 @@ from rapidtriage.artifacts.windows.search_index.property_store import (
 from rapidtriage.core.filetime import datetime_to_filetime
 from tests.test_ese_default_and_record_containment import (
     ODD_MULTI_VALUE,
-    TAGFLD_MULTI_VALUES,
     PAGE_ROOT_LEAF_NEW_RECORD,
+    TAGFLD_MULTI_VALUES,
     catalog_with_tagged,
     image,
     page,
@@ -138,7 +138,7 @@ class SearchIndexMailTests(unittest.TestCase):
             ({"FromName": "A", "SenderName": "B", "SenderAddress": "b@example.invalid"}, "A"),
         ):
             with self.subTest(props=props):
-                item = IndexItem(1, {f"System_Message_{k}": v for k, v in props.items()}, IndexReadStatus(), False, {})
+                item = IndexItem(1, {f"System_Message_{k}": v for k, v in props.items()}, IndexReadStatus(), False, {"table": "PropertyStore"})
                 records, _ = mail_index_rows([item], {"source_path": "Windows.db"})
                 self.assertEqual(records[0].details["from"], expected)
                 if "FromName" in props and "SenderName" in props:
@@ -284,7 +284,7 @@ class SearchIndexMailTests(unittest.TestCase):
             text = filename.encode("utf-16-le")
             raw = struct.pack("<HH", 4, (4 + len(text)) | 0x8000) + text + struct.pack("<I", 77)
 
-            def tagged_record(last, fixed, var, tagged):
+            def tagged_record(last, fixed, var, tagged, raw=raw):
                 return make_record(last, fixed, var, [(c, TAGFLD_MULTI_VALUES, raw) if c == TAGGED[name][0] else (c, f, v) for c, f, v in tagged])
 
             with self.subTest(n=n), mock.patch(__name__ + ".record", tagged_record) if n == 6 else nullcontext():

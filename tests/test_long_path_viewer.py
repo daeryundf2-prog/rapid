@@ -1,11 +1,17 @@
 import json
-from pathlib import Path
 import tempfile
 import unittest
+from pathlib import Path
 
-from rapidtriage.core.extraction_failures import LONG_PATH_SOURCE_ID, ZERO_BYTE_SOURCE_ID
+from rapidtriage.core.extraction_failures import (
+    LONG_PATH_SOURCE_ID,
+    ZERO_BYTE_SOURCE_ID,
+)
 from rapidtriage.core.extraction_failures.sidecars import SidecarFile
-from rapidtriage.core.files.candidates import build_sidecar_file_candidate, file_inventory_record
+from rapidtriage.core.files.candidates import (
+    build_sidecar_file_candidate,
+    file_inventory_record,
+)
 from tests.test_console_api_review import ReviewRun
 
 

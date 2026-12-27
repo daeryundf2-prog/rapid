@@ -322,7 +322,7 @@ class RecentSiblingFolderTests(unittest.TestCase):
             "Documents/backup/Microsoft/Office/Recent": "shell-shortcut",
         }
         with tempfile.TemporaryDirectory() as tmp:
-            home = Path(tmp) / "Users" / "sample"
+            home = Path(tmp).resolve() / "Users" / "sample"
             for folder in cases:
                 (home / folder).mkdir(parents=True)
                 (home / folder / "a.LNK").write_bytes(network_lnk("data"))

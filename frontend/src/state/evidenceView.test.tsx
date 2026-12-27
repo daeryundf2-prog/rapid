@@ -48,7 +48,9 @@ describe("evidence path rule", () => {
   it("keeps literal sweep folder names in directory evidence", () => {
     const view = { ...image, extracted: false };
     expect(recoveredName(`${ROOT}\\_deleted_mft\\30-plan.docx`, view)).toBeNull();
-    expect(evidencePath(`${ROOT}\\_deleted_mft\\30-plan.docx`, view)).toContain("\\_deleted_mft\\30-plan.docx");
+    expect(evidencePath(`${ROOT}\\_deleted_mft\\30-plan.docx`, view)).toContain(
+      "\\_deleted_mft\\30-plan.docx",
+    );
   });
 
   it("names only recovered files anew", () => {

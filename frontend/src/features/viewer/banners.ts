@@ -66,7 +66,8 @@ const STATE_READINGS: Record<string, { title: string; detail: string; tone: Bann
   "chunk-activity-unknown": {
     tone: "warning",
     title: "활성 여부를 알 수 없는 청크의 레코드",
-    detail: "파일 헤더 서명이 손상되어 이 청크가 쓰이던 것인지 확인할 수 없습니다. 원본 위치를 헥스로 확인하세요.",
+    detail:
+      "파일 헤더 서명이 손상되어 이 청크가 쓰이던 것인지 확인할 수 없습니다. 원본 위치를 헥스로 확인하세요.",
   },
   "outside-chunk": {
     tone: "warning",
