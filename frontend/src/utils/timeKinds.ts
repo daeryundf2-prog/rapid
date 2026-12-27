@@ -104,6 +104,7 @@ export const TIMESTAMP_KIND_LABELS: Readonly<Record<string, string>> = {
   disabled: "사용 안 함 설정",
   crash: "크래시",
   "process-created": "프로세스 생성",
+  "process-ended": "프로세스 종료",
   "memory-dump-written": "메모리 덤프 작성",
   "message-residue": "메모리 메시지 잔존",
   notification: "알림",
