@@ -1360,6 +1360,11 @@
   are not text; a text without headers is listed with its body.
 - A verdict on a row of a Google Takeout, iCloud or Microsoft 365 export, or on the export archive itself, stays when only
   the program's own manifest, its hashes and its list of open checks changed.
+- A verdict on a row that records neither a name nor a time (a process of a memory image, an SSH key) stays when a newer
+  reading adds fields: the new row has to hold every value of the old one, be the only one that could be meant on both
+  sides, and the file has to have as many such rows as before. Otherwise the verdict is counted and named as not carried
+  over, as for a memory connection whose address text changed (`45.33.32.9` to `45.33.32.9:443`, `::1:5357` to
+  `[::1]:5357`).
 - What is not known is no longer shown as known. Event records of a log with a damaged file signature are
   `활성 여부 미상` in the timeline and the report, not recovered or inactive records. The viewer shows a file
   with a very long path with the times of the evidence, not with the time its copy was recovered. A deleted

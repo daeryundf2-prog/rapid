@@ -362,17 +362,20 @@ def _named(record: _Record, kind: str) -> list[tuple[str, object]]:
     ]
 
 
-def _same_record(old: _Record, new: _Record, *, only_rows: bool) -> bool:
+def _same_record(old: _Record, new: _Record, *, only_rows: bool, none_gone: bool) -> bool:
     """A shared name or number of the record itself, and a shared time if both record times.
 
-    Rows that share none are the same when both record a time and the new one holds every value of the old one, or when each
-    is the one row of its type for the file and both record the same evidence fields with the same values."""
+    Rows that share none are the same when the new one holds every value of the old one, and both record a time or the
+    file has as many rows of the type as before (``none_gone``), or when each is the one row of its type for the file and
+    both record the same evidence fields with the same values."""
     times = [{str(value) for _field, value in _named(record, "time")} for record in (old, new)]
     if all(times) and times[0].isdisjoint(times[1]):
         return False
     if any(new.values.get(field) == value for field, value in _named(old, "name")):
         return True
-    if all(times) and all(_is_empty(value) or _holds(new.values.get(field), value) for field, value in old.values.items()):
+    stated = {field: value for field, value in old.values.items() if not _is_empty(value)}
+    # WHY: where the source record of the old row is gone, another record of the file may hold its few values among its own.
+    if (all(times) or (stated and none_gone)) and all(_holds(new.values.get(field), value) for field, value in stated.items()):
         return True
     return only_rows and old.title == new.title and _holds(new.values, old.values) and _holds(old.values, new.values)
 
@@ -413,8 +416,10 @@ def _follow_reread_rows(
     """Artifact rows whose recorded values a newer parser version reads differently, on unchanged evidence.
 
     Followed: a row and the only row of the same output, type and path that agrees with it in every evidence value both
-    record, when they share a name or a record number, and a time if both record times. A row about the file itself, which
-    records no name, is followed when it is the only one of its type for the file in both imports; one of
+    record, when they share a name or a record number, and a time if both record times. A row that records neither (a
+    process of a memory image, an SSH key) is followed to a row that holds every value it states, when the file has as many
+    rows of the type as before. A row about the file itself is followed when it is the only one of its type for the file in
+    both imports; one of
     ``FILE_ROW_TYPES`` also when a corrected value differs, as unchanged evidence at the same path is the same file.
     May differ: values only one of them records, values the older parser could not decode, and what the program derives,
     counts or states about the row (``row_fields``).
@@ -432,7 +437,8 @@ def _follow_reread_rows(
     for row_id, (other, record) in single.items():
         rows = max(rows_after[record.group], rows_before[record.group])
         if rows <= REREAD_GROUP_ROWS_MAX and list(before[other]) == [row_id]:
-            if _same_record(wanted[row_id], record, only_rows=rows == 1):
+            none_gone = rows_after[record.group] == rows_before[record.group]
+            if _same_record(wanted[row_id], record, only_rows=rows == 1, none_gone=none_gone):
                 found[row_id] = other
     of_files = {record.group: row_id for row_id, record in wanted.items() if row_id not in found and record.group[1] in FILE_ROW_TYPES}
     if of_files:
