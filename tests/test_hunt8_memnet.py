@@ -351,5 +351,22 @@ class ApacheEscapedQuoteTests(unittest.TestCase):
         self.assertEqual((plain["user"], plain["protocol"], plain["size"], plain["user_agent"]), ("bob", "HTTP/1.1", "-", "curl/8.0"))
 
 
+class MailZoneMinutesTests(unittest.TestCase):
+    """HM-16: a mail Date zone that names no offset (+0960, -0075) leaves the clock without a zone."""
+
+    def test_impossible_zone_is_unknown(self) -> None:
+        from rapidtriage.artifacts.email.message_parts import email_date_to_utc
+
+        for value, expected in (
+            ("Fri, 1 Mar 2024 08:30:00 +0960", "2024-03-01T08:30:00"),
+            ("Fri, 1 Mar 2024 08:30:00 -0075", "2024-03-01T08:30:00"),
+            ("Fri, 1 Mar 2024 08:30 +0960 (KST)", "2024-03-01T08:30:00"),
+            ("Fri, 1 Mar 2024 08:30:00 +0900", "2024-02-29T23:30:00+00:00"),
+            ("Fri, 1 Mar 2024 08:30:00 -0000", "2024-03-01T08:30:00+00:00"),
+        ):
+            with self.subTest(value=value):
+                self.assertEqual(email_date_to_utc(value), expected)
+
+
 if __name__ == "__main__":
     unittest.main()

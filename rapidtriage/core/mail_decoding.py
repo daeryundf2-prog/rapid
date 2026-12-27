@@ -182,14 +182,28 @@ def _day_clock(match: re.Match[str]) -> str:
     return f"{hour:02}{match[2]} "
 
 
+# A numeric zone right after the clock: ``08:30:00 +0900``, before an optional comment or the end.
+_NUMERIC_ZONE = re.compile(r"(?<=\d:\d\d)\s*[+-](\d{2})(\d{2})(?=\s*(?:\(|$))")
+
+
+def _without_impossible_zone(text: str) -> str:
+    """``text`` without its numeric zone when that zone names no offset (minutes over 59, hours over 23)."""
+    # WHY: format: RFC 5322 3.3 zone is +hhmm with mm 00-59; parsedate reads +0960 as +10:00 and -0075 as -01:15, a
+    # definite offset that the mail never stated, so such a zone is unknown and the clock stays without one.
+    match = _NUMERIC_ZONE.search(text)
+    if match is None or (int(match[1]) <= 23 and int(match[2]) <= 59):
+        return text
+    return f"{text[: match.start()]}{text[match.end() :]}"
+
+
 def parse_mail_date(value: str) -> dt.datetime | None:
     """RFC 5322 date-time; ``None`` for text that is no date or a date ``datetime`` cannot hold.
 
-    ``-0000`` is Universal Time (RFC 5322 3.3); a date whose zone is missing or unknown stays naive.
-    A leap second (``10:00:60``) reads as second 59, as in a calendar file.
+    ``-0000`` is Universal Time (RFC 5322 3.3); a date whose zone is missing, unknown or no offset (``+0960``)
+    stays naive. A leap second (``10:00:60``) reads as second 59, as in a calendar file.
     """
     # WHY: format: exports and some mailers write ``1:30:00 PM +0900``; the parser takes PM for an unknown zone and stops there.
-    clock = _MERIDIEM_CLOCK.sub(_day_clock, value, count=1)
+    clock = _without_impossible_zone(_MERIDIEM_CLOCK.sub(_day_clock, value, count=1))
     try:
         moment = parsedate_to_datetime(re.sub(r"(\s\d{1,2}:\d{2}:)60(?!\d)", r"\g<1>59", clock, count=1))
     except (TypeError, ValueError, IndexError, OverflowError):

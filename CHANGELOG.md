@@ -1311,6 +1311,9 @@
 - An Apache or nginx access-log field with an escaped quote (`\"`) is read to its real end: a User-Agent such as
   `Mozilla/5.0 \"x\" () { :; }; /bin/bash -c powershell whoami` was cut at the first `\"`, and the request lost
   its `powershell`, `whoami` and `shell` flags in the suspicious-request and webshell counts.
+- A mail `Date` whose zone names no offset (minutes over 59 such as `+0960` or `-0075`, or hours over 23) keeps
+  its clock without a zone, as an unknown zone does. `+0960` was read as +10:00 and `-0075` as -01:15, a UTC time
+  the mail never stated; `+2400` gave no time at all.
 - What is not known is no longer shown as known. Event records of a log with a damaged file signature are
   `활성 여부 미상` in the timeline and the report, not recovered or inactive records. The viewer shows a file
   with a very long path with the times of the evidence, not with the time its copy was recovered. A deleted
