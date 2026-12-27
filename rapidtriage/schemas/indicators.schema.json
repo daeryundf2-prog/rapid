@@ -281,6 +281,15 @@
           "indicator_count": {
             "type": "integer"
           },
+          "skipped_value_count": {
+            "type": "integer"
+          },
+          "skipped_value_samples": {
+            "type": "array",
+            "items": {
+              "type": "string"
+            }
+          },
           "local_only": {
             "type": "boolean"
           },

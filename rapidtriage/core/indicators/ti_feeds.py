@@ -3,7 +3,9 @@
 from __future__ import annotations
 
 import csv
+import ipaddress
 import json
+import re
 from collections.abc import Iterator, Mapping, Sequence
 from pathlib import Path
 from urllib.parse import urlparse
@@ -49,15 +51,26 @@ def load_ti_feeds(paths: Sequence[Path]) -> tuple[dict[tuple[str, str], dict[str
             "sha256": compute_sha256(resolved),
             "size_bytes": resolved.stat().st_size,
             "indicator_count": 0,
+            "skipped_value_count": 0,
+            "skipped_value_samples": [],
             "local_only": True,
             "commercial_gap_ids": [IOC_TI_GAP_ID],
             "validation_status": "analyst-feed-provenance-review-required",
         }
         feed_rows = []
-        for row, indicator_type, raw_value in feed_indicators(rows):
-            value = normalize_feed_value(indicator_type, raw_value)
-            if not value:
+        for row, stated_type, raw_value in feed_indicators(rows):
+            if not raw_value.strip():
                 continue
+            usable = usable_feed_value(stated_type, raw_value)
+            if usable is None:
+                # WHY: evidence coverage: a value no indicator can ever equal is not loaded but counted, so a feed
+                # that seems to have been checked against the run does not hide its unusable lines.
+                feed_source["skipped_value_count"] = int(feed_source["skipped_value_count"]) + 1
+                samples = feed_source["skipped_value_samples"]
+                if isinstance(samples, list) and len(samples) < 5:
+                    samples.append(raw_value.strip()[:200])
+                continue
+            indicator_type, value = usable
             feed_source["indicator_count"] = int(feed_source["indicator_count"]) + 1
             feed_row = build_ti_feed_row(
                 row,
@@ -127,13 +140,21 @@ def read_ti_csv(path: Path) -> list[dict[str, object]]:
         return [dict(row) for row in csv.DictReader(handle)]
 
 
+# WHY: format: a comment starts at "#" at the start of a line or after a space ("c2.example # cobalt strike");
+# a "#" inside a value is a URL fragment.
+TEXT_FEED_COMMENT_RE = re.compile(r"(?:^|\s)#.*$")
+# WHY: format: a hosts-file blocklist line is "0.0.0.0 name [name ...]"; the sink address is not the indicator.
+HOSTS_FILE_SINK_ADDRESSES = frozenset({"0.0.0.0", "127.0.0.1", "::", "::1"})
+
+
 def read_ti_text(path: Path) -> list[dict[str, object]]:
+    """One row per value of a text feed: each word of a line without its comment, the names of a hosts-file line."""
     rows = []
     for line in path.read_text(encoding="utf-8-sig", errors="replace").splitlines():
-        value = line.strip()
-        if not value or value.startswith("#"):
-            continue
-        rows.append({"value": value, "source": path.name})
+        words = TEXT_FEED_COMMENT_RE.sub("", line).split()
+        if len(words) > 1 and words[0] in HOSTS_FILE_SINK_ADDRESSES:
+            words = words[1:]
+        rows.extend({"value": word, "source": path.name} for word in words)
     return rows
 
 
@@ -143,16 +164,54 @@ def lookup_ti_enrichment(
 ) -> Mapping[str, object] | None:
     indicator_type = str(indicator.get("type") or "")
     value = str(indicator.get("value") or "")
+    if not enrichment:
+        return None
     keys = [(indicator_type, normalize_feed_value(indicator_type, value), "exact")]
     if indicator_type == "url":
         host = urlparse(value).hostname
         if host:
             keys.append(("domain", host.lower(), "url-host-domain"))
+    if indicator_type == "ip":
+        keys.extend(("cidr", network, "cidr-range") for network in enclosing_networks(value))
     for feed_type, feed_value, matched_on in keys:
         key = (feed_type, feed_value)
         if key in enrichment:
             return {**dict(enrichment[key]), "matched_on": matched_on}
     return None
+
+
+def enclosing_networks(value: str) -> Iterator[str]:
+    """Every network that holds the address ``value``, from the address itself to the widest, as ``ip_network`` text."""
+    try:
+        address = ipaddress.ip_address(value)
+    except ValueError:
+        return
+    bits = address.max_prefixlen
+    number = int(address)
+    for prefix in range(bits, -1, -1):
+        shift = bits - prefix
+        yield f"{type(address)(number >> shift << shift)}/{prefix}"
+
+
+def usable_feed_value(stated_type: str, raw_value: str) -> tuple[str, str] | None:
+    """``(type, normalized value)`` of a feed value that an indicator can equal; ``None`` for any other value.
+
+    An address range (``203.0.113.0/24``) is a ``cidr`` that holds the ``ip`` indicators inside it."""
+    text = raw_value.strip()
+    if stated_type in {"ip", "domain"} and "/" in text:
+        try:
+            return "cidr", str(ipaddress.ip_network(text, strict=False))
+        except ValueError:
+            pass
+    if stated_type == "ip":
+        try:
+            return "ip", str(ipaddress.ip_address(text))
+        except ValueError:
+            return None
+    value = normalize_feed_value(stated_type, text)
+    if not value or (stated_type == "domain" and domain_indicator_status(value) != "accept"):
+        return None
+    return stated_type, value
 
 
 def build_ti_feed_row(

@@ -32,12 +32,13 @@ class FeedFormatTests(TiFeedCase):
         feeds, (source,) = load_ti_feeds([path])
         self.assertEqual(
             [key for key in feeds if key[0] != "url"],
-            [("domain", "evil.example"), ("ip", "203.0.113.9"), ("md5", MD5), ("sha1", SHA1), ("sha256", SHA256), ("domain", "999.1.1.1")],
+            [("domain", "evil.example"), ("ip", "203.0.113.9"), ("md5", MD5), ("sha1", SHA1), ("sha256", SHA256)],
         )
-        self.assertEqual(source["indicator_count"], 7)
+        self.assertEqual(source["indicator_count"], 6)
+        self.assertEqual((source["skipped_value_count"], source["skipped_value_samples"]), (1, ["999.1.1.1"]))
         self.assertEqual(source["sha256"], hashlib.sha256(path.read_bytes()).hexdigest())
-        self.assertEqual(source["ti_feed_manifest"]["indicator_count"], 7)
-        self.assertEqual(source["ti_feed_manifest"]["feed_row_hash_count"], 7)
+        self.assertEqual(source["ti_feed_manifest"]["indicator_count"], 6)
+        self.assertEqual(source["ti_feed_manifest"]["feed_row_hash_count"], 6)
         hit = lookup_ti_enrichment({"type": "url", "value": "https://evil.example/a?b=1"}, feeds)
         self.assertEqual(hit["matched_on"], "exact")
 

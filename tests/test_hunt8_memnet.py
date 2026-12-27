@@ -214,5 +214,31 @@ class UrlWithParenthesesTests(unittest.TestCase):
         self.assertIn(("url", "https://evil.example/invoice(1).exe"), {(item["type"], item["value"]) for item in accumulator.values()})
 
 
+class TextFeedLineTests(unittest.TestCase):
+    """HM-09: CIDR, hosts-file and commented lines of a text TI feed are read as what they hold."""
+
+    def test_range_hosts_line_and_comment(self) -> None:
+        from rapidtriage.core.indicators.ti_feeds import load_ti_feeds, lookup_ti_enrichment
+
+        with tempfile.TemporaryDirectory() as tmp:
+            feed = Path(tmp) / "feed.txt"
+            feed.write_text("203.0.113.0/24\n0.0.0.0 evil-hosts.example other-hosts.example\nc2.example # cobalt strike\nhttps://evil.example/a#frag\nnot a host\n")
+            feeds, (source,) = load_ti_feeds([feed])
+
+        def matched_on(kind: str, value: str) -> str | None:
+            hit = lookup_ti_enrichment({"type": kind, "value": value}, feeds)
+            return None if hit is None else str(hit["matched_on"])
+
+        self.assertEqual(matched_on("ip", "203.0.113.9"), "cidr-range")
+        self.assertIsNone(matched_on("ip", "203.0.114.9"))
+        for name in ("evil-hosts.example", "other-hosts.example", "c2.example"):
+            with self.subTest(name=name):
+                self.assertEqual(matched_on("domain", name), "exact")
+        self.assertEqual(matched_on("url", "https://evil.example/a#frag"), "exact")
+        self.assertIsNone(matched_on("ip", "0.0.0.0"))
+        self.assertEqual((source["indicator_count"], source["skipped_value_count"]), (5, 3))
+        self.assertEqual(source["skipped_value_samples"], ["not", "a", "host"])
+
+
 if __name__ == "__main__":
     unittest.main()

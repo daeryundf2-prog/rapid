@@ -1288,6 +1288,11 @@
   UTF-8 text) or with the IIS `%uXXXX` encoding is an indicator, not a printf template (`url:format-template`).
 - A URL with a pair of parentheses in its path (`https://evil.example/invoice(1).exe`) is listed whole instead
   of cut before `(` into a URL that is not in the evidence. A URL written inside parentheses still ends before `)`.
+- A text TI feed (`--ti-feed list.txt`) reads an address range (`203.0.113.0/24`, which then matches the IP
+  indicators inside it), a hosts-file line (`0.0.0.0 evil.example`, the name only) and a line with a `#` comment
+  as what they hold, instead of loading each whole line as a domain that never matches. A feed value no
+  indicator can equal is counted in `skipped_value_count` of the feed source, with samples, instead of being
+  counted as a loaded indicator.
 - What is not known is no longer shown as known. Event records of a log with a damaged file signature are
   `활성 여부 미상` in the timeline and the report, not recovered or inactive records. The viewer shows a file
   with a very long path with the times of the evidence, not with the time its copy was recovered. A deleted
