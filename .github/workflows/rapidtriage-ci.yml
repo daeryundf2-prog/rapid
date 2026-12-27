@@ -22,10 +22,19 @@ permissions:
   contents: read
 
 jobs:
-  test:
-    name: Python test and release checks
+  # WHY: one job per OS/Python leg used to run the whole unittest suite and then every release
+  # evidence step in series (Windows 3.12: 54-57 min, the run's critical path). The suite now runs
+  # in shards (scripts/run-test-shard.py: same discovery, every module in exactly one shard) and the
+  # release checks run beside it; the `test` job below keeps the old check names and fails unless
+  # every shard of its leg reported, passed and together covered the suite.
+  test-shard:
+    name: Python tests (${{ matrix.os }}, ${{ matrix.python-version }}, shard ${{ matrix.shard }})
     runs-on: ${{ matrix.os }}
-    timeout-minutes: 75
+    timeout-minutes: 45
+    env:
+      # WHY: shards per OS. Change it together with the exclude list below; a shard index the
+      # matrix drops shows up as a missing shard report in the `test` job.
+      TEST_SHARD_COUNT: ${{ matrix.os == 'windows-latest' && 5 || matrix.os == 'ubuntu-latest' && 2 || 1 }}
     strategy:
       fail-fast: false
       matrix:
@@ -33,10 +42,30 @@ jobs:
         python-version:
           - "3.11"
           - "3.12"
+        shard: [1, 2, 3, 4, 5]
+        # WHY: macOS bills 10x per minute (the 2026-11-30 minutes incident), so its weekly leg keeps one shard.
+        exclude:
+          - { os: ubuntu-latest, shard: 3 }
+          - { os: ubuntu-latest, shard: 4 }
+          - { os: ubuntu-latest, shard: 5 }
+          - { os: macos-latest, shard: 2 }
+          - { os: macos-latest, shard: 3 }
+          - { os: macos-latest, shard: 4 }
+          - { os: macos-latest, shard: 5 }
 
     steps:
       - name: Checkout
         uses: actions/checkout@v4
+
+      - name: Temporary files on the workspace drive (Windows)
+        # WHY: on windows-2025 runners TEMP is on C:, where writing many small files measured 2-6x
+        # slower than on D: (https://superci.dev/blog/github-actions-windows-runners); the suite
+        # writes its case directories and artifact fixtures under tempfile. RUNNER_TEMP is on D:.
+        if: runner.os == 'Windows'
+        shell: pwsh
+        run: |
+          "TEMP=$env:RUNNER_TEMP" >> $env:GITHUB_ENV
+          "TMP=$env:RUNNER_TEMP" >> $env:GITHUB_ENV
 
       - name: Setup Python
         uses: actions/setup-python@v5
@@ -57,7 +86,12 @@ jobs:
         if: matrix.os == 'windows-latest' && matrix.python-version == '3.12'
         run: python scripts/build-native-accel.py --json
 
+      # WHY: the pytest-style test files that `unittest discover` never collects get their own
+      # pytest step (saessak #395). That step must run once per OS/Python leg — only in shard 1
+      # (`if: matrix.shard == 1`) or in release-checks — never `pytest tests` in every shard and
+      # never in the aggregate `test` job, or the leg runs those files several times or not at all.
       - name: Run tests
+        id: tests
         env:
           RAPIDTRIAGE_REQUIRE_NATIVE_ENGINES: ${{ matrix.os == 'windows-latest' && matrix.python-version == '3.12' && '1' || '' }}
           RAPIDTRIAGE_REQUIRE_NATIVE_EVTX: ${{ matrix.os == 'windows-latest' && matrix.python-version == '3.12' && '1' || '' }}
@@ -65,7 +99,65 @@ jobs:
           RAPIDTRIAGE_REQUIRE_RAPID_NTFS: ${{ matrix.os == 'windows-latest' && matrix.python-version == '3.12' && '1' || '' }}
           RAPIDTRIAGE_REQUIRE_RUST_MEMSCAN: ${{ matrix.os == 'windows-latest' && matrix.python-version == '3.12' && '1' || '' }}
           RAPIDTRIAGE_REQUIRE_RUST_TEXTDUP: ${{ matrix.os == 'windows-latest' && matrix.python-version == '3.12' && '1' || '' }}
-        run: python -m unittest discover -s tests
+        run: python scripts/run-test-shard.py --shard ${{ matrix.shard }} --of ${{ env.TEST_SHARD_COUNT }} --report shard-reports/shard-${{ matrix.shard }}.json
+
+      - name: Mark the shard report failed when the test step did not succeed
+        # WHY: the report is written in runTests' finally, before interpreter teardown; a crash or
+        # timeout after it leaves an ok:true report, which the `test` job would otherwise accept.
+        if: ${{ !cancelled() && steps.tests.outcome != 'success' }}
+        run: python scripts/run-test-shard.py --mark-failed shard-reports/shard-${{ matrix.shard }}.json
+
+      - name: Upload the shard report
+        if: ${{ !cancelled() }}
+        uses: actions/upload-artifact@v4
+        with:
+          name: python-leg-${{ matrix.os }}-py${{ matrix.python-version }}-shard-${{ matrix.shard }}
+          path: shard-reports/shard-${{ matrix.shard }}.json
+          if-no-files-found: ignore
+          retention-days: 7
+          overwrite: true
+
+  release-checks:
+    name: Release checks (${{ matrix.os }}, ${{ matrix.python-version }})
+    runs-on: ${{ matrix.os }}
+    timeout-minutes: 45
+    strategy:
+      fail-fast: false
+      matrix:
+        os: ${{ fromJSON((github.event_name == 'schedule' || github.event_name == 'workflow_dispatch') && '["ubuntu-latest","windows-latest","macos-latest"]' || '["ubuntu-latest","windows-latest"]') }}
+        python-version:
+          - "3.11"
+          - "3.12"
+
+    steps:
+      - name: Checkout
+        uses: actions/checkout@v4
+
+      - name: Temporary files on the workspace drive (Windows)
+        # WHY: same C: versus D: small-file cost as in test-shard; the validation and benchmark
+        # packages write their evidence fixtures under tempfile.
+        if: runner.os == 'Windows'
+        shell: pwsh
+        run: |
+          "TEMP=$env:RUNNER_TEMP" >> $env:GITHUB_ENV
+          "TMP=$env:RUNNER_TEMP" >> $env:GITHUB_ENV
+
+      - name: Setup Python
+        uses: actions/setup-python@v5
+        with:
+          python-version: ${{ matrix.python-version }}
+
+      - name: Install package
+        run: |
+          # WHY: pip-audit gates this job; the runner's bundled setuptools (79.x on Python 3.11) carries known advisories.
+          python -m pip install -U pip build setuptools
+          python -m pip install -e ".[web,test]"
+
+      - name: Build the Rust engines (Windows, Python 3.12)
+        # The doctor report, validation package and benchmark below then see the engines a
+        # Windows install gets, as they did when this job also ran the suite.
+        if: matrix.os == 'windows-latest' && matrix.python-version == '3.12'
+        run: python scripts/build-native-accel.py --json
 
       - name: Show the engines doctor reports
         run: python -m rapidtriage doctor --no-write-probe
@@ -115,6 +207,54 @@ jobs:
 
       - name: Verify release evidence
         run: python scripts/verify-release-evidence.py --release-dir release-ci --validation-dir release-validation-ci --benchmark-dir release-benchmark-ci --minimum-smoke-count 0 --output-dir release-evidence-ci
+
+      - name: Record that this leg's release checks passed
+        shell: bash
+        run: mkdir -p release-marker && date -u +%Y-%m-%dT%H:%M:%SZ > release-marker/release-checks-passed
+
+      - name: Upload the release checks marker
+        uses: actions/upload-artifact@v4
+        with:
+          name: python-leg-${{ matrix.os }}-py${{ matrix.python-version }}-release
+          path: release-marker/
+          retention-days: 7
+          overwrite: true
+
+  test:
+    # WHY: the check names branch protection and PROJECT_STATUS.md count stay
+    # "Python test and release checks (<os>, <python>)"; each leg verifies its own shard reports
+    # (all of 1..N present, passed, every module exactly once) and its release checks marker.
+    name: Python test and release checks
+    needs: [test-shard, release-checks]
+    if: ${{ !cancelled() }}
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    strategy:
+      fail-fast: false
+      matrix:
+        os: ${{ fromJSON((github.event_name == 'schedule' || github.event_name == 'workflow_dispatch') && '["ubuntu-latest","windows-latest","macos-latest"]' || '["ubuntu-latest","windows-latest"]') }}
+        python-version:
+          - "3.11"
+          - "3.12"
+
+    steps:
+      - name: Checkout the shard checker
+        uses: actions/checkout@v4
+        with:
+          sparse-checkout: scripts/run-test-shard.py
+          sparse-checkout-cone-mode: false
+
+      - name: Download this leg's shard reports and release checks marker
+        uses: actions/download-artifact@v4
+        with:
+          pattern: python-leg-${{ matrix.os }}-py${{ matrix.python-version }}-*
+          path: leg
+          merge-multiple: true
+
+      - name: Verify every shard ran and passed, and the release checks passed
+        run: |
+          python3 scripts/run-test-shard.py --verify leg
+          test -f leg/release-checks-passed || { echo "the release checks of this leg did not pass"; exit 1; }
 
   frontend:
     name: Frontend checks
