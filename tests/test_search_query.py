@@ -176,6 +176,16 @@ class FileQueryBoundaryTests(unittest.TestCase):
         with self.assertRaises(QueryError):
             self.files(f"size:>{2**62 + 1}")
 
+    def test_out_of_range_size_does_not_block_the_index_or_become_a_different_size(self) -> None:
+        huge = 2**64 - 1
+        self.index_files({"path": "overflow.bin", "size": huge}, {"path": "empty.bin", "size": 0})
+        self.assertEqual(self.files("size:0"), ["empty.bin"])
+        result = run_query(self.index, self.meta, QueryRequest(q="path:overflow.bin"), budget=Budget(15))
+        (row,) = result["rows"]
+        self.assertIsNone(row["size"])
+        self.assertEqual(row["fields"]["size"], huge)
+        self.assertEqual(self.meta["summary"]["skipped"]["integer-out-of-range"], 1)
+
 
 class WordFunctionTests(unittest.TestCase):
     def test_word_boundaries(self) -> None:

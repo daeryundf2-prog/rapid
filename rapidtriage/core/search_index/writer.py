@@ -100,6 +100,16 @@ class IndexWriter:
         self.text_bytes = 0
         self.by_domain: Counter[str] = Counter()
 
+    def _indexed_integer(self, name: str, value: int | None) -> int | None:
+        # The source can hold unsigned 64-bit values. Keep their original
+        # representation in the row, but never bind them as rounded numbers.
+        if value is None or -(2**63) <= value < 2**63:
+            return value
+        reason = "integer-out-of-range"
+        self.ctx.skipped[reason] += 1
+        self.ctx.skipped_fields.setdefault(reason, Counter())[name] += 1
+        return None
+
     def add(self, doc: Doc) -> None:
         display_path = self.ctx.evidence_path(doc.path)
         body = "\n".join(part for part in doc.body if part)
@@ -125,6 +135,7 @@ class IndexWriter:
         # WHY: a time that names no UTC instant sorts after the instants, by the digits the evidence holds.
         times = sorted(set(doc.times), key=lambda item: (item.millis is None, item.millis or 0, item.wall, item.label)) or [DocTime(None, "")]
         primary = self.next_id
+        size = self._indexed_integer("size", doc.size)
         fields = doc.fields
         size = doc.size
         if size is not None and not -(1 << 63) <= size < (1 << 63):
@@ -177,7 +188,7 @@ class IndexWriter:
             self.row_count += 1
         if self.fts_inline:
             self.fts.append((primary, text))
-        self.fields.extend((primary, name, value, value_int) for name, value, value_int in doc.search_fields)
+        self.fields.extend((primary, name, value, self._indexed_integer(name, value_int)) for name, value, value_int in doc.search_fields)
         self.hashes.extend((alg, value, primary) for alg, value in doc.hashes)
         self.doc_count += 1
         self.text_bytes += len(text.encode("utf-8", "surrogatepass"))
