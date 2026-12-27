@@ -196,5 +196,40 @@ class LegacyEvtStringTests(unittest.TestCase):
         self.assertNotIn("evt_string_status", events["1002"])
 
 
+class ShimCacheHeaderCountTests(unittest.TestCase):
+    """W05: a Windows 7 cache whose header counts one entry more than its table still decodes the table."""
+
+    @staticmethod
+    def rows(count: int) -> list[dict[str, object]]:
+        import struct
+
+        from rapidtriage.artifacts.windows.execution.shimcache import build_native_shimcache_records
+        from tests.test_parser_quality_registry import HiveWriter, Key
+
+        paths = ["\\??\\C:\\Tools\\a.exe", "\\??\\C:\\Tools\\b.exe"]
+        header = bytearray(128)
+        struct.pack_into("<II", header, 0, 0xBADC0FEE, count)
+        table, blobs, base = b"", b"", 128 + 48 * len(paths)
+        for index, path in enumerate(paths):
+            raw = path.encode("utf-16le")
+            table += struct.pack("<HHIQQIIQQ", len(raw), len(raw) + 2, 0, base + len(blobs), 133485408000000000 + index * 10**7, 2, 0, 0, 0)
+            blobs += raw + b"\0\0"
+        root = Key("ROOT")
+        root.path("ControlSet001\\Control\\Session Manager\\AppCompatCache").value("AppCompatCache", 3, bytes(header) + table + blobs)
+        with tempfile.TemporaryDirectory() as tmp:
+            hive = Path(tmp) / "SYSTEM"
+            hive.write_bytes(HiveWriter().build(root))
+            return [record.details | {"type": record.artifact_type} for record in build_native_shimcache_records(hive)]
+
+    def test_header_count_one_too_high_decodes_both_entries_and_says_so(self) -> None:
+        rows = self.rows(3)
+        self.assertEqual([row["type"] for row in rows], ["shimcache-schema-entry"] * 2)
+        self.assertEqual([row["cache_order"] for row in rows], [0, 1])
+        self.assertTrue(all(row["timestamp"] for row in rows))
+        self.assertEqual({row["cache_decode_status"] for row in rows}, {"fewer-entries-than-header"})
+        self.assertEqual({row["cache_stopped_at_offset"] for row in rows}, {128 + 2 * 48})
+        self.assertEqual({row["cache_decode_status"] for row in self.rows(2)}, {"decoded"})
+
+
 if __name__ == "__main__":
     unittest.main()

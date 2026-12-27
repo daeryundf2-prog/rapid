@@ -1149,6 +1149,8 @@
 - A pre-Vista `.evt` record with an invalid UTF-16 character in one of its strings no longer ends the reading
   of the log: the character is shown as `�`, the record keeps the stored bytes of that string, and the
   records after it are read.
+- A Windows 2003–7 ShimCache whose header counts more entries than its table holds is decoded: its entries
+  keep their times and cache order, and `cache_decode_status` is `fewer-entries-than-header`.
 - What is not known is no longer shown as known. Event records of a log with a damaged file signature are
   `활성 여부 미상` in the timeline and the report, not recovered or inactive records. The viewer shows a file
   with a very long path with the times of the evidence, not with the time its copy was recovered. A deleted
