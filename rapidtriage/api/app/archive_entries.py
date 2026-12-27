@@ -4,13 +4,15 @@ the entry's bytes as a (ranged) streaming download."""
 from __future__ import annotations
 
 import mimetypes
+import os
 import re
 import zipfile
 import zlib
 from collections.abc import Iterator
 from pathlib import Path
+from typing import Annotated, Literal
 
-from fastapi import HTTPException
+from fastapi import Depends, HTTPException, Query
 from fastapi.responses import StreamingResponse
 
 from ...core.archive_entry import (
@@ -27,11 +29,31 @@ from ...core.memory_file import MemoryFile
 from ...core.pst.mailbox import split_item_path, split_mailbox_path
 from ...core.zip_members import ARCHIVED_SOURCE_SEPARATOR
 from .constants import EMAIL_PREVIEW_MAX_BYTES
+from .evidence_response import EvidencePath
 from .helpers import parse_source_preview_archive_request, resolve_allowed_source_file
 from .mailbox_items import mailbox_item_file
 
 ENTRY_STREAM_CHUNK_BYTES = 256 * 1024
 _RANGE_PATTERN = re.compile(r"bytes=(\d*)-(\d*)")
+
+
+class LiteralFilePath(str):
+    """A file selected in the file grid, not an address inside a container."""
+
+
+class MemberPath(str):
+    """A member explicitly selected inside a container."""
+
+
+def _viewer_path(
+    path: Annotated[EvidencePath, Query(min_length=1)], source_kind: Literal["file", "member"] | None = None
+) -> str:
+    if source_kind == "file":
+        return LiteralFilePath(path)
+    return MemberPath(path) if source_kind == "member" else path
+
+
+ViewerPath = Annotated[str, Depends(_viewer_path)]
 
 
 def resolve_allowed_source_target(
@@ -47,6 +69,8 @@ def resolve_allowed_source_target(
     The container goes through the same allowlist as every file route; the member is then
     looked up by its exact name inside it and refused (Korean reason) when a guard trips.
     """
+    if isinstance(raw_path, LiteralFilePath):
+        return resolve_allowed_source_file(store, run_id, raw_path, analysis_id=analysis_id, locator=locator)
     item = resolve_mailbox_item(store, run_id, raw_path, analysis_id=analysis_id, locator=locator)
     if item is not None:
         return mailbox_item_file(*item)
@@ -56,13 +80,24 @@ def resolve_allowed_source_target(
     archive_path = resolve_allowed_source_file(
         store, run_id, archive_request["archive_path"], analysis_id=analysis_id, locator=locator
     )
-    return resolve_entry_or_raise(archive_path, archive_request["entry_name"])
+    entry = resolve_entry_or_raise(archive_path, archive_request["entry_name"])
+    if not isinstance(raw_path, MemberPath) and os.name != "nt":
+        try:
+            resolve_allowed_source_file(store, run_id, raw_path, analysis_id=analysis_id, locator=locator)
+        except HTTPException as exc:
+            if exc.status_code not in {403, 404}:
+                raise
+        else:
+            raise HTTPException(status_code=409, detail="같은 경로의 파일과 압축 항목이 있습니다. source_kind=file 또는 member를 지정하세요.")
+    return entry
 
 
 def resolve_mailbox_item(
     store: RunJobStore, run_id: str, raw_path: str, *, analysis_id: str | None = None, locator: str | None = None
 ) -> tuple[Path, str] | None:
     """``(mailbox, folder/0x200024)`` of an Outlook item path under the run's allowlist; ``None`` for any other path."""
+    if isinstance(raw_path, LiteralFilePath):
+        return None
     item = split_item_path(raw_path)
     if item is None:
         return None

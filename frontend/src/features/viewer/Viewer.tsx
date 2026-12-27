@@ -70,7 +70,7 @@ export function Viewer({ drawer = false }: { drawer?: boolean } = {}) {
   const path = target?.sourcePath ?? null;
   useEvidenceView(target?.runId);
   // Directory rows have no content to preview: request nothing (older servers 404 on them).
-  const fileKey = target && path && !target.isDirectory ? `${runId}|${path}` : null;
+  const fileKey = target && path && !target.isDirectory ? `${target.sourceKind ?? ""}|${runId}|${path}` : null;
   const key = target ? targetKey(target) : null;
   const [reloadSeq, setReloadSeq] = useState(0);
   const fetchKey = fileKey ? `${fileKey}|${reloadSeq}` : null;
@@ -192,6 +192,7 @@ export function Viewer({ drawer = false }: { drawer?: boolean } = {}) {
           locator: openedPathLocator(nextPath),
         },
         sourcePath: nextPath,
+        ...(nextPath.includes("::") ? { sourceKind: activeMode === "archive" ? "member" : "file" } as const : {}),
         preferredMode: "image",
       },
       null,

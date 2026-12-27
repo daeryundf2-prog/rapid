@@ -3,6 +3,7 @@ hex.py, sqlite.py, image.py, email.py, media.py, previews.py), core/sqlite_wal.p
 `CaseDbReviewBatchRequest`, routes_reports.py `BookmarkCreateRequest`); only fields the viewer reads are typed. */
 
 import { pathArgument } from "../contracts/evidenceText";
+import { getViewerTarget } from "../features/viewer/adapter";
 import { api, apiResponse, type DownloadedFile, downloadFileWithDigest } from "./client";
 
 // ---------------------------------------------------------------------------
@@ -404,8 +405,16 @@ function runBase(runId: string): string {
   return `/api/runs/${encodeURIComponent(runId)}`;
 }
 
-function query(params: Record<string, string | number | boolean | undefined>): string {
+function viewerSourceKind(runId: string, path: unknown) {
+  if (typeof path !== "string" || !path.includes(ARCHIVE_SEPARATOR)) return undefined;
+  const target = getViewerTarget();
+  return target?.runId === runId && target.sourcePath === path ? target.sourceKind : undefined;
+}
+
+function query(runId: string, params: Record<string, string | number | boolean | undefined>): string {
   const search = new URLSearchParams();
+  const kind = viewerSourceKind(runId, params.path);
+  if (kind) search.set("source_kind", kind);
   for (const [key, value] of Object.entries(params)) {
     if (value === undefined) continue;
     search.set(key, pathArgument(String(value)));
@@ -422,7 +431,7 @@ export function fetchSourcePreview(
   path: string,
   signal?: AbortSignal,
 ): Promise<SourcePreview> {
-  return api<SourcePreview>(`${runBase(runId)}/source-preview?${query({ path })}`, { signal });
+  return api<SourcePreview>(`${runBase(runId)}/source-preview?${query(runId, { path })}`, { signal });
 }
 
 export function fetchSourceMetadata(
@@ -430,7 +439,10 @@ export function fetchSourceMetadata(
   path: string,
   options: { hash?: boolean; signal?: AbortSignal } = {},
 ): Promise<SourceMetadata> {
-  const params = query({ path: fileApiPath(path), hash: options.hash ? true : undefined });
+  const params = query(runId, {
+    path: viewerSourceKind(runId, path) === "file" ? path : fileApiPath(path),
+    hash: options.hash ? true : undefined,
+  });
   return api<SourceMetadata>(`${runBase(runId)}/source-metadata?${params}`, { signal: options.signal });
 }
 
@@ -442,7 +454,7 @@ export function fetchHexRange(
   length: number,
   signal?: AbortSignal,
 ): Promise<HexRange> {
-  return api<HexRange>(`${runBase(runId)}/source-hex-range?${query({ path, offset, length })}`, { signal });
+  return api<HexRange>(`${runBase(runId)}/source-hex-range?${query(runId, { path, offset, length })}`, { signal });
 }
 
 /** GET /source-text (runops.build_source_text): the start of a file as text, secrets masked. */
@@ -463,7 +475,7 @@ export function fetchSourceText(
   maxBytes: number,
   signal?: AbortSignal,
 ): Promise<SourceText> {
-  const params = query({ path, max_bytes: maxBytes });
+  const params = query(runId, { path, max_bytes: maxBytes });
   return api<SourceText>(`${runBase(runId)}/source-text?${params}`, { signal });
 }
 
@@ -497,7 +509,7 @@ export function searchSourceFile(
   keyword: string,
   options: { limit: number; resumeToken?: string; signal?: AbortSignal },
 ): Promise<SourceSearchPage> {
-  const params = query({ path, keyword, limit: options.limit, file_resume_token: options.resumeToken });
+  const params = query(runId, { path, keyword, limit: options.limit, file_resume_token: options.resumeToken });
   return api<SourceSearchPage>(`${runBase(runId)}/source-search?${params}`, { signal: options.signal });
 }
 
@@ -548,7 +560,7 @@ export function fetchArchiveEntries(
   kind = "",
 ): Promise<ArchiveEntryPage> {
   return api<ArchiveEntryPage>(
-    `${runBase(runId)}/source-archive-entries?${query({
+    `${runBase(runId)}/source-archive-entries?${query(runId, {
       path,
       offset,
       limit,
@@ -569,7 +581,7 @@ export function fetchSqliteTable(
   signal?: AbortSignal,
 ): Promise<SqliteTablePage> {
   return api<SqliteTablePage>(
-    `${runBase(runId)}/source-sqlite-table?${query({ path, table, offset, limit })}`,
+    `${runBase(runId)}/source-sqlite-table?${query(runId, { path, table, offset, limit })}`,
     {
       signal,
     },
@@ -582,7 +594,7 @@ export function fetchSqliteWalPreview(
   maxFrames = 20,
 ): Promise<SqliteWalPreview> {
   return api<SqliteWalPreview>(
-    `${runBase(runId)}/source-sqlite-wal-preview?${query({ path, max_frames: maxFrames })}`,
+    `${runBase(runId)}/source-sqlite-wal-preview?${query(runId, { path, max_frames: maxFrames })}`,
   );
 }
 
@@ -593,13 +605,13 @@ export function fetchImageGallery(
   limit: number,
   signal?: AbortSignal,
 ): Promise<ImageGalleryPage> {
-  return api<ImageGalleryPage>(`${runBase(runId)}/source-image-gallery?${query({ path, offset, limit })}`, {
+  return api<ImageGalleryPage>(`${runBase(runId)}/source-image-gallery?${query(runId, { path, offset, limit })}`, {
     signal,
   });
 }
 
 export function fetchOcrQueue(runId: string, path: string, maxItems = 50): Promise<OcrQueue> {
-  return api<OcrQueue>(`${runBase(runId)}/source-ocr-queue?${query({ path, max_items: maxItems })}`);
+  return api<OcrQueue>(`${runBase(runId)}/source-ocr-queue?${query(runId, { path, max_items: maxItems })}`);
 }
 
 export function fetchOcrTranslation(
@@ -607,7 +619,7 @@ export function fetchOcrTranslation(
   path: string,
   signal?: AbortSignal,
 ): Promise<OcrTranslation> {
-  return api<OcrTranslation>(`${runBase(runId)}/source-ocr-translation?${query({ path })}`, { signal });
+  return api<OcrTranslation>(`${runBase(runId)}/source-ocr-translation?${query(runId, { path })}`, { signal });
 }
 
 export function fetchEmailAttachment(
@@ -617,7 +629,7 @@ export function fetchEmailAttachment(
   attachmentIndex: number,
 ): Promise<EmailAttachmentPackage> {
   return api<EmailAttachmentPackage>(
-    `${runBase(runId)}/source-email-attachment?${query({
+    `${runBase(runId)}/source-email-attachment?${query(runId, {
       path,
       message_index: messageIndex,
       attachment_index: attachmentIndex,
@@ -634,7 +646,7 @@ export function saveEmailAttachment(
   within: readonly number[] = [],
 ): Promise<DownloadedFile> {
   return downloadFileWithDigest(
-    `${runBase(runId)}/source-email-attachment?${query({
+    `${runBase(runId)}/source-email-attachment?${query(runId, {
       path,
       message_index: messageIndex,
       attachment_index: attachmentIndex,
@@ -651,13 +663,13 @@ export function fetchMediaCue(
   cueIndex: number,
 ): Promise<MediaCuePackage> {
   return api<MediaCuePackage>(
-    `${runBase(runId)}/source-media-cue?${query({ path, sidecar_index: sidecarIndex, cue_index: cueIndex })}`,
+    `${runBase(runId)}/source-media-cue?${query(runId, { path, sidecar_index: sidecarIndex, cue_index: cueIndex })}`,
   );
 }
 
 /** The original's bytes; an `archive.zip::entry` path streams that member, never the container. */
 export function sourceFileUrl(runId: string, path: string): string {
-  return `${runBase(runId)}/source-file?${query({ path })}`;
+  return `${runBase(runId)}/source-file?${query(runId, { path })}`;
 }
 
 /**
@@ -744,7 +756,7 @@ export async function fetchSourceImage(
 export const THUMBNAIL_DEFAULT_SIZE = 160;
 
 export function sourceThumbnailUrl(runId: string, path: string, size = THUMBNAIL_DEFAULT_SIZE): string {
-  return `${runBase(runId)}/source-thumbnail?${query({ path, size })}`;
+  return `${runBase(runId)}/source-thumbnail?${query(runId, { path, size })}`;
 }
 
 export async function fetchSourceThumbnailBlob(

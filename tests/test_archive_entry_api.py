@@ -6,6 +6,7 @@ from __future__ import annotations
 import hashlib
 import io
 import json
+import os
 import struct
 import tempfile
 import unittest
@@ -130,6 +131,16 @@ class ArchiveEntryApiTests(unittest.TestCase):
 
     def entry(self, name: str) -> str:
         return f"case/bundle.zip::{name}"
+
+    @unittest.skipIf(os.name == "nt", "colon is not a literal filename character on Windows")
+    def test_file_and_member_with_the_same_address(self) -> None:
+        path = self.entry("docs/notes.txt")
+        loose = self.root / path
+        loose.parent.mkdir()
+        loose.write_bytes(b"loose file")
+        self.assertEqual(self.get("source-file", path, source_kind="file").content, b"loose file")
+        self.assertEqual(self.get("source-file", path, source_kind="member").content, TEXT_BODY.encode())
+        self.assertEqual(self.get("source-file", path).status_code, 409)
 
     def test_source_file_streams_the_member_and_honours_one_range(self) -> None:
         whole = self.get("source-file", self.entry("bin/blob.bin"))

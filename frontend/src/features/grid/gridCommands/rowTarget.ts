@@ -16,6 +16,7 @@ export function buildViewerTarget(runId: string, row: GridRow, mode?: ViewerMode
     ref: row.ref,
     runId,
     sourcePath: row.sourcePath,
+    ...(row.ref.collection === "files" && row.sourcePath?.includes("::") ? { sourceKind: "file" as const } : {}),
     ...(isRecordRow ? { record: true } : {}),
     ...(row.fields.isDirectory === true ? { isDirectory: true } : mode ? { preferredMode: mode } : {}),
     ...(highlight ? { highlight } : {}),

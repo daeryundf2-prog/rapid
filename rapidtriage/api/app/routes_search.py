@@ -2,7 +2,6 @@
 
 from __future__ import annotations
 
-from typing import Annotated
 
 from fastapi import APIRouter, Depends, HTTPException, Query
 
@@ -15,8 +14,7 @@ from ...core.keyword_packs import (
 from ...core.pst.mailbox import split_item_path
 from ...core.search import SearchError, run_unified_search
 from .analyses import AnalysisRowRef, analysis_row_ref
-from .archive_entries import resolve_allowed_source_target
-from .evidence_response import EvidencePath
+from .archive_entries import LiteralFilePath, ViewerPath, resolve_allowed_source_target
 from .finished_runs import get_finished_job
 from .helpers import (
     parse_source_preview_archive_request,
@@ -39,7 +37,7 @@ def build_search_router(
     @router.get("/api/runs/{run_id}/source-search")
     def search_source_file(
         run_id: str,
-        path: Annotated[EvidencePath, Query(min_length=1)],
+        path: ViewerPath,
         row_ref: AnalysisRowRef = Depends(analysis_row_ref),
         keyword: list[str] = Query(..., min_length=1),
         limit: int = Query(100, ge=1, le=500),
@@ -47,8 +45,9 @@ def build_search_router(
         sqlite_resume_token: str | None = Query(default=None),
         file_resume_token: str | None = Query(default=None),
     ) -> dict[str, object]:
-        is_mailbox_item = split_item_path(path) is not None
-        archive_request = None if is_mailbox_item else parse_source_preview_archive_request(path)
+        literal = isinstance(path, LiteralFilePath)
+        is_mailbox_item = not literal and split_item_path(path) is not None
+        archive_request = None if literal or is_mailbox_item else parse_source_preview_archive_request(path)
         if archive_request:
             source_path = resolve_allowed_source_file(store, run_id, archive_request["archive_path"], **row_ref)
             return build_archived_source_search(
