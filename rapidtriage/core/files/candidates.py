@@ -128,7 +128,7 @@ def file_inventory_record(candidate: FileCandidate, *, reason: str) -> dict[str,
         record["mft_ref"] = mft_ref
     if candidate.fs_timezone:
         record["fs_timezone"] = candidate.fs_timezone
-    if candidate.recovery.get("source_id") in DELETED_FILE_SOURCE_IDS or "content_status" in candidate.recovery:
+    if candidate.recovery.get("source_id") == LONG_PATH_SOURCE_ID or candidate.recovery.get("source_id") in DELETED_FILE_SOURCE_IDS or "content_status" in candidate.recovery:
         record["recovery"] = candidate.recovery
     return flagged(record, candidate.path)
 
