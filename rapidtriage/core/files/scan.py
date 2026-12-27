@@ -32,6 +32,7 @@ from ..extraction_failures import (
     normalize_relative_key,
     open_existing_listing,
 )
+from ..extraction_failures.stage_files import RAW_IMAGE_STAGE_STATUS_NAME
 from ..hash_cache import (
     HASH_CACHE_GAP_ID,
     build_hash_cache_manifest,
@@ -608,6 +609,10 @@ class _CandidateWalk:
         self.fat_rows = load_fat_listing(tree)
         self.deleted_listing = load_deleted_listing(tree)
         self.existing_listing = open_existing_listing(tree)
+        # A folder of the evidence can have the name of the tool's own deleted-file folder.
+        self.has_sweep_folder = extracted or bool(self.fat_rows or self.deleted_listing.source or self.existing_listing) or (
+            is_extraction_root(tree) and (tree.parent / RAW_IMAGE_STAGE_STATUS_NAME).is_file()
+        )
         self.on_disk_keys: set[str] | None = (
             set() if extracted or self.fat_rows or self.deleted_listing.source else None
         )
@@ -847,7 +852,7 @@ class _CandidateWalk:
             apply_fat_entry(candidate, json.loads(fat_line))
         elif deleted_line is not None:
             apply_deleted_file(candidate, self._deleted_row(deleted_line), self.deleted_listing.source, written=True)
-        elif key.startswith(f"{DELETED_SWEEP_DIR}/") and (self.extraction_stage or self.deleted_listing.source or self.existing_listing or self.fat_rows):
+        elif key.startswith(f"{DELETED_SWEEP_DIR}/") and self.has_sweep_folder:
             mark_unlisted_deleted_file(candidate)
         elif (existing := self.existing_listing.find(self.prefix + candidate.relative_path)) is not None:
             apply_existing_file(candidate, existing)
@@ -927,6 +932,6 @@ def _naive_local_datetime(epoch: float) -> dt.datetime:
     # --modified-after/--modified-before bounds are the analyst's local wall
     # clock (parse_modified_bound); this comparison value is never written out.
     try:
-        return dt.datetime.fromtimestamp(epoch)  # noqa: DTZ006
+        return dt.datetime.fromtimestamp(epoch)
     except (OverflowError, OSError, ValueError):
-        return dt.datetime.fromtimestamp(0)  # noqa: DTZ006
+        return dt.datetime.fromtimestamp(0)
