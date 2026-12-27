@@ -92,6 +92,10 @@ def finalize_artifact_payload(
     return payload
 
 
+class IncompleteRecordStream(ValueError):
+    """The saved summary and its readable rows disagree."""
+
+
 def materialize_artifact_payload(
     payload: Mapping[str, object],
     *,
@@ -102,6 +106,8 @@ def materialize_artifact_payload(
     Used where whole-row lists are required (evidence-delta merges).
     """
     rows = list(iter_payload_records(payload, payload_path=payload_path, expand=True))
+    if "record_count" in payload and payload["record_count"] != len(rows):
+        raise IncompleteRecordStream(f"이전 결과에 기록된 행 {payload['record_count']}개 중 {len(rows)}개를 읽었습니다.")
     materialized = {
         key: value
         for key, value in payload.items()

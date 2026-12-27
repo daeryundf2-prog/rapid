@@ -4,6 +4,7 @@ from __future__ import annotations
 
 import contextlib
 import datetime as dt
+import tempfile
 import time
 from collections.abc import Callable, Mapping, Sequence
 from concurrent.futures import (
@@ -24,6 +25,7 @@ from ..artifacts import (
     materialize_artifact_payload,
     run_artifact_collection,
 )
+from ..artifacts.payload import IncompleteRecordStream
 from ..collection_scope import capture_provider_decoders, decoder_audit_fields
 from ..collection_scope import scopes as collection_scopes
 from ..docs import write_result
@@ -446,8 +448,13 @@ class _ArtifactStage:
     ) -> None:
         """Merge the rows collected from the changed paths into the previous complete output."""
         kind, path, previous = item.kind, item.path, item.previous
+        try:
+            prior_rows = materialize_artifact_payload(previous, payload_path=path)
+        except IncompleteRecordStream as exc:
+            self._recollect_incomplete(item, str(exc))
+            return
         merged = merge_delta_artifact_payload(
-            materialize_artifact_payload(previous, payload_path=path),
+            prior_rows,
             materialize_artifact_payload(collected) if collected is not None else None,
             delta=self.delta,
         )
@@ -471,6 +478,35 @@ class _ArtifactStage:
             started_at=started_at, completed_at=completed_at, duration_ms=duration_ms,
         )
         self._check_memory(kind)
+
+    def _recollect_incomplete(self, item: _QueuedKind, reason: str) -> None:
+        # Do not replace the old rows until the full collection succeeds. If it
+        # is partial too, publish its own output and leave the old pair intact.
+        directory = Path(tempfile.mkdtemp(prefix=f"recollect-{item.kind}-", dir=item.path.parent))
+        output = directory / item.path.name
+        records = artifact_records_path(output)
+        try:
+            outcome = tracked_artifact_collection(
+                self.progress, self.input_root, kind=item.kind, rule_set=self.rule_set,
+                records_path=records, collector_options=self.options_by_kind.get(item.kind),
+            )
+        except Exception as exc:
+            outcome = _failed_collection(item.kind, self.input_root, exc)
+        if outcome is None:
+            directory.rmdir()
+            return
+        payload, started, completed, duration = outcome
+        payload.setdefault("collection_notes", []).append(reason)
+        status = artifact_payload_progress_status(payload, "completed")
+        if status == "completed" and not artifact_payload_cancelled(payload):
+            output = item.path
+            destination = artifact_records_path(output)
+            records.replace(destination)
+            payload["records_path"] = str(destination.resolve())
+            directory.rmdir()
+        else:
+            payload["collection_notes"].append(f"재수집이 끝나지 않아 이전 부분 결과를 보존했습니다: {item.path}")
+        self._keep(item._replace(path=output), payload, status, started_at=started, completed_at=completed, duration_ms=duration)
 
     def _input_root_of(self, item: _QueuedKind) -> InputRoot:
         return self.delta_input_root if item.mode == "delta" else self.input_root
