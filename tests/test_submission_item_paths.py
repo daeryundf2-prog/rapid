@@ -11,7 +11,9 @@ import zipfile
 from pathlib import Path
 from unittest.mock import patch
 
+from rapidtriage.core.case import source_row_sha256
 from rapidtriage.core.case_report import build_case_report_markdown
+from rapidtriage.core.hash_cache import hash_stream
 from rapidtriage.core.run_summary_file import recorded_path_here
 from rapidtriage.core.schema_validation import load_schema, validate
 from rapidtriage.core.silent_failure import (
@@ -121,6 +123,50 @@ class HeldItemTests(unittest.TestCase):
         (skipped,) = manifest["skipped"]
         self.assertEqual((skipped["path"], skipped["reason"]), (str(paths[1]), "source-unreadable"))
         self.assertIn("해시", missing_submission_message(manifest))
+
+    def file_manifest(self, name: str, **row: object) -> dict[str, object]:
+        path = self.root / name
+        source = self.root / "files.json"
+        source.write_text(json.dumps({"command": "files", "candidates": [{"path": str(path), "name": name, **row}]}), encoding="utf-8")
+        bookmark = {
+            "bookmark_id": "B-1", "snapshot": {"path": str(path)}, "review": {"include_in_report": True},
+            "reference": {"command": "files", "file": str(source), "pointer": "/candidates/0"},
+        }
+        case = {"bookmarks": [bookmark]}
+        bookmark["reference"]["row_sha256"] = source_row_sha256(json.loads(source.read_text(encoding="utf-8"))["candidates"][0])
+        return build_submission_manifest(case, allowed_roots=[self.root])
+
+    def test_copy_that_is_not_whole_says_so_beside_its_size_and_hash(self) -> None:
+        (self.root / "note.txt").write_bytes(b"abc")
+        recovery = {"deletion_state": "allocated", "listing_size": 10, "content_status": "content-short"}
+        manifest = self.file_manifest("note.txt", is_deleted=False, recovery=recovery)
+        validate(manifest, load_schema("submission-manifest.schema.json"))
+        evidence = manifest["items"][0]["evidence"]
+        self.assertEqual((evidence["size"], evidence["incomplete_copy"]), (3, {"original_size": 10, "reason": "content-short"}))
+        report = build_case_report_markdown(run_summary={}, case_payload={}, submission_manifest=manifest)
+        self.assertIn("10바이트. 내용을 끝까지 꺼내지 못해", report)
+        whole = self.file_manifest("note.txt", is_deleted=False, recovery={"deletion_state": "allocated"})
+        self.assertNotIn("incomplete_copy", whole["items"][0]["evidence"])
+
+    def test_file_that_grows_while_it_is_hashed_is_not_submitted(self) -> None:
+        path = self.root / "live.log"
+        path.write_bytes(b"A")
+
+        def grow(handle, *args):
+            with path.open("ab") as writer:
+                writer.write(b"B")
+            return hash_stream(handle, *args)
+
+        with patch("rapidtriage.core.submission.hash_stream", grow):
+            manifest = self.file_manifest("live.log")
+        self.assertEqual((manifest["items"], manifest["skipped"][0]["reason"]), ([], "changed-while-read"))
+        self.assertIn("파일 크기가 바뀜", missing_submission_message(manifest))
+
+    def test_folder_in_the_place_of_a_marked_file_is_not_submitted(self) -> None:
+        (self.root / "a.txt").mkdir()
+        manifest = self.file_manifest("a.txt")
+        self.assertEqual((manifest["items"], manifest["skipped"][0]["reason"]), ([], "file-became-folder"))
+        self.assertIn("같은 이름의 폴더", missing_submission_message(manifest))
 
     def test_a_missing_mailbox_is_skipped_with_its_reason(self) -> None:
         path = f"{self.root / 'gone.pst'}::받은 편지함/1"

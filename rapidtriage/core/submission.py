@@ -109,6 +109,10 @@ def build_submission_manifest(
             skipped.append(build_skip(bookmark, path=source_path, reason="outside-allowed-roots"))
             continue
         folder = source_path.is_dir()
+        if folder and str(reference_payload.get("command") or "") in {"files", "docs"}:
+            # The rows of these outputs are files: a folder of that name is not the marked evidence.
+            skipped.append(build_skip(bookmark, path=source_path, reason="file-became-folder"))
+            continue
         if not folder and not source_path.is_file():
             skipped.append(build_skip(bookmark, path=source_path, reason="missing-or-not-file"))
             continue
@@ -118,8 +122,8 @@ def build_submission_manifest(
             continue
 
         facts = _FOLDER_FACTS if folder else _file_facts(source_path, reference_payload, source_cache)
-        if facts is None:
-            skipped.append(build_skip(bookmark, path=source_path, reason="source-unreadable"))
+        if isinstance(facts, str):
+            skipped.append(build_skip(bookmark, path=source_path, reason=facts))
             continue
         items.append(
             {
@@ -181,15 +185,20 @@ def build_submission_manifest(
 _FOLDER_FACTS = {"entry_type": "folder", "hashes": {}, "hash_source": "none-for-a-folder"}
 
 
-def _file_facts(source_path: Path, reference: Mapping[str, object], cache: dict[str, object]) -> dict[str, object] | None:
+def _file_facts(source_path: Path, reference: Mapping[str, object], cache: dict[str, object]) -> dict[str, object] | str:
+    """What the file is now, or the reason it cannot be submitted."""
     # WHY: the evidence path is already resolved and checked. Read the timestamp
     # and fresh digests from the same open file without resolving the path again.
     try:
         with source_path.open("rb") as handle:
             stat_result = os.fstat(handle.fileno())
             hashes = hash_stream(handle)
+            hashed_bytes = handle.tell()
     except OSError:
-        return None
+        return "source-unreadable"
+    if hashed_bytes != stat_result.st_size:
+        # WHY: evidence claim: size and hash of an item name the same bytes. A change that keeps the length is not seen.
+        return "changed-while-read"
     return {
         "size": stat_result.st_size,
         # Integer nanoseconds, not the float: 100 ns apart stays apart.
@@ -358,6 +367,15 @@ def _recorded_deletion(row: Mapping[str, object]) -> dict[str, object]:
     }
 
 
+def recorded_incomplete_copy(row: Mapping[str, object]) -> dict[str, object]:
+    """``incomplete_copy`` of a file the extraction could not copy in full (``files.apply_incomplete_copy``)."""
+    recovery = row.get("recovery")
+    if not isinstance(recovery, Mapping) or "listing_size" not in recovery or not recovery.get("content_status"):
+        return {}
+    listed = recovery["listing_size"]
+    return {"incomplete_copy": {"original_size": listed if isinstance(listed, int) else None, "reason": str(recovery["content_status"])}}
+
+
 def _file_row_beside(reference: Mapping[str, object], path: str, cache: dict[str, object]) -> Mapping[str, object] | None:
     """The row of the file ``path`` in the files output beside the cited output: a document row holds neither the
     original's times nor whether it was deleted."""
@@ -371,7 +389,8 @@ def _file_row_beside(reference: Mapping[str, object], path: str, cache: dict[str
 
 
 def recorded_file_times(reference: Mapping[str, object], source_path: Path, cache: dict[str, object]) -> dict[str, object]:
-    """What the submitted file's own mtime is, the original mtime the run recorded for it, and whether it was deleted.
+    """What the submitted file's own mtime is, the original mtime the run recorded for it, and whether it was deleted
+    or not copied in full.
 
     ``evidence.modified_at`` is a stat of the file at ``source_path`` now. For an extracted copy
     that is the copy's host time, not the evidence time. The cited output row (only once
@@ -397,7 +416,7 @@ def recorded_file_times(reference: Mapping[str, object], source_path: Path, cach
     if row is not None and cited:
         if "time_origin" not in row:
             row = _file_row_beside(reference, str(row_path), cache) or row
-        deletion = _recorded_deletion(row)
+        deletion = {**_recorded_deletion(row), **recorded_incomplete_copy(row)}
         time_origin = str(row.get("time_origin") or row.get("modified_at_origin") or "")
         if time_origin == "filesystem":
             subject = "original-filesystem"
@@ -448,6 +467,8 @@ SKIP_REASON_LABELS = {
     "no-source-path": "원본 파일 경로가 없음",
     "outside-allowed-roots": "허용된 증거 루트 밖",
     "missing-or-not-file": "원본이 파일이 아니거나 없음",
+    "changed-while-read": "해시를 계산하는 동안 파일 크기가 바뀜(파일을 쓰는 프로그램을 닫고 다시 생성)",
+    "file-became-folder": "파일로 기록된 경로에 지금은 같은 이름의 폴더가 있음",
     "source-unreadable": "원본 파일을 읽을 수 없어 해시를 확인하지 못함",
     "review-mark-row-not-found": "검토 표시의 행을 이 처리 작업 산출물에서 찾을 수 없음",
     "review-mark-not-citable": "분석 결과 행은 제출 항목으로 인용할 수 없음",
