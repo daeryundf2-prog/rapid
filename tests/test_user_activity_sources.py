@@ -102,6 +102,20 @@ def build_evidence(root: Path) -> None:
         path.write_bytes(data)
 
 
+class TemplateShortcutTests(unittest.TestCase):
+    def test_template_link_remains_evidence_but_not_a_user_open(self) -> None:
+        with tempfile.TemporaryDirectory() as tmp:
+            root = Path(tmp)
+            for user in ("Default", "DefaultAlice"):
+                link = root / "Users" / user / "AppData/Roaming/Microsoft/Windows/Recent/guide.lnk"
+                link.parent.mkdir(parents=True)
+                link.write_bytes(build_minimal_lnk(r"C:\Docs\guide.docx", TARGET_TIME))
+            links = [r for r in get_artifact_collector("recent-files").collect(root) if r.artifact_type == "recent-shortcut"]
+            self.assertCountEqual([r.details["user"] for r in links], ["Default", "DefaultAlice"])
+            actions = [a for r in links if (a := classify_row(r.artifact_type, "recent-files", r.to_dict()))]
+            self.assertEqual([(a.user_raw, a.action, a.direct) for a in actions], [("DefaultAlice", "document-open", True)])
+
+
 class CollectedActivityTests(unittest.TestCase):
     rows: dict[str, list[ActivityRow]]
 
