@@ -12,6 +12,10 @@ from rapidtriage.core.extraction_failures.stage_files import (
     ADS_MAP_NAME,
     ZERO_BYTE_LISTING_NAME,
 )
+from rapidtriage.core.report_codes import reasons_text
+from rapidtriage.core.run.summary.disclosures import (
+    not_indexed_document_status_counts,
+)
 
 
 class ListedEmptyDocumentTests(unittest.TestCase):
@@ -36,6 +40,21 @@ class ListedEmptyDocumentTests(unittest.TestCase):
         )
         self.assertEqual({error for _path, _text, error in texts}, {""})
         self.assertEqual(payload["summary"]["candidate_count"], 2)
+
+    def test_a_run_over_one_folder_of_the_image_lists_its_empty_documents(self) -> None:
+        with tempfile.TemporaryDirectory() as tmp:
+            stage = Path(tmp).resolve()
+            (stage / "filesystem" / "Users").mkdir(parents=True)
+            (stage / ADS_MAP_NAME).write_text("{}", encoding="utf-8")
+            rows = [{"inode": 40 + at, "relative_path": name, "size": 0} for at, name in enumerate(("Users/kim/빈.docx", "UsersOld/a.docx", "Docs/b.docx"))]
+            (stage / ZERO_BYTE_LISTING_NAME).write_text(json.dumps({"files": rows}), encoding="utf-8")
+            payload = run_docs_search(stage / "filesystem" / "Users", ["문서"])
+        self.assertEqual([row["path"] for row in payload["candidates"]], [str(stage / "filesystem" / "Users" / "kim" / "빈.docx")])
+
+    def test_an_empty_document_is_not_counted_as_a_possible_scan(self) -> None:
+        documents = [{"text_status": "no-text", "text_length": 0, "size": size} for size in (0, 0, 900)]
+        self.assertEqual(not_indexed_document_status_counts({"candidates": documents}), {"no-text": 1, "zero-byte": 2})
+        self.assertEqual(reasons_text({"zero-byte": 2}), ("크기가 0바이트(내용을 꺼내지 못한 사본 포함) 2건", []))
 
 
 if __name__ == "__main__":

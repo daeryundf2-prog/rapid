@@ -11,7 +11,9 @@ from .. import collection_index
 from ..doc_text import DocumentText
 from ..extraction_failures import (
     ZERO_BYTE_SOURCE_ID,
+    is_extraction_root,
     iter_extraction_sidecar_files,
+    normalize_relative_key,
 )
 from ..files import file_time_origin_for_input_kind, is_tool_output_dir
 from ..files.candidates import TIME_ORIGIN_LISTING
@@ -73,11 +75,17 @@ def scan_document_candidates(
 
 def _listed_empty_documents(root: Path) -> Iterator[DocumentCandidate]:
     """Documents of 0 bytes that Sleuth Kit writes no copy of: the image extraction only lists them, as the file list does."""
-    for listed in iter_extraction_sidecar_files(root):
+    # WHY: a run profile can read one folder of the extracted evidence tree; the listing names files from its root.
+    inside = is_extraction_root(root.parent)
+    tree = root.parent if inside else root
+    scope = f"{normalize_relative_key(root.name)}/" if inside else ""
+    for listed in iter_extraction_sidecar_files(tree):
         suffix = Path(listed.relative_path).suffix.lower()
         if listed.source_id != ZERO_BYTE_SOURCE_ID or suffix not in LISTED_DOC_EXTS:
             continue
-        path = root.joinpath(*listed.relative_path.strip("/").split("/"))
+        if not normalize_relative_key(listed.relative_path).startswith(scope):
+            continue
+        path = tree.joinpath(*listed.relative_path.strip("/").split("/"))
         if collection_index.present(path):
             continue
         yield DocumentCandidate(

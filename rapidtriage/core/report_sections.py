@@ -135,7 +135,10 @@ def _item_facts(item: ReportItem, detail: str) -> list[Fact]:
         ("상태", item.state),
     ]
     if detail != "brief":
-        facts += [("크기", size_text(item.size) if not item.hash_note else ""), *item.details, ("본문 일부", item.excerpt)]
+        facts.append(("크기", size_text(item.size) if not item.hash_note else ""))
+    facts.append(item.incomplete)
+    if detail != "brief":
+        facts += [*item.details, ("본문 일부", item.excerpt)]
     facts += [("판정", markdown_text(f"{item.status}{f' ({reviewed})' if reviewed else ''}")), ("분석관 메모", item.note)]
     if detail != "brief":
         facts += [(f"검색 인용 {index}" if len(item.quotes) > 1 else "검색 인용", quote) for index, quote in enumerate(item.quotes, start=1)]
@@ -178,6 +181,11 @@ def key_limits(
     unknown = sum(item.activity_unknown for item in items)
     if unknown:
         limits.append(f"이 보고서의 항목 중 {unknown}건은 이벤트 로그 파일의 헤더가 손상되어 활성 기록인지 확인하지 못했습니다.")
+    incomplete = sum(bool(item.incomplete[1]) for item in items)
+    if incomplete:
+        limits.append(
+            f"이 보고서의 항목 중 {incomplete}건은 증거에서 끝까지 꺼내지 못한 파일의 것입니다. 사본의 크기와 해시는 원본의 값이 아니며, 사본에 없는 내용은 확인하지 못했습니다."
+        )
     copied = sum(item.copy_time for item in items)
     if copied:
         limits.append(f"파일 {copied}건의 수정 시각은 분석한 사본의 것만 있습니다. 증거의 파일시스템에 기록된 시각과 대조해야 합니다.")
@@ -401,7 +409,7 @@ def settings_facts(run_summary: Mapping[str, object]) -> list[Fact]:
 def review_facts(case_payload: Mapping[str, object], manifest: Mapping[str, object]) -> list[Fact]:
     case, summary = mapping(case_payload.get("summary")), mapping(manifest.get("summary"))
     return [
-        ("검토 항목 수", f"{case.get('bookmark_count', 0)}건"),
+        ("북마크한 항목 수", f"{case.get('bookmark_count', 0)}건"),
         ("보고서 포함 항목 수", f"{case.get('report_item_count', 0)}건"),
         ("해시 산출 항목 수", f"{summary.get('hashed_item_count', 0)}건"),
         ("해시 산출 제외 항목 수", f"{summary.get('skipped_count', 0)}건"),
@@ -448,6 +456,8 @@ def hash_section(items: Sequence[ReportItem], number: str) -> list[str]:
         described = [f"{size_text(item.size) or '크기 기록 없음'}{f'{LINE_BREAK}{item.hash_note}' if item.hash_note else ''}", *(values or [UNKNOWN])]
         if not values and item.hash_note:
             described = [item.hash_note]
+        if item.incomplete[1]:
+            described.append(" ".join(item.incomplete))
         if item.time:
             described.append(f"기록된 시각 원문 {markdown_code(item.time)}")
         # WHY: this list also stands alone (hash-only report); the citation ties the size to its item in the manifest.

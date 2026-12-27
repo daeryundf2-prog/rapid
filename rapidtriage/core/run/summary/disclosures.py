@@ -40,7 +40,7 @@ def detect_missing_tools() -> dict[str, dict[str, object]]:
 def not_indexed_document_status_counts(docs_payload: Mapping[str, object]) -> dict[str, int] | None:
     """``text_status`` counts of the document candidates whose text was not indexed (no text extracted).
 
-    ``ok`` with empty text counts as ``no-text``. ``None`` when the payload has no candidate list.
+    ``ok`` with empty text counts as ``no-text``; a file of 0 bytes as ``zero-byte``, as it is no scan. ``None`` when the payload has no candidate list.
     """
     candidates = docs_payload.get("candidates")
     if not isinstance(candidates, list):
@@ -49,7 +49,8 @@ def not_indexed_document_status_counts(docs_payload: Mapping[str, object]) -> di
     for item in candidates:
         if isinstance(item, Mapping) and not int(item.get("text_length") or 0):
             status = str(item.get("text_status") or "unknown")
-            counts["no-text" if status == "ok" else status] += 1
+            status = "no-text" if status == "ok" else status
+            counts["zero-byte" if status == "no-text" and item.get("size") == 0 else status] += 1
     return dict(sorted(counts.items()))
 
 

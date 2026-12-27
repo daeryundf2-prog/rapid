@@ -8,7 +8,7 @@ listed for a person instead of being trusted. No autoresearcher code is copied.
 Two kinds of numbers:
 
 * **Bound fields** are the count and size lines the report generator writes from
-  the records: the rows ``| 검토 항목 수 | N건 |``, the size row of an item, tied to
+  the records: the rows ``| 북마크한 항목 수 | N건 |``, the size row of an item, tied to
   the manifest by the citation of the same table, and the size in a row of the file
   hash list, tied by the citation in that row. Reports made before that layout
   (``- 검토 항목 수: N``, ``- 크기: N바이트`` of evidence ``5.i``) are read too.
@@ -43,6 +43,7 @@ from .report_markdown import LINE_BREAK
 
 # WHY: the report labels are the ones report_sections.py writes from these source records; the list form is in delivered reports.
 BOUND_FIELDS: dict[str, tuple[str, tuple[str, ...]]] = {
+    "북마크한 항목 수": ("case", ("summary", "bookmark_count")),
     "검토 항목 수": ("case", ("summary", "bookmark_count")),
     "검토 완료 항목 수": ("case", ("summary", "bookmark_count")),
     "보고서 포함 후보 수": ("case", ("summary", "report_item_count")),
@@ -150,8 +151,7 @@ def check_report_numbers(markdown: str, records: Mapping[str, object]) -> dict[s
                 bound.append(_item_size_entry(number, size_part, cited["citation"] if cited else None, records))
             continue
         if citation and open_size is not None:
-            # WHY: the item table gives the size of a document in a ZIP, the manifest that of the ZIP: that size stays a free number.
-            if not _descend(_cited_item(records, citation["citation"])[1], ("evidence", "item_path")):
+            if _states_file_size(_cited_item(records, citation["citation"])[1]):
                 bound.append(_item_size_entry(*open_size, citation["citation"], records))
                 bound_lines.add(open_size[0])
             open_size = None
@@ -227,6 +227,15 @@ def _cited_item(records: Mapping[str, object], citation: str) -> tuple[int, obje
     items = _descend(records.get("manifest"), ("items",))
     items = items if isinstance(items, list) else []
     return next(((index, item) for index, item in enumerate(items) if _descend(item, ("bookmark_id",)) == citation), (len(items), None))
+
+
+def _states_file_size(item: object) -> bool:
+    """Whether the size row of ``item`` is the size of the file the manifest hashed.
+
+    WHY: a record states a size of its own (a download, a mail attachment), and so does a document in a ZIP; the manifest has
+    the size of the file that holds it. Such a size stays a free number."""
+    command = _descend(item, ("reference", "command"))
+    return not _descend(item, ("evidence", "item_path")) and command in (None, "", "files", "docs", "indicators", "compare")
 
 
 def _unspaced(text: str) -> str:

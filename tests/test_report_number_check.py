@@ -44,7 +44,7 @@ class ReportNumberCheckTest(unittest.TestCase):
         self.assertGreaterEqual(len(check_report_numbers(report(), RECORDS)["bound"]), 6)
 
     def test_an_edited_count_or_size_fails_and_names_the_record(self):
-        edited = report().replace("| 검토 항목 수 | 3건 |", "| 검토 항목 수 | 4건 |").replace(
+        edited = report().replace("| 북마크한 항목 수 | 3건 |", "| 북마크한 항목 수 | 4건 |").replace(
             "| 크기 | 2.3 KB (2,400바이트) |", "| 크기 | 2.4 KB (2,500바이트) |")
         result = check_report_numbers(edited, RECORDS)
         self.assertEqual(result["verdict"], "failed")
@@ -107,7 +107,7 @@ class ReportNumberCheckTest(unittest.TestCase):
 
     def test_a_space_before_the_unit_does_not_take_a_field_out_of_the_check(self):
         for before, spaced, wrong in (
-            ("| 검토 항목 수 | 3건 |", "| 검토 항목 수 | 3 건 |", "| 검토 항목 수 | 4 건 |"),
+            ("| 북마크한 항목 수 | 3건 |", "| 북마크한 항목 수 | 3 건 |", "| 북마크한 항목 수 | 4 건 |"),
             ("| 크기 | 600바이트 |", "| 크기 | 600 바이트 |", "| 크기 | 601 바이트 |"),
         ):
             with self.subTest(before=before):
@@ -116,7 +116,7 @@ class ReportNumberCheckTest(unittest.TestCase):
                 self.assertEqual(check_report_numbers(report().replace(before, wrong), RECORDS)["verdict"], "failed")
 
     def test_a_field_without_a_number_is_told(self):
-        result = check_report_numbers(report().replace("| 검토 항목 수 | 3건 |", "| 검토 항목 수 | 세 건 |"), RECORDS)
+        result = check_report_numbers(report().replace("| 북마크한 항목 수 | 3건 |", "| 북마크한 항목 수 | 세 건 |"), RECORDS)
         self.assertEqual((result["verdict"], len(result["problems"])), ("incomplete", 1))
 
     def test_a_size_whose_citation_is_gone_is_not_confirmed(self):
@@ -131,6 +131,16 @@ class ReportNumberCheckTest(unittest.TestCase):
         markdown = "### 2.1 memo.txt\n\n| 크기 | 1바이트 |\n| 인용 번호 | `z` |\n"
         result = check_report_numbers(markdown, {"manifest": {"items": [item]}})
         self.assertEqual((result["verdict"], [entry["number"] for entry in result["free"]]), ("passed", ["1바이트"]))
+
+    def test_the_own_size_of_a_record_is_not_compared_with_the_file_that_holds_it(self):
+        item = {"bookmark_id": "d", "evidence": {"name": "History", "path": "/e/History", "size": 5000, "hashes": {}}}
+        markdown = "### 2.1 b.zip\n\n| 크기 | 1.0 MB (1,048,576바이트) |\n| 인용 번호 | `d` |\n\n| 2.1 | `/e/History`<br>4.9 KB (5,000바이트)<br>인용 번호 `d` |\n"
+        for command, verdict in (("artifacts", "passed"), ("timeline", "passed"), ("files", "failed")):
+            with self.subTest(command=command):
+                manifest = {"items": [{**item, "reference": {"command": command}}]}
+                self.assertEqual(check_report_numbers(markdown, {"manifest": manifest})["verdict"], verdict)
+                wrong = check_report_numbers(markdown.replace("(5,000바이트)", "(5,001바이트)"), {"manifest": manifest})
+                self.assertEqual(wrong["verdict"], "failed")
 
     def test_zero_bytes_of_an_item_without_a_size_are_not_confirmed(self):
         text = "### 5.1. missing.txt\n- 크기: 0바이트"

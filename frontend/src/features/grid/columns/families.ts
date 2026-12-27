@@ -250,12 +250,18 @@ function columnTimeZone(
   );
 }
 
+function runSlotText(status: unknown, slot: number): string {
+  const known = Array.isArray(status) ? status[slot] : undefined;
+  return known === "unreadable" ? "(읽지 못한 실행 시각)" : known === "empty" ? "(빈 칸)" : "(시각 없음)";
+}
+
 /** WHY: a cell clips long text to `max`, but the selection CSV is evidence and passes Infinity for the whole value. */
 function displayValue(
   def: CatalogColumn,
   value: unknown,
   sourceZone: string | null = null,
   max = 300,
+  slotStatus?: unknown,
 ): string {
   const reading = catalogValueReading(def, value);
   if (reading) return reading;
@@ -263,12 +269,17 @@ function displayValue(
     const written = typeof value === "string" ? value.replace(EXIF_TIME, "$1-$2-$3") : value;
     return formatGridTime(written, currentTimezone(), sourceZone);
   }
-  // A list of times (Prefetch's 8 run times): each in the display timezone, never raw UTC.
+  // A list of times (Prefetch's 8 run times): each in the display timezone, never raw UTC. A slot
+  // without a time is named, else the next one reads as the last run.
   if (def.format === "time" && Array.isArray(value)) {
     return clipValue(
       value
         .filter((item) => typeof item === "string" || typeof item === "number")
-        .map((item) => formatGridTime(item as string | number, currentTimezone()))
+        .map((item, slot) =>
+          item === ""
+            ? runSlotText(slotStatus, slot)
+            : formatGridTime(item as string | number, currentTimezone()),
+        )
         .join(", "),
       300,
     );
@@ -426,7 +437,13 @@ export function catalogColumn(def: CatalogColumn, aux = false): ColumnSpec {
   const read = (row: { fields: Record<string, unknown> }) => readColumn(detailsOf(row), def);
   const tsKind = def.format === "time" ? def.ts_kind : undefined;
   const shown = (row: GridRow, hit: { value: unknown; from: string }) =>
-    displayValue(def, hit.value, columnTimeZone(def, detailsOf(row), hit));
+    displayValue(
+      def,
+      hit.value,
+      columnTimeZone(def, detailsOf(row), hit),
+      undefined,
+      detailsOf(row).last_run_time_slot_status,
+    );
   return {
     id: familyColumnId(def.key),
     header: def.label,
