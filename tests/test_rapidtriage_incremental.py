@@ -1,6 +1,7 @@
 from __future__ import annotations
 
 import json
+import os
 import tempfile
 import unittest
 from pathlib import Path
@@ -191,6 +192,38 @@ class RapidTriageIncrementalIngestTests(unittest.TestCase):
             self.assertEqual(main([*args, "--resume"]), 0)
             rows = json.loads((out / "rapidtriage-files.json").read_text())["candidates"]
             self.assertEqual({row["name"]: row["size"] for row in rows}, {"a.txt": 2, "b.txt": 1})
+
+    @unittest.skipUnless(os.name == "posix", "a backslash can be part of a POSIX filename")
+    def test_delta_keeps_a_literal_backslash_distinct_from_a_directory(self) -> None:
+        with tempfile.TemporaryDirectory() as tmp:
+            root, output = Path(tmp) / "E", Path(tmp) / "O"
+            root.mkdir()
+            names = ["a.txt", "한글.txt", "with space.txt", "under_score.txt", "part/memo.txt"]
+            for i, name in enumerate(names, 1):
+                path = root / name
+                path.parent.mkdir(exist_ok=True)
+                path.write_bytes(b"x" * i)
+            expected = {name: i for i, name in enumerate(names, 1)}
+
+            def scan(resume):
+                run_module.run_triage_mode(root, mode="fraud", output_dir=output, case_db=False, resume=resume)
+                result = json.loads((output / "rapidtriage-files.json").read_bytes())
+                return {Path(row["path"]).relative_to(root).as_posix(): row["size"] for row in result["candidates"]}
+
+            self.assertEqual(scan(False), expected)
+            literal = r"part\memo.txt"
+            (root / literal).write_bytes(b"literal")
+            self.assertEqual(scan(True), {**expected, literal: 7})
+            (root / "part/memo.txt").unlink()
+            del expected["part/memo.txt"]
+            self.assertEqual(scan(True), {**expected, literal: 7})
+
+    @unittest.skipUnless(os.name == "posix", "legacy POSIX paths can have ambiguous separators")
+    def test_delta_refuses_to_guess_the_path_in_a_legacy_fingerprint(self) -> None:
+        old = {"relative_path": "part/memo.txt", "sha256": "same"}
+        previous = {"files": [old], "root": "/case/root", "evidence_identity": IDENTITY}
+        current = {**previous, "files": [{**old, "relative_path_exact": r"part\memo.txt"}]}
+        self.assertFalse(build_evidence_delta(previous, current)["usable"])
 
     def test_delta_keeps_current_inventory_and_removes_deleted_entries(self) -> None:
         with tempfile.TemporaryDirectory() as tmp:

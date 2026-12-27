@@ -132,10 +132,17 @@ def fingerprint_file_index(payload: Mapping[str, object]) -> dict[str, Mapping[s
     for record in records:
         if not isinstance(record, Mapping):
             continue
-        relative_path = str(record.get("relative_path") or "")
+        relative_path = str(record.get("relative_path_exact") or record.get("relative_path") or "")
         if relative_path:
             indexed[relative_path] = record
     return indexed
+
+
+def has_ambiguous_legacy_paths(payload: Mapping[str, object]) -> bool:
+    return os.sep != "\\" and any(
+        isinstance(row, Mapping) and "relative_path_exact" not in row and "/" in str(row.get("relative_path") or "")
+        for row in payload.get("files") or ()
+    )
 
 
 def _fingerprint_summary(payload: Mapping[str, object]) -> Mapping[str, object]:
@@ -168,6 +175,8 @@ def build_evidence_delta(
         blockers.append("current fingerprint has no per-file records")
     if not previous_root or previous_root != current_root:
         blockers.append("fingerprinted input root changed between runs")
+    if has_ambiguous_legacy_paths(previous_fingerprint):
+        blockers.append("previous fingerprint did not distinguish literal backslashes from directory separators")
     if previous_truncated or current_truncated:
         blockers.append("fingerprint scan truncated; per-file delta is unsafe")
     previous_identity = previous_fingerprint.get("evidence_identity")
@@ -313,10 +322,6 @@ def materialize_delta_scope(
     return manifest
 
 
-def _normalize_relative(path: str) -> str:
-    return path.replace("\\", "/").lstrip("/")
-
-
 def _relative_to_root(path_value: object, source_root: Path) -> str | None:
     text = str(path_value or "").strip()
     if not text:
@@ -324,10 +329,10 @@ def _relative_to_root(path_value: object, source_root: Path) -> str | None:
     candidate = Path(text)
     if candidate.is_absolute():
         try:
-            return _normalize_relative(str(candidate.resolve().relative_to(source_root)))
+            return candidate.resolve().relative_to(source_root).as_posix()
         except (OSError, ValueError):
             return None
-    return _normalize_relative(text)
+    return candidate.as_posix()
 
 
 def artifact_record_relative_path(row: object, source_root: Path) -> str | None:

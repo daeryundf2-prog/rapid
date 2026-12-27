@@ -9,7 +9,7 @@ import re
 from collections.abc import Mapping
 from pathlib import Path
 
-from ...incremental import fingerprint_file_index
+from ...incremental import fingerprint_file_index, has_ambiguous_legacy_paths
 from ..constants import INCREMENTAL_INDEXING_GAP_ID, INCREMENTAL_TRUSTED_DIFF_BLOCKER_68
 from .stage_json import reusable_json_max_bytes
 
@@ -170,7 +170,14 @@ def incremental_fingerprints_equivalent(
     if fingerprint_reuse_blockers(previous, current):
         return False
     previous_digest = str(previous.get("fingerprint") or "")
-    return bool(previous_digest) and previous_digest == str(current.get("fingerprint") or "")
+    if not previous_digest or previous_digest != str(current.get("fingerprint") or "") or has_ambiguous_legacy_paths(previous):
+        return False
+    before, after = previous.get("files") or [], current.get("files") or []
+    return len(before) == len(after) and all(
+        isinstance(old, Mapping) and isinstance(new, Mapping)
+        and (old.get("relative_path_exact") or old.get("relative_path")) == (new.get("relative_path_exact") or new.get("relative_path"))
+        for old, new in zip(before, after)
+    )
 
 
 def build_incremental_reuse_plan(

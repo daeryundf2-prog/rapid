@@ -200,13 +200,10 @@ def _plan_evidence_delta(
     delta = build_evidence_delta(previous, current)
     # WHY: The in-process digest cache keys on size/mtime/inode/device, which an in-place rewrite can
     # keep; the content fingerprint proved these paths changed, so any source-tree recollection
-    # (media with sidecars, unusable deltas) must read their current bytes. relative_path folds "\\"
-    # into "/", so the cache key of a POSIX name containing a backslash needs relative_path_exact.
+    # (media with sidecars, unusable deltas) must read their current bytes.
     delta_paths = {str(path) for key in ("added", "changed") for path in delta.get(key) or []}
     invalidate_hash_cache_paths(
-        fingerprint_root / str(record.get("relative_path_exact") or record["relative_path"])
-        for record in current.get("files") or []
-        if isinstance(record, Mapping) and record.get("relative_path") in delta_paths
+        fingerprint_root / path for path in delta_paths
     )
     if not delta.get("usable"):
         return delta, None
