@@ -1068,6 +1068,11 @@
 
 ### Fixed
 
+- What is not known is no longer shown as known. Event records of a log with a damaged file signature are
+  `활성 여부 미상` in the timeline and the report, not recovered or inactive records. The viewer shows a file
+  with a very long path with the times of the evidence, not with the time its copy was recovered. A deleted
+  file whose location may be in a damaged line of the recovery log says so, and a mailbox item that two
+  folders claim names both folders instead of a damaged folder table.
 - A record is no longer shown with facts of another one. Registry values are read from the selected key;
   a folder name shared by two profiles gives no SID; NTFS times join only the volume of their `$MFT`; a
   mailbox item keeps its own folder, size and time; a jump list time belongs to the first link of its
