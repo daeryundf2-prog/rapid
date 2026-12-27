@@ -85,11 +85,14 @@ class _OutputEntry:
         self.identity: tuple[int, int] | None = None
         self.children: dict[object, _OutputEntry] = {}
 
-    def child(self, base: str, rec: Any, source_name: str) -> _OutputEntry:
+    def child(self, base: str, rec: Any, source_name: str, *, version: str | None = None) -> _OutputEntry:
         """The entry of ``rec`` below this directory: one per MFT record, whatever name reached it
-        (a record without a segment number, which dissect always sets, by its output name)."""
+        (a record without a segment number, which dissect always sets, by its output name).
+        A UDF directory entry can have several versions distinguished by file entry and VAT blocks."""
         segment = getattr(rec, "segment", None)
         key: object = segment if segment is not None else ("name", base)
+        if version is not None:
+            key = (key, version)
         found = self.children.get(key)
         if found is None:
             source_path = None if self.source_path is None else "/".join(filter(None, (self.source_path, source_name)))

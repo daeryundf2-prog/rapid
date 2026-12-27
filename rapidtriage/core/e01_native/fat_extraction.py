@@ -1,7 +1,8 @@
 """Recovers the files of one FAT12/16/32, exFAT, UDF or ISO 9660 volume.
 
 The output tree, stats and collision report are those of native NTFS extraction: allocated files under
-their own paths, deleted ones as ``_deleted_mft/<entry>-<name>``. ``fat_entries.jsonl`` lists every
+their own paths, deleted ones as ``_deleted_mft/<entry>-<name>`` (for earlier UDF versions,
+``_deleted_mft/<entry>-<file entry block>-<VAT block>-<name>``). ``fat_entries.jsonl`` lists every
 file with the times exactly as stored, how a deleted file was recovered, and every skipped entry; the
 file rows of a run take their deletion state and times from it (``extraction_failures.fat_listing``).
 """
@@ -374,8 +375,9 @@ class _FatWalk:
         self._record(status, node, source, listed_path=f"{DELETED_SWEEP_DIR}/{self._deleted_name(node)}")
 
     @staticmethod
-    def _deleted_name(node: FatNode) -> str:
-        return f"{node.segment}-{_safe_component(node.name)}"
+    def _deleted_name(node: FatNode, version: str | None = None) -> str:
+        suffix = "" if version is None else f"-{version}"
+        return f"{node.segment}{suffix}-{_safe_component(node.name)}"
 
     def _deleted_file(self, node: FatNode, source: str, *, orphan: bool) -> None:
         content: Iterable[bytes] = ()
@@ -392,7 +394,9 @@ class _FatWalk:
         if node.size and not size:
             self._without_content(STATUS_OVERWRITTEN, "deleted_overwritten", node, source)
             return
-        target = self.names.deleted_dir.child(self._deleted_name(node), node, node.name)
+        # A new VAT can remap the file entry or just its data, leaving the UDF directory entry unchanged.
+        version = f"{node.first_cluster}-{self.volume.vat_block}" if isinstance(self.volume, UdfVolume) else None
+        target = self.names.deleted_dir.child(self._deleted_name(node, version), node, node.name, version=version)
         if not self._write(node, target, source, size, content):
             return
         recorded = method == "earlier-state-recorded"

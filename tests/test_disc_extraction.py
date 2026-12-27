@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 import datetime as dt
+import hashlib
 import json
 import random
 import tempfile
@@ -76,6 +77,31 @@ class UdfTests(DiscCase):
         memo = next(row for row in self.rows() if row["source_path"] == "memo.txt")
         self.assertEqual(memo["modified"], STAMP.isoformat())
         self.assertEqual(memo["created"], (STAMP - dt.timedelta(days=1)).isoformat())
+
+    def test_udf_versions_with_same_fid_keep_distinct_copies(self) -> None:
+        disc = UdfDisc("Versions")
+        disc.session({"memo.txt": b"first"})
+        disc.rewrite_file("/memo.txt", b"later", remap=b"final")
+        disc.session({})
+        result = self.extract(disc.image())
+        rows = self.rows()
+        self.assertEqual((result["stats"]["deleted_files"], len(rows)), (3, 3))
+        self.assertEqual(rows, result["fat_extraction"]["deleted_recovery"]["files"])
+        self.assertEqual(len({row["directory_entry_offset"] for row in rows}), 1)
+        self.assertNotEqual(rows[1]["first_cluster"], rows[2]["first_cluster"])
+        self.assertEqual(rows[0]["first_cluster"], rows[1]["first_cluster"])
+        self.assertEqual(len({row["output_path"] for row in rows}), 3)
+        files = self.files()
+        self.assertEqual(set(files), {row["output_path"] for row in rows})
+        root = self.out / "fs"
+        candidates = run_files_scan(root, inventory_all_files=True)["candidates"]
+        scanned = {Path(item["path"]).relative_to(root).as_posix(): item for item in candidates}
+        for row, expected in zip(rows, (b"final", b"later", b"first"), strict=True):
+            path = row["output_path"]
+            self.assertEqual((row["status"], row["source_path"]), ("deleted-earlier-state", "memo.txt"))
+            self.assertEqual((row["size"], row["recovered_bytes"]), (len(expected), len(expected)))
+            self.assertEqual(files[path], expected)
+            self.assertEqual(scanned[path]["hashes"]["sha256"], hashlib.sha256(expected).hexdigest())
 
     def test_the_run_marks_them_deleted_on_the_e01_route(self) -> None:
         if not e01_native.native_e01_available():
