@@ -200,6 +200,20 @@ class VolatilityZoneNameTests(unittest.TestCase):
         self.assertEqual((bad["created_at"], bad["exited_at"], bad["time_unparsed"]), ("", "", ["Created"]))
 
 
+class BaiduSearchTests(unittest.TestCase):
+    """R-7: Baidu is a search engine for memory URLs and browser history, and its wd field is the search."""
+
+    def test_baidu_result_page(self) -> None:
+        from rapidtriage.artifacts.memory.web_urls import classify_memory_url
+        from rapidtriage.artifacts.windows.browser.urls import search_query
+
+        result = classify_memory_url("https://www.baidu.com/s?wd=mimikatz")
+        self.assertEqual(result["categories"], ["search-engine", "search-query", "web-url"])
+        self.assertEqual(search_query("https://m.baidu.com/s?wd=%E5%AF%86%E7%A0%81"), ("wd", "密码"))
+        self.assertEqual(search_query("https://www.baidu.com/link?wd=x"), ("", ""))
+        self.assertEqual(classify_memory_url("https://map.baidu.com/s?wd=x")["categories"], ["web-url"])
+
+
 def minidump(streams: list[tuple[int, int, int]], body: bytes) -> bytes:
     """An MDMP header and stream directory ``(type, size, rva)`` followed by ``body`` at 0x40."""
     import struct

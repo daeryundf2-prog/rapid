@@ -59,7 +59,7 @@ def classify_memory_url(url: str, context_preview: str = "") -> dict[str, object
     if "search-engine" in categories:
         confidence += 0.08
     return {
-        "profile_version": "memory-url-classification-v2",
+        "profile_version": "memory-url-classification-v3",
         "host": host,
         "scheme": parsed.scheme if parsed else "",
         "service": service,
