@@ -153,12 +153,18 @@ class _Volume:
 def _index_files(root: Path) -> Iterator[_Index]:
     """Every ``$I`` file once."""
     also_in_the_bin: set[tuple[Path, int]] = set()
-    for folder in sorted((path for path in iter_evidence_paths(root, RECYCLE_BIN_PATTERN) if path.is_dir()), key=lambda item: str(item).lower()):
+    bin_only = root.name.casefold() == "$recycle.bin"
+    folders = (root,) if bin_only else sorted((path for path in iter_evidence_paths(root, RECYCLE_BIN_PATTERN) if path.is_dir()), key=lambda item: str(item).lower())
+    for folder in folders:
         for path in sorted(iter_evidence_paths(folder, "$I*"), key=lambda item: str(item).lower()):
-            record = deleted_record_of(path)
+            if bin_only and path.parent != root and path.parent.parent != root:
+                continue
+            record = None if bin_only else deleted_record_of(path)
             if record is not None:
                 also_in_the_bin.add((folder.parent, record))
             yield _Index(path, path.name, path.parent.name, folder.parent, record)
+    if bin_only:
+        return
     for folder in sorted(path for path in iter_evidence_paths(root, DELETED_SWEEP_DIR) if path.is_dir()):
         for path in sorted(iter_evidence_paths(folder, "*-$I*")):
             swept = SWEPT_RECYCLE_INDEX_NAME.fullmatch(path.name)
@@ -175,21 +181,22 @@ def collect_recycle_bin_artifacts(root: Path, notes: list[str] | None = None) ->
     unreadable = 0
     indexes: list[_Index] = []
     owners: dict[tuple[Path, str], Counter[str]] = {}
+    bin_only = root.name.casefold() == "$recycle.bin"
     for index in _index_files(root):
         metadata_path = index.path
         if not metadata_path.is_file():
             continue
-        if index.volume not in volumes:
+        if not bin_only and index.volume not in volumes:
             volumes[index.volume] = _Volume(index.volume)
-        volume = volumes[index.volume]
-        if not index.in_bin:
+        volume = volumes.get(index.volume)
+        if volume and not index.in_bin:
             index = index._replace(sid=volume.deleted.sid_of(metadata_path))
         indexes.append(index)
         owners.setdefault((index.volume, index.name.casefold()), Counter())[index.sid] += 1
 
     for index in indexes:
         metadata_path = index.path
-        volume = volumes[index.volume]
+        volume = volumes.get(index.volume)
         parsed = parse_recycle_bin_i_file(metadata_path)
         observed_copy = None
         if index.deleted and deleted_content(metadata_path) == CONTENT_REUSED:
@@ -210,16 +217,19 @@ def collect_recycle_bin_artifacts(root: Path, notes: list[str] | None = None) ->
                 sibling_indexes[metadata_path.parent] = recycle_bin_sibling_index(metadata_path.parent)
             payload = recycle_bin_payload_for(index.name, sibling_indexes[metadata_path.parent])
         # WHY: Sleuth Kit writes the deleted files of a folder of the evidence to their old place, which makes the folder again.
-        if payload.path is None or payload.kind == "directory" and holds_only_deleted_files(payload.path):
+        if volume and (payload.path is None or payload.kind == "directory" and holds_only_deleted_files(payload.path)):
             payload = volume.deleted.payload_for(index, owners[index.volume, index.name.casefold()])
         paired_payload, payload_kind = payload.path, payload.kind
-        copy_failure = volume.incomplete_copy(paired_payload) if paired_payload else None
+        copy_failure = volume.incomplete_copy(paired_payload) if volume and paired_payload else None
         body_status = (
-            "ambiguous" if payload.candidates else "folder-files" if payload.members else recycle_body_status(paired_payload, payload_kind, parsed, copy_failure)
+            "ambiguous" if payload.candidates else "folder-files" if payload.members else recycle_body_status(
+                paired_payload, payload_kind, parsed, copy_failure,
+                deleted_content(paired_payload) if volume and paired_payload and payload_kind == "file" else "",
+            )
         )
         unreadable += body_status == "unreadable"
         presence = None
-        if index.deleted and observed_copy is None:
+        if volume and index.deleted and observed_copy is None:
             presence = volume.tree.recorded_path(str(parsed["original_path"]))
         stat_result = metadata_path.stat()
         yield ArtifactRecord(
@@ -239,7 +249,7 @@ def collect_recycle_bin_artifacts(root: Path, notes: list[str] | None = None) ->
                 "modified_at": dt.datetime.fromtimestamp(stat_result.st_mtime, dt.timezone.utc).isoformat(),
                 "recycle_id": index.name[2:],
                 "sid_hint": index.sid,
-                "index_file_state": "deleted" if index.deleted else "live",
+                "index_file_state": "deleted" if index.deleted else "unknown" if bin_only else "live",
                 **({"index_mft_record": index.record, "observed_index_copy": observed_copy} if observed_copy is not None else {}),
                 **({} if presence is None else {"original_path_in_evidence": presence.state, "presence_note_ko": presence.note_ko}),
                 **({"original_path_kind": "folder" if presence.is_folder else "file"} if presence is not None and presence.state else {}),
@@ -257,7 +267,7 @@ def collect_recycle_bin_artifacts(root: Path, notes: list[str] | None = None) ->
                 # WHY: $I alone is evidence of the move to the Recycle Bin, never that the content is still recoverable.
                 "recycle_body_status": body_status,
                 "paired_payload_kind": payload_kind,
-                **({"recycle_body_note_ko": note} if (note := _body_note(payload)) else {}),
+                **({"recycle_body_note_ko": note} if volume and (note := _body_note(payload)) else {}),
                 **({"paired_payload_candidates": [str(item) for item in payload.candidates]} if payload.candidates else {}),
                 **({"recovered_folder_file_count": len(payload.members), "recovered_folder_files": [str(index.volume / file.output_path) for file in payload.members[:RECOVERED_FILE_LIMIT]]} if payload.members else {}),
                 "paired_payload_hashes": file_hashes(paired_payload) if payload_kind == "file" and body_status not in _NOT_THE_CONTENT else {},
@@ -309,7 +319,7 @@ def recycle_deletion_state(metadata_complete: bool, presence: Presence | None) -
 
 
 def recycle_body_status(
-    payload: Path | None, kind: str, index: Mapping[str, object], copy_failure: Mapping[str, object] | None
+    payload: Path | None, kind: str, index: Mapping[str, object], copy_failure: Mapping[str, object] | None, content: str
 ) -> str:
     """What the ``$R`` file holds: ``present``, ``missing``, ``empty``, ``zero-filled``, ``size-mismatch`` (not as long as its
     ``$I`` says), ``reused`` / ``partly-reused`` (other files use its storage, or a part of it, now), ``unconfirmed`` (recovered,
@@ -320,7 +330,6 @@ def recycle_body_status(
         return "missing"
     if kind == "directory":
         return "present"
-    content = deleted_content(payload)
     if content == CONTENT_REUSED:
         return "reused"
     if copy_failure is not None:

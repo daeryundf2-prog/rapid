@@ -273,6 +273,23 @@ class FilesystemRecoveryTests(unittest.TestCase):
         self.assertEqual((row["sid_hint"], row["recycle_id"], row["paired_payload_kind"]), ("S-1-5-21-test", "ABCDEF.txt", "file"))
         self.assertIn("$RECYCLE.BIN", row["source_path"])
 
+    def test_selected_bin_uses_only_its_own_files(self) -> None:
+        with tempfile.TemporaryDirectory() as temp:
+            volume = Path(temp) / "fs"
+            selected = volume / "$RECYCLE.BIN"
+            sid = selected / USER
+            sid.mkdir(parents=True)
+            for suffix in ("ABCDEF", "222222"):
+                (sid / f"$I{suffix}").write_bytes(index_file(f"C:\\{suffix}", 1))
+            (sid / "$RABCDEF").write_bytes(b"x")
+            outside = volume / "_deleted_mft"
+            outside.mkdir()
+            (outside / "12-$R222222").write_bytes(b"y")
+            rows = {r.details["recycle_id"]: r.details for r in collect_recycle_bin_artifacts(selected)}
+            self.assertEqual(set(rows), {"ABCDEF", "222222"})
+            self.assertEqual((rows["ABCDEF"]["sid_hint"], rows["ABCDEF"]["paired_payload_path"]), (USER, str((sid / "$RABCDEF").resolve())))
+            self.assertEqual(rows["222222"]["paired_payload_path"], "")
+
     def test_recycle_bin_without_payload_notes_limitation(self) -> None:
         with tempfile.TemporaryDirectory() as tmp_dir:
             root = Path(tmp_dir)
