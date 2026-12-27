@@ -11,7 +11,8 @@ from pathlib import Path
 from typing import BinaryIO
 
 from ....core import collection_index
-from ..loaders import load_rows
+from ..._export_rows import export_text_encoding
+from ..loaders import export_text, load_rows
 
 
 class _SourcePath(type(Path())):  # type: ignore[misc]
@@ -72,10 +73,11 @@ class _ExportSnapshot:
         # WHY: A run-scoped evidence path can cache its resolved target even after the link changes.
         self.target = Path(path).resolve()
         with _open_export(path, self.target) as (stream, self.version):
+            self.read_errors: list[str] = []
+            self.encoding = export_text_encoding(stream)
+            stream.seek(0)
             reader = _HashingReader(stream)
-            newline = "" if path.suffix.lower() == ".csv" else None
-            with io.TextIOWrapper(io.BufferedReader(reader), encoding="utf-8-sig", errors="replace", newline=newline) as text:
-                self.read_errors: list[str] = []
+            with export_text(io.BufferedReader(reader), path, self.encoding, self.read_errors) as text:
                 self.rows = load_rows(path, stream=text, errors=self.read_errors)
                 # WHY: rows of an export that breaks half-way must still cite the digest of the whole evidence file.
                 for _chunk in iter(lambda: text.buffer.read(1024 * 1024), b""):

@@ -23,6 +23,7 @@ from collections.abc import Iterable, Mapping, Sequence
 from pathlib import Path, PureWindowsPath
 from unittest import mock
 
+from rapidtriage.artifacts._export_rows import export_text_encoding
 from rapidtriage.artifacts._shared import optional_text
 from rapidtriage.artifacts.mobile import collector, vendor
 from rapidtriage.artifacts.mobile.collector.provider import MobileExportProvider
@@ -76,6 +77,8 @@ def old_collect_mobile_export(path: Path, *, hint: Path | None = None, source_to
     source_hashes = compute_hashes(path)
     source_tool = source_tool or detect_source_tool(hint_path)
     rows = load_rows(path)
+    with path.open("rb") as stream:
+        source_encoding = export_text_encoding(stream)
     source_format = source_format_for(path)
     vendor_manifest_profile = build_vendor_export_manifest_profile(
         path,
@@ -158,6 +161,7 @@ def old_collect_mobile_export(path: Path, *, hint: Path | None = None, source_to
                 "timestamp": "",
                 "row_count": emitted,
                 "input_row_count": len(rows),
+                "source_encoding": source_encoding,
                 "artifact_types": sorted(detected_types),
                 "coverage_status": "vendor-export-import",
                 "commercial_grade_ready": False,

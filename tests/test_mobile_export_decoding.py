@@ -288,6 +288,24 @@ class ExportLoadingTests(_Temp):
         path = self.write("sms.csv", "\ufeffsender,text\r\na,\"one, \"\"two\"\"\r\nthree\"\r\n ,\r\nb,last\r\n")
         self.assertEqual(loaders.load_rows(path), [{"sender": "a", "text": 'one, "two"\r\nthree'}, {"sender": "b", "text": "last"}])
 
+    def test_export_saved_in_cp949_or_utf16_keeps_its_text(self) -> None:
+        """Excel writes "CSV" in the ANSI code page (cp949 in Korea) and "Unicode text" in UTF-16 with a byte order mark;
+        undecodable bytes are U+FFFD only when no encoding fits, and the source row says so."""
+        body = "Timestamp,Sender,Recipient,Message\r\n2024-01-01 10:00:00+09:00,+821011112222,+821033334444,세시에 보자\r\n"
+        for encoding, data, read_errors in (
+            ("cp949", body.encode("cp949"), 0),
+            ("utf-16", body.encode("utf-16"), 0),
+            ("", body.encode("utf-8").replace("세".encode(), b"\xff\xfe\x80"), 1),
+        ):
+            with self.subTest(encoding=encoding or "none fits"):
+                path = self.write("sms/messages.csv", data)
+                rows = list(collect_mobile_export(path))
+                messages = [r.details["message_text"] for r in rows if r.artifact_type == "mobile-message"]
+                (source,) = (r.details for r in rows if r.artifact_type == "mobile-export-source")
+                self.assertEqual(messages, ["세시에 보자" if not read_errors else "\ufffd\ufffd\ufffd시에 보자"])
+                self.assertEqual((source["source_encoding"], len(source.get("source_read_errors", []))), (encoding, read_errors))
+                self.assertEqual(source["coverage_status"], "partial" if read_errors else "vendor-export-import")
+
     def test_cells_beyond_the_csv_header_are_kept(self) -> None:
         """Python ``csv.DictReader`` hands surplus cells over as a list; a row of blank cells before one raised
         AttributeError and ended the export."""

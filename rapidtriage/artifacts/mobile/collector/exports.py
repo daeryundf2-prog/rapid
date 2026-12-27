@@ -146,6 +146,7 @@ def collect_mobile_export(path: Path, *, hint: Path | None = None, source_tool: 
                 "timestamp": "",
                 "row_count": emitted,
                 "input_row_count": len(rows),
+                "source_encoding": snapshot.encoding,
                 "artifact_types": sorted(detected_types),
                 # WHY: rows left after the per-source cap are evidence this artifact set does not cover.
                 "coverage_status": "partial" if snapshot.read_errors or rows_after_cap else "vendor-export-import",

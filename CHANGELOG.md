@@ -1106,6 +1106,10 @@
   and the file list counts the folder as unread (`directory-unreadable`) as a first run does.
 - `rapidtriage bundle` into the folder of a finished bundle keeps that bundle until the new one is complete: a
   rebuild that fails part way (full disk) leaves the earlier bundle as it was, and its folder still verifies.
+- A mobile export (Cellebrite, Oxygen and other CSV or JSON reports) saved in cp949 or UTF-16 keeps its message text:
+  the encoding is found as for the other exports (UTF-16 by its mark, UTF-8, then cp949) and named in
+  `source_encoding` of the source row. A file that fits none of them is read with U+FFFD and says so in
+  `source_read_errors`; before, both were read as UTF-8 without a word, and UTF-16 split one message into several.
 - A photo whose GPS time is damaged (an hour of 4294967295) no longer stops the photo collection: its GPS time is
   left unread (`gps-timestamp-unreadable` in `parse_notes`) and the photos after it are read. A file that a media
   reader still cannot take is named with its error in the collection notes, and the next file is read.

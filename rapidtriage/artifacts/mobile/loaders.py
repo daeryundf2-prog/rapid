@@ -1,13 +1,15 @@
 from __future__ import annotations
 
 import csv
+import io
 import json
 from collections.abc import Iterable, Mapping
 from contextlib import nullcontext
 from pathlib import Path
-from typing import TextIO
+from typing import BinaryIO, TextIO
 
 from ...core.evidence_json import evidence_json
+from .._export_rows import export_text_encoding
 from .._json_prefix import CUT_MARK, json_until_break
 from .._shared import CSV_EXTRA_FIELDS_KEY, JSON_READ_ERRORS
 from .detect import (
@@ -24,15 +26,34 @@ TELEGRAM_CHAT_TYPES = (
 )
 
 
+def export_text(binary: BinaryIO, path: Path, encoding: str, errors: list[str]) -> io.TextIOWrapper:
+    """Text of an export read in ``encoding`` (see :func:`export_text_encoding`).
+
+    ``""`` (neither UTF-16, UTF-8 nor cp949) reads UTF-8 with U+FFFD for the bytes that do not decode, and says so in ``errors``.
+    """
+    if not encoding:
+        errors.append("text encoding is neither UTF-8, UTF-16 nor cp949: bytes that do not decode as UTF-8 are shown as U+FFFD")
+    return io.TextIOWrapper(
+        binary,
+        encoding=encoding or "utf-8-sig",
+        errors="strict" if encoding else "replace",
+        newline="" if path.suffix.lower() == ".csv" else None,
+    )
+
+
 def load_rows(path: Path, *, stream: TextIO | None = None, errors: list[str] | None = None) -> list[Mapping[str, object]]:
     """Rows of an export; one that breaks keeps the whole records before the break, and the reason goes to ``errors``."""
     errors = [] if errors is None else errors
     suffix = path.suffix.lower()
     rows: list[Mapping[str, object]] = []
     try:
-        source = nullcontext(stream) if stream is not None else path.open(
-            "r", encoding="utf-8-sig", errors="replace", newline="" if suffix == ".csv" else None,
-        )
+        if stream is not None:
+            source = nullcontext(stream)
+        else:
+            binary = path.open("rb")
+            encoding = export_text_encoding(binary)
+            binary.seek(0)
+            source = export_text(binary, path, encoding, errors)
         with source as handle:
             if suffix == ".csv":
                 for row in csv.DictReader(handle, restkey=CSV_EXTRA_FIELDS_KEY):
