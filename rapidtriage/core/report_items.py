@@ -42,6 +42,7 @@ _TITLE_KEYS = (
 _EXCERPT_KEYS = ("body_preview", "body_excerpt", "preview", "message_text")
 _ALWAYS_SHOWN = frozenset({"attachment", "person", "person_sender", "person_recipient"})
 _BARE_TIME = "시각"
+_RUN_SLOTS = {"unreadable": "(읽지 못한 실행 시각)", "empty": "(빈 칸)"}
 _TIME_KINDS = {
     "sent": "보낸 시각",
     "received": "받은 시각",
@@ -81,6 +82,8 @@ class ReportItem:
     recovered_record: bool = False
     activity_unknown: bool = False
     size: object = None
+    # What the copy lacks: ``(label, sentence)`` when the extraction could not copy the file in full.
+    incomplete: tuple[str, str] = ("", "")
     details: list[tuple[str, str]] = field(default_factory=list)
     excerpt: str = ""
     picture: bytes | None = None
@@ -163,6 +166,7 @@ def _item(entry: Mapping[str, object], display: EvidenceDisplay, cache: dict[str
         recorded = comparison_text(event_text(entry.get("summary")))
         if not item.details and recorded and recorded != item.title:
             item.details.append(("내용", markdown_text(_shortened(recorded, VALUE_LIMIT))))
+    _mark_incomplete_copy(item, evidence, row if command in ("files", "docs") else {}, record=command not in ("files", "docs") or bool(item_path))
     if located and located.recovered and not item.deleted:
         item.deleted = True
         item.state = "삭제된 파일에서 복구한 사본 안의 기록"
@@ -173,6 +177,17 @@ def _item(entry: Mapping[str, object], display: EvidenceDisplay, cache: dict[str
     if pictures and Path(stored).suffix.lower() in PICTURE_SUFFIXES and not item_path:
         item.picture = report_picture(Path(stored), PICTURE_SIZE)
     return item
+
+
+def _mark_incomplete_copy(item: ReportItem, evidence: Mapping[str, object], file_row: Mapping[str, object], *, record: bool) -> None:
+    incomplete = mapping(evidence.get("incomplete_copy") or recorded_incomplete_copy(file_row).get("incomplete_copy"))
+    if incomplete:
+        original_size = size_text(incomplete.get("original_size")) or "기록 없음"
+        item.incomplete = (
+            "기록이 든 파일의 원본 목록 크기" if record else "원본 목록 크기",
+            f"{original_size}. 내용을 끝까지 꺼내지 못해 사본의 크기와 해시는 원본의 값이 아닙니다."
+            + (" 이 파일에 있던 다른 기록이 빠졌을 수 있습니다." if record else ""),
+        )
 
 
 def _mark_folder_copy_time(item: ReportItem, row: Mapping[str, object]) -> None:
@@ -229,10 +244,6 @@ def _fill_file(item: ReportItem, row: Mapping[str, object], evidence: Mapping[st
         item.state = markdown_text(f"삭제된 파일이며 복구한 사본을 분석했습니다. {limits}".strip())
     elif row.get("is_deleted") is False:
         item.state = "삭제되지 않은 파일"
-    incomplete = mapping(evidence.get("incomplete_copy") or recorded_incomplete_copy(row).get("incomplete_copy"))
-    if incomplete:
-        original_size = size_text(incomplete.get("original_size")) or "기록 없음"
-        item.details.append(("원본 목록 크기", f"{original_size}. 내용을 끝까지 꺼내지 못해 사본의 크기와 해시는 원본의 값이 아닙니다."))
     _fill_file_time(item, row, evidence)
     zone = row.get("fs_timezone") or evidence.get("original_modified_at_timezone")
     item.details += [(name, time_cell(row[key], zone)) for key, name in _FILE_TIMES if row.get(key)]
@@ -292,7 +303,12 @@ def _fill_record(item: ReportItem, row: Mapping[str, object], command: str, disp
                 item.time, item.time_label, item.time_zone = value, shown, zone
                 continue
             values = value if isinstance(value, list) else [value]
-            cell = LINE_BREAK.join(time_cell(moment, zone) for moment in values[:8])
+            # WHY: the place in this list is the slot of the file: without a word for a slot that holds no time, the first
+            # time shown reads as the last run.
+            slots = fields.get("last_run_time_slot_status") if name == "last_run_times" else None
+            blanks = [_RUN_SLOTS.get(str(slot), "") for slot in slots] if isinstance(slots, list) else []
+            cells = (time_cell(moment, zone) or (blanks[at] if at < len(blanks) else "") for at, moment in enumerate(values[:8]))
+            cell = LINE_BREAK.join(shown_time for shown_time in cells if shown_time)
         else:
             shown = str(column["label"])
             cell = _value_cell(value, column, display, subject)

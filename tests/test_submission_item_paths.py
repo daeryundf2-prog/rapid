@@ -5,15 +5,18 @@ from __future__ import annotations
 import datetime as dt
 import hashlib
 import json
+import re
 import tempfile
 import unittest
 import zipfile
 from pathlib import Path
 from unittest.mock import patch
 
+from rapidtriage.artifacts.windows.eventlog import constants as eventlog_constants
 from rapidtriage.core.case import source_row_sha256
 from rapidtriage.core.case_report import build_case_report_markdown
 from rapidtriage.core.hash_cache import hash_stream
+from rapidtriage.core.report_number_check import check_report_numbers
 from rapidtriage.core.run_summary_file import recorded_path_here
 from rapidtriage.core.schema_validation import load_schema, validate
 from rapidtriage.core.silent_failure import (
@@ -147,6 +150,67 @@ class HeldItemTests(unittest.TestCase):
         self.assertIn("10바이트. 내용을 끝까지 꺼내지 못해", report)
         whole = self.file_manifest("note.txt", is_deleted=False, recovery={"deletion_state": "allocated"})
         self.assertNotIn("incomplete_copy", whole["items"][0]["evidence"])
+
+    def test_every_report_says_beside_the_hash_that_the_copy_is_not_whole(self) -> None:
+        cut = self.root / "Security.evtx"
+        cut.write_bytes(b"ElfFile")
+        archive = self.root / "set.zip"
+        with zipfile.ZipFile(archive, "w") as packed:
+            packed.writestr("memo.txt", b"memo")
+        recovery = {"listing_size": 69632, "content_status": "size-mismatch"}
+        listed = [{"path": str(path), "name": path.name, "recovery": recovery} for path in (cut, archive)]
+        (self.root / "rapidtriage-files.json").write_text(json.dumps({"command": "files", "candidates": listed}), encoding="utf-8")
+        record = {"artifact_type": "eventlog-event", "path": str(cut), "details": {"source_path": str(cut), "event_id": "4624"}}
+        member = {"path": f"{archive}::memo.txt", "size": 4}
+        for command, key, path, row in (
+            ("files", "candidates", str(cut), listed[0]),
+            ("artifacts", "artifacts", str(cut), record),
+            ("docs", "candidates", member["path"], member),
+        ):
+            source = self.root / f"cited-{command}.json"
+            source.write_text(json.dumps({"command": command, "kind": "eventlog", key: [row]}), encoding="utf-8")
+            reference = {"command": command, "file": str(source), "pointer": f"/{key}/0", "row_sha256": source_row_sha256(row)}
+            bookmark = {"bookmark_id": "B-1", "snapshot": {"path": path}, "review": {"include_in_report": True}, "reference": reference}
+            manifest = build_submission_manifest({"bookmarks": [bookmark]}, allowed_roots=[self.root])
+            for template in ("hash-only", "executive-summary", "legal-handoff"):
+                with self.subTest(command=command, template=template):
+                    report = build_case_report_markdown(
+                        run_summary={}, case_payload={}, submission_manifest=manifest, metadata={"template": template}
+                    )
+                    warned = [line for line in report.splitlines() if "원본 목록 크기" in line and "69,632바이트" in line]
+                    self.assertEqual(len(warned), 1 if template == "hash-only" else 2)
+                    self.assertIn("SHA-256", warned[-1])
+                    self.assertIn("1건은 증거에서 끝까지 꺼내지 못한 파일의 것입니다", report)
+                    self.assertNotEqual(check_report_numbers(report, {"manifest": manifest, "case": {}, "run_summary": {}})["verdict"], "failed")
+
+    def record_report(self, artifact_type: str, **details: object) -> str:
+        path = self.root / "source.bin"
+        path.write_bytes(b"x")
+        manifest = self.manifest(str(path), {"artifact_type": artifact_type, "path": str(path), "details": {"source_path": str(path), **details}})
+        return build_case_report_markdown(run_summary={}, case_payload={}, submission_manifest=manifest)
+
+    def test_a_prefetch_slot_without_a_time_is_named_in_its_place(self) -> None:
+        report = self.record_report(
+            "prefetch-file", executable_hint="A.EXE", last_run_at="", last_run_times=["", "2025-01-02T03:04:05+00:00", ""],
+            last_run_time_slot_status=["unreadable", "decoded", "empty"],
+        )
+        (cell,) = [line for line in report.splitlines() if line.startswith("| 실행 시각 목록")]
+        self.assertRegex(cell, r"\| \(읽지 못한 실행 시각\)<br>2025-01-02 12:04:05 [^<]*<br>\(빈 칸\) \|$")
+
+    def test_session_and_record_states_are_korean(self) -> None:
+        source = Path(__file__).parents[1] / "rapidtriage" / "artifacts" / "windows" / "eventlog"
+        states = set(re.findall(r'"((?:activity-unknown|recovery-candidates|open-or|logoff-without)[a-z-]*)"', (source / "logon_sessions.py").read_text(encoding="utf-8")))
+        self.assertEqual(len(states), 4)
+        for state in (*states, "closed"):
+            with self.subTest(state=state):
+                report = self.record_report("eventlog-logon-session", session_status=state, user_name="kim")
+                self.assertIn("| 세션 상태 |", report)
+                self.assertNotIn(state, report)
+        for state in (value for name, value in vars(eventlog_constants).items() if name.startswith("EVTX_RECORD_STATE_")):
+            with self.subTest(state=state):
+                report = self.record_report("eventlog-record-candidate", evtx_record_state=state, record_id="7")
+                self.assertIn("| 레코드 상태 |", report)
+                self.assertNotIn(f"| {state} |", report)
 
     def test_file_that_grows_while_it_is_hashed_is_not_submitted(self) -> None:
         path = self.root / "live.log"

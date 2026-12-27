@@ -211,6 +211,12 @@ families:
     label: 규칙(이벤트)
   - key: evtx_record_state
     label: 레코드 상태
+    value_labels:
+      live: 활성
+      slack-recovered: 슬랙 영역에서 복구
+      inactive-chunk: 비활성 청크
+      chunk-activity-unknown: 활성 여부 미상
+      outside-chunk: 청크 밖에서 복구
   - key: evtx_record_id_position
     label: 레코드 번호 위치
   - key: duplicate_of_live_record
@@ -456,6 +462,12 @@ families:
     - detail
   - key: evtx_record_state
     label: 레코드 상태
+    value_labels:
+      live: 활성
+      slack-recovered: 슬랙 영역에서 복구
+      inactive-chunk: 비활성 청크
+      chunk-activity-unknown: 활성 여부 미상
+      outside-chunk: 청크 밖에서 복구
   - key: evtx_record_id_position
     label: 레코드 번호 위치
   - key: duplicate_of_live_record
@@ -503,6 +515,12 @@ families:
     format: number
   - key: session_status
     label: 세션 상태
+    value_labels:
+      closed: 로그온과 로그오프 확인
+      open-or-not-observed: 로그오프 기록 없음(진행 중이거나 기록이 빠짐)
+      logoff-without-observed-logon: 로그온 기록 없이 로그오프만 있음
+      recovery-candidates-only: 복구한 후보 기록만 있음
+      activity-unknown-records-only: 활성 여부를 확인하지 못한 기록만 있음
   aux_columns:
   - key: event_ids
     label: 관련 이벤트 ID
@@ -534,6 +552,12 @@ families:
     format: mono
   - key: evtx_record_state
     label: 레코드 상태
+    value_labels:
+      live: 활성
+      slack-recovered: 슬랙 영역에서 복구
+      inactive-chunk: 비활성 청크
+      chunk-activity-unknown: 활성 여부 미상
+      outside-chunk: 청크 밖에서 복구
   - key: evtx_record_id_position
     label: 레코드 번호 위치
   - key: duplicate_of_live_record

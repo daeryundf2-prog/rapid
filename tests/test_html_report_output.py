@@ -22,7 +22,7 @@ class ExpertReportHtmlTests(unittest.TestCase):
             {"review": {"status": "needs-review"}},
         ])
         self.assertNotIn("검토 완료 항목 수: 2", html)
-        self.assertRegex(html, r"검토 항목 수</th><td[^>]*>2건</td>")
+        self.assertRegex(html, r"북마크한 항목 수</th><td[^>]*>2건</td>")
 
     def test_all_selected_items_appear_after_fifty(self) -> None:
         items = [{"bookmark_id": f"B{i}", "evidence": {"name": f"선택 항목 {i}.txt", "path": f"/e/{i}.txt"}} for i in range(1, 52)]

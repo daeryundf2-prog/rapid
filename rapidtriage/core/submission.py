@@ -429,6 +429,11 @@ def recorded_file_times(reference: Mapping[str, object], source_path: Path, cach
             # WHY: core/files.py fills fs_* of a copy only from an image listing (fls/MFT); a
             # filesystem-origin row took them from the original's own stat timestamp.
             original_origin = "filesystem" if subject == "original-filesystem" else "listing"
+    elif row is not None and isinstance(row_path, str):
+        # An item inside another file (a member of a ZIP, a mail): only the loss of the file that holds it bears on the item.
+        holder = _file_row_beside(reference, row_path.partition(ARCHIVED_SOURCE_SEPARATOR)[0], cache)
+        if holder is not None and Path(str(holder["path"])).name == source_path.name:
+            deletion = recorded_incomplete_copy(holder)
     return {
         "modified_at_subject": subject,
         "modified_at_label": MODIFIED_AT_LABELS[subject],
