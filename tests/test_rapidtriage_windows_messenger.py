@@ -568,6 +568,26 @@ class HostileInputRegressionTests(unittest.TestCase):
             self.assertIn("later file message", texts)
             self.assertEqual(by_app(rows, "slack", "chat-parse-error"), [])
 
+    def test_an_unreadable_log_does_not_hide_its_neighbours(self) -> None:
+        with tempfile.TemporaryDirectory() as temp:
+            root = Path(temp)
+            store = root.joinpath("Users", "u", *fx.ROAMING, "Slack", "IndexedDB", "test.leveldb")
+            for n in (1, 2, 3):
+                message = json.dumps({"user": "U", "text": str(n), "id": str(n)}).encode()
+                fx.write(store / f"{n}.log", fx.leveldb_log([fx.write_batch(n, [(b"k", message)])]))
+            original = Path.open
+
+            def open_file(path, *args, **kwargs):
+                if path == store / "2.log":
+                    raise PermissionError("synthetic denial")
+                return original(path, *args, **kwargs)
+
+            with mock.patch.object(Path, "open", open_file):
+                rows = collect(root)
+            self.assertEqual([details(r)["message_text"] for r in by_app(rows, "slack", "chat-message")], ["1", "3"])
+            errors = by_app(rows, "slack", "chat-parse-error")
+            self.assertEqual([(r["path"], details(r)["error_type"]) for r in errors], [(str(store / "2.log"), "PermissionError")])
+
     def test_m5_a_failing_file_is_isolated_per_file(self) -> None:
         with tempfile.TemporaryDirectory() as temp:
             root = Path(temp)

@@ -189,18 +189,19 @@ class AppRun:
             )
         )
 
-    def read_bounded(self, path: Path) -> bytes | None:
+    def read_bounded(self, path: Path, source_format: str) -> bytes | None:
         try:
             size = path.stat().st_size
-        except OSError:
+            to_read = min(size, self.limits.max_file_bytes)
+            if size > self.limits.max_file_bytes:
+                self.cap("file-byte-cap")
+            if not self.can_read(to_read):
+                return None
+            with path.open("rb") as handle:
+                data = handle.read(to_read)
+        except OSError as exc:
+            self.parse_error(path, source_format, exc, reason_ko="이 파일을 읽지 못했습니다. 나머지 파일은 계속 처리합니다.")
             return None
-        to_read = min(size, self.limits.max_file_bytes)
-        if size > self.limits.max_file_bytes:
-            self.cap("file-byte-cap")
-        if not self.can_read(to_read):
-            return None
-        with path.open("rb") as handle:
-            data = handle.read(to_read)
         self.bytes_read += len(data)
         return data
 

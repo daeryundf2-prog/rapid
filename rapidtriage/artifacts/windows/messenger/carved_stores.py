@@ -57,11 +57,11 @@ def read_leveldb_store(run: AppRun, directory: Path) -> None:
 def _read_files(run: AppRun, files: list[Path], store_entry: dict[str, object], values: BinaryIO,
                 deleted_keys: dict[bytes, int]) -> None:
     for file_index, path in enumerate(files):
-        data = run.read_bounded(path)
+        source_format = "leveldb-log" if path.suffix.lower() == ".log" else "leveldb-table"
+        data = run.read_bounded(path, source_format)
         if data is None:
             continue
         stats = ReadStats()
-        source_format = "leveldb-log" if path.suffix.lower() == ".log" else "leveldb-table"
         try:
             _leveldb_file(run, file_index, source_format, data, stats, deleted_keys, values)
         except LevelDBError as exc:
@@ -148,7 +148,7 @@ def read_cache_store(run: AppRun, directory: Path) -> None:
         files = files[: run.limits.max_store_files]
     run.stores.append({"path": str(directory), "kind": "chromium-cache", "files": len(files), "status": "read"})
     for path in files:
-        data = run.read_bounded(path)
+        data = run.read_bounded(path, "chromium-cache")
         if not data:
             continue
         try:

@@ -130,7 +130,7 @@ def read_zoom_chat_logs(run: AppRun, directory: Path) -> None:
         if path.name.lower() in ("meeting_saved_chat.txt", "chat.txt")
     ][: run.limits.max_store_files]
     for path in logs:
-        data = run.read_bounded(path)
+        data = run.read_bounded(path, "text-log")
         if data is None:
             continue
         text = data.decode("utf-8-sig", errors="replace")
