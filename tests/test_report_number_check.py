@@ -44,7 +44,7 @@ class ReportNumberCheckTest(unittest.TestCase):
         self.assertGreaterEqual(len(check_report_numbers(report(), RECORDS)["bound"]), 6)
 
     def test_an_edited_count_or_size_fails_and_names_the_record(self):
-        edited = report().replace("| 북마크한 항목 수 | 3건 |", "| 북마크한 항목 수 | 4건 |").replace(
+        edited = report().replace("| 표시한 항목 수(북마크·판정·보고서 포함) | 3건 |", "| 표시한 항목 수(북마크·판정·보고서 포함) | 4건 |").replace(
             "| 크기 | 2.3 KB (2,400바이트) |", "| 크기 | 2.4 KB (2,500바이트) |")
         result = check_report_numbers(edited, RECORDS)
         self.assertEqual(result["verdict"], "failed")
@@ -74,7 +74,7 @@ class ReportNumberCheckTest(unittest.TestCase):
     def test_the_findings_do_not_call_unreviewed_bookmarks_reviewed(self):
         markdown = build_case_report_markdown(run_summary=RUN, case_payload=CASE, metadata={},
                                               submission_manifest={**MANIFEST, "items": MANIFEST["items"][:1]})
-        self.assertIn("북마크한 3건 가운데 1건을 보고서에 담았습니다", markdown)
+        self.assertIn("북마크하거나 판정을 남긴 3건 가운데 1건을 보고서에 담았습니다", markdown)
         self.assertNotIn("검토한 3건", markdown)
 
     def test_sizes_swapped_in_the_hash_list_fail(self):
@@ -107,7 +107,7 @@ class ReportNumberCheckTest(unittest.TestCase):
 
     def test_a_space_before_the_unit_does_not_take_a_field_out_of_the_check(self):
         for before, spaced, wrong in (
-            ("| 북마크한 항목 수 | 3건 |", "| 북마크한 항목 수 | 3 건 |", "| 북마크한 항목 수 | 4 건 |"),
+            ("| 표시한 항목 수(북마크·판정·보고서 포함) | 3건 |", "| 표시한 항목 수(북마크·판정·보고서 포함) | 3 건 |", "| 표시한 항목 수(북마크·판정·보고서 포함) | 4 건 |"),
             ("| 크기 | 600바이트 |", "| 크기 | 600 바이트 |", "| 크기 | 601 바이트 |"),
         ):
             with self.subTest(before=before):
@@ -116,7 +116,7 @@ class ReportNumberCheckTest(unittest.TestCase):
                 self.assertEqual(check_report_numbers(report().replace(before, wrong), RECORDS)["verdict"], "failed")
 
     def test_a_field_without_a_number_is_told(self):
-        result = check_report_numbers(report().replace("| 북마크한 항목 수 | 3건 |", "| 북마크한 항목 수 | 세 건 |"), RECORDS)
+        result = check_report_numbers(report().replace("| 표시한 항목 수(북마크·판정·보고서 포함) | 3건 |", "| 표시한 항목 수(북마크·판정·보고서 포함) | 세 건 |"), RECORDS)
         self.assertEqual((result["verdict"], len(result["problems"])), ("incomplete", 1))
 
     def test_a_size_whose_citation_is_gone_is_not_confirmed(self):

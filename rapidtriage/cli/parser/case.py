@@ -333,7 +333,7 @@ def register_case_report_commands(sub: argparse._SubParsersAction) -> None:
         ),
     )
     report_numbers.add_argument("report", help="보고서 Markdown(rapidtriage-case-report.md)")
-    report_numbers.add_argument("--case", help="보고서를 만든 사건 JSON(rapidtriage-case.json)")
+    report_numbers.add_argument("--case", help="보고서를 만든 검토 기록 JSON(rapidtriage-review-records.json)")
     report_numbers.add_argument("--manifest", help="제출 해시 목록 JSON(rapidtriage-submission-manifest.json)")
     report_numbers.add_argument("--run-summary", help="실행 요약 JSON(rapidtriage-run-summary.json)")
     report_numbers.add_argument("--json", action="store_true", help="결과를 JSON으로 출력")

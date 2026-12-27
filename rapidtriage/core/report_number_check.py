@@ -8,7 +8,7 @@ listed for a person instead of being trusted. No autoresearcher code is copied.
 Two kinds of numbers:
 
 * **Bound fields** are the count and size lines the report generator writes from
-  the records: the rows ``| 북마크한 항목 수 | N건 |``, the size row of an item, tied to
+  the records: the rows ``| 보고서 포함 항목 수 | N건 |``, the size row of an item, tied to
   the manifest by the citation of the same table, and the size in a row of the file
   hash list, tied by the citation in that row. Reports made before that layout
   (``- 검토 항목 수: N``, ``- 크기: N바이트`` of evidence ``5.i``) are read too.
@@ -43,6 +43,7 @@ from .report_markdown import LINE_BREAK
 
 # WHY: the report labels are the ones report_sections.py writes from these source records; the list form is in delivered reports.
 BOUND_FIELDS: dict[str, tuple[str, tuple[str, ...]]] = {
+    "표시한 항목 수(북마크·판정·보고서 포함)": ("case", ("summary", "bookmark_count")),
     "북마크한 항목 수": ("case", ("summary", "bookmark_count")),
     "검토 항목 수": ("case", ("summary", "bookmark_count")),
     "검토 완료 항목 수": ("case", ("summary", "bookmark_count")),

@@ -62,8 +62,10 @@ CASE_REPORT_EXPORTS = {
     "pdf": "rapidtriage-case-report.pdf",
     "manifest": "rapidtriage-case-report.exports.json",
 }
+# WHY: the marks of the console are in the case DB, which goes on changing; this is what the report was made from.
+REVIEW_RECORDS_NAME = "rapidtriage-review-records.json"
 RUN_FOLDER_FILES = (
-    ("rapidtriage-case.json", "검토·북마크 기록"),
+    (REVIEW_RECORDS_NAME, "이 보고서를 만들 때 읽은 검토·북마크 기록"),
     ("rapidtriage-submission-manifest.json", "제출 증거 해시 목록"),
     ("rapidtriage-submission-manifest.audit.json", "제출 증거 해시 목록을 만든 기록"),
     ("rapidtriage-run-report.md", "자동 분석 보고서"),
@@ -240,7 +242,7 @@ class _CaseReport:
         if not self.items:
             return ["보고서에 넣기로 표시한 항목이 없습니다.", "", *skipped_items(self.manifest)]
         count = mapping(self.case.get("summary")).get("bookmark_count")
-        chosen = f"북마크한 {count:,}건 가운데 " if isinstance(count, int) and count > len(self.items) else ""
+        chosen = f"북마크하거나 판정을 남긴 {count:,}건 가운데 " if isinstance(count, int) and count > len(self.items) else ""
         intro = f"{chosen or '보고서에 넣기로 한 항목은 '}{len(self.items):,}건{'을 보고서에 담았습니다' if chosen else '입니다'}. 시각은 한국 표준시(KST)로 적고 UTC를 함께 적었습니다."
         detail = {"executive-summary": "brief", "technical-appendix": "technical"}.get(self.template, "full")
         blocks, pictures = item_blocks(self.items, number, detail=detail)

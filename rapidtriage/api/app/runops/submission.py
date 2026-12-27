@@ -15,7 +15,11 @@ from ....core.case_db.case_memory import case_memory_markdown, case_memory_repor
 from ....core.case_db.intake import CaseIntake
 from ....core.case_db.reading import CaseDatabaseUnreadableError
 from ....core.case_db.run_locator import canonical_run_case
-from ....core.case_report import build_case_report_markdown, case_report_export_paths
+from ....core.case_report import (
+    REVIEW_RECORDS_NAME,
+    build_case_report_markdown,
+    case_report_export_paths,
+)
 from ....core.jobs import RunJobStore
 from ....core.moved_run import evidence_locator
 from ....core.report_run_record import load_run_audit
@@ -176,6 +180,7 @@ def build_run_case_report(
         include_all=request.include_all,
         max_items=request.max_items,
     )
+    write_json_file(manifest_path.with_name(REVIEW_RECORDS_NAME), case_payload)
     missing = missing_submission_message(manifest)
     if missing:
         raise HTTPException(status_code=409, detail=missing)
@@ -264,5 +269,6 @@ def write_case_report_audit(
             ("case-report-docx", exports["docx"]),
             ("case-report-pdf", exports["pdf"]),
             ("case-report-export-manifest", exports["manifest"]),
+            ("review-records", manifest_path.with_name(REVIEW_RECORDS_NAME)),
         ],
     )

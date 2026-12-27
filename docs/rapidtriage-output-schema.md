@@ -273,7 +273,7 @@ Rows are skipped when the source path is unavailable, missing, outside the run e
 
 ## `case-report` exports
 
-The web API can generate `rapidtriage-case-report.md`, `rapidtriage-case-report.html`, `rapidtriage-case-report.docx`, `rapidtriage-case-report.pdf`, and `rapidtriage-case-report.exports.json` from `rapidtriage-case.json` and `rapidtriage-submission-manifest.json`.
+The web API can generate `rapidtriage-case-report.md`, `rapidtriage-case-report.html`, `rapidtriage-case-report.docx`, `rapidtriage-case-report.pdf`, and `rapidtriage-case-report.exports.json` from the review marks of the run (`rapidtriage-case.json` and `rapidtriage-case.db`) and `rapidtriage-submission-manifest.json`. The marks as the report read them are kept in `rapidtriage-review-records.json`.
 
 The report draft includes:
 
