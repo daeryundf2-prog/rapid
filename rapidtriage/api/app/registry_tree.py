@@ -579,7 +579,9 @@ def read_key_values(
         if key is None:
             return [], 0, "하이브 파일에서 이 키를 다시 찾지 못했습니다(셀 오프셋·경로 불일치)"
         values = hive.values(key)
-        return [_value_entry(hive, value) for value in values[:limit]], len(values), None
+        declared = int(key.value_count or 0)
+        problem = f"선언된 값 {declared:,}개 중 {len(values):,}개의 값 레코드를 읽었습니다." if len(values) < declared else None
+        return [_value_entry(hive, value) for value in values[:limit]], declared, problem
 
 
 def collected_value_names(

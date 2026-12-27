@@ -373,6 +373,23 @@ class ExplorersApiTests(unittest.TestCase):
         multi = self.get("/registry-values", hive=hive["id"], key=r"HKLM\SYSTEM\ControlSet001\Services\Tcpip")
         self.assertEqual((multi["values"][0]["decoded_kind"], multi["values"][0]["decoded"]), ("list", ["a", "b"]))
 
+    def test_unreadable_value_list_is_not_an_empty_key(self) -> None:
+        hive_id = self.hive()["id"]
+        key_path = r"HKLM\SYSTEM\Select"
+        hive = NativeRegistryHive.from_bytes(self.hive_bytes)
+        key = hive.open_key("Select")
+        for missing in (1, 2):
+            data = bytearray(self.hive_bytes)
+            for index in range(missing):
+                offset = 4096 + key.value_list_offset + 4 + index * 4
+                data[offset:offset + 4] = b"\xff" * 4
+            self.hive_path.write_bytes(data)
+            result = self.get("/registry-values", hive=hive_id, key=key_path)
+            self.assertEqual((result["values_status"], result["value_total"]), ("partial", 2))
+            self.assertEqual([(v["name"], v["decoded"]) for v in result["values"] if v["decoded"] is not None],
+                             [("LastKnownGood", 2)] if missing == 1 else [])
+            self.assertIn(f"{2 - missing}개", result["reason"])
+
     def test_registry_values_fall_back_to_names_without_the_hive_file(self) -> None:
         hive = self.hive()
         self.hive_path.unlink()

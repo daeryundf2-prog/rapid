@@ -176,7 +176,7 @@ export interface RegistryValues {
   key: RegistryKey;
   values: RegistryValue[];
   value_total: number;
-  values_status: "parsed" | "names-only";
+  values_status: "parsed" | "names-only" | "partial";
   reason?: string;
   citation: {
     text: string;
