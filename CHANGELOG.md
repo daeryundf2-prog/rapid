@@ -1270,6 +1270,9 @@
 - Volatility 2 `netscan`: an IPv6 endpoint written without brackets (`:::0` of every TCPv6 listener,
   `::1:5357` of a loopback connection) is read as `[host]:port`, so these rows are no longer flagged
   `external-network-connection`.
+- Volatility process start and exit times (`CreateTime`/`ExitTime`, Volatility 2 `Start`/`Exit` and
+  `Time created`/`Time exited`) and socket creation times (`Created`) are read into `created_at` and
+  `exited_at` in UTC and appear in the timeline, instead of staying only in the original row (`raw`).
 - What is not known is no longer shown as known. Event records of a log with a damaged file signature are
   `활성 여부 미상` in the timeline and the report, not recovered or inactive records. The viewer shows a file
   with a very long path with the times of the evidence, not with the time its copy was recovered. A deleted

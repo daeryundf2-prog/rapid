@@ -2,8 +2,10 @@
 
 from __future__ import annotations
 
+import datetime as dt
 import io
 import ipaddress
+import re
 from collections.abc import Iterable, Mapping
 from pathlib import Path
 from typing import BinaryIO
@@ -20,6 +22,11 @@ from .constants import (
     SUSPICIOUS_PROCESS_NAMES,
 )
 from .pivot_values import command_line_indicators
+
+# WHY: format: Volatility 3 writes ISO 8601 with an offset; Volatility 2 writes "2024-03-01 09:15:00 UTC+0000". Both are UTC.
+VOLATILITY_TIME_RE = re.compile(
+    r"^(\d{4}-\d{2}-\d{2})[T ](\d{2}:\d{2}:\d{2})(\.\d+)?\s*(?:UTC)?(Z|[+-]\d{2}:?\d{2})?$"
+)
 
 
 def collect_volatility_output(path: Path, *, plugin: str) -> Iterable[ArtifactRecord]:
@@ -168,6 +175,10 @@ def normalize_row(row: Mapping[str, object], *, plugin: str) -> dict[str, object
     )
     state = first_text(row, "State", "Proto", "Protocol", "state")
     offset = first_text(row, "Offset", "Offset(V)", "offset")
+    # WHY: format: Volatility 3 pslist/psscan/pstree write CreateTime/ExitTime and netscan Created; Volatility 2
+    # pslist writes Start/Exit, psscan "Time created"/"Time exited" and netscan Created.
+    created_at = volatility_time(first_text(row, "CreateTime", "Created", "Start", "Time created", "created_at"))
+    exited_at = volatility_time(first_text(row, "ExitTime", "Exit", "Time exited", "exited_at"))
     flags = build_risk_flags(
         plugin=plugin,
         process_name=process_name,
@@ -187,6 +198,8 @@ def normalize_row(row: Mapping[str, object], *, plugin: str) -> dict[str, object
         "foreign_address": foreign_address,
         "state": state,
         "offset": offset,
+        "created_at": created_at,
+        "exited_at": exited_at,
         "reconstruction_status": "volatility-row-normalized",
         "validation_status": "external-parser-row",
         "risk_flags": flags,
@@ -204,6 +217,26 @@ def first_text(row: Mapping[str, object], *keys: str) -> str:
         if value not in (None, ""):
             return str(value)
     return ""
+
+
+def volatility_time(value: str) -> str:
+    """A Volatility time cell as ISO 8601 UTC; "" when it holds no time."""
+    match = VOLATILITY_TIME_RE.match(value.strip())
+    if not match:
+        return ""
+    day, clock, fraction, zone = match.groups()
+    offset = (zone or "+00:00").replace("Z", "+00:00")
+    if len(offset) == 5:
+        offset = f"{offset[:3]}:{offset[3:]}"
+    try:
+        moment = dt.datetime.fromisoformat(f"{day}T{clock}{(fraction or '')[:7]}{offset}")
+    except ValueError:
+        return ""
+    # WHY: Volatility prints FILETIME 0 as 1601-01-01 and Unix time 0 as 1970-01-01 for a process or socket without
+    # that time; no memory image holds a real process from before 1980.
+    if moment.year < 1980:
+        return ""
+    return moment.astimezone(dt.timezone.utc).isoformat()
 
 
 def with_port(address: str, port: str) -> str:
