@@ -405,7 +405,8 @@ def document_row_beside(reference: Mapping[str, object], path: str, cache: dict[
     return cache[key].get(path)  # type: ignore[attr-defined]
 
 
-# WHY: only these collectors keep a damaged evidence file as a row of its own type instead of a read error.
+# WHY: a picture or shortcut cited from the file list has only its size, times and digests there; the row that the
+# collector made of the same file says whether its content could be read.
 _COLLECTORS_BY_SUFFIX = {
     **dict.fromkeys((".jpg", ".jpeg", ".png", ".gif", ".bmp", ".tif", ".tiff", ".webp", ".heic", ".heif"), "media-image"),
     ".lnk": "recent-files",

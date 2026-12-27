@@ -326,7 +326,8 @@ TIMELINE_FIELD_MAP: dict[str, tuple[TimelineField, ...]] = {
     # Minidump header times only; module TimeDateStamps are build hashes, not events.
     "crash-dump-indicators": (F("dump_time", "crash"), F("process_create_time", "process-created")),
     "memory-minidump": (F("dump_time", "crash"), F("process_create_time", "process-created")),
-    # WHY: the memory collector already normalizes these Volatility process and socket times to UTC.
+    # WHY: Volatility prints these times in UTC or with an offset; one that names a zone without an offset stays a wall
+    # clock, and the row's ``<field>_timezone`` then says local-unknown.
     "memory-process": (F("created_at", "process-created"), F("exited_at", "process-ended")),
     "memory-network": (F("created_at", "created"),),
     "notification-row-candidate": (F("normalized_time", "notification", timezone=""),),
