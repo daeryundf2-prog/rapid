@@ -301,6 +301,19 @@ def clear_ntfs_index_cache() -> None:
         _PREFIX_CACHE.clear()
 
 
+# Rows for the prefix detection, or a function that reads them: the prefix is kept, so most requests need none.
+PrefixSample = Sequence[object] | Callable[[], Sequence[object]]
+
+
+def prefix_rows(candidates: Sequence[object], inventory: Sequence[object] | None) -> list[object]:
+    """At most ``PREFIX_SAMPLE_ROWS`` rows of both files lists for the volume prefix.
+
+    WHY: the prefix is kept per files output; taken from the list asked for first, it left the rows of the other without NTFS times."""
+    inventory = inventory or ()
+    chosen = list(candidates[: max(PREFIX_SAMPLE_ROWS // 2, PREFIX_SAMPLE_ROWS - len(inventory))])
+    return [*chosen, *inventory[: PREFIX_SAMPLE_ROWS - len(chosen)]]
+
+
 def _scan_roots(scope: RunScope) -> list[Path]:
     roots: list[Path] = []
     for value in (
@@ -366,13 +379,13 @@ def _files_stamp(scope: RunScope) -> tuple[object, ...]:
     return (str(raw), stat.st_size if stat else -1, stat.st_mtime_ns if stat else -1)
 
 
-def _volume_prefix(scope: RunScope, index: NtfsIndex, candidates: Sequence[object], mft_root: Path | None) -> tuple[str | None, str]:
+def _volume_prefix(scope: RunScope, index: NtfsIndex, sample: PrefixSample, mft_root: Path | None) -> tuple[str | None, str]:
     key = (scope.run_id, index.key, _files_stamp(scope))
     with _PREFIX_LOCK:
         cached = _PREFIX_CACHE.get(key)
         if cached is not None:
             return cached
-    result = detect_volume_prefix(_scan_roots(scope), candidates, index.top_level, mft_root=mft_root)
+    result = detect_volume_prefix(_scan_roots(scope), sample() if callable(sample) else sample, index.top_level, mft_root=mft_root)
     with _PREFIX_LOCK:
         _PREFIX_CACHE[key] = result
         while len(_PREFIX_CACHE) > INDEX_CACHE_MAX_RUNS * 2:
@@ -424,16 +437,19 @@ def _null_fields(row: Mapping[str, object], source_image: str | None) -> dict[st
 
 
 def _join_context(
-    scope: RunScope | None, prefix_rows: Sequence[object]
+    scope: RunScope | None, sample: PrefixSample
 ) -> tuple[dict[str, object], str | None, NtfsIndex | None, str | None]:
     """``(ntfs_join info, source_image, index | None, volume prefix | None)`` of a run: the index
-    and prefix are set only when the join status is ``joined``."""
+    and prefix are set only when the join status is ``joined``. ``source_image`` is the image the run
+    was made from; the file the analysis read is ``analysis_source`` of the join."""
     join: dict[str, object] = {
         "analysis_id": None,
         "status": "no_analysis",
         "matched": 0,
         "total": 0,
         "analysis_total": None,
+        "analysis_source": None,
+        "analysis_source_kind": None,
         "volume_prefix": None,
         "prefix_method": None,
         "partition": None,
@@ -454,12 +470,15 @@ def _join_context(
             summary = state.get("summary") if isinstance(state.get("summary"), Mapping) else {}
             options = state.get("options") if isinstance(state.get("options"), Mapping) else {}
             partition = summary.get("partition") if isinstance(summary.get("partition"), Mapping) else {}
-            source_image = str(summary.get("image") or options.get("image_path") or "") or source_image
+            analysed = str(summary.get("image") or options.get("image_path") or "") or source_image
+            kind = "mft" if (summary.get("source") or options.get("source")) == "mft" else "image"
             mft_records = int(summary.get("mft_record_count") or 0)
             join.update(
                 {
                     "analysis_id": analysis_id,
                     "analysis_total": int(state.get("row_count") or 0),
+                    "analysis_source": analysed,
+                    "analysis_source_kind": kind if analysed else None,
                     "partition": partition.get("start_sector", options.get("partition_start_sector")),
                 }
             )
@@ -475,8 +494,8 @@ def _join_context(
                 index = NTFS_INDEX_CACHE.get(scope.run_id, analysis_id, rows_path)
                 if index.invalid_entry_numbers:
                     join.update(invalid_entry_numbers=index.invalid_entry_numbers, first_invalid_entry_line=index.first_invalid_entry_line)
-                mft = Path(source_image) if source_image and summary.get("source") == "mft" else None
-                prefix, method = _volume_prefix(scope, index, prefix_rows, mft.parent if mft and mft.name.casefold() == "$mft" else None)
+                mft = Path(analysed) if analysed and kind == "mft" else None
+                prefix, method = _volume_prefix(scope, index, sample, mft.parent if mft and mft.name.casefold() == "$mft" else None)
                 join["volume_prefix"] = prefix
                 join["prefix_method"] = method
                 if prefix is None:
@@ -498,12 +517,28 @@ def ntfs_entry_for(row: Mapping[str, object], index: NtfsIndex, prefix: str) -> 
     return index.lookup(ntfs_path_key("/".join(parts))) if parts else None
 
 
+def ntfs_deleted_entries(
+    scope: RunScope | None, sample: PrefixSample
+) -> tuple[tuple[object, ...], Callable[[Mapping[str, object]], object]] | None:
+    """``(index key, MFT entry number of a row whose record is not in use, else None)``: the join decides the deletion of
+    a row that has none of its own (:func:`join_files_page`). ``None`` unless ``joined``."""
+    _join, _source_image, index, prefix = _join_context(scope, sample)
+    if index is None or prefix is None:
+        return None
+
+    def deleted_entry(row: Mapping[str, object]) -> object:
+        entry = ntfs_entry_for(row, index, prefix)
+        return entry["entry_number"] if entry is not None and entry["is_deleted"] else None
+
+    return index.key, deleted_entry
+
+
 def ntfs_si_modified_resolver(
-    scope: RunScope | None, all_rows: Sequence[object]
+    scope: RunScope | None, sample: PrefixSample
 ) -> Callable[[Mapping[str, object]], object] | None:
     """Per-row ``$SI`` modified time of the NTFS join (row conditions of ``GET /files`` resolve an
     acquisition copy's time lazily instead of joining the whole list); None unless ``joined``."""
-    _join, _source_image, index, prefix = _join_context(scope, all_rows)
+    _join, _source_image, index, prefix = _join_context(scope, sample)
     if index is None or prefix is None:
         return None
 
@@ -517,23 +552,25 @@ def ntfs_si_modified_resolver(
 def join_files_page(
     scope: RunScope | None,
     page: dict[str, object],
-    all_candidates: Sequence[object] = (),
+    sample: PrefixSample = (),
     *,
     collection: str = "candidates",
 ) -> dict[str, object]:
     """Return ``page`` (a copy) with ``ntfs``/``filesystem``/``source_image`` per row of
     ``page[collection]`` (``candidates`` or ``inventory``) and ``ntfs_join``.
 
-    ``ntfs_join = {analysis_id, status, matched, total, analysis_total,
+    ``ntfs_join = {analysis_id, status, matched, total, analysis_total, analysis_source,
     volume_prefix, prefix_method, partition, reason?}``; ``matched``/``total``
     count this page's rows only. ``scope=None`` (no usable run output dir)
-    skips the join. ``all_candidates`` = the collection's full list (volume
+    skips the join. ``sample`` = :func:`prefix_rows` of the output's lists (volume
     prefix detection). Deletion states follow ``is_deleted`` (module doc).
     """
     rows = page.get(collection)
     rows = rows if isinstance(rows, list) else []
-    join, source_image, index, prefix = _join_context(scope, all_candidates or rows)
+    join, source_image, index, prefix = _join_context(scope, sample or rows)
     join["total"] = len(rows)
+    # A joined row lies in the image the analysis read, a row without a record only in that of the run.
+    joined_image = source_image if source_image or join["analysis_source_kind"] != "image" else str(join["analysis_source"])
     matched = 0
     joined: list[object] = []
     for row in rows:
@@ -547,7 +584,7 @@ def join_files_page(
             joined.append(nulled)
             continue
         matched += 1
-        merged = {**row, "ntfs": entry, "filesystem": "NTFS", "source_image": source_image, "match_method": MATCH_METHOD_PATH_FOLD}
+        merged = {**row, "ntfs": entry, "filesystem": "NTFS", "source_image": joined_image, "match_method": MATCH_METHOD_PATH_FOLD}
         if merged.get("is_deleted") is None:
             merged["is_deleted"] = entry["is_deleted"]
         joined.append(sync_row_deletion_state(merged))

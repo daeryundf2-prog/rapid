@@ -8,6 +8,12 @@ from dataclasses import dataclass
 from fastapi import HTTPException
 
 from ....core.carving import SIGNATURE_KINDS
+from ....core.carving.allocation import (
+    ALLOCATED,
+    DELETED,
+    UNALLOCATED_CANDIDATE,
+    UNKNOWN,
+)
 from ....core.ntfs_timestamps import MISMATCH_SOURCES
 from ..analysis_kinds.cross_case import INDICATOR_KINDS
 from ..artifact_sort import SORT_ORDERS
@@ -20,11 +26,16 @@ ORDER_ERROR_MESSAGE = "정렬 순서(order)는 asc 또는 desc여야 합니다"
 # R3 §3.3 server filters on result-row ``details`` (``GET .../rows``): exact values, Korean 422.
 ROW_SOURCES = ("mft", "usn", *MISMATCH_SOURCES, "logfile-transaction", "volume-information")
 RECOVERY_METHODS = ("carved", "parsed", "rejected")
+DELETION_STATES = (ALLOCATED, DELETED, UNALLOCATED_CANDIDATE, UNKNOWN)
 DETAIL_FILTER_MAX_VALUES = 32
 
 
 def parse_detail_filters(
-    source: list[str], signature_kind: list[str], recovery_method: list[str], indicator_kind: Sequence[str] = ()
+    source: list[str],
+    signature_kind: list[str],
+    recovery_method: list[str],
+    indicator_kind: Sequence[str] = (),
+    deletion_state: Sequence[str] = (),
 ) -> dict[str, frozenset[str]]:
     """``{details key: allowed values}``; an unknown value is a 422 with a Korean message."""
     filters: dict[str, frozenset[str]] = {}
@@ -33,6 +44,7 @@ def parse_detail_filters(
         ("signature_kind", "서명 종류(signature_kind)", signature_kind, SIGNATURE_KINDS),
         ("recovery_method", "복구 방법(recovery_method)", recovery_method, RECOVERY_METHODS),
         ("kind", "지표 종류(indicator_kind)", indicator_kind, INDICATOR_KINDS),
+        ("deletion_state", "할당 상태(deletion_state)", deletion_state, DELETION_STATES),
     ):
         wanted = [item.strip() for value in values for item in value.split(",") if item.strip()]
         if not values:

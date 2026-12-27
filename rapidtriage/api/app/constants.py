@@ -1,5 +1,11 @@
 from __future__ import annotations
 
+import re
+
+# A folder of ``<output>/extract``: a requested name of up to 64 characters, the time of the request and a number.
+EXTRACT_FOLDER_PATTERN = re.compile(r"[A-Za-z0-9._-]{1,128}")
+
+
 SQLITE_HEADER = b"SQLite format 3\x00"
 
 

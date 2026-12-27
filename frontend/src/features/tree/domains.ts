@@ -257,7 +257,13 @@ export function flattenDomainNodes(nodes: readonly DomainNodeDef[]): DomainNodeD
 }
 
 /** Analysis `details` keys whose column filters are server filters (and part of the selection key). */
-const ANALYSIS_KEY_COLUMNS = new Set(["f:source", "f:signature_kind", "f:recovery_method", "f:in_use"]);
+const ANALYSIS_KEY_COLUMNS = new Set([
+  "f:source",
+  "f:signature_kind",
+  "f:recovery_method",
+  "f:deletion_state",
+  "f:in_use",
+]);
 
 /**
  * Selection key of a target (and of a route): collection | kind | types | ext (+ the analysis

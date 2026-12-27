@@ -4,6 +4,7 @@ from __future__ import annotations
 
 from collections.abc import Callable, Mapping, Sequence
 from dataclasses import dataclass, replace
+from functools import partial
 from typing import Annotated
 
 from fastapi import APIRouter, Depends, HTTPException, Query
@@ -18,7 +19,7 @@ from ..artifact_filter import (
 from ..constants import DEFAULT_PAGE_LIMIT, MAX_PAGE_LIMIT
 from ..deleted_files import DELETED_SCOPE, deleted_file_rows
 from ..evidence_response import EvidencePath
-from ..files_ntfs import join_files_page, ntfs_si_modified_resolver
+from ..files_ntfs import join_files_page, ntfs_si_modified_resolver, prefix_rows
 from ..fs_tree import (
     FS_INDEX_CACHE,
     build_fs_index,
@@ -129,8 +130,7 @@ def _files_page_tail(
         run = run_scope(store, run_id, require_ready=False)
     except HTTPException:
         run = None  # no usable output dir: serve the rows without the NTFS join
-    # Volume-prefix detection samples the scope's own full list.
-    joined = join_files_page(run, page, (inventory or []) if collection == "inventory" else candidates, collection=collection)
+    joined = join_files_page(run, page, partial(prefix_rows, candidates, inventory), collection=collection)
     if isinstance(joined.get(collection), list):
         joined[collection] = join.attach(joined[collection], f"files:{collection}")
     joined["flags_join"] = dict(join.info)
@@ -346,7 +346,8 @@ def _files_row_filter(
                 time_scope = run_scope(store, run_id, require_ready=False)
             except HTTPException:
                 time_scope = None
-            ntfs_time = ntfs_si_modified_resolver(time_scope, rows) if time_scope is not None else None
+            sample = partial(prefix_rows, *(_list_rows(payload, name) for name in FILES_COLLECTIONS))
+            ntfs_time = ntfs_si_modified_resolver(time_scope, sample) if time_scope is not None else None
         condition_filter = conditions.predicate("files", ntfs_time)
     return combine_predicates(
         condition_filter,
