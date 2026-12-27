@@ -25,6 +25,10 @@ from .cloud import distance_km
 
 CALLS_MESSAGES = select(types={"mobile-call", "mobile-message"})
 DELETED_STATES = frozenset({"deleted", "recovered", "freelist", "free-page", "journal", "wal", "unallocated", "carved"})
+# WHY: export wording (Cellebrite "Incoming"/"Outgoing", Android "inbox"/"sent", iOS "is_from_me"); a draft is the owner's.
+INCOMING_WORDS = frozenset({"in", "incoming", "inbound", "inbox", "received", "receive", "수신", "받은"})
+OUTGOING_WORDS = frozenset({"out", "outgoing", "outbound", "outbox", "sent", "send", "draft", "발신", "보낸"})
+_DIRECTION_WORD = re.compile(r"[a-z]+|수신|발신|받은|보낸")
 # WHY: export wording: "Not deleted", "Non-deleted", "No" deny the state they name ("Intact" names none).
 _NEGATIONS = frozenset({"not", "non", "no", "never"})
 _WORD = re.compile(r"[a-z]+")
@@ -43,7 +47,25 @@ def export_of(row: RowView) -> str:
 
 
 def counterpart(row: RowView) -> str:
-    return row.text("phone_number", "recipient", "sender", "counterpart", "address")
+    """The other side of a call or message: the sender of an incoming one, the recipient of an outgoing one.
+
+    WHY: a message export names the phone's owner on one side; without a direction either side may be the owner, so
+    neither is taken for the other side.
+    """
+    stated = row.text("phone_number", "counterpart", "address")
+    sender, recipient = row.text("sender"), row.text("recipient")
+    if stated or not (sender and recipient):
+        return stated or sender or recipient
+    outgoing = as_bool(row.get("from_me", "is_from_me", "key_from_me"))
+    if outgoing is None:
+        words = set(_DIRECTION_WORD.findall(row.text("direction").lower()))
+        if words & OUTGOING_WORDS and not words & INCOMING_WORDS:
+            outgoing = True
+        elif words & INCOMING_WORDS and not words & OUTGOING_WORDS:
+            outgoing = False
+    if outgoing is None:
+        return ""
+    return recipient if outgoing else sender
 
 
 @register("mobile.backup_encrypted_partial")

@@ -288,6 +288,25 @@ class MobileExportScopeTests(unittest.TestCase):
         other = self.row("b", "mobile-contact", 0, phone_number="010-9999-8888")
         self.assertEqual(self.flagged(rule, [contact, other, *calls("a", "010-1111-2222"), *calls("b", "010-1111-2222")]), {"b"})
 
+    def test_the_other_side_of_a_message_follows_its_direction(self) -> None:
+        """An export names the phone's owner on one side of every message: the sender of an incoming message is the
+        other side, the recipient of an outgoing one. Five saved friends who each wrote once do not make the owner an
+        unsaved number; without a direction neither side is taken."""
+        owner, stranger = "+821099990000", "+821055556666"
+        friends = [f"+8210111100{i:02d}" for i in range(5)]
+        rows: list[dict[str, object]] = []
+        for export, direction, sender, recipient in (
+            ("incoming", "Incoming", friends, [owner] * 5),
+            ("outgoing", "Outgoing", [owner] * 5, [stranger] * 5),
+            ("undirected", "", [stranger] * 5, [owner] * 5),
+        ):
+            rows += [self.row(export, "mobile-contact", i, phone_number=number) for i, number in enumerate(friends)]
+            rows += [
+                self.row(export, "mobile-message", i, sender=s, recipient=r, direction=direction, timestamp=f"2024-01-0{i + 1}T00:00:00Z")
+                for i, (s, r) in enumerate(zip(sender, recipient))
+            ]
+        self.assertEqual(self.flagged("mobile.call_to_unsaved_number", rows), {"outgoing"})
+
     def test_a_deleted_column_is_read_as_a_flag(self) -> None:
         """Vendor exports write the Deleted column as Yes/true/1 or as words; "Not deleted" and "Intact" are no deletion."""
         values = ["Yes", "true", "1", "Deleted", "freelist", "Not deleted", "Intact", "No", "0", "Undeleted"]

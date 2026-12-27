@@ -224,7 +224,7 @@ rules:
   rationale_ko: '같은 추출물의 연락처에 없는 번호와 통화·문자가 임계값 이상: 은닉 연락.'
   false_positive_ko: 일반 사업자 번호.
   sources: *id001
-  version: 2
+  version: 3
   status: verified
   params:
     min_calls: 5

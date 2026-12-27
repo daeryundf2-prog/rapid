@@ -1106,6 +1106,9 @@
   and the file list counts the folder as unread (`directory-unreadable`) as a first run does.
 - `rapidtriage bundle` into the folder of a finished bundle keeps that bundle until the new one is complete: a
   rebuild that fails part way (full disk) leaves the earlier bundle as it was, and its folder still verifies.
+- Rule `mobile.call_to_unsaved_number` (v3) takes the sender of an incoming message and the recipient of an outgoing
+  one as the other side, so texts from saved contacts no longer make the phone's own number an unsaved one. A message
+  with both numbers and no direction has no other side; the `counterpart` of `mobile.deleted_calls_sms` follows the same rule.
 - Rule `mobile.deleted_calls_sms` (v2) reads a Deleted column of an export as the flag it is: `Yes`, `true` and `1`
   are deleted messages and calls, `Not deleted`, `No`, `0`, `Undeleted` and `Intact` are not. Before, it missed the first
   and flagged `Not deleted`.
