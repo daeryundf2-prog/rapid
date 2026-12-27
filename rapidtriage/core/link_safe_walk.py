@@ -29,7 +29,7 @@ from __future__ import annotations
 import os
 import stat
 from collections.abc import Callable, Iterator
-from dataclasses import dataclass
+from dataclasses import dataclass, field
 from pathlib import Path
 
 FILE_ATTRIBUTE_REPARSE_POINT = 0x400
@@ -43,6 +43,8 @@ class WalkStats:
     skipped_links: int = 0
     pruned_dirs: int = 0
     unreadable_dirs: int = 0
+    # The folders counted in ``unreadable_dirs``: what is below them is not known.
+    unreadable_paths: list[Path] = field(default_factory=list)
 
 
 def _reparse_info(entry: os.DirEntry[str]) -> tuple[bool, int]:
@@ -191,6 +193,7 @@ def iter_files_no_links(
                 entries = sorted(iterator, key=lambda item: item.name)
         except OSError:
             stats.unreadable_dirs += 1
+            stats.unreadable_paths.append(current)
             continue
         for entry in entries:
             walked += 1

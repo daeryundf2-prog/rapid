@@ -20,6 +20,7 @@ from ..collection_scope import CollectionScope, current_scope, scopes
 from ..e01_lazy import lazy_requested
 from ..link_safe_walk import (
     RootLinkGuard,
+    WalkStats,
     entry_is_directory_link,
     info_is_link,
     iter_files_no_links,
@@ -91,7 +92,7 @@ def evidence_file_link_filter(root: Path) -> Callable[[Path], bool]:
     return keep_file_link
 
 
-def iter_evidence_files(root: Path) -> Iterable[Path]:
+def iter_evidence_files(root: Path, stats: WalkStats | None = None) -> Iterable[Path]:
     """Files below ``root`` (run-output folders pruned) **without a stat per path**.
 
     ``iter_evidence_paths(root, "*")`` yields every path and callers then ask each one
@@ -101,6 +102,7 @@ def iter_evidence_files(root: Path) -> Iterable[Path]:
 
     A file link is listed under its own name when :func:`evidence_file_link_filter` keeps it
     (target a regular file inside ``root``, outside the pruned run-output folders).
+    ``stats`` (optional) receives the folders that could not be listed.
     """
     root_path = Path(root)
 
@@ -117,6 +119,7 @@ def iter_evidence_files(root: Path) -> Iterable[Path]:
         prune_dir=prune,
         keep_file_link=evidence_file_link_filter(root_path),
         scandir=collection_index.scandir if indexed else None,
+        stats=stats,
     )
     if indexed:
         # Indexed paths verify the enumerated identity when opened for reading.

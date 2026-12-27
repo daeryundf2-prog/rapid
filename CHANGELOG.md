@@ -1101,6 +1101,9 @@
 - A file that became unreadable since the last run stays in the file list of a `--resume`, as in a first run:
   when a changed file cannot be copied for the resume, everything is collected again and the evidence delta
   says why. Before, the file was left out without a word in the report.
+- A folder that became unreadable since the last run no longer makes a `--resume` record its files as removed
+  from the evidence. The evidence delta lists them as `unlisted` with the folder, everything is collected again,
+  and the file list counts the folder as unread (`directory-unreadable`) as a first run does.
 - What is not known is no longer shown as known. Event records of a log with a damaged file signature are
   `활성 여부 미상` in the timeline and the report, not recovered or inactive records. The viewer shows a file
   with a very long path with the times of the evidence, not with the time its copy was recovered. A deleted

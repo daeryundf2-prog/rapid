@@ -67,6 +67,24 @@ class ResumeChangedEvidenceTests(unittest.TestCase):
         delta = json.loads((self.out / "rapidtriage-run-evidence-delta.json").read_text(encoding="utf-8"))["delta"]
         self.assertIn("1 added or changed file(s) could not be copied for the delta (copy-failed 1); full recollection", delta["blockers"])
 
+    @unittest.skipIf(os.name == "nt" or os.geteuid() == 0, "needs POSIX permissions that bind the user")
+    def test_files_of_a_folder_that_became_unreadable_are_not_called_removed(self) -> None:
+        folder = self.docs / "sub"
+        folder.mkdir()
+        (self.docs / "a.txt").write_text("invoice a\n", encoding="utf-8")
+        (folder / "s.txt").write_text("invoice s\n", encoding="utf-8")
+        self.run_cli(self.out)
+        folder.chmod(0)
+        self.addCleanup(folder.chmod, 0o755)
+        self.run_cli(self.out, "--resume")
+        delta = json.loads((self.out / "rapidtriage-run-evidence-delta.json").read_text(encoding="utf-8"))["delta"]
+        self.assertEqual(
+            (delta["removed"], delta["unlisted"], delta["unlisted_directories"]),
+            ([], ["Users/u/Documents/sub/s.txt"], ["Users/u/Documents/sub"]),
+        )
+        exclusions = json.loads((self.out / "rapidtriage-files.json").read_text(encoding="utf-8"))["file_exclusions"]
+        self.assertEqual(exclusions["reasons"].get("directory-unreadable"), 1)
+
 
 if __name__ == "__main__":
     unittest.main()

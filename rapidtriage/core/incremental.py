@@ -191,6 +191,16 @@ def build_evidence_delta(
 
     added = sorted(path for path in current_files if path not in previous_files)
     removed = sorted(path for path in previous_files if path not in current_files)
+    # WHY: a folder that could not be listed now hides its files; they are not known to be removed, and their rows can
+    # neither be reused nor dropped, so the run collects everything again as a first run would.
+    listing = current_fingerprint.get("listing")
+    unlisted_dirs = sorted(str(path) for path in (listing.get("unreadable_directories") if isinstance(listing, Mapping) else None) or [])
+    unlisted: list[str] = []
+    if unlisted_dirs:
+        hidden = tuple(f"{folder}/" for folder in unlisted_dirs)
+        unlisted = [path for path in removed if "" in unlisted_dirs or path.startswith(hidden)]
+        removed = [path for path in removed if not ("" in unlisted_dirs or path.startswith(hidden))]
+        blockers.append(f"{len(unlisted_dirs)} folder(s) of the evidence could not be listed; full recollection")
     changed: list[str] = []
     unchanged: list[str] = []
     metadata_only: list[str] = []
@@ -236,6 +246,7 @@ def build_evidence_delta(
         "counts": {
             "added": len(added),
             "removed": len(removed),
+            "unlisted": len(unlisted),
             "changed": len(changed),
             "unchanged": len(unchanged),
             "metadata_only": len(metadata_only),
@@ -243,6 +254,9 @@ def build_evidence_delta(
         },
         "added": added,
         "removed": removed,
+        # Files of the earlier run below a folder this run could not list: present or removed is not known.
+        "unlisted": unlisted,
+        "unlisted_directories": unlisted_dirs,
         "changed": changed,
         "metadata_only": metadata_only[:_EVIDENCE_DELTA_LIST_CAP],
         "unchanged_sample": unchanged[:50],
