@@ -18,9 +18,19 @@ from .messages import parsed_message_date
 
 
 def build_email_threads(messages: list[dict[str, object]]) -> list[dict[str, object]]:
+    keys = [email_thread_key(message) for message in messages]
+    parents: dict[str, str | None] = {}
+    for message, key in zip(messages, keys):
+        identifier = str(message.get("message_id") or "").strip()
+        if identifier:
+            parents[identifier] = key if identifier not in parents else None
     buckets: dict[str, list[dict[str, object]]] = {}
-    for message in messages:
-        buckets.setdefault(email_thread_key(message), []).append(message)
+    for message, key in zip(messages, keys):
+        visited: set[str] = set()
+        while (parent := parents.get(key)) and parent != key and parent not in visited:
+            visited.add(key)
+            key = parent
+        buckets.setdefault(key, []).append(message)
     threads = []
     # Mailbox order is storage order (a Sent folder exported first puts the reply before the
     # original); a conversation's first → last and its message order follow the parsed Date header.

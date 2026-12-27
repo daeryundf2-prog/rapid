@@ -173,6 +173,15 @@ class ReviewFindingTests(unittest.TestCase):
             )
             return build_email_preview(mbox, ".mbox", run_id="run-mail")["email"]
 
+    def test_replies_follow_parents_across_more_than_one_generation(self) -> None:
+        from rapidtriage.api.app.email.conversation import build_email_threads
+
+        for count in range(1, 7):
+            with self.subTest(count=count):
+                rows = [{"index": i, "message_id": f"<m{i}@example.test>", "in_reply_to": f"<m{i-1}@example.test>" if i > 1 else ""} for i in range(1, count + 1)]
+                threads = build_email_threads(rows[::-1])
+                self.assertEqual([sorted(thread["message_indices"]) for thread in threads], [list(range(1, count + 1))])
+
     def test_reply_stored_before_original_still_runs_first_to_last(self) -> None:
         original = message(
             subject="분기 자료",
