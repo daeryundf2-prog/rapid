@@ -133,6 +133,7 @@ def _item_facts(item: ReportItem, detail: str) -> list[Fact]:
         ("증거 안 위치", item.place),
         (item.time_label or "시각", f"{when}{note}" if when else UNKNOWN_TIME),
         ("상태", item.state),
+        ("읽지 못한 부분", item.unread),
     ]
     if detail != "brief":
         facts.append(("크기", size_text(item.size) if not item.hash_note else ""))
@@ -186,6 +187,9 @@ def key_limits(
         limits.append(
             f"이 보고서의 항목 중 {incomplete}건은 증거에서 끝까지 꺼내지 못한 파일의 것입니다. 사본의 크기와 해시는 원본의 값이 아니며, 사본에 없는 내용은 확인하지 못했습니다."
         )
+    unread = sum(bool(item.unread) for item in items)
+    if unread:
+        limits.append(f"이 보고서의 항목 중 {unread}건은 내용의 전부나 일부를 읽지 못한 것입니다. 항목마다 읽지 못한 부분을 적었습니다.")
     copied = sum(item.copy_time for item in items)
     if copied:
         limits.append(f"파일 {copied}건의 수정 시각은 분석한 사본의 것만 있습니다. 증거의 파일시스템에 기록된 시각과 대조해야 합니다.")
@@ -269,6 +273,8 @@ def side_notes(disclosures: RunDisclosures, run_audit: Mapping[str, object] | No
         reading.append(f"분석한 컴퓨터에 없던 보조 프로그램: {idle}. 이번 증거의 결과에는 영향이 없습니다.")
     if reading:
         lines += ["### 결과를 읽을 때 알아 둘 점", "", *bullets(reading)]
+    if disclosures.unread_paths:
+        lines += ["### 읽지 못한 폴더와 파일", "", *(f"- {markdown_code(path)}" for path in disclosures.unread_paths), ""]
     if disclosures.skipped_paths:
         lines += ["### 카빙에서 건너뛴 파일", "", *(f"- {markdown_code(path)}" for path in disclosures.skipped_paths), ""]
     if disclosures.partly_searched:
@@ -409,7 +415,7 @@ def settings_facts(run_summary: Mapping[str, object]) -> list[Fact]:
 def review_facts(case_payload: Mapping[str, object], manifest: Mapping[str, object]) -> list[Fact]:
     case, summary = mapping(case_payload.get("summary")), mapping(manifest.get("summary"))
     return [
-        ("북마크한 항목 수", f"{case.get('bookmark_count', 0)}건"),
+        ("표시한 항목 수(북마크·판정·보고서 포함)", f"{case.get('bookmark_count', 0)}건"),
         ("보고서 포함 항목 수", f"{case.get('report_item_count', 0)}건"),
         ("해시 산출 항목 수", f"{summary.get('hashed_item_count', 0)}건"),
         ("해시 산출 제외 항목 수", f"{summary.get('skipped_count', 0)}건"),

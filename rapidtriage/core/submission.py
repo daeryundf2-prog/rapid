@@ -376,15 +376,32 @@ def recorded_incomplete_copy(row: Mapping[str, object]) -> dict[str, object]:
     return {"incomplete_copy": {"original_size": listed if isinstance(listed, int) else None, "reason": str(recovery["content_status"])}}
 
 
+def _output_of_run(reference: Mapping[str, object], name: str) -> str:
+    """The output ``name`` of the run whose output is cited: beside it, or above it for a collector's (``artifacts/``) or an analysis's row."""
+    folders = Path(str(reference.get("file") or "")).parents
+    return str(next((folder / name for folder in folders[:3] if (folder / name).is_file()), name))
+
+
 def _file_row_beside(reference: Mapping[str, object], path: str, cache: dict[str, object]) -> Mapping[str, object] | None:
     """The row of the file ``path`` in the files output beside the cited output: a document row holds neither the
     original's times nor whether it was deleted."""
-    files_output = str(Path(str(reference.get("file") or "")).with_name("rapidtriage-files.json"))
+    files_output = _output_of_run(reference, "rapidtriage-files.json")
     key = f"{files_output}#by-path"
     if key not in cache:
         payload = load_reference_document(files_output, cache) or {}
         rows = [row for name in ("inventory", "candidates") for row in payload.get(name) or [] if isinstance(row, Mapping)]  # type: ignore[attr-defined]
         cache[key] = {row.get("path"): row for row in rows}
+    return cache[key].get(path)  # type: ignore[attr-defined]
+
+
+def document_row_beside(reference: Mapping[str, object], path: str, cache: dict[str, object]) -> Mapping[str, object] | None:
+    """The row of the file ``path`` in the documents output beside the cited output: only it says whether the text could be read."""
+    docs_output = _output_of_run(reference, "rapidtriage-docs.json")
+    key = f"{docs_output}#by-path"
+    if key not in cache:
+        payload = load_reference_document(docs_output, cache) or {}
+        rows = payload.get("candidates") or []
+        cache[key] = {row.get("path"): row for row in rows if isinstance(row, Mapping)}  # type: ignore[attr-defined]
     return cache[key].get(path)  # type: ignore[attr-defined]
 
 

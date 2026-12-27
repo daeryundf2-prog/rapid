@@ -15,7 +15,7 @@ from .case import source_row_time, source_row_zone
 from .evidence_display import EVIDENCE_SEPARATOR, EvidenceDisplay, EvidencePath
 from .evidence_zone import field_time_zone
 from .image_thumbnail import report_picture
-from .report_codes import comparison_text
+from .report_codes import REASON_TEXT, comparison_text
 from .report_evidence import file_name, size_text
 from .report_markdown import LINE_BREAK, markdown_code, markdown_lines, markdown_text
 from .report_run_record import mapping, rows
@@ -24,9 +24,10 @@ from .report_text import (
     REVIEW_LABELS,
     event_text,
     label,
+    message_text,
 )
 from .report_times import instant, time_cell, time_lines
-from .submission import cited_row, recorded_incomplete_copy
+from .submission import cited_row, document_row_beside, recorded_incomplete_copy
 from .triage_rules.catalog import load_catalog
 from .zip_members import ARCHIVED_SOURCE_SEPARATOR
 
@@ -60,6 +61,8 @@ _INDICATOR_KINDS = {"url": "URL", "domain": "도메인", "ip": "IP 주소", "ipv
 _MODIFIED_BASIS = {"filesystem": "증거의 파일시스템에 기록된 값", "listing": "증거 이미지의 파일 목록에 기록된 값"}
 _COPY_TIME = "분석한 사본의 수정 시각"
 _COPY_TIME_NOTE = "복사할 때 바뀌었을 수 있어 증거에 기록된 시각으로 볼 수 없음"
+# WHY: a collector fills these from a stat of the file it read, which for a file taken out of an image is the copy.
+_FILE_STAT_FIELDS = frozenset({"source_file_mtime", "source_file_modified_at", "source_modified_at", "host_timestamps.mtime"})
 _FOLDER_HASH = "없음(폴더 기록이라 해시를 계산할 내용이 없음)"
 _UNITS = (("_seconds", "초"), ("_minutes", "분"), ("_micros", "µs"), ("_ms", "밀리초"))
 
@@ -84,6 +87,7 @@ class ReportItem:
     size: object = None
     # What the copy lacks: ``(label, sentence)`` when the extraction could not copy the file in full.
     incomplete: tuple[str, str] = ("", "")
+    unread: str = ""  # What of the file or record could not be read.
     details: list[tuple[str, str]] = field(default_factory=list)
     excerpt: str = ""
     picture: bytes | None = None
@@ -111,7 +115,8 @@ def included_items(manifest: Mapping[str, object], run_summary: Mapping[str, obj
     Tagged items are grouped by their first tag, the groups and the items in each by time."""
     display = EvidenceDisplay.for_run(run_summary)
     cache: dict[str, object] = {}
-    items = sorted((_item(row, display, cache, pictures=pictures) for row in rows(manifest.get("items"))), key=lambda item: item.sort_key)
+    unread = mapping(mapping(run_summary.get("disclosures")).get("unread_sources"))
+    items = sorted((_item(row, display, cache, pictures=pictures, unread=unread) for row in rows(manifest.get("items"))), key=lambda item: item.sort_key)
     groups: dict[str, list[ReportItem]] = {}
     for item in items:
         groups.setdefault(item.tags[0] if item.tags else "", []).append(item)
@@ -119,7 +124,7 @@ def included_items(manifest: Mapping[str, object], run_summary: Mapping[str, obj
     return [item for group in (*groups.values(), untagged) for item in group]
 
 
-def _item(entry: Mapping[str, object], display: EvidenceDisplay, cache: dict[str, object], *, pictures: bool) -> ReportItem:
+def _item(entry: Mapping[str, object], display: EvidenceDisplay, cache: dict[str, object], *, pictures: bool, unread: Mapping[str, object]) -> ReportItem:
     evidence, snapshot = mapping(entry.get("evidence")), mapping(entry.get("snapshot"))
     review, reference = mapping(entry.get("review")), mapping(entry.get("reference"))
     row = mapping(cited_row(reference, cache)) if reference else {}
@@ -156,7 +161,7 @@ def _item(entry: Mapping[str, object], display: EvidenceDisplay, cache: dict[str
     elif command == "indicators":
         _fill_indicator(item, row, entry)
     else:
-        _fill_record(item, row, command, display, subject)
+        _fill_record(item, row, command, display, subject, evidence)
         item.hash_note = _holder_note(item_path, stored, display)
         if command == "compare":
             item.kind, item.hash_note = "파일 비교", ""
@@ -171,12 +176,35 @@ def _item(entry: Mapping[str, object], display: EvidenceDisplay, cache: dict[str
         item.deleted = True
         item.state = "삭제된 파일에서 복구한 사본 안의 기록"
     if not item.time and snapshot.get("timestamp"):
-        item.time = source_row_time(row) or snapshot["timestamp"]
-        item.time_label, item.time_zone = "기록 시각", source_row_zone(row) or snapshot.get("time_zone")
+        recorded_time = source_row_time(row) or snapshot["timestamp"]
+        if command not in ("files", "docs") and _is_file_stat(mapping(row.get("details")), "modified_at", recorded_time, evidence):
+            _set_file_time(item, recorded_time, "파일 수정 시각", evidence)
+        else:
+            item.time = recorded_time
+            item.time_label, item.time_zone = "기록 시각", source_row_zone(row) or snapshot.get("time_zone")
+    if command in ("files", "docs") or not item_path:
+        item.unread = _unread_note(row, document_row_beside(reference, subject, cache) if command == "files" else row, unread.get(subject))
     _add_record_state(item, str(snapshot.get("record_state") or entry.get("record_state") or ""))
     if pictures and Path(stored).suffix.lower() in PICTURE_SUFFIXES and not item_path:
         item.picture = report_picture(Path(stored), PICTURE_SIZE)
     return item
+
+
+def _unread_note(row: Mapping[str, object], document: Mapping[str, object] | None, error: object) -> str:
+    """What the run could not read of the item, as an encoded cell; empty when nothing was recorded."""
+    details = mapping(row.get("details"))
+    status = str(mapping(document).get("text_status") or "ok")
+    if details.get("source_format") == "recycle-bin-i-file" and details.get("metadata_status") == "unreadable":
+        text = "휴지통 기록($I)이 깨졌거나 열리지 않아 원래 경로와 지운 시각을 읽지 못했습니다."
+    elif details.get("source_format") == "recycle-bin-i-file" and details.get("metadata_status") == "partial":
+        text = "휴지통 기록($I)의 일부가 깨져 원래 경로를 읽지 못했습니다."
+    elif details.get("decoded") is False and details.get("decode_reason"):
+        text = f"그림을 화면에 펼치지 못했습니다. {details['decode_reason']}"
+    elif status not in ("ok", "no-text"):
+        text = f"본문을 읽지 못했습니다(사유: {REASON_TEXT.get(status, status)})."
+    else:
+        text = message_text(error, step="") if error else ""
+    return markdown_text(text)
 
 
 def _mark_incomplete_copy(item: ReportItem, evidence: Mapping[str, object], file_row: Mapping[str, object], *, record: bool) -> None:
@@ -279,12 +307,39 @@ def _fill_indicator(item: ReportItem, row: Mapping[str, object], entry: Mapping[
 def record_heading(row: Mapping[str, object], kind: str) -> tuple[str, str]:
     """``(title, time of the event)`` of an artifact row as the report prints them; empty when the row has none."""
     item = ReportItem(citation="", title="", place="", step=f"artifacts-{kind}")
-    _fill_record(item, row, "", EvidenceDisplay("", ()), "")
-    own_time = isinstance(item.time, str) and item.time_label != _HOST_FILE_TIME[1]
+    _fill_record(item, row, "", EvidenceDisplay("", ()), "", {})
+    own_time = isinstance(item.time, str) and not item.copy_time
     return item.title, str(item.time) if own_time else ""
 
 
-def _fill_record(item: ReportItem, row: Mapping[str, object], command: str, display: EvidenceDisplay, subject: str) -> None:
+def _is_file_stat(fields: Mapping[str, object], name: str, value: object, evidence: Mapping[str, object]) -> bool:
+    """Whether ``value`` of the field ``name`` is the modification time of the file the record was read from."""
+    if name in _FILE_STAT_FIELDS:
+        return True
+    if name not in ("modified_at", "timestamp") or "source_file_mtime" in fields:
+        return False
+    if fields.get("source_format") == "recycle-bin-i-file":
+        return value == fields.get("modified_at")
+    moment = instant(value, None)
+    return moment is not None and moment == instant(evidence.get("modified_at"), None)
+
+
+def _set_file_time(item: ReportItem, value: object, shown: str, evidence: Mapping[str, object]) -> None:
+    """Date ``item`` by its file: by the time the evidence keeps for it, or else by the copy's own time, said to be that."""
+    original = evidence.get("original_modified_at")
+    if original:
+        item.time, item.time_label, item.time_zone = original, shown, evidence.get("original_modified_at_timezone")
+        item.time_note = _MODIFIED_BASIS.get(str(evidence.get("original_modified_at_origin") or ""), "")
+    elif evidence.get("modified_at_subject") == "original-filesystem":
+        item.time, item.time_label, item.time_zone = value, shown, None
+    else:
+        item.time, item.time_label, item.time_zone = value, _COPY_TIME, None
+        item.time_note, item.copy_time = _COPY_TIME_NOTE, True
+
+
+def _fill_record(
+    item: ReportItem, row: Mapping[str, object], command: str, display: EvidenceDisplay, subject: str, evidence: Mapping[str, object]
+) -> None:
     fields = {**{key: value for key, value in row.items() if key not in ("details", "artifact_record")}, **mapping(row.get("details"))}
     catalog = load_catalog()
     family_id = catalog.family_for(str(fields.get("artifact_type") or ""), item.step.removeprefix("artifacts-"))
@@ -294,11 +349,15 @@ def _fill_record(item: ReportItem, row: Mapping[str, object], command: str, disp
     if title:
         item.title = _shortened(title, 120)
     columns = _columns(family)
+    file_time: tuple[object, str] | None = None
     for name, column, value in _present(fields, columns):
         if column.get("format") == "time":
             shown, zone = _time_label(column, name, family), _zone_of(row, name)
             if value == row.get("timestamp"):
                 value = source_row_time(row)  # WHY: the timeline orders a recorded day at its midnight, which is no time of the evidence.
+            if time_lines(value) and _is_file_stat(fields, name, value, evidence):
+                file_time = file_time or (value, shown)
+                continue
             if not item.time and time_lines(value) and not isinstance(value, list):
                 item.time, item.time_label, item.time_zone = value, shown, zone
                 continue
@@ -321,9 +380,15 @@ def _fill_record(item: ReportItem, row: Mapping[str, object], command: str, disp
         item.details.append((f"원래 경로의 {kind}", markdown_text(_original_path_state(fields, kind))))
     if fields.get("recycle_body_note_ko"):
         item.details.append(("$R 설명", markdown_text(f"{fields['recycle_body_note_ko']}.")))
-    if not item.time:
-        path, shown = _HOST_FILE_TIME
-        item.time, item.time_label = _field(fields, path), shown
+    if file_time is None and (host_time := _field(fields, _HOST_FILE_TIME[0])):
+        file_time = host_time, _HOST_FILE_TIME[1]
+    if file_time and not item.time:
+        _set_file_time(item, *file_time, evidence)
+    elif file_time and (item.time, item.time_label) != file_time:
+        dated = ReportItem(citation="", title="", place="")
+        _set_file_time(dated, *file_time, evidence)
+        note = f"{LINE_BREAK}{markdown_text(dated.time_note)}" if dated.time_note else ""
+        item.details.append((markdown_text(dated.time_label), f"{time_cell(dated.time, dated.time_zone)}{note}"))
     if command == "timeline" and fields.get("summary"):
         item.details.insert(0, ("내용", markdown_text(_shortened(event_text(fields["summary"]), VALUE_LIMIT))))
     item.excerpt = _excerpt(fields)
