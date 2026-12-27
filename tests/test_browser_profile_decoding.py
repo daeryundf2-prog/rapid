@@ -648,6 +648,20 @@ class LegacyChromiumDownloadTests(_Temp):
              ("browser-top-site", "https://a.example/", 0, INSTANT, "thumbnail-updated")],
         )
 
+    def test_only_a_unique_visit_at_the_summary_time_supplies_details(self) -> None:
+        path = self.root / "History"
+        with closing(sqlite3.connect(path)) as db:
+            db.executescript("""
+                CREATE TABLE urls(id INTEGER PRIMARY KEY, url TEXT, title TEXT, visit_count INTEGER, last_visit_time INTEGER);
+                CREATE TABLE visits(id INTEGER PRIMARY KEY, url INTEGER, visit_time INTEGER, transition INTEGER, visit_duration INTEGER);
+            """)
+            db.executemany("INSERT INTO urls VALUES (?, ?, '', 2, ?)", [(n, f"https://{n}.example", WEBKIT_US) for n in (1, 2, 3)])
+            db.executemany("INSERT INTO visits VALUES (?,?,?,?,?)", [(11,1,WEBKIT_US-1,1,4), (21,2,WEBKIT_US,0,0), (31,3,WEBKIT_US,1,8), (32,3,WEBKIT_US,0,9)])
+            db.commit()
+        rows, _ = extract_chromium_history_and_downloads(path)
+        self.assertEqual([(r["source_row_id"], r["last_visited_at"], r["visit_id"], r["transition_core"], r["visit_duration_micros"]) for r in rows],
+                         [(1, INSTANT, None, "", None), (2, INSTANT, 21, "LINK", 0), (3, INSTANT, None, "", None)])
+
     def test_history_before_chrome_20_has_no_visit_duration(self) -> None:
         """visit_database.cc of 19.0.1084.0 creates ``visits`` without visit_duration; 20.0.1132.0 adds the column."""
         path = self.root / "History"

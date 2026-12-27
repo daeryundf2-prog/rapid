@@ -119,23 +119,14 @@ def extract_chromium_history_and_downloads(
             if not sqlite_table_exists(connection, "urls"):
                 return [], []
 
-            has_visits = sqlite_table_exists(connection, "visits")
             url_columns = sqlite_table_columns(connection, "urls")
-            # WHY: format: ``visits`` has no visit_duration before Chrome 20.
-            visit_duration = column_or_null(sqlite_table_columns(connection, "visits"), "visit_duration")
-            visit_join = (
-                f"""
-                    LEFT JOIN (
-                        SELECT url, transition, {visit_duration}, MAX(visit_time) AS max_visit_time
-                        FROM visits
-                        GROUP BY url
-                    ) AS latest_visit ON latest_visit.url = urls.id
-                """
-                if has_visits
-                else ""
-            )
-            transition_column = "latest_visit.transition" if has_visits else "NULL"
-            duration_column = "latest_visit.visit_duration" if has_visits else "NULL"
+            visit_columns = sqlite_table_columns(connection, "visits")
+            match_visits = {"url", "visit_time"} <= visit_columns and "last_visit_time" in url_columns
+            visit_join = "LEFT JOIN visits ON visits.url = urls.id AND visits.visit_time = urls.last_visit_time AND visits.visit_time > 0" if match_visits else ""
+            visit_count = "COUNT(visits.url)" if match_visits else "0"
+
+            def matched_column(name: str) -> str:
+                return f"CASE WHEN COUNT(visits.url) = 1 THEN visits.{name} END" if match_visits and name in visit_columns else "NULL"
             typed_count_column = "urls.typed_count" if "typed_count" in url_columns else "NULL"
             last_visit_column = "urls.last_visit_time" if "last_visit_time" in url_columns else "NULL"
             history_rows = []
@@ -148,11 +139,14 @@ def extract_chromium_history_and_downloads(
                     urls.visit_count AS visit_count,
                     {typed_count_column} AS typed_count,
                     {last_visit_column} AS last_visit_time,
-                    {transition_column} AS transition,
-                    {duration_column} AS visit_duration
+                    {visit_count} AS matched_visits,
+                    {matched_column("id")} AS visit_id,
+                    {matched_column("transition")} AS transition,
+                    {matched_column("visit_duration")} AS visit_duration
                 FROM urls
                 {visit_join}
                 WHERE urls.url IS NOT NULL AND urls.url != ''
+                {"GROUP BY urls.id" if match_visits else ""}
                 ORDER BY last_visit_time DESC, urls.url ASC
                 """
             ):
@@ -171,7 +165,8 @@ def extract_chromium_history_and_downloads(
                     # 0 is Chromium's LINK core; only NULL is unknown.
                     "transition": "" if row["transition"] is None else str(row["transition"]),
                     "transition_core": chromium_transition_profile(row["transition"])["transition_core"],
-                    "visit_duration_micros": numbers["visit_duration_micros"],
+                    "visit_duration_micros": numbers["visit_duration_micros"] if row["matched_visits"] == 1 else None,
+                    "visit_id": row_number(row["visit_id"]),
                     "query_hint": extract_query_hint(row["url"] or ""),
                     **unread,
                 })
