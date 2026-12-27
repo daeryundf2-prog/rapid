@@ -1,6 +1,6 @@
 import type { CollectionId } from "../../contracts/collection";
 import { KEY_MAP } from "../../contracts/command";
-import { defaultExplorerView, type ExplorerView, THUMBNAIL_KINDS } from "../../router";
+import { AI_CHAT_KINDS, defaultExplorerView, type ExplorerView, THUMBNAIL_KINDS } from "../../router";
 
 export interface ViewDef {
   id: ExplorerView;
@@ -60,7 +60,9 @@ export function viewDisabledReason(view: ExplorerView, scope: ViewScope): string
       if (id === "files") return undefined;
       return id === "artifacts" && kind && THUMBNAIL_KINDS.includes(kind) ? undefined : THUMBNAIL_REASON;
     case "chat":
-      return id === "artifacts" && kind && CHAT_KINDS.includes(kind) ? undefined : CHAT_REASON;
+      return id === "artifacts" && kind && (CHAT_KINDS.includes(kind) || AI_CHAT_KINDS.includes(kind))
+        ? undefined
+        : CHAT_REASON;
     case "histogram":
       return HISTOGRAM_COLLECTIONS.includes(id) ? undefined : HISTOGRAM_REASON;
     case "map":

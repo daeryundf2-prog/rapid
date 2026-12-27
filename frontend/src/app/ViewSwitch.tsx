@@ -3,7 +3,7 @@ import { effectiveView, VIEW_DEFS, viewAvailability } from "../features/views/av
 import { registerViewCommands, switchView } from "../features/views/commands";
 import { ToolbarLeadContext } from "../features/views/toolbarSlot";
 import { Icon, type IconName } from "../icons";
-import type { ExplorerView } from "../router";
+import { AI_CHAT_KINDS, type ExplorerView } from "../router";
 import { keyLabel } from "../shortcuts";
 import { useRoute } from "../state/hooks";
 import "../features/views/views.css";
@@ -13,6 +13,7 @@ const ThumbnailView = lazyFeature(() =>
   import("../features/views/ThumbnailView").then((m) => m.ThumbnailView),
 );
 const ChatView = lazyFeature(() => import("../features/views/ChatView").then((m) => m.ChatView));
+const AiChatView = lazyFeature(() => import("../features/views/AiChatView").then((m) => m.AiChatView));
 const HistogramView = lazyFeature(() =>
   import("../features/views/HistogramView").then((m) => m.HistogramView),
 );
@@ -82,7 +83,11 @@ export function ViewSwitch({ children }: { children: ReactNode }) {
         {active === "thumbnails" ? (
           <ThumbnailView />
         ) : active === "chat" ? (
-          <ChatView />
+          route.kind && AI_CHAT_KINDS.includes(route.kind) ? (
+            <AiChatView />
+          ) : (
+            <ChatView />
+          )
         ) : active === "histogram" ? (
           <HistogramView />
         ) : active === "map" ? (
