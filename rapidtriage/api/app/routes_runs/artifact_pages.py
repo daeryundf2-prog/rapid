@@ -40,7 +40,8 @@ from ..artifact_sort_merged import (
     merged_page,
     merged_states,
 )
-from ..helpers import get_output_path, run_not_finished_message
+from ..evidence_times import EvidenceFileTimes
+from ..helpers import get_job, get_output_path, run_not_finished_message
 from ..jsonl_records import jsonl_records_path, payload_profiles
 from ..list_view import project_artifact_row, project_page
 from ..pagination import decode_pagination_cursor, paginate_artifact_output
@@ -303,6 +304,7 @@ def _sorted_kind_page(
         artifact_types=filters.artifact_types,
         channels=filters.channels,
         allowed_records=allowed_records,
+        file_times=EvidenceFileTimes.of_run(get_job(store, run_id).summary, run_id),
     )
     pagination = page.get("pagination")
     if undecided and isinstance(pagination, dict):

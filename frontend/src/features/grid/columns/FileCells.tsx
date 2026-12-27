@@ -21,23 +21,24 @@ export function modifiedCell(row: GridRow, text: string): ReactNode {
       </span>
     );
   }
-  if (row.fields.modifiedOrigin === "acquisition-copy") {
-    return (
-      <span
-        className="grid-cell-text grid-cell-copytime"
-        data-testid="files-copy-time"
-        title={COPY_TIME_TITLE}
-      >
-        {cellTime(text)}
-        <span className="grid-copy-mark" aria-hidden="true">
-          {COPY_TIME_MARK}
-        </span>
-        <span className="visually-hidden"> ({COPY_TIME_TITLE})</span>
-      </span>
-    );
-  }
+  if (row.fields.modifiedOrigin === "acquisition-copy") return copyTimeCell(text);
   return <span className="grid-cell-text">{cellTime(text)}</span>;
 }
+
+/** A time that is only that of the copy, said in the cell itself. */
+export function copyTimeCell(text: string): ReactNode {
+  return (
+    <span className="grid-cell-text grid-cell-copytime" data-testid="files-copy-time" title={COPY_TIME_TITLE}>
+      {cellTime(text)}
+      <span className="grid-copy-mark" aria-hidden="true">
+        {COPY_TIME_MARK}
+      </span>
+      <span className="visually-hidden"> ({COPY_TIME_TITLE})</span>
+    </span>
+  );
+}
+
+export const markCopyTime = (text: string) => (text ? `${text} (${COPY_TIME_MARK})` : text);
 
 /**
  * WHY: the 삭제 column is only in 원본 추적, and recovered evidence must not read like a file that

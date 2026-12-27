@@ -6,7 +6,7 @@ families:
   - archive-file-inventory
   core_columns:
   - key: source_file_mtime
-    label: 파일 수정(사본 기준)
+    label: 파일 수정
     format: time
     ts_kind: modified
     width: 170

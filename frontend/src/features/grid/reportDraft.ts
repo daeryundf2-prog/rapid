@@ -6,7 +6,14 @@ import { INDICATOR_KIND_LABELS } from "../filters/filterModel";
 import { type CatalogFamily, type FamilyCatalog, familyForType } from "../flags/catalog";
 import { flagCitation, isProvisional, rowFlags } from "../flags/flags";
 import { CSV_BOM, CSV_MAX_ROWS, csvCell, itemIdOf, parserVersionOf } from "../review/csv";
-import { isRecord, REVIEW_LABELS, rowSourceTicks, rowTimeZone, sha256Of } from "./columns/common";
+import {
+  isCopyFileTime,
+  isRecord,
+  REVIEW_LABELS,
+  rowSourceTicks,
+  rowTimeZone,
+  sha256Of,
+} from "./columns/common";
 import { cellTsKind, readColumn, tsKindLabel } from "./columns/families";
 import type { ColumnSpec } from "./types";
 
@@ -282,7 +289,7 @@ function sourceTime(row: GridRow, d: Fields, family: CatalogFamily | undefined, 
   const label = profile
     ? kind
       ? tsKindLabel(kind)
-      : col?.label || (profile.time === "timestamp" ? "기록" : profile.time)
+      : `${col?.label || (profile.time === "timestamp" ? "기록" : profile.time)}${isCopyFileTime(d, profile.time) ? "(사본 기준)" : ""}`
     : scalar(f.timeKinds) ||
       (f.timeKind === "file-mtime" ? "파일 사본 수정" : row.ref.collection === "files" ? "수정" : "기록");
   if (!time) return `${label}: ${unknown}`;

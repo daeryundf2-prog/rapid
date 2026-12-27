@@ -58,6 +58,14 @@ const WALL_CLOCK_FIELDS: ReadonlySet<string> = new Set([
 /** WHY: `timezone_status` of a calendar row whose start / end text kept its local wall clock (artifacts/email_pst.py parse_ics_time). */
 const LOCAL_CALENDAR_STATUS: ReadonlySet<string> = new Set(["floating", "unconverted"]);
 
+/**
+ * WHY: the server gives `source_file_mtime` the time the evidence keeps for the file and says so; without that it is the time
+ * of the file the collector read, which for a file taken out of an image can be the time of the analysis.
+ */
+export function isCopyFileTime(details: Record<string, unknown>, key: string): boolean {
+  return key === "source_file_mtime" && details.source_file_mtime_origin !== "evidence";
+}
+
 /** WHY: a wall-clock timestamp without a recorded zone has no UTC instant; the record's own label keeps it from being converted. */
 export function detailTimeZone(details: Record<string, unknown>, key: string, value: unknown): string | null {
   const own = strOrNull(details[`${key}_timezone`]);

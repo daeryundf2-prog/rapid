@@ -1,16 +1,20 @@
+import { createElement } from "react";
 import { shownValue } from "../../../../state/evidenceView";
 import { clipValue } from "../../../../utils/flatValue";
 import { exactEvidenceTime, formatGridTime } from "../../../../utils/time";
 import { riskFlagsText } from "../../../filters/riskFlagLabels";
 import type { ColumnSpec } from "../../types";
 import {
+  cellTime,
   currentTimezone,
   detailTimeZone,
   exactBytes,
   formatBytes,
+  isCopyFileTime,
   isRecord,
   TIME_MIN_WIDTH,
 } from "../common";
+import { copyTimeCell, markCopyTime } from "../FileCells";
 
 /** An ISO 8601 date-time as the parsers write it ("2026-10-13T01:51:39.506937+00:00"). */
 const ISO_DATETIME = /^\d{4}-\d{2}-\d{2}T\d{2}:\d{2}(:\d{2}(\.\d+)?)?(Z|[+-]\d{2}:?\d{2})?$/;
@@ -70,6 +74,9 @@ export function kindColumn(def: KindColumnDef): ColumnSpec {
     const details = detailsOf(row);
     return detailTimeZone(details, def.keys.find((key) => details[key] === value) ?? first, value);
   };
+  const isCopy = (row: { fields: Record<string, unknown> }) => isCopyFileTime(detailsOf(row), first);
+  const timeText = (row: { fields: Record<string, unknown> }, v: string | number) =>
+    formatGridTime(v, currentTimezone(), zoneOf(row, v));
   return {
     id: `d:${def.keys[0]}`,
     header: def.header,
@@ -108,7 +115,7 @@ export function kindColumn(def: KindColumnDef): ColumnSpec {
         (def.time && (typeof v === "string" || typeof v === "number")) ||
         (typeof v === "string" && ISO_DATETIME.test(v))
       ) {
-        return formatGridTime(v, currentTimezone(), zoneOf(row, v));
+        return isCopy(row) ? markCopyTime(timeText(row, v)) : timeText(row, v);
       }
       return clipValue(shownValue(v), 300);
     },
@@ -122,14 +129,28 @@ export function kindColumn(def: KindColumnDef): ColumnSpec {
             if (
               (def.time && (typeof v === "string" || typeof v === "number")) ||
               (typeof v === "string" && ISO_DATETIME.test(v))
-            )
-              return (
+            ) {
+              const text =
                 exactEvidenceTime(v, currentTimezone(), { sourceZone: zoneOf(row, v) })?.display ??
-                shownValue(v)
-              );
+                shownValue(v);
+              return isCopy(row) ? markCopyTime(text) : text;
+            }
             return shownValue(v);
           },
         }),
+    ...(first === "source_file_mtime"
+      ? {
+          render: (row) => {
+            const v = read(row);
+            if (typeof v !== "string" || !v)
+              return createElement("span", { className: "grid-cell-empty", "aria-hidden": true }, "—");
+            const text = timeText(row, v);
+            return isCopy(row)
+              ? copyTimeCell(text)
+              : createElement("span", { className: "grid-cell-text" }, cellTime(text));
+          },
+        }
+      : {}),
     ...(def.tooltip
       ? { tooltip: (row) => (def.tooltip as (d: Record<string, unknown>) => string)(detailsOf(row)) }
       : {}),

@@ -62,7 +62,7 @@ families:
     label: 크기
     format: bytes
   - key: source_file_mtime
-    label: 파일 수정(사본 기준)
+    label: 파일 수정
     format: time
     ts_kind: modified
   aux_columns:
@@ -282,7 +282,7 @@ families:
     label: 파일 경로
     format: path
   - key: source_file_mtime
-    label: 파일 수정(사본 기준)
+    label: 파일 수정
     format: time
     ts_kind: modified
   - key: size

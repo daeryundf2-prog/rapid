@@ -11,6 +11,7 @@ from ..artifact_family import FamilySelection
 from ..artifact_filter import normalize_channel_filter, parse_field_filters
 from ..artifact_sort import StaleSortIndex
 from ..constants import DEFAULT_PAGE_LIMIT, MAX_PAGE_LIMIT
+from ..evidence_times import EvidenceFileTimes, show_evidence_file_times
 from ..helpers import get_job, run_output_dir_or_none
 from ..list_view import parse_view
 from ..query_filters import strict_query_filters
@@ -228,6 +229,7 @@ def register_artifact_routes(router: APIRouter, store: RunJobStore) -> None:
             text_tokens=text_tokens,
             flag_query=flag_query,
         )
+        file_times = EvidenceFileTimes.of_run(job.summary, run_id)
         join = flags_join(run_output_dir_or_none(job))
         sort_key, sort_order = (None, "asc") if flag_sort else artifact_sort_request(sort, order, wanted_kinds)
         if filters.filtered and not sort_key and not flag_sort and len(wanted_kinds) != 1:
@@ -243,6 +245,7 @@ def register_artifact_routes(router: APIRouter, store: RunJobStore) -> None:
                 after=after,
             )
             _attach_artifact_flags(response, join)
+            show_evidence_file_times(response, file_times)
             if live is not None:
                 response["live"] = live
             response["applied_filters"] = applied_filters
@@ -265,6 +268,7 @@ def register_artifact_routes(router: APIRouter, store: RunJobStore) -> None:
             except StaleSortIndex as exc:
                 raise HTTPException(status_code=409, detail=str(exc)) from exc
             _attach_artifact_flags(response, join)
+            show_evidence_file_times(response, file_times)
             if live is not None:
                 response["live"] = live
             response["applied_filters"] = applied_filters
@@ -285,6 +289,7 @@ def register_artifact_routes(router: APIRouter, store: RunJobStore) -> None:
         )
         response: dict[str, object] = {"artifacts": artifacts, "applied_filters": applied_filters}
         _attach_artifact_flags(response, join)
+        show_evidence_file_times(response, file_times)
         if live is not None:
             response["live"] = live
         if sort_key:

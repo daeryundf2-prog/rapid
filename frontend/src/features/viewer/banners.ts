@@ -8,6 +8,7 @@
 
 import type { GridRow } from "../../contracts/collection";
 import { flatValue } from "../../utils/flatValue";
+import { isCopyFileTime } from "../grid/columns/common";
 import { isRecord, layoutFields } from "./fieldSheets";
 import { metaValueLabel } from "./views/metaLabels";
 
@@ -225,7 +226,11 @@ export function recordBanners(row: GridRow | null): RecordBanner[] {
 
   // Acquisition-copy times.
   const origin = text(fields.modified_at_origin) || text(fields.time_origin);
-  if (origin === "host-copy" || origin === "acquisition-copy" || fields.source_file_mtime !== undefined) {
+  if (
+    origin === "host-copy" ||
+    origin === "acquisition-copy" ||
+    (fields.source_file_mtime !== undefined && isCopyFileTime(fields, "source_file_mtime"))
+  ) {
     out.push({
       id: "acquisition-copy",
       tone: "info",

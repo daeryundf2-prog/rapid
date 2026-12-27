@@ -1068,6 +1068,15 @@
 
 ### Fixed
 
+- The lists of archives, pictures, documents and other files in the console show and sort by the file time
+  the evidence keeps, also for a file taken out of an image; a time without a zone (FAT) stays unmoved. Only
+  where the evidence gives none is the time of the copy shown, marked `사본` in the cell and in the CSV.
+- The 특이사항 rules that compare a file time (archives, pictures, documents, shortcuts, USB) use the time the
+  evidence keeps, not that of the copy, which could flag the moment of the analysis. Without such a time
+  the rule does not compare, and the run says how many rows that was. A web page taken out by Sleuth Kit is
+  likewise not compared with the web log.
+- A run that finished its stages but could not read a folder or file (a damaged event log, say) is shown as
+  일부 with the reason in the console and on the command line, not as 완료.
 - What a run could not read is no longer reported as finished or absent. An event log, `.evt` file or
   Recycle Bin record that is refused or damaged, and a folder that cannot be opened, are named in the
   report, in 처리 문제 and in 분석 못 한 데이터. An event log with zeroed blocks is said to be read in

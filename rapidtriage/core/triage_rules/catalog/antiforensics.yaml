@@ -121,7 +121,7 @@ families:
     label: MRU 순서
     format: number
   - key: source_file_mtime
-    label: 파일 수정(사본 기준)
+    label: 파일 수정
     format: time
     ts_kind: modified
   - key: source_path
@@ -183,7 +183,7 @@ families:
   - key: file_names
     label: 파일 이름
   - key: source_file_mtime
-    label: 파일 수정(사본 기준)
+    label: 파일 수정
     format: time
     ts_kind: modified
   - key: secret_values_stored
@@ -334,7 +334,7 @@ families:
     label: 크기
     format: bytes
   - key: source_file_mtime
-    label: 파일 수정(사본 기준)
+    label: 파일 수정
     format: time
     ts_kind: modified
   - key: detection_row_count

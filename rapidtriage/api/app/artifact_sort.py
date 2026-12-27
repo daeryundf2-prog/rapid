@@ -54,8 +54,10 @@ from array import array
 from bisect import bisect_left
 from collections import OrderedDict
 from collections.abc import Collection, Iterator, Mapping
+from contextlib import nullcontext
 from dataclasses import dataclass, field
 from pathlib import Path
+from typing import Any
 
 from ...core.artifact_profiles import payload_record_count
 from ...core.eventlog_channels import ChannelFilter
@@ -66,6 +68,7 @@ from ...core.filetime import (
     precise_time_value,
 )
 from .artifact_filter import filter_artifact_page, mark_unreadable_rows
+from .evidence_times import FILE_TIME_SORT_KEY, EvidenceFileTimes
 from .jsonl_records import (
     expand_row,
     iter_jsonl_records,
@@ -461,13 +464,15 @@ def _scan(
     progress: _Build | None,
     *,
     record_limit: int | None = None,
+    file_times: EvidenceFileTimes | None = None,
 ) -> tuple[SortKeyCollector, array, array, int, int, str]:
     """One pass in ``mode``; numbers records like ``jsonl_records.iter_jsonl_records``.
 
     ``record_limit`` stops before record ``record_limit`` (rows past it, e.g.
     a running analysis' unflushed tail, are not indexed).
     """
-    native = native_scanner()
+    # WHY: the native scan reads the stored value; an order by the file time follows the time the rows show.
+    native = native_scanner() if file_times is None else None
     if native is not None:
         from .artifact_sort_native import scan
 
@@ -488,7 +493,7 @@ def _scan(
     position = 0
     if progress is not None:
         progress.bytes_read = 0
-    with open(records_path, "rb") as handle:
+    with open(records_path, "rb") as handle, file_times.rows() if file_times else nullcontext(lambda row: row) as shown:
         stat = os.fstat(handle.fileno())
         for line_number, line in enumerate(handle, start=1):
             start = position
@@ -508,7 +513,7 @@ def _scan(
             if row is None:
                 invalid.append(index)
             else:
-                value = sort_value(expand_row(row, profiles), key)
+                value = sort_value(shown(expand_row(row, profiles)), key)
             if value is None:
                 collector.add_missing(index)
             else:
@@ -524,6 +529,7 @@ def build_sort_index(
     progress: _Build | None = None,
     *,
     record_limit: int | None = None,
+    file_times: EvidenceFileTimes | None = None,
 ) -> SortIndex:
     """Scan ``records_path`` and return the sorted index for ``key``.
 
@@ -534,7 +540,9 @@ def build_sort_index(
     """
     mode = _first_mode(key)
     # Passed only when set, so the unbounded call keeps its historical shape.
-    bound = {} if record_limit is None else {"record_limit": record_limit}
+    bound: dict[str, Any] = {} if record_limit is None else {"record_limit": record_limit}
+    if file_times is not None:
+        bound["file_times"] = file_times
     try:
         collector, offsets, invalid, size, mtime_ns, engine = _scan(records_path, key, profiles, mode, progress, **bound)
     except _NeedsText:
@@ -655,6 +663,7 @@ class SortIndexCache:
         records_path: Path,
         profiles: Mapping[str, Mapping[str, object]] | None,
         record_limit: int | None = None,
+        file_times: EvidenceFileTimes | None = None,
     ) -> SortState:
         """Return the cached index, or start / report its background build.
 
@@ -665,6 +674,8 @@ class SortIndexCache:
         stat = records_path.stat()
         if record_limit is not None:
             kind = f"{kind}#{record_limit}"
+        if file_times is not None:
+            run_id = f"{run_id}@{file_times.revision()}"
         cache_key: CacheKey = (run_id, kind, key, stat.st_size, stat.st_mtime_ns)
         with self._lock:
             state = self._cached_state(cache_key)
@@ -687,7 +698,7 @@ class SortIndexCache:
             self._builds[cache_key] = build
             thread = threading.Thread(
                 target=self._run_build,
-                args=(cache_key, build, records_path, key, profiles, record_limit),
+                args=(cache_key, build, records_path, key, profiles, record_limit, file_times),
                 name=f"rapidtriage-sort-{kind}",
                 daemon=True,
             )
@@ -706,6 +717,7 @@ class SortIndexCache:
         key: str,
         profiles: Mapping[str, Mapping[str, object]] | None,
         record_limit: int | None = None,
+        file_times: EvidenceFileTimes | None = None,
     ) -> None:
         index: SortIndex | None = None
         reason: str | None = None
@@ -713,7 +725,9 @@ class SortIndexCache:
         try:
             with self._slots:
                 build.running = True
-                bound = {} if record_limit is None else {"record_limit": record_limit}
+                bound: dict[str, Any] = {} if record_limit is None else {"record_limit": record_limit}
+                if file_times is not None:
+                    bound["file_times"] = file_times
                 index = build_sort_index(records_path, key, profiles, build, **bound)
         except SortUnsupported as exc:
             reason = str(exc)
@@ -886,6 +900,7 @@ def paginate_sorted_artifact_output(
     record_limit: int | None = None,
     allowed_records: Collection[int] | None = None,
     channels: ChannelFilter | None = None,
+    file_times: EvidenceFileTimes | None = None,
 ) -> dict[str, object]:
     """One kind's artifacts page in whole-kind sorted order.
 
@@ -915,7 +930,8 @@ def paginate_sorted_artifact_output(
         if payload_record_count(payload) > max_records:
             raise too_many_records(payload_record_count(payload), max_records)
         state = cache.lookup(
-            run_id=run_id, kind=kind, key=key, records_path=records_path, profiles=profiles, record_limit=record_limit
+            run_id=run_id, kind=kind, key=key, records_path=records_path, profiles=profiles, record_limit=record_limit,
+            file_times=file_times if key == FILE_TIME_SORT_KEY else None,
         )
     except SortUnsupported as exc:
         state = SortState("unsupported", 0.0, reason=str(exc))

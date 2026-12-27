@@ -76,6 +76,7 @@ export const META_LABELS: Record<string, string> = {
   timestamp_source: "시각 출처",
   timestamp_status: "시각 상태",
   // Time kind (수정) and basis named; the value shows with its zone (TimeValue: KST+09:00 · UTC …).
+  source_file_copy_mtime: "분석한 사본의 수정 시각(증거의 시각 아님)",
   source_file_mtime: "파일 수정 시각(파일 시스템 mtime, 분석한 파일 기준: 사본이면 복사 시각일 수 있음)",
   source_row_id: "원본 행 ID",
   source_table: "원본 테이블",

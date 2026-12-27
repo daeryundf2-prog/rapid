@@ -37,10 +37,12 @@ import {
   evidenceTimeColumnParts,
   exactBytes,
   formatBytes,
+  isCopyFileTime,
   isRecord,
   rowTimeZone,
   TIME_MIN_WIDTH,
 } from "./common";
+import { copyTimeCell, markCopyTime } from "./FileCells";
 import { folderName, MAIL_TIME_HINT, mailTimeMeaning, mailTimeZone, peopleText } from "./mail";
 import { shownPathCell } from "./PathCell";
 
@@ -388,8 +390,11 @@ function catalogTimeParts(
     compare: parts.compare,
     sourceZone: parts.sourceZone,
     exportFormat: (row) => {
-      if (cell(row)) return parts.exportFormat(row);
       const hit = read(row);
+      if (cell(row)) {
+        const text = parts.exportFormat(row);
+        return hit && isCopyFileTime(detailsOf(row), hit.from) ? markCopyTime(text) : text;
+      }
       return hit ? displayValue(def, hit.value) : "";
     },
     exportExtras: parts.exportExtras,
@@ -438,7 +443,8 @@ export function catalogColumn(def: CatalogColumn, aux = false): ColumnSpec {
   const sortable = !def.key.includes(".");
   const read = (row: { fields: Record<string, unknown> }) => readColumn(detailsOf(row), def);
   const tsKind = def.format === "time" ? def.ts_kind : undefined;
-  const shown = (row: GridRow, hit: { value: unknown; from: string }) =>
+  const isCopy = (row: GridRow, hit: { from: string }) => isCopyFileTime(detailsOf(row), hit.from);
+  const plain = (row: GridRow, hit: { value: unknown; from: string }) =>
     displayValue(
       def,
       hit.value,
@@ -446,6 +452,8 @@ export function catalogColumn(def: CatalogColumn, aux = false): ColumnSpec {
       undefined,
       detailsOf(row).last_run_time_slot_status,
     );
+  const shown = (row: GridRow, hit: { value: unknown; from: string }) =>
+    isCopy(row, hit) ? markCopyTime(plain(row, hit)) : plain(row, hit);
   return {
     id: familyColumnId(def.key),
     header: def.label,
@@ -517,7 +525,9 @@ export function catalogColumn(def: CatalogColumn, aux = false): ColumnSpec {
                 { className: "ts-kind-chip", title: `${tsKindLabel(rowKind)} (${rowKind})` },
                 tsKindLabel(rowKind),
               ),
-              createElement("span", { className: "grid-cell-text" }, cellTime(shown(row, hit))),
+              isCopy(row, hit)
+                ? copyTimeCell(plain(row, hit))
+                : createElement("span", { className: "grid-cell-text" }, cellTime(plain(row, hit))),
             );
           },
         }
@@ -687,8 +697,9 @@ function rowFacts(row: GridRow): { facts: SummaryEntry[]; time: SummaryEntry | n
     const hit = readColumn(details, def);
     if (!hit) continue;
     const zone = columnTimeZone(def, details, hit);
-    const value = displayValue(def, hit.value, zone).trim();
-    if (!value) continue;
+    const text = displayValue(def, hit.value, zone).trim();
+    if (!text) continue;
+    const value = isCopyFileTime(details, hit.from) ? markCopyTime(text) : text;
     if (def.format === "time") {
       if (!time) time = { label: def.ts_kind ? tsKindLabel(def.ts_kind) : def.label, value, zone };
     } else if (facts.length < 3) facts.push({ label: def.label, value });
