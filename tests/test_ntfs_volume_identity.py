@@ -21,3 +21,14 @@ class VolumePrefixTests(unittest.TestCase):
         rows = self.rows('A/Users/x', 'A/Users/y', 'B/Users/x')
         self.assertIsNone(detect_volume_prefix([self.root], rows, self.sentinels)[0])
         self.assertEqual(detect_volume_prefix([self.root], rows, self.sentinels, mft_root=self.root / 'B')[0], str(self.root / 'B'))
+
+    def test_folders_every_volume_has_do_not_hide_the_system_volume(self):
+        names = self.sentinels | {'$recycle.bin', 'system volume information'}
+        rows = self.rows('C/Users/x', 'C/$Recycle.Bin/y', 'D/$RECYCLE.BIN/z', 'D/System Volume Information/t', 'D/Data/u')
+        self.assertEqual(detect_volume_prefix([self.root], rows, names)[0], str(self.root / 'C'))
+
+    def test_an_exported_mft_beside_no_files_still_finds_the_one_volume(self):
+        rows = self.rows('C/Users/x', 'meta/$MFT')
+        self.assertEqual(detect_volume_prefix([self.root], rows, self.sentinels, mft_root=self.root / 'meta')[0], str(self.root / 'C'))
+        rows += self.rows('meta/Data/report.txt')
+        self.assertIsNone(detect_volume_prefix([self.root], rows, self.sentinels, mft_root=self.root / 'meta')[0])

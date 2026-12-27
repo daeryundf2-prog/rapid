@@ -87,6 +87,9 @@ TIME_FIELDS = (
 )
 SENTINELS = frozenset({"windows", "users", "$mft"})
 MAX_PREFIX_DEPTH = 3
+AMBIGUOUS_VOLUME = "ambiguous-volume-prefix"
+# WHY: Windows makes these at the root of every NTFS volume, so they do not tell one volume from another.
+_EVERY_VOLUME_NAMES = frozenset({"$recycle.bin", "system volume information"})
 PREFIX_SAMPLE_ROWS = 200_000
 INDEX_CACHE_MAX_RUNS = 4
 INDEX_MAX_BYTES = 512 * 1024 * 1024
@@ -314,21 +317,25 @@ def detect_volume_prefix(
         return None, "no-sentinel-in-index"
     sample = [row for row in candidates[:PREFIX_SAMPLE_ROWS] if isinstance(row, Mapping)]
     if mft_root is not None and any(mft_root.is_relative_to(root) for root in roots):
-        if any((parts := _relative_parts(row.get("path"), mft_root)) and parts[0].casefold() in top_level for row in sample):
+        beside = [parts for row in sample if (parts := _relative_parts(row.get("path"), mft_root))]
+        if any(parts[0].casefold() in top_level for parts in beside):
             return str(mft_root), "source-mft"
-        return None, "no-sentinel-at-mft-root"
+        # An exported $MFT can lie in a folder of its own, away from the files of its volume.
+        if any(not parts[0].startswith("$") for parts in beside):
+            return None, "no-sentinel-at-mft-root"
     for depth in range(MAX_PREFIX_DEPTH + 1):
-        prefix: Path | None = None
+        found: dict[Path, bool] = {}  # whether a folder that only some volumes have is below it
         for root in roots:
             for row in sample:
                 parts = _relative_parts(row.get("path"), root)
-                if parts and len(parts) > depth and parts[depth].casefold() in top_level:
+                if parts and len(parts) > depth and (name := parts[depth].casefold()) in top_level:
                     candidate = root.joinpath(*parts[:depth])
-                    if prefix is not None and prefix != candidate:
-                        return None, "ambiguous-volume-prefix"
-                    prefix = candidate
-        if prefix is not None:
-            return str(prefix), f"sentinel-depth-{depth}" if depth else "scan-root"
+                    found[candidate] = found.get(candidate, False) or name not in _EVERY_VOLUME_NAMES
+        prefixes = [prefix for prefix, distinctive in found.items() if distinctive] or list(found)
+        if len(prefixes) > 1:
+            return None, AMBIGUOUS_VOLUME
+        if prefixes:
+            return str(prefixes[0]), f"sentinel-depth-{depth}" if depth else "scan-root"
     return None, "no-sentinel-match"
 
 
@@ -455,7 +462,11 @@ def _join_context(
                 join["prefix_method"] = method
                 if prefix is None:
                     join["status"] = "no_volume_prefix"
-                    join["reason"] = "파일 경로에서 NTFS 볼륨 루트(Windows·Users·$MFT)를 찾지 못했습니다"
+                    join["reason"] = (
+                        "NTFS 볼륨 루트로 볼 수 있는 폴더가 여럿이라 이 $MFT가 어느 볼륨의 것인지 정하지 못했습니다"
+                        if method == AMBIGUOUS_VOLUME
+                        else "파일 경로에서 NTFS 볼륨 루트(Windows·Users·$MFT)를 찾지 못했습니다"
+                    )
                     index = None
                 else:
                     join["status"] = "joined"
