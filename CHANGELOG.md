@@ -1221,6 +1221,9 @@
   download command in the schedule column and dropped its risk flags. Each command of the job is a cron row with
   parser `linux-at-job`, the run time of the job name (`scheduled_at`), its queue and number, and the uid, gid and
   account from atrun's header; the at output spools are not read as crontabs.
+- A launchd plist (LaunchAgents, LaunchDaemons) that cannot be parsed is a `plist-unreadable` row, and its
+  launch-agent row is `unreadable` with `run_at_load` and `disabled` unknown (`null`) instead of a plist that
+  starts nothing. White space before the XML header, which launchd accepts, no longer stops the reading.
 - What is not known is no longer shown as known. Event records of a log with a damaged file signature are
   `활성 여부 미상` in the timeline and the report, not recovered or inactive records. The viewer shows a file
   with a very long path with the times of the evidence, not with the time its copy was recovered. A deleted

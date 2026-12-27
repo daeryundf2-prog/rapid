@@ -14,6 +14,7 @@ from unittest import mock
 from rapidtriage.artifacts import linux
 
 from rapidtriage.artifacts.linux import LinuxSystemArtifactsProvider
+from rapidtriage.artifacts.macos import MacOsSystemArtifactsProvider
 from rapidtriage.artifacts.unified_log import UnifiedLogProvider
 from tests.unified_log_fixture import write_fixture
 
@@ -202,6 +203,25 @@ class AtJobTests(_Evidence):
              "2026-04-14T06:25:00+00:00", 1, 10),
         )
         self.assertIn("suspicious-command-token", row["risk_flags"])
+
+
+class LaunchdPlistTests(_Evidence):
+    """H8-07: a launchd plist this reader cannot parse is said, and what it would start stays unknown."""
+
+    XML = (b'<?xml version="1.0" encoding="UTF-8"?>\n<plist version="1.0"><dict><key>Label</key><string>com.example.agent</string>'
+           b"<key>ProgramArguments</key><array><string>/Users/Shared/.agent</string></array><key>RunAtLoad</key><true/></dict></plist>\n")
+
+    def test_leading_space_is_read_and_openstep_is_unknown(self) -> None:
+        write(self.root / "System/Library/.keep", "")
+        write(self.root / "Library/LaunchDaemons/newline.plist", b"\n" + self.XML)
+        write(self.root / "Library/LaunchDaemons/openstep.plist", b'{Label = "x"; ProgramArguments = ("/Users/Shared/.b"); RunAtLoad = YES;}')
+        rows = list(MacOsSystemArtifactsProvider().collect(self.root))
+        agents = {Path(row.path).name: row.details for row in rows if row.artifact_type == "macos-launch-agent"}
+        self.assertEqual((agents["newline.plist"]["program_arguments"], agents["newline.plist"]["run_at_load"]), (["/Users/Shared/.agent"], True))
+        openstep = agents["openstep.plist"]
+        self.assertEqual((openstep["coverage_status"], openstep["run_at_load"], openstep["disabled"]), ("unreadable", None, None))
+        errors = [Path(row.path).name for row in rows if row.details.get("reason") == "plist-unreadable"]
+        self.assertEqual(errors, ["openstep.plist"])
 
 
 if __name__ == "__main__":

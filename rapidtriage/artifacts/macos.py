@@ -49,7 +49,7 @@ from .windows.browser.row_records import (
 )
 from .windows.common import open_sqlite_snapshot
 
-PARSER_VERSION = "macos-system-v4"
+PARSER_VERSION = "macos-system-v5"
 NATIVE_SCAN_LIMIT = 8 * 1024 * 1024
 MACOS_EPOCH = dt.datetime(2001, 1, 1, tzinfo=dt.timezone.utc)
 # WHY: evidence completeness: only the Shared folder is no home; a kept Guest home shows what the guest account did.
@@ -704,7 +704,19 @@ def collect_launch_agent_dir(path: Path, *, owner: str) -> Iterable[ArtifactReco
             yield source
             continue
         data, source_hashes = source.read(), source.hashes
-        details = parse_launch_agent_plist(data)
+        details, error = parse_launch_agent_plist(data)
+        if error:
+            # WHY: evidence completeness: a plist launchd may load but this reader cannot is said, and what it would
+            # start stays unknown instead of "not at load, no program".
+            yield failed_source_record(
+                MacOsSystemArtifactsProvider.name,
+                plist_path.resolve(),
+                f"launchd 설정 {plist_path.name}을(를) 해석하지 못해 자동 시작 여부와 실행 프로그램을 알 수 없습니다({error}). "
+                "원본 파일을 plutil -p 등으로 직접 확인하세요.",
+                reason="plist-unreadable",
+                source_hashes=source_hashes,
+            )
+        unknown = None if error else False
         yield ArtifactRecord(
             provider=MacOsSystemArtifactsProvider.name,
             artifact_type="macos-launch-agent",
@@ -713,7 +725,7 @@ def collect_launch_agent_dir(path: Path, *, owner: str) -> Iterable[ArtifactReco
             details={
                 "parser": "macos-launch-agent-plist",
                 "parser_version": PARSER_VERSION,
-                "coverage_status": "parsed" if details else "inventory",
+                "coverage_status": "unreadable" if error else "parsed" if details else "inventory",
                 "reportability": "triage",
                 "source_path": str(plist_path.resolve()),
                 "source_hashes": source_hashes,
@@ -721,9 +733,9 @@ def collect_launch_agent_dir(path: Path, *, owner: str) -> Iterable[ArtifactReco
                 "label": plist_text(details.get("Label")) or plist_path.stem,
                 "program": plist_text(details.get("Program")),
                 "program_arguments": list_strings(details.get("ProgramArguments")),
-                "run_at_load": bool(details.get("RunAtLoad", False)),
+                "run_at_load": bool(details["RunAtLoad"]) if "RunAtLoad" in details else unknown,
                 "start_conditions": launch_start_conditions(details),
-                "disabled": bool(details.get("Disabled", False)),
+                "disabled": bool(details["Disabled"]) if "Disabled" in details else unknown,
                 "run_as_user": str(details.get("UserName") or ""),
                 "modified_at": path_modified_at(plist_path),
             },
@@ -857,12 +869,18 @@ def macos_native_risk_flags(strings: list[str]) -> list[str]:
     return [f"macos-string:{term.strip()}" for term in MACOS_SUSPICIOUS_TERMS if term in blob]
 
 
-def parse_launch_agent_plist(data: bytes) -> dict[str, object]:
-    try:
-        payload = plistlib.loads(data)
-    except (ValueError, LookupError, AttributeError, RecursionError, ExpatError):
-        return {}
-    return payload if isinstance(payload, dict) else {}
+def parse_launch_agent_plist(data: bytes) -> tuple[dict[str, object], str]:
+    """The top dictionary of a launchd plist, and why it could not be read ("" when it was)."""
+    error = ""
+    # WHY: format rule (CFPropertyList, which launchd uses): white space before the XML header is accepted.
+    for candidate in dict.fromkeys((data, data.lstrip())):
+        try:
+            payload = plistlib.loads(candidate)
+        except (ValueError, LookupError, AttributeError, RecursionError, ExpatError) as exc:
+            error = error or f"{type(exc).__name__}: {str(exc)[:200]}"
+            continue
+        return (payload, "") if isinstance(payload, dict) else ({}, f"top level is {type(payload).__name__}, not a dictionary")
+    return {}, error
 
 
 def list_strings(value: object) -> list[str]:
