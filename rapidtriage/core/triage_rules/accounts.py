@@ -40,7 +40,7 @@ class NewAccount(Rule):
 
     def apply(self, row: RowView, ctx: FlagContext) -> RuleResult | None:
         if row.source_kind == "eventlog":
-            if row.event_id() != "4720" or row.is_duplicate():
+            if row.event_id() != "4720":
                 return None
             moment = row.time("timestamp", "time_created")
             if ctx.has_incident_window and not ctx.in_incident(moment, row.ref):
@@ -61,7 +61,7 @@ class AdminAdded(Rule):
     selector = EVENTLOG
 
     def apply(self, row: RowView, ctx: FlagContext) -> RuleResult | None:
-        if row.event_id() not in {"4732", "4728", "4756"} or row.is_duplicate():
+        if row.event_id() not in {"4732", "4728", "4756"}:
             return None
         group_sid = row.ev_text("TargetSid").upper()
         group = (row.ev_text("TargetUserName") or target_user(row)).lower()

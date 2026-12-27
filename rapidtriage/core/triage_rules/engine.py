@@ -570,6 +570,10 @@ def run_triage_flags(
                     _collect_context(view, ctx)
                 except Exception as exc:  # a malformed row never stops the pass
                     record_error("context", exc)
+                if view.is_duplicate():
+                    # WHY: a second row of one event (its built-in detection row, or a recovered copy of a live
+                    # record) is judged through that event's row: one event is one flag.
+                    continue
                 key = (source.collection, view.type)
                 applicable = cache.get(key)
                 if applicable is None:

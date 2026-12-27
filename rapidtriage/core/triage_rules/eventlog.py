@@ -137,7 +137,7 @@ class FailedLogonBurst(Rule):
         self.counted = CountedEvents()
 
     def apply(self, row: RowView, ctx: FlagContext) -> RuleResult | None:
-        if row.event_id() == "4625" and not row.is_duplicate():
+        if row.event_id() == "4625":
             moment = row.time("timestamp", "time_created", "event_created_at")
             buckets = logon_buckets(row)
             if moment is not None and buckets and not self.counted.is_repeat(row, moment):
@@ -169,7 +169,7 @@ class BurstThenSuccess(Rule):
 
     def apply(self, row: RowView, ctx: FlagContext) -> RuleResult | None:
         event_id = row.event_id()
-        if event_id not in {"4624", "4625"} or row.is_duplicate():
+        if event_id not in {"4624", "4625"}:
             return None
         moment = row.time("timestamp", "time_created", "event_created_at")
         buckets = logon_buckets(row)
@@ -378,7 +378,7 @@ class AccountManipulation(Rule):
 
     def apply(self, row: RowView, ctx: FlagContext) -> RuleResult | None:
         event_id = row.event_id()
-        if event_id not in {"4720", "4732", "4724"} or row.is_duplicate():
+        if event_id not in {"4720", "4732", "4724"}:
             return None
         if event_id == "4724":
             subject = (row.text("subject_user_name") or row.ev_text("SubjectUserName")).lower()
@@ -453,7 +453,7 @@ class OffHoursLogon(Rule):
         self.counted = CountedEvents()
 
     def apply(self, row: RowView, ctx: FlagContext) -> RuleResult | None:
-        if row.event_id() != "4624" or logon_type(row) not in INTERACTIVE_LOGON_TYPES or row.is_duplicate():
+        if row.event_id() != "4624" or logon_type(row) not in INTERACTIVE_LOGON_TYPES:
             return None
         user = target_user(row)
         if is_service_account(user):
@@ -525,7 +525,7 @@ class AuditGap(Rule):
 
     def apply(self, row: RowView, ctx: FlagContext) -> RuleResult | None:
         channel = "security" if is_security(row) else row.channel()
-        if channel not in {"security", POWERSHELL_OPERATIONAL} or row.is_duplicate():
+        if channel not in {"security", POWERSHELL_OPERATIONAL}:
             return None
         self.first.setdefault(channel, row.ref)
         self.counts[channel] += 1
@@ -588,7 +588,7 @@ class SystemTimeChanged(Rule):
     selector = EVENTLOG
 
     def apply(self, row: RowView, ctx: FlagContext) -> RuleResult | None:
-        if row.event_id() != "4616" or row.is_duplicate():
+        if row.event_id() != "4616":
             return None
         process = row.ev_text("ProcessName") or row.text("process_name")
         if base_name(process) == "svchost.exe" and row.ev_text("SubjectUserSid").upper() == LOCAL_SERVICE_SID:

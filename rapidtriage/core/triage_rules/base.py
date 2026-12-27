@@ -185,7 +185,7 @@ class RowView:
 
     def is_duplicate(self) -> bool:
         """A second row of a counted event: a recovered EVTX copy of a live record, or the row a built-in
-        detection rule adds beside its event (counted once by aggregate rules)."""
+        detection rule adds beside its event. The rule pass skips it: the event is judged once, on its own row."""
         return as_bool(self.details.get("duplicate_of_live_record")) is True or (
             self.type == "eventlog-detection" and self.details.get("parser") == BUILTIN_DETECTION_PARSER
         )
