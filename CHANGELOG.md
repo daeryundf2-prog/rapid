@@ -1085,6 +1085,9 @@
   evidence folder may be the long one.
 - A named pipe, socket or device file with a document name is listed in the documents with the reason why its
   content was not read, instead of stopping the documents stage for good while it waits for the pipe.
+- After a `--resume` that took in changed evidence, the file list passes its own output schema again: its rows can
+  be bookmarked in the console and with `case`, and a bookmark whose file moved to another row follows it instead
+  of keeping the position that now holds another file.
 - What is not known is no longer shown as known. Event records of a log with a damaged file signature are
   `활성 여부 미상` in the timeline and the report, not recovered or inactive records. The viewer shows a file
   with a very long path with the times of the evidence, not with the time its copy was recovered. A deleted

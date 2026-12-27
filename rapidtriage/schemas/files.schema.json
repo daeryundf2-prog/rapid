@@ -299,6 +299,11 @@
         ],
         "properties": {
           "name_invalid_unicode": { "const": true },
+          "incremental_reuse": {
+            "type": "object",
+            "additionalProperties": true,
+            "description": "--resume: whether this row was kept from the earlier run or collected again, and why"
+          },
           "path": {
             "type": "string"
           },
@@ -875,6 +880,11 @@
         "array",
         "null"
       ]
+    },
+    "incremental_delta": {
+      "type": "object",
+      "additionalProperties": true,
+      "description": "--resume: rows kept from the earlier run and rows collected again from the changed evidence"
     },
     "stage_reuse": {
       "type": "object",

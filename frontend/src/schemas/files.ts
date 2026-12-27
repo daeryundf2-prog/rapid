@@ -91,6 +91,12 @@ inventory_note?: (string | null)
 }
 candidates: {
 name_invalid_unicode?: true
+/**
+ * --resume: whether this row was kept from the earlier run or collected again, and why
+ */
+incremental_reuse?: {
+[k: string]: unknown | undefined
+}
 path: string
 name: string
 extension: string
@@ -254,6 +260,12 @@ file_exclusions?: {
 [k: string]: unknown | undefined
 }
 inventory?: (unknown[] | null)
+/**
+ * --resume: rows kept from the earlier run and rows collected again from the changed evidence
+ */
+incremental_delta?: {
+[k: string]: unknown | undefined
+}
 /**
  * Run stage reuse binding a --resume run must match: evidence identity digest, input fingerprint, stage options digest
  */
