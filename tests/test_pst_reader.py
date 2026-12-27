@@ -341,6 +341,16 @@ class DamageTests(PstCase):
                          [("AAA", 111), ("BBB", 222)])
         self.assertEqual(result["summary"]["mailboxes"]["damaged"][0]["counts"]["value-unreadable"], 1)
 
+    def test_a_folder_in_the_contents_table_does_not_make_a_message(self) -> None:
+        builder, inbox, nids = self.mailbox()
+        misplaced = builder.folder("subfolder", inbox)
+        builder._subjects[misplaced] = {}
+        builder._folders[inbox][2].append(misplaced)
+        rows = self.rows(builder.build())
+        messages = self.of(rows, "email-message")
+        self.assertEqual({r["node_id"] for r in messages}, {f"0x{nid:X}" for nid in nids})
+        self.assertIn(f"0x{misplaced:X}", str(rows[-1].details["damage_samples"]))
+
     def test_an_overwritten_block_loses_one_item(self) -> None:
         builder, _inbox, nids = self.mailbox()
         data = bytearray(builder.build())

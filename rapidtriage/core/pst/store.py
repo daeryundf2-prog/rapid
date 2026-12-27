@@ -193,6 +193,9 @@ class PstStore:
             if table is None:
                 return
             for nid, cells in table.rows() if with_rows else ((nid, None) for nid in table.row_ids()):
+                if nid & 0x1F != NID_MESSAGE:
+                    self.problems.note(FOLDER_UNREADABLE, f"폴더 0x{folder.nid:X} 목록의 0x{nid:X}은 메시지 노드가 아님")
+                    continue
                 try:
                     node = self.ndb.node(nid)
                 except PstError as exc:
