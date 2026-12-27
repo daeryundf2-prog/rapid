@@ -521,13 +521,12 @@ def _merge_files_delta(
 ) -> tuple[dict[str, object] | None, bool]:
     """The previous files payload with the changed paths rescanned (``None`` when it cannot be reused)."""
     context = proof.delta_context
-    assert context is not None
+    assert context is not None and proof.delta is not None
     previous = load_reusable_json(
         state.paths.files,
         expected_command="files",
         required_keys=("summary", "candidates"),
-        reuse_binding=binding,
-        same_input=False,
+        reuse_binding={**binding, "input_fingerprint": str(proof.delta["previous_fingerprint"])},
     )
     if previous is None:
         return None, False

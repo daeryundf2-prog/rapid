@@ -158,6 +158,22 @@ class RapidTriageIncrementalIngestTests(unittest.TestCase):
                 current = {**previous, "files": [database, companion, unrelated]}
                 self.assertTrue(build_evidence_delta(previous, current)["usable"])
 
+    def test_resume_after_interruption_rebuilds_files_from_current_evidence(self) -> None:
+        with tempfile.TemporaryDirectory() as tmp:
+            root, out = Path(tmp) / "evidence", Path(tmp) / "output"
+            root.mkdir()
+            args = ["run", str(root), "--mode", "fraud", "--output-dir", str(out)]
+            (root / "a.txt").write_text("1")
+            self.assertEqual(main(args), 0)
+            (root / "a.txt").write_text("22")
+            with mock.patch.object(run_module.stages, "run_files_scan", side_effect=KeyboardInterrupt):
+                with self.assertRaises(KeyboardInterrupt):
+                    main([*args, "--resume"])
+            (root / "b.txt").write_text("b")
+            self.assertEqual(main([*args, "--resume"]), 0)
+            rows = json.loads((out / "rapidtriage-files.json").read_text())["candidates"]
+            self.assertEqual({row["name"]: row["size"] for row in rows}, {"a.txt": 2, "b.txt": 1})
+
     def test_run_resume_unchanged_reuses_all_stages_without_delta(self) -> None:
         with tempfile.TemporaryDirectory() as tmp_dir:
             root = Path(tmp_dir) / "case-root"
