@@ -304,10 +304,10 @@ def _prefetch_fields(header: Mapping[str, object]) -> dict[str, object]:
         "coverage_status": "remote-control-execution-evidence",
         "parser_confidence": "high",
         "executable_name": header.get("header_executable_name", ""),
-        "run_count": header.get("run_count", 0),
+        "run_count": header.get("run_count"),
         "last_run_times": run_times,
         "timestamp": run_times[0] if run_times else "",
-        "timestamp_source": "prefetch_last_run_time" if run_times else "missing_prefetch_run_time",
+        "timestamp_source": "prefetch_last_run_time" if run_times and run_times[0] else "missing_prefetch_run_time",
         "timestamp_kind": "run",
     }
 

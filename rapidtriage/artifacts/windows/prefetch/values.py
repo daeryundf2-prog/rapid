@@ -49,12 +49,26 @@ def prefetch_executable_entry(name: str, paths: Sequence[object]) -> str:
 
 
 def prefetch_hash_hint(name: str) -> str:
+    """The path hash in a Prefetch file name; ``""`` for a name that has none (a renamed copy)."""
     stem = Path(name).stem
     if operation := OPERATION_PREFETCH_RE.match(stem):
         return operation["hash"]
-    if "-" not in stem:
-        return ""
-    return stem.rsplit("-", 1)[1]
+    hint = stem.rpartition("-")[2]
+    return hint if "-" in stem and re.fullmatch(r"[0-9A-Fa-f]{8}", hint) else ""
+
+
+def prefetch_hash_fields(name: str, header_hash: str) -> dict[str, object]:
+    """``prefetch_hash`` as the header stores it (an unset one is 0), else as the file name gives it."""
+    hint = prefetch_hash_hint(name)
+    stored = header_hash if header_hash.strip("0") else ""
+    fields: dict[str, object] = {
+        "prefetch_hash": stored or hint,
+        "prefetch_hash_source": "prefetch_header" if stored else "filename" if hint else "",
+        "filename_prefetch_hash_hint": hint,
+    }
+    if stored and hint and stored.upper() != hint.upper():
+        fields["prefetch_hash_note"] = f"파일 이름의 해시({hint})가 헤더에 저장된 해시({stored})와 다릅니다."
+    return fields
 
 
 @functools.lru_cache(maxsize=4096)
