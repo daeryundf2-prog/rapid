@@ -708,7 +708,7 @@ class RunImports:
             CitationAllocator(connection, case_id, "indexed_document") as citations,
             self._parallel_document_index(connection, index_workers) as parallel_index,
         ):
-            for row in rows:
+            for position, row in enumerate(rows):
                 if not isinstance(row, Mapping):
                     continue
                 source = str(row.get("path") or "")
@@ -733,9 +733,9 @@ class RunImports:
                     """
                     INSERT INTO indexed_document (
                         citation_id, case_id, evidence_source_id, file_record_id, source_type, field_name,
-                        title, body, language, indexed_at
+                        title, body, language, indexed_at, candidate_locator
                     )
-                    VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
+                    VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
                     """,
                     (
                         citations.next(),
@@ -748,6 +748,7 @@ class RunImports:
                         body,
                         "",
                         now_iso(),
+                        json_text([position, source]),
                     ),
                 )
                 if parallel_index is not None:

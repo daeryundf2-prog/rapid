@@ -59,6 +59,7 @@ def _create_schema(connection: sqlite3.Connection, *, base_sql: str = SCHEMA_SQL
         connection.execute(statement)
     ensure_column(connection, "artifact", "data_blob", "BLOB")
     ensure_column(connection, "artifact", "data_codec", "TEXT NOT NULL DEFAULT ''")
+    ensure_column(connection, "indexed_document", "candidate_locator", "TEXT")
     ensure_document_trigram_index(connection)
     ensure_column(connection, "review_mark", "assignee", "TEXT NOT NULL DEFAULT ''")
     ensure_column(connection, "review_mark", "priority", "TEXT NOT NULL DEFAULT 'normal'")

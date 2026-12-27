@@ -21,6 +21,7 @@ from ..artifact_profiles import (
     read_artifact_output_head,
     resolve_records_path,
 )
+from ..case_db.run_attribution import attributed_evidence_source_id
 from ..docs import (
     MAX_EXTRACT_TEXT_BYTES,
     OFFICE_SEARCH_TEXT_KINDS,
@@ -28,7 +29,6 @@ from ..docs import (
 )
 from ..evidence_text import stored_path
 from ..json_stream import iter_array_items
-from ..textnorm import normalize_nfc
 from .row_values import MAX_TIMES_PER_ROW, TEXT_MAX_CHARS, DocTime, doc_time
 
 LOGGER = logging.getLogger("rapidtriage.core.search_index.build")
@@ -158,15 +158,8 @@ def load_timeline_times(
     return times
 
 
-def unfiled_document_key(position: int, name: str) -> str:
-    """Key of a document by its position in the docs output, which the case DB rows keep, and its name."""
-    return f"{position}\0{normalize_nfc(name)}"
-
-
-def load_document_bodies(case_db: Path | None) -> dict[str, tuple[str, bool, bool]]:
-    """``normcase(path) -> (body, cut, legacy)`` from the run case DB ``indexed_document`` (read-only).
-
-    A document without a file record (an item of an Outlook mailbox) is under its :func:`unfiled_document_key`.
+def load_document_bodies(case_db: Path | None, summary: Mapping[str, object]) -> dict[str, tuple[str, bool, bool]]:
+    """Bodies by stored candidate locator, or by exact file record path for older imports.
 
     ``legacy`` marks an Office body stored without the current ``office_text_revision`` (flat text
     without deleted-revision labels or unreferenced shared strings).
@@ -179,17 +172,22 @@ def load_document_bodies(case_db: Path | None) -> dict[str, tuple[str, bool, boo
     except sqlite3.Error:
         return bodies
     try:
+        source_id = attributed_evidence_source_id(connection, summary)
+        if source_id is None:
+            return bodies
+        columns = {col[1] for col in connection.execute("PRAGMA table_info(indexed_document)")}
+        locator = "d.candidate_locator" if "candidate_locator" in columns else "NULL"
         rows = connection.execute(
-            "SELECT f.path, f.normalized_path, d.title, d.id - (SELECT MIN(id) FROM indexed_document WHERE source_type = 'document'), substr(d.body, 1, ?), length(d.body) > ?, "
+            f"SELECT f.path, f.normalized_path, {locator}, substr(d.body, 1, ?), length(d.body) > ?, "
             "d.field_name IN (?, ?, ?) AND s.value IS NOT ? "
-            "FROM indexed_document d LEFT JOIN file_record f ON f.id = d.file_record_id "
+            "FROM indexed_document d LEFT JOIN file_record f ON f.id = d.file_record_id AND f.evidence_source_id = d.evidence_source_id "
             "LEFT JOIN schema_info s ON s.key = 'office_text_revision:' || d.evidence_source_id "
-            "WHERE d.source_type = 'document'",
-            (TEXT_MAX_CHARS, TEXT_MAX_CHARS, *OFFICE_SEARCH_TEXT_KINDS, OFFICE_SEARCH_TEXT_VERSION),
+            "WHERE d.source_type = 'document' AND d.evidence_source_id = ?",
+            (TEXT_MAX_CHARS, TEXT_MAX_CHARS, *OFFICE_SEARCH_TEXT_KINDS, OFFICE_SEARCH_TEXT_VERSION, source_id),
         )
-        for path, path_key, title, position, body, cut, legacy in rows:
-            if body:
-                key = os.path.normcase(stored_path(str(path), str(path_key))) if path else unfiled_document_key(position, title)
+        for path, path_key, candidate, body, cut, legacy in rows:
+            if body and (candidate or path):
+                key = candidate if candidate else "file:" + stored_path(str(path), str(path_key))
                 known = bodies.get(key)
                 if known is None or (known[2] and not legacy):
                     bodies[key] = (str(body), bool(cut), bool(legacy))

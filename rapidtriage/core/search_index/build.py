@@ -48,6 +48,7 @@ from ..analysis_state import (
 )
 from ..artifact_profiles import read_artifact_output_head, resolve_records_path
 from ..docs import OFFICE_SEARCH_TEXT_VERSION
+from ..evidence_text import json_text
 from ..json_stream import JsonStreamError, iter_array_items
 from ..moved_run import evidence_locator
 from .build_inputs import (
@@ -69,7 +70,6 @@ from .build_inputs import (
     run_outputs,
     source_signature,
     summary_sha256,
-    unfiled_document_key,
 )
 from .flatteners import flatten_doc, flatten_file, flatten_indicator
 from .row_values import BuildContext, _evidence_roots, target_path, ts_family
@@ -155,7 +155,7 @@ def _index_documents(
         ctx.rows_not_read("docs", 1)
         return
     sources[str(docs_path)] = source_signature(docs_path)
-    bodies = load_document_bodies(case_db)
+    bodies = load_document_bodies(case_db, summary)
     locate = evidence_locator(summary)
     for index, row in enumerate(iter_array_items(docs_path, "candidates")):
         if index % CANCEL_EVERY_ROWS == 0:
@@ -164,7 +164,7 @@ def _index_documents(
             ctx.skipped["invalid-record"] += 1
             continue
         path = str(row.get("path") or "")
-        stored = bodies.get(os.path.normcase(path)) or bodies.get(unfiled_document_key(index, Path(path).name))
+        stored = (bodies.get(json_text([index, path])) or bodies.get("file:" + path)) if bodies else None
         loaded = stored[:2] if stored is not None and not stored[2] else None
         kind = str(row.get("kind") or "")
         status = row.get("text_status")
