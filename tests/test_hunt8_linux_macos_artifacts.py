@@ -15,7 +15,12 @@ from unittest import mock
 from rapidtriage.artifacts import linux
 
 from rapidtriage.artifacts.journald import JournaldProvider
-from rapidtriage.artifacts.linux import LinuxSystemArtifactsProvider, parse_auth_log_line, years_before_last_line
+from rapidtriage.artifacts.linux import (
+    LinuxSystemArtifactsProvider,
+    parse_auth_log_line,
+    parse_authorized_key,
+    years_before_last_line,
+)
 from rapidtriage.artifacts.macos import MacOsSystemArtifactsProvider
 from rapidtriage.artifacts.unified_log import UnifiedLogProvider
 from tests.test_journald import make_journal
@@ -334,6 +339,18 @@ class SyslogYearBoundaryTests(unittest.TestCase):
     def test_sparse_log_over_a_year(self) -> None:
         lines = [f"{day} 10:00:00 host yum[1]: Installed: x" for day in ("Jan  5", "Dec 20", "Jan  3")]
         self.assertEqual(years_before_last_line(lines), [1, 1, 0])
+
+
+class AuthorizedKeyHashTests(unittest.TestCase):
+    """H8-15: a key type named inside an option does not empty the key's hash."""
+
+    def test_option_holding_the_key_type(self) -> None:
+        key = "ssh-ed25519 AAAAC3NzaC1lZDI1NTE5AAAAIOMqqnkVzrm0SdG6UOoqKLsabgH5C9okWi0dh2l9GKJl ops"
+        plain = parse_authorized_key(key)
+        with_option = parse_authorized_key(f'command="/usr/local/bin/ssh-ed25519-audit" {key}')
+        self.assertTrue(plain["key_sha256"])
+        self.assertEqual(with_option["key_sha256"], plain["key_sha256"])
+        self.assertEqual(with_option["options"], 'command="/usr/local/bin/ssh-ed25519-audit"')
 
 
 if __name__ == "__main__":

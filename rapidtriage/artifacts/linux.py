@@ -28,7 +28,7 @@ from .linux_accounts import shadow_accounts
 from .linux_login import collect_login_accounting
 from .linux_packages import apt_transactions, rpm_events
 from .linux_units import Unit, home_units, in_root, system_units, timer_details
-from .windows.system_extras.ssh import b64_blob, parse_public_key_line
+from .windows.system_extras.ssh import KEY_LINE_FIELD, b64_blob, parse_public_key_line
 
 PARSER_VERSION = "linux-system-v3"
 SKIP_USERS = {"daemon", "nobody", "sync", "shutdown", "halt", "mail", "news", "uucp", "operator", "games"}
@@ -478,7 +478,9 @@ def parse_authorized_key(line: str) -> dict[str, object]:
     key_type, options, comment = (str(parsed[name]) for name in ("key_type", "options", "key_comment"))
     if not key_type:
         return {"key_type": "", "key_comment": "", "options": "", "key_sha256": "", "fingerprint_sha256": "", "raw_preview": line[:240]}
-    blob = b64_blob(line[line.index(key_type) + len(key_type) :].split()[0])
+    # WHY: the key type can also stand inside an option (command="…/ssh-ed25519-audit"); take the field after the type.
+    parts = KEY_LINE_FIELD.findall(line)
+    blob = b64_blob(parts[parts.index(key_type) + 1])
     return {
         "key_type": key_type,
         "key_comment": comment,
