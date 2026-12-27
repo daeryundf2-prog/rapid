@@ -8,6 +8,7 @@ root: string
 scan_scope_root?: string
 generated_at: string
 filters: {
+keep_deleted_files?: true
 categories: string[]
 name_contains: string[]
 path_contains: string[]

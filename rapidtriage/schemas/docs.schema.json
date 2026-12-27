@@ -348,6 +348,10 @@
         ],
         "properties": {
           "name_invalid_unicode": { "const": true },
+          "noise_hint": {
+            "type": "string",
+            "$comment": "Set only when every matched keyword lies inside a known noise token, such as shell-class-info"
+          },
           "title": {
             "type": "string",
             "$comment": "Mail and Outlook items: the subject, else the stored name; empty when neither exists"

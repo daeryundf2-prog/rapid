@@ -1,11 +1,16 @@
 from __future__ import annotations
 
+import dataclasses
 import json
 import tempfile
 import unittest
 from pathlib import Path
 
 from rapidtriage.cli import main
+from rapidtriage.core.case import create_or_update_case_payload
+from rapidtriage.core.docs import run_docs_search
+from rapidtriage.core.files import run_files_scan
+from rapidtriage.core.models import DocumentMatch, FileCandidate
 from tests.schema_validation import validate
 from tests.test_rapidtriage_run import build_run_fixture
 
@@ -177,6 +182,28 @@ class RapidTriageSchemaValidationTests(unittest.TestCase):
         }
 
         validate(payload, load_schema("artifact-record-v1.schema.json"))
+
+    def test_every_field_of_a_file_and_document_row_is_in_its_schema(self) -> None:
+        # WHY: evidence: a bookmark is refused when its output does not fit the schema, so one unlisted field blocks them all.
+        for model, name, member in ((FileCandidate, "files", "candidates"), (DocumentMatch, "docs", "results")):
+            with self.subTest(member=member):
+                listed = load_schema(f"{name}.schema.json")["properties"][member]["items"]["properties"]  # type: ignore[index]
+                self.assertEqual({field.name for field in dataclasses.fields(model)} - set(listed), set())
+
+    def test_a_bookmark_on_a_recovery_file_and_beside_a_desktop_ini_hit_is_saved(self) -> None:
+        with tempfile.TemporaryDirectory() as folder:
+            root = Path(folder, "evidence")
+            root.mkdir()
+            (root / "note.txt").write_text("run the shell script", encoding="utf-8")
+            (root / "desktop.ini").write_text("[.ShellClassInfo]\nIconResource=C:\\Windows\\System32\\shell32.dll,4\n", encoding="utf-8")
+            files, docs = run_files_scan(root, keep_deleted_files=True), run_docs_search(root, ["shell"])
+            self.assertTrue(files["filters"]["keep_deleted_files"])  # type: ignore[index]
+            self.assertEqual({row.get("noise_hint") for row in docs["results"]}, {None, "shell-class-info"})  # type: ignore[union-attr]
+            for payload in (files, docs):
+                source = Path(folder, f"{payload['command']}.json")
+                source.write_text(json.dumps(payload), encoding="utf-8")
+                case = create_or_update_case_payload(Path(folder, "case.json"), source_path=source, source_pointer="/candidates/0")
+                self.assertEqual(len(case["bookmarks"]), 1)  # type: ignore[arg-type]
 
 
 if __name__ == "__main__":
