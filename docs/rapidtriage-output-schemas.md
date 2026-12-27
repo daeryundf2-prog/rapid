@@ -538,7 +538,7 @@ Memory Volatility collector rows:
   - `memory-artifact`
   - `memory-dump-indicators`
 
-Current memory rows carry `parser`, `parser_version`, `source_path`, `source_plugin`, `source_index`, `source_hashes`, normalized process fields, process/parent keys, command-line indicators, network endpoints, reconstruction/validation status, `risk_flags`, `risk_score`, and the original row under `raw`. Direct memory dump indicator rows carry `coverage_status`, `source_size`, `scan_limit_bytes`, `scan_ranges`, `scan_truncated`, `indicator_pivots`, redacted BitLocker candidate hashes with group-level checksum validation, process string candidates, and triage recommendations.
+Current memory rows carry `parser`, `parser_version`, `source_path`, `source_plugin`, `source_index`, `source_hashes`, normalized process fields, process/parent keys, command-line indicators, network endpoints (IPv6 as `[host]:port`, also from Volatility 2), `created_at`/`exited_at` (process start and end, socket creation; UTC, timeline events), reconstruction/validation status, `risk_flags`, `risk_score`, and the original row under `raw`. Direct memory dump indicator rows carry `coverage_status`, `source_size`, `scan_limit_bytes`, `scan_ranges`, `scan_truncated`, `read_errors` (flag `memory-dump-read-error`), `indicator_pivots` (a URL cut at the value bound has `value_truncated`, `source_length` and `source_length_is_minimum`), redacted BitLocker candidate hashes with group-level checksum validation, process string candidates, a minidump's `unreadable_streams` (flag `minidump-stream-unreadable`), and triage recommendations. A dump that cannot be opened is a `collection-error` row.
 
 Cloud export collector rows:
 
