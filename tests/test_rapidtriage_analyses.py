@@ -270,11 +270,12 @@ class AnalysisApiTests(unittest.TestCase):
             json.dumps({"artifact_type": "image", "path": str(self.evidence / "photo.png"), "details": {}}) + "\n",
             encoding="utf-8",
         )
+        # WHY: evidence: the path of these rows holds the temporary folder, which has a random name of letters, digits and "_"; the searches use "-" and ".".
         system_rows = [
-            {"artifact_type": "web-server-log", "path": str(self.evidence / "w3svc.log"), "details": {"n": 1}},
-            {"artifact_type": "service", "path": str(self.evidence / "svc"), "details": {"n": 2}},
+            {"artifact_type": "web-server-log", "path": str(self.evidence / "w3-svc.log"), "details": {"n": 1}},
+            {"artifact_type": "service", "path": str(self.evidence / "a-svc"), "details": {"n": 2}},
             {"artifact_type": "webshell-source-candidate", "path": str(self.evidence / "cmd.aspx"), "details": {"n": 3}},
-            {"artifact_type": "service", "path": str(self.evidence / "svc2"), "details": {"n": 4}},
+            {"artifact_type": "service", "path": str(self.evidence / "a-svc2"), "details": {"n": 4}},
         ]
         self.system_records = self.base / "system-records.jsonl"
         self.system_records.write_text("\n".join(json.dumps(row) for row in system_rows) + "\n", encoding="utf-8")
@@ -391,7 +392,7 @@ class AnalysisApiTests(unittest.TestCase):
         self.assertEqual(sorted_page["sort"]["position"], [row["record_index"] for row in sorted_page["rows"]].index(0))
         cache_kinds = {key[1] for key in artifact_sort.SORT_INDEX_CACHE.cached_keys()}
         self.assertIn(f"analysis:{created['analysis_id']}#3", cache_kinds)  # bounded by row_count
-        filtered = self.rows(str(created["analysis_id"]), path_contains="BLOB2")
+        filtered = self.rows(str(created["analysis_id"]), path_contains="BLOB2.")
         self.assertEqual(len(filtered["rows"]), 2)
         self.assertTrue(all(row["path"].endswith("blob2.bin") for row in filtered["rows"]))
         listing = self.client.get(f"/api/runs/{self.run_id}/analyses").json()["analyses"]
@@ -818,7 +819,7 @@ class AnalysisApiTests(unittest.TestCase):
         self.assertEqual(page["pagination"]["artifact_types"], ["web-server-log", "webshell-source-candidate"])
         self.assertEqual(page["pagination"]["scanned"], 4)
         self.assertFalse(page["pagination"]["truncated"])
-        with_path = self.client.get(f"/api/runs/{self.run_id}/artifacts", params=[*params, ("path_contains", "CMD")]).json()
+        with_path = self.client.get(f"/api/runs/{self.run_id}/artifacts", params=[*params, ("path_contains", "CMD.")]).json()
         self.assertEqual([row["record_index"] for row in with_path["artifacts"]["windows-system"]["artifacts"]], [2])
         sorted_params = [*params, ("sort", "details.n"), ("order", "desc")]
         deadline = time.monotonic() + 10
@@ -834,11 +835,11 @@ class AnalysisApiTests(unittest.TestCase):
         state = self.wait(str(self.submit("carve", {"ext": ".bin"})["analysis_id"]))
         plain = self.rows(state["analysis_id"], limit=1)
         self.assertEqual((plain["record_count"], plain["matched"]), (3, 3))
-        exact = self.rows(state["analysis_id"], limit=10, path_contains="blob2")
+        exact = self.rows(state["analysis_id"], limit=10, path_contains="blob2.")
         self.assertEqual((exact["record_count"], exact["matched"]), (3, 2))
         self.assertEqual(exact["pagination"]["scanned"], 3)
         self.assertFalse(exact["pagination"]["truncated"])
-        early = self.rows(state["analysis_id"], limit=1, path_contains="blob")
+        early = self.rows(state["analysis_id"], limit=1, path_contains=".bin")
         self.assertEqual((early["record_count"], early["matched"]), (3, None))
         self.assertTrue(early["pagination"]["has_more"])
         base = [("kind", "windows-system"), ("limit", "10")]
@@ -897,15 +898,15 @@ class AnalysisApiTests(unittest.TestCase):
 
     def test_path_contains_pages_across_kinds(self) -> None:
         url = f"/api/runs/{self.run_id}/artifacts"
-        first = self.client.get(url, params={"path_contains": "SVC", "limit": 1}).json()["cross_kind"]
-        self.assertEqual(first["order"], [["windows-system", 0]])  # w3svc.log
+        first = self.client.get(url, params={"path_contains": "-SVC", "limit": 1}).json()["cross_kind"]
+        self.assertEqual(first["order"], [["windows-system", 0]])
         self.assertTrue(first["has_more"])
         self.assertIsNone(first["artifact_types"])
-        rest = self.client.get(url, params={"path_contains": "SVC", "limit": 5, "after": first["next_after"]}).json()["cross_kind"]
+        rest = self.client.get(url, params={"path_contains": "-SVC", "limit": 5, "after": first["next_after"]}).json()["cross_kind"]
         self.assertEqual((rest["order"], rest["matched"], rest["has_more"]), ([["windows-system", 1], ["windows-system", 3]], 3, False))
-        both = self.client.get(url, params=[("path_contains", "photo"), ("kind", "media-image"), ("kind", "windows-system"), ("limit", "5")]).json()
+        both = self.client.get(url, params=[("path_contains", "photo."), ("kind", "media-image"), ("kind", "windows-system"), ("limit", "5")]).json()
         self.assertEqual(both["cross_kind"]["order"], [["media-image", 0]])
-        single = self.client.get(url, params={"path_contains": "svc", "kind": "windows-system", "limit": 5}).json()
+        single = self.client.get(url, params={"path_contains": "-svc", "kind": "windows-system", "limit": 5}).json()
         self.assertNotIn("cross_kind", single)
         self.assertEqual(single["artifacts"]["windows-system"]["matched"], 3)
 
@@ -1033,7 +1034,7 @@ class AnalysisApiTests(unittest.TestCase):
 
     def test_filters_page_with_the_default_limit(self) -> None:
         url = f"/api/runs/{self.run_id}/artifacts"
-        for params in ({"path_contains": "svc"}, {"artifact_type": "service", "kind": "windows-system"}):
+        for params in ({"path_contains": "-svc"}, {"artifact_type": "service", "kind": "windows-system"}):
             self.assertEqual(self.client.get(url, params={**params, "limit": 0}).status_code, 422)
             self.assertEqual(self.client.get(url, params=params).status_code, 200)
         self.assertEqual(self.client.get(f"/api/runs/{self.run_id}/files", params={"category": "documents"}).status_code, 200)
@@ -1567,7 +1568,7 @@ class AnalysisApiTests(unittest.TestCase):
         page = self.rows(state["analysis_id"], limit=10)
         self.assertEqual([row["record_index"] for row in page["rows"]], [0, 3, 4])
         self.assertEqual(page["record_count"], 5)
-        filtered = self.rows(state["analysis_id"], limit=10, path_contains="blob")
+        filtered = self.rows(state["analysis_id"], limit=10, path_contains=".bin")
         self.assertEqual([row["record_index"] for row in filtered["rows"]], [0, 3, 4])
         deadline = time.monotonic() + 10
         while True:
@@ -1846,7 +1847,7 @@ class AnalysisApiTests(unittest.TestCase):
                 context._rows_handle.flush()
             self.assertIn(b"blob1.bin", rows_path.read_bytes())
             self.assertEqual(self.client.get(f"/api/runs/{self.run_id}/analyses/{analysis_id}").json()["row_count"], 0)
-            for page in (self.rows(analysis_id, limit=10), self.rows(analysis_id, limit=10, path_contains="blob"), sorted_rows()):
+            for page in (self.rows(analysis_id, limit=10), self.rows(analysis_id, limit=10, path_contains=".bin"), sorted_rows()):
                 self.assertEqual(page["record_count"], 0)
                 self.assertEqual(page["rows"], [], page)
             # Flushed row counted; then a complete and a partial line land past row_count.
@@ -1857,8 +1858,8 @@ class AnalysisApiTests(unittest.TestCase):
                 context._rows_handle.flush()
             plain = self.rows(analysis_id, limit=10)
             self.assertEqual((plain["record_count"], [row["record_index"] for row in plain["rows"]]), (1, [0]))
-            self.assertEqual(self.rows(analysis_id, limit=10, path_contains="leak")["rows"], [])
-            self.assertEqual(len(self.rows(analysis_id, limit=10, path_contains="bin")["rows"]), 1)
+            self.assertEqual(self.rows(analysis_id, limit=10, path_contains="leak.")["rows"], [])
+            self.assertEqual(len(self.rows(analysis_id, limit=10, path_contains=".bin")["rows"]), 1)
             # Sorting a running analysis: explained "unsupported", JSONL order, still bounded,
             # and no sort index is built (no cache churn while row_count grows).
             for _ in range(3):
@@ -2502,9 +2503,9 @@ class AnalysisApiTests(unittest.TestCase):
         from rapidtriage.api.app.artifact_filter import filter_artifact_page
 
         payload = {"records_path": str(self.system_records), "record_count": 4, "artifacts": []}
-        exact = filter_artifact_page(payload, payload_path=self.system_records, path_contains="svc", offset=0, limit=10, scan_cap=4)
+        exact = filter_artifact_page(payload, payload_path=self.system_records, path_contains="-svc", offset=0, limit=10, scan_cap=4)
         self.assertEqual((exact["pagination"]["scanned"], exact["pagination"]["truncated"], exact["pagination"]["total"]), (4, False, 3))
-        short = filter_artifact_page(payload, payload_path=self.system_records, path_contains="svc", offset=0, limit=10, scan_cap=3)
+        short = filter_artifact_page(payload, payload_path=self.system_records, path_contains="-svc", offset=0, limit=10, scan_cap=3)
         self.assertEqual((short["pagination"]["scanned"], short["pagination"]["truncated"], short["pagination"]["total"]), (3, True, None))
 
     def test_sort_cache_drops_older_record_limits_of_a_kind(self) -> None:

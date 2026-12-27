@@ -350,7 +350,7 @@ class EvidencePartTests(unittest.TestCase):
         ):
             for _ in range(2):
                 run_triage_mode(image, mode="fraud", output_dir=base / "out", read_only=True, resume=True, skip_groups=SKIPPED)
-        self.assertEqual(called, [base / "out"])
+        self.assertEqual(called, [(base / "out").resolve()])
 
     def test_a_run_from_the_start_never_uses_the_sleuth_kit_files_of_an_unknown_state(self) -> None:
         base = Path(self.enterContext(tempfile.TemporaryDirectory()))
