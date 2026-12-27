@@ -155,9 +155,9 @@ def _message_fields(item: IndexItem) -> dict[str, object]:
     flags = item.integer("System_Message_Flags")
     fields: dict[str, object] = {
         "from": _people(names, addresses) or item.text("System_ItemAuthors"),
-        "to": _people(item.texts("System_Message_ToName"), item.texts("System_Message_ToAddress")),
-        "cc": _people(item.texts("System_Message_CcName"), item.texts("System_Message_CcAddress")),
-        "bcc": _people(item.texts("System_Message_BccName"), item.texts("System_Message_BccAddress")),
+        "to": _recipients(item, "To"),
+        "cc": _recipients(item, "Cc"),
+        "bcc": _recipients(item, "Bcc"),
         "sender_smtp_address": next((address for address in addresses if "@" in address), ""),
         "sender_x500_address": next((address for address in addresses if "@" not in address), ""),
         "subject": item.text("System_Subject") or item.text("System_Title") or item.text("System_ItemName"),
@@ -179,12 +179,24 @@ def _message_fields(item: IndexItem) -> dict[str, object]:
     return fields
 
 
+def _recipients(item: IndexItem, role: str) -> str:
+    names = item.texts(f"System_Message_{role}Name", keep_empty=True)
+    addresses = item.texts(f"System_Message_{role}Address", keep_empty=True)
+    while len(names) > len(addresses) and not names[-1]:
+        names.pop()
+    while len(addresses) > len(names) and not addresses[-1]:
+        addresses.pop()
+    return _people(names, addresses)
+
+
 def _people(names: list[str], addresses: list[str]) -> str:
     """``name <address>`` pairs; an Exchange directory name without ``@`` is no mail address and is left out."""
     if len(names) != len(addresses):
-        return ", ".join(dict.fromkeys([*names, *(address for address in addresses if "@" in address)]))
-    pairs = zip(names, addresses)
-    return ", ".join(f"{name} <{address}>" if "@" in address and name != address else name for name, address in pairs)
+        return ", ".join(filter(None, dict.fromkeys([*names, *(address for address in addresses if "@" in address)])))
+    return ", ".join(
+        f"{name} <{address}>" if name and "@" in address and name != address else name or address
+        for name, address in zip(names, addresses) if name or "@" in address
+    )
 
 
 def _attachment_fields(item: IndexItem) -> dict[str, object]:

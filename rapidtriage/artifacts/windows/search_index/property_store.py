@@ -122,16 +122,19 @@ class IndexItem:
     record_deleted: bool = False
     page_damaged: bool = False
 
-    def texts(self, name: str) -> list[str]:
+    def texts(self, name: str, *, keep_empty: bool = False) -> list[str]:
         value = self.values.get(name)
         parts = value if isinstance(value, list) else [value]
         found: list[str] = []
         for part in parts:
             if isinstance(part, bytes):
-                found.extend(self._text_of_bytes(name, part))
+                decoded = self._text_of_bytes(name, part)
+                found.extend(decoded or [""])
             elif part is not None:
-                found.append(str(part))
-        return [text for text in (part.strip("\x00") for part in found) if text.strip()]
+                found.extend(str(part).split("\x00") if keep_empty else [str(part)])
+            elif keep_empty:
+                found.append("")
+        return [text if text.strip() else "" for text in (part.strip("\x00") for part in found) if keep_empty or text.strip()]
 
     def _text_of_bytes(self, name: str, data: bytes) -> list[str]:
         if not self.packed:

@@ -195,6 +195,8 @@ class SearchIndexMailTests(unittest.TestCase):
             "System.Message.FromAddress": "park@example.net".encode("utf-16-le"),
             "System.Message.ToName": "김철수\0이영희".encode("utf-16-le"),
             "System.Message.ToAddress": "kim@example.com\0lee@example.com".encode("utf-16-le"),
+            "System.Message.CcName": "가\0\0다".encode("utf-16-le"),
+            "System.Message.CcAddress": "\0b@example.invalid\0c@example.invalid".encode("utf-16-le"),
             "System.Message.DateSent": datetime_to_filetime(SENT).to_bytes(8, "little"),
             "System.Message.DateReceived": datetime_to_filetime(RECEIVED),
             "System.Search.AutoSummary": "첨부를 확인해 주세요",
@@ -225,6 +227,7 @@ class SearchIndexMailTests(unittest.TestCase):
         details = rows[0].details
         self.assertEqual((details["subject"], details["from"]), ("회의 자료", "박민수 <park@example.net>"))
         self.assertEqual(details["to"], "김철수 <kim@example.com>, 이영희 <lee@example.com>")
+        self.assertEqual(details["cc"], "가, b@example.invalid, 다 <c@example.invalid>")
         self.assertEqual((details["submit_time"], details["delivery_time"]), ("2024-05-02T01:30:05.250000+00:00", "2024-05-02T01:30:09+00:00"))
         self.assertEqual((details["body_excerpt"], details["index_item_id"]), ("첨부를 확인해 주세요", 7))
         self.assertEqual((summary["status"], summary["indexed_items"]), ("read", 2))
