@@ -385,7 +385,6 @@ class _Reader:
         skip = self.skipped_entries
         array = self.array_offset
         seen = set()
-        last_entry = 0
         slot = struct.Struct("<I" if self.compact else "<Q")
         while array and remaining:
             if array in seen:
@@ -406,11 +405,25 @@ class _Reader:
             contents = self.read(array + 24 + first * slot.size, (count - first) * slot.size)
             for index, (offset,) in enumerate(slot.iter_unpack(contents), first):
                 position = array + 24 + index * slot.size
-                if offset <= last_entry:
+                # A corrupt high pointer must not disqualify every later slot.
+                # Only recheck a previous target when the offsets go backwards.
+                while slots and offset < slots[-1][2]:
+                    _, previous_slot, previous = slots[-1]
+                    try:
+                        self.object(previous, 3, 64)
+                    except JournalError as error:
+                        if error.details["reason"] == "byte-limit":
+                            raise
+                        slots.pop()
+                        self.budget.entries_left -= 1
+                        error.details["reference_offset"] = previous_slot
+                        yield _diagnostic(path, error)
+                    else:
+                        break
+                if not offset or (slots and offset <= slots[-1][2]):
                     yield _diagnostic(path, JournalError("invalid-entry-order", position, target_offset=offset))
                     continue
                 slots.append((array, position, offset))
-                last_entry = offset
             remaining -= count
             array = next_array
         if remaining:
