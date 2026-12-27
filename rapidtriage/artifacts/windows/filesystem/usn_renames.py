@@ -90,13 +90,15 @@ def _walk(
     """Read the records of ``blob``, which starts at offset ``base`` of the journal; returns the bytes used.
 
     A record in the last ``reserve`` bytes may go on in the next part and is left for it."""
-    offset, end = 0, len(blob) - reserve
+    offset, end = -base % 8, len(blob) - reserve
     while offset + 60 <= end:
         length, major = struct.unpack_from("<IH", blob, offset)
         if not length:
             padding = _USN_NONZERO_BYTE.search(blob, offset)
-            # WHY: Record format: records start at multiples of 8 bytes.
-            offset = len(blob) if padding is None else max(padding.start() & ~7, offset + 8)
+            # Record alignment is relative to the journal, not this read buffer.
+            next_byte = padding.start() if padding is not None else len(blob)
+            aligned = next_byte - (base + next_byte) % 8
+            offset = max(aligned, offset + 8)
             continue
         if length % 8 or not 60 <= length <= _MAX_RECORD_BYTES or major not in (2, 3, 4) or offset + length > len(blob):
             offset += 8

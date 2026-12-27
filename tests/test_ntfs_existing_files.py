@@ -331,6 +331,13 @@ class LaterRenameTests(unittest.TestCase):
         found = self.find(body)
         self.assertEqual([(r["file_name"], r["record_offset"]) for r in found.listed], [("a.docx", 8), ("b.docx", 80)])
 
+    def test_tail_start_in_padding_uses_journal_alignment(self) -> None:
+        body = bytes(4096) + rename("a.docx", "b.docx", 42, 10)
+        for start in (1, 5, 4093, 4096):
+            with self.subTest(start=start):
+                self.assertEqual([(r["file_name"], r["record_offset"]) for r in self.find(body, start).listed],
+                                 [("a.docx", 4096), ("b.docx", 4168)])
+
     def test_a_record_cut_by_the_read_size_is_read_whole(self) -> None:
         body = b"".join(rename(f"문서{index}.docx", f"그림{index}.png", index + 1, index * 1000) for index in range(1200))
         with patch.object(usn_renames, "NATIVE_SCAN_LIMIT", 70_000):
