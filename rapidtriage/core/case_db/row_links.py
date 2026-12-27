@@ -305,7 +305,7 @@ def _written_paths(paths: Iterable[object]) -> set[str] | None:
 
 
 def _names_a_path(text: str, paths: AbstractSet[str]) -> bool:
-    # WHY: reading the JSON of every row takes most of the time, and few rows are of a file that is asked for.
+    # WHY: evidence rows can be many: reading the JSON of every row takes most of the time, and few rows are of a file that is asked for.
     return not paths.isdisjoint(_PATH_MEMBER.findall(text))
 
 
