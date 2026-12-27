@@ -185,6 +185,7 @@ function indexRow(raw: RawRow): GridRow {
     const row = artifactsCollection.mapRow(record, Number(recordIndex), { ref: { id: "artifacts", kind } });
     return {
       ...row,
+      rowKey: raw.artifact_type === "archive-entry" ? `${row.rowKey}:entry:${raw.doc_id}` : row.rowKey,
       ref: { ...row.ref, source: collection },
       title,
       timestamp: timestamp ?? row.timestamp,
