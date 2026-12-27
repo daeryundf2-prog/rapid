@@ -235,7 +235,7 @@ class TextFeedLineTests(unittest.TestCase):
 
         with tempfile.TemporaryDirectory() as tmp:
             feed = Path(tmp) / "feed.txt"
-            feed.write_text("45.33.32.0/24\n0.0.0.0 evil-hosts.example other-hosts.example\nc2.example # cobalt strike\nhttps://evil.example/a#frag\nnot a host\n")
+            feed.write_text("45.33.32.0/24\n0.0.0.0 evil-hosts.example other-hosts.example\nc2.example # cobalt strike\nhttps://evil.example/a#frag\nnot a host\n", encoding="utf-8")
             feeds, (source,) = load_ti_feeds([feed])
 
         def matched_on(kind: str, value: str) -> str | None:
@@ -264,8 +264,8 @@ class DuplicateFeedValueTests(unittest.TestCase):
 
         with tempfile.TemporaryDirectory() as tmp:
             root = Path(tmp)
-            (root / "a.csv").write_text("type,value,classification\ndomain,dup.example,malicious-c2\ndomain,same.example,c2\n")
-            (root / "b.csv").write_text("type,value,classification\ndomain,dup.example,benign-cdn\ndomain,same.example,c2\n")
+            (root / "a.csv").write_text("type,value,classification\ndomain,dup.example,malicious-c2\ndomain,same.example,c2\n", encoding="utf-8")
+            (root / "b.csv").write_text("type,value,classification\ndomain,dup.example,benign-cdn\ndomain,same.example,c2\n", encoding="utf-8")
             feeds, _sources = load_ti_feeds([root / "a.csv", root / "b.csv"])
         hit = lookup_ti_enrichment({"type": "domain", "value": "dup.example"}, feeds)
         self.assertEqual((hit["classification"], hit["feed_name"], hit["feed_conflict"]), ("malicious-c2", "a.csv", True))

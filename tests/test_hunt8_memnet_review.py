@@ -58,7 +58,7 @@ class TextFeedRangeTests(unittest.TestCase):
 
         with tempfile.TemporaryDirectory() as tmp:
             feed = Path(tmp) / "firehol_level1.netset"
-            feed.write_text("10.0.0.0/8\n172.16.0.0/12\n192.168.0.0/16\n0.0.0.0/0\nfc00::/7\n45.33.32.0/24\n10.1.2.3\n")
+            feed.write_text("10.0.0.0/8\n172.16.0.0/12\n192.168.0.0/16\n0.0.0.0/0\nfc00::/7\n45.33.32.0/24\n10.1.2.3\n", encoding="utf-8")
             feeds, (source,) = load_ti_feeds([feed])
 
         def matched_on(value: str) -> str | None:
@@ -83,7 +83,7 @@ class TextFeedRangeTests(unittest.TestCase):
 
         with tempfile.TemporaryDirectory() as tmp:
             feed = Path(tmp) / "a.csv"
-            feed.write_text("value,classification\n100.64.0.0/10,cgnat\n45.0.0.0/8,c2\n")
+            feed.write_text("value,classification\n100.64.0.0/10,cgnat\n45.0.0.0/8,c2\n", encoding="utf-8")
             feeds, (source,) = load_ti_feeds([feed])
         self.assertEqual(source["skipped_range_samples"], ["100.64.0.0/10"])
         self.assertIsNone(lookup_ti_enrichment({"type": "ip", "value": "100.64.1.1"}, feeds))
@@ -103,7 +103,8 @@ class TextFeedCommentTests(unittest.TestCase):
             feed = Path(tmp) / "list.txt"
             feed.write_text(
                 "; Spamhaus DROP List 2024/03/01\n45.33.32.0/24 ; SBL256894\nphish-login.example ; impersonates paypal.com\n"
-                "c2.example impersonates microsoft.com // seen 2024\n0.0.0.0 sink-a.example sink-b.example\n"
+                "c2.example impersonates microsoft.com // seen 2024\n0.0.0.0 sink-a.example sink-b.example\n",
+                encoding="utf-8",
             )
             feeds, (source,) = load_ti_feeds([feed])
         self.assertEqual(
@@ -129,9 +130,9 @@ class FeedConflictAcrossKeysTests(unittest.TestCase):
 
         with tempfile.TemporaryDirectory() as tmp:
             root = Path(tmp)
-            (root / "a.csv").write_text("value,classification,severity\n45.33.32.0/24,malicious-c2,high\n45.33.0.0/16,malicious-c2,high\n")
-            (root / "b.csv").write_text("value,classification,severity\n45.33.32.156,benign-cdn,low\nhttps://evil.example/a,phish,high\n")
-            (root / "c.txt").write_text("evil.example\n")
+            (root / "a.csv").write_text("value,classification,severity\n45.33.32.0/24,malicious-c2,high\n45.33.0.0/16,malicious-c2,high\n", encoding="utf-8")
+            (root / "b.csv").write_text("value,classification,severity\n45.33.32.156,benign-cdn,low\nhttps://evil.example/a,phish,high\n", encoding="utf-8")
+            (root / "c.txt").write_text("evil.example\n", encoding="utf-8")
             feeds, _sources = load_ti_feeds([root / "a.csv", root / "b.csv", root / "c.txt"])
         hit = lookup_ti_enrichment({"type": "ip", "value": "45.33.32.156"}, feeds)
         self.assertEqual((hit["classification"], hit["feed_name"], hit["matched_on"], hit["feed_conflict"]), ("benign-cdn", "b.csv", "exact", True))

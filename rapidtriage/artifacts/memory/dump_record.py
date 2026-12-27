@@ -8,7 +8,7 @@ from pathlib import Path
 
 from ...core.models import ArtifactRecord
 from ...core.submission import compute_hashes
-from .._shared import unreadable_source_record
+from .._shared import open_refusal, unreadable_source_record
 from .constants import (
     CRASH_DUMP_FILE_NAMES,
     DISK_MEMORY_FILE_NAMES,
@@ -38,10 +38,11 @@ def collect_memory_dump_indicators(path: Path) -> ArtifactRecord:
     # nothing was found in it.
     try:
         file_size = path.stat().st_size
-        with path.open("rb"):
-            pass
     except OSError as exc:
         return unreadable_source_record(PROVIDER_NAME, path, exc)
+    refusal = open_refusal(path)
+    if refusal is not None:
+        return unreadable_source_record(PROVIDER_NAME, path, refusal)
     source_hashes = safe_memory_source_hashes(path, file_size=file_size)
     scan_ranges = build_scan_ranges(file_size)
     coverage: dict[str, list[tuple[int, int]]] = {}

@@ -298,6 +298,15 @@ def changed_source_record(provider: str, path: Path) -> ArtifactRecord:
     )
 
 
+def open_refusal(path: Path) -> OSError | None:
+    """Why ``path`` cannot be opened for reading, or ``None`` when it can."""
+    try:
+        with path.open("rb"):
+            return None
+    except OSError as exc:
+        return exc
+
+
 def unreadable_source_record(provider: str, path: Path, exc: OSError) -> ArtifactRecord:
     """Refusal row for a file a collector could not read or copy (permission, I/O error, no scratch space)."""
     name = str(path.absolute())

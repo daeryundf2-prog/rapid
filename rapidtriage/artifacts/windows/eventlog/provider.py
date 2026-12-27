@@ -17,7 +17,7 @@ from ....core.json_safe import json_default
 from ....core.models import ArtifactRecord
 from ....core.native_engines import AUTO, warn_fallback_notice
 from ..._coverage import DAMAGED, failed_source_record, unreadable_path_record
-from ..._shared import read_prefix
+from ..._shared import open_refusal, read_prefix
 from ..._walk import iter_evidence_paths, sorted_evidence_files
 from ..evtx_engine import (
     requested_evtx_engine,
@@ -206,10 +206,9 @@ class WindowsEventLogProvider:
                     continue
                 seen.add(resolved)
                 suffix = path.suffix.lower()
-                try:
-                    path.open("rb").close()
-                except OSError as exc:
-                    yield emit(unreadable_path_record(PROVIDER_NAME, path, exc, subject_ko="이벤트 로그를"))
+                refusal = open_refusal(path)
+                if refusal is not None:
+                    yield emit(unreadable_path_record(PROVIDER_NAME, path, refusal, subject_ko="이벤트 로그를"))
                     continue
                 if suffix in EVENT_EXPORT_SUFFIXES:
                     # Exported XML/JSON/JSONL/CSV: events, then one eventlog-file row with the
