@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+import json
 import os
 import sqlite3
 import time
@@ -9,9 +10,17 @@ import zipfile
 from contextlib import closing
 from pathlib import Path
 
+import pytest
 from fastapi.testclient import TestClient
+from openpyxl import load_workbook
 
 from rapidtriage.api.app import create_app
+from rapidtriage.api.app.runops.artifact_export import (
+    COPY_TIME_TEXT,
+    EVIDENCE_TIME_TEXT,
+    build_run_artifact_export,
+)
+from rapidtriage.core.case_db import CaseDatabase
 from rapidtriage.core.case_db.helpers import normalize_path_for_db
 from rapidtriage.core.case_db.run_locator import canonical_run_case
 from rapidtriage.core.jobs import RunJobStore
@@ -93,3 +102,107 @@ def test_rules_that_compare_file_times_say_what_they_could_not_compare() -> None
         assert summary["rule_limits"][rule] == {"without_evidence_file_time": 1}
     assert "documents.modified_vs_fs" not in flags
     assert any("증거에 기록된 파일 수정 시각이 없어" in message for message in limit_messages(summary))
+
+
+RECORDED = "2021-05-01T00:00:00+00:00"
+COPY_EPOCH = 1_700_000_000
+
+
+def _run(tmp_path: Path, *, case_db: bool = True) -> Path:
+    evidence, output = tmp_path.resolve() / "evidence", tmp_path / "out"
+    evidence.mkdir()
+    for name in ("listed.zip", "bare.zip"):
+        with zipfile.ZipFile(evidence / name, "w") as handle:
+            handle.writestr("note.txt", name)
+        os.utime(evidence / name, (COPY_EPOCH, COPY_EPOCH))
+    run_triage_mode(evidence, mode="fraud", output_dir=output, case_db=case_db)
+    return output
+
+
+def _rewrite(path: Path, change) -> None:
+    payload = json.loads(path.read_text(encoding="utf-8"))
+    change(payload)
+    path.write_text(json.dumps(payload), encoding="utf-8")
+
+
+def _list_the_evidence_time(payload: dict) -> None:
+    """The listing as the run writes it for a file whose time the image keeps."""
+    for row in payload["candidates"]:
+        if row["name"] == "listed.zip":
+            row.update(fs_modified_at=RECORDED, modified_at=RECORDED, modified_at_origin="listing")
+
+
+def _shown(output: Path) -> dict[str, dict]:
+    store = RunJobStore()
+    run_id = store.import_completed_run(output).run_id
+    client = TestClient(create_app(store, auth_token=TOKEN), headers={"X-RapidTriage-Token": TOKEN})
+    answer = client.get(f"/api/runs/{run_id}/artifacts", params={"kind": "generic-documents", "limit": 50, "view": "list"}).json()
+    rows = answer["artifacts"]["generic-documents"]["artifacts"]
+    return {Path(row["path"]).name: row["details"] for row in rows if row["artifact_type"] == "archive-file-inventory"}
+
+
+@pytest.mark.parametrize("imported_again", [False, True])
+def test_a_run_that_did_not_record_where_its_times_come_from_keeps_the_mark_of_the_copy(tmp_path: Path, imported_again: bool) -> None:
+    output = _run(tmp_path)
+    copied = "2023-11-14T22:13:20+00:00"
+
+    def without_origins(payload: dict) -> None:
+        for row in payload["candidates"] + payload["inventory"]:
+            for key in [key for key in row if key.startswith(("fs_", "source_file_")) or key in ("time_origin", "modified_at_origin")]:
+                del row[key]
+            row["modified_at"] = copied
+
+    _rewrite(output / "rapidtriage-files.json", without_origins)
+    _rewrite(output / "rapidtriage-run-summary.json", lambda summary: summary["disclosures"].pop("time_origin"))
+    summary = json.loads((output / "rapidtriage-run-summary.json").read_text(encoding="utf-8"))
+    database, case_id = canonical_run_case(summary, "run")
+    if imported_again:
+        database.unlink()
+        CaseDatabase(database).import_run_output(summary, case_id=case_id, hash_files=False)
+    with closing(sqlite3.connect(database)) as connection, connection:
+        connection.execute("UPDATE file_record SET modified_at = ?", (copied,))
+        assert connection.execute("SELECT COUNT(*) FROM file_record WHERE modified_at = ?", (copied,)).fetchone()[0] >= 2
+    for details in _shown(output).values():
+        assert details["source_file_mtime"] == copied
+        assert "source_file_mtime_origin" not in details
+
+
+def test_a_run_without_a_case_database_shows_the_times_of_its_own_listing(tmp_path: Path) -> None:
+    output = _run(tmp_path, case_db=False)
+    assert not list(output.glob("*.db"))
+    _rewrite(output / "rapidtriage-files.json", _list_the_evidence_time)
+    shown = _shown(output)
+    assert (shown["listed.zip"]["source_file_mtime"], shown["listed.zip"]["source_file_mtime_origin"]) == (RECORDED, "evidence")
+    assert "source_file_mtime_origin" not in shown["bare.zip"]
+
+
+def test_the_rows_of_an_earlier_import_of_the_folder_are_not_shown_as_times_of_the_evidence(tmp_path: Path) -> None:
+    """A folder processed again: its files hold other rows than the first import read, and a second import read those."""
+    output = _run(tmp_path)
+    summary = json.loads((output / "rapidtriage-run-summary.json").read_text(encoding="utf-8"))
+    database, case_id = canonical_run_case(summary, "run")
+    with closing(sqlite3.connect(database)) as connection, connection:
+        connection.execute("UPDATE file_record SET modified_at = '2026-12-01T00:00:00+00:00'")
+    _rewrite(output / "rapidtriage-files.json", _list_the_evidence_time)
+    CaseDatabase(database).import_run_output(summary, case_id=case_id, hash_files=False)
+    shown = _shown(output)
+    assert shown["listed.zip"]["source_file_mtime"] == RECORDED
+    assert "source_file_mtime_origin" not in shown["bare.zip"]
+
+
+def test_the_workbook_holds_the_file_times_of_the_list_and_says_where_they_come_from(tmp_path: Path) -> None:
+    output = _run(tmp_path, case_db=False)
+    _rewrite(output / "rapidtriage-files.json", _list_the_evidence_time)
+    store = RunJobStore()
+    run_id = store.import_completed_run(output).run_id
+    book = load_workbook(build_run_artifact_export(store, run_id, generated_by=None)["output"], read_only=True)
+    found = {}
+    for sheet in book:
+        _title, *table = sheet.iter_rows(values_only=True)
+        header, rows = (table[0], table[1:]) if table else ((), [])
+        if "source_file_mtime" in header:
+            for row in rows:
+                values = dict(zip(header, row, strict=False))
+                found[Path(str(values["이 PC의 위치"])).name] = (values["source_file_mtime"], values["source_file_mtime_origin"])
+    assert found["listed.zip"] == (RECORDED, EVIDENCE_TIME_TEXT)
+    assert found["bare.zip"][1] == COPY_TIME_TEXT

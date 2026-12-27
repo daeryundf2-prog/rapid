@@ -4,12 +4,12 @@ from __future__ import annotations
 
 import datetime as dt
 from collections import Counter
-from collections.abc import Callable, Iterator, Mapping
+from collections.abc import Callable, Iterable, Iterator, Mapping
 from pathlib import Path
 
 from ....core.audit import audit_path_for, staged_files, write_audit_record
 from ....core.evidence_display import EvidenceDisplay
-from ....core.jobs import RunJobStore
+from ....core.jobs import RunJob, RunJobStore
 from ....core.report_evidence import evidence_timezone, file_name, source_parts
 from ....core.report_run_record import (
     HASH_STATUS_TEXT,
@@ -18,7 +18,17 @@ from ....core.report_run_record import (
     mapping,
     rows,
 )
+from ..evidence_times import (
+    FILE_TIME_KEY,
+    FILE_TIME_ORIGIN_KEY,
+    EvidenceFileTimes,
+    RowChange,
+    file_time_change,
+)
 from ..finished_runs import get_finished_job
+
+EVIDENCE_TIME_TEXT = "증거에 기록된 시각"
+COPY_TIME_TEXT = "사본의 시각(증거에 기록된 시각인지 알 수 없음)"
 
 
 def _integrity_state(summary: Mapping[str, object], audit: Mapping[str, object] | None) -> str:
@@ -69,12 +79,38 @@ def _export_rows(
         raise MissingRecordsError(records, positions, recorded)
 
 
+def _with_file_times(rows: Iterable[dict[str, object]], change: RowChange) -> Iterator[dict[str, object]]:
+    """``rows`` with the file time the console shows, and where it comes from in words beside it."""
+    for row in rows:
+        details = row.get("details")
+        if not isinstance(details, dict) or not details.get(FILE_TIME_KEY):
+            yield row
+            continue
+        shown = change(row)
+        origin = COPY_TIME_TEXT if shown is row else EVIDENCE_TIME_TEXT
+        yield {**shown, "details": {**shown["details"], FILE_TIME_ORIGIN_KEY: origin}}  # type: ignore[dict-item]
+
+
 def build_run_artifact_export(
     store: RunJobStore,
     run_id: str,
     *,
     generated_by: str | None,
     progress: Callable[[int], None] | None = None,
+) -> dict[str, object]:
+    """The workbook of :func:`_write_workbook`, whose file times are those the console's lists show."""
+    job = get_finished_job(store, run_id)
+    with file_time_change(EvidenceFileTimes.of_run(job.summary, run_id)) as change:
+        return _write_workbook(store, job, generated_by=generated_by, progress=progress, change=change)
+
+
+def _write_workbook(
+    store: RunJobStore,
+    job: RunJob,
+    *,
+    generated_by: str | None,
+    progress: Callable[[int], None] | None,
+    change: RowChange,
 ) -> dict[str, object]:
     """Export every artifact of the run into one workbook + hash manifest (core/artifact_export.py).
 
@@ -102,7 +138,7 @@ def build_run_artifact_export(
     from ....core.json_stream import JsonStreamError
     from ..helpers import default_artifact_export_path, served_run_output_dir
 
-    job = get_finished_job(store, run_id)
+    run_id = job.run_id
     display = EvidenceDisplay.for_run(job.summary)
     outputs = job.summary.get("outputs")
     outputs = outputs if isinstance(outputs, Mapping) else {}
@@ -143,7 +179,7 @@ def build_run_artifact_export(
             if records is not None and not records.resolve().is_relative_to(output_dir):
                 unread.append(f"{kind}: 처리 작업 결과 폴더 밖의 행 파일이라 읽지 않음")
                 continue
-            for row_count, row in enumerate(_export_rows(path, head, records, note_invalid), start=1):
+            for row_count, row in enumerate(_with_file_times(_export_rows(path, head, records, note_invalid), change), start=1):
                 details = row.get("details")
                 if isinstance(details, Mapping):
                     detail_rows.update(details.keys())
@@ -162,7 +198,8 @@ def build_run_artifact_export(
             continue
         type_id = str(head.get("kind") or kind)
         header_pairs = with_evidence_paths(infer_header_pairs(dict.fromkeys(fields), detail_rows), extracted=bool(display.stage))
-        rows = rows_with_evidence_paths(rows_with_detail_columns(_export_rows(path, head, records), header_pairs), display)
+        shown_rows = _with_file_times(_export_rows(path, head, records), change)
+        rows = rows_with_evidence_paths(rows_with_detail_columns(shown_rows, header_pairs), display)
         type_sources.append(ArtifactTypeSource(type_id, rows, row_count, header_pairs))
         total_rows += row_count
 

@@ -1071,6 +1071,9 @@
 - The lists of archives, pictures, documents and other files in the console show and sort by the file time
   the evidence keeps, also for a file taken out of an image; a time without a zone (FAT) stays unmoved. Only
   where the evidence gives none is the time of the copy shown, marked `사본` in the cell and in the CSV.
+  A run made by a version that did not record where its file times come from keeps that mark. The artifact
+  workbook holds the same times as the lists and says beside each where it comes from. A run without a case
+  database shows the times of its own file listing.
 - The 특이사항 rules that compare a file time (archives, pictures, documents, shortcuts, USB) use the time the
   evidence keeps, not that of the copy, which could flag the moment of the analysis. Without such a time
   the rule does not compare, and the run says how many rows that was. A web page taken out by Sleuth Kit is

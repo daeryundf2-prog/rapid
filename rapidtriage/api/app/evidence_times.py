@@ -1,8 +1,9 @@
 """The file times of the evidence on the rows of a listing.
 
-A collector stats the file it reads, which for evidence taken out of an image can carry the time of the taking out. The run's
-case database keeps the times the evidence itself gives (``case_db.database.run_rows.file_record_times``). The stored rows
-stay as the collector wrote them; a page of them shows the time of the evidence where one is recorded.
+A collector stats the file it reads, which for evidence taken out of an image can carry the time of the taking out. The
+run's file listing keeps the times the evidence itself gives (``case_db.database.run_rows.file_record_times``), and the
+run's case database the same times by path. The stored rows stay as the collector wrote them; a page of them, and the
+artifact workbook, show the time of the evidence where one is recorded.
 """
 
 from __future__ import annotations
@@ -10,64 +11,129 @@ from __future__ import annotations
 import logging
 import sqlite3
 from collections.abc import Callable, Iterator, Mapping
-from contextlib import closing, contextmanager
+from contextlib import ExitStack, closing, contextmanager
 from dataclasses import dataclass
 from pathlib import Path
+from typing import NamedTuple
 
+from ...core.case_db.database.run_rows import file_record_times
 from ...core.case_db.helpers import normalize_path_for_db
+from ...core.case_db.run_attribution import import_of_present_outputs
 from ...core.case_db.run_locator import canonical_run_case
 from ...core.extraction_failures import has_wall_clock
+from ...core.file_times import TimesByPath
 from ...core.filetime import UNDECLARED_WALL_CLOCK_TIMEZONE
+from ...core.triage_rules.engine import FILES_COLLECTIONS, FilesOutput
+from .index_cache import SingleFlightIndexCache
 
 LOGGER = logging.getLogger(__name__)
 FILE_TIME_KEY = "source_file_mtime"
+FILE_TIME_ORIGIN_KEY = f"{FILE_TIME_KEY}_origin"
 FILE_TIME_SORT_KEY = f"details.{FILE_TIME_KEY}"
 EVIDENCE_ORIGIN = "evidence"
 
 RowChange = Callable[[dict[str, object]], dict[str, object]]
 
+_UNREAD = (sqlite3.Error, OSError, ValueError)
+_LISTED_TIMES: SingleFlightIndexCache[TimesByPath[str]] = SingleFlightIndexCache(2)
+
+
+def _listed_times(files: Path) -> TimesByPath[str]:
+    """The times of the evidence in the run's file listing, for a run whose case database does not hold them."""
+    status = files.stat()
+
+    def read() -> TimesByPath[str]:
+        listing = FilesOutput(None, files)
+        if listing.load_error:
+            raise ValueError(listing.load_error)
+        times: TimesByPath[str] = TimesByPath()
+        for collection in FILES_COLLECTIONS:
+            for _index, row in listing.rows(collection):
+                if isinstance(row, Mapping) and row.get("path"):
+                    times.add(str(row["path"]), file_record_times(row)["modified_at"])
+        return times
+
+    return _LISTED_TIMES.get_or_build((str(files), status.st_mtime_ns, status.st_size), read)
+
+
+class _StoredTimes(NamedTuple):
+    """The rows of one import in a case database."""
+
+    connection: sqlite3.Connection
+    case_id: str
+    source_id: int
+
+    def last_id(self) -> int:
+        found = self.connection.execute("SELECT MAX(id) FROM file_record WHERE evidence_source_id = ?", (self.source_id,)).fetchone()
+        return int(found[0] or 0)
+
+    def get(self, path: str) -> str | None:
+        times: TimesByPath[str] = TimesByPath()
+        for spelled, modified in self.connection.execute(
+            "SELECT path, modified_at FROM file_record WHERE case_id = ? AND normalized_path = ? AND evidence_source_id = ? ORDER BY id",
+            (self.case_id, normalize_path_for_db(path), self.source_id),
+        ):
+            times.add(str(spelled), modified)
+        return times.get(path)
+
 
 @dataclass(frozen=True)
 class EvidenceFileTimes:
-    """The recorded file times of one run's case."""
+    """The file times one run recorded with their origin."""
 
-    database: Path
-    case_id: str
+    summary: Mapping[str, object]
+    run_id: str
+    files: Path
 
     @classmethod
     def of_run(cls, summary: Mapping[str, object] | None, run_id: str) -> EvidenceFileTimes | None:
-        if not summary:
+        """``None`` for a run that did not record where its file times come from."""
+        disclosures = summary.get("disclosures") if summary else None
+        outputs = summary.get("outputs") if summary else None
+        # WHY: provenance: runs before this record stored the time of the copy as the file's time, in the listing and in
+        # the case database alike; nothing in them tells it from a time of the evidence.
+        if not isinstance(disclosures, Mapping) or not disclosures.get("time_origin"):
             return None
-        database, case_id = canonical_run_case(summary, run_id)
-        return cls(database, case_id) if database.is_file() else None
-
-    def _connect(self) -> sqlite3.Connection:
-        return sqlite3.connect(f"{self.database.as_uri()}?mode=ro", uri=True)
+        if not summary or not isinstance(outputs, Mapping) or not outputs.get("files"):
+            return None
+        return cls(summary, run_id, Path(str(outputs["files"])).expanduser())
 
     def revision(self) -> str:
         """Changes when files are added, so that an order made before them is not kept."""
         try:
-            with closing(self._connect()) as connection:
-                return str(connection.execute("SELECT MAX(id) FROM file_record").fetchone()[0] or 0)
-        except sqlite3.Error as exc:
-            LOGGER.warning("recorded file times not read from %s: %s", self.database, exc)
+            with self._stored() as stored:
+                if stored is not None:
+                    return f"{stored.source_id}-{stored.last_id()}"
+            return f"listing-{self.files.stat().st_mtime_ns}"
+        except _UNREAD as exc:
+            LOGGER.warning("recorded file times of run %s not read: %s", self.run_id, exc)
             return "unread"
+
+    @contextmanager
+    def _stored(self) -> Iterator[_StoredTimes | None]:
+        """The times the case database has of the import that read this file listing; ``None`` when it has no such import."""
+        database, case_id = canonical_run_case(self.summary, self.run_id)
+        if not database.is_file():
+            yield None
+            return
+        with closing(sqlite3.connect(f"{database.as_uri()}?mode=ro", uri=True)) as connection:
+            outputs = self.summary["outputs"]
+            # WHY: provenance: a folder processed again keeps the rows of its earlier import, which can hold copy times.
+            held = import_of_present_outputs(connection, case_id, outputs, self.files.parent)  # type: ignore[arg-type]
+            yield None if held.source_id is None or "files" in held.replaced else _StoredTimes(connection, case_id, held.source_id)
 
     @contextmanager
     def rows(self) -> Iterator[RowChange]:
         """A function giving a row its file time of the evidence; rows without one come back as they are."""
-        with closing(self._connect()) as connection:
+        with self._stored() as stored:
+            times = stored if stored is not None else _listed_times(self.files)
             known: dict[str, str] = {}
 
             def recorded(path: str) -> str:
                 # WHY: the pictures inside one ZIP are neighbouring rows of the same file, so the last answer is enough.
                 if path not in known:
                     known.clear()
-                    found = connection.execute(
-                        "SELECT modified_at FROM file_record WHERE case_id = ? AND normalized_path = ? ORDER BY id LIMIT 1",
-                        (self.case_id, normalize_path_for_db(path)),
-                    ).fetchone()
-                    known[path] = str(found[0] or "") if found else ""
+                    known[path] = times.get(path) or ""
                 return known[path]
 
             def change(row: dict[str, object]) -> dict[str, object]:
@@ -80,7 +146,7 @@ class EvidenceFileTimes:
                     return row
                 times = {
                     FILE_TIME_KEY: modified,
-                    f"{FILE_TIME_KEY}_origin": EVIDENCE_ORIGIN,
+                    FILE_TIME_ORIGIN_KEY: EVIDENCE_ORIGIN,
                     "source_file_copy_mtime": details[FILE_TIME_KEY],
                 }
                 if has_wall_clock({"modified_at": modified}):
@@ -90,16 +156,42 @@ class EvidenceFileTimes:
             yield change
 
 
+@contextmanager
+def file_time_change(times: EvidenceFileTimes | None) -> Iterator[RowChange]:
+    """``times.rows()``; without recorded times, or when they cannot be read, every row stays as it is."""
+    with ExitStack() as opened:
+        change: RowChange = _same_row
+        if times is not None:
+            try:
+                change = opened.enter_context(times.rows())
+            except _UNREAD as exc:
+                LOGGER.warning("recorded file times of run %s not read: %s", times.run_id, exc)
+        yield change
+
+
+def _same_row(row: dict[str, object]) -> dict[str, object]:
+    return row
+
+
 def show_evidence_file_times(response: Mapping[str, object], times: EvidenceFileTimes | None) -> None:
-    """Put the recorded file times on the rows of every kind page of ``response``."""
+    """Put the recorded file times on the rows of every kind page of ``response``.
+
+    A row without one keeps the time of the file that was read, which the console marks as that."""
     pages = response.get("artifacts")
-    if times is None or not isinstance(pages, dict):
+    if not isinstance(pages, dict):
         return
-    try:
-        with times.rows() as change:
-            for page in pages.values():
-                if isinstance(page, dict) and isinstance(page.get("artifacts"), list):
-                    page["artifacts"] = [change(row) if isinstance(row, dict) else row for row in page["artifacts"]]
-    except sqlite3.Error as exc:
-        # WHY: without the case DB the rows keep the timestamp of the file that was read, which the console marks as that.
-        LOGGER.warning("recorded file times not read from %s: %s", times.database, exc)
+    shown = [
+        page
+        for page in pages.values()
+        if isinstance(page, dict) and isinstance(page.get("artifacts"), list) and any(map(_has_file_time, page["artifacts"]))
+    ]
+    if not shown:
+        return
+    with file_time_change(times) as change:
+        for page in shown:
+            page["artifacts"] = [change(row) if isinstance(row, dict) else row for row in page["artifacts"]]
+
+
+def _has_file_time(row: object) -> bool:
+    details = row.get("details") if isinstance(row, dict) else None
+    return isinstance(details, dict) and bool(details.get(FILE_TIME_KEY))
