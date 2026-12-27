@@ -87,6 +87,9 @@ def main() -> int:
     args = parser.parse_args()
 
     source = Path(args.source).expanduser().resolve()
+    if too_large := single_file_over_copy_limit(source):
+        # WHY: evidence is never hard-linked (link count/ctime) and the probes read only folders: this file stays unread.
+        parser.error(too_large)
     output_dir = Path(args.output_dir).expanduser().resolve()
     output_dir.mkdir(parents=True, exist_ok=True)
     opened_dir = output_dir / "opened_sqlite" if args.keep_opened_sqlite else None
@@ -245,24 +248,25 @@ def resolve_source_root(source: Path, temp_roots: list[tempfile.TemporaryDirecto
     return root
 
 
-def stage_single_evidence_file(source: Path, target: Path) -> None:
-    # WHY: os.link bumps the evidence file's link count and ctime, a metadata change on evidence read only.
+def single_file_over_copy_limit(source: Path) -> str:
+    """Why a single non-ZIP evidence file cannot be analyzed, or ``""`` when it can be staged by a copy."""
+    if not source.is_file() or source.suffix.lower() == ".zip":
+        return ""
     size = source.stat().st_size
     if size <= SINGLE_FILE_COPY_LIMIT_BYTES:
-        shutil.copy2(source, target)
-        return
-    manifest = {
-        "source_path": str(source),
-        "source_name": source.name,
-        "source_size": size,
-        "staging": "metadata-only",
-        "reason": "single evidence file exceeded safe copy limit",
-        "copy_limit_bytes": SINGLE_FILE_COPY_LIMIT_BYTES,
-    }
-    (target.parent / "single_evidence_file_manifest.json").write_text(
-        json.dumps(manifest, ensure_ascii=False, indent=2),
-        encoding="utf-8",
+        return ""
+    return (
+        f"{source} was NOT analyzed: it is {size / 2**30:.1f} GiB, over the {SINGLE_FILE_COPY_LIMIT_BYTES // 2**20} MiB "
+        "limit for copying a single evidence file, and evidence is never linked. Pass the folder that holds it instead "
+        "(a folder is read in place; nothing is copied or linked), or a folder holding a working copy of the file."
     )
+
+
+def stage_single_evidence_file(source: Path, target: Path) -> None:
+    # WHY: os.link bumps the evidence file's link count and ctime, a metadata change on evidence read only.
+    if too_large := single_file_over_copy_limit(source):
+        raise KakaoTalkDecryptError(too_large)
+    shutil.copy2(source, target)
 
 
 def build_room_rows(payload: Mapping[str, object]) -> list[dict[str, object]]:
