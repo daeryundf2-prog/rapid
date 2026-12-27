@@ -239,7 +239,10 @@ describe("domain mapping table (parser-quality r1)", () => {
 
   it("opens exported registry keys in ShellBags without labeling them as decoded entries", () => {
     expect(primaryNodes("windows-shellbags", "shellbag-key")).toMatchObject([
-      { id: "reg-shellbags", typeLabels: { "shellbag-key": "내보낸 키", "shellbag-entry": "ShellBags 항목" } },
+      {
+        id: "reg-shellbags",
+        typeLabels: { "shellbag-key": "내보낸 키", "shellbag-entry": "ShellBags 항목" },
+      },
     ]);
   });
 

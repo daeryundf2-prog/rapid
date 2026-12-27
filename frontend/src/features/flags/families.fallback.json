@@ -1,5 +1,5 @@
 {
- "version": "4189c5cf8218e28d",
+ "version": "38ffd08b8b2129eb",
  "families": [
   {
    "id": "sam-account",
@@ -10332,7 +10332,8 @@
    "id": "messenger-error",
    "label": "메신저 처리 오류",
    "types": [
-    "chat-parse-error"
+    "chat-parse-error",
+    "chat-unlinked-row"
    ],
    "core_columns": [
     {
