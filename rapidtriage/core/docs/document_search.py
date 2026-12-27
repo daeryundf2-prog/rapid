@@ -3,6 +3,8 @@
 from __future__ import annotations
 
 import datetime as dt
+import os
+import stat as stat_mode
 from collections import Counter
 from collections.abc import Callable, Iterator, Mapping, Sequence
 from pathlib import Path
@@ -146,6 +148,12 @@ def _scan_candidates(
                 change_reason = str(exc)
             except OSError:
                 continue
+            if not stat_mode.S_ISREG(stat.st_mode):
+                # WHY: opening a named pipe blocks until a writer comes; a cancel cannot reach a reader stuck in open(2).
+                candidates.append(_special_file_candidate(path, suffix, stat, origin))
+                if limit and len(candidates) >= limit:
+                    return candidates
+                continue
             if suffix == ".zip":
                 for member in archive_scan.candidates(path, archives):
                     for candidate in _member_candidates(member, archives, mailbox_scan):
@@ -175,6 +183,27 @@ def _scan_candidates(
             if limit and len(candidates) >= limit:
                 return candidates
     return candidates
+
+
+def _special_file_candidate(path: Path, suffix: str, info: os.stat_result, origin: str) -> DocumentCandidate:
+    """A listed name of a document that is no regular file; its content is not read."""
+    if stat_mode.S_ISFIFO(info.st_mode):
+        kind = "이름 있는 파이프(FIFO)"
+    elif stat_mode.S_ISSOCK(info.st_mode):
+        kind = "소켓"
+    elif stat_mode.S_ISCHR(info.st_mode) or stat_mode.S_ISBLK(info.st_mode):
+        kind = "장치 파일"
+    else:
+        kind = f"특수 파일(mode {stat_mode.filemode(info.st_mode)})"
+    return DocumentCandidate(
+        path=str(path),
+        kind=suffix.lstrip("."),
+        size=info.st_size,
+        modified_at=dt.datetime.fromtimestamp(info.st_mtime, tz=dt.timezone.utc).isoformat(),
+        modified_at_origin=origin,
+        text_status="no-text",
+        text_reason=f"일반 파일이 아니라 내용을 읽지 않음: {kind}",
+    )
 
 
 def _member_candidates(

@@ -1083,6 +1083,8 @@
   (`directory-unreadable`) and the other files are processed, instead of ending the run without any result.
   The message for a path that is too long no longer names Windows on other systems and says that the
   evidence folder may be the long one.
+- A named pipe, socket or device file with a document name is listed in the documents with the reason why its
+  content was not read, instead of stopping the documents stage for good while it waits for the pipe.
 - What is not known is no longer shown as known. Event records of a log with a damaged file signature are
   `활성 여부 미상` in the timeline and the report, not recovered or inactive records. The viewer shows a file
   with a very long path with the times of the evidence, not with the time its copy was recovered. A deleted
