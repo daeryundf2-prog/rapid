@@ -52,6 +52,8 @@ def in_root(root: Path, path: Path) -> Path | None:
             current = current.parent if current != root else root
             continue
         candidate = current / part
+        if not _named(current, part):
+            return None
         if candidate.is_symlink():
             hops += 1
             if hops > MAX_LINK_HOPS:
@@ -60,11 +62,21 @@ def in_root(root: Path, path: Path) -> Path | None:
             if target.startswith("/"):
                 current = root
             parts = [*target.split("/"), *parts]
-        elif os.path.lexists(candidate):
-            current = candidate
         else:
-            return None
+            current = candidate
     return current
+
+
+def _named(folder: Path, name: str) -> bool:
+    """Whether ``folder`` holds an entry of exactly ``name``; a folder that cannot be listed is asked for the path."""
+    # WHY: evidence identity: Linux names are case-sensitive, while the disk of the analysis machine may not be (APFS,
+    # NTFS); asking it whether ``folder/name`` exists would find ``Var/WWW`` for ``var/www``.
+    try:
+        return name in os.listdir(folder)
+    except NotADirectoryError:
+        return False
+    except OSError:
+        return os.path.lexists(folder / name)
 
 
 def system_units(root: Path) -> Iterator[tuple[str, list[Unit]]]:
