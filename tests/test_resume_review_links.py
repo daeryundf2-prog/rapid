@@ -9,6 +9,7 @@ from collections.abc import Iterator, Mapping
 from pathlib import Path
 from unittest import mock
 
+from rapidtriage.artifacts.windows.prefetch import WindowsPrefetchProvider
 from rapidtriage.core import case
 from rapidtriage.core.artifact_profiles import hoist_constant_blocks
 from rapidtriage.core.case_db import CaseDatabase, run_search_rows
@@ -24,6 +25,7 @@ from rapidtriage.core.run.persist import (
 )
 from rapidtriage.core.search import run_unified_search
 from tests.test_invalid_unicode_names import DOCX, NAMES, PAIR
+from tests.test_r3_prefetch_decoding import BURST, build_pf, tool_paths, two_volumes
 
 _real_output_rows = run_search_rows._output_rows
 
@@ -210,6 +212,61 @@ class ResumeReviewLinkTests(unittest.TestCase):
         self.reread([0, 1, 2])
         self.assertEqual(self.persist()["review_marks"], {"linked": 1, "not_linked": []})
         self.assertEqual(self.row_of(target), self.visits[1])
+
+    def prefetch_rows(self, *names: str) -> list[dict[str, object]]:
+        with tempfile.TemporaryDirectory() as folder:
+            directory = Path(folder, "Windows/Prefetch")
+            directory.mkdir(parents=True)
+            for name in names:
+                (directory / f"{name}-1A2B3C4D.pf").write_bytes(
+                    build_pf(version=30, executable=name, paths=tool_paths(name), run_times=BURST[:2], run_count=2, volumes=two_volumes())
+                )
+            rows = [row.to_dict() for row in WindowsPrefetchProvider().collect(Path(folder))]
+        rows = [row for row in rows if row["artifact_type"] == "prefetch-file"]
+        return [json.loads(json.dumps(row).replace(str(directory.resolve()), "C:/Windows/Prefetch")) for row in rows]
+
+    def test_marks_on_a_prefetch_file_follow_the_fields_a_later_parser_adds(self) -> None:
+        new = self.prefetch_rows("CMD.EXE", "ANYDESK.EXE")
+        self.visits = json.loads(json.dumps(new))
+        for row in self.visits:  # as prefetch-inventory-v12 wrote the row
+            details = row["details"]
+            details["parser_version"] = "prefetch-inventory-v12"
+            for name in ("prefetch_hash_source", "filename_prefetch_hash_hint"):
+                del details[name]
+            for item in details["referenced_files"]:
+                del item["load_order_index"]
+        self.persist()
+        targets = [self.mark("artifacts", f"/artifacts/{number}", "browser") for number in range(2)]
+        decisions = self.decisions()
+        self.visits = new[::-1]
+        self.assertEqual(self.persist()["review_marks"], {"linked": 2, "not_linked": []})
+        self.assertEqual([self.row_of(target) for target in targets], new)
+        self.assertEqual(self.decisions(), decisions)
+
+    def test_a_mark_on_a_file_row_follows_a_corrected_value_and_says_so(self) -> None:
+        def row(kind: str, path: str, **details: object) -> dict[str, object]:
+            return {"artifact_type": kind, "path": path, "details": details}
+
+        self.visits = [
+            row("registry-hive", "C:/NTUSER.DAT", status="complete", key_count=5),
+            row("browser-parse-error", "C:/NTUSER.DAT", status="complete", key_count=5),
+        ]
+        self.persist()
+        hive, other = self.mark("artifacts", "/artifacts/0", "browser"), self.mark("artifacts", "/artifacts/1", "browser")
+        self.visits = [{**item, "details": {**item["details"], "status": "incomplete"}} for item in self.visits]
+        marks = self.persist()["review_marks"]
+        self.assertEqual((marks["linked"], marks["values_changed"]), (1, [{"target_type": hive[0], "target_id": hive[1]}]))
+        self.assertEqual([item["target_id"] for item in marks["not_linked"]], [other[1]])
+        self.assertEqual([self.row_of(hive), self.row_of(other)], [self.visits[0], None])
+
+    def test_a_second_file_row_of_the_same_path_is_not_guessed(self) -> None:
+        hive = {"artifact_type": "registry-hive", "path": "C:/NTUSER.DAT", "details": {"key_count": 5}}
+        self.visits = [hive]
+        self.persist()
+        target = self.mark("artifacts", "/artifacts/0", "browser")
+        self.visits = [{**hive, "details": {"key_count": number}} for number in (6, 7)]
+        self.assertEqual(self.persist()["review_marks"]["linked"], 0)
+        self.assertIsNone(self.row_of(target))
 
     def test_a_mark_never_moves_to_the_row_that_took_the_place_of_its_own(self) -> None:
         self.persist()

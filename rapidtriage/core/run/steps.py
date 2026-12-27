@@ -394,6 +394,12 @@ def apply_case_db_warnings(rows: list[dict[str, object]], case_db_record: Mappin
             left += len(section.get(key) or [])
     if left:
         messages.append(f"이전 판정·북마크 {left:,}건은 새 산출물에서 같은 증거 행을 찾지 못해 표시되지 않습니다. 실행 요약의 case_db.review_marks·bookmarks를 확인하세요.")
+    marks = case_db_record.get("review_marks")
+    if isinstance(marks, Mapping) and (changed := marks.get("values_changed")):
+        messages.append(
+            f"이전 판정 {len(changed):,}건은 같은 증거 파일의 새 행에 이었지만 새 해석기가 읽은 값이 판정 때와 다릅니다. "
+            "실행 요약의 case_db.review_marks.values_changed를 확인하고 판정을 다시 보세요."
+        )
     for row in rows:
         if messages and row.get("name") == "persist":
             row["warning_messages"] = [*(row.get("warning_messages") or []), *messages]

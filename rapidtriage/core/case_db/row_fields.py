@@ -55,6 +55,7 @@ DERIVED_VALUES = frozenset({
 """Versions, counters, judgements and advice of the program, and hashes over its own manifests, profiles and plans."""
 DERIVED_BLOCKS = frozenset({
     "actor_citation_manifest", "actor_validation_plan", "ai_service_export_parser_manifest", "ai_transcript_candidate_manifest",
+    "ai_transcript_schema_validation_manifest",
     "amcache_report_citation_manifest", "amcache_row_manifest", "android_report_grade_assessment", "android_validation_matrix",
     "authority_manifest", "bam_dam_report_citation_manifest", "bam_dam_row_manifest", "blocked_native_decode_gates",
     "browser_history_download_citation_manifest", "browser_report_grade_assessment", "browser_secret_authority_manifest",
@@ -93,6 +94,11 @@ DERIVED_BLOCKS = frozenset({
     "webshell_report_citation_package", "windows_edb_report_citation_manifest",
 })
 """Statements of the program about a row; only a mapping, or a list of mappings, of such a name is one."""
+FILE_ROW_TYPES = frozenset({
+    "eventlog-file", "eventlog-summary", "jumplist-automatic", "jumplist-custom", "prefetch-file", "recent-shortcut",
+    "registry-hive", "registry-summary", "shell-shortcut", "shellbag-hive-summary",
+})
+"""Artifact types with one row for the whole evidence file or folder of their ``path``."""
 DERIVED_LABELS = frozenset({
     "activity_label", "category_label", "client_label", "direction_label", "layout_label", "mismatch_class_label",
     "mru_kind_label", "name_type_label", "operation_label", "reader_label", "record_type_label", "service_type_label",
