@@ -438,18 +438,18 @@ def tool_section(run_summary: Mapping[str, object], run_audit: Mapping[str, obje
 def hash_section(items: Sequence[ReportItem], number: str) -> list[str]:
     """Every included file with all recorded digests and the time as recorded, to the last digit."""
     body = []
+    has_digest = False
     for index, item in enumerate(items, start=1):
         values = [f"{name} {markdown_code(item.hashes[key])}" for key, name in _HASH_NAMES if item.hashes.get(key)]
+        has_digest = has_digest or bool(values)
         described = [f"{size_text(item.size) or '크기 기록 없음'}{f'{LINE_BREAK}{item.hash_note}' if item.hash_note else ''}", *(values or [UNKNOWN])]
         if not values and item.hash_note:
             described = [item.hash_note]
         if item.time:
             described.append(f"기록된 시각 원문 {markdown_code(item.time)}")
         body.append([f"{number}.{index}", LINE_BREAK.join([item.file_place, *described])])
-    if not body:
-        return ["해시를 계산한 파일이 없습니다.", ""]
     fresh = "해시는 보고서를 만들 때 분석 사본을 다시 읽어 계산했습니다. 삭제된 파일은 복구한 사본의 해시입니다."
-    return [fresh, "", *table(("번호", "파일과 해시"), body)]
+    return [fresh if has_digest else "해시를 계산한 파일이 없습니다.", "", *table(("번호", "파일과 해시"), body)]
 
 
 def location_section(

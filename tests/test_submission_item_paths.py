@@ -127,6 +127,19 @@ class HeldItemTests(unittest.TestCase):
         manifest = self.manifest(path, {"artifact_type": "email-message", "path": path, "details": {}})
         self.assertEqual((manifest["items"], manifest["skipped"][0]["reason"]), ([], "missing-or-not-file"))
 
+    def test_an_appraisal_of_only_a_folder_never_claims_it_lists_a_file_digest(self) -> None:
+        folder = self.root / "Sample.App"
+        folder.mkdir()
+        manifest = self.manifest(str(folder), {"artifact_type": "uwp-package", "path": str(folder), "details": {}})
+        self.assertEqual(manifest["summary"]["folder_item_count"], 1)
+        report = build_case_report_markdown(
+            run_summary={}, case_payload={}, submission_manifest=manifest, metadata={"template": "korean-expert"}
+        )
+        self.assertIn("폴더 기록이라 해시를 계산할 내용이 없음", report)
+        self.assertNotIn("제출 파일의 SHA-256을 부록 4에 적었습니다", report)
+        self.assertNotIn("해시는 보고서를 만들 때 분석 사본을 다시 읽어 계산했습니다", report)
+        self.assertIn("동일성을 확인할 수 없습니다", report)
+
 
 class MovedRunTests(unittest.TestCase):
     def test_a_named_stream_moves_with_the_run_folder(self) -> None:

@@ -307,8 +307,8 @@ class _CaseReport:
         }.get(include_all if isinstance(include_all, bool) else None, "해시 목록에 담을 항목을 고른 기준의 기록이 없습니다.")
         identity = (
             "제출 파일의 SHA-256을 부록 4에 적었습니다. 압수 당시 해시와 같은지는 따로 대조해야 합니다."
-            if self.items
-            else "적을 증거 해시가 없어 이 문서로 동일성을 확인할 수 없습니다."
+            if any(item.hashes.get("sha256") for item in self.items)
+            else "제출 파일의 SHA-256 기록이 없어 이 문서로 동일성을 확인할 수 없습니다."
         )
         body = [
             ("동일성·무결성", identity),
