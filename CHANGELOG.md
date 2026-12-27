@@ -4,6 +4,10 @@
 
 ### Added
 
+- The third-party notice also lists the Rust crates and C++ libraries compiled into Python packages, the PDF character maps
+  and SQLite, and says where the source of an LGPL library is. A package whose inner code has an unknown
+  or disallowed licence stops the release. `docs/rapidtriage-third-party-licenses-ko.md` lists what others made.
+- The Windows bundle leaves out the parts of pyarrow for cloud storage and remote transfer, which Rapid does not use (28 MB).
 - The console has a dialog for hash lists (`해시 목록`): upload a text, CSV or NSRL list, see how much of
   it was read, search the open run for its files or hide them from the search results.
 - The comparison of cases (교차 케이스, `cross-case-correlate`) also lists the same phone number, mail

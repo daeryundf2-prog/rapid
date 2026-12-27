@@ -60,6 +60,7 @@ PYTHON_URL = f"https://www.python.org/ftp/python/{PYTHON_VERSION}/python-{PYTHON
 PYTHON_SHA256 = "4acbed6dd1c744b0376e3b1cf57ce906f9dc9e95e68824584c8099a63025a3c3"
 PYTHON_LICENCES_URL = f"https://raw.githubusercontent.com/python/cpython/v{PYTHON_VERSION}/Doc/license.rst"
 PYTHON_LICENCES_SHA256 = "341832873fd316a37927e79385093fbbfd40a467428480835fe435a80cadf4e5"
+SQLITE_NOTICE = "SQLite (sqlite3.dll): public domain. https://www.sqlite.org/copyright.html"
 PYTHON_TAG = "cp312"
 PLATFORM_TAG = "win_amd64"
 TARGET_ENVIRONMENT = {
@@ -93,7 +94,11 @@ DOCS = (
     "rapidtriage-admin-deployment-guide.md",
     "rapidtriage-security-policy.md",
 )
-TRIMMED = re.compile(r"pyarrow/(?:(?:include|src|tests)/|[^/]+\.lib$)")
+# WHY: format: Rapid reads and writes local Parquet files only; the network parts hold the cloud libraries of four vendors, 28 MB.
+TRIMMED = re.compile(
+    r"pyarrow/(?:(?:include|src|tests)/|[^/]+\.lib$|arrow_(?:azure|flight|gcs|python_flight|s3|substrait)\.dll$"
+    r"|_(?:azurefs|flight|gcsfs|s3fs|substrait)\.[^/]+\.pyd$)"
+)
 VC_RUNTIME = re.compile(r"(?:msvcp|vcruntime|vccorlib|concrt|vcomp|mfc|atl)\d+[^/]*\.dll")
 MAX_RELATIVE_PATH = 150
 
@@ -212,7 +217,7 @@ def check_project_wheel(wheel: Path) -> str:
 
 def wheel_target(name: str) -> str | None:
     """Where a wheel member goes below site-packages; ``None`` for one the bundle does not need: console
-    scripts, and pyarrow's C++ headers, sources, import libraries and tests."""
+    scripts, and pyarrow's C++ headers, sources, import libraries, tests and network file systems."""
     path = PurePosixPath(name)
     if path.is_absolute() or ".." in path.parts or "\\" in name or ":" in name:
         raise BundleError(f"unsafe path in a wheel: {name}")
@@ -434,7 +439,7 @@ def add_interpreter_licences(notices: Path, *licences: Path) -> None:
     Visual C++ runtime) and the documentation's list of incorporated software (expat, libmpdec, zlib, ...)."""
     rule = "=" * 78
     with notices.open("a", encoding="utf-8", newline="\n") as handle:
-        handle.write(f"\n{rule}\nPython 인터프리터 (CPython {PYTHON_VERSION}, {PYTHON_URL})\n{rule}\n")
+        handle.write(f"\n{rule}\nPython 인터프리터 (CPython {PYTHON_VERSION}, {PYTHON_URL})\n{rule}\n\n{SQLITE_NOTICE}\n")
         for licence in licences:
             handle.write(f"\n[{licence.name}] {'-' * 60}\n\n{licence.read_text(encoding='utf-8')}\n")
 

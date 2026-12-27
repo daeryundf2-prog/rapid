@@ -99,7 +99,10 @@ class BundleBuilderTests(TemporaryFolderTestCase):
         self.assertEqual(builder.wheel_target("pkg-1.data/platlib/pkg/a.pyd"), "pkg/a.pyd")
         self.assertIsNone(builder.wheel_target("pkg-1.data/scripts/pkg.exe"))
         self.assertIsNone(builder.wheel_target("pyarrow/include/arrow/api.h"))
-        self.assertEqual(builder.wheel_target("pyarrow/arrow.dll"), "pyarrow/arrow.dll")
+        for name in ("arrow_s3.dll", "_gcsfs.cp312-win_amd64.pyd", "arrow_python_flight.dll"):
+            self.assertIsNone(builder.wheel_target(f"pyarrow/{name}"))
+        for name in ("arrow.dll", "arrow_dataset.dll", "_fs.cp312-win_amd64.pyd", "parquet.dll"):
+            self.assertEqual(builder.wheel_target(f"pyarrow/{name}"), f"pyarrow/{name}")
         for name in ("../evil.py", "/evil.py", "C:/evil.py", "pkg\\..\\..\\evil.py", "pkg/../../evil.py"):
             with self.subTest(name), self.assertRaises(builder.BundleError):
                 builder.wheel_target(name)
