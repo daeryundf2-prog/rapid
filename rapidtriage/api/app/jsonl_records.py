@@ -105,18 +105,8 @@ def expand_row(
 
 
 def jsonl_records_path(payload: Mapping[str, object], payload_path: Path | str | None) -> Path | None:
-    """The payload's JSONL stream, or ``None`` for inline payloads.
-
-    It must lie in the folder of its payload (:class:`PermissionError`): the payload of an imported run is
-    data, and the rows it names can be those of another case.
-    """
-    if not (payload.get("records_path") or payload.get("records_file")):
-        return None
-    records = resolve_records_path(payload, payload_path)
-    if records is not None and payload_path is not None:
-        if not records.resolve().is_relative_to(Path(payload_path).resolve().parent):
-            raise PermissionError(f"artifact rows are outside the folder of their output: {records}")
-    return records
+    """The payload's JSONL stream, or ``None`` for inline payloads."""
+    return resolve_records_path(payload, payload_path)
 
 
 def iter_artifact_records(

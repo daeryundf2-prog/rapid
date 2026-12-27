@@ -122,7 +122,7 @@ def build_silent_failure_report(
     checks: list[dict[str, object]] = []
     if image_incomplete:
         checks.append(
-            make_check("image-parts", "warning", "", "이미지 조각이 빠졌거나 온전하지 않아 증거 이미지 전체를 확인하지 못했습니다.")
+            make_check("image-parts", "warning", "", "이미지 조각이 빠졌거나 온전하지 않거나, 온전한지 확정할 수 없습니다. 빠지거나 내용이 틀린 파일이 있을 수 있습니다.")
         )
     checks.extend(build_core_stage_checks(docs_payload, files_payload, timeline_payload))
     checks.extend(build_artifact_gap_checks(target_inventory, artifact_payloads))

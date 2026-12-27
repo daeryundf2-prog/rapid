@@ -273,7 +273,7 @@ def _write_kind(writer: IndexWriter, ctx: BuildContext, kind: str, path: Path, h
         kind_head = read_artifact_output_head(path)
         large = large_types(kind_head)
         shared = _shared_values(kind_head, large)
-        if resolve_records_path(kind_head, path) is not None:
+        if kind_head.get("records_path") or kind_head.get("records_file"):
             recorded = payload_record_count(kind_head)
     except (JsonStreamError, OSError, ValueError):
         large = set()

@@ -387,7 +387,10 @@ def extract_raw_image_to_directory(
     image_paths, readable = image_parts.found, image_parts.readable
     if refusal := raw_image_refusal(image_parts):
         raise DiskImageExtractionError(refusal)
+    parts_problem = " ".join(filter(None, (media_note, raw_image_problem(image_parts))))
     if missing and not native_raw_filesystems(readable):
+        if parts_problem:
+            raise DiskImageExtractionError(f"{parts_problem} 읽을 수 있는 앞부분에는 내장 판독기로 읽을 수 있는 파티션이 없습니다.")
         joined = ", ".join(missing)
         error = DiskImageExtractionError(
             f"Raw/split image direct input requires external tools: {joined}. "
@@ -399,7 +402,6 @@ def extract_raw_image_to_directory(
             raise error from damaged
         raise missing_tools_error(error, missing)
 
-    parts_problem = " ".join(filter(None, (media_note, raw_image_problem(image_parts))))
     split_set_profile = build_split_set_profile(image_paths, selected_path=source_path)
     split_part_warnings = tuple(split_set_profile["warnings"])
     stage = stage_dir.expanduser().resolve()
@@ -617,7 +619,10 @@ def extract_raw_image_to_directory(
         if start_sector is None and mmls_result.returncode != 0:
             mmls_detail = _command_failure_detail(mmls_result)
             detail = f"{detail}; mmls failed before whole-image fallback: {mmls_detail}".strip("; ")
-        raise DiskImageExtractionError(f"tsk_recover failed for raw/split image: {detail}") from damaged_start(image_paths, start_sector)
+        failure = f"tsk_recover failed for raw/split image: {detail}"
+        if parts_problem:
+            raise DiskImageExtractionError(f"{parts_problem} 이 상태로는 파일 목록을 읽지 못했습니다({failure}).")
+        raise DiskImageExtractionError(failure) from damaged_start(image_paths, start_sector)
     volume_offset = (start_sector or 0) * sector_size
     write_vss_volume_copy(extract_dir, lambda: image_volume(image_paths[0], volume_offset))
     recovered_manifest = build_recovered_root_manifest(extract_dir)

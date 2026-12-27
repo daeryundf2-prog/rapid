@@ -19,6 +19,11 @@ from pathlib import Path
 _LETTERS = "ABCDEFGHIJKLMNOPQRSTUVWXYZ"
 _NAMES_SHOWN = 5
 WHOLE_SET_NEEDED = "온전한 조각을 모두 같은 폴더에 두고 다시 처리하세요."
+_SHORT_SOMEWHERE = "이미지 조각을 모두 이어도 이미지에 기록된 크기나 위치와 맞지 않습니다. 어느 조각이 잘렸거나 빠졌는지 확정할 수 없습니다."
+_UNPROVEN = (
+    "이미지 조각의 크기만으로는 잘린 조각이 있는지 확정할 수 없어 모든 조각을 이어 읽었습니다. "
+    "잘린 조각이 있다면 그 뒤에 있던 파일은 내용이 틀릴 수 있습니다. 조각의 크기나 해시를 취득 기록과 비교하세요."
+)
 _EWF1_SIGNATURE, _EWF2_SIGNATURE = b"EVF\x09\x0d\x0a\xff\x00", b"EVF2\r\n\x81\x00"
 _EWF1_FILE_HEADER, _EWF1_DESCRIPTOR, _EWF2_DESCRIPTOR = 13, 76, 64
 _EWF2_KINDS = {0x0D: "next", 0x0F: "done"}
@@ -30,17 +35,19 @@ QUICK_LOOK_SECTIONS = 6000
 class ImageParts:
     """``found``: every file of the image, in order. ``readable``: those before the first gap.
 
-    ``fault`` names (Korean) the files that are missing or not whole; empty for a set without a gap."""
+    ``fault`` names (Korean) the files that are missing or not whole; empty for a set without a gap.
+    ``doubt`` says that the place of the later files cannot be proven although they are read."""
 
     found: tuple[Path, ...]
     readable: tuple[Path, ...]
     fault: str = ""
+    doubt: str = ""
 
     @property
     def problem(self) -> str:
-        """``fault``, what it means for the results, and what to do; empty for a set without a gap."""
+        """``fault``, what it means for the results, and what to do; ``doubt`` for a set without a gap."""
         if not self.fault:
-            return ""
+            return self.doubt
         if not self.readable:
             effect = "첫 조각부터 원래 위치를 알 수 없어 이미지를 읽지 않았습니다."
         else:
@@ -86,8 +93,16 @@ def _cut_evenly(sizes: Sequence[int]) -> bool:
     return sizes in ([*[size] * len(before), size + rest], [*[size + 1] * rest, *[size] * (len(sizes) - rest)])
 
 
+def _last_part_place(found: Sequence[Path]) -> str:
+    from .e01_native.part_places import last_part_place
+
+    return last_part_place(found)
+
+
 def raw_image_parts(found: Sequence[Path]) -> ImageParts:
-    """The files of a RAW image. Its parts have no header: the name gives their order, the common size their place."""
+    """The files of a RAW image. Its parts have no header: the name gives their order, the common size their place.
+
+    Where the sizes say too little, the volumes in the image do (:func:`.e01_native.part_places.last_part_place`)."""
     found = tuple(found)
     if not found or not all(map(is_numbered, found)):
         return ImageParts(found, found)
@@ -102,6 +117,15 @@ def raw_image_parts(found: Sequence[Path]) -> ImageParts:
     width = len(found[0].suffix) - 1
     reasons = []
     absent, count = _missing(numbers, first)
+    if not count and len(found) > 1 and (wrong or len(found) == 2 and sizes[0] > sizes[1]):
+        compared = counts[usual] > 1
+        place = _last_part_place(found)
+        if place == "in-place":
+            return ImageParts(found, found)
+        if place == "short" and not compared:
+            return ImageParts(found, found[:1], _SHORT_SOMEWHERE)
+        if place != "short" and not (compared and any(sizes[index] < usual for index in wrong)):
+            return ImageParts(found, found, doubt=_UNPROVEN if wrong or place == "doubtful" else "")
     if count:
         names = (f"{found[0].stem}.{number:0{width}d}" for number in absent)
         reasons.append(f"이미지 조각이 없습니다: {_listed(names, count)}.")
@@ -109,7 +133,7 @@ def raw_image_parts(found: Sequence[Path]) -> ImageParts:
         names = (f"{found[index].name}({sizes[index]:,}바이트)" for index in wrong)
         reasons.append(
             f"이미지 조각의 크기가 다른 조각({usual:,}바이트)과 맞지 않습니다: {_listed(names, len(wrong))}. "
-            "처음부터 서로 다른 크기로 나눈 이미지라면 조각을 순서대로 이어 붙인 파일 하나로 처리하세요."
+            "처음부터 이 크기로 나눈 이미지가 확실하면 조각을 순서대로 이어 붙인 파일 하나로 처리하세요."
         )
     in_place = itertools.takewhile(lambda index: numbers[index] == first + index and index not in wrong, range(len(found)))
     return ImageParts(found, tuple(found[index] for index in in_place), " ".join(reasons))

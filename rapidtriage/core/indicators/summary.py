@@ -4,11 +4,13 @@ from __future__ import annotations
 
 import datetime as dt
 import json
+import logging
 import os
 from collections import Counter
 from collections.abc import Iterable, Mapping, Sequence
 from pathlib import Path
 
+from ..artifact_profiles import resolve_records_path
 from ..indicator_kernel import WORKER_ENV, IndicatorBatch, Span
 from ..rules import (
     RuleSet,
@@ -40,6 +42,8 @@ from .ti_validation import (
     build_ioc_ti_evidence_fields,
 )
 from .tokens import classify_indicator, indicator_risk_flags, may_hold_indicator
+
+LOGGER = logging.getLogger(__name__)
 
 DEFAULT_MAX_INDICATORS = 1000
 INDICATOR_NATIVE_CAPABILITIES = {
@@ -237,6 +241,11 @@ def _scan_output(
     if not payload:
         return False
     if output_name.startswith("artifacts_") and (payload.get("records_path") or payload.get("records_file")):
+        try:
+            resolve_records_path(payload, output_path)
+        except PermissionError as exc:
+            LOGGER.warning("%s is not scanned for indicators: %s", output_name, exc)
+            return False
         collect_indicators_from_artifact_records(
             payload,
             output_path,

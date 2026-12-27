@@ -27,6 +27,7 @@ from fastapi.testclient import TestClient
 
 from rapidtriage.api.app import create_app
 from rapidtriage.api.app.case_workspace import checked_output_path
+from rapidtriage.cli import main
 from rapidtriage.cli.web import require_server_roots
 from rapidtriage.core import local_paths
 from rapidtriage.core import search as search_module
@@ -253,6 +254,16 @@ class ImportRunOutputConfinementTests(_Sandbox):
         by_command = CaseDatabase(run_output / "by-command.db")
         result = by_command.import_run_output(crafted, case_id="planted", new_case_name="planted")
         self.assertEqual(result["unread_outputs"], ["artifacts_email"])
+        for command, options in (("search", ["-k", "planted"]), ("search-index", []), ("indicators", [])):
+            with self.subTest(command=command):
+                written = run_output / f"by-{command}"
+                with contextlib.redirect_stdout(io.StringIO()) as shown:
+                    self.assertEqual(main([command, str(crafted), *options, "--output", str(written)]), 0)
+                self.assertNotIn(SECRET, shown.getvalue())
+                self.assertNotIn(SECRET.encode(), written.read_bytes())
+        answer = self.client.get(f"/api/runs/{run}/search", params={"keyword": "planted"})
+        self.assertEqual(answer.status_code, 200, answer.text)
+        self.assertNotIn(SECRET, answer.text)
         with contextlib.closing(sqlite3.connect(by_command.path)) as connection:
             self.assertNotIn(SECRET, "\n".join(connection.iterdump()))
 

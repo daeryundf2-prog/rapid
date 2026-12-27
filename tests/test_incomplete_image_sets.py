@@ -124,7 +124,6 @@ class RawSetTests(SetCase):
             ("middle part missing", {"without": [2]}, 100, "disk.002"),
             ("later part missing", {"without": [3]}, 200, "disk.003"),
             ("middle part cut", {"sizes": {3: 40 * SECTOR}}, 200, "disk.003(20,480바이트)"),
-            ("middle part too long", {"sizes": {2: 101 * SECTOR}}, 100, "disk.002"),
             ("parts of several wrong sizes", {"sizes": {2: 99 * SECTOR, 3: 101 * SECTOR}}, 100, "disk.002(50,688바이트), disk.003(51,712바이트)"),
             ("cut part before a missing one", {"without": [4], "sizes": {2: 0}}, 100, "disk.002"),
         ]
@@ -154,7 +153,7 @@ class RawSetTests(SetCase):
                 self.assertEqual(self.read(source), (whole[:start], ""))
         (self.base / "two.001").write_bytes(whole[: 10 * SECTOR])
         (self.base / "two.002").write_bytes(whole[PART : 2 * PART])
-        self.assertIn("이어 붙인 파일 하나로", raw_image_parts([self.base / "two.001", self.base / "two.002"]).problem)
+        self.assertIn("확정할 수 없어", raw_image_parts([self.base / "two.001", self.base / "two.002"]).problem)
 
     def test_without_the_first_part_nothing_is_read(self) -> None:
         self.write(stamped(450), without=[1])

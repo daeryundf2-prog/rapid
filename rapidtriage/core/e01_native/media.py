@@ -320,7 +320,12 @@ def is_ewf_file(path: Path) -> bool:
 def with_parts_problem(exc: Exception, problem: str) -> str:
     """The message of a read that failed, with the missing files of the image, which can be its cause."""
     text = str(exc)
-    return text if not problem or problem in text else f"{text}. {problem}"
+    return text if not problem or problem in text else f"{problem} 이 상태로는 파일 목록을 읽지 못했습니다({text})."
+
+
+def failure_cause(exc: Exception, problem: str) -> Exception:
+    """The cause to raise from. WHY: behind a missing part an empty place is no damage of the evidence, so it is not called that."""
+    return NativeImageError(str(exc)) if problem and isinstance(exc, DamagedImageError) else exc
 
 
 def image_parts(image: Path) -> ImageParts:

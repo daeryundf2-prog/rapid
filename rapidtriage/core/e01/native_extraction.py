@@ -30,7 +30,7 @@ from ..e01_native import (
     ntfs_engine_choice,
     ntfs_engine_label,
 )
-from ..e01_native.media import with_parts_problem
+from ..e01_native.media import failure_cause, with_parts_problem
 from ..e01_native.partitions import select_native_partition
 from ..image_parts import ewf_image_parts
 from .checkpoint import (
@@ -105,7 +105,7 @@ def _extract_e01_native_fallback(
     except Exception as exc:
         set_checkpoint_stage(checkpoint_payload, "native-filesystem-recovery", {"status": "failed", "error": str(exc)})
         write_e01_stage_checkpoint(checkpoint_path, checkpoint_payload)
-        raise E01ExtractionError(f"native E01 extraction failed: {with_parts_problem(exc, parts.problem)}") from exc
+        raise E01ExtractionError(f"native E01 extraction failed: {with_parts_problem(exc, parts.problem)}") from failure_cause(exc, parts.problem)
 
     partition_table = _enrich_native_partitions(list(result.get("partition_table") or []))
     selected_start_sector = int(result.get("selected_start_sector") or 0)

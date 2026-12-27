@@ -376,23 +376,27 @@ def native_partition_table(handle: Any) -> tuple[list[dict[str, object]], int]:
     return parts, sector_size
 
 
+def stated_media_end(handle: Any) -> tuple[int, str]:
+    """Where the partition table or the boot sector says that the image ends (0: neither does), and its Korean name."""
+    rows, sector_size = native_partition_table(handle)
+    if rows and rows[0].get("whole_media"):
+        handle.seek(0)
+        return volume_bytes(handle.read(512)), "부트 섹터"
+    reader = EwfSectorReader(handle)
+    reader.seek(0)
+    gpt = read_gpt(reader, reader.read(sector_size), sector_size)
+    ends = [int(row["byte_offset"]) + int(row["size_bytes"]) for row in rows]  # type: ignore[call-overload]
+    if gpt is not None and gpt.source == "gpt-primary":
+        ends.append((gpt.alternate_lba + 1) * sector_size)
+    return max(ends, default=0), "파티션 표"
+
+
 def cut_media_note(handle: Any) -> str:
     """Korean note when the partition table or the boot sector of a raw image names sectors behind its end, else ``""``.
 
     A raw image states no size of its own, so nothing else tells that its last part is missing."""
-    rows, sector_size = native_partition_table(handle)
     media = int(handle.get_media_size())
-    if rows and rows[0].get("whole_media"):
-        handle.seek(0)
-        stated, source = _volume_bytes(handle.read(512)), "부트 섹터"
-    else:
-        reader = EwfSectorReader(handle)
-        reader.seek(0)
-        gpt = read_gpt(reader, reader.read(sector_size), sector_size)
-        ends = [int(row["byte_offset"]) + int(row["size_bytes"]) for row in rows]  # type: ignore[call-overload]
-        if gpt is not None and gpt.source == "gpt-primary":
-            ends.append((gpt.alternate_lba + 1) * sector_size)
-        stated, source = max(ends, default=0), "파티션 표"
+    stated, source = stated_media_end(handle)
     if stated <= media:
         return ""
     return (
@@ -401,7 +405,7 @@ def cut_media_note(handle: Any) -> str:
     )
 
 
-def _volume_bytes(boot: bytes) -> int:
+def volume_bytes(boot: bytes) -> int:
     """Size of the volume that an NTFS, exFAT or FAT boot sector states; 0 for another sector."""
     if len(boot) < 512 or not _volume_filesystem(boot):
         return 0

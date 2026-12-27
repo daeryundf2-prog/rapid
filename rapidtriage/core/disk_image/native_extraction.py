@@ -30,7 +30,7 @@ from ..e01_native import (
     ntfs_engine_choice,
 )
 from ..e01_native.extraction import check_start
-from ..e01_native.media import with_parts_problem
+from ..e01_native.media import failure_cause, with_parts_problem
 from ..e01_native.partitions import cut_media_note, select_native_partition
 from ..image_parts import WHOLE_SET_NEEDED, ImageParts, raw_image_parts
 from .contract import DiskImageExtractionError
@@ -143,7 +143,7 @@ def recover_raw_image(
         )
     except Exception as exc:
         reason = with_parts_problem(exc, parts_problem)
-        raise DiskImageExtractionError(f"내장 판독기로 RAW 이미지를 추출하지 못했습니다: {reason}") from exc
+        raise DiskImageExtractionError(f"내장 판독기로 RAW 이미지를 추출하지 못했습니다: {reason}") from failure_cause(exc, parts_problem)
     rows = _enrich_native_partitions(list(result["partition_table"]))
     start_sector = int(result["selected_start_sector"])
     partitions = mark_selected_partition(
