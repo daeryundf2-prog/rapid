@@ -1370,6 +1370,10 @@
   number of records read.
 - A systemd unit link whose target is not in the evidence (`/run/…`, `/snap/…`) is noted as `링크 대상이 증거에 없음`; it no
   longer counts as a damaged file and no longer makes the run `일부`.
+- A TI feed line such as `192.168.1.10/32` is that address, not a range, so a private one is loaded as the note on ranges
+  says. `rapidtriage indicators --ti-feed` prints for each feed how many indicators were compared and how many ranges,
+  values and lines were not used, and names the indicators that feeds judge differently. An indicator in the case report
+  carries the same, when its run holds that output.
 - What is not known is no longer shown as known. Event records of a log with a damaged file signature are
   `활성 여부 미상` in the timeline and the report, not recovered or inactive records. The viewer shows a file
   with a very long path with the times of the evidence, not with the time its copy was recovered. A deleted

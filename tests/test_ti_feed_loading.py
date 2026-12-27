@@ -2,14 +2,19 @@
 
 from __future__ import annotations
 
+import contextlib
 import hashlib
+import io
 import json
 import tempfile
 import unittest
 from pathlib import Path
 
+from rapidtriage.cli import main
+from rapidtriage.core.case_report import build_case_report_markdown
 from rapidtriage.core.indicators.ti_feeds import load_ti_feeds, lookup_ti_enrichment
 from rapidtriage.core.indicators.ti_policy import IndicatorSummaryError
+from rapidtriage.core.run import run_triage_mode
 
 MD5, SHA1, SHA256 = "ab" * 16, "cd" * 20, "ef" * 32
 
@@ -27,6 +32,42 @@ class TiFeedCase(unittest.TestCase):
 
 
 class FeedFormatTests(TiFeedCase):
+    def test_a_range_of_one_address_is_that_address(self) -> None:
+        path = self.feed("one.txt", "192.168.1.10/32\n45.33.32.9/32\nfd00::5/128\n10.0.0.0/8\n")
+        feeds, (source,) = load_ti_feeds([path])
+        self.assertEqual(set(feeds), {("ip", "192.168.1.10"), ("ip", "45.33.32.9"), ("ip", "fd00::5")})
+        self.assertEqual((source["indicator_count"], source["skipped_range_samples"]), (3, ["10.0.0.0/8"]))
+        self.assertEqual(lookup_ti_enrichment({"type": "ip", "value": "192.168.1.10"}, feeds)["matched_on"], "exact")
+
+    def test_conflicts_and_unused_lines_are_told_on_the_command_line_and_in_the_case_report(self) -> None:
+        run = self.root / "run"
+        evidence = self.root / "evidence"
+        evidence.mkdir()
+        (evidence / "note.eml").write_text("From: a@b.net\nSubject: x\n\nhttp://dup.evil-site.net/a\n", encoding="utf-8")
+        run_triage_mode(evidence, mode="fraud", output_dir=run)
+        output = run / "rapidtriage-indicators.json"
+        feeds = [
+            self.feed("bad.csv", "value,classification,severity\ndup.evil-site.net,malicious-c2,high\n"),
+            self.feed("good.csv", "value,classification,severity\ndup.evil-site.net,benign-cdn,low\n"),
+            self.feed("mixed.txt", "10.0.0.0/8\nother.example.com seen in 2024\n"),
+        ]
+        shown = io.StringIO()
+        with contextlib.redirect_stdout(shown):
+            main(["indicators", str(run), "--output", str(output), *(part for feed in feeds for part in ("--ti-feed", str(feed)))])
+        payload = json.loads(output.read_text(encoding="utf-8"))
+        place = next(place for place, row in enumerate(payload["indicators"]) if row["value"] == "dup.evil-site.net")
+        item = {
+            "bookmark_id": "B-1", "summary": "s", "review": {"status": "relevant", "include_in_report": True},
+            "reference": {"command": "indicators", "file": str(output), "pointer": f"/indicators/{place}"},
+            "evidence": {"name": "a", "path": str(evidence / "note.eml"), "size": 1, "hashes": {"sha256": "ab"}},
+        }
+        report = build_case_report_markdown(run_summary={}, case_payload={"case_id": "C-1", "bookmarks": [item]}, submission_manifest={"items": [item]})
+        report = report.replace("\\", "")
+        for text in (shown.getvalue(), report):
+            self.assertIn("malicious-c2 high(bad.csv) / 목록끼리 판단이 다름: benign-cdn low(good.csv)", text)
+            self.assertIn("주소 대역 1개는 쓰지 않음(예: 10.0.0.0/8)", text)
+            self.assertIn("값 뒤에 다른 글이 적힌 줄 1개는 값만 읽음(예: seen in 2024)", text)
+
     def test_text_feed_types_come_from_the_values(self) -> None:
         path = self.feed("list.txt", f"# comment\n\nEvil.Example.\r\n203.0.113.9\nhttps://evil.example/a?b=1\n{MD5.upper()}\n{SHA1}\n  {SHA256}  \n999.1.1.1\n")
         feeds, (source,) = load_ti_feeds([path])

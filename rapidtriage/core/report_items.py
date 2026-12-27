@@ -15,6 +15,7 @@ from .case import source_row_time, source_row_zone
 from .evidence_display import EVIDENCE_SEPARATOR, EvidenceDisplay, EvidencePath
 from .evidence_zone import field_time_zone
 from .image_thumbnail import report_picture
+from .indicators.ti_text import feed_notes, match_text
 from .report_codes import REASON_TEXT, comparison_text
 from .report_evidence import file_name, size_text
 from .report_markdown import LINE_BREAK, markdown_code, markdown_lines, markdown_text
@@ -31,6 +32,7 @@ from .submission import (
     cited_row,
     collector_row_beside,
     document_row_beside,
+    load_reference_document,
     recorded_incomplete_copy,
 )
 from .triage_rules.catalog import load_catalog
@@ -166,6 +168,8 @@ def _item(entry: Mapping[str, object], display: EvidenceDisplay, cache: dict[str
             item.details.append(("크기", size_text(row.get("size")) or "문서 크기 기록 없음"))
     elif command == "indicators":
         _fill_indicator(item, row, entry)
+        output = load_reference_document(str(reference.get("file") or ""), cache) or {}
+        item.details += [("대조한 위협 정보 목록", markdown_text(note)) for note in feed_notes(output.get("ti_feed_sources"))]
     else:
         _fill_record(item, row, command, display, subject, evidence)
         item.hash_note = _holder_note(item_path, stored, display)
@@ -314,6 +318,8 @@ def _fill_indicator(item: ReportItem, row: Mapping[str, object], entry: Mapping[
     item.title = str(row.get("value") or event_text(entry.get("summary")))
     if isinstance(row.get("count"), int):
         item.details.append(("나온 횟수", f"{row['count']:,}회"))
+    if enrichment := mapping(row.get("ti_enrichment")):
+        item.details.append(("위협 정보 목록의 판단", markdown_text(match_text(enrichment))))
 
 
 def record_heading(row: Mapping[str, object], kind: str) -> tuple[str, str]:

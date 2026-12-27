@@ -280,7 +280,9 @@ def usable_feed_value(stated_type: str, raw_value: str) -> tuple[str, str] | Non
     text = raw_value.strip()
     if stated_type in {"ip", "domain"} and "/" in text:
         try:
-            return "cidr", str(ipaddress.ip_network(text, strict=False))
+            network = ipaddress.ip_network(text, strict=False)
+            # WHY: in the CIDR format a /32 or /128 is one address, so it is listed one by one and not a range that others fall into.
+            return ("ip", str(network.network_address)) if network.num_addresses == 1 else ("cidr", str(network))
         except ValueError:
             pass
     if stated_type == "ip":

@@ -12,6 +12,7 @@ from ..core.docs import write_result
 from ..core.evidence import identify_evidence
 from ..core.evidence_text import PLAIN_ERRORS
 from ..core.indicators import IndicatorSummaryError, build_indicator_summary
+from ..core.indicators.ti_text import conflict_notes, feed_notes
 from ..core.input_root import resolve_input_root
 from ..core.keyword_packs import (
     KeywordPackError,
@@ -388,6 +389,8 @@ def handle_indicators(args: argparse.Namespace, parser: argparse.ArgumentParser,
             print(f"Saved indicators JSON: {output}")
             print(f"Saved audit JSON: {audit_output}")
             print(f"Indicators: {payload['summary']['indicator_count']}")
+            for note in (*feed_notes(payload["ti_feed_sources"]), *conflict_notes(payload["indicators"])):
+                print(f"위협 정보 목록: {note}")
         return 0
 
 
