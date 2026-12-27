@@ -65,6 +65,11 @@ class RereadRowTests(unittest.TestCase):
         self.assertEqual(follow([old], [{**old, "parser_version": "v2"}]), {0: 0})
         for other in ({**old, "size": 6}, {**old, "scan_bytes": 5}, {"size": 5, "found_text": ["b"]}):
             self.assertEqual(follow([old], [other]), {}, other)
+        # A list of records is compared like the row: without the versions the program writes, and with every other field.
+        listed = {"stores": [{"name": "a.db", "parser_version": "v1"}]}
+        self.assertEqual(follow([listed], [{"stores": [{"name": "a.db", "parser_version": "v2"}]}]), {0: 0})
+        for store in ({"name": "b.db"}, {"name": "a.db", "rows": 3}):
+            self.assertEqual(follow([listed], [{"stores": [store]}]), {}, store)
         self.assertEqual(follow([old, {**old, "size": 7}], [{**old, "x": 1}, {**old, "size": 7, "x": 1}]), {})
 
     def test_a_field_the_program_does_not_derive_tells_two_records_apart(self) -> None:

@@ -328,8 +328,8 @@ def _named(record: _Record, kind: str) -> list[tuple[str, object]]:
 def _same_record(old: _Record, new: _Record, *, only_rows: bool) -> bool:
     """A shared name or number of the record itself, and a shared time if both record times.
 
-    Rows that share none are the same when both record a time and the new one holds every value of the old one, or when each is the one row of its type for the file and the new one still has
-    every field of the old one: the values agree already (:func:`_agree`), and a later parser may record more."""
+    Rows that share none are the same when both record a time and the new one holds every value of the old one, or when each
+    is the one row of its type for the file and both record the same evidence fields with the same values."""
     times = [{str(value) for _field, value in _named(record, "time")} for record in (old, new)]
     if all(times) and times[0].isdisjoint(times[1]):
         return False
@@ -337,7 +337,7 @@ def _same_record(old: _Record, new: _Record, *, only_rows: bool) -> bool:
         return True
     if all(times) and all(_is_empty(value) or _holds(new.values.get(field), value) for field, value in old.values.items()):
         return True
-    return only_rows and old.title == new.title and bool(old.values) and old.values.keys() <= new.values.keys()
+    return only_rows and old.title == new.title and _holds(new.values, old.values) and _holds(old.values, new.values)
 
 
 def _candidates(
