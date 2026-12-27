@@ -13,6 +13,7 @@ from pathlib import Path
 from xml.parsers.expat import ExpatError
 
 from ..core.models import ArtifactRecord
+from ..core.triage_rules.antiforensics.unix_activity import MACOS_CHANGEABLE_DIRS
 from ._coverage import failed_source_record
 from ._shared import hashed_source_or_refusal
 from .linux import (
@@ -26,7 +27,7 @@ from .linux import (
 )
 from .linux_units import in_root
 
-PARSER_VERSION = "macos-history-v2"
+PARSER_VERSION = "macos-history-v3"
 SESSION_FOLDERS = ((".bash_sessions", False), (".zsh_sessions", True))
 INSTALL_HISTORY = ("Library", "Receipts", "InstallHistory.plist")
 ROOT_HOMES = (("private", "var", "root"), ("var", "root"))
@@ -141,7 +142,9 @@ def collect_crontabs(root: Path, provider: str) -> Iterator[ArtifactRecord]:
             parsed = parse_cron_line(line, has_user_field=has_user_field)
             if not parsed:
                 continue
-            flags = ["scheduled-command", *command_risk_flags(str(parsed["command"]))]
+            # WHY: evidence completeness: the folders anyone can write on macOS (/Users/Shared, /private/tmp) are the
+            # ones the LaunchAgent rule names, not the Linux ones (/home, /dev/shm).
+            flags = ["scheduled-command", *command_risk_flags(str(parsed["command"]), MACOS_CHANGEABLE_DIRS)]
             fields = {
                 **line_locator(index),
                 "owner": path.name,

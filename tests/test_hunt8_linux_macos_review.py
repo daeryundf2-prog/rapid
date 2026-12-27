@@ -154,5 +154,14 @@ class MacSystemCrontabTests(_MacVolume):
                                              ["scheduled-command", "suspicious-command-token"])])
 
 
+class MacCronWritableFolderTests(_MacVolume):
+    """R-06: a macOS cron job running a file of /Users/Shared is flagged as a LaunchAgent running it is."""
+
+    def test_users_shared(self) -> None:
+        write(self.root / "private/var/at/tabs/alice", "*/10 * * * * /Users/Shared/.agent\n")
+        self.assertEqual(self.cron_rows(), [("macos-cron-entry", "/Users/Shared/.agent",
+                                             ["scheduled-command", "user-writable-exec-path"])])
+
+
 if __name__ == "__main__":
     unittest.main()

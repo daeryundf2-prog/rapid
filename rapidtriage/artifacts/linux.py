@@ -1254,7 +1254,7 @@ def systemd_risk_flags(details: dict[str, object], unit_path: Path, *, drop_ins:
     return sorted(set(flags))
 
 
-def command_risk_flags(command: str) -> list[str]:
+def command_risk_flags(command: str, writable_dirs: tuple[str, ...] = USER_WRITABLE_EXEC_DIRS) -> list[str]:
     """자동 실행 명령의 위험 표시. cron 과 systemd 가 같은 눈으로 본다.
 
     경로 검사는 systemd 에만 있었다. cron 이 ``/tmp/update.sh`` 를 돌려도 아무
@@ -1263,7 +1263,7 @@ def command_risk_flags(command: str) -> list[str]:
     flags: list[str] = []
     if suspicious_command_tokens(command):
         flags.append("suspicious-command-token")
-    if any(directory in command for directory in USER_WRITABLE_EXEC_DIRS):
+    if any(directory in command for directory in writable_dirs):
         flags.append("user-writable-exec-path")
     return flags
 
