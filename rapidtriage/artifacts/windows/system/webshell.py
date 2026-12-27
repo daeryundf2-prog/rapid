@@ -118,17 +118,21 @@ def build_webshell_candidate(
         index, path, expected_uri_paths(path, iis_site_correlation["matches"])
     )
     stat_result = path.stat()
+    file_mtime = isoformat_from_timestamp(stat_result.st_mtime)
+    # WHY: provenance: Sleuth Kit leaves a file the time of its extraction, which is no time of the evidence.
+    modified_at = "" if has_unrestored_times(path) else file_mtime
     timeline_correlation = webshell_timeline_correlation(
         stat_result,
         web_log_correlation,
         copied=image_copy.get() or is_extracted_copy(path),
-        modified_known=not has_unrestored_times(path),
+        modified_known=bool(modified_at),
     )
     risk_score = webshell_risk_score(suspicious_terms, semantic_profile, rule_sidecars=rule_sidecars)
     citation_package = webshell_report_citation_package(
         path=path,
         source_hash=source_hash,
-        stat_result=stat_result,
+        size=stat_result.st_size,
+        modified_at=modified_at,
         semantic_profile=semantic_profile,
         evidence_spans=evidence_spans,
         rule_sidecars=rule_sidecars,
@@ -161,8 +165,9 @@ def build_webshell_candidate(
             "risk_score": risk_score,
             "preview": text[:1000],
             "scan_truncated": stat_result.st_size > WEB_SOURCE_READ_LIMIT,
-            "modified_at": isoformat_from_timestamp(stat_result.st_mtime),
-            "timestamp": isoformat_from_timestamp(stat_result.st_mtime),
+            "modified_at": modified_at,
+            "timestamp": modified_at,
+            **({} if modified_at else {"source_file_mtime": file_mtime}),
             "coverage_status": "source-rule-triage",
             "reportability": "triage",
             "parser_confidence": "medium" if suspicious_terms else "low",
@@ -184,7 +189,8 @@ def webshell_report_citation_package(
     *,
     path: Path,
     source_hash: str,
-    stat_result,
+    size: int,
+    modified_at: str,
     semantic_profile: Mapping[str, object],
     evidence_spans: Sequence[Mapping[str, object]],
     rule_sidecars: Sequence[Mapping[str, object]],
@@ -206,8 +212,8 @@ def webshell_report_citation_package(
             "path": str(path.resolve()),
             "name": path.name,
             "sha256": source_hash,
-            "size": stat_result.st_size,
-            "modified_at": isoformat_from_timestamp(stat_result.st_mtime),
+            "size": size,
+            "modified_at": modified_at,
         },
         "primary_findings": {
             "language_family": semantic_profile.get("language_family", "unknown"),
@@ -338,7 +344,7 @@ def webshell_correlation_refs(
                 },
             }
         )
-    if timeline_correlation.get("relation") and timeline_correlation.get("relation") != "log-correlation-not-available":
+    if timeline_correlation.get("seconds_from_modified_to_first_log") is not None:
         refs.append(
             {
                 "kind": "filesystem-log-timeline",
@@ -599,7 +605,7 @@ def webshell_timeline_correlation(
     last_seen = web_log_correlation.get("last_seen")
     delta_seconds: float | None = None
     relation = "log-correlation-not-available"
-    if not modified_known:
+    if first_seen and not modified_known:
         relation = "not-compared-modification-time-of-the-copy"
     elif isinstance(first_seen, str) and first_seen:
         try:

@@ -54,6 +54,22 @@ class ExtractedCopyTimeTests(unittest.TestCase):
             self.assertEqual(times["relation"], "not-compared-modification-time-of-the-copy")
             self.assertEqual((times["source_modified_at"], times["seconds_from_modified_to_first_log"]), ("", None))
 
+    def test_a_page_with_the_time_of_the_extraction_gives_no_time_and_cites_no_order(self) -> None:
+        for restored in (True, False):
+            with self.subTest(restored=restored), tempfile.TemporaryDirectory() as name:
+                root = Path(name).resolve() / "fs"
+                (root.parent / E01_STAGE_STATUS_NAME).write_text("{}", encoding="utf-8")
+                if not restored:
+                    (root.parent / FLS_LISTING_NAME).write_text("", encoding="utf-8")
+                self.collect(root)
+                row = next(r for r in collect_webshell_and_server_log_artifacts(root) if r.path.endswith("up.php")).details
+                package = row["webshell_report_citation_package"]
+                self.assertNotIn("filesystem-log-timeline", [ref["kind"] for ref in package["evidence_refs"]])
+                self.assertEqual(row["webshell_timeline_correlation"]["relation"], "log-correlation-not-available")
+                shown = [bool(row["timestamp"]), bool(row["modified_at"]), bool(package["source"]["modified_at"])]
+                self.assertEqual(shown, [restored] * 3)
+                self.assertEqual("source_file_mtime" in row, not restored)
+
 
 if __name__ == "__main__":
     unittest.main()
