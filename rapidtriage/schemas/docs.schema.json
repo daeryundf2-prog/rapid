@@ -48,9 +48,11 @@
           "type": "integer",
           "$comment": "Listed documents whose text a cancelled docs stage did not read (text_status cancelled)"
         },
+        "candidate_limit": { "type": "integer", "minimum": 1 },
+        "candidate_listing_reason": { "enum": ["limit", "cancelled"] },
         "candidate_listing_complete": {
           "const": false,
-          "$comment": "Present when a cancel stopped the document listing itself"
+          "$comment": "Present when cancellation or a limit shortened the document listing"
         },
         "plan_reason": {
           "type": "string"

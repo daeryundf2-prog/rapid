@@ -300,13 +300,16 @@ def run_docs_search(
     archives, archive_scan, mailbox_scan = ContainerDocuments(), ArchiveScan(), MailboxScan()
     candidates = scan_document_candidates(
         input_root,
-        limit=limit,
+        limit=limit + 1 if limit > 0 else limit,
         on_progress=on_progress,
         archives=archives,
         archive_scan=archive_scan,
         mailbox_scan=mailbox_scan,
     )
     listing_cancelled = stage_cancelled()
+    limited = limit > 0 and len(candidates) > limit
+    if limited:
+        del candidates[limit:]
     matches: list[DocumentMatch] = []
     text_by_path: dict[str, str] = {}
     unread_count = 0
@@ -420,8 +423,14 @@ def run_docs_search(
         payload["extraction_errors"] = extraction_errors
     if unread_count:
         payload["summary"]["unread_document_count"] = unread_count
-    if listing_cancelled:
-        payload["summary"]["candidate_listing_complete"] = False
+    if listing_cancelled or limited:
+        payload["summary"].update(
+            candidate_listing_complete=False,
+            candidate_listing_reason="cancelled" if listing_cancelled else "limit",
+            listing_contract="candidates lists a subset of documents; matched=true rows are the keyword hits (results)",
+        )
+    if limited:
+        payload["summary"]["candidate_limit"] = limit
     if rule_set is not None:
         annotate_docs_payload(payload, rule_set, text_by_path=text_by_path)
     return payload
