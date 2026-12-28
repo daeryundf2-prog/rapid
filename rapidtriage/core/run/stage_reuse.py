@@ -51,6 +51,11 @@ def known_good_feed_sha256(path: Path) -> str | None:
     return digest.hexdigest()
 
 
+# WHY: an output made before damaged and unopened evidence was recorded (1), or while empty evidence counted as damaged (2),
+# would keep the outcome of a resumed run wrong.
+UNREAD_EVIDENCE_VERSION = 2
+
+
 def run_stage_reuse_bindings(
     *,
     evidence_identity: Mapping[str, object],
@@ -93,11 +98,10 @@ def run_stage_reuse_bindings(
     docs = {**common, "max_file_count": max_file_count}
     if MEMORY_RESIDUE_TASK not in artifact_kinds:
         docs["memory_residue"] = False  # WHY: the document manifest includes memory-residue evidence counts.
-    # WHY: a listing or document output made before damaged and unopened evidence was recorded would keep a resumed run 완료.
-    files = {**docs, "known_good": dict(known_good), "fuzzy_comparison_version": 2, "unread_evidence": 1}
+    files = {**docs, "known_good": dict(known_good), "fuzzy_comparison_version": 2, "unread_evidence": UNREAD_EVIDENCE_VERSION}
     # WHY: only checkpoints that consume document search evidence depend on its text recipe.
     office_search_semantics = {"office_search_text_version": OFFICE_SEARCH_TEXT_VERSION}
-    doc_search = {**docs, **office_search_semantics, "unread_evidence": 1}
+    doc_search = {**docs, **office_search_semantics, "unread_evidence": UNREAD_EVIDENCE_VERSION}
     # WHY: media evidence field semantics are part of the media stage's checkpoint identity.
     media_semantics = {"media_semantics": DERIVED_SEMANTICS_VERSION} if "media-image" in artifact_kinds else {}
     stage_options: dict[str, Mapping[str, object]] = {
@@ -106,6 +110,7 @@ def run_stage_reuse_bindings(
             "input_kind": input_kind,
             "rule_set": rules,
             "collector_options": options_by_kind.get(kind, {}),
+            "unread_evidence": UNREAD_EVIDENCE_VERSION,
             **(media_semantics if kind == "media-image" else {}),
         }
         for kind in artifact_kinds

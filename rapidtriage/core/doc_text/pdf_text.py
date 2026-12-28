@@ -242,6 +242,7 @@ def _pdf_has_older_text(doc: _PdfDocument, pages: Iterable[_PdfObject], fonts: M
 
 PDF_HEADER_MISSING = "PDF 헤더 없음"
 """``reason`` of a file without a PDF header in its first 1,024 bytes: no PDF to any reader."""
+PDF_EMPTY_PAGE_TREE = "페이지가 없는 PDF(첨부 파일만 담은 묶음일 수 있음)"
 PDF_WITHOUT_PAGES = "PDF 안에 페이지가 없음(파일 손상 가능성)"
 
 
@@ -325,7 +326,8 @@ def extract_pdf_document_text(path: Path, *, max_stream_bytes: int = MAX_DECOMPR
         reason = reason or "텍스트 객체 없음 또는 ToUnicode 없는 CID 글꼴"
         reason = f"{reason} · {older_note}" if older_note else reason
         if not pages:
-            return DocumentText("", status="error", method="pdf-native", reason=PDF_WITHOUT_PAGES, warnings=warnings + notes)
+            status, reason = ("no-text", PDF_EMPTY_PAGE_TREE) if doc.has_empty_page_tree() else ("error", PDF_WITHOUT_PAGES)
+            return DocumentText("", status=status, method="pdf-native", reason=reason, warnings=warnings + notes)
     result = finalize(body, method="pdf-native", empty_reason=reason, warnings=warnings + notes)
     if notes and result.status == "ok":
         # WHY: what the PDF text leaves out travels with the document row (docs collection, search

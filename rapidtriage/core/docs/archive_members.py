@@ -20,6 +20,7 @@ from ..archive_entry import (
 )
 from ..memory_file import MemoryFile
 from ..models import DocumentCandidate
+from ..no_content import is_companion_entry
 from ..pst.mailbox import MailboxItems
 from ..zip_members import ARCHIVED_SOURCE_SEPARATOR, SourceReadError, find_zip_entry
 from ..zip_names import zip_datetime_iso, zip_entry_name
@@ -117,7 +118,8 @@ class ArchiveScan:
         """The documents of the ZIP ``path``; every other member is counted by its kind."""
         self.archive_count += 1
         try:
-            infos = archives.archive(path).infolist()
+            archive = archives.archive(path)
+            infos = archive.infolist()
         except (OSError, ValueError, NotImplementedError, collection_index.ChangedDuringCollectionError) as exc:
             self.unreadable_count += 1
             if len(self.unreadable) < _UNREADABLE_LISTED:
@@ -127,9 +129,12 @@ class ArchiveScan:
             if info.is_dir():
                 continue
             name = zip_entry_name(info)[0]
+            if is_companion_entry(archive, info, name):
+                continue
             suffix = Path(name).suffix.lower()
             if suffix not in ARCHIVED_DOC_EXTS:
-                self.unread_members[entry_kind(name, is_directory=False)] += 1
+                if info.file_size:
+                    self.unread_members[entry_kind(name, is_directory=False)] += 1
                 continue
             self.document_count += 1
             yield DocumentCandidate(

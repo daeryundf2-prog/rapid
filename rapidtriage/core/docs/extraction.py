@@ -35,6 +35,13 @@ from ..doc_text import finalize as finalize_document_text
 from ..doc_text.pdf_text import PDF_HEADER_MISSING
 from ..mail_decoding import iter_attachment_parts
 from ..memory_file import MemoryFile
+from ..no_content import (
+    APPLEDOUBLE_MAGIC,
+    COMPANION_REASON,
+    EMPTY_FILE_REASON,
+    is_companion_file,
+    is_companion_name,
+)
 from ..pst.errors import PROBLEM_LABELS, PstError
 from ..pst.mailbox import split_item_path
 from ..pst.msg import MsgFile
@@ -114,6 +121,10 @@ def extract_document_text(
     except EncryptedMemberError as exc:
         return DocumentText("", status="encrypted", method="zip-member", encrypted=True, reason=str(exc))
     collection_index.validate_content(path)
+    if path.stat().st_size == 0:
+        return DocumentText("", status="no-text", reason=EMPTY_FILE_REASON)
+    if is_companion_file(path):
+        return DocumentText("", status="unsupported", reason=COMPANION_REASON)
     try:
         result = _extract_document_text(path, kind, max_input_bytes=max_input_bytes)
     finally:
@@ -288,6 +299,8 @@ def _extract_file_bytes(
     kind = suffix.lstrip(".")
     if not data:
         return DocumentText("", status="empty", reason="첨부 내용이 비어 있음"), kind, 0, []
+    if data.startswith(APPLEDOUBLE_MAGIC) and is_companion_name(name.rpartition(ARCHIVED_SOURCE_SEPARATOR)[2]):
+        return DocumentText("", status="unsupported", reason=COMPANION_REASON), kind, len(data), []
     if suffix == ".zip" and depth < MAX_ATTACHED_MAIL_DEPTH:
         result, members = _extract_attached_zip(mail, name, data, max_input_bytes=max_input_bytes, depth=depth + 1)
         return result, kind, len(data), members

@@ -1087,7 +1087,15 @@
   console, in the report and by `rapidtriage run` and `run-plan`, not as 완료, and 처리 문제 and the report name
   the file. That covers folders and files that do not open, damaged documents, ZIP, EGG, ALZ and ISO files,
   Outlook mailboxes and items, pictures, shortcuts, Jump Lists, Prefetch files, registry hives and event logs,
-  and empty or zeroed pictures and videos. Damage inside a RAR, 7z or video file is not detected.
+  and zeroed pictures and videos. Damage inside a RAR, 7z or video file is not detected.
+- A file of 0 bytes is shown as an empty file, not as damaged, and does not make a run 일부. The `._name`
+  companions macOS writes on other volumes stay in the file list and are not read as documents, mail or
+  archives, so they cause no damage warnings. A Python `.egg` is read as the ZIP file it is, and a PDF whose
+  page list is empty is not called damaged.
+- A systemd journal entry with a value that could not be decoded makes the run 일부 and names the file. When the
+  value is packed with Zstandard and this installation cannot unpack it, the message says that, not damage.
+- The count of files that did not open is right for more than 200 refused documents, and an empty file whose
+  path is too long to write out is not called unreadable.
 - What a run could not read is no longer reported as finished or absent. An event log, `.evt` file or
   Recycle Bin record that is refused or damaged, and a folder that cannot be opened, are named in the
   report, in 처리 문제 and in 분석 못 한 데이터. An event log with zeroed blocks is said to be read in

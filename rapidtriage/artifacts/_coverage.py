@@ -23,6 +23,12 @@ from ..core.collector_errors import (
 )
 from ..core.link_safe_walk import info_is_link
 from ..core.models import ArtifactRecord
+from ..core.no_content import (
+    EMPTY_FILE_STATUS,
+    is_companion_file,
+    is_companion_name,
+    is_empty_file,
+)
 from ..core.provider_progress import StageCancelled
 from ._shared import (
     SnapshotScratchError,
@@ -122,6 +128,35 @@ def _coverage_record(provider: str, path: Path, reason_ko: str, details: dict[st
         supported=True,
         details={"source_path": source_path, "reason_ko": reason_ko, "error": reason_ko, **details},
     )
+
+
+def empty_source_record(provider: str, path: Path) -> ArtifactRecord:
+    """A file of 0 bytes: it is listed as empty, and nothing of it was left unread."""
+    return _coverage_record(provider, path, _empty_file_text(path), {"coverage_status": EMPTY_FILE_STATUS})
+
+
+def _empty_file_text(path: Path) -> str:
+    return f"{path.name}: 빈 파일(0바이트)이라 읽을 내용이 없습니다. 손상으로 세지 않았습니다."
+
+
+def without_empty_sources(records: Iterable[ArtifactRecord]) -> Iterator[ArtifactRecord]:
+    """``records`` without those of macOS companion files; an error row of a 0-byte file says that the file is empty."""
+    companions: dict[str, bool] = {}
+    for record in records:
+        path = str(getattr(record, "path", ""))
+        if is_companion_name(path):
+            if path not in companions:
+                companions[path] = is_companion_file(Path(path))
+            if companions[path]:
+                continue
+        details = getattr(record, "details", None)
+        # WHY: an errno is a refused read: the size on disk says nothing about evidence that did not open.
+        if isinstance(details, dict) and details.get("parser_error") is True and "errno" not in details and is_empty_file(Path(path)):
+            for key in ("parser_error", "error_type", "collection_status", "reason"):
+                details.pop(key, None)
+            text = _empty_file_text(Path(path))
+            details.update(error=text, reason_ko=text, coverage_status=EMPTY_FILE_STATUS)
+        yield record
 
 
 def with_unread_files(

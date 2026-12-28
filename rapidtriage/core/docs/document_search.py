@@ -22,6 +22,7 @@ from ..files.candidates import TIME_ORIGIN_LISTING
 from ..input_root import InputRoot, resolve_input_root
 from ..link_safe_walk import RootLinkGuard
 from ..models import DocumentCandidate, DocumentMatch
+from ..no_content import EMPTY_FILE_REASON, is_companion_file
 from ..provider_progress import (
     PROVIDER_SCAN_REPORT_EVERY,
     CountMessage,
@@ -97,7 +98,7 @@ def _listed_empty_documents(root: Path) -> Iterator[DocumentCandidate]:
             modified_at=listed.modified_at or "",
             modified_at_origin=TIME_ORIGIN_LISTING,
             text_status="no-text",
-            text_reason="파일 크기가 0바이트",
+            text_reason=EMPTY_FILE_REASON,
         )
 
 
@@ -154,14 +155,18 @@ def _scan_candidates(
                 if limit and len(candidates) >= limit:
                     return candidates
                 continue
+            if is_companion_file(path):
+                continue
             if suffix == ".zip":
+                if not stat.st_size:
+                    continue
                 for member in archive_scan.candidates(path, archives):
                     for candidate in _member_candidates(member, archives, mailbox_scan):
                         candidates.append(candidate)
                         if limit and len(candidates) >= limit:
                             return candidates
                 continue
-            if suffix in MAILBOX_SUFFIXES and not change_reason:
+            if suffix in MAILBOX_SUFFIXES and not change_reason and stat.st_size:
                 unreadable = mailbox_scan.unreadable_count
                 for candidate in mailbox_scan.candidates(path, archives.mailboxes):
                     candidates.append(candidate)
@@ -210,7 +215,7 @@ def _member_candidates(
     member: DocumentCandidate, archives: ContainerDocuments, mailbox_scan: MailboxScan
 ) -> Iterator[DocumentCandidate]:
     """The items of a mailbox inside a ZIP file; the member itself when it is another document or cannot be read."""
-    if f".{member.kind}" in MAILBOX_SUFFIXES:
+    if f".{member.kind}" in MAILBOX_SUFFIXES and member.size:
         unreadable = mailbox_scan.unreadable_count
         yield from mailbox_scan.candidates(Path(member.path), archives.mailboxes)
         if mailbox_scan.unreadable_count == unreadable:

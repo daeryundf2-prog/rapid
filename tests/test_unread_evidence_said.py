@@ -3,9 +3,12 @@
 from __future__ import annotations
 
 import datetime as dt
+import errno
+import io
 import json
 import os
 import struct
+import zipfile
 from pathlib import Path
 
 import pytest
@@ -15,13 +18,22 @@ from rapidtriage.api.app import create_app
 from rapidtriage.api.app.email.messages import (
     read_email_messages_with_diagnostics,
 )
+from rapidtriage.artifacts._coverage import with_unread_files, without_empty_sources
+from rapidtriage.artifacts._shared import unreadable_source_record
 from rapidtriage.artifacts.email.sources import collect_eml
+from rapidtriage.artifacts.generic import GenericDocumentArtifactProvider
+from rapidtriage.artifacts.windows.recent_files import WindowsRecentFilesProvider
 from rapidtriage.cli import main
+from rapidtriage.core.doc_text import extract_pdf_document_text
 from rapidtriage.core.docs.mail_text import iter_mail_messages
+from rapidtriage.core.files.signatures import scan_file_head
 from rapidtriage.core.jobs import RunJobStore
+from rapidtriage.core.models import ArtifactRecord
+from rapidtriage.core.report_disclosures import unread_files
 from rapidtriage.core.run import run_triage_mode
 from rapidtriage.core.run.plan import summary_outcome
-from tests.test_journald import make_journal
+from rapidtriage.core.run.summary.disclosures import unread_documents
+from tests.test_journald import Packed, lz4_payload, make_journal
 from tests.unified_log_fixture import write_fixture
 from tests.windows_artifact_fixtures import build_evtx_with_checked_chunk
 
@@ -230,6 +242,14 @@ def test_a_mail_is_read_past_what_a_program_put_before_its_headers(tmp_path: Pat
     assert (before + MAIL)[source.raw_offset :] == source.raw == MAIL[MAIL.index(b"From:") :] or source.raw.startswith(b"From ")
 
 
+def test_the_place_of_an_attached_mail_counts_the_bytes_before_the_headers(tmp_path: Path) -> None:
+    head = b'From: a@b.example\nTo: c@b.example\nSubject: fwd\nMIME-Version: 1.0\nContent-Type: multipart/mixed; boundary="B"\n\n--B\nContent-Type: message/rfc822\n\n'
+    whole = b"\xef\xbb\xbf" + head + MAIL + b"--B--\n"
+    (row,) = collect_eml(_put(tmp_path, "a.eml", whole))
+    (attached,) = row.details["attachments"]
+    assert whole[attached["source_byte_offset"] :].startswith(b"From: Kim")
+
+
 @pytest.mark.parametrize(("content", "kind"), [(b"only words, no header\n", "email-message"), ("제목만 있는 글\n".encode("cp949"), "email-message"), (b"\x00\xff\x00\x01" * 200, "collection-error"), (b"\n\n", "collection-error")])
 def test_only_bytes_that_are_no_text_are_called_damaged(tmp_path: Path, content: bytes, kind: str) -> None:
     assert [row.artifact_type for row in collect_eml(_put(tmp_path, "a.eml", content))] == [kind]
@@ -237,7 +257,6 @@ def test_only_bytes_that_are_no_text_are_called_damaged(tmp_path: Path, content:
 
 DAMAGED = {
     "Users/kim/Documents/bad.docx": b"PK\x03\x04garbage" * 40,
-    "Users/kim/Documents/empty.docx": b"",
     "Users/kim/Documents/bad.xls": OLE + b"g" * 900,
     "Users/kim/Documents/bad.pdf": b"%PDF-1.4 garbage",
     "Users/kim/Documents/zero.pdf": bytes(900),
@@ -245,9 +264,12 @@ DAMAGED = {
     "Users/kim/Documents/bad.iso": b"garbage" * 40,
     "Users/kim/Pictures/bad.jpg": b"\xff\xd8\xff\xe0garbage",
     "Users/kim/Pictures/zero.jpg": bytes(900),
-    "Users/kim/Videos/empty.mp4": b"",
+    "Users/kim/Videos/zero.mp4": bytes(900),
     "Users/kim/NTUSER.DAT": b"regf" + b"garbage" * 4000,
-    f"{RECENT}/empty.lnk": b"",
+    "Users/kim/Documents/bad.doc": OLE + b"g" * 900,
+    "Users/kim/Documents/bad.ppt": OLE + b"g" * 900,
+    "Users/kim/Documents/bad.hwp": OLE + b"g" * 900,
+    f"{RECENT}/bad.lnk": b"garbage" * 30,
     f"{RECENT}/AutomaticDestinations/5d696d521de238c3.automaticDestinations-ms": b"garbage" * 30,
     f"{RECENT}/CustomDestinations/5d696d521de238c3.customDestinations-ms": b"garbage" * 30,
     "Windows/Prefetch/A.EXE-11111111.pf": b"garbage" * 20,
@@ -269,6 +291,10 @@ def _said(output: Path, name: str, capsys: pytest.CaptureFixture[str]) -> None:
     assert "결과 일부 완료" in capsys.readouterr().out
     assert main(["run-plan", str(output), "--json"]) == 0
     assert json.loads(capsys.readouterr().out)["outcome"] == "partial"
+    store = RunJobStore()
+    run_id = store.import_completed_run(output).run_id
+    client = TestClient(create_app(store, auth_token="t"), headers={"X-RapidTriage-Token": "t"})
+    assert client.get(f"/api/runs/{run_id}/plan").json()["outcome"] == "partial"
 
 
 @pytest.mark.parametrize("name", DAMAGED)
@@ -310,9 +336,123 @@ def test_files_that_were_read_leave_the_run_complete(tmp_path: Path, capsys: pyt
     assert "| 처리 결과 | 전부 완료 |" in (output / "rapidtriage-run-report.md").read_text(encoding="utf-8")
 
 
+# WHY: the header of an AppleDouble file, format version 2, with no entry: what macOS writes beside a file on exFAT.
+COMPANION = bytes.fromhex("00051607 00020000") + b"Mac OS X        " + bytes(2)
+HARMLESS = {
+    "new.docx": b"", "new.pptx": b"", "new.xlsx": b"", "new.pdf": b"", "new.hwp": b"", "new.bmp": b"", "new.mp3": b"", "new.mp4": b"",
+    "new.zip": b"", "new.eml": b"", "new.msg": b"", "new.pst": b"", "new.ics": b"", "new.iso": b"", "new.egg": b"", "new.lnk": b"", "new.evtx": b"",
+    **{f"._x{suffix}": COMPANION for suffix in (".zip", ".eml", ".msg", ".pst", ".iso", ".egg", ".docx", ".jpg")},
+}
+
+
+def _zip(**members: bytes) -> bytes:
+    held = io.BytesIO()
+    with zipfile.ZipFile(held, "w") as archive:
+        for name, content in members.items():
+            archive.writestr(name, content)
+    return held.getvalue()
+
+
+def test_empty_files_and_macos_companions_are_listed_and_are_no_damage(tmp_path: Path) -> None:
+    root, output = tmp_path / "evidence", tmp_path / "out"
+    _put(root, "Users/kim/Documents/a.txt", b"hello")
+    for name, content in HARMLESS.items():
+        _put(root, f"Users/kim/Documents/{name}", content)
+    _put(root, f"{LOGS}/Security.evtx", b"")
+    _put(root, f"{RECENT}/empty.lnk", b"")
+    _put(root, "Users/kim/Documents/simplejson-3.8-py2.7.egg", _zip(**{"EGG-INFO/PKG-INFO": b"Name: simplejson"}))
+    _put(root, "Users/kim/Documents/holds.zip", _zip(**{"new.docx": b"", "new.eml": b"", "new.pst": b"", "in.zip": b"", "__MACOSX/._in.zip": COMPANION, "__MACOSX/._a.eml": COMPANION}))
+    summary, report = _run(root, output)
+
+    assert RunJobStore().import_completed_run(output).plan_outcome == "complete"
+    assert "| 처리 결과 | 전부 완료 |" in report
+    problems = json.dumps(_problems(output), ensure_ascii=False)
+    assert "손상됐" not in problems and "열지 못" not in problems and "._x" not in problems
+    files = Path(summary["outputs"]["files"]).read_text(encoding="utf-8")
+    documents = json.loads(Path(summary["outputs"]["docs"]).read_text(encoding="utf-8"))["candidates"]
+    assert not [name for name in HARMLESS if name not in files]
+    shown = {Path(row["path"]).name: row for row in documents}
+    assert {shown[f"new.{kind}"]["text_reason"] for kind in ("docx", "pdf", "hwp", "msg")} == {"파일 크기가 0바이트"}
+    assert not [name for name in shown if name.startswith("._")]
+    archives = {
+        Path(row.path).name: row.details for row in GenericDocumentArtifactProvider().collect(root) if row.artifact_type == "archive-file-inventory"
+    }
+    egg = archives["simplejson-3.8-py2.7.egg"]
+    assert (egg["archive_format"], egg["entry_count"]) == ("zip", 1)
+    assert archives["new.egg"]["coverage_status"] == archives["new.zip"]["coverage_status"] == "empty-file"
+
+
+def test_a_refused_empty_file_is_still_refused(tmp_path: Path) -> None:
+    refused = unreadable_source_record("x", _put(tmp_path, "a.eml", b""), PermissionError(errno.EACCES, "refused"))
+    (row,) = without_empty_sources([refused])
+    assert row.details["parser_error"] is True
+
+
+def test_an_empty_custom_jump_list_is_whole(tmp_path: Path) -> None:
+    whole = struct.pack("<4I", 2, 1, 0, 0) + struct.pack("<2I", 2, 0) + b"\xab\xfb\xbf\xba"
+    for content, damaged in ((whole, False), (b"garbage" * 9, True)):
+        _put(tmp_path, f"{RECENT}/CustomDestinations/5d696d521de238c3.customDestinations-ms", content)
+        (row,) = [row for row in WindowsRecentFilesProvider().collect(tmp_path) if "customDestinations" in row.path]
+        assert row.details.get("parser_error", False) is damaged
+
+
+def test_a_pdf_that_only_carries_attachments_is_not_called_damaged(tmp_path: Path) -> None:
+    head = b"%PDF-1.7\n1 0 obj\n<< /Type /Catalog /Pages 2 0 R /Collection << >> >>\nendobj\n"
+    whole = head + b"2 0 obj\n<< /Type /Pages /Kids [] /Count 0 >>\nendobj\ntrailer\n<< /Root 1 0 R >>\n"
+    assert extract_pdf_document_text(_put(tmp_path, "whole.pdf", whole)).status == "no-text"
+    assert extract_pdf_document_text(_put(tmp_path, "cut.pdf", head + b"trailer\n<< /Root 1 0 R >>\n")).status == "error"
+
+
+@pytest.mark.parametrize("packing", ["zstd", "lz4"])
+def test_a_journal_value_that_was_not_decoded_makes_the_run_partial(packing: str, tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> None:
+    monkeypatch.setattr("rapidtriage.artifacts.journald.zstd_module", lambda: None)
+    text = b"MESSAGE=sshd: Accepted password for root from 203.0.113.9 " + b"padding " * 80
+    field = Packed.of(b"\x28\xb5\x2f\xfd", text) if packing == "zstd" else Packed.of(lz4_payload(text)[:8] + b"\xff" * 20, text)
+    root, output = tmp_path / "evidence", tmp_path / "out"
+    flag = {"zstd": 4, "lz4": 2}[packing]
+    _put(root, JOURNAL, bytes(make_journal([[b"_COMM=sshd", (flag, field)], [b"_COMM=cron", b"MESSAGE=ok"]])[0]))
+    _summary, report = _run(root, output)
+
+    _partial(output, report, "system.journal")
+    assert ("값 1개는 ZSTD로 압축돼" in report) is (packing == "zstd")
+    assert ("파일이 손상된 것은 아닙니다" in report) is (packing == "zstd")
+    assert ("손상된 곳이 1군데" in report) is (packing == "lz4")
+    groups = {group["reason_id"] for group in _problems(output)["groups"]}
+    assert ("parser-error-unsupported-compression" in groups) is (packing == "zstd")
+
+
+def test_a_value_that_entries_share_is_one_missing_value() -> None:
+    lost = {"reason": "compressed-unsupported", "codec": "ZSTD", "source_offset": 400}
+    entries = [ArtifactRecord(provider="x", artifact_type="entry", path="/e/a.journal", supported=True, details={"limitations": [lost]}) for _ in range(3)]
+    *_entries, error = with_unread_files("x", entries, subject_ko="저널을", is_loss=lambda _row: True, lost_values=lambda row: row.details["limitations"])
+    assert error.details["unread_reasons"] == {"compressed-unsupported:ZSTD": 1}
+
+
+def test_a_refused_document_is_counted_once_however_many_there_are() -> None:
+    names = [f"/e/{number:03}.docx" for number in range(300)]
+    refused = {"candidates": [{"path": name, "text_status": "error"} for name in names], "extraction_errors": [{"path": name, "error_type": "PermissionError"} for name in names]}
+    refused["candidates"].append({"path": "/e/bad.docx", "text_status": "error"})
+    recorded = {"files": {"exclusion_reason_counts": {"file-unreadable": 300}, "unread_paths": names[-200:]}, "documents": {"unread": unread_documents(refused)}}
+    assert unread_files(recorded)[0] == 301
+    recorded["documents"]["unread"].pop("refused_count")
+    assert unread_files({**recorded, "files": {"exclusion_reason_counts": {"file-unreadable": 200}, "unread_paths": names[:200]}})[0] == 301
+
+
+def test_a_path_too_long_to_write_out_is_no_refused_file(monkeypatch: pytest.MonkeyPatch) -> None:
+    def refuse(number: int):
+        def opened(path: Path, *_args: object) -> None:
+            raise OSError(number, os.strerror(number), str(path))
+
+        return opened
+
+    for number, unopened in ((errno.ENAMETOOLONG, False), (errno.EACCES, True)):
+        monkeypatch.setattr("rapidtriage.core.collection_index.open_content", refuse(number))
+        assert scan_file_head(Path("/e/zero.docx"), "zero.docx", ".docx")[1].unopened is unopened
+
+
 def test_the_run_command_says_partial_for_evidence_it_could_not_read(tmp_path: Path, capsys: pytest.CaptureFixture[str]) -> None:
     root, output = tmp_path / "evidence", tmp_path / "out"
-    _put(root, f"{LOGS}/Security.evtx", b"")
+    _put(root, f"{LOGS}/Security.evtx", b"garbage" * 30)
     assert main(["run", str(root), "--mode", "seizure", "--output-dir", str(output)]) == 0
     said = capsys.readouterr().out
     assert "처리 결과: 일부 완료" in said

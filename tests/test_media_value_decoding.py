@@ -398,7 +398,7 @@ class ImageStructureTests(unittest.TestCase):
         self.assertEqual(self.scan(body[:50])["structure_status"], "size-field-mismatch")
 
     def test_empty_and_foreign_files(self) -> None:
-        self.assertEqual(self.scan(b"")["structure_status"], "empty-or-unreadable")
+        self.assertEqual(self.scan(b"")["structure_status"], "empty-file")
         self.assertEqual(self.scan(b"plain text, no image")["structure_status"], "content-not-image")
 
     def test_psd_resources(self) -> None:

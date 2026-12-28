@@ -8,7 +8,8 @@ from functools import lru_cache
 from pathlib import Path
 
 from ...core.models import ArtifactRecord
-from .._coverage import isolated_rows
+from ...core.no_content import is_companion_file, is_empty_file
+from .._coverage import empty_source_record, isolated_rows
 from .._shared import hashed_source_or_refusal
 from .._walk import iter_evidence_paths
 from ..cloud.constants import (
@@ -42,6 +43,8 @@ from .sources import (
     is_maildir_message,
     plausible_mbox_name,
 )
+
+_ONE_FILE_SUFFIXES = (EMAIL_SUFFIXES | {".pst", ".ost", ".ics"}) - {".mbox"}
 
 
 class EmailArtifactsProvider:
@@ -91,7 +94,11 @@ class EmailArtifactsProvider:
     def _file_rows(
         self, root: Path, path: Path, client_owner: Callable[[Path], str], in_cloud_export: Callable[[Path], bool]
     ) -> Iterable[ArtifactRecord]:
-        if path.is_file() and path.suffix.lower() in {".pst", ".ost"}:
+        if is_companion_file(path):
+            return
+        if path.suffix.lower() in _ONE_FILE_SUFFIXES and is_empty_file(path):
+            yield empty_source_record(self.name, path)
+        elif path.is_file() and path.suffix.lower() in {".pst", ".ost"}:
             # WHY: The container digest and its string-inventory prefix come from one read of the PST bytes.
             source = hashed_source_or_refusal(self.name, path, retain=CONTAINER_SCAN_LIMIT)
             if isinstance(source, ArtifactRecord):

@@ -17,11 +17,12 @@ from ...core.archive_entry import (
 from ...core.doc_text.inflate import ZIP_MEMBER_ERRORS
 from ...core.memory_file import MemoryFile
 from ...core.models import ArtifactRecord
+from ...core.no_content import is_companion_entry, is_empty_file
 from ...core.pst.mailbox import MAILBOX_SUFFIXES
 from ...core.pst.msg import MSG_SUFFIXES
 from ...core.zip_members import ARCHIVED_SOURCE_SEPARATOR
 from ...core.zip_names import zip_entry_name
-from .._coverage import failed_source_record
+from .._coverage import empty_source_record, failed_source_record
 from ..email_pst import collect_outlook_container, msg_records
 from .constants import PROVIDER_NAME
 from .sources import emlx_message_rows, mbox_rows, message_rows
@@ -35,6 +36,8 @@ def collect_zip_mail(path: Path, *, in_cloud_export: Callable[[Path], bool] = la
 
     ``in_cloud_export`` tells whether the ZIP lies in a cloud export folder: the cloud provider reads its mailboxes.
     """
+    if is_empty_file(path):
+        return
     try:
         with open_zip_archive(path) as archive:
             yield from _archive_rows(path, archive, in_cloud_export)
@@ -58,7 +61,11 @@ def _archive_rows(path: Path, archive: zipfile.ZipFile, in_cloud_export: Callabl
     for info in archive.infolist():
         name = zip_entry_name(info)[0]
         suffix = Path(name).suffix.lower()
-        if info.is_dir():
+        if info.is_dir() or is_companion_entry(archive, info, name):
+            continue
+        if not info.file_size:
+            if suffix in ZIP_MAIL_SUFFIXES:
+                yield empty_source_record(PROVIDER_NAME, Path(f"{path.resolve()}{ARCHIVED_SOURCE_SEPARATOR}{name}"))
             continue
         if suffix not in ZIP_MAIL_SUFFIXES:
             nested += entry_kind(name, is_directory=False) == "archive"

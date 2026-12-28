@@ -11,7 +11,7 @@ from pathlib import Path
 from ..core.ai_agent_kinds import AI_AGENT_LABELS
 from ..core.collector_errors import REASON_PARTLY_READ
 from ..core.sqlite_salvage import source_damage_sink
-from ._coverage import failed_source_record
+from ._coverage import failed_source_record, without_empty_sources
 from .ai_agents import AiAgentProvider
 from .android import AndroidApkProvider
 from .cloud import CloudExportProvider
@@ -70,12 +70,14 @@ PARTIAL_ROWS_ATTR = "rapidtriage_partial_rows"
 
 
 def collect_rows(provider: object, root_path: Path) -> Iterator[object]:
-    """``provider.collect(root_path)``, plus one ``collection-error`` row per SQLite file that was read only in part."""
+    """``provider.collect(root_path)``, plus one ``collection-error`` row per SQLite file that was read only in part.
+
+    A file of 0 bytes is empty, not damaged, and a macOS companion file gives no row (``without_empty_sources``)."""
     notes: dict[tuple[Path, str], None] = {}
     failure: Exception | None = None
     with source_damage_sink(lambda source, reason_ko: notes.setdefault((source, reason_ko))):
         try:
-            yield from provider.collect(root_path)  # type: ignore[attr-defined]
+            yield from without_empty_sources(provider.collect(root_path))  # type: ignore[attr-defined]
         except Exception as exc:
             failure = exc
     for source, reason_ko in notes:

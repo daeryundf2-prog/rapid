@@ -17,6 +17,7 @@ from ...core.image_io import (
     imread_unicode_safe,
     webp_size_from_prefix,
 )
+from ...core.no_content import EMPTY_FILE_STATUS
 from .constants import (
     DECODABLE_IMAGE_FORMATS,
     DECODER_UNAVAILABLE_REASON,
@@ -407,8 +408,10 @@ def undecoded_reason(
 ) -> tuple[str, str]:
     if not content_format:
         status = str(structure.get("structure_status") or "")
+        if status == EMPTY_FILE_STATUS:
+            return EMPTY_FILE_STATUS, "빈 파일(0바이트)입니다."
         if status == "empty-or-unreadable":
-            return "empty-or-unreadable", "파일이 비어 있거나 읽을 수 없습니다."
+            return "empty-or-unreadable", "파일을 읽을 수 없습니다."
         if status == "zero-filled":
             return "empty-or-unreadable", "파일 앞부분이 모두 0입니다(내용을 꺼내지 못한 사본일 수 있음)."
         return "content-not-image", "이미지 확장자이지만 파일 내용이 알려진 이미지 시그니처와 일치하지 않습니다."

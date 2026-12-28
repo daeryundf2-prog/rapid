@@ -13,6 +13,7 @@ from typing import BinaryIO
 from zipfile import ZipInfo
 
 from ...core.models import ArtifactRecord
+from ...core.no_content import EMPTY_FILE_STATUS
 from ...core.zip_names import ZIP_DIRECTORY_ERRORS, zip_datetime_iso, zip_entry_name
 from .._shared import HashedSnapshot, hashed_snapshot
 from .._walk import sorted_evidence_files
@@ -37,7 +38,10 @@ def collect_archive_inventory(root: Path) -> Iterable[ArtifactRecord]:
         if path.suffix.lower() not in ARCHIVE_SUFFIXES:
             continue
         stat_result = safe_stat(path)
-        profile, source_hashes = archive_profile_and_hashes(path, int(stat_result.get("size", 0) or 0))
+        if stat_result.get("size") == 0:
+            profile, source_hashes = _empty_archive_profile(), unhashed_source_hashes(path, 0)
+        else:
+            profile, source_hashes = archive_profile_and_hashes(path, int(stat_result.get("size", 0) or 0))
         risk_flags = archive_risk_flags(profile)
         yield ArtifactRecord(
             provider=PROVIDER_NAME,
@@ -51,7 +55,7 @@ def collect_archive_inventory(root: Path) -> Iterable[ArtifactRecord]:
                 "source_hashes": source_hashes,
                 "source_size": stat_result.get("size", 0),
                 "source_file_mtime": stat_result.get("modified_at", ""),
-                "archive_format": archive_format_hint(path),
+                "archive_format": "zip" if str(profile["analysis_status"]).startswith("zip-") else archive_format_hint(path),
                 "archive_inventory_profile": profile,
                 "entry_count": profile.get("entry_count", 0),
                 "encrypted_entry_count": profile.get("encrypted_entry_count", 0),
@@ -69,21 +73,31 @@ def collect_archive_inventory(root: Path) -> Iterable[ArtifactRecord]:
                     "archive-family-trusted-parser-diff-required",
                 ],
                 "risk_flags": risk_flags,
-                **_unread_archive_fields(profile),
+                **({} if path.suffix.lower() == ".zip" else _unread_archive_fields(profile)),
             },
         )
 
 
 def _unread_archive_fields(profile: Mapping[str, object]) -> dict[str, object]:
-    """The parser error of an EGG, ALZ or ISO file whose entries were not all listed; the mail collector reports a ZIP file."""
+    """The parser error of a file whose entries were not all listed; the mail collector reports a ``.zip`` file."""
     status = str(profile.get("analysis_status") or "")
-    if not status.startswith(tuple(EXTENDED_ARCHIVE_FORMATS.values())) or not status.endswith(("-open-failed", "-partial")):
+    if not status.endswith(("-open-failed", "-partial")):
         return {}
     failed = "열지 못해 안의 파일을 확인하지 못했습니다" if status.endswith("-open-failed") else "끝까지 읽지 못해 목록이 일부만 있습니다"
     return {
         "parser_error": True,
         "error_type": "archive-not-read",
         "error": f"압축 파일을 {failed}. 손상됐거나 잘렸거나 다른 형식입니다.",
+    }
+
+
+def _empty_archive_profile() -> dict[str, object]:
+    return {
+        "profile_version": "archive-inventory-profile-v1",
+        "analysis_status": EMPTY_FILE_STATUS,
+        "entry_count": 0,
+        "sample_entries": [],
+        "validation_guidance": "빈 파일(0바이트)이라 안에 든 항목이 없습니다.",
     }
 
 
@@ -100,10 +114,14 @@ def archive_profile_and_hashes(path: Path, size: int) -> tuple[dict[str, object]
 
 def archive_inventory_profile(path: Path, snapshot: HashedSnapshot | None = None) -> dict[str, object]:
     """Profile of the archive at ``path``, read from ``snapshot`` when given."""
-    if path.suffix.lower() in EXTENDED_ARCHIVE_FORMATS:
+    suffix = path.suffix.lower()
+    if suffix == ".egg" and _starts_as_zip(path, snapshot):
+        # WHY: a Python package of the same name ending is in ZIP format, not in the EGG archive format of ESTsoft.
+        suffix = ".zip"
+    if suffix in EXTENDED_ARCHIVE_FORMATS:
         source = snapshot.local_path() if snapshot is not None else path
-        return extended_archive_profile(source, EXTENDED_ARCHIVE_FORMATS[path.suffix.lower()])
-    if path.suffix.lower() != ".zip":
+        return extended_archive_profile(source, EXTENDED_ARCHIVE_FORMATS[suffix])
+    if suffix != ".zip":
         try:
             with snapshot.open() if snapshot is not None else path.open("rb") as stream:
                 return archive_metadata_only_profile(path, stream)
@@ -167,6 +185,14 @@ def archive_inventory_profile(path: Path, snapshot: HashedSnapshot | None = None
             "archives require a sandboxed recursive workflow before reporting file contents."
         ),
     }
+
+
+def _starts_as_zip(path: Path, snapshot: HashedSnapshot | None) -> bool:
+    try:
+        with snapshot.open() if snapshot is not None else path.open("rb") as stream:
+            return stream.read(2) == b"PK"
+    except OSError:
+        return False
 
 
 def unreadable_zip_profile(path: Path, snapshot: HashedSnapshot | None, error: Exception) -> dict[str, object]:

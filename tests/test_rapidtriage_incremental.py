@@ -33,11 +33,11 @@ class RapidTriageIncrementalIngestTests(unittest.TestCase):
         common = {"mode": "fraud", "input_kind": "windows", "rule_set": None}
         # WHY: Holding evidence and user options fixed isolates cache invalidation to the DOCX search revision.
         docs = {**common, "max_file_count": 1, "memory_residue": False}
-        files = {**docs, "known_good": {}, "fuzzy_comparison_version": 2, "unread_evidence": 1}
+        files = {**docs, "known_good": {}, "fuzzy_comparison_version": 2, "unread_evidence": 2}
         manifest = {**common, "artifact_kinds": [kind], "collector_options": {}, "parser_versions": parser_versions()}
         derived = {**files, "manifest": manifest}
         prior_options = {
-            f"artifacts-{kind}": {"kind": kind, "input_kind": "windows", "rule_set": None, "collector_options": {}},
+            f"artifacts-{kind}": {"kind": kind, "input_kind": "windows", "rule_set": None, "collector_options": {}, "unread_evidence": 2},
             "manifest": manifest,
             "docs": docs,
             "files": files,

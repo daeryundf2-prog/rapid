@@ -11,6 +11,7 @@ from ...core.collector_errors import REASON_CORRUPT
 from ...core.hash_cache import compute_hashes_cached
 from ...core.image_io import IMAGE_MAX_SOURCE_BYTES
 from ...core.models import ArtifactRecord
+from ...core.no_content import EMPTY_FILE_STATUS
 from ...core.submission import compute_hashes
 from .._shared import mapping_field, open_zone_labels
 from .accuracy import (
@@ -141,10 +142,10 @@ def build_media_av_record(
         ],
     }
     details.update(media_container_timestamp_fields(container_profile))
-    if container_profile.get("parse_status") == "empty-or-zero-filled":
+    if container_profile.get("parse_status") == "zero-filled":
         details.update(
             parser_error=True, error_type="media-file-blank", reason=REASON_CORRUPT,
-            error="파일이 비어 있거나 앞부분이 모두 0이라 읽지 못했습니다(내용을 꺼내지 못한 사본일 수 있음).",
+            error="파일 앞부분이 모두 0이라 읽지 못했습니다(내용을 꺼내지 못한 사본일 수 있음).",
         )
     return ArtifactRecord(
         provider=PROVIDER_NAME,
@@ -217,7 +218,7 @@ def _undecoded_image_fields(
         "decode_status": decode_status,
         "decode_reason": decode_reason,
         "parser_confidence": 0.35 if decode_status not in METADATA_ONLY_DECODE_STATUSES else 0.6,
-        "ocr_candidate": True,
+        "ocr_candidate": decode_status != EMPTY_FILE_STATUS,
         "note": decode_reason,
     }
     if decode_error:
@@ -238,7 +239,9 @@ def _undecoded_image_fields(
     metadata_only = decode_status in METADATA_ONLY_DECODE_STATUSES and not damaged
     fields["coverage_status"] = "container-metadata-only" if metadata_only else "unreadable-image-content"
     # WHY: evidence of another kind under a picture's name was read and is a signature mismatch, not a damaged picture.
-    if not metadata_only and decode_status != "content-not-image":
+    if decode_status == EMPTY_FILE_STATUS:
+        fields["coverage_status"] = EMPTY_FILE_STATUS
+    elif not metadata_only and decode_status != "content-not-image":
         fields.update(parser_error=True, error_type="media-image-unreadable", error=decode_reason, reason=REASON_CORRUPT)
     return "media-image" if metadata_only else "media-image-unreadable", fields
 

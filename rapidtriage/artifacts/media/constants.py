@@ -6,9 +6,10 @@ import datetime as dt
 import re
 
 from ...core.hash_cache import HASH_ALGORITHMS
+from ...core.no_content import EMPTY_FILE_STATUS
 
 PROVIDER_NAME = "media-image-artifacts"
-PARSER_VERSION = "media-image-v8"  # WHY: artifact rows changed in v6 (derived color_signature, rgb-mean-2x2), v7 (damaged GPS time, GPS without hemisphere) and v8 (a damaged picture is a parser error)
+PARSER_VERSION = "media-image-v9"  # WHY: artifact rows changed in v6 (derived color_signature, rgb-mean-2x2), v7 (damaged GPS time, GPS without hemisphere), v8 (a damaged picture is a parser error) and v9 (a file of 0 bytes is empty, not damaged)
 # WHY: media checkpoints must refresh WebP evidence decoded without Pillow.
 DERIVED_SEMANTICS_VERSION = "media-derived-v4"
 IMAGE_EXTENSIONS = {
@@ -58,7 +59,7 @@ DECODER_UNAVAILABLE_REASON = (
     "썸네일 꺼짐(Pillow 없음): 이미지 디코더가 설치되지 않아 픽셀(크기·pHash·썸네일)을 읽지 않았습니다. "
     f"{PIXEL_INTEGRITY_NOT_CHECKED} 설치: pip install 'rapidtriage[web]'"
 )
-METADATA_ONLY_DECODE_STATUSES = frozenset({"decoder-unsupported-format", "decoder-unavailable", "decoder-pixel-limit"})
+METADATA_ONLY_DECODE_STATUSES = frozenset({EMPTY_FILE_STATUS, "decoder-unsupported-format", "decoder-unavailable", "decoder-pixel-limit"})
 # Statuses that never looked at the pixels: a damaged container (structure scan) keeps them unreadable.
 PIXELS_NOT_READ_STATUSES = frozenset({"decoder-unavailable", "decoder-pixel-limit"})
 HEIC_BRANDS = {"heic", "heix", "hevc", "hevx", "heim", "heis"}

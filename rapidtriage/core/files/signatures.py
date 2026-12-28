@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+import errno
 import hashlib
 import json
 import os
@@ -140,6 +141,11 @@ def signature_head_bytes(name: str, extension: str) -> int:
     return SHARED_SIGNATURE_SCAN_BYTES if rules["sniff"] is not None else MAX_SIGNATURE_HEADER_BYTES
 
 
+def _has_no_copy(error: OSError) -> bool:
+    """Whether the listing alone names the file: a deleted file, or one whose path is too long to write out."""
+    return isinstance(error, FileNotFoundError) or error.errno == errno.ENAMETOOLONG
+
+
 def scan_file_head(path: Path, name: str, extension: str) -> tuple[str | None, SignatureScan]:
     """Read one file head and settle both the category magic and the signature.
 
@@ -181,7 +187,7 @@ def scan_file_head(path: Path, name: str, extension: str) -> tuple[str | None, S
         # ``None``, so one failed attempt stays base's count instead of two (review P2-2).
         magic_id = probe_category_magic(path, extension) if opened and magic_window else None
         scan = signature_scan_from_head(name, extension, b"", read_error=exc.__class__.__name__ if signature_bytes else "")
-        return magic_id, scan._replace(unopened=not isinstance(exc, FileNotFoundError))
+        return magic_id, scan._replace(unopened=not _has_no_copy(exc))
     return magic_id, signature_scan_from_head(name, extension, header if signature_bytes else b"")
 
 
@@ -250,7 +256,7 @@ def apply_file_signature_profile(
         except OSError as exc:
             unread = signature_scan_from_head(name, extension, b"", read_error=exc.__class__.__name__)
             # WHY: evidence known from a listing alone (a deleted file, a name too long to write out) has no copy to open.
-            return unread._replace(unopened=not isinstance(exc, FileNotFoundError))
+            return unread._replace(unopened=not _has_no_copy(exc))
         except StageCancelled:
             return None
         return signature_scan_from_head(name, extension, header)
