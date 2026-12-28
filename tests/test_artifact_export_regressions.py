@@ -608,3 +608,10 @@ class ExportRegressionTests(unittest.TestCase):
             )[0].artifact_type,
             "mobile-account",
         )
+
+    def test_null_coordinates(self):
+        records = self.mobile(
+            "contacts.json",
+            '[{"latitude":null,"longitude":null,"phone":"5550001","name":"Kim"}]',
+        )
+        self.assertEqual(records[0].artifact_type, "mobile-contact")

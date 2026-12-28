@@ -60,7 +60,7 @@ def detect_artifact_type(row: Mapping[str, object], path: Path) -> str:
     keys = set(row)
     # WHY: format: a JSON log names every field of its schema on every line; a null party, conversation or URL is no evidence
     # of a message or page. In a CSV row None is a cell that a short line lacks.
-    filled = keys if path.suffix.lower() == ".csv" else {key for key, value in row.items() if value is not None}
+    filled = keys if path.suffix.lower() == ".csv" else {key for key, value in row.items() if value not in (None, "")}
     chat_context = filled.intersection(CHAT_KEYS) or _hint_has(words, ("sms", "message", "chat", "conversation", "imessage", "whatsapp"))
     if chat_context and (
         (row.get("type") == "service" and row.get("action") and row.get("id") not in (None, ""))
@@ -91,7 +91,7 @@ def detect_artifact_type(row: Mapping[str, object], path: Path) -> str:
     ):
         return "mobile-browser"
     if keys.intersection(LOCATION_KEYS) and (
-        keys.intersection({"latitude", "longitude", "latitudee7", "longitudee7", "lat", "lon", "lng"})
+        filled.intersection({"latitude", "longitude", "latitudee7", "longitudee7", "lat", "lon", "lng"})
         or _hint_has(words, ("location", "gps", "geofence", "map"))
     ):
         return "mobile-location"
