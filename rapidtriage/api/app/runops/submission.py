@@ -44,7 +44,6 @@ from ..helpers import (
 )
 from ..memory_sources import RunRows, check_source
 from ..models import CaseReportCreateRequest
-from ..previews import write_json_file
 
 
 def load_case_payload_or_empty(case_path: Path) -> dict[str, object]:
@@ -117,6 +116,8 @@ class CaseReportDraft:
 
     markdown: str
     tagged_rows: int
+    manifest: Mapping[str, object]
+    records: Mapping[str, object]
 
 
 @dataclass(frozen=True, slots=True)
@@ -171,16 +172,6 @@ def build_run_case_report(
         max_items=request.max_items,
         case_payload=case_payload,
     )
-    manifest_path = default_submission_manifest_path(store, run_id)
-    write_json_file(manifest_path, manifest)
-    write_submission_audit(
-        store,
-        run_id,
-        manifest_path,
-        include_all=request.include_all,
-        max_items=request.max_items,
-    )
-    write_json_file(manifest_path.with_name(REVIEW_RECORDS_NAME), case_payload)
     missing = missing_submission_message(manifest)
     if missing:
         raise HTTPException(status_code=409, detail=missing)
@@ -198,7 +189,9 @@ def build_run_case_report(
     if request.include_case_memory:
         markdown = markdown.rstrip("\n") + "\n\n" + run_case_memory_appendix(store, run_id, job.summary) + "\n"
     bookmarks = case_payload.get("bookmarks")
-    return CaseReportDraft(markdown, len(bookmarks) if isinstance(bookmarks, list) else 0)
+    selected = {item["bookmark_id"] for item in manifest["items"]}
+    records = [row for row in bookmarks or [] if row.get("bookmark_id") in selected]
+    return CaseReportDraft(markdown, len(records), manifest, {**case_payload, "bookmarks": records})
 
 
 def run_case_memory_appendix(store: RunJobStore, run_id: str, summary: Mapping[str, object]) -> str:
@@ -256,7 +249,7 @@ def write_case_report_audit(
 ) -> None:
     """Audit record of the case report; ``generated_by`` is the server's actor (the request's
     ``investigator`` stays a display value beside it)."""
-    manifest_path = default_submission_manifest_path(store, run_id)
+    manifest_path = report_path.with_name(default_submission_manifest_path(store, run_id).name)
     exports = case_report_export_paths(report_path)
     write_audit_record(
         audit_path_for(report_path),

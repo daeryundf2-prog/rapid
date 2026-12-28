@@ -327,7 +327,7 @@ def _own_name(value: object) -> str:
     return "" if _TOOL_NAME.fullmatch(text) else text
 
 
-def write_case_report_exports(markdown: str, markdown_path: Path, *, generated_by: str | None = None) -> dict[str, str]:
+def write_case_report_exports(markdown: str, markdown_path: Path, *, generated_by: str | None = None, published_path: Path | None = None) -> dict[str, str]:
     """Write markdown plus portable HTML, DOCX, PDF, and hash manifest variants.
 
     ``generated_by`` (the web server's actor) is recorded in the hash manifest."""
@@ -336,7 +336,7 @@ def write_case_report_exports(markdown: str, markdown_path: Path, *, generated_b
         written = dict(zip(("md", "html", "docx", "pdf"), staged, strict=True))
         for variant, path in written.items():
             write_case_report_variant(markdown, path, variant)
-        manifest = build_case_report_export_manifest(paths, written)
+        manifest = build_case_report_export_manifest(case_report_export_paths(published_path) if published_path else paths, written)
         if generated_by:
             manifest["generated_by"] = generated_by
         text = json.dumps(manifest, ensure_ascii=False, indent=2) + "\n"

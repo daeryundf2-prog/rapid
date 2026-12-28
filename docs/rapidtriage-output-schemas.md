@@ -407,6 +407,7 @@ The sample JSON uses a few placeholders so the examples stay stable across machi
 
 ### `case-report`
 
+- A missing selected item stops publication before replacing any files. Successful requests stage the report, related review records, manifest and audits together and retain previous versions.
 - Output: `rapidtriage-case-report.md`, `rapidtriage-case-report.html`, `rapidtriage-case-report.docx`, `rapidtriage-case-report.pdf`, `rapidtriage-case-report.exports.json`
 - Built from:
   - `rapidtriage-case.json`

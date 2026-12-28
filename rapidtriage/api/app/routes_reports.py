@@ -21,7 +21,12 @@ from ...core.artifact_export import (
     ARTIFACT_EXPORT_MANIFEST_NAME,
     artifact_export_is_whole,
 )
-from ...core.audit import audit_path_for, keep_previous_version, write_audit_record
+from ...core.audit import (
+    audit_path_for,
+    keep_previous_version,
+    staged_files,
+    write_audit_record,
+)
 from ...core.bundle import BundleError, build_submission_bundle
 from ...core.case import (
     CaseBookmarkError,
@@ -32,6 +37,7 @@ from ...core.case import (
     save_case_payload,
 )
 from ...core.case_report import (
+    REVIEW_RECORDS_NAME,
     case_report_export_paths,
     report_templates,
     write_case_report_exports,
@@ -163,6 +169,31 @@ def _build_reviewer_bundle(
         raise HTTPException(status_code=400, detail=str(exc))
 
 
+def _publish_report(store, run_id, request, draft, report_path: Path, actor: str):
+    """Stage all files of a generation under the deliverable lock, including both audit receipts."""
+    exports = case_report_export_paths(report_path)
+    manifest = default_submission_manifest_path(store, run_id)
+    targets = [manifest, manifest.with_name(REVIEW_RECORDS_NAME), audit_path_for(manifest),
+               audit_path_for(report_path), *exports.values()]
+    with staged_files(targets) as staged:
+        listed, records, submission_audit, report_audit = staged[:4]
+        report = listed.with_name(report_path.name)
+        write_json_file(listed, draft.manifest)
+        write_json_file(records, draft.records)
+        write_case_report_exports(draft.markdown, report, generated_by=actor, published_path=report_path)
+        write_submission_audit(store, run_id, listed, include_all=request.include_all, max_items=request.max_items)
+        write_case_report_audit(store, run_id, report, request, generated_by=actor)
+        # Receipts hash staged bytes but must name the paths delivered to the reviewer.
+        names = {str(src.resolve()): str(dst) for src, dst in zip(staged, targets, strict=True)}
+        for receipt in (submission_audit, report_audit):
+            audit = json.loads(receipt.read_text(encoding="utf-8"))
+            for row in audit["provenance"]["input_files"] + audit["integrity"]["generated_outputs"]:
+                row["path"] = names.get(row["path"], row["path"])
+            write_json_file(receipt, audit)
+        previous = keep_previous_version(targets, report_path.with_name(CASE_REPORT_HISTORY_DIR))
+    return {key: str(path) for key, path in exports.items()}, previous
+
+
 def generate_case_report(
     store: RunJobStore, run_id: str, request: CaseReportCreateRequest, workspace: CaseWorkspace
 ) -> dict[str, object]:
@@ -177,13 +208,7 @@ def generate_case_report(
         generated_by = recorded_actor()
         with run_deliverable_lock(run_id):
             draft = build_run_case_report(store, run_id, request, workspace.intake)
-            # The report it replaces (with its audit record naming its author) stays as a version.
-            previous = keep_previous_version(
-                [*case_report_export_paths(report_path).values(), audit_path_for(report_path)],
-                report_path.with_name(CASE_REPORT_HISTORY_DIR),
-            )
-            exports = write_case_report_exports(draft.markdown, report_path, generated_by=generated_by)
-            write_case_report_audit(store, run_id, report_path, request, generated_by=generated_by)
+            exports, previous = _publish_report(store, run_id, request, draft, report_path, generated_by)
             props.update(status="ok", tagged_row_count=draft.tagged_rows)
     finally:
         props["duration_ms"] = int((time.perf_counter() - started) * 1000)
@@ -219,8 +244,7 @@ def case_report_file(store: RunJobStore, run_id: str, format_name: str, workspac
             request = CaseReportCreateRequest()
             draft = build_run_case_report(store, run_id, request, workspace.intake)
             actor = recorded_actor()
-            write_case_report_exports(draft.markdown, report_path, generated_by=actor)
-            write_case_report_audit(store, run_id, report_path, request, generated_by=actor)
+            _publish_report(store, run_id, request, draft, report_path, actor)
         return verified_case_report_response(export_paths, normalized, media_types[normalized])
 
 
