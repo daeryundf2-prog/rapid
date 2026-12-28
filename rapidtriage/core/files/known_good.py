@@ -651,6 +651,8 @@ def apply_known_good_hash_profile(
                     candidate_payload["known_good_error"] = exc.__class__.__name__
                 else:
                     hashed_candidate_count += 1
+                    candidate_payload["hashes"] = dict(hashes)
+                    candidate_payload["hash_scope"] = "file-content"
                     known_good_match = first_known_good_hash_match(
                         hashes,
                         known_good_hashes,

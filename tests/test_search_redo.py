@@ -21,3 +21,9 @@ class FileTests(unittest.TestCase):
         self.feed.write_text(f"sha256,reference\n,{self.sha}\n")
         scan = run_files_scan(self.root, known_good_hash_feeds=[self.feed], hide_known_good=True)
         self.assertEqual(len(scan["candidates"]), 1)
+
+    def test_unique_file_retains_feed_hash(self):
+        self.feed.write_text(f"sha256,name\n{self.sha},a.txt\n")
+        scan = run_files_scan(self.root, known_good_hash_feeds=[self.feed])
+        self.assertEqual(scan["candidates"][0]["hashes"]["sha256"], self.sha)
+        self.assertEqual(scan["summary"]["hashed_candidate_count"], 1)
