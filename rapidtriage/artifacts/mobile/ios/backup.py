@@ -4,10 +4,12 @@ from __future__ import annotations
 
 import datetime as dt
 import plistlib
+import stat
 from collections.abc import Mapping, Sequence
 from pathlib import Path
 
 from ....core.independent_reference import not_validated
+from ....core.link_safe_walk import info_is_link
 from ....core.report_grade import as_mapping
 from ..._shared import PLIST_READ_ERRORS, optional_text, plist_date_text, plist_text
 from ..constants import (
@@ -70,35 +72,26 @@ def build_ios_backup_root_profile(
     validation: Mapping[str, object],
 ) -> dict[str, object]:
     backup_root = manifest_path.parent
-    root_files = {"Manifest.db": ios_backup_root_file_profile(manifest_path)}
-    companions: dict[str, list[Path]] = {"info.plist": [], "status.plist": []}
-    for entry in backup_root.glob("*"):
-        matches = companions.get(entry.name.lower())
-        if matches is not None and entry.is_file():
-            matches.append(entry)
-    metadata = {}
-    for name in ("Info.plist", "Status.plist"):
-        matches = companions[name.lower()]
-        if len(matches) > 1:
-            root_files[name] = {"name": name, "present": True, "read_error": "ambiguous-name",
-                                "candidate_paths": sorted(str(path) for path in matches)}
-            metadata[name] = {}
-        else:
-            path = matches[0] if matches else backup_root / name
-            root_files[name] = ios_backup_root_file_profile(path)
-            metadata[name], problem = _read_ios_plist(path)
-            if problem and not root_files[name].get("read_error"):
-                root_files[name]["metadata_error"] = problem
-    keychain_profile = ios_backup_root_file_profile(backup_root / "keychain-2.db")
-    info_metadata = metadata["Info.plist"]
-    status_metadata = metadata["Status.plist"]
-    # WHY: the iOS backup format records IsEncrypted in Manifest.plist, not in Info.plist or Status.plist.
+    companions = _backup_companions(backup_root)
+    info_profile, info_metadata = companions["Info.plist"]
+    status_profile, status_metadata = companions["Status.plist"]
+    root_files = {
+        "Manifest.db": ios_backup_root_file_profile(manifest_path),
+        "Info.plist": info_profile,
+        "Status.plist": status_profile,
+    }
+    keychain_profile, _ = companions["keychain-2.db"]
+    # A missing optional Manifest.plist gives no hint. A present but unreadable
+    # or ambiguous one cannot clear the encryption check.
+    manifest_profile, manifest_metadata = companions["Manifest.plist"]
     encrypted_hint = first_truthy(
+        manifest_profile.get("read_error"),
+        manifest_profile.get("metadata_error"),
         *(
             metadata.get(key)
-            for metadata in (load_ios_plist_metadata(backup_root / "Manifest.plist"), info_metadata, status_metadata)
+            for metadata in (manifest_metadata, info_metadata, status_metadata)
             for key in ("is_encrypted", "encrypted")
-        )
+        ),
     )
     domain_counts: dict[str, int] = {}
     category_counts: dict[str, int] = {}
@@ -109,13 +102,14 @@ def build_ios_backup_root_profile(
             domain_counts[domain] = domain_counts.get(domain, 0) + 1
         category = build_ios_backup_file_profile(domain, relative_path, optional_text(row.get("fileID")), row.get("flags"))["category"]
         category_counts[category] = category_counts.get(category, 0) + 1
-    missing_required = [name for name, profile in root_files.items() if not profile.get("present")]
+    missing_required = [name for name, profile in root_files.items() if profile.get("present") is False]
     return {
         "profile_version": "ios-backup-root-profile-v1",
         "backup_root": str(backup_root.resolve()),
         "required_files": root_files,
         "keychain_file": keychain_profile,
-        "required_files_present": not missing_required,
+        **({"manifest_plist": manifest_profile} if manifest_profile.get("present") or manifest_profile.get("read_error") else {}),
+        "required_files_present": all(profile.get("present") for profile in root_files.values()),
         "missing_required_files": missing_required,
         "manifest_opened_readonly": bool(validation.get("opened_readonly")),
         "files_table_present": bool(validation.get("files_table_present")),
@@ -368,7 +362,7 @@ def build_ios_backup_report_grade_validation_plan(
         {
             "id": "backup-root-required-files",
             "label": "Manifest.db, Info.plist, and Status.plist presence and hashes",
-            "status": "missing-required-files" if not root_profile.get("required_files_present")
+            "status": "missing-required-files" if root_profile.get("missing_required_files")
             else "review-required" if any(as_mapping(file).get("read_error") for file in required_files.values())
             else "complete",
             "required_before_report": True,
@@ -394,7 +388,8 @@ def build_ios_backup_report_grade_validation_plan(
         {
             "id": "keychain-linkage-inventory",
             "label": "keychain-2.db presence recorded without secret reveal",
-            "status": "complete" if keychain_file.get("present") else "not-present-or-not-exported",
+            "status": "review-required" if keychain_file.get("read_error")
+            else "complete" if keychain_file.get("present") else "not-present-or-not-exported",
             "required_before_report": False,
             "keychain_file": dict(keychain_file),
             "secret_values_revealed": False,
@@ -488,18 +483,50 @@ def build_ios_backup_report_grade_validation_plan(
     return seal_manifest(payload)
 
 
+def _backup_companions(root: Path) -> dict[str, tuple[dict[str, object], dict[str, object]]]:
+    """Use the spelling on disk. Never pick a device or encryption flag by directory order."""
+    names = ("Info.plist", "Status.plist", "Manifest.plist", "keychain-2.db")
+    matches: dict[str, list[Path]] = {name.lower(): [] for name in names}
+    for entry in root.glob("*"):
+        candidates = matches.get(entry.name.lower())
+        if candidates is not None:
+            candidates.append(entry)
+
+    result = {}
+    for name in names:
+        paths = matches[name.lower()]
+        metadata: dict[str, object] = {}
+        if len(paths) > 1:
+            profile = {"name": name, "present": True, "read_error": "ambiguous-name",
+                       "candidate_paths": sorted(map(str, paths))}
+        else:
+            path = paths[0] if paths else root / name
+            profile = ios_backup_root_file_profile(path)
+            if name.endswith(".plist") and profile.get("sha256"):
+                metadata, problem = _read_ios_plist(path)
+                if problem:
+                    profile["metadata_error"] = problem
+        result[name] = profile, metadata
+    return result
+
+
 def ios_backup_root_file_profile(path: Path) -> dict[str, object]:
-    profile: dict[str, object] = {
-        "path": str(path.resolve()),
-        "name": path.name,
-        "present": path.is_file(),
-    }
-    if profile["present"]:
-        try:
-            profile["size"] = path.stat().st_size
-            profile["sha256"] = compute_file_sha256(path)
-        except OSError as error:
-            profile["read_error"] = str(error)
+    profile: dict[str, object] = {"path": str(path.absolute()), "name": path.name, "present": False}
+    try:
+        info = path.lstat()
+    except FileNotFoundError:
+        return profile
+    except OSError as error:
+        profile.update(present=None, read_error=str(error))
+        return profile
+    if info_is_link(info) or not stat.S_ISREG(info.st_mode):
+        profile["read_error"] = "not-a-regular-file"
+        return profile
+    profile.update(present=True, size=info.st_size)
+    try:
+        profile["sha256"] = compute_file_sha256(path)
+    except OSError as error:
+        profile["read_error"] = str(error)
     return profile
 
 
@@ -508,9 +535,7 @@ def load_ios_plist_metadata(path: Path) -> dict[str, object]:
 
 
 def _read_ios_plist(path: Path) -> tuple[dict[str, object], str]:
-    """The selected fields of a plist and why there are none; both empty when there is no such file."""
-    if not path.is_file():
-        return {}, ""
+    """Return selected fields and any problem reading the plist."""
     try:
         payload = plistlib.loads(path.read_bytes())
     except PLIST_READ_ERRORS as error:

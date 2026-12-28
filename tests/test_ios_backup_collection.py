@@ -92,6 +92,51 @@ class BackupCollectionTests(unittest.TestCase):
     def source(self, root: Path) -> dict:
         return next(r.details for r in MobileExportProvider().collect(root) if r.artifact_type == "ios-backup-source")
 
+    def test_companion_stat_failure_is_not_a_missing_file_or_a_failed_manifest(self):
+        from rapidtriage.artifacts.mobile.ios.backup import (
+            build_ios_backup_root_profile,
+        )
+
+        root = self.backup("B")
+        real = Path.lstat
+
+        def denied(path):
+            if path.name == "Info.plist":
+                raise PermissionError(13, "denied")
+            return real(path)
+
+        with patch.object(Path, "lstat", denied):
+            profile = build_ios_backup_root_profile(root / "Manifest.db", [], {"opened_readonly": True})
+        info = profile["required_files"]["Info.plist"]
+        self.assertIsNone(info["present"])
+        self.assertIn("denied", info["read_error"])
+        self.assertNotIn("Info.plist", profile["missing_required_files"])
+        self.assertEqual(profile["snapshot_state"], "finished")
+        self.assertEqual(profile["validation_status"], "review-required")
+
+    def test_optional_companions_use_evidence_spelling(self):
+        root = self.backup("B")
+        (root / "MANIFEST.PLIST").write_bytes(plistlib.dumps({"IsEncrypted": True}))
+        with contextlib.closing(sqlite3.connect(root / "KEYCHAIN-2.DB")) as db:
+            db.execute("CREATE TABLE genp(id INTEGER)")
+        rows = self.check_manifest(root)
+        source = next(r.details for r in rows if r.artifact_type == "ios-backup-source")
+        profile = source["ios_backup_root_profile"]
+        self.assertEqual(profile["encrypted_backup_state"], "encrypted-or-unknown")
+        self.assertEqual(profile["manifest_plist"]["name"], "MANIFEST.PLIST")
+        self.assertEqual(profile["keychain_file"]["name"], "KEYCHAIN-2.DB")
+        self.assertEqual([Path(r.path).name for r in rows if r.artifact_type == "ios-keychain-inventory"], ["KEYCHAIN-2.DB"])
+
+    def test_unreadable_encryption_flag_cannot_clear_authority_check(self):
+        root = self.backup("B")
+        (root / "Manifest.plist").write_bytes(b"<plist>")
+        source = self.source(root)
+        profile = source["ios_backup_root_profile"]
+        self.assertTrue(profile["manifest_plist"]["metadata_error"])
+        self.assertEqual(profile["encrypted_backup_state"], "encrypted-or-unknown")
+        ready = source["ios_backup_report_grade_validation_plan"]["ready_slot_ids"]
+        self.assertNotIn("encrypted-backup-authority", ready)
+
     def test_row_of_the_wal_names_the_wal(self):
         root = self.backup("B")
         live = root.parent / "live.db"
