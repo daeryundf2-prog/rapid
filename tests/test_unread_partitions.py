@@ -20,6 +20,8 @@ from unittest import mock
 from rapidtriage.api.app.run_problems import build_run_problems
 from rapidtriage.core.case_report import build_case_report_markdown
 from rapidtriage.core.disk_image import DiskImageExtractionResult
+from rapidtriage.core.e01 import E01ExtractionResult
+from rapidtriage.core.e01_native import native_partition_table, open_image_media
 from rapidtriage.core.e01_native import partitions as native_partitions
 from rapidtriage.core.jobs import RunJobStore
 from rapidtriage.core.run import run_triage_mode
@@ -255,6 +257,39 @@ class UnreadPartitionTests(unittest.TestCase):
         path.write_text(json.dumps(summary), encoding="utf-8")
         seen = self.seen(summary)
         self.assertEqual((seen["outcome"], seen["cause"], seen["problems"], seen["unanalyzed"]), ("complete", "", [], []))
+
+    def test_a_partition_whose_start_is_damaged_or_missing_is_told_beside_the_damage(self) -> None:
+        """Such sectors read as zeros or not at all, as those of a partition that was never formatted do."""
+        disk = mbr([(FAT_TYPE, self.big), (FAT_TYPE, self.medium)])
+        disk += bytes(-len(disk) % CHUNK)
+        second = START + len(self.big) // SECTOR
+        place = second * SECTOR // CHUNK
+        segments = ewf_segments(disk, chunks_per_segment=place)
+        damaged = bytearray(segments[1])
+        sectors = damaged.index(b"sectors\0") + 76
+        damaged[sectors : sectors + 64] = bytes(byte ^ 0x5A for byte in damaged[sectors : sectors + 64])
+        for name, files in (("damaged", [segments[0], bytes(damaged), *segments[2:]]), ("missing", segments[:1])):
+            with self.subTest(name):
+                folder = self.base / name
+                folder.mkdir()
+                for number, data in enumerate(files, start=1):
+                    (folder / f"disk.E{number:02d}").write_bytes(data)
+                with contextlib.redirect_stderr(io.StringIO()):
+                    summary = run_triage_mode(folder / "disk.E01", mode="fraud", output_dir=folder / "out")
+                seen = self.seen(summary)
+                self.assertEqual((seen["outcome"], seen["limits"], len(seen["problems"])), ("partial", True, 1))  # type: ignore[arg-type]
+                self.assertRegex(str(seen["unanalyzed"]), rf"파티션 2 \(파일 시스템 확인 못 함, .*시작 섹터 {second}")
+                self.assertRegex(str(seen["cause"]), "손상|이미지의 파일 일부")
+                table = [{key: row[key] for key in ("start_sector", "size_bytes", "byte_offset", "description")} for row in self.table(folder / "disk.E01")]
+                for row in table:
+                    row["description"] = "Win95 FAT16 (0x0e)"
+                external = E01ExtractionResult(folder / "disk.E01", folder, folder, folder, folder, START, partition_table=tuple(table))
+                self.assertEqual([row["filesystem"] for row in unread_partitions(external, None)["rows"]], ["unknown"])  # type: ignore[attr-defined]
+
+    @staticmethod
+    def table(image: Path) -> list[dict[str, object]]:
+        with open_image_media(image) as (handle, _kind):
+            return native_partition_table(handle)[0]
 
     def test_sleuth_kit_that_prints_the_name_of_a_partition_gives_the_same_judgement(self) -> None:
         """mmls (Sleuth Kit 4.15) prints the name of a GPT partition and not its type."""

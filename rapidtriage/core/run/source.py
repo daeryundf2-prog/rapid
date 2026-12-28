@@ -34,6 +34,7 @@ __all__ = [
     "build_completed_e01_workflow_status",
     "build_run_source_record",
     "extraction_left_out",
+    "image_is_whole",
 ]
 
 
@@ -66,8 +67,17 @@ def extraction_left_out(image_result: object) -> str | None:
         return REASON_NO_SPACE
     if stats.get("truncated"):
         return REASON_FILE_LIMIT
+    return REASON_DAMAGED_IMAGE if _holds_damage(image_result) else None
+
+
+def image_is_whole(image_result: object) -> bool:
+    """Whether nothing is known to be missing or damaged in the image, so that what reads as empty is empty."""
+    return not image_incomplete(image_result) and not _holds_damage(image_result)
+
+
+def _holds_damage(image_result: object) -> bool:
     damage = _container_damage(image_result)
-    return REASON_DAMAGED_IMAGE if damage.get("damaged_sector_count") or damage.get("acquisition_error_sector_count") else None
+    return bool(damage.get("damaged_sector_count") or damage.get("acquisition_error_sector_count"))
 
 
 def _container_damage(image_result: object) -> Mapping[str, object]:

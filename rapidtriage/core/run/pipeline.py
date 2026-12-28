@@ -65,7 +65,7 @@ from .profiles import (
     resolve_scan_root,
 )
 from .progress import RunProgress, read_run_progress
-from .source import extraction_left_out
+from .source import extraction_left_out, image_is_whole
 from .stage_reuse import known_good_feed_sha256
 from .stage_state import RunOptions, RunPaths, StageState
 from .stages import _run_triage_stages
@@ -297,7 +297,7 @@ def run_triage_mode(
             progress.set_run_root(str(input_root.root_path))
             if image_result is None:
                 progress.task_finished("image-extract", status="skipped", reason=REASON_FOLDER_INPUT)
-            left_partitions = unread_partitions(image_result, e01_partition_start_sector)
+            left_partitions = unread_partitions(image_result, e01_partition_start_sector, whole=image_is_whole(image_result))
             # WHY: evidence: an examiner who names the partition knows that the image has others.
             unasked = REASON_UNREAD_PARTITION if left_partitions["rows"] and not left_partitions["examiner_chose"] else None
             if image_result is not None and (left_out := extraction_left_out(image_result) or unasked):

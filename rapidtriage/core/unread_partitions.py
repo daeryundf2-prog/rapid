@@ -29,15 +29,17 @@ _READABLE = frozenset({_UNKNOWN, "ntfs", "exfat", "fat12", "fat16", "fat32", "ud
 _ENCRYPTED = frozenset({"bitlocker", "luks"})
 
 
-def unread_partitions(image_result: object, requested_sector: int | None) -> dict[str, object]:
-    """What a run records about the partitions it left out: ``rows``, and ``examiner_chose`` the one it processed."""
+def unread_partitions(image_result: object, requested_sector: int | None, *, whole: bool = True) -> dict[str, object]:
+    """What a run records about the partitions it left out: ``rows``, and ``examiner_chose`` the one it processed.
+
+    ``whole``: nothing is known to be missing or damaged in the image."""
     extraction = getattr(image_result, "raw_result", image_result)
     if not isinstance(extraction, (E01ExtractionResult, DiskImageExtractionResult)) or extraction.partition_start_sector is None:
         return {"rows": [], "examiner_chose": False}
-    return {"rows": _left_out(extraction), "examiner_chose": requested_sector == extraction.partition_start_sector}
+    return {"rows": _left_out(extraction, whole), "examiner_chose": requested_sector == extraction.partition_start_sector}
 
 
-def _left_out(extraction: E01ExtractionResult | DiskImageExtractionResult) -> list[dict[str, object]]:
+def _left_out(extraction: E01ExtractionResult | DiskImageExtractionResult, whole: bool) -> list[dict[str, object]]:
     """``number``, ``start_sector``, ``size_bytes`` and ``filesystem`` of each partition with a file system that was left out."""
     left_out = [
         {**row, "partition_number": number}
@@ -45,7 +47,12 @@ def _left_out(extraction: E01ExtractionResult | DiskImageExtractionResult) -> li
         if row.get("start_sector") != extraction.partition_start_sector and is_large(row)
     ]
     if any(RECOGNIZED_KEY not in row for row in left_out):
-        _look_again(extraction.source_path, left_out)
+        whole = _look_again(extraction.source_path, left_out) and whole
+    if not whole:
+        # WHY: evidence: damaged or missing sectors read as zeros, so a partition without a file system there may hold one.
+        for row in left_out:
+            if not row[RECOGNIZED_KEY]:
+                row.update({RECOGNIZED_KEY: True, "filesystem_guess": _UNKNOWN})
     return [
         {
             "number": row["partition_number"],
@@ -58,19 +65,23 @@ def _left_out(extraction: E01ExtractionResult | DiskImageExtractionResult) -> li
     ]
 
 
-def _look_again(image: Path, left_out: list[dict[str, object]]) -> None:
-    """Fill in what is in each partition. Sleuth Kit prints its name instead of its type, and earlier versions kept no more."""
+def _look_again(image: Path, left_out: list[dict[str, object]]) -> bool:
+    """Fill in what is in each partition; ``False`` when damage was met. Sleuth Kit prints its name instead of its type, and
+    earlier versions kept no more."""
     try:
         with open_image_media(image) as (handle, _kind):
             described = {row["start_sector"]: row["description"] for row in native_partition_table(handle)[0]}
             for row in left_out:
                 row["description"] = described.get(row.get("start_sector"), row.get("description"))
             identify_partition_filesystems(handle, left_out)
+            damage = getattr(handle, "damage", None)
+            return not handle.parts_problem and not (damage and damage.damaged_sectors())
     except Exception:
         # WHY: evidence: a partition that cannot be looked at is told as one that was left out, not passed over.
         LOGGER.warning("the partitions of %s could not be looked at again", image, exc_info=True)
         for row in left_out:
             row.update({RECOGNIZED_KEY: True, "filesystem_guess": _UNKNOWN, "description": ""})
+        return False
 
 
 def partition_label(row: Mapping[str, object]) -> str:
