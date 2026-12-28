@@ -4,6 +4,7 @@ import { REPORT_MAX_ITEMS } from "../../contracts/report";
 import { keyLabel } from "../../shortcuts";
 import { emit, type OutputFormat, type OutputSource, outputDownloaded } from "../../telemetry/telemetry";
 import { formatCount } from "../grid/gridUtils";
+import { reviewWritesStored } from "../review/markVersions";
 
 export type ExportKind =
   | "case-report"
@@ -134,11 +135,16 @@ const OUTPUT_SOURCE_OF: Record<ExportKind, OutputSource> = {
   "artifact-export": "artifact_export",
 };
 
+const VERDICT_NOT_STORED =
+  "방금 한 판정을 저장하지 못했습니다. 검토 보드에서 판정을 확인한 뒤 다시 내보내세요.";
+
 export async function performExport(
   kind: ExportKind,
   runId: string,
   options: ExportOptions = {},
 ): Promise<string> {
+  // WHY: evidence: the lists show a verdict from the key press on, but the server writes the report from the stored ones.
+  if (!(await reviewWritesStored(runId))) throw new Error(VERDICT_NOT_STORED);
   const fileName = await runExport(kind, runId, options);
   useExportCount.setState((s) => ({ count: s.count + 1, last: { runId, kind, file: fileName } }));
   emit(outputDownloaded(OUTPUT_FORMAT_OF[kind](options.format), OUTPUT_SOURCE_OF[kind], runId));

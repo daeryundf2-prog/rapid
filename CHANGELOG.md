@@ -1086,6 +1086,8 @@
 
 ### Fixed
 
+- The report screen shows a verdict that was still being saved when the screen was opened, and a report asked for at that moment waits
+  for the verdict instead of leaving it out. A verdict that cannot be stored stops the export with a message.
 - A verdict goes only to the row that the list on screen highlights and the viewer shows. A screen without a list
   (통합 보기, 레지스트리 탐색기, 사용자 행위, 설치 프로그램, 히스토그램) judges nothing and says so; the map and the chat
   judge the photo or message opened there and mark it. After 뒤로, 앞으로 and Alt+← the list goes to the row that the

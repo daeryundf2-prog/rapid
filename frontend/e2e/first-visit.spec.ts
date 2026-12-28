@@ -56,7 +56,11 @@ test("a first visit: make a case, watch it run, read, judge and hand over the re
   await page.keyboard.press("r");
   await expect(row).toHaveAttribute("data-mark", "relevant");
   const [included] = await Promise.all([
-    page.waitForResponse((answer) => answer.url().endsWith("/review-batch")),
+    page.waitForResponse(
+      (answer) =>
+        answer.url().endsWith("/review-batch") &&
+        (answer.request().postDataJSON() as { include_in_report?: boolean }).include_in_report === true,
+    ),
     page.keyboard.press("Shift+R"),
   ]);
   expect(included.ok()).toBe(true);
