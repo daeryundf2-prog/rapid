@@ -695,3 +695,9 @@ class ExportRegressionTests(unittest.TestCase):
         row = self.chrome()["browser-download", 2]
         self.assertEqual(row["danger_type_name"], "")
         self.assertIs(row["opened"], False)
+
+    def test_download_origin(self):
+        row = self.chrome()["browser-download", 2]
+        self.assertEqual(
+            (row["source_url"], row["tab_url"]), ("", "https://example.org/page")
+        )

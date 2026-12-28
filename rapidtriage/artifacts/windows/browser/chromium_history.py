@@ -250,7 +250,7 @@ def extract_chromium_downloads(connection: sqlite3.Connection) -> list[dict[str,
             {
                 "source_table": "downloads",
                 "source_row_id": download_id,
-                "source_url": url_chain[0] if url_chain else row["tab_url"] or row["url"] or "",
+                "source_url": url_chain[0] if url_chain else row["url"] or "",
                 "target_path": str(target_path),
                 "tab_url": row["tab_url"] or "",
                 "total_bytes": numbers["total_bytes"],
