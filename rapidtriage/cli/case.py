@@ -382,7 +382,7 @@ def handle_case_review(args: argparse.Namespace, parser: argparse.ArgumentParser
                 target_id=args.target_id,
                 status=args.status,
                 verification_status=args.verification_status,
-                tags=args.tag or [],
+                tags=args.tag,
                 note="\n\n".join(review_note_parts) if review_note_parts else None,
                 reviewer=resolve_reviewer_identity(args.reviewer),
                 assignee=args.assignee,
