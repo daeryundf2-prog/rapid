@@ -835,3 +835,6 @@ class ExportRegressionTests(unittest.TestCase):
 
     def test_zero_chat_id(self):
         self.assertEqual(self.chat()[0]["conversation_id"], "0")
+
+    def test_iso_chat_time(self):
+        self.assertEqual(self.chat()[1]["timestamp"], "2025-06-15T16:00:00Z")

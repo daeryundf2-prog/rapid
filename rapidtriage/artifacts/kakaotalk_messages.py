@@ -477,6 +477,13 @@ def epoch_to_iso(value: object) -> str:
     try:
         number = float(value)
     except (TypeError, ValueError, OverflowError):
+        if isinstance(value, str):
+            try:
+                moment = dt.datetime.fromisoformat(value.strip().replace("Z", "+00:00"))
+                if moment.tzinfo:
+                    return moment.astimezone(dt.timezone.utc).isoformat().replace("+00:00", "Z")
+            except (ValueError, OverflowError):
+                pass
         return ""
     if not math.isfinite(number) or number <= 0:
         return ""
@@ -724,6 +731,7 @@ def message_details(
         "sender": author,
         "direction": direction,
         "timestamp": epoch_to_iso(message.get("time")),
+        "timestamp_raw": str(message["time"]) if message.get("time") is not None else "",
         "message_id": str(message.get("id") if message.get("id") is not None else message.get("rowid")),
         "message_type": message_type,
         "message_text": text[:MESSAGE_TEXT_LIMIT],
