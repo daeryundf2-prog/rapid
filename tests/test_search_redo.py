@@ -351,3 +351,12 @@ class OutputTests(unittest.TestCase):
     def test_regex_crossing_windows(self):
         self.event_data(ScriptBlockText="START " + "order " * 80 + "END")
         self.assertEqual(self.query("re:/START.*END/")["page"]["total"], 1)
+
+    def test_count_scopes_coverage_by_domain_even_without_a_hit(self):
+        from rapidtriage.core.search_index.engine import Budget, SearchOptions, run_count
+
+        self.event_data(Description="description " * 100 + "tailword")
+        queries = [{"q": "tailword"}, {"q": "in:files tailword"}]
+        counts = run_count(self.db, self.meta, queries, SearchOptions(), offset=0, budget=Budget(5))["items"]
+        self.assertEqual([item["count_exact"] for item in counts], [False, True])
+        self.assertTrue(counts[0]["warnings"])

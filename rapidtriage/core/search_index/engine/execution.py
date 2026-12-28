@@ -73,7 +73,7 @@ def _sql_error(exc: Exception) -> QueryError:
 
 
 def truncated_warning(meta: Mapping[str, object], domains: Iterable[str]) -> str | None:
-    """Matched domains (all domains when nothing matched) that hold rows cut at an index cap."""
+    """Searchable domains with cut rows, including those that returned no hits."""
     summary = meta.get("summary") if isinstance(meta.get("summary"), Mapping) else {}
     by_domain = summary.get("truncated_by_domain") if isinstance(summary.get("truncated_by_domain"), Mapping) else {}
     wanted = set(domains) or set(by_domain)
@@ -85,6 +85,16 @@ def truncated_warning(meta: Mapping[str, object], domains: Iterable[str]) -> str
     names = [str(item) for domain in hits for item in named.get(domain) or ()][:CUT_ROW_NAMES]
     listed = f". 해당 자료: {', '.join(names)}{' 등' if sum(hits.values()) > len(names) else ''}" if names else ""
     return f"색인 상한에서 본문 일부가 잘린 행이 있어 그 부분은 검색되지 않습니다({detail}){listed}"
+
+
+def _query_gaps(meta: Mapping[str, object], prepared: Prepared) -> list[str]:
+    domains = prepared.ctx.text_domains
+    gaps = coverage_warnings(meta, include_bodies=prepared.ctx.searches_text and (not domains or "media" in domains))
+    if prepared.ctx.searches_text:
+        warning = truncated_warning(meta, prepared.ctx.text_domains)
+        if warning:
+            gaps.append(warning)
+    return gaps
 
 
 def stale_index_warnings(reasons: Sequence[str]) -> list[str]:
@@ -137,6 +147,10 @@ def run_query(
         raise QueryError(f"검색 색인을 읽을 수 없습니다(손상): {exc}. 색인을 다시 만드세요", status=409) from exc
 
 
+def _regex_timeout_warning(prepared: Prepared) -> str:
+    return f"정규식 확인이 행당 시간 한도를 넘어 {prepared.regex_unchecked:,}개 행은 확인하지 못했습니다"
+
+
 def _regex_pre_pass(index: SearchIndex, prepared: Prepared, warnings: list[str]) -> str | None:
     """Run the regex jobs; warn about rows left unchecked and return why the result is partial (``None``: it is not)."""
     truncated_reason: str | None = None
@@ -147,7 +161,7 @@ def _regex_pre_pass(index: SearchIndex, prepared: Prepared, warnings: list[str])
         warnings.append("시간 예산이 끝나 정규식 후보를 모두 확인하지 못했습니다(일부 결과)")
         index.grace()
     if prepared.regex_unchecked:
-        warnings.append(f"정규식 확인이 행당 시간 한도를 넘어 {prepared.regex_unchecked:,}개 행은 확인하지 못했습니다")
+        warnings.append(_regex_timeout_warning(prepared))
         truncated_reason = truncated_reason or "정규식 확인이 오래 걸리는 행이 있어 일부 행을 확인하지 못했습니다"
     if prepared.regex_long_rows:
         warnings.append(long_row_warning(prepared))
@@ -187,7 +201,7 @@ def _run_query(
     warnings.extend(stale_index_warnings(stale_reasons))
     warnings.extend(_shared_value_warnings(meta, ctx.text_terms))
     truncated_reason = _regex_pre_pass(index, prepared, warnings)
-    gaps = coverage_warnings(meta)
+    gaps = _query_gaps(meta, prepared)
     warnings.extend(message for message in gaps if message not in stale_reasons)
     connection = index.connection
     total: int | None = None
@@ -252,7 +266,6 @@ def _run_query(
     next_cursor, previous_cursor = _page_cursors(qhash, sort, effective, page_rows, more=more, direction=direction, resumed=after is not None)
     facets: dict[str, object] | None = None
     histogram: dict[str, object] | None = None
-    matched_domains: set[str] = {str(row.get("domain") or "") for row in rows_payload}
     if materialized and request.aggregates:
         try:
             facets, histogram = build_aggregates(
@@ -266,8 +279,6 @@ def _run_query(
                 warnings=warnings,
                 exact=complete,
             )
-            if facets is not None:
-                matched_domains |= {str(item["key"]) for item in facets["domain"]}  # type: ignore[index, union-attr]
         except sqlite3.OperationalError:
             if not index.budget.expired():
                 raise
@@ -280,10 +291,6 @@ def _run_query(
         warnings.append(f"결과가 {TOTAL_CAP:,}건을 넘어 건수·집계는 처음 {TOTAL_CAP:,}건 기준입니다")
     if ctx.text_terms and total == 0:
         warnings.append(NO_MATCH_NOTE)
-    if ctx.text_terms or ctx.regex_jobs:
-        message = truncated_warning(meta, {domain for domain in matched_domains if domain})
-        if message:
-            warnings.append(message)
     return {
         "query": {"raw": request.q, "parsed": {"clauses": parsed.clauses(), "warnings": warnings}},
         "rows": rows_payload,
@@ -483,9 +490,11 @@ def run_count(
                     total, first, last = index.connection.execute("SELECT COALESCE(SUM(first), 0), MIN(ts), MAX(ts) FROM temp.m").fetchone()
                     item["count"] = int(total)
                     partial_review = prepared.ctx.uses_review and review_truncated is not None and review_truncated()
-                    gaps = coverage_warnings(meta)
+                    gaps = _query_gaps(meta, prepared)
                     prepared.ctx.warnings.extend(gaps)
                     item["count_exact"] = not (gaps or capped or prepared.regex_unchecked or prepared.regex_long_rows or partial_review)
+                    if prepared.regex_unchecked:
+                        prepared.ctx.warnings.append(_regex_timeout_warning(prepared))
                     if prepared.regex_long_rows:
                         prepared.ctx.warnings.append(long_row_warning(prepared))
                     index.warn_undecided_times(prepared.ctx)

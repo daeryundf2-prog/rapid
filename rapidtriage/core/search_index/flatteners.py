@@ -416,6 +416,8 @@ def flatten_analysis_row(ctx: BuildContext, analysis_id: str, analysis_kind: str
         artifact_type=str(row.get("artifact_type") or f"{analysis_kind}-row"),
         path=raw_path,
     )
+    if analysis_kind == "ocr-batch":
+        doc.text_cap = TEXT_MAX_CHARS
     doc.title = _first_text(details, ("path", "name", "file_name", "signature_kind", "indicator")) or Path(raw_path.replace("\\", "/")).name or doc.artifact_type
     doc.size = _int_or_none(details.get("size") if details.get("size") is not None else details.get("length"))
     if details.get("in_use") is False or details.get("status") == "deleted" or details.get("deleted") is True:

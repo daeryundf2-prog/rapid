@@ -151,12 +151,12 @@ def _decode_meta(raw: Mapping[str, str]) -> dict[str, object]:
     return meta
 
 
-def coverage_warnings(meta: Mapping[str, object]) -> list[str]:
+def coverage_warnings(meta: Mapping[str, object], *, include_bodies: bool = True) -> list[str]:
     reasons: list[str] = []
     if unread := rows_not_read(meta):
         named = ", ".join(f"{name} {count:,}행 이상" for name, count in sorted(unread.items()))
         reasons.append(f"색인할 때 읽지 못한 결과 행이 있어 그 안에 검색어가 있는지 확인할 수 없습니다({named}). 결과 파일을 되돌린 뒤 색인을 다시 만드세요")
-    if missing := _skipped_count(meta, "doc-body-unavailable"):
+    if include_bodies and (missing := _skipped_count(meta, "doc-body-unavailable")):
         reasons.append(f"문서 {missing:,}개의 본문을 읽지 못했습니다. 원본을 다시 연결한 뒤 색인을 다시 만드세요")
     return reasons
 
