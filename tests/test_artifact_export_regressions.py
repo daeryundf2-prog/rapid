@@ -716,3 +716,14 @@ class ExportRegressionTests(unittest.TestCase):
         r = self.preview(p)
         self.assertTrue(r["recovery_scope"]["wal_detected"])
         self.assertFalse(r["safe_copy"]["wal_copied"])
+
+    def test_pst_utf16_html(self):
+        from tests.pst_builder import BINARY, INT32
+
+        item, _ = self.pst(
+            props={
+                (0x1013, BINARY): "<p>OK</p>".encode("utf-16-le"),
+                (0x3FDE, INT32): 1200,
+            }
+        )
+        self.assertEqual(item.body()[0], "OK")

@@ -274,7 +274,7 @@ class StoredItem:
             return ""
         number = self.values.integer(PR_INTERNET_CODE_PAGE)
         page = CodePage(number, "internet") if number > 0 else self.values.code_page
-        if data.isascii():
+        if data.isascii() and page.number not in (1200, 1201):
             return data.decode("ascii").rstrip("\0")
         text, codec = page.decode(data)
         self.values.text_codecs.add(codec)
