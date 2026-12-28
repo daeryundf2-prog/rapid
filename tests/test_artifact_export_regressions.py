@@ -795,3 +795,6 @@ class ExportRegressionTests(unittest.TestCase):
 
     def test_named_mms_parts(self):
         self.assertEqual(self.phone()["5"]["attachments"], ["list.txt", "map.png"])
+
+    def test_direct_contact_email(self):
+        self.assertEqual(self.phone()["phone-link-contact"]["email"], "bo@example.test")

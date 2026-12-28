@@ -532,6 +532,9 @@ class WindowsPhoneLinkProvider:
             for key in ("phone_number", "number"):
                 if not numbers and _text(row.get(key)):
                     numbers.append(_text(row.get(key)))
+            for key in ("email_address", "email"):
+                if not mails and _text(row.get(key)):
+                    mails.append(_text(row.get(key)))
             details = {
                 **self._base(run, path, "sqlite-table", table=table),
                 "source_row": index,
