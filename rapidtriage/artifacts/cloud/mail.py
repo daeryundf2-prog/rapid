@@ -125,10 +125,14 @@ def html_or_text_body(value: object) -> str:
 
 
 def mail_time_fields(row: Mapping[str, object], order: DayMonthOrder | None = None) -> dict[str, str]:
-    for key in ("date", "sentDateTime", "time", "timestamp", "receivedDateTime", "createdDateTime"):
+    unread = None
+    for key in ("sentDateTime", "date", "time", "timestamp", "receivedDateTime", "createdDateTime"):
         value = first_value(row, (key,))
         if value:
             fields = cloud_time_fields(value, order)
+            if "timestamp_status" in fields and "timestamp_timezone" not in fields:
+                unread = unread or {"timestamp_raw": optional_text(value), **fields}
+                continue
             if key in MAIL_TIME_KINDS:
                 fields["timestamp_kind"] = MAIL_TIME_KINDS[key]
             elif fields["timestamp"]:
@@ -139,7 +143,7 @@ def mail_time_fields(row: Mapping[str, object], order: DayMonthOrder | None = No
             if received["timestamp"]:
                 fields["delivery_time"] = received["timestamp"]
             return {"timestamp_raw": optional_text(value), **fields}
-    return {"timestamp": ""}
+    return unread or {"timestamp": ""}
 
 
 def mail_attachment_fields(row: Mapping[str, object]) -> dict[str, object]:
@@ -162,7 +166,11 @@ def mail_attachment_fields(row: Mapping[str, object]) -> dict[str, object]:
 
 def normalize_cloud_mail(row: Mapping[str, object], *, source_path: str, order: DayMonthOrder | None = None) -> dict[str, object]:
     subject = optional_text(first_value(row, ("subject", "Subject", "title")))
-    body = html_or_text_body(first_value(row, ("body", "snippet", "text", "plainText", "bodyPreview")))
+    body = ""
+    for key in ("body", "snippet", "text", "plainText", "bodyPreview"):
+        body = html_or_text_body(first_value(row, (key,)))
+        if body.strip():
+            break
     thread_profile = mapping_field(row, "gmailThreadProfile")
     archive_fields = {
         key: row[key]

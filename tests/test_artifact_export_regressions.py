@@ -863,3 +863,19 @@ class ExportRegressionTests(unittest.TestCase):
             source_path="Teams/messages.json",
         )
         self.assertEqual((r["message_text_preview"], r["attachment_count"]), ("", 1))
+
+    def test_mail_preview_and_instant(self):
+        from rapidtriage.artifacts.cloud.mail import normalize_cloud_mail
+
+        r = normalize_cloud_mail(
+            {
+                "date": "2025-06-15",
+                "sentDateTime": "2025-06-15T10:01:00Z",
+                "body": {},
+                "bodyPreview": "Hello",
+            },
+            source_path="mail.json",
+        )
+        self.assertEqual(
+            (r["timestamp"], r["body_preview"]), ("2025-06-15T10:01:00+00:00", "Hello")
+        )
