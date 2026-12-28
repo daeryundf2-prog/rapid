@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 import ipaddress
+import re
 import xml.etree.ElementTree as ET
 from collections.abc import Iterable, Mapping, Sequence
 from pathlib import Path
@@ -10,9 +11,13 @@ from pathlib import Path
 from ....core.audit import compute_sha256
 from ....core.models import ArtifactRecord
 from ....core.safe_xml import UnsafeXmlError, safe_xml_parse
-from ..._shared import hashed_source_or_refusal, local_name, mapping_field
+from ..._shared import (
+    hashed_source_or_refusal,
+    local_name,
+    mapping_field,
+    unreadable_source_record,
+)
 from ..._walk import sorted_evidence_files
-from ..._shared import unreadable_source_record
 from ..common import isoformat_from_timestamp
 from .constants import (
     PROVIDER_NAME,
@@ -25,7 +30,6 @@ from .review import (
 from .values import (
     decode_text_auto,
     preview_text,
-    read_lines,
     source_details,
     unique_preserve_order,
 )
@@ -61,8 +65,12 @@ def collect_hosts_file(root: Path) -> Iterable[ArtifactRecord]:
     기본 윈도우 hosts 는 주석뿐이므로 **항목이 하나라도 있으면 그 자체가 단서**다. 그 사실을
     행에 적는다 — 판정은 하지 않는다.
     """
-    for parts in HOSTS_FILE_PATHS:
-        path = root.joinpath(*parts)
+    paths = [root]
+    for component in HOSTS_FILE_PATHS[0][:-1]:
+        paths = [entry for directory in paths for entry in directory.iterdir()
+                 if entry.name.casefold() == component.casefold() and not entry.is_symlink() and entry.is_dir()]
+    wanted = {parts[-1].casefold() for parts in HOSTS_FILE_PATHS}
+    for path in sorted(entry for directory in paths for entry in directory.iterdir() if entry.name.casefold() in wanted):
         if not path.is_file():
             continue
         try:
@@ -78,11 +86,12 @@ def collect_hosts_file(root: Path) -> Iterable[ArtifactRecord]:
         source_hashes, source_size = snapshot.hashes, snapshot.size
         byte_truncated = source_size > HOSTS_MAX_BYTES
         text = decode_text_auto(snapshot.read())
-        lines = text.splitlines()
+        lines = re.split(r"\r\n?|\n", text)
         if byte_truncated and not text.endswith(("\n", "\r")):
             # WHY: the retained byte cap cut the last kept hosts line short.
             lines = lines[:-1]
         entries, comment_lines, unparsed_lines = parse_hosts_lines(lines)
+        valid_count = sum(entry["redirect_kind"] != "unrecognized-address" for entry in entries)
         source = source_details(path, "hosts-file")
         for entry in entries:
             yield ArtifactRecord(
@@ -121,13 +130,13 @@ def collect_hosts_file(root: Path) -> Iterable[ArtifactRecord]:
                 "modified_at": isoformat_from_timestamp(stat_result.st_mtime),
                 "source_size": source_size,
                 "source_hashes": source_hashes,
-                "entry_count": len(entries),
+                "entry_count": valid_count,
                 "comment_line_count": comment_lines,
                 "unparsed_line_count": unparsed_lines,
                 "scan_truncated": len(entries) >= HOSTS_MAX_ENTRIES or byte_truncated,
                 # 기본 윈도우 hosts 는 주석만 있다: 항목이 있다는 것 자체가 볼 거리다.
-                "has_entries": bool(entries),
-                "risk_flags": ["hosts-entries-present"] if entries else [],
+                "has_entries": bool(valid_count),
+                "risk_flags": ["hosts-entries-present"] if valid_count else [],
                 "validation_guidance": (
                     "기본 hosts 는 주석뿐이다. 항목이 있으면 누가 언제 넣었는지 파일 시각과 "
                     "$MFT·$UsnJrnl 로 확인한다."
@@ -153,11 +162,13 @@ def parse_hosts_lines(lines: Sequence[str]) -> tuple[list[dict[str, object]], in
             unparsed_lines += 1
             continue
         address, *names = parts
+        if hosts_redirect_kind(address) == "unrecognized-address":
+            unparsed_lines += 1
         entries.append(
             {
                 "line_number": line_number,
                 "address": address,
-                "host_names": names[:HOSTS_MAX_NAMES_PER_LINE],
+                "host_names": names,
                 "host_name": names[0],
                 "redirect_kind": hosts_redirect_kind(address),
                 "raw_line": stripped[:300],
@@ -171,9 +182,11 @@ def parse_hosts_lines(lines: Sequence[str]) -> tuple[list[dict[str, object]], in
 def hosts_redirect_kind(address: str) -> str:
     """항목이 어디로 보내는지 — 차단인지 다른 호스트로 돌리는지."""
     try:
-        parsed = ipaddress.ip_address(address.strip().partition("%")[0])
+        parsed = ipaddress.ip_address(address.strip())
     except ValueError:
         return "unrecognized-address"
+    if parsed == ipaddress.IPv4Address("255.255.255.255") or parsed.is_multicast:
+        return "broadcast-or-multicast"
     if parsed.is_loopback or parsed.is_unspecified:
         return "loopback-or-null"
     if any(parsed in network for network in HOSTS_PRIVATE_NETWORKS):
@@ -190,7 +203,7 @@ def hosts_risk_flags(address: str, names: object) -> list[str]:
         # 바깥 주소로 돌리는 항목은 가로채기 후보다.
         flags.append("hosts-redirects-to-routable-address")
     listed = names if isinstance(names, list) else []
-    if any(str(name).lower().startswith(("localhost", "::1")) for name in listed):
+    if address in {"127.0.0.1", "::1"} and any(str(name).lower() == "localhost" for name in listed):
         flags.append("hosts-default-localhost-entry")
     return sorted(set(flags))
 

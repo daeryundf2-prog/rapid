@@ -2,6 +2,8 @@
 
 from __future__ import annotations
 
+import re
+
 from ..base import (
     FlagContext,
     RowView,
@@ -62,10 +64,10 @@ def security_token_hit(host: str) -> tuple[str, str] | None:
     """호스트 이름에 보안 벤더·윈도우 갱신 토큰이 들어 있으면 (토큰, 갈래)."""
     lowered = host.lower()
     for token in SECURITY_VENDOR_TOKENS:
-        if token in lowered:
+        if re.search(r"(?:^|[.-])" + re.escape(token) + r"(?:[.-]|$)", lowered):
             return token, "security-vendor"
     for token in MICROSOFT_SECURITY_TOKENS:
-        if token in lowered:
+        if re.search(r"(?:^|[.-])" + re.escape(token) + r"(?:[.-]|$)", lowered):
             return token, "windows-update"
     return None
 
