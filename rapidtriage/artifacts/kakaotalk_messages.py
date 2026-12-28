@@ -67,7 +67,7 @@ from ..core.submission import compute_hashes
 from ._shared import JSON_READ_ERRORS, read_numbers
 from ._walk import iter_evidence_paths
 
-PARSER_VERSION = "kakaotalk-windows-messages-v1"
+PARSER_VERSION = "kakaotalk-windows-messages-v2"
 PROVIDER_NAME = "kakaotalk-windows-correlation"
 SQLITE_HEADER = b"SQLite format 3\x00"
 PAGE_SIZE = 4096
@@ -708,7 +708,11 @@ def message_details(
     text = text_raw.decode("utf-8", errors="replace") if isinstance(text_raw, bytes) else str(text_raw or "")
     author = str(message.get("author") if message.get("author") is not None else "")
     chat_match = CHATLOG_PATTERN.match(result.path.name)
-    chat_id = str(message.get("chat") or (chat_match.group("chat_id") if chat_match else ""))
+    stored_id = message.get("chat")
+    chat_id = str(stored_id) if stored_id not in (None, "") else ""
+    inferred = not chat_id and chat_match is not None
+    if not chat_id and chat_match:
+        chat_id = chat_match.group("chat_id")
     attachments = message_attachments(message.get("attachment"), message_type or 0)
     direction = ""
     if user_hash and author:
@@ -716,6 +720,7 @@ def message_details(
     return {
         "service": "KakaoTalk PC",
         "conversation_id": chat_id,
+        "conversation_id_inferred": inferred,
         "sender": author,
         "direction": direction,
         "timestamp": epoch_to_iso(message.get("time")),

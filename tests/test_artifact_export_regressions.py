@@ -832,3 +832,6 @@ class ExportRegressionTests(unittest.TestCase):
         self.assertEqual(
             (p["timeline_sample_count"], p["time_parse_error_count"]), (1, 1)
         )
+
+    def test_zero_chat_id(self):
+        self.assertEqual(self.chat()[0]["conversation_id"], "0")
