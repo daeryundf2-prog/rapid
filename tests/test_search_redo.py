@@ -347,3 +347,7 @@ class OutputTests(unittest.TestCase):
             result = self.query("sha1:" + digest)["rows"][0]
             self.assertCountEqual(result["hash_candidates"]["sha1"], hashes)
             self.assertIsNone(result["hashes"]["sha1"])
+
+    def test_regex_crossing_windows(self):
+        self.event_data(ScriptBlockText="START " + "order " * 80 + "END")
+        self.assertEqual(self.query("re:/START.*END/")["page"]["total"], 1)

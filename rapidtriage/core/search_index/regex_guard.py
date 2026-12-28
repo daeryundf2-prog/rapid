@@ -32,9 +32,8 @@ can hold a worker (and the GIL) for minutes. The guard has two layers:
    row is re-checked with more text or left to the next window. A row longer
    than ``ROW_MAX_CHARS`` without a match in its first ``ROW_MAX_CHARS``
    characters (:class:`RowTruncated`) is searched to its end within
-   ``LONG_ROW_SECONDS``, else reported as partly checked. A match
-   longer than the overlap that crosses a window boundary is not found
-   (documented limit).
+   ``LONG_ROW_SECONDS``, else reported as partly checked. Windows grow
+   on a miss when a longer match is possible and the budget allows it.
 
 :func:`analyze_regex` derives the FTS prefilter literal from the same
 parse tree (``\\x44``, ``\\u…``, ``\\N{…}``, octal, ``{,n}``, ``(?x)``,
@@ -535,7 +534,8 @@ class GuardedRegex:
         """
         length = len(text)
         limit = min(length, ROW_MAX_CHARS)
-        found = self._first(text, limit, SLICE_CHARS, time.monotonic() + self.row_seconds)
+        deadline = time.monotonic() + self.row_seconds
+        found = self._search_by(text, limit, deadline)
         if found is None and limit < length:
             raise RowTruncated(limit)
         return found
@@ -543,7 +543,7 @@ class GuardedRegex:
     def search_whole(self, text: str, deadline: float) -> tuple[int, int] | None:
         """First match span in all of ``text``, in the windows of :meth:`search`; :class:`RowTimeout` when that is not known by
         ``deadline`` (``time.monotonic``)."""
-        return self._first(text, len(text), SLICE_CHARS, deadline)
+        return self._search_by(text, len(text), deadline)
 
     def matches_by(self, text: str, deadline: float) -> bool:
         """Whether the pattern matches anywhere in the whole ``text``; :class:`RowTimeout` when
@@ -553,18 +553,20 @@ class GuardedRegex:
         match longer than their overlap; wider passes follow, up to the whole text, while the time
         left allows for a pass that takes the square of the growth longer (two repeats that share
         characters are cubic in the window)."""
+        return self._search_by(text, len(text), deadline) is not None
+
+    def _search_by(self, text: str, limit: int, deadline: float) -> tuple[int, int] | None:
         size = SLICE_CHARS
         while True:
             began = time.monotonic()
-            if self._first(text, len(text), size, deadline) is not None:
-                return True
-            if size >= len(text) or self.longest + self.read_ahead <= _overlap(size):
-                return False
+            found = self._first(text, limit, size, deadline)
+            if found is not None or size >= limit or self.longest + self.read_ahead <= _overlap(size):
+                return found
             now = time.monotonic()
             growth = math.sqrt(max(0.0, deadline - now) / max(now - began, 1e-6))
             if growth < 2:
                 raise RowTimeout()
-            size = min(len(text), int(size * growth))
+            size = min(limit, int(size * growth))
 
     @functools.cached_property
     def longest(self) -> int:
