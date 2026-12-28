@@ -524,3 +524,20 @@ describe("server-masked previews say so in every text view", () => {
     expect(screen.queryByTestId("source-redacted-note")).toBeNull();
   });
 });
+
+it("distinguishes a cut attachment with unknown length from an empty one", () => {
+  const attachments = [
+    { index: 1, size: null, truncated: true },
+    { index: 2, size: 0 },
+  ];
+  render(
+    <EmailView
+      runId="mail"
+      onCopy={() => undefined}
+      terms={[]}
+      preview={preview({ email: { messages: [{ index: 1, attachments }] } })}
+    />,
+  );
+  expect(screen.getByText(/크기 모름.*잘림/)).toBeTruthy();
+  expect(screen.getAllByText(/0 B/)).toHaveLength(1);
+});

@@ -109,7 +109,7 @@ export interface EmailAttachment {
   index: number;
   filename?: string;
   content_type?: string;
-  size?: number;
+  size?: number | null;
   sha256?: string;
   exportable?: boolean;
   truncated?: boolean;

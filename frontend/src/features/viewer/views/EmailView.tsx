@@ -17,8 +17,8 @@ import { highlight, keywordPattern } from "./Highlight";
 import { Fact } from "./meta/Fact";
 import { RedactionNote } from "./RedactionNote";
 
-function formatBytes(value: number | undefined): string {
-  const size = value ?? 0;
+function formatBytes(size: number | null | undefined): string {
+  if (size == null) return "크기 모름";
   if (size < 1024) return `${size} B`;
   if (size < 1024 * 1024) return `${(size / 1024).toFixed(1)} KB`;
   return `${(size / 1024 / 1024).toFixed(1)} MB`;
@@ -250,6 +250,7 @@ export function EmailView({ runId, preview, terms, onCopy, selection }: EmailVie
                       </span>
                       <small>
                         {attachment.content_type} · {formatBytes(attachment.size)}
+                        {attachment.truncated ? " · 첨부 미리보기 잘림" : ""}
                         {attachment.sha256 && !shownHash
                           ? ` · sha256 ${attachment.sha256.slice(0, 16)}…`
                           : ""}
@@ -286,7 +287,7 @@ export function EmailView({ runId, preview, terms, onCopy, selection }: EmailVie
                                 <span>{inner.enclosed_in ? `${inner.enclosed_in} > ${name}` : name}</span>
                                 <small>
                                   {inner.content_type}
-                                  {typeof inner.size === "number" ? ` · ${formatBytes(inner.size)}` : ""}
+                                  {` · ${formatBytes(inner.size)}`}
                                 </small>
                                 <button
                                   type="button"
