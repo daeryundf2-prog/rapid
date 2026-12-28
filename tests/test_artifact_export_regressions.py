@@ -816,3 +816,19 @@ class ExportRegressionTests(unittest.TestCase):
             (p["format"], p["uri_samples"], p["parsed_row_count"]),
             ("mixed", ["/tea", "/cake"], 2),
         )
+
+    def test_w3c_fraction(self):
+        from rapidtriage.artifacts.windows.system.web_logs import (
+            parse_web_server_log_lines,
+        )
+
+        p = parse_web_server_log_lines(
+            [
+                "#Fields: date time cs-method cs-uri-stem sc-status",
+                "2025-06-15 10:02:00.125 GET /pay 200",
+                "2025-06-15 unknown GET /other 200",
+            ]
+        )
+        self.assertEqual(
+            (p["timeline_sample_count"], p["time_parse_error_count"]), (1, 1)
+        )

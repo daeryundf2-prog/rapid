@@ -29,6 +29,7 @@ class _LogTally:
 
     def __init__(self) -> None:
         self.row_count = 0
+        self.time_errors = 0
         self.status_counts: dict[str, int] = {}
         self.method_counts: dict[str, int] = {}
         self.uri_samples: list[str] = []
@@ -49,15 +50,17 @@ class _LogTally:
             self.uri_samples.append(uri)
         if len(self.row_samples) < 25:
             self.row_samples.append(row)
-        if len(self.timeline_samples) < 50:
-            time_profile = normalize_web_log_time(row)
-            if time_profile["iso8601"] or time_profile.get("local_time"):
+        time_profile = normalize_web_log_time(row)
+        if time_profile["iso8601"] or time_profile.get("local_time"):
+            if len(self.timeline_samples) < 50:
                 self.timeline_samples.append(web_log_timeline_sample(row, uri, time_profile))
+        elif time_profile["raw"]:
+            self.time_errors += 1
         if web_request_risk_flags(row, uri):
             self.suspicious_request_count += 1
             if len(self.suspicious_requests) < 25:
                 self.suspicious_requests.append(
-                    web_request_suspicion_profile(row, uri, time_profile=normalize_web_log_time(row))
+                    web_request_suspicion_profile(row, uri, time_profile=time_profile)
                 )
 
 
@@ -107,6 +110,7 @@ def parse_web_server_log_lines(
         "status_counts": tally.status_counts,
         "method_counts": tally.method_counts,
         "uri_samples": tally.uri_samples,
+        "time_parse_error_count": tally.time_errors,
         "timeline_sample_count": len(tally.timeline_samples),
         "timeline_samples": tally.timeline_samples,
         "suspicious_request_count": tally.suspicious_request_count,
@@ -302,7 +306,7 @@ def normalize_web_log_time(row: Mapping[str, str]) -> dict[str, object]:
     if date_value and time_value and re.fullmatch(r"\d{4}-\d{2}-\d{2}", date_value):
         raw = f"{date_value} {time_value}"
         try:
-            moment = dt.datetime.strptime(raw, "%Y-%m-%d %H:%M:%S").replace(tzinfo=dt.timezone.utc)
+            moment = dt.datetime.strptime(raw, "%Y-%m-%d %H:%M:%S.%f" if "." in time_value else "%Y-%m-%d %H:%M:%S").replace(tzinfo=dt.timezone.utc)
             return {"raw": raw, "iso8601": moment.isoformat(), "parse_status": "iis-w3c-utc"}
         except ValueError:
             return {"raw": raw, "iso8601": None, "parse_status": "iis-w3c-unrecognized"}
