@@ -283,3 +283,21 @@ class ExportRegressionTests(unittest.TestCase):
             ],
             [("Kim, Bo", "bo@example.test")],
         )
+
+    def test_pst_delegate(self):
+
+        from rapidtriage.artifacts.email_pst.native import message_fields
+        from tests.pst_builder import STRING
+
+        item, msg = self.pst(
+            props={
+                (
+                    0x007D,
+                    STRING,
+                ): "From: Team <team@example.test>\r\nSender: Kim <kim@example.test>\r\n"
+            }
+        )
+        fields = message_fields(item, [])
+        self.assertEqual(fields["sender_smtp_address"], "team@example.test")
+        self.assertEqual(fields["sent_by"], "Kim <kim@example.test>")
+        self.assertEqual(str(msg["Sender"]), fields["sent_by"])
