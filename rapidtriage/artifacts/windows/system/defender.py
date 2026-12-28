@@ -68,11 +68,14 @@ def collect_defender_policy_artifacts(root: Path) -> Iterable[ArtifactRecord]:
         if path.suffix.lower() not in DEFENDER_POLICY_SUFFIXES:
             continue
         lower_path = str(path).lower().replace("/", "\\")
-        if not any(term in lower_path for term in DEFENDER_POLICY_PATH_TERMS):
+        if path.suffix.lower() != ".reg" and not any(term in lower_path for term in DEFENDER_POLICY_PATH_TERMS):
             continue
         text = read_bounded_text(path, limit=DEFENDER_POLICY_SCAN_LIMIT)
+        truncated = path.stat().st_size > DEFENDER_POLICY_SCAN_LIMIT
+        if truncated and not text.endswith(("\n", "\r")):
+            text = text[:max(text.rfind("\n"), text.rfind("\r")) + 1]
         profile = defender_policy_profile(text)
-        if not profile["policy_entries"]:
+        if not profile["policy_entries"] and not (truncated and "mppreference" in path.name.lower()):
             continue
         stat_result = path.stat()
         source_hashes = {"sha256": compute_sha256(path)}
@@ -153,7 +156,7 @@ def collect_defender_policy_artifacts(root: Path) -> Iterable[ArtifactRecord]:
 def defender_policy_profile(text: str) -> dict[str, object]:
     entries: list[dict[str, object]] = []
     current_key = ""
-    for line in text.splitlines():
+    for number, line in enumerate(text.splitlines(), 1):
         stripped = line.strip()
         if not stripped:
             continue
@@ -161,10 +164,10 @@ def defender_policy_profile(text: str) -> dict[str, object]:
             current_key = stripped.strip("[]")
             continue
         entry = defender_policy_entry_from_reg_line(stripped, current_key)
-        if entry is None:
+        if entry is None and not current_key:
             entry = defender_policy_entry_from_preference_line(stripped)
         if entry is not None:
-            entries.append(entry)
+            entries.append({**entry, "line_number": number})
     exclusions = [entry for entry in entries if entry["category"] == "exclusion"]
     disabled_controls = [entry for entry in entries if entry["category"] == "protection-disabled"]
     tamper_entries = [entry for entry in entries if entry["category"] == "tamper-protection"]
@@ -195,8 +198,7 @@ def defender_policy_entry_from_reg_line(line: str, current_key: str) -> dict[str
         return None
     key_lower = current_key.lower()
     name = unescape_reg_string(match.group("name").strip())
-    name_lower = name.lower()
-    if "windows defender" not in key_lower and name_lower not in DEFENDER_PROTECTION_DISABLE_NAMES:
+    if not re.match(r"^(?:hkey_local_machine|hklm)\\software\\(?:policies\\)?microsoft\\windows defender(?:\\|$)", key_lower):
         return None
     value = parse_defender_policy_value(match.group("value").strip())
     category = defender_policy_category(name, current_key, value)
@@ -232,6 +234,8 @@ def defender_policy_entry_from_preference_line(line: str) -> dict[str, object] |
 def parse_defender_policy_value(raw_value: str) -> object:
     value = raw_value.strip().rstrip(",")
     lower = value.lower()
+    if re.fullmatch(r"hex\(4\):\s*(?:[0-9a-f]{2},\s*){3}[0-9a-f]{2}", lower):
+        return int.from_bytes(bytes.fromhex(lower.partition(":")[2].replace(",", " ")), "little")
     if lower.startswith("dword:"):
         try:
             return int(lower.split(":", 1)[1], 16)
@@ -246,6 +250,10 @@ def defender_policy_category(name: str, key_path: str, value: object) -> str:
     lower_name = name.lower()
     lower_key = key_path.lower()
     truthy = value in {1, "1", "True", "true", "Enabled", "enabled"}
+    if value == "-":
+        return "value-deletion"
+    if lower_name in DEFENDER_EXCLUSION_NAMES and str(value).strip() in {"{}", "[]", ""}:
+        return "empty-list"
     if lower_name in DEFENDER_EXCLUSION_NAMES or "exclusions" in lower_key:
         return "exclusion"
     if lower_name in DEFENDER_PROTECTION_DISABLE_NAMES and truthy:

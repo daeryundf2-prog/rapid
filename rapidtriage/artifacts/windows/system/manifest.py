@@ -229,6 +229,10 @@ def system_manifest_semantics(artifact_family: str, details: Mapping[str, object
             "principal_count": int(details.get("principal_count") or 0),
             "hidden": bool(details.get("hidden")),
         }
+    if artifact_family == "defender" and "defender_policy_profile" in details:
+        policy = mapping_field(details, "defender_policy_profile")
+        return {key: policy.get(key) for key in ("policy_entry_count", "exclusion_entry_count",
+                                                 "disabled_protection_entry_count", "policy_entries")}
     if artifact_family == "defender":
         return {
             "entry_count": int(details.get("entry_count") or 0),
