@@ -838,3 +838,15 @@ class ExportRegressionTests(unittest.TestCase):
 
     def test_iso_chat_time(self):
         self.assertEqual(self.chat()[1]["timestamp"], "2025-06-15T16:00:00Z")
+
+    def test_teams_equal_instants(self):
+        from rapidtriage.artifacts.cloud.messages import teams_message_edited
+
+        self.assertFalse(
+            teams_message_edited(
+                {
+                    "createdDateTime": "2025-06-15T10:00:00+09:00",
+                    "lastModifiedDateTime": "2025-06-15T01:00:00Z",
+                }
+            )
+        )

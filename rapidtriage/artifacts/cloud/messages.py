@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+import datetime as dt
 from collections.abc import Mapping
 
 from .._shared import normalize_key, optional_text, sha256_text
@@ -113,7 +114,14 @@ def teams_message_edited(row: Mapping[str, object], order: DayMonthOrder | None 
     if any(normalize_key(key) == "lastediteddatetime" for key in row):
         return False
     modified = cloud_time_fields(first_value(row, ("lastModifiedDateTime", "modifiedDateTime")), order)["timestamp"]
-    return bool(modified) and modified != cloud_time_fields(first_value(row, ("createdDateTime",)), order)["timestamp"]
+    created = cloud_time_fields(first_value(row, ("createdDateTime",)), order)["timestamp"]
+    if not modified or modified == created:
+        return False
+    try:
+        left, right = dt.datetime.fromisoformat(modified), dt.datetime.fromisoformat(created)
+    except ValueError:
+        return True
+    return left != right
 
 
 def teams_message_review_profile(row: Mapping[str, object], *, source_path: str, order: DayMonthOrder | None = None) -> dict[str, object]:
