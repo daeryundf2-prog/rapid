@@ -416,3 +416,11 @@ class OutputTests(unittest.TestCase):
         feed = self.run / "feed.json"
         feed.write_text('["portal.test"]')
         self.assertEqual(self.indicators(ti_feeds=[feed])["summary"]["enriched_indicator_count"], 2)
+
+    def test_first_fall_back_minute_is_sixty_seconds(self):
+        from rapidtriage.api.app.row_conditions import parse_row_conditions
+
+        minute = "2025-11-02T01:59"
+        cond = parse_row_conditions(time_from=minute, time_to=minute, tz="America/New_York")
+        self.assertTrue(cond.matches({"timestamp": "2025-11-02T05:59:30Z"}, "timeline"))
+        self.assertFalse(cond.matches({"timestamp": "2025-11-02T06:30:00Z"}, "timeline"))
