@@ -177,7 +177,7 @@ describe("search collection columns", () => {
     };
     const hits = [
       archive,
-      ...["a.txt", "b.txt", "a.txt"].map((title, i) => ({
+      ...["a.txt", "b.txt", "a.txt", "c.md", "d", "한글", "a/b", "E", ".f", "g h"].map((title, i) => ({
         ...archive,
         artifact_type: "archive-entry",
         doc_id: i + 2,
@@ -186,7 +186,7 @@ describe("search collection columns", () => {
     ];
     const rows = hits.map((hit, i) => searchCollection.mapRow(hit, i, ctx));
     const again = hits.map((hit, i) => searchCollection.mapRow(hit, 20 - i, ctx));
-    expect(new Set(rows.map((row) => row.rowKey)).size).toBe(4);
+    expect(new Set(rows.map((row) => row.rowKey)).size).toBe(11);
     for (const row of rows) expect(row.ref).toEqual(rows[0]?.ref);
     expect(again.map((row) => row.rowKey)).toEqual(rows.map((row) => row.rowKey));
   });

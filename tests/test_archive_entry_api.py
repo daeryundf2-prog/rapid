@@ -141,6 +141,27 @@ class ArchiveEntryApiTests(unittest.TestCase):
         self.assertEqual(self.get("source-file", path, source_kind="file").content, b"loose file")
         self.assertEqual(self.get("source-file", path, source_kind="member").content, TEXT_BODY.encode())
         self.assertEqual(self.get("source-file", path).status_code, 409)
+        self.assertEqual(self.get("source-search", path, keyword="evidence").status_code, 409)
+        for kind, word in (("file", "loose"), ("member", "evidence")):
+            preview = self.get("source-preview", path, source_kind=kind).json()
+            self.assertEqual(preview["text"], "loose file" if kind == "file" else TEXT_BODY)
+            metadata = self.get("source-metadata", path, source_kind=kind, hash=True).json()
+            self.assertEqual(metadata["hashes"]["sha256"], sha256(loose) if kind == "file" else self.archive_hash)
+            result = self.get("source-search", path, source_kind=kind, keyword=word)
+            self.assertEqual(result.status_code, 200, result.text)
+            self.assertTrue(result.json()["matches"])
+
+    def test_each_member_is_searched_in_its_own_bytes(self) -> None:
+        with zipfile.ZipFile(self.root / "ten.zip", "w") as archive:
+            for number in range(10):
+                archive.writestr(f"{number}.txt", f"body-{number}")
+        for number in range(10):
+            with self.subTest(member=number):
+                path = f"ten.zip::{number}.txt"
+                result = self.get("source-search", path, keyword=f"body-{number}")
+                self.assertEqual(result.status_code, 200, result.text)
+                self.assertTrue(result.json()["matches"])
+                self.assertEqual(self.get("source-file", path).content, f"body-{number}".encode())
 
     def test_source_file_streams_the_member_and_honours_one_range(self) -> None:
         whole = self.get("source-file", self.entry("bin/blob.bin"))

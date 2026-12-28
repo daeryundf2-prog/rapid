@@ -34,50 +34,51 @@ class MboxMessage:
 
 
 class MboxReader:
-    """Messages of an mbox stream, one in memory at a time, each at most ``MBOX_MESSAGE_MAX_BYTES``.
+    """Split a stream once, retaining at most one bounded message at a time.
 
-    A message ends before a line ``From <text>``; the line break before that line belongs to neither
-    message, nor do blank lines right after it. Past ``message_limit`` messages the rest is only counted, so ``total`` is always the number
-    of messages in the part of the stream that could be read and ``read`` how many were handed out.
+    A separator consumes the preceding LF and any blank lines before the next header.
+    Count skipped and excess messages without buffering them. Downloads can select a
+    single ordinal and stop as soon as it is yielded.
     """
 
-    def __init__(self, handle: BinaryIO, *, message_limit: int) -> None:
+    def __init__(
+        self, handle: BinaryIO, *, message_limit: int | None, skip: int = 0, max_bytes: int | None = None
+    ) -> None:
         self._handle = handle
         self._limit = message_limit
+        self._skip = skip
+        self._max_bytes = MBOX_MESSAGE_MAX_BYTES if max_bytes is None else max_bytes
         self.total = 0
         self.read = 0
 
     def __iter__(self) -> Iterator[MboxMessage]:
-        kept: list[bytes] = []
-        kept_bytes = size = start = offset = 0
-        blank = True
+        kept = bytearray()
+        size = start = offset = 0
         line_start = True
         for line in iter(lambda: self._handle.readline(_LINE_READ_BYTES), b""):
             if line_start and mbox_separator(line):
-                if not blank:
-                    message = self._finish(kept, start, size - 1)
-                    if message is not None:
-                        yield message
-                kept, kept_bytes, size, blank = [], 0, 0, True
-                start = offset + len(line)
-            elif blank and not line.strip():
-                start = offset + len(line)
-            else:
-                blank = False
-                if self.read < self._limit and kept_bytes < MBOX_MESSAGE_MAX_BYTES:
-                    kept.append(line)
-                    kept_bytes += len(line)
+                if size:
+                    yield from self._finish(kept, start, size - 1)
+                kept.clear()
+                size = 0
+            elif size or line.strip():
+                if not size:
+                    start = offset
+                if self._selected() and len(kept) < self._max_bytes:
+                    kept.extend(line[: self._max_bytes - len(kept)])
                 size += len(line)
             offset += len(line)
             line_start = line.endswith(b"\n")
-        if not blank:
-            message = self._finish(kept, start, size)
-            if message is not None:
-                yield message
+        if size:
+            yield from self._finish(kept, start, size)
 
-    def _finish(self, kept: list[bytes], start: int, size: int) -> MboxMessage | None:
+    def _selected(self) -> bool:
+        return self.total >= self._skip and (self._limit is None or self.read < self._limit)
+
+    def _finish(self, kept: bytearray, start: int, size: int) -> Iterator[MboxMessage]:
+        selected = self._selected()
         self.total += 1
-        if self.read >= self._limit:
-            return None
-        self.read += 1
-        return MboxMessage(b"".join(kept)[: min(size, MBOX_MESSAGE_MAX_BYTES)], start, size)
+        if selected:
+            self.read += 1
+            del kept[size:]
+            yield MboxMessage(bytes(kept), start, size)

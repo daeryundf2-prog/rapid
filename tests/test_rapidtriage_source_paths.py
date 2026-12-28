@@ -26,7 +26,7 @@ class RapidTriageSourcePathTests(unittest.TestCase):
     def test_file_name_is_not_display_text(self) -> None:
         with tempfile.TemporaryDirectory() as tmp_dir:
             root = Path(tmp_dir).resolve()
-            for name in ("note", "note.txt", "신고.txt", ".private", "a b", "note.txt "):
+            for name in ("note", "note.txt", "신고.txt", ".private", "a b", "note.txt ", " note.txt", "n #1", "기록 2", "a.b.c", "a  b"):
                 with self.subTest(name=name):
                     self.assertEqual(resolve_source_path_in_roots(str(root / name), [root]), root / name)
 

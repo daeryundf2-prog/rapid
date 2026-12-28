@@ -189,11 +189,42 @@ class ReviewFindingTests(unittest.TestCase):
     def test_replies_follow_parents_across_more_than_one_generation(self) -> None:
         from rapidtriage.api.app.email.conversation import build_email_threads
 
-        for count in range(1, 7):
+        for count in range(1, 11):
             with self.subTest(count=count):
                 rows = [{"index": i, "message_id": f"<m{i}@example.test>", "in_reply_to": f"<m{i-1}@example.test>" if i > 1 else ""} for i in range(1, count + 1)]
                 threads = build_email_threads(rows[::-1])
                 self.assertEqual([sorted(thread["message_indices"]) for thread in threads], [list(range(1, count + 1))])
+
+    def test_blind_recipients_stay_with_the_message_that_recorded_them(self) -> None:
+        letters = [
+            message(subject="Report", sender=f"a{i}@example.test", to=f"b{i}@example.test",
+                    bcc=f"z{i}@example.test", message_id=f"<m{i}@example.test>",
+                    in_reply_to=f"<m{i-1}@example.test>" if i else "", body="Report")
+            for i in range(10)
+        ]
+        payload = self.preview_of(*letters)
+        thread, = payload["conversation_view"]["threads"]
+        self.assertEqual(set(thread["participants"]), {str(m[field]) for m in letters for field in ("From", "To", "Bcc")})
+        self.assertEqual(thread["bcc_participants"], [str(m["Bcc"]) for m in letters])
+        original = payload["email_conversation_manifest"]["messages"]
+        self.assertEqual([m["bcc"] for m in original], thread["bcc_participants"])
+        for i in (0, 1):
+            letters[i].replace_header("Bcc", f"z{1-i}@example.test")
+        changed = self.preview_of(*letters)["email_conversation_manifest"]["messages"]
+        self.assertNotEqual(original[0]["message_hash"], changed[0]["message_hash"])
+        self.assertEqual(original[2:], changed[2:])
+
+    def test_reciprocal_references_do_not_split_on_storage_order(self) -> None:
+        from rapidtriage.api.app.email.conversation import build_email_threads
+
+        rows = [
+            {"index": i, "message_id": f"<{name}@x>", "in_reply_to": f"<{parent}@x>"}
+            for i, (name, parent) in enumerate((("a", "b"), ("b", "a"), ("c", "a")), start=1)
+        ]
+        forward, = build_email_threads(rows)
+        reverse, = build_email_threads(rows[::-1])
+        self.assertEqual(forward["thread_id"], reverse["thread_id"])
+        self.assertEqual(sorted(forward["message_indices"]), [1, 2, 3])
 
     def test_reply_stored_before_original_still_runs_first_to_last(self) -> None:
         original = message(

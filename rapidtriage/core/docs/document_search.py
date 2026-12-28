@@ -350,8 +350,10 @@ def run_docs_search(
         candidate.title, candidate.item_kind = result.title, result.item_kind
         if candidate.size is None:
             candidate.size = result.item_size
-        if not candidate.modified_at and result.item_modified_at:
-            candidate.modified_at, candidate.modified_at_origin = result.item_modified_at, MAILBOX_ITEM_TIME_ORIGIN
+        # WHY: a listing with no modification time can supply delivery time even when the item has its actual modification time.
+        if result.item_modified_at or (not candidate.modified_at and result.item_delivered_at):
+            candidate.modified_at = result.item_modified_at or result.item_delivered_at
+            candidate.modified_at_origin = MAILBOX_ITEM_TIME_ORIGIN
         status_counts[result.status] += 1
         if result.method:
             method_counts[result.method] += 1

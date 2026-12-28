@@ -20,7 +20,7 @@ from urllib.parse import quote
 from fastapi import HTTPException
 from fastapi.responses import StreamingResponse
 
-from ....artifacts._mbox import mbox_separator
+from ....artifacts._mbox import MboxReader
 from ....core.archive_entry import ArchiveEntry, SourceFile, open_source
 from ....core.case_db.database import CaseDatabase
 from ....core.jobs import RunJob
@@ -131,24 +131,11 @@ def _numbered(mail: Mail, number: int) -> MailAttachment:
 
 
 def _mbox_message(handle: BinaryIO, wanted: int) -> bytes | None:
-    """The bytes of message ``wanted``, numbered as the mail view numbers them (a separator starts with ``From ``)."""
-    current, seen, kept = 0, False, bytearray()
-    for line in handle:
-        if mbox_separator(line):
-            if current == wanted:
-                break
-            seen = False
-            continue
-        if not seen:
-            if not line.strip():
-                continue
-            seen = True
-            current += 1
-        if current == wanted:
-            kept += line
-            if len(kept) > SAVED_MESSAGE_MAX_BYTES:
-                break
-    return bytes(kept) if current == wanted else None
+    """Read just the selected message, plus one byte to detect an oversized download."""
+    if wanted < 1:
+        return None
+    reader = MboxReader(handle, skip=wanted - 1, message_limit=1, max_bytes=SAVED_MESSAGE_MAX_BYTES + 1)
+    return next((message.raw for message in reader), None)
 
 
 def mailbox_attachment(container: Path, item_name: str, attachment_index: int, within: Sequence[int] = ()) -> AttachmentFile:

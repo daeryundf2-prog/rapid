@@ -183,13 +183,17 @@ def _recovered_files(stage: str, *_revision: int) -> tuple[Mapping[str, tuple[st
             for number, line in enumerate(lines, 1):
                 try:
                     row = json.loads(line)
-                except (UnicodeDecodeError, ValueError):
+                except (ValueError, RecursionError):
                     row = None
                 if not isinstance(row, dict):
                     issues.setdefault(log.name, []).append(number)
                     continue
-                copy = str(row.get("output_path") or row.get("listed_path") or "")
-                if copy.startswith(_DELETED_PREFIX) and row.get("source_path"):
+                copy = row.get("output_path") or row.get("listed_path") or ""
+                source = row.get("source_path")
+                if not isinstance(copy, str) or (source is not None and not isinstance(source, str)):
+                    issues.setdefault(log.name, []).append(number)
+                    continue
+                if copy.startswith(_DELETED_PREFIX) and source:
                     leaf = copy.removeprefix(_DELETED_PREFIX)
-                    found[normalize_relative_key(leaf)] = (leaf, str(row["source_path"]).strip("/"))
+                    found[normalize_relative_key(leaf)] = (leaf, source.strip("/"))
     return found, issues

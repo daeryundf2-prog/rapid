@@ -2,16 +2,17 @@
 
 from __future__ import annotations
 
-import email
 import html
+import io
 import re
 from collections.abc import Collection, Iterator, Mapping, Sequence
 from email.message import EmailMessage
 from pathlib import Path
 
+from ...artifacts._mbox import MboxReader
 from .. import collection_index
 from ..doc_text import decode_text_bytes, read_document_bytes
-from ..mail_decoding import MAIL_POLICY, parse_mail, part_content, unknown_charset
+from ..mail_decoding import parse_mail, part_content, unknown_charset
 from ..pst.mailbox import MAIL_KINDS
 from ..text_runs import ascii_runs, utf16le_runs
 from ..textnorm import locate_normalized
@@ -69,12 +70,9 @@ def iter_mail_messages(path: Path, kind: str) -> Iterator[EmailMessage]:
     if kind == "eml":
         yield parse_mail(data)[0]
         return
-    for chunk in re.split(rb"\n(?=From [^\n]+\n)", data):
-        if chunk.startswith(b"From "):
-            chunk = chunk.split(b"\n", 1)[1] if b"\n" in chunk else b""
-        if not chunk.strip():
-            continue
-        yield email.message_from_bytes(chunk, policy=MAIL_POLICY)
+    # The document has already passed the input size limit. Search every byte of every message.
+    for record in MboxReader(io.BytesIO(data), message_limit=None, max_bytes=len(data)):
+        yield parse_mail(record.raw)[0]
 
 
 def _extract_bounded_container_text(path: Path, *, scan_limit: int = BOUNDED_MAIL_CONTAINER_SCAN_LIMIT) -> str:

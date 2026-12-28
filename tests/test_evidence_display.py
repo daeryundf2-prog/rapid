@@ -93,6 +93,11 @@ def test_only_extraction_roots_treat_the_sweep_folder_as_deleted(tmp_path: Path)
     summary, root = image_run(tmp_path)
     image = EvidenceDisplay.for_run(summary)
     plain = EvidenceDisplay.for_run({"root": str(root)})
+    for n in range(10):
+        path = str(root / f"_deleted_mft/{n}-plan.txt")
+        assert plain.name(path) == f"{n}-plan.txt"
+        assert not plain.locate(path).recovered
+        assert image.locate(path).recovered
     for name in ("a.doc", "B.doc", "3.txt", "other/1-x", "photos/a.jpg"):
         assert not plain.locate(str(root / name)).recovered
     path = str(root / "_deleted_mft/99-x.txt")
@@ -139,6 +144,21 @@ def test_readable_recovery_paths_on_both_sides_of_a_damaged_line(tmp_path: Path,
     assert EvidenceDisplay.for_run(summary).show(str(root / "_deleted_mft/99-y")).replace("\\", "/") == f"kim.dd › /({folder})/y"
     if damaged:
         assert view["recovery_log_issues"] == {log.name: [3]}
+
+
+def test_damaged_log_values_do_not_invent_paths_or_hide_following_records(tmp_path: Path) -> None:
+    summary, root = image_run(tmp_path)
+    log = deleted_log_path(root.parent)
+    damaged = [
+        b'{"output_path":"_deleted_mft/1-x","source_path":["wrong"]}',
+        b"[" * 2000 + b"]" * 2000,
+        b"\xff",
+    ]
+    lines = [json.dumps({"output_path": f"_deleted_mft/{n}-x", "source_path": f"folder/{n}/x"}).encode() for n in range(10)]
+    log.write_bytes(b"\n".join(lines[:5] + damaged + lines[5:]))
+    view = EvidenceDisplay.for_run(summary).console_view()
+    assert view["recovered"] == {f"folder/{n}/": [f"{n}-x"] for n in range(10)}
+    assert view["recovery_log_issues"] == {log.name: [6, 7, 8]}
 
 
 def test_the_console_view_names_every_recovered_copy_once(tmp_path: Path) -> None:

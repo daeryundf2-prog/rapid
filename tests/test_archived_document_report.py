@@ -16,7 +16,7 @@ class DocumentReportTests(unittest.TestCase):
             archive = root / 'set.zip'
             with zipfile.ZipFile(archive, 'w') as z:
                 z.writestr('member.txt', b'm')
-            for name in ('a.txt', 'b.md', '한글.txt', 'two words.txt', '.note', 'set.zip::member.txt'):
+            for name in ('a.txt', 'b.md', '한글.txt', 'two words.txt', '.note', 'test.csv', '연구.md', '1.txt', 'A-B.rtf', 'readme', 'set.zip::member.txt'):
                 with self.subTest(name=name):
                     path = root / name
                     member = '::' in name

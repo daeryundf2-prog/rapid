@@ -87,14 +87,18 @@ class MailAttachmentParityTests(unittest.TestCase):
 
         with tempfile.TemporaryDirectory() as tmp:
             path = Path(tmp) / "mail.mbox"
-            for count in (0, 1, 2, 5, 20, 21):
+            for count in (0, 1, 2, 5, 19, 20, 21, 50, 51, 99, 100, 101):
                 names = [f"a{i}.pdf" for i in range(1, count + 1)]
                 parts = [(PDF % b"attachment").replace(b"c.pdf", name.encode()) for name in names]
                 path.write_bytes(b"From a\n" + HEAD + multipart(b"mixed", b"M", TEXT, *parts))
-                message = build_email_preview(path, ".mbox")["email"]["messages"][0]
+                preview = build_email_preview(path, ".mbox")["email"]
+                message = preview["messages"][0]
                 with self.subTest(count=count):
-                    self.assertEqual(message["attachment_count"], count)
-                    self.assertEqual([(a["index"], a["filename"]) for a in message["attachments"]], list(enumerate(names, 1)))
+                    self.assertEqual(len(preview["attachment_package_profile"]["links"]), min(count, 100))
+                    self.assertEqual(message["attachment_count"], min(count, 100))
+                    self.assertEqual(message.get("attachments_truncated", False), count > 100)
+                    self.assertEqual(message.get("attachment_total", message["attachment_count"]), count)
+                    self.assertEqual([(a["index"], a["filename"]) for a in message["attachments"]], list(enumerate(names[:100], 1)))
 
     def test_every_reader_lists_the_same_files(self) -> None:
         for name, (body, files, inline) in SHAPES.items():

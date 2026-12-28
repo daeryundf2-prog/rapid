@@ -36,6 +36,7 @@ from ...core.sqlite_wal import SqliteWalPreviewError, build_sqlite_wal_preview
 from .analyses import AnalysisRowRef, analysis_row_ref
 from .archive_entries import (
     LiteralFilePath,
+    MemberPath,
     ViewerPath,
     archive_entry_response,
     entry_in_memory,
@@ -602,7 +603,12 @@ def _register_metadata_routes(router: APIRouter, store: RunJobStore) -> None:
         row_ref: AnalysisRowRef = Depends(analysis_row_ref),
         hash: bool = False,
     ) -> dict[str, object]:
-        source_path = resolve_allowed_source_file(store, run_id, path, allow_directory=True, **row_ref)
+        if isinstance(path, MemberPath):
+            # Metadata and its hash describe the container, as in the viewer's fileApiPath.
+            member = resolve_allowed_source_target(store, run_id, path, **row_ref)
+            source_path = member.archive_path if isinstance(member, ArchiveEntry) else member
+        else:
+            source_path = resolve_allowed_source_file(store, run_id, path, allow_directory=True, **row_ref)
         payload = build_directory_metadata(source_path) if source_path.is_dir() else build_source_metadata(source_path, include_hashes=hash)
         payload.update(times_in_evidence(store, run_id, source_path, path) or {})
         if has_wall_clock({name: str(payload[name]) for name in ("created_at", "modified_at") if payload.get(name)}):

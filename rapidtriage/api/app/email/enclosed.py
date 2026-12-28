@@ -2,14 +2,13 @@
 
 from __future__ import annotations
 
-import email
 from collections.abc import Callable, Iterable, Iterator
 from dataclasses import dataclass
 from functools import partial
 from pathlib import PurePath
 
 from ....artifacts.email import attachment_payloads
-from ....core.mail_decoding import MAIL_POLICY
+from ....core.mail_decoding import parse_mail
 from ....core.pst.errors import PstError
 from ....core.pst.items import Attachment, StoredItem
 from ....core.pst.mail import to_message
@@ -38,7 +37,8 @@ def mail_attachments(mail: Mail, *, message_limit: int) -> list[MailAttachment |
     """In the numbering of the mail view. An embedded Outlook message is rebuilt with attachments up to ``message_limit``."""
     if isinstance(mail, StoredItem):
         return [found if isinstance(found, PstError) else stored_attachment(found, message_limit) for found in mail.attachments]
-    parts = attachment_payloads(email.message_from_bytes(mail, policy=MAIL_POLICY), raw=mail)
+    message, start = parse_mail(mail)
+    parts = attachment_payloads(message, raw=mail[start:], raw_offset=start)
     return [part_attachment(part.get_filename() or "", part.get_content_type(), payload) for part, payload, _provenance in parts]
 
 

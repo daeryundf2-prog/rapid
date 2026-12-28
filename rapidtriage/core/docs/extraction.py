@@ -397,6 +397,7 @@ def extract_redacted_text(
     max_archive_member_count: int = MAX_ZIP_TEXT_MEMBER_COUNT,
     max_pdf_stream_decompressed_bytes: int = MAX_PDF_STREAM_DECOMPRESSED_BYTES,
     include_layout: bool = False,
+    resolved: bool = False,
 ) -> tuple[str, bool]:
     """``(text, redacted)``: :func:`extract_text`, and whether masking changed it (the console says so)."""
     text, masked = _extract_text(
@@ -408,6 +409,7 @@ def extract_redacted_text(
         max_archive_member_count=max_archive_member_count,
         max_pdf_stream_decompressed_bytes=max_pdf_stream_decompressed_bytes,
         include_layout=include_layout,
+        resolved=resolved,
     )
     if masked:
         return text, True
@@ -425,12 +427,15 @@ def _extract_text(
     max_archive_member_count: int,
     max_pdf_stream_decompressed_bytes: int,
     include_layout: bool,
+    resolved: bool,
 ) -> tuple[str, bool]:
     """``(text, masked)``: ``masked`` when the extractor returned text it already redacted."""
     kind = SAME_FORMAT_KINDS.get(kind, kind)
-    if split_item_path(path) is not None:
-        return _extract_mailbox_item(path, max_input_bytes).text, False
-    path = _document_source(path, max_input_bytes)
+    # A viewer has already selected the bytes. A literal filename may itself contain "::".
+    if not resolved:
+        if split_item_path(path) is not None:
+            return _extract_mailbox_item(path, max_input_bytes).text, False
+        path = _document_source(path, max_input_bytes)
     if kind in OUTLOOK_FILE_KINDS:
         return _extract_msg_text(path, max_input_bytes=max_input_bytes).text, False
     if max_input_bytes > 0 and path.stat().st_size > max_input_bytes:

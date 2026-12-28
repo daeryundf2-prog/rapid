@@ -27,7 +27,7 @@ from .file_items import (
 from .mail_items import MAIL_PROPERTIES, RECOVERY_METHOD, is_mail_item, mail_index_rows
 from .property_store import IndexItem, IndexReadStatus, read_db_items, read_edb_items
 
-ROWS_PARSER_VERSION = "windows-search-index-rows-v4"
+ROWS_PARSER_VERSION = "windows-search-index-rows-v5"
 # WHY: the evidence itself lists a file it still holds, so those rows may not crowd out the missing files.
 PRESENT_FILE_LIMIT = 50_000
 _MAIL, _FILE, _PRESENT_FILE, _PAGE, _NOTE = "mail", "file", "present_file", "page", "note"
@@ -171,7 +171,7 @@ def search_index_notes(path: Path, summary: Mapping[str, object]) -> list[str]:
         if summary["presence_unknown_reason_ko"]:
             notes.append(f"{path.name}: 색인의 파일이 지금 증거에 있는지 확인하지 못함({summary['presence_unknown_reason_ko']})")
     if summary["other_outlook_items"]:
-        notes.append(f"{path.name}: 일정·연락처 등 메일이 아닌 Outlook 항목 {summary['other_outlook_items']:,}건은 행으로 만들지 않음")
+        notes.append(f"{path.name}: 일정·연락처 등 메일이 아닌 Outlook 항목 {summary['other_outlook_items']:,}건을 색인 항목으로 기록함")
     if skipped := summary["items_without_row"]:
         listed = ", ".join(f"{_STORE_KO.get(store, store)} {count:,}개" for store, count in skipped.items())
         notes.append(f"{path.name}: 행으로 만들지 않은 색인 항목: {listed}")

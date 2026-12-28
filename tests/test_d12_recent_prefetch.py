@@ -332,11 +332,16 @@ class RecentSiblingFolderTests(unittest.TestCase):
             "Downloads": "shell-shortcut",
             "Desktop": "shell-shortcut",
             "Documents/backup/Microsoft/Office/Recent": "shell-shortcut",
+            "Application Data/Microsoft/Office/Recent": "recent-shortcut",
+            "AppData/Local/Microsoft/Office/Recent": "shell-shortcut",
+            "AppData/Roaming/Microsoft/Office/Recent/saved": "shell-shortcut",
+            "Favorites": "shell-shortcut",
+            "Links": "shell-shortcut",
         }
         with tempfile.TemporaryDirectory() as tmp:
             home = Path(tmp).resolve() / "Users" / "sample"
             for folder in cases:
-                (home / folder).mkdir(parents=True)
+                (home / folder).mkdir(parents=True, exist_ok=True)
                 (home / folder / "a.LNK").write_bytes(network_lnk("data"))
             rows = list(WindowsRecentFilesProvider().collect(Path(tmp)))
             self.assertEqual({Path(r.path).parent.relative_to(home).as_posix(): r.artifact_type for r in rows}, cases)

@@ -272,6 +272,7 @@ def build_source_preview(run_id: str, source_path: Path, *, max_chars: int = 200
                 max_archive_member_bytes=DOCUMENT_PREVIEW_MAX_BYTES,
                 max_archive_total_bytes=DOCUMENT_PREVIEW_MAX_BYTES,
                 include_layout=True,
+                resolved=True,
             )
         except Exception as exc:
             payload["message"] = f"Text extraction failed: {exc}"

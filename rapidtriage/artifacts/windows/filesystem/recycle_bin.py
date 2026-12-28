@@ -102,17 +102,20 @@ class _DeletedFiles:
         self._recycled = recycled_files(volume)
         self._volume = volume
         self._members: dict[str, dict[tuple[int, tuple[str, ...]], tuple[str, RecycledFile]]] = {}
-        # WHY: the evidence log names a deleted file that a folder still lists twice; its copy in the deleted-file folder comes first.
+        # A flattened copy can be a folder member even when the top of its path was lost.
+        # A member named $R... must never double as a separate deletion's payload.
+        excluded: set[Path] = set()
         for file in self._recycled.values():
             sid, name, in_folder = file.bin_entry()
-            direct_bin = len(file.parts) >= 3 and file.parts[0].casefold() == "$recycle.bin" and file.parts[2] == name
-            if file.complete_path and (not direct_bin or in_folder):
-                if (paths := self._siblings.get(Path(file.output_path).name.partition("-")[2].casefold())):
-                    copy = volume / file.output_path
-                    if copy in paths:
-                        paths.remove(copy)
-            if in_folder and (not file.complete_path or direct_bin):
+            outside = file.complete_path and not (
+                len(file.parts) >= 3 and file.parts[0].casefold() == "$recycle.bin" and file.parts[2] == name
+            )
+            if in_folder or outside:
+                excluded.add(volume / file.output_path)
+            if in_folder and not outside:
                 self._members.setdefault(name.casefold(), {}).setdefault((file.record, file.parts), (sid, file))
+        if excluded:
+            self._siblings = {name: [path for path in paths if path not in excluded] for name, paths in self._siblings.items()}
 
     def sid_of(self, path: Path) -> str:
         """SID of the bin folder a file of the deleted-file folder was in, as far as its folders are still known."""

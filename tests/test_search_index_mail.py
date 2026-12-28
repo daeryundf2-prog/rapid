@@ -128,6 +128,52 @@ class PackedTextTests(unittest.TestCase):
 
 
 class SearchIndexMailTests(unittest.TestCase):
+    def test_missing_slots_in_author_and_delegate_lists_never_join_other_people(self) -> None:
+        for role in ("From", "Sender"):
+            for names, addresses in (
+                (["가", None, "다"], [None, "b@example.invalid", "c@example.invalid"]),
+                ("가\0\0다", "\0b@example.invalid\0c@example.invalid"),
+                ("가\0\0다".encode("utf-16-le"), "\0b@example.invalid\0c@example.invalid".encode("utf-16-le")),
+            ):
+                with self.subTest(role=role, names=names):
+                    props = {f"System_Message_{role}Name": names, f"System_Message_{role}Address": addresses}
+                    item = IndexItem(1, props, IndexReadStatus(), False, {"table": "mail"})
+                    rows, _ = mail_index_rows([item], {"source_path": "Windows.db"})
+                    self.assertEqual(rows[0].details[role.lower()], "가, b@example.invalid, 다 <c@example.invalid>")
+
+    def test_outlook_items_keep_their_own_source_even_when_the_url_repeats(self) -> None:
+        kinds = ["contact", "task", "note", "calendar", "Contact"] * 2
+        items = [
+            IndexItem(i, {"System_ItemUrl": f"{STORE}/A", "System_ItemName": f"entry {i}", "System_Kind": kind},
+                      IndexReadStatus(), False, {"table": "outlook", "work_id": i})
+            for i, kind in enumerate(kinds)
+        ]
+        rows, counts = mail_index_rows(items, {"source_path": "Windows.db"})
+        self.assertEqual(counts, {"mail_rows": 0, "attachment_rows": 0, "other_outlook_items": 10})
+        self.assertEqual([r.artifact_type for r in rows], ["windows-search-index-entry"] * 10)
+        for i, row in enumerate(rows):
+            self.assertEqual(row.details["title"], f"entry {i}")
+            self.assertEqual(row.details["source_locator"], {"table": "outlook", "work_id": i})
+
+    def test_indexed_attachment_keeps_its_own_fields_even_with_a_known_parent(self) -> None:
+        for n in range(10):
+            filename = f"계획 {n}.txt"
+            author = f"author{n}@example.invalid"
+            delegate = f"agent{n}@example.invalid"
+            values = mail(str(n), "Inbox", System_Message_FromAddress=author, System_Message_SenderAddress=delegate,
+                          System_Subject="parent", System_Message_AttachmentNames=f"{filename}\0{filename}\0")
+            part = mail(f"{n}/at=1:{filename}", "Inbox", System_Subject="part", System_Message_CcName="참조")
+            items = [IndexItem(i, props, IndexReadStatus(), False, {"table": "mail"}) for i, props in enumerate([values, part])]
+            with self.subTest(filename=filename):
+                rows, counts = mail_index_rows(items, {"source_path": "Windows.db"})
+                self.assertEqual(counts["attachment_rows"], 2)
+                message, stored, named = (r.details for r in rows)
+                self.assertEqual((message["from"], message["sender"]), (author, delegate))
+                self.assertEqual((stored["filename"], named["filename"]), (filename, filename))
+                self.assertEqual((stored["message_subject"], stored["attachment_subject"]), ("parent", "part"))
+                self.assertEqual(stored["attachment_cc"], "참조")
+                self.assertNotIn("attachment_subject", named)
+
     def test_attachment_names_cancel_independent_rows_one_for_one(self) -> None:
         for names, stored in [(0, 0), (1, 0), (0, 1), (1, 1), (2, 0), (2, 1), (1, 2)]:
             with self.subTest(names=names, stored=stored):
@@ -156,6 +202,7 @@ class SearchIndexMailTests(unittest.TestCase):
         rows, _, _ = collect("Windows.edb", index_image("SystemIndex_0A", "", "big", items))
         attached = [r.details for r in rows if r.artifact_type == "email-attachment"]
         self.assertEqual([(a["message_subject"], a["message_date"]) for a in attached[:5]], [(str(n), SENT.isoformat()) for n in range(5)])
+        self.assertEqual([a["attachment_subject"] for a in attached], ["own subject"] * 6)
         orphan = attached[5]
         self.assertEqual((orphan["message_subject"], orphan["message_date"]), ("", ""))
         self.assertEqual((orphan["attachment_subject"], orphan["attachment_delivery_time"]), ("own subject", RECEIVED.isoformat()))

@@ -17,6 +17,17 @@ from ..helpers import stable_payload_sha256
 from .messages import parsed_message_date
 
 
+def _thread_root(key: str, parents: Mapping[str, str | None]) -> str:
+    """Follow only unambiguous IDs. Use a stable key for a cycle, regardless of where we entered it."""
+    path: list[str] = []
+    while (parent := parents.get(key)) and parent != key:
+        if key in path:
+            return min(path[path.index(key):])
+        path.append(key)
+        key = parent
+    return key
+
+
 def build_email_threads(messages: list[dict[str, object]]) -> list[dict[str, object]]:
     keys = [email_thread_key(message) for message in messages]
     parents: dict[str, str | None] = {}
@@ -26,11 +37,7 @@ def build_email_threads(messages: list[dict[str, object]]) -> list[dict[str, obj
             parents[identifier] = key if identifier not in parents else None
     buckets: dict[str, list[dict[str, object]]] = {}
     for message, key in zip(messages, keys):
-        visited: set[str] = set()
-        while (parent := parents.get(key)) and parent != key and parent not in visited:
-            visited.add(key)
-            key = parent
-        buckets.setdefault(key, []).append(message)
+        buckets.setdefault(_thread_root(key, parents), []).append(message)
     threads = []
     # Mailbox order is storage order (a Sent folder exported first puts the reply before the
     # original); a conversation's first → last and its message order follow the parsed Date header.
@@ -43,19 +50,7 @@ def build_email_threads(messages: list[dict[str, object]]) -> list[dict[str, obj
                 "thread_id": hashlib.sha256(key.encode("utf-8", "surrogatepass")).hexdigest()[:16],
                 "subject": root.get("subject") or "(no subject)",
                 "message_count": len(rows),
-                "participants": sorted(
-                    {
-                        value
-                        for row in rows
-                        for value in (
-                            str(row.get("from") or ""),
-                            str(row.get("to") or ""),
-                            str(row.get("cc") or ""),
-                            str(row.get("bcc") or ""),
-                        )
-                        if value
-                    }
-                )[:20],
+                "participants": sorted({str(row[k]) for row in rows for k in ("from", "to", "cc", "bcc") if row.get(k)}),
                 **({"bcc_participants": blind} if blind else {}),
                 "message_indices": [int(row["index"]) for row in rows if isinstance(row.get("index"), int)],
                 "first_date": rows[0].get("date") or "",
@@ -142,6 +137,7 @@ def build_email_conversation_manifest(
             "from": str(message.get("from") or ""),
             "to": str(message.get("to") or ""),
             "cc": str(message.get("cc") or ""),
+            **({"bcc": str(message["bcc"])} if message.get("bcc") else {}),
             "date": str(message.get("date") or ""),
             "message_id": str(message.get("message_id") or ""),
             "in_reply_to": str(message.get("in_reply_to") or ""),
