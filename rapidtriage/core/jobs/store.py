@@ -547,8 +547,7 @@ class RunJobStore:
             future = self._futures.get(run_id)
             if self._jobs[run_id].status in ACTIVE_JOB_STATUSES or (future is not None and not future.done()):
                 raise RunControlConflict(REMOVE_ACTIVE_MESSAGE)
-            job = self._jobs.pop(run_id)
-            self._futures.pop(run_id, None)
+            job = self._jobs[run_id]
             output_dir = job.output_dir()
             record = {
                 "run_id": run_id,
@@ -561,7 +560,13 @@ class RunJobStore:
             }
             # The record is on disk before the run leaves runs.json.
             self._append_jsonl_locked(self.removed_runs_log_path, self._removed, [record])
-            self._write_state_locked()
+            del self._jobs[run_id]
+            try:
+                self._write_state_locked()
+            except BaseException:
+                self._jobs[run_id] = job
+                raise
+            self._futures.pop(run_id, None)
         _invalidate_summary_outputs(job.summary)
 
     def removed_runs(self) -> builtins.list[dict[str, object]]:

@@ -43,3 +43,18 @@ def test_reimport_uses_latest_plan_in_utc_even_when_outcome_repeats(tmp_path):
         progress.write_text(json.dumps(dict(status="failed", plan=dict(started_at=stamp, outcome="failed"))))
         job = store.import_completed_run(tmp_path)
         assert job.summary["plan"]["started_at"] == expected
+
+
+@pytest.mark.parametrize("failure", ["append_jsonl", "write_text_atomic"])
+def test_failed_removal_keeps_the_job_and_completion_future(tmp_path, failure):
+    state = tmp_path / "runs.json"
+    store = RunJobStore(state_path=state)
+    with patch("rapidtriage.core.jobs.store.execute_run_request", return_value={"output_dir": str(tmp_path)}):
+        job = store.submit(RunRequest(str(tmp_path), "fraud", str(tmp_path)))
+        future = store.completion_future(job.run_id)
+        future.result(timeout=5)
+    with patch(f"rapidtriage.core.jobs.store.{failure}", side_effect=OSError("full")), pytest.raises(OSError):
+        store.remove(job.run_id)
+    assert store.get(job.run_id) is job
+    assert store.completion_future(job.run_id) is future
+    assert RunJobStore(state_path=state).get(job.run_id).status == job.status
