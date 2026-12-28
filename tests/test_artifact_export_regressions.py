@@ -977,3 +977,20 @@ class ExportRegressionTests(unittest.TestCase):
         )
         self.assertEqual(row["usb_device"]["friendly_name"], "Blue Drive")
         self.assertIn("friendlyname", row["values"])
+
+    def test_network_drive_values(self):
+        from rapidtriage.artifacts.windows.registry.user_activity import (
+            decode_user_activity_values,
+        )
+
+        row = decode_user_activity_values(
+            r"HKEY_CURRENT_USER\Network\Z",
+            {
+                "RemotePath": r'"\\\\srv\\family"',
+                "ProviderName": '"Microsoft Windows Network"',
+            },
+        )
+        self.assertEqual(
+            row["ProviderName"]["activity_value"], "Microsoft Windows Network"
+        )
+        self.assertEqual(row["RemotePath"]["activity_value"], r"\\srv\family")
