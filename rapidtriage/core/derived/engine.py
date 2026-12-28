@@ -87,7 +87,7 @@ from ..triage_rules.engine import (
     coverage_block,
 )
 from .map_urls import maybe_map_url, parse_map_url
-from .normalize import clean, credential_record, normalize
+from .normalize import MAX_VALUE_CHARS, clean, credential_record, normalize
 from .url_classes import UrlClasses, load_url_classes
 
 SUMMARY_FILE_NAME = "summary.json"
@@ -289,14 +289,14 @@ class DerivedCollector:
         moment: dt.datetime | None,
         details: Mapping[str, object],
     ) -> bool:
-        text = clean(raw)
+        text = clean(raw, max_chars=None)
         if text is None:
             return False
         extra: dict[str, object] | None = None
         if table == "credentials":
             # Hash and length over the full value (``clean`` cuts display text to 2,048 chars).
             record = credential_record(
-                clean(raw, max_chars=None) or text,
+                text,
                 sha256=_sibling(details, field, "sha256"),
                 length=_sibling(details, field, "length"),
             )
@@ -308,7 +308,7 @@ class DerivedCollector:
             if not normalized:
                 return False
             key = normalized
-            shown = normalized if table == "urls" else text
+            shown = (normalized if table == "urls" else text)[:MAX_VALUE_CHARS]
         state = self.tables[table]
         entry = state.entries.get(key)
         if entry is None:
