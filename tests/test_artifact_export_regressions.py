@@ -766,3 +766,6 @@ class ExportRegressionTests(unittest.TestCase):
                 223099200,
             )
             self.assertIn("WKST=" + day, read_recurrence(raw).rule)
+
+    def test_pdf_page_tree(self):
+        self.assertEqual(self.pdf("(final) Tj", order="7 0 R 3 0 R"), "next\nfinal")

@@ -400,7 +400,10 @@ class _PdfDocument:
         return bool(re.search(rb"/Encrypt\s+(\d+\s+\d+\s+R|<<)", self.data))
 
     def pages(self) -> list[_PdfObject]:
-        return [obj for obj in self.objects.values() if _PDF_PAGE_RE.search(obj.dictionary)]
+        ordered = self._listed_pages()
+        seen = {id(page) for page in ordered}
+        # Retain residual pages after the live tree for the existing recovery warning.
+        return ordered + [obj for obj in self.objects.values() if id(obj) not in seen and _PDF_PAGE_RE.search(obj.dictionary)]
 
     def _page_tree_root(self) -> int | None:
         roots = re.findall(rb"/Root\s+(\d+)\s+\d+\s+R", self.data)
@@ -416,8 +419,8 @@ class _PdfDocument:
         root = self.get(self._page_tree_root())
         return root is not None and b"/Kids" in root.dictionary and not self._kids(root)
 
-    def removed_pages(self) -> list[_PdfObject]:
-        """Pages the current page tree (7.7.3) does not list, such as pages deleted by an incremental update.
+    def _listed_pages(self) -> list[_PdfObject]:
+        """Pages in the current page tree (7.7.3), in Kids order.
 
         Empty when the tree cannot be followed to every one of its kids."""
         pending = [self._page_tree_root()]
@@ -434,7 +437,11 @@ class _PdfDocument:
             if _PDF_PAGE_RE.search(node.dictionary):
                 kept.append(node)
                 continue
-            pending.extend(self._kids(node))
+            pending.extend(reversed(self._kids(node)))
+        return kept
+
+    def removed_pages(self) -> list[_PdfObject]:
+        kept = self._listed_pages()
         current = {id(page) for page in kept}
         return [page for page in self.pages() if id(page) not in current] if kept else []
 
