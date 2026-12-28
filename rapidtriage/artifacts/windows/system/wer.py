@@ -35,7 +35,7 @@ def collect_wer_reports(root: Path) -> Iterable[ArtifactRecord]:
         candidates.extend(path for path in iter_evidence_paths(programdata, "Report.wer") if path.is_file())
     users = root / "Users"
     if users.is_dir():
-        candidates.extend(path for path in iter_evidence_paths(users, "Report.wer") if path.is_file() and "WER" in str(path))
+        candidates.extend(path for path in iter_evidence_paths(users, "Report.wer") if path.is_file() and "wer" in {part.casefold() for part in path.relative_to(users).parts[1:-1]})
     for path in sorted(set(candidates), key=lambda item: str(item).lower()):
         try:
             fields = parse_key_value_file(path, limit=None)
@@ -50,7 +50,7 @@ def collect_wer_reports(root: Path) -> Iterable[ArtifactRecord]:
                 details=with_system_deep_parser_manifest("wer", {
                     **source_details(path, "wer"),
                     "event_type": fields.get("EventType", ""),
-                    "application": fields.get("AppName", fields.get("FriendlyEventName", "")),
+                    "application": normalized["application_name"],
                     "module": fields.get("FaultModuleName", ""),
                     "bucket": fields.get("Bucket", fields.get("Response.BucketId", "")),
                     **normalized,
@@ -98,12 +98,12 @@ def normalized_wer_report(
     path: Path, fields: dict[str, str], source_hashes: Mapping[str, object], *, root: Path
 ) -> dict[str, object]:
     signature = wer_signature_fields(fields)
-    app_name = first_field(fields, "AppName", "ApplicationName") or signature.get("application_name", "") or first_field(fields, "FriendlyEventName")
+    app_name = first_field(fields, "AppName", "ApplicationName") or signature.get("application_name", "")
     module_name = first_field(fields, "FaultModuleName", "FaultingModule") or signature.get("fault_module_name", "")
     exception_code = first_field(fields, "ExceptionCode", "Exception Code") or signature.get("exception_code", "")
     event_time_raw = first_field(fields, "EventTime", "ReportTime")
     event_time = wer_time_to_iso(event_time_raw)
-    report_id = first_field(fields, "ReportIdentifier", "ReportId", "CabId") or path.parent.name
+    report_id = first_field(fields, "ReportIdentifier", "ReportId")
     bucket = first_field(fields, "Bucket", "Response.BucketId", "BucketId")
     validation_checks = {
         "has_event_type": bool(first_field(fields, "EventType")),
@@ -125,7 +125,9 @@ def normalized_wer_report(
         "report_id": report_id,
         "report_store": wer_report_store(path, root),
         "application_name": app_name,
-        "application_path": first_field(fields, "ApplicationPath", "AppPath", "TargetAppId"),
+        "application_path": first_field(fields, "ApplicationPath", "AppPath"),
+        "target_app_id": first_field(fields, "TargetAppId"),
+        "cab_id": first_field(fields, "CabId"),
         "fault_module_name": module_name,
         "fault_module_path": first_field(fields, "FaultModulePath", "ModulePath"),
         "exception_code": exception_code,
@@ -190,8 +192,8 @@ def wer_problem_signature(fields: dict[str, str]) -> list[dict[str, str]]:
 
 def wer_report_store(path: Path, root: Path) -> str:
     lowered = [part.lower() for part in path.relative_to(root).parts]
-    for store in ("reportarchive", "reportqueue", "reporttemp"):
-        if store in lowered:
+    for i, store in enumerate(lowered):
+        if i and lowered[i-1] == "wer" and store in {"reportarchive", "reportqueue", "reporttemp"}:
             return store
     if "users" in lowered:
         return "user-wer"
