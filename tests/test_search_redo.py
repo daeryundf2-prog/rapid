@@ -323,3 +323,15 @@ class OutputTests(unittest.TestCase):
         self.build()
         self.assertEqual(self.query("budgetmemo archive:true")["page"]["total"], 1)
         self.assertEqual(self.query("budgetmemo archive:false")["page"]["total"], 0)
+
+    def event_data(self, **fields):
+        from tests.search_index_fixture import write_kind
+
+        row = dict(artifact_type="eventlog-event", details=dict(event_id=4104, event_data=fields))
+        self.outputs["artifacts_eventlog"] = str(write_kind(self.run, "eventlog", [row]))
+        self.build()
+
+    def test_multiline_exact_pair(self):
+        self.event_data(ScriptBlockText="print(1)\nprint(2)")
+        self.assertFalse(self.query('data.ScriptBlockText:"print(1)"')["rows"])
+        self.assertTrue(self.query('data.ScriptBlockText:"print(1)\nprint(2)"')["rows"])
