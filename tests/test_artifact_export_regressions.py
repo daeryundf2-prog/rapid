@@ -778,3 +778,11 @@ class ExportRegressionTests(unittest.TestCase):
             ),
             "ZBC\nnext",
         )
+
+    def test_short_utf16(self):
+        from rapidtriage.core.doc_text import detect_and_decode_text
+
+        for codec in ("utf-16-le", "utf-16-be"):
+            self.assertEqual(
+                detect_and_decode_text("Meet 10".encode(codec)), ("Meet 10", codec)
+            )
