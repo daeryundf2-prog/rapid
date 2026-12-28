@@ -3,7 +3,12 @@ import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import type { ReviewMapMark } from "../../api/caseDb";
 import type { CollectionQuery } from "../../contracts/collection";
 import { useAppStore } from "../../state/store";
-import { betweenReviewWrites, trackReviewWrite } from "../review/markVersions";
+import {
+  betweenReviewWrites,
+  currentVersion,
+  rememberReviewMarks,
+  trackReviewWrite,
+} from "../review/markVersions";
 import { COLLECTIONS } from "./columns";
 import { DataGrid } from "./DataGrid";
 import { reviewLocatorTarget, reviewTargetOf } from "./reviewActions";
@@ -278,4 +283,25 @@ it("keeps board DB identity separate from its source locator and bookmark file",
     kind: "browser",
     locator: "/artifacts/4",
   });
+});
+
+it("links a document result to both visible and hidden candidate versions", () => {
+  const m = mark({
+    collection: "docs",
+    target_type: "indexed_document",
+    locator: "/candidates/7",
+    results_locator: "/results/0",
+    note: "memo",
+    tags: ["work"],
+    version: 3,
+  });
+  const result = COLLECTIONS.docs.mapRow({ path: "x" }, 0, { ref: { id: "docs" } });
+  expect(overlayReview(result, buildReviewMap([m], true))).toMatchObject({
+    reviewStatus: "relevant",
+    tags: ["work"],
+    fields: { note: "memo", markVersion: 3 },
+  });
+  expect(overlayReview(result, buildReviewMap([], true, [m])).fields.markVersion).toBe(3);
+  rememberReviewMarks("aliases", [m], false);
+  expect(currentVersion("aliases", { locator: "docs||/results/0" })).toBe(3);
 });

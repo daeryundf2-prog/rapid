@@ -24,6 +24,15 @@ export function reviewKey(collection: string, kind: string, locator: string): st
   return `${collection}|${collection === "artifacts" || collection === "analysis" ? kind : ""}|${locator}`;
 }
 
+/** A matched document has two addresses for the same stored mark. */
+export function markKeys(mark: MarkVersionEntry): string[] {
+  const { collection, kind, locator, results_locator } = mark;
+  if (!collection || !locator) return [];
+  const keys = [reviewKey(collection, kind, locator)];
+  if (collection === "docs" && results_locator) keys.push(reviewKey(collection, kind, results_locator));
+  return keys;
+}
+
 interface RunMarks {
   /** Newest known version by `target_type:target_id`. */
   versions: Map<string, number>;
@@ -117,8 +126,7 @@ export function rememberReviewMarks(
   for (const mark of marks) {
     const target = `${mark.target_type}:${mark.target_id}`;
     listed.add(target);
-    if (mark.collection && mark.locator)
-      state.links.set(reviewKey(mark.collection, mark.kind, mark.locator), target);
+    for (const key of markKeys(mark)) state.links.set(key, target);
     if (typeof mark.version === "number" && !newer(target)) state.versions.set(target, mark.version);
   }
   state.complete = !truncated;

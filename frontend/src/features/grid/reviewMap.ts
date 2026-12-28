@@ -14,6 +14,7 @@ import type { GridRow } from "../../contracts/collection";
 import { useAppStore } from "../../state/store";
 import {
   betweenReviewWrites,
+  markKeys,
   markWriteSeq,
   rememberReviewMarks,
   reviewKey,
@@ -51,12 +52,12 @@ export function buildReviewMap(
 ): ReviewMap {
   const map = new Map<string, ReviewMapMark>();
   for (const mark of marks) {
-    if (mark.collection && mark.locator) map.set(reviewKey(mark.collection, mark.kind, mark.locator), mark);
+    for (const key of markKeys(mark)) map.set(key, mark);
   }
   const versions = new Map<string, number>();
   for (const entry of hidden) {
-    if (entry.collection && entry.locator && typeof entry.version === "number")
-      versions.set(reviewKey(entry.collection, entry.kind, entry.locator), entry.version);
+    if (typeof entry.version === "number")
+      for (const key of markKeys(entry)) versions.set(key, entry.version);
   }
   if (complete) completeMaps.add(map);
   if (versions.size) hiddenVersions.set(map, versions);
