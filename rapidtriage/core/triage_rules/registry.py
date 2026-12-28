@@ -152,7 +152,7 @@ class UsbSerialCross(Rule):
 
     def __init__(self, params=None) -> None:
         super().__init__(params)
-        self.devices: list[tuple[RowRef, str, set[str], str]] = []
+        self.devices: list[tuple[RowRef, str, set[str], str, object]] = []
         self.mounted_serials: dict[str, list[str]] = {}
         self.mounted_guids: dict[str, list[str]] = {}
 
@@ -171,12 +171,12 @@ class UsbSerialCross(Rule):
         serial = normalize_serial(row.get("serial_number", "serial", "usb_serial_number"))
         guids = {str(item).lower() for item in as_list(row.get("volume_guids", "volume_guid")) if item}
         if serial or guids:
-            self.devices.append((row.ref, serial, guids, row.text("friendly_name", "product")))
+            self.devices.append((row.ref, serial, guids, row.text("friendly_name", "product"), row.get("drive_letters")))
         return None
 
     def finalize(self, ctx: FlagContext) -> Iterator[tuple[RowRef, RuleResult]]:
-        for ref, serial, guids, name in self.devices:
-            mounts = list(self.mounted_serials.get(serial, [])) if serial else []
+        for ref, serial, guids, name, letters in self.devices:
+            mounts = list(letters) if isinstance(letters, list) else list(self.mounted_serials.get(serial, []))
             matched_guids = sorted(guid for guid in guids if guid in self.mounted_guids)
             for guid in matched_guids:
                 mounts.extend(self.mounted_guids[guid])

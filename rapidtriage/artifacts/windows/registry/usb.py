@@ -54,8 +54,9 @@ def usb_device_property_times(hive: NativeRegistryHive, instance: NativeRegistry
             for value in hive.values(holder):
                 raw = hive.value_bytes(value)
                 if len(raw) == 8:
-                    times[field] = filetime_to_iso_ticks(int.from_bytes(raw, "little"))
-                    break
+                    if stamp := filetime_to_iso_ticks(int.from_bytes(raw, "little")):
+                        times[field] = stamp
+                        break
             if field in times:
                 break
     return times
@@ -130,9 +131,9 @@ def match_usbstor_to_usb(
             if container_lower
             else []
         )
-        if len({(entry["vid"], entry["pid"]) for entry in candidates}) == 1:
-            return (same_container or candidates)[0], method
-        if same_container and len({(entry["vid"], entry["pid"]) for entry in same_container}) == 1:
+        if len(candidates) == 1:
+            return candidates[0], method
+        if len(same_container) == 1:
             return same_container[0], f"{method}+container-id"
         return None
 
@@ -161,7 +162,7 @@ def match_usbstor_to_usb(
         # identifiers disagree, so neither side is picked and both candidate
         # sets are kept.
         return {}, "conflict-serial-vs-container-id", ambiguous + [item for item in candidates if item not in ambiguous]
-    if candidates and len({(entry["vid"], entry["pid"]) for entry in candidates}) == 1:
+    if len(candidates) == 1:
         usbstor_first = sorted(candidates, key=lambda entry: entry.get("usb_service", "").lower() != "usbstor")
         return usbstor_first[0], "container-id", []
     if ambiguous:
