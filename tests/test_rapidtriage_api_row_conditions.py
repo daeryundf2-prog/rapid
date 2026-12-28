@@ -838,7 +838,11 @@ class RowConditionUnitTests(unittest.TestCase):
         self.assertEqual(row_content_types({"artifact_type": "file", "path": r"C:\x\a.pdf", "details": {}}, "artifacts"), {"document"})
         self.assertEqual(row_content_types({"artifact_type": "email-attachment", "path": r"C:\x\a.zip", "details": {}}, "artifacts"), {"archive", "mail"})
         self.assertEqual(row_content_types({"artifact_type": "recent-shortcut", "path": r"C:\x\a.lnk", "details": {"target_path": r"C:\a.mp3"}}, "artifacts"), {"audio"})
-        # Timeline rows never fall back to their own path.
+        for source in ("files", "docs"):
+            self.assertEqual(row_content_types({"source": source, "path": "work.PDF"}, "timeline"), {"document"})
+            self.assertEqual(row_content_types({"source": source, "path": "work", "details": {"extension": ".JPG"}}, "timeline"), {"image"})
+        self.assertEqual(row_content_types({"source": "artifacts", "path": "places.sqlite"}, "timeline"), set())
+        # Without a known file source, the event path may name a container.
         self.assertEqual(row_content_types({"path": r"C:\x\a.pdf", "details": {"artifact_type": "file"}}, "timeline"), set())
 
     def test_row_reading_falls_through_and_resolves_ntfs(self) -> None:
