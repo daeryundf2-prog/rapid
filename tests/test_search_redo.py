@@ -131,3 +131,22 @@ class OutputTests(unittest.TestCase):
         for source in ("files", "docs"):
             self.assertIn("document", row_content_types({"source": source, "path": "a.pdf"}, "timeline"))
         self.assertNotIn("document", row_content_types({"source": "artifacts", "path": "a.pdf"}, "timeline"))
+
+    def flags(self, kind, rows):
+        import json
+
+        from rapidtriage.core.triage_rules.engine import TriageInputs, run_triage_flags
+
+        path = self.run / (kind + ".jsonl")
+        path.write_text("".join((json.dumps(r) if r else "{") + "\n" for r in rows))
+        output = self.save(kind, records_path=str(path), record_count=len(rows))
+        result = run_triage_flags(TriageInputs(self.run, {kind: output}), self.run / "flags", source_label="synthetic")
+        self.assertFalse(result["rule_errors"])
+        return result
+
+    def test_bad_middle_row_does_not_hide_last_record_or_gap(self):
+        message = {"artifact_type": "mobile-message", "details": {"deleted_state": "deleted"}}
+        result = self.flags("mobile-export", [message, None, message])
+        self.assertFalse(result["coverage"]["complete"])
+        self.assertEqual(result["coverage"]["sources"]["mobile-export"]["unread"], 1)
+        self.assertEqual(result["by_rule"]["mobile.deleted_calls_sms"], 2)

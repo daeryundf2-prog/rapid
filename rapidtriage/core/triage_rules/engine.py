@@ -105,7 +105,7 @@ class RowSource:
     kind: str
     collection: str
     source_kind: str
-    rows: Callable[[], Iterable[tuple[int, Mapping[str, object]]]]
+    rows: Callable[[], Iterable[tuple[int, Mapping[str, object] | None]]]
     total: int | None = None
     types: frozenset[str] | None = None
 
@@ -433,7 +433,7 @@ def _row_sources(inputs: TriageInputs, files: FilesOutput, load_errors: dict[str
             )
     for analysis_id, analysis_kind, rows_path, row_count in inputs.analyses:
         def analysis_rows(rows_path: Path = rows_path, row_count: int = row_count):
-            return ((index, row) for index, row in iter_jsonl_rows(rows_path, limit=row_count) if row is not None)
+            return iter_jsonl_rows(rows_path, limit=row_count)
 
         sources.append(RowSource(f"analysis:{analysis_id}", "analysis", analysis_kind, analysis_rows, row_count))
     return sources
@@ -569,15 +569,19 @@ def run_triage_flags(
         progress.begin(source.kind, position, len(sources))
         cache: dict[tuple[str, str], list[Rule]] = {}
         count = 0
+        unread = 0
         reached = 0
         failed = False
         try:
             for index, row in source.rows():
-                count += 1
                 reached = max(reached, index + 1)
-                if count % CANCEL_CHECK_EVERY == 0:
+                if reached % CANCEL_CHECK_EVERY == 0:
                     progress.check_cancel()
                     progress.rows(source.kind, count)
+                if row is None:
+                    unread += 1
+                    continue
+                count += 1
                 view = RowView(
                     kind=source.kind,
                     collection=source.collection,
@@ -612,7 +616,7 @@ def run_triage_flags(
             failed = True
             errors.setdefault(f"source:{source.kind}", {"count": 1, "message": f"읽기 실패: {exc}"[:300]})
         scanned[source.kind] = count
-        coverage[source.kind] = {"expected": source.total, "reached": reached, "error": failed}
+        coverage[source.kind] = {"expected": source.total, "reached": reached, "error": failed, **({"unread": unread} if unread else {})}
         progress.rows(source.kind, count)
     progress.check_cancel()
     for rule in rules:
@@ -677,12 +681,12 @@ def rules_not_evaluated(
 
 
 def coverage_block(coverage: Mapping[str, Mapping[str, object]]) -> dict[str, object]:
-    """``{complete, incomplete: [kind], sources: {kind: {expected, reached, error}}}``: a source is incomplete
-    when it failed to load or read, or fewer records were reached than its ``record_count``."""
+    """Count parse gaps even when the last record reached the declared record count."""
     incomplete = sorted(
         kind
         for kind, entry in coverage.items()
         if entry.get("error")
+        or entry.get("unread")
         or (isinstance(entry.get("expected"), int) and int(entry.get("reached") or 0) < int(entry["expected"]))
     )
     return {"complete": not incomplete, "incomplete": incomplete, "sources": {kind: dict(entry) for kind, entry in sorted(coverage.items())}}
