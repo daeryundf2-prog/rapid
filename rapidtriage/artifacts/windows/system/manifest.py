@@ -509,7 +509,15 @@ def source_line_references(
         value = str(citation.get("value") or "").strip()
         if len(value) < 4:
             continue
-        line_number, line_text = first_line_containing(lines, value)
+        if citation.get("field") in {"command_line", "executable_name"}:
+            candidates = [(i, line) for i, line in enumerate(lines, 1)
+                          if re.search(r"<(?:[\w.-]+:)?Command(?:\s[^>]*)?>", line)
+                          and value.casefold() in line.casefold()]
+            if len(candidates) != 1:
+                continue
+            line_number, line_text = candidates[0]
+        else:
+            line_number, line_text = first_line_containing(lines, value)
         if not line_number:
             continue
         key = (str(citation.get("field") or ""), line_number)
