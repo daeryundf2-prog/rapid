@@ -159,6 +159,24 @@ def _apply_skype_transfer(candidate: Candidate, record: Mapping[str, object], ow
         candidate.fields.update({"timestamp": start_iso, "timestamp_source": "field:starttime"})
 
 
+def _viber_id(value: object) -> str:
+    return str(value) if value is not None and str(value).strip() else ""
+
+
+def _unique_viber_rows(rows: list[dict[str, object]], column: str) -> dict[str, dict[str, object] | None]:
+    """An absent ID cannot join. A repeated one remains in the index as ambiguous."""
+    index: dict[str, dict[str, object] | None] = {}
+    for row in rows:
+        key = _viber_id(row.get(column))
+        if key:
+            index[key] = None if key in index else row
+    return index
+
+
+def _viber_contact_name(row: Mapping[str, object]) -> str:
+    return str(row.get("name") or row.get("clientname") or "").strip() or str(row.get("number") or "").strip()
+
+
 def _viber_store(run: AppRun, path: Path, connection: sqlite3.Connection, lowered: Mapping[str, str],
                  provenance: Mapping[str, object]) -> bool:
     """Viber PC ``viber.db``: ``Events`` (time, direction, contact, chat) joined with ``Messages`` (body, payload).
@@ -171,53 +189,48 @@ def _viber_store(run: AppRun, path: Path, connection: sqlite3.Connection, lowere
     owner = path.parent.name  # ViberPC\<phone number>\viber.db
     run.owner = owner
     snapshot = provenance.get("profile_version", "")
-    contacts: dict[str, str] = {}
+    contacts: dict[str, dict[str, object] | None] = {}
     if "contact" in lowered:
         table = lowered["contact"]
-        for index, row in enumerate(_lowered_rows(run, connection, table, ("ContactID", "Name", "ClientName", "Number"))):
-            name = str(row.get("name") or row.get("clientname") or "").strip()
+        rows = _lowered_rows(run, connection, table, ("ContactID", "Name", "ClientName", "Number"))
+        contacts = _unique_viber_rows(rows, "contactid")
+        for index, row in enumerate(rows):
+            name = _viber_contact_name(row)
             number = str(row.get("number") or "").strip()
-            contacts[str(row.get("contactid"))] = name or number
-            if not (name or number):
+            if not name:
                 continue
-            fields = {"contact_name": name or number, "display_name": name or number, "contact_id": number or str(row.get("contactid")),
-                      "email": "", "phone": number, "account": number or str(row.get("contactid"))}
+            fields = {"contact_name": name, "display_name": name, "contact_id": number or _viber_id(row.get("contactid")),
+                      "email": "", "phone": number, "account": number or _viber_id(row.get("contactid"))}
             run.emit(Candidate("chat-contact", fields), path, "sqlite", recovery_method="sqlite-table", offset=None,
                      extra={"source_table": table, "source_row": index, "sqlite_snapshot": snapshot}, raw=row)
-    chats: dict[str, str] = {}
+    chats = {}
     if "chatinfo" in lowered:
-        for row in _lowered_rows(run, connection, lowered["chatinfo"], ("ChatID", "Name")):
-            chats[str(row.get("chatid"))] = str(row.get("name") or "")
-    def event_key(row: Mapping[str, object]) -> str:
-        value = row.get("eventid")
-        return str(value) if value is not None and str(value).strip() else ""
-
+        chats = _unique_viber_rows(_lowered_rows(run, connection, lowered["chatinfo"], ("ChatID", "Name")), "chatid")
     message_rows = _lowered_rows(run, connection, lowered["messages"], ("EventID", "Body", "Type", "PayloadPath", "Subject"))
-    messages = {event_key(row): row for row in message_rows}
-    message_counts = Counter(event_key(row) for row in message_rows)
+    messages = _unique_viber_rows(message_rows, "eventid")
     events = _lowered_rows(run, connection, lowered["events"], ("EventID", "TimeStamp", "Direction", "Type", "ContactID", "ChatID", "Number"))
-    event_counts = Counter(event_key(row) for row in events)
-    linked = set()
+    event_counts = Counter(_viber_id(row.get("eventid")) for row in events)
     for index, event in enumerate(events):
-        key = event_key(event)
-        if not key or (key in messages and (event_counts[key] != 1 or message_counts[key] != 1)):
+        key = _viber_id(event.get("eventid"))
+        if not key or (key in messages and (event_counts[key] != 1 or messages[key] is None)):
             run.emit(Candidate("chat-unlinked-row", {}), path, "sqlite", recovery_method="sqlite-table", offset=None,
                      extra={"source_table": lowered["events"], "source_row": index, "sqlite_snapshot": snapshot,
                             "event_link_status": "unresolved", "reason_ko": VIBER_UNLINKED_KO}, raw=event)
             continue
-        message = messages.get(key)
+        message = messages.pop(key, None)
         if message is None:
             continue  # calls and system events have no Messages row
-        linked.add(key)
         direction_raw = event.get("direction")
         outgoing = {"0": False, "1": True}.get(str(direction_raw))
-        counterpart = contacts.get(str(event.get("contactid")), "") or str(event.get("number") or "")
+        contact = contacts.get(_viber_id(event.get("contactid"))) or {}
+        chat = chats.get(_viber_id(event.get("chatid"))) or {}
+        counterpart = _viber_contact_name(contact) or str(event.get("number") or "")
         record: dict[str, object] = {
             "id": event.get("eventid"),
             "text": message.get("body") or message.get("subject") or "",
             "timestamp": event.get("timestamp"),
             "conversationid": event.get("chatid"),
-            "conversation_name": chats.get(str(event.get("chatid")), ""),
+            "conversation_name": str(chat.get("name") or ""),
             "messagetype": message.get("type"),
         }
         if outgoing is not None:
@@ -226,6 +239,7 @@ def _viber_store(run: AppRun, path: Path, connection: sqlite3.Connection, lowere
         if payload:
             record["files"] = [{"filepath": payload}]
         for candidate in classify_object(record, max_text_chars=run.limits.max_text_chars, owner=owner, known_message=True):
+            candidate.fields["account_owner"] = owner
             run.emit(
                 candidate, path, "sqlite", recovery_method="sqlite-table", offset=None,
                 extra={
@@ -233,18 +247,21 @@ def _viber_store(run: AppRun, path: Path, connection: sqlite3.Connection, lowere
                     "source_row": index,
                     "sqlite_snapshot": snapshot,
                     "viber_direction_raw": direction_raw,
+                    "viber_contact_id": event.get("contactid"),
                     **({"viber_counterpart": counterpart} if outgoing is None and counterpart else {}),
                     "direction_basis": "viber-Events.Direction(0=수신·1=발신으로 해석, 공급사 문서 없음)",
                 },
                 raw=record,
             )
     for index, message in enumerate(message_rows):
-        if event_key(message) in linked:
+        key = _viber_id(message.get("eventid"))
+        if key and key not in messages:
             continue
         record = {"text": message.get("body") or message.get("subject"), "id": message.get("eventid"),
                   "messagetype": message.get("type"), "files": [{"filepath": message.get("payloadpath")}]}
         candidates = classify_object(record, max_text_chars=run.limits.max_text_chars, known_message=True)
         for candidate in candidates or [Candidate("chat-unlinked-row", {})]:
+            candidate.fields["account_owner"] = owner
             run.emit(candidate, path, "sqlite", recovery_method="sqlite-table", offset=None,
                      extra={"source_table": lowered["messages"], "source_row": index, "sqlite_snapshot": snapshot,
                             "event_link_status": "unresolved", "reason_ko": VIBER_UNLINKED_KO}, raw=message)

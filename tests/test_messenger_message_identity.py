@@ -79,6 +79,28 @@ class MessengerMessageIdentityTests(unittest.TestCase):
         events = [r.details for r in rows if r.artifact_type == "chat-unlinked-row"]
         self.assertEqual([(e["source_table"], e["source_row"]) for e in events], [("Events", i) for i in range(4, 8)])
 
+    def test_viber_missing_or_duplicate_foreign_keys_do_not_name_a_person_or_chat(self) -> None:
+        path = viber(self.root / "Users/kim")
+        db = sqlite3.connect(path)
+        self.addCleanup(db.close)
+        with db:
+            db.execute("INSERT INTO Contact VALUES (NULL, 'Other', '', ''), (1, 'Another', '', '')")
+            db.execute("INSERT INTO ChatInfo VALUES (NULL, 'Other room'), (50, 'Another room')")
+            db.execute("UPDATE Events SET ContactID = NULL, ChatID = NULL WHERE EventID = 100")
+        rows = self.messages()
+        self.assertEqual([(r["sender"], r["recipient"], r["conversation_title"]) for r in rows],
+                         [("", path.parent.name, ""), (path.parent.name, "", "")])
+        self.assertEqual({r["message_text"] for r in rows}, {"hello from viber", "reply from owner"})
+
+    def test_viber_identical_orphans_belong_to_distinct_accounts(self) -> None:
+        for account in ("100", "200"):
+            db = sqlite3.connect(viber(self.root / "Users/kim", number=account))
+            self.addCleanup(db.close)
+            with db:
+                db.execute("DELETE FROM Events")
+        self.assertCountEqual([(m["account_owner"], m["message_text"]) for m in self.messages()],
+                              [(account, body) for account in ("100", "200") for body in ("hello from viber", "reply from owner")])
+
     def test_viber_event_without_a_direction_names_no_sender(self) -> None:
         path = viber(self.root / "Users/kim")
         db = sqlite3.connect(path)
