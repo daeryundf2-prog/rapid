@@ -416,9 +416,12 @@ def settings_facts(run_summary: Mapping[str, object]) -> list[Fact]:
 
 def review_facts(case_payload: Mapping[str, object], manifest: Mapping[str, object]) -> list[Fact]:
     case, summary = mapping(case_payload.get("summary")), mapping(manifest.get("summary"))
+    selection = ("보고서 포함 항목 수", f"{case.get('report_item_count', 0)}건")
+    if mapping(manifest.get("options")).get("include_all"):
+        selection = ("전체 제출 대상 수", f"{summary.get('report_candidate_count', 0)}건")
     return [
         ("표시한 항목 수(북마크·판정·보고서 포함)", f"{case.get('bookmark_count', 0)}건"),
-        ("보고서 포함 항목 수", f"{case.get('report_item_count', 0)}건"),
+        selection,
         ("해시 산출 항목 수", f"{summary.get('hashed_item_count', 0)}건"),
         ("해시 산출 제외 항목 수", f"{summary.get('skipped_count', 0)}건"),
         ("폴더 기록 항목 수(해시 없음)", f"{summary['folder_item_count']}건" if summary.get("folder_item_count") else ""),

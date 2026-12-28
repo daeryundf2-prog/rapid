@@ -273,6 +273,14 @@ def schema_failure_message(command: str, path: Path, detail: str) -> str:
     )
 
 
+def single_indicator_source(item: Mapping[str, object]) -> Mapping[str, object] | None:
+    """Only a complete single-source indicator identifies one file without examiner choice."""
+    sources = item.get("sources")
+    if not item.get("sources_truncated") and isinstance(sources, list) and len(sources) == 1 and isinstance(sources[0], Mapping):
+        return sources[0]
+    return None
+
+
 def upsert_bookmark(
     payload: dict[str, object],
     *,
@@ -328,6 +336,11 @@ def upsert_bookmark(
         record_state=find_first_string(item, RECORD_STATE_KEYS),
         time_zone=source_row_zone(item),
     )
+    # Keep the original stable key so updates also find bookmarks made before source paths were carried.
+    if source_command == "indicators" and (source := single_indicator_source(item)):
+        if isinstance(source.get("path"), str):
+            snapshot["path"] = source["path"]
+            snapshot["source_pointer"] = str(source.get("pointer") or "")
     existing = find_existing_bookmark(
         bookmarks,
         stable_key=stable_key,

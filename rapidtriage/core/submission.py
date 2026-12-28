@@ -99,19 +99,33 @@ def build_submission_manifest(
 
         snapshot = bookmark.get("snapshot")
         snapshot_payload = snapshot if isinstance(snapshot, Mapping) else {}
+        reference_payload = dict(reference) if isinstance(reference, Mapping) else {}
+        withheld = verify_reference_row(reference_payload, source_cache)
         raw_path = snapshot_payload.get("path")
+        if reference_payload.get("command") == "indicators" and not withheld and reference_payload.get("row_sha256"):
+            from .case import single_indicator_source
+
+            row = cited_row(reference_payload, source_cache) or {}
+            source = single_indicator_source(row)
+            if source and source.get("path"):
+                if raw_path and (reference_payload.get("recorded_path") or raw_path) != source["path"]:
+                    skipped.append(build_skip(bookmark, reason="reference-row-not-found"))
+                    continue
+                raw_path = raw_path or source["path"]
+                snapshot_payload = {**snapshot_payload, "path": raw_path, "source_pointer": source.get("pointer")}
+            elif row.get("sources_truncated") or len(row.get("sources") or []) > 1:
+                skipped.append(build_skip(bookmark, reason="multiple-indicator-sources"))
+                continue
         if not isinstance(raw_path, str) or not raw_path:
-            skipped.append(build_skip(bookmark, reason="no-source-path"))
+            skipped.append(build_skip(bookmark, reason=withheld or "no-source-path"))
             continue
         raw_path = locate(raw_path)
 
         if names_remote_or_device(raw_path) and not any(lexically_within(raw_path, str(root)) for root in allowed):
             skipped.append(build_skip(bookmark, path=Path(raw_path), reason="outside-allowed-roots"))
             continue
-        reference_payload = dict(reference) if isinstance(reference, Mapping) else {}
         source_path = Path(raw_path)
         item_path = ""
-        withheld = verify_reference_row(reference_payload, source_cache)
         try:
             source_path = source_path.expanduser().resolve()
             if not any(source_path.is_relative_to(root) for root in allowed):
@@ -539,6 +553,7 @@ def build_skip(bookmark: Mapping[str, object], *, reason: str, path: Path | None
 
 SKIP_REASON_LABELS = {
     "max-items": "최대 항목 수 초과",
+    "multiple-indicator-sources": "지표 출처가 여러 개입니다. 제출할 원본 행을 직접 선택하세요.",
     "no-source-path": "원본 파일 경로가 없음",
     "outside-allowed-roots": "허용된 증거 루트 밖",
     "missing-or-not-file": "원본이 파일이 아니거나 없음",

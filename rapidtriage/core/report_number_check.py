@@ -48,6 +48,7 @@ BOUND_FIELDS: dict[str, tuple[str, tuple[str, ...]]] = {
     "검토 항목 수": ("case", ("summary", "bookmark_count")),
     "검토 완료 항목 수": ("case", ("summary", "bookmark_count")),
     "보고서 포함 후보 수": ("case", ("summary", "report_item_count")),
+    "전체 제출 대상 수": ("manifest", ("summary", "report_candidate_count")),
     "보고서 포함 항목 수": ("case", ("summary", "report_item_count")),
     "해시 산출 항목 수": ("manifest", ("summary", "hashed_item_count")),
     "해시를 계산한 제출 항목 수": ("manifest", ("summary", "hashed_item_count")),

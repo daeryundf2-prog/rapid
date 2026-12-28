@@ -263,6 +263,7 @@
               "summary"
             ],
             "properties": {
+              "source_pointer": { "type": "string" },
               "path": {
                 "type": [
                   "string",
