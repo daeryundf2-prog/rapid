@@ -141,6 +141,7 @@ def build_execution_registry_key_records(
             index,
             source_format="reg-export-userassist-decode",
             source_key=key,
+            user_sid=user_sid_from_key(key),
         )
 
 
@@ -507,8 +508,8 @@ def extract_execution_fields(artifact_type: str, key: str, values: Mapping[str, 
 
 
 def user_sid_from_key(key: str) -> str:
-    match = re.search(r"S-\d(?:-\d+)+", key)
-    return match.group(0) if match else ""
+    match = re.search(r"(?:^|\\)(S-1(?:-\d+)+)(?=\\|$)", key, re.IGNORECASE)
+    return match.group(1) if match else ""
 
 
 def parse_reg_value(line: str) -> tuple[str, str]:

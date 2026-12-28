@@ -80,6 +80,7 @@ def build_userassist_schema_entry_record(
     *,
     source_format: str = "ntuser-native-userassist-decode",
     source_key: str = "",
+    user_sid: str = "",
 ) -> ArtifactRecord:
     display_path = str(row.get("display_path") or "")
     executable_path = without_userassist_event(display_path) if looks_like_executable_path(display_path) else ""
@@ -119,6 +120,7 @@ def build_userassist_schema_entry_record(
             "source_format": source_format,
             "source_hashes": dict(source_hashes),
             "source_key": count_key,
+            "user_sid": user_sid,
             # Per-value identity for timeline dedupe when no hive cell offset exists (.reg exports):
             # an offset of 0 would make every value of the export one record. Not ``key_path``: that
             # names a registry key (registry-tree links, cross-tool keys), and this is a value.

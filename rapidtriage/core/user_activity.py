@@ -266,7 +266,7 @@ _DIRECT_USER_FIELDS: tuple[str, ...] = (
     "account_name",
 )
 _DIRECT_SID_FIELDS: tuple[str, ...] = ("user_sid", "sid", "owner_sid", "sid_hint")
-_SID_RE = re.compile(r"^S-1-5-21-\d+-\d+-\d+-\d+$|^S-1-5-\d+$", re.IGNORECASE)
+_SID_RE = re.compile(r"^S-1-12-1-\d+-\d+-\d+-\d+$|^S-1-5-21-\d+-\d+-\d+-\d+$|^S-1-5-\d+$", re.IGNORECASE)
 
 
 @functools.lru_cache(maxsize=4096)
@@ -313,6 +313,8 @@ def classify_user(details: Mapping[str, object], evidence_roots: tuple[str, ...]
         sid = str(details.get(name) or "")
         if _SID_RE.match(sid):
             return sid, True, name
+    if str(details.get("source_format", "")).startswith("reg-export"):
+        return "", False, ""
     source_path = _first_present(details, ("source_path", "path"))
     owner = profile_owner(source_path, evidence_roots) if source_path else ""
     if owner:
