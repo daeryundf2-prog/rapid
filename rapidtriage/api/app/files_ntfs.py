@@ -41,7 +41,8 @@ is unknown (``null``) takes ``not ntfs.in_use``. The page serves either the
   parsed MFT records (``summary.mft_record_count > 0``) -- an extraction-only
   (``parse=false``) or unparsed run never hides an older parsed one.
 * **Volume prefix.** Determined once per (run, analysis, files output): the
-  run's scan root / stage dir when file paths directly under it start with an
+  selected $MFT folder for a partial copy unless system folders point
+  elsewhere. Without a selected $MFT, use the scan root when it holds an
   NTFS sentinel (``Windows``, ``Users``, ``$MFT``) present in the index, else
   the shallowest directory (depth ≤ ``MAX_PREFIX_DEPTH``) under those roots
   at which the sentinels match. Rows join only by their path relative to that
@@ -88,8 +89,6 @@ TIME_FIELDS = (
 SENTINELS = frozenset({"windows", "users", "$mft"})
 MAX_PREFIX_DEPTH = 3
 AMBIGUOUS_VOLUME = "ambiguous-volume-prefix"
-# These names occur on unrelated volumes as well as on the system volume.
-_EVERY_VOLUME_NAMES = frozenset({"$mft", "$recycle.bin", "system volume information"})
 PREFIX_SAMPLE_ROWS = 200_000
 INDEX_CACHE_MAX_RUNS = 4
 INDEX_MAX_BYTES = 512 * 1024 * 1024
@@ -348,17 +347,26 @@ def detect_volume_prefix(
     if not top_level:
         return None, "no-sentinel-in-index"
     sample = [row for row in candidates[:PREFIX_SAMPLE_ROWS] if isinstance(row, Mapping)]
-    distinctive_names = top_level - _EVERY_VOLUME_NAMES
+    # Only Windows and Users identify a system tree. A $MFT can be
+    # exported separately, or be the sole sentinel in a partial copy.
+    distinctive_names = top_level & (SENTINELS - {"$mft"})
     if mft_root is not None and any(mft_root.is_relative_to(root) for root in roots):
-        beside = [parts for row in sample if (parts := _relative_parts(row.get("path"), mft_root))]
-        # A copy of $MFT cannot distinguish two system-volume candidates.
-        # On a data-only volume it may be the only sentinel in the index.
-        source_names = distinctive_names or top_level
-        if any(parts[0].casefold() in source_names for parts in beside):
+        beside = {parts[0].casefold() for row in sample if (parts := _relative_parts(row.get("path"), mft_root))}
+        if beside & distinctive_names:
             return str(mft_root), "source-mft"
-        # WHY: an $MFT exported as evidence can lie in a folder of its own, away from the files of its volume.
-        if any(not parts[0].startswith("$") for parts in beside):
+        # With no competing tree, absence of Users/Windows is not a conflict.
+        competing = any(
+            name.casefold() in distinctive_names and root.joinpath(*parts[:depth]) != mft_root
+            for root in roots for row in sample
+            if (parts := _relative_parts(row.get("path"), root))
+            for depth, name in enumerate(parts[:MAX_PREFIX_DEPTH + 1])
+        )
+        if not competing:
+            return str(mft_root), "source-mft"
+        if any(not name.startswith("$") for name in beside):
             return None, "no-sentinel-at-mft-root"
+        # A separate export by itself does not compete with the system tree.
+        top_level = distinctive_names
     for depth in range(MAX_PREFIX_DEPTH + 1):
         found: dict[Path, bool] = {}
         for root in roots:
