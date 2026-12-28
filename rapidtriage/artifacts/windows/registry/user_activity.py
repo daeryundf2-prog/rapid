@@ -44,6 +44,8 @@ def classify_user_activity_key(value: str) -> dict[str, str] | None:
     lowered = value.lower()
     normalized = lowered.replace("/", "\\")
     for pattern, category, label in USER_ACTIVITY_KEY_PATTERNS:
+        if category == "persistence" and not normalized.rstrip("\\").endswith(pattern):
+            continue
         if pattern in normalized and (category != "network-share" or USER_NETWORK_KEY.match(normalized)):
             return {"category": category, "label": label, "matched_pattern": pattern}
     return None

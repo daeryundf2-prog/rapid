@@ -948,3 +948,23 @@ class ExportRegressionTests(unittest.TestCase):
         self.assertEqual(
             find_transcript_sidecars(p)[0]["cue_samples"][0]["text"], "안녕"
         )
+
+    def reg(self, key, name, value):
+        from rapidtriage.artifacts.windows.registry.reg_export import collect_reg_export
+
+        p = self.root / "export.reg"
+        p.write_text(
+            f'Windows Registry Editor Version 5.00\n\n[{key}]\n"{name}"="{value}"\n',
+            encoding="utf-16",
+        )
+        return next(iter(collect_reg_export(p))).details
+
+    def test_registry_runonce(self):
+        from rapidtriage.artifacts.windows.registry.user_activity import (
+            classify_user_activity_key,
+        )
+
+        key = r"HKEY_CURRENT_USER\Software\Microsoft\Windows\CurrentVersion\RunOnce"
+        row = self.reg(key, "Notes", "Notes.exe")
+        self.assertIn("RunOnce", classify_user_activity_key(key)["label"])
+        self.assertEqual(row["persistence_values"][0]["command"], "Notes.exe")

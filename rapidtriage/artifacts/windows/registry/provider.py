@@ -80,6 +80,7 @@ class WindowsRegistryProvider:
         summary_records: list[ArtifactRecord] = []
         key_tree_counts: Counter[str] = Counter()
         export_depth: list[dict[str, object]] = []
+        one_shot: list[ArtifactRecord] = []
         for path in sorted(iter_evidence_paths(root, "*.reg"), key=lambda item: str(item).lower()):
             if not path.is_file():
                 continue
@@ -89,6 +90,10 @@ class WindowsRegistryProvider:
                 continue
             lines, source_hashes = snapshot
             for record in collect_reg_export(path, lines=lines, source_hashes=source_hashes):
+                # Keep the order of existing Run pivots stable when adding one-shot entries.
+                if str(record.details.get("persistence_kind", "")).casefold() == "runonce":
+                    one_shot.append(record)
+                    continue
                 summary_records.append(record)
                 yield record
             depth_stats = DepthStats()
@@ -101,6 +106,8 @@ class WindowsRegistryProvider:
             # WHY: a .reg export has no hive row to carry native_walk.registry_depth, so its row caps, key budget,
             # oversized values and decoder errors are disclosed on the summary artifact instead of being dropped.
             export_depth.append({"source_path": str(path.resolve()), **depth_stats.summary()})
+        summary_records.extend(one_shot)
+        yield from one_shot
         context = RegistryCollectionContext(root)
         for path in candidate_registry_hive_paths(root):
             for record in collect_registry_hive(path, context=context):

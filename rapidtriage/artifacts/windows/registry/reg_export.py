@@ -97,7 +97,8 @@ def build_registry_record(
     artifact_type = "registry-key"
     if "usb" in lowered_key or "usbstor" in lowered_key:
         artifact_type = "registry-usb"
-    if "run\\" in lowered_key or lowered_key.endswith("\\run"):
+    activity = classify_user_activity_key(key)
+    if activity and activity["category"] == "persistence":
         artifact_type = "registry-run-key"
     persistence_values = registry_persistence_values(values) if artifact_type == "registry-run-key" else []
     usb_device = registry_usb_device(key, values) if artifact_type == "registry-usb" else {}
@@ -109,6 +110,7 @@ def build_registry_record(
         supported=True,
         details={
             "parser": "windows-registry-reg-export",
+            **({"persistence_kind": key.rstrip("\\").rsplit("\\", 1)[-1]} if persistence_values else {}),
             "parser_version": PARSER_VERSION,
             "coverage_status": "mapped",
             "reportability": "triage",
