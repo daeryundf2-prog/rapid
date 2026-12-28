@@ -118,6 +118,16 @@ class TimelineSourcesTests(unittest.TestCase):
         page = run_query(self.db, index_meta(self.db), QueryRequest("type:shimcache-schema-entry time:2025-01-20"), budget=Budget(20))["page"]
         self.assertEqual((page["total"], page["total_exact"]), (1024, True))
 
+    def test_a_date_reaches_the_rows_that_a_merged_event_does_not_list(self) -> None:
+        stamp = "2025-01-21T05:00:00Z"
+        event, = self.build({"recent-files": [
+            dict(artifact_type="jumplist-entry", path="a.automaticDestinations-ms", details=dict(
+                target_path="C:\\work.txt", entry_number=index, timestamp=stamp, timestamp_kind="target-created"))
+            for index in range(12)
+        ]})
+        self.assertTrue(event["details"]["also_in_truncated"])
+        self.assertEqual(self.dated("jumplist-entry", 21), list(range(12)))
+
     def test_legacy_index_does_not_claim_exact_date_counts(self) -> None:
         self.build({"browser": []})
         meta = index_meta(self.db)

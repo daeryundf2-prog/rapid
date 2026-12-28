@@ -165,6 +165,7 @@ def _item(entry: Mapping[str, object], display: EvidenceDisplay, cache: dict[str
         item.unverified = check.get("status") == "unknown" and not item.file_warning
     elif command == "indicators":
         _fill_indicator(item, row, entry)
+        item.hash_note = f"이 지표가 나온 파일 {markdown_code(display.name(stored) or file_name(stored))}의 해시"
     else:
         _fill_record(item, row, command, display, subject, recorded_times=recorded_times)
         item.hash_note = _holder_note(str(evidence.get("item_path") or ""), stored, display)
@@ -271,9 +272,9 @@ def _file_warning(check: Mapping[str, object], item: ReportItem) -> str:
         known = "검토할 때 계산한 해시는 현재 해시와 같으며, 처리할 때의 해시 기록은 없습니다." if prior else "이전 해시 기록은 없습니다."
         return f"경고 — 처리한 뒤 파일이 바뀌었습니다{sizes}. {known} {_READ_AGAIN}"
     if status == "unknown" and check.get("modified_differs"):
-        return (
-            "주의 — 처리한 뒤 파일의 수정 시각이 달라졌습니다. 처리할 때의 해시 기록이 없어 내용이 바뀌었는지는 확인하지 못했습니다."
-        )
+        same = "내용은 검토할 때 계산한 해시와 같습니다. " if prior and prior == current else ""
+        when = "처리와 검토 사이에 내용이" if same else "내용이"
+        return f"주의 — 처리한 뒤 파일의 수정 시각이 달라졌습니다. {same}처리할 때의 해시 기록이 없어 {when} 바뀌었는지는 확인하지 못했습니다."
     return ""
 
 

@@ -143,7 +143,10 @@ def _timeline_sources(details: Mapping[str, object]) -> Iterator[tuple[str, int]
 
 
 def load_timeline_times(
-    timeline_path: Path | None, check_cancel: Callable[[], None], skipped: Counter[str] | None = None
+    timeline_path: Path | None,
+    check_cancel: Callable[[], None],
+    skipped: Counter[str] | None = None,
+    unlisted_paths: set[str] | None = None,
 ) -> dict[tuple[str, int], list[DocTime]]:
     """``(output, row_index) -> [DocTime]`` from the timeline output (streamed)."""
     times: dict[tuple[str, int], list[DocTime]] = {}
@@ -155,11 +158,12 @@ def load_timeline_times(
         if not isinstance(event, dict):
             continue
         details = event.get("details") if isinstance(event.get("details"), dict) else {}
-        # Inventory rewrite times summarize a group. Index the individual key times from the rows.
+        # WHY: evidence: this event stands for a group of keys with one time; the index takes the time of each key from its own row.
         if details.get("scope") == "inventory":
             continue
-        if skipped is not None and details.get("also_in_truncated"):
-            skipped["timeline-sources-capped"] += 1
+        # WHY: provenance: an event of a file merges only with the MFT record of that file, which its list always names.
+        if unlisted_paths is not None and details.get("also_in_truncated") and event.get("source") == "artifacts":
+            unlisted_paths.add(str(event.get("path") or ""))
         labels = event.get("labels")
         time = doc_time(
             event.get("timestamp"),

@@ -104,7 +104,7 @@ def detect_artifact_type(row: Mapping[str, object], path: Path) -> str:
         return "mobile-media"
     if keys.intersection(FILE_KEYS) and any(key in keys for key in ("filepath", "path", "originalpath", "logicalpath", "filename")):
         return "mobile-file"
-    # Last: headers such as Number and Mail, and a folder named Contacts, also belong to calls, accounts and files.
+    # WHY: format: this rule comes last, because calls, accounts and files also have columns such as Number and Mail or lie below Contacts.
     if filled.intersection(CONTACT_NAME_KEYS) and (
         filled.intersection(CONTACT_MOBILE_KEYS)
         or (_hint_has(words, ("contact", "addressbook")) and filled.intersection(CONTACT_FIELDS))

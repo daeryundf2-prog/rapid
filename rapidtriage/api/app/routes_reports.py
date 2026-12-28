@@ -93,6 +93,8 @@ _RUN_DELIVERABLE_LOCKS_GUARD = threading.Lock()
 #: Earlier deliverables are kept here (one ``<UTC time>/`` folder per replaced version).
 CASE_REPORT_HISTORY_DIR = "rapidtriage-case-report-history"
 REVIEWER_BUNDLE_HISTORY_DIR = "rapidtriage-reviewer-bundle-history"
+REVIEW_HASH_MAX_BYTES = 100 * 1024 * 1024
+"""The largest file of which a new verdict keeps the digest; the report compares a larger one by its size."""
 ARTIFACT_EXPORT_HISTORY_DIR = "rapidtriage-artifact-export-history"
 EXPORT_NOT_READY_MESSAGE = "아티팩트 내보내기가 아직 준비되지 않았습니다. POST로 작업을 시작하고 상태를 확인하세요"
 EXPORT_CONFLICT_MESSAGE = "아티팩트 내보내기 파일이 해시 목록과 맞지 않습니다. 내보내기를 다시 만드세요"
@@ -253,6 +255,7 @@ def save_run_bookmark(store: RunJobStore, run_id: str, request: BookmarkCreateRe
     case_path = default_case_path(store, run_id)
     actor = recorded_actor()
 
+    # WHY: verdict: the digest is taken while the case JSON is locked, so a file that takes long to read would hold up other verdicts.
     def review_hash(recorded: str) -> str | None:
         job = get_job(store, run_id)
         summary = job.summary or {}
@@ -261,11 +264,11 @@ def save_run_bookmark(store: RunJobStore, run_id: str, request: BookmarkCreateRe
             return None
         try:
             file = Path(path).resolve()
-            if any(file.is_relative_to(root) for root in allowed_source_roots(summary, job=job)) and file.is_file():
+            if any(file.is_relative_to(root) for root in allowed_source_roots(summary, job=job)) and file.is_file() and file.stat().st_size <= REVIEW_HASH_MAX_BYTES:
                 with file.open("rb") as stream:
                     return hash_stream(stream, ("sha256",))["sha256"]
         except (OSError, ValueError, RuntimeError):
-            # An unavailable source must not cost the examiner the review decision.
+            # WHY: verdict: it is stored also when the source file cannot be read; the report then says that nothing was compared.
             return None
         return None
 

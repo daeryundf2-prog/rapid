@@ -80,8 +80,8 @@ def _partial_times(meta: Mapping[str, object], prepared: Prepared) -> bool:
     skipped = summary.get("skipped") or {}
     if not summary.get("merged_timeline_sources"):
         ctx.warn("이전 색인에는 병합된 사건의 일부 출처 시각이 빠질 수 있습니다. 검색 색인을 다시 만드세요.")
-    elif skipped.get("timeline-sources-capped") or skipped.get("times-capped"):
-        ctx.warn("타임라인의 출처 또는 시각 수 제한으로 날짜 검색에서 일부 기록이 빠질 수 있습니다.")
+    elif skipped.get("times-capped"):
+        ctx.warn("한 기록의 시각이 너무 많아 일부를 색인에 넣지 않았으므로 날짜 검색에서 일부 기록이 빠질 수 있습니다.")
     else:
         return False
     return True

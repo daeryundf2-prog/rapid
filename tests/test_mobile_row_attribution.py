@@ -51,6 +51,11 @@ class MobileRowAttributionTests(unittest.TestCase):
             self.assertTrue(row["validation_checks"]["has_required_field_candidate"])
         _, row = normalized({"First Name": "민수", "Last Name": "김", "Mobile": "123"}, "contacts.csv")
         self.assertEqual(row["contact_name"], "김민수")
+        for first, last, name in (("太郎", "山田", "山田太郎"), ("John", "Smith", "John Smith"), ("민수", "Kim", "민수 Kim"), ("", "박", "박")):
+            _, row = normalized({"First Name": first, "Last Name": last, "Mobile": "123"}, "contacts.csv")
+            self.assertEqual(row["contact_name"], name)
+        _, row = normalized({"First Name": "Ana", "Middle Name": "M.", "Last Name": "López", "Mobile": "123"}, "contacts.csv")
+        self.assertEqual(row["contact_name"], "Ana M. López")
         _, row = normalized({"Name": "AB", "Given Name": "A", "Mobile": "123"}, "people.json")
         self.assertEqual(row["contact_name"], "AB")
         self.assertEqual(normalized({"Name": "A", "Number": "123"}, "calls.csv")[0], "mobile-call")

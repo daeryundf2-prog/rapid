@@ -94,6 +94,8 @@ def build_submission_manifest(
         snapshot = bookmark.get("snapshot")
         snapshot_payload = snapshot if isinstance(snapshot, Mapping) else {}
         raw_path = snapshot_payload.get("path")
+        if not raw_path and isinstance(reference, Mapping) and reference.get("command") == "indicators":
+            raw_path = _indicator_file(reference, source_cache, locate)
         if not isinstance(raw_path, str) or not raw_path:
             skipped.append(build_skip(bookmark, reason="no-source-path"))
             continue
@@ -223,6 +225,14 @@ def _file_facts(source_path: Path, reference: Mapping[str, object], cache: dict[
     }
 
 
+def _indicator_file(reference: Mapping[str, object], cache: dict[str, object], locate: Callable[[str], str]) -> str | None:
+    """A file in which the cited indicator was found, first one that is still there; an indicator row names its files only in ``sources``."""
+    sources = (cited_row(reference, cache) or {}).get("sources")
+    paths = [path for item in (sources if isinstance(sources, list) else ()) if isinstance(item, Mapping) and isinstance(path := item.get("source_path"), str) and path]
+    present = (path for path in paths if not names_remote_or_device(locate(path)) and Path(locate(path)).is_file())
+    return next(present, paths[0] if paths else None)
+
+
 def _file_verification(
     reference: Mapping[str, object], snapshot: Mapping[str, object], facts: Mapping[str, object], cache: dict[str, object]
 ) -> dict[str, object]:
@@ -246,7 +256,7 @@ def _file_verification(
     size = row.get("size", original.get("size"))
     resized = isinstance(size, int) and isinstance(facts.get("size"), int) and size != facts["size"]
     comparison: dict[str, object] = {"recorded_size": size, "status": "changed" if resized else "unknown"}
-    # WHY: copying a finished run to another place can give every file a new time.
+    # WHY: evidence: copying a finished run to another place can give every file a new time.
     if original.get("source_file_mtime") and not reference.get("recorded_path"):
         comparison["modified_differs"] = original["source_file_mtime"] != facts.get("modified_at")
     for algorithm, length in (("sha256", 64), ("sha1", 40), ("md5", 32)):

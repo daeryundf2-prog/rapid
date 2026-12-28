@@ -244,7 +244,7 @@ MESSAGE_KEYS = {
 
 CONTACT_DISPLAY_NAMES = ("displayname", "fullname")
 CONTACT_NAMES = (*CONTACT_DISPLAY_NAMES, "name", "contact", "contactname")
-CONTACT_NAME_PARTS = (("firstname", "givenname"), ("lastname", "familyname", "surname"))
+CONTACT_NAME_PARTS = (("firstname", "givenname"), ("middlename",), ("lastname", "familyname", "surname"))
 CONTACT_NAME_KEYS = {*CONTACT_NAMES, *(key for part in CONTACT_NAME_PARTS for key in part)}
 CONTACT_PHONE_KEYS = ("phone", "phonenumber")
 CONTACT_MOBILE_KEYS = ("mobile", "mobilenumber", "mobilephone", "mobilephonenumber", "cell", "cellphone")

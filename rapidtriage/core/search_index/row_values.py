@@ -162,6 +162,8 @@ class BuildContext:
     roots: list[str]
     domain_of: Callable[[str, str], str]
     timeline: dict[tuple[str, int], list[DocTime]]
+    unlisted_paths: set[str] = field(default_factory=set)
+    """Paths with a timeline event that stands for more rows than it lists."""
     doc_meta: dict[str, dict[str, str]] = field(default_factory=dict)
     skipped: Counter[str] = field(default_factory=Counter)
     skipped_fields: dict[str, Counter[str]] = field(default_factory=dict)

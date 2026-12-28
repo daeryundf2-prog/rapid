@@ -65,6 +65,32 @@ class DocumentTimeTests(unittest.TestCase):
         (self.root / "rapidtriage-files.json").write_text(json.dumps(files), encoding="utf-8")
         self.assertEqual(manifest()["items"][0]["reference"]["file_verification"]["reviewed"], saved)
 
+    def test_a_file_only_touched_after_the_review_is_said_to_have_the_reviewed_content(self) -> None:
+        row = {"path": str(self.path), "size": 2, "source_file_mtime": ORIGINAL}
+        source = self.root / "rapidtriage-files.json"
+        source.write_text(json.dumps({"command": "files", "candidates": [row]}), encoding="utf-8")
+        case = {"bookmarks": [{
+            "snapshot": {"path": str(self.path), "hash": hashlib.sha256(b"PK").hexdigest()}, "review": {"include_in_report": True},
+            "reference": {"command": "files", "file": str(source), "pointer": "/candidates/0", "row_sha256": source_row_sha256(row)},
+        }]}
+        manifest = build_submission_manifest(case, allowed_roots=[self.root])
+        text = build_case_report_markdown(run_summary={}, case_payload=case, submission_manifest=manifest, metadata={"template": "legal-handoff"})
+        self.assertIn("내용은 검토할 때 계산한 해시와 같습니다", text)
+
+    def test_an_indicator_for_the_report_is_submitted_with_a_file_it_was_found_in(self) -> None:
+        row = {"type": "url", "value": "http://a.example", "count": 2, "sources": [
+            {"output": "docs"}, {"source_path": str(self.root / "gone.txt")}, {"source_path": str(self.path)}]}
+        source = self.root / "rapidtriage-indicators.json"
+        source.write_text(json.dumps({"command": "indicators", "indicators": [row]}), encoding="utf-8")
+        case = {"bookmarks": [{
+            "summary": "url: http://a.example", "note": "IocNote", "snapshot": {}, "review": {"include_in_report": True},
+            "reference": {"command": "indicators", "file": str(source), "pointer": "/indicators/0", "row_sha256": source_row_sha256(row)},
+        }]}
+        manifest = build_submission_manifest(case, allowed_roots=[self.root])
+        self.assertEqual((manifest["skipped"], manifest["items"][0]["evidence"]["path"]), ([], str(self.path)))
+        text = build_case_report_markdown(run_summary={}, case_payload=case, submission_manifest=manifest, metadata={"template": "legal-handoff"})
+        self.assertIn("IocNote", text.split("### 검토한 지표와 파일 비교")[1])
+
     def test_a_file_changed_before_the_review_is_not_shown_as_two_equal_hashes(self) -> None:
         row = {"path": str(self.path), "preview": "PAY 9000", "size": 54}
         source = self.root / "rapidtriage-docs.json"

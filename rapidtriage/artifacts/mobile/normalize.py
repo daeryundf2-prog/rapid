@@ -1,5 +1,6 @@
 from __future__ import annotations
 
+import re
 from collections.abc import Mapping
 from pathlib import Path
 
@@ -227,15 +228,17 @@ def normalize_call(row: Mapping[str, object], times: ExportTimes) -> dict[str, o
     }
 
 
+_EAST_ASIAN_NAME = re.compile("[\u1100-\u11ff\u3005\u3040-\u30ff\u3400-\u9fff\uac00-\ud7a3]+")
+
+
 def normalize_contact(row: Mapping[str, object], times: ExportTimes) -> dict[str, object]:
     email = optional_text(first_value(row, CONTACT_EMAILS))
     phone = optional_text(first_value(row, CONTACT_PHONES))
     name = optional_text(first_value(row, CONTACT_NAMES))
     if not name:
         parts = [part for keys in CONTACT_NAME_PARTS if (part := optional_text(first_value(row, keys)))]
-        # A Korean name is written family name first and without a space.
-        hangul = all("가" <= char <= "힣" for part in parts for char in part)
-        name = "".join(reversed(parts)) if hangul else " ".join(parts)
+        # WHY: evidence: Korean, Chinese and Japanese names are written family name first and without a space; an examiner looks for that form.
+        name = "".join(reversed(parts)) if all(_EAST_ASIAN_NAME.fullmatch(part) for part in parts) else " ".join(parts)
     return {
         "event_type": "contact",
         **times.row(row),

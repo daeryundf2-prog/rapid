@@ -1092,7 +1092,8 @@
 - The report screen shows a verdict that was still being saved when the screen was opened, and a report asked for at that moment waits
   for the verdict instead of leaving it out. A verdict that cannot be stored stops the export with a message.
 - A note of an indicator or file comparison that was left out of the report no longer appears in the report or the
-  reviewer bundle. A report or bundle made before still holds it: make it again.
+  reviewer bundle. A report or bundle made before still holds it: make it again. An indicator marked for the report is
+  in it with a file it was found in; before, it stopped the report.
 - The report says when a file of a reviewed item changed after processing or review, with the sizes and hashes that
   differ. Files that cannot be compared are counted once.
 - A search with a date finds every row of a merged event, and says when rows may be missing. An index made before
@@ -1102,7 +1103,6 @@
   `--resume` and a new index.
 - A timeline event of Amcache cites the row that has its time. A run made before needs `--resume`.
 - Commands that write a file refuse the case database as their output.
-
 - A verdict goes only to the row that the list on screen highlights and the viewer shows. A screen without a list
   (통합 보기, 레지스트리 탐색기, 사용자 행위, 설치 프로그램, 히스토그램) judges nothing and says so; the map and the chat
   judge the photo or message opened there and mark it. After 뒤로, 앞으로 and Alt+← the list goes to the row that the
