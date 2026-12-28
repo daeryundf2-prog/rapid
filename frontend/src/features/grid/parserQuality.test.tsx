@@ -5,7 +5,7 @@ import type { GridRow } from "../../contracts/collection";
 import { timestampKindLabel } from "../../utils/timeKinds";
 import { rowContentTypes } from "../filters/contentTypes";
 import { applyClientFilters, EMPTY_FILTERS } from "../filters/filterModel";
-import { rowWallClock } from "../filters/rowConditions";
+import { rowIsPartial, rowWallClock } from "../filters/rowConditions";
 import { useGridLocalStore } from "./adapter";
 import { docsCollection, textStatusLabel } from "./columns/docs";
 import { COPY_TIME_TITLE } from "./columns/FileCells";
@@ -320,4 +320,19 @@ it("uses evidence modification time and retains unknown document times", () => {
       "utc",
     ),
   ).toEqual([mon, unknown]);
+});
+
+it("distinguishes unread evidence and missing attachments from a searched empty document", () => {
+  const doc = (raw: Record<string, unknown>) =>
+    docsCollection.mapRow({ matched: false, ...raw }, 0, { ref: { id: "docs" } });
+  expect(
+    ["ok", "no-text", "encrypted", "error", "too-large"].map((text_status) =>
+      rowIsPartial(doc({ text_status })),
+    ),
+  ).toEqual([false, false, true, true, true]);
+  const mail = doc({ text_status: "ok", attachments_not_indexed: [{ name: "a.pdf", status: "encrypted" }] });
+  expect(rowIsPartial(mail)).toBe(true);
+  expect(column(docsCollection.columns, "matched").tooltip?.(mail)).toMatch(
+    /읽은 범위.*미색인 첨부 1개.*a.pdf.*암호화/,
+  );
 });
