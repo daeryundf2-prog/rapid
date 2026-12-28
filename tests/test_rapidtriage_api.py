@@ -3316,6 +3316,7 @@ class RapidTriageApiTests(unittest.TestCase):
             self.assertEqual(manifest["hash_algorithms"], ["md5", "sha1", "sha256"])
             evidence = manifest["items"][0]["evidence"]
             evidence_path = Path(evidence["path"])
+            self.assertEqual(payload["case"]["bookmarks"][0]["snapshot"]["hash"], hash_file(evidence_path, "sha256"))
             self.assertEqual(evidence["hashes"]["md5"], hash_file(evidence_path, "md5"))
             self.assertEqual(evidence["hashes"]["sha1"], hash_file(evidence_path, "sha1"))
             self.assertEqual(evidence["hashes"]["sha256"], hash_file(evidence_path, "sha256"))

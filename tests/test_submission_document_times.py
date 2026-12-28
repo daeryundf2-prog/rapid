@@ -2,12 +2,16 @@
 
 from __future__ import annotations
 
+import hashlib
 import json
 import tempfile
 import unittest
 from pathlib import Path
 
-from rapidtriage.core.submission import recorded_file_times
+from rapidtriage.core.bundle.reviewer_html import render_reviewer_html
+from rapidtriage.core.case import source_row_sha256
+from rapidtriage.core.case_report import TEMPLATES, build_case_report_markdown
+from rapidtriage.core.submission import build_submission_manifest, recorded_file_times
 
 ORIGINAL = "2020-11-16T11:36:23.1238044+00:00"
 
@@ -19,6 +23,43 @@ class DocumentTimeTests(unittest.TestCase):
         self.root = Path(folder.name).resolve()
         self.path = self.root / "보고.docx"
         self.path.write_bytes(b"PK")
+
+    def test_verified_row_and_file_identity_are_independent(self) -> None:
+        row = {"path": str(self.path), "preview": "PAY 9000", "size": 2}
+        source = self.root / "rapidtriage-docs.json"
+        source.write_text(json.dumps({"command": "docs", "results": [row]}), encoding="utf-8")
+        saved = hashlib.sha256(self.path.read_bytes()).hexdigest()
+        snapshot = {"path": str(self.path), "hash": saved}
+        case = {"bookmarks": [{
+            "snapshot": snapshot, "review": {"include_in_report": True},
+            "reference": {"command": "docs", "file": str(source), "pointer": "/results/0", "row_sha256": source_row_sha256(row)},
+        }]}
+
+        def manifest():
+            result = build_submission_manifest(case, allowed_roots=[self.root])
+            self.assertEqual(result["skipped"], [])
+            self.assertEqual(result["items"][0]["reference"]["row_verification"]["status"], "verified")
+            return result
+
+        self.assertEqual(manifest()["items"][0]["reference"]["file_verification"]["status"], "matched")
+        self.path.write_bytes(b"XX")
+        current = hashlib.sha256(b"XX").hexdigest()
+        changed = manifest()
+        for template in TEMPLATES:
+            text = build_case_report_markdown(run_summary={}, case_payload=case, submission_manifest=changed, metadata={"template": template})
+            self.assertIn("파일 변경 확인", text)
+            self.assertIn(saved, text)
+            self.assertIn(current, text)
+            if template == "legal-handoff":
+                self.assertLess(text.index("파일 변경 확인"), text.index("PAY 9000"))
+        self.assertIn("파일 변경 확인", render_reviewer_html(changed, {}))
+        snapshot.pop("hash")
+        self.assertEqual(manifest()["items"][0]["reference"]["file_verification"]["status"], "unknown")
+        self.path.write_bytes(b"CANCELLED")
+        self.assertEqual(manifest()["items"][0]["reference"]["file_verification"]["status"], "changed")
+        files = {"candidates": [{"path": str(self.path), "hashes": {"sha256": saved}}]}
+        (self.root / "rapidtriage-files.json").write_text(json.dumps(files), encoding="utf-8")
+        self.assertEqual(manifest()["items"][0]["reference"]["file_verification"]["reviewed"], saved)
 
     def times(self, files: dict[str, object] | None) -> dict[str, object]:
         docs = {"command": "docs", "candidates": [{"path": str(self.path), "kind": "docx", "modified_at_origin": "acquisition-copy"}]}

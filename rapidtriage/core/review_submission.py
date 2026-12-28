@@ -33,6 +33,7 @@ from .case_db.earlier_decisions import earlier_decisions, earlier_targets
 from .case_db.reading import reading_table
 from .case_db.review import load_review_target_match
 from .case_db.review_conflict import ACTIVE_MARK_SQL
+from .case_db.review_tools import target_hashes
 from .case_db.run_locator import RunLocatorIndex, location_source
 from .moved_run import evidence_locator
 from .submission import bookmarks_here
@@ -118,6 +119,9 @@ def review_mark_bookmarks(
                     bookmark[EARLIER_KEY] = {"reason": listed}
                 else:
                     case_db["unresolved_reason"] = reason
+            elif target_type in ("file_record", "indexed_document") and not bookmark["snapshot"].get("hash"):
+                hashes = target_hashes(connection, target_type, target_id)
+                bookmark["snapshot"]["hash"] = hashes.get("hash_sha256") or hashes.get("hash_sha1") or hashes.get("hash_md5")
             bookmark["reference"]["case_db"] = case_db
             bookmarks.append(bookmark)
         return bookmarks
