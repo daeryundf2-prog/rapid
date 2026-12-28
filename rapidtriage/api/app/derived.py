@@ -450,10 +450,27 @@ def page_rows(
     needle = query.q
     kind = query.kind
 
+    # Older sidecars also carry the full normalized key. Read only possible
+    # display overflows on a prefix miss, in bounded batches rather than per seek.
+    display_hits: set[int] = set()
+    half = SEARCH_TEXT_CHARS // 2 - 1
+    if needle:
+        pending = []
+        for pos, prefix in enumerate(index.search):
+            if kind is not None and kind not in index.kinds[pos]:
+                continue
+            if len(prefix) >= half and needle not in prefix and needle not in index.normalized[pos].casefold():
+                pending.append(pos)
+        for offset in range(0, len(pending), 128):
+            batch = pending[offset:offset + 128]
+            for pos, row in zip(batch, index.rows_at(batch), strict=True):
+                if needle in str(row.get("value") or "").casefold():
+                    display_hits.add(pos)
+
     def passes(position: int) -> bool:
         if kind is not None and kind not in index.kinds[position]:
             return False
-        return not needle or needle in index.search[position]
+        return not needle or needle in index.search[position] or needle in index.normalized[position].casefold() or position in display_hits
 
     filtered = bool(needle or kind)
     matched = sum(1 for position in order if passes(position)) if filtered else len(order)
