@@ -914,10 +914,9 @@ class _CandidateWalk:
             return "extension-filter"
         # Date filters use the filesystem time when one is known; an
         # acquisition copy's host time is the copy time.
-        modified_dt = _filter_time(candidate)
-        if self.modified_after and modified_dt < self.modified_after:
+        if self.modified_after and _compare_modified(candidate, self.modified_after) < 0:
             return "modified-filter"
-        if self.modified_before and modified_dt > self.modified_before:
+        if self.modified_before and _compare_modified(candidate, self.modified_before) > 0:
             return "modified-filter"
         return None
 
@@ -944,6 +943,21 @@ class _CandidateWalk:
             candidate = build()
             if candidate is not None and self._filter_reason(candidate) is None:
                 self.limit_text_file_count += 1
+
+
+def _compare_modified(candidate: FileCandidate, bound: dt.datetime) -> int:
+    # A naive bound or an undetermined file time only supports wall-clock comparison.
+    if bound.tzinfo is not None:
+        text = candidate.fs_modified_at
+        moment = dt.datetime.fromisoformat(text) if text else None
+        if moment is not None and moment.tzinfo is not None:
+            return (moment > bound) - (moment < bound)
+        if not text or not candidate.fs_timezone:
+            epoch = iso_to_epoch(text) if text else candidate.modified_epoch
+            return (epoch > bound.timestamp()) - (epoch < bound.timestamp())
+    wall = _filter_time(candidate)
+    local = bound.replace(tzinfo=None)
+    return (wall > local) - (wall < local)
 
 
 def _filter_time(candidate: FileCandidate) -> dt.datetime:

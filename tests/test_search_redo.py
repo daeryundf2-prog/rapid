@@ -27,3 +27,16 @@ class FileTests(unittest.TestCase):
         scan = run_files_scan(self.root, known_good_hash_feeds=[self.feed])
         self.assertEqual(scan["candidates"][0]["hashes"]["sha256"], self.sha)
         self.assertEqual(scan["summary"]["hashed_candidate_count"], 1)
+
+    def test_offset_bound_preserves_instant_during_fall_back(self):
+        import datetime as dt
+        import os
+
+        for name, clock in (("early", "05:50"), ("late", "06:10")):
+            path = self.root / (name + ".txt")
+            path.write_text(name)
+            stamp = dt.datetime.fromisoformat(f"2025-11-02T{clock}+00:00").timestamp()
+            os.utime(path, (stamp, stamp))
+        scan = run_files_scan(self.root, modified_after="2025-11-02T01:00-05:00")
+        self.assertEqual({r["name"] for r in scan["candidates"]} & {"early.txt", "late.txt"}, {"late.txt"})
+        self.assertIsNotNone(dt.datetime.fromisoformat(scan["filters"]["modified_after"]).tzinfo)
