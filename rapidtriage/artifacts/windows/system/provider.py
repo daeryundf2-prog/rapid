@@ -43,7 +43,7 @@ class WindowsSystemArtifactsProvider:
         volumes = [volume.path for volume in windows_volumes(root)]
         for volume in volumes:
             yield from collect_task_scheduler(volume)
-        yield from collect_defender_policy_artifacts(root)
+        yield from collect_defender_policy_artifacts(root, self.collection_notes)
         for volume in volumes:
             yield from collect_defender_support(volume)
         for volume in volumes:
@@ -52,8 +52,8 @@ class WindowsSystemArtifactsProvider:
             yield from collect_wer_reports(volume)
         for volume in volumes:
             yield from collect_wmi_repository(volume)
-        yield from collect_print_spooler_artifacts(root)
-        yield from collect_bits_qmgr_artifacts(root)
+        yield from collect_print_spooler_artifacts(root, self.collection_notes)
+        yield from collect_bits_qmgr_artifacts(root, self.collection_notes)
         yield from collect_setupapi_usb_artifacts(root)
         yield from collect_wifi_profile_artifacts(root)
         # Third-party remote-control rows are owned by the windows-remote-access
@@ -62,7 +62,7 @@ class WindowsSystemArtifactsProvider:
         yield from collect_zone_identifier_ads(root)
         yield from collect_explorer_cache_artifacts(root)
         yield from collect_activity_notification_uwp_artifacts(root)
-        yield from collect_webshell_and_server_log_artifacts(root)
+        yield from collect_webshell_and_server_log_artifacts(root, self.collection_notes)
         yield from collect_bitlocker_recovery_key_files(root, self.name)
         # R5 L2: startup folders, SSH, Office Backstage, VM, wallets, credential stores, McAfee, wallpaper.
         yield from collect_system_extras(root, self.name)

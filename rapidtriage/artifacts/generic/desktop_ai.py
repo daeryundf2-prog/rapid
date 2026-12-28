@@ -9,7 +9,7 @@ from pathlib import Path
 
 from ...core.models import ArtifactRecord
 from ...core.sqlite_snapshot import DatabaseCopy, open_sqlite_snapshot
-from .._places import place_in_evidence
+from .._places import EvidencePlaces
 from .._shared import normalize_key, sha256_text, sqlite_table_names
 from .._walk import sorted_evidence_files
 from .constants import (
@@ -38,13 +38,14 @@ from .values import (
 )
 
 
-def collect_desktop_ai_app_inventory(root: Path) -> Iterable[ArtifactRecord]:
-    place = place_in_evidence(root)
+def collect_desktop_ai_app_inventory(root: Path, notes: list[str] | None = None) -> Iterable[ArtifactRecord]:
+    place = EvidencePlaces(root, (*DESKTOP_AI_APP_PATH_TERMS, *DESKTOP_AI_APP_STORAGE_MARKERS), "AI 앱 자료로")
     for path in sorted_evidence_files(root):
         if path.suffix.lower() not in DESKTOP_AI_APP_SUFFIXES:
             continue
         product = infer_desktop_ai_product(place(path))
         if not product:
+            place.leave_out(path, infer_desktop_ai_product)
             continue
         database_copy = DatabaseCopy()
         sqlite_profile = desktop_ai_sqlite_profile(path, database_copy)
@@ -80,6 +81,7 @@ def collect_desktop_ai_app_inventory(root: Path) -> Iterable[ArtifactRecord]:
             product=product,
             sqlite_profile=sqlite_profile,
         )
+    place.tell(notes)
 
 
 def collect_desktop_ai_conversation_candidates(

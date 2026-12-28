@@ -11,7 +11,7 @@ from pathlib import Path
 from ...core.evidence_json import evidence_json
 from ...core.models import ArtifactRecord
 from ...core.sqlite_snapshot import DatabaseCopy, open_sqlite_snapshot
-from .._places import place_in_evidence
+from .._places import EvidencePlaces
 from .._shared import (
     JSON_READ_ERRORS,
     normalize_key,
@@ -48,13 +48,15 @@ from .values import (
 )
 
 
-def collect_local_llm_inventory(root: Path) -> Iterable[ArtifactRecord]:
-    place = place_in_evidence(root)
+def collect_local_llm_inventory(root: Path, notes: list[str] | None = None) -> Iterable[ArtifactRecord]:
+    place = EvidencePlaces(root, LOCAL_LLM_PATH_TERMS, "로컬 AI 자료로")
     for path in sorted_evidence_files(root):
         where = place(path)
         product = infer_local_llm_product(where)
         suffix = path.suffix.lower()
         if not product and suffix not in LOCAL_LLM_MODEL_SUFFIXES:
+            if suffix in LOCAL_LLM_CONFIG_SUFFIXES:
+                place.leave_out(path, infer_local_llm_product)
             continue
         model_magic = local_llm_model_magic(path) if suffix in LOCAL_LLM_MODEL_SUFFIXES else ""
         if suffix in LOCAL_LLM_MAGIC_REQUIRED_SUFFIXES and not model_magic:
@@ -91,6 +93,7 @@ def collect_local_llm_inventory(root: Path) -> Iterable[ArtifactRecord]:
             },
         )
         yield from collect_local_llm_prompt_candidates(path=path, product=product, source_hashes=source_hashes)
+    place.tell(notes)
 
 
 def collect_local_llm_prompt_candidates(

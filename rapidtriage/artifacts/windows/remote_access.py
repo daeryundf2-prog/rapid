@@ -10,7 +10,7 @@ from ...core.evidence_volumes import windows_root_notes
 from ...core.files.recorded_times import file_modified
 from ...core.models import ArtifactRecord
 from .._coverage import isolated_rows, without_repeated_refusals
-from .._places import place_in_evidence
+from .._places import EvidencePlaces
 from .._shared import hashed_source_or_refusal, regex_candidates
 from .._walk import iter_evidence_paths, sorted_evidence_files
 from .common import (
@@ -21,6 +21,7 @@ from .prefetch import MamRunBudget, prefetch_header_hints, run_budget_fields
 from .recent_files import parse_lnk_metadata_from_bytes
 from .system import (
     IP_RE,
+    REMOTE_CONTROL_PRODUCTS,
     REMOTE_CONTROL_SCAN_LIMIT,
     URL_RE,
     extract_ascii_strings,
@@ -61,7 +62,7 @@ class WindowsRemoteAccessProvider:
                 collect_rdp_config_files,
                 collect_rdp_cache_files,
                 collect_rdp_registry_exports,
-                collect_third_party_remote_control_artifacts,
+                lambda evidence: collect_third_party_remote_control_artifacts(evidence, self.collection_notes),
             )
             for record in isolated_rows(self.name, root, lambda collector=collector: collector(root))
         )
@@ -167,7 +168,7 @@ REMOTE_CONTROL_TEXT_SUFFIXES = {".log", ".txt", ".trace", ".toml", ".conf", ".in
 TEMPLATE_PROFILE_PARTS = {"default", "default user"}
 
 
-def collect_third_party_remote_control_artifacts(root: Path) -> Iterable[ArtifactRecord]:
+def collect_third_party_remote_control_artifacts(root: Path, notes: list[str] | None = None) -> Iterable[ArtifactRecord]:
     """Third-party remote-control pivots (single owner: windows-remote-access).
 
     The row time comes from the artifact itself: Prefetch run times, LNK
@@ -178,10 +179,11 @@ def collect_third_party_remote_control_artifacts(root: Path) -> Iterable[Artifac
     """
     # WHY: evidence: collectors run side by side, so a budget shared with the Prefetch collector would cost this one run times.
     budget = MamRunBudget()
-    place = place_in_evidence(root)
+    place = EvidencePlaces(root, (term for terms in REMOTE_CONTROL_PRODUCTS.values() for term in terms), "원격 제어 흔적으로")
     for path in sorted_evidence_files(root):
         product = remote_control_product(place(path))
         if not product:
+            place.leave_out(path, remote_control_product)
             continue
         # WHY: a catalog-only file (RAPIDTRIAGE_E01_SELECTIVE) has no real NTFS path a bare
         # path.stat() could stat; collection_index.indexed_stat answers it from the catalog row.
@@ -280,6 +282,7 @@ def collect_third_party_remote_control_artifacts(root: Path) -> Iterable[Artifac
             supported=True,
             details=details,
         )
+    place.tell(notes)
 
 
 def _prefetch_fields(header: Mapping[str, object]) -> dict[str, object]:

@@ -8,7 +8,7 @@ from pathlib import Path
 
 from ....core.models import ArtifactRecord
 from ..._export_rows import ExportRows
-from ..._places import place_in_evidence
+from ..._places import EvidencePlaces
 from ..._shared import (
     SNAPSHOT_MEMORY_LIMIT,
     hashed_source_or_refusal,
@@ -74,13 +74,25 @@ def srum_export_row_has_required_columns(row: Mapping[str, object]) -> bool:
     return bool(columns.intersection(SRUM_APP_COLUMNS)) and bool(columns.intersection(SRUM_COUNTER_COLUMNS))
 
 
-def collect_srum_imports(root: Path) -> Iterable[ArtifactRecord]:
-    place = place_in_evidence(root)
+SRUM_NAMES = ("srum", "srudb")
+
+
+def _names_srum(place: str) -> bool:
+    return any(name in place for name in SRUM_NAMES)
+
+
+def _has_usage_columns(path: Path) -> bool:
+    with path.open("rb") as stream:
+        return any(map(srum_export_row_has_required_columns, ExportRows(stream, path.suffix)))
+
+
+def collect_srum_imports(root: Path, notes: list[str] | None = None) -> Iterable[ArtifactRecord]:
+    place = EvidencePlaces(root, SRUM_NAMES, "SRUM 기록으로")
     for path in sorted_evidence_files(root):
         if path.suffix.lower() not in SRUM_IMPORT_SUFFIXES:
             continue
-        where = place(path)
-        if "srum" not in where and "srudb" not in where:
+        if not _names_srum(place(path)):
+            place.leave_out(path, lambda whole, path=path: _names_srum(whole) and _has_usage_columns(path))
             continue
         snapshot = hashed_source_or_refusal(
             PROVIDER_NAME, path, algorithms=("sha256",), memory_limit=SNAPSHOT_MEMORY_LIMIT
@@ -96,6 +108,7 @@ def collect_srum_imports(root: Path) -> Iterable[ArtifactRecord]:
         error = rows.error_record(PROVIDER_NAME, path)
         if error is not None:
             yield error
+    place.tell(notes)
 
 
 def srum_export_counters(

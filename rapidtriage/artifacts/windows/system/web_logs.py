@@ -477,6 +477,9 @@ def web_request_basename_sources(uri_samples: Sequence[object]) -> dict[str, dic
     return sources
 
 
+WEB_LOG_FOLDERS = ("inetpub", "logfiles", "apache", "nginx")
+
+
 def is_web_server_log(place: str) -> bool:
     """Whether a path as :func:`place_in_evidence` gives it is that of a web server log."""
     if not place.endswith((".log", ".txt")):
@@ -485,7 +488,7 @@ def is_web_server_log(place: str) -> bool:
     # DBStore\LogFiles of old Edge are transaction logs of a database.
     if any(folder in place for folder in ("logfiles/firewall/", "/dbstore/logfiles/")):
         return False
-    return any(token in place for token in ("inetpub", "logfiles", "apache", "nginx"))
+    return any(token in place for token in WEB_LOG_FOLDERS)
 
 
 def web_log_source_ip(row: Mapping[str, str]) -> str:

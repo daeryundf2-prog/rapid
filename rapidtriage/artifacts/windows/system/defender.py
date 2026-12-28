@@ -9,7 +9,7 @@ from pathlib import Path
 from ....core.audit import compute_sha256
 from ....core.files.recorded_times import file_modified
 from ....core.models import ArtifactRecord
-from ..._places import place_in_evidence
+from ..._places import EvidencePlaces
 from ..._walk import sorted_evidence_files
 from ..registry_depth import unescape_reg_string
 from .constants import (
@@ -63,13 +63,17 @@ DEFENDER_PREFERENCE_VALUE_RE = re.compile(
 )
 
 
-def collect_defender_policy_artifacts(root: Path) -> Iterable[ArtifactRecord]:
-    place = place_in_evidence(root)
+def _names_defender(place: str) -> bool:
+    return any(term in place for term in DEFENDER_POLICY_PATH_TERMS)
+
+
+def collect_defender_policy_artifacts(root: Path, notes: list[str] | None = None) -> Iterable[ArtifactRecord]:
+    place = EvidencePlaces(root, DEFENDER_POLICY_PATH_TERMS, "Defender 정책으로")
     for path in sorted_evidence_files(root):
         if path.suffix.lower() not in DEFENDER_POLICY_SUFFIXES:
             continue
-        where = place(path)
-        if not any(term in where for term in DEFENDER_POLICY_PATH_TERMS):
+        if not _names_defender(place(path)):
+            place.leave_out(path, lambda whole, path=path: _names_defender(whole) and defender_policy_profile(read_bounded_text(path, limit=DEFENDER_POLICY_SCAN_LIMIT))["policy_entries"])
             continue
         text = read_bounded_text(path, limit=DEFENDER_POLICY_SCAN_LIMIT)
         profile = defender_policy_profile(text)
@@ -148,6 +152,7 @@ def collect_defender_policy_artifacts(root: Path) -> Iterable[ArtifactRecord]:
                 "raw_preview": text[:600],
             }),
         )
+    place.tell(notes)
 
 
 def defender_policy_profile(text: str) -> dict[str, object]:

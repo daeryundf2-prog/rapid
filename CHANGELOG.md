@@ -130,7 +130,8 @@
   CD-R all 17 deleted documents are recovered, equal by SHA-1. Discs with a sparing table (some CD-RW,
   DVD-RW and DVD-RAM) are refused with the reason.
 - A word in the name of a case or output folder no longer makes evidence of unrelated files. In a case called "AnyDesk" every file was
-  listed as a remote control trace; the same held for local AI programs, web server logs and a few Windows collectors.
+  listed as a remote control trace; the same held for local AI programs, web server logs and a few Windows collectors. A note says how many files were not taken for such
+  traces and which folder to choose when it is part of the evidence.
 - An ISO file stored on an ISO 9660 disc could make an earlier session, or a folder, look like the newest state of the disc:
   deleted files were listed as existing and newer ones as deleted, or files as renamed that never were.
 - An image that lacks the end of its disc is told. Its files are read as before, but deleted files can then

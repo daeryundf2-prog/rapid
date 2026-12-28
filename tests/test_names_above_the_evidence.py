@@ -7,13 +7,13 @@ import unittest
 from collections import Counter
 from pathlib import Path, PureWindowsPath
 
-from rapidtriage.artifacts._places import PLACE_RULE_VERSION, place_in_evidence
+from rapidtriage.artifacts._places import PLACE_RULE_VERSION, EvidencePlaces
 from rapidtriage.core.artifacts.collection import run_artifact_collection
 from rapidtriage.core.run.parser_versions import parser_versions
 
 KINDS = ("windows-remote-access", "generic-documents", "windows-system", "windows-execution")
 FILES = {
-    "memo.txt": "2024-01-01 kim http://a.com ExclusionPath : C:\\temp\n",
+    "memo.txt": "2024-01-01 kim http://a.com\nExclusionPath : C:\\temp\n",
     "app.log": "2024-01-01 00:00:00 GET /index.html 200 10.0.0.1\n",
     "usage.csv": "Application,BytesSent\nC:/a.exe,100\n",
     "settings.json": '{"user": "kim"}',
@@ -32,21 +32,37 @@ TRACES = {
 
 
 class NamesAboveTheEvidenceTests(unittest.TestCase):
-    def rows(self, case: str, files: dict[str, str], chosen: str = "") -> Counter[tuple[str, str]]:
+    def rows(self, case: str, files: dict[str, str], chosen: str = "", *, input_kind: str | None = None) -> Counter[tuple[str, str]]:
         """``(row type, file name)`` of every row for ``files`` in a folder of ``case``, with the folder ``chosen`` in it as evidence."""
         with tempfile.TemporaryDirectory(prefix="t") as temp:
             top = Path(temp).resolve() / case / "evidence"
             for name, text in files.items():
                 (top / name).parent.mkdir(parents=True, exist_ok=True)
                 (top / name).write_text(text, encoding="utf-8")
-            found = [row for kind in KINDS for row in run_artifact_collection(top / chosen, kind=kind)["artifacts"]]
+            payloads = [run_artifact_collection(top / chosen, kind=kind, input_kind=input_kind) for kind in KINDS]
+        found = [row for payload in payloads for row in payload["artifacts"]]
+        self.told = [note for payload in payloads for note in payload["summary"].get("collection_notes", ()) if "위쪽 폴더 이름" in note]
         return Counter((row["artifact_type"], Path(row["path"]).name) for row in found)
 
     def test_the_name_of_the_case_makes_no_row(self) -> None:
         plain = self.rows("case", FILES)
+        self.assertEqual(self.told, [])
         for name in ("AnyDesk TeamViewer", "ollama", "AppData Claude", "nginx", "LogFiles", "srum", "spool printer", "Windows Defender", "Network/Downloader"):
             with self.subTest(name):
                 self.assertEqual(self.rows(name, FILES), plain)
+                self.assertTrue(self.told)
+
+    def test_each_product_is_told_once_with_its_folder_and_files(self) -> None:
+        self.rows("AnyDesk TeamViewer", FILES)
+        [note] = self.told
+        self.assertTrue(all(part in note for part in ("‘AnyDesk TeamViewer’", "‘anydesk’", f"{len(FILES)}개", "원격 제어 흔적")), note)
+        self.rows("srum", FILES)
+        [note] = self.told
+        self.assertIn("파일 1개", note)
+
+    def test_an_image_taken_out_into_such_a_folder_tells_nothing(self) -> None:
+        self.rows("AnyDesk", FILES, input_kind="disk-image-derived")
+        self.assertEqual(self.told, [])
 
     def test_a_folder_below_the_evidence_or_the_evidence_itself_still_names_the_product(self) -> None:
         for chosen in ("", "AnyDesk"):
@@ -83,7 +99,7 @@ class NamesAboveTheEvidenceTests(unittest.TestCase):
         ):
             with self.subTest(root):
                 chosen = PureWindowsPath(root)
-                self.assertEqual(place_in_evidence(chosen)(PureWindowsPath(path)), place)  # type: ignore[arg-type]
+                self.assertEqual(EvidencePlaces(chosen, (), "")(PureWindowsPath(path)), place)  # type: ignore[arg-type]
 
 
 if __name__ == "__main__":
