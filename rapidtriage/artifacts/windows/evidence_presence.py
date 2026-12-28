@@ -90,7 +90,7 @@ class EvidenceTree:
                 self.unknown_ko = UNCOUNTED_EXTRACTION_KO
             elif any(stats.get(key) for key in ("truncated", "disk_space_skips", "depth_skips", "refused_reads")):
                 self.unknown_ko = CUT_EXTRACTION_KO
-            elif failed := int(stats.get("errors") or 0) - int(stats.get("deleted_read_errors") or 0):
+            elif (failed := int(stats.get("errors") or 0) - int(stats.get("deleted_read_errors") or 0)) > 0:
                 self.caveat_ko = f" 다만 이미지에서 추출하지 못한 항목이 {failed:,}개 있으니 원본 이미지에서 확인하십시오."
         elif os.path.ismount(root):
             self._lists_empty_folders = True
@@ -143,7 +143,9 @@ class EvidenceTree:
                     return Presence(None, NO_EMPTY_FOLDERS_KO)
                 if depth <= PROFILE_DEPTH and depth < len(parts) and self._profile_required:
                     return Presence(None, NO_PROFILE_KO)
-                return Presence(False, ABSENT_KO + self.caveat_ko)
+                if self.caveat_ko:
+                    return Presence(None, self.caveat_ko.strip())
+                return Presence(False, ABSENT_KO)
             if depth < len(parts):
                 info = entry.stat(follow_symlinks=False)
                 # WHY: OneDrive folders and those of an on-demand evidence tree carry reparse tags but hold their own files.
