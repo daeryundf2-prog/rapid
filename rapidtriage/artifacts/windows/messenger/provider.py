@@ -46,7 +46,10 @@ class WindowsMessengerProvider:
     def collect(self, root: Path) -> Iterable[ArtifactRecord]:
         self.collection_notes = []
         found_any = False
-        for record in collect_user_homes(self.name, root, self._collect_user):
+        homes = collect_user_homes(self.name, root, self._collect_user)
+        if (root / "Documents" / "Zoom").is_dir() and not (root / "AppData").is_dir() and not (root / "Application Data").is_dir():
+            homes = self._collect_user(root)
+        for record in homes:
             found_any = True
             yield record
         if not found_any:
@@ -62,7 +65,17 @@ class WindowsMessengerProvider:
             )
 
     def _collect_spec(self, user_home: Path, spec: AppSpec) -> Iterator[ArtifactRecord]:
-        for index, app_root in enumerate(_existing_roots(user_home, spec)):
+        roots = list(_existing_roots(user_home, spec))
+        if not roots:
+            for parts in spec.chat_logs:
+                directory = user_home.joinpath(*parts)
+                if directory.is_dir():
+                    run = AppRun(spec=spec, user=user_home.name, root=directory, limits=self.limits)
+                    run.guard(directory, "text-log", read_zoom_chat_logs)
+                    yield from run.rows
+                    if run.capped:
+                        self.collection_notes.append(f"{spec.label_ko}({run.user}): 상한 도달 — {', '.join(run.capped)}")
+        for index, app_root in enumerate(roots):
             # Home-relative stores (Downloads, Documents\Zoom) belong to the user, not to one app root:
             # read them with the first root only so a second root (Store build) never repeats them.
             yield from self._collect_app(user_home, spec, app_root, home_stores=index == 0)

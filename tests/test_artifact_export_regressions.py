@@ -159,3 +159,27 @@ class ExportRegressionTests(unittest.TestCase):
             (records[0].details["contact_name"], records[0].details["phone_number"]),
             ("A B", "5550001"),
         )
+
+    def zoom(self):
+        from rapidtriage.artifacts.windows.messenger.provider import (
+            WindowsMessengerProvider,
+        )
+
+        p = (
+            self.root
+            / "Documents/Zoom/2025-06-10 23.00.00 Study/meeting_saved_chat.txt"
+        )
+        p.parent.mkdir(parents=True)
+        p.write_text(
+            "23:50:00 From Bo to Everyone:\n\t<b>hi</b> &copy;\n00:05:00 From Yu : ok\n",
+            encoding="utf-8-sig",
+            newline="",
+        )
+        return [
+            r.details
+            for r in WindowsMessengerProvider().collect(self.root)
+            if r.artifact_type == "chat-message"
+        ]
+
+    def test_zoom_without_installation(self):
+        self.assertEqual(len(self.zoom()), 2)
