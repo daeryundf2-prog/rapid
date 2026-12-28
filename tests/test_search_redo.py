@@ -335,3 +335,15 @@ class OutputTests(unittest.TestCase):
         self.event_data(ScriptBlockText="print(1)\nprint(2)")
         self.assertFalse(self.query('data.ScriptBlockText:"print(1)"')["rows"])
         self.assertTrue(self.query('data.ScriptBlockText:"print(1)\nprint(2)"')["rows"])
+
+    def test_all_sha1_candidates_without_claiming_a_single_digest(self):
+        from tests.search_index_fixture import write_kind
+
+        hashes = ["a" * 40, "b" * 40]
+        row = dict(artifact_type="amcache-hive", details=dict(sha1_candidates=hashes))
+        self.outputs["artifacts_windows-execution"] = str(write_kind(self.run, "windows-execution", [row]))
+        self.build()
+        for digest in hashes:
+            result = self.query("sha1:" + digest)["rows"][0]
+            self.assertCountEqual(result["hash_candidates"]["sha1"], hashes)
+            self.assertIsNone(result["hashes"]["sha1"])

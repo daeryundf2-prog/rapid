@@ -147,6 +147,15 @@ def _row_payload(
         "pii": None,
         "masked_preview": [],
     }
+    if "candidates" in row.keys() and row["candidates"]:
+        candidates: dict[str, list[str]] = {}
+        for pair in row["candidates"].split(","):
+            algorithm, _, digest = pair.partition(":")
+            candidates.setdefault(algorithm, []).append(digest)
+        for algorithm, values in candidates.items():
+            if len(values) > 1:
+                payload["hashes"][algorithm] = None
+                payload.setdefault("hash_candidates", {})[algorithm] = values
     return flagged(payload, path)
 
 
@@ -155,7 +164,9 @@ def fetch_rows(connection: sqlite3.Connection, doc_ids: list[int]) -> dict[int, 
         return {}
     marks = ", ".join("?" for _ in doc_ids)
     rows = connection.execute(
-        "SELECT d.*, p.text AS ptext, p.fields_json AS pfields FROM search_doc d JOIN search_doc p ON p.doc_id = d.group_id "
+        "SELECT d.*, p.text AS ptext, p.fields_json AS pfields, "
+        "(SELECT group_concat(algorithm || ':' || value) FROM search_hash h WHERE h.doc_id = p.doc_id) AS candidates "
+        "FROM search_doc d JOIN search_doc p ON p.doc_id = d.group_id "
         f"WHERE d.doc_id IN ({marks})",
         doc_ids,
     ).fetchall()
