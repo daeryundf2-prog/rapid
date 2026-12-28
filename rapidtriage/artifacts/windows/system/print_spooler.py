@@ -8,16 +8,13 @@ from pathlib import Path
 
 from ....core.audit import compute_sha256
 from ....core.models import ArtifactRecord
-from ..._shared import read_prefix, regex_candidates
+from ..._shared import read_prefix, unreadable_source_record
 from ..._walk import sorted_evidence_files
-from ..._shared import unreadable_source_record
 from ..common import isoformat_from_timestamp
 from .constants import PROVIDER_NAME
 from .strings import (
-    WINDOWS_PATH_RE,
-    extract_ascii_strings,
-    extract_utf16_strings,
-    unique_strings,
+    evidence_paths,
+    evidence_strings,
 )
 from .values import source_details
 
@@ -44,14 +41,14 @@ def collect_print_spooler_artifacts(root: Path) -> Iterable[ArtifactRecord]:
     for path in sorted_evidence_files(root):
         if path.suffix.lower() not in {".spl", ".shd"}:
             continue
-        lower = str(path).lower()
+        lower = str(path.relative_to(root)).lower()
         if "spool" not in lower and "printer" not in lower:
             continue
         try:
             stat_result = path.stat()
             blob = read_prefix(path, SPOOLER_SCAN_LIMIT)
-            strings = unique_strings([*extract_ascii_strings(blob), *extract_utf16_strings(blob)])
-            path_candidates = regex_candidates(strings, WINDOWS_PATH_RE)[:20]
+            strings = evidence_strings(blob, truncated=stat_result.st_size > len(blob))
+            path_candidates = evidence_paths(strings)[:20]
             spooler_profile = print_spooler_job_profile(path, strings, path_candidates)
             companion_profile = print_spooler_companion_profile(path)
             yield ArtifactRecord(
@@ -99,8 +96,9 @@ def collect_print_spooler_artifacts(root: Path) -> Iterable[ArtifactRecord]:
 
 def print_spooler_job_profile(path: Path, strings: Sequence[str], path_candidates: Sequence[str]) -> dict[str, object]:
     document_names = print_document_name_candidates(strings, path_candidates)
-    printer_names = print_printer_name_candidates(strings)
-    user_names = print_user_name_candidates(strings, path_candidates)
+    labels = [value for value in strings if Path(value).suffix.lower() not in PRINT_DOCUMENT_SUFFIXES]
+    printer_names = print_printer_name_candidates(labels)
+    user_names = print_user_name_candidates(labels, path_candidates)
     return {
         "profile_version": "print-spooler-job-profile-v1",
         "spooler_file_kind": path.suffix.lower().lstrip("."),
@@ -129,7 +127,6 @@ def _find_sibling_file_case_insensitive(base: Path, suffix: str) -> Path | None:
         return matches[0] if len(matches) == 1 else None
     except OSError:
         return None
-    return None
 
 
 def print_spooler_companion_profile(path: Path) -> dict[str, object]:

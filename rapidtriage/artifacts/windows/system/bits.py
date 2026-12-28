@@ -21,10 +21,9 @@ from .sqlite_inventory import (
 )
 from .strings import (
     URL_RE,
-    WINDOWS_PATH_RE,
+    evidence_paths,
+    evidence_strings,
     extract_ascii_strings,
-    extract_utf16_strings,
-    unique_strings,
 )
 from .values import source_details, unique_preserve_order
 
@@ -57,9 +56,9 @@ def collect_bits_qmgr_artifacts(root: Path) -> Iterable[ArtifactRecord]:
                 yield source
                 continue
             blob, citation = source.read(), {"source_hashes": source.hashes}
-        strings = unique_strings([*extract_ascii_strings(blob), *extract_utf16_strings(blob)])
+        strings = evidence_strings(blob, truncated=stat_result.st_size > len(blob))
         all_urls = regex_candidates(strings, URL_RE)
-        all_paths = regex_candidates(strings, WINDOWS_PATH_RE)
+        all_paths = evidence_paths(strings)
         urls, paths = all_urls[:BITS_QMGR_CANDIDATE_LIMIT], all_paths[:BITS_QMGR_CANDIDATE_LIMIT]
         yield ArtifactRecord(
             provider=PROVIDER_NAME,
@@ -255,7 +254,7 @@ def bits_qmgr_row_candidate(table_name: str, selected: list[str], row: sqlite3.R
         "columns": selected,
         "values": row_values,
         "url_candidates": unique_preserve_order([*url_columns, *regex_candidates(cells, URL_RE)])[:10],
-        "path_candidates": unique_preserve_order([*path_columns, *regex_candidates(cells, WINDOWS_PATH_RE)])[:10],
+        "path_candidates": unique_preserve_order([*path_columns, *evidence_paths(cells)])[:10],
         "owner_candidates": bits_column_values(row_values, ("owner", "user", "account", "sid")),
         "state_candidates": bits_column_values(row_values, ("state", "status")),
         "job_id_candidates": bits_column_values(row_values, ("jobid", "job_id", "jobguid")),

@@ -100,3 +100,26 @@ def unique_strings(values: list[str]) -> list[str]:
         if len(unique) >= 500:
             break
     return unique
+
+
+def evidence_strings(blob: bytes, *, truncated: bool) -> list[str]:
+    """Keep spelling and separators. Do not finalize a run at an artificial byte boundary."""
+    strings = []
+    for match in re.finditer(rb"[ -~]{5,}", blob):
+        if not truncated or match.end() != len(blob):
+            strings.append(match.group().decode("ascii"))
+    for start in (0, 1):
+        text = blob[start:].decode("utf-16le", "replace")
+        for match in re.finditer(r"[^\x00-\x1f\x7f\ufffd]{4,}", text):
+            if truncated and match.end() == len(text):
+                continue
+            value = match.group()
+            # Misaligned single-byte text can also decode as a run of ideographs.
+            if any(" " <= c <= "~" for c in value):
+                strings.append(value)
+    return list(dict.fromkeys(strings))
+
+
+def evidence_paths(strings: list[str]) -> list[str]:
+    """A closing parenthesis may belong to a file name."""
+    return list(dict.fromkeys(m.group() for text in strings for m in WINDOWS_PATH_RE.finditer(text)))
