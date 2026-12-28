@@ -214,9 +214,8 @@ def job_queue_assessment(job: RunJob) -> dict[str, object]:
         ],
         "commercial_uplift_evidence": job_queue_commercial_uplift_evidence(
             validation_ids=[
-                "job status persisted",
+                *(["job status persisted", "state-file persistence"] if job.state_file_persisted else []),
                 "step progress recorded",
-                "state-file persistence",
                 "transition log recorded",
                 "cancel/retry state recorded",
                 "job persistence manifest emitted",
@@ -239,7 +238,7 @@ def job_queue_assessment(job: RunJob) -> dict[str, object]:
         "core_accuracy_gates": job_queue_core_accuracy_gates(
             status=job.status,
             steps=job.steps,
-            state_persisted=True,
+            state_persisted=job.state_file_persisted,
             cancellation_requested=job.cancellation_requested,
             transition_count=int(transition_profile.get("transition_count") or 0),
             persistence_manifest=persistence_manifest,
@@ -270,10 +269,10 @@ def job_queue_functional_priority_profile(
             "job_status": job.status,
             "step_count": len(job.steps),
             "transition_count": len(job.transition_log),
-            "state_file_persistence": True,
+            "state_file_persistence": job.state_file_persisted,
             "cancel_supported": True,
             "retry_supported_for_failed_or_canceled": True,
-            "run_summary_persisted": bool(job.summary),
+            "run_summary_persisted": job.state_file_persisted and bool(job.summary),
             "persistence_manifest_hash": persistence_manifest["manifest_hash"],
             "execution_manifest_hash": execution_manifest["manifest_hash"],
             "execution_transition_head_hash": execution_manifest["transition_head_hash"],
@@ -314,7 +313,7 @@ def job_queue_core_accuracy_gates(
     trusted_diff: Mapping[str, object] | None = None,
 ) -> list[dict[str, object]]:
     satisfied = ["local-threadpool limitation warning"]
-    if status:
+    if status and state_persisted:
         satisfied.append("job status persisted")
     if steps:
         satisfied.append("step progress recorded")

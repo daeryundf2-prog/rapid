@@ -897,6 +897,7 @@ class RunJobStore:
         try:
             self._write_state_locked()
         except Exception as exc:
+            job.state_file_persisted = False
             app_log.log_failure(exc, f"run list could not be saved after run {job.run_id} became {job.status}")
             failure = explain_failure(exc)
             append_job_transition(
@@ -1048,10 +1049,12 @@ class RunJobStore:
         payload = {
             "version": 1,
             "updated_at": now_iso(),
-            "runs": [job.to_record() for job in self.list_locked()],
+            "runs": [replace(job, state_file_persisted=True).to_record() for job in self.list_locked()],
         }
         self._state_path.parent.mkdir(parents=True, exist_ok=True)
         write_text_atomic(self._state_path, json.dumps(payload, ensure_ascii=False, indent=2) + "\n", owner_only=True)
+        for job in self._jobs.values():
+            job.state_file_persisted = True
 
     def list_locked(self) -> builtins.list[RunJob]:
         return sorted(self._jobs.values(), key=lambda item: item.created_at, reverse=True)

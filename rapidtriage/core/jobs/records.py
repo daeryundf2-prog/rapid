@@ -180,6 +180,7 @@ class RunJob:
     # is not this run's).
     retried_by: str | None = None
     superseded_by: str | None = None
+    state_file_persisted: bool = False
     # Who created the run, as the server names them (per-user token or RAPIDTRIAGE_REVIEWER);
     # ``None`` when the server named nobody (single shared token).
     owner: str | None = None
@@ -308,6 +309,7 @@ class RunJob:
             retry_of_run_id=str(payload["retry_of_run_id"]) if payload.get("retry_of_run_id") else None,
             retry_attempt=int(payload.get("retry_attempt") or 0),
             retried_by=str(payload["retried_by"]) if payload.get("retried_by") else None,
+            state_file_persisted=True,
             superseded_by=str(payload["superseded_by"]) if payload.get("superseded_by") else None,
             owner=str(payload["owner"]) if payload.get("owner") else None,
         )
