@@ -4864,6 +4864,7 @@ class RapidTriageApiTests(unittest.TestCase):
             self.assertEqual(source["partitions"][1]["filesystem"], "ntfs")
             self.assertTrue(source["partitions"][1]["selected"])
             self.assertFalse(source["partitions"][0]["selected"])
+            self.assertEqual([row["readable"] for row in source["partitions"]], [True, True])
             self.assertEqual(source["selected_partition"], 2)
             self.assertEqual(payload["exports"], [])
 

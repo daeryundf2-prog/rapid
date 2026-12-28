@@ -87,6 +87,7 @@ _SIGNATURES = (
     ("lvm", 512, b"LABELONE"),
 )
 """Name, place and bytes of the volumes that no built-in reader reads."""
+READABLE_FILESYSTEMS = WALKED_FILESYSTEMS | {"ntfs"}
 ENCRYPTED_GUESSES = {"bitlocker": "BitLocker", "luks": "LUKS"}
 
 

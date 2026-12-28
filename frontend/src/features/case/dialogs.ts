@@ -1,6 +1,7 @@
 import { create } from "zustand";
 import { announce } from "../../a11y";
 import { pushToast } from "../../components/toastStore";
+import type { RunForm } from "./runForm";
 
 export type CaseDialogName =
   | "run"
@@ -25,6 +26,8 @@ export interface CaseDialogTarget {
   runId?: string;
   reasonId?: string;
   reasonLabel?: string;
+  /** Options a new processing job starts with, such as the partition of an image. */
+  form?: Partial<RunForm>;
 }
 
 interface CaseDialogState {

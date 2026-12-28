@@ -108,7 +108,7 @@ def unread_partitions_sentence(found: Sequence[Mapping[str, object]]) -> str:
     advice = []
     if any(row.get("filesystem") in _READABLE for row in found):
         advice.append(
-            "같은 이미지로 처리를 한 번 더 추가하면서 [고급 옵션]의 ‘E01 파티션 시작 섹터’에 위의 시작 섹터를 적으세요"
+            "접수 화면의 ‘증거 소스’에서 그 파티션의 [이 파티션 처리]를 누르세요"
             "(명령줄은 --e01-partition-start-sector)."
         )
     if any(row.get("filesystem") in _ENCRYPTED for row in found):
