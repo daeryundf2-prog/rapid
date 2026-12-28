@@ -2640,7 +2640,8 @@ class AnalysisApiTests(unittest.TestCase):
         self.assertEqual(sorted(row["details"]["path"] for row in rows), ["zz-gone-1.txt", "zz-gone-2.txt", "zz-gone-3.txt"])
 
     def test_partial_volume_keeps_mft_facts_without_windows_or_users_in_the_copy(self) -> None:
-        folder = self.base / "partial"
+        # A run records its resolved source root; the macOS temporary folder is reached through a link.
+        folder = self.base.resolve() / "partial"
         folder.mkdir()
         paths = [folder / name for name in ("$MFT", "ProgramData/x.txt", "inetpub/y.log")]
         for path in paths:
