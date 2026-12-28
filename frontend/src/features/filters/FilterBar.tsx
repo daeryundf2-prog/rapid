@@ -466,6 +466,7 @@ export function filterStatusText(report: FilterReport | null, active: boolean): 
       `불러온 ${report.loaded.toLocaleString("ko-KR")}행에서만 적용: ${report.clientLabels.join("·")}`,
     );
   // Server filters only: the server's own count (`matched`), or "n건 이상" while it is not final.
+  if (report.countNotice) return [...parts, report.countNotice].join(" · ");
   if (!report.clientLabels.length && report.matched !== undefined) {
     parts.push(
       report.matched === null

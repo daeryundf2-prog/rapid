@@ -4,6 +4,7 @@ import { isRecovered } from "../../../state/evidenceView";
 import type { CollectionDef } from "../types";
 import { baseName, col, fieldStr, formatBytes, joinList, makeRef, makeRow, str, strOrNull } from "./common";
 import { fileNameCell } from "./FileCells";
+import { modifiedTimeOf, modifiedTooltip } from "./files";
 import { mailItemLabel, mailItemTitle } from "./mail";
 
 /** `text_status` of a document (core/doc_text.py) → Korean. */
@@ -79,6 +80,7 @@ export const docsCollection: CollectionDef = {
     ),
   mapRow: (raw, position, ctx) => {
     const path = strOrNull(raw.path);
+    const modified = modifiedTimeOf(raw);
     // `candidates` rows (every document) vs the older `results` list (matches only).
     const list = ctx?.page?.meta?.docs_rows === "candidates" ? "candidates" : "results";
     const own = typeof raw.record_index === "number" ? raw.record_index : raw.candidate_index;
@@ -91,9 +93,13 @@ export const docsCollection: CollectionDef = {
       {
         title: mailItemTitle(raw) ?? (baseName(path) || `문서 ${index + 1}`),
         sourcePath: path,
+        timestamp: modified.origin === "acquisition-copy" ? null : modified.value,
         artifactType: strOrNull(raw.kind),
       },
       {
+        modifiedAt: modified.value,
+        modifiedOrigin: modified.origin,
+        ...(modified.origin === "zip-entry-local-time" ? { tsZone: "local-unknown" } : {}),
         kind: str(raw.kind),
         ...(isRecovered(path) ? { deletion: "deleted" } : {}),
         itemKind: str(raw.item_kind),
@@ -121,7 +127,10 @@ export const docsCollection: CollectionDef = {
     { ...col.title("이름", 260), render: fileNameCell },
     col.review(),
     col.field("kind", "형식", 80, ["analysis", "compact"], (r) => fieldStr(r, "kindLabel"), {
-      tooltip: (r) => fieldStr(r, "kind"),
+      tooltip: (r) => {
+        const time = modifiedTooltip(r);
+        return [fieldStr(r, "kind"), time ? `수정 시각 · ${time}` : ""].filter(Boolean).join(" · ");
+      },
     }),
     col.field("matched", "일치", 70, ["analysis", "compact"], (r) => r.fields.matched === true, {
       format: (r) => (r.fields.matched === true ? "일치" : "—"),

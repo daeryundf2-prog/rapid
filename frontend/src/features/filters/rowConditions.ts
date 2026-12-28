@@ -16,7 +16,7 @@ import {
   zoneName,
 } from "../../utils/time";
 import { rowCoordinates } from "../views/geo";
-import { inGeoBox, parseGeo, parseHours, WEEKDAY_IDS } from "./conditionValues";
+import { inGeoBox, parseGeo, parseHours } from "./conditionValues";
 import { rowContentTypes } from "./contentTypes";
 
 export { inGeoBox, parseGeo, parseHours };
@@ -244,9 +244,14 @@ export interface RowConditionFilters extends ClockConditions {
   family?: readonly string[];
 }
 
+/** Results-only outputs and acquisition copies may lack an evidence modification time. */
+export function documentTimeUnknown(row: GridRow): boolean {
+  return row.ref.collection === "docs" && !parseInstant(row.timestamp);
+}
+
 /** Client check of the clock / 부분 결과 / 콘텐츠 유형 / 위치 conditions (the time range is checked by the caller). */
 export function rowMatchesConditions(row: GridRow, filters: RowConditionFilters, tz: string): boolean {
-  if (hasClock(filters)) {
+  if (hasClock(filters) && !documentTimeUnknown(row)) {
     const at = parseInstant(row.timestamp);
     // WHY: parseInstant reads offset-free text as UTC, so the UTC clock of a wall clock is its written timestamp.
     if (!at) return false;

@@ -4,6 +4,7 @@ import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import type { GridRow } from "../../contracts/collection";
 import { timestampKindLabel } from "../../utils/timeKinds";
 import { rowContentTypes } from "../filters/contentTypes";
+import { applyClientFilters, EMPTY_FILTERS } from "../filters/filterModel";
 import { rowWallClock } from "../filters/rowConditions";
 import { useGridLocalStore } from "./adapter";
 import { docsCollection, textStatusLabel } from "./columns/docs";
@@ -305,4 +306,18 @@ it("classifies document formats, paths and items inside mail stores", () => {
   expect(types({ kind: "PDF" })).toContain("document");
   expect(types({ path: "message.eml" })).toContain("mail");
   expect(types({ item_kind: "message" })).toContain("mail");
+});
+
+it("uses evidence modification time and retains unknown document times", () => {
+  const docs = (modified_at?: string) => docsCollection.mapRow({ modified_at }, 0, { ref: { id: "docs" } });
+  const mon = docs("2026-04-06T12:00:00Z"),
+    tue = docs("2026-04-07T12:00:00Z"),
+    unknown = docs();
+  expect(
+    applyClientFilters(
+      [mon, tue, unknown],
+      { ...EMPTY_FILTERS, weekdays: ["mon"], hours: "09-17", from: "2026-04-06" },
+      "utc",
+    ),
+  ).toEqual([mon, unknown]);
 });

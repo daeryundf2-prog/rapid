@@ -794,3 +794,35 @@ it("does not announce zero when the final cursor belongs to an incomplete index"
   await settleAnnouncement();
   expect([aria(), spoken()]).toEqual(["-1", ""]);
 });
+
+it("holds both visible and spoken zero while a note predicate waits for review data", async () => {
+  const filters = useFilterStore.getState().filters;
+  const { promise, resolve } = deferred();
+  route({ collection: { id: "files" } });
+  useFilterStore.setState({ filters: { ...filters, notes: true } });
+  installFetch({
+    "/files": filesHandler(1),
+    "/review-map": async () => {
+      await promise;
+      return jsonResponse({
+        marks: [
+          { collection: "files", locator: "/candidates/0", kind: "", tags: [], note: "found", version: 1 },
+        ],
+      });
+    },
+  });
+  try {
+    renderWithClient(view());
+    await settleAnnouncement();
+    expect(shown()).not.toBe("0건");
+    expect(spoken()).toBe("");
+    expect(screen.getByTestId("grid-empty").textContent).toContain("검토 정보를 확인");
+    await act(async () => resolve());
+    await settleAnnouncement();
+    expect([shown(), spoken()]).toEqual(["1건", expect.stringMatching(/^1건/)]);
+  } finally {
+    resolve();
+    cleanup();
+    useFilterStore.setState({ filters });
+  }
+});

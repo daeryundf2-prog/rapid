@@ -2,7 +2,13 @@ import type { GridRow } from "../../../contracts/collection";
 import { shownPath } from "../../../state/evidenceView";
 import { dateOnlyOf, parseInstant } from "../../../utils/time";
 import { rowMatchesFlagFilter } from "../../flags/flags";
-import { rowMatchesConditions, rowWallClock, timeWindow, wallClockInWindow } from "../rowConditions";
+import {
+  documentTimeUnknown,
+  rowMatchesConditions,
+  rowWallClock,
+  timeWindow,
+  wallClockInWindow,
+} from "../rowConditions";
 import { type FilterState, hasActiveFilters, normalizeExt } from "./state";
 
 // --- client predicate --------------------------------------------------------
@@ -33,7 +39,7 @@ export function rowMatchesFilters(row: GridRow, filters: FilterState, tz = "utc"
   // `[from, until)`: in order, `to` covering the whole minute / second / day it names (server rule).
   const window = timeWindow(filters.from, filters.to);
   const { from, until } = window;
-  if (from !== null || until !== null) {
+  if ((from !== null || until !== null) && !documentTimeUnknown(row)) {
     const at = parseInstant(row.timestamp)?.getTime() ?? null;
     if (at === null) return false;
     if (rowWallClock(row)) {
