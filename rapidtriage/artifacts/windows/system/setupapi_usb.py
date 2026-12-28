@@ -155,8 +155,12 @@ def parse_setupapi_usb_entries(path: Path, scanned: list[int] | None = None) -> 
         elif lowered.startswith("<<<") and "section end" in lowered:
             if section is not None:
                 section["end"] = timestamp
-            close_section()
             pending_start = ""
+        elif lowered.startswith("<<<") and "exit status" in lowered:
+            if section is not None:
+                for item in section["entries"]:
+                    item["exit_status"] = stripped
+            close_section()
         device_id = device_instance_id(line)
         if not device_id:
             continue
@@ -198,7 +202,7 @@ def iter_setupapi_lines(path: Path, scanned: list[int]) -> Iterable[str]:
                 scanned[0] += len(raw)
                 if index == 0:
                     raw = raw.removeprefix(b"\xef\xbb\xbf")
-                yield from raw.decode("utf-8", errors="ignore").splitlines()
+                yield from raw.decode("utf-8", errors="replace").splitlines()
     except OSError:
         return
 
@@ -217,7 +221,7 @@ def parse_usb_device_id(device_id: str) -> dict[str, object]:
         "vendor_id": vid_pid_match.group(1).upper() if vid_pid_match else "",
         "product_id": vid_pid_match.group(2).upper() if vid_pid_match else "",
         "serial_number_candidate": serial_number,
-        "serial_number_hash": hashlib.sha256(serial_number.encode("utf-8", errors="ignore")).hexdigest()
+        "serial_number_hash": hashlib.sha256(serial_number.encode("utf-8", errors="replace")).hexdigest()
         if serial_number
         else "",
         "contains_vid_pid": bool(vid_pid_match),
@@ -247,6 +251,9 @@ def setupapi_device_profiles(entries: Sequence[Mapping[str, object]]) -> dict[st
     device_profiles: dict[str, dict[str, object]] = {}
     for entry in entries:
         timestamp = str(entry.get("timestamp_hint") or "")
+        status = str(entry.get("exit_status") or "").lower()
+        if status and "0x00000000" not in status and "success" not in status:
+            timestamp = ""
         profile = mapping_field(entry, "device_profile")
         device_id = str(entry.get("device_id") or profile.get("normalized_device_id") or "")
         if not device_id:

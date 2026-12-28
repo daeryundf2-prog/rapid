@@ -69,7 +69,7 @@ class NewDevice(Rule):
     def apply(self, row: RowView, ctx: FlagContext) -> RuleResult | None:
         if not ctx.has_incident_window:
             return None
-        moment = row.time("first_install_at", "install_at", "timestamp")
+        moment = row.time("first_install_at", "install_at")
         if not ctx.in_incident(moment, row.ref):
             return None
         return RuleResult(evidence(device=row.text("friendly_name", "product"), serial=device_serial(row), first_install_at=moment))
@@ -89,6 +89,8 @@ class SerialMissing(Rule):
         self.by_serial: dict[str, list[tuple[RowRef, str]]] = defaultdict(list)
 
     def apply(self, row: RowView, ctx: FlagContext) -> RuleResult | None:
+        if row.type == "usb-setupapi-device-install-candidate":
+            return None
         serial = device_serial(row)
         name = row.text("friendly_name", "product")
         if row.flag("serial_is_os_generated") is True:
