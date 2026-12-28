@@ -792,3 +792,6 @@ class ExportRegressionTests(unittest.TestCase):
 
     def test_read_flag(self):
         self.assertEqual(self.phone()["4"]["read_state"], "읽음")
+
+    def test_named_mms_parts(self):
+        self.assertEqual(self.phone()["5"]["attachments"], ["list.txt", "map.png"])

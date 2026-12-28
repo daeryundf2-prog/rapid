@@ -415,11 +415,12 @@ class WindowsPhoneLinkProvider:
                 bucket = parts.setdefault(str(message_id), {"text": [], "files": []})
                 content_type = _text(row.get("content_type") or row.get("ct"))
                 _tk, text = _pick(row, ("text", "body", "content"))
-                if text is not None and (not content_type or content_type.startswith("text/")):
+                if text is not None and (not content_type or content_type.lower().startswith("text/")):
                     bucket["text"].append(_text(text, MAX_TEXT_CHARS))
-                elif content_type and not content_type.startswith(("text/", "application/smil")):
+                elif not content_type.lower().startswith("application/smil"):
                     _nk, file_name = _pick(row, ("name", "file_name", "filename", "cl", "fn"))
-                    bucket["files"].append(_text(file_name) or content_type)
+                    if _text(file_name) or (content_type and not content_type.lower().startswith("text/")):
+                        bucket["files"].append(_text(file_name) or content_type)
         return parts
 
     @staticmethod
