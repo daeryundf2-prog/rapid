@@ -18,7 +18,7 @@ from .classify import Candidate, raw_field_sample
 from .vocabulary import FILE_URL_KEYS
 
 PARSER = "windows-messenger"
-PARSER_VERSION = "windows-messenger-v5"
+PARSER_VERSION = "windows-messenger-v6"
 # URL-like emitted fields: token query values are redacted, the raw URL's sha256 is kept beside them.
 URL_FIELDS = ("url", "leveldb_key_preview")
 
@@ -117,8 +117,6 @@ class AppRun:
             details["store_path"] = str(path.parent)
         fingerprint = None if candidate.artifact_type == "chat-unlinked-row" else _fingerprint(self.spec.app_id, self.user, candidate, extra)
         if candidate.artifact_type == "chat-message":
-            if extra and extra.get("deleted_basis") == "leveldb-tombstone-newer-than-value":
-                fingerprint += "|tombstoned"
             fingerprint = self._message_fingerprint(fingerprint, candidate, path, extra or {})
         record = ArtifactRecord(provider=PARSER, artifact_type=candidate.artifact_type, path=str(path), supported=True, details=details)
         before = len(self.rows)
@@ -140,10 +138,15 @@ class AppRun:
             self.table_rows[place] += 1
             if not message_id or self.table_rows[place] > 1:
                 message_id = f"{message_id}#{self.table_rows[place]}"
-        elif not message_id and not (fields.get("timestamp") or fields.get("local_timestamp")):
-            record = extra.get("leveldb_sequence")
-            source = f"{extra.get('leveldb_key_preview')}|{record}" if record is not None else str(path)
-            return f"{content}|{source}|{extra.get('carve_value_offset')}|{extra.get('carve_object_index', 0)}"
+        elif extra.get("deleted_basis") == "leveldb-tombstone-newer-than-value" or not (
+            message_id or fields.get("timestamp") or fields.get("local_timestamp")
+        ):
+            # A key may be written and deleted repeatedly. Only a copy of the same
+            # version (e.g. in both log and table) can confirm the same deletion.
+            sequence = extra.get("leveldb_sequence")
+            key = extra.get("leveldb_key_sha256", extra.get("leveldb_key_preview"))
+            source = (str(path.parent), key, sequence) if sequence is not None else (str(path),)
+            return json.dumps([content, message_id, source, extra.get("carve_value_offset"), extra.get("carve_object_index", 0)])
         known = self.message_ids.setdefault(content, {})
         # WHY: a fragment of a carved record can lack the id; the same text, sender and timestamp name the record.
         if table is None and known and not message_id:
@@ -234,7 +237,7 @@ def _fingerprint(app_id: str, user: str, candidate: Candidate, extra: Mapping[st
     extra = extra or {}
     if candidate.artifact_type == "chat-message":
         parts = (fields.get("conversation_id"), fields.get("timestamp") or fields.get("local_timestamp"), fields.get("sender"),
-                 fields.get("message_text_sha256"), fields.get("account_owner"))
+                 fields.get("recipient"), fields.get("message_text_sha256"), fields.get("account_owner"))
     elif candidate.artifact_type == "chat-attachment":
         # The same file sent to two people (or at two times, or received back) is two transfers.
         parts = (fields.get("file_name"), fields.get("file_size"), fields.get("url"), fields.get("file_path"),

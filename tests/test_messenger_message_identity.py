@@ -186,6 +186,20 @@ class MessengerMessageIdentityTests(unittest.TestCase):
         self.assertEqual([(m["recipient"], m.get("duplicate_count")) for m in self.messages()],
                          [("A", 1), ("B", 1), ("A", 1)])
 
+    def test_timestamp_cannot_merge_distinct_recipients(self) -> None:
+        self.slack(json.dumps([{"user": "U", "text": "안내", "to": to, "ts": "1705282200"} for to in ("A", "B")]).encode())
+        self.assertCountEqual([m["recipient"] for m in self.messages()], ["A", "B"])
+
+    def test_every_rewrite_between_deletions_survives_compaction(self) -> None:
+        store = self.root / "Users/kim/AppData/Roaming/Slack/IndexedDB/test.indexeddb.leveldb"
+        store.mkdir(parents=True)
+        msg = b'{"id":"m","text":"ok","user":"U","channel":"C"}'
+        changes = [(b"k", value) for value in (msg, None, msg, None, msg)]
+        (store / "1.log").write_bytes(leveldb_log([write_batch(1, changes)]))
+        (store / "2.ldb").write_bytes(leveldb_table([(b"k", 3, msg)]))
+        self.assertEqual([(m["leveldb_sequence"], m["deleted_state"], m.get("duplicate_count", 0)) for m in self.messages()],
+                         [(1, "deleted", 0), (3, "deleted", 1), (5, "unknown", 0)])
+
     def test_carved_records(self) -> None:
         message = {"channel": "C1", "user": "U1", "text": "ok"}
         timed = {**message, "ts": "1705282200.000100"}

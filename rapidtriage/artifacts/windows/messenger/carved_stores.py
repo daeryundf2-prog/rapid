@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+import hashlib
 import marshal
 import tempfile
 import zlib
@@ -46,6 +47,9 @@ def read_leveldb_store(run: AppRun, directory: Path) -> None:
         while values.tell() < end:
             file_index, source_format, key, sequence, offset, value, extra = marshal.load(values)
             deleted = sequence is not None and deleted_keys.get(key, -1) > sequence
+            if source_format != "leveldb-raw":
+                extra.update(leveldb_sequence=sequence, leveldb_key_preview=_key_preview(key),
+                             leveldb_key_sha256=hashlib.sha256(key).hexdigest())
             path = files[file_index]
             try:
                 _carve_blob(run, path, source_format, value, offset=offset, extra=extra,
@@ -102,10 +106,8 @@ def _leveldb_file(run: AppRun, file_index: int, source_format: str, data: bytes,
             continue
         marshal.dump((file_index, source_format, record.user_key, record.sequence, record.file_offset, record.value, {
                 "leveldb_origin": record.origin,
-                "leveldb_sequence": record.sequence,
                 "leveldb_entry_offset": record.entry_offset,
                 "leveldb_checksum_ok": record.checksum_ok,
-                "leveldb_key_preview": _key_preview(record.user_key),
         }), values)
 
 
