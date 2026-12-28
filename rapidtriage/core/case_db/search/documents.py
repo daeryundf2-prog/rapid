@@ -71,7 +71,7 @@ def search_indexed_documents(
             "target_id": str(row["id"]),
             "title": str(row["title"]),
             "kind": str(row["field_name"]),
-            "matched_keywords": _document_keywords(connection, row["id"], str(row["snippet"]), keywords),
+            "matched_keywords": _document_keywords(connection, row["id"], keywords),
             "preview": str(row["snippet"]),
         }
         for row in rows
@@ -162,7 +162,7 @@ def _document_substring_matches(
                     "target_id": target_id,
                     "title": str(row["title"]),
                     "kind": str(row["field_name"]),
-                    "matched_keywords": _document_keywords(connection, target_id, snippet, keywords) or [term],
+                    "matched_keywords": _document_keywords(connection, target_id, keywords) or [term],
                     "preview": snippet,
                     "match_method": "substring-scan",
                     "recall_note": note,
@@ -210,13 +210,11 @@ def _document_rows(
     ]
 
 
-def _document_keywords(connection: sqlite3.Connection, target_id: object, preview: str, keywords: list[str]) -> list[str]:
-    """The ``keywords`` in the whole document (read only when the preview does not show them all)."""
-    hits = matched_keywords(preview, keywords)
-    if len(hits) == len(keywords):
-        return hits
+def _document_keywords(connection: sqlite3.Connection, target_id: object, keywords: list[str]) -> list[str]:
+    """Only the original title and body are searchable, never FTS snippet markup."""
     row = connection.execute("SELECT title, body FROM indexed_document WHERE id = ?", (target_id,)).fetchone()
-    return matched_keywords(f"{row['title']}\n{row['body']}", keywords)
+    hits = set(matched_keywords(row["title"], keywords)) | set(matched_keywords(row["body"], keywords))
+    return [keyword for keyword in keywords if keyword in hits]
 
 
 def _document_match(connection: sqlite3.Connection, row: Mapping[str, object], keywords: list[str]) -> dict[str, object]:
@@ -227,7 +225,7 @@ def _document_match(connection: sqlite3.Connection, row: Mapping[str, object], k
         "target_id": str(row["target_id"]),
         "title": str(row["title"]),
         "kind": str(row["kind"]),
-        "matched_keywords": _document_keywords(connection, row["target_id"], str(row["snippet"]), keywords),
+        "matched_keywords": _document_keywords(connection, row["target_id"], keywords),
         "preview": str(row["snippet"]),
     }
 
