@@ -769,3 +769,12 @@ class ExportRegressionTests(unittest.TestCase):
 
     def test_pdf_page_tree(self):
         self.assertEqual(self.pdf("(final) Tj", order="7 0 R 3 0 R"), "next\nfinal")
+
+    def test_pdf_differences(self):
+        self.assertEqual(
+            self.pdf(
+                "(ABC) Tj",
+                font="<< /Type /Encoding /BaseEncoding /WinAnsiEncoding /Differences [65 /Z] >>",
+            ),
+            "ZBC\nnext",
+        )
