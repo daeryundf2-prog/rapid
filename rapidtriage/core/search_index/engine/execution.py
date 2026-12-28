@@ -11,7 +11,7 @@ from pathlib import Path
 from ..query import ParsedQuery, QueryError, parse_query
 from ..row_values import NO_MATCH_NOTE
 from ..schema import INDEX_VERSION
-from ..staleness import CUT_ROW_NAMES, rows_not_read
+from ..staleness import CUT_ROW_NAMES, coverage_warnings
 from ..textutil import fold, ms_to_iso
 from .aggregates import BUCKETS, EMPTY_FACETS, build_aggregates
 from .budget import Budget, Interrupted
@@ -187,6 +187,8 @@ def _run_query(
     warnings.extend(stale_index_warnings(stale_reasons))
     warnings.extend(_shared_value_warnings(meta, ctx.text_terms))
     truncated_reason = _regex_pre_pass(index, prepared, warnings)
+    gaps = coverage_warnings(meta)
+    warnings.extend(message for message in gaps if message not in stale_reasons)
     connection = index.connection
     total: int | None = None
     complete = False
@@ -222,7 +224,7 @@ def _run_query(
         if materialized:
             groups, docs = connection.execute("SELECT COALESCE(SUM(first), 0), COUNT(*) FROM temp.m").fetchone()
             total = int(groups if request.collapse else docs)
-            complete = truncated_reason is None and not capped and not rows_not_read(meta)
+            complete = truncated_reason is None and not capped and not gaps
             if cursor_sort is None:
                 effective = sort
                 if sort in {"ts", "-ts"} and total > SORT_TS_CAP:
@@ -303,8 +305,8 @@ def _run_query(
         "histogram": histogram,
         "index": {"build_id": index.build_id, "generation": index.generation, "built_at": meta.get("built_at"), "stale": bool(stale_reasons), "stale_reasons": list(stale_reasons), "tokenizer": index.tokenizer, "index_tokenizer": index.tokenizer},
         "elapsed_ms": budget.elapsed_ms(),
-        "truncated": truncated_reason is not None,
-        "truncated_reason": truncated_reason,
+        "truncated": truncated_reason is not None or bool(gaps),
+        "truncated_reason": truncated_reason or (gaps[0] if gaps else None),
         "uses_review": ctx.uses_review,
     }
 
@@ -481,7 +483,9 @@ def run_count(
                     total, first, last = index.connection.execute("SELECT COALESCE(SUM(first), 0), MIN(ts), MAX(ts) FROM temp.m").fetchone()
                     item["count"] = int(total)
                     partial_review = prepared.ctx.uses_review and review_truncated is not None and review_truncated()
-                    item["count_exact"] = not (rows_not_read(meta) or capped or prepared.regex_unchecked or prepared.regex_long_rows or partial_review)
+                    gaps = coverage_warnings(meta)
+                    prepared.ctx.warnings.extend(gaps)
+                    item["count_exact"] = not (gaps or capped or prepared.regex_unchecked or prepared.regex_long_rows or partial_review)
                     if prepared.regex_long_rows:
                         prepared.ctx.warnings.append(long_row_warning(prepared))
                     index.warn_undecided_times(prepared.ctx)

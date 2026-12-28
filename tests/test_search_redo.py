@@ -150,3 +150,14 @@ class OutputTests(unittest.TestCase):
         self.assertFalse(result["coverage"]["complete"])
         self.assertEqual(result["coverage"]["sources"]["mobile-export"]["unread"], 1)
         self.assertEqual(result["by_rule"]["mobile.deleted_calls_sms"], 2)
+
+    def test_registered_missing_inputs_prevent_exact_zero(self):
+        self.outputs["timeline"] = str(self.run / "missing.json")
+        self.save("docs", candidates=[dict(path=str(self.run / "lost.zip") + "::memo.txt", kind="txt", text_status="ok")])
+        self.build()
+        result = self.query("memo")
+        self.assertFalse(result["page"]["total_exact"])
+        self.assertTrue(result["truncated"])
+        warnings = str(result["query"]["parsed"]["warnings"])
+        self.assertIn("timeline", warnings)
+        self.assertIn("본문", warnings)
