@@ -304,3 +304,11 @@ class OutputTests(unittest.TestCase):
         scan = self.search("documents", "memo")["scanned"]["documents"]
         self.assertFalse(scan["complete"])
         self.assertEqual(scan["unread_documents"], 1)
+
+    def test_inventory_time_and_duplicate_candidate(self):
+        from rapidtriage.core.timeline.file_events import extract_file_events
+
+        item = dict(path="note.txt", fs_modified_at="2025-01-15T05:00:00Z")
+        for candidates in ([], [item]):
+            events = extract_file_events(dict(candidates=candidates, inventory=[item]), self.run / "files.json")
+            self.assertEqual(len(events), 1)
