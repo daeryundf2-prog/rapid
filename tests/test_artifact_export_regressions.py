@@ -642,3 +642,9 @@ class ExportRegressionTests(unittest.TestCase):
             (records[0].details["visit_count"], records[0].details["typed_count"]),
             ("", "3"),
         )
+
+    def test_windows_filename(self):
+        records = self.mobile(
+            "files.csv", "FilePath,FileName\nC:\\DCIM\\pic.jpg,pic.jpg"
+        )
+        self.assertEqual(records[0].details["file_name"], "pic.jpg")

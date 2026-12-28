@@ -1,7 +1,7 @@
 from __future__ import annotations
 
 from collections.abc import Mapping, Sequence
-from pathlib import Path
+from pathlib import Path, PureWindowsPath
 
 from .._shared import normalize_key, optional_text
 from .constants import (
@@ -277,7 +277,7 @@ def normalize_file(row: Mapping[str, object], times: ExportTimes) -> dict[str, o
         "event_type": "file",
         **times.row(row),
         "file_path": file_path,
-        "file_name": Path(file_path).name if file_path else optional_text(first_value(row, ("filename", "name"))),
+        "file_name": optional_text(row.get("filename")) or PureWindowsPath(file_path).name or optional_text(row.get("name")),
         "size": optional_text(first_value(row, ("size", "filesize", "length"))),
         "mime_type": optional_text(first_value(row, ("mime", "mimetype", "contenttype"))),
         "md5": optional_text(first_value(row, ("md5", "hashmd5"))),
@@ -317,7 +317,7 @@ def normalize_media(row: Mapping[str, object], times: ExportTimes) -> dict[str, 
         "event_type": "media",
         **times.row(row),
         "media_path": media_path,
-        "file_name": Path(media_path).name if media_path else optional_text(first_value(row, ("mediafilename", "filename", "name"))),
+        "file_name": optional_text(first_value(row, ("mediafilename", "filename"))) or PureWindowsPath(media_path).name or optional_text(row.get("name")),
         "mime_type": mime_type,
         "size": optional_text(first_value(row, ("size", "filesize", "length"))),
         "width": optional_text(first_value(row, ("width", "pixelwidth"))),
