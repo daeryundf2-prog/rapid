@@ -827,6 +827,7 @@ What a collector could not read, or read only in part, is stated in the output. 
 
 ### Run, resume and case outputs
 
+- A writer taking over a run folder retires earlier job IDs. Follow `superseded_by` to view the replacement. A retired ID cannot download the replacement’s files.
 - Run summary `tool_version`: version of the program that made the run.
 - `disclosures.reused_from_other_builds`: outputs a `--resume` kept from another build (collected provider rows, extracted copies, carved entries). `stage_reuse` binds the build (`package_source_sha256`, `python_version`); manifest, docs, files, timeline and indicators of another build are built again.
 - Run audit: `inventory_truncated`, `inventory_unreadable_count` (folders and files the input inventory could not read),

@@ -29,6 +29,7 @@ from ..run.plan import (
     PlanTargetError,
     append_control_request,
     evaluate_control,
+    parse_utc,
     plan_counts_brief,
     report_started,
 )
@@ -794,6 +795,17 @@ class RunJobStore:
             job = self._jobs[run_id]
             if job.status == "interrupted":
                 return {}  # interrupt_queued() reached it after a worker had picked it up
+            # Claim the folder only once the worker starts. A cancelled queued job wrote nothing.
+            target = job.output_dir()
+            replaced = []
+            if target is not None and not job.cancellation_requested:
+                for earlier in self._jobs.values():
+                    if earlier is job or earlier.superseded_by:
+                        continue
+                    directory = earlier.output_dir()
+                    if directory is not None and _same_dir(directory, target):
+                        earlier.superseded_by = run_id
+                        replaced.append(earlier)
             job.status = "running"
             job.started_at = now_iso()
             job.updated_at = job.started_at
@@ -801,6 +813,8 @@ class RunJobStore:
             try:
                 self._write_state_locked()
             except Exception as exc:
+                for earlier in replaced:
+                    earlier.superseded_by = None
                 self._fail_locked(job, exc, step="prepare")
                 raise
             _LOG.info("run %s started: mode=%s resume=%s", run_id, job.request.mode, job.request.resume)
@@ -945,6 +959,19 @@ class RunJobStore:
                 append_job_transition(job, event_type="job-recovered-interrupted", status="interrupted", message=job.error)
                 changed = True
             self._jobs[job.run_id] = job
+        # Older state files linked retries only. Reconstruct ownership among actual writers.
+        latest: dict[Path, RunJob] = {}
+        earliest = dt.datetime.min.replace(tzinfo=dt.timezone.utc)
+        for writer in sorted(jobs, key=lambda item: parse_utc(item.started_at) or earliest, reverse=True):
+            if not writer.started_at or writer.origin == "imported" or writer.superseded_by:
+                continue
+            try:
+                directory = writer.output_dir()
+            except (OSError, RuntimeError, ValueError):
+                continue
+            if directory is not None and (newer := latest.setdefault(directory, writer)) is not writer:
+                writer.superseded_by = newer.run_id
+                changed = True
         if changed:
             try:
                 with self._lock:
