@@ -118,6 +118,19 @@ class OutputTests(unittest.TestCase):
         view = RowView(kind="windows-registry", source_kind="windows-registry", collection="artifacts", index=0, row=row)
         self.assertEqual(view.time("first_install_at").isoformat(), "2025-01-01T23:30:00+00:00")
 
+    def test_same_bookmark_in_two_folders(self):
+        from rapidtriage.core.timeline import run_timeline
+        from tests.search_index_fixture import write_kind
+
+        rows = [dict(artifact_type="browser-bookmark", path="Bookmarks", details=dict(
+            url="https://example.org", source_table="roots.bookmark_bar", folder=name, source_row_id=i,
+            timestamp="2025-01-15T05:00:00Z", timestamp_kind="added")) for i, name in enumerate(("a", "b"), 1)]
+        path = write_kind(self.run, "browser", rows)
+        root = self.run / "empty"
+        root.mkdir()
+        events = run_timeline(root=root, artifacts_inputs=[path])["events"]
+        self.assertEqual(len(events), 2)
+
     def test_inventory_citation_and_key_times(self):
         from rapidtriage.core.timeline import run_timeline
         from tests.search_index_fixture import write_kind
