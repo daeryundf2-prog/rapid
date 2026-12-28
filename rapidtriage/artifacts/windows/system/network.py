@@ -12,6 +12,7 @@ from ....core.models import ArtifactRecord
 from ....core.safe_xml import UnsafeXmlError, safe_xml_parse
 from ..._shared import hashed_source_or_refusal, local_name, mapping_field
 from ..._walk import sorted_evidence_files
+from ..._shared import unreadable_source_record
 from ..common import isoformat_from_timestamp
 from .constants import (
     PROVIDER_NAME,
@@ -349,55 +350,58 @@ def collect_firewall_logs(root: Path) -> Iterable[ArtifactRecord]:
         path = root.joinpath(*parts)
         if not path.is_file():
             continue
-        samples: list[dict[str, str]] = []
-        entry_count = blocked_count = allowed_count = 0
-        for row in parse_firewall_log(path):
-            entry_count += 1
-            action = row.get("action", "").upper()
-            blocked_count += action == "DROP"
-            allowed_count += action == "ALLOW"
-            if len(samples) < FIREWALL_SAMPLE_LIMIT:
-                samples.append(row)
-        stat_result = path.stat()
-        source_hashes = {"sha256": compute_sha256(path)}
-        validation_checks = {
-            "w3c_fields_present": bool(entry_count),
-            "blocked_entries_present": bool(blocked_count),
-            "allowed_entries_present": bool(allowed_count),
-            "firewall_rule_store_correlated": False,
-            "firewall_policy_export_validated": False,
-        }
-        yield ArtifactRecord(
-            provider=PROVIDER_NAME,
-            artifact_type="firewall-log",
-            path=str(path.resolve()),
-            supported=True,
-            details=with_system_deep_parser_manifest("firewall", {
-                **source_details(path, "w3c-log"),
-                "entry_count": entry_count,
-                "blocked_count": blocked_count,
-                "sample_entries": samples,
-                "coverage_status": "firewall-w3c-log-normalized",
-                "reportability": "triage",
-                "parser_confidence": "medium" if entry_count else "low",
-                "validation_required": True,
-                **system_review_fields(
-                    "firewall",
-                    path,
-                    source_hashes,
-                    validation_checks,
-                    gate_evidence={"sample_entries": samples},
-                    primary_evidence=[f"entry_count={entry_count}", f"blocked_count={blocked_count}"],
-                ),
-                "commercial_grade_ready": False,
-                "commercial_grade_blockers": SYSTEM_REPORT_GRADE_BLOCKERS,
-                "modified_at": isoformat_from_timestamp(stat_result.st_mtime),
-                "timestamp": isoformat_from_timestamp(stat_result.st_mtime),
-                "timestamp_source": "firewall_log_modified_at",
-                "source_hashes": source_hashes,
-                "raw_preview": preview_text(path),
-            }),
-        )
+        try:
+            samples: list[dict[str, str]] = []
+            entry_count = blocked_count = allowed_count = 0
+            for row in parse_firewall_log(path):
+                entry_count += 1
+                action = row.get("action", "").upper()
+                blocked_count += action == "DROP"
+                allowed_count += action == "ALLOW"
+                if len(samples) < FIREWALL_SAMPLE_LIMIT:
+                    samples.append(row)
+            stat_result = path.stat()
+            source_hashes = {"sha256": compute_sha256(path)}
+            validation_checks = {
+                "w3c_fields_present": bool(entry_count),
+                "blocked_entries_present": bool(blocked_count),
+                "allowed_entries_present": bool(allowed_count),
+                "firewall_rule_store_correlated": False,
+                "firewall_policy_export_validated": False,
+            }
+            yield ArtifactRecord(
+                provider=PROVIDER_NAME,
+                artifact_type="firewall-log",
+                path=str(path.resolve()),
+                supported=True,
+                details=with_system_deep_parser_manifest("firewall", {
+                    **source_details(path, "w3c-log"),
+                    "entry_count": entry_count,
+                    "blocked_count": blocked_count,
+                    "sample_entries": samples,
+                    "coverage_status": "firewall-w3c-log-normalized",
+                    "reportability": "triage",
+                    "parser_confidence": "medium" if entry_count else "low",
+                    "validation_required": True,
+                    **system_review_fields(
+                        "firewall",
+                        path,
+                        source_hashes,
+                        validation_checks,
+                        gate_evidence={"sample_entries": samples},
+                        primary_evidence=[f"entry_count={entry_count}", f"blocked_count={blocked_count}"],
+                    ),
+                    "commercial_grade_ready": False,
+                    "commercial_grade_blockers": SYSTEM_REPORT_GRADE_BLOCKERS,
+                    "modified_at": isoformat_from_timestamp(stat_result.st_mtime),
+                    "timestamp": isoformat_from_timestamp(stat_result.st_mtime),
+                    "timestamp_source": "firewall_log_modified_at",
+                    "source_hashes": source_hashes,
+                    "raw_preview": preview_text(path),
+                }),
+            )
+        except OSError as exc:
+            yield unreadable_source_record(PROVIDER_NAME, path, exc)
 
 
 def parse_firewall_log(path: Path) -> Iterable[dict[str, str]]:

@@ -10,6 +10,7 @@ from ....core.audit import compute_sha256
 from ....core.evidence_json import decimal_number
 from ....core.models import ArtifactRecord
 from ..._walk import iter_evidence_paths
+from ..._shared import unreadable_source_record
 from ..common import isoformat_from_timestamp
 from .constants import (
     PROVIDER_NAME,
@@ -36,29 +37,32 @@ def collect_wer_reports(root: Path) -> Iterable[ArtifactRecord]:
     if users.is_dir():
         candidates.extend(path for path in iter_evidence_paths(users, "Report.wer") if path.is_file() and "WER" in str(path))
     for path in sorted(set(candidates), key=lambda item: str(item).lower()):
-        fields = parse_key_value_file(path, limit=None)
-        stat_result = path.stat()
-        source_hashes = {"sha256": compute_sha256(path)}
-        normalized = normalized_wer_report(path, fields, source_hashes, root=root)
-        yield ArtifactRecord(
-            provider=PROVIDER_NAME,
-            artifact_type="wer-report",
-            path=str(path.resolve()),
-            supported=True,
-            details=with_system_deep_parser_manifest("wer", {
-                **source_details(path, "wer"),
-                "event_type": fields.get("EventType", ""),
-                "application": fields.get("AppName", fields.get("FriendlyEventName", "")),
-                "module": fields.get("FaultModuleName", ""),
-                "bucket": fields.get("Bucket", fields.get("Response.BucketId", "")),
-                **normalized,
-                "fields": fields,
-                # Host mtime of the acquired copy: provenance only, never an event.
-                "source_file_mtime": isoformat_from_timestamp(stat_result.st_mtime),
-                "source_hashes": source_hashes,
-                "raw_preview": preview_text(path),
-            }),
-        )
+        try:
+            fields = parse_key_value_file(path, limit=None)
+            stat_result = path.stat()
+            source_hashes = {"sha256": compute_sha256(path)}
+            normalized = normalized_wer_report(path, fields, source_hashes, root=root)
+            yield ArtifactRecord(
+                provider=PROVIDER_NAME,
+                artifact_type="wer-report",
+                path=str(path.resolve()),
+                supported=True,
+                details=with_system_deep_parser_manifest("wer", {
+                    **source_details(path, "wer"),
+                    "event_type": fields.get("EventType", ""),
+                    "application": fields.get("AppName", fields.get("FriendlyEventName", "")),
+                    "module": fields.get("FaultModuleName", ""),
+                    "bucket": fields.get("Bucket", fields.get("Response.BucketId", "")),
+                    **normalized,
+                    "fields": fields,
+                    # Host mtime of the acquired copy: provenance only, never an event.
+                    "source_file_mtime": isoformat_from_timestamp(stat_result.st_mtime),
+                    "source_hashes": source_hashes,
+                    "raw_preview": preview_text(path),
+                }),
+            )
+        except OSError as exc:
+            yield unreadable_source_record(PROVIDER_NAME, path, exc)
 
 
 WER_SIGNATURE_NAMES = {
