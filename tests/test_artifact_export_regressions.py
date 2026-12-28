@@ -584,3 +584,15 @@ class ExportRegressionTests(unittest.TestCase):
             ],
             ["Lunch", "Dinner"],
         )
+
+    def test_duration_context(self):
+        records = self.mobile(
+            "media.csv", "MediaPath,Duration,Width\nDCIM/park.mp4,31,720"
+        )
+        self.assertEqual(records[0].artifact_type, "mobile-media")
+        self.assertEqual(
+            self.mobile("screen_time.csv", "App,DurationSeconds\nMaps,600")[
+                0
+            ].artifact_type,
+            "mobile-screen-time",
+        )

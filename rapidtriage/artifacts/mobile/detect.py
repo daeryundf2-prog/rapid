@@ -97,6 +97,8 @@ def detect_artifact_type(row: Mapping[str, object], path: Path) -> str:
         return "mobile-location"
     if keys.intersection(HEALTH_KEYS) and _hint_has(words, ("health", "fitness", "steps", "workout", "activity", "sleep")):
         return "mobile-health"
+    if filled.intersection({"mediapath", "mediafilename"}) and not filled.intersection({"calltype", "answered", "missed"}):
+        return "mobile-media"
     if keys.intersection(CALL_KEYS):
         return "mobile-call"
     if _hint_has(words, ("contact",)) and row.get("mobile") and filled.intersection({"name", "firstname", "lastname", "contactname"}):

@@ -322,6 +322,7 @@ SCREEN_TIME_KEYS = {
     "appusage",
     "foregroundtime",
     "duration",
+    "durationseconds",
     "screenon",
     "screenoff",
     "unlockcount",
