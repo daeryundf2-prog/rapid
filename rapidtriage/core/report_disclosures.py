@@ -126,13 +126,19 @@ def unread_files(recorded: Mapping[str, object]) -> tuple[int, dict[str, str]]:
     files, documents = mapping(recorded.get("files")), mapping(recorded.get("documents"))
     counts = mapping(files.get("exclusion_reason_counts"))
     count = sum(int(counts.get(reason) or 0) for reason in UNREAD_REASONS) + unread_document_count(documents)  # type: ignore[call-overload]
+    refused = mapping(documents.get("unread")).get("refused_count")
+    if isinstance(refused, int):
+        count -= min(refused, int(counts.get("file-unreadable") or 0))  # type: ignore[call-overload]
     named = [(str(path), "") for path in files.get("unread_paths") or ()]  # type: ignore[attr-defined]
     named += [(str(row.get("path")), str(row.get("reason") or "")) for row in rows(mapping(documents.get("unread")).get("files"))]
     collected = mapping(recorded.get("unread_sources"))
     found: dict[str, str] = {}
+    seen: set[str] = set()
     for path, why in named:
-        if path in found or path in collected:
+        # WHY: runs recorded before refused_count count a refused document of the evidence in both lists; only the names tell.
+        if path in collected if path not in seen else refused is None:
             count -= 1
+        seen.add(path)
         if path not in collected:
             found[path] = why or found.get(path, "")
     return count, found

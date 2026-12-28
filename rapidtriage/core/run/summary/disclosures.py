@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+import builtins
 import re
 from collections import Counter
 from collections.abc import Mapping, Sequence
@@ -9,6 +10,7 @@ from collections.abc import Mapping, Sequence
 from ...collector_errors import REASON_LABELS_KO, classify_row_parser_error
 from ...docs.extraction import UNREAD_OUTLOOK_FILE
 from ...textnorm import normalize_nfc
+from ...zip_members import ARCHIVED_SOURCE_SEPARATOR
 
 REGISTRY_CONTEXT_KEYS = (
     "computer_name",
@@ -74,10 +76,12 @@ def chat_export_count(docs_payload: Mapping[str, object]) -> int:
 
 
 def unread_documents(docs_payload: Mapping[str, object]) -> dict[str, object]:
-    """``{count, files: [{path, reason}]}`` of the documents, mail attachments, ZIP files and Outlook mailboxes that did not
-    open or are damaged; at most :data:`UNREAD_DOCUMENT_LIMIT` are named."""
+    """``{count, refused_count, files: [{path, reason}]}`` of the documents, mail attachments, ZIP files and Outlook mailboxes that did not
+    open or are damaged; at most :data:`UNREAD_DOCUMENT_LIMIT` are named.
+
+    ``refused_count`` of them did not open at all: the file listing counts those too."""
     errors = {str(error.get("path")): error for error in _rows(docs_payload.get("extraction_errors"))}
-    count = 0
+    count = refused = 0
     files: list[dict[str, str]] = []
 
     def add(path: object, reason: str) -> None:
@@ -89,7 +93,9 @@ def unread_documents(docs_payload: Mapping[str, object]) -> dict[str, object]:
     for item in _rows(docs_payload.get("candidates")):
         path = str(item.get("path"))
         if item.get("text_status") == "error":
-            add(path, _read_error_text(errors.get(path) or {}))
+            error = errors.get(path) or {}
+            add(path, _read_error_text(error))
+            refused += ARCHIVED_SOURCE_SEPARATOR not in path and _is_refusal(error)
         elif item.get("extraction_method") == UNREAD_OUTLOOK_FILE:
             add(path, "메일로 읽지 못해 찾은 문자열만 색인함")
         for attachment in _rows(item.get("attachments_not_indexed")):
@@ -106,11 +112,16 @@ def unread_documents(docs_payload: Mapping[str, object]) -> dict[str, object]:
         count += int(held.get("unreadable_count") or 0) - len(listed)
         for row in _rows(held.get("damaged")):
             add(row.get("path"), "손상되어 일부만 읽음")
-    return {"count": count, "files": files}
+    return {"count": count, "refused_count": refused, "files": files}
 
 
 def _rows(value: object) -> list[Mapping[str, object]]:
     return [row for row in value if isinstance(row, Mapping)] if isinstance(value, list) else []
+
+
+def _is_refusal(error: Mapping[str, object]) -> bool:
+    error_type = getattr(builtins, str(error.get("error_type") or ""), None)
+    return isinstance(error_type, type) and issubclass(error_type, OSError)
 
 
 def _read_error_text(error: Mapping[str, object]) -> str:
